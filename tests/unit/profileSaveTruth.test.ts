@@ -12,6 +12,8 @@ import {
   PROFILE_HANDEDNESS_CACHE_STORAGE,
   type ProfileStudioCommitPayload,
   enqueueMemberProfileSave,
+  fetchServerProfileConfig,
+  getMemberProfileRevision,
   isProfileSaveSupersededError,
   runProfileStudioSave,
   saveServerHandednessConfig,
@@ -279,7 +281,7 @@ describe('profile save truth and per-member ordering', () => {
     assert.equal(dispatchedEvents.length, 1);
     assert.equal(dispatchedEvents[0].type, PROFILE_CONFIG_UPDATED_EVENT);
 
-    // Reject missing config, invalid handedness, ok:false, cached, queued, and mismatched userId.
+    // Reject missing config, invalid handedness, ok:false, cached, queued, and missing/null/mismatched userId.
     const invalidPayloads: Array<Record<string, unknown>> = [
       { ok: true },
       { ok: true, config: {} },
@@ -288,6 +290,8 @@ describe('profile save truth and per-member ordering', () => {
       { ok: true, _fromOfflineCache: true, config: { userId: 1, handedness: 'left' } },
       { ok: true, offlineQueued: true, config: { userId: 1, handedness: 'left' } },
       { ok: true, config: { userId: 99, handedness: 'left' } },
+      { ok: true, config: { userId: null, handedness: 'left', hasStoredRecord: true } },
+      { ok: true, config: { handedness: 'left', hasStoredRecord: true } },
     ];
     for (const payload of invalidPayloads) {
       dispatchedEvents.length = 0;
@@ -297,6 +301,17 @@ describe('profile save truth and per-member ordering', () => {
       assert.equal(storage.getItem(PROFILE_HANDEDNESS_CACHE_STORAGE), 'right');
       assert.equal(dispatchedEvents.length, 0);
     }
+
+    // Signed-in member explicitly gets "not saved" on null/missing/mismatched userId.
+    setFetchMock(async () =>
+      jsonResponse({
+        ok: true,
+        config: { userId: null, handedness: 'left', hasStoredRecord: true },
+      })
+    );
+    await assert.rejects(() => saveServerHandednessConfig('left'), {
+      message: '계정에 저장하지 못했어요. 다시 시도해 주세요.',
+    });
 
     // Member switches mid-flight -> rejects and does not write or emit.
     dispatchedEvents.length = 0;
@@ -328,6 +343,19 @@ describe('profile save truth and per-member ordering', () => {
     );
     const guestResult = await saveServerHandednessConfig('left');
     assert.equal(guestResult.handedness, 'left');
+    assert.equal(storage.getItem(PROFILE_HANDEDNESS_CACHE_STORAGE), 'right');
+    assert.equal(dispatchedEvents.length, 0);
+
+    // Guest rejects a response carrying a real member's userId.
+    setFetchMock(async () =>
+      jsonResponse({
+        ok: true,
+        config: { userId: 2, handedness: 'left', hasStoredRecord: true },
+      })
+    );
+    await assert.rejects(() => saveServerHandednessConfig('left'), {
+      message: '계정에 저장하지 못했어요. 다시 시도해 주세요.',
+    });
     assert.equal(storage.getItem(PROFILE_HANDEDNESS_CACHE_STORAGE), 'right');
     assert.equal(dispatchedEvents.length, 0);
   });
@@ -493,5 +521,107 @@ describe('profile save truth and per-member ordering', () => {
       })
     );
     assert.equal((await h3).handedness, 'right');
+  });
+
+  it('drops stale profile config GET responses started before a save and guards /auth/me hydration in App.jsx', async () => {
+    signInMember('1', 'tok_rev_1111111111111111');
+    storage.setItem(PROFILE_HANDEDNESS_CACHE_STORAGE, 'right');
+    const revBefore = getMemberProfileRevision('1');
+
+    // Case 1: GET starts before save, save succeeds with 'left', then old GET arrives with 'right'.
+    const oldGetRes = createDeferred<Response>();
+    const saveRes = createDeferred<Response>();
+    let fetchCount = 0;
+    setFetchMock((_url, init) => {
+      fetchCount += 1;
+      return String(init?.method || 'GET').toUpperCase() === 'GET'
+        ? oldGetRes.promise
+        : saveRes.promise;
+    });
+    const oldGet = fetchServerProfileConfig('right');
+    await flushMicrotasks();
+    assert.equal(fetchCount, 1);
+    const saveLeft = saveServerHandednessConfig('left');
+    assert.equal(fetchCount, 2);
+    assert.ok(getMemberProfileRevision('1') > revBefore);
+
+    saveRes.resolve(
+      jsonResponse({
+        ok: true,
+        config: { userId: 1, handedness: 'left', hasStoredRecord: true },
+      })
+    );
+    assert.equal((await saveLeft).handedness, 'left');
+    const revAfterSave = getMemberProfileRevision('1');
+    assert.ok(revAfterSave > revBefore + 1);
+    assert.equal(storage.getItem(PROFILE_HANDEDNESS_CACHE_STORAGE), 'left');
+
+    oldGetRes.resolve(
+      jsonResponse({
+        ok: true,
+        config: { userId: 1, handedness: 'right', hasStoredRecord: true },
+      })
+    );
+    const staleCfg = await oldGet;
+    assert.equal(staleCfg.stale, true);
+    assert.equal(staleCfg.hasStoredRecord, false);
+    assert.equal(storage.getItem(PROFILE_HANDEDNESS_CACHE_STORAGE), 'left');
+
+    // Case 2: GET starts while a save is running and returns BEFORE the save completes -> ignored.
+    const duringSaveGetRes = createDeferred<Response>();
+    const secondSaveRes = createDeferred<Response>();
+    setFetchMock((_url, init) =>
+      String(init?.method || 'GET').toUpperCase() === 'GET'
+        ? duringSaveGetRes.promise
+        : secondSaveRes.promise
+    );
+    const saveRight = saveServerHandednessConfig('right');
+    const duringGet = fetchServerProfileConfig('left');
+    await flushMicrotasks();
+    duringSaveGetRes.resolve(
+      jsonResponse({
+        ok: true,
+        config: { userId: 1, handedness: 'left', hasStoredRecord: true },
+      })
+    );
+    const blockedCfg = await duringGet;
+    assert.equal(blockedCfg.stale, true);
+    assert.equal(blockedCfg.hasStoredRecord, false);
+    assert.equal(storage.getItem(PROFILE_HANDEDNESS_CACHE_STORAGE), 'left');
+
+    secondSaveRes.resolve(
+      jsonResponse({
+        ok: true,
+        config: { userId: 1, handedness: 'right', hasStoredRecord: true },
+      })
+    );
+    assert.equal((await saveRight).handedness, 'right');
+    assert.equal(storage.getItem(PROFILE_HANDEDNESS_CACHE_STORAGE), 'right');
+
+    // Case 3: GET started after the save completes with no waiting save applies normally.
+    setFetchMock(async () =>
+      jsonResponse({
+        ok: true,
+        config: { userId: 1, handedness: 'right', hasStoredRecord: true },
+      })
+    );
+    const freshCfg = await fetchServerProfileConfig('left');
+    assert.equal(freshCfg.stale, undefined);
+    assert.equal(freshCfg.hasStoredRecord, true);
+    assert.equal(freshCfg.handedness, 'right');
+
+    // App.jsx guards handedness GET, /auth/me boot profile fields, and /auth/profile writes with revisions.
+    const appSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/App.jsx'), 'utf8');
+    assert.match(appSrc, /const startRevision = getMemberProfileRevision\(expectedMemberId\);/);
+    assert.match(
+      appSrc,
+      /cfg\.stale \|\|\s*getCurrentDeviceMemberId\(\) !== expectedMemberId \|\|\s*getMemberProfileRevision\(expectedMemberId\) !== startRevision \|\|\s*hasPendingMemberProfileSave\(expectedMemberId\)/
+    );
+    assert.match(appSrc, /const isStaleBootProfile =/);
+    assert.match(appSrc, /if \(!isStaleBootProfile\) \{\s*syncAccountToAvatar\(data\.user\);\s*\}/);
+    assert.equal(
+      (appSrc.match(/bumpMemberProfileRevision\(expectedOwnerId\);/g) || []).length,
+      4
+    );
   });
 });

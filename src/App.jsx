@@ -31,8 +31,11 @@ import {
   saveStoredBodySpec,
 } from './services/parametricAvatar3D.ts';
 import {
+  bumpMemberProfileRevision,
   enqueueMemberProfileSave,
   fetchServerProfileConfig,
+  getMemberProfileRevision,
+  hasPendingMemberProfileSave,
 } from './services/profileConfigService.ts';
 import {
   DEFAULT_SKIN_PROFILE,
@@ -866,6 +869,7 @@ export default function App() {
         if (data?.user) {
           const memberId = /** @type {{ id?: string | number }} */ (data.user).id;
           const realMember = isRealMemberAccount(data.user);
+          const memberRevBeforeClaim = realMember ? getMemberProfileRevision(memberId) : 0;
           const claimSeq = ++authClaimSeqRef.current;
           let purged = false;
           if (realMember) {
@@ -888,12 +892,36 @@ export default function App() {
             pendingPurgeResetRef.current = false;
             resetPurgedMemberStates(data.user);
           }
+          const isStaleBootProfile =
+            realMember &&
+            !didPurge &&
+            (memberRevBeforeClaim > 0 ||
+              getMemberProfileRevision(memberId) !== memberRevBeforeClaim ||
+              hasPendingMemberProfileSave(memberId));
 
           setCookieSessionActive(true, data.user.id);
           setSampleDemoMode(false);
-          setUser(data.user);
+          setUser((prev) => {
+            if (isStaleBootProfile && prev && String(prev.id) === String(data.user.id)) {
+              return {
+                ...data.user,
+                handedness: prev.handedness,
+                dominantHand: prev.dominantHand,
+                skinToneHex: prev.skinToneHex,
+                personalColor: prev.personalColor,
+                personalColorLabelKo: prev.personalColorLabelKo,
+                gender: prev.gender,
+                heightCm: prev.heightCm,
+                weightKg: prev.weightKg,
+                bodyShape: prev.bodyShape,
+              };
+            }
+            return data.user;
+          });
           setShowAuthScreen(false);
-          syncAccountToAvatar(data.user);
+          if (!isStaleBootProfile) {
+            syncAccountToAvatar(data.user);
+          }
           if (realMember) {
             setFaceMemoryChecked(false);
             setHasMemorizedFaceMeta(didPurge ? false : hasMemorizedFaceMetaSync());
@@ -1014,9 +1042,19 @@ export default function App() {
   useEffect(() => {
     if (!authReady) return undefined;
     let cancelled = false;
+    const expectedMemberId = getCurrentDeviceMemberId();
+    const startRevision = getMemberProfileRevision(expectedMemberId);
     fetchServerProfileConfig(getAvatarSpecSnapshot().spec.dominantHand)
       .then((cfg) => {
-        if (cancelled) return;
+        if (
+          cancelled ||
+          cfg.stale ||
+          getCurrentDeviceMemberId() !== expectedMemberId ||
+          getMemberProfileRevision(expectedMemberId) !== startRevision ||
+          hasPendingMemberProfileSave(expectedMemberId)
+        ) {
+          return;
+        }
         if (cfg.hasStoredRecord && cfg.handedness !== getAvatarSpecSnapshot().spec.dominantHand) {
           patchAvatarSpec({ dominantHand: cfg.handedness }, { persist: !isSampleProfileUser });
         }
@@ -1665,6 +1703,7 @@ export default function App() {
         if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
         let serverUser = null;
         if (canWriteAccountProfile) {
+          bumpMemberProfileRevision(expectedOwnerId);
           try {
             /** @type {{ user?: typeof user, offlineQueued?: boolean, _fromOfflineCache?: boolean }} */
             const profileRes = await apiFetch('/auth/profile', {
@@ -1692,6 +1731,7 @@ export default function App() {
               );
             }
             serverUser = profileRes.user;
+            bumpMemberProfileRevision(expectedOwnerId);
           } catch (err) {
             if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
             if (options?.throwOnError) throw err;
@@ -1816,6 +1856,7 @@ export default function App() {
         if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
         let serverUser = null;
         if (canWriteAccountProfile) {
+          bumpMemberProfileRevision(expectedOwnerId);
           try {
             /** @type {{ user?: typeof user, offlineQueued?: boolean, _fromOfflineCache?: boolean }} */
             const profileRes = await apiFetch('/auth/profile', {
@@ -1844,6 +1885,7 @@ export default function App() {
               );
             }
             serverUser = profileRes.user;
+            bumpMemberProfileRevision(expectedOwnerId);
           } catch (err) {
             if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
             if (options?.throwOnError) throw err;

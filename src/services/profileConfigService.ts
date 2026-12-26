@@ -31,6 +31,7 @@ export interface ServerProfileConfig {
   mirrorBagAsset: boolean;
   hasStoredRecord: boolean;
   updatedAt: string | null;
+  stale?: boolean;
 }
 
 interface ProfileConfigEnvelope {
@@ -75,9 +76,34 @@ interface MemberSaveQueueState {
 }
 
 const memberSaveQueues = new Map<string, MemberSaveQueueState>();
+const memberProfileRevisions = new Map<string, number>();
 
 function resolveMemberQueueKey(memberId: string | number | null | undefined): string {
   return normalizeDeviceMemberId(memberId) || GUEST_DEVICE_OWNER_ID;
+}
+
+export function getMemberProfileRevision(
+  memberId: string | number | null | undefined
+): number {
+  const queueKey = resolveMemberQueueKey(memberId);
+  return memberProfileRevisions.get(queueKey) ?? 0;
+}
+
+export function bumpMemberProfileRevision(
+  memberId: string | number | null | undefined
+): number {
+  const queueKey = resolveMemberQueueKey(memberId);
+  const next = (memberProfileRevisions.get(queueKey) ?? 0) + 1;
+  memberProfileRevisions.set(queueKey, next);
+  return next;
+}
+
+export function hasPendingMemberProfileSave(
+  memberId: string | number | null | undefined
+): boolean {
+  const queueKey = resolveMemberQueueKey(memberId);
+  const queue = memberSaveQueues.get(queueKey);
+  return Boolean(queue && (queue.running || queue.pending));
 }
 
 function drainMemberSaveQueue(queueKey: string): void {
@@ -108,11 +134,13 @@ export function enqueueMemberProfileSave<T>(
     memberSaveQueues.set(queueKey, queue);
   }
   const activeQueue = queue;
+  bumpMemberProfileRevision(queueKey);
 
   return new Promise<QueuedProfileSaveResult<T>>((resolve, reject) => {
     const entry: PendingMemberSave = {
       supersede: () => resolve({ status: 'superseded' }),
       run: () => {
+        bumpMemberProfileRevision(queueKey);
         let promise: Promise<T>;
         try {
           promise = Promise.resolve(task());
@@ -194,9 +222,18 @@ function isMatchingServerUserId(
   configUserId: unknown,
   expectedMemberId: string
 ): boolean {
-  if (configUserId === null || configUserId === undefined) return true;
-  if (!expectedMemberId || expectedMemberId === GUEST_DEVICE_OWNER_ID) return true;
-  return String(configUserId) === expectedMemberId;
+  const expected = normalizeDeviceMemberId(expectedMemberId);
+  if (!expected || expected === GUEST_DEVICE_OWNER_ID) {
+    return configUserId === null || configUserId === undefined;
+  }
+  if (typeof configUserId === 'number') {
+    return Number.isFinite(configUserId) && configUserId > 0 && String(configUserId) === expected;
+  }
+  if (typeof configUserId === 'string') {
+    const trimmed = configUserId.trim();
+    return Boolean(trimmed) && trimmed === expected;
+  }
+  return false;
 }
 
 function validateServerProfileConfigResponse(
@@ -223,7 +260,7 @@ function validateServerProfileConfigResponse(
     throw new ApiError(PROFILE_SAVE_UNCONFIRMED_MESSAGE, { status: 0 });
   }
   if (!isMatchingServerUserId(config.userId, expectedMemberId)) {
-    throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+    throw new ApiError(PROFILE_SAVE_UNCONFIRMED_MESSAGE, { status: 0 });
   }
   return config;
 }
@@ -265,8 +302,16 @@ export async function fetchServerProfileConfig(
   fallbackHandedness: DominantHand = 'right'
 ): Promise<ServerProfileConfig> {
   const authContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
+  const startRevision = getMemberProfileRevision(authContext.memberId);
   const profileKey = getOrCreateClientProfileKey();
   const localFallback = getCachedServerHandedness(fallbackHandedness);
+  const buildStaleConfig = (): ServerProfileConfig => ({
+    ...normalizeServerProfileConfigPayload(
+      { profileKey, hasStoredRecord: false },
+      getCachedServerHandedness(fallbackHandedness)
+    ),
+    stale: true,
+  });
   try {
     const res = await apiFetch<ProfileConfigEnvelope>('/profile/config', {
       method: 'GET',
@@ -275,6 +320,9 @@ export async function fetchServerProfileConfig(
       },
     });
     if (
+      !isOfflineAuthContextSameMember(authContext) ||
+      getMemberProfileRevision(authContext.memberId) !== startRevision ||
+      hasPendingMemberProfileSave(authContext.memberId) ||
       res?._fromOfflineCache ||
       res?.offlineQueued ||
       res?.ok === false ||
@@ -284,15 +332,15 @@ export async function fetchServerProfileConfig(
       !isValidHandednessToken(res.config.handedness) ||
       !isMatchingServerUserId(res.config.userId, authContext.memberId)
     ) {
-      return normalizeServerProfileConfigPayload({ profileKey }, localFallback);
+      return buildStaleConfig();
     }
     const normalized = normalizeServerProfileConfigPayload(res.config, localFallback);
-    if (isOfflineAuthContextSameMember(authContext) && !isGuestOnMemberDevice()) {
+    if (!isGuestOnMemberDevice()) {
       writeCachedServerHandedness(normalized.handedness);
     }
     return normalized;
   } catch {
-    return normalizeServerProfileConfigPayload({ profileKey }, localFallback);
+    return buildStaleConfig();
   }
 }
 
@@ -303,6 +351,7 @@ async function executeSaveServerHandednessConfig(
   if (!isOfflineAuthContextSameMember(authContext)) {
     throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
   }
+  bumpMemberProfileRevision(authContext.memberId);
   const profileKey = getOrCreateClientProfileKey();
   const res = await apiFetch<ProfileConfigEnvelope>('/profile/config', {
     method: 'PUT',
@@ -325,6 +374,7 @@ async function executeSaveServerHandednessConfig(
   if (!isOfflineAuthContextSameMember(authContext)) {
     throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
   }
+  bumpMemberProfileRevision(authContext.memberId);
   if (!isGuestOnMemberDevice()) {
     writeCachedServerHandedness(normalized.handedness);
     emitProfileConfigUpdated(normalized);
@@ -430,6 +480,7 @@ export async function runProfileStudioSave(
             return { status: 'auth_changed', savedStepKeys };
           }
           serverConfirmedAll = true;
+          bumpMemberProfileRevision(authContext.memberId);
           const payload: ProfileStudioCommitPayload = {
             savedStepKeys,
             confirmedHandedness,
