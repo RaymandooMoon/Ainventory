@@ -574,7 +574,19 @@ async function rawNetworkFetchOnce(
       );
     }
 
-    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    const isVtonSynthesizePath = normalizeRequestPathname(normalizedPath) === '/vton/synthesize';
+    let data: Record<string, unknown>;
+    try {
+      data = (await res.json()) as Record<string, unknown>;
+    } catch {
+      if (res.ok && isVtonSynthesizePath) {
+        throw new ApiError('서버 응답을 끝까지 받지 못했어요.', {
+          status: 0,
+          isBackendUnavailable: true,
+        });
+      }
+      data = {};
+    }
     if (!res.ok) {
       const errorMessage =
         typeof data.error === 'string' && data.error ? data.error : `요청 실패 (${res.status})`;
@@ -803,6 +815,210 @@ export function apiFetch<T = Record<string, unknown>>(
     await assertLocalPurgeOver();
     return data;
   })();
+}
+
+const VTON_ASK_INITIAL_WAIT_MS = 1_500;
+const VTON_ASK_POLL_INTERVAL_MS = 5_000;
+const VTON_ASK_MAX_WAIT_MS = 130_000;
+const VTON_ASK_TIMEOUT_POLL_MS = 30_000;
+const VTON_ASK_MAX_POLL_FAILURES = 3;
+const VTON_GENERIC_ERROR_MESSAGE = 'VTON 요청 처리 중 오류가 발생했습니다.';
+
+function isVtonTimeoutError(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    Boolean(err.isTimeout) &&
+    (err.status === 408 || err.status === 504)
+  );
+}
+
+function waitWithAbort(ms: number, signal?: AbortSignal | null): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timerId);
+      resolve();
+    };
+    const timerId = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function generateVtonAskId(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+  } catch {
+    // Fallback below
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function parseJsonObjectBody(body: BodyInit | null | undefined): Record<string, unknown> | null {
+  if (typeof body !== 'string') return null;
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function isVtonAskRunningConflict(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 409 && err.data?.code === 'VTON_ASK_RUNNING';
+}
+
+function isVtonAskNotFound(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 404 && !err.isBackendUnavailable;
+}
+
+async function recoverVtonAsk(deps: {
+  path: string;
+  options: ApiRequestOptions;
+  bodyObj: Record<string, unknown>;
+  askId: string;
+  requestOptions: ApiRequestOptions;
+  startedAt: number;
+  afterTimeout?: boolean;
+  fetchSame: (
+    targetPath: string,
+    fetchOptions?: ApiRequestOptions
+  ) => Promise<Record<string, unknown>>;
+  assertAuth: () => void;
+}): Promise<Record<string, unknown> | null> {
+  const { path, options, bodyObj, startedAt, afterTimeout = false, fetchSame, assertAuth } = deps;
+  const signal = options.signal;
+  const deadlineAt = startedAt + (afterTimeout ? VTON_ASK_TIMEOUT_POLL_MS : VTON_ASK_MAX_WAIT_MS);
+  let currentAskId = deps.askId;
+  let currentRequestOptions = deps.requestOptions;
+  let postSentAgain = false;
+  let consecutivePollFailures = 0;
+  let waitMs = VTON_ASK_INITIAL_WAIT_MS;
+
+  const canContinue = (): boolean => {
+    assertAuth();
+    return !signal?.aborted;
+  };
+  const sendSecondPost = async (): Promise<Record<string, unknown> | 'poll' | 'abort'> => {
+    postSentAgain = true;
+    if (!canContinue()) return 'abort';
+    try {
+      const data = await fetchSame(path, currentRequestOptions);
+      return signal?.aborted ? 'abort' : data;
+    } catch (retryErr) {
+      if (isAuthContextChangedError(retryErr)) throw retryErr;
+      if (signal?.aborted) return 'abort';
+      if (isVtonAskRunningConflict(retryErr) || isNetworkOrBackendUnavailable(retryErr)) {
+        return 'poll';
+      }
+      throw retryErr;
+    }
+  };
+
+  while (true) {
+    if (!canContinue()) return null;
+    const remainingMs = deadlineAt - Date.now();
+    if (remainingMs <= 0) return null;
+    await waitWithAbort(Math.min(waitMs, remainingMs), signal);
+    if (!canContinue()) return null;
+    if (Date.now() >= deadlineAt) return null;
+    waitMs = VTON_ASK_POLL_INTERVAL_MS;
+
+    let statusData: Record<string, unknown>;
+    try {
+      statusData = await fetchSame(`/vton/jobs/ask-${currentAskId.toLowerCase()}`, {
+        method: 'GET',
+        ...(signal ? { signal } : {}),
+      });
+      consecutivePollFailures = 0;
+    } catch (pollErr) {
+      if (isAuthContextChangedError(pollErr)) throw pollErr;
+      if (signal?.aborted) return null;
+      if (afterTimeout) {
+        if (isNetworkOrBackendUnavailable(pollErr)) {
+          consecutivePollFailures += 1;
+          if (consecutivePollFailures >= VTON_ASK_MAX_POLL_FAILURES) return null;
+          continue;
+        }
+        return null;
+      }
+      if (isVtonAskNotFound(pollErr)) {
+        consecutivePollFailures = 0;
+        if (postSentAgain) return null;
+        const retryResult = await sendSecondPost();
+        if (retryResult === 'abort') return null;
+        if (retryResult !== 'poll') return retryResult;
+        continue;
+      }
+      if (isNetworkOrBackendUnavailable(pollErr)) {
+        consecutivePollFailures += 1;
+        if (consecutivePollFailures >= VTON_ASK_MAX_POLL_FAILURES) return null;
+        continue;
+      }
+      throw pollErr;
+    }
+
+    if (signal?.aborted) return null;
+    const job =
+      statusData?.job && typeof statusData.job === 'object' && !Array.isArray(statusData.job)
+        ? (statusData.job as Record<string, unknown>)
+        : null;
+    const status = typeof job?.status === 'string' ? job.status : '';
+    if (status === 'queued' || status === 'running') continue;
+    if (status === 'completed') {
+      if (job?.result && typeof job.result === 'object' && !Array.isArray(job.result)) {
+        return job.result as Record<string, unknown>;
+      }
+      if (afterTimeout) return null;
+      throw new ApiError('요청 실패 (500)', {
+        status: 500,
+        data: { quotaRefunded: job?.quotaRefunded },
+      });
+    }
+    if (afterTimeout) return null;
+    if (status === 'failed') {
+      const rawError = typeof job?.errorMessage === 'string' ? job.errorMessage : '';
+      const isDisconnect = rawError === 'vton_client_disconnected';
+      if (isDisconnect && job?.quotaRefunded === true && !postSentAgain) {
+        currentAskId = generateVtonAskId();
+        currentRequestOptions = {
+          ...options,
+          body: JSON.stringify({ ...bodyObj, askId: currentAskId }),
+        };
+        const retryResult = await sendSecondPost();
+        if (retryResult === 'abort') return null;
+        if (retryResult !== 'poll') return retryResult;
+        continue;
+      }
+      throw new ApiError(
+        !isDisconnect && rawError
+          ? rawError
+          : isDisconnect
+            ? VTON_GENERIC_ERROR_MESSAGE
+            : '요청 실패 (500)',
+        { status: 500, data: { quotaRefunded: job?.quotaRefunded } }
+      );
+    }
+    return null;
+  }
 }
 
 async function sendApiRequest<T = Record<string, unknown>>(
@@ -1329,36 +1545,46 @@ async function sendApiRequest<T = Record<string, unknown>>(
       assertRequestAuthCurrent();
       return coerceApiPayload<T>(localData);
     }
+    const vtonBodyObj =
+      path === '/vton/synthesize' && method === 'POST'
+        ? parseJsonObjectBody(options.body)
+        : null;
+    const vtonAskId = vtonBodyObj ? generateVtonAskId() : null;
+    const vtonRequestOptions: ApiRequestOptions =
+      vtonBodyObj && vtonAskId
+        ? { ...options, body: JSON.stringify({ ...vtonBodyObj, askId: vtonAskId }) }
+        : options;
+    const vtonStartedAt = vtonAskId ? Date.now() : 0;
     try {
-      return coerceApiPayload<T>(await fetchForSameMember(path, options));
+      return coerceApiPayload<T>(await fetchForSameMember(path, vtonRequestOptions));
     } catch (err) {
       if (isAuthContextChangedError(err)) {
         throw err;
       }
+      const isTimeoutErr = isVtonTimeoutError(err);
       if (
-        path === '/vton/synthesize' &&
-        isNetworkOrBackendUnavailable(err) &&
+        vtonAskId &&
+        vtonBodyObj &&
+        (isNetworkOrBackendUnavailable(err) || isTimeoutErr) &&
         !isEffectivelyOffline() &&
         !options.signal?.aborted
       ) {
-        assertRequestAuthCurrent();
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        assertRequestAuthCurrent();
-        if (!options.signal?.aborted) {
-          try {
-            return coerceApiPayload<T>(await fetchForSameMember(path, options));
-          } catch (retryErr) {
-            if (isAuthContextChangedError(retryErr)) {
-              throw retryErr;
-            }
-            if (isNetworkOrBackendUnavailable(retryErr)) {
-              assertRequestAuthCurrent();
-              const fallbackData = await runStandaloneFallback(path, options);
-              assertRequestAuthCurrent();
-              return coerceApiPayload<T>(fallbackData);
-            }
-            throw retryErr;
-          }
+        const recovered = await recoverVtonAsk({
+          path,
+          options,
+          bodyObj: vtonBodyObj,
+          askId: vtonAskId,
+          requestOptions: vtonRequestOptions,
+          startedAt: isTimeoutErr ? Date.now() : vtonStartedAt,
+          afterTimeout: isTimeoutErr,
+          fetchSame: (targetPath, fetchOptions) => fetchForSameMember(targetPath, fetchOptions),
+          assertAuth: assertRequestAuthCurrent,
+        });
+        if (recovered !== null) {
+          return coerceApiPayload<T>(recovered);
+        }
+        if (isTimeoutErr) {
+          throw err;
         }
       }
       if (isNetworkOrBackendUnavailable(err)) {

@@ -245,6 +245,129 @@ export async function getVtonJobById(db, jobId) {
   return serializeJobRow(row);
 }
 
+export function vtonAskJobId(askId) {
+  return `ask-${String(askId || '').toLowerCase()}`;
+}
+
+/**
+ * Claims a single vton_jobs row for a direct /synthesize askId.
+ * Returns true only when this call inserted the row.
+ */
+export async function claimVtonAsk(db, { askId, userId, params = {} }) {
+  await ensureLazy(db);
+  const jobId = vtonAskJobId(askId);
+  const nowIso = new Date().toISOString();
+  const payloadHash = computePayloadHash(params);
+  const uid = Number.isFinite(Number(userId)) && Number(userId) > 0 ? Number(userId) : null;
+
+  const res = await db
+    .prepare(
+      `INSERT INTO vton_jobs (id, user_id, status, progress_pct, stage_label, payload_hash, quota_units, quota_refunded, created_at, updated_at)
+       VALUES (?, ?, 'running', 35, ?, ?, 1, 0, ?, ?)
+       ON CONFLICT (id) DO NOTHING`
+    )
+    .run(jobId, uid, '착장 이미지와 체형 비율을 맞추는 중이에요', payloadHash, nowIso, nowIso);
+  return Number(res?.changes || 0) > 0;
+}
+
+/**
+ * Deletes the member's claimed askId row only while it is still running.
+ */
+export async function releaseVtonAsk(db, askId, userId) {
+  await ensureLazy(db);
+  const jobId = vtonAskJobId(askId);
+  const uid = Number.isFinite(Number(userId)) && Number(userId) > 0 ? Number(userId) : null;
+  if (uid === null) return false;
+
+  const res = await db
+    .prepare(
+      `DELETE FROM vton_jobs
+       WHERE id = ?
+         AND user_id = ?
+         AND status = 'running'`
+    )
+    .run(jobId, uid);
+  return Number(res?.changes || 0) > 0;
+}
+
+/**
+ * Conditionally finishes a member's running askId row in one UPDATE without SELECT.
+ * Returns true only when a row changed.
+ * @param {any} db
+ * @param {{ askId: string, userId: any, status: string, progressPct?: number, stageLabel?: string, result?: any, errorMessage?: string | null, quotaRefunded?: boolean }} ask
+ */
+export async function finishVtonAsk(
+  db,
+  {
+    askId,
+    userId,
+    status,
+    progressPct = 100,
+    stageLabel = '',
+    result = null,
+    errorMessage = null,
+    quotaRefunded = false,
+  }
+) {
+  await ensureLazy(db);
+  const jobId = vtonAskJobId(askId);
+  const uid = Number.isFinite(Number(userId)) && Number(userId) > 0 ? Number(userId) : null;
+  if (uid === null) return false;
+
+  const nowIso = new Date().toISOString();
+  const nextStatus = String(status || 'failed');
+  const nextProgress = Math.max(0, Math.min(100, Math.round(Number(progressPct) || 0)));
+  const nextStage = String(stageLabel || '');
+  const nextResultJson = result ? JSON.stringify(result) : null;
+  const nextError = errorMessage ? String(errorMessage).slice(0, 500) : null;
+  const nextRefunded = quotaRefunded ? 1 : 0;
+
+  const res = await db
+    .prepare(
+      `UPDATE vton_jobs
+       SET status = ?,
+           progress_pct = ?,
+           stage_label = ?,
+           result_json = ?,
+           error_message = ?,
+           quota_refunded = ?,
+           updated_at = ?
+       WHERE id = ?
+         AND user_id = ?
+         AND status = 'running'`
+    )
+    .run(
+      nextStatus,
+      nextProgress,
+      nextStage,
+      nextResultJson,
+      nextError,
+      nextRefunded,
+      nowIso,
+      jobId,
+      uid
+    );
+
+  const changed = Number(res?.changes || 0) > 0;
+  if (changed) {
+    jobBus.emit(`job:${jobId}`, {
+      id: jobId,
+      userId: uid,
+      status: nextStatus,
+      progressPct: nextProgress,
+      stageLabel: nextStage,
+      result: result || null,
+      errorMessage: nextError,
+      quotaUnits: 1,
+      quotaCharged:
+        result && typeof result.quotaCharged === 'boolean' ? result.quotaCharged : true,
+      quotaRefunded: Boolean(nextRefunded),
+      updatedAt: nowIso,
+    });
+  }
+  return changed;
+}
+
 /**
  * @param {any} db
  * @param {string} jobId
