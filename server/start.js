@@ -16,6 +16,7 @@ import { sessionTokenLookupKeys } from './sessionTokenStore.js';
 import { findReadableUploadRow, releaseDepartedCheckPictures } from './uploadAccess.js';
 import { missingAppleRevocationSettings } from './appleTokenRevocation.js';
 import { sweepExpiredRetainedPaymentOrders } from './authenticity/paymentOrderRetention.js';
+import { sweepStaleConfirmingPaymentOrders } from './authenticity/authenticityService.js';
 import { sweepPickupRequestRetention } from './pickupService.js';
 import { resolveHqRealtimeConfig } from './hq/hqRealtime.js';
 
@@ -475,6 +476,9 @@ if (isDirectEntrypoint()) {
     });
     sweepPendingStorageDeletions(db).catch((err) => {
       console.warn('[Server] Pending storage deletion sweep warning:', err?.message || err);
+    });
+    sweepStaleConfirmingPaymentOrders(db).catch((err) => {
+      console.warn('[Server] Confirming payment order sweep warning:', err?.message || err);
     });
   }, 60 * 60 * 1000);
   demoVisitorSweepTimer.unref();

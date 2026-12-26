@@ -558,7 +558,7 @@ describe('API: Wave 3 Hardening (Billing B1-B4, Auth A1-A3, Signed URL, Telemetr
     assert.equal(await dbMod.storage.readUploadBuffer(fbScreenshot), null);
     assert.equal(await dbMod.storage.readUploadBuffer(fbNoEmailShot), null);
 
-    // Late webhooks for erased subscription & authenticity orders must not write user_id or raw payload_json.
+    // Late webhooks for erased subscription & authenticity orders must not write user_id or raw payload fields.
     const lateRefundWh = await fetch(`${baseUrl}/api/billing/webhook/portone`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -584,7 +584,15 @@ describe('API: Wave 3 Hardening (Billing B1-B4, Auth A1-A3, Signed URL, Telemetr
       processed_at?: string | null;
     };
     assert.equal(lateRefundRow.user_id, null);
-    assert.equal(lateRefundRow.payload_json, null);
+    assert.deepEqual(JSON.parse(String(lateRefundRow.payload_json || '{}')), {
+      eventId: 'evt_late_refund_erased_w3',
+      type: 'Transaction.Refunded',
+      orderId: 'ord_paid_w3',
+      status: 'processed',
+      amount: 6900,
+      currency: 'KRW',
+      time: lateRefundRow.processed_at,
+    });
     assert.equal(lateRefundRow.order_id, 'ord_paid_w3');
     assert.equal(Number(lateRefundRow.amount_krw), 6900);
     assert.equal(lateRefundRow.status, 'processed');
@@ -615,7 +623,15 @@ describe('API: Wave 3 Hardening (Billing B1-B4, Auth A1-A3, Signed URL, Telemetr
       processed_at?: string | null;
     };
     assert.equal(lateLoggedSubRow.user_id, null);
-    assert.equal(lateLoggedSubRow.payload_json, null);
+    assert.deepEqual(JSON.parse(String(lateLoggedSubRow.payload_json || '{}')), {
+      eventId: 'evt_late_logged_erased_w3',
+      type: 'Transaction.Logged',
+      orderId: 'ord_paid_w3',
+      status: 'logged',
+      amount: 6900,
+      currency: 'KRW',
+      time: lateLoggedSubRow.processed_at,
+    });
     assert.equal(lateLoggedSubRow.order_id, 'ord_paid_w3');
     assert.equal(Number(lateLoggedSubRow.amount_krw), 6900);
     assert.equal(lateLoggedSubRow.status, 'logged');
@@ -646,7 +662,15 @@ describe('API: Wave 3 Hardening (Billing B1-B4, Auth A1-A3, Signed URL, Telemetr
       processed_at?: string | null;
     };
     assert.equal(lateLoggedAuthRow.user_id, null);
-    assert.equal(lateLoggedAuthRow.payload_json, null);
+    assert.deepEqual(JSON.parse(String(lateLoggedAuthRow.payload_json || '{}')), {
+      eventId: 'evt_late_logged_auth_erased_w3',
+      type: 'Transaction.Logged',
+      orderId: 'authpay_erased_w3',
+      status: 'logged',
+      amount: 19000,
+      currency: 'KRW',
+      time: lateLoggedAuthRow.processed_at,
+    });
     assert.equal(lateLoggedAuthRow.order_id, 'authpay_erased_w3');
     assert.equal(Number(lateLoggedAuthRow.amount_krw), 19000);
     assert.equal(lateLoggedAuthRow.status, 'logged');

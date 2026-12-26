@@ -131,6 +131,40 @@ export async function ensureBillingTables(db) {
   initializedDbs.add(db);
 }
 
+/**
+ * Short non-personal event summary stored in `payment_events.payload_json`.
+ * Never stores raw provider payloads, so account erasure has no payload race.
+ * @param {{
+ *   eventId?: unknown;
+ *   eventType?: unknown;
+ *   orderId?: unknown;
+ *   status?: unknown;
+ *   amountKrw?: unknown;
+ *   currency?: unknown;
+ *   processedAt?: unknown;
+ * }} args
+ * @returns {string}
+ */
+export function buildPaymentEventSummary({
+  eventId,
+  eventType,
+  orderId = null,
+  status,
+  amountKrw = 0,
+  currency = 'KRW',
+  processedAt,
+}) {
+  return JSON.stringify({
+    eventId: String(eventId || ''),
+    type: String(eventType || ''),
+    orderId: orderId ? String(orderId) : null,
+    status: String(status || ''),
+    amount: Math.max(0, Number(amountKrw || 0)),
+    currency: String(currency || 'KRW').trim().toUpperCase() || 'KRW',
+    time: String(processedAt || ''),
+  });
+}
+
 async function ensureLazy(db) {
   if (db && typeof db === 'object' && initializedDbs.has(db)) return;
   await ensureBillingTables(db);
@@ -630,6 +664,7 @@ export async function confirmCheckoutPayment(
           .run(nowIso, Number(subRow.user_id), subRow.id);
       }
 
+      const confirmedAmountKrw = Number(verification.amountKrw || subRow.amount_krw);
       await txDb
         .prepare(
           `INSERT INTO payment_events (event_id, provider, event_type, user_id, order_id, amount_krw, status, payload_json, processed_at)
@@ -640,13 +675,16 @@ export async function confirmCheckoutPayment(
           adapter.provider,
           userRowExists ? Number(subRow.user_id) : null,
           cleanOrderId,
-          Number(verification.amountKrw || subRow.amount_krw),
-          userRowExists
-            ? JSON.stringify({
-                providerPaymentId: providerPaymentId || null,
-                sandbox: Boolean(verification.sandbox),
-              })
-            : null,
+          confirmedAmountKrw,
+          buildPaymentEventSummary({
+            eventId: resolvedEventId,
+            eventType: 'payment.confirmed',
+            orderId: cleanOrderId,
+            status: 'processed',
+            amountKrw: confirmedAmountKrw,
+            currency: subRow.currency || 'KRW',
+            processedAt: nowIso,
+          }),
           nowIso
         );
 
@@ -773,6 +811,10 @@ async function applyRefundWebhookRevocation(
     const userRowExists = await txDb
       .prepare('SELECT id FROM users WHERE id = ?')
       .get(uid);
+    const refundAmountKrw = Math.max(
+      0,
+      Number(payload.amountKrw || payload.amount || currentSub.amount_krw || 0)
+    );
     const eventIns = await txDb
       .prepare(
         `INSERT INTO payment_events (event_id, provider, event_type, user_id, order_id, amount_krw, status, payload_json, processed_at)
@@ -785,8 +827,16 @@ async function applyRefundWebhookRevocation(
         eventType,
         userRowExists ? uid : null,
         currentSub.order_id,
-        Math.max(0, Number(payload.amountKrw || payload.amount || currentSub.amount_krw || 0)),
-        userRowExists ? JSON.stringify(payload).slice(0, 2000) : null,
+        refundAmountKrw,
+        buildPaymentEventSummary({
+          eventId,
+          eventType,
+          orderId: currentSub.order_id,
+          status: 'processed',
+          amountKrw: refundAmountKrw,
+          currency: payload.currency || payload.data?.currency || currentSub.currency || 'KRW',
+          processedAt: nowIso,
+        }),
         nowIso
       );
     if (Number(eventIns?.changes ?? 1) === 0) {
@@ -936,34 +986,9 @@ export async function processPortoneWebhookEvent(db, payload = {}) {
     }
   }
 
-  let orderErased = false;
-  if (orderId) {
-    const subForOrder = await db
-      .prepare(
-        `SELECT s.id FROM subscriptions s
-         WHERE s.order_id = ?
-           AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = s.user_id)
-         LIMIT 1`
-      )
-      .get(orderId);
-    if (subForOrder) {
-      orderErased = true;
-    } else {
-      try {
-        const authForOrder = await db
-          .prepare(
-            'SELECT order_id FROM authenticity_payment_orders WHERE order_id = ? AND (account_erased_at IS NOT NULL OR user_id = 0) LIMIT 1'
-          )
-          .get(orderId);
-        if (authForOrder) orderErased = true;
-      } catch (err) {
-        const code = String(err?.code || '');
-        const msg = String(err?.message || '');
-        if (code !== '42P01' && !/no such table/i.test(msg)) throw err;
-      }
-    }
-  }
-
+  const processedAt = new Date().toISOString();
+  const amountKrw = Math.max(0, Number(payload.amountKrw || payload.amount || 0));
+  const currency = payload.currency || payload.data?.currency || 'KRW';
   const insRes = await db
     .prepare(
       `INSERT INTO payment_events (event_id, provider, event_type, order_id, amount_krw, status, payload_json, processed_at)
@@ -974,9 +999,17 @@ export async function processPortoneWebhookEvent(db, payload = {}) {
       eventId,
       eventType,
       orderId || null,
-      Math.max(0, Number(payload.amountKrw || payload.amount || 0)),
-      orderErased ? null : JSON.stringify(payload).slice(0, 2000),
-      new Date().toISOString()
+      amountKrw,
+      buildPaymentEventSummary({
+        eventId,
+        eventType,
+        orderId: orderId || null,
+        status: 'logged',
+        amountKrw,
+        currency,
+        processedAt,
+      }),
+      processedAt
     );
 
   return { ok: true, idempotent: Number(insRes?.changes ?? 1) === 0 };

@@ -1823,10 +1823,11 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       const eraseSubResult = await eraseSubPromise;
       assert.equal(eraseSubResult.ok, false);
       assert.equal(eraseSubResult.code, 'PAYMENT_ORDER_ALREADY_USED');
+      assert.equal(eraseSubResult.refundPending, true);
       const ordAfterConfirm = await db
         .prepare('SELECT status, user_id, garment_id, provider_payment_id, paid_at, account_erased_at, confirm_claim_token FROM authenticity_payment_orders WHERE order_id = ?')
         .get(eraseOrderId);
-      assert.equal(ordAfterConfirm?.status, 'paid');
+      assert.equal(ordAfterConfirm?.status, 'refund_pending');
       assert.equal(Number(ordAfterConfirm?.user_id), 0);
       assert.equal(Number(ordAfterConfirm?.garment_id), 0);
       assert.equal(ordAfterConfirm?.provider_payment_id, 'pg_after_erase');
@@ -1834,12 +1835,27 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       assert.ok(ordAfterConfirm?.account_erased_at);
       assert.equal(ordAfterConfirm?.confirm_claim_token, null);
       const eraseEvt = await db
-        .prepare('SELECT user_id, payload_json, amount_krw, status FROM payment_events WHERE event_id = ?')
+        .prepare('SELECT user_id, payload_json, amount_krw, status, processed_at FROM payment_events WHERE event_id = ?')
         .get(`auth_order:${eraseOrderId}`);
       assert.equal(eraseEvt?.user_id, null);
-      assert.equal(eraseEvt?.payload_json, null);
+      assert.deepEqual(JSON.parse(String(eraseEvt?.payload_json || '{}')), {
+        eventId: `auth_order:${eraseOrderId}`,
+        type: 'authenticity.paid',
+        orderId: eraseOrderId,
+        status: 'processed',
+        amount: 19000,
+        currency: 'KRW',
+        time: eraseEvt?.processed_at,
+      });
       assert.equal(Number(eraseEvt?.amount_krw), 19000);
       assert.equal(eraseEvt?.status, 'processed');
+      const eraseRefundEvt = await db
+        .prepare('SELECT user_id, payload_json, amount_krw, status FROM payment_events WHERE event_id = ?')
+        .get(`auth_refund_pending:${eraseOrderId}`);
+      assert.equal(eraseRefundEvt?.user_id, null);
+      assert.equal(Number(eraseRefundEvt?.amount_krw), 19000);
+      assert.equal(eraseRefundEvt?.status, 'refund_pending');
+      assert.equal(JSON.parse(String(eraseRefundEvt?.payload_json || '{}')).reason, 'ACCOUNT_ERASED');
 
       // (4a) Paid unattached order goes by its own terms even after price/discount changes.
       // Seed directly in DB to keep register-email under its 12/10min IP limit and capture_session under 25/10min/user.
@@ -2111,6 +2127,408 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       else process.env.TOSS_SECRET_KEY = prevTossSecret;
       if (prevPortoneSecret === undefined) delete process.env.PORTONE_API_SECRET;
       else process.env.PORTONE_API_SECRET = prevPortoneSecret;
+    }
+  });
+
+  it('SB6: settles confirming orders before garment/access/proof checks, sweeps stale ones capped at 20, guards verdict races atomically, and reports actual refundPending', async () => {
+    const authServiceMod = await import('../../server/authenticity/authenticityService.js');
+    const [{ assignUserRole }, { ensureUserPersonalAndWishlistClosets }, { hashSessionToken }] =
+      await Promise.all([
+        import('../../server/rbac.js'),
+        import('../../server/closetService.js'),
+        import('../../server/sessionTokenStore.js'),
+      ]);
+    const prevLgKey = process.env.LEGITGRAILS_API_KEY;
+    process.env.LEGITGRAILS_API_KEY = ['test', 'live', 'lg', 'key', 'sb6'].join('-');
+
+    const nowSeedIso = new Date().toISOString();
+    const userIns = await db
+      .prepare(
+        `INSERT INTO users (
+          username, email, password_hash, display_name, role, default_closet,
+          closet_name, verification_token, verification_code, verified_at, verification_hash,
+          gender, height_cm, weight_kg, body_shape, profile_completed, auth_provider,
+          verify_last_sent_at, verify_send_count, verify_fail_count
+        ) VALUES (?, ?, ?, ?, 'member', ?, ?, NULL, NULL, ?, ?, 'male', 175, 68, 'standard_balanced', 1, 'email', ?, 1, 0)`
+      )
+      .run(
+        'phase3_sb6',
+        'phase3-sb6@example.com',
+        dbMod.hashPassword('Password123!'),
+        'SB6 Tester',
+        'closet_phase3_sb6',
+        'SB6 Tester의 옷장',
+        nowSeedIso,
+        dbMod.computeVerificationHash('phase3_sb6', 'phase3-sb6@example.com', nowSeedIso),
+        nowSeedIso
+      );
+    const sb6UserId = Number(userIns.lastInsertRowid);
+    await db.prepare("UPDATE users SET subscription_tier = 'premium' WHERE id = ?").run(sb6UserId);
+    await assignUserRole(db, sb6UserId, 'member');
+    const sb6Row = await db.prepare('SELECT * FROM users WHERE id = ?').get(sb6UserId);
+    await ensureUserPersonalAndWishlistClosets(db, sb6Row);
+    const sb6Token = crypto.randomBytes(32).toString('hex');
+    await db
+      .prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)')
+      .run(hashSessionToken(sb6Token), sb6UserId, new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString());
+    const user: TestUser = {
+      id: sb6UserId,
+      token: sb6Token,
+      email: 'phase3-sb6@example.com',
+      defaultCloset: 'closet_phase3_sb6',
+    };
+
+    try {
+      const insertConfirmingOrder = async (
+        orderId: string,
+        garmentId: number,
+        { userId = user.id, createdAt = nowSeedIso, erased = false }: { userId?: number; createdAt?: string; erased?: boolean } = {}
+      ) => {
+        await db
+          .prepare(
+            `INSERT INTO authenticity_payment_orders (
+              order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, discount_krw,
+              provider, status, payment_key, confirm_claim_token, expires_at, created_at, account_erased_at
+            ) VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 0, 'toss_portone', 'confirming', ?, ?, ?, ?, ?)`
+          )
+          .run(
+            orderId,
+            erased ? 0 : userId,
+            erased ? 0 : garmentId,
+            `pk_${orderId}`,
+            `tok_${orderId}`,
+            new Date(Date.now() + 30 * 60_000).toISOString(),
+            createdAt,
+            erased ? nowSeedIso : null
+          );
+      };
+
+      // (1a) Confirming order with deleted garment + empty proof settles via read-only lookup FIRST -> refund_pending once.
+      const gGone = await seedGarment(user, { name: 'SB6 Gone', brand: 'Prada', category: 'bag' });
+      const ordGone = `authpay_sb6_gone_${crypto.randomBytes(6).toString('hex')}`;
+      await insertConfirmingOrder(ordGone, gGone);
+      await db.prepare('DELETE FROM garments WHERE id = ?').run(gGone);
+      let goneLookups = 0;
+      const goneRes = await authServiceMod.createAuthenticitySubmission(db, {
+        user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
+        authorizedClosets: [user.defaultCloset],
+        garmentId: gGone,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'standard',
+        useProCredit: false,
+        capturedAngles: [],
+        paymentOrderId: ordGone,
+        paymentKey: `pk_${ordGone}`,
+        lookupPaymentImpl: async ({ orderId, amountKrw }) => {
+          goneLookups += 1;
+          return { ok: true, state: 'paid', providerPaymentId: `pg_${orderId}`, amountKrw };
+        },
+      });
+      assert.equal(goneLookups, 1);
+      assert.equal(goneRes.ok, false);
+      assert.equal(goneRes.status, 404);
+      assert.equal(goneRes.refundPending, true);
+      assert.equal(goneRes.paymentOrderId, ordGone);
+      const goneRow = await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(ordGone);
+      assert.equal(goneRow?.status, 'refund_pending');
+
+      // (1b) Confirming order with lost closet access settles FIRST -> refund_pending once.
+      const gLost = await seedGarment(user, { name: 'SB6 Lost Access', brand: 'Prada', category: 'bag' });
+      const ordLost = `authpay_sb6_lost_${crypto.randomBytes(6).toString('hex')}`;
+      await insertConfirmingOrder(ordLost, gLost);
+      let lostLookups = 0;
+      const lostRes = await authServiceMod.createAuthenticitySubmission(db, {
+        user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
+        authorizedClosets: [],
+        garmentId: gLost,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'standard',
+        useProCredit: false,
+        capturedAngles: [],
+        paymentOrderId: ordLost,
+        paymentKey: `pk_${ordLost}`,
+        lookupPaymentImpl: async ({ orderId, amountKrw }) => {
+          lostLookups += 1;
+          return { ok: true, state: 'paid', providerPaymentId: `pg_${orderId}`, amountKrw };
+        },
+      });
+      assert.equal(lostLookups, 1);
+      assert.equal(lostRes.ok, false);
+      assert.equal(lostRes.status, 403);
+      assert.equal(lostRes.code, 'GARMENT_FORBIDDEN');
+      assert.equal(lostRes.refundPending, true);
+      assert.equal(lostRes.paymentOrderId, ordLost);
+      const lostRow = await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(ordLost);
+      assert.equal(lostRow?.status, 'refund_pending');
+
+      // (1c) Confirming order with expired/invalid proof settles to 'paid' (kept reusable, not lost).
+      const gProof = await seedGarment(user, { name: 'SB6 Proof Expired', brand: 'Prada', category: 'bag' });
+      const ordProof = `authpay_sb6_proof_${crypto.randomBytes(6).toString('hex')}`;
+      await insertConfirmingOrder(ordProof, gProof);
+      let proofLookups = 0;
+      const proofRes = await authServiceMod.createAuthenticitySubmission(db, {
+        user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
+        authorizedClosets: [user.defaultCloset],
+        garmentId: gProof,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'standard',
+        useProCredit: false,
+        capturedAngles: ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((angleKey) => ({
+          angleKey,
+          imageDataUrl: makeSyntheticLiveFrame(`sb6-exp-${angleKey}`),
+          possessionProofToken: 'pop1.expired.invalid',
+        })),
+        paymentOrderId: ordProof,
+        paymentKey: `pk_${ordProof}`,
+        lookupPaymentImpl: async ({ orderId, amountKrw }) => {
+          proofLookups += 1;
+          return { ok: true, state: 'paid', providerPaymentId: `pg_${orderId}`, amountKrw };
+        },
+      });
+      assert.equal(proofLookups, 1);
+      assert.equal(proofRes.ok, false);
+      assert.equal(proofRes.status, 422);
+      assert.equal(proofRes.code, 'POSSESSION_PROOF_INVALID');
+      assert.equal(proofRes.refundPending, false);
+      assert.equal(proofRes.paymentOrderId, ordProof);
+      const proofRow = await db.prepare('SELECT status, submission_id FROM authenticity_payment_orders WHERE order_id = ?').get(ordProof);
+      assert.equal(proofRow?.status, 'paid');
+      assert.equal(proofRow?.submission_id, null);
+
+      // (1d) sweepStaleConfirmingPaymentOrders settles >10min orders, skips fresh, and caps at 20 per run.
+      const baseMs = Date.now();
+      const staleIds: string[] = [];
+      for (let i = 0; i < 22; i += 1) {
+        const ordId = `authpay_sb6_sw_${String(i).padStart(2, '0')}`;
+        staleIds.push(ordId);
+        const createdAt = new Date(baseMs - (60 - i) * 60_000).toISOString();
+        const isErased = i === 18;
+        const isDeleted = i === 19;
+        const gSw = isErased ? 0 : await seedGarment(user, { name: `SB6 Sweep ${i}`, brand: 'Celine', category: 'bag' });
+        await insertConfirmingOrder(ordId, gSw, { createdAt, erased: isErased });
+        if (isDeleted) await db.prepare('DELETE FROM garments WHERE id = ?').run(gSw);
+      }
+      const freshId = 'authpay_sb6_sw_fresh';
+      await insertConfirmingOrder(freshId, gProof, { createdAt: new Date(baseMs - 2 * 60_000).toISOString() });
+
+      const seenSweepIds: string[] = [];
+      const sweepLookup = async ({ orderId, amountKrw }: { paymentKey: string; orderId: string; amountKrw: number }) => {
+        seenSweepIds.push(orderId);
+        if (orderId === staleIds[20]) return { ok: false, state: 'cancelled' };
+        if (orderId === staleIds[21]) return { ok: false, uncertain: true, state: 'uncertain' };
+        return { ok: true, state: 'paid', providerPaymentId: `pg_${orderId}`, amountKrw };
+      };
+      const sweep1 = await authServiceMod.sweepStaleConfirmingPaymentOrders(db, {
+        nowMs: baseMs,
+        limit: 50,
+        lookupPaymentImpl: sweepLookup,
+      });
+      assert.equal(sweep1.checked, 20);
+      assert.equal(seenSweepIds.length, 20);
+      assert.equal(seenSweepIds.includes(freshId), false);
+      assert.equal((await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(staleIds[0]))?.status, 'paid');
+      assert.equal((await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(staleIds[18]))?.status, 'refund_pending');
+      assert.equal((await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(staleIds[19]))?.status, 'refund_pending');
+      assert.equal((await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(freshId))?.status, 'confirming');
+
+      const sweep2 = await authServiceMod.sweepStaleConfirmingPaymentOrders(db, {
+        nowMs: baseMs,
+        lookupPaymentImpl: sweepLookup,
+      });
+      assert.equal(sweep2.checked, 2);
+      assert.equal((await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(staleIds[20]))?.status, 'cancelled');
+      assert.equal((await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(staleIds[21]))?.status, 'confirming');
+      assert.equal((await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(freshId))?.status, 'confirming');
+
+      // (3a) Forced stale pre-lock read: competing partner_order_id commits first -> 409, no garment/credit/event write.
+      const g3a = await seedGarment(user, { name: 'SB6 Race 3a', brand: 'Gucci', category: 'bag' });
+      const angles3a = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user, g3a, k, 'authenticity_check', 'sb6-3a')
+        )
+      );
+      const sub3a = await authServiceMod.createAuthenticitySubmission(db, {
+        user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
+        authorizedClosets: [user.defaultCloset],
+        garmentId: g3a,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'standard',
+        useProCredit: true,
+        capturedAngles: angles3a,
+        fetchImpl: async () => {
+          throw new TypeError('network down');
+        },
+      });
+      assert.equal(sub3a.submission.status, 'submitted');
+      assert.equal(sub3a.submission.partnerOrderId, null);
+
+      const origPrepare = db.prepare.bind(db);
+      let injected3a = false;
+      db.prepare = ((sql: string) => {
+        const stmt = origPrepare(sql);
+        if (!injected3a && sql.includes('FROM authenticity_submissions') && sql.includes('submission_uid = ?')) {
+          return {
+            ...stmt,
+            async get(...params: unknown[]) {
+              const staleRow = await stmt.get(...params);
+              if (staleRow && !injected3a) {
+                injected3a = true;
+                await origPrepare("UPDATE authenticity_submissions SET partner_order_id = 'lg_sb6_winner' WHERE id = ?").run(sub3a.submission.id);
+              }
+              return staleRow;
+            },
+          };
+        }
+        return stmt;
+      }) as typeof db.prepare;
+      let race3aRes;
+      try {
+        race3aRes = await authServiceMod.applyAuthenticityVerdict(db, {
+          partnerId: 'legitgrails',
+          externalOrderId: 'lg_sb6_loser',
+          externalReferenceId: sub3a.submission.submissionUid,
+          verdict: 'inconclusive',
+          webhookEvent: {
+            eventKey: 'legitgrails:evt_sb6_3a_loser',
+            partnerId: 'legitgrails',
+            externalOrderId: 'lg_sb6_loser',
+            verdict: 'inconclusive',
+          },
+        });
+      } finally {
+        db.prepare = origPrepare;
+      }
+      assert.equal(injected3a, true);
+      assert.equal(race3aRes.ok, false);
+      assert.equal(race3aRes.status, 409);
+      assert.equal(race3aRes.code, 'WEBHOOK_IDENTIFIER_MISMATCH');
+      assert.equal((await db.prepare('SELECT authenticity_status FROM garments WHERE id = ?').get(g3a))?.authenticity_status, 'pending');
+      assert.equal(
+        (await authServiceMod.getMonthlyAuthCreditSummary(db, { userId: user.id, subscriptionTier: 'premium' })).remaining,
+        0
+      );
+      assert.equal(
+        await db.prepare('SELECT event_key FROM authenticity_webhook_events WHERE event_key = ?').get('legitgrails:evt_sb6_3a_loser'),
+        undefined
+      );
+
+      // (3b) Forced stale pre-lock read: final verdict commits before additional_photos_needed -> ignored with zero side effects.
+      const g3b = await seedGarment(user, { name: 'SB6 Race 3b', brand: 'Gucci', category: 'bag' });
+      const co3b = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        user: { id: user.id },
+        authorizedClosets: [user.defaultCloset],
+        garmentId: g3b,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'standard',
+      });
+      const angles3b = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user, g3b, k, 'authenticity_check', 'sb6-3b')
+        )
+      );
+      const sub3b = await authServiceMod.createAuthenticitySubmission(db, {
+        user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
+        authorizedClosets: [user.defaultCloset],
+        garmentId: g3b,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'standard',
+        useProCredit: false,
+        capturedAngles: angles3b,
+        paymentOrderId: co3b.checkout!.orderId,
+        paymentKey: 'pk_sb6_3b',
+        verifyPaymentImpl: async ({ orderId, amountKrw }) => ({ ok: true, providerPaymentId: `pg_${orderId}`, amountKrw }),
+        fetchImpl: async () => new Response(JSON.stringify({ order_id: 'lg_sb6_3b' }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      });
+      let injected3b = false;
+      db.prepare = ((sql: string) => {
+        const stmt = origPrepare(sql);
+        if (!injected3b && sql.includes('FROM authenticity_submissions') && sql.includes('id = ?')) {
+          return {
+            ...stmt,
+            async get(...params: unknown[]) {
+              const staleRow = await stmt.get(...params);
+              if (staleRow && !injected3b && Number(params[0]) === sub3b.submission.id) {
+                injected3b = true;
+                await origPrepare("UPDATE authenticity_submissions SET status = 'authentic' WHERE id = ?").run(sub3b.submission.id);
+                await origPrepare("UPDATE garments SET authenticity_status = 'authentic' WHERE id = ?").run(g3b);
+              }
+              return staleRow;
+            },
+          };
+        }
+        return stmt;
+      }) as typeof db.prepare;
+      let race3bRes;
+      try {
+        race3bRes = await authServiceMod.applyAuthenticityVerdict(db, {
+          submissionId: sub3b.submission.id,
+          verdict: 'additional_photos_needed',
+          requestedAngles: ['serial_date_code'],
+          webhookEvent: {
+            eventKey: 'legitgrails:evt_sb6_3b_late_more',
+            partnerId: 'legitgrails',
+            externalOrderId: 'lg_sb6_3b',
+            verdict: 'additional_photos_needed',
+          },
+        });
+      } finally {
+        db.prepare = origPrepare;
+      }
+      assert.equal(injected3b, true);
+      assert.equal(race3bRes.ok, true);
+      assert.equal(race3bRes.alreadyFinalized, true);
+      assert.equal((await db.prepare('SELECT status FROM authenticity_submissions WHERE id = ?').get(sub3b.submission.id))?.status, 'authentic');
+      assert.equal((await db.prepare('SELECT authenticity_status FROM garments WHERE id = ?').get(g3b))?.authenticity_status, 'authentic');
+      assert.equal(
+        await db.prepare('SELECT event_key FROM authenticity_webhook_events WHERE event_key = ?').get('legitgrails:evt_sb6_3b_late_more'),
+        undefined
+      );
+
+      // (4) Final 422 failure after webhook already finalized submission as 'authentic' returns refundPending: false.
+      const g4 = await seedGarment(user, { name: 'SB6 Dispatch 422', brand: 'Dior', category: 'bag' });
+      const co4 = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        user: { id: user.id },
+        authorizedClosets: [user.defaultCloset],
+        garmentId: g4,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'standard',
+      });
+      const angles4 = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user, g4, k, 'authenticity_check', 'sb6-4')
+        )
+      );
+      const res4 = await authServiceMod.createAuthenticitySubmission(db, {
+        user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
+        authorizedClosets: [user.defaultCloset],
+        garmentId: g4,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'standard',
+        useProCredit: false,
+        capturedAngles: angles4,
+        paymentOrderId: co4.checkout!.orderId,
+        paymentKey: 'pk_sb6_4',
+        verifyPaymentImpl: async ({ orderId, amountKrw }) => ({ ok: true, providerPaymentId: `pg_${orderId}`, amountKrw }),
+        fetchImpl: async (_url, init) => {
+          const parsed = JSON.parse(String(init?.body || '{}')) as { external_reference_id?: string };
+          await authServiceMod.applyAuthenticityVerdict(db, {
+            partnerId: 'legitgrails',
+            externalReferenceId: String(parsed.external_reference_id || ''),
+            verdict: 'authentic',
+          });
+          return new Response('rejected late', { status: 422 });
+        },
+      });
+      assert.equal(res4.ok, false);
+      assert.equal(res4.refundPending, false);
+      assert.equal(res4.paymentOrderId, co4.checkout!.orderId);
+      assert.equal(
+        (await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(co4.checkout!.orderId))?.status,
+        'paid'
+      );
+    } finally {
+      if (prevLgKey === undefined) delete process.env.LEGITGRAILS_API_KEY;
+      else process.env.LEGITGRAILS_API_KEY = prevLgKey;
     }
   });
 });
