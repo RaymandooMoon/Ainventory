@@ -13,10 +13,18 @@ process.env.NODE_ENV = 'test';
 process.env.ALLOW_DEV_OTP_PREVIEW = 'true';
 process.env.POSSESSION_PROOF_SECRET = ['phase1', 'api', 'test', 'hmac', 'key'].join('-');
 
-const [{ default: express }, { createApiRouter }, dbMod] = await Promise.all([
+const [
+  { default: express },
+  { createApiRouter },
+  dbMod,
+  antiSpoofMod,
+  proofMod,
+] = await Promise.all([
   import('express'),
   import('../../server/api.js'),
   import('../../server/db.js'),
+  import('../../server/possessionAntiSpoofService.js'),
+  import('../../server/possessionProofService.js'),
 ]);
 
 const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
@@ -94,7 +102,23 @@ describe('[UPM-CLOSET-07] [UPM-CLOSET-08] Phase 1 API Integration: Proof of Phys
   before(async () => {
     const app = express();
     app.use(express.json({ limit: '5mb' }));
-    app.use('/api', createApiRouter());
+    app.use(
+      '/api',
+      createApiRouter({
+        antiSpoofChecker: async (input: {
+          divergence?: number;
+          motionDelta?: number | null;
+          motionTelemetry?: Record<string, unknown> | null;
+          expectedMotionCode?: string;
+        }) =>
+          antiSpoofMod.evaluateLiveMotionHeuristics({
+            divergence: input.divergence,
+            motionDelta: input.motionDelta,
+            motionTelemetry: input.motionTelemetry,
+            expectedMotionCode: input.expectedMotionCode,
+          }),
+      })
+    );
     await new Promise<void>((resolve) => {
       server = app.listen(0, '127.0.0.1', () => resolve());
     });
@@ -542,5 +566,309 @@ describe('[UPM-CLOSET-07] [UPM-CLOSET-08] Phase 1 API Integration: Proof of Phys
       .get(user.id);
     assert.equal(Number(afterChallenges?.cnt || 0), 0);
     assert.equal(Number(afterProgression?.cnt || 0), 0);
+  });
+
+  it('[UPM-CLOSET-07] Decision 9: returns 503 CAPTURE_CHECK_UNAVAILABLE without token, logs safely, spares try limit, and succeeds on retry', async () => {
+    const user = await registerUser('decision9-capture@example.com', 'Decision Nine');
+    await grantAiConsent(user.token);
+
+    let activeChecker: (input: {
+      frameA: { mime: string; buffer: Buffer };
+      frameB: { mime: string; buffer: Buffer };
+      purpose?: string;
+      motionDelta?: number | null;
+      motionTelemetry?: Record<string, unknown> | null;
+      divergence?: number;
+      expectedMotionCode?: string;
+      db?: unknown;
+      userId?: number | string | null;
+    }) => Promise<Record<string, unknown>> = antiSpoofMod.createGeminiAntiSpoofChecker({
+      env: { NODE_ENV: 'production' },
+    });
+
+    const d9App = express();
+    d9App.use(express.json({ limit: '5mb' }));
+    d9App.use(
+      '/api',
+      createApiRouter({
+        antiSpoofChecker: async (input: {
+          frameA: { mime: string; buffer: Buffer };
+          frameB: { mime: string; buffer: Buffer };
+          purpose?: string;
+          motionDelta?: number | null;
+          motionTelemetry?: Record<string, unknown> | null;
+          divergence?: number;
+          expectedMotionCode?: string;
+          db?: unknown;
+          userId?: number | string | null;
+        }) => activeChecker(input),
+      })
+    );
+    const d9Server = d9App.listen(0, '127.0.0.1');
+    if (!d9Server.listening) {
+      await new Promise<void>((resolve) => d9Server.once('listening', () => resolve()));
+    }
+    const d9BaseUrl = `http://127.0.0.1:${(d9Server.address() as AddressInfo).port}`;
+
+    const frameSnippet = LIVE_FRAME_A.slice(-48);
+    const warnLines: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnLines.push(args.map((a) => String(a)).join(' '));
+    };
+
+    try {
+      const sessRes = await fetch(`${d9BaseUrl}/api/capture-proof/sessions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+        body: JSON.stringify({ purpose: 'closet_register' }),
+      });
+      assert.equal(sessRes.status, 201);
+      const sess = (await sessRes.json()) as { challengeId: string };
+
+      const sendVerify = (challengeId = sess.challengeId, frameA = LIVE_FRAME_A, frameB = LIVE_FRAME_B) =>
+        fetch(`${d9BaseUrl}/api/capture-proof/verify`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+          body: JSON.stringify({
+            challengeId,
+            frameADataUrl: frameA,
+            frameBDataUrl: frameB,
+            cameraMeta: { deviceLabel: 'Rear Camera', liveStream: true },
+            motionDelta: 0.35,
+          }),
+        });
+
+      const fakeEnv = { NODE_ENV: 'production', GEMINI_API_KEY: 'test-capture-check-key' };
+      const failureCases: Array<{
+        name: string;
+        checker: typeof activeChecker;
+      }> = [
+        {
+          name: 'no key',
+          checker: antiSpoofMod.createGeminiAntiSpoofChecker({ env: { NODE_ENV: 'production' } }),
+        },
+        {
+          name: 'http error',
+          checker: antiSpoofMod.createGeminiAntiSpoofChecker({
+            env: fakeEnv,
+            fetchImpl: async () => new Response(`bad-${frameSnippet}`, { status: 503 }),
+          }),
+        },
+        {
+          name: 'thrown error',
+          checker: antiSpoofMod.createGeminiAntiSpoofChecker({
+            env: fakeEnv,
+            fetchImpl: async () => {
+              throw new Error(`network fail ${frameSnippet} ${user.email}`);
+            },
+          }),
+        },
+        {
+          name: 'timeout',
+          checker: antiSpoofMod.createGeminiAntiSpoofChecker({
+            env: fakeEnv,
+            fetchImpl: async () => {
+              throw new DOMException('Request timed out', 'TimeoutError');
+            },
+          }),
+        },
+        {
+          name: 'bad JSON body',
+          checker: antiSpoofMod.createGeminiAntiSpoofChecker({
+            env: fakeEnv,
+            fetchImpl: async () =>
+              new Response('{not-json', { status: 200, headers: { 'Content-Type': 'application/json' } }),
+          }),
+        },
+        {
+          name: 'unreadable verdict text',
+          checker: antiSpoofMod.createGeminiAntiSpoofChecker({
+            env: fakeEnv,
+            fetchImpl: async () =>
+              new Response(
+                JSON.stringify({ candidates: [{ content: { parts: [{ text: 'not json' }] } }] }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } }
+              ),
+          }),
+        },
+        {
+          name: 'missing boolean isSpoof',
+          checker: antiSpoofMod.createGeminiAntiSpoofChecker({
+            env: fakeEnv,
+            fetchImpl: async () =>
+              new Response(
+                JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"reason":"ok"}' }] } }] }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } }
+              ),
+          }),
+        },
+      ];
+
+      for (const tc of failureCases) {
+        warnLines.length = 0;
+        activeChecker = tc.checker;
+        const res = await sendVerify();
+        assert.equal(res.status, 503, tc.name);
+        const body = (await res.json()) as {
+          ok: boolean;
+          code?: string;
+          error?: string;
+          errorEn?: string;
+          captureProofToken?: string;
+        };
+        assert.equal(body.ok, false, tc.name);
+        assert.equal(body.code, proofMod.CAPTURE_CHECK_UNAVAILABLE_CODE, tc.name);
+        assert.equal(body.error, proofMod.CAPTURE_CHECK_UNAVAILABLE_ERROR_KO, tc.name);
+        assert.equal(body.errorEn, proofMod.CAPTURE_CHECK_UNAVAILABLE_ERROR_EN, tc.name);
+        assert.equal(body.captureProofToken, undefined, tc.name);
+        assert.ok(warnLines.length >= 1, `${tc.name} must log that the check did not run`);
+        const combinedLogs = warnLines.join(' ');
+        assert.equal(combinedLogs.includes(frameSnippet), false, `${tc.name} must not log picture data`);
+        assert.equal(combinedLogs.includes(user.email), false, `${tc.name} must not log email`);
+        assert.equal(combinedLogs.includes(user.defaultCloset), false, `${tc.name} must not log closet`);
+        assert.equal(combinedLogs.includes(sess.challengeId), false, `${tc.name} must not log session id`);
+        assert.equal(combinedLogs.includes(`user=${user.id}`), false, `${tc.name} must not log user id`);
+        const row = (await db
+          .prepare('SELECT status FROM capture_proof_challenges WHERE challenge_id = ?')
+          .get(sess.challengeId)) as { status: string };
+        assert.equal(row.status, 'issued', `${tc.name} must keep session usable for retry`);
+      }
+
+      // Retry with the exact same challenge and frames succeeds once checker recovers.
+      activeChecker = antiSpoofMod.createGeminiAntiSpoofChecker({
+        env: fakeEnv,
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      {
+                        text: JSON.stringify({
+                          isSpoof: false,
+                          reason: 'ok',
+                          confidence: 95,
+                          signals: [],
+                        }),
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          ),
+      });
+      const okRes = await sendVerify();
+      assert.equal(okRes.status, 200);
+      const okBody = (await okRes.json()) as { ok: boolean; captureProofToken?: string };
+      assert.equal(okBody.ok, true);
+      assert.ok(okBody.captureProofToken?.startsWith('pop1.'));
+
+      // Expired session returns 410 CHALLENGE_EXPIRED so the client can start a new session.
+      const expChallenge = await proofMod.issueCaptureChallenge(db, {
+        userId: user.id,
+        purpose: 'closet_register',
+      });
+      await db
+        .prepare("UPDATE capture_proof_challenges SET expires_at = '2020-01-01T00:00:00.000Z' WHERE challenge_id = ?")
+        .run(expChallenge.challengeId);
+      const expRes = await sendVerify(expChallenge.challengeId);
+      assert.equal(expRes.status, 410);
+      assert.equal(((await expRes.json()) as { code?: string }).code, 'CHALLENGE_EXPIRED');
+
+      // 503 CAPTURE_CHECK_UNAVAILABLE attempts do not consume the member's 25-try limit.
+      const limitChallenge = await proofMod.issueCaptureChallenge(db, {
+        userId: user.id,
+        purpose: 'closet_register',
+      });
+      // 2 counted attempts already happened above (okRes = 200, expRes = 410); send 22 more counted invalid requests (= 24 total).
+      for (let i = 0; i < 22; i += 1) {
+        const badFrameRes = await sendVerify(limitChallenge.challengeId, 'bad', 'bad');
+        assert.equal(badFrameRes.status, 400);
+      }
+      activeChecker = antiSpoofMod.createGeminiAntiSpoofChecker({ env: { NODE_ENV: 'production' } });
+      for (let i = 0; i < 26; i += 1) {
+        const unavailRes = await sendVerify(limitChallenge.challengeId);
+        assert.equal(unavailRes.status, 503);
+      }
+      activeChecker = async (input) =>
+        antiSpoofMod.evaluateLiveMotionHeuristics({
+          divergence: input.divergence,
+          motionDelta: input.motionDelta,
+          motionTelemetry: input.motionTelemetry,
+          expectedMotionCode: input.expectedMotionCode,
+        });
+      const attempt25 = await sendVerify(limitChallenge.challengeId);
+      assert.equal(attempt25.status, 200);
+      const attempt26 = await sendVerify(limitChallenge.challengeId);
+      assert.equal(attempt26.status, 429);
+
+      // Failed checks give the try back, yet calls that may reach the paid model stay limited.
+      const caller = await registerUser('decision9-calls@example.com', 'Decision Nine Calls');
+      await grantAiConsent(caller.token);
+      const callerChallenge = await proofMod.issueCaptureChallenge(db, {
+        userId: caller.id,
+        purpose: 'closet_register',
+      });
+      const sendAsCaller = () =>
+        fetch(`${d9BaseUrl}/api/capture-proof/verify`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${caller.token}` },
+          body: JSON.stringify({
+            challengeId: callerChallenge.challengeId,
+            frameADataUrl: LIVE_FRAME_A,
+            frameBDataUrl: LIVE_FRAME_B,
+            cameraMeta: { deviceLabel: 'Rear Camera', liveStream: true },
+            motionDelta: 0.35,
+          }),
+        });
+      let calls = 0;
+      let bothRunning: () => void = () => {};
+      let letGo: () => void = () => {};
+      const running = new Promise<void>((resolve) => {
+        bothRunning = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        letGo = resolve;
+      });
+      activeChecker = async () => {
+        calls += 1;
+        if (calls === 2) bothRunning();
+        await gate;
+        return { unavailable: true };
+      };
+      const firstTwo = [sendAsCaller(), sendAsCaller()];
+      await running;
+      assert.equal((await sendAsCaller()).status, 429);
+      assert.equal(calls, 2);
+      letGo();
+      for (const res of await Promise.all(firstTwo)) assert.equal(res.status, 503);
+      for (let i = calls; i < 40; i += 1) assert.equal((await sendAsCaller()).status, 503);
+      const overLimit = await sendAsCaller();
+      assert.equal(overLimit.status, 429);
+      assert.ok(Number(((await overLimit.json()) as { retryAfterSec?: number }).retryAfterSec) > 0);
+      assert.equal(calls, 40);
+
+      // A token counts only for the picture its session was verified with.
+      const okToken = String(okBody.captureProofToken);
+      await db
+        .prepare('UPDATE capture_proof_challenges SET image_sha256 = ? WHERE challenge_id = ?')
+        .run('0'.repeat(64), sess.challengeId);
+      for (const consume of [false, true]) {
+        const swapped = await proofMod.verifyAndConsumePossessionProof(db, {
+          token: okToken,
+          userId: user.id,
+          consume,
+        });
+        assert.equal(swapped.ok, false);
+        assert.equal(swapped.status, 409);
+      }
+    } finally {
+      console.warn = origWarn;
+      await new Promise<void>((resolve) => d9Server.close(() => resolve()));
+    }
   });
 });
