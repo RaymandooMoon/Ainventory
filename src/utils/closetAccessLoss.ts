@@ -15,6 +15,8 @@ export const CLOSET_SCOPED_CACHE_PREFIXES = [
   '/weather-styling',
 ] as const;
 
+export const CLOSET_MIXED_CACHE_PREFIXES = ['/closets'] as const;
+
 export const CLOSET_ACCESS_LOST_STORAGE_PREFIX = 'ainventory_active_real_closet_u';
 
 /**
@@ -73,11 +75,22 @@ function splitClosetScopedCacheKey(cacheKey: string): string | null {
   return cacheKey.slice(qIdx + 1).split('#')[0];
 }
 
+function isMixedOnlyClosetCacheKey(cacheKey: string): boolean {
+  if (typeof cacheKey !== 'string' || !cacheKey) return false;
+  if (cacheKey.startsWith('demo:') || cacheKey === '__dead_letter_mutations__') {
+    return false;
+  }
+  const pathname = cacheKey.split('?')[0].split('#')[0];
+  return CLOSET_MIXED_CACHE_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+}
+
 /**
  * Returns true when an IndexedDB cache key belongs to a non-demo closet-scoped route.
  */
 export function isClosetScopedCacheKey(cacheKey: string): boolean {
-  return splitClosetScopedCacheKey(cacheKey) !== null;
+  return splitClosetScopedCacheKey(cacheKey) !== null || isMixedOnlyClosetCacheKey(cacheKey);
 }
 
 /**
@@ -95,10 +108,11 @@ export function extractClosetKeyFromCacheKey(cacheKey: string): string {
 }
 
 /**
- * Returns true for non-demo closet-scoped cache rows that mix closets (`closet=all`
- * or repeated `closet` params) or omit a single `closet` param (such as detail rows).
+ * Returns true for non-demo closet-scoped cache rows that mix closets (`closet=all`,
+ * repeated `closet` params, or `/closets`) or omit a single `closet` param (such as detail rows).
  */
 export function isMixedOrUnscopedClosetCacheKey(cacheKey: string): boolean {
+  if (isMixedOnlyClosetCacheKey(cacheKey)) return true;
   const query = splitClosetScopedCacheKey(cacheKey);
   if (query === null) return false;
   if (!query) return true;

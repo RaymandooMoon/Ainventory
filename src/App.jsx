@@ -112,8 +112,10 @@ import {
 } from './utils/nativeBridge.ts';
 import {
   closetAccessGeneration,
+  filterDeniedClosets,
   purgeDeniedClosetOfflineCache,
   purgeLostClosetsOfflineCache,
+  setOfflineDefaultClosetKey,
   subscribeOfflineSync,
 } from './utils/offlineSync.ts';
 import {
@@ -452,6 +454,7 @@ export default function App() {
   const accessLossHandledClosetRef = useRef('');
   const lastRecoveryTargetClosetRef = useRef('');
   const lastVisibilityOverviewAtRef = useRef(0);
+  const staleOverviewRetryGenRef = useRef(-1);
 
   const [garments, setGarments] = useState(() => getPrefetchedSampleGarments() || []);
   const [wishlistGarments, setWishlistGarments] = useState([]);
@@ -1168,6 +1171,14 @@ export default function App() {
     user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
   );
 
+  const requestFreshClosetsOverviewOnce = useCallback(() => {
+    const currentGen = closetAccessGeneration.get();
+    if (staleOverviewRetryGenRef.current === currentGen) return false;
+    staleOverviewRetryGenRef.current = currentGen;
+    setRefreshKey((k) => k + 1);
+    return true;
+  }, []);
+
   const purgeLostClosetsFromOverview = useCallback(
     (overview, extraKnownKeys, expectedGeneration) => {
       if (
@@ -1205,7 +1216,7 @@ export default function App() {
         { expectedGeneration }
       );
       return {
-        realClosets: overview.realClosets,
+        realClosets: filterDeniedClosets(overview.realClosets),
         wishlistCloset: nextWishlist,
       };
     },
@@ -1214,6 +1225,7 @@ export default function App() {
 
   useEffect(() => {
     if (!authReady || !isAuthenticatedMember) {
+      setOfflineDefaultClosetKey(null);
       setClosetsOverview({
         realClosets: [],
         wishlistCloset: {
@@ -1234,6 +1246,7 @@ export default function App() {
     let cancelled = false;
     const expectedUserId = user.id;
     const expectedGeneration = closetAccessGeneration.get();
+    setOfflineDefaultClosetKey(user.defaultCloset);
     apiFetch('/closets')
       .then(
         /** @param {{ realClosets?: any[], wishlistCloset?: any, _fromOfflineCache?: boolean }} res */
@@ -1241,20 +1254,26 @@ export default function App() {
           if (cancelled || activeUserRef.current?.id !== expectedUserId) return;
           if (!closetAccessGeneration.isSame(expectedGeneration)) return;
           const realClosets = Array.isArray(res?.realClosets) ? res.realClosets : [];
-          const overview = {
-            realClosets,
-            wishlistCloset: res?.wishlistCloset ?? {
-              id: 0,
-              closetKey: null,
-              closetType: 'wishlist',
-              name: '사고 싶은 옷',
-              isPrivate: true,
-              itemCount: 0,
-              totalPrice: 0,
-            },
+          const fallbackWishlist = res?.wishlistCloset ?? {
+            id: 0,
+            closetKey: null,
+            closetType: 'wishlist',
+            name: '사고 싶은 옷',
+            isPrivate: true,
+            itemCount: 0,
+            totalPrice: 0,
+          };
+          let overview = {
+            realClosets: filterDeniedClosets(realClosets),
+            wishlistCloset: fallbackWishlist,
           };
           if (!isEffectivelyOffline() && !res?._fromOfflineCache && realClosets.length > 0) {
-            purgeLostClosetsFromOverview(res, [activeRealClosetKeyRef.current], expectedGeneration);
+            const refreshed = purgeLostClosetsFromOverview(res, [activeRealClosetKeyRef.current], expectedGeneration);
+            if (!refreshed) return;
+            overview = {
+              realClosets: refreshed.realClosets,
+              wishlistCloset: res?.wishlistCloset ?? fallbackWishlist,
+            };
           }
           setClosetsOverview(overview);
           setActiveRealClosetKey((prev) => {
@@ -1301,6 +1320,7 @@ export default function App() {
     accessLossHandledClosetRef.current = '';
     lastRecoveryTargetClosetRef.current = '';
     lastVisibilityOverviewAtRef.current = 0;
+    staleOverviewRetryGenRef.current = -1;
   }, [user?.id]);
 
   const handleSharedClosetAccessLost = useCallback(
@@ -3205,16 +3225,23 @@ export default function App() {
 
   const handleClosetsOverviewUpdated = useCallback(
     (nextOverview, switchToClosetKey, expectedGeneration) => {
-      if (nextOverview?.realClosets) {
-        const refreshed = purgeLostClosetsFromOverview(nextOverview, [], expectedGeneration);
-        setClosetsOverview(
-          refreshed || {
-            realClosets: nextOverview.realClosets,
-            wishlistCloset: nextOverview.wishlistCloset || closetsOverview.wishlistCloset,
-          }
-        );
+      if (
+        typeof expectedGeneration === 'number' &&
+        !closetAccessGeneration.isSame(expectedGeneration)
+      ) {
+        requestFreshClosetsOverviewOnce();
+        return;
       }
-      if (switchToClosetKey) {
+      let refreshed = null;
+      if (nextOverview?.realClosets) {
+        refreshed = purgeLostClosetsFromOverview(nextOverview, [], expectedGeneration);
+        if (!refreshed) return;
+        setClosetsOverview(refreshed);
+      }
+      const canSwitch =
+        switchToClosetKey &&
+        (!refreshed || refreshed.realClosets.some((c) => c.closetKey === switchToClosetKey));
+      if (canSwitch) {
         accessLossHandledClosetRef.current = '';
         lastRecoveryTargetClosetRef.current = '';
         activeRealClosetKeyRef.current = switchToClosetKey;
@@ -3224,24 +3251,31 @@ export default function App() {
       }
       setRefreshKey((k) => k + 1);
     },
-    [closetsOverview.wishlistCloset, purgeLostClosetsFromOverview, user?.id]
+    [purgeLostClosetsFromOverview, requestFreshClosetsOverviewOnce, user?.id]
   );
 
   const handleInviteAccepted = useCallback(
     (res, expectedGeneration) => {
+      if (
+        typeof expectedGeneration === 'number' &&
+        !closetAccessGeneration.isSame(expectedGeneration)
+      ) {
+        requestFreshClosetsOverviewOnce();
+        return;
+      }
+      let refreshed = null;
+      if (res?.realClosets) {
+        refreshed = purgeLostClosetsFromOverview(res, [], expectedGeneration);
+        if (!refreshed) return;
+        setClosetsOverview(refreshed);
+      }
       clearPendingInviteToken();
       setPendingInviteToken(null);
-      if (res?.realClosets) {
-        const refreshed = purgeLostClosetsFromOverview(res, [], expectedGeneration);
-        setClosetsOverview(
-          refreshed || {
-            realClosets: res.realClosets,
-            wishlistCloset: res.wishlistCloset || closetsOverview.wishlistCloset,
-          }
-        );
-      }
       const nextKey = res?.closet?.closetKey;
-      if (nextKey) {
+      const canSwitch =
+        nextKey &&
+        (!refreshed || refreshed.realClosets.some((c) => c.closetKey === nextKey));
+      if (canSwitch) {
         accessLossHandledClosetRef.current = '';
         lastRecoveryTargetClosetRef.current = '';
         activeRealClosetKeyRef.current = nextKey;
@@ -3267,10 +3301,10 @@ export default function App() {
     },
     [
       appBasePath,
-      closetsOverview.wishlistCloset,
       isEmbedMode,
       lang,
       purgeLostClosetsFromOverview,
+      requestFreshClosetsOverviewOnce,
       showToast,
       user?.id,
     ]

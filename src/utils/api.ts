@@ -27,6 +27,7 @@ import {
   waitForOfflineSyncSettled,
   writeCachedResponse,
 } from './offlineSync.ts';
+import { isClosetScopedCacheKey } from './closetAccessLoss.ts';
 import { resolveApiRuntimeConfig } from './apiRuntimeConfig.ts';
 import {
   isAiConsentRequiredError,
@@ -1136,7 +1137,22 @@ async function sendApiRequest<T = Record<string, unknown>>(
         if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
           throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
         }
-        writeCachedResponse(cacheKey, data, getCacheWriteOptions).catch(() => {});
+        let refusedByClosetAccess = false;
+        const cacheWrite = writeCachedResponse(cacheKey, data, {
+          ...getCacheWriteOptions,
+          onClosetAccessRefused: () => {
+            refusedByClosetAccess = true;
+          },
+        }).catch(() => {});
+        // Only closet answers wait for the store's word; every other screen goes on at once.
+        if (isClosetScopedCacheKey(cacheKey)) await cacheWrite;
+        if (refusedByClosetAccess) {
+          throw new ApiError('이 공유 옷장을 더 볼 수 없어요.', {
+            status: 403,
+            data: { code: 'CLOSET_ACCESS_REVOKED' },
+            isBackendUnavailable: false,
+          });
+        }
       }
       return coerceApiPayload<T>(data);
     } catch (err) {
