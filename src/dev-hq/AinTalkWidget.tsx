@@ -2,15 +2,18 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ShieldCheck } from 'lucide-react';
 import type { A2uiAgentToRendererMessage } from '../a2ui/index.ts';
 import type { A2uiActionEvent } from '../a2ui/AtelierCatalog.tsx';
-import { AIN_TALK_MAX_LENGTH, ainTalkLengthError } from '../shared/ainTalkLength.js';
+import { ainTalkLengthError } from '../shared/ainTalkLength.js';
 import {
   clearSentDraft,
   getRoomDraft,
+  isLatestFileChoice,
+  startFileChoice,
   supportsApprovalEmail,
   updateRoomDraft,
   type RoomDraft,
   type RoomDrafts,
 } from './ainTalkComposer.ts';
+import { AinTalkComposerRow } from './AinTalkComposerRow.tsx';
 import { AinTalkMessageFeed } from './AinTalkMessageFeed.tsx';
 import {
   dispatchAinTalkA2uiAction,
@@ -20,7 +23,6 @@ import {
 import {
   AIN_TALK_ROOMS,
   LAST_READ_STORAGE_KEY,
-  QUICK_MENTIONS,
   buildAinTalkMessagesByRoom,
   countUnreadMessages,
   formatUnreadBadge,
@@ -73,16 +75,17 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   );
   const [drafts, setDrafts] = useState<RoomDrafts>({});
   const roomDraft = getRoomDraft(drafts, activeRoomId);
-  const { text: draft, attachment: pendingAttachment } = roomDraft;
-  const lengthError = ainTalkLengthError(draft, locale);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [sending, setSending] = useState(false);
+  const [streamingRoomId, setStreamingRoomId] = useState<AinTalkRoomId | null>(null);
   const [streamingText, setStreamingText] = useState('');
   const [streamingA2ui, setStreamingA2ui] = useState<A2uiAgentToRendererMessage[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [requestApprovalEmail, setRequestApprovalEmail] = useState<boolean>(true);
   const [approvalNotice, setApprovalNotice] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // One file choice per room: a newer choice or a cancel makes an older, slower read worthless.
+  const fileChoiceRef = useRef<Partial<Record<AinTalkRoomId, number>>>({});
+  const [readingFile, setReadingFile] = useState<Partial<Record<AinTalkRoomId, boolean>>>({});
   const [sheetHeightVh, setSheetHeightVh] = useState<number>(68);
   const [isSheetDragging, setIsSheetDragging] = useState<boolean>(false);
   const sheetDragRef = useRef<{
@@ -107,6 +110,13 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
     setServerReadOk(false);
     setReadError(false);
   }, [normalizedApiBase, chairmanToken]);
+
+  useEffect(() => {
+    if (chairmanAuthenticated) return;
+    streamAbortRef.current?.abort();
+    setStreamingText('');
+    setStreamingA2ui([]);
+  }, [chairmanAuthenticated]);
 
   const loadMessages = useCallback(async () => {
     const scope = fetchScopeRef.current;
@@ -249,6 +259,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
 
       setSending(true);
       setErrorMsg(null);
+      setStreamingRoomId(activeRoomId);
       setStreamingText('');
       setStreamingA2ui([]);
 
@@ -264,8 +275,12 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
           chairmanToken,
           apiBasePath: normalizedApiBase,
           signal: controller.signal,
-          onTextDelta: (acc) => setStreamingText(acc),
-          onA2uiMessage: (msg) => setStreamingA2ui((prev) => [...prev, msg]),
+          onTextDelta: (acc) => {
+            if (!controller.signal.aborted) setStreamingText(acc);
+          },
+          onA2uiMessage: (msg) => {
+            if (!controller.signal.aborted) setStreamingA2ui((prev) => [...prev, msg]);
+          },
         });
 
         if (controller.signal.aborted) return;
@@ -467,13 +482,14 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
     markRoomRead(room.id);
   };
 
-  const handleSelectAttachment = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const handleSelectAttachment = async (file: File) => {
     setErrorMsg(null);
     const scope = fetchScopeRef.current;
+    const choice = startFileChoice(fileChoiceRef.current, activeRoomId);
+    setReadingFile((prev) => ({ ...prev, [activeRoomId]: true }));
     const result = await readAinTalkAttachmentFile(file, isKo);
+    if (!isLatestFileChoice(fileChoiceRef.current, activeRoomId, choice)) return;
+    setReadingFile((prev) => ({ ...prev, [activeRoomId]: false }));
     if (scope !== fetchScopeRef.current) return;
     if (!result.ok) {
       setErrorMsg(result.error);
@@ -482,9 +498,10 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
     setDrafts((prev) => updateRoomDraft(prev, activeRoomId, { attachment: result.attachment }));
   };
 
-  const handleSend = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await submitMessageText(roomDraft);
+  const handleRemoveAttachment = () => {
+    startFileChoice(fileChoiceRef.current, activeRoomId);
+    setReadingFile((prev) => ({ ...prev, [activeRoomId]: false }));
+    setDrafts((prev) => updateRoomDraft(prev, activeRoomId, { attachment: null }));
   };
 
   const isFullExpanded = sheetHeightVh >= 92;
@@ -658,8 +675,9 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
             locale={locale}
             skin={skin}
             sending={sending}
-            streamingText={streamingText}
-            streamingA2ui={streamingA2ui}
+            streamingHere={sending && streamingRoomId === activeRoomId}
+            streamingText={streamingRoomId === activeRoomId ? streamingText : ''}
+            streamingA2ui={streamingRoomId === activeRoomId ? streamingA2ui : []}
             feedEndRef={feedEndRef}
             onFocusActor={onFocusActor}
             onA2uiAction={handleA2uiAction}
@@ -671,117 +689,23 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
             </div>
           )}
 
-          {mentionOpen && chairmanAuthenticated && (
-            <div className="devhq-aintalk-mentions">
-              {QUICK_MENTIONS.map((nick) => (
-                <button
-                  key={nick}
-                  type="button"
-                  className="devhq-aintalk-mention-pill"
-                  onClick={() => {
-                    const text = `${draft ? `${draft} ` : ''}@${nick} `;
-                    setDrafts((prev) => updateRoomDraft(prev, activeRoomId, { text }));
-                    setMentionOpen(false);
-                  }}
-                >
-                  @{nick}
-                </button>
-              ))}
-            </div>
-          )}
-
           {chairmanAuthenticated ? (
-            <>
-              <div className="devhq-aintalk-approval-row">
-                {emailAvailable && (
-                  <label className="devhq-aintalk-approval-toggle">
-                    <input
-                      type="checkbox"
-                      checked={requestApprovalEmail}
-                      onChange={(e) => setRequestApprovalEmail(e.target.checked)}
-                    />
-                    <span>
-                      {isKo ? '전송 시 1클릭 개발 승인 이메일 받기' : 'Send 1-click dev approval email'}
-                    </span>
-                  </label>
-                )}
-                <span>{draft.length} / {AIN_TALK_MAX_LENGTH}</span>
-                {approvalNotice && (
-                  <span className="devhq-aintalk-approval-notice">{approvalNotice}</span>
-                )}
-              </div>
-              {lengthError && <div className="devhq-aintalk-error" role="alert">{lengthError}</div>}
-              {pendingAttachment && (
-                <div className="devhq-aintalk-attach-preview">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    {pendingAttachment.url.startsWith('data:image/') && (
-                      <img
-                        src={pendingAttachment.url}
-                        alt={pendingAttachment.name}
-                        className="devhq-aintalk-attach-thumb"
-                      />
-                    )}
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      📎 {pendingAttachment.name}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="devhq-aintalk-close-btn"
-                    style={{ width: 22, height: 22, fontSize: 11 }}
-                    aria-label={isKo ? '첨부 취소' : 'Remove attachment'}
-                    onClick={() => setDrafts((prev) => updateRoomDraft(prev, activeRoomId, { attachment: null }))}
-                  >
-                    ✕
-                  </button>
-                </div>
-              )}
-              <form className="devhq-aintalk-composer" onSubmit={handleSend}>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*,.pdf,.txt,.md,.json,.csv"
-                  style={{ display: 'none' }}
-                  onChange={(e) => void handleSelectAttachment(e)}
-                />
-                <button
-                  type="button"
-                  className="devhq-aintalk-mention-btn"
-                  data-devhq-aintalk-attach-btn="true"
-                  aria-label={isKo ? '이미지 · 파일 첨부' : 'Attach image or file'}
-                  title={isKo ? '이미지 · 파일 첨부' : 'Attach image or file'}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  📎
-                </button>
-                <button
-                  type="button"
-                  className="devhq-aintalk-mention-btn"
-                  aria-label={isKo ? '직원 멘션' : 'Mention staff'}
-                  onClick={() => setMentionOpen((prev) => !prev)}
-                >
-                  @
-                </button>
-                <input
-                  type="text"
-                  className="devhq-aintalk-input"
-                  value={draft}
-                  onChange={(e) => {
-                    const text = e.target.value;
-                    setDrafts((prev) => updateRoomDraft(prev, activeRoomId, { text }));
-                  }}
-                  placeholder={isKo ? '의장님 메시지를 입력하세요...' : 'Message the team...'}
-                  aria-invalid={Boolean(lengthError)}
-                />
-                <button
-                  type="submit"
-                  className="devhq-aintalk-send-btn"
-                  disabled={sending || Boolean(lengthError) || (!draft.trim() && !pendingAttachment)}
-                >
-                  {isKo ? '전송' : 'Send'}
-                </button>
-              </form>
-            </>
+            <AinTalkComposerRow
+              locale={locale}
+              draft={roomDraft}
+              sending={sending}
+              readingFile={Boolean(readingFile[activeRoomId])}
+              emailAvailable={emailAvailable}
+              requestApprovalEmail={requestApprovalEmail}
+              approvalNotice={approvalNotice}
+              mentionOpen={mentionOpen}
+              onMentionOpenChange={setMentionOpen}
+              onRequestApprovalEmailChange={setRequestApprovalEmail}
+              onTextChange={(text) => setDrafts((prev) => updateRoomDraft(prev, activeRoomId, { text }))}
+              onSelectFile={(file) => void handleSelectAttachment(file)}
+              onRemoveAttachment={handleRemoveAttachment}
+              onSend={() => void submitMessageText(roomDraft)}
+            />
           ) : (
             <div className="devhq-aintalk-readonly">
               <span>

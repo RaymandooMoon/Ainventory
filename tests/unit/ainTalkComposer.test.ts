@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import {
   clearSentDraft,
   getRoomDraft,
+  isLatestFileChoice,
+  startFileChoice,
   supportsApprovalEmail,
   updateRoomDraft,
 } from '../../src/dev-hq/ainTalkComposer.ts';
@@ -44,4 +46,16 @@ test('the message limit accepts 1000 characters and explains rejection in both l
   assert.equal(ainTalkLengthError(full, 'ko'), null);
   assert.match(ainTalkLengthError(full + '나', 'ko') ?? '', /1000자/);
   assert.match(ainTalkLengthError(full + 'a', 'en') ?? '', /1000 characters/);
+});
+
+test('a slower first file loses to a later choice or a cancel, in its own room only', () => {
+  const choices = {};
+  const slow = startFileChoice(choices, 'finance');
+  const other = startFileChoice(choices, 'all-hands');
+  const later = startFileChoice(choices, 'finance');
+  assert.equal(isLatestFileChoice(choices, 'finance', slow), false);
+  assert.equal(isLatestFileChoice(choices, 'finance', later), true);
+  assert.equal(isLatestFileChoice(choices, 'all-hands', other), true);
+  startFileChoice(choices, 'finance');
+  assert.equal(isLatestFileChoice(choices, 'finance', later), false);
 });

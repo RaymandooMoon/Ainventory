@@ -28,3 +28,14 @@ export function clearSentDraft(rooms: RoomDrafts, room: AinTalkRoomId, sent: Roo
 export function supportsApprovalEmail(normalizedApiBase: string): boolean {
   return normalizedApiBase === '/api/dev-hq/ain-talk';
 }
+
+type FileChoices = Partial<Record<AinTalkRoomId, number>>;
+
+/** Every choice or cancel in a room takes the next number. */
+export function startFileChoice(choices: FileChoices, room: AinTalkRoomId): number {
+  return (choices[room] = (choices[room] ?? 0) + 1);
+}
+
+export function isLatestFileChoice(choices: FileChoices, room: AinTalkRoomId, choice: number): boolean {
+  return choices[room] === choice;
+}
