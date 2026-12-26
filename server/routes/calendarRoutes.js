@@ -21,6 +21,7 @@ import {
   isFutureWornDisallowed,
   isValidIsoCalendarDate,
 } from '../../src/shared/calendarDateRules.js';
+import { isActiveClosetGarment } from '../../src/shared/garmentStatus.js';
 import {
   dedupePositiveIntIds,
   reconcileCalendarMutationStatsInTx,
@@ -155,20 +156,74 @@ export function registerCalendarRoutes(router, deps) {
     return { ok: true, id: n };
   }
 
-  async function loadGarmentOwnersByIds(conn, ids) {
+  const GARMENT_INACTIVE_ERROR_KO =
+    '기부하거나 정리한 옷은 새 착용으로 기록할 수 없어요. 지금 옷장에 있는 옷을 골라 주세요.';
+  const GARMENT_INACTIVE_ERROR_EN =
+    'Clothes you donated, sold or archived cannot be logged as a new wear. Choose pieces that are in your closet now.';
+
+  // Earliest calendar day anywhere on Earth (UTC-12), so nobody's today is treated as past.
+  function getEarliestLocalToday(nowMs = Date.now()) {
+    return new Date(nowMs - 12 * 3600 * 1000).toISOString().slice(0, 10);
+  }
+
+  /**
+   * @param {any} conn
+   * @param {number[]} ids
+   * @param {Map<number, any> | null} [statusById]
+   * @returns {Promise<Map<number, string>>}
+   */
+  async function loadGarmentOwnersByIds(conn, ids, statusById = null) {
     const ownerById = new Map();
     const chunkSize = 200;
     for (let i = 0; i < ids.length; i += chunkSize) {
       const chunk = ids.slice(i, i + chunkSize);
       const placeholders = chunk.map(() => '?').join(', ');
       const rows = await conn
-        .prepare(`SELECT id, closet_owner FROM garments WHERE id IN (${placeholders})`)
+        .prepare(`SELECT id, closet_owner, status FROM garments WHERE id IN (${placeholders})`)
         .all(...chunk);
       for (const row of rows) {
-        ownerById.set(Number(row.id), String(row.closet_owner || ''));
+        const gid = Number(row.id);
+        ownerById.set(gid, String(row.closet_owner || ''));
+        if (statusById) statusById.set(gid, row.status);
       }
     }
     return ownerById;
+  }
+
+  /**
+   * @param {number[]} ids
+   * @param {Map<number, any>} statusById
+   * @param {string} dateStr
+   * @param {Set<number>} [allowedExistingIds]
+   * @returns {{ ok: true, validIds: number[], skippedInactiveIds: number[] } | { ok: false, code: string, error: string, errorEn: string }}
+   */
+  function filterInactiveCalendarGarments(
+    ids,
+    statusById,
+    dateStr,
+    allowedExistingIds = new Set()
+  ) {
+    if (ids.length === 0 || dateStr < getEarliestLocalToday()) {
+      return { ok: true, validIds: ids, skippedInactiveIds: [] };
+    }
+    const validIds = [];
+    const skippedInactiveIds = [];
+    for (const gid of ids) {
+      if (allowedExistingIds.has(gid) || isActiveClosetGarment({ status: statusById.get(gid) })) {
+        validIds.push(gid);
+      } else {
+        skippedInactiveIds.push(gid);
+      }
+    }
+    if (skippedInactiveIds.length > 0 && validIds.length === 0) {
+      return {
+        ok: false,
+        code: 'GARMENT_INACTIVE',
+        error: GARMENT_INACTIVE_ERROR_KO,
+        errorEn: GARMENT_INACTIVE_ERROR_EN,
+      };
+    }
+    return { ok: true, validIds, skippedInactiveIds };
   }
 
   /**
@@ -356,11 +411,12 @@ export function registerCalendarRoutes(router, deps) {
 
     // Validate item_ids: refuse foreign (403) and own wishlist (400 WISHLIST) garments; drop deleted ids as today.
     resolvedIds = dedupePositiveIntIds(resolvedIds);
+    const statusById = new Map();
     if (resolvedIds.length > 0) {
       const allowedRealClosets = Array.from(
         new Set([targetCloset, ...(req.userClosetAuth?.realClosets || [])])
       ).filter((c) => !isWishlistClosetKey(c));
-      const ownerById = await loadGarmentOwnersByIds(db, resolvedIds);
+      const ownerById = await loadGarmentOwnersByIds(db, resolvedIds, statusById);
       const garmentCheck = validateAndFilterCalendarGarments(
         req,
         ownerById,
@@ -400,6 +456,17 @@ export function registerCalendarRoutes(router, deps) {
         errorEn: FUTURE_WORN_ERROR_EN,
       });
     }
+
+    const inactiveCheck = filterInactiveCalendarGarments(resolvedIds, statusById, cleanDate);
+    if (inactiveCheck.ok === false) {
+      return res.status(400).json({
+        code: inactiveCheck.code,
+        error: inactiveCheck.error,
+        errorEn: inactiveCheck.errorEn,
+      });
+    }
+    resolvedIds = inactiveCheck.validIds;
+    const skippedInactiveIds = inactiveCheck.skippedInactiveIds;
 
     const selectionCheck = evaluateCalendarEntrySelection({
       callerSentSelection: sentItemIds.length > 0 || parsedOutfitId.id !== null,
@@ -527,6 +594,7 @@ export function registerCalendarRoutes(router, deps) {
       ok: true,
       id: insertedId,
       status: resolvedStatus,
+      ...(skippedInactiveIds.length > 0 ? { skipped_inactive_ids: skippedInactiveIds } : {}),
       ...(createdLog ? { log: createdLog } : {}),
       xpAward,
     });
@@ -662,14 +730,15 @@ export function registerCalendarRoutes(router, deps) {
               : existing.outfit_id
                 ? Number(existing.outfit_id)
                 : null;
+          const prevItemIds = dedupePositiveIntIds(safeParseJsonArray(existing.item_ids, []));
           const rawNextItemIds =
-            requestedItemIds !== undefined
-              ? requestedItemIds
-              : dedupePositiveIntIds(safeParseJsonArray(existing.item_ids, []));
+            requestedItemIds !== undefined ? requestedItemIds : prevItemIds;
 
           // 고른 옷이나 코디가 지워졌으면 남은 옷이 없는 것으로 봐요. 예정과 착용 모두 같은 검사를 해요.
           let nextItemIds = rawNextItemIds;
           let hasUsableItems = rawNextItemIds.length > 0 || Boolean(nextOutfitId);
+          /** @type {number[]} */
+          let skippedInactiveIds = [];
           if (touchedItems || touchedOutfit || touchedStatus) {
             const canUseOutfitItems =
               Boolean(nextOutfitId) && !sentNonEmptyItemIds && !(touchedItems && !touchedOutfit);
@@ -689,8 +758,9 @@ export function registerCalendarRoutes(router, deps) {
             const allowedRealClosets = Array.from(
               new Set([existing.closet_owner, ...(req.userClosetAuth?.realClosets || [])])
             ).filter((c) => !isWishlistClosetKey(c));
+            const statusById = new Map();
             const ownerById = candidateIds.length
-              ? await loadGarmentOwnersByIds(conn, candidateIds)
+              ? await loadGarmentOwnersByIds(conn, candidateIds, statusById)
               : new Map();
             const garmentCheck = validateAndFilterCalendarGarments(
               req,
@@ -707,7 +777,24 @@ export function registerCalendarRoutes(router, deps) {
                 },
               };
             }
-            nextItemIds = garmentCheck.validIds;
+            const inactiveCheck = filterInactiveCalendarGarments(
+              garmentCheck.validIds,
+              statusById,
+              nextDate,
+              new Set(prevItemIds)
+            );
+            if (inactiveCheck.ok === false) {
+              return {
+                validationError: {
+                  status: 400,
+                  code: inactiveCheck.code,
+                  error: inactiveCheck.error,
+                  errorEn: inactiveCheck.errorEn,
+                },
+              };
+            }
+            nextItemIds = inactiveCheck.validIds;
+            skippedInactiveIds = inactiveCheck.skippedInactiveIds;
             hasUsableItems = nextItemIds.length > 0;
           }
 
@@ -764,7 +851,11 @@ export function registerCalendarRoutes(router, deps) {
           const rawUpdated = await conn.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
           if (!rawUpdated) return null;
           const parsedItemIds = dedupePositiveIntIds(safeParseJsonArray(rawUpdated.item_ids, []));
-          return { status: nextStatus, log: { ...rawUpdated, item_ids: parsedItemIds } };
+          return {
+            status: nextStatus,
+            log: { ...rawUpdated, item_ids: parsedItemIds },
+            skippedInactiveIds,
+          };
         }
       );
 
@@ -794,7 +885,15 @@ export function registerCalendarRoutes(router, deps) {
     }
 
     if (!txResult) return res.status(404).json({ error: '일정 기록을 찾을 수 없습니다.' });
-    res.json({ ok: true, id, status: txResult.status, log: txResult.log });
+    res.json({
+      ok: true,
+      id,
+      status: txResult.status,
+      log: txResult.log,
+      ...(txResult.skippedInactiveIds.length > 0
+        ? { skipped_inactive_ids: txResult.skippedInactiveIds }
+        : {}),
+    });
   });
 
   router.delete(

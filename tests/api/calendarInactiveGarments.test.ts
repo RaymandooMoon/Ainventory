@@ -1,0 +1,325 @@
+// API tests blocking inactive (donated, sold, archived) garments from new calendar wears.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { after, before, describe, it } from 'node:test';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-calendar-inactive-test-'));
+process.env.AINVENTORY_DB_PATH = path.join(tmpDir, 'test-calendar-inactive.db');
+process.env.FORCE_SQLJS = '1';
+process.env.NODE_ENV = 'test';
+
+const [{ default: express }, { createApiRouter }, dbMod] = await Promise.all([
+  import('express'),
+  import('../../server/api.js'),
+  import('../../server/db.js'),
+]);
+
+const TINY_PNG_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+const EXPECTED_ERROR_KO =
+  '기부하거나 정리한 옷은 새 착용으로 기록할 수 없어요. 지금 옷장에 있는 옷을 골라 주세요.';
+const EXPECTED_ERROR_EN =
+  'Clothes you donated, sold or archived cannot be logged as a new wear. Choose pieces that are in your closet now.';
+
+interface DbLike {
+  prepare: (sql: string) => {
+    get: (...params: unknown[]) => Promise<Record<string, unknown> | undefined>;
+    run: (...params: unknown[]) => Promise<{ changes: number; lastInsertRowid: number }>;
+  };
+}
+
+interface MemberCtx {
+  id: number;
+  token: string;
+  defaultCloset: string;
+}
+
+const db = dbMod.default as unknown as DbLike;
+
+describe('Calendar inactive garment guards', () => {
+  let baseUrl = '';
+  let server: ReturnType<ReturnType<typeof express>['listen']> | null = null;
+  let adminToken = '';
+  let owner!: MemberCtx;
+  let activeGarmentId = 0;
+  let donatedGarmentId = 0;
+  let soldGarmentId = 0;
+  let archivedGarmentId = 0;
+  let donatedOnlyOutfitId = 0;
+  let mixedOutfitId = 0;
+
+  // UTC today stays within [UTC-12 today, UTC+14 today], so it is always treated as today and never as future.
+  const todayStr = new Date().toISOString().slice(0, 10);
+  // Three days before UTC now is always strictly before UTC-12 today.
+  const pastDateStr = new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+
+  async function api(
+    method: string,
+    url: string,
+    token?: string,
+    body?: unknown
+  ): Promise<{ status: number; json: Record<string, unknown> }> {
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const res = await fetch(`${baseUrl}/api${url}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    return { status: res.status, json };
+  }
+
+  async function createMember(username: string): Promise<MemberCtx> {
+    const password = 'CalendarInactiveUser123!';
+    const created = await api('POST', '/admin/users', adminToken, {
+      username,
+      password,
+      displayName: username,
+      role: 'member',
+    });
+    assert.equal(created.status, 201);
+    const login = await api('POST', '/auth/login', undefined, { username, password });
+    assert.equal(login.status, 200);
+    const user = login.json.user as { id: number; defaultCloset: string };
+    return {
+      id: Number(user.id),
+      token: String(login.json.token || ''),
+      defaultCloset: user.defaultCloset,
+    };
+  }
+
+  async function createGarment(name: string): Promise<number> {
+    const res = await api('POST', '/garments', owner.token, {
+      closet_owner: owner.defaultCloset,
+      name,
+      category: 'outer',
+      subcategory: 'coat',
+      color_name: '차콜',
+      color_hex: '#2F3136',
+      image_data: TINY_PNG_DATA_URL,
+    });
+    assert.equal(res.status, 201, name);
+    return Number((res.json.garment as { id: number }).id);
+  }
+
+  async function setGarmentStatus(
+    id: number,
+    status: 'active' | 'donated' | 'sold' | 'archived'
+  ): Promise<void> {
+    const res = await api('PATCH', `/garments/${id}`, owner.token, { status });
+    assert.equal(res.status, 200, `set status=${status} for garment ${id}`);
+  }
+
+  async function insertOutfit(title: string, itemIds: number[]): Promise<number> {
+    const ins = await db
+      .prepare('INSERT INTO outfits (closet_owner, title, item_ids, wear_count) VALUES (?, ?, ?, 0)')
+      .run(owner.defaultCloset, title, JSON.stringify(itemIds));
+    return Number(ins.lastInsertRowid);
+  }
+
+  async function getWearLogRow(id: number): Promise<Record<string, unknown> | undefined> {
+    return db.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
+  }
+
+  async function getGarmentWearCount(id: number): Promise<number> {
+    const row = await db.prepare('SELECT wear_count FROM garments WHERE id = ?').get(id);
+    assert.ok(row, `garment ${id} should exist`);
+    return Number(row.wear_count || 0);
+  }
+
+  async function countWearLogs(): Promise<number> {
+    const row = await db
+      .prepare('SELECT COUNT(*) AS cnt FROM wear_logs WHERE closet_owner = ?')
+      .get(owner.defaultCloset);
+    return Number(row?.cnt || 0);
+  }
+
+  before(async () => {
+    const app = express();
+    app.disable('x-powered-by');
+    app.use('/api', createApiRouter());
+    await new Promise<void>((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        const addr = server?.address() as AddressInfo;
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+    });
+
+    const adminLogin = await api('POST', '/auth/login', undefined, {
+      username: 'admin',
+      password: 'admin',
+    });
+    assert.equal(adminLogin.status, 200);
+    adminToken = String(adminLogin.json.token || '');
+
+    owner = await createMember('calinactive_owner');
+    activeGarmentId = await createGarment('활성 코트');
+    donatedGarmentId = await createGarment('기부한 니트');
+    soldGarmentId = await createGarment('판매한 자켓');
+    archivedGarmentId = await createGarment('정리한 셔츠');
+
+    donatedOnlyOutfitId = await insertOutfit('기부 옷 코디', [donatedGarmentId]);
+    mixedOutfitId = await insertOutfit('혼합 코디', [donatedGarmentId, activeGarmentId]);
+
+    await setGarmentStatus(donatedGarmentId, 'donated');
+    await setGarmentStatus(soldGarmentId, 'sold');
+    await setGarmentStatus(archivedGarmentId, 'archived');
+  });
+
+  after(async () => {
+    if (server) await new Promise<void>((resolve) => server?.close(() => resolve()));
+    if (typeof (dbMod as Record<string, unknown>).closeAndFlushDatabase === 'function') {
+      (dbMod as { closeAndFlushDatabase: () => void }).closeAndFlushDatabase();
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('1) rejects a donated-only outfit on today with 400 GARMENT_INACTIVE without creating a log or bumping wear_count', async () => {
+    const logsBefore = await countWearLogs();
+    const wearBefore = await getGarmentWearCount(donatedGarmentId);
+
+    const res = await api('POST', '/calendar', owner.token, {
+      closet_owner: owner.defaultCloset,
+      worn_date: todayStr,
+      outfit_id: donatedOnlyOutfitId,
+      status: 'worn',
+    });
+
+    assert.equal(res.status, 400);
+    assert.equal(res.json.code, 'GARMENT_INACTIVE');
+    assert.equal(res.json.error, EXPECTED_ERROR_KO);
+    assert.equal(res.json.errorEn, EXPECTED_ERROR_EN);
+    assert.equal(await countWearLogs(), logsBefore);
+    assert.equal(await getGarmentWearCount(donatedGarmentId), wearBefore);
+
+    for (const [label, inactiveId] of [
+      ['sold', soldGarmentId],
+      ['archived', archivedGarmentId],
+    ] as const) {
+      const itemWearBefore = await getGarmentWearCount(inactiveId);
+      const itemRes = await api('POST', '/calendar', owner.token, {
+        closet_owner: owner.defaultCloset,
+        worn_date: todayStr,
+        item_ids: [inactiveId],
+        status: 'worn',
+      });
+      assert.equal(itemRes.status, 400, label);
+      assert.equal(itemRes.json.code, 'GARMENT_INACTIVE', label);
+      assert.equal(await getGarmentWearCount(inactiveId), itemWearBefore, label);
+    }
+    assert.equal(await countWearLogs(), logsBefore);
+  });
+
+  it('2) saves only active garments from a mixed outfit on today and returns skipped_inactive_ids', async () => {
+    const activeWearBefore = await getGarmentWearCount(activeGarmentId);
+    const donatedWearBefore = await getGarmentWearCount(donatedGarmentId);
+
+    const res = await api('POST', '/calendar', owner.token, {
+      closet_owner: owner.defaultCloset,
+      worn_date: todayStr,
+      outfit_id: mixedOutfitId,
+      status: 'worn',
+    });
+
+    assert.equal(res.status, 201);
+    assert.deepEqual(res.json.skipped_inactive_ids, [donatedGarmentId]);
+    const row = await getWearLogRow(Number(res.json.id));
+    assert.ok(row);
+    assert.deepEqual(JSON.parse(String(row.item_ids)), [activeGarmentId]);
+    assert.equal(await getGarmentWearCount(activeGarmentId), activeWearBefore + 1);
+    assert.equal(await getGarmentWearCount(donatedGarmentId), donatedWearBefore);
+  });
+
+  it('3) allows logging a donated garment on a past date', async () => {
+    const donatedWearBefore = await getGarmentWearCount(donatedGarmentId);
+
+    const res = await api('POST', '/calendar', owner.token, {
+      closet_owner: owner.defaultCloset,
+      worn_date: pastDateStr,
+      outfit_id: donatedOnlyOutfitId,
+      status: 'worn',
+      note: '기부 전 착용',
+    });
+
+    assert.equal(res.status, 201);
+    assert.equal(res.json.skipped_inactive_ids, undefined);
+    const row = await getWearLogRow(Number(res.json.id));
+    assert.ok(row);
+    assert.deepEqual(JSON.parse(String(row.item_ids)), [donatedGarmentId]);
+    assert.equal(await getGarmentWearCount(donatedGarmentId), donatedWearBefore + 1);
+  });
+
+  it('4) lets an existing entry keep a garment donated afterwards when adding a note or marking worn', async () => {
+    const laterDonatedId = await createGarment('나중에 기부할 코트');
+    const created = await api('POST', '/calendar', owner.token, {
+      closet_owner: owner.defaultCloset,
+      worn_date: todayStr,
+      item_ids: [laterDonatedId],
+      status: 'planned',
+      note: '초기 메모',
+    });
+    assert.equal(created.status, 201);
+    const logId = Number(created.json.id);
+
+    await setGarmentStatus(laterDonatedId, 'donated');
+
+    const noteRes = await api('PATCH', `/calendar/${logId}`, owner.token, {
+      note: '기부 후 메모 수정',
+    });
+    assert.equal(noteRes.status, 200);
+    const afterNote = await getWearLogRow(logId);
+    assert.ok(afterNote);
+    assert.equal(afterNote.note, '기부 후 메모 수정');
+    assert.deepEqual(JSON.parse(String(afterNote.item_ids)), [laterDonatedId]);
+
+    const wornRes = await api('PATCH', `/calendar/${logId}`, owner.token, {
+      status: 'worn',
+    });
+    assert.equal(wornRes.status, 200);
+    const afterWorn = await getWearLogRow(logId);
+    assert.ok(afterWorn);
+    assert.equal(afterWorn.status, 'worn');
+    assert.deepEqual(JSON.parse(String(afterWorn.item_ids)), [laterDonatedId]);
+  });
+
+  it('5) blocks PATCH from adding a donated garment to an entry dated today', async () => {
+    const created = await api('POST', '/calendar', owner.token, {
+      closet_owner: owner.defaultCloset,
+      worn_date: todayStr,
+      item_ids: [activeGarmentId],
+      status: 'planned',
+      note: '오늘 일정',
+    });
+    assert.equal(created.status, 201);
+    const logId = Number(created.json.id);
+    const donatedWearBefore = await getGarmentWearCount(donatedGarmentId);
+
+    const replaceRes = await api('PATCH', `/calendar/${logId}`, owner.token, {
+      item_ids: [donatedGarmentId],
+    });
+    assert.equal(replaceRes.status, 400);
+    assert.equal(replaceRes.json.code, 'GARMENT_INACTIVE');
+    assert.equal(replaceRes.json.error, EXPECTED_ERROR_KO);
+    assert.equal(replaceRes.json.errorEn, EXPECTED_ERROR_EN);
+    const afterReplace = await getWearLogRow(logId);
+    assert.ok(afterReplace);
+    assert.deepEqual(JSON.parse(String(afterReplace.item_ids)), [activeGarmentId]);
+
+    const addRes = await api('PATCH', `/calendar/${logId}`, owner.token, {
+      item_ids: [activeGarmentId, donatedGarmentId],
+    });
+    assert.equal(addRes.status, 200);
+    assert.deepEqual(addRes.json.skipped_inactive_ids, [donatedGarmentId]);
+    const afterAdd = await getWearLogRow(logId);
+    assert.ok(afterAdd);
+    assert.deepEqual(JSON.parse(String(afterAdd.item_ids)), [activeGarmentId]);
+    assert.equal(await getGarmentWearCount(donatedGarmentId), donatedWearBefore);
+  });
+});
