@@ -77,8 +77,8 @@ async function checkSignup(db, env, profile) {
  * Signs a user in: creates a personal workspace on first login and sets the session cookie.
  * Returns null when the account is gone and the age question has not been answered.
  */
-async function completeLogin(db, env, res, profile, { risk = null, ageConfirmed = false, requireAge = false } = {}) {
-  const saved = requireAge && !ageConfirmed ? await refreshHqUser(db, profile) : await upsertHqUser(db, profile, undefined, { ageConfirmed });
+async function completeLogin(db, env, res, profile, { risk = null, ageConfirmedAt = null, requireAge = false } = {}) {
+  const saved = requireAge && !ageConfirmedAt ? await refreshHqUser(db, profile) : await upsertHqUser(db, profile, undefined, { ageConfirmedAt });
   if (!saved) return null;
   const { user, created } = saved;
   const workspace = await ensureDefaultWorkspace(db, user.id, { name: 'My HQ' });
@@ -98,8 +98,8 @@ async function completeLogin(db, env, res, profile, { risk = null, ageConfirmed 
  * The age question lives in one signed cookie: the callback of a first sign-in writes it with the
  * provider, the button's POST marks it answered, and the next start uses it up.
  */
-function writeAgeCookie(res, env, provider, confirmed, exp = Date.now() + STATE_TTL_MS) {
-  const value = signOAuthStateCookie({ purpose: 'age', provider, confirmed, exp }, stateSecret(env));
+function writeAgeCookie(res, env, provider, confirmedAt = null, exp = Date.now() + STATE_TTL_MS) {
+  const value = signOAuthStateCookie({ purpose: 'age', provider, confirmedAt, exp }, stateSecret(env));
   res.cookie(HQ_AGE_COOKIE, value, cookieOptions(env, STATE_TTL_MS));
 }
 
@@ -109,10 +109,10 @@ function readAgeCookie(req, env) {
 }
 
 /** The age question starts together with the policy that names it. */
-const asksAge = (env) => isNewHqPolicyInForce(Date.now(), env.HQ_AGE_GATE_FROM || HQ_POLICY_FROM);
+const asksAge = (env) => isNewHqPolicyInForce(Date.now(), (!isProductionRuntime(env) && env.HQ_AGE_GATE_FROM) || HQ_POLICY_FROM);
 
 function askAge(res, env, provider) {
-  writeAgeCookie(res, env, provider, false);
+  writeAgeCookie(res, env, provider);
   return res.redirect(302, `${LOGIN_DONE_PATH}?signup=age`);
 }
 
@@ -122,7 +122,7 @@ function confirmAgeHandler(env) {
     const asked = readAgeCookie(req, env);
     if (!asked) return res.status(409).json({ ok: false, error: 'HQ_AGE_NOT_ASKED' });
     // The answer keeps the question's own ten minutes, however often it is sent.
-    writeAgeCookie(res, env, asked.provider, true, asked.exp);
+    writeAgeCookie(res, env, asked.provider, asked.confirmedAt ?? Date.now(), asked.exp);
     return res.json({ ok: true, provider: asked.provider });
   };
 }
@@ -134,13 +134,14 @@ function startHandler(db, env) {
     const secret = stateSecret(env);
     if (!client || !secret) return res.status(503).json({ ok: false, error: 'HQ_OAUTH_NOT_CONFIGURED' });
     const answered = readAgeCookie(req, env);
-    const age14 = answered?.confirmed === true && answered.provider === provider;
+    // The moment the button was pressed; it is what the account keeps.
+    const age14At = answered?.provider === provider ? answered.confirmedAt : null;
     res.clearCookie(HQ_AGE_COOKIE, cookieOptions(env));
     // Signing in again before a deletion is tied to the account that asked; nobody signed in means an ordinary sign-in.
     const deletes = req.query.next === 'delete' ? (await resolveHqSession(db, readCookie(req, hqSessionCookieName(env))))?.id : undefined;
     const start = createHqOAuthStart();
     const redirectUri = redirectUriFor(req, env, provider);
-    const cookie = signOAuthStateCookie({ provider, state: start.state, nonce: start.nonce, codeVerifier: start.codeVerifier, age14, deletes, exp: Date.now() + STATE_TTL_MS }, secret);
+    const cookie = signOAuthStateCookie({ provider, state: start.state, nonce: start.nonce, codeVerifier: start.codeVerifier, age14At, deletes, exp: Date.now() + STATE_TTL_MS }, secret);
     res.cookie(HQ_OAUTH_STATE_COOKIE, cookie, cookieOptions(env, STATE_TTL_MS));
     return res.redirect(302, buildHqAuthorizationUrl(provider, { clientId: client.clientId, redirectUri, ...start }));
   });
@@ -174,10 +175,11 @@ function callbackHandler(db, env, deps) {
     const gate = await checkSignup(db, env, profile);
     if (gate.decision !== 'allow') return res.redirect(302, `${LOGIN_DONE_PATH}?signup=${gate.decision}`);
     // A new member answers the age question once; until then no account or workspace is made.
-    const ageConfirmed = saved.age14 === true;
     const requireAge = asksAge(env);
-    if (requireAge && gate.isNewUser && !ageConfirmed) return askAge(res, env, provider);
-    const login = await completeLogin(db, env, res, profile, { risk: gate.risk, ageConfirmed, requireAge });
+    const ageConfirmedAt = requireAge && Number.isFinite(saved.age14At) ? new Date(saved.age14At) : null;
+    if (requireAge && gate.isNewUser && !ageConfirmedAt) return askAge(res, env, provider);
+    const login = await completeLogin(db, env, res, profile, { risk: gate.risk, ageConfirmedAt, requireAge: requireAge || Boolean(saved.deletes) });
+    if (!login && saved.deletes) return res.redirect(302, LOGIN_DONE_PATH);
     // The account was deleted between the check and the sign-in, so this is a new sign-up after all.
     if (!login) return askAge(res, env, provider);
     return res.redirect(302, saved.deletes ? DELETE_SCREEN_PATH : LOGIN_DONE_PATH);

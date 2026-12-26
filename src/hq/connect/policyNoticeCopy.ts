@@ -3,7 +3,7 @@ import type { HqLang } from '../hqCopy.ts';
 /** The notice of 27 December 2026 (src/shared/hqPolicyDate.js has the date). Remove it with PolicyNotice after 4 January 2027. */
 export const POLICY_NOTICE_COPY: Readonly<Record<HqLang, Readonly<{ title: string; changes: readonly string[]; until: string; terms: string; privacy: string }>>> = {
   en: {
-    title: 'Our terms and privacy policy change on 4 January 2027',
+    title: 'Our terms and privacy policy change on 4 January 2027 (Korean time)',
     changes: [
       'They name the operator and privacy officer: Raymond Moon, an individual developer.',
       'New members are asked once whether they are 14 or older, and we keep the time they confirmed it. If you already have an account, we won’t ask.',
@@ -15,14 +15,14 @@ export const POLICY_NOTICE_COPY: Readonly<Record<HqLang, Readonly<{ title: strin
     privacy: 'Read the new privacy policy',
   },
   ko: {
-    title: '2027년 1월 4일에 이용약관과 개인정보처리방침이 바뀝니다',
+    title: '2027년 1월 4일(한국 시간)에 이용약관과 개인정보처리방침이 바뀝니다',
     changes: [
       '운영자와 개인정보 보호책임자가 Raymond Moon(개인 개발자)이라고 적습니다.',
       '처음 가입하는 분께 만 14세 이상인지 한 번 묻고, 확인한 시각을 보관합니다. 이미 가입한 분께는 묻지 않습니다.',
       '가입을 거절하거나 계정을 삭제할 때 남는 기록의 항목을 모두 적습니다.',
       'Cloudflare에 맡기는 일을 웹 트래픽 전달로 바로잡습니다.',
     ],
-    until: '2027년 1월 3일까지는 지금 글이 적용됩니다. 동의하지 않으면 그 전에 계정을 삭제할 수 있습니다. 로그인한 뒤 이 화면 맨 아래의 계정에서 지웁니다. 문의: raymond@ainvtry.com',
+    until: '2027년 1월 3일(한국 시간)까지는 지금 글이 적용됩니다. 동의하지 않으면 그 전에 계정을 삭제할 수 있습니다. 로그인한 뒤 이 화면 맨 아래의 계정에서 지웁니다. 문의: raymond@ainvtry.com',
     terms: '바뀌는 이용약관 보기',
     privacy: '바뀌는 개인정보처리방침 보기',
   },

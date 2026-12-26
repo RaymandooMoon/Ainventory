@@ -80,7 +80,7 @@ export async function refreshHqUser(db, profile) {
 }
 
 /** Finds or creates the HQ user for a verified OAuth profile. */
-export async function upsertHqUser(db, profile, now = new Date(), { ageConfirmed = false } = {}) {
+export async function upsertHqUser(db, profile, now = new Date(), { ageConfirmedAt = null } = {}) {
   await ensureHqSchema(db);
   const p = normalizeProfile(profile);
   const id = `usr_${crypto.randomUUID()}`;
@@ -96,7 +96,7 @@ export async function upsertHqUser(db, profile, now = new Date(), { ageConfirmed
          WHERE hq_users.deleted_at IS NULL
          RETURNING *`
       )
-      .get(id, p.provider, p.subject, p.email, p.displayName, p.locale, now.toISOString(), ageConfirmed ? now.toISOString() : null)
+      .get(id, p.provider, p.subject, p.email, p.displayName, p.locale, now.toISOString(), ageConfirmedAt?.toISOString() ?? null)
   );
   if (!row) throw new HqError('HQ_ACCOUNT_DELETED', 403);
   return { user: toPublicUser(row), created: String(row.id) === id };

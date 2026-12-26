@@ -116,10 +116,10 @@ it('keeps the present texts until the announced moment and switches every addres
   const at = Date.parse(HQ_POLICY_FROM);
   assert.equal(new Date(at).toISOString(), '2027-01-03T15:00:00.000Z');
   assert.deepEqual([at - 1, at].map((ms) => isNewHqPolicyInForce(ms)), [false, true]);
-  assert.equal(resolveLegalVersion('?view=terms', at - 1), 'current');
-  assert.equal(resolveLegalVersion('?view=terms&version=next', at - 1), 'next');
-  assert.equal(resolveLegalVersion('?view=terms', at), 'updated');
-  assert.equal(resolveLegalVersion('?view=terms&version=next', at), 'updated');
+  assert.equal(resolveLegalVersion('?view=terms', false), 'current');
+  assert.equal(resolveLegalVersion('?view=terms&version=next', false), 'next');
+  assert.equal(resolveLegalVersion('?view=terms', true), 'updated');
+  assert.equal(resolveLegalVersion('?view=terms&version=next', true), 'updated');
 });
 
 it('announces the same date, changes and contact in both languages', () => {
