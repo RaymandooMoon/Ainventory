@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -14,6 +14,8 @@ import {
   type ClosetInviteMode,
   type ClosetsOverview,
   type RealClosetSummary,
+  INVITE_URL_MISSING_CODE,
+  InviteOfflineError,
   buildInviteShareMessage,
   copyTextToClipboard,
   createClosetInvitationApi,
@@ -23,8 +25,10 @@ import {
   revokeClosetInvitationApi,
   shareInviteViaMessage,
 } from '../services/closetService.ts';
+import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
+import { closetAccessGeneration } from '../utils/offlineSync.ts';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
 
 interface SharedClosetModalProps {
@@ -33,7 +37,11 @@ interface SharedClosetModalProps {
   user: { id?: number; displayName?: string; username?: string } | null;
   activeCloset: RealClosetSummary | null;
   lang?: string;
-  onOverviewUpdated: (overview: ClosetsOverview, switchToClosetKey?: string) => void;
+  onOverviewUpdated: (
+    overview: ClosetsOverview,
+    switchToClosetKey?: string,
+    expectedGeneration?: number
+  ) => void;
   showToast?: (msg: string) => void;
 }
 
@@ -42,9 +50,17 @@ interface SharedClosetModalContentProps {
   user: { id?: number; displayName?: string; username?: string } | null;
   activeCloset: RealClosetSummary;
   lang: string;
-  onOverviewUpdated: (overview: ClosetsOverview, switchToClosetKey?: string) => void;
+  onOverviewUpdated: (
+    overview: ClosetsOverview,
+    switchToClosetKey?: string,
+    expectedGeneration?: number
+  ) => void;
   showToast?: (msg: string) => void;
 }
+
+let nextSharedClosetSheetInstance = 0;
+const overviewIssuedSeqByMember = new Map<string, number>();
+const overviewAppliedSeqByMember = new Map<string, number>();
 
 function SharedClosetModalContent({
   onClose,
@@ -64,20 +80,75 @@ function SharedClosetModalContent({
   );
   const [generatedInviteUrl, setGeneratedInviteUrl] = useState('');
   const [generatedMode, setGeneratedMode] = useState<ClosetInviteMode>('invite');
+  const [generatedChannel, setGeneratedChannel] = useState<'email' | 'message' | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState(() => activeCloset.name || '');
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const inviteRequestInFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+  const sheetInstanceRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    nextSharedClosetSheetInstance += 1;
+    sheetInstanceRef.current = nextSharedClosetSheetInstance;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const beginRequest = () => {
+    const memberId = getCurrentDeviceMemberId();
+    const sheetInstance = sheetInstanceRef.current;
+    const expectedGeneration = closetAccessGeneration.get();
+    const overviewSeq = (overviewIssuedSeqByMember.get(memberId) ?? 0) + 1;
+    overviewIssuedSeqByMember.set(memberId, overviewSeq);
+    const isSameMember = () => getCurrentDeviceMemberId() === memberId;
+    const isCurrentSheet = () =>
+      mountedRef.current && isSameMember() && sheetInstanceRef.current === sheetInstance;
+    const applyOverview = (overview: ClosetsOverview, switchToClosetKey?: string) => {
+      if (!isSameMember()) return false;
+      const appliedSeq = overviewAppliedSeqByMember.get(memberId) ?? 0;
+      if (overviewSeq <= appliedSeq) return false;
+      overviewAppliedSeqByMember.set(memberId, overviewSeq);
+      onOverviewUpdated(
+        overview,
+        isCurrentSheet() ? switchToClosetKey : undefined,
+        expectedGeneration
+      );
+      return true;
+    };
+    return { isSameMember, isCurrentSheet, applyOverview };
+  };
 
   const isShared = activeCloset.closetType === 'shared';
   const isOwner = activeCloset.myRole === 'owner';
   const canLeave = isShared && !activeCloset.isDefaultPersonal;
   const inviterName = user?.displayName || user?.username || tx(lang, '나', 'Me');
 
+  const formatClosetError = (err: unknown, fallbackKo: string, fallbackEn: string) => {
+    if (err instanceof InviteOfflineError) {
+      if (err.code === INVITE_URL_MISSING_CODE) {
+        return tx(
+          lang,
+          '초대 링크를 만들지 못했어요. 다시 시도해 주세요.',
+          'Could not create invite link. Please try again.'
+        );
+      }
+      return tx(
+        lang,
+        '인터넷에 연결된 뒤에 다시 시도해 주세요.',
+        'Please try again when you are online.'
+      );
+    }
+    return localizeApiMessage((err as Error)?.message, lang) || tx(lang, fallbackKo, fallbackEn);
+  };
+
   const handleSendEmailInvite = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (busy) return;
+    if (busy || inviteRequestInFlightRef.current) return;
     setErrorMsg('');
     const cleanEmail = inviteeEmail.trim();
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
@@ -85,6 +156,8 @@ function SharedClosetModalContent({
       return;
     }
 
+    const req = beginRequest();
+    inviteRequestInFlightRef.current = true;
     setBusy(true);
     try {
       const res = await createClosetInvitationApi({
@@ -95,10 +168,27 @@ function SharedClosetModalContent({
         sharedClosetName: inviteMode === 'merge' ? sharedClosetName.trim() : undefined,
         lang,
       });
-      setGeneratedInviteUrl(res.inviteUrl);
+      if (!req.isSameMember()) return;
+      const resRecord = res && typeof res === 'object' ? (res as unknown as Record<string, unknown>) : null;
+      const inviteUrl = typeof res?.inviteUrl === 'string' ? res.inviteUrl.trim() : '';
+      if (!resRecord || Boolean(resRecord.offlineQueued) || !inviteUrl) {
+        if (req.isCurrentSheet()) {
+          setErrorMsg(
+            tx(
+              lang,
+              '초대 링크를 만들지 못했어요. 다시 시도해 주세요.',
+              'Could not create invite link. Please try again.'
+            )
+          );
+        }
+        return;
+      }
+      req.applyOverview(res);
+      if (!req.isCurrentSheet()) return;
+      setGeneratedInviteUrl(inviteUrl);
       setGeneratedMode(inviteMode);
+      setGeneratedChannel('email');
       setInviteeEmail('');
-      onOverviewUpdated(res);
       triggerHaptic('light');
       showToast?.(
         res.emailSent
@@ -110,19 +200,24 @@ function SharedClosetModalContent({
             )
       );
     } catch (err) {
-      setErrorMsg(
-        localizeApiMessage((err as Error)?.message, lang) ||
-          tx(lang, '초대 메일을 보내지 못했어요.', 'Could not send invitation email.')
-      );
+      if (req.isCurrentSheet()) {
+        setErrorMsg(
+          formatClosetError(err, '초대 메일을 보내지 못했어요.', 'Could not send invitation email.')
+        );
+      }
     } finally {
-      setBusy(false);
+      inviteRequestInFlightRef.current = false;
+      if (req.isCurrentSheet()) setBusy(false);
     }
   };
 
   const ensureMessageInviteUrl = async (): Promise<string | null> => {
-    if (generatedInviteUrl && generatedMode === inviteMode) {
+    if (generatedInviteUrl && generatedMode === inviteMode && generatedChannel === 'message') {
       return generatedInviteUrl;
     }
+    if (inviteRequestInFlightRef.current) return null;
+    const req = beginRequest();
+    inviteRequestInFlightRef.current = true;
     setBusy(true);
     setErrorMsg('');
     try {
@@ -133,24 +228,45 @@ function SharedClosetModalContent({
         sharedClosetName: inviteMode === 'merge' ? sharedClosetName.trim() : undefined,
         lang,
       });
-      setGeneratedInviteUrl(res.inviteUrl);
+      if (!req.isSameMember()) return null;
+      const resRecord = res && typeof res === 'object' ? (res as unknown as Record<string, unknown>) : null;
+      const inviteUrl = typeof res?.inviteUrl === 'string' ? res.inviteUrl.trim() : '';
+      if (!resRecord || Boolean(resRecord.offlineQueued) || !inviteUrl) {
+        if (req.isCurrentSheet()) {
+          setErrorMsg(
+            tx(
+              lang,
+              '초대 링크를 만들지 못했어요. 다시 시도해 주세요.',
+              'Could not create invite link. Please try again.'
+            )
+          );
+        }
+        return null;
+      }
+      req.applyOverview(res);
+      if (!req.isCurrentSheet()) return null;
+      setGeneratedInviteUrl(inviteUrl);
       setGeneratedMode(inviteMode);
-      onOverviewUpdated(res);
-      return res.inviteUrl;
+      setGeneratedChannel('message');
+      return inviteUrl;
     } catch (err) {
-      setErrorMsg(
-        localizeApiMessage((err as Error)?.message, lang) ||
-          tx(lang, '초대 링크를 만들지 못했어요.', 'Could not create invite link.')
-      );
+      if (req.isCurrentSheet()) {
+        setErrorMsg(
+          formatClosetError(err, '초대 링크를 만들지 못했어요.', 'Could not create invite link.')
+        );
+      }
       return null;
     } finally {
-      setBusy(false);
+      inviteRequestInFlightRef.current = false;
+      if (req.isCurrentSheet()) setBusy(false);
     }
   };
 
   const handleShareViaMessage = async () => {
+    if (inviteRequestInFlightRef.current) return;
+    const req = beginRequest();
     const url = await ensureMessageInviteUrl();
-    if (!url) return;
+    if (!url || !req.isCurrentSheet()) return;
     const outcome = await shareInviteViaMessage({
       inviterName,
       closetName:
@@ -159,18 +275,29 @@ function SharedClosetModalContent({
       inviteUrl: url,
       lang,
     });
+    if (!req.isCurrentSheet()) return;
     triggerHaptic('light');
     if (outcome === 'copied') {
       showToast?.(tx(lang, '초대 메시지를 복사했어요. 메신저에 붙여 넣어 보내세요.', 'Invite message copied.'));
+    } else if (outcome === 'copy_failed') {
+      showToast?.(
+        tx(
+          lang,
+          '메시지 복사에 실패했어요. 아래 주소를 직접 복사해 주세요.',
+          'Copy failed. Copy the link shown below.'
+        )
+      );
     } else {
       showToast?.(tx(lang, '메시지 공유 창을 열었어요.', 'Opened message share sheet.'));
     }
   };
 
   const handleCopyInviteLink = async () => {
+    const req = beginRequest();
     const url = await ensureMessageInviteUrl();
-    if (!url) return;
+    if (!url || !req.isCurrentSheet()) return;
     const copied = await copyTextToClipboard(url);
+    if (!req.isCurrentSheet()) return;
     triggerHaptic('selection');
     showToast?.(
       copied
@@ -181,47 +308,58 @@ function SharedClosetModalContent({
 
   const handleRevokeInvite = async (invitationId: number) => {
     if (busy) return;
+    const req = beginRequest();
     setBusy(true);
     try {
       const overview = await revokeClosetInvitationApi(invitationId);
-      onOverviewUpdated(overview);
+      if (!req.isSameMember()) return;
+      req.applyOverview(overview);
+      if (!req.isCurrentSheet()) return;
       showToast?.(tx(lang, '대기 중인 초대를 취소했어요.', 'Pending invitation cancelled.'));
     } catch (err) {
-      setErrorMsg(
-        localizeApiMessage((err as Error)?.message, lang) ||
-          tx(lang, '초대를 취소하지 못했어요.', 'Failed to cancel invitation.')
-      );
+      if (req.isCurrentSheet()) {
+        setErrorMsg(
+          formatClosetError(err, '초대를 취소하지 못했어요.', 'Failed to cancel invitation.')
+        );
+      }
     } finally {
-      setBusy(false);
+      if (req.isCurrentSheet()) setBusy(false);
     }
   };
 
   const handleRenameSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy || !renameValue.trim()) return;
+    const req = beginRequest();
     setBusy(true);
     try {
       const overview = await renameClosetApi(activeCloset.closetKey, renameValue.trim());
-      onOverviewUpdated(overview);
+      if (!req.isSameMember()) return;
+      req.applyOverview(overview);
+      if (!req.isCurrentSheet()) return;
       setRenameOpen(false);
       showToast?.(tx(lang, '옷장 이름을 바꿨어요.', 'Closet renamed.'));
     } catch (err) {
-      setErrorMsg(
-        localizeApiMessage((err as Error)?.message, lang) ||
-          tx(lang, '옷장 이름을 바꾸지 못했어요.', 'Could not rename this closet.')
-      );
+      if (req.isCurrentSheet()) {
+        setErrorMsg(
+          formatClosetError(err, '옷장 이름을 바꾸지 못했어요.', 'Could not rename this closet.')
+        );
+      }
     } finally {
-      setBusy(false);
+      if (req.isCurrentSheet()) setBusy(false);
     }
   };
 
   const handleLeaveShared = async () => {
     if (busy) return;
+    const req = beginRequest();
     setBusy(true);
     try {
       const res = await leaveSharedClosetApi(activeCloset.closetKey, true);
+      if (!req.isSameMember()) return;
       const nextPersonal = res.realClosets.find((c) => c.isDefaultPersonal)?.closetKey;
-      onOverviewUpdated(res, nextPersonal);
+      req.applyOverview(res, nextPersonal);
+      if (!req.isCurrentSheet()) return;
       showToast?.(
         res.reclaimedCount > 0
           ? tx(
@@ -233,31 +371,40 @@ function SharedClosetModalContent({
       );
       onClose();
     } catch (err) {
-      setErrorMsg(
-        localizeApiMessage((err as Error)?.message, lang) ||
-          tx(lang, '공유 옷장에서 나가지 못했어요.', 'Could not leave this shared closet.')
-      );
+      if (req.isCurrentSheet()) {
+        setErrorMsg(
+          formatClosetError(
+            err,
+            '공유 옷장에서 나가지 못했어요.',
+            'Could not leave this shared closet.'
+          )
+        );
+      }
     } finally {
-      setBusy(false);
+      if (req.isCurrentSheet()) setBusy(false);
     }
   };
 
   const handleRemoveMember = async (memberUserId: number, memberName: string) => {
     if (busy) return;
+    const req = beginRequest();
     setBusy(true);
     try {
       const res = await removeClosetMemberApi(activeCloset.closetKey, memberUserId);
-      onOverviewUpdated(res);
+      if (!req.isSameMember()) return;
+      req.applyOverview(res);
+      if (!req.isCurrentSheet()) return;
       showToast?.(
         tx(lang, `${memberName}님과의 공유를 해제했어요.`, `Removed ${memberName} from this closet.`)
       );
     } catch (err) {
-      setErrorMsg(
-        localizeApiMessage((err as Error)?.message, lang) ||
-          tx(lang, '멤버를 내보내지 못했어요.', 'Could not remove this member.')
-      );
+      if (req.isCurrentSheet()) {
+        setErrorMsg(
+          formatClosetError(err, '멤버를 내보내지 못했어요.', 'Could not remove this member.')
+        );
+      }
     } finally {
-      setBusy(false);
+      if (req.isCurrentSheet()) setBusy(false);
     }
   };
 
@@ -266,7 +413,10 @@ function SharedClosetModalContent({
     closetName:
       inviteMode === 'merge' ? sharedClosetName.trim() || activeCloset.name : activeCloset.name,
     mode: inviteMode,
-    inviteUrl: generatedInviteUrl || 'https://ainvtry.com/app/invite/...',
+    inviteUrl:
+      generatedChannel === 'message' && generatedInviteUrl
+        ? generatedInviteUrl
+        : 'https://ainvtry.com/app/invite/...',
     lang,
   });
 
@@ -299,6 +449,7 @@ function SharedClosetModalContent({
                 onChange={(e) => setRenameValue(e.target.value)}
                 maxLength={60}
                 placeholder={tx(lang, '새 옷장 이름', 'New closet name')}
+                aria-label={tx(lang, '새 옷장 이름', 'New closet name')}
                 className="sc-input"
               />
               <button
@@ -368,6 +519,7 @@ function SharedClosetModalContent({
               triggerHaptic('selection');
               setInviteMode('invite');
               setGeneratedInviteUrl('');
+              setGeneratedChannel(null);
             }}
           >
             <div className="sc-mode-card-head">
@@ -395,6 +547,7 @@ function SharedClosetModalContent({
               triggerHaptic('selection');
               setInviteMode('merge');
               setGeneratedInviteUrl('');
+              setGeneratedChannel(null);
             }}
           >
             <div className="sc-mode-card-head">
@@ -510,12 +663,31 @@ function SharedClosetModalContent({
                 {tx(lang, '발급된 초대 링크 (7일간 유효)', 'Active invite link (valid for 7 days)')}
               </span>
               <div className="sc-inline-link-box">{generatedInviteUrl}</div>
+              {generatedChannel === 'email' && (
+                <p className="text-xs opacity-70 m-0">
+                  {tx(
+                    lang,
+                    '초대한 이메일 주소로만 사용할 수 있어요.',
+                    'This link only works for the invited email address.'
+                  )}
+                </p>
+              )}
               <button
                 type="button"
                 className="sc-secondary-pill"
                 onClick={async () => {
-                  await copyTextToClipboard(generatedInviteUrl);
-                  showToast?.(tx(lang, '초대 링크를 복사했어요.', 'Invite link copied.'));
+                  const req = beginRequest();
+                  const copied = await copyTextToClipboard(generatedInviteUrl);
+                  if (!req.isCurrentSheet()) return;
+                  showToast?.(
+                    copied
+                      ? tx(lang, '초대 링크를 복사했어요.', 'Invite link copied.')
+                      : tx(
+                          lang,
+                          '링크 복사에 실패했어요. 아래 주소를 직접 복사해 주세요.',
+                          'Copy failed. Copy the link shown below.'
+                        )
+                  );
                 }}
               >
                 <Copy size={14} />
@@ -651,7 +823,7 @@ export default function SharedClosetModal({
     >
       {open ? (
         <SharedClosetModalContent
-          key={`${activeCloset.closetKey}:${activeCloset.name}:${lang}`}
+          key={`${getCurrentDeviceMemberId()}:${user?.id ?? ''}:${activeCloset.closetKey}:${activeCloset.name}:${lang}`}
           onClose={onClose}
           user={user}
           activeCloset={activeCloset}

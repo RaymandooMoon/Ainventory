@@ -17,6 +17,7 @@ const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 const PRIVATE = /PRIVATE|private-|sig=|tester@example/;
 
 const report = {
+  aiProcessingConsent: true,
   id: 12,
   userEmail: 'tester@example.com',
   userDisplayName: 'PRIVATE-NAME',
@@ -94,8 +95,8 @@ describe('CBT reports on GitHub', () => {
       assert.ok(!buildIssueMarkdown({ ...report, appVersion }, { bucket: 'agent_auto' }).includes(appVersion), appVersion);
     }
     // The list must follow the app's own tabs.
-    const app = fs.readFileSync(path.join(REPO_ROOT, 'src/App.jsx'), 'utf8');
-    const tabs = [...(/const FLOATING_TABS = \[([\s\S]*?)\];/.exec(app)?.[1] || '').matchAll(/key: '([a-z-]+)'/g)].map((m) => m[1]);
+    const nav = fs.readFileSync(path.join(REPO_ROOT, 'src/components/ui/navigationTabs.ts'), 'utf8');
+    const tabs = [...nav.matchAll(/\{\s*key: '([a-z-]+)'/g)].map((m) => m[1]);
     assert.deepEqual([...PUBLIC_APP_TABS], [...tabs, 'admin']);
     assert.doesNotMatch(buildAutoPrMarkdown(12, 'Closes #888'), PRIVATE);
     assert.match(buildAutoPrMarkdown(12, 'Closes #888'), /^Closes #888$/m);
@@ -142,6 +143,7 @@ describe('CBT reports on GitHub', () => {
     git('remote', 'add', 'origin', origin);
 
     const github: string[] = [];
+    const stored: string[] = [];
     let email = '';
     const outcome = await runApprovedDevPipeline({
       repoRoot,
@@ -158,6 +160,9 @@ describe('CBT reports on GitHub', () => {
       fetchImpl: (async (url: string | URL, init?: RequestInit) => {
         const target = String(url);
         const body = String(init?.body || '');
+        if (target.endsWith('/api/admin/cbt-feedback/12')) {
+          return json({ ok: true, report: { id: 12, aiProcessingConsent: true } });
+        }
         if (target.includes('generativelanguage')) {
           return json(gemini({
             files: [file],
@@ -173,12 +178,25 @@ describe('CBT reports on GitHub', () => {
           return json({ merged: true, sha: 'a'.repeat(40) });
         }
         if (target.includes('resend')) email = body;
+        if (target.endsWith('/triage')) stored.push(body);
         return json({ ok: true });
       }) as typeof fetch,
     });
 
-    assert.equal(outcome.status, 'deployed');
+    // The deploy jobs run after this step, so a merge must not read as deployed anywhere.
+    assert.equal(outcome.status, 'merged');
+    assert.equal(outcome.merged, true);
+    // On GitHub the run adds its own link.
+    const { workflowRunUrl: _runLink, ...lastState } = JSON.parse(stored[stored.length - 1]);
+    assert.deepEqual(lastState, {
+      status: 'in_progress',
+      approvalStatus: 'running',
+      githubPrUrl: 'https://github.com/o/r/pull/99',
+    });
+    assert.match(JSON.parse(email).subject, /병합 완료 \(배포 확인 전\)/);
+    assert.match(github[2], /배포는 아직 확인되지 않았습니다/);
     assert.equal(github.length, 4, 'PR, merge, comment, close');
+    assert.equal(JSON.parse(github[1]).sha, git('rev-parse', 'antigravity/cbt-12').trim(), 'merges only the checked commit');
     assert.doesNotMatch(github.join('\n'), PRIVATE);
     assert.match(github[0], /Closes #888/);
     assert.doesNotMatch(git('log', '--format=%B', 'antigravity/cbt-12'), PRIVATE);
@@ -214,6 +232,9 @@ describe('CBT reports on GitHub', () => {
       runVerificationGate: () => ({ ok: true, failedStep: null, errorOutput: '' }),
       fetchImpl: (async (url: string | URL, init?: RequestInit) => {
         calls.push(String(url));
+        if (String(url).endsWith('/api/admin/cbt-feedback/12')) {
+          return json({ ok: true, report: { id: 12, aiProcessingConsent: true } });
+        }
         if (String(url).includes('generativelanguage')) {
           return json(gemini({
             files: [file],
@@ -271,6 +292,9 @@ describe('CBT reports on GitHub', () => {
               githubIssueUrl: 'https://github.com/o/r/issues/888',
               triagePlan: { ...report.triagePlan, targetFiles: [file] },
             })}].map((r) => ({ ...r, id: comment ? 14 : 13 })) });
+            if (String(url).endsWith('/api/admin/cbt-feedback/13') || String(url).endsWith('/api/admin/cbt-feedback/14')) {
+              return json({ ok: true, report: { id: comment ? 14 : 13, aiProcessingConsent: true } });
+            }
             if (String(url).includes('generativelanguage')) {
               return json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ canFix: true, edits: [{ file: '${file}', find: "'old';", replace: "'new';" + comment }] }) }] } }] });
             }
@@ -297,13 +321,29 @@ describe('CBT reports on GitHub', () => {
     fs.writeFileSync(stub, `globalThis.fetch = async () => new Response(${JSON.stringify(answer)}, { status: 200 });`);
     fs.writeFileSync(fixture, JSON.stringify(report));
     const outPath = path.join(dir, 'out.json');
-    const { output } = await run(
+    const { code, output } = await run(
       ['--import', stub, 'scripts/cbt-approved-dev-runner.mjs', '--fixture', fixture, '--dry-run', '--out', outPath],
       { GEMINI_API_KEY: UNUSED, GITHUB_STEP_SUMMARY: summary }
     );
+    assert.equal(code, 1, 'a failed fix is a red run');
     assert.match(JSON.parse(fs.readFileSync(outPath, 'utf8')).failureReason, /PRIVATE-WORDS/);
     assert.match(output, /Report #12 -> status=failed/);
     assert.doesNotMatch(output + fs.readFileSync(summary, 'utf8'), PRIVATE);
+  });
+
+  test('a real run that fails is red, a report that is not approved is only skipped', async (t) => {
+    const dir = tempDir(t);
+    const stub = path.join(dir, 'fetch.mjs');
+    const fixture = path.join(dir, 'report.json');
+    const answer = JSON.stringify(gemini({ files: ['src/components/WardrobeView.jsx'], canImplement: false, reasonKo: 'PRIVATE-WORDS' }));
+    fs.writeFileSync(stub, `globalThis.fetch = async () => new Response(${JSON.stringify(answer)}, { status: 200 });`);
+    for (const [approvalStatus, code, status] of [['approved', 1, 'failed'], ['pending', 0, 'skipped_unapproved']] as const) {
+      fs.writeFileSync(fixture, JSON.stringify({ ...report, approvalStatus }));
+      const result = await run(['--import', stub, 'scripts/cbt-approved-dev-runner.mjs', '--fixture', fixture], { GEMINI_API_KEY: UNUSED });
+      assert.match(result.output, new RegExp(`status=${status}`));
+      assert.equal(result.code, code, status);
+      assert.doesNotMatch(result.output, PRIVATE);
+    }
   });
 
   test('the digest log and step summary leave out the subject, which quotes the report', async (t) => {
@@ -376,8 +416,7 @@ test('workflows neither print the owner note as a step env value nor publish the
     ['cbt-approved-dev-deploy.yml', 'founder_note'],
   ]) {
     const yml = read(name);
-    assert.ok(!yml.includes(`\${{ inputs.${input}`), name);
-    assert.ok(!yml.includes(`.inputs.${input}`), name);
+    assert.ok(!yml.includes(input), name);
   }
   assert.doesNotMatch(read('cbt-daily-triage.yml'), /upload-artifact/);
   assert.doesNotMatch(read('ain-talk-directive-monitor.yml'), /dir\.(?:bodyKo|roomId)/);

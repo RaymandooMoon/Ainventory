@@ -17,6 +17,7 @@ export interface AsyncVtonJobSnapshot {
   result?: Record<string, any> | null;
   errorMessage?: string | null;
   quotaUnits?: number;
+  quotaCharged?: boolean;
   quotaRefunded?: boolean;
   quotaRefundSkippedReason?: string | null;
 }
@@ -162,7 +163,33 @@ export async function requestVtonViaAsyncQueue(
             : await pollVtonJobStatus(job.id, { onProgress, signal });
 
         if (finalJob.status === 'completed' && finalJob.result) {
-          return finalJob.result as VtonServerResponse;
+          const result = finalJob.result as Record<string, unknown>;
+          const quotaCharged =
+            typeof result.quotaCharged === 'boolean'
+              ? result.quotaCharged
+              : typeof finalJob.quotaCharged === 'boolean'
+                ? finalJob.quotaCharged
+                : undefined;
+          const quotaRefunded =
+            typeof result.quotaRefunded === 'boolean'
+              ? result.quotaRefunded
+              : typeof finalJob.quotaRefunded === 'boolean'
+                ? finalJob.quotaRefunded
+                : undefined;
+          const skippedReason =
+            typeof result.quotaRefundSkippedReason === 'string' &&
+            result.quotaRefundSkippedReason.trim()
+              ? result.quotaRefundSkippedReason.trim()
+              : typeof finalJob.quotaRefundSkippedReason === 'string' &&
+                  finalJob.quotaRefundSkippedReason.trim()
+                ? finalJob.quotaRefundSkippedReason.trim()
+                : undefined;
+          return {
+            ...result,
+            ...(quotaCharged !== undefined ? { quotaCharged } : {}),
+            ...(quotaRefunded !== undefined ? { quotaRefunded } : {}),
+            ...(skippedReason !== undefined ? { quotaRefundSkippedReason: skippedReason } : {}),
+          } as VtonServerResponse;
         }
         if (finalJob.status === 'failed') {
           const quotaRefunded =

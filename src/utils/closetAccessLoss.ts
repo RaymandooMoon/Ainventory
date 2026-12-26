@@ -15,6 +15,8 @@ export const CLOSET_SCOPED_CACHE_PREFIXES = [
   '/weather-styling',
 ] as const;
 
+export const CLOSET_MIXED_CACHE_PREFIXES = ['/closets'] as const;
+
 export const CLOSET_ACCESS_LOST_STORAGE_PREFIX = 'ainventory_active_real_closet_u';
 
 /**
@@ -55,6 +57,90 @@ export function listClosetCachePaths(closetKey: string): string[] {
   if (!clean) return [];
   const encoded = encodeURIComponent(clean);
   return CLOSET_SCOPED_CACHE_PREFIXES.map((prefix) => `${prefix}?closet=${encoded}`);
+}
+
+function splitClosetScopedCacheKey(cacheKey: string): string | null {
+  if (typeof cacheKey !== 'string' || !cacheKey) return null;
+  if (cacheKey.startsWith('demo:') || cacheKey === '__dead_letter_mutations__') {
+    return null;
+  }
+  const qIdx = cacheKey.indexOf('?');
+  const rawPath = qIdx < 0 ? cacheKey : cacheKey.slice(0, qIdx);
+  const pathname = rawPath.split('#')[0];
+  const matchesPrefix = CLOSET_SCOPED_CACHE_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+  if (!matchesPrefix) return null;
+  if (qIdx < 0) return '';
+  return cacheKey.slice(qIdx + 1).split('#')[0];
+}
+
+function isMixedOnlyClosetCacheKey(cacheKey: string): boolean {
+  if (typeof cacheKey !== 'string' || !cacheKey) return false;
+  if (cacheKey.startsWith('demo:') || cacheKey === '__dead_letter_mutations__') {
+    return false;
+  }
+  const pathname = cacheKey.split('?')[0].split('#')[0];
+  return CLOSET_MIXED_CACHE_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+}
+
+/**
+ * Returns true when an IndexedDB cache key belongs to a non-demo closet-scoped route.
+ */
+export function isClosetScopedCacheKey(cacheKey: string): boolean {
+  return splitClosetScopedCacheKey(cacheKey) !== null || isMixedOnlyClosetCacheKey(cacheKey);
+}
+
+/**
+ * Extracts the single closet key from a non-demo per-closet GET cache key,
+ * returning '' for unscoped, mixed (`closet=all` / repeated params), or unrelated keys.
+ */
+export function extractClosetKeyFromCacheKey(cacheKey: string): string {
+  const query = splitClosetScopedCacheKey(cacheKey);
+  if (!query) return '';
+  const closetParams = new URLSearchParams(query).getAll('closet').map((v) => v.trim());
+  if (closetParams.length !== 1) return '';
+  const key = closetParams[0];
+  if (!key || key === 'all') return '';
+  return key;
+}
+
+/**
+ * Returns true for non-demo closet-scoped cache rows that mix closets (`closet=all`,
+ * repeated `closet` params, or `/closets`) or omit a single `closet` param (such as detail rows).
+ */
+export function isMixedOrUnscopedClosetCacheKey(cacheKey: string): boolean {
+  if (isMixedOnlyClosetCacheKey(cacheKey)) return true;
+  const query = splitClosetScopedCacheKey(cacheKey);
+  if (query === null) return false;
+  if (!query) return true;
+  const closetParams = new URLSearchParams(query).getAll('closet').map((v) => v.trim());
+  if (closetParams.length !== 1) return true;
+  return !closetParams[0] || closetParams[0] === 'all';
+}
+
+/**
+ * Compares known closet keys (from offline cache and the last overview) against
+ * a fresh valid closet key list and returns every lost non-sample closet key.
+ */
+export function findLostClosetKeys(
+  knownClosetKeys: Iterable<string>,
+  validClosetKeys: Iterable<string>
+): string[] {
+  const validSet = new Set<string>();
+  for (const raw of validClosetKeys) {
+    const clean = String(raw || '').trim();
+    if (clean) validSet.add(clean);
+  }
+  const lost = new Set<string>();
+  for (const raw of knownClosetKeys) {
+    const clean = String(raw || '').trim();
+    if (!clean || clean === 'all' || clean === 'sample') continue;
+    if (!validSet.has(clean)) lost.add(clean);
+  }
+  return Array.from(lost);
 }
 
 /**

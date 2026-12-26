@@ -1001,6 +1001,26 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
       );
       assert.equal(synthesizeCalls, 1);
 
+      // Profile saves: member A's failed write must not become member B's local profile
+      for (const [path, method] of [
+        ['/auth/profile', 'PATCH'],
+        ['/profile/config', 'PUT'],
+      ] as const) {
+        setCurrentDeviceMemberId('7');
+        setStoredToken('tok_member_a_111111111111');
+        globalThis.fetch = (async () => {
+          setCurrentDeviceMemberId('8');
+          setStoredToken('tok_member_b_222222222222');
+          throw new TypeError('Failed to fetch');
+        }) as typeof fetch;
+        const before = localStorage.length;
+        await assert.rejects(
+          () => apiFetch(path, { method, body: JSON.stringify({ handedness: 'left' }) }),
+          (err: unknown) => err instanceof ApiError && err.message === AUTH_CONTEXT_CHANGED_MESSAGE
+        );
+        assert.equal(localStorage.length, before, `${path} wrote nothing for the next member`);
+      }
+
       // The same member's token refresh during a long fitting keeps the answer
       setCurrentDeviceMemberId('7');
       setStoredToken('tok_member_a_111111111111');

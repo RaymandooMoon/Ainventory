@@ -20,6 +20,7 @@
 import crypto from 'node:crypto';
 import { getAuthorizedClosetsForUser, isWishlistClosetKey } from './closetService.js';
 import { decryptFieldValue, encryptFieldValue } from './fieldCrypto.js';
+import { persistIdempotentResponseInTx } from './idempotencyStore.js';
 import {
   CANCELLABLE_PARTNER_STATUSES,
   ensureTestPartnerTable,
@@ -614,12 +615,18 @@ export async function getOwnedPickupRequestRow(db, userId, id) {
   return row || null;
 }
 
-/** @returns {Promise<{ ok: boolean, id?: string, status?: number, code?: string, error?: string, currentVersion?: string }>} */
+/**
+ * @param {any} db
+ * @param {number} userId
+ * @param {Record<string, any>} fields
+ * @param {{ env?: Record<string, string | undefined>, nowMs?: number, adapter?: any, idempotency?: any }} [options]
+ * @returns {Promise<{ ok: boolean, id?: string, status?: number, code?: string, error?: string, currentVersion?: string }>}
+ */
 export async function createPickupRequest(
   db,
   userId,
   fields,
-  { env = process.env, nowMs = Date.now(), adapter = null } = {}
+  { env = process.env, nowMs = Date.now(), adapter = null, idempotency = null } = {}
 ) {
   const partnerAdapter = adapter || getPickupPartnerAdapter(db, { env });
   await ensurePickupTables(db);
@@ -636,6 +643,8 @@ export async function createPickupRequest(
     }
     let partnerId = null;
     let partnerRef = null;
+    /** @type {string | null} */
+    let partnerStatus = null;
     if (status === 'submitted') {
       const submitted = await partnerAdapter.submit({
         requestId: id,
@@ -649,6 +658,7 @@ export async function createPickupRequest(
       });
       partnerId = partnerAdapter.id;
       partnerRef = String(submitted.partnerRef);
+      partnerStatus = submitted.status ? String(submitted.status) : 'received';
     }
     await conn
       .prepare(
@@ -674,6 +684,37 @@ export async function createPickupRequest(
         nowIso,
         nowIso
       );
+    if (idempotency) {
+      // Store a PII-free copy so plaintext address, phone, and entry note never persist in api_idempotency_keys.
+      await persistIdempotentResponseInTx(conn, {
+        userId: idempotency.userId,
+        mutationId: idempotency.mutationId,
+        reservationToken: idempotency.reservationToken,
+        requestHash: idempotency.requestHash,
+        statusCode: 201,
+        body: {
+          ok: true,
+          request: {
+            id,
+            garmentIds: fields.garmentIds,
+            service: fields.service,
+            preferredDate: fields.preferredDate,
+            preferredTimeSlot: fields.preferredTimeSlot,
+            addressLine: null,
+            phone: null,
+            accessNote: null,
+            status,
+            partnerId,
+            partnerRef,
+            partnerStatus,
+            partnerStatusUpdatedAt: partnerStatus ? nowIso : null,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            purgeAfter: null,
+          },
+        },
+      });
+    }
     return { ok: true, id };
   });
 }

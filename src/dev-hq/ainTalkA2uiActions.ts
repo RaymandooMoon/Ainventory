@@ -7,7 +7,7 @@
  * Security Invariants:
  *   - Enforces `canInvokeAtelierFunction(event.name, 'renderer', Boolean(event.userActivated))`
  *     before any UI or backend action executes.
- *   - Enforces 256 KB SSE buffer cap and clean `reader.cancel()` on abort/overflow.
+ *   - Enforces shared 650,000-byte SSE/attachment cap and clean `reader.cancel()` on abort/overflow.
  *   - Re-checks `chairmanAuthenticated` before invoking Tier-2 directive approval.
  */
 
@@ -18,10 +18,16 @@ import {
 } from '../a2ui/index.ts';
 import type { A2uiActionEvent, A2uiActionResult } from '../a2ui/AtelierCatalog.tsx';
 import type { AinTalkRoomId, AinTalkServerMessage } from './ainTalkTypes.ts';
+import {
+  AIN_TALK_MAX_ATTACHMENT_DATA_URL_CHARS,
+  AIN_TALK_MAX_ATTACHMENT_FILE_BYTES,
+  AIN_TALK_MAX_SSE_BUFFER_BYTES,
+  AIN_TALK_MAX_SSE_TOTAL_BYTES,
+} from '../shared/ainTalkAttachment.js';
 import type { DevHqLocale } from './devHqTypes.ts';
 
-const MAX_SSE_BUFFER_BYTES = 256 * 1024;
-const MAX_SSE_TOTAL_BYTES = 512 * 1024;
+const MAX_SSE_BUFFER_BYTES = AIN_TALK_MAX_SSE_BUFFER_BYTES;
+const MAX_SSE_TOTAL_BYTES = AIN_TALK_MAX_SSE_TOTAL_BYTES;
 const MAX_SSE_TEXT_CHARS = 16 * 1024;
 const MAX_SSE_A2UI_FRAMES = 16;
 const ALLOWED_NON_IMAGE_DATA_RE =
@@ -46,6 +52,8 @@ export interface AinTalkSendOutcome {
   readonly ok: boolean;
   readonly error?: string;
   readonly approvalEmailSent?: boolean;
+  /** false: the work was accepted, but this conversation was not saved. */
+  readonly recordSaved?: boolean;
   readonly message?: AinTalkServerMessage;
   readonly reply?: AinTalkServerMessage;
 }
@@ -382,7 +390,7 @@ export async function readAinTalkAttachmentFile(
         reader.onerror = () => reject(new Error('File read error'));
         reader.readAsDataURL(file);
       });
-      if (dataUrl.length > 650_000) {
+      if (dataUrl.length > AIN_TALK_MAX_ATTACHMENT_DATA_URL_CHARS) {
         return {
           ok: false,
           error: isKo ? '이미지 크기가 너무 큽니다. 더 작은 이미지를 선택해 주세요.' : 'Image is too large.',
@@ -394,7 +402,7 @@ export async function readAinTalkAttachmentFile(
       };
     }
 
-    if (file.size > 380_000) {
+    if (file.size > AIN_TALK_MAX_ATTACHMENT_FILE_BYTES) {
       return {
         ok: false,
         error: isKo ? '첨부 파일은 380KB 이하만 지원합니다.' : 'Attachments must be under 380KB.',
@@ -406,6 +414,12 @@ export async function readAinTalkAttachmentFile(
       reader.onerror = () => reject(new Error('File read error'));
       reader.readAsDataURL(file);
     });
+    if (dataUrl.length > AIN_TALK_MAX_ATTACHMENT_DATA_URL_CHARS) {
+      return {
+        ok: false,
+        error: isKo ? '첨부 파일 크기가 너무 큽니다.' : 'Attachment is too large.',
+      };
+    }
     if (!ALLOWED_NON_IMAGE_DATA_RE.test(dataUrl)) {
       return {
         ok: false,

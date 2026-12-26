@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { finishPreview, monitorTab, previewRequest, projectMetrics, projectStatus, type MonitorTab } from './liveProjectMonitor.ts';
 import { SourceShapeSvg } from '../../hq/AgentSymbols.tsx';
 import { BOARD_ACTIVITY_COPY } from '../devHqCopy.ts';
 import type { ExecLiveActorState } from './execSuiteRenderer.ts';
@@ -91,7 +92,7 @@ export interface ExecutiveActivityRecord {
   readonly modelId: string | null;
 }
 
-interface FilePreviewState {
+export interface FilePreviewState {
   readonly loading: boolean;
   readonly path: string;
   readonly content: string | null;
@@ -103,6 +104,7 @@ interface FilePreviewState {
 
 interface LiveProjectMonitorDrawerProps {
   readonly isNoir: boolean;
+  readonly locale?: 'ko' | 'en';
   readonly tenantId: string;
   readonly brandName: string;
   /** Null for client packs, which have no development board. */
@@ -177,6 +179,7 @@ function formatClock(iso: string): string {
 
 export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> = ({
   isNoir,
+  locale,
   tenantId,
   brandName,
   devBoard,
@@ -192,7 +195,8 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
   onTriggerThink,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<'board' | 'movements' | 'project'>(devBoard ? 'board' : 'movements');
+  const [selectedTab, setActiveTab] = useState<MonitorTab>(devBoard ? 'board' : 'movements');
+  const activeTab = monitorTab(selectedTab, !!devBoard);
   const [actorFilter, setActorFilter] = useState<string>('ALL');
   const [vmOnly, setVmOnly] = useState<boolean>(false);
   const [filePreview, setFilePreview] = useState<FilePreviewState | null>(null);
@@ -204,12 +208,12 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
   }, [activityLog, actorFilter, vmOnly]);
 
   const handleInspectFile = async (relPath: string) => {
-    setFilePreview({ loading: true, path: relPath, content: null, error: null });
+    const request = { loading: true, path: relPath, content: null };
+    setFilePreview(request);
+    const complete = (result: FilePreviewState) =>
+      setFilePreview(current => finishPreview(current, request, result));
     try {
-      const res = await fetch(
-        `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/project/file?path=${encodeURIComponent(relPath)}`,
-        { cache: 'no-store' }
-      );
+      const res = await fetch(...previewRequest(tenantId, relPath));
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         content?: string;
@@ -219,7 +223,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
         error?: string;
       };
       if (!res.ok || !data.ok) {
-        setFilePreview({
+        complete({
           loading: false,
           path: relPath,
           content: null,
@@ -227,7 +231,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
         });
         return;
       }
-      setFilePreview({
+      complete({
         loading: false,
         path: relPath,
         content: data.content ?? '',
@@ -237,7 +241,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
         error: null,
       });
     } catch {
-      setFilePreview({
+      complete({
         loading: false,
         path: relPath,
         content: null,
@@ -252,8 +256,10 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
   const cardBg = isNoir ? 'rgba(255,255,255,0.045)' : 'rgba(24,24,27,0.04)';
   const borderSubtle = isNoir ? '1px solid rgba(255,255,255,0.11)' : '1px solid rgba(24,24,27,0.12)';
   const mutedText = isNoir ? '#A1A1AA' : '#52525B';
-  const boardLocale = devBoard?.locale ?? 'ko';
-  const boardCopy = devBoard?.copy ?? BOARD_ACTIVITY_COPY.ko;
+  const boardLocale = devBoard?.locale ?? locale ?? 'ko';
+  const status = projectStatus(!!projectSnapshot, refreshing, boardLocale);
+  const metrics = projectSnapshot && projectMetrics(projectSnapshot.secrets, projectSnapshot.cbt, boardLocale);
+  const boardCopy = devBoard?.copy ?? BOARD_ACTIVITY_COPY[boardLocale];
   const cutout = isNoir ? '#0E0F12' : '#FFFFFF';
   const gcpOk =
     (integrationsRead === undefined || integrationsRead === 'read') &&
@@ -312,9 +318,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
           <div style={{ fontSize: 10.5, color: mutedText, marginTop: 1 }}>
             {notLinked ? notLinkedLabel : projectSnapshot
               ? `${projectSnapshot.project.name} v${projectSnapshot.project.version} · 추적 파일 ${projectSnapshot.workspace.totalTrackedFiles}개`
-              : devBoard
-                ? '의장 전용 · 30초마다 새로 읽어요'
-                : '실제 워크스페이스 데이터 동기화 중...'}
+              : status.message}
           </div>
         </div>
 
@@ -335,7 +339,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
               cursor: refreshing ? 'wait' : 'pointer',
             }}
           >
-            {refreshing ? '동기화 중...' : '새로고침'}
+            {status.button}
           </button>
           <button
             type="button"
@@ -861,7 +865,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
       )}
       {activeTab === 'project' && !notLinked && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-          {projectSnapshot ? (
+          {projectSnapshot && metrics ? (
             <>
               {/* 2x2 Real Workspace KPI Grid */}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
@@ -883,10 +887,10 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                     <span>운영 시크릿 준비율</span>
                   </div>
                   <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>
-                    {projectSnapshot.secrets.readinessPct}%
+                    {metrics.readiness}
                   </div>
-                  <div style={{ fontSize: 10, color: projectSnapshot.secrets.pendingP0Count > 0 ? '#FBBF24' : '#4ADE80', marginTop: 2 }}>
-                    P0 미등록 {projectSnapshot.secrets.pendingP0Count}건 · 전체 {projectSnapshot.secrets.registered}/{projectSnapshot.secrets.total}
+                  <div style={{ fontSize: 10, color: !projectSnapshot.secrets.available ? mutedText : projectSnapshot.secrets.pendingP0Count > 0 ? '#FBBF24' : '#4ADE80', marginTop: 2 }}>
+                    {metrics.detail}
                   </div>
                 </div>
                 <div style={{ padding: 9, borderRadius: 10, background: cardBg, border: borderSubtle }}>
@@ -910,7 +914,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                     결재 {projectSnapshot.liveOps.pendingApprovalsCount} · 큐 {projectSnapshot.liveOps.pendingCommandsCount}
                   </div>
                   <div style={{ fontSize: 10, color: mutedText, marginTop: 2 }}>
-                    CBT 오픈 {projectSnapshot.cbt.openCount}건 · {gcpOk ? integrations.gcp?.metric || 'GCP OK' : notCheckedLabel}
+                    {metrics.feedback} · {gcpOk ? integrations.gcp?.metric || 'GCP OK' : notCheckedLabel}
                   </div>
                 </div>
               </div>
@@ -939,8 +943,8 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                       ? `${projectSnapshot.secrets.pendingP0Count} missing. Names are hidden in view-only mode.`
                       : `${projectSnapshot.secrets.pendingP0Count}건이 미등록이에요. 보기 전용에서는 이름을 표시하지 않아요.`}
                   </div>
-                ) : pendingP0Items.length === 0 ? (
-                  <div style={{ fontSize: 11, color: '#4ADE80' }}>모든 P0 운영 시크릿이 등록되어 있습니다.</div>
+                ) : !projectSnapshot.secrets.available || pendingP0Items.length === 0 ? (
+                  <div style={{ fontSize: 11, color: projectSnapshot.secrets.available ? '#4ADE80' : mutedText }}>{metrics.emptyChecklist}</div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                     {pendingP0Items.slice(0, 6).map((sec) => (
@@ -1033,7 +1037,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
             </>
           ) : (
             <div style={{ fontSize: 11.5, color: mutedText, padding: 12, textAlign: 'center' }}>
-              실 프로젝트 현황을 불러오는 중입니다...
+              {status.message}
             </div>
           )}
         </div>

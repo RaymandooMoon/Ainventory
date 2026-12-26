@@ -1,4 +1,12 @@
-import { apiFetch, isEffectivelyOffline } from '../utils/api.ts';
+import {
+  ApiError,
+  apiFetch,
+  getConfiguredApiBaseUrl,
+  getStoredToken,
+  isEffectivelyOffline,
+  isSampleDemoMode,
+  isStaticStandaloneWithoutApi,
+} from '../utils/api.ts';
 import { detectAppBasePath } from '../utils/appRouter.ts';
 
 export type ClosetInviteMode = 'invite' | 'merge';
@@ -185,20 +193,178 @@ export async function createSharedClosetApi(name: string): Promise<ClosetsOvervi
   });
 }
 
+export const CLOSET_OFFLINE_CODE = 'CLOSET_OFFLINE';
+export const INVITE_URL_MISSING_CODE = 'INVITE_URL_MISSING';
+
+function isUnavailableNetworkError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return true;
+  const candidate = err as { status?: number; isBackendUnavailable?: boolean };
+  return !candidate.status || Boolean(candidate.isBackendUnavailable);
+}
+
+// Bypasses apiFetch's offline queue so closet and invite writes never replay later.
+async function fetchClosetOnlineOnly<T>(
+  path: string,
+  options: { method: string; body?: string; timeoutMs?: number }
+): Promise<T> {
+  const offlineMessage = '인터넷에 연결된 뒤에 다시 시도해 주세요.';
+  if (isEffectivelyOffline() || isStaticStandaloneWithoutApi()) {
+    throw new InviteOfflineError(CLOSET_OFFLINE_CODE, offlineMessage);
+  }
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const token = getStoredToken();
+  const sampleDemo = isSampleDemoMode();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (sampleDemo) {
+    headers['X-Demo-Mode'] = 'sample';
+  } else if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  const controller =
+    typeof AbortController !== 'undefined' && timeoutMs > 0 ? new AbortController() : null;
+  let didTimeout = false;
+  const timerId =
+    controller && timeoutMs > 0
+      ? setTimeout(() => {
+          didTimeout = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
+  try {
+    const res = await fetch(`${getConfiguredApiBaseUrl()}${normalizedPath}`, {
+      credentials: 'same-origin',
+      method: options.method,
+      body: options.body,
+      headers,
+      signal: controller ? controller.signal : undefined,
+    });
+    const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase();
+    if (!contentType.includes('application/json')) {
+      const isDown =
+        res.status === 200 || res.status === 404 || res.status === 405 || res.status >= 500;
+      throw new ApiError(isDown ? `API 서버 미연결 (${res.status})` : `요청 거부 (${res.status})`, {
+        status: res.status,
+        isBackendUnavailable: isDown,
+      });
+    }
+    let raw: unknown = null;
+    let invalidJson = false;
+    try {
+      raw = await res.json();
+    } catch {
+      invalidJson = true;
+    }
+    const data =
+      raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+    if (!res.ok) {
+      const errorMessage =
+        typeof data.error === 'string' && data.error ? data.error : `요청 실패 (${res.status})`;
+      if (res.status === 403 && data.code === 'PERMISSION_DENIED' && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('ainventory:permission-denied', {
+            detail: {
+              permissionCode:
+                typeof data.requiredPermission === 'string' ? data.requiredPermission : undefined,
+              message: errorMessage,
+              adminContactEmail:
+                typeof data.adminContactEmail === 'string' ? data.adminContactEmail : undefined,
+            },
+          })
+        );
+      }
+      throw new ApiError(errorMessage, {
+        status: res.status,
+        data,
+        isBackendUnavailable: res.status === 502 || res.status === 503 || res.status === 504,
+      });
+    }
+    if (invalidJson) {
+      throw new InviteOfflineError(CLOSET_OFFLINE_CODE, offlineMessage);
+    }
+    if (data.offlineQueued) {
+      throw new InviteOfflineError(CLOSET_OFFLINE_CODE, offlineMessage);
+    }
+    return (data as unknown) as T;
+  } catch (err) {
+    if (err instanceof InviteOfflineError) throw err;
+    if (didTimeout || isUnavailableNetworkError(err)) {
+      throw new InviteOfflineError(CLOSET_OFFLINE_CODE, offlineMessage);
+    }
+    throw err;
+  } finally {
+    if (timerId !== null) clearTimeout(timerId);
+  }
+}
+
+export function assertLiveCreatedInvitation(res: unknown): CreateInvitationResponse {
+  const record = res && typeof res === 'object' ? (res as Record<string, unknown>) : null;
+  const inviteUrl = typeof record?.inviteUrl === 'string' ? record.inviteUrl.trim() : '';
+  if (!record || Boolean(record.offlineQueued) || !inviteUrl) {
+    throw new InviteOfflineError(
+      INVITE_URL_MISSING_CODE,
+      '초대 링크를 만들지 못했어요. 다시 시도해 주세요.'
+    );
+  }
+  return {
+    ...(res as CreateInvitationResponse),
+    inviteUrl,
+  };
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+export function assertLiveClosetsOverview<T extends ClosetsOverview>(
+  res: unknown,
+  options?: { requireReclaimedCount?: boolean }
+): T {
+  const record = isPlainRecord(res) ? res : null;
+  const wishlist = record && isPlainRecord(record.wishlistCloset) ? record.wishlistCloset : null;
+  const hasReclaimedCount =
+    !options?.requireReclaimedCount ||
+    (typeof record?.reclaimedCount === 'number' &&
+      Number.isInteger(record.reclaimedCount) &&
+      record.reclaimedCount >= 0);
+  if (
+    !record ||
+    Boolean(record.offlineQueued) ||
+    !Array.isArray(record.realClosets) ||
+    !wishlist ||
+    wishlist.closetType !== 'wishlist' ||
+    !hasReclaimedCount
+  ) {
+    throw new InviteOfflineError(
+      CLOSET_OFFLINE_CODE,
+      '서버 응답을 확인하지 못했어요. 다시 시도해 주세요.'
+    );
+  }
+  return res as T;
+}
+
 export async function renameClosetApi(closetKey: string, name: string): Promise<ClosetsOverview> {
-  return apiFetch(`/closets/${encodeURIComponent(closetKey)}`, {
+  const res = await fetchClosetOnlineOnly<unknown>(`/closets/${encodeURIComponent(closetKey)}`, {
     method: 'PATCH',
     body: JSON.stringify({ name }),
   });
+  return assertLiveClosetsOverview<ClosetsOverview>(res);
 }
 
 export async function leaveSharedClosetApi(
   closetKey: string,
   reclaimOwnedItems = true
 ): Promise<ClosetsOverview & { reclaimedCount: number }> {
-  return apiFetch(`/closets/${encodeURIComponent(closetKey)}/leave`, {
-    method: 'POST',
-    body: JSON.stringify({ reclaimOwnedItems }),
+  const res = await fetchClosetOnlineOnly<unknown>(
+    `/closets/${encodeURIComponent(closetKey)}/leave`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ reclaimOwnedItems }),
+    }
+  );
+  return assertLiveClosetsOverview<ClosetsOverview & { reclaimedCount: number }>(res, {
+    requireReclaimedCount: true,
   });
 }
 
@@ -206,10 +372,13 @@ export async function removeClosetMemberApi(
   closetKey: string,
   userId: number
 ): Promise<ClosetsOverview & { reclaimedCount: number }> {
-  return apiFetch(
+  const res = await fetchClosetOnlineOnly<unknown>(
     `/closets/${encodeURIComponent(closetKey)}/members/${encodeURIComponent(String(userId))}`,
     { method: 'DELETE' }
   );
+  return assertLiveClosetsOverview<ClosetsOverview & { reclaimedCount: number }>(res, {
+    requireReclaimedCount: true,
+  });
 }
 
 export async function createClosetInvitationApi(params: {
@@ -221,13 +390,14 @@ export async function createClosetInvitationApi(params: {
   lang?: string;
 }): Promise<CreateInvitationResponse> {
   const basePath = detectAppBasePath();
-  return apiFetch('/closets/invitations', {
+  const res = await fetchClosetOnlineOnly<unknown>('/closets/invitations', {
     method: 'POST',
     body: JSON.stringify({
       ...params,
       basePath: basePath === '/app' ? '/app' : '',
     }),
   });
+  return assertLiveCreatedInvitation(res);
 }
 
 export const INVITE_PREVIEW_OFFLINE_CODE = 'INVITE_PREVIEW_OFFLINE';
@@ -297,9 +467,11 @@ export async function acceptClosetInvitationApi(token: string): Promise<AcceptIn
 }
 
 export async function revokeClosetInvitationApi(invitationId: number): Promise<ClosetsOverview> {
-  return apiFetch(`/closets/invitations/${encodeURIComponent(String(invitationId))}`, {
-    method: 'DELETE',
-  });
+  const res = await fetchClosetOnlineOnly<unknown>(
+    `/closets/invitations/${encodeURIComponent(String(invitationId))}`,
+    { method: 'DELETE' }
+  );
+  return assertLiveClosetsOverview<ClosetsOverview>(res);
 }
 
 export async function promoteWishlistGarmentApi(
@@ -379,7 +551,7 @@ export async function shareInviteViaMessage(options: {
   mode: ClosetInviteMode;
   inviteUrl: string;
   lang?: string;
-}): Promise<'shared' | 'sms' | 'copied'> {
+}): Promise<'shared' | 'sms' | 'copied' | 'copy_failed'> {
   const text = buildInviteShareMessage(options);
   const title =
     options.lang === 'en'
@@ -410,6 +582,6 @@ export async function shareInviteViaMessage(options: {
     return 'sms';
   }
 
-  await copyTextToClipboard(text);
-  return 'copied';
+  const copied = await copyTextToClipboard(text);
+  return copied ? 'copied' : 'copy_failed';
 }

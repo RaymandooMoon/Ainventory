@@ -17,7 +17,8 @@ import { decideHqSignup, resolveHqSignupPolicy, scoreHqSignup } from './hqAbuseG
 import { appendHqAudit } from './hqAuditLog.js';
 import { asyncRoute, cookieOptions, hqClientIpKey, readCookie, resolveHqClientIp } from './hqHttp.js';
 import { buildHqAuthorizationUrl, createHqOAuthStart, exchangeHqOAuthProfile, resolveHqOAuthClient } from './hqOAuthProviders.js';
-import { HQ_PROVIDERS, createHqSession, hqUserExists, revokeHqSession, upsertHqUser } from './hqUserStore.js';
+import { resolveHqRealtimeConfig } from './hqRealtime.js';
+import { HQ_PROVIDERS, createHqSession, hqSessionTag, hqUserExists, revokeHqSession, upsertHqUser } from './hqUserStore.js';
 import { createWorkspace, listWorkspacesForUser } from './hqWorkspaceService.js';
 
 const STATE_TTL_MS = 10 * 60 * 1000;
@@ -74,14 +75,15 @@ async function completeLogin(db, env, res, profile, risk = null) {
   const { user, created } = await upsertHqUser(db, profile);
   const existing = await listWorkspacesForUser(db, user.id);
   const workspace = existing[0] || (await createWorkspace(db, user.id, { name: 'My HQ' }));
-  const session = await createHqSession(db, user.id);
-  res.cookie(hqSessionCookieName(env), session.rawToken, cookieOptions(env, HQ_SESSION_TTL_MS));
-  await appendHqAudit(db, {
-    workspaceId: workspace.id,
-    actor: user.id,
-    action: created ? 'user.signup' : 'user.login',
-    meta: created && risk ? { provider: profile.provider, riskScore: risk.score, riskReasons: risk.reasons.join(',') } : { provider: profile.provider },
+  const session = await createHqSession(db, user.id, undefined, {
+    audit: {
+      workspaceId: workspace.id,
+      actor: user.id,
+      action: created ? 'user.signup' : 'user.login',
+      meta: created && risk ? { provider: profile.provider, riskScore: risk.score, riskReasons: risk.reasons.join(',') } : { provider: profile.provider },
+    },
   });
+  res.cookie(hqSessionCookieName(env), session.rawToken, cookieOptions(env, HQ_SESSION_TTL_MS));
   return { user, workspace };
 }
 
@@ -144,7 +146,7 @@ function mockLoginHandler(db, env) {
   });
 }
 
-export function registerHqAuthRoutes(router, { db, env, fetchImpl, verifyIdToken }) {
+export function registerHqAuthRoutes(router, { db, env, fetchImpl, verifyIdToken, publish }) {
   const providerGuard = (req, res, next) =>
     HQ_PROVIDERS.includes(String(req.params.provider)) ? next() : res.status(404).json({ ok: false, error: 'HQ_NOT_FOUND' });
   router.use('/auth', rateLimitAuth(db, env));
@@ -152,7 +154,14 @@ export function registerHqAuthRoutes(router, { db, env, fetchImpl, verifyIdToken
   router.get('/auth/:provider/callback', providerGuard, callbackHandler(db, env, { fetchImpl, verifyIdToken }));
   router.post('/auth/mock', mockLoginHandler(db, env));
   router.post('/auth/logout', asyncRoute(async (req, res) => {
-    await revokeHqSession(db, readCookie(req, hqSessionCookieName(env)));
+    const token = readCookie(req, hqSessionCookieName(env));
+    const userId = await revokeHqSession(db, token);
+    if (userId && resolveHqRealtimeConfig(env)) {
+      const tag = hqSessionTag(token);
+      void listWorkspacesForUser(db, userId)
+        .then(rooms => Promise.all(rooms.map(room => publish.revokeSession(room.id, userId, tag))))
+        .catch(() => console.warn('[hq-realtime] session revoke failed'));
+    }
     res.clearCookie(hqSessionCookieName(env), cookieOptions(env));
     return res.json({ ok: true });
   }));

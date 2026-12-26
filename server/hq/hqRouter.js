@@ -5,7 +5,7 @@
  */
 import express from 'express';
 import { hqSessionCookieName, isHqEnabled } from './hqConfig.js';
-import { appendHqAudit, listHqAudit } from './hqAuditLog.js';
+import { listHqAudit } from './hqAuditLog.js';
 import { listHqWorkLog } from './hqAgentStatus.js';
 import { deleteHqAccount, exportHqAccount } from './hqAccountService.js';
 import { registerHqAuthRoutes } from './hqAuthRoutes.js';
@@ -39,8 +39,7 @@ function registerWorkspaceRoutes(router, { db, publish }) {
     res.json({ ok: true, user: req.hqUser, workspaces: await listWorkspacesForUser(db, req.hqUser.id) });
   }));
   router.post('/workspaces', asyncRoute(async (req, res) => {
-    const workspace = await createWorkspace(db, req.hqUser.id, req.body || {});
-    await appendHqAudit(db, { workspaceId: workspace.id, actor: req.hqUser.id, action: 'workspace.create', meta: { templateId: workspace.templateId } });
+    const workspace = await createWorkspace(db, req.hqUser.id, req.body || {}, undefined, { auditActor: req.hqUser.id });
     res.status(201).json({ ok: true, workspace });
   }));
   router.get('/workspaces/:workspaceId', asyncRoute(async (req, res) => {
@@ -53,8 +52,7 @@ function registerWorkspaceRoutes(router, { db, publish }) {
   }));
   router.post('/workspaces/:workspaceId/agents', asyncRoute(async (req, res) => {
     const workspace = await manager(req);
-    const agent = await createAgent(db, workspace.id, req.body || {});
-    await appendHqAudit(db, { workspaceId: workspace.id, actor: req.hqUser.id, action: 'agent.create', meta: { agentId: agent.id, toolKind: agent.toolKind } });
+    const agent = await createAgent(db, workspace.id, req.body || {}, undefined, { auditActor: req.hqUser.id });
     void publish(workspace.id, 'agent.created', { agentId: agent.id });
     res.status(201).json({ ok: true, agent });
   }));
@@ -82,12 +80,11 @@ function registerAccountRoutes(router, { db, env, publish }) {
     res.json(data);
   }));
   router.delete('/account', asyncRoute(async (req, res) => {
-    const workspaces = await listWorkspacesForUser(db, req.hqUser.id);
-    const result = await deleteHqAccount(db, req.hqUser.id, env);
+    const { deletedWorkspaces, revokedWorkspaceIds } = await deleteHqAccount(db, req.hqUser.id, env);
     // Close the user's live sockets in every workspace they could see.
-    for (const workspace of workspaces) void publish.revokeUser(workspace.id, req.hqUser.id);
+    for (const workspaceId of revokedWorkspaceIds) void publish.revokeUser(workspaceId, req.hqUser.id);
     res.clearCookie(hqSessionCookieName(env), cookieOptions(env));
-    res.json({ ok: true, ...result });
+    res.json({ ok: true, deletedWorkspaces });
   }));
 }
 
@@ -107,7 +104,7 @@ export function createHqRouter({ db, env = process.env, fetchImpl, verifyIdToken
   router.use(rateLimitHqByIp(db, env));
   registerHqMaintenanceRoutes(router, { db, env, fetchImpl });
   const publish = createHqRealtimePublisher({ env, ...(fetchImpl ? { fetchImpl } : {}) });
-  registerHqAuthRoutes(router, { db, env, fetchImpl, verifyIdToken });
+  registerHqAuthRoutes(router, { db, env, fetchImpl, verifyIdToken, publish });
   router.post('/mcp', createHqMcpHandler(db, { publish, env }));
   // JSON-only Streamable HTTP: no server-initiated SSE stream and no sessions to delete. Clients
   // (Claude Code, mcp-remote, Cursor) treat 405 as "not offered"; 401 here would start an OAuth flow.

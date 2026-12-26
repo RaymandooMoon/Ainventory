@@ -13,6 +13,7 @@
  *    commerce order/refund API integration ships in a future project.
  */
 
+import { AI_CONSENT_REQUIRED_CODE, hasLiveAiProcessingConsent } from './aiProcessingConsent.js';
 import { computeBufferSha256, decodeImageDataUrl } from './possessionProofService.js';
 import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 
@@ -106,11 +107,14 @@ export function evaluateLiveMotionHeuristics({
  * @param {{
  *   env?: Record<string, string | undefined>;
  *   fetchImpl?: typeof globalThis.fetch | null;
+ *   db?: any;
  * }} [options]
+ * @returns {(input: Record<string, any>) => Promise<any>}
  */
 export function createGeminiAntiSpoofChecker({
   env = process.env,
   fetchImpl = null,
+  db = null,
 } = {}) {
   const customFetchProvided = typeof fetchImpl === 'function';
   const activeFetch = customFetchProvided ? fetchImpl : globalThis.fetch;
@@ -124,6 +128,8 @@ export function createGeminiAntiSpoofChecker({
    *   motionTelemetry?: Record<string, unknown> | null;
    *   divergence?: number;
    *   expectedMotionCode?: string;
+   *   db?: any;
+   *   userId?: number | string | null;
    * }} input
    */
   return async function checkLiveCaptureAntiSpoof({
@@ -134,6 +140,8 @@ export function createGeminiAntiSpoofChecker({
     motionTelemetry = null,
     divergence = 0,
     expectedMotionCode = '',
+    db: callDb = null,
+    userId = null,
   }) {
     const heuristic = evaluateLiveMotionHeuristics({
       divergence,
@@ -153,6 +161,16 @@ export function createGeminiAntiSpoofChecker({
 
     if (!shouldCallVision) {
       return { isSpoof: false, reason: null, signals: [] };
+    }
+
+    const consentDb = callDb ?? db;
+    if (!(await hasLiveAiProcessingConsent(consentDb, userId))) {
+      return {
+        isSpoof: false,
+        reason: null,
+        signals: ['ai_consent_required'],
+        aiSkippedReason: AI_CONSENT_REQUIRED_CODE,
+      };
     }
 
     const modelName = String(
@@ -252,14 +270,19 @@ export function createGeminiAntiSpoofChecker({
  *   receiptImageData: string;
  *   purchaseStore?: string;
  *   purchaseDate?: string;
+ *   db?: any;
+ *   userId?: number | string | null;
  *   env?: Record<string, string | undefined>;
  *   fetchImpl?: typeof globalThis.fetch | null;
  * }} params
+ * @returns {Promise<any>}
  */
 export async function validateAndInspectReceipt({
   receiptImageData,
   purchaseStore = '',
   purchaseDate = '',
+  db = null,
+  userId = null,
   env = process.env,
   fetchImpl = null,
 }) {
@@ -282,10 +305,12 @@ export async function validateAndInspectReceipt({
   }
 
   const imageSha256 = computeBufferSha256(decoded.buffer);
+  const hasConsent = await hasLiveAiProcessingConsent(db, userId);
   const customFetchProvided = typeof fetchImpl === 'function';
   const activeFetch = customFetchProvided ? fetchImpl : globalThis.fetch;
   const apiKey = readGeminiKey(env);
   const shouldCallVision =
+    hasConsent &&
     Boolean(apiKey) &&
     typeof activeFetch === 'function' &&
     (customFetchProvided || env.NODE_ENV !== 'test');
@@ -293,7 +318,8 @@ export async function validateAndInspectReceipt({
   let extractedStore = String(purchaseStore || '').trim().slice(0, 80);
   let extractedDate = String(purchaseDate || '').trim().slice(0, 20);
   let extractedAmountKrw = null;
-  let inspectionMode = 'magic_bytes_only';
+  let receiptVerified = false;
+  let inspectionMode = hasConsent ? 'magic_bytes_only' : 'consent_missing';
 
   if (shouldCallVision) {
     const modelName = String(
@@ -347,7 +373,7 @@ export async function validateAndInspectReceipt({
           .map((p) => (typeof p?.text === 'string' ? p.text : ''))
           .join('');
         const parsed = parseJsonObjectLoose(rawText);
-        if (parsed) {
+        if (parsed && typeof parsed.isLikelyReceipt === 'boolean') {
           inspectionMode = 'gemini_vision';
           const confidence = Math.max(0, Math.min(100, Number(parsed.confidence) || 0));
           if (parsed.isLikelyReceipt === false && confidence >= 80) {
@@ -359,14 +385,17 @@ export async function validateAndInspectReceipt({
                 '영수증이나 주문 확인 내역으로 확인되지 않았습니다. 결제 영수증 또는 주문 상세 화면을 올려주세요.',
             };
           }
-          if (!extractedStore && typeof parsed.storeName === 'string') {
-            extractedStore = parsed.storeName.trim().slice(0, 80);
-          }
-          if (!extractedDate && typeof parsed.purchaseDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.purchaseDate.trim())) {
-            extractedDate = parsed.purchaseDate.trim();
-          }
-          if (parsed.totalAmountKrw != null && Number.isFinite(Number(parsed.totalAmountKrw))) {
-            extractedAmountKrw = Math.max(0, Math.round(Number(parsed.totalAmountKrw)));
+          if (parsed.isLikelyReceipt === true) {
+            receiptVerified = true;
+            if (!extractedStore && typeof parsed.storeName === 'string') {
+              extractedStore = parsed.storeName.trim().slice(0, 80);
+            }
+            if (!extractedDate && typeof parsed.purchaseDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.purchaseDate.trim())) {
+              extractedDate = parsed.purchaseDate.trim();
+            }
+            if (parsed.totalAmountKrw != null && Number.isFinite(Number(parsed.totalAmountKrw))) {
+              extractedAmountKrw = Math.max(0, Math.round(Number(parsed.totalAmountKrw)));
+            }
           }
         }
       }
@@ -376,16 +405,33 @@ export async function validateAndInspectReceipt({
     }
   }
 
+  const receiptCheck = receiptVerified ? 'checked' : 'not_checked';
   return {
     ok: true,
     mime: decoded.mime,
     imageSha256,
     purchaseStore: extractedStore,
     purchaseDate: extractedDate,
+    receiptVerified,
+    receiptCheck,
+    ...(hasConsent
+      ? {}
+      : {
+          verified: false,
+          aiSkippedReason: AI_CONSENT_REQUIRED_CODE,
+        }),
     meta: {
       proofType: 'receipt',
       imageSha256,
       inspectionMode,
+      receiptVerified,
+      receiptCheck,
+      ...(hasConsent
+        ? {}
+        : {
+            verified: false,
+            aiSkippedReason: AI_CONSENT_REQUIRED_CODE,
+          }),
       storeName: extractedStore || null,
       purchaseDate: extractedDate || null,
       totalAmountKrw: extractedAmountKrw,

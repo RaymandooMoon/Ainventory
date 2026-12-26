@@ -155,13 +155,27 @@ describe('AI processing consent gate', () => {
     assert.match(AI_CONSENT_COPY.recipient.en, /Google Gemini API/);
     assert.match(AI_CONSENT_COPY.declineNote.en, /say no/);
     assert.doesNotMatch(AI_CONSENT_COPY.declineNote.en, /Nothing is sent/i);
+    assert.match(AI_CONSENT_COPY.desc.ko, /Google/);
+    assert.match(AI_CONSENT_COPY.desc.en, /Google/);
+    const combinedKo = [
+      AI_CONSENT_COPY.title.ko,
+      AI_CONSENT_COPY.desc.ko,
+      ...AI_CONSENT_COPY.sentItems.map((item) => item.ko),
+    ].join(' ');
+    const combinedEn = [
+      AI_CONSENT_COPY.title.en,
+      AI_CONSENT_COPY.desc.en,
+      ...AI_CONSENT_COPY.sentItems.map((item) => item.en),
+    ]
+      .join(' ')
+      .toLowerCase();
     // Every inference requested in the onboarding prompt must be disclosed in both KO and EN.
     for (const token of ['성별', '연령대', '키', '몸무게', '체지방률', '체형']) {
-      assert.ok(AI_CONSENT_COPY.desc.ko.includes(token), `desc.ko missing ${token}`);
+      assert.ok(combinedKo.includes(token), `title+desc+sentItems.ko missing ${token}`);
       assert.ok(AI_CONSENT_COPY.purpose.ko.includes(token), `purpose.ko missing ${token}`);
     }
     for (const token of ['gender', 'age group', 'height', 'weight', 'body fat', 'build']) {
-      assert.ok(AI_CONSENT_COPY.desc.en.toLowerCase().includes(token), `desc.en missing ${token}`);
+      assert.ok(combinedEn.includes(token), `title+desc+sentItems.en missing ${token}`);
       assert.ok(
         AI_CONSENT_COPY.purpose.en.toLowerCase().includes(token),
         `purpose.en missing ${token}`

@@ -40,6 +40,10 @@ import {
 } from '../services/garmentDraftStore.ts';
 import { isDefiniteClientRefusal } from '../services/batchUploadRows.ts';
 import { COLOR_PALETTE } from '../shared/colorMath.js';
+import {
+  clearAiConsentDeclineCooldown,
+  isAiConsentRequiredError,
+} from '../services/aiConsentGate.ts';
 import { apiFetch } from '../utils/api.ts';
 import { generateClientMutationId } from '../utils/offlineSync.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
@@ -76,6 +80,7 @@ import {
 } from './GarmentRegistrationBanner.jsx';
 import OfficialInfoSyncModal from './OfficialInfoSyncModal.jsx';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
+import { AI_CONSENT_REFUSED_COPY } from './common/aiConsentCopy.ts';
 import { buildGarmentRegistrationStepperState } from '../utils/garmentRegistrationStepper.ts';
 import {
   CARE_PROFILE_VALUE_KEYS,
@@ -839,8 +844,23 @@ function AddGarmentForm({
         }
         return null;
       }
-    } catch {
+    } catch (err) {
       if (isStale()) return null;
+      if (isAiConsentRequiredError(err)) {
+        if (mountedRef.current) {
+          setWebLookupStatus('idle');
+          if (openModalOnMatch) {
+            setAnalysisNote(
+              tx(
+                lang,
+                AI_CONSENT_REFUSED_COPY.garmentManual.ko,
+                AI_CONSENT_REFUSED_COPY.garmentManual.en
+              )
+            );
+          }
+        }
+        return null;
+      }
       setWebLookupStatus('idle');
       if (openModalOnMatch) {
         showToast?.(
@@ -870,6 +890,7 @@ function AddGarmentForm({
 
     const photoSeq = photoSeqRef.current;
     setLabelSearchBusy(true);
+    clearAiConsentDeclineCooldown();
     triggerHaptic('selection');
     try {
       let lookupPayload = {
@@ -919,6 +940,30 @@ function AddGarmentForm({
 
       await triggerWebLookup(lookupPayload, { openModalOnMatch: true });
     } catch (err) {
+      if (isAiConsentRequiredError(err)) {
+        if (mountedRef.current && photoSeqRef.current === photoSeq) {
+          if (frontPreview) {
+            setAnalysisStatus((prev) => (prev === 'ready' ? prev : 'fallback'));
+            setAnalysisNote(
+              tx(
+                lang,
+                AI_CONSENT_REFUSED_COPY.garmentManual.ko,
+                AI_CONSENT_REFUSED_COPY.garmentManual.en
+              )
+            );
+            setStep(1);
+          } else {
+            showToast?.(
+              tx(
+                lang,
+                AI_CONSENT_REFUSED_COPY.garmentLabelNoFront.ko,
+                AI_CONSENT_REFUSED_COPY.garmentLabelNoFront.en
+              )
+            );
+          }
+        }
+        return;
+      }
       if (mountedRef.current && photoSeqRef.current === photoSeq) {
         showToast?.(
           localizeApiMessage(err?.message, lang) ||
@@ -950,6 +995,7 @@ function AddGarmentForm({
       return;
     }
 
+    clearAiConsentDeclineCooldown();
     triggerHaptic('medium');
     setStep(1);
     setActivePreviewSide('front');
@@ -1234,6 +1280,16 @@ function AddGarmentForm({
       } catch (err) {
         if (isStale()) return;
         setAnalysisStatus('fallback');
+        if (isAiConsentRequiredError(err)) {
+          setAnalysisNote(
+            tx(
+              lang,
+              AI_CONSENT_REFUSED_COPY.garmentManual.ko,
+              AI_CONSENT_REFUSED_COPY.garmentManual.en
+            )
+          );
+          return;
+        }
         setAnalysisNote(
           sanitizeAnalysisErrorMessage(
             err?.message,
@@ -1250,6 +1306,7 @@ function AddGarmentForm({
     if (!sourceImg || studioBusySide) return;
 
     const photoSeq = photoSeqRef.current;
+    clearAiConsentDeclineCooldown();
     setStudioBusySide(side);
     if (side === 'front') setCutoutStatusFront('processing_studio');
     else setCutoutStatusBack('processing_studio');
@@ -1292,6 +1349,20 @@ function AddGarmentForm({
         tx(lang, 'AI 스튜디오 배경 제거 보정이 완료되었어요.', 'AI Studio cutout complete.')
       );
     } catch (err) {
+      if (isAiConsentRequiredError(err)) {
+        if (mountedRef.current && photoSeqRef.current === photoSeq) {
+          if (side === 'front') setCutoutStatusFront(frontCutout ? 'ready_local' : 'idle');
+          else setCutoutStatusBack(backCutout ? 'ready_local' : 'idle');
+          setAnalysisNote(
+            tx(
+              lang,
+              AI_CONSENT_REFUSED_COPY.studioCutout.ko,
+              AI_CONSENT_REFUSED_COPY.studioCutout.en
+            )
+          );
+        }
+        return;
+      }
       if (mountedRef.current && photoSeqRef.current === photoSeq) {
         if (side === 'front') setCutoutStatusFront(frontCutout ? 'ready_local' : 'needs_studio');
         else setCutoutStatusBack(backCutout ? 'ready_local' : 'needs_studio');
@@ -2306,7 +2377,7 @@ function AddGarmentForm({
             </div>
           ) : analysisNote ? (
             <div className="hig-ai-status-line is-ready">
-              <Sparkles size={13} />
+              {analysisStatus === 'ready' && <Sparkles size={13} />}
               <span>{analysisNote}</span>
             </div>
           ) : null}
@@ -2928,7 +2999,8 @@ function AddGarmentForm({
                   <button
                     type="button"
                     className="hig-web-manual-search-btn"
-                    onClick={() =>
+                    onClick={() => {
+                      clearAiConsentDeclineCooldown();
                       triggerWebLookup(
                         {
                           brand: brand.trim(),
@@ -2939,8 +3011,8 @@ function AddGarmentForm({
                           material,
                         },
                         { openModalOnMatch: true }
-                      )
-                    }
+                      );
+                    }}
                   >
                     <Globe size={14} />
                     <span>

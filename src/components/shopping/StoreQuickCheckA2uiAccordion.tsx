@@ -3,7 +3,7 @@
  * ---------------------------------------------------------------------------
  * Wave 3 Track 3A — Variant B Editorial Maison Story Report add-on for
  * StoreQuickCheckModal (`UPM-CLOSET-04`):
- *   - 3-cell tabular KPI bar (`10회 예상 CPW`, `패스 시 절약 / 호환 보유 옷`, `절약 보너스 +35 XP`)
+ *   - 2-cell or 3-cell tabular KPI bar (`10회 예상 CPW`, `패스 시 절약 / 호환 보유 옷`, optional awarded XP)
  *   - Shared closet partner couple-look insight callout (`partnerInsight`)
  *   - Collapsible Decision Accordion embedding `<A2uiSurfaceRenderer />` (₩0 LLM cost)
  *     synchronized live with selectedPairingIdx and skip-decision confirmation status
@@ -48,12 +48,55 @@ export interface StoreQuickCheckA2uiAccordionProps {
   readonly selectedPairingLabel?: string;
   readonly selectedPairingGarmentIds?: ReadonlyArray<number>;
   readonly decisionPassed?: boolean;
+  readonly awardedXp?: number | null;
   readonly garments: ReadonlyArray<GarmentRecord>;
   readonly lang: 'ko' | 'en';
   readonly busy?: boolean;
   readonly onSkipDecision: () => Promise<boolean> | boolean;
   readonly onTrySelectedPairing?: () => void;
   readonly onHighlightSimilarGarment?: (garmentId: number) => void;
+}
+
+function normalizeAwardedXp(value: number | null | undefined): number | null {
+  if (value === null || value === undefined) return null;
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return Math.round(num);
+}
+
+function isXpBonusMetric(entry: unknown): boolean {
+  if (!entry || typeof entry !== 'object') return false;
+  const rec = entry as Record<string, unknown>;
+  const label = typeof rec.label === 'string' ? rec.label : '';
+  const value = typeof rec.value === 'string' ? rec.value : '';
+  return (
+    /\bXP\b/i.test(value) ||
+    label === '절약 보너스' ||
+    label === '패스 보너스' ||
+    label === 'Skip Bonus'
+  );
+}
+
+function stripUnverifiedXpMetrics(
+  messages: ReadonlyArray<A2uiAgentToRendererMessage>
+): A2uiAgentToRendererMessage[] {
+  return messages.map((msg) => {
+    if (!('createSurface' in msg) || !msg.createSurface?.dataModel) return msg;
+    const rawMetrics = msg.createSurface.dataModel.metrics;
+    if (!Array.isArray(rawMetrics)) return msg;
+    const filtered = rawMetrics.filter((entry) => !isXpBonusMetric(entry));
+    if (filtered.length === rawMetrics.length) return msg;
+    return {
+      ...msg,
+      createSurface: {
+        ...msg.createSurface,
+        dataModel: {
+          ...msg.createSurface.dataModel,
+          metrics: filtered,
+        },
+      },
+    };
+  });
 }
 
 export default function StoreQuickCheckA2uiAccordion({
@@ -76,6 +119,7 @@ export default function StoreQuickCheckA2uiAccordion({
   selectedPairingLabel,
   selectedPairingGarmentIds = [],
   decisionPassed = false,
+  awardedXp = null,
   garments,
   lang,
   busy = false,
@@ -84,6 +128,7 @@ export default function StoreQuickCheckA2uiAccordion({
   onHighlightSimilarGarment,
 }: StoreQuickCheckA2uiAccordionProps) {
   const [drawerOpen, setDrawerOpen] = useState(true);
+  const verifiedAwardedXp = normalizeAwardedXp(awardedXp);
   const verdictLower = String(verdict || 'consider').toLowerCase();
   const isBuyFresh = verdictLower === 'buy' || (similarCount === 0 && maxSimilarity < 40);
   const cpw10 =
@@ -112,15 +157,16 @@ export default function StoreQuickCheckA2uiAccordion({
   }, [garments]);
 
   const surfaceMessages = useMemo<A2uiAgentToRendererMessage[]>(() => {
-    // Use server-emitted surface directly on initial pairing when not yet skipped;
-    // rebuild deterministically whenever user switches pairing cards or logs skip from bottom bar.
+    // Use server-emitted surface on initial pairing when not yet skipped, stripping any
+    // unverified XP bonus metric until the server confirms XP was awarded for this check.
     if (
       selectedPairingIdx === 0 &&
       !decisionPassed &&
+      verifiedAwardedXp === null &&
       Array.isArray(serverMessages) &&
       serverMessages.length > 0
     ) {
-      return [...serverMessages];
+      return stripUnverifiedXpMetrics(serverMessages);
     }
     return buildStoreQuickCheckA2uiMessages({
       checkId,
@@ -140,12 +186,14 @@ export default function StoreQuickCheckA2uiAccordion({
       selectedPairingLabel,
       selectedPairingGarmentIds,
       passed: decisionPassed,
+      awardedXp: verifiedAwardedXp,
       lang,
     });
   }, [
     serverMessages,
     selectedPairingIdx,
     decisionPassed,
+    verifiedAwardedXp,
     checkId,
     candidateName,
     category,
@@ -189,8 +237,16 @@ export default function StoreQuickCheckA2uiAccordion({
 
   return (
     <div className="editorial-showcase-caption" data-store-check-editorial-brief="true">
-      {/* Variant B Balanced 3-Column Tabular Stat Bar */}
-      <div className="editorial-stat-bar" data-store-check-kpi-strip="true">
+      {/* Variant B Tabular Stat Bar */}
+      <div
+        className="editorial-stat-bar"
+        data-store-check-kpi-strip="true"
+        style={
+          verifiedAwardedXp === null
+            ? { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }
+            : undefined
+        }
+      >
         <div className="editorial-stat-cell">
           <span className="editorial-stat-label">
             {tx(lang, '10회 예상 CPW', '10-Wear CPW')}
@@ -213,12 +269,14 @@ export default function StoreQuickCheckA2uiAccordion({
                 : tx(lang, '중복 방지', 'Saved')}
           </span>
         </div>
-        <div className="editorial-stat-cell">
-          <span className="editorial-stat-label">
-            {tx(lang, '패스 보너스', 'Skip Bonus')}
-          </span>
-          <span className="editorial-stat-value">+35 XP</span>
-        </div>
+        {verifiedAwardedXp !== null ? (
+          <div className="editorial-stat-cell" data-store-check-xp-cell="true">
+            <span className="editorial-stat-label">
+              {tx(lang, '패스 보너스', 'Skip Bonus')}
+            </span>
+            <span className="editorial-stat-value">{`+${verifiedAwardedXp} XP`}</span>
+          </div>
+        ) : null}
       </div>
 
       {/* Partner Shared Closet Insight Banner */}

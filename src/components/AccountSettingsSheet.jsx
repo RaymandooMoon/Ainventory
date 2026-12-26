@@ -21,6 +21,7 @@ import {
   Unlink,
 } from 'lucide-react';
 import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
+import { clearPushSignedOut } from '../services/pushSubscription.ts';
 import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
 import { canAccessAdminMegascansLab } from '../three/megascans/megascansCatalog.ts';
 import {
@@ -314,7 +315,10 @@ function AccountSettingsContent({
             platform: 'web',
           }),
         });
-        return Boolean(subRes?.ok === true && !subRes?.offlineQueued);
+        const subscribed = Boolean(subRes?.ok === true && !subRes?.offlineQueued);
+        // The server now ties this device to the signed-in member, so an old sign-out mark ends here.
+        if (subscribed) await clearPushSignedOut();
+        return subscribed;
       }
       return false;
     } catch {
@@ -609,6 +613,7 @@ function AccountSettingsContent({
       return;
     }
 
+    const passwordAuthContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
     setChangingPassword(true);
     try {
       const res = await apiFetch('/auth/password', {
@@ -618,6 +623,7 @@ function AccountSettingsContent({
           newPassword,
         }),
       });
+      if (!isOfflineAuthContextSameMember(passwordAuthContext)) return;
       if (res?.token) {
         setStoredToken(res.token);
       }
@@ -628,13 +634,20 @@ function AccountSettingsContent({
       setPasswordSectionOpen(false);
       triggerHaptic('success');
       emitStatusCapsule(
-        tx(
-          lang,
-          '비밀번호가 변경되었습니다 · 기존 세션은 모두 만료되었습니다',
-          'Password updated · previous sessions signed out'
-        )
+        res?.mcpAppsRevoked
+          ? tx(
+              lang,
+              '비밀번호를 변경했어요. 다른 기기는 로그아웃되었고, 연결한 외부 AI 앱도 다시 연결해야 해요.',
+              'Password updated. Other devices were signed out, and connected AI apps need to be connected again.'
+            )
+          : tx(
+              lang,
+              '비밀번호를 변경했어요. 다른 기기는 로그아웃되었어요.',
+              'Password updated. Other devices were signed out.'
+            )
       );
     } catch (err) {
+      if (!isOfflineAuthContextSameMember(passwordAuthContext)) return;
       triggerHaptic('warning');
       setPasswordError(
         localizeApiMessage(err?.message, lang) ||

@@ -9,9 +9,17 @@ import { collectAnthropicUsage, parseAnthropicCost, parseAnthropicUsage } from '
 import { runHqUsageCollection } from '../../server/hq/usageCollectors/runUsageCollection.js';
 import { createDatabaseAdapter } from '../../server/dbAdapter.js';
 import { saveHqConnector } from '../../server/hq/hqConnectors.js';
+import { ensureHqSchema } from '../../server/hq/hqSchema.js';
 import { listHqUsage } from '../../server/hq/hqUsage.js';
 
 const DAY1 = Date.UTC(2026, 11, 9) / 1000;
+// A write needs its workspace to exist: the entitlement row is what an account deletion removes.
+const seedWorkspaces = async (db: any) => {
+  await ensureHqSchema(db);
+  for (const id of ['ws_a', 'ws_b']) {
+    await db.prepare('INSERT INTO hq_entitlements (workspace_id, plan, max_agents, appearance_change, appearance_rechoose_remaining, gemini_brief_daily, retention_days, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, 'beta', 5, 1, 1, 1, 90, '2026-12-01T00:00:00.000Z');
+  }
+};
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 test('[UPM-HQ-02] OpenAI parsers sum tokens and dollar costs per day bucket', () => {
@@ -56,6 +64,7 @@ test('[UPM-HQ-02] the collection pass writes provider rows and one failing conne
   const db = handle.db;
   const env = { HQ_CREDENTIAL_ENC_KEY: 'b'.repeat(64), NODE_ENV: 'test' };
   try {
+    await seedWorkspaces(db);
     await saveHqConnector(db, 'ws_a', { provider: 'openai', adminKey: ['sk', 'admin', 'X'.repeat(30)].join('-') }, env);
     await saveHqConnector(db, 'ws_b', { provider: 'anthropic', adminKey: ['sk', 'ant', 'admin01', 'Y'.repeat(30)].join('-') }, env);
     const now = new Date(Date.UTC(2026, 11, 10, 6));
@@ -90,6 +99,7 @@ test('[UPM-HQ-02] two workspaces on the same provider keep separate usage rows (
   const db = handle.db;
   const env = { HQ_CREDENTIAL_ENC_KEY: 'd'.repeat(64), NODE_ENV: 'test' };
   try {
+    await seedWorkspaces(db);
     const key = (c: string) => ['sk', 'admin', c.repeat(30)].join('-');
     await saveHqConnector(db, 'ws_a', { provider: 'openai', adminKey: key('A') }, env);
     await saveHqConnector(db, 'ws_b', { provider: 'openai', adminKey: key('B') }, env);

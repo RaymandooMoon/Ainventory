@@ -562,8 +562,10 @@ export function buildOutfitExplanation({
     classifyItemThermalTier(equippedSlots.outer, { avgTemp, isRainy, isSnowy, isWindy }) >= 3;
 
   const styleGrammar = STYLE_GRAMMAR_SUMMARIES[safeStyleKey] || STYLE_GRAMMAR_SUMMARIES.business_casual;
-  const directorItemNotes =
-    variant?.directorItemNotes || (variantIdx === 0 ? rec?.directorItemNotes : null) || null;
+  const aiSkippedReason = variant?.aiSkippedReason || rec?.aiSkippedReason || null;
+  const directorItemNotes = aiSkippedReason
+    ? null
+    : variant?.directorItemNotes || (variantIdx === 0 ? rec?.directorItemNotes : null) || null;
   const tempRangeKo =
     avgTemp !== null
       ? tempMin !== null && tempMax !== null
@@ -628,10 +630,12 @@ export function buildOutfitExplanation({
               ? `Centered on wind-shielding layers to stay comfortable at ${avgTemp}°C.`
               : `Tuned for comfortable layering across today's ${tempRangeEn} forecast.`;
 
-    const directorSummaryKo =
-      variant?.directorRationaleKo || (variantIdx === 0 ? rec?.directorRationaleKo : null) || '';
-    const directorSummaryEn =
-      variant?.directorRationaleEn || (variantIdx === 0 ? rec?.directorRationaleEn : null) || '';
+    const directorSummaryKo = aiSkippedReason
+      ? ''
+      : variant?.directorRationaleKo || (variantIdx === 0 ? rec?.directorRationaleKo : null) || '';
+    const directorSummaryEn = aiSkippedReason
+      ? ''
+      : variant?.directorRationaleEn || (variantIdx === 0 ? rec?.directorRationaleEn : null) || '';
 
     if (directorSummaryKo) {
       overallSummaryKo = `${directorSummaryKo} ${styleGrammar.ko}`;
@@ -741,6 +745,7 @@ export function buildOutfitExplanation({
     styleLabelEn: preset.en,
     title: outfitTitle || variant?.title || rec?.title || preset.title,
     isCustomEdited: Boolean(isCustomEdited),
+    aiSkippedReason,
     overallSummaryKo,
     overallSummaryEn,
     highlights,

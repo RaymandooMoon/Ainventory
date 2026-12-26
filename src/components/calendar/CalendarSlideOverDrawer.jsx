@@ -39,6 +39,7 @@ import {
   resolveDefaultWeatherFields,
   resolveEntryItems,
   resolveNewCalendarEntrySelection,
+  resolveUnreadableEntryItemIds,
   shiftIsoDate,
   splitOutfitWishlistItemIds,
 } from './calendarHelpers.js';
@@ -193,6 +194,12 @@ function SlideOverDrawerSession({
   const [noteInput, setNoteInput] = useState(initialState.noteInput);
   const [selectedOutfitId, setSelectedOutfitId] = useState(initialState.selectedOutfitId);
   const [selectedItemIds, setSelectedItemIds] = useState(initialState.selectedItemIds);
+  const [unreadableItemIds, setUnreadableItemIds] = useState(initialState.unreadableItemIds);
+  const [keepUnreadableItems, setKeepUnreadableItems] = useState(
+    initialState.unreadableItemIds.length > 0
+  );
+  const [selectionChanged, setSelectionChanged] = useState(false);
+  const [outfitChanged, setOutfitChanged] = useState(false);
   const [pickerTab, setPickerTab] = useState(initialState.pickerTab);
   const [isStudioLookPreselection, setIsStudioLookPreselection] = useState(
     Boolean(initialState.fromStudioLook)
@@ -234,7 +241,12 @@ function SlideOverDrawerSession({
     const outId = entry.outfit_id ? String(entry.outfit_id) : '';
     setSelectedOutfitId(outId);
     const resolvedItems = resolveEntryItems(entry, outfits, resolvedGarmentMap);
+    const nextUnreadable = resolveUnreadableEntryItemIds(entry, outfits, resolvedGarmentMap);
     setSelectedItemIds(resolvedItems.map((g) => Number(g.id)));
+    setUnreadableItemIds(nextUnreadable);
+    setKeepUnreadableItems(nextUnreadable.length > 0);
+    setSelectionChanged(false);
+    setOutfitChanged(false);
     setIsStudioLookPreselection(false);
   };
 
@@ -260,6 +272,10 @@ function SlideOverDrawerSession({
     setNoteInput('');
     setSelectedOutfitId(selection.selectedOutfitId);
     setSelectedItemIds(selection.selectedItemIds);
+    setUnreadableItemIds([]);
+    setKeepUnreadableItems(false);
+    setSelectionChanged(false);
+    setOutfitChanged(false);
     setPickerTab(selection.pickerTab);
     setIsStudioLookPreselection(selection.fromStudioLook);
   };
@@ -271,6 +287,8 @@ function SlideOverDrawerSession({
       keepInactive: Boolean(activeEntry),
     });
     setSelectedItemIds(ownedIds);
+    setSelectionChanged(true);
+    setOutfitChanged(true);
     setIsStudioLookPreselection(false);
   };
 
@@ -297,6 +315,8 @@ function SlideOverDrawerSession({
     setSelectedItemIds((prev) =>
       prev.includes(numId) ? prev.filter((id) => id !== numId) : [...prev, numId]
     );
+    setSelectionChanged(true);
+    setOutfitChanged(true);
     setIsStudioLookPreselection(false);
   };
 
@@ -350,6 +370,10 @@ function SlideOverDrawerSession({
       worn_date: draftDate,
       outfit_id: selectedOutfitId ? Number(selectedOutfitId) : null,
       item_ids: selectedItemIds,
+      selectionChanged,
+      outfitChanged,
+      keepUnreadableItems: keepUnreadableItems && unreadableItemIds.length > 0,
+      unreadableItemCount: keepUnreadableItems ? unreadableItemIds.length : 0,
       status: effectiveStatus,
       weather_summary: weatherSummary,
       temp_c: parsedTemp,
@@ -447,9 +471,49 @@ function SlideOverDrawerSession({
               {tx(lang, '당일 착장 상세 구성', 'CURATED GARMENT LINEUP')}
             </span>
             <span className="cal-ed-eyebrow tabular-nums">
-              {tx(lang, `${curatedGarments.length}개 아이템`, `${curatedGarments.length} PIECES`)}
+              {tx(
+                lang,
+                `${curatedGarments.length + (keepUnreadableItems ? unreadableItemIds.length : 0)}개 아이템`,
+                `${curatedGarments.length + (keepUnreadableItems ? unreadableItemIds.length : 0)} PIECES`
+              )}
             </span>
           </div>
+
+          {unreadableItemIds.length > 0 && keepUnreadableItems && (
+            <div
+              className="cal-ed-future-hint"
+              data-calendar-unreadable-items="true"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
+              <span>
+                {tx(
+                  lang,
+                  `볼 수 없는 옷 ${unreadableItemIds.length}벌`,
+                  unreadableItemIds.length === 1
+                    ? '1 item you can no longer open'
+                    : `${unreadableItemIds.length} items you can no longer open`
+                )}
+              </span>
+              <button
+                type="button"
+                className="cal-ed-entry-tab"
+                data-calendar-remove-unreadable-btn="true"
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setKeepUnreadableItems(false);
+                  setSelectionChanged(true);
+                }}
+              >
+                {tx(lang, '볼 수 없는 옷 빼기', 'Remove unreadable items')}
+              </button>
+            </div>
+          )}
 
           {isStudioLookPreselection && curatedGarments.length > 0 && (
             <span className="cal-ed-lineup-cat" data-calendar-studio-look-hint="true">

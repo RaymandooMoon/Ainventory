@@ -902,6 +902,17 @@ export function createVtonRouter(options = {}) {
     if (res.destroyed || res.writableEnded || req.aborted) {
       return undefined;
     }
+    const assertLiveConsent = req.vtonSynthesisParams?.assertLiveConsent;
+    if (typeof assertLiveConsent === 'function') {
+      try {
+        await assertLiveConsent();
+      } catch (err) {
+        return next(err);
+      }
+      if (res.destroyed || res.writableEnded || req.aborted) {
+        return undefined;
+      }
+    }
     void recordVtonTelemetryEvent(targetDb, {
       userId: req.vtonAuth?.userRow?.id ?? 0,
       feature: VTON_TELEMETRY_FEATURES.finalize,
@@ -1149,7 +1160,14 @@ export function createVtonRouter(options = {}) {
                   const refundOutcome = await refundConsumedVtonQuota(req, 'vton_cache_hit', {
                     exemptFromRefundCap: true,
                   });
-                  finalResult = { ...synthesized, quotaCharged: !refundOutcome.refunded };
+                  finalResult = {
+                    ...synthesized,
+                    quotaCharged: !refundOutcome.refunded,
+                    quotaRefunded: refundOutcome.refunded,
+                    ...(refundOutcome.skippedReason
+                      ? { quotaRefundSkippedReason: refundOutcome.skippedReason }
+                      : {}),
+                  };
                 } else {
                   finalResult = { ...synthesized, quotaCharged: false };
                 }

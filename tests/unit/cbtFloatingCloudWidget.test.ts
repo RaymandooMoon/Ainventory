@@ -8,9 +8,11 @@ import {
   DEFAULT_CLOUD_POS_RATIO,
   DOM_CAPTURE_TIMEOUT_MS,
   DRAG_THRESHOLD_PX,
+  LEGACY_CLOUD_POSITION_STORAGE_KEY,
   MAX_DIAGNOSTICS_ENTRIES,
   MAX_EXTRA_FEEDBACK_ATTACHMENTS,
   OPEN_FEEDBACK_EVENT,
+  TOUCH_HOLD_DELAY_MS,
   captureAppViewportScreenshot,
   captureInstantViewportSnapshot,
   clampCloudPosition,
@@ -19,10 +21,15 @@ import {
   getRecentDiagnostics,
   installDiagnosticsCollector,
   isDragExceeded,
+  isTouchHoldReady,
+  migrateLegacyCloudPositionStorage,
   recordDiagnosticEntry,
   resolveCloudPositionFromRatio,
   scrubSecretText,
+  setDiagnosticsAccountKey,
   shouldIncludeNodeInCapture,
+  snapCloudPositionToNearestEdge,
+  snapCloudRatioToEdge,
   toCloudPositionRatio,
 } from '../../src/utils/screenCaptureService.ts';
 
@@ -143,17 +150,19 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       assert.match(scrubbed, /\[REDACTED\]/);
     });
 
-    it('keeps a bounded 20-entry scrubbed ring buffer and returns immutable copies', () => {
+    it('keeps a bounded 20-entry scrubbed ring buffer for a known member and returns immutable copies', () => {
+      setDiagnosticsAccountKey('id:1');
       for (let i = 1; i <= 25; i += 1) {
         recordDiagnosticEntry({
           kind: i % 2 === 0 ? 'unhandledrejection' : 'error',
           message: `Error #${i} Bearer tok_${i}_very_secret_value`,
           source: `https://ainvtry.com/app.js?token=leak_${i}`,
           line: i,
+          accountKey: 'id:1',
         });
       }
 
-      const entries = getRecentDiagnostics();
+      const entries = getRecentDiagnostics('id:1');
       assert.equal(entries.length, MAX_DIAGNOSTICS_ENTRIES);
       assert.match(entries[0].message, /^Error #6 Bearer \[REDACTED\]$/);
       assert.match(entries[19].message, /^Error #25 Bearer \[REDACTED\]$/);
@@ -165,7 +174,7 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       assert.equal(getRecentDiagnostics().length, MAX_DIAGNOSTICS_ENTRIES);
     });
 
-    it('attaches and cleans up window error and unhandledrejection listeners safely', () => {
+    it('attaches and cleans up listeners safely without filing unattributed global errors under the active member', () => {
       const listeners = new Map<string, Set<(ev: unknown) => void>>();
       const prevWindow = globalThis.window;
 
@@ -186,6 +195,7 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       });
 
       try {
+        setDiagnosticsAccountKey('id:2');
         const dispose = installDiagnosticsCollector();
         assert.equal(listeners.get('error')?.size, 1);
         assert.equal(listeners.get('unhandledrejection')?.size, 1);
@@ -205,11 +215,8 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
           });
         }
 
-        const captured = getRecentDiagnostics();
-        assert.equal(captured.length, 2);
-        assert.ok(!captured[0].message.includes('sk_test_123456789012345'));
-        assert.equal(captured[0].source, 'https://ainvtry.com/bundle.js');
-        assert.ok(!captured[1].message.includes('hunter2_secret'));
+        assert.equal(getRecentDiagnostics('id:2').length, 0);
+        assert.equal(getRecentDiagnostics().length, 0);
 
         dispose();
         assert.equal(listeners.get('error')?.size, 0);
@@ -324,7 +331,8 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       // Layering, drag physics, cute cloud motion, and reduced-motion guard
       assert.match(css, /z-index:\s*10100;/);
       assert.match(css, /z-index:\s*12500;/);
-      assert.match(css, /touch-action:\s*none;/);
+      // Set before the gesture starts: a change during a touch would not stop the page from panning.
+      assert.match(css, /\.cbt-cloud-fab\s*\{[^}]*touch-action:\s*none;/);
       assert.match(css, /@keyframes\s+cbtCloudFloat/);
       assert.match(css, /@keyframes\s+cbtCloudBlink/);
       assert.match(css, /transform:\s*scale\(1\.06,\s*0\.94\);/);
@@ -341,7 +349,9 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
 
       assert.equal(BEFORE_SCREENSHOT_EVENT, 'ainvtry:before-screenshot');
       assert.equal(OPEN_FEEDBACK_EVENT, 'ainvtry:open-feedback');
-      assert.equal(CLOUD_POSITION_STORAGE_KEY, 'ainventory_cbt_cloud_pos_v1');
+      assert.equal(CLOUD_POSITION_STORAGE_KEY, 'ainventory_cbt_cloud_pos_v2');
+      assert.equal(LEGACY_CLOUD_POSITION_STORAGE_KEY, 'ainventory_cbt_cloud_pos_v1');
+      assert.equal(TOUCH_HOLD_DELAY_MS, 350);
 
       for (const [label, src] of [
         ['StudioThreeStageLayer.tsx', studioSrc],
@@ -390,8 +400,47 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       assert.ok(widgetSrc.includes('기타'));
       assert.ok(widgetSrc.includes('불편하거나 어색한 점을 편하게 적어 주세요.'));
       assert.ok(widgetSrc.includes("Tell us what felt off or what you'd like improved."));
-      assert.ok(widgetSrc.includes('현재 화면과 기기 정보가 함께 전달돼요.'));
-      assert.ok(widgetSrc.includes('Current screen and device info are included automatically.'));
+      assert.ok(
+        widgetSrc.includes(
+          '계정 이메일·이름, 현재 경로, 화면 캡처, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 함께 전달돼요.'
+        )
+      );
+      assert.ok(
+        widgetSrc.includes(
+          'Your account email and name, current route, screen capture, viewport, device info, app version, and up to 20 recent error lines are sent.'
+        )
+      );
+      assert.ok(
+        widgetSrc.includes(
+          '계정 이메일·이름, 현재 경로, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 전달돼요. 화면 캡처는 위 스위치를 켤 때만 담겨요.'
+        )
+      );
+      assert.ok(
+        widgetSrc.includes(
+          'Your account email and name, current route, viewport, device info, app version, and up to 20 recent error lines are sent. Screen capture is added only when the switch above is on.'
+        )
+      );
+      assert.ok(
+        widgetSrc.includes(
+          '로그인하지 않은 상태라 이메일과 이름은 보내지 않아요. 현재 경로, 화면 캡처, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 함께 전달돼요.'
+        )
+      );
+      assert.ok(
+        widgetSrc.includes(
+          'Without signing in, your email and name are not sent. Current route, screen capture, viewport, device info, app version, and up to 20 recent error lines are sent.'
+        )
+      );
+      assert.ok(
+        widgetSrc.includes(
+          '로그인하지 않은 상태라 이메일과 이름은 보내지 않아요. 현재 경로, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 전달돼요. 화면 캡처는 위 스위치를 켤 때만 담겨요.'
+        )
+      );
+      assert.ok(
+        widgetSrc.includes(
+          'Without signing in, your email and name are not sent. Current route, viewport, device info, app version, and up to 20 recent error lines are sent. Screen capture is added only when the switch above is on.'
+        )
+      );
+      assert.ok(widgetSrc.includes('accountKey !== SIGNED_OUT_ACCOUNT_KEY'));
       assert.ok(widgetSrc.includes('의견을 잘 받았어요. 꼼꼼히 확인해 볼게요.'));
       assert.ok(widgetSrc.includes("Got it. We'll take a close look."));
 
@@ -407,11 +456,68 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
         'seamless',
         'leverage',
       ]) {
-        assert.ok(
-          !widgetSrc.includes(forbidden),
-          `CbtFloatingCloudWidget.tsx must not include forbidden copy "${forbidden}"`
-        );
+      assert.ok(
+        !widgetSrc.includes(forbidden),
+        `CbtFloatingCloudWidget.tsx must not include forbidden copy "${forbidden}"`
+      );
       }
+    });
+
+    it('snaps feedback button positions to the nearest side edge, migrates v1 storage, and requires a 350ms touch hold', () => {
+      const mobileBounds = {
+        viewportWidth: 411,
+        viewportHeight: 846,
+        buttonWidth: 88,
+        buttonHeight: 44,
+      };
+
+      assert.deepEqual(snapCloudPositionToNearestEdge({ x: 140, y: 320 }, mobileBounds), {
+        x: 8,
+        y: 320,
+      });
+      assert.deepEqual(snapCloudPositionToNearestEdge({ x: 240, y: 320 }, mobileBounds), {
+        x: 411 - 88 - 8,
+        y: 320,
+      });
+      // Exact midpoint snaps to the left edge
+      assert.deepEqual(snapCloudPositionToNearestEdge({ x: 161.5, y: 999 }, mobileBounds), {
+        x: 8,
+        y: 846 - 44 - 86,
+      });
+
+      assert.deepEqual(snapCloudRatioToEdge({ xRatio: 0.42, yRatio: 0.65 }), {
+        xRatio: 0,
+        yRatio: 0.65,
+      });
+      assert.deepEqual(snapCloudRatioToEdge({ xRatio: 0.5, yRatio: 0.2 }), {
+        xRatio: 0,
+        yRatio: 0.2,
+      });
+      assert.deepEqual(snapCloudRatioToEdge({ xRatio: 0.51, yRatio: 1.4 }), {
+        xRatio: 1,
+        yRatio: 1,
+      });
+
+      assert.equal(isTouchHoldReady(1000, 1349), false);
+      assert.equal(isTouchHoldReady(1000, 1350), true);
+      assert.equal(isTouchHoldReady(1000, 1500), true);
+      assert.equal(isTouchHoldReady(Number.NaN, 1500), false);
+
+      const removed: string[] = [];
+      migrateLegacyCloudPositionStorage({
+        removeItem: (key: string) => {
+          removed.push(key);
+        },
+      });
+      assert.deepEqual(removed, [LEGACY_CLOUD_POSITION_STORAGE_KEY]);
+
+      const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
+      assert.match(widgetSrc, /migrateLegacyCloudPositionStorage/);
+      assert.match(widgetSrc, /snapCloudPositionToNearestEdge/);
+      assert.match(widgetSrc, /snapCloudRatioToEdge/);
+      assert.match(widgetSrc, /TOUCH_HOLD_DELAY_MS/);
+      assert.match(widgetSrc, /data-first-guide-visible/);
+      assert.match(widgetSrc, /--first-guide-strip-h/);
     });
   });
 
@@ -693,6 +799,215 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
         Object.defineProperty(globalThis, 'window', { value: prevWindow, configurable: true, writable: true });
         Object.defineProperty(globalThis, 'document', { value: prevDocument, configurable: true, writable: true });
       }
+    });
+  });
+
+  describe('draft preservation and dialog keyboard focus', () => {
+    it('keeps added images when closing and reopening the sheet and clears them on successful send', () => {
+      const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
+
+      const closeStart = widgetSrc.indexOf('const closeSheet = useCallback');
+      const closeEnd = widgetSrc.indexOf('}, []);', closeStart);
+      assert.ok(closeStart >= 0 && closeEnd > closeStart);
+      const closeBody = widgetSrc.slice(closeStart, closeEnd);
+      assert.equal(closeBody.includes('setExtraImages('), false);
+      assert.equal(closeBody.includes('extraImagesRef.current = []'), false);
+      assert.equal(closeBody.includes('setIsProcessingImages(false)'), false);
+
+      const openStart = widgetSrc.indexOf('const openFeedbackSheet = useCallback');
+      const openEnd = widgetSrc.indexOf('}, []);', openStart);
+      assert.ok(openStart >= 0 && openEnd > openStart);
+      const openBody = widgetSrc.slice(openStart, openEnd);
+      assert.equal(openBody.includes('setExtraImages('), false);
+      assert.equal(openBody.includes('extraImagesRef.current = []'), false);
+      assert.equal(openBody.includes('setIsProcessingImages(false)'), false);
+
+      const submitStart = widgetSrc.indexOf('const handleSubmit = async');
+      const submitEnd = widgetSrc.indexOf('if (isEmbedded) {', submitStart);
+      assert.ok(submitStart >= 0 && submitEnd > submitStart);
+      const submitBody = widgetSrc.slice(submitStart, submitEnd);
+      assert.ok(submitBody.includes('extraImagesRef.current = [];'));
+      assert.ok(submitBody.includes('setExtraImages([]);'));
+    });
+
+    it('uses useModalA11y for the sheet and enlarged picture, labels the preview dialog, and restores focus to the button', () => {
+      const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
+      const cssSrc = readText('src/components/CbtFloatingCloudWidget.css');
+
+      assert.match(widgetSrc, /import\s*\{\s*useModalA11y\s*\}\s*from\s*'\.\.\/hooks\/useModalA11y\.ts';/);
+      assert.match(
+        widgetSrc,
+        /useModalA11y\(\{\s*open:\s*isOpen,\s*containerRef:\s*sheetRef,\s*onClose:\s*closeSheet,\s*closeDisabled:\s*submitting,\s*paused:\s*Boolean\(expandedPreviewUrl\),\s*\}\);/
+      );
+      assert.match(
+        widgetSrc,
+        /useModalA11y\(\{\s*open:\s*Boolean\(expandedPreviewUrl\),\s*containerRef:\s*lightboxRef,\s*onClose:\s*closePreviewLightbox,\s*initialFocusRef:\s*lightboxCloseRef,\s*\}\);/
+      );
+      assert.doesNotMatch(widgetSrc, /addEventListener\('keydown'/);
+
+      assert.match(
+        widgetSrc,
+        /ref=\{lightboxRef\}\s*className="cbt-preview-lightbox"\s*role="dialog"\s*aria-modal="true"\s*aria-label=\{previewLabel\}\s*tabIndex=\{-1\}/
+      );
+      assert.match(
+        widgetSrc,
+        /ref=\{lightboxCloseRef\}\s*type="button"\s*className="cbt-preview-lightbox-close"/
+      );
+      assert.match(widgetSrc, /openedFromFabRef\.current\s*=\s*true;/);
+      assert.match(widgetSrc, /if\s*\(!isOpenRef\.current\)\s*\{\s*openedFromFabRef\.current\s*=\s*false;\s*\}/);
+      assert.match(widgetSrc, /fabRef\.current\?\.focus\(\{\s*preventScroll:\s*true\s*\}\);/);
+
+      assert.match(cssSrc, /\.cbt-preview-lightbox\s*\{[\s\S]*?outline:\s*none;/);
+      assert.match(cssSrc, /\.cbt-preview-lightbox-close:focus-visible\s*\{[\s\S]*?outline:\s*2px solid #f5f5f7;/);
+    });
+
+    it('binds draft state and async replies to the active account id, or email and role, distinct from signed out', () => {
+      const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
+      assert.match(widgetSrc, /const SIGNED_OUT_ACCOUNT_KEY = 'signed-out';/);
+      assert.match(widgetSrc, /const accountKey = resolveAccountKey\(user\);/);
+
+      const fnStart = widgetSrc.indexOf('const SIGNED_OUT_ACCOUNT_KEY =');
+      const fnEnd = widgetSrc.indexOf('function isFeedbackSavedResponse', fnStart);
+      assert.ok(fnStart >= 0 && fnEnd > fnStart);
+      const jsFn = widgetSrc
+        .slice(fnStart, fnEnd)
+        .replace(": CbtFloatingCloudWidgetProps['user']", '')
+        .replace('): string {', ') {');
+      const resolveAccountKey = new Function(`${jsFn}; return resolveAccountKey;`)() as (
+        u: { id?: string | number; email?: string; role?: string } | null | undefined
+      ) => string;
+
+      assert.equal(resolveAccountKey(null), 'signed-out');
+      assert.equal(resolveAccountKey(undefined), 'signed-out');
+      assert.equal(resolveAccountKey({}), 'signed-out');
+      assert.notEqual(
+        resolveAccountKey({ email: 'admin@example.com', role: 'admin' }),
+        resolveAccountKey(null)
+      );
+      assert.equal(
+        resolveAccountKey({ email: ' Admin@Example.com ', role: 'Admin' }),
+        resolveAccountKey({ email: 'admin@example.com', role: 'admin' })
+      );
+      assert.notEqual(
+        resolveAccountKey({ email: 'admin@example.com', role: 'admin' }),
+        resolveAccountKey({ email: 'admin@example.com', role: 'member' })
+      );
+      assert.equal(resolveAccountKey({ id: 42 }), 'id:42');
+      assert.notEqual(resolveAccountKey({ id: 'signed-out' }), resolveAccountKey(null));
+
+      assert.match(widgetSrc, /if \(accountKeyRef\.current === accountKey\) return;/);
+      assert.match(
+        widgetSrc,
+        /accountEpochRef\.current \+= 1;[\s\S]*?extraImagesRef\.current = \[\];[\s\S]*?setExtraImages\(\[\]\);[\s\S]*?setMessage\(''\);[\s\S]*?setSubmitError\(null\);/
+      );
+
+      const appendStart = widgetSrc.indexOf('const appendImageFiles = useCallback');
+      const appendEnd = widgetSrc.indexOf('const handleFileInputChange =', appendStart);
+      assert.ok(appendStart >= 0 && appendEnd > appendStart);
+      const appendBody = widgetSrc.slice(appendStart, appendEnd);
+      assert.match(appendBody, /const epoch = accountEpochRef\.current;/);
+      assert.match(appendBody, /!mountedRef\.current \|\| accountEpochRef\.current !== epoch/);
+      assert.match(appendBody, /mountedRef\.current && accountEpochRef\.current === epoch/);
+
+      const captureStart = widgetSrc.indexOf('const triggerViewportCapture = useCallback');
+      const captureEnd = widgetSrc.indexOf('const handleToggleIncludeScreenshot =', captureStart);
+      assert.ok(captureStart >= 0 && captureEnd > captureStart);
+      const captureBody = widgetSrc.slice(captureStart, captureEnd);
+      assert.match(captureBody, /const epoch = accountEpochRef\.current;/);
+      assert.match(captureBody, /accountEpochRef\.current !== epoch/);
+
+      const submitStart = widgetSrc.indexOf('const handleSubmit = async');
+      const submitEnd = widgetSrc.indexOf('if (isEmbedded) {', submitStart);
+      assert.ok(submitStart >= 0 && submitEnd > submitStart);
+      const submitBody = widgetSrc.slice(submitStart, submitEnd);
+      assert.match(submitBody, /const epoch = accountEpochRef\.current;/);
+      assert.ok((submitBody.match(/!mountedRef\.current \|\| accountEpochRef\.current !== epoch/g) ?? []).length >= 3);
+      assert.ok((submitBody.match(/mountedRef\.current && accountEpochRef\.current === epoch/g) ?? []).length >= 2);
+    });
+
+    it('counts feedback as sent only when JSON matches POST /cbt/feedback success fields', () => {
+      const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
+      const apiSrc = readText('server/api.js');
+
+      const routeStart = apiSrc.indexOf("router.post('/cbt/feedback'");
+      const routeEnd = apiSrc.indexOf("router.get('/admin/cbt-feedback/batch'", routeStart);
+      assert.ok(routeStart >= 0 && routeEnd > routeStart);
+      const routeBody = apiSrc.slice(routeStart, routeEnd);
+      assert.match(routeBody, /res\.status\(201\)\.json\(\{\s*ok:\s*true,\s*id:\s*result\.id,\s*notifiedImmediately:\s*result\.notifiedImmediately,\s*attachmentCount:\s*result\.attachmentCount \?\? 0,\s*\}\);/);
+
+      assert.match(widgetSrc, /function isFeedbackSavedResponse\(body: unknown\): boolean/);
+      assert.match(widgetSrc, /data\.ok === true/);
+      assert.match(widgetSrc, /typeof data\.id === 'number' &&[\s\S]*?Number\.isInteger\(data\.id\) &&[\s\S]*?data\.id > 0/);
+      assert.match(widgetSrc, /typeof data\.notifiedImmediately === 'boolean'/);
+      assert.match(widgetSrc, /typeof data\.attachmentCount === 'number' &&[\s\S]*?Number\.isInteger\(data\.attachmentCount\) &&[\s\S]*?data\.attachmentCount >= 0/);
+
+      const submitStart = widgetSrc.indexOf('const handleSubmit = async');
+      const submitEnd = widgetSrc.indexOf('if (isEmbedded) {', submitStart);
+      assert.ok(submitStart >= 0 && submitEnd > submitStart);
+      const submitBody = widgetSrc.slice(submitStart, submitEnd);
+      assert.match(submitBody, /body = await response\.json\(\);/);
+      assert.match(submitBody, /if \(!isFeedbackSavedResponse\(body\)\)/);
+      assert.ok(
+        submitBody.indexOf('if (!isFeedbackSavedResponse(body))') < submitBody.indexOf("setMessage('')"),
+        'must validate server response fields before clearing the draft'
+      );
+      assert.ok(
+        submitBody.includes('지금은 의견을 보내지 못했어요. 잠시 후 다시 눌러 주세요.') &&
+          submitBody.includes("Couldn't send your feedback right now. Please try again.")
+      );
+    });
+
+    it('isolates recent error diagnostics per known member key, drops unattributed lines, and clears on account change', () => {
+      // Errors recorded with an explicit member key stay scoped to that member.
+      setDiagnosticsAccountKey('id:1');
+      recordDiagnosticEntry({ kind: 'error', message: 'Member A error', accountKey: 'id:1' });
+      assert.equal(getRecentDiagnostics('id:1').length, 1);
+      assert.equal(getRecentDiagnostics('id:2').length, 0);
+      assert.equal(getRecentDiagnostics('signed-out').length, 0);
+
+      // Lines without a known member key are dropped instead of filed under the active account.
+      recordDiagnosticEntry({ kind: 'error', message: 'Unattributed error' });
+      recordDiagnosticEntry({ kind: 'error', message: 'Blank owner error', accountKey: '   ' });
+      assert.deepEqual(
+        getRecentDiagnostics('id:1').map((e) => e.message),
+        ['Member A error']
+      );
+      assert.equal(getRecentDiagnostics('').length, 0);
+
+      // Calling with the same account key keeps existing entries.
+      setDiagnosticsAccountKey('id:1');
+      assert.equal(getRecentDiagnostics('id:1').length, 1);
+
+      // Explicit owner tags ensure only lines of the present account key are returned.
+      recordDiagnosticEntry({ kind: 'error', message: 'Late B error', accountKey: 'id:2' });
+      assert.deepEqual(
+        getRecentDiagnostics('id:1').map((e) => e.message),
+        ['Member A error']
+      );
+      assert.deepEqual(
+        getRecentDiagnostics('id:2').map((e) => e.message),
+        ['Late B error']
+      );
+
+      // Signing out empties the ring buffer.
+      setDiagnosticsAccountKey('signed-out');
+      assert.equal(getRecentDiagnostics('id:1').length, 0);
+      assert.equal(getRecentDiagnostics('id:2').length, 0);
+      assert.equal(getRecentDiagnostics('signed-out').length, 0);
+
+      // Signing in after a guest error empties guest errors too.
+      recordDiagnosticEntry({ kind: 'error', message: 'Guest error', accountKey: 'signed-out' });
+      assert.equal(getRecentDiagnostics('signed-out').length, 1);
+      setDiagnosticsAccountKey('id:2');
+      assert.equal(getRecentDiagnostics('signed-out').length, 0);
+      assert.equal(getRecentDiagnostics('id:2').length, 0);
+
+      const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
+      assert.match(widgetSrc, /setDiagnosticsAccountKey\(accountKey\);/);
+      assert.match(widgetSrc, /recentErrors:\s*getRecentDiagnostics\(accountKey\),/);
+      const effectStart = widgetSrc.indexOf('setDiagnosticsAccountKey(accountKey);');
+      const guardStart = widgetSrc.indexOf('if (accountKeyRef.current === accountKey) return;');
+      assert.ok(effectStart > 0 && guardStart > effectStart);
     });
   });
 });

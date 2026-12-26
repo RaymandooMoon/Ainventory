@@ -5,7 +5,9 @@
 
 export const BEFORE_SCREENSHOT_EVENT = 'ainvtry:before-screenshot';
 export const OPEN_FEEDBACK_EVENT = 'ainvtry:open-feedback';
-export const CLOUD_POSITION_STORAGE_KEY = 'ainventory_cbt_cloud_pos_v1';
+export const CLOUD_POSITION_STORAGE_KEY = 'ainventory_cbt_cloud_pos_v2';
+export const LEGACY_CLOUD_POSITION_STORAGE_KEY = 'ainventory_cbt_cloud_pos_v1';
+export const TOUCH_HOLD_DELAY_MS = 350;
 export const DRAG_THRESHOLD_PX = 8;
 export const MAX_DIAGNOSTICS_ENTRIES = 20;
 export const MAX_CAPTURE_WIDTH_PX = 1280;
@@ -177,6 +179,56 @@ export function toCloudPositionRatio(
   };
 }
 
+/** Snaps a floating cloud position to the nearer horizontal edge while preserving clamped height. */
+export function snapCloudPositionToNearestEdge(
+  pos: CloudPosition,
+  bounds: ClampCloudBounds
+): CloudPosition {
+  const { minX, maxX, minY, maxY } = resolveAxisLimits(bounds);
+  const clampedX = Math.min(maxX, Math.max(minX, Number.isFinite(pos.x) ? pos.x : minX));
+  const clampedY = Math.min(maxY, Math.max(minY, Number.isFinite(pos.y) ? pos.y : maxY));
+  const snappedX = clampedX - minX <= maxX - clampedX ? minX : maxX;
+  return {
+    x: Math.round(snappedX),
+    y: Math.round(clampedY),
+  };
+}
+
+/** Snaps a persisted normalized ratio to the nearer left (0) or right (1) edge. */
+export function snapCloudRatioToEdge(
+  ratio: Partial<CloudPositionRatio> | null | undefined
+): CloudPositionRatio {
+  const rawX = clampUnit(Number(ratio?.xRatio), DEFAULT_CLOUD_POS_RATIO.xRatio);
+  const rawY = clampUnit(Number(ratio?.yRatio), DEFAULT_CLOUD_POS_RATIO.yRatio);
+  return {
+    xRatio: rawX <= 0.5 ? 0 : 1,
+    yRatio: rawY,
+  };
+}
+
+/** Returns true once a touch press has been held long enough to start dragging. */
+export function isTouchHoldReady(
+  downAtMs: number,
+  nowMs: number,
+  holdMs: number = TOUCH_HOLD_DELAY_MS
+): boolean {
+  if (!Number.isFinite(downAtMs) || !Number.isFinite(nowMs)) return false;
+  const safeHold = Number.isFinite(holdMs) && holdMs >= 0 ? holdMs : TOUCH_HOLD_DELAY_MS;
+  return nowMs - downAtMs >= safeHold;
+}
+
+/** Removes the legacy v1 cloud position key so existing devices reset to default bottom-left. */
+export function migrateLegacyCloudPositionStorage(
+  storage?: Pick<Storage, 'removeItem'> | null
+): void {
+  if (!storage || typeof storage.removeItem !== 'function') return;
+  try {
+    storage.removeItem(LEGACY_CLOUD_POSITION_STORAGE_KEY);
+  } catch {
+    // Ignore storage removal errors in restricted environments
+  }
+}
+
 /**
  * Returns true when pointer movement strictly exceeds the drag threshold (default 8px),
  * suppressing click activation so dragging never opens the feedback sheet accidentally.
@@ -228,14 +280,37 @@ function scrubSourceUrl(rawUrl: string | undefined): string | undefined {
   return cleaned || undefined;
 }
 
-let diagnosticsRing: DiagnosticEntry[] = [];
+const DEFAULT_DIAGNOSTICS_ACCOUNT_KEY = 'signed-out';
+
+interface StoredDiagnosticEntry {
+  readonly accountKey: string;
+  readonly entry: DiagnosticEntry;
+}
+
+let diagnosticsRing: StoredDiagnosticEntry[] = [];
+let currentDiagnosticsAccountKey = DEFAULT_DIAGNOSTICS_ACCOUNT_KEY;
 let diagnosticsInstallCount = 0;
 let attachedErrorHandler: ((event: ErrorEvent) => void) | null = null;
 let attachedRejectionHandler: ((event: PromiseRejectionEvent) => void) | null = null;
 
+function normalizeDiagnosticsAccountKey(raw: string | null | undefined): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  return trimmed || DEFAULT_DIAGNOSTICS_ACCOUNT_KEY;
+}
+
+export function setDiagnosticsAccountKey(accountKey: string | null | undefined): void {
+  const nextKey = normalizeDiagnosticsAccountKey(accountKey);
+  if (nextKey === currentDiagnosticsAccountKey) return;
+  currentDiagnosticsAccountKey = nextKey;
+  diagnosticsRing = [];
+}
+
 export function recordDiagnosticEntry(
-  entry: Omit<DiagnosticEntry, 'timestamp'> & { timestamp?: string }
+  entry: Omit<DiagnosticEntry, 'timestamp'> & { timestamp?: string; accountKey?: string }
 ): void {
+  const ownerKey = typeof entry.accountKey === 'string' ? entry.accountKey.trim() : '';
+  // Skip lines without an explicit member key so late errors cannot be filed under another account.
+  if (!ownerKey) return;
   const cleanMessage = scrubSecretText(entry.message || 'Unknown error', 500) || 'Unknown error';
   const normalized: DiagnosticEntry = {
     timestamp: entry.timestamp || new Date().toISOString(),
@@ -246,21 +321,33 @@ export function recordDiagnosticEntry(
     ...(typeof entry.col === 'number' && Number.isFinite(entry.col) ? { col: entry.col } : {}),
   };
 
-  diagnosticsRing = [...diagnosticsRing, normalized].slice(-MAX_DIAGNOSTICS_ENTRIES);
+  diagnosticsRing = [...diagnosticsRing, { accountKey: ownerKey, entry: normalized }].slice(
+    -MAX_DIAGNOSTICS_ENTRIES
+  );
 }
 
-export function getRecentDiagnostics(): DiagnosticEntry[] {
-  return diagnosticsRing.map((item) => ({ ...item }));
+export function getRecentDiagnostics(accountKey?: string): DiagnosticEntry[] {
+  const targetKey =
+    accountKey !== undefined
+      ? typeof accountKey === 'string'
+        ? accountKey.trim()
+        : ''
+      : currentDiagnosticsAccountKey;
+  if (!targetKey) return [];
+  return diagnosticsRing
+    .filter((item) => item.accountKey !== '' && item.accountKey === targetKey)
+    .map((item) => ({ ...item.entry }));
 }
 
 export function clearDiagnosticsForTests(): void {
   diagnosticsRing = [];
+  currentDiagnosticsAccountKey = DEFAULT_DIAGNOSTICS_ACCOUNT_KEY;
 }
 
 /**
- * Installs lightweight global `error` and `unhandledrejection` listeners feeding a
- * secret-scrubbed 20-entry ring buffer. Reference-counted so multiple mounts share
- * a single listener pair and clean up cleanly on unmount.
+ * Installs lightweight global `error` and `unhandledrejection` listeners.
+ * Global window errors and rejections do not carry the originating member, so they
+ * are left out of the feedback buffer instead of being filed under the active account.
  */
 export function installDiagnosticsCollector(): () => void {
   if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
@@ -270,42 +357,15 @@ export function installDiagnosticsCollector(): () => void {
   diagnosticsInstallCount += 1;
 
   if (!attachedErrorHandler) {
-    attachedErrorHandler = (event: ErrorEvent) => {
-      const errorObj = event.error instanceof Error ? event.error : null;
-      const rawMsg =
-        event.message ||
-        errorObj?.message ||
-        (typeof event.error === 'string' ? event.error : 'Unhandled window error');
-      recordDiagnosticEntry({
-        kind: 'error',
-        message: rawMsg,
-        source: event.filename || undefined,
-        line: typeof event.lineno === 'number' && event.lineno > 0 ? event.lineno : undefined,
-        col: typeof event.colno === 'number' && event.colno > 0 ? event.colno : undefined,
-      });
+    attachedErrorHandler = () => {
+      // Intentionally unrecorded: window errors lack the request's member key.
     };
     window.addEventListener('error', attachedErrorHandler);
   }
 
   if (!attachedRejectionHandler) {
-    attachedRejectionHandler = (event: PromiseRejectionEvent) => {
-      const reason = event.reason;
-      const rawMsg =
-        reason instanceof Error
-          ? `${reason.name}: ${reason.message}`
-          : typeof reason === 'string'
-            ? reason
-            : (() => {
-                try {
-                  return JSON.stringify(reason);
-                } catch {
-                  return String(reason || 'Unhandled promise rejection');
-                }
-              })();
-      recordDiagnosticEntry({
-        kind: 'unhandledrejection',
-        message: rawMsg || 'Unhandled promise rejection',
-      });
+    attachedRejectionHandler = () => {
+      // Intentionally unrecorded: unhandled rejections lack the request's member key.
     };
     window.addEventListener('unhandledrejection', attachedRejectionHandler);
   }

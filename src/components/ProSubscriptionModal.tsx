@@ -497,8 +497,8 @@ export default function ProSubscriptionModal({
             <span>
               {tx(
                 lang,
-                '생성 실패 시 AI 횟수는 자동 환불돼요.',
-                'Failed generations are refunded to your quota right away.'
+                'AI 피팅 생성에 실패하거나 이미지가 나오지 않으면 24시간 동안 최대 3회까지 횟수를 자동 환불해요. 호출 전에 거절된 요청은 이 한도에 포함되지 않고 환불돼요.',
+                'Failed or empty AI try-ons are automatically refunded up to 3 times per 24 hours. Requests refused before processing are refunded without counting toward this limit.'
               )}
             </span>
           </div>
@@ -656,8 +656,8 @@ export default function ProSubscriptionModal({
               <div className="pro-benefit-sub">
                 {tx(
                   lang,
-                  '비, 눈, 황사 같은 실시간 날씨 글래스 효과를 원할 때 끄고 깔끔한 유리 화면으로 바꿀 수 있어요.',
-                  'Turn off live rain, snow, and dust glass effects anytime for a clean glass look.'
+                  '비, 황사 같은 실시간 날씨 글래스 효과를 원할 때 끄고 깔끔한 유리 화면으로 바꿀 수 있어요.',
+                  'Turn off live rain and dust glass effects anytime for a clean glass look.'
                 )}
               </div>
             </div>

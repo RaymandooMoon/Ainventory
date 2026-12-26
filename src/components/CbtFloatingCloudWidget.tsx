@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Camera, CameraOff, Check, Plus, ShieldCheck, X } from 'lucide-react';
+import { useModalA11y } from '../hooks/useModalA11y.ts';
 import {
   getConfiguredApiBaseUrl,
   getStoredToken,
@@ -7,9 +8,11 @@ import {
 } from '../utils/api.ts';
 import {
   CLOUD_POSITION_STORAGE_KEY,
+  DEFAULT_CLOUD_MARGINS,
   DEFAULT_CLOUD_POS_RATIO,
   MAX_EXTRA_FEEDBACK_ATTACHMENTS,
   OPEN_FEEDBACK_EVENT,
+  TOUCH_HOLD_DELAY_MS,
   type ClampCloudBounds,
   type CloudPosition,
   type CloudPositionRatio,
@@ -19,7 +22,11 @@ import {
   getRecentDiagnostics,
   installDiagnosticsCollector,
   isDragExceeded,
+  migrateLegacyCloudPositionStorage,
   resolveCloudPositionFromRatio,
+  snapCloudPositionToNearestEdge,
+  snapCloudRatioToEdge,
+  setDiagnosticsAccountKey,
   toCloudPositionRatio,
 } from '../utils/screenCaptureService.ts';
 import WeatherGlassDecorator from './ui/WeatherGlassDecorator.tsx';
@@ -43,6 +50,9 @@ interface ExtraFeedbackImage {
 
 interface DragSession {
   pointerId: number;
+  pointerType: string;
+  downAtMs: number;
+  holdReady: boolean;
   startClientX: number;
   startClientY: number;
   startPosX: number;
@@ -53,20 +63,84 @@ interface DragSession {
 const MAX_MESSAGE_LENGTH = 600;
 const AUTO_CLOSE_DELAY_MS = 1400;
 const DEFAULT_BUTTON_SIZE = { width: 88, height: 44 };
+const DEFAULT_PHONE_GUIDE_STRIP_H = 96;
+const CLOUD_EDGE_INSET_PX = 12;
 const APP_VERSION = String(import.meta.env?.VITE_APP_VERSION || '0.1.0-cbt').slice(0, 64);
 
-function resolveApiUrl(path: string): string {
-  const base = String(getConfiguredApiBaseUrl() || '/api').replace(/\/+$/, '');
-  return `${base}${path.startsWith('/') ? path : `/${path}`}`;
+let legacyPositionCleared = false;
+
+interface ObstacleRect {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly pad: number;
 }
 
-function readPersistedRatio(): CloudPositionRatio {
+const STAGE_BOTTOM_BAR_SELECTOR = [
+  '.studio-angle-scroll-dock:not(.is-hidden)',
+  '[data-studio-status-capsule="true"]',
+].join(',');
+
+const STAGE_CONTROL_OBSTACLE_SELECTOR = [
+  '.studio-bottom-left-hud-stack button',
+  '.studio-stage-inline-pill-stack button',
+  '.studio-top-left-vton-utility-stack button',
+  '.studio-top-left-vton-utility-stack a',
+  '.studio-worn-slots-dock-shell',
+  '.studio-hud-left-slot button',
+  '.studio-stage-top-hud button',
+  '[data-studio-add-garment-btn="true"]',
+  '[data-atelier-weather-capsule="true"]',
+  '[data-stage-look-switcher="true"]',
+  '.editorial-flatlay-header',
+  '#floating-ai-chat-btn',
+  '#floating-glass-tabbar',
+  '[data-testid="onboarding-resume-banner"]',
+].join(',');
+
+// On the closet screen the button may rest over a garment image, never over filters, bars, or names.
+const CLOSET_OBSTACLE_SELECTOR = [
+  '.hig-closet-screen .hig-top-bar',
+  '.hig-closet-screen .sc-mode-segment-wrap',
+  '.hig-closet-screen .sc-owner-rail',
+  '.hig-closet-screen #wardrobe-search-toolbar',
+  '.hig-closet-screen .hig-wardrobe-meta-row',
+  '.hig-closet-screen .inv-rarity-filter-bar',
+  '.hig-closet-screen .hig-pill-rail',
+  '.hig-closet-screen [data-wardrobe-subtree="true"]',
+  '.hig-closet-screen .hig-garment-meta',
+  '.hig-closet-screen .hig-card-wear-badge',
+  '.hig-closet-screen .sc-card-owner-badge',
+  '.hig-closet-screen .hig-minimal-empty',
+].join(',');
+
+const OTHER_SCREEN_OBSTACLE_SELECTOR = [
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) .hig-top-bar',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) .hig-sub-header-row',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) button',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) a[href]',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) input',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) select',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) textarea',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) [role="button"]',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) h1',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) h2',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) h3',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) p',
+].join(',');
+
+function readPersistedRatioState(): { ratio: CloudPositionRatio; userChosen: boolean } {
   if (typeof localStorage === 'undefined') {
-    return { ...DEFAULT_CLOUD_POS_RATIO };
+    return { ratio: { ...DEFAULT_CLOUD_POS_RATIO }, userChosen: false };
+  }
+  if (!legacyPositionCleared) {
+    legacyPositionCleared = true;
+    migrateLegacyCloudPositionStorage(localStorage);
   }
   try {
     const raw = localStorage.getItem(CLOUD_POSITION_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_CLOUD_POS_RATIO };
+    if (!raw) return { ratio: { ...DEFAULT_CLOUD_POS_RATIO }, userChosen: false };
     const parsed = JSON.parse(raw) as Partial<CloudPositionRatio> | null;
     if (
       parsed &&
@@ -75,15 +149,182 @@ function readPersistedRatio(): CloudPositionRatio {
       typeof parsed.yRatio === 'number' &&
       Number.isFinite(parsed.yRatio)
     ) {
-      return {
-        xRatio: Math.min(1, Math.max(0, parsed.xRatio)),
-        yRatio: Math.min(1, Math.max(0, parsed.yRatio)),
-      };
+      const snapped = snapCloudRatioToEdge(parsed);
+      if (snapped.xRatio !== parsed.xRatio) {
+        persistRatio(snapped);
+      }
+      return { ratio: snapped, userChosen: true };
     }
   } catch {
     // Ignore malformed or blocked storage reads
   }
-  return { ...DEFAULT_CLOUD_POS_RATIO };
+  return { ratio: { ...DEFAULT_CLOUD_POS_RATIO }, userChosen: false };
+}
+
+function collectVisibleCloudObstacles(viewportHeight: number): ObstacleRect[] {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return [];
+  const results: ObstacleRect[] = [];
+  const pushIfVisible = (el: Element, pad: number) => {
+    if (!(el instanceof HTMLElement)) return;
+    if (el.getAttribute('data-testid') === 'cbt-cloud-fab') return;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden') return;
+    if (Number.parseFloat(style.opacity || '1') <= 0.02) return;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
+    if (r.bottom <= 0 || r.top >= viewportHeight) return;
+    results.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, pad });
+  };
+
+  document.querySelectorAll(STAGE_BOTTOM_BAR_SELECTOR).forEach((el) => pushIfVisible(el, 8));
+  document.querySelectorAll(STAGE_CONTROL_OBSTACLE_SELECTOR).forEach((el) => pushIfVisible(el, 4));
+  document.querySelectorAll(CLOSET_OBSTACLE_SELECTOR).forEach((el) => pushIfVisible(el, 4));
+  document.querySelectorAll(OTHER_SCREEN_OBSTACLE_SELECTOR).forEach((el) => pushIfVisible(el, 4));
+  const fixedGuide = document.querySelector('[data-testid="first-guide-bar"]');
+  if (fixedGuide instanceof HTMLElement && window.getComputedStyle(fixedGuide).position === 'fixed') {
+    pushIfVisible(fixedGuide, 8);
+  }
+  return results;
+}
+
+function overlapsCloudObstacle(
+  x: number,
+  y: number,
+  bounds: ClampCloudBounds,
+  obstacles: readonly ObstacleRect[]
+): boolean {
+  const bw = bounds.buttonWidth;
+  const bh = bounds.buttonHeight;
+  for (const obs of obstacles) {
+    if (
+      x + bw > obs.left - 4 &&
+      x < obs.right + 4 &&
+      y + bh > obs.top - obs.pad &&
+      y < obs.bottom + obs.pad
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findLowestFreeYOnEdge(
+  edgeX: number,
+  startY: number,
+  bounds: ClampCloudBounds,
+  obstacles: readonly ObstacleRect[]
+): number | null {
+  const minY = bounds.marginTop ?? DEFAULT_CLOUD_MARGINS.top;
+  const maxY = Math.max(
+    minY,
+    bounds.viewportHeight - (bounds.marginBottom ?? DEFAULT_CLOUD_MARGINS.bottom) - bounds.buttonHeight
+  );
+  let y = Math.min(startY, maxY);
+  const bw = bounds.buttonWidth;
+  const bh = bounds.buttonHeight;
+  for (let iter = 0; iter < obstacles.length + 2; iter += 1) {
+    let blockerTop: number | null = null;
+    for (const obs of obstacles) {
+      if (
+        edgeX + bw > obs.left - 4 &&
+        edgeX < obs.right + 4 &&
+        y + bh > obs.top - obs.pad &&
+        y < obs.bottom + obs.pad
+      ) {
+        const candidateTop = obs.top - obs.pad;
+        if (blockerTop === null || candidateTop < blockerTop) {
+          blockerTop = candidateTop;
+        }
+      }
+    }
+    if (blockerTop === null) {
+      return y >= minY ? Math.round(y) : null;
+    }
+    y = Math.floor(blockerTop - bh);
+    if (y < minY) return null;
+  }
+  return null;
+}
+
+function resolveObstacleSafeCloudPosition(
+  ratio: CloudPositionRatio,
+  userChosen: boolean,
+  bounds: ClampCloudBounds
+): CloudPosition {
+  const desired = resolveCloudPositionFromRatio(ratio, bounds);
+  const obstacles = collectVisibleCloudObstacles(bounds.viewportHeight);
+  if (obstacles.length === 0) return desired;
+
+  const minX = bounds.marginLeft ?? DEFAULT_CLOUD_MARGINS.left;
+  const maxX = Math.max(
+    minX,
+    bounds.viewportWidth - bounds.buttonWidth - (bounds.marginRight ?? DEFAULT_CLOUD_MARGINS.right)
+  );
+  const minY = bounds.marginTop ?? DEFAULT_CLOUD_MARGINS.top;
+  const maxY = Math.max(
+    minY,
+    bounds.viewportHeight - (bounds.marginBottom ?? DEFAULT_CLOUD_MARGINS.bottom) - bounds.buttonHeight
+  );
+
+  if (userChosen) {
+    if (!overlapsCloudObstacle(desired.x, desired.y, bounds, obstacles)) {
+      return desired;
+    }
+    const primaryEdge = desired.x - minX <= maxX - desired.x ? minX : maxX;
+    const altEdge = primaryEdge === minX ? maxX : minX;
+    const primaryY = findLowestFreeYOnEdge(primaryEdge, desired.y, bounds, obstacles);
+    if (primaryY !== null) return { x: Math.round(primaryEdge), y: primaryY };
+    const altY = findLowestFreeYOnEdge(altEdge, desired.y, bounds, obstacles);
+    if (altY !== null) return { x: Math.round(altEdge), y: altY };
+    return desired;
+  }
+
+  const leftY = findLowestFreeYOnEdge(minX, maxY, bounds, obstacles);
+  const rightY = findLowestFreeYOnEdge(maxX, maxY, bounds, obstacles);
+  if (leftY !== null && rightY !== null) {
+    return rightY > leftY
+      ? { x: Math.round(maxX), y: rightY }
+      : { x: Math.round(minX), y: leftY };
+  }
+  if (leftY !== null) return { x: Math.round(minX), y: leftY };
+  if (rightY !== null) return { x: Math.round(maxX), y: rightY };
+  return desired;
+}
+const SIGNED_OUT_ACCOUNT_KEY = 'signed-out';
+
+function resolveAccountKey(user: CbtFloatingCloudWidgetProps['user']): string {
+  if (!user) return SIGNED_OUT_ACCOUNT_KEY;
+  const rawId = user.id;
+  if (rawId !== null && rawId !== undefined) {
+    const cleanId = String(rawId).trim();
+    if (cleanId) return `id:${cleanId}`;
+  }
+  const email = typeof user.email === 'string' ? user.email.trim().toLowerCase() : '';
+  const role = typeof user.role === 'string' ? user.role.trim().toLowerCase() : '';
+  if (email || role) {
+    return `identity:${email}:${role}`;
+  }
+  return SIGNED_OUT_ACCOUNT_KEY;
+}
+
+function isFeedbackSavedResponse(body: unknown): boolean {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
+  const data = body as Record<string, unknown>;
+  return (
+    data.ok === true &&
+    typeof data.id === 'number' &&
+    Number.isInteger(data.id) &&
+    data.id > 0 &&
+    typeof data.notifiedImmediately === 'boolean' &&
+    typeof data.attachmentCount === 'number' &&
+    Number.isInteger(data.attachmentCount) &&
+    data.attachmentCount >= 0
+  );
+}
+
+function resolveApiUrl(path: string): string {
+  const base = String(getConfiguredApiBaseUrl() || '/api').replace(/\/+$/, '');
+  return `${base}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
 function persistRatio(ratio: CloudPositionRatio): void {
@@ -95,18 +336,118 @@ function persistRatio(ratio: CloudPositionRatio): void {
   }
 }
 
+function readPhoneGuideBottomMargin(): number {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return DEFAULT_CLOUD_MARGINS.bottom;
+  }
+  if (window.innerWidth > 520) {
+    return DEFAULT_CLOUD_MARGINS.bottom;
+  }
+  const shell = document.querySelector<HTMLElement>(
+    '.hig-native-shell[data-first-guide-visible="true"]:not([data-first-guide-flow="inline"])'
+  );
+  if (!shell) {
+    return DEFAULT_CLOUD_MARGINS.bottom;
+  }
+  const raw = window.getComputedStyle(shell).getPropertyValue('--first-guide-strip-h').trim();
+  const parsed = Number.parseFloat(raw);
+  const stripH = Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_PHONE_GUIDE_STRIP_H;
+  return Math.round(DEFAULT_CLOUD_MARGINS.bottom + stripH);
+}
+
+function getVisibleStageRect(
+  viewportWidth: number,
+  viewportHeight: number,
+  buttonWidth: number
+): DOMRect | null {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return null;
+  const stage = document.getElementById('studio-25d-canvas');
+  if (!(stage instanceof HTMLElement)) return null;
+  const style = window.getComputedStyle(stage);
+  if (style.display === 'none' || style.visibility === 'hidden') return null;
+  if (Number.parseFloat(style.opacity || '1') <= 0.02) return null;
+  const r = stage.getBoundingClientRect();
+  if (r.width < buttonWidth + CLOUD_EDGE_INSET_PX * 2 || r.height <= 0) return null;
+  if (r.right <= 0 || r.left >= viewportWidth || r.bottom <= 0 || r.top >= viewportHeight) {
+    return null;
+  }
+  return r;
+}
+
+function getContentColumnRect(
+  viewportWidth: number,
+  buttonWidth: number
+): { left: number; right: number } | null {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return null;
+  const screen = document.querySelector<HTMLElement>('.hig-screen-container');
+  if (screen) {
+    const style = window.getComputedStyle(screen);
+    if (style.display !== 'none' && style.visibility !== 'hidden') {
+      const r = screen.getBoundingClientRect();
+      if (r.width >= buttonWidth + CLOUD_EDGE_INSET_PX * 2 && r.right > 0 && r.left < viewportWidth) {
+        return { left: r.left, right: r.right };
+      }
+    }
+  }
+  const viewportEl = document.querySelector<HTMLElement>('.hig-native-viewport');
+  if (viewportEl) {
+    const style = window.getComputedStyle(viewportEl);
+    const r = viewportEl.getBoundingClientRect();
+    const padL = Number.parseFloat(style.paddingLeft || '0') || 0;
+    const padR = Number.parseFloat(style.paddingRight || '0') || 0;
+    const left = r.left + padL;
+    const right = r.right - padR;
+    if (right - left >= buttonWidth + CLOUD_EDGE_INSET_PX * 2) {
+      return { left, right };
+    }
+  }
+  return null;
+}
+
 function getViewportBounds(el: HTMLElement | null, marginTop?: number): ClampCloudBounds {
   const rect = el?.getBoundingClientRect();
   const viewportWidth =
     typeof window !== 'undefined' ? window.innerWidth || document.documentElement?.clientWidth || 390 : 390;
   const viewportHeight =
     typeof window !== 'undefined' ? window.innerHeight || document.documentElement?.clientHeight || 844 : 844;
+  const buttonWidth = rect && rect.width > 0 ? Math.round(rect.width) : DEFAULT_BUTTON_SIZE.width;
+  const buttonHeight = rect && rect.height > 0 ? Math.round(rect.height) : DEFAULT_BUTTON_SIZE.height;
+  const baseMarginTop =
+    typeof marginTop === 'number' && Number.isFinite(marginTop) ? marginTop : DEFAULT_CLOUD_MARGINS.top;
+  const baseMarginBottom = readPhoneGuideBottomMargin();
+
+  const stageRect = getVisibleStageRect(viewportWidth, viewportHeight, buttonWidth);
+  const anchorRect = stageRect ?? getContentColumnRect(viewportWidth, buttonWidth);
+  const marginLeft = anchorRect
+    ? Math.max(CLOUD_EDGE_INSET_PX, Math.round(anchorRect.left + CLOUD_EDGE_INSET_PX))
+    : CLOUD_EDGE_INSET_PX;
+  const marginRight = anchorRect
+    ? Math.max(CLOUD_EDGE_INSET_PX, Math.round(viewportWidth - anchorRect.right + CLOUD_EDGE_INSET_PX))
+    : CLOUD_EDGE_INSET_PX;
+
+  let resolvedMarginTop = baseMarginTop;
+  let resolvedMarginBottom = baseMarginBottom;
+  if (stageRect) {
+    const stageTopMargin = Math.max(baseMarginTop, Math.ceil(stageRect.top + CLOUD_EDGE_INSET_PX));
+    const stageBottomMargin = Math.max(
+      baseMarginBottom,
+      Math.ceil(viewportHeight - stageRect.bottom + CLOUD_EDGE_INSET_PX)
+    );
+    if (viewportHeight - stageTopMargin - stageBottomMargin >= buttonHeight) {
+      resolvedMarginTop = stageTopMargin;
+      resolvedMarginBottom = stageBottomMargin;
+    }
+  }
+
   return {
     viewportWidth,
     viewportHeight,
-    buttonWidth: rect && rect.width > 0 ? Math.round(rect.width) : DEFAULT_BUTTON_SIZE.width,
-    buttonHeight: rect && rect.height > 0 ? Math.round(rect.height) : DEFAULT_BUTTON_SIZE.height,
-    ...(typeof marginTop === 'number' && Number.isFinite(marginTop) ? { marginTop } : {}),
+    buttonWidth,
+    buttonHeight,
+    marginLeft,
+    marginRight,
+    marginTop: resolvedMarginTop,
+    marginBottom: resolvedMarginBottom,
   };
 }
 
@@ -178,10 +519,19 @@ export default function CbtFloatingCloudWidget({
 }: CbtFloatingCloudWidgetProps) {
   const isEn = lang === 'en';
   const explicitTheme = theme === 'dark' || theme === 'light' ? theme : undefined;
+  const accountKey = resolveAccountKey(user);
 
   const [isEmbedded] = useState<boolean>(() => isLiveAppEmbedSession());
+  const initialPersistedRef = useRef<{ ratio: CloudPositionRatio; userChosen: boolean } | null>(null);
+  if (initialPersistedRef.current === null) {
+    initialPersistedRef.current = readPersistedRatioState();
+  }
   const [position, setPosition] = useState<CloudPosition>(() =>
-    resolveCloudPositionFromRatio(readPersistedRatio(), getViewportBounds(null, marginTop))
+    resolveObstacleSafeCloudPosition(
+      initialPersistedRef.current!.ratio,
+      initialPersistedRef.current!.userChosen,
+      getViewportBounds(null, marginTop)
+    )
   );
   const [isDragging, setIsDragging] = useState(false);
   const [isSettling, setIsSettling] = useState(false);
@@ -205,18 +555,60 @@ export default function CbtFloatingCloudWidget({
 
   const fabRef = useRef<HTMLButtonElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
+  const lightboxRef = useRef<HTMLDivElement | null>(null);
+  const lightboxCloseRef = useRef<HTMLButtonElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const ratioRef = useRef<CloudPositionRatio>(readPersistedRatio());
+  const isOpenRef = useRef<boolean>(false);
+  const wasOpenRef = useRef<boolean>(false);
+  const openedFromFabRef = useRef<boolean>(false);
+  const ratioRef = useRef<CloudPositionRatio>(initialPersistedRef.current!.ratio);
+  const userChosenRef = useRef<boolean>(initialPersistedRef.current!.userChosen);
   const posRef = useRef<CloudPosition>(position);
   const dragSessionRef = useRef<DragSession | null>(null);
   const suppressClickUntilRef = useRef<number>(0);
   const settleTimerRef = useRef<number | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
   const autoCloseTimerRef = useRef<number | null>(null);
   const captureSeqRef = useRef<number>(0);
   const latestAutoShotRef = useRef<string | null>(null);
   const extraImagesRef = useRef<readonly ExtraFeedbackImage[]>([]);
   const extraImageSeqRef = useRef<number>(0);
   const mountedRef = useRef<boolean>(true);
+  const accountKeyRef = useRef<string>(accountKey);
+  const accountEpochRef = useRef<number>(0);
+
+  // 계정이 바뀌면(로그아웃 포함) 이전 회원의 초안, 오류 기록, 진행 중인 요청을 분리합니다.
+  useEffect(() => {
+    if (!isEmbedded) {
+      setDiagnosticsAccountKey(accountKey);
+    }
+    if (accountKeyRef.current === accountKey) return;
+    accountKeyRef.current = accountKey;
+    accountEpochRef.current += 1;
+    captureSeqRef.current += 1;
+    if (autoCloseTimerRef.current !== null) {
+      window.clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
+    }
+    openedFromFabRef.current = false;
+    latestAutoShotRef.current = null;
+    extraImagesRef.current = [];
+    setIsOpen(false);
+    setIsCapturing(false);
+    setScreenshotDataUrl(null);
+    setCaptureWarning(null);
+    setIncludeScreenshot(false);
+    setExpandedPreviewUrl(null);
+    setExpandedPreviewAlt('');
+    setExtraImages([]);
+    setIsProcessingImages(false);
+    setImageAttachNotice(null);
+    setCategory('bug');
+    setMessage('');
+    setSubmitting(false);
+    setSubmitted(false);
+    setSubmitError(null);
+  }, [accountKey, isEmbedded]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -224,6 +616,9 @@ export default function CbtFloatingCloudWidget({
       mountedRef.current = false;
       if (settleTimerRef.current !== null) {
         window.clearTimeout(settleTimerRef.current);
+      }
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
       }
       if (autoCloseTimerRef.current !== null) {
         window.clearTimeout(autoCloseTimerRef.current);
@@ -245,26 +640,88 @@ export default function CbtFloatingCloudWidget({
     return installDiagnosticsCollector();
   }, [isEmbedded]);
 
-  // Re-clamp floating cloud after mount (using exact rendered dimensions) and on viewport resize
+  // Re-clamp floating cloud after mount, on viewport resize, and when stage bars or the guide bar change.
   useEffect(() => {
     if (isEmbedded) return undefined;
 
+    let scheduledRaf = 0;
     const syncPositionToViewport = () => {
-      const next = resolveCloudPositionFromRatio(ratioRef.current, getViewportBounds(fabRef.current, marginTop));
-      posRef.current = next;
-      setPosition(next);
+      if (dragSessionRef.current?.exceeded) return;
+      const next = resolveObstacleSafeCloudPosition(
+        ratioRef.current,
+        userChosenRef.current,
+        getViewportBounds(fabRef.current, marginTop)
+      );
+      if (
+        Math.abs(next.x - posRef.current.x) >= 1 ||
+        Math.abs(next.y - posRef.current.y) >= 1
+      ) {
+        posRef.current = next;
+        setPosition(next);
+      }
     };
 
-    const rafId = window.requestAnimationFrame(syncPositionToViewport);
-    window.addEventListener('resize', syncPositionToViewport, { passive: true });
-    window.addEventListener('orientationchange', syncPositionToViewport);
+    const scheduleSync = () => {
+      if (scheduledRaf) return;
+      scheduledRaf = window.requestAnimationFrame(() => {
+        scheduledRaf = 0;
+        syncPositionToViewport();
+      });
+    };
+
+    scheduleSync();
+    window.addEventListener('resize', scheduleSync, { passive: true });
+    window.addEventListener('scroll', scheduleSync, { passive: true });
+    window.addEventListener('orientationchange', scheduleSync);
+
+    let shellObserver: MutationObserver | null = null;
+    let bodyObserver: MutationObserver | null = null;
+    const attachShellObserver = (shell: HTMLElement) => {
+      shellObserver?.disconnect();
+      shellObserver = new MutationObserver(scheduleSync);
+      shellObserver.observe(shell, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: [
+          'data-first-guide-visible',
+          'data-first-guide-flow',
+          'data-angle-dock-visible',
+          'data-stage-view',
+          'data-equipped-count',
+          'class',
+          'style',
+        ],
+      });
+    };
+
+    if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+      const existingShell = document.querySelector<HTMLElement>('.hig-native-shell');
+      if (existingShell) {
+        attachShellObserver(existingShell);
+      } else {
+        bodyObserver = new MutationObserver(() => {
+          const shell = document.querySelector<HTMLElement>('.hig-native-shell');
+          if (shell) {
+            bodyObserver?.disconnect();
+            bodyObserver = null;
+            attachShellObserver(shell);
+            scheduleSync();
+          }
+        });
+        bodyObserver.observe(document.body, { childList: true });
+      }
+    }
 
     return () => {
-      window.cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', syncPositionToViewport);
-      window.removeEventListener('orientationchange', syncPositionToViewport);
+      if (scheduledRaf) window.cancelAnimationFrame(scheduledRaf);
+      window.removeEventListener('resize', scheduleSync);
+      window.removeEventListener('scroll', scheduleSync);
+      window.removeEventListener('orientationchange', scheduleSync);
+      shellObserver?.disconnect();
+      bodyObserver?.disconnect();
     };
-  }, [isEmbedded, lang]);
+  }, [isEmbedded, lang, marginTop, activeTab]);
 
   const openPreviewLightbox = useCallback((url: string, altText: string) => {
     setExpandedPreviewUrl(url);
@@ -283,11 +740,8 @@ export default function CbtFloatingCloudWidget({
       autoCloseTimerRef.current = null;
     }
     latestAutoShotRef.current = null;
-    extraImagesRef.current = [];
     setExpandedPreviewUrl(null);
     setExpandedPreviewAlt('');
-    setExtraImages([]);
-    setIsProcessingImages(false);
     setImageAttachNotice(null);
     setIncludeScreenshot(false);
     setIsCapturing(false);
@@ -327,6 +781,7 @@ export default function CbtFloatingCloudWidget({
       const clipped = imageCandidates.length > remaining;
       const batch = imageCandidates.slice(0, remaining);
 
+      const epoch = accountEpochRef.current;
       setIsProcessingImages(true);
       setImageAttachNotice(null);
 
@@ -348,7 +803,7 @@ export default function CbtFloatingCloudWidget({
           })
         );
 
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || accountEpochRef.current !== epoch) return;
         const validItems = compressed.filter((item): item is ExtraFeedbackImage => item !== null);
         if (validItems.length > 0) {
           setExtraImages((prev) => {
@@ -372,7 +827,7 @@ export default function CbtFloatingCloudWidget({
           );
         }
       } finally {
-        if (mountedRef.current) {
+        if (mountedRef.current && accountEpochRef.current === epoch) {
           setIsProcessingImages(false);
         }
       }
@@ -412,16 +867,17 @@ export default function CbtFloatingCloudWidget({
   // 사용자가 스위치를 켰을 때만 현재 화면을 캡처합니다.
   const triggerViewportCapture = useCallback(() => {
     const seq = ++captureSeqRef.current;
+    const epoch = accountEpochRef.current;
     setCaptureWarning(null);
     setIsCapturing(true);
 
     const startCapture = () => {
-      if (!mountedRef.current || captureSeqRef.current !== seq) return;
+      if (!mountedRef.current || captureSeqRef.current !== seq || accountEpochRef.current !== epoch) return;
       let receivedInstantPreview = false;
 
       const capturePromise = captureAppViewportScreenshot({
         onInstantPreview: (instant) => {
-          if (!mountedRef.current || captureSeqRef.current !== seq) return;
+          if (!mountedRef.current || captureSeqRef.current !== seq || accountEpochRef.current !== epoch) return;
           if (instant.dataUrl) {
             receivedInstantPreview = true;
             latestAutoShotRef.current = instant.dataUrl;
@@ -430,11 +886,12 @@ export default function CbtFloatingCloudWidget({
             setIsCapturing(false);
           }
         },
-        shouldAbort: () => !mountedRef.current || captureSeqRef.current !== seq,
+        shouldAbort: () =>
+          !mountedRef.current || captureSeqRef.current !== seq || accountEpochRef.current !== epoch,
       });
 
       void capturePromise.then((result) => {
-        if (!mountedRef.current || captureSeqRef.current !== seq) return;
+        if (!mountedRef.current || captureSeqRef.current !== seq || accountEpochRef.current !== epoch) return;
         setIsCapturing(false);
         if (result.dataUrl) {
           const previousAutoShot = latestAutoShotRef.current;
@@ -488,14 +945,11 @@ export default function CbtFloatingCloudWidget({
     ) {
       setCategory(initialCategory);
     }
-    extraImagesRef.current = [];
     latestAutoShotRef.current = null;
     setSubmitted(false);
     setSubmitError(null);
     setExpandedPreviewUrl(null);
     setExpandedPreviewAlt('');
-    setExtraImages([]);
-    setIsProcessingImages(false);
     setImageAttachNotice(null);
     setCaptureWarning(null);
     // 시트가 열릴 때는 캡처 스위치를 꺼 두고 바로 캡처하지 않습니다.
@@ -511,6 +965,9 @@ export default function CbtFloatingCloudWidget({
 
     const handleProgrammaticOpen = (event: Event) => {
       const detail = (event as CustomEvent<{ category?: FeedbackCategory }> | undefined)?.detail;
+      if (!isOpenRef.current) {
+        openedFromFabRef.current = false;
+      }
       openFeedbackSheet(detail?.category);
     };
 
@@ -520,24 +977,34 @@ export default function CbtFloatingCloudWidget({
     };
   }, [isEmbedded, openFeedbackSheet]);
 
-  // Focus dialog surface on open, support Escape dismissal, and catch window-level clipboard image paste
+  useModalA11y({
+    open: isOpen,
+    containerRef: sheetRef,
+    onClose: closeSheet,
+    closeDisabled: submitting,
+    paused: Boolean(expandedPreviewUrl),
+  });
+
+  useModalA11y({
+    open: Boolean(expandedPreviewUrl),
+    containerRef: lightboxRef,
+    onClose: closePreviewLightbox,
+    initialFocusRef: lightboxCloseRef,
+  });
+
+  // The floating button unmounts while the sheet is open, so useModalA11y cannot restore focus to it directly.
+  useEffect(() => {
+    isOpenRef.current = isOpen;
+    if (wasOpenRef.current && !isOpen && openedFromFabRef.current) {
+      openedFromFabRef.current = false;
+      fabRef.current?.focus({ preventScroll: true });
+    }
+    wasOpenRef.current = isOpen;
+  }, [isOpen]);
+
+  // Catch window-level clipboard image paste while the sheet is open
   useEffect(() => {
     if (!isOpen) return undefined;
-
-    const focusTimer = window.setTimeout(() => {
-      sheetRef.current?.focus();
-    }, 30);
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      if (expandedPreviewUrl) {
-        closePreviewLightbox();
-        return;
-      }
-      if (!submitting) {
-        closeSheet();
-      }
-    };
 
     const handleWindowPaste = (event: ClipboardEvent) => {
       if (submitted || submitting) return;
@@ -554,30 +1021,31 @@ export default function CbtFloatingCloudWidget({
       void appendImageFiles(imageFiles);
     };
 
-    window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('paste', handleWindowPaste);
     return () => {
-      window.clearTimeout(focusTimer);
-      window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('paste', handleWindowPaste);
     };
-  }, [
-    isOpen,
-    expandedPreviewUrl,
-    submitted,
-    submitting,
-    closePreviewLightbox,
-    closeSheet,
-    appendImageFiles,
-  ]);
+  }, [isOpen, submitted, submitting, appendImageFiles]);
+
+  const clearHoldTimer = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  };
 
   const handlePointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
 
-    try {
-      event.currentTarget.setPointerCapture?.(event.pointerId);
-    } catch {
-      // Ignore synthetic events without active pointer id
+    clearHoldTimer();
+    const isTouch = event.pointerType === 'touch';
+
+    if (!isTouch) {
+      try {
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      } catch {
+        // Ignore synthetic events without active pointer id
+      }
     }
 
     if (settleTimerRef.current !== null) {
@@ -586,19 +1054,49 @@ export default function CbtFloatingCloudWidget({
       setIsSettling(false);
     }
 
+    const pointerId = event.pointerId;
     dragSessionRef.current = {
-      pointerId: event.pointerId,
+      pointerId,
+      pointerType: event.pointerType,
+      downAtMs: performance.now(),
+      holdReady: !isTouch,
       startClientX: event.clientX,
       startClientY: event.clientY,
       startPosX: posRef.current.x,
       startPosY: posRef.current.y,
       exceeded: false,
     };
+
+    if (isTouch) {
+      const targetEl = event.currentTarget;
+      holdTimerRef.current = window.setTimeout(() => {
+        holdTimerRef.current = null;
+        const active = dragSessionRef.current;
+        if (!active || active.pointerId !== pointerId) return;
+        active.holdReady = true;
+        active.exceeded = true;
+        try {
+          targetEl.setPointerCapture?.(pointerId);
+        } catch {
+          // Ignore capture failures if touch ended just before timer fired
+        }
+        setIsDragging(true);
+      }, TOUCH_HOLD_DELAY_MS);
+    }
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLButtonElement>) => {
     const session = dragSessionRef.current;
     if (!session || session.pointerId !== event.pointerId) return;
+
+    if (session.pointerType === 'touch' && !session.holdReady) {
+      if (isDragExceeded(session.startClientX, session.startClientY, event.clientX, event.clientY)) {
+        suppressClickUntilRef.current = Date.now() + 280;
+        clearHoldTimer();
+        dragSessionRef.current = null;
+      }
+      return;
+    }
 
     if (
       !session.exceeded &&
@@ -622,6 +1120,7 @@ export default function CbtFloatingCloudWidget({
     const session = dragSessionRef.current;
     if (!session || session.pointerId !== event.pointerId) return;
 
+    clearHoldTimer();
     dragSessionRef.current = null;
     try {
       if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
@@ -634,8 +1133,12 @@ export default function CbtFloatingCloudWidget({
     if (session.exceeded) {
       suppressClickUntilRef.current = Date.now() + 280;
       const bounds = getViewportBounds(fabRef.current, marginTop);
-      const nextRatio = toCloudPositionRatio(posRef.current, bounds);
+      const snapped = snapCloudPositionToNearestEdge(posRef.current, bounds);
+      posRef.current = snapped;
+      setPosition(snapped);
+      const nextRatio = snapCloudRatioToEdge(toCloudPositionRatio(snapped, bounds));
       ratioRef.current = nextRatio;
+      userChosenRef.current = true;
       persistRatio(nextRatio);
 
       setIsDragging(false);
@@ -653,6 +1156,7 @@ export default function CbtFloatingCloudWidget({
     if (Date.now() < suppressClickUntilRef.current) {
       return;
     }
+    openedFromFabRef.current = true;
     openFeedbackSheet();
   };
 
@@ -663,6 +1167,7 @@ export default function CbtFloatingCloudWidget({
     const trimmedMessage = message.trim();
     if (!trimmedMessage) return;
 
+    const epoch = accountEpochRef.current;
     setSubmitting(true);
     setSubmitError(null);
 
@@ -693,7 +1198,7 @@ export default function CbtFloatingCloudWidget({
         lang: isEn ? 'en' : 'ko',
         theme: resolveDocumentTheme(theme),
         captureWarning: captureWarning || undefined,
-        recentErrors: getRecentDiagnostics(),
+        recentErrors: getRecentDiagnostics(accountKey),
       },
     };
 
@@ -704,6 +1209,8 @@ export default function CbtFloatingCloudWidget({
         headers,
         body: JSON.stringify(payload),
       });
+
+      if (!mountedRef.current || accountEpochRef.current !== epoch) return;
 
       if (!response.ok) {
         if (response.status === 429) {
@@ -722,7 +1229,24 @@ export default function CbtFloatingCloudWidget({
         return;
       }
 
-      if (!mountedRef.current) return;
+      let body: unknown = null;
+      try {
+        body = await response.json();
+      } catch {
+        body = null;
+      }
+
+      if (!mountedRef.current || accountEpochRef.current !== epoch) return;
+
+      if (!isFeedbackSavedResponse(body)) {
+        setSubmitError(
+          isEn
+            ? "Couldn't send your feedback right now. Please try again."
+            : '지금은 의견을 보내지 못했어요. 잠시 후 다시 눌러 주세요.'
+        );
+        return;
+      }
+
       extraImagesRef.current = [];
       setSubmitted(true);
       setMessage('');
@@ -731,19 +1255,19 @@ export default function CbtFloatingCloudWidget({
       closePreviewLightbox();
       autoCloseTimerRef.current = window.setTimeout(() => {
         autoCloseTimerRef.current = null;
-        if (mountedRef.current) {
+        if (mountedRef.current && accountEpochRef.current === epoch) {
           closeSheet();
         }
       }, AUTO_CLOSE_DELAY_MS);
     } catch {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || accountEpochRef.current !== epoch) return;
       setSubmitError(
         isEn
           ? "Couldn't send your feedback right now. Please try again."
           : '지금은 의견을 보내지 못했어요. 잠시 후 다시 눌러 주세요.'
       );
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && accountEpochRef.current === epoch) {
         setSubmitting(false);
       }
     }
@@ -752,6 +1276,9 @@ export default function CbtFloatingCloudWidget({
   if (isEmbedded) {
     return null;
   }
+
+  const previewLabel =
+    expandedPreviewAlt || (isEn ? 'Enlarged image preview' : '확대된 이미지 미리보기');
 
   const screenshotSubLabel = isCapturing
     ? isEn
@@ -784,6 +1311,7 @@ export default function CbtFloatingCloudWidget({
           <button
             ref={fabRef}
             type="button"
+            draggable={false}
             className={`cbt-cloud-fab${isDragging ? ' is-dragging' : ''}${isSettling ? ' is-settling' : ''}`}
             data-testid="cbt-cloud-fab"
             data-feedback-capture-ignore="true"
@@ -793,6 +1321,7 @@ export default function CbtFloatingCloudWidget({
                 : '의견 보내기 (드래그해서 옮길 수 있어요)'
             }
             title={isEn ? 'Send feedback' : '의견 보내기'}
+            onContextMenu={(event) => event.preventDefault()}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={finishDragSession}
@@ -1081,13 +1610,21 @@ export default function CbtFloatingCloudWidget({
                     aria-hidden="true"
                   />
                   <span>
-                    {includeScreenshot
-                      ? isEn
-                        ? 'Current screen and device info are included automatically.'
-                        : '현재 화면과 기기 정보가 함께 전달돼요.'
-                      : isEn
-                        ? 'Route and device info are included; turn on the switch above to add a screen capture.'
-                        : '현재 경로와 기기 정보가 전달돼요. 화면 캡처는 위 스위치를 켤 때만 담겨요.'}
+                    {accountKey !== SIGNED_OUT_ACCOUNT_KEY
+                      ? includeScreenshot
+                        ? isEn
+                          ? 'Your account email and name, current route, screen capture, viewport, device info, app version, and up to 20 recent error lines are sent.'
+                          : '계정 이메일·이름, 현재 경로, 화면 캡처, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 함께 전달돼요.'
+                        : isEn
+                          ? 'Your account email and name, current route, viewport, device info, app version, and up to 20 recent error lines are sent. Screen capture is added only when the switch above is on.'
+                          : '계정 이메일·이름, 현재 경로, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 전달돼요. 화면 캡처는 위 스위치를 켤 때만 담겨요.'
+                      : includeScreenshot
+                        ? isEn
+                          ? 'Without signing in, your email and name are not sent. Current route, screen capture, viewport, device info, app version, and up to 20 recent error lines are sent.'
+                          : '로그인하지 않은 상태라 이메일과 이름은 보내지 않아요. 현재 경로, 화면 캡처, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 함께 전달돼요.'
+                        : isEn
+                          ? 'Without signing in, your email and name are not sent. Current route, viewport, device info, app version, and up to 20 recent error lines are sent. Screen capture is added only when the switch above is on.'
+                          : '로그인하지 않은 상태라 이메일과 이름은 보내지 않아요. 현재 경로, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 전달돼요. 화면 캡처는 위 스위치를 켤 때만 담겨요.'}
                   </span>
                 </div>
 
@@ -1119,7 +1656,12 @@ export default function CbtFloatingCloudWidget({
 
           {expandedPreviewUrl && (
             <div
+              ref={lightboxRef}
               className="cbt-preview-lightbox"
+              role="dialog"
+              aria-modal="true"
+              aria-label={previewLabel}
+              tabIndex={-1}
               data-cbt-feedback-sheet="true"
               data-feedback-capture-ignore="true"
               onClick={closePreviewLightbox}
@@ -1131,12 +1673,10 @@ export default function CbtFloatingCloudWidget({
                 <img
                   className="cbt-preview-lightbox-img"
                   src={expandedPreviewUrl}
-                  alt={
-                    expandedPreviewAlt ||
-                    (isEn ? 'Enlarged image preview' : '확대된 이미지 미리보기')
-                  }
+                  alt={previewLabel}
                 />
                 <button
+                  ref={lightboxCloseRef}
                   type="button"
                   className="cbt-preview-lightbox-close"
                   onClick={closePreviewLightbox}

@@ -4,14 +4,21 @@
  * only their SHA-256 hash is stored.
  */
 import crypto from 'node:crypto';
+import { appendHqAudit } from './hqAuditLog.js';
 import { ensureHqSchema } from './hqSchema.js';
 import { HQ_SESSION_TTL_MS } from './hqConfig.js';
+import { HqError, lockHqWorkspace } from './hqWorkspaceService.js';
 
 export const HQ_PROVIDERS = Object.freeze(['google', 'github']);
 const SUPPORTED_LOCALES = new Set(['en', 'ko']);
 
 export function hashSessionToken(rawToken) {
   return crypto.createHash('sha256').update(String(rawToken), 'utf8').digest('hex');
+}
+
+// Hash the stored session id again so it never leaves the server.
+export function hqSessionTag(rawToken) {
+  return hashSessionToken(hashSessionToken(rawToken)).slice(0, 32);
 }
 
 function normalizeProfile(profile) {
@@ -74,14 +81,34 @@ export async function upsertHqUser(db, profile, now = new Date()) {
   return { user: toPublicUser(row), created: true };
 }
 
-export async function createHqSession(db, userId, nowMs = Date.now()) {
+/**
+ * @param {any} db
+ * @param {string} userId
+ * @param {number} [nowMs]
+ * @param {{ audit?: { workspaceId?: string | null, actor: string, action: string, meta?: Record<string, unknown> } | null }} [options]
+ */
+export async function createHqSession(db, userId, nowMs = Date.now(), { audit = null } = {}) {
   await ensureHqSchema(db);
-  await db.prepare('DELETE FROM hq_sessions WHERE user_id = ? AND expires_at_ms <= ?').run(userId, nowMs);
+  const expiresAtMs = nowMs + HQ_SESSION_TTL_MS;
   const rawToken = crypto.randomBytes(32).toString('base64url');
-  await db
-    .prepare('INSERT INTO hq_sessions (token_hash, user_id, created_at, expires_at_ms) VALUES (?, ?, ?, ?)')
-    .run(hashSessionToken(rawToken), userId, new Date(nowMs).toISOString(), nowMs + HQ_SESSION_TTL_MS);
-  return { rawToken, expiresAtMs: nowMs + HQ_SESSION_TTL_MS };
+  const tokenHash = hashSessionToken(rawToken);
+  const at = new Date(nowMs);
+  await db.transaction(async (tx) => {
+    const lockSuffix = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
+    const user = await tx.prepare(`SELECT id FROM hq_users WHERE id = ? AND deleted_at IS NULL${lockSuffix}`).get(userId);
+    if (!user) throw new HqError('HQ_AUTH_REQUIRED', 401);
+    if (audit?.workspaceId) {
+      await lockHqWorkspace(tx, audit.workspaceId);
+    }
+    await tx.prepare('DELETE FROM hq_sessions WHERE user_id = ? AND expires_at_ms <= ?').run(userId, nowMs);
+    await tx
+      .prepare('INSERT INTO hq_sessions (token_hash, user_id, created_at, expires_at_ms) VALUES (?, ?, ?, ?)')
+      .run(tokenHash, userId, at.toISOString(), expiresAtMs);
+    if (audit) {
+      await appendHqAudit(tx, audit, at, { ensureSchema: false });
+    }
+  });
+  return { rawToken, expiresAtMs };
 }
 
 export async function resolveHqSession(db, rawToken, nowMs = Date.now()) {
@@ -100,5 +127,9 @@ export async function resolveHqSession(db, rawToken, nowMs = Date.now()) {
 export async function revokeHqSession(db, rawToken) {
   if (!rawToken || typeof rawToken !== 'string') return;
   await ensureHqSchema(db);
-  await db.prepare('DELETE FROM hq_sessions WHERE token_hash = ?').run(hashSessionToken(rawToken));
+  // The transaction also flushes the sql.js adapter after a write read via get().
+  const row = await db.transaction(tx =>
+    tx.prepare('DELETE FROM hq_sessions WHERE token_hash = ? RETURNING user_id').get(hashSessionToken(rawToken))
+  );
+  return row?.user_id;
 }

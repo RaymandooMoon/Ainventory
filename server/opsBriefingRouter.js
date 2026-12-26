@@ -29,6 +29,8 @@ import { dispatchDualChannelReportEmail } from './devHqReportMailer.js';
 const GOOGLE_TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo';
 const VALID_GOOGLE_ISSUERS = new Set(['https://accounts.google.com', 'accounts.google.com']);
 const WATCHDOG_STATE_KEY = 'prod_critical_endpoints';
+/** Stands in for the subject while an hourly report is on its way. */
+const HOURLY_SENDING = 'sending';
 
 function timingSafeEquals(a, b) {
   const left = Buffer.from(String(a || ''), 'utf8');
@@ -337,10 +339,22 @@ export function registerOpsBriefingRoutes(
     const dispatchKey = `dev-hq-hourly:${kst.dateStr}:${hourStr}`;
 
     if (!dryRun && !force) {
-      const existing = await db
-        .prepare('SELECT dispatch_key, subject, sent_at FROM ops_briefing_dispatches WHERE dispatch_key = ?')
-        .get(dispatchKey);
-      if (existing) {
+      // Taken before the e-mail goes out, so that two calls in the same hour cannot both send it.
+      const claim = await db
+        .prepare(
+          `INSERT INTO ops_briefing_dispatches (dispatch_key, kst_date, slot, subject, sent_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(dispatch_key) DO NOTHING`
+        )
+        .run(dispatchKey, kst.dateStr, slot, HOURLY_SENDING, now.toISOString());
+      if (Number(claim?.changes || 0) !== 1) {
+        const existing = await db
+          .prepare('SELECT subject, sent_at FROM ops_briefing_dispatches WHERE dispatch_key = ?')
+          .get(dispatchKey);
+        if (!existing || existing.subject === HOURLY_SENDING) {
+          // Another call is sending it, or was cut off while sending: nobody can say that it arrived.
+          return res.status(409).json({ ok: false, status: 'sending', dispatchKey, emailSent: false });
+        }
         return res.json({
           ok: true,
           status: 'already_sent',
@@ -351,8 +365,21 @@ export function registerOpsBriefingRoutes(
         });
       }
     }
+    // Only a clear no frees the hour; a lost answer may hide a sent e-mail.
+    const releaseHour = () =>
+      dryRun || force
+        ? undefined
+        : db
+            .prepare('DELETE FROM ops_briefing_dispatches WHERE dispatch_key = ? AND subject = ?')
+            .run(dispatchKey, HOURLY_SENDING);
 
-    const payload = await buildHourlyCeoReportPayload({ env, now, fetchImpl });
+    let payload;
+    try {
+      payload = await buildHourlyCeoReportPayload({ env, now, fetchImpl });
+    } catch (err) {
+      await releaseHour();
+      throw err;
+    }
     const delivery = await dispatchDualChannelReportEmail(payload, {
       env,
       fetchImpl,
@@ -368,6 +395,8 @@ export function registerOpsBriefingRoutes(
            ON CONFLICT(dispatch_key) DO UPDATE SET subject = excluded.subject, sent_at = excluded.sent_at`
         )
         .run(dispatchKey, kst.dateStr, slot, delivery.subject, sentAt);
+    } else if (delivery.refused || delivery.reason === 'RESEND_API_KEY_NOT_CONFIGURED') {
+      await releaseHour();
     }
 
     return res.json({

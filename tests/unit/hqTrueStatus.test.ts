@@ -703,17 +703,21 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
     assert.equal(topBarsSrc.includes('Object.keys(integrations).length'), false);
 
     const dashSrc = readSrc('src/dev-hq/ChairmanDevDashboard.tsx');
-    for (const token of ['최근 8건 중', 'latest 8', 'sourceStatus', 'is-muted', 'openPrsTruncated', '개 이상', 'or more']) {
+    for (const token of ['getRunningRunsLabel', 'summary.runsSampleSize', 'getWorkflowRunBadgeMeta', 'sourceStatus', 'is-muted', 'openPrsTruncated', '개 이상', 'or more']) {
       assert.ok(dashSrc.includes(token), `ChairmanDevDashboard missing ${token}`);
     }
 
     // (2) mail acceptance wording & emailStatusRecorded handling
     const devHqAppSrc = readSrc('src/dev-hq/DevHqApp.tsx');
-    assert.ok(devHqAppSrc.includes('메일 결과를 기록하지 못했어요'));
-    assert.ok(devHqAppSrc.includes('메일 서비스가 접수함'));
-    assert.ok(devHqAppSrc.includes('accepted by the mail service'));
-    assert.equal(devHqAppSrc.includes('이메일 발송됨'), false);
-    assert.equal(devHqAppSrc.includes("'email sent'"), false);
+    const commandResultSrc = readSrc('src/dev-hq/chairmanCommandResult.ts');
+    assert.ok(devHqAppSrc.includes('describeStoredCommand('));
+    assert.ok(commandResultSrc.includes('메일 결과를 기록하지 못했어요'));
+    assert.ok(commandResultSrc.includes('메일 서비스가 접수함'));
+    assert.ok(commandResultSrc.includes('accepted by the mail service'));
+    for (const src of [devHqAppSrc, commandResultSrc]) {
+      assert.equal(src.includes('이메일 발송됨'), false);
+      assert.equal(src.includes("'email sent'"), false);
+    }
     assert.ok(devHqAppSrc.includes('uiSnapshot.pointsAudit ??'));
     assert.ok(devHqAppSrc.includes('uiSnapshot.moralePct !== null'));
 

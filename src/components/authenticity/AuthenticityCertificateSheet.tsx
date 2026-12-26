@@ -10,7 +10,7 @@ import {
   type AuthenticitySubmissionRecord,
   type CapturedLiveAnglePayload,
 } from '../../services/authenticityGuardService.ts';
-import { tx } from '../../utils/i18n.ts';
+import { localizeApiMessage, tx } from '../../utils/i18n.ts';
 import { emitStatusCapsule, triggerHaptic } from '../../utils/nativeBridge.ts';
 import LivePossessionCamera, { type LivePossessionCaptureResult } from '../camera/LivePossessionCamera.tsx';
 import '../../styles/authenticityGuard.css';
@@ -56,6 +56,7 @@ export default function AuthenticityCertificateSheet({
   const [copiedCode, setCopiedCode] = useState(false);
   const [extraCaptures, setExtraCaptures] = useState<Record<string, CapturedLiveAnglePayload>>({});
   const [activeExtraAngle, setActiveExtraAngle] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -79,6 +80,7 @@ export default function AuthenticityCertificateSheet({
     setInscriptionDraft(String(garment?.custom_rune_note || ''));
     setExtraCaptures({});
     setActiveExtraAngle(null);
+    setActionError(null);
     void loadData();
   }, [open, garment?.custom_rune_note, loadData]);
 
@@ -108,9 +110,10 @@ export default function AuthenticityCertificateSheet({
   const handleSyncStatus = async () => {
     if (!submission || syncing) return;
     setSyncing(true);
+    setActionError(null);
     try {
       const res = await syncAuthenticitySubmissionStatus(submission.id);
-      if (res?.ok && res.submission) {
+      if (res?.ok === true && res.submission && !(res as { offlineQueued?: boolean }).offlineQueued) {
         setSubmission(res.submission);
         if (res.unchanged) {
           emitStatusCapsule(tx(lang, '아직 감정 심사 중입니다', 'Still under partner review'));
@@ -123,12 +126,23 @@ export default function AuthenticityCertificateSheet({
             xpAward: res.xpAward,
           });
         }
+      } else {
+        const msg = tx(
+          lang,
+          '감정 상태를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.',
+          'Could not confirm the status update. Please try again shortly.'
+        );
+        triggerHaptic('warning');
+        setActionError(msg);
+        emitStatusCapsule(msg);
       }
     } catch (err: unknown) {
-      emitStatusCapsule(
-        (err as { message?: string })?.message ||
-          tx(lang, '감정 상태를 조회하지 못했습니다', 'Could not refresh status')
-      );
+      const msg =
+        localizeApiMessage((err as { message?: string })?.message, lang) ||
+        tx(lang, '감정 상태를 조회하지 못했습니다', 'Could not refresh status');
+      triggerHaptic('warning');
+      setActionError(msg);
+      emitStatusCapsule(msg);
     } finally {
       setSyncing(false);
     }
@@ -159,9 +173,10 @@ export default function AuthenticityCertificateSheet({
     const readyShots = requestedAnglesList.map((key) => extraCaptures[key]).filter(Boolean);
     if (readyShots.length < requestedAnglesList.length) return;
     setBusy(true);
+    setActionError(null);
     try {
       const res = await submitAdditionalAuthenticityPhotos(submission.id, readyShots);
-      if (res?.ok && res.submission) {
+      if (res?.ok === true && res.submission && !(res as { offlineQueued?: boolean }).offlineQueued) {
         triggerHaptic('medium');
         setSubmission(res.submission);
         setExtraCaptures({});
@@ -169,12 +184,23 @@ export default function AuthenticityCertificateSheet({
           tx(lang, '추가 라이브 사진을 감정기관에 전송했습니다', 'Additional live photos submitted')
         );
         onVerdictApplied?.({ submission: res.submission });
+      } else {
+        const msg = tx(
+          lang,
+          '추가 사진 전송을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.',
+          'Could not confirm that the additional photos were sent. Please try again shortly.'
+        );
+        triggerHaptic('warning');
+        setActionError(msg);
+        emitStatusCapsule(msg);
       }
     } catch (err: unknown) {
-      emitStatusCapsule(
-        (err as { message?: string })?.message ||
-          tx(lang, '추가 사진을 전송하지 못했습니다', 'Failed to send additional photos')
-      );
+      const msg =
+        localizeApiMessage((err as { message?: string })?.message, lang) ||
+        tx(lang, '추가 사진을 전송하지 못했습니다', 'Failed to send additional photos');
+      triggerHaptic('warning');
+      setActionError(msg);
+      emitStatusCapsule(msg);
     } finally {
       setBusy(false);
     }
@@ -183,9 +209,10 @@ export default function AuthenticityCertificateSheet({
   const handleSandboxComplete = async () => {
     if (!submission || busy) return;
     setBusy(true);
+    setActionError(null);
     try {
       const res = await simulateSandboxAuthenticityVerdict(submission.id, 'authentic');
-      if (res?.ok && res.submission) {
+      if (res?.ok === true && res.submission && !(res as { offlineQueued?: boolean }).offlineQueued) {
         triggerHaptic('medium');
         setSubmission(res.submission);
         emitStatusCapsule(
@@ -196,12 +223,23 @@ export default function AuthenticityCertificateSheet({
           promotedRarity: res.promotedRarity,
           xpAward: res.xpAward,
         });
+      } else {
+        const msg = tx(
+          lang,
+          '판정 처리를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.',
+          'Could not confirm the verdict update. Please try again shortly.'
+        );
+        triggerHaptic('warning');
+        setActionError(msg);
+        emitStatusCapsule(msg);
       }
     } catch (err: unknown) {
-      emitStatusCapsule(
-        (err as { message?: string })?.message ||
-          tx(lang, '판정 완료 처리에 실패했습니다', 'Failed to complete sandbox verdict')
-      );
+      const msg =
+        localizeApiMessage((err as { message?: string })?.message, lang) ||
+        tx(lang, '판정 완료 처리에 실패했습니다', 'Failed to complete sandbox verdict');
+      triggerHaptic('warning');
+      setActionError(msg);
+      emitStatusCapsule(msg);
     } finally {
       setBusy(false);
     }
@@ -210,18 +248,34 @@ export default function AuthenticityCertificateSheet({
   const handleSaveInscription = async () => {
     if (busy) return;
     setBusy(true);
+    setActionError(null);
     try {
       const res = await saveGarmentRunewordInscription(Number(garment.id), inscriptionDraft);
-      if (res?.ok) {
+      if (
+        res?.ok === true &&
+        !(res as { offlineQueued?: boolean }).offlineQueued &&
+        Object.hasOwn(res, 'customRuneNote')
+      ) {
         triggerHaptic('selection');
         emitStatusCapsule(tx(lang, '아카이브 각인을 저장했습니다', 'Archival inscription saved'));
         onInscriptionSaved?.(res.customRuneNote);
+      } else {
+        const msg = tx(
+          lang,
+          '각인 저장을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.',
+          'Could not confirm that the inscription was saved. Please try again shortly.'
+        );
+        triggerHaptic('warning');
+        setActionError(msg);
+        emitStatusCapsule(msg);
       }
     } catch (err: unknown) {
-      emitStatusCapsule(
-        (err as { message?: string })?.message ||
-          tx(lang, '각인을 저장하지 못했습니다', 'Could not save inscription')
-      );
+      const msg =
+        localizeApiMessage((err as { message?: string })?.message, lang) ||
+        tx(lang, '각인을 저장하지 못했습니다', 'Could not save inscription');
+      triggerHaptic('warning');
+      setActionError(msg);
+      emitStatusCapsule(msg);
     } finally {
       setBusy(false);
     }
@@ -516,6 +570,11 @@ export default function AuthenticityCertificateSheet({
                   </>
                 )}
               </div>
+            )}
+            {actionError && (
+              <p className="ag-desc" role="alert" style={{ color: '#f87171' }}>
+                {actionError}
+              </p>
             )}
           </div>
         </div>

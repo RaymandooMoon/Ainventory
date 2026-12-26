@@ -5,6 +5,11 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { analyzeShoppingCandidate } from '../../server/engine.js';
+import {
+  isOfflineQueuedGarmentResponse,
+  isSavedGarmentResponse,
+} from '../../src/services/batchUploadRows.ts';
+import { tx } from '../../src/utils/i18n.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 
@@ -285,6 +290,341 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     }
   });
 
+  it('handles offline-queued, missing-ok, missing-garment, no-checkId skip, stable create key, and decision-only retry', async () => {
+    const modalSrc = readRepoFile('src/components/StoreQuickCheckModal.tsx');
+    const skipStart = modalSrc.indexOf('const handleSkipDecision = async');
+    const skipEnd = modalSrc.indexOf('const handleRegisterBought = async', skipStart);
+    const boughtEnd = modalSrc.indexOf('if (!open) return null;', skipEnd);
+    assert.ok(skipStart >= 0 && skipEnd > skipStart && boughtEnd > skipEnd);
+
+    const skipFnSrc = stripTypeScriptTypes(modalSrc.slice(skipStart, skipEnd));
+    const boughtFnSrc = stripTypeScriptTypes(modalSrc.slice(skipEnd, boughtEnd));
+
+    assert.match(modalSrc, /const visibleAwardedSkipXp =\s*awardedSkipXp &&\s*result\?\.checkId != null &&\s*awardedSkipXp\.checkId === result\.checkId\s*\? awardedSkipXp\.xp\s*: null;/);
+    assert.match(modalSrc, /awardedXp=\{visibleAwardedSkipXp\}/);
+
+    const createHarness = (opts: {
+      lang?: 'ko' | 'en';
+      checkId?: number | null;
+      apiFetch: (path: string, init: Record<string, unknown>) => Promise<unknown>;
+    }) => {
+      let result: { checkId: number | null; candidate?: { candidate_name?: string } } | null = {
+        checkId: opts.checkId === undefined ? 10 : opts.checkId,
+        candidate: { candidate_name: '네이비 자켓' },
+      };
+      let decisionBusy: 'skip' | 'bought' | null = null;
+      let decisionStatus: { type: string; message: string } | null = null;
+      let awardedSkipXp: { checkId: number; xp: number } | null = null;
+      let keySeq = 0;
+      const toasts: string[] = [];
+      const closetUpdates: unknown[] = [];
+      const apiCalls: Array<{
+        path: string;
+        body: Record<string, unknown>;
+        headers?: Record<string, string>;
+      }> = [];
+      const mountedRef = { current: true };
+      const runIdRef = { current: 1 };
+      const boughtCreateKeyRef: { current: { scope: string; key: string } | null } = { current: null };
+      const boughtPendingDecisionRef: {
+        current: { scope: string; checkId: number; garment: unknown } | null;
+      } = { current: null };
+
+      return {
+        skip: async () => {
+          const fn = new Function(
+            'deps',
+            `const {
+              decisionBusy, decisionStatus, result, isMemberAccount, apiFetch, isOfflineQueuedGarmentResponse,
+              mountedRef, runIdRef, lang, tx, localizeApiMessage, triggerHaptic,
+              trackProductEvent, selectedCategory, setDecisionBusy, setDecisionStatus,
+              setAwardedSkipXp, showToast,
+            } = deps;
+            ${skipFnSrc}
+            return handleSkipDecision();`
+          );
+          return fn({
+            decisionBusy,
+            decisionStatus,
+            result,
+            isMemberAccount: true,
+            apiFetch: async (path: string, init: Record<string, unknown>) => {
+              apiCalls.push({
+                path,
+                body: JSON.parse(String(init.body || '{}')),
+                headers: init.headers as Record<string, string> | undefined,
+              });
+              return opts.apiFetch(path, init);
+            },
+            isOfflineQueuedGarmentResponse,
+            mountedRef,
+            runIdRef,
+            lang: opts.lang ?? 'en',
+            tx,
+            localizeApiMessage: (msg: string | undefined) => msg || '',
+            triggerHaptic: () => {},
+            trackProductEvent: () => {},
+            selectedCategory: 'outer',
+            setDecisionBusy: (v: typeof decisionBusy) => { decisionBusy = v; },
+            setDecisionStatus: (v: typeof decisionStatus) => { decisionStatus = v; },
+            setAwardedSkipXp: (v: typeof awardedSkipXp | ((p: typeof awardedSkipXp) => typeof awardedSkipXp)) => {
+              awardedSkipXp = typeof v === 'function' ? v(awardedSkipXp) : v;
+            },
+            showToast: (m: string) => toasts.push(m),
+          }) as Promise<boolean>;
+        },
+        bought: async () => {
+          const fn = new Function(
+            'deps',
+            `const {
+              decisionBusy, decisionStatus, selectedCategory, guardUserPermission, user, priceInput,
+              candidateName, result, colorName, categoryLabel, processedImage, photoPreview,
+              targetRealCloset, subcategory, colorHex, lang, tx, apiFetch,
+              isOfflineQueuedGarmentResponse, isSavedGarmentResponse, isMemberAccount,
+              mountedRef, runIdRef, onClosetUpdated, triggerHaptic, trackProductEvent,
+              localizeApiMessage, setDecisionBusy, setDecisionStatus, showToast,
+              boughtCreateKeyRef, boughtPendingDecisionRef, generateClientMutationId,
+            } = deps;
+            ${boughtFnSrc}
+            return handleRegisterBought();`
+          );
+          return fn({
+            decisionBusy,
+            decisionStatus,
+            selectedCategory: 'outer',
+            guardUserPermission: () => true,
+            user: { id: 1 },
+            priceInput: '100000',
+            candidateName: '네이비 자켓',
+            result,
+            colorName: '네이비',
+            categoryLabel: () => 'Jacket',
+            processedImage: 'data:image/webp;base64,abc',
+            photoPreview: '',
+            targetRealCloset: 'closet-1',
+            subcategory: 'jacket',
+            colorHex: '#112233',
+            lang: opts.lang ?? 'en',
+            tx,
+            apiFetch: async (path: string, init: Record<string, unknown>) => {
+              apiCalls.push({
+                path,
+                body: JSON.parse(String(init.body || '{}')),
+                headers: init.headers as Record<string, string> | undefined,
+              });
+              return opts.apiFetch(path, init);
+            },
+            isOfflineQueuedGarmentResponse,
+            isSavedGarmentResponse,
+            isMemberAccount: true,
+            mountedRef,
+            runIdRef,
+            onClosetUpdated: (g: unknown) => closetUpdates.push(g),
+            triggerHaptic: () => {},
+            trackProductEvent: () => {},
+            localizeApiMessage: (msg: string | undefined) => msg || '',
+            setDecisionBusy: (v: typeof decisionBusy) => { decisionBusy = v; },
+            setDecisionStatus: (v: typeof decisionStatus) => { decisionStatus = v; },
+            showToast: (m: string) => toasts.push(m),
+            boughtCreateKeyRef,
+            boughtPendingDecisionRef,
+            generateClientMutationId: () => `mut_store_check_${++keySeq}`,
+          }) as Promise<void>;
+        },
+        switchCheck: (nextCheckId: number | null) => {
+          runIdRef.current += 1;
+          result = { checkId: nextCheckId, candidate: { candidate_name: '다른 옷' } };
+          boughtCreateKeyRef.current = null;
+          boughtPendingDecisionRef.current = null;
+        },
+        state: () => ({
+          decisionBusy,
+          decisionStatus,
+          awardedSkipXp,
+          visibleXp:
+            awardedSkipXp && result?.checkId != null && awardedSkipXp.checkId === result.checkId
+              ? awardedSkipXp.xp
+              : null,
+          toasts,
+          closetUpdates,
+          apiCalls,
+        }),
+      };
+    };
+
+    // 0) Signed-in member without checkId sees local-only notice, no XP, no recorded skip, no API call.
+    for (const badId of [null, 0, -3]) {
+      const localKo = createHarness({ lang: 'ko', checkId: badId, apiFetch: async () => ({ ok: true }) });
+      assert.equal(await localKo.skip(), false);
+      assert.equal(localKo.state().apiCalls.length, 0);
+      assert.equal(localKo.state().decisionStatus?.type, 'local_only');
+      assert.equal(localKo.state().decisionStatus?.message, '이번 결과는 기록에 남지 않아요.');
+      assert.equal(localKo.state().awardedSkipXp, null);
+
+      const localEn = createHarness({ lang: 'en', checkId: badId, apiFetch: async () => ({ ok: true }) });
+      assert.equal(await localEn.skip(), false);
+      assert.equal(localEn.state().decisionStatus?.type, 'local_only');
+      assert.equal(localEn.state().decisionStatus?.message, 'This result will not be saved to your history.');
+      assert.equal(localEn.state().awardedSkipXp, null);
+    }
+
+    // 1) Skip offline-queued says waiting for connection, not skipped, awards no XP.
+    const skipQueued = createHarness({
+      lang: 'ko',
+      apiFetch: async () => ({ ok: true, offlineQueued: true, xpAward: { awarded: true, xpDelta: 20 } }),
+    });
+    assert.equal(await skipQueued.skip(), false);
+    assert.equal(skipQueued.state().decisionStatus?.type, 'queued');
+    assert.match(skipQueued.state().decisionStatus?.message || '', /연결을 기다리고 있어요/);
+    assert.equal(String(skipQueued.state().decisionStatus?.message).includes('패스로 기록했어요'), false);
+    assert.equal(skipQueued.state().awardedSkipXp, null);
+
+    // 2) Skip without ok: error with retry, awards no XP.
+    for (const badSkip of [null, {}, { ok: false }, { xpAward: { awarded: true, xpDelta: 30 } }]) {
+      const skipBad = createHarness({ lang: 'en', apiFetch: async () => badSkip });
+      assert.equal(await skipBad.skip(), false);
+      assert.equal(skipBad.state().decisionStatus?.type, 'error');
+      assert.match(skipBad.state().decisionStatus?.message || '', /try again/i);
+      assert.equal(skipBad.state().awardedSkipXp, null);
+    }
+
+    // 3) Skip success binds XP to sent checkId and hides it when another check is on screen.
+    const skipOk = createHarness({
+      lang: 'en',
+      checkId: 10,
+      apiFetch: async () => ({ ok: true, xpAward: { awarded: true, xpDelta: 25 } }),
+    });
+    assert.equal(await skipOk.skip(), true);
+    assert.deepEqual(skipOk.state().awardedSkipXp, { checkId: 10, xp: 25 });
+    assert.equal(skipOk.state().visibleXp, 25);
+    skipOk.switchCheck(11);
+    assert.equal(skipOk.state().visibleXp, null);
+
+    // 4) Late skip reply for check 10 after switching to check 11 does not alter screen state.
+    const lateDeferred: { resolve: ((v: unknown) => void) | null } = { resolve: null };
+    const lateSkip = createHarness({
+      lang: 'en',
+      checkId: 10,
+      apiFetch: () => new Promise((resolve) => { lateDeferred.resolve = resolve; }),
+    });
+    const latePromise = lateSkip.skip();
+    lateSkip.switchCheck(11);
+    lateDeferred.resolve?.({ ok: true, xpAward: { awarded: true, xpDelta: 40 } });
+    assert.equal(await latePromise, false);
+    assert.equal(lateSkip.state().awardedSkipXp, null);
+    assert.equal(lateSkip.state().decisionStatus, null);
+
+    // 5) Add to closet offline-queued says waiting for connection, does not add or log bought decision.
+    const addQueued = createHarness({
+      lang: 'en',
+      apiFetch: async () => ({ garment: { id: -1, offlinePending: true }, offlineQueued: true }),
+    });
+    await addQueued.bought();
+    assert.equal(addQueued.state().decisionStatus?.type, 'queued');
+    assert.match(addQueued.state().decisionStatus?.message || '', /waiting for a connection/i);
+    assert.equal(String(addQueued.state().decisionStatus?.message).includes('Added to your closet'), false);
+    assert.equal(addQueued.state().closetUpdates.length, 0);
+    // The check record waits in the same queue behind the garment.
+    assert.deepEqual(
+      addQueued.state().apiCalls.map((c) => c.path),
+      ['/garments', '/shopping/decision']
+    );
+
+    // 5b) The garment waits, but the check record failed: only the record can be tried again.
+    let recordTries = 0;
+    const queuedThenFailed = createHarness({
+      lang: 'ko',
+      apiFetch: async (reqPath) => {
+        if (reqPath === '/garments') return { garment: { id: -1, offlinePending: true }, offlineQueued: true };
+        recordTries += 1;
+        if (recordTries === 1) throw new Error('refused');
+        return { ok: true };
+      },
+    });
+    await queuedThenFailed.bought();
+    assert.equal(queuedThenFailed.state().decisionStatus?.type, 'decision_error');
+    await queuedThenFailed.bought();
+    assert.deepEqual(
+      queuedThenFailed.state().apiCalls.map((c) => c.path),
+      ['/garments', '/shopping/decision', '/shopping/decision']
+    );
+
+    // 6) Add to closet without garment or ok: false shows error with retry, does not update closet or log decision.
+    for (const badAdd of [null, {}, { ok: true }, { garment: null }, { garment: { id: 0 } }, { ok: false, garment: { id: 5 } }]) {
+      const addBad = createHarness({ lang: 'ko', apiFetch: async () => badAdd });
+      await addBad.bought();
+      assert.equal(addBad.state().decisionStatus?.type, 'error');
+      assert.match(addBad.state().decisionStatus?.message || '', /다시 시도/);
+      assert.equal(addBad.state().closetUpdates.length, 0);
+      assert.equal(addBad.state().apiCalls.length, 1);
+    }
+
+    // 7) Retrying a failed create reuses the same X-Idempotency-Key for the check.
+    let createAttempt = 0;
+    const retryCreate = createHarness({
+      lang: 'ko',
+      checkId: 55,
+      apiFetch: async (reqPath) => {
+        if (reqPath === '/garments') {
+          createAttempt += 1;
+          if (createAttempt === 1) throw new Error('network drop');
+          return { garment: { id: 88 } };
+        }
+        return { ok: true };
+      },
+    });
+    await retryCreate.bought();
+    assert.equal(retryCreate.state().decisionStatus?.type, 'error');
+    await retryCreate.bought();
+    assert.equal(retryCreate.state().decisionStatus?.type, 'bought');
+    assert.equal(retryCreate.state().apiCalls[0].headers?.['X-Idempotency-Key'], 'mut_store_check_1');
+    assert.equal(retryCreate.state().apiCalls[1].headers?.['X-Idempotency-Key'], 'mut_store_check_1');
+
+    // 8) Garment saved but decision failed: announces partial save, blocks skip, retries only the decision.
+    let decisionAttempt = 0;
+    const partialSave = createHarness({
+      lang: 'ko',
+      checkId: 77,
+      apiFetch: async (reqPath) => {
+        if (reqPath === '/garments') return { garment: { id: 42 } };
+        decisionAttempt += 1;
+        if (decisionAttempt === 1) return { ok: false };
+        return { ok: true };
+      },
+    });
+    await partialSave.bought();
+    assert.equal(partialSave.state().decisionStatus?.type, 'decision_error');
+    assert.match(
+      partialSave.state().decisionStatus?.message || '',
+      /옷장에는 넣었어요\. 확인 기록은 저장하지 못했어요\./
+    );
+    assert.equal(partialSave.state().closetUpdates.length, 1);
+    assert.equal((partialSave.state().closetUpdates[0] as { id: number }).id, 42);
+    assert.equal(await partialSave.skip(), false);
+    await partialSave.bought();
+    assert.equal(partialSave.state().decisionStatus?.type, 'bought');
+    assert.equal(partialSave.state().closetUpdates.length, 1);
+    assert.deepEqual(
+      partialSave.state().apiCalls.map((c) => c.path),
+      ['/garments', '/shopping/decision', '/shopping/decision']
+    );
+
+    // 9) Garment saved and decision offline-queued reports waiting for the check record.
+    const queuedDecision = createHarness({
+      lang: 'ko',
+      checkId: 78,
+      apiFetch: async (reqPath) =>
+        reqPath === '/garments' ? { garment: { id: 43 } } : { ok: true, offlineQueued: true },
+    });
+    await queuedDecision.bought();
+    assert.equal(queuedDecision.state().decisionStatus?.type, 'queued');
+    assert.match(
+      queuedDecision.state().decisionStatus?.message || '',
+      /옷장에는 넣었어요\. 확인 기록은 연결되면 저장돼요\./
+    );
+    assert.equal(queuedDecision.state().closetUpdates.length, 1);
+  });
+
   it('parses zone-less UTC history timestamps as UTC ISO instants', () => {
     const modalSrc = readRepoFile('src/components/StoreQuickCheckModal.tsx');
     const start = modalSrc.indexOf('function formatHistoryDate(');
@@ -324,15 +664,15 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
   it('guards repeat decisions, keeps the subcategory of the picked category, labels Edit Details, and surfaces history load errors', () => {
     const modalSrc = readRepoFile('src/components/StoreQuickCheckModal.tsx');
 
-    assert.match(modalSrc, /if \(decisionBusy \|\| decisionStatus !== null\) return false;/);
-    assert.match(modalSrc, /if \(decisionBusy \|\| decisionStatus\?\.type === 'bought'\) return;/);
+    assert.match(modalSrc, /if \(decisionBusy \|\| \(decisionStatus !== null && decisionStatus\.type !== 'error'\)\) return false;/);
+    assert.match(modalSrc, /if \(decisionBusy \|\| decisionStatus\?\.type === 'bought' \|\| decisionStatus\?\.type === 'queued'\) return;/);
     assert.match(
       modalSrc,
-      /data-store-check-skip-btn="true"\s+disabled=\{decisionBusy !== null \|\| decisionStatus !== null\}/
+      /data-store-check-skip-btn="true"\s+disabled=\{decisionBusy !== null \|\| \(decisionStatus !== null && decisionStatus\.type !== 'error'\)\}/
     );
     assert.match(
       modalSrc,
-      /data-store-check-bought-btn="true"\s+disabled=\{decisionBusy !== null \|\| decisionStatus\?\.type === 'bought'\}/
+      /data-store-check-bought-btn="true"\s+disabled=\{\s*decisionBusy !== null \|\|\s*decisionStatus\?\.type === 'bought' \|\|\s*decisionStatus\?\.type === 'queued'\s*\}/
     );
     assert.match(
       modalSrc,
@@ -360,5 +700,62 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     );
     assert.match(adjustBlock, /aria-label=\{tx\(lang, '옷 이름', 'Item name'\)\}/);
     assert.match(adjustBlock, /aria-label=\{tx\(lang, '가격 \(원\)', 'Price KRW'\)\}/);
+  });
+
+  it('resets analyzing state on close so reopening after closing during cut-out is not stuck busy', () => {
+    const modalSrc = readRepoFile('src/components/StoreQuickCheckModal.tsx');
+    const closeStart = modalSrc.indexOf('  useEffect(() => {\n    if (!open) {');
+    const closeEnd = modalSrc.indexOf('\n  }, [open, abortActiveCutout]);', closeStart);
+    assert.ok(closeStart >= 0 && closeEnd > closeStart);
+    const closeBody = modalSrc.slice(
+      closeStart + '  useEffect(() => {\n'.length,
+      closeEnd
+    );
+
+    const finallyStart = modalSrc.lastIndexOf('      if (cutoutAbortRef.current === cutoutController) {');
+    const finallyEnd = modalSrc.indexOf('\n    }\n  };\n\n  const handleRecompare', finallyStart);
+    assert.ok(finallyStart >= 0 && finallyEnd > finallyStart);
+    const finallyBody = modalSrc.slice(finallyStart, finallyEnd);
+
+    const runIdRef = { current: 1 };
+    const staleRunId = runIdRef.current;
+    const cutoutController = { id: 'cutout-1' };
+    const cutoutAbortRef = { current: cutoutController as unknown };
+    const mountedRef = { current: true };
+    let analyzing = true;
+    let analyzeStatusText = '색감과 형태를 읽고 있어요...';
+    const abortReasons: string[] = [];
+
+    const ctx = {
+      open: false,
+      runId: staleRunId,
+      runIdRef,
+      cutoutController,
+      cutoutAbortRef,
+      mountedRef,
+      abortActiveCutout: (reason: string) => {
+        abortReasons.push(reason);
+        cutoutAbortRef.current = null;
+      },
+      setAnalyzing: (next: boolean) => {
+        analyzing = next;
+      },
+      setAnalyzeStatusText: (next: string) => {
+        analyzeStatusText = next;
+      },
+    };
+
+    // The effect body may return early, so it runs as a function.
+    runInNewContext(stripTypeScriptTypes(`(() => {\n${closeBody}\n})();`), ctx);
+    assert.equal(runIdRef.current, 2);
+    assert.deepEqual(abortReasons, ['modal_closed']);
+    assert.equal(analyzing, false);
+    assert.equal(analyzeStatusText, '');
+
+    // Reopen before the old cut-out's finally runs.
+    ctx.open = true;
+    runInNewContext(stripTypeScriptTypes(finallyBody), ctx);
+    assert.equal(analyzing, false);
+    assert.equal(analyzeStatusText, '');
   });
 });

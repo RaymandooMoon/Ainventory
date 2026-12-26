@@ -25,6 +25,14 @@ export function clearSentDraft(rooms: RoomDrafts, room: AinTalkRoomId, sent: Roo
   });
 }
 
+/** What to say when the work was accepted but the conversation was not saved. */
+export function unsavedRecordNotice(outcome: { readonly recordSaved?: boolean }, isKo: boolean): string | null {
+  if (outcome.recordSaved !== false) return null;
+  return isKo
+    ? '작업은 접수됐지만 이 대화 기록은 저장되지 않았어요. 다시 보내지 않아도 돼요.'
+    : 'The work was accepted, but this conversation was not saved. You do not need to send it again.';
+}
+
 export function supportsApprovalEmail(normalizedApiBase: string): boolean {
   return normalizedApiBase === '/api/dev-hq/ain-talk';
 }

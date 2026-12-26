@@ -14,6 +14,7 @@
  *   - Partner calls go through server/pickupPartners/ (only `test` supported; unknown PICKUP_PARTNER -> 503).
  */
 import { SITE_DEMO_ROLE_CODE, SITE_DEMO_USERNAME } from '../rbac.js';
+import { createIdempotencyMiddleware } from '../idempotencyStore.js';
 import { ONBOARDING_DEMO_AUTH_PROVIDER, isOnboardingDemoAccount } from '../onboardingDemoAccount.js';
 import { getPickupPartnerAdapter, isPickupPartnerSupported } from '../pickupPartners/index.js';
 import {
@@ -209,7 +210,23 @@ export function registerPickupRoutes(router, deps) {
     return res.json({ ok: true, requests });
   });
 
-  router.post('/pickup/requests', ...partnerWrite, async (req, res) => {
+  router.post(
+    '/pickup/requests',
+    ...partnerWrite,
+    createIdempotencyMiddleware(db, 'POST /pickup/requests', {
+      // A retry gets the stored answer only while the request is still the caller's own.
+      checkReplayAccess: async ({ req, body }) => {
+        const requestId = String(body?.request?.id || '');
+        const row = requestId ? await getOwnedPickupRequestRow(db, req.user.id, requestId) : null;
+        if (row) return { allowed: true };
+        return {
+          allowed: false,
+          status: 404,
+          body: { ok: false, error: '방문수거 요청을 찾을 수 없습니다.' },
+        };
+      },
+    }),
+    async (req, res) => {
     const consented = await hasPickupConsent(db, req.user.id);
     if (!consented) {
       return res.status(PICKUP_CONSENT_REQUIRED_STATUS).json({
@@ -250,13 +267,24 @@ export function registerPickupRoutes(router, deps) {
         error: '방문수거 요청 생성 한도를 초과했습니다. 잠시 후 다시 시도해 주세요.',
       });
     }
+    const idempotencyCtx = /** @type {any} */ (req).idempotency || null;
     let created;
     try {
       created = await createPickupRequest(db, req.user.id, parsed.fields, {
         env,
         adapter: req.pickupPartner,
+        idempotency: idempotencyCtx,
       });
     } catch (err) {
+      if (err?.code === 'IDEMPOTENCY_COMMIT_FAILED') {
+        if (idempotencyCtx) idempotencyCtx.preserveReservation = true;
+        return res.status(409).json({
+          ok: false,
+          code: 'IDEMPOTENCY_IN_PROGRESS',
+          error: '동일한 요청을 처리 중입니다. 잠시 후 다시 확인해 주세요.',
+          errorEn: 'This request is already being processed. Please try again shortly.',
+        });
+      }
       if (err?.code === 'PICKUP_ENCRYPTION_UNAVAILABLE') {
         return res.status(503).json({
           ok: false,
@@ -280,6 +308,9 @@ export function registerPickupRoutes(router, deps) {
         error: created.error,
         ...(created.currentVersion ? { currentVersion: created.currentVersion } : {}),
       });
+    }
+    if (idempotencyCtx) {
+      idempotencyCtx.persistedInTx = true;
     }
     const row = await getOwnedPickupRequestRow(db, req.user.id, created.id);
     return res.status(201).json({

@@ -504,5 +504,70 @@ describe('RBAC Permission Management & site_demo Account Security', () => {
     });
     assert.equal(hijackClosetRes.status, 409);
   });
+
+  it('returns the browser Google Maps key only to signed-in non-demo members and rate limits GET /api/maps/config', async () => {
+    const prevKey = process.env.GOOGLE_MAPS_API_KEY;
+    process.env.GOOGLE_MAPS_API_KEY = 'test-browser-maps-key';
+    try {
+      const memberLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'regular_member_h01', password: 'MemberPassword123!' }),
+      });
+      assert.equal(memberLoginRes.status, 200);
+      const memberToken = String(((await memberLoginRes.json()) as { token?: string }).token || '');
+      assert.ok(memberToken.length > 10);
+
+      // 1. Visitor gets configured:false, apiKey:null, no-store
+      const visitorRes = await fetch(`${baseUrl}/api/maps/config`);
+      assert.equal(visitorRes.status, 200);
+      assert.equal(visitorRes.headers.get('cache-control'), 'no-store');
+      assert.deepEqual(await visitorRes.json(), { configured: false, apiKey: null });
+
+      // 2. Sample demo header hides key even when a member token is present
+      const demoHeaderRes = await fetch(`${baseUrl}/api/maps/config`, {
+        headers: {
+          Authorization: `Bearer ${memberToken}`,
+          'X-Demo-Mode': 'sample',
+        },
+      });
+      assert.equal(demoHeaderRes.status, 200);
+      assert.equal(demoHeaderRes.headers.get('cache-control'), 'no-store');
+      assert.deepEqual(await demoHeaderRes.json(), { configured: false, apiKey: null });
+
+      // 3. site_demo account gets configured:false, apiKey:null, no-store
+      const siteDemoRes = await fetch(`${baseUrl}/api/maps/config`, {
+        headers: { Authorization: `Bearer ${siteDemoToken}` },
+      });
+      assert.equal(siteDemoRes.status, 200);
+      assert.equal(siteDemoRes.headers.get('cache-control'), 'no-store');
+      assert.deepEqual(await siteDemoRes.json(), { configured: false, apiKey: null });
+
+      // 4. Signed-in regular member receives the configured browser key with no-store
+      const memberRes = await fetch(`${baseUrl}/api/maps/config`, {
+        headers: { Authorization: `Bearer ${memberToken}` },
+      });
+      assert.equal(memberRes.status, 200);
+      assert.equal(memberRes.headers.get('cache-control'), 'no-store');
+      assert.deepEqual(await memberRes.json(), {
+        configured: true,
+        apiKey: 'test-browser-maps-key',
+      });
+
+      // 5. Rate limit enforces 429 RATE_LIMITED (90 requests/window; 4 already consumed above)
+      let rateLimitedBody: { code?: string } | null = null;
+      for (let i = 0; i < 95; i += 1) {
+        const res = await fetch(`${baseUrl}/api/maps/config`);
+        if (res.status === 429) {
+          rateLimitedBody = (await res.json()) as { code?: string };
+          break;
+        }
+      }
+      assert.equal(rateLimitedBody?.code, 'RATE_LIMITED');
+    } finally {
+      if (prevKey === undefined) delete process.env.GOOGLE_MAPS_API_KEY;
+      else process.env.GOOGLE_MAPS_API_KEY = prevKey;
+    }
+  });
 });
 

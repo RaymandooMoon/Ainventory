@@ -25,7 +25,7 @@ import {
   type BodyMorphSpec,
 } from '../services/parametricAvatar3D.ts';
 import {
-  translateSubTypeLabel,
+  getLocalizedSubTypeLabel,
   type StoredSkinProfile,
 } from '../services/skinToneAnalyzer.ts';
 import {
@@ -49,9 +49,13 @@ export interface GapAffiliateSheetProps {
   bodySpec?: Partial<BodyMorphSpec> | null;
   initialKey?: string | null;
   savedGapKeys?: Record<string, boolean>;
+  queuedGapKeys?: Record<string, boolean>;
   savingGapKey?: string | null;
+  saveError?: { key: string; message: string } | null;
   lang?: 'ko' | 'en' | string;
-  onSaveAndTry?: (rec: WardrobeGapRecommendation) => void | Promise<void>;
+  onSaveAndTry?: (
+    rec: WardrobeGapRecommendation
+  ) => void | Promise<void | 'saved' | 'queued' | 'failed'>;
   onOpenOutfits?: () => void;
 }
 
@@ -71,7 +75,9 @@ export default function GapAffiliateSheet({
   bodySpec = null,
   initialKey = null,
   savedGapKeys = {},
+  queuedGapKeys = {},
   savingGapKey = null,
+  saveError = null,
   lang = 'ko',
   onSaveAndTry,
   onOpenOutfits,
@@ -86,6 +92,7 @@ export default function GapAffiliateSheet({
   });
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(true);
   const [storesDrawerOpen, setStoresDrawerOpen] = useState(true);
+  const saveInFlightRef = useRef(false);
 
   useEffect(() => {
     if (!open) return;
@@ -108,7 +115,11 @@ export default function GapAffiliateSheet({
   const skinToneLabel = useMemo(() => {
     if (!skinProfile) return null;
     if (skinProfile.subTypeLabelKo) {
-      return translateSubTypeLabel(skinProfile.subTypeLabelKo, resolvedLang);
+      return getLocalizedSubTypeLabel(
+        skinProfile.subTypeLabelKo,
+        skinProfile.personalColor,
+        resolvedLang
+      );
     }
     if (skinProfile.personalColorLabelKo && resolvedLang === 'ko') {
       return skinProfile.personalColorLabelKo;
@@ -178,7 +189,13 @@ export default function GapAffiliateSheet({
   const isSaved =
     Object.prototype.hasOwnProperty.call(savedGapKeys, activeRec.key) &&
     Boolean(savedGapKeys[activeRec.key]);
+  const isQueued =
+    !isSaved &&
+    Object.prototype.hasOwnProperty.call(queuedGapKeys, activeRec.key) &&
+    Boolean(queuedGapKeys[activeRec.key]);
   const isSaving = savingGapKey === activeRec.key;
+  const activeSaveError =
+    !isSaved && !isQueued && saveError?.key === activeRec.key ? saveError.message : null;
   const safeAffiliateLinks = activeRec.affiliateLinks.filter((mall) =>
     isSafeAffiliateStoreUrl(mall.url)
   );
@@ -432,24 +449,50 @@ export default function GapAffiliateSheet({
             </div>
           </div>
 
+          {activeSaveError ? (
+            <p
+              role="alert"
+              data-gap-save-error="true"
+              style={{
+                margin: 0,
+                fontSize: 12.5,
+                lineHeight: 1.45,
+                fontWeight: 600,
+                wordBreak: 'keep-all',
+              }}
+            >
+              {activeSaveError}
+            </p>
+          ) : null}
+
           {/* Variant B Calm Primary Footer Action */}
           <button
             type="button"
             className="gap-primary-cta"
             data-gap-sheet-save-try-btn="true"
-            disabled={isSaving}
+            disabled={isSaving || isQueued}
             onClick={() => {
+              if (saveInFlightRef.current || isSaving || isQueued) return;
+              saveInFlightRef.current = true;
               triggerHaptic('medium');
-              void onSaveAndTry?.(activeRec);
+              void (async () => {
+                try {
+                  await onSaveAndTry?.(activeRec);
+                } finally {
+                  saveInFlightRef.current = false;
+                }
+              })();
             }}
           >
             {isSaved ? <Check size={15} aria-hidden="true" /> : <Bookmark size={15} aria-hidden="true" />}
             <span>
               {isSaved
                 ? tx(lang, '위시리스트에 담김 · 스튜디오에서 입어보기', 'Saved · Try on in Studio')
-                : isSaving
-                  ? tx(lang, '위시리스트에 담는 중...', 'Saving to wishlist...')
-                  : tx(lang, '위시리스트 저장 · 바로 입어보기', 'Save to Wishlist & Try On')}
+                : isQueued
+                  ? tx(lang, '전송 대기 중 · 연결되면 저장돼요', 'Waiting to send · Saves when online')
+                  : isSaving
+                    ? tx(lang, '위시리스트에 담는 중...', 'Saving to wishlist...')
+                    : tx(lang, '위시리스트 저장 · 바로 입어보기', 'Save to Wishlist & Try On')}
             </span>
           </button>
         </article>

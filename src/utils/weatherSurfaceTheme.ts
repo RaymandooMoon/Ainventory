@@ -158,6 +158,52 @@ export interface WeatherSurfaceEntitlementUser {
 }
 
 export const WEATHER_SURFACE_EVENT = 'ainventory:weather-surface-updated';
+
+export type WeatherGlassScope = 'app' | 'site';
+
+export const ICY_WEATHER_SURFACES: ReadonlySet<DetailedWeatherSurfaceKey> = new Set([
+  'snow',
+  'blizzard_coldwave',
+  'sleet_freezing',
+  'frost_morning',
+]);
+
+// Safe default: inside the app, icy weather renders no snow, ice, or frost glass.
+// Only the marketing homepage (src/site) opts in to 'site' scope.
+let weatherGlassScope: WeatherGlassScope = 'app';
+
+export function getWeatherGlassScope(): WeatherGlassScope {
+  return weatherGlassScope;
+}
+
+export function setWeatherGlassScope(scope: WeatherGlassScope): WeatherGlassScope {
+  weatherGlassScope = scope === 'site' ? 'site' : 'app';
+  if (typeof document !== 'undefined' && document.documentElement) {
+    applyWeatherSurfaceDom(currentState);
+  }
+  return weatherGlassScope;
+}
+
+/**
+ * Single policy gate mapping icy weather states to quiet glass inside the app.
+ * Weather text, icon, and temperature fields on the returned state remain untouched.
+ */
+export function resolveWeatherGlassSurface(
+  state: WeatherSurfaceState,
+  scope: WeatherGlassScope = weatherGlassScope
+): WeatherSurfaceState {
+  if (scope === 'site' || !ICY_WEATHER_SURFACES.has(state.surface)) {
+    return state;
+  }
+  return {
+    ...state,
+    surface: 'cloudy_overcast',
+    rim: 'soft-matte',
+    veil: 'mist-halo',
+    particles: 'none',
+    accent: 'none',
+  };
+}
 export const SITE_WEATHER_SESSION_KEY = 'ainvtry_site_live_weather_v1';
 export const WEATHER_SURFACE_CACHE_KEY = 'ainventory_live_weather_surface_v1';
 export const WEATHER_GLASS_DISABLED_KEY = 'ainventory_weather_glass_disabled_v1';
@@ -706,15 +752,17 @@ function bindWeatherVisibilityPause(): void {
 
 export function applyWeatherSurfaceDom(state: WeatherSurfaceState): WeatherSurfaceState {
   currentState = state;
+  const glassState = resolveWeatherGlassSurface(state, weatherGlassScope);
   if (typeof document !== 'undefined' && document.documentElement) {
     const root = document.documentElement;
     bindWeatherVisibilityPause();
-    root.dataset.weatherSurface = state.disabled ? 'off' : state.surface;
-    root.dataset.weatherRim = state.disabled ? 'none' : state.rim;
-    root.dataset.weatherVeil = state.disabled ? 'none' : state.veil;
-    root.dataset.weatherParticles = state.disabled ? 'none' : state.particles;
-    root.dataset.weatherAccent = state.disabled ? 'none' : state.accent;
-    root.dataset.weatherDust = state.disabled ? 'none' : state.dustOverlay;
+    root.dataset.weatherGlassScope = weatherGlassScope;
+    root.dataset.weatherSurface = state.disabled ? 'off' : glassState.surface;
+    root.dataset.weatherRim = state.disabled ? 'none' : glassState.rim;
+    root.dataset.weatherVeil = state.disabled ? 'none' : glassState.veil;
+    root.dataset.weatherParticles = state.disabled ? 'none' : glassState.particles;
+    root.dataset.weatherAccent = state.disabled ? 'none' : glassState.accent;
+    root.dataset.weatherDust = state.disabled ? 'none' : glassState.dustOverlay;
     root.dataset.weatherSeverity = state.severity;
     root.dataset.weatherTime = state.timePhase;
     root.dataset.weatherDisabled = state.disabled ? 'true' : 'false';
@@ -1045,7 +1093,8 @@ const WEBGL_GLASS_SURFACES = new Set<DetailedWeatherSurfaceKey>([
  * benefits from loading the Option B WebGL Scissor overlay.
  */
 export function weatherSurfaceUsesWebGlOverlay(state: WeatherSurfaceState): boolean {
-  return !state.disabled && WEBGL_GLASS_SURFACES.has(state.surface);
+  const glassState = resolveWeatherGlassSurface(state, weatherGlassScope);
+  return !glassState.disabled && WEBGL_GLASS_SURFACES.has(glassState.surface);
 }
 
 export type DisasterSimulationKind = 'typhoon' | 'earthquake' | 'dry_lightning';
@@ -1335,7 +1384,16 @@ export function describeWeatherSurfaceReason(
   }
   const baseLabel = isEn ? state.labelEn : state.labelKo;
   const normalizedScenario = String(scenarioKey || 'live').trim().toLowerCase();
+  const isAppIcy = weatherGlassScope === 'app' && ICY_WEATHER_SURFACES.has(state.surface);
   if (normalizedScenario && normalizedScenario !== 'live') {
+    if (isAppIcy) {
+      return {
+        label: baseLabel,
+        reason: isEn
+          ? 'Previewing this weather. The app keeps a calm overcast tone without snow or frost effects.'
+          : '선택한 날씨 미리보기예요. 앱에서는 눈과 얼음 효과 없이 차분한 흐림 톤만 유지해요.',
+      };
+    }
     return {
       label: baseLabel,
       reason: isEn
@@ -1350,13 +1408,21 @@ export function describeWeatherSurfaceReason(
     dry_lightning: '비 없이 번개가 감지되어 마른 번개 효과가 켜졌어요.',
     sunshower: '비가 내리면서 햇빛이 비치는 날씨라 여우비 효과가 켜졌어요.',
     yellow_dust: '미세먼지·황사 농도가 높아 황사 주의 효과가 적용됐어요.',
-    sleet_freezing: '영하권 기온과 강수가 겹쳐 진눈깨비·빙결 효과가 켜졌어요.',
+    sleet_freezing: isAppIcy
+      ? '진눈깨비 날씨지만 앱에서는 차분한 흐림 톤을 유지하고 있어요.'
+      : '영하권 기온과 강수가 겹쳐 진눈깨비·빙결 효과가 켜졌어요.',
     thunderstorm: '천둥·번개와 비가 감지되어 뇌우 효과가 적용됐어요.',
     rain: '현재 강수가 감지되어 빗방울 효과가 적용됐어요.',
     drizzle: '약한 비가 내려 가벼운 이슬비 효과가 켜졌어요.',
-    blizzard_coldwave: '기온이나 체감온도가 매우 낮거나 눈보라가 쳐서 한파 효과가 적용됐어요.',
-    snow: '적설·강설이 감지되어 눈송이 효과가 켜졌어요.',
-    frost_morning: '기온이 낮고 습도가 높아 아침 서리 효과가 적용됐어요.',
+    blizzard_coldwave: isAppIcy
+      ? '기온이 매우 낮지만 앱에서는 차분한 흐림 톤을 유지하고 있어요.'
+      : '기온이나 체감온도가 매우 낮거나 눈보라가 쳐서 한파 효과가 적용됐어요.',
+    snow: isAppIcy
+      ? '눈이 오는 날씨지만 앱에서는 차분한 흐림 톤을 유지하고 있어요.'
+      : '적설·강설이 감지되어 눈송이 효과가 켜졌어요.',
+    frost_morning: isAppIcy
+      ? '기온이 낮고 습도가 높지만 앱에서는 차분한 흐림 톤을 유지하고 있어요.'
+      : '기온이 낮고 습도가 높아 아침 서리 효과가 적용됐어요.',
     fog_mist: '가시거리가 짧고 습도가 높아 안개 효과가 적용됐어요.',
     wind_gale: '바람이 강하게 불어 강풍 효과가 적용됐어요.',
     heatwave: '기온이 매우 높아 폭염 아지랑이 효과가 켜졌어요.',
@@ -1373,13 +1439,21 @@ export function describeWeatherSurfaceReason(
     dry_lightning: 'Lightning detected without rain.',
     sunshower: 'Rain with active daylight sun triggered sunshower caustics.',
     yellow_dust: 'Elevated PM10 / fine dust triggered the dust overlay.',
-    sleet_freezing: 'Near-freezing precipitation triggered sleet and frost.',
+    sleet_freezing: isAppIcy
+      ? 'Sleet keeps a calm overcast tone in the app.'
+      : 'Near-freezing precipitation triggered sleet and frost.',
     thunderstorm: 'Thunderstorm activity detected in current weather.',
     rain: 'Active rainfall detected in current weather.',
     drizzle: 'Light rain / drizzle detected in current weather.',
-    blizzard_coldwave: 'Very low temperature or a snowstorm triggered the cold wave effect.',
-    snow: 'Active snowfall detected in current weather.',
-    frost_morning: 'Low temperature with high humidity triggered morning frost.',
+    blizzard_coldwave: isAppIcy
+      ? 'Very cold weather keeps a calm overcast tone in the app.'
+      : 'Very low temperature or a snowstorm triggered the cold wave effect.',
+    snow: isAppIcy
+      ? 'Snowy weather keeps a calm overcast tone in the app.'
+      : 'Active snowfall detected in current weather.',
+    frost_morning: isAppIcy
+      ? 'Cold humid morning keeps a calm overcast tone in the app.'
+      : 'Low temperature with high humidity triggered morning frost.',
     fog_mist: 'Low visibility and high humidity triggered mist.',
     wind_gale: 'Strong wind speed detected in current weather.',
     heatwave: 'High temperature triggered heat shimmer.',

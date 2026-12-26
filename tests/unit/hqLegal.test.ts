@@ -49,6 +49,14 @@ describe('parseLegalMarkdown', () => {
       assert.doesNotMatch(JSON.stringify(blocks), /\{\{|\]\(/, name);
     }
   });
+
+  it('states the beta appearance re-pick limit as once per workspace in English and Korean', () => {
+    const en = readFileSync('docs/legal/hq/TERMS_OF_SERVICE.en.md', 'utf8');
+    const ko = readFileSync('docs/legal/hq/TERMS_OF_SERVICE.ko.md', 'utf8');
+    assert.match(en, /one chance per workspace to re-pick an AI's look/);
+    assert.doesNotMatch(en, /re-pick each AI's look/i);
+    assert.match(ko, /워크스페이스당 AI 외형 다시 고르기 1회/);
+  });
 });
 
 describe('pickLegalLang', () => {
@@ -64,5 +72,14 @@ describe('resolveHqView legal pages', () => {
     assert.equal(resolveHqView('?view=privacy', undefined), 'privacy');
     assert.equal(resolveHqView('?view=terms', ''), 'terms');
     assert.equal(resolveHqView('?view=charm', undefined), 'connect');
+  });
+
+  it('uses only defined connect tokens in legal.css instead of undefined --hq-* variables', () => {
+    const legalCss = readFileSync('src/hq/legal/legal.css', 'utf8');
+    const connectCss = readFileSync('src/hq/connect/connect.css', 'utf8');
+    assert.doesNotMatch(legalCss, /--hq-/);
+    for (const [, name] of legalCss.matchAll(/var\((--[a-z0-9-]+)\)/g)) {
+      assert.match(connectCss, new RegExp(`${name}:`), name);
+    }
   });
 });

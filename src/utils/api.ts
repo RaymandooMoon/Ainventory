@@ -13,19 +13,23 @@ import {
   applyOptimisticLocalMutation,
   bumpOfflineAuthGeneration,
   captureOfflineAuthContext,
+  checkClosetCacheAccess,
   clearUserSessionOfflineCache,
   flushOfflineQueue,
   generateClientMutationId,
   getQueuedMutationCount,
+  hasLocalClosetDenialOrGenChange,
   hasQueuedMutationAffectingPath,
   isOfflineAuthContextCurrent,
   isOfflineAuthContextSameMember,
+  waitForLocalPurge,
   isOnlineOnlyCalendarRequest,
   readCachedResponse,
   setOfflineUserScope,
   waitForOfflineSyncSettled,
   writeCachedResponse,
 } from './offlineSync.ts';
+import { isClosetScopedCacheKey } from './closetAccessLoss.ts';
 import { resolveApiRuntimeConfig } from './apiRuntimeConfig.ts';
 import {
   isAiConsentRequiredError,
@@ -34,9 +38,11 @@ import {
 
 async function runStandaloneFallback(
   path: string,
-  options: ApiRequestOptions = {}
+  options: ApiRequestOptions = {},
+  beforeWrite?: () => void
 ): Promise<Record<string, unknown>> {
   const mod = await import('./standaloneFallback.ts');
+  beforeWrite?.();
   return mod.handleStandaloneApiFallback(path, options);
 }
 
@@ -358,6 +364,18 @@ export function setCookieSessionActive(active: boolean, userId?: number | string
   }
 }
 
+function clearStandaloneSessionAndProfileKeys(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem('ainventory_standalone_session_v1');
+    localStorage.removeItem('ainventory_server_handedness_v1');
+    localStorage.removeItem('ainventory_standalone_profile_saved_v1');
+    localStorage.removeItem('ainventory_standalone_profile_owner_v1');
+  } catch {
+    // ignore storage remove error
+  }
+}
+
 export function setStoredToken(token: string | null | undefined): void {
   resetGetFlushBackoff();
   bumpOfflineAuthGeneration();
@@ -378,11 +396,15 @@ export function setStoredToken(token: string | null | undefined): void {
   if (typeof localStorage === 'undefined') return;
   try {
     if (token) {
+      if (!token.startsWith('standalone')) {
+        clearStandaloneSessionAndProfileKeys();
+      }
       localStorage.setItem(TOKEN_KEY, token);
       localStorage.removeItem(SAMPLE_DEMO_KEY);
       setOfflineUserScope(token.slice(0, 24));
     } else {
       localStorage.removeItem(TOKEN_KEY);
+      clearStandaloneSessionAndProfileKeys();
       setOfflineUserScope(null);
       void clearUserSessionOfflineCache();
     }
@@ -632,6 +654,7 @@ export function flushPendingOfflineSync(): Promise<number> {
     isOfflineFn: isEffectivelyOffline,
     getAuthTokenFn: getStoredToken,
     isAuthContextValidFn: (ctx) => isLiveTokenCompatibleWithScope(ctx.userScope),
+    isServerOnlyMutationFn: (p, method) => isServerOnlyNoQueueWrite(p, method),
   });
 }
 
@@ -690,6 +713,21 @@ const SERVER_ONLY_NO_QUEUE_PATHS = new Set([
   '/notifications/push/subscribe',
   '/notifications/prefs',
 ]);
+const SERVER_ONLY_MEMBER_WRITE_PATHS = new Set([
+  '/auth/password',
+  '/auth/cbt-upgrade-premium',
+  '/garments/import-samples',
+]);
+
+/** Calls that sign somebody in on this device. */
+const SIGN_IN_PATH =
+  /^\/auth\/(?:login|site-demo|apple|google|register|register-email|verify-email-code|onboarding-demo|password-reset\/confirm)$/;
+const LOCAL_PURGE_RUNNING_MESSAGE =
+  '삭제한 계정의 자료를 이 기기에서 지우는 중이에요. 잠시 후 다시 로그인해 주세요.';
+
+/** Writes about the signed-in member, unlike the /auth/ calls that sign somebody in or out. */
+const MEMBER_WRITE_PATH =
+  /^\/(?:auth\/(?:profile|profile-setup|closet-setup|ai-consent|cbt-upgrade-premium|password|onboarding\/.+)|profile\/config(?:\/.*)?)$/;
 
 function normalizeRequestPathname(path: string): string {
   const withSlash = path.startsWith('/') ? path : `/${path}`;
@@ -697,7 +735,42 @@ function normalizeRequestPathname(path: string): string {
   return withoutQuery.length > 1 ? withoutQuery.replace(/\/+$/, '') : withoutQuery;
 }
 
-export async function apiFetch<T = Record<string, unknown>>(
+// Signed-in members with a real server session never fall back or queue writes for these paths;
+// pure local standalone accounts and sample mode keep their existing behavior.
+function isServerOnlyNoQueueWrite(path: string, method: string): boolean {
+  if (method === 'GET' || method === 'HEAD') return false;
+  const pathname = normalizeRequestPathname(path);
+  if (SERVER_ONLY_NO_QUEUE_PATHS.has(pathname)) return true;
+  if (isSampleDemoMode() || getStoredToken().startsWith('standalone')) return false;
+  if (pathname === '/auth/providers/google') return method === 'DELETE';
+  if (SERVER_ONLY_MEMBER_WRITE_PATHS.has(pathname)) return true;
+  return pathname.startsWith('/admin/') || pathname.startsWith('/authenticity/');
+}
+
+async function assertLocalPurgeOver(): Promise<void> {
+  if (!(await waitForLocalPurge())) {
+    throw new ApiError(LOCAL_PURGE_RUNNING_MESSAGE, { status: 409 });
+  }
+}
+
+export function apiFetch<T = Record<string, unknown>>(
+  path: string,
+  options: ApiRequestOptions = {}
+): Promise<T> {
+  const pathname = normalizeRequestPathname(path);
+  const isSignIn = String(options.method || 'GET').toUpperCase() !== 'GET' && SIGN_IN_PATH.test(pathname);
+  if (!isSignIn && pathname !== '/auth/me') return sendApiRequest<T>(path, options);
+  // The caller takes over the session as soon as it has the answer, so the clearing of a deleted
+  // member's data must be over both before the request and when the answer is handed over.
+  return (async () => {
+    if (isSignIn) await assertLocalPurgeOver();
+    const data = await sendApiRequest<T>(path, options);
+    await assertLocalPurgeOver();
+    return data;
+  })();
+}
+
+async function sendApiRequest<T = Record<string, unknown>>(
   path: string,
   options: ApiRequestOptions = {}
 ): Promise<T> {
@@ -721,10 +794,17 @@ export async function apiFetch<T = Record<string, unknown>>(
   };
   const fetchForSameMember = async (
     targetPath: string,
-    fetchOptions: ApiRequestOptions = {}
+    fetchOptions: ApiRequestOptions = {},
+    requireSameMember = false
   ): Promise<Record<string, unknown>> => {
     const data = await rawNetworkFetch(targetPath, fetchOptions);
-    assertRequestAuthCurrent();
+    if (requireSameMember) {
+      if (!isGetAuthContextCurrent()) {
+        throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+      }
+    } else {
+      assertRequestAuthCurrent();
+    }
     return data;
   };
   const requestPathname = normalizeRequestPathname(path);
@@ -809,7 +889,7 @@ export async function apiFetch<T = Record<string, unknown>>(
     }
     return coerceApiPayload<T>(await fetchForSameMember(path, options));
   }
-  if (method !== 'GET' && SERVER_ONLY_NO_QUEUE_PATHS.has(normalizeRequestPathname(path))) {
+  if (isServerOnlyNoQueueWrite(path, method)) {
     if (isEffectivelyOffline()) {
       throw new ApiError(SERVER_ONLY_LOOKUP_UNAVAILABLE_MESSAGE, {
         status: 0,
@@ -817,7 +897,7 @@ export async function apiFetch<T = Record<string, unknown>>(
       });
     }
     try {
-      return coerceApiPayload<T>(await fetchForSameMember(path, options));
+      return coerceApiPayload<T>(await fetchForSameMember(path, options, true));
     } catch (err) {
       if (isAuthContextChangedError(err) || options.signal?.aborted) {
         throw err;
@@ -1059,11 +1139,39 @@ export async function apiFetch<T = Record<string, unknown>>(
         if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
           throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
         }
+        if (isClosetScopedCacheKey(cacheKey)) {
+          const accessVerdict = await checkClosetCacheAccess(cacheKey, {
+            authContext: requestAuthContext,
+          });
+          if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
+            throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+          }
+          if (accessVerdict === 'refused') {
+            throw new ApiError('이 공유 옷장을 더 볼 수 없어요.', {
+              status: 403,
+              data: { code: 'CLOSET_ACCESS_REVOKED' },
+              isBackendUnavailable: false,
+            });
+          }
+          if (
+            accessVerdict === 'unknown' &&
+            hasLocalClosetDenialOrGenChange(cacheKey, { authContext: requestAuthContext })
+          ) {
+            throw new ApiError('옷장을 확인하지 못했어요. 다시 시도해 주세요.', {
+              status: 0,
+              data: { code: 'CLOSET_ACCESS_UNCONFIRMED' },
+              isBackendUnavailable: false,
+            });
+          }
+        }
         writeCachedResponse(cacheKey, data, getCacheWriteOptions).catch(() => {});
       }
       return coerceApiPayload<T>(data);
     } catch (err) {
-      if (isAuthContextChangedError(err)) {
+      if (
+        isAuthContextChangedError(err) ||
+        (err instanceof ApiError && err.data?.code === 'CLOSET_ACCESS_UNCONFIRMED')
+      ) {
         throw err;
       }
       // Resilient recovery for public sample closet even if an expired/stale Bearer token returned 401/403
@@ -1079,6 +1187,9 @@ export async function apiFetch<T = Record<string, unknown>>(
             if (mergedList !== rawList) {
               sampleRetry = { ...sampleRetry, garments: mergedList };
             }
+            if (!isGetAuthContextCurrent()) {
+              throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+            }
             sampleGarmentsPrefetchCache = {
               garments: mergedList,
               fetchedAt: Date.now(),
@@ -1086,7 +1197,13 @@ export async function apiFetch<T = Record<string, unknown>>(
             writeCachedResponse('demo:/garments?closet=sample', sampleRetry).catch(() => {});
             return coerceApiPayload<T>(sampleRetry);
           }
-        } catch {
+        } catch (retryErr) {
+          if (
+            retryErr instanceof ApiError &&
+            retryErr.message === AUTH_CONTEXT_CHANGED_MESSAGE
+          ) {
+            throw retryErr;
+          }
           // Fall through to cached / standalone sample garments fallback
         }
         const localSample = await runStandaloneFallback('/garments?closet=sample', options);
@@ -1259,8 +1376,16 @@ export async function apiFetch<T = Record<string, unknown>>(
       )
     );
   }
+  const assertMemberWriteCurrent = (): void => {
+    if (!MEMBER_WRITE_PATH.test(normalizeRequestPathname(path))) return;
+    if (!isGetAuthContextCurrent()) {
+      throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+    }
+  };
   if (isProfileConfigEndpoint && isBrowserOffline) {
-    return coerceApiPayload<T>(await runStandaloneFallback(path, options));
+    return coerceApiPayload<T>(
+      await runStandaloneFallback(path, options, assertMemberWriteCurrent)
+    );
   }
 
   try {
@@ -1275,6 +1400,7 @@ export async function apiFetch<T = Record<string, unknown>>(
         ...(data && typeof data === 'object' ? { data } : {}),
       });
     }
+    assertMemberWriteCurrent();
     if (!isAuthEndpoint && !isOfflineAuthContextCurrent(requestAuthContext)) {
       throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
     }
@@ -1308,7 +1434,8 @@ export async function apiFetch<T = Record<string, unknown>>(
         ) {
           throw err;
         }
-        const res = await runStandaloneFallback(path, options);
+        const res = await runStandaloneFallback(path, options, assertMemberWriteCurrent);
+        assertMemberWriteCurrent();
         if (path === '/garments/import-samples' && Array.isArray(res.garments)) {
           if (!isOfflineAuthContextCurrent(requestAuthContext)) {
             throw err;
