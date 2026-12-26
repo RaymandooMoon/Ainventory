@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const PAGES = [
   'index.html',
+  'site/app/index.html',
   'site/index.html',
   'site/public/overview/index.html',
 ];
