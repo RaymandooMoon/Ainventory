@@ -25,6 +25,7 @@ interface PublicStatusSnapshot {
 }
 
 interface SaasOnboardingShareDrawerProps {
+  readonly locale: 'ko' | 'en';
   readonly isNoir: boolean;
   readonly tenantId: string;
   readonly brandName: string;
@@ -42,6 +43,7 @@ const TENANT_SLUG_RE = /^[a-z0-9][a-z0-9_-]{1,47}$/;
 const REPO_SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps> = ({
+  locale,
   isNoir,
   tenantId,
   brandName,
@@ -54,6 +56,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
   onOpenPublicPreview,
   onClose,
 }) => {
+  const en = locale === 'en';
   const [tab, setTab] = useState<SaasDrawerTab>(initialTab);
   const [draftBrand, setDraftBrand] = useState(brandName);
   const [draftTenant, setDraftTenant] = useState(tenantId);
@@ -120,7 +123,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
     `  -d '{"agentId":"exec-cto","action":"WORKING","sourceApp":"cli-heartbeat","title":"개발 세션 연결 완료"}'`,
   ].join('\n');
 
-  const readmeBadgeMarkdown = `[![${brandName} AI HQ Live](${badgeUrl})](${publicUrl})`;
+  const readmeBadgeMarkdown = `[![${brandName} AI HQ](${badgeUrl})](${publicUrl})`;
   const iframeEmbedSnippet = `<iframe src="${publicUrl}" width="720" height="420" style="border:0;border-radius:12px;" loading="lazy" title="${brandName} Spatial AI HQ"></iframe>`;
 
   const handleApplyWorkspace = async (e: React.FormEvent) => {
@@ -208,7 +211,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
             SaaS 온보딩 · 공유 · 스킨
           </div>
           <div style={{ fontSize: 10.5, opacity: 0.65 }}>
-            30초 내 프로젝트 연동 · 마스킹 공개 배지 · 오피스 테마
+            {en ? 'Project setup · Public badge · Themes' : '프로젝트 설정 · 공개 배지 · 테마'}
           </div>
         </div>
         <button
@@ -237,7 +240,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
       >
         {(
           [
-            { id: 'onboard', label: '1. 30초 연동' },
+            { id: 'onboard', label: en ? '1. Setup' : '1. 설정' },
             { id: 'share', label: '2. 공유·배지' },
             { id: 'skins', label: '3. 스킨' },
           ] as const
@@ -350,7 +353,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                 cursor: applyingWorkspace ? 'wait' : 'pointer',
               }}
             >
-              {applyingWorkspace ? '워크스페이스 반영 중...' : '내 프로젝트에 즉시 적용'}
+              {applyingWorkspace ? '워크스페이스 반영 중...' : en ? 'Apply to project' : '내 프로젝트에 적용'}
             </button>
             {workspaceNotice && (
               <div
@@ -449,7 +452,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
             </div>
           </div>
 
-          {/* Step 3: Instant 30s Verification */}
+          {/* Step 3: Practice signal */}
           <div
             style={{
               padding: 10,
@@ -461,9 +464,11 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
               gap: 6,
             }}
           >
-            <div style={{ fontSize: 11, fontWeight: 700 }}>③ 30초 연동 확인 (즉시 무대 반응)</div>
+            <div style={{ fontSize: 11, fontWeight: 700 }}>③ {en ? 'Practice signal' : '연습 신호'}</div>
             <div style={{ fontSize: 10.2, opacity: 0.78, lineHeight: 1.4 }}>
-              테스트 신호를 보내면 CTO 책상에 즉시 작업 이벤트가 도착하고 SSE 실시간 브리지 상태를 검증합니다.
+              {en
+                ? 'This checks only whether the server accepts a practice signal. It doesn’t check the AI connection or screen updates.'
+                : '서버가 연습 신호를 받는지만 확인해요. AI 연결이나 화면 갱신은 확인하지 않아요.'}
             </div>
             <button
               type="button"
@@ -481,7 +486,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                 cursor: sendingSignal ? 'wait' : 'pointer',
               }}
             >
-              {sendingSignal ? '신호 발송 중...' : '● 테스트 신호 쏘기 (실시간 확인)'}
+              {sendingSignal ? (en ? 'Sending…' : '보내는 중…') : (en ? 'Send practice signal' : '연습 신호 보내기')}
             </button>
             {signalNotice && (
               <div
@@ -511,7 +516,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
               gap: 7,
             }}
           >
-            <div style={{ fontSize: 11, fontWeight: 700 }}>GitHub README · 포트폴리오 라이브 배지</div>
+            <div style={{ fontSize: 11, fontWeight: 700 }}>GitHub README · {en ? 'Portfolio badge' : '포트폴리오 배지'}</div>
             <div
               style={{
                 padding: 10,
@@ -525,7 +530,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
             >
               <img
                 src={`${badgeUrl}?v=${badgeNonce}`}
-                alt={`${brandName} AI HQ Live Status Badge`}
+                alt={`${brandName} AI HQ ${en ? 'status badge' : '상태 배지'}`}
                 style={{ height: 24, display: 'block' }}
               />
             </div>

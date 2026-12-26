@@ -123,7 +123,7 @@ export function createSliceCommandActions(
     if (!raw || commandSending || input.length > COMMAND_LIMIT) return;
     const gen = tenantGenerationRef.current;
 
-    const parsed = parseExecSlashCommand(raw, selectedLive?.id || 'exec-ceo');
+    const parsed = parseExecSlashCommand(raw, selectedLive?.id || 'exec-ceo', s.locale);
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
     let answered = false;
     setCommandSending(true);
@@ -185,8 +185,9 @@ export function createSliceCommandActions(
       },
     });
 
-  // SaaS Stage 1: Instant 30-Second Connection Test Signal
+  // The response confirms server receipt only.
   const handleSendOnboardingTestSignal = async () => {
+    const en = s.locale === 'en';
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
     try {
       const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/test-signal`, {
@@ -195,24 +196,24 @@ export function createSliceCommandActions(
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           agentId: 'exec-cto',
-          note: `${pack.tenant.brandName} 30초 연동 테스트 신호 수신 완료`,
+          note: en ? 'Practice signal' : '연습 신호',
         }),
       });
       if (!res.ok) throw new Error('offline');
       const data = (await res.json()) as { latencyMs?: number };
       ctrlRef.current?.playSoundCue('approved');
-      return { ok: true, latencyMs: data.latencyMs, message: '실시간 브리지 신호 수신 확인 완료' };
+      return { ok: true, latencyMs: data.latencyMs, message: en ? 'The server accepted the practice signal.' : '서버가 연습 신호를 받았어요.' };
     } catch {
       ctrlRef.current?.handlePlatformBridgeEvent({
         agentId: 'exec-cto',
         action: 'WORKING',
         sourceApp: 'onboarding-test',
         sourceKind: 'staged',
-        title: '[연습] 신호를 서버에 보내지 못해 화면 반응만 보여요',
+        title: en ? '[Practice] Local animation only' : '[연습] 화면에서만 보여 주는 동작',
         deskProps: { notebook: true, tablet: true },
       });
       ctrlRef.current?.playSoundCue('alert');
-      return { ok: false, message: '서버에 신호를 보내지 못했어요. 의장 로그인을 확인해 주세요.' };
+      return { ok: false, message: en ? 'Couldn’t confirm that the server got it. Check the chairman sign-in.' : '서버가 신호를 받았는지 확인하지 못했어요. 의장 로그인을 확인해 주세요.' };
     }
   };
 

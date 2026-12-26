@@ -520,10 +520,10 @@ export function syncRealOperationsToSim(
       toRoleKo: collabPeer ? collabPeer.leader.roleKo : 'CEO (2.0x)',
       messageKo: collabPeer
         ? `${assigned.titleKo} — 직접 자리로 이동해 검토 협의하겠습니다.`
-        : `${assigned.titleKo} — 현재 자리에서 즉시 처리 착수했습니다.`,
+        : `${assigned.titleKo} — 제가 맡았습니다.`,
       messageEn: collabPeer
         ? `${assigned.titleEn} — walking over to sync directly.`
-        : `${assigned.titleEn} — executing at workstation now.`,
+        : `${assigned.titleEn} — assigned to me.`,
       channel: assigned.source === 'CHAIRMAN_DIRECTIVE' ? 'CHAIRMAN' : collabPeer ? 'COLLAB' : 'OPS',
     });
     dialogues = dRes.dialogues;
@@ -911,8 +911,8 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
             toId: actor.id,
             toName: actor.leader.nickname,
             toRoleKo: actor.leader.roleKo,
-            messageKo: `공유 확인했습니다 (${actor.activeTaskTitleKo ?? '실무 안건'}). 기준에 맞춰 바로 반영·검증 진행해 주세요.`,
-            messageEn: `Synced on ${actor.activeTaskTitleEn ?? 'live task'}. Proceed with verification and update.`,
+            messageKo: `공유 확인했습니다 (${actor.activeTaskTitleKo ?? '예시 안건'}). 기준에 맞춰 바로 반영·검증 진행해 주세요.`,
+            messageEn: `Synced on ${actor.activeTaskTitleEn ?? 'sample task'}. Proceed with verification and update.`,
             channel: 'COLLAB',
           });
           dialogues = dRes.dialogues;
@@ -923,8 +923,8 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
           state: 'PEER_DIALOGUE',
           subPhase: 'ACTIVE',
           stateTimerSec: 0,
-          bubbleTextKo: actor.activeTaskTitleKo?.slice(0, 34) ?? '실무 협의 진행 중',
-          bubbleTextEn: actor.activeTaskTitleEn?.slice(0, 34) ?? 'Real-time handoff sync',
+          bubbleTextKo: actor.activeTaskTitleKo?.slice(0, 34) ?? '업무 협의',
+          bubbleTextEn: actor.activeTaskTitleEn?.slice(0, 34) ?? 'Handoff',
           bubbleTtlSec: 3.4,
         };
       }

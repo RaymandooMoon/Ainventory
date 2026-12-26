@@ -524,3 +524,13 @@ describe('charm resilience, honest progress copy, activity time and 403 handling
     assert.match(views, /data-testid="hq-charm-activity-forbidden"/);
   });
 });
+
+it('describes both device mockups as web previews', () => {
+  for (const lang of ['ko', 'en'] as const) {
+    const copy = CHARM_COPY[lang];
+    assert.match(copy.watchStageHint, lang === 'ko' ? /웹.*미리보기/ : /web preview/i);
+    for (const label of [copy.watchPreviewLabel, copy.widgetPreviewLabel]) {
+      assert.match(label, lang === 'ko' ? /미리보기/ : /preview/i);
+    }
+  }
+});

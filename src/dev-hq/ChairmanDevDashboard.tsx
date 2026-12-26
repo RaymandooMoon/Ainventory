@@ -234,7 +234,7 @@ export const ChairmanDevDashboard: React.FC<ChairmanDevDashboardProps> = ({
       className="devhq-devmon-window"
       data-devhq-devmon="true"
       role="dialog"
-      aria-label={isKo ? '의장 실시간 개발 대시보드' : 'Chairman Live Dev Dashboard'}
+      aria-label={isKo ? '의장 개발 현황판' : 'Chairman development dashboard'}
     >
       <div className="devhq-aintalk-head">
         <div className="devhq-aintalk-title-wrap">
