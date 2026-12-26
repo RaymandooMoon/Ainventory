@@ -244,6 +244,14 @@ describe('Outdoor Celestial Sky System & Weather Glass Stage HUD Parity', () => 
       path.join(ROOT, 'src/components/Studio2DFittingViewer.css'),
       'utf8'
     );
+    // One 3D transform or will-change in here and the browser mixes every layer again per frame.
+    const sky = css.slice(
+      css.indexOf('.atelier-outdoor-celestial-sky {'),
+      css.indexOf('/* Cyberpunk Neon Stages')
+    );
+    assert.ok(sky.includes('.atelier-celestial-ground-bounce {'));
+    assert.doesNotMatch(sky, /translate3d|translateZ|will-change/);
+
     // Distance from the glow's centre to its clear edge, in % of the stage height.
     const reach = (phase: string) => {
       const rule = css.match(

@@ -1159,6 +1159,8 @@
    Outdoor Celestial Sky System (Sunset / Sunrise / Rising Sun / Phased Moon / Stars)
    Strictly GPU-composited CSS + inline SVG (zero <canvas>, pointer-events: none)
    ========================================================================== */
+/* No 3D transforms inside: one of them splits the blended layers into textures that are
+   mixed again on every frame, while a flat sky is painted once. */
 .atelier-outdoor-celestial-sky {
   position: absolute;
   inset: 0;
@@ -1407,7 +1409,7 @@
   width: 150%;
   height: 92%;
   transform-origin: 50% 0%;
-  transform: translate3d(-50%, -6%, 0) rotate(var(--celestial-beam-angle, -14deg));
+  transform: translate(-50%, -6%) rotate(var(--celestial-beam-angle, -14deg));
   mix-blend-mode: screen;
   pointer-events: none;
   opacity: calc(0.42 * var(--celestial-body-vis, 1));
@@ -1447,7 +1449,7 @@
   position: absolute;
   left: var(--celestial-x, 78%);
   top: var(--celestial-y, 26%);
-  transform: translate3d(-50%, -50%, 0);
+  transform: translate(-50%, -50%);
   pointer-events: none;
   opacity: var(--celestial-body-vis, 1);
   transition: left 1.1s ease, top 1.1s ease, opacity 0.65s ease;
@@ -1479,7 +1481,7 @@
   top: 50%;
   width: 96px;
   height: 96px;
-  transform: translate3d(-50%, -50%, 0);
+  transform: translate(-50%, -50%);
   border-radius: 50%;
   background: radial-gradient(
     circle at 50% 50%,
@@ -1497,7 +1499,7 @@
   top: 50%;
   width: 28px;
   height: 28px;
-  transform: translate3d(-50%, -50%, 0);
+  transform: translate(-50%, -50%);
   border-radius: 50%;
   background: radial-gradient(
     circle at 50% 50%,
@@ -1517,7 +1519,7 @@
   top: 52%;
   width: 196px;
   height: 16px;
-  transform: translate3d(-50%, -50%, 0);
+  transform: translate(-50%, -50%);
   border-radius: 999px;
   background: radial-gradient(
     ellipse 50% 50% at 50% 50%,
@@ -1636,7 +1638,7 @@
   top: 50%;
   width: 58px;
   height: 58px;
-  transform: translate3d(-50%, -50%, 0);
+  transform: translate(-50%, -50%);
   border-radius: 50%;
   mix-blend-mode: screen;
   background: radial-gradient(
