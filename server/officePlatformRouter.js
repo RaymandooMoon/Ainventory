@@ -15,6 +15,7 @@
  *   Cloudflare Edge/Pages, and GCP Server Monitoring + Live Infrastructure Probe.
  */
 
+import { isProductionRuntime } from './authenticity/partnerRegistry.js';
 import express from 'express';
 import { AIN_TALK_MAX_LENGTH, ainTalkLengthError } from '../src/shared/ainTalkLength.js';
 import crypto from 'node:crypto';
@@ -405,6 +406,8 @@ export function createOfficePlatformRouter(options = {}) {
     400,
     Math.min(30_000, Number(options.workerChatWaitMs ?? env.DEV_HQ_WORKER_CHAT_WAIT_MS ?? 22_000) || 22_000)
   );
+  /** How often an open stream with private rooms checks that its reader may still see them. */
+  const privateRecheckMs = Number(options.privateRecheckMs) || 60_000;
   const tenantTokens = parseTenantTokensMap(options.tenantTokens ?? env.OFFICE_PLATFORM_TENANT_TOKENS ?? '');
   const githubWebhookSecret = options.githubWebhookSecret ?? env.GITHUB_WEBHOOK_SECRET ?? '';
   const cloudflareWebhookSecret = options.cloudflareWebhookSecret ?? env.CLOUDFLARE_WEBHOOK_SECRET ?? '';
@@ -482,20 +485,28 @@ export function createOfficePlatformRouter(options = {}) {
     await schemaReadyPromise;
   }
 
-  /** @type {Set<string>} */
-  const inFlightApprovalClaims = new Set();
+  /** Approval id -> the ownership value of the claim this instance holds. @type {Map<string, string>} */
+  const inFlightApprovalClaims = new Map();
+  /** Claims taken over from a run whose outcome nobody knows. */
+  const unknownExecutionOwners = new Set();
 
   /** 'deciding' 표시는 외부 실행이 없으므로, 처리 도중 서버가 꺼져 2분 넘게 남은 것은 다시 잡을 수 있습니다. */
   const STALE_DECISION_CLAIM_MS = 2 * 60 * 1000;
+  /** An 'executing' claim this old belongs to a stopped server. Its outcome is unknown, so it is never run again. */
+  const STALE_EXECUTION_CLAIM_MS = 10 * 60 * 1000;
 
   /**
+   * Returns the ownership value of the claim, or null when someone else holds it.
    * @param {string} tenantId
    * @param {string} approvalId
    * @param {'executing' | 'deciding'} [claimStatus]
+   * @param {{ closesUnknownExecution?: boolean }} [options] A rejection may close an approval whose execution was cut off.
    */
-  async function acquireApprovalExecutionClaim(tenantId, approvalId, claimStatus = 'executing') {
-    if (inFlightApprovalClaims.has(approvalId)) return false;
-    inFlightApprovalClaims.add(approvalId);
+  async function acquireApprovalExecutionClaim(tenantId, approvalId, claimStatus = 'executing', { closesUnknownExecution = false } = {}) {
+    if (inFlightApprovalClaims.has(approvalId)) return null;
+    // Starts with the time, so that ages still compare as text.
+    const owner = `${new Date().toISOString()}#${crypto.randomUUID()}`;
+    inFlightApprovalClaims.set(approvalId, owner);
     if (db && typeof db.prepare === 'function') {
       try {
         await ensureDbSchema();
@@ -504,23 +515,25 @@ export function createOfficePlatformRouter(options = {}) {
             `INSERT OR IGNORE INTO office_platform_approval_claims (approval_id, tenant_id, status, claimed_at)
              VALUES (?, ?, ?, ?)`
           )
-          .run(approvalId, tenantId, claimStatus, new Date().toISOString());
+          .run(approvalId, tenantId, claimStatus, owner);
         if (Number(res?.changes || 0) !== 1) {
           // 'executing'은 외부에서 이미 실행됐을 수 있어 자동으로 다시 잡지 않습니다.
-          const retaken = await db
-            .prepare(
-              `UPDATE office_platform_approval_claims SET status = ?, claimed_at = ?
-               WHERE approval_id = ? AND status = 'deciding' AND claimed_at < ?`
-            )
-            .run(
-              claimStatus,
-              new Date().toISOString(),
-              approvalId,
-              new Date(Date.now() - STALE_DECISION_CLAIM_MS).toISOString()
-            );
+          const retake = (heldStatus, ageMs, nextStatus = claimStatus) =>
+            db
+              .prepare(
+                `UPDATE office_platform_approval_claims SET status = ?, claimed_at = ?
+                 WHERE approval_id = ? AND status = ? AND claimed_at < ?`
+              )
+              .run(nextStatus, owner, approvalId, heldStatus, new Date(Date.now() - ageMs).toISOString());
+          let retaken = await retake('deciding', STALE_DECISION_CLAIM_MS);
+          if (Number(retaken?.changes || 0) !== 1 && closesUnknownExecution) {
+            // It stays 'executing': if this rejection fails or stops too, the action still must not run again.
+            retaken = await retake('executing', STALE_EXECUTION_CLAIM_MS, 'executing');
+            if (Number(retaken?.changes || 0) === 1) unknownExecutionOwners.add(owner);
+          }
           if (Number(retaken?.changes || 0) !== 1) {
             inFlightApprovalClaims.delete(approvalId);
-            return false;
+            return null;
           }
         }
       } catch (err) {
@@ -528,24 +541,41 @@ export function createOfficePlatformRouter(options = {}) {
         throw err;
       }
     }
-    return true;
+    return owner;
   }
 
-  async function finalizeApprovalExecutionClaim(approvalId, succeeded) {
+  /** Settles or releases a claim, but only while `owner` still holds it. */
+  async function finalizeApprovalExecutionClaim(approvalId, succeeded, owner) {
     try {
       if (db && typeof db.prepare === 'function') {
         await ensureDbSchema();
         if (succeeded) {
+          const result = await db
+            .prepare(`UPDATE office_platform_approval_claims SET status = 'executed' WHERE approval_id = ? AND claimed_at = ?`)
+            .run(approvalId, owner);
+          if (Number(result?.changes) !== 1) throw new Error('APPROVAL_CLAIM_NOT_SAVED');
+        } else if (unknownExecutionOwners.has(owner)) {
+          // Back to "outcome unknown", old enough to be closed at the next try.
           await db
-            .prepare(`UPDATE office_platform_approval_claims SET status = 'executed' WHERE approval_id = ?`)
-            .run(approvalId);
+            .prepare('UPDATE office_platform_approval_claims SET claimed_at = ? WHERE approval_id = ? AND claimed_at = ?')
+            .run(new Date(0).toISOString(), approvalId, owner);
         } else {
-          await db.prepare('DELETE FROM office_platform_approval_claims WHERE approval_id = ?').run(approvalId);
+          await db.prepare('DELETE FROM office_platform_approval_claims WHERE approval_id = ? AND claimed_at = ?').run(approvalId, owner);
         }
       }
     } finally {
-      inFlightApprovalClaims.delete(approvalId);
+      unknownExecutionOwners.delete(owner);
+      if (inFlightApprovalClaims.get(approvalId) === owner) inFlightApprovalClaims.delete(approvalId);
     }
+  }
+
+  /** True when an execution of this approval was cut off and nobody knows whether it went through. */
+  async function executionOutcomeUnknown(approvalId) {
+    if (inFlightApprovalClaims.has(approvalId) || !db || typeof db.prepare !== 'function') return false;
+    const row = await db
+      .prepare('SELECT status, claimed_at FROM office_platform_approval_claims WHERE approval_id = ?')
+      .get(approvalId);
+    return row?.status === 'executing' && String(row.claimed_at) < new Date(Date.now() - STALE_EXECUTION_CLAIM_MS).toISOString();
   }
 
   async function getStoredPackRecord(tenantId) {
@@ -660,7 +690,8 @@ export function createOfficePlatformRouter(options = {}) {
   const devBoard = createDevBoardService({ env, fetchImpl });
   // Shared secrets → same ticket key on every instance; a random key only when no secret exists (single instance).
   const streamTickets = createOfficeStreamTickets(
-    deriveOfficeStreamTicketKey([env.OFFICE_PLATFORM_STREAM_TICKET_SECRET, hmacSecret, apiKey, readToken]) || crypto.randomBytes(32)
+    deriveOfficeStreamTicketKey([env.OFFICE_PLATFORM_STREAM_TICKET_SECRET, env.OAUTH_STATE_SECRET, hmacSecret, apiKey, readToken]) ||
+      crypto.randomBytes(32)
   );
   const officeRealtime =
     options.officeRealtime || createOfficeRealtimeBridge({ env, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) });
@@ -683,7 +714,7 @@ export function createOfficePlatformRouter(options = {}) {
     if (!Array.isArray(store.activityLog)) store.activityLog = [];
     const nowIso = new Date().toISOString();
     const record = {
-      id: `act_${crypto.randomUUID().slice(0, 8)}`,
+      id: entry.id || `act_${crypto.randomUUID().slice(0, 8)}`,
       timestampIso: nowIso,
       agentId: sanitizeText(String(entry.agentId || 'exec-ceo'), 48),
       agentName: sanitizeText(String(entry.agentName || entry.agentId || 'Anchor'), 48),
@@ -697,7 +728,7 @@ export function createOfficePlatformRouter(options = {}) {
       modelId: entry.modelId ? sanitizeText(String(entry.modelId), 48) : null,
       isPrivate: entry.isPrivate !== false,
     };
-    store.activityLog.unshift(record);
+    store.activityLog = [record, ...store.activityLog.filter((a) => a.id !== record.id)];
     if (store.activityLog.length > 80) store.activityLog.length = 80;
     broadcastSse(store, 'activity_log', record);
     return record;
@@ -726,7 +757,10 @@ export function createOfficePlatformRouter(options = {}) {
       if (k) map.set(k, item);
     }
     const merged = [...map.values()];
-    return fromEnd ? merged.slice(-limit) : merged.slice(0, limit);
+    if (fromEnd) return merged.slice(-limit);
+    // Newest first, so that a full list drops the oldest line and not the one that is being saved.
+    const timeOf = (item) => String(item.timestampIso || item.createdAtIso || '');
+    return merged.sort((a, b) => timeOf(b).localeCompare(timeOf(a))).slice(0, limit);
   }
 
   function mergeApprovalsPreferSettled(localList, remoteList) {
@@ -749,9 +783,55 @@ export function createOfficePlatformRouter(options = {}) {
         map.set(id, item);
       }
     }
-    return [...map.values()]
+    return dropRepeatedRequests([...map.values()])
       .sort((a, b) => String(b?.createdAtIso || '').localeCompare(String(a?.createdAtIso || '')))
       .slice(0, 40);
+  }
+
+  /** Which outside item a request is about. Requests made by the worker used to carry `pr:N` without the repository. */
+  function requestKeyOf(approval) {
+    const old = /^pr:(\d+)$/.exec(String(approval?.externalKey || ''));
+    return old && approval.meta?.repo ? `gh-pr:${approval.meta.repo}#${old[1]}` : approval?.externalKey || null;
+  }
+
+  /**
+   * The same request gets the same id on every instance, so only one of two decisions made at once can win its claim.
+   * An id that was already used for an earlier round (closed, or settled and no longer listed) is passed over.
+   */
+  async function requestIdFor(tenantId, candidate, priors) {
+    if (!candidate.externalKey) return `apr_${crypto.randomUUID().slice(0, 10)}`;
+    const used = new Set(priors.map((a) => a.id));
+    for (let round = 0; ; round += 1) {
+      const text = JSON.stringify([tenantId, candidate.externalKey, candidate.meta?.headSha || '', round]);
+      const id = `apr_${crypto.createHash('sha256').update(text).digest('hex').slice(0, 16)}`;
+      if (used.has(id)) continue;
+      if (!db || typeof db.prepare !== 'function') return id;
+      const settled = await db.prepare("SELECT status FROM office_platform_approval_claims WHERE approval_id = ? AND status = 'executed'").get(id);
+      if (!settled) return id;
+    }
+  }
+
+  /** Two instances can ask for the same PR commit at once: a settled request wins, then the oldest one. */
+  function dropRepeatedRequests(approvals) {
+    // A request closed by a sync says nothing about its commit: the PR may come back to it.
+    // A tester's report has no commit: it is asked about once.
+    const keyOf = (a) => {
+      if (!a.externalKey || a.closedBySync || !(a.meta?.headSha || a.actionType === 'cbt_approve')) return null;
+      return `${requestKeyOf(a)}@${a.meta?.headSha || ''}`;
+    };
+    const kept = new Map();
+    const isBetter = (a, b) => {
+      if ((a.status === 'pending') !== (b.status === 'pending')) return b.status === 'pending';
+      return `${a.createdAtIso}|${a.id}` < `${b.createdAtIso}|${b.id}`;
+    };
+    for (const a of approvals) {
+      const key = keyOf(a);
+      if (key && (!kept.has(key) || isBetter(a, kept.get(key)))) kept.set(key, a);
+    }
+    return approvals.filter((a) => {
+      const key = keyOf(a);
+      return !key || a.status !== 'pending' || kept.get(key) === a;
+    });
   }
 
   function mergeAinTalkMessages(localList, remoteList) {
@@ -870,7 +950,8 @@ export function createOfficePlatformRouter(options = {}) {
     return store;
   }
 
-  async function persistTenant(tenantId, store, changedCommand = null) {
+  /** Resolves to false when the state or the command could not be saved. A decision throws instead. */
+  async function persistTenant(tenantId, store, changedCommand = null, { decision = false } = {}) {
     const buildStateObj = (src) => ({
       events: (src.events || []).slice(0, 60),
       approvals: (src.approvals || []).slice(0, 40),
@@ -888,7 +969,9 @@ export function createOfficePlatformRouter(options = {}) {
         await ensureDbSchema();
         // H5: Optimistic compare-and-swap with concurrent state merge so multi-instance Cloud Run never overwrites replies/approvals
         let persisted = false;
-        for (let attempt = 0; attempt < 3 && !persisted; attempt += 1) {
+        for (let attempt = 0; attempt < 6 && !persisted; attempt += 1) {
+          // Inside a decision's transaction a wait would only hold the lock longer.
+          if (attempt > 1 && !decision) await new Promise((resolve) => setTimeout(resolve, 10 * attempt + Math.random() * 20));
           const stamp = `${new Date().toISOString()}#${crypto.randomUUID().slice(0, 6)}`;
           const existing = await db
             .prepare('SELECT state_json, updated_at FROM office_platform_tenants WHERE tenant_id = ?')
@@ -903,7 +986,8 @@ export function createOfficePlatformRouter(options = {}) {
                 store.audit = mergeUniqueByKey(store.audit, remote.audit, (a) => a?.id, 120);
                 store.ainTalkMessages = mergeAinTalkMessages(store.ainTalkMessages, remote.ainTalkMessages);
                 store.activityLog = mergeUniqueByKey(store.activityLog, remote.activityLog, (a) => a?.id, 80);
-              } catch {
+              } catch (err) {
+                if (decision) throw err;
                 // Keep local state if remote JSON is malformed
               }
             }
@@ -918,6 +1002,7 @@ export function createOfficePlatformRouter(options = {}) {
               persisted = true;
             }
           } else {
+            if (decision) throw new Error('APPROVAL_TENANT_MISSING');
             const statePayload = JSON.stringify(buildStateObj(store));
             try {
               await db
@@ -931,11 +1016,10 @@ export function createOfficePlatformRouter(options = {}) {
           }
         }
         if (!persisted) {
-          const fallbackStamp = `${new Date().toISOString()}#${crypto.randomUUID().slice(0, 6)}`;
-          await db
-            .prepare('UPDATE office_platform_tenants SET state_json = ?, updated_at = ? WHERE tenant_id = ?')
-            .run(JSON.stringify(buildStateObj(store)), fallbackStamp, tenantId);
-          store._dbUpdatedAt = fallbackStamp;
+          if (decision) throw new Error('APPROVAL_STATE_CONFLICT');
+          // Writing anyway would put this copy over a decision saved by another instance. The next save merges it.
+          console.warn(`[office-platform] ${tenantId}: state not saved after repeated conflicts`);
+          return false;
         }
 
         if (changedCommand) {
@@ -944,19 +1028,15 @@ export function createOfficePlatformRouter(options = {}) {
             .get(changedCommand.id);
           const payloadJson = JSON.stringify(buildCommandPayload(changedCommand));
           if (existingCmd) {
+            if (decision) throw new Error('APPROVAL_COMMAND_CONFLICT');
             await db
               .prepare(
-                'UPDATE office_platform_commands SET payload_json = ?, status = ?, acked_at = ?, ack_result = ? WHERE id = ?'
+                // Progress columns belong to saveCommandProgress: this copy may be older than a worker's result.
+                'UPDATE office_platform_commands SET payload_json = ? WHERE id = ?'
               )
-              .run(
-                payloadJson,
-                changedCommand.status,
-                changedCommand.ackedAtIso,
-                changedCommand.ackResult,
-                changedCommand.id
-              );
+              .run(payloadJson, changedCommand.id);
           } else {
-            await db
+            const inserted = await db
               .prepare(
                 `INSERT INTO office_platform_commands
                   (id, tenant_id, agent_id, kind, note, payload_json, status, created_at, acked_at, ack_result)
@@ -974,12 +1054,15 @@ export function createOfficePlatformRouter(options = {}) {
                 changedCommand.ackedAtIso,
                 changedCommand.ackResult
               );
+            if (decision && Number(inserted?.changes) !== 1) throw new Error('APPROVAL_COMMAND_NOT_SAVED');
           }
         }
-      } catch {
-        // non-fatal DB persistence warning
+        return true;
+      } catch (err) {
+        if (decision) throw err;
+        console.warn(`[office-platform] ${tenantId}: save failed: ${err instanceof Error ? err.message : String(err)}`);
+        return false;
       }
-      return;
     }
 
     if (dataDir) {
@@ -987,9 +1070,33 @@ export function createOfficePlatformRouter(options = {}) {
         fs.mkdirSync(dataDir, { recursive: true });
         const file = path.join(dataDir, `tenant-${tenantId}.json`);
         fs.writeFileSync(file, JSON.stringify(buildStateObj(store)));
-      } catch {
-        // non-fatal disk persistence warning
+      } catch (err) {
+        if (decision) throw err;
+        console.warn(`[office-platform] ${tenantId}: save failed: ${err instanceof Error ? err.message : String(err)}`);
+        return false;
       }
+    }
+    return true;
+  }
+
+  /**
+   * Saves what a worker or agent reported on a command. A finished command stays as it was reported first.
+   * 'saved', 'finished' (someone else already reported the end), 'no-row' (no database, or not saved there) or 'failed'.
+   */
+  async function saveCommandProgress(cmd) {
+    if (!db || typeof db.prepare !== 'function') return 'no-row';
+    try {
+      await ensureDbSchema();
+      const res = await db
+        .prepare(
+          `UPDATE office_platform_commands SET status = ?, acked_at = ?, ack_result = ?
+           WHERE id = ? AND status NOT IN ('completed', 'failed')`
+        )
+        .run(cmd.status, cmd.ackedAtIso, cmd.ackResult, cmd.id);
+      if (Number(res?.changes || 0) === 1) return 'saved';
+      return (await db.prepare('SELECT id FROM office_platform_commands WHERE id = ?').get(cmd.id)) ? 'finished' : 'no-row';
+    } catch {
+      return 'failed';
     }
   }
 
@@ -1006,7 +1113,23 @@ export function createOfficePlatformRouter(options = {}) {
     return toViewerItem(payload);
   }
 
+  /** The same store, but what is sent to open pages waits for `send()`: a page never shows a line that was not saved. */
+  function holdBroadcasts(shared) {
+    const held = [];
+    const store = new Proxy(shared, { get: (target, key) => (key === 'heldBroadcasts' ? held : Reflect.get(target, key)) });
+    return { store, send: () => held.splice(0).forEach(([name, payload]) => broadcastSse(shared, name, payload)) };
+  }
+
+  /** After a failed save the cached copy holds lines that were never saved: read the saved state again. */
+  async function forgetUnsaved(tenantId) {
+    if (db && typeof db.prepare === 'function') await getTenantStore(tenantId, { fresh: true }).catch(() => null);
+  }
+
   function broadcastSse(store, eventName, payload) {
+    if (store.heldBroadcasts) {
+      store.heldBroadcasts.push([eventName, payload]);
+      return;
+    }
     const viewerPayload = toViewerPayload(eventName, payload);
     // Same event to the Durable Object room (all instances, all tabs) when realtime is configured.
     if (store.tenantId) void officeRealtime.publish(store.tenantId, eventName, payload, viewerPayload);
@@ -1025,21 +1148,21 @@ export function createOfficePlatformRouter(options = {}) {
   }
 
   /** `isPrivate`: only an explicit false lets a view-only reader see the line. */
-  function appendAudit(store, actor, action, detail, isPrivate) {
+  function appendAudit(store, actor, action, detail, isPrivate, id = `aud_${crypto.randomUUID().slice(0, 10)}`) {
     const entry = {
-      id: `aud_${crypto.randomUUID().slice(0, 10)}`,
+      id,
       timestampIso: new Date().toISOString(),
       actor: sanitizeText(actor, 64),
       action: sanitizeText(action, 48),
       detail: sanitizeText(detail, 240),
       isPrivate: isPrivate !== false,
     };
-    store.audit.unshift(entry);
+    store.audit = [entry, ...store.audit.filter((a) => a.id !== id)];
     if (store.audit.length > 120) store.audit.length = 120;
     return entry;
   }
 
-  function updateIntegration(store, patch) {
+  function updateIntegration(store, patch, notify = true) {
     if (!patch || !patch.id) return;
     const prev = store.integrations[patch.id] || {
       id: patch.id,
@@ -1058,7 +1181,7 @@ export function createOfficePlatformRouter(options = {}) {
       updatedAtIso: patch.updatedAtIso || new Date().toISOString(),
     };
     store.integrations[patch.id] = next;
-    broadcastSse(store, 'integration_update', next);
+    if (notify) broadcastSse(store, 'integration_update', next);
   }
 
   router.use(
@@ -1128,6 +1251,46 @@ export function createOfficePlatformRouter(options = {}) {
     return true;
   }
 
+  /** Never true on a hosted server, with any key set, or when the stored keys could not be read. */
+  async function isLocalOfficeWithoutKeys(tenantId) {
+    if (failClosedInProduction || isProductionRuntime(env)) return false;
+    if (apiKey || hmacSecret || readToken || Object.keys(tenantTokens).length > 0) return false;
+    if (!db || typeof db.prepare !== 'function') return !(await getStoredPackRecord(tenantId))?.apiKeyHash;
+    try {
+      await ensureDbSchema();
+      const row = await db.prepare('SELECT api_key_hash FROM office_platform_packs WHERE tenant_id = ?').get(tenantId);
+      return !row?.api_key_hash;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Deciding is the operator's own act. A key lets a tool ask for a decision, so it must not also give one.
+   * A local office has no sign-in or no keys at all; there the write check that ran before stays the only one.
+   */
+  async function authorizeDecision(req, res, tenantId) {
+    if (!resolveOperatorSession || (await isVerifiedOperator(req))) return true;
+    if (await isLocalOfficeWithoutKeys(tenantId)) return true;
+    res.status(403).json({
+      ok: false,
+      code: 'OPERATOR_SIGN_IN_REQUIRED',
+      error: '결재는 로그인한 운영자만 결정할 수 있어요.',
+      errorEn: 'Only a signed-in operator can decide on approvals.',
+    });
+    return false;
+  }
+
+  // Never made from the read token itself: everybody with our own office's link knows that one.
+  const tenantLinkKey =
+    deriveOfficeStreamTicketKey([env.OAUTH_STATE_SECRET, hmacSecret, apiKey].map((v) => v && `tenant-link:${v}`)) || crypto.randomBytes(32);
+
+  /** A view-only link opens one office. Our own office keeps the links that are already shared. */
+  function readTokenFor(tenantId) {
+    if (!readToken || tenantId === 'invtry-hq') return readToken;
+    return crypto.createHmac('sha256', tenantLinkKey).update(`office-read-token.tenant.${tenantId}`).digest('hex');
+  }
+
   async function authorizeRead(req, res, tenantId) {
     const packRec = await getStoredPackRecord(tenantId);
     const tenantKey = tenantTokens[tenantId] || '';
@@ -1149,6 +1312,7 @@ export function createOfficePlatformRouter(options = {}) {
       // Strictly tenant-isolated: another tenant's token MUST fail!
       if (tenantKey && constantTimeEquals(provided, tenantKey)) return true;
       if (storedReadHash && constantTimeMatchesHash(provided, storedReadHash)) return true;
+      if (readToken && constantTimeEquals(provided, readTokenFor(tenantId))) return true;
       if (storedApiKeyHash && constantTimeMatchesHash(provided, storedApiKeyHash)) return true;
       if (apiKey && constantTimeEquals(provided, apiKey)) return true;
       res.status(401).json({ ok: false, error: 'Unauthorized: tenant read token required' });
@@ -1156,7 +1320,7 @@ export function createOfficePlatformRouter(options = {}) {
     }
 
     if (
-      constantTimeEquals(provided, readToken) ||
+      constantTimeEquals(provided, readTokenFor(tenantId)) ||
       (apiKey && constantTimeEquals(provided, apiKey))
     ) {
       return true;
@@ -1269,7 +1433,7 @@ export function createOfficePlatformRouter(options = {}) {
   }
 
   async function ingestOfficeEvent(tenantId, body, integrationPatch = null) {
-    const store = await getTenantStore(tenantId);
+    const { store, send } = holdBroadcasts(await getTenantStore(tenantId));
     const action = String(body.action || 'WORKING').toUpperCase();
     if (!ALLOWED_ACTIONS.has(action)) {
       return { error: `Unsupported action: ${action}` };
@@ -1349,7 +1513,6 @@ export function createOfficePlatformRouter(options = {}) {
       };
       store.approvals.unshift(approval);
       if (store.approvals.length > 40) store.approvals.length = 40;
-      broadcastSse(store, 'approval_update', approval);
     }
 
     if (integrationPatch) {
@@ -1364,8 +1527,15 @@ export function createOfficePlatformRouter(options = {}) {
     }
 
     appendAudit(store, `${sourceApp}:${agentId}`, action, title, true);
+    if (!(await persistTenant(tenantId, store))) {
+      store.events = store.events.filter((e) => e !== ev);
+      store.approvals = store.approvals.filter((a) => a !== approval);
+      await forgetUnsaved(tenantId);
+      return { error: 'EVENT_NOT_SAVED', status: 503 };
+    }
+    if (approval) broadcastSse(store, 'approval_update', approval);
     broadcastSse(store, 'office_event', ev);
-    await persistTenant(tenantId, store);
+    send();
     return { ev, approval };
   }
 
@@ -1400,23 +1570,40 @@ export function createOfficePlatformRouter(options = {}) {
       waitingLabel: pendingCount > 0 ? `Pull 명령 ${pendingCount}건 대기` : null,
       summary: `연결은 확인 전 · Pull 명령 ${pendingCount}건 대기${isPrivate ? '' : `: ${note.slice(0, 48)}`}`,
       metric: `명령 큐 ${pendingCount}건`,
-    });
+    }, !approvalId);
+    // Decisions publish only after the approval, command and claim commit together.
+    if (approvalId) return cmd;
+    if (!(await persistTenant(tenantId, store, cmd))) {
+      store.commands = store.commands.filter((c) => c.id !== cmd.id);
+      return null;
+    }
     broadcastSse(store, 'command_update', cmd);
-    await persistTenant(tenantId, store, cmd);
     return cmd;
   }
 
   async function ackQueuedCommand(tenantId, commandId, body = {}) {
-    const store = await getTenantStore(tenantId);
+    const shared = await getTenantStore(tenantId);
+    const { store, send } = holdBroadcasts(shared);
     const cmd = store.commands.find((c) => c.id === commandId);
     if (!cmd) return { error: 'Command not found', statusCode: 404 };
 
+    if (cmd.status === 'completed' || cmd.status === 'failed') return { command: cmd, event: null };
     const nextStatus = ['running', 'completed', 'failed'].includes(String(body.status || '').toLowerCase())
       ? String(body.status).toLowerCase()
       : 'completed';
-    cmd.status = nextStatus;
-    cmd.ackedAtIso = new Date().toISOString();
-    cmd.ackResult = sanitizeText(body.summary || body.result || `명령 ${nextStatus}`, 220);
+    const progress = {
+      status: nextStatus,
+      ackedAtIso: new Date().toISOString(),
+      ackResult: sanitizeText(body.summary || body.result || `명령 ${nextStatus}`, 220),
+    };
+    const saved = await saveCommandProgress({ ...cmd, ...progress });
+    if (saved === 'failed') return { error: 'COMMAND_PROGRESS_NOT_SAVED', statusCode: 503 };
+    if (saved === 'finished') {
+      // Another worker reported the end first: answer with that result and leave it as it is.
+      const latest = await getTenantStore(tenantId, { fresh: true });
+      return { command: latest.commands.find((c) => c.id === commandId) || cmd, event: null };
+    }
+    Object.assign(cmd, progress);
 
     const agentId = sanitizeText(body.agentId || cmd.agentId, 64);
     const externalUrl =
@@ -1456,10 +1643,19 @@ export function createOfficePlatformRouter(options = {}) {
       externalUrl: isPrivate ? null : externalUrl,
     });
     appendAudit(store, `ai-runtime:${agentId}`, `COMMAND_${nextStatus.toUpperCase()}`, `${cmd.id}: ${cmd.ackResult}`, isPrivate);
-    broadcastSse(store, 'command_update', cmd);
-    broadcastSse(store, 'office_event', ev);
-    await persistTenant(tenantId, store, cmd);
-    return { command: cmd, event: ev };
+    // With a database the progress itself is saved above; this saves its event and board line.
+    const recordSaved = await persistTenant(tenantId, store, saved === 'saved' ? null : cmd);
+    if (!recordSaved) {
+      store.events = store.events.filter((e) => e !== ev);
+      await forgetUnsaved(tenantId);
+      if (saved !== 'saved') return { error: 'COMMAND_PROGRESS_NOT_SAVED', statusCode: 503 };
+    }
+    if (recordSaved) {
+      broadcastSse(store, 'office_event', ev);
+      send();
+    }
+    broadcastSse(shared, 'command_update', cmd);
+    return { command: cmd, event: recordSaved ? ev : null, recordSaved };
   }
 
   async function dispatchCommandToWorker(tenantId, store, cmd, { isOperator = false } = {}) {
@@ -1525,9 +1721,11 @@ export function createOfficePlatformRouter(options = {}) {
     const profile = brainRegistry.getProfiles(tenantId)[job.agentId];
     const agentName = profile?.nickname || resolveAgentMeta(packRec?.pack, job.agentId).name;
     const next = buildCommandAckFromJob(job, phase, { agentName, hostLabel });
-    cmd.status = next.status;
-    cmd.ackResult = sanitizeText(next.ackResult, 220);
-    cmd.ackedAtIso = new Date().toISOString();
+    const progress = { status: next.status, ackResult: sanitizeText(next.ackResult, 220), ackedAtIso: new Date().toISOString() };
+    const saved = await saveCommandProgress({ ...cmd, ...progress });
+    if (saved === 'failed') throw new Error('COMMAND_PROGRESS_NOT_SAVED');
+    if (saved === 'finished') return null;
+    Object.assign(cmd, progress);
     const pendingCount = store.commands.filter((c) => c.status === 'pending').length;
     updateIntegration(store, {
       id: 'antigravity',
@@ -1541,8 +1739,11 @@ export function createOfficePlatformRouter(options = {}) {
       metric: `명령 큐 ${pendingCount}건`,
       ...(isPrivateOfficeItem(cmd) ? { externalUrl: null } : {}),
     });
+    if (!(await persistTenant(tenantId, store, saved === 'saved' ? null : cmd))) {
+      if (saved !== 'saved') throw new Error('COMMAND_PROGRESS_NOT_SAVED');
+      console.warn(`[office-platform] ${tenantId}: ${cmd.id} is ${cmd.status}, but its board line was not saved`);
+    }
     broadcastSse(store, 'command_update', cmd);
-    await persistTenant(tenantId, store, cmd);
     return cmd;
   }
 
@@ -1669,7 +1870,7 @@ export function createOfficePlatformRouter(options = {}) {
       tenantId,
       roomControls: store.roomControls,
       events: itemsFor(store.events, seesPrivate).slice(0, 25),
-      approvals: itemsFor(store.approvals, seesPrivate).slice(0, 25),
+      approvals: itemsFor(store.approvals, seesPrivate),
       commands: itemsFor(store.commands, seesPrivate).slice(0, 20),
       integrations: integrationsFor(store, seesPrivate),
       activityLog: itemsFor(store.activityLog, seesPrivate).slice(0, 60),
@@ -1712,7 +1913,7 @@ export function createOfficePlatformRouter(options = {}) {
       return;
     }
     const joiner = page.includes('?') ? '&' : '?';
-    res.json({ ok: true, locked: true, url: `${origin}${page}${joiner}token=${encodeURIComponent(readToken)}` });
+    res.json({ ok: true, locked: true, url: `${origin}${page}${joiner}token=${encodeURIComponent(readTokenFor(tenantId))}` });
   });
 
   // The read token never goes in this URL: EventSource cannot send headers, so the page trades the token
@@ -1760,6 +1961,21 @@ export function createOfficePlatformRouter(options = {}) {
 
     if (seesPrivate) privateStreams.add(res);
     store.subscribers.add(res);
+    // A page can stay open for days. When its sign-in or key no longer opens private rooms, the stream ends
+    // and the page opens a new one with what it may read now. A key sent for a ticket is not on this request,
+    // so such a stream ends after ten minutes and asks again.
+    const signedIn = seesPrivate && (await canSeePrivateItems(req, tenantId));
+    const openedAt = Date.now();
+    const recheck = !seesPrivate ? null : setInterval(async () => {
+      const keep = signedIn
+        ? await canSeePrivateItems(req, tenantId).catch(() => true)
+        : Date.now() - openedAt < 10 * 60 * 1000;
+      if (keep) return;
+      clearInterval(recheck);
+      privateStreams.delete(res);
+      store.subscribers.delete(res);
+      res.end();
+    }, privateRecheckMs);
     const heartbeat = setInterval(() => {
       try {
         res.write(`: heartbeat ${Date.now()}\n\n`);
@@ -1771,6 +1987,7 @@ export function createOfficePlatformRouter(options = {}) {
 
     req.on('close', () => {
       clearInterval(heartbeat);
+      clearInterval(recheck);
       store.subscribers.delete(res);
     });
   });
@@ -1798,7 +2015,7 @@ export function createOfficePlatformRouter(options = {}) {
     if (!(await authorizeWrite(req, res, tenantId))) return;
     const result = await ingestOfficeEvent(tenantId, req.body || {});
     if (result.error) {
-      res.status(400).json({ ok: false, error: result.error });
+      res.status(result.status || 400).json({ ok: false, error: result.error });
       return;
     }
     res.status(202).json({ ok: true, event: result.ev, approval: result.approval });
@@ -1810,42 +2027,67 @@ export function createOfficePlatformRouter(options = {}) {
     if (!tenantId) return;
     if (!(await authorizeWrite(req, res, tenantId))) return;
     const store = await getTenantStore(tenantId, { fresh: true });
-    const body = req.body || {};
+    return submitCommand(req, res, tenantId, store, req.body || {});
+  });
+
+  async function submitCommand(req, res, tenantId, store, body, execution = null) {
     const kind = String(body.kind || 'message').toLowerCase();
     const agentId = sanitizeText(body.agentId || 'exec-ceo', 64);
-    const note = sanitizeText(body.note || body.message || '', 240);
+    const rawNote = body.note || body.message || '';
+    if (typeof rawNote === 'string' && rawNote.length > 240) {
+      res.status(400).json({ ok: false, error: '지시는 240자까지 보낼 수 있어요. / Commands can be up to 240 characters.' });
+      return;
+    }
+    const note = sanitizeText(rawNote, 240);
 
     let updatedApproval = null;
     let queuedCommand = null;
     let callbackTarget = typeof body.callbackUrl === 'string' ? body.callbackUrl.trim() : '';
 
     if (kind === 'approve' || kind === 'reject') {
+      if (!(await authorizeDecision(req, res, tenantId))) return;
       const approvalId = sanitizeText(body.approvalId || '', 64);
-      const item = store.approvals.find((a) => a.id === approvalId);
-      if (!item) {
+      const pending = store.approvals.find((a) => a.id === approvalId);
+      if (!pending) {
         res.status(404).json({ ok: false, error: 'Approval item not found' });
         return;
       }
       // 한 결재는 한 번만 결정합니다. 두 번 누르거나 두 기기에서 동시에 눌러도 명령은 하나만 쌓입니다.
-      if (item.status !== 'pending') {
-        res.status(409).json({ ok: false, error: 'APPROVAL_ALREADY_DECIDED', approval: item });
+      const refuse = (error) =>
+        res.status(409).json(
+          execution
+            ? { ok: false, code: 'EXECUTION_IN_PROGRESS', error: '동일 결재 항목이 이미 실행 중이거나 실행 완료되었습니다.', approval: pending }
+            : { ok: false, error, approval: pending }
+        );
+      if (pending.status !== 'pending') {
+        refuse('APPROVAL_ALREADY_DECIDED');
         return;
       }
-      if (!(await acquireApprovalExecutionClaim(tenantId, approvalId, 'deciding'))) {
-        res.status(409).json({ ok: false, error: 'APPROVAL_IN_PROGRESS', approval: item });
+      const owner = await acquireApprovalExecutionClaim(tenantId, approvalId, 'deciding', {
+        closesUnknownExecution: kind === 'reject',
+      });
+      if (!owner) {
+        refuse('APPROVAL_IN_PROGRESS');
         return;
       }
-      const before = { status: item.status, decidedAtIso: item.decidedAtIso, decisionNote: item.decisionNote };
+      // Keep the uncommitted decision out of polling, SSE and unrelated tenant saves.
+      const item = {
+        ...pending,
+        status: kind === 'approve' ? 'approved' : 'rejected',
+        decidedAtIso: new Date().toISOString(),
+        decisionNote: note || execution?.summary || (kind === 'approve' ? '의장님 승인 완료' : '의장님 반려'),
+        ...(execution ? { executionStatus: 'executed', executionResult: execution } : {}),
+      };
+      const draft = {
+        ...store,
+        approvals: store.approvals.map((a) => a === pending ? item : a),
+        commands: [...store.commands],
+        integrations: { ...store.integrations },
+        audit: [...store.audit],
+      };
       const isPrivate = isPrivateOfficeItem(item);
-      let decided = false;
       try {
-        item.status = kind === 'approve' ? 'approved' : 'rejected';
-        item.decidedAtIso = new Date().toISOString();
-        item.decisionNote = note || (kind === 'approve' ? '의장님 승인 완료' : '의장님 반려');
-        updatedApproval = item;
-        if (!callbackTarget && item.callbackUrl) callbackTarget = item.callbackUrl;
-
-        queuedCommand = await queueCommand(tenantId, store, {
+        queuedCommand = await queueCommand(tenantId, draft, {
           agentId: item.agentId,
           kind,
           note: `${item.title} — ${item.decisionNote}`,
@@ -1854,25 +2096,52 @@ export function createOfficePlatformRouter(options = {}) {
           isPrivate,
         });
 
-        broadcastSse(store, 'approval_update', item);
-        broadcastSse(store, 'office_event', {
-          id: `evt_${crypto.randomUUID().slice(0, 10)}`,
-          tenantId,
-          agentId: item.agentId,
-          action: kind === 'approve' ? 'WORKING' : 'COMPLETE',
-          sourceApp: 'human-command',
-          title: kind === 'approve' ? `승인 확인! "${item.title}" 즉시 실행합니다.` : `"${item.title}" 반려 확인했습니다.`,
-          externalUrl: item.externalUrl ?? null,
-          deskProps: { documents: false },
-          createdAtIso: item.decidedAtIso,
-          isPrivate,
+        appendAudit(draft, 'human-owner', `APPROVAL_${item.status.toUpperCase()}`, `${item.title} (${item.id})`, isPrivate);
+        const save = async () => {
+          await persistTenant(tenantId, draft, queuedCommand, { decision: true });
+          await finalizeApprovalExecutionClaim(approvalId, true, owner);
+        };
+        if (typeof db?.transaction === 'function') await db.transaction(save);
+        else await save();
+      } catch {
+        // If even the release fails, the 'deciding' claim can be retaken after STALE_DECISION_CLAIM_MS.
+        await finalizeApprovalExecutionClaim(approvalId, false, owner).catch(() => {});
+        res.status(503).json({
+          ok: false,
+          code: 'APPROVAL_SAVE_FAILED',
+          error: '결재를 저장하지 못했어요. 잠시 뒤 다시 시도해 주세요.',
+          errorEn: 'Could not save the decision. Please try again later.',
         });
-        appendAudit(store, 'human-owner', `APPROVAL_${item.status.toUpperCase()}`, `${item.title} (${item.id})`, isPrivate);
-        decided = true;
-      } finally {
-        if (!decided) Object.assign(item, before);
-        await finalizeApprovalExecutionClaim(approvalId, decided).catch(() => {});
+        return;
       }
+
+      // Other requests may have changed the shared store while this one was saving: add to it, don't replace it.
+      store._dbUpdatedAt = draft._dbUpdatedAt;
+      store.events = mergeUniqueByKey(draft.events, store.events, (e) => e?.id, 60);
+      store.approvals = mergeApprovalsPreferSettled(draft.approvals, store.approvals);
+      // Newest first: at the limit the oldest command drops out, not the one just queued.
+      store.commands = [queuedCommand, ...store.commands.filter((c) => c.id !== queuedCommand.id)].slice(0, 40);
+      store.audit = mergeUniqueByKey(draft.audit, store.audit, (a) => a?.id, 120);
+      store.ainTalkMessages = mergeAinTalkMessages(draft.ainTalkMessages, store.ainTalkMessages);
+      store.activityLog = mergeUniqueByKey(draft.activityLog, store.activityLog, (a) => a?.id, 80);
+      store.integrations.antigravity = draft.integrations.antigravity;
+      updatedApproval = item;
+      if (!callbackTarget && item.callbackUrl) callbackTarget = item.callbackUrl;
+      broadcastSse(store, 'integration_update', store.integrations.antigravity);
+      broadcastSse(store, 'command_update', queuedCommand);
+      broadcastSse(store, 'approval_update', item);
+      broadcastSse(store, 'office_event', {
+        id: `evt_${crypto.randomUUID().slice(0, 10)}`,
+        tenantId,
+        agentId: item.agentId,
+        action: kind === 'approve' ? 'WORKING' : 'COMPLETE',
+        sourceApp: 'human-command',
+        title: kind === 'approve' ? `승인 확인! "${item.title}" 즉시 실행합니다.` : `"${item.title}" 반려 확인했습니다.`,
+        externalUrl: item.externalUrl ?? null,
+        deskProps: { documents: false },
+        createdAtIso: item.decidedAtIso,
+        isPrivate,
+      });
     } else {
       const parsedSlash = parseServerSlashDirective(note, agentId);
       const effectiveAgentId = parsedSlash.primaryAgentId || agentId;
@@ -1887,6 +2156,15 @@ export function createOfficePlatformRouter(options = {}) {
             : null,
         isPrivate: false,
       });
+      if (!queuedCommand) {
+        res.status(503).json({
+          ok: false,
+          code: 'COMMAND_NOT_SAVED',
+          error: '지시를 저장하지 못했어요. 잠시 뒤 다시 보내 주세요.',
+          errorEn: 'Could not save the command. Please send it again later.',
+        });
+        return;
+      }
       const ev = {
         id: `evt_${crypto.randomUUID().slice(0, 10)}`,
         tenantId,
@@ -1964,6 +2242,14 @@ export function createOfficePlatformRouter(options = {}) {
             queuedCommand.briefMode = brief.mode || 'gemini-live';
             queuedCommand.briefFallbackReason = brief.fallbackReason ?? null;
             queuedCommand.briefedAtIso = new Date().toISOString();
+            // The worker may have finished while the brief was written: keep its progress, add only the brief.
+            const latest = await getTenantStore(tenantId, { fresh: true });
+            const current = latest.commands.find((c) => c.id === queuedCommand.id);
+            if (current) {
+              const { status, ackedAtIso, ackResult } = current;
+              Object.assign(current, Object.assign(queuedCommand, { status, ackedAtIso, ackResult }));
+            }
+            store.integrations = latest.integrations;
             const briefEv = {
               id: `evt_${crypto.randomUUID().slice(0, 10)}`,
               tenantId,
@@ -1978,11 +2264,11 @@ export function createOfficePlatformRouter(options = {}) {
               createdAtIso: queuedCommand.briefedAtIso,
               isPrivate: false,
             };
-            store.events.unshift(briefEv);
-            if (store.events.length > 60) store.events.length = 60;
-            broadcastSse(store, 'command_update', queuedCommand);
-            broadcastSse(store, 'office_event', briefEv);
-            await persistTenant(tenantId, store, queuedCommand);
+            latest.events.unshift(briefEv);
+            if (latest.events.length > 60) latest.events.length = 60;
+            broadcastSse(latest, 'command_update', queuedCommand);
+            broadcastSse(latest, 'office_event', briefEv);
+            await persistTenant(tenantId, latest, queuedCommand);
           }
         } catch {
           // Strictly fail-open: Pull queue remains unaffected
@@ -2036,22 +2322,24 @@ export function createOfficePlatformRouter(options = {}) {
       }
     }
 
-    await persistTenant(tenantId, store, queuedCommand);
+    if (!updatedApproval) await persistTenant(tenantId, store, queuedCommand);
     res.json({
       ok: true,
       approval: updatedApproval,
+      ...(execution ? { execution } : {}),
       command: queuedCommand,
       commandKind: req._slashMeta?.commandKind || kind,
       decomposedPlan: req._slashMeta?.decomposedPlan || null,
       outboundDispatch,
     });
-  });
+  }
 
   // 5a. 2-Step Confirmed Real Production Action Executor (GitHub PR Merge / Actions Dispatch / CBT Triage)
   router.post('/tenants/:tenantId/approvals/:approvalId/execute', async (req, res) => {
     const tenantId = validateTenantParam(req, res);
     if (!tenantId) return;
     if (!(await authorizeWrite(req, res, tenantId))) return;
+    if (!(await authorizeDecision(req, res, tenantId))) return;
 
     const body = req.body || {};
     if (body.confirm !== true) {
@@ -2111,9 +2399,29 @@ export function createOfficePlatformRouter(options = {}) {
       return;
     }
 
+    if (binding.actionType === 'standard') {
+      // Preserve the inbox execution response, but deliver through the same decision queue as /commands.
+      const plainApproval = { tenantId, approval: item, actionType: binding.actionType };
+      const execution = await executeApprovedAction(plainApproval);
+      return submitCommand(req, res, tenantId, store, {
+        kind: 'approve', approvalId, agentId: item.agentId, note: body.note,
+      }, execution);
+    }
+
     // Atomic cross-instance claim before async external execution to prevent concurrent double-execution
-    const claimedExec = await acquireApprovalExecutionClaim(tenantId, approvalId);
-    if (!claimedExec) {
+    const execOwner = await acquireApprovalExecutionClaim(tenantId, approvalId);
+    if (!execOwner) {
+      if (await executionOutcomeUnknown(approvalId)) {
+        res.status(409).json({
+          ok: false,
+          code: 'EXECUTION_OUTCOME_UNKNOWN',
+          error: '지난 실행이 중간에 끊겨 결과를 알 수 없어요. 원래 페이지에서 결과를 확인한 뒤 이 결재를 반려로 닫아 주세요.',
+          errorEn: 'The last run was cut off and its result is unknown. Check the original page, then close this request by rejecting it.',
+          manualUrl: item.externalUrl || null,
+          approval: item,
+        });
+        return;
+      }
       res.status(409).json({
         ok: false,
         code: 'EXECUTION_IN_PROGRESS',
@@ -2144,9 +2452,7 @@ export function createOfficePlatformRouter(options = {}) {
       });
     } catch (err) {
       item.executionStatus = 'failed';
-      execResult = { ok: false, code: 'EXECUTION_UNEXPECTED_ERROR', error: String(err?.message || 'Execution failed') };
-    } finally {
-      await finalizeApprovalExecutionClaim(approvalId, Boolean(execResult?.ok)).catch(() => {});
+      execResult = { ok: false, outcomeUnknown: true, code: 'EXECUTION_UNEXPECTED_ERROR', error: String(err?.message || 'Execution failed') };
     }
 
     const nowIso = new Date().toISOString();
@@ -2177,11 +2483,24 @@ export function createOfficePlatformRouter(options = {}) {
       broadcastSse(store, 'approval_update', item);
       broadcastSse(store, 'office_event', ev);
       appendAudit(store, 'human-owner', `EXECUTE_${actionType.toUpperCase()}_OK`, item.decisionNote, isPrivate);
-      await persistTenant(tenantId, store);
-      res.json({ ok: true, approval: item, execution: execResult });
+      const saved = await persistTenant(tenantId, store);
+      // Settled only once the result is saved. Otherwise the claim stays: it is never run twice, and a rejection can close it.
+      if (saved) await finalizeApprovalExecutionClaim(approvalId, true, execOwner).catch(() => {});
+      else inFlightApprovalClaims.delete(approvalId);
+      res.json({
+        ok: true,
+        saved,
+        approval: item,
+        execution: saved
+          ? execResult
+          : { ...execResult, summary: `${execResult.summary || '실행 완료'} · 결재 기록은 저장하지 못해 목록에 다시 대기로 보일 수 있어요.` },
+      });
       return;
     }
 
+    // No clear refusal: it may have run. The claim stays, so it is not run again, and a rejection can close it later.
+    if (execResult.outcomeUnknown) inFlightApprovalClaims.delete(approvalId);
+    else await finalizeApprovalExecutionClaim(approvalId, false, execOwner).catch(() => {});
     item.executionStatus = 'failed';
     appendAudit(
       store,
@@ -2208,7 +2527,6 @@ export function createOfficePlatformRouter(options = {}) {
     if (!tenantId) return;
     if (!(await authorizeWrite(req, res, tenantId))) return;
 
-    const store = await getTenantStore(tenantId);
     const packRec = await getStoredPackRecord(tenantId);
     const reqRepo = typeof req.body?.githubRepo === 'string' ? req.body.githubRepo.trim() : '';
     const resolvedRepo =
@@ -2217,7 +2535,7 @@ export function createOfficePlatformRouter(options = {}) {
       (tenantId === 'invtry-hq' ? githubRepo : '');
     const includeCbt = tenantId === 'invtry-hq' && req.body?.includeCbt !== false;
 
-    const candidates = await collectLiveApprovalCandidates({
+    const { candidates, sources } = await collectLiveApprovalCandidates({
       db,
       env,
       fetchImpl,
@@ -2226,51 +2544,95 @@ export function createOfficePlatformRouter(options = {}) {
       includeCbt,
     });
 
-    const existingKeys = new Set(store.approvals.map((a) => a.externalKey).filter(Boolean));
+    // Read after the sources: another instance may have synced while they were being fetched.
+    const store = await getTenantStore(tenantId, { fresh: true });
+    const before = store.approvals.map((a) => ({ ...a }));
     const added = [];
-    for (const c of candidates) {
-      if (c.externalKey && existingKeys.has(c.externalKey)) continue;
-      const nowIso = new Date().toISOString();
-      const item = {
-        id: `apr_${crypto.randomUUID().slice(0, 10)}`,
-        tenantId,
-        agentId: c.agentId || 'exec-aro',
-        sourceApp: c.sourceApp || 'github',
-        actionType: c.actionType || 'standard',
-        externalKey: c.externalKey || null,
-        meta: c.meta || null,
-        title: c.title,
-        summary: c.summary || '',
-        externalUrl: c.externalUrl || null,
-        callbackUrl: null,
-        status: 'pending',
-        executionStatus: null,
-        executionResult: null,
-        createdAtIso: nowIso,
-        decidedAtIso: null,
-        decisionNote: null,
-        // It quotes a tester, or a pull request of a repository that may be private.
-        isPrivate: true,
-      };
-      store.approvals.unshift(item);
-      existingKeys.add(c.externalKey);
-      added.push(item);
-      broadcastSse(store, 'approval_update', item);
+    const closed = [];
+    try {
+      for (const c of candidates) {
+        const priors = c.externalKey ? store.approvals.filter((a) => requestKeyOf(a) === c.externalKey) : [];
+        if (priors.length > 0) {
+          // A PR approval holds for one commit: when the head moved (or was never recorded), close it and ask again.
+          const headSha = c.meta?.headSha;
+          if (!headSha || priors.some((a) => a.executionStatus === 'executed' || (a.meta?.headSha === headSha && !a.closedBySync))) continue;
+          if (priors.every((a) => !a.meta?.headSha && a.status === 'rejected')) continue;
+        }
+        const nowIso = new Date().toISOString();
+        const item = {
+          id: await requestIdFor(tenantId, c, priors),
+          tenantId,
+          agentId: c.agentId || 'exec-aro',
+          sourceApp: c.sourceApp || 'github',
+          actionType: c.actionType || 'standard',
+          externalKey: c.externalKey || null,
+          meta: c.meta || null,
+          title: c.title,
+          summary: c.summary || '',
+          externalUrl: c.externalUrl || null,
+          callbackUrl: null,
+          status: 'pending',
+          executionStatus: null,
+          executionResult: null,
+          createdAtIso: nowIso,
+          decidedAtIso: null,
+          decisionNote: null,
+          // It quotes a tester, or a pull request of a repository that may be private.
+          isPrivate: true,
+        };
+        store.approvals.unshift(item);
+        added.push(item);
+        for (const prior of priors) {
+          if (prior.status !== 'pending') continue;
+          // The claim keeps a decision or merge already under way on the old approval untouched.
+          const owner = await acquireApprovalExecutionClaim(tenantId, prior.id, 'deciding').catch(() => null);
+          if (!owner) continue;
+          prior.status = 'rejected';
+          prior.closedBySync = true;
+          prior.decidedAtIso = nowIso;
+          prior.decisionNote =
+            '검토한 커밋이 PR의 지금 커밋과 같은지 확인되지 않아 닫았습니다. 새 결재에서 다시 검토해 주세요. / Closed: the reviewed commit is not confirmed as the current PR head. Please review the new approval.';
+          closed.push({ prior, owner });
+        }
+      }
+    } catch (err) {
+      for (const { prior, owner } of closed) await finalizeApprovalExecutionClaim(prior.id, false, owner).catch(() => {});
+      store.approvals = before;
+      throw err;
     }
 
     if (store.approvals.length > 40) store.approvals.length = 40;
     if (added.length > 0) {
       appendAudit(store, 'live-sync', 'SYNC_APPROVALS', `실데이터 결재 항목 ${added.length}건 동기화 (${resolvedRepo || tenantId})`, true);
-      await persistTenant(tenantId, store);
+      const saved = await persistTenant(tenantId, store);
+      // Settle the claims only once the closing is saved: a stop in between leaves nothing pending behind a settled claim.
+      for (const { prior, owner } of closed) {
+        await finalizeApprovalExecutionClaim(prior.id, saved, owner).catch(() => {});
+      }
+      if (!saved) {
+        store.approvals = before;
+        res.status(503).json({
+          ok: false,
+          code: 'APPROVALS_NOT_SAVED',
+          error: '읽은 결재를 저장하지 못했어요. 잠시 뒤 다시 동기화해 주세요.',
+          errorEn: 'Could not save the approval requests. Please sync again later.',
+        });
+        return;
+      }
+      // Closed cards first, so that a full list does not drop a card that still waits.
+      for (const { prior } of closed) broadcastSse(store, 'approval_update', prior);
+      for (const item of added.filter((a) => store.approvals.includes(a))) broadcastSse(store, 'approval_update', item);
     }
 
     res.json({
       ok: true,
       tenantId,
+      complete: Object.values(sources).every(count => count !== null),
+      sources,
       addedCount: added.length,
       totalScanned: candidates.length,
       added,
-      approvals: store.approvals.slice(0, 25),
+      approvals: store.approvals,
     });
   });
 
@@ -2303,7 +2665,7 @@ export function createOfficePlatformRouter(options = {}) {
       res.status(result.statusCode || 400).json({ ok: false, error: result.error });
       return;
     }
-    res.json({ ok: true, command: result.command, event: result.event });
+    res.json({ ok: true, command: result.command, event: result.event, recordSaved: result.recordSaved !== false });
   });
 
   // 6. Native Model Context Protocol (MCP) JSON-RPC 2.0 Endpoint (8 Tools)
@@ -2375,7 +2737,7 @@ export function createOfficePlatformRouter(options = {}) {
             content: [
               {
                 type: 'text',
-                text: JSON.stringify({ ok: true, tool: toolName, command: acked.command, eventId: acked.event.id }),
+                text: JSON.stringify({ ok: true, tool: toolName, command: acked.command, eventId: acked.event?.id ?? null }),
               },
             ],
           },
@@ -2485,6 +2847,7 @@ export function createOfficePlatformRouter(options = {}) {
     const ghEvent = String(req.headers['x-github-event'] || req.body?.event || 'push');
     const normalized = mapGithubWebhookToOfficeEvent(ghEvent, req.body || {});
     const result = await ingestOfficeEvent(tenantId, normalized.event, normalized.integration);
+    if (result.status) return res.status(result.status).json({ ok: false, error: result.error });
     res.status(202).json({ ok: true, adapter: 'github', event: result.ev, approval: result.approval });
   });
 
@@ -2499,6 +2862,7 @@ export function createOfficePlatformRouter(options = {}) {
 
     const normalized = mapCloudflareWebhookToOfficeEvent(req.body || {});
     const result = await ingestOfficeEvent(tenantId, normalized.event, normalized.integration);
+    if (result.status) return res.status(result.status).json({ ok: false, error: result.error });
     res.status(202).json({ ok: true, adapter: 'cloudflare', event: result.ev, approval: result.approval });
   });
 
@@ -2513,6 +2877,7 @@ export function createOfficePlatformRouter(options = {}) {
 
     const normalized = mapGcpWebhookToOfficeEvent(req.body || {});
     const result = await ingestOfficeEvent(tenantId, normalized.event, normalized.integration);
+    if (result.status) return res.status(result.status).json({ ok: false, error: result.error });
     res.status(202).json({ ok: true, adapter: 'gcp', event: result.ev, approval: result.approval });
   });
 
@@ -2531,6 +2896,7 @@ export function createOfficePlatformRouter(options = {}) {
       return res.status(202).json({ ok: true, adapter: normalized.integration.id, event: null, approval: null });
     }
     const result = await ingestOfficeEvent(tenantId, normalized.event, normalized.integration);
+    if (result.status) return res.status(result.status).json({ ok: false, error: result.error });
     res.status(202).json({
       ok: true,
       adapter: normalized.integration.id,
@@ -2670,7 +3036,7 @@ export function createOfficePlatformRouter(options = {}) {
     );
 
     if (result.error) {
-      res.status(400).json({ ok: false, error: result.error });
+      res.status(result.status || 400).json({ ok: false, error: result.error });
       return;
     }
 
@@ -2915,10 +3281,11 @@ export function createOfficePlatformRouter(options = {}) {
     lang,
     isChairmanOperator = false,
   }) {
-    const [store, packRec] = await Promise.all([
+    const [shared, packRec] = await Promise.all([
       getTenantStore(tenantId, { fresh: true }),
       getStoredPackRecord(tenantId),
     ]);
+    const { store, send } = holdBroadcasts(shared);
     if (!Array.isArray(store.ainTalkMessages)) store.ainTalkMessages = [];
     const targetAgentId = resolveAinTalkTargetAgent(rawBody, roomId, packRec?.pack);
     const nowMs = Date.now();
@@ -2958,6 +3325,18 @@ export function createOfficePlatformRouter(options = {}) {
     const roomHistory = store.ainTalkMessages.filter((m) => m.roomId === roomId && (isPrivate || !isPrivateTalkMessage(m)));
     const workerStatus = workerAllowed ? await workerCoordinator.getWorkerStatus(tenantId) : { online: false };
     const actorMeta = resolveAgentMeta(packRec?.pack, targetAgentId);
+
+    // The worker reports into a freshly loaded store, so the question must be saved before a job exists.
+    if (workerAllowed && isChairmanOperator && !(await persistTenant(tenantId, store))) {
+      store.ainTalkMessages = store.ainTalkMessages.filter((m) => m !== chairmanMessage);
+      return {
+        ok: false,
+        status: 503,
+        code: 'MESSAGE_NOT_SAVED',
+        error: '메시지를 저장하지 못했어요. 잠시 뒤 다시 보내 주세요.',
+      };
+    }
+    if (workerAllowed && isChairmanOperator) send();
 
     // Track A: Real Dev / Push pipeline via Subscription OAuth Worker (Chairman-only)
     if (intent.kind === 'dev' && workerAllowed && isChairmanOperator) {
@@ -3028,10 +3407,14 @@ export function createOfficePlatformRouter(options = {}) {
       broadcastSse(store, 'office_event', visualEvent);
       broadcastSse(store, 'worker_job_update', { jobId: devJob.id, status: devJob.status, kind: 'dev', agentId: targetAgentId });
       appendAudit(store, `oauth-worker:${targetAgentId}`, 'WORKER_DEV_JOB_QUEUED', `${devJob.id} (${assignedEngine})`, isPrivate);
-      await persistTenant(tenantId, store);
+      // The job itself exists either way; only its line in the room may be missing.
+      const recordSaved = await persistTenant(tenantId, store);
+      if (recordSaved) send();
+      else await forgetUnsaved(tenantId);
 
       return {
         ok: true,
+        recordSaved,
         modelUsed: assignedEngine,
         executionMode: workerStatus.online ? 'subscription-oauth-dev' : 'subscription-oauth-dev-queued',
         aiPowered: true,
@@ -3071,10 +3454,10 @@ export function createOfficePlatformRouter(options = {}) {
         },
         nowMs,
       });
-      broadcastSse(store, 'worker_job_update', { jobId: chatJob.id, status: 'pending', kind: chatJob.kind, agentId: targetAgentId });
+      broadcastSse(shared, 'worker_job_update', { jobId: chatJob.id, status: 'pending', kind: chatJob.kind, agentId: targetAgentId });
 
       const buildSettledWorkerResponse = async (jobSnap) => {
-        const latestStore = await getTenantStore(tenantId, { fresh: true });
+        const { store: latestStore, send: sendLatest } = holdBroadcasts(await getTenantStore(tenantId, { fresh: true }));
         if (jobSnap.status === 'completed' && jobSnap.result?.replyKo) {
           const replyMs = Date.now();
           const engineUsed = sanitizeText(String(jobSnap.result.engineUsed || assignedEngine), 64);
@@ -3106,9 +3489,11 @@ export function createOfficePlatformRouter(options = {}) {
             thought: `AIN Talk(${roomId}) 구독 OAuth 응답`,
             speech: '',
           });
-          await persistTenant(tenantId, latestStore);
+          const recordSaved = await persistTenant(tenantId, latestStore);
+          if (recordSaved) sendLatest();
           return {
             ok: true,
+            recordSaved,
             modelUsed: engineUsed,
             executionMode: 'subscription-oauth-cli',
             aiPowered: true,
@@ -3153,9 +3538,11 @@ export function createOfficePlatformRouter(options = {}) {
               createdAtMs: replyMs,
               createdAt: new Date(replyMs).toISOString(),
             });
-          await persistTenant(tenantId, latestStore);
+          const recordSaved = await persistTenant(tenantId, latestStore);
+          if (recordSaved) sendLatest();
           return {
             ok: true,
+            recordSaved,
             modelUsed: engineUsed,
             executionMode: 'subscription-oauth-failed',
             aiPowered: false,
@@ -3185,9 +3572,11 @@ export function createOfficePlatformRouter(options = {}) {
             createdAtMs: replyMs,
             createdAt: new Date(replyMs).toISOString(),
           });
-          await persistTenant(tenantId, latestStore);
+          const recordSaved = await persistTenant(tenantId, latestStore);
+          if (recordSaved) sendLatest();
           return {
             ok: true,
+            recordSaved,
             modelUsed: assignedEngine,
             executionMode: 'subscription-oauth-async',
             aiPowered: true,
@@ -3234,7 +3623,8 @@ export function createOfficePlatformRouter(options = {}) {
     });
 
     if (!aiReply.ok) {
-      await persistTenant(tenantId, store);
+      if (await persistTenant(tenantId, store)) send();
+      else await forgetUnsaved(tenantId);
       return {
         ok: false,
         status: aiReply.code === 'BRAIN_RATE_LIMITED' ? 429 : aiReply.code === 'GEMINI_API_KEY_MISSING' ? 503 : 502,
@@ -3340,7 +3730,18 @@ export function createOfficePlatformRouter(options = {}) {
     });
 
     appendAudit(store, `ain-talk:${targetAgentId}`, 'AIN_TALK_REPLY', `[${aiReply.modelId}] ${roomId} · ${directive.moveAction}`, isPrivate);
-    await persistTenant(tenantId, store, queuedCmd);
+    if (!(await persistTenant(tenantId, store, queuedCmd))) {
+      store.ainTalkMessages = store.ainTalkMessages.filter((m) => m !== execReplyMessage);
+      if (queuedCmd) store.commands = store.commands.filter((c) => c !== queuedCmd);
+      await forgetUnsaved(tenantId);
+      return {
+        ok: false,
+        status: 503,
+        code: 'REPLY_NOT_SAVED',
+        error: '답을 저장하지 못했어요. 대화를 새로 고쳐 확인한 뒤 다시 보내 주세요.',
+      };
+    }
+    send();
 
     return {
       ok: true,
@@ -3528,7 +3929,9 @@ export function createOfficePlatformRouter(options = {}) {
       getTenantStore(tenantId, { fresh: true }),
     ]);
     // Open PRs are already on the board from GitHub itself; the inbox keeps its own copies after a merge.
-    const pending = store.approvals.filter((a) => a.status === 'pending' && !String(a.externalKey || '').startsWith('gh-pr:'));
+    const pending = store.approvals.filter(
+      (a) => a.status === 'pending' && !(a.sourceApp === 'github' && String(a.externalKey || '').startsWith('gh-pr:'))
+    );
     res.json({
       ok: true,
       generatedAtIso: new Date().toISOString(),
@@ -3662,7 +4065,7 @@ export function createOfficePlatformRouter(options = {}) {
     if (job.workerId) {
       await workerCoordinator.renewJobLease(tenantId, job.id, job.workerId).catch(() => {});
     }
-    const store = await getTenantStore(tenantId, { fresh: true });
+    const { store, send } = holdBroadcasts(await getTenantStore(tenantId, { fresh: true }));
     const packRec = await getStoredPackRecord(tenantId);
     const agentId = sanitizeText(String(req.body?.agentId || job.agentId), 48);
     const stepLabel = sanitizeText(String(req.body?.stepLabel || '진행 중'), 80);
@@ -3708,7 +4111,6 @@ export function createOfficePlatformRouter(options = {}) {
     };
     store.events.unshift(ev);
     if (store.events.length > 60) store.events.length = 60;
-    broadcastSse(store, 'office_event', ev);
 
     const rawActivityAction = String(req.body?.activityAction || 'VM_SESSION')
       .trim()
@@ -3740,7 +4142,13 @@ export function createOfficePlatformRouter(options = {}) {
       modelId: activityModelId,
       isPrivate,
     });
-    await persistTenant(tenantId, store);
+    if (!(await persistTenant(tenantId, store))) {
+      await forgetUnsaved(tenantId);
+      res.status(503).json({ ok: false, code: 'PROGRESS_NOT_SAVED', error: '진행 상황을 저장하지 못했어요. 다시 보내 주세요.' });
+      return;
+    }
+    broadcastSse(store, 'office_event', ev);
+    send();
 
     res.json({ ok: true, jobId: job.id, message, event: ev, activity });
   });
@@ -3752,10 +4160,11 @@ export function createOfficePlatformRouter(options = {}) {
     if (!authorizeWorker(req, res, tenantId)) return;
     const jobId = sanitizeText(String(req.params.jobId || ''), 64);
     const workerId = sanitizeText(String(req.body?.workerId || 'worker-default'), 48);
-    const status = req.body?.status === 'failed' ? 'failed' : 'completed';
-    const rawResult = req.body?.result && typeof req.body.result === 'object' ? req.body.result : {};
+    let status = req.body?.status === 'failed' ? 'failed' : 'completed';
+    let rawResult = req.body?.result && typeof req.body.result === 'object' ? { ...req.body.result } : {};
+    delete rawResult.recordedAtMs; // Only the server sets this mark.
     // Load tenant store BEFORE marking job complete so transient DB reload failures leave job retryable
-    const store = await getTenantStore(tenantId, { fresh: true });
+    const { store, send } = holdBroadcasts(await getTenantStore(tenantId, { fresh: true }));
     const completion = await workerCoordinator.completeJob(tenantId, jobId, workerId, { status, result: rawResult });
     if (!completion.ok) {
       res.status(completion.statusCode || 400).json(completion);
@@ -3763,6 +4172,11 @@ export function createOfficePlatformRouter(options = {}) {
     }
 
     const job = completion.job;
+    if (completion.idempotent) {
+      // The first report counts, not what a repeated one says.
+      status = job.status;
+      rawResult = job.result && typeof job.result === 'object' ? job.result : {};
+    }
     const packRec = await getStoredPackRecord(tenantId);
     const replyAgentId = sanitizeText(String(rawResult.agentId || job.agentId), 48);
     const actorMeta = resolveAgentMeta(packRec?.pack, replyAgentId);
@@ -3775,7 +4189,10 @@ export function createOfficePlatformRouter(options = {}) {
     const alreadyPosted = (store.ainTalkMessages || []).some(
       (m) => m.workerJobId === job.id && m.workerPhase === 'completed'
     );
-    if (!completion.idempotent && !alreadyPosted && rawResult.replyKo) {
+    // A repeated report writes again what the first one could not save. Every line it writes has an id made from
+    // the job, so two reports at the same moment leave one of each.
+    const isNew = !completion.idempotent || (status !== 'cancelled' && !job.result?.recordedAtMs);
+    if (isNew && !alreadyPosted && rawResult.replyKo) {
       postedMessage = appendAinTalkMessage(store, {
         roomId: job.roomId,
         senderId: replyAgentId,
@@ -3794,7 +4211,7 @@ export function createOfficePlatformRouter(options = {}) {
     }
 
     // If sensitive files blocked auto-merge, worker requests a Chairman 1-click approval card (SoD: worker cannot execute it)
-    if (!completion.idempotent && rawResult.approvalRequest && typeof rawResult.approvalRequest === 'object') {
+    if (isNew && rawResult.approvalRequest && typeof rawResult.approvalRequest === 'object') {
       const reqApr = rawResult.approvalRequest;
       const prUrl =
         typeof reqApr.externalUrl === 'string' && /^https?:\/\//i.test(reqApr.externalUrl.trim())
@@ -3806,12 +4223,12 @@ export function createOfficePlatformRouter(options = {}) {
           ? reqApr.headSha.trim().toLowerCase()
           : undefined;
       approval = {
-        id: `apr_${crypto.randomUUID().slice(0, 10)}`,
+        id: `apr_${job.id}`,
         tenantId,
         agentId: replyAgentId,
         sourceApp: 'oauth-worker',
         actionType: reqApr.actionType === 'github_merge' ? 'github_merge' : 'standard',
-        externalKey: reqApr.pullNumber ? `pr:${Number(reqApr.pullNumber)}` : null,
+        externalKey: reqApr.pullNumber ? `gh-pr:${pinnedRepo}#${Number(reqApr.pullNumber)}` : null,
         meta: {
           repo: pinnedRepo,
           pullNumber: Number(reqApr.pullNumber || 0) || undefined,
@@ -3819,6 +4236,7 @@ export function createOfficePlatformRouter(options = {}) {
           headSha,
           sensitiveFiles: Array.isArray(reqApr.sensitiveFiles) ? reqApr.sensitiveFiles.slice(0, 20) : [],
           aroVerdict: sanitizeText(String(reqApr.aroVerdict || ''), 32) || undefined,
+          workerJobId: job.id,
         },
         title: sanitizeText(String(reqApr.title || `PR #${reqApr.pullNumber || ''} 머지 승인 요청`), 140),
         summary: sanitizeText(String(reqApr.summary || '민감 경로 변경이 포함되어 의장님 1-클릭 승인이 필요합니다.'), 240),
@@ -3832,18 +4250,31 @@ export function createOfficePlatformRouter(options = {}) {
         decisionNote: null,
         isPrivate,
       };
-      store.approvals.unshift(approval);
-      if (store.approvals.length > 40) store.approvals.length = 40;
-      broadcastSse(store, 'approval_update', approval);
+      // A sync may already have asked about this commit: one waiting card is enough.
+      const waiting = store.approvals.find(
+        (a) =>
+          a.meta?.workerJobId === job.id ||
+          (a.status === 'pending' && headSha && a.meta?.headSha === headSha && requestKeyOf(a) === approval.externalKey)
+      );
+      if (waiting) {
+        approval = waiting;
+      } else {
+        if (approval.externalKey) {
+          const priors = store.approvals.filter((a) => requestKeyOf(a) === approval.externalKey);
+          approval.id = await requestIdFor(tenantId, approval, priors);
+        }
+        store.approvals.unshift(approval);
+        if (store.approvals.length > 40) store.approvals.length = 40;
+      }
     }
 
-    if (!completion.idempotent) {
+    if (isNew) {
       const doneModelId = sanitizeText(String(rawResult.engineUsed || job.assignedEngine || ''), 48) || null;
       const safeDoneTitle = isPrivate
         ? `비공개 VM 세션 ${status === 'failed' ? '중단' : '완료'} (${job.id})`
         : sanitizeText(String(rawResult.headlineKo || `구독 OAuth 작업 완료 (${job.id})`), 140);
       const doneEv = {
-        id: `evt_wdone_${crypto.randomUUID().slice(0, 8)}`,
+        id: `evt_wdone_${job.id}`,
         tenantId,
         agentId: replyAgentId,
         action: status === 'failed' ? 'ALERT' : approval ? 'APPROVAL_REQUEST' : 'COMPLETE',
@@ -3857,10 +4288,10 @@ export function createOfficePlatformRouter(options = {}) {
         timestampIso: new Date(nowMs).toISOString(),
         isPrivate,
       };
-      store.events.unshift(doneEv);
+      store.events = [doneEv, ...store.events.filter((e) => e.id !== doneEv.id)];
       if (store.events.length > 60) store.events.length = 60;
-      broadcastSse(store, 'office_event', doneEv);
       recordActivity(store, {
+        id: `act_${job.id}`,
         agentId: replyAgentId,
         agentName: profile?.nickname || actorMeta.name,
         role: profile?.role || actorMeta.role,
@@ -3875,16 +4306,37 @@ export function createOfficePlatformRouter(options = {}) {
         modelId: doneModelId,
         isPrivate,
       });
-      broadcastSse(store, 'worker_job_update', { jobId: job.id, status: job.status, kind: job.kind, agentId: replyAgentId });
       appendAudit(
         store,
         `oauth-worker:${replyAgentId}`,
         status === 'failed' ? 'WORKER_JOB_FAILED' : 'WORKER_JOB_COMPLETED',
         `${job.id} · ${sanitizeText(String(rawResult.engineUsed || job.assignedEngine), 48)}`,
-        isPrivate
+        isPrivate,
+        `aud_${job.id}`
       );
-      await persistTenant(tenantId, store);
-      await syncCommandFromWorkerJob(tenantId, job, status).catch(() => null);
+      if (!(await persistTenant(tenantId, store))) {
+        await forgetUnsaved(tenantId);
+        res.status(503).json({ ok: false, code: 'WORKER_RESULT_NOT_SAVED', error: '작업 결과를 저장하지 못했어요. 다시 보내 주세요.' });
+        return;
+      }
+      if (approval) broadcastSse(store, 'approval_update', approval);
+      broadcastSse(store, 'office_event', doneEv);
+      broadcastSse(store, 'worker_job_update', { jobId: job.id, status: job.status, kind: job.kind, agentId: replyAgentId });
+      send();
+      try {
+        await workerCoordinator.markResultRecorded(tenantId, job.id);
+      } catch {
+        // Asked for again at once: the same lines get the same ids, and the mark is tried again.
+        res.status(503).json({ ok: false, code: 'WORKER_RESULT_NOT_SAVED', error: '작업 결과를 저장하지 못했어요. 다시 보내 주세요.' });
+        return;
+      }
+    }
+    // Also on a repeated report: the first one may have finished the job but not the command.
+    try {
+      if (status !== 'cancelled') await syncCommandFromWorkerJob(tenantId, job, status);
+    } catch {
+      res.status(503).json({ ok: false, code: 'COMMAND_PROGRESS_NOT_SAVED', error: '작업 결과를 지시에 저장하지 못했어요. 다시 보내 주세요.' });
+      return;
     }
 
     res.json({

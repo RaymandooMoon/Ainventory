@@ -37,6 +37,7 @@ import {
   resolveOfficialSnapshotForUser,
 } from '../officialAcquisitionService.js';
 import { validateAndInspectReceipt } from '../possessionAntiSpoofService.js';
+import { AI_CONSENT_REQUIRED_CODE } from '../aiProcessingConsent.js';
 import { areUploadsUsableInCloset } from '../uploadAccess.js';
 import {
   computeBufferSha256,
@@ -428,6 +429,7 @@ export function registerGarmentCrudRoutes(router, deps) {
     let savedReceiptUrl = null;
     let receiptVerifiedAt = null;
     let receiptCheck = null;
+    let receiptConsentMissing = false;
     let receiptMeta = {};
     let receiptExtractedStore = '';
     let receiptExtractedDate = '';
@@ -605,6 +607,8 @@ export function registerGarmentCrudRoutes(router, deps) {
           receiptImageData: rawReceiptData,
           purchaseStore: purchase_store,
           purchaseDate: purchase_date,
+          db,
+          userId: req.user?.id,
         });
         if (!receiptOutcome.ok) {
           return res.status(receiptOutcome.status || 400).json(receiptOutcome);
@@ -625,6 +629,7 @@ export function registerGarmentCrudRoutes(router, deps) {
         receiptCheck = receiptVerified ? 'checked' : 'not_checked';
         receiptVerifiedAt = receiptVerified ? new Date().toISOString() : null;
         receiptMeta = receiptOutcome.meta || {};
+        receiptConsentMissing = receiptMeta.inspectionMode === 'consent_missing';
         receiptExtractedStore = receiptOutcome.purchaseStore || '';
         receiptExtractedDate = receiptOutcome.purchaseDate || '';
         if (receiptVerified) {
@@ -861,6 +866,12 @@ export function registerGarmentCrudRoutes(router, deps) {
             rarity: initialGrade,
             xpAwards: [],
             ...(receiptCheck ? { receiptCheck } : {}),
+            ...(receiptConsentMissing
+              ? {
+                  inspectionMode: 'consent_missing',
+                  aiSkippedReason: AI_CONSENT_REQUIRED_CODE,
+                }
+              : {}),
           };
 
           if (idempotencyCtx) {

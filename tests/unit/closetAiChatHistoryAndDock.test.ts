@@ -327,6 +327,7 @@ describe('[UPM-AI-01] Closet AI Chat History Store & Bottom Dock AI Trigger', ()
         streamingA2ui = typeof val === 'function' ? (val as (prev: unknown[]) => unknown[])(streamingA2ui) : (val as unknown[]);
       },
       setExhaustedError: () => {},
+      setConsentNotice: () => {},
       setHistoryError: () => {},
       setDraft: () => {},
       setMessages: () => {},
@@ -336,6 +337,10 @@ describe('[UPM-AI-01] Closet AI Chat History Store & Bottom Dock AI Trigger', ()
       onClose: () => {
         closedCount += 1;
       },
+      clearAiConsentDeclineCooldown: () => {},
+      isAiConsentRequiredError: () => false,
+      getClosetAiConsentNotice: () => '',
+      formatExcludedGarmentsNote: () => '',
       triggerHaptic: () => {},
       tx: (_lang: string, ko: string) => ko,
       upsertCachedSessionMessages: (state: unknown) => state,

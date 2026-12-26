@@ -79,6 +79,18 @@ describe('[UPM-CLOSET-07] [UPM-CLOSET-08] Phase 1 API Integration: Proof of Phys
     };
   }
 
+  async function grantAiConsent(token: string): Promise<void> {
+    const res = await fetch(`${baseUrl}/api/auth/ai-consent`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ granted: true }),
+    });
+    assert.equal(res.status, 200);
+  }
+
   before(async () => {
     const app = express();
     app.use(express.json({ limit: '5mb' }));
@@ -99,6 +111,7 @@ describe('[UPM-CLOSET-07] [UPM-CLOSET-08] Phase 1 API Integration: Proof of Phys
 
   it('[UPM-CLOSET-07] blocks gallery uploads on POST /api/garments and rejects virtual cameras / static frames in capture-proof', async () => {
     const user = await registerUser('guard1@example.com', 'Guard One');
+    await grantAiConsent(user.token);
 
     // 1. Direct gallery upload attempt is blocked with 403
     const galleryRes = await fetch(`${baseUrl}/api/garments`, {
@@ -153,6 +166,7 @@ describe('[UPM-CLOSET-07] [UPM-CLOSET-08] Phase 1 API Integration: Proof of Phys
 
   it('[UPM-CLOSET-07] completes live-camera possession proof -> upgrades garment to Magic -> blocks single-use token replay', async () => {
     const user = await registerUser('collector@example.com', 'Collector');
+    await grantAiConsent(user.token);
 
     // Create a legacy / official-image garment first (unverified -> Normal + Unidentified for luxury brand)
     const createRes = await fetch(`${baseUrl}/api/garments`, {
@@ -459,6 +473,7 @@ describe('[UPM-CLOSET-07] [UPM-CLOSET-08] Phase 1 API Integration: Proof of Phys
 
   it('[UPM-CLOSET-07] rejects static motionTelemetry anti-spoofing attempts and erases Phase 1-3 tables on DELETE /api/auth/account', async () => {
     const user = await registerUser('pipa-antispoof@example.com', 'PIPA Erasure User');
+    await grantAiConsent(user.token);
 
     // 1. Static motionTelemetry (pixelDelta=0, gyroDelta=0) is rejected by antiSpoofChecker with 422
     const sessRes = await fetch(`${baseUrl}/api/capture-proof/sessions`, {
