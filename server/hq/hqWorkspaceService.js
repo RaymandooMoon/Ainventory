@@ -47,7 +47,7 @@ function toWorkspace(row) {
   };
 }
 
-function toEntitlements(row) {
+export function toEntitlements(row) {
   return {
     plan: String(row.plan),
     maxAgents: Number(row.max_agents),
@@ -102,6 +102,36 @@ export async function lockHqWorkspace(tx, workspaceId) {
   return entRow;
 }
 
+async function insertWorkspaceInTx(tx, userId, input, now, auditActor) {
+  const templateId = HQ_TEMPLATES.includes(input.templateId) ? input.templateId : 'home-office';
+  const id = `ws_${crypto.randomUUID()}`;
+  const at = now.toISOString();
+  const ent = defaultEntitlementsForPlan('beta_free');
+  const owned = await tx.prepare('SELECT COUNT(*) AS n FROM hq_workspaces WHERE owner_user_id = ?').get(userId);
+  if (Number(owned?.n || 0) >= HQ_MAX_OWNED_WORKSPACES) throw new HqError('HQ_WORKSPACE_LIMIT', 403);
+  await tx
+    .prepare('INSERT INTO hq_workspaces (id, name, template_id, plan, region, owner_user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id, cleanName(input.name, 'My HQ'), templateId, ent.plan, 'asia-northeast3', userId, at);
+  await tx
+    .prepare('INSERT INTO hq_members (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)')
+    .run(id, userId, 'owner', at);
+  await tx
+    .prepare(
+      `INSERT INTO hq_entitlements (workspace_id, plan, max_agents, appearance_change, appearance_rechoose_remaining,
+       gemini_brief_daily, retention_days, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(id, ent.plan, ent.maxAgents, ent.appearanceChange ? 1 : 0, ent.appearanceRechooseRemaining, ent.geminiBriefDaily, ent.retentionDays, at);
+  if (auditActor) {
+    await appendHqAudit(
+      tx,
+      { workspaceId: id, actor: auditActor, action: 'workspace.create', meta: { templateId } },
+      now,
+      { ensureSchema: false }
+    );
+  }
+  return id;
+}
+
 /**
  * @param {any} db
  * @param {string} userId
@@ -111,37 +141,38 @@ export async function lockHqWorkspace(tx, workspaceId) {
  */
 export async function createWorkspace(db, userId, input = {}, now = new Date(), { auditActor = null } = {}) {
   await ensureHqSchema(db);
-  const templateId = HQ_TEMPLATES.includes(input.templateId) ? input.templateId : 'home-office';
-  const id = `ws_${crypto.randomUUID()}`;
-  const at = now.toISOString();
-  const ent = defaultEntitlementsForPlan('beta_free');
   // Count and insert share one transaction; on Postgres the user row lock serializes parallel creates.
-  await db.transaction(async (tx) => {
+  const id = await db.transaction(async (tx) => {
     const lockSuffix = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
     const user = await tx.prepare(`SELECT id FROM hq_users WHERE id = ? AND deleted_at IS NULL${lockSuffix}`).get(userId);
     if (!user) throw new HqError('HQ_AUTH_REQUIRED', 401);
-    const owned = await tx.prepare('SELECT COUNT(*) AS n FROM hq_workspaces WHERE owner_user_id = ?').get(userId);
-    if (Number(owned?.n || 0) >= HQ_MAX_OWNED_WORKSPACES) throw new HqError('HQ_WORKSPACE_LIMIT', 403);
-    await tx
-      .prepare('INSERT INTO hq_workspaces (id, name, template_id, plan, region, owner_user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(id, cleanName(input.name, 'My HQ'), templateId, ent.plan, 'asia-northeast3', userId, at);
-    await tx
-      .prepare('INSERT INTO hq_members (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)')
-      .run(id, userId, 'owner', at);
-    await tx
+    return insertWorkspaceInTx(tx, userId, input, now, auditActor);
+  });
+  return getWorkspaceForMember(db, userId, id);
+}
+
+/**
+ * Returns the user's earliest workspace, creating `My HQ` once if they belong
+ * to none. Locking `hq_users` serializes concurrent first logins on PostgreSQL.
+ * @param {any} db
+ * @param {string} userId
+ * @param {Record<string, any>} [input]
+ * @param {Date} [now]
+ */
+export async function ensureDefaultWorkspace(db, userId, input = { name: 'My HQ' }, now = new Date()) {
+  await ensureHqSchema(db);
+  const id = await db.transaction(async (tx) => {
+    const lockSuffix = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
+    const user = await tx.prepare(`SELECT id FROM hq_users WHERE id = ? AND deleted_at IS NULL${lockSuffix}`).get(userId);
+    if (!user) throw new HqError('HQ_AUTH_REQUIRED', 401);
+    const existing = await tx
       .prepare(
-        `INSERT INTO hq_entitlements (workspace_id, plan, max_agents, appearance_change, appearance_rechoose_remaining,
-         gemini_brief_daily, retention_days, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        `SELECT w.id FROM hq_workspaces w JOIN hq_members m ON m.workspace_id = w.id
+         WHERE m.user_id = ? ORDER BY w.created_at ASC, w.id ASC LIMIT 1`
       )
-      .run(id, ent.plan, ent.maxAgents, ent.appearanceChange ? 1 : 0, ent.appearanceRechooseRemaining, ent.geminiBriefDaily, ent.retentionDays, at);
-    if (auditActor) {
-      await appendHqAudit(
-        tx,
-        { workspaceId: id, actor: auditActor, action: 'workspace.create', meta: { templateId } },
-        now,
-        { ensureSchema: false }
-      );
-    }
+      .get(userId);
+    if (existing) return String(existing.id);
+    return insertWorkspaceInTx(tx, userId, input, now, null);
   });
   return getWorkspaceForMember(db, userId, id);
 }

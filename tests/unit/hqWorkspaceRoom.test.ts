@@ -478,3 +478,18 @@ test('[UPM-HQ-03] signing and verification both reject a malformed session tag',
   const signature = createHmac('sha256', KEY).update('hq.ticket.v1:' + body).digest('base64url');
   assert.equal((await connect(setup().env, body + '.' + signature)).status, 401);
 });
+
+test('[UPM-HQ-03] user-wide revoke blocks pre-issued unused tickets with or without a session tag', async () => {
+  const { env, servers } = setup();
+  const plainTicket = await signHqRealtimeTicket(KEY, { workspaceId: 'ws1', userId: 'u_deleted', role: 'member' });
+  const taggedTicket = await signHqRealtimeTicket(KEY, { workspaceId: 'ws1', userId: 'u_deleted', role: 'member', sessionTag: 'c'.repeat(32) });
+  await signed(env, 'ws1', { userId: 'u_deleted' }, { scope: 'revoke' });
+  for (const ticket of [plainTicket, taggedTicket]) {
+    const denied = await connect(env, ticket);
+    assert.equal(denied.status, 401);
+    assert.deepEqual(await denied.json(), { error: 'SESSION_REVOKED' });
+  }
+  assert.equal(servers.length, 0);
+  const other = await connect(env, await signHqRealtimeTicket(KEY, { workspaceId: 'ws1', userId: 'u_other', role: 'owner' }));
+  assert.equal(other.headers.get('x-test-upgrade'), '1');
+});
