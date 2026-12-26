@@ -161,7 +161,7 @@ export function DemoPage({ initialLang }: { initialLang?: HqLang }) {
   const sourceMeta = HQ_AGENT_SYMBOLS.source[event.source.kind];
   const timeText = formatDemoTime(event.at);
   const stepTitle = t.stepTitles[record.key];
-  const stateAria = `${stateMeta.label[lang]} — ${stepTitle}`;
+  const stateAria = record.key === 'done' ? stepTitle : `${stateMeta.label[lang]} — ${stepTitle}`;
   const sourceAria = `${event.source.name} (${sourceMeta.label[lang]})`;
 
   useEffect(() => {
@@ -227,7 +227,7 @@ export function DemoPage({ initialLang }: { initialLang?: HqLang }) {
         <p className="hq-demo-banner" data-testid="hq-demo-banner">
           <SourceShapeSvg kind="staged" size={18} />
           <UiIcon kind="flask" size={18} />
-          <span className="hq-demo-word">{t.banner}</span>
+          <span>{symbolsOnly ? t.shortBanner : t.banner}</span>
         </p>
         <span className="hq-demo-counter" data-testid="hq-demo-counter">
           {step}/{DEMO_STEP_COUNT}
@@ -260,7 +260,7 @@ export function DemoPage({ initialLang }: { initialLang?: HqLang }) {
               }
               const preview = resolveDemoStep(num, num === 5 ? decision : 'pending', lang);
               const cls = num === step ? 'is-current' : 'is-past';
-              const label = `${num}/${DEMO_STEP_COUNT} ${HQ_AGENT_SYMBOLS.state[preview.event.state].label[lang]}`;
+              const label = `${num}/${DEMO_STEP_COUNT} ${preview.key === 'done' ? t.stepTitles.done : HQ_AGENT_SYMBOLS.state[preview.event.state].label[lang]}`;
               return (
                 <li key={num} className={cls} aria-current={num === step ? 'step' : undefined}>
                   <StateShapeSvg state={preview.event.state} size={18} label={label} />

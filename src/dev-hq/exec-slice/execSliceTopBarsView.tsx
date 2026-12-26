@@ -28,7 +28,8 @@ export function renderPublicTopBar(
   const hasMeasured = liveOpsTasks.activeTasks.some((t) => t.evidence === 'measured');
   const hasSelfReported = liveOpsTasks.activeTasks.some((t) => t.evidence === 'self_reported');
   const pillSource = hasMeasured ? 'measured' : hasSelfReported ? 'self_reported' : 'staged';
-  const mooncrewIsLive =
+  const hasOwnTeam = mooncrew.office?.kind === 'ready' && mooncrew.office.agents.length > 0;
+  const hasRecentReport =
     mooncrew.office?.kind === 'ready' && hasRecentMooncrewSignal(mooncrew.office.agents, nowMs);
   const pillCutout = isNoir ? '#0E0F12' : '#FFFFFF';
   return (
@@ -86,12 +87,14 @@ export function renderPublicTopBar(
               }}
             >
               {mooncrewMode ? (
-                mooncrewIsLive ? (
-                  '● LIVE · 내 AI 동료들'
+                hasRecentReport ? (
+                  v.locale === 'en' ? 'Recent report · My AI team' : '최근 보고 있음 · 내 AI 동료들'
+                ) : hasOwnTeam ? (
+                  v.locale === 'en' ? 'No recent report · My AI team' : '최근 보고 없음 · 내 AI 동료들'
                 ) : (
                   <>
                     <SourceShapeSvg kind="staged" size={11} cutoutColor={pillCutout} />
-                    <span>연출 · 내 AI 동료들</span>
+                    <span>{v.locale === 'en' ? 'Staged · My AI team' : '연출 · 내 AI 동료들'}</span>
                   </>
                 )
               ) : (
@@ -133,6 +136,10 @@ export function renderControlBar(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
   const { ctrlRef, pack, activePackKey, activeRoomId, liveWeatherBadge, curtainsClosed, lightsMode, preset, rightDrawer, setRightDrawer, hudHidden, integrationsRead, setHudHidden, ainTalkOpen, setAinTalkOpen, setCastingStudioOpen, chairmanAuthenticated, publicViewMode, setPublicViewMode, notificationsEnabled, setSelected, snapshot, bridgeConnected, officeStateRead, approvals, activeSkin, toggleRightDrawer, handleToggleNotifications, isNoir, activePresets, execCount, boardroomCount, handleSwitchRoom, handlePreset, handleToggleCurtains, handleCycleLights, handleSwitchWhiteLabelPack, hourDisplay, integrationChecks, boardCopy } = v;
+  const monitorReady = v.showsDevBoard
+    ? v.devBoard.status === 'ready'
+    : !!v.projectSnapshot && v.projectSnapshot.linked !== false;
+  const monitorColor = monitorReady ? (isNoir ? '#86EFAC' : '#166534') : (isNoir ? '#D4D4D8' : '#3F3F46');
   const inboxCount = resolveReadCount(officeStateRead, countRealPending(approvals));
   const inboxHasPending = (officeStateRead === 'read' || officeStateRead === 'stale') && countRealPending(approvals) > 0;
   const integrationText =
@@ -297,7 +304,7 @@ export function renderControlBar(
                     ? '● 자동문 열림'
                     : activeRoomId === 'boardroom-suite' && snapshot?.boardroomOledActive
                       ? '● OLED 워룸 가동'
-                      : `${bridgeConnected ? '● LIVE ' : ''}${hourDisplay} · ${liveWeatherBadge}`}
+                      : `${bridgeConnected ? (v.locale === 'en' ? '● Connected ' : '● 연결됨 ') : ''}${hourDisplay} · ${liveWeatherBadge}`}
                 </span>
                 <span className="exec-slice-label-mobile">
                   {snapshot?.doorOpen
@@ -528,7 +535,7 @@ export function renderControlBar(
                   whiteSpace: 'nowrap',
                 }}
               >
-                30초 연동 · 공유
+                {v.locale === 'en' ? 'Setup · Share' : '설정 · 공유'}
               </button>
 
               <button
@@ -569,16 +576,16 @@ export function renderControlBar(
                 style={{
                   padding: '3.5px 8.5px',
                   borderRadius: 999,
-                  border: rightDrawer === 'monitor' ? '1px solid #4ADE80' : '1px solid rgba(74, 222, 128, 0.35)',
-                  background: rightDrawer === 'monitor' ? '#4ADE80' : 'transparent',
-                  color: rightDrawer === 'monitor' ? '#0E0F12' : isNoir ? '#86EFAC' : '#166534',
+                  border: `1px solid ${monitorColor}`,
+                  background: rightDrawer === 'monitor' ? monitorColor : 'transparent',
+                  color: rightDrawer === 'monitor' ? (isNoir ? '#0E0F12' : '#FFFFFF') : monitorColor,
                   fontSize: 10.5,
                   fontWeight: 600,
                   cursor: 'pointer',
                   whiteSpace: 'nowrap',
                 }}
               >
-                ● 실시간 모니터
+                {v.locale === 'en' ? 'Monitor' : '모니터'}
               </button>
 
               <button

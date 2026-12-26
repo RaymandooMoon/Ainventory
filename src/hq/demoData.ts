@@ -31,6 +31,7 @@ function buildDemoUnknownLabels(
 
 export interface DemoCopy {
   readonly banner: string;
+  readonly shortBanner: string;
   readonly wordlessToggle: string;
   readonly wordlessActive: string;
   readonly prev: string;
@@ -63,8 +64,9 @@ export interface DemoCopy {
 
 export const DEMO_COPY: Readonly<Record<HqLang, DemoCopy>> = Object.freeze({
   en: Object.freeze({
+    shortBanner: 'Demo',
     banner: 'Demo · made-up data',
-    wordlessToggle: 'View without words',
+    wordlessToggle: 'Show icons',
     wordlessActive: 'Showing symbols and numbers',
     prev: 'Previous',
     next: 'Next',
@@ -87,7 +89,7 @@ export const DEMO_COPY: Readonly<Record<HqLang, DemoCopy>> = Object.freeze({
       retrying: 'Retrying (demo)',
       approval: 'Waiting for approval',
       pending: 'Waiting for a choice',
-      done: 'Done',
+      done: 'Approved in the demo',
       declined: 'Stopped (declined)',
     }),
     actionSentences: Object.freeze({
@@ -124,8 +126,9 @@ export const DEMO_COPY: Readonly<Record<HqLang, DemoCopy>> = Object.freeze({
     actionAria: 'Available action',
   }),
   ko: Object.freeze({
+    shortBanner: '시연',
     banner: '시연 · 가짜 자료',
-    wordlessToggle: '글자 없이 보기',
+    wordlessToggle: '기호로 보기',
     wordlessActive: '기호와 숫자 표시 중',
     prev: '이전',
     next: '다음',
@@ -148,7 +151,7 @@ export const DEMO_COPY: Readonly<Record<HqLang, DemoCopy>> = Object.freeze({
       retrying: '다시 시도함 (시연)',
       approval: '승인 대기',
       pending: '선택 대기',
-      done: '끝남',
+      done: '시연에서 승인함',
       declined: '거절되어 멈춤',
     }),
     actionSentences: Object.freeze({

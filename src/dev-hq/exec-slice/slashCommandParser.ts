@@ -35,7 +35,8 @@ export function prefixSlashCommand(draft: string, command: string): string {
 
 export function parseExecSlashCommand(
   rawInput: string,
-  fallbackAgentId: ExecId = 'exec-ceo'
+  fallbackAgentId: ExecId = 'exec-ceo',
+  locale: 'ko' | 'en' = 'ko'
 ): ParsedSlashCommand {
   const rawText = rawInput.trim();
   const match = /^\/(goal|meeting|deploy|status)\b\s*(.*)$/i.exec(rawText);
@@ -106,9 +107,9 @@ export function parseExecSlashCommand(
   return {
     kind: 'status',
     rawText,
-    subject: subject || '전사 6대 커넥터 실시간 브리핑',
+    subject: subject || (locale === 'en' ? 'Connector status' : '연동 상태'),
     targetAgentId: fallbackAgentId,
-    relayHeadline: '전사 실시간 상태 브리핑 요청',
+    relayHeadline: locale === 'en' ? 'Status check requested' : '상태 확인 요청',
     triggersBoardroom: false,
     steps: [],
   };
