@@ -116,6 +116,8 @@ jobs:
           CBT_FOUNDER_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL }}
         run: |
           set -euo pipefail
+          # Step env values are printed in the public log, so the note is read from the event file.
+          FOUNDER_NOTE="$(jq -r '.inputs.founder_note // ""' "$GITHUB_EVENT_PATH")"
           ARGS=(--report-id "${REPORT_ID}" --mode "${APPROVAL_MODE}" --out /tmp/antigravity-dev-outcome.json)
           if [ "${DRY_RUN}" = "true" ]; then
             ARGS+=(--dry-run)
