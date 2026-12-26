@@ -117,6 +117,7 @@ import {
   filterDeniedClosets,
   purgeDeniedClosetOfflineCache,
   purgeLostClosetsOfflineCache,
+  resolveLostClosetBucketKey,
   setOfflineDefaultClosetKey,
   subscribeOfflineSync,
 } from './utils/offlineSync.ts';
@@ -1191,6 +1192,14 @@ export default function App() {
         return null;
       }
       const currentUser = activeUserRef.current;
+      const expectedMemberId = currentUser?.id;
+      const expectedBucketKey = resolveLostClosetBucketKey();
+      if (
+        typeof expectedGeneration === 'number' &&
+        !closetAccessGeneration.isSame(expectedGeneration, expectedBucketKey)
+      ) {
+        return null;
+      }
       const prevRealClosetKeys = closetsOverviewRef.current.realClosets
         .map((c) => String(c?.closetKey || '').trim())
         .filter(Boolean);
@@ -1215,13 +1224,19 @@ export default function App() {
           purgeStatus = status;
         }
       );
+      if (
+        activeUserRef.current?.id !== expectedMemberId ||
+        resolveLostClosetBucketKey() !== expectedBucketKey
+      ) {
+        return null;
+      }
       if (purgeStatus.skippedStale) {
         return null;
       }
       const expectedPostGen = purgeStatus.committedGeneration ?? expectedGeneration;
       if (
         typeof expectedPostGen === 'number' &&
-        !closetAccessGeneration.isSame(expectedPostGen)
+        !closetAccessGeneration.isSame(expectedPostGen, expectedBucketKey)
       ) {
         return null;
       }
@@ -1232,11 +1247,12 @@ export default function App() {
       if (canKeepFreshMembership) {
         confirmClosetMembershipFromServer(
           overview.realClosets.map((c) => c?.closetKey),
-          purgeStatus.committedGeneration ?? expectedGeneration
+          purgeStatus.committedGeneration ?? expectedGeneration,
+          expectedBucketKey
         );
       }
       return {
-        realClosets: filterDeniedClosets(overview.realClosets),
+        realClosets: filterDeniedClosets(overview.realClosets, expectedBucketKey),
         wishlistCloset: nextWishlist,
       };
     },
