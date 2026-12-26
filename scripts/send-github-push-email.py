@@ -56,18 +56,6 @@ SMTP_STARTTLS_PORT = 587
 SMTP_TIMEOUT_SECONDS = 20
 
 
-def mask_email(addr: str) -> str:
-    addr = addr.strip()
-    if "@" not in addr:
-        return "***"
-    local, domain = addr.split("@", 1)
-    if len(local) <= 2:
-        masked_local = local[:1] + "***"
-    else:
-        masked_local = local[:2] + "***"
-    return f"{masked_local}@{domain}"
-
-
 def parse_recipients(raw_to: str, fallback_sender: str) -> list[str]:
     source = raw_to.strip() if raw_to.strip() else fallback_sender.strip()
     recipients: list[str] = []
@@ -715,6 +703,10 @@ def main() -> int:
     else:
         subject, plain_body, html_body = build_push_immediate_email(meta)
 
+    if args.dry_run and os.environ.get("GITHUB_ACTIONS") == "true":
+        # The Actions log is public, so the mail itself is shown only on a local run.
+        print(f"[DRY-RUN] Mode: {args.mode}, HTML length: {len(html_body)} chars")
+        return 0
     if args.dry_run:
         print(f"[DRY-RUN] Mode    : {args.mode}")
         print(f"[DRY-RUN] Subject : {subject}")
@@ -763,9 +755,6 @@ def main() -> int:
         )
         return 1
 
-    masked_sender = mask_email(gmail_user)
-    masked_recipients = ", ".join(mask_email(r) for r in recipients)
-
     try:
         send_via_gmail_smtp(
             gmail_user=gmail_user,
@@ -787,13 +776,12 @@ def main() -> int:
         return 1
 
     print(
-        f"[OK] Sent {args.mode} email from {masked_sender} to {masked_recipients}"
+        f"[OK] Sent {args.mode} email to {len(recipients)} recipient(s)"
     )
     append_step_summary(
         "## Push Email Notification Sent\n\n"
         f"- **Mode:** `{args.mode}`\n"
-        f"- **Sender:** `{masked_sender}`\n"
-        f"- **Recipients:** `{masked_recipients}`\n"
+        f"- **Recipients:** {len(recipients)}\n"
         f"- **Timestamp:** `{meta['timestamp_str']}`"
     )
     return 0

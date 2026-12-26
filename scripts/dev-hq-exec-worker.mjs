@@ -1056,7 +1056,7 @@ async function handleDevJob(job, engineStates) {
     const privateKinds = await findPrivateText({
       diffText: finalDiffRes.stdout,
       paths: changedFiles,
-      names: parsePrivateNames(process.env.PRIVATE_NAMES),
+      ownerNames: parsePrivateNames(process.env.PRIVATE_NAMES),
       privateTexts: [job.promptText],
       isKnown: async (text) => (await runGitNoHooks(gitKnownTextArgs(text, baseSha), { cwd: trustedDir })).ok,
     });

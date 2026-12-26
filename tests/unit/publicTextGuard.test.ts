@@ -16,7 +16,7 @@ const diffOf = (added: string[], removed: string[] = []) =>
 
 const message = '회원가입 화면에서 제 키와 몸무게가 옆 사람에게 크게 보여서 불편했어요';
 const check = (added: string[], extra: Partial<Parameters<typeof findPrivateText>[0]> = {}, removed: string[] = []) =>
-  findPrivateText({ diffText: diffOf(added, removed), names: ['가나다', 'Jane Roe'], privateTexts: [message], ...extra });
+  findPrivateText({ diffText: diffOf(added, removed), names: ['가나다', 'Jane Roe'], ownerNames: ['Hong Gil-dong', 'Gil-dong', '길동'], privateTexts: [message], ...extra });
 
 describe('public text guard', () => {
   test('reads only added lines, also when an added line looks like a file header', () => {
@@ -69,7 +69,7 @@ describe('public text guard', () => {
 
   test('a name in the lines around the change does not excuse a new copy', async () => {
     const diffText = diffOf(['// 가나다님 요청']).replace(' const a = 1;', ' // 가나다');
-    assert.deepEqual(await findPrivateText({ diffText, names: ['가나다'] }), ['name']);
+    assert.deepEqual(await findPrivateText({ diffText, names: ['가나다'], ownerNames: ['x y'] }), ['name']);
     assert.deepEqual(await check(['// 가나다 (이동)'], {}, ['// 가나다']), []);
   });
 
@@ -77,13 +77,26 @@ describe('public text guard', () => {
     for (const line of ['// Roe Jane', '// ROE, JANE', '// janeroe', 'const roe_jane = 1;', '// Jane-Roe']) {
       assert.deepEqual(await check([line]), ['name'], line);
     }
+    // One entry with the hyphen covers the joined, spaced and hyphened spellings.
+    for (const line of ['// Gildong Hong', '// HONG GIL DONG', '// gil-dong hong', 'const hongGildong = 1;', '// gildong', '// 홍길동님', '// 홍 길동']) {
+      assert.deepEqual(await check([line]), ['name'], line);
+    }
     assert.deepEqual(await check(['// Jane met Roe'], { names: ['Jane Roe'] }), []);
     assert.deepEqual(parsePrivateNames(' Jane Roe; 가나다 ;'), ['Jane Roe', '가나다']);
+  });
+
+  test('without the list of private names nothing is safe to push', async () => {
+    for (const raw of [undefined, '', ' ; ']) {
+      assert.deepEqual(await check(['const a = 2;'], { ownerNames: parsePrivateNames(raw) }), ['not_configured']);
+    }
+    assert.match(describePrivateText(['not_configured']), /PRIVATE_NAMES/);
   });
 
   test("the reporter's own address is never known text", async () => {
     const line = ["const to = 'tester9@private-mail.kr';"];
     assert.deepEqual(await check(line, { privateTexts: ['tester9@private-mail.kr'], isKnown: () => true }), ['email']);
+    assert.deepEqual(await check(line, {}, line), []);
+    assert.deepEqual(await check([...line, ...line], {}, line), ['email'], 'one removed, two added');
   });
 
   test('the reason names the kind, never the text', () => {

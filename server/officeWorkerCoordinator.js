@@ -61,8 +61,8 @@ export function constantTimeTokenMatch(provided, expected) {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
-// `/ship` text that itself speaks about merging, approval or waiting: unsure, so it does not merge.
-const SHIP_HOLD_RE = /머지|병합|승인|보류|금지|기다|pr\s*(?:만|까지만)|\b(?:merge|approv\w*|hold|wait|pr\s+only|only\s+(?:a\s+)?pr)\b/i;
+// `/ship` text that itself speaks about merging, approval, waiting or not deploying: unsure, so it does not merge.
+const SHIP_HOLD_RE = /머지|병합|승인|보류|금지|기다|하지\s*(?:마|말|않)|말고|pr\s*(?:만|까지만)|\b(?:merge|approv\w*|hold|wait|pr\s+only|only\s+(?:a\s+)?pr|do\s+not|don'?t|(?:without|no)\s+(?:deploy|ship|release)\w*)\b/i;
 
 /**
  * Classifies an AIN Talk message into `chat`, `review`, or `dev` execution intent.
@@ -72,7 +72,7 @@ export function classifyAinTalkIntent(rawBody) {
   const text = String(rawBody || '').trim();
   const lower = text.toLowerCase();
 
-  const slashMatch = /^\/(build|fix|dev|implement|ship|push|pr|review)\b\s*([\s\S]*)$/i.exec(text);
+  const slashMatch = /^\/(build|fix|dev|implement|ship|push|pr|review)(?=\s|$)\s*([\s\S]*)$/i.exec(text);
   if (slashMatch) {
     const cmd = slashMatch[1].toLowerCase();
     const rest = (slashMatch[2] || '').trim() || text;

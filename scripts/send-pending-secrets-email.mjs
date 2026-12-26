@@ -611,7 +611,7 @@ async function main() {
 if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   main().catch((err) => {
     // The mail service can repeat an address in its error text.
-    process.stderr.write(`[secrets-checklist] ERROR: ${String(err?.message || err).replace(/[^\s<>()"']+@[^\s<>()"']+/g, '[e-mail]')}\n`);
+    process.stderr.write(`[secrets-checklist] ERROR: ${err?.code || /\bHTTP \d{3}\b/.exec(String(err?.message))?.[0] || err?.name || 'UNKNOWN'}\n`);
     process.exit(1);
   });
 }

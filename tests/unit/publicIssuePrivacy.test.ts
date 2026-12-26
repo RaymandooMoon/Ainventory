@@ -68,6 +68,9 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const gemini = (answer: unknown) => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(answer) }] } }] });
 
+// Without this list no automatic patch is pushed.
+process.env.PRIVATE_NAMES = 'Hong Gil-dong';
+
 describe('CBT reports on GitHub', () => {
   test('the issue holds number, category, severity, route, version and real files only', () => {
     const body = buildIssueMarkdown(report, {
@@ -276,7 +279,7 @@ describe('CBT reports on GitHub', () => {
         });
         console.log(JSON.stringify([...result.prItems, ...result.agentAutoItems].map((i) => [i.id, i.githubPrUrl, i.triageRecommendation])));
       }`);
-    const { code, output } = await run([path.join(dir, 'run.mjs')], { PATH: `${dir}/bin:${process.env.PATH}` });
+    const { code, output } = await run([path.join(dir, 'run.mjs')], { PATH: `${dir}/bin:${process.env.PATH}`, PRIVATE_NAMES: 'Hong Gil-dong' });
     assert.equal(code, 0, output);
     assert.match(output, /\[\[13,"https:\/\/github\.com\/o\/r\/pull\/99","PRIVATE-RECOMMENDATION"\]/);
     assert.match(output, /\[\[14,null,"PRIVATE-RECOMMENDATION 공개 저장소에 올릴 수 없는/);

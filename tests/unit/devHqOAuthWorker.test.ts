@@ -74,6 +74,7 @@ test('[UPM-OPS-06] AIN Talk intent classifier distinguishes chat, review, and de
   // A push is not a merge.
   assert.equal(natural.autoMergeRequested, false);
 
+  for (const text of ['/ship-it', '/ship.json 읽어 줘']) assert.equal(classifyAinTalkIntent(text).autoMergeRequested, false, text);
   for (const [text, merge] of [
     ['/push 버튼 색 수정', false],
     ['/ship 버튼 색 수정', true],
@@ -89,6 +90,8 @@ test('[UPM-OPS-06] AIN Talk intent classifier distinguishes chat, review, and de
     ['/fix 버튼 수정, 내일 병합해 주세요.', false],
     ['/ship 버튼 수정. 병합은 내일', false],
     ['/ship 버튼 수정, PR만 올려줘', false],
+    ['/ship do not deploy, fix the button bug', false],
+    ['/ship 버튼 수정, 배포하지 마', false],
     ['버그 고쳐줘. 자동 머지 금지', false],
     ['버그 고쳐줘, 자동 머지는 하지 말아줘', false],
     ['버그 고쳐줘. 머지 말고 PR만 올려줘', false],

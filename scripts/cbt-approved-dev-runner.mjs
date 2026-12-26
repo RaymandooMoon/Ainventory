@@ -1269,13 +1269,20 @@ export async function runApprovedDevPipeline(options = {}) {
   let commitSha = null;
 
   try {
+    const startRef = git(['rev-parse', '--abbrev-ref', 'HEAD']);
+    // A blocked commit must not wait in this checkout for a later push.
+    const dropBranch = () => {
+      git(['checkout', startRef]);
+      git(['branch', '-D', branchName]);
+    };
     git(['checkout', '-B', branchName]);
     git(['config', 'user.name', 'Antigravity Bot']);
     git(['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com']);
     git(['add', '--', ...changedFiles]);
     git(['commit', '-m', commitMessage]);
-    const privateKinds = await findPrivateTextInPatch({ report, note: founderNote, range: 'HEAD~1..HEAD', repoRoot });
+    const privateKinds = await findPrivateTextInPatch({ report, note: founderNote, repoRoot });
     if (privateKinds.length > 0) {
+      dropBranch();
       return finalizeFailure(describePrivateText(privateKinds), PRIVATE_TEXT_PUBLIC_REASON);
     }
     git(['push', '--force', 'origin', branchName]);
@@ -1350,7 +1357,10 @@ export async function runApprovedDevPipeline(options = {}) {
           git(['rebase', 'origin/main']);
           // The rebased commit is a new one, so it is checked again before it is pushed.
           const kinds = await findPrivateTextInPatch({ report, note: founderNote, range: 'origin/main..HEAD', repoRoot });
-          if (kinds.length > 0) return finalizeFailure(describePrivateText(kinds), PRIVATE_TEXT_PUBLIC_REASON);
+          if (kinds.length > 0) {
+            dropBranch();
+            return finalizeFailure(describePrivateText(kinds), PRIVATE_TEXT_PUBLIC_REASON);
+          }
           git(['push', '--force', 'origin', branchName]);
           mergeRes = await attemptSquashMerge();
         } catch {

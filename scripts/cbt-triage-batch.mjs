@@ -1268,18 +1268,19 @@ function runStrictPrVerificationGate() {
 }
 
 /**
- * Look for the tester's or owner's private text in a patch: the uncommitted one, or with `range`
- * (`origin/main..HEAD`) every change and file name in the commits about to be pushed.
+ * Look for the tester's or owner's private text in the commits about to be pushed: every change
+ * and file name in `range` (the last commit, or `origin/main..HEAD` after a rebase).
  * Throws when git fails, so a patch that could not be read is never pushed.
  * @param {{ report: Record<string, any>, note?: string, range?: string, repoRoot: string }} params
  * @returns {Promise<string[]>}
  */
-export async function findPrivateTextInPatch({ report, note = '', range = 'HEAD', repoRoot }) {
+export async function findPrivateTextInPatch({ report, note = '', range = 'HEAD~1..HEAD', repoRoot }) {
   const options = { cwd: repoRoot, encoding: /** @type {const} */ ('utf8'), timeout: 30000, maxBuffer: 64 * 1024 * 1024 };
   return findPrivateText({
     diffText: execFileSync('git', ['diff', '--no-color', '--no-ext-diff', '--no-textconv', range], options),
     paths: execFileSync('git', ['diff', '--name-only', '-z', range], options).split('\0'),
-    names: [report?.userDisplayName, report?.user_display_name, ...parsePrivateNames(process.env.PRIVATE_NAMES)],
+    names: [report?.userDisplayName, report?.user_display_name],
+    ownerNames: parsePrivateNames(process.env.PRIVATE_NAMES),
     privateTexts: [report?.message, note, report?.founderNote, report?.founder_note, report?.userEmail, report?.user_email],
     isKnown: (text) => {
       try {
@@ -1417,10 +1418,12 @@ async function attemptAutoPrProposal({
       return { prUrl: null, verified: false, skippedReason: 'verification_failed' };
     }
 
-    const privateKinds = await findPrivateTextInPatch({
-      report,
-      repoRoot: REPO_ROOT,
-    });
+    git(['config', 'user.name', 'github-actions[bot]']);
+    git(['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com']);
+    git(['add', '--', ...patchPlan.edits.map((e) => e.file)]);
+    git(['commit', '-m', commitMessage]);
+
+    const privateKinds = await findPrivateTextInPatch({ report, repoRoot: REPO_ROOT });
     if (privateKinds.length > 0) {
       restoreWorkspace();
       return {
@@ -1431,10 +1434,6 @@ async function attemptAutoPrProposal({
       };
     }
 
-    git(['config', 'user.name', 'github-actions[bot]']);
-    git(['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com']);
-    git(['add', '--', ...patchPlan.edits.map((e) => e.file)]);
-    git(['commit', '-m', commitMessage]);
     git(['push', '--force-with-lease', 'origin', branchName]);
 
     const issueRef = issueNumber ? `Closes #${issueNumber}` : issueUrl ? `관련 이슈: ${issueUrl}` : '';

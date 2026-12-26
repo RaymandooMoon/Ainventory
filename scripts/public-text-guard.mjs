@@ -6,7 +6,7 @@
  * The model reads private text (a tester's report, the owner's note, a chairman
  * directive), so its patch can copy that text into code, comments or tests.
  * `findPrivateText` looks only at the ADDED lines of a diff. It has no I/O; the caller
- * says through `isKnown` whether a text is already in the repository.
+ * says through `isKnown` whether a text is already part of the app.
  */
 
 const MIN_RUN = 20;
@@ -15,13 +15,14 @@ const MIN_LETTERS = 8;
 
 /** Fixed texts: safe for the public log and for rooms that visitors can read. */
 export const PRIVATE_TEXT_PUBLIC_REASON =
-  '공개 저장소에 올릴 수 없는 내용이 수정안에 있어 올리지 않았습니다. / The patch held text that must not be public, so nothing was pushed.';
+  '공개 저장소에 올릴 수 없는 내용이 수정안에 있거나, 없다고 확인하지 못해 올리지 않았습니다. / Private text was found in the patch or could not be ruled out, so nothing was pushed.';
 
 const KIND_LABELS = {
   name: '제보자 이름 / reporter name',
   email: '이메일 주소 / e-mail address',
   signed_link: '서명된 링크 / signed link',
   private_text: '제보·지시·메모 원문 / words of the report, directive or note',
+  not_configured: 'GitHub secret(작업 컴퓨터는 환경 변수) PRIVATE_NAMES가 비어 있어 검사하지 못함 / PRIVATE_NAMES is empty, so names could not be checked',
 };
 
 /** @param {string[]} kinds */
@@ -165,12 +166,14 @@ function copiedRuns(privateText, added, before) {
  *   diffText: string,
  *   paths?: string[],
  *   names?: unknown[],
+ *   ownerNames: string[],
  *   privateTexts?: unknown[],
  *   isKnown?: (text: string) => boolean | Promise<boolean>,
- * }} params `isKnown` answers whether the public repository already holds the text.
+ * }} params `ownerNames` comes from parsePrivateNames; empty means the check cannot be done, so nothing is safe.
+ *   `isKnown` answers whether the app already shows the text.
  * @returns {Promise<string[]>} kinds found, never the text itself; empty means safe to push
  */
-export async function findPrivateText({ diffText, paths = [], names = [], privateTexts = [], isKnown = () => false }) {
+export async function findPrivateText({ diffText, paths = [], names = [], ownerNames, privateTexts = [], isKnown = () => false }) {
   const split = splitDiff(diffText);
   const addedText = normalize([split.added, ...paths].join('\n'));
   const beforeText = normalize(split.before);
@@ -179,17 +182,20 @@ export async function findPrivateText({ diffText, paths = [], names = [], privat
   const privateEmails = new Set(normalize([...names, ...privateTexts].join('\n')).match(EMAIL_RE) || []);
   const added = { text: addedText, windows: windowsOf(addedText) };
   const before = { text: beforeText, windows: windowsOf(beforeText) };
-  const kinds = new Set();
+  const kinds = new Set(ownerNames.length === 0 ? ['not_configured'] : []);
 
-  for (const raw of names) {
+  for (const raw of [...names, ...ownerNames]) {
     const name = normalize(raw);
     if (name.length >= 2 && name !== '익명 테스터' && countName(addedText, name) > countName(removedText, name)) {
       kinds.add('name');
     }
   }
-  for (const email of new Set(addedText.match(EMAIL_RE) || [])) {
+  const addedEmails = addedText.match(EMAIL_RE) || [];
+  const removedEmails = removedText.match(EMAIL_RE) || [];
+  for (const email of new Set(addedEmails)) {
     if (PLACEHOLDER_EMAIL_RE.test(email) || IMAGE_NAME_RE.test(email)) continue;
-    if (removedText.includes(email)) continue;
+    const count = (/** @type {string[]} */ list) => list.filter((one) => one === email).length;
+    if (count(addedEmails) <= count(removedEmails)) continue;
     // The reporter's own address is private even when the repository happens to hold it.
     if (privateEmails.has(email) || !(await isKnown(email))) kinds.add('email');
   }
@@ -202,7 +208,7 @@ export async function findPrivateText({ diffText, paths = [], names = [], privat
   return [...kinds];
 }
 
-/** Arguments for `git`, exit 0 when `text` is already in the commit `ref`. */
+/** Arguments for `git`, exit 0 when `text` is already shown by the app (`src`) in the commit `ref`. */
 export function gitKnownTextArgs(text, ref = 'HEAD') {
-  return ['grep', '-q', '-i', '-F', '-e', text, ref];
+  return ['grep', '-q', '-i', '-F', '-e', text, ref, '--', 'src'];
 }
