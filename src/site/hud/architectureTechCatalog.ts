@@ -719,8 +719,8 @@ const NODE_TECH_CATALOG: Readonly<Record<string, NodeTechEntry>> = {
         icon: 'activity',
         name: 'WORM Audit & Export',
         badge: 'WORM',
-        descKo: '위변조 불가 해시 체인 감사 로그 및 GDPR · PIPA 즉시 파기 증적 관리',
-        descEn: 'Append-only audit trail with auditable GDPR/PIPA erasure logs',
+        descKo: '위변조 불가 해시 체인 감사 로그 및 GDPR · PIPA 파기 증적 관리. 클라우드 업체의 백업에는 만료될 때까지 사본이 남을 수 있음',
+        descEn: 'Append-only audit trail with auditable GDPR/PIPA erasure logs. Our cloud provider\'s backups may hold a copy until they expire',
       },
       {
         id: 'siem-alert',
