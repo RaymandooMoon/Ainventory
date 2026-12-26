@@ -127,7 +127,7 @@ describe('API: Wardrobe Insights Routes (Weather H-05, RBAC M-03, Analytics Prot
       .run(ownerCloset.id, guestMember.id);
 
     const res = await fetch(
-      `${baseUrl}/api/weather/recommendations?closet=${encodeURIComponent(owner.defaultCloset)}&city=seoul&scenario=chilly_autumn`,
+      `${baseUrl}/api/weather/recommendations?closet=${encodeURIComponent(owner.defaultCloset)}&city=seoul&scenario=crisp_autumn`,
       { headers: { Authorization: `Bearer ${guestMember.token}` } }
     );
     assert.equal(res.status, 200);
