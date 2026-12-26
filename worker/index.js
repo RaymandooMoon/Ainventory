@@ -2047,7 +2047,7 @@ export function createWorkerHandler(fetchImpl = fetch) {
         });
       }
 
-      if (url.pathname === '/sitemap.xml' || url.pathname === '/sitemap_index.xml') {
+      if (url.pathname === '/sitemap_index.xml') {
         return buildRemovedSitemapResponse();
       }
 
@@ -2349,7 +2349,13 @@ export function createWorkerHandler(fetchImpl = fetch) {
           }
           return buildNotFoundPlainResponse('Not Found');
         }
-        if (isJsBundle || isMinigameEntry || url.pathname === '/' || url.pathname === '/index.html') {
+        if (
+          isJsBundle ||
+          isMinigameEntry ||
+          url.pathname === '/' ||
+          url.pathname === '/index.html' ||
+          url.pathname === '/sitemap.xml'
+        ) {
           const headers = new Headers(assetRes.headers);
           headers.set(
             'X-Robots-Tag',

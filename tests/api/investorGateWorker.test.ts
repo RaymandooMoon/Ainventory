@@ -37,6 +37,12 @@ function createFakeAssets() {
       if (url.pathname === '/robots.txt') {
         return new Response('User-agent: *', { status: 200, headers: { 'Content-Type': 'text/plain' } });
       }
+      if (url.pathname === '/sitemap.xml') {
+        return new Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>', {
+          status: 200,
+          headers: { 'Content-Type': 'application/xml; charset=utf-8' },
+        });
+      }
       if (url.pathname.endsWith('.js')) {
         return new Response('console.log("bundle");', {
           status: 200,
@@ -161,18 +167,13 @@ describe('Cloudflare Worker Anti-Scraper Shield & Investor Data-Room Passcode Ga
     }
   });
 
-  it('blocks direct non-browser JS bundle scraping and removes /sitemap.xml with 404', async () => {
+  it('blocks direct non-browser JS bundle scraping, lets Googlebot fetch bundles, serves /sitemap.xml, and keeps /sitemap_index.xml 404', async () => {
     const assets = createFakeAssets();
     const worker = createWorkerHandler(async () => new Response('{}', { status: 200 }));
     const browserUa =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36';
-
-    const sitemapRes = await worker.fetch(
-      new Request('https://www.ainvtry.com/sitemap.xml', { headers: { 'User-Agent': browserUa } }),
-      { ASSETS: assets }
-    );
-    assert.equal(sitemapRes.status, 404);
-    assert.match(sitemapRes.headers.get('X-Robots-Tag') || '', /noindex/);
+    const googlebotUa = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
+    const inspectionUa = 'Mozilla/5.0 (compatible; Google-InspectionTool/1.0)';
 
     // Plain HTTP fetch of JS bundle (no Sec-Fetch headers and no Referer) -> 403
     const directJsReq = new Request('https://www.ainvtry.com/assets/main-deadbeef.js', {
@@ -182,6 +183,39 @@ describe('Cloudflare Worker Anti-Scraper Shield & Investor Data-Room Passcode Ga
     const blockedJsRes = await worker.fetch(directJsReq, { ASSETS: assets });
     assert.equal(blockedJsRes.status, 403);
     assert.equal(assets.requestedPaths.length, 0);
+
+    // /sitemap.xml is served as XML for browsers and Googlebot, refused for AI scrapers; /sitemap_index.xml stays 404
+    const sitemapRes = await worker.fetch(
+      new Request('https://www.ainvtry.com/sitemap.xml', { headers: { 'User-Agent': browserUa } }),
+      { ASSETS: assets }
+    );
+    assert.equal(sitemapRes.status, 200);
+    assert.match(sitemapRes.headers.get('Content-Type') || '', /xml/i);
+    assert.match(sitemapRes.headers.get('X-Robots-Tag') || '', /noai/i);
+    assert.doesNotMatch(sitemapRes.headers.get('X-Robots-Tag') || '', /noindex/i);
+    assert.match(sitemapRes.headers.get('Vary') || '', /User-Agent/i);
+
+    const googlebotSitemapRes = await worker.fetch(
+      new Request('https://www.ainvtry.com/sitemap.xml', { headers: { 'User-Agent': googlebotUa } }),
+      { ASSETS: assets }
+    );
+    assert.equal(googlebotSitemapRes.status, 200);
+    assert.match(googlebotSitemapRes.headers.get('Content-Type') || '', /xml/i);
+
+    for (const botUa of ['GPTBot/1.2', 'Google-Extended', 'curl/8.5.0']) {
+      const blockedSitemap = await worker.fetch(
+        new Request('https://www.ainvtry.com/sitemap.xml', { headers: { 'User-Agent': botUa } }),
+        { ASSETS: assets }
+      );
+      assert.equal(blockedSitemap.status, 403, botUa);
+    }
+
+    const sitemapIndexRes = await worker.fetch(
+      new Request('https://www.ainvtry.com/sitemap_index.xml', { headers: { 'User-Agent': browserUa } }),
+      { ASSETS: assets }
+    );
+    assert.equal(sitemapIndexRes.status, 404);
+    assert.match(sitemapIndexRes.headers.get('X-Robots-Tag') || '', /noindex/);
 
     // Genuine modern browser module load (Sec-Fetch-Site: same-origin, Sec-Fetch-Dest: script) -> 200
     const browserJsReq = new Request('https://www.ainvtry.com/assets/main-deadbeef.js', {
@@ -207,6 +241,44 @@ describe('Cloudflare Worker Anti-Scraper Shield & Investor Data-Room Passcode Ga
     assert.equal(isAuthorizedBrowserBundleFetch(safariJsReq), true);
     const safariJsRes = await worker.fetch(safariJsReq, { ASSETS: assets });
     assert.equal(safariJsRes.status, 200);
+
+    // Googlebot and Google-InspectionTool get bundles without Sec-Fetch or Referer
+    for (const ua of [googlebotUa, inspectionUa]) {
+      const req = new Request('https://www.ainvtry.com/assets/main-deadbeef.js', {
+        headers: { 'User-Agent': ua },
+      });
+      assert.equal(isAuthorizedBrowserBundleFetch(req), true, ua);
+      const res = await worker.fetch(req, { ASSETS: assets });
+      assert.equal(res.status, 200, ua);
+      assert.match(res.headers.get('X-Robots-Tag') || '', /noindex.*noai/);
+    }
+
+    // GoogleOther, Google-Extended, GPTBot, curl, and near-match UAs stay blocked on bundles
+    const blockedBundleHeaders: Array<Record<string, string>> = [
+      { 'User-Agent': 'GoogleOther' },
+      { 'User-Agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; GoogleOther)', 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Dest': 'script' },
+      { 'User-Agent': 'Google-Extended' },
+      { 'User-Agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; Google-Extended)' },
+      { 'User-Agent': 'GPTBot/1.2' },
+      { 'User-Agent': 'curl/8.5.0' },
+      { 'User-Agent': 'NotGooglebot/1.0' },
+    ];
+    for (const headers of blockedBundleHeaders) {
+      const req = new Request('https://www.ainvtry.com/assets/main-deadbeef.js', { headers });
+      assert.equal(isAuthorizedBrowserBundleFetch(req), false, headers['User-Agent']);
+      const res = await worker.fetch(req, { ASSETS: assets });
+      assert.equal(res.status, 403, headers['User-Agent']);
+    }
+
+    // Googlebot still cannot open /ir/
+    const beforeIr = assets.requestedPaths.length;
+    const googlebotIr = await worker.fetch(
+      new Request('https://www.ainvtry.com/ir/', { headers: { 'User-Agent': googlebotUa } }),
+      { ASSETS: assets, IR_ACCESS_PASSCODE: 'test-passcode-99' }
+    );
+    assert.equal(googlebotIr.status, 401);
+    assert.doesNotMatch(await googlebotIr.text(), /CONFIDENTIAL 18-SLIDE IR DECK/);
+    assert.equal(assets.requestedPaths.length, beforeIr);
   });
 
   it('fails closed on /ir/* and /api/investor/* when IR_ACCESS_PASSCODE is not yet configured', async () => {
