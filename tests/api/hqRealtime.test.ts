@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { verifyHqRealtimeEvent, verifyHqRealtimeTicket } from '../../src/shared/hqRealtimeTicket.js';
 import { createHqRealtimePublisher } from '../../server/hq/hqRealtime.js';
-import { HQ_TEST_ENV, hqClient, mcpClient, startHqServer, toolCall } from './hqTestHarness.ts';
+import { HQ_TEST_ENV, deleteOwnAccount, hqClient, mcpClient, startHqServer, toolCall } from './hqTestHarness.ts';
 
 const KEY = 's'.repeat(40);
 const LOOK = { body: 'skin-2', outfit: 'hoodie', hair: 'curly', accessory: 'headphones' };
@@ -143,7 +143,7 @@ test('[UPM-HQ-03] deleting an account revokes its live sockets in every workspac
     const call = hqClient(hq.base);
     const login = await call('POST', '/auth/mock', { subject: 'leaver' });
     const wsId = login.json.workspace.id;
-    assert.equal((await call('DELETE', '/account', { confirm: 'DELETE' })).status, 200);
+    assert.equal((await deleteOwnAccount(call)).status, 200);
     await new Promise((r) => setTimeout(r, 20));
     const revoke = calls.find((c) => c.url.endsWith('/revoke'));
     assert.equal(revoke?.url, `https://rt.example/internal/workspaces/${wsId}/revoke`);

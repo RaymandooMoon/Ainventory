@@ -26,6 +26,7 @@ import { createHqMcpHandler } from './hqMcp.js';
 import { createHqRealtimePublisher, registerHqRealtimeRoutes } from './hqRealtime.js';
 import { isHqSessionFresh } from './hqUserStore.js';
 import {
+  HqError,
   createAgent,
   createWorkspace,
   getEntitlements,
@@ -82,13 +83,19 @@ function registerAccountRoutes(router, { db, env, publish }) {
     res.json({ ok: true, user: req.hqUser, counts: await summarizeHqAccount(db, req.hqUser.id), freshSignIn: await signedInJustNow(req) });
   }));
   router.get('/account/export', asyncRoute(async (req, res) => {
+    if (req.query.account !== undefined) showsThisAccount(req, req.query.account);
     const data = await exportHqAccount(db, req.hqUser.id);
     res.set('Cache-Control', 'no-store');
     res.set('Content-Disposition', 'attachment; filename="hq-account-export.json"');
     res.json(data);
   }));
-  // Always the account of this session: the request names nobody. The typed word and a new sign-in are both checked here.
+  // The session decides whose account it is. The screen also says which account it shows, so a tab left open
+  // while another account signed in elsewhere cannot export or delete the other one.
+  const showsThisAccount = (req, shown) => {
+    if (String(shown ?? '') !== req.hqUser.id) throw new HqError('HQ_ACCOUNT_CHANGED', 409);
+  };
   router.delete('/account', asyncRoute(async (req, res) => {
+    showsThisAccount(req, req.body?.accountId);
     if (req.body?.confirm !== 'DELETE') return res.status(400).json({ ok: false, error: 'HQ_CONFIRM_REQUIRED' });
     if (!(await signedInJustNow(req))) return res.status(403).json({ ok: false, error: 'HQ_FRESH_SIGNIN_REQUIRED' });
     const { deletedWorkspaces, revokedWorkspaceIds } = await deleteHqAccount(db, req.hqUser.id, env);

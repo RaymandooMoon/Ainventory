@@ -4,7 +4,7 @@ import type { FormEvent } from 'react';
 import type { HqLang } from '../hqCopy.ts';
 import { ACCOUNT_COPY, isDeleteWord } from './accountCopy.ts';
 import type { AccountCopy } from './accountCopy.ts';
-import { ACCOUNT_EXPORT_URL, deleteHqAccount, loadHqAccount, signInAgainUrl } from './hqAccountApi.ts';
+import { accountExportUrl, deleteHqAccount, loadHqAccount, signInAgainUrl } from './hqAccountApi.ts';
 import type { HqAccountState } from './hqAccountApi.ts';
 import '../connect/connect.css';
 import './account.css';
@@ -24,10 +24,10 @@ function Who({ account, t }: { account: ReadyAccount; t: AccountCopy }) {
   );
 }
 
-function AccountList({ lang, t }: { lang: HqLang; t: AccountCopy }) {
+function AccountList({ account, lang, t }: { account: ReadyAccount; lang: HqLang; t: AccountCopy }) {
   return (
     <nav className="hq-account-rows" aria-label={t.title}>
-      <a className="hq-account-row" href={ACCOUNT_EXPORT_URL} download="hq-account-export.json" data-testid="hq-account-download">
+      <a className="hq-account-row" href={accountExportUrl(account.id)} download="hq-account-export.json" data-testid="hq-account-download">
         <strong>{t.download}</strong>
         <small>{t.downloadNote}</small>
       </a>
@@ -48,7 +48,7 @@ function DeleteScreen({ account, lang, t, notice, onDeleted, onStale }: {
   onStale: () => void;
 }) {
   const [typed, setTyped] = useState('');
-  const [phase, setPhase] = useState<'idle' | 'deleting' | 'failed'>('idle');
+  const [phase, setPhase] = useState<'idle' | 'deleting' | 'failed' | 'changed'>('idle');
   const { counts } = account;
   const ready = isDeleteWord(typed, lang) && phase !== 'deleting';
 
@@ -56,9 +56,10 @@ function DeleteScreen({ account, lang, t, notice, onDeleted, onStale }: {
     event.preventDefault();
     if (!ready) return;
     setPhase('deleting');
-    const outcome = await deleteHqAccount();
+    const outcome = await deleteHqAccount(account.id);
     if (outcome === 'deleted') return onDeleted();
-    setPhase(outcome === 'failed' ? 'failed' : 'idle');
+    setTyped('');
+    setPhase(outcome === 'failed' ? 'failed' : outcome === 'account-changed' ? 'changed' : 'idle');
     // A timed-out answer may still have deleted the account: read the state again instead of guessing.
     onStale();
   };
@@ -79,12 +80,14 @@ function DeleteScreen({ account, lang, t, notice, onDeleted, onStale }: {
         <ul>
           {counts.otherWorkspaces > 0 ? <li>{t.staysOther}</li> : null}
           <li>{t.staysRecord}</li>
+          <li>{t.staysBackup}</li>
           <li>{t.staysIp}</li>
         </ul>
       </section>
-      <a className="hq-connect-btn" href={ACCOUNT_EXPORT_URL} download="hq-account-export.json" data-testid="hq-account-download-first">{t.downloadFirst}</a>
+      <a className="hq-connect-btn" href={accountExportUrl(account.id)} download="hq-account-export.json" data-testid="hq-account-download-first">{t.downloadFirst}</a>
       <div className="hq-account-confirm">
-        {notice ? <p role="status">{notice}</p> : null}
+        {phase === 'changed' ? <p role="alert">{t.accountChanged}</p> : notice ? <p role="status">{notice}</p> : null}
+        {phase === 'failed' ? <p role="alert">{t.failed}</p> : null}
         {account.freshSignIn ? (
           <form onSubmit={(event) => void submit(event)}>
             <label htmlFor="hq-account-word">{t.typeLabel}</label>
@@ -92,7 +95,6 @@ function DeleteScreen({ account, lang, t, notice, onDeleted, onStale }: {
             <button type="submit" className="hq-connect-btn hq-account-danger" disabled={!ready} data-testid="hq-account-delete">
               {phase === 'deleting' ? t.deleting : t.deleteButton}
             </button>
-            {phase === 'failed' ? <p role="alert">{t.failed}</p> : null}
           </form>
         ) : (
           <>
@@ -165,7 +167,7 @@ export function AccountPage({ lang, search }: { lang: HqLang; search: string }) 
               onDeleted={() => setDeleted(true)}
               onStale={() => void load()}
             />
-          ) : <AccountList lang={lang} t={t} />}
+          ) : <AccountList account={account} lang={lang} t={t} />}
         </>
       ) : null}
     </main>

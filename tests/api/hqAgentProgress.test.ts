@@ -1,7 +1,7 @@
 // [UPM-HQ-04] Per-AI progress counter: level and streak survive the 7-day audit retention
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hqClient, mcpClient, startHqServer, toolCall } from './hqTestHarness.ts';
+import { deleteOwnAccount, hqClient, mcpClient, startHqServer, toolCall } from './hqTestHarness.ts';
 import type { Json } from './hqTestHarness.ts';
 import { recordHqAgentActivity } from '../../server/hq/hqAgentProgress.js';
 
@@ -83,7 +83,7 @@ test('[UPM-HQ-04] a counter never moves to another workspace and is removed with
     await recordHqAgentActivity(hq.db, { workspaceId: 'ws_other', agentId, task: true });
     assert.equal((await progressOf(call, wsId)).tasksTotal, 1);
 
-    assert.equal((await call('DELETE', '/account', { confirm: 'DELETE' })).status, 200);
+    assert.equal((await deleteOwnAccount(call)).status, 200);
     const left = await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_agent_progress').get();
     assert.equal(Number(left.n), 0);
   } finally {

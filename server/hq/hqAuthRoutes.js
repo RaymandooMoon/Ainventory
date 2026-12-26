@@ -77,8 +77,8 @@ async function checkSignup(db, env, profile) {
  * Signs a user in: creates a personal workspace on first login and sets the session cookie.
  * Returns null when the account is gone and the age question has not been answered.
  */
-async function completeLogin(db, env, res, profile, { risk = null, ageConfirmedAt = null, requireAge = false } = {}) {
-  const saved = requireAge && !ageConfirmedAt ? await refreshHqUser(db, profile) : await upsertHqUser(db, profile, undefined, { ageConfirmedAt });
+async function completeLogin(db, env, res, profile, { risk = null, ageConfirmedAt = null, requireAge = false, onlyId = null } = {}) {
+  const saved = onlyId || (requireAge && !ageConfirmedAt) ? await refreshHqUser(db, profile, onlyId) : await upsertHqUser(db, profile, undefined, { ageConfirmedAt });
   if (!saved) return null;
   const { user, created } = saved;
   const workspace = await ensureDefaultWorkspace(db, user.id, { name: 'My HQ' });
@@ -178,7 +178,7 @@ function callbackHandler(db, env, deps) {
     const requireAge = asksAge(env);
     const ageConfirmedAt = requireAge && Number.isFinite(saved.age14At) ? new Date(saved.age14At) : null;
     if (requireAge && gate.isNewUser && !ageConfirmedAt) return askAge(res, env, provider);
-    const login = await completeLogin(db, env, res, profile, { risk: gate.risk, ageConfirmedAt, requireAge: requireAge || Boolean(saved.deletes) });
+    const login = await completeLogin(db, env, res, profile, { risk: gate.risk, ageConfirmedAt, requireAge, onlyId: saved.deletes });
     if (!login && saved.deletes) return res.redirect(302, LOGIN_DONE_PATH);
     // The account was deleted between the check and the sign-in, so this is a new sign-up after all.
     if (!login) return askAge(res, env, provider);

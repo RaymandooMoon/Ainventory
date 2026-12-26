@@ -44,7 +44,7 @@ test('[UPM-HQ-01] deletion removes exactly the counted account and leaves every 
 
     // A body that names somebody else changes nothing about whose account goes.
     const before = await dump(hq);
-    const gone = await leaver.call('DELETE', '/account', { ...DELETE, userId: stayer.userId, workspaceId: stayer.ws });
+    const gone = await leaver.call('DELETE', '/account', { ...DELETE, accountId: leaver.userId, userId: stayer.userId, workspaceId: stayer.ws });
     assert.deepEqual(gone.json, { ok: true, deletedWorkspaces: 1 });
     const after = await dump(hq);
     const isLeavers = (row: string) => row.includes(leaver.ws) || row.includes(leaver.userId);
@@ -73,22 +73,62 @@ test('[UPM-HQ-01] deletion needs the confirmation, a session and a sign-in of th
     const m = await member(hq, 'careful');
     const usersLeft = async () => Number((await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_users').get()).n);
     assert.equal((await hqClient(hq.base)('DELETE', '/account', DELETE)).status, 401);
-    for (const body of [undefined, {}, { confirm: 'delete' }, { confirm: true }]) {
-      assert.equal((await m.call('DELETE', '/account', body)).json.error, 'HQ_CONFIRM_REQUIRED');
+    for (const confirm of [undefined, 'delete', true]) {
+      assert.equal((await m.call('DELETE', '/account', { accountId: m.userId, confirm })).json.error, 'HQ_CONFIRM_REQUIRED');
     }
     const signedIn = async (minutesAgo: number) =>
       hq.db.prepare('UPDATE hq_sessions SET created_at = ?').run(new Date(Date.now() - minutesAgo * 60_000).toISOString());
     for (const minutes of [11, 60 * 24, -5]) {
       await signedIn(minutes);
       assert.equal((await m.call('GET', '/account/summary')).json.freshSignIn, false);
-      const refused = await m.call('DELETE', '/account', DELETE);
+      const refused = await m.call('DELETE', '/account', { ...DELETE, accountId: m.userId });
       assert.equal(refused.status, 403);
       assert.equal(refused.json.error, 'HQ_FRESH_SIGNIN_REQUIRED');
     }
     assert.equal(await usersLeft(), 1);
     await signedIn(9);
-    assert.equal((await m.call('DELETE', '/account', DELETE)).status, 200);
+    assert.equal((await m.call('DELETE', '/account', { ...DELETE, accountId: m.userId })).status, 200);
     assert.equal(await usersLeft(), 0);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] a screen left open for one account never deletes or exports another that signed in meanwhile', async () => {
+  const hq = await startHqServer();
+  try {
+    const shown = await member(hq, 'shown');
+    const current = await member(hq, 'current');
+    const before = await dump(hq);
+    for (const accountId of [shown.userId, undefined, '', [current.userId, 'x'], { id: current.userId }]) {
+      const refused = await current.call('DELETE', '/account', { ...DELETE, accountId });
+      assert.equal(refused.status, 409);
+      assert.equal(refused.json.error, 'HQ_ACCOUNT_CHANGED');
+    }
+    const exported = await current.call('GET', `/account/export?account=${shown.userId}`);
+    assert.equal(exported.status, 409);
+    assert.equal(exported.headers.get('content-disposition'), null);
+    assert.equal((await current.call('GET', `/account/export?account=${current.userId}`)).status, 200);
+    assert.deepEqual(await dump(hq), before);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] deletion and its record are one step, and two requests leave one record', async () => {
+  const hq = await startHqServer();
+  try {
+    const m = await member(hq, 'atomic');
+    const before = await dump(hq);
+    // The record cannot be written: the whole deletion is taken back and the member still has the account.
+    await hq.db.exec("CREATE TRIGGER no_proof BEFORE INSERT ON hq_audit_log WHEN NEW.action = 'account.deleted' BEGIN SELECT RAISE(ABORT, 'no proof'); END");
+    assert.equal((await m.call('DELETE', '/account', { ...DELETE, accountId: m.userId })).status, 500);
+    assert.deepEqual(await dump(hq), before);
+    await hq.db.exec('DROP TRIGGER no_proof');
+    const answers = await Promise.all([1, 2].map(() => m.call('DELETE', '/account', { ...DELETE, accountId: m.userId })));
+    assert.deepEqual(answers.map((a) => a.status).sort(), [200, 401]);
+    const proofs = (await dump(hq)).hq_audit_log.filter((row) => row.includes('account.deleted'));
+    assert.equal(proofs.length, 1);
   } finally {
     await hq.close();
   }
@@ -117,7 +157,7 @@ test('[UPM-HQ-01] the export holds the member’s own data, names no other perso
     assert.equal((await mine.call('GET', '/account/summary')).json.counts.otherWorkspaces, 1);
 
     // Leaving takes the membership in the other office, not the office.
-    assert.equal((await mine.call('DELETE', '/account', DELETE)).status, 200);
+    assert.equal((await mine.call('DELETE', '/account', { ...DELETE, accountId: mine.userId })).status, 200);
     assert.equal((await other.call('GET', '/account/summary')).json.counts.workspaces, 1);
     assert.deepEqual((await hq.db.prepare('SELECT user_id FROM hq_members').all()).map((r: Json) => r.user_id), [other.userId]);
   } finally {

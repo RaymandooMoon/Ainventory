@@ -63,18 +63,18 @@ export async function hqUserExists(db, provider, subject) {
   return (await findHqUserId(db, provider, subject)) !== null;
 }
 
-/** Refreshes an existing HQ user for a verified OAuth profile; null when there is none. Never creates one. */
-export async function refreshHqUser(db, profile) {
+/** Refreshes an existing HQ user for a verified OAuth profile; null when there is none, or when it is not `onlyId`. Never creates one. */
+export async function refreshHqUser(db, profile, onlyId = null) {
   await ensureHqSchema(db);
   const p = normalizeProfile(profile);
   const row = await db.transaction((tx) =>
     tx
       .prepare(
         `UPDATE hq_users SET email = ?, display_name = ?
-         WHERE provider = ? AND provider_subject = ? AND deleted_at IS NULL
+         WHERE provider = ? AND provider_subject = ? AND deleted_at IS NULL${onlyId ? ' AND id = ?' : ''}
          RETURNING *`
       )
-      .get(p.email, p.displayName, p.provider, p.subject)
+      .get(p.email, p.displayName, p.provider, p.subject, ...(onlyId ? [onlyId] : []))
   );
   return row ? { user: toPublicUser(row), created: false } : null;
 }

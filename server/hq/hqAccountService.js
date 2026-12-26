@@ -5,8 +5,10 @@
  */
 import crypto from 'node:crypto';
 import { ensureHqSchema } from './hqSchema.js';
+import { ensureScaleGuardTables } from '../rateLimitStore.js';
 import { appendHqAudit } from './hqAuditLog.js';
 import { toPublicUser } from './hqUserStore.js';
+import { HqError } from './hqWorkspaceService.js';
 
 const WORKSPACE_CHILD_TABLES = Object.freeze([
   'hq_agents',
@@ -100,10 +102,11 @@ export async function exportHqAccount(db, userId, now = new Date()) {
 
 export async function deleteHqAccount(db, userId, env = process.env) {
   await ensureHqSchema(db);
+  await ensureScaleGuardTables(db);
   const { ids, revokedWorkspaceIds } = await db.transaction(async (tx) => {
-    if (tx.dialect === 'postgres') {
-      await tx.prepare('SELECT id FROM hq_users WHERE id = ? FOR UPDATE').get(userId);
-    }
+    const lock = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
+    // A second request for the same account finds it gone: nothing more to delete, no second record.
+    if (!(await tx.prepare(`SELECT id FROM hq_users WHERE id = ?${lock}`).get(userId))) throw new HqError('HQ_AUTH_REQUIRED', 401);
     const ownedIds = await ownedWorkspaceIds(tx, userId);
     if (tx.dialect === 'postgres') {
       // Lock owned entitlements in ascending workspace_id order before deleting any child row
@@ -123,12 +126,13 @@ export async function deleteHqAccount(db, userId, env = process.env) {
     await tx.prepare('DELETE FROM hq_members WHERE user_id = ?').run(userId);
     await tx.prepare('DELETE FROM hq_sessions WHERE user_id = ?').run(userId);
     await tx.prepare('DELETE FROM hq_users WHERE id = ?').run(userId);
+    // The per-member write counter carries the account id, so it goes too.
+    await tx.prepare('DELETE FROM rate_limit_buckets WHERE bucket_key = ?').run(`hq:write:${userId}`);
+    // The proof of deletion stands or falls with the deletion itself.
+    const salt = String(env.HQ_AUDIT_HASH_SALT || 'hq-audit');
+    const userHash = crypto.createHash('sha256').update(`${salt}:${userId}`).digest('hex').slice(0, 16);
+    await appendHqAudit(tx, { actor: 'system', action: 'account.deleted', meta: { userHash, workspaces: ownedIds.length } }, new Date(), { ensureSchema: false });
     return { ids: ownedIds, revokedWorkspaceIds: memberIds };
   });
-  // The per-member write counter carries the account id, so it goes too (the table exists once a request was counted).
-  await db.prepare('DELETE FROM rate_limit_buckets WHERE bucket_key = ?').run(`hq:write:${userId}`).catch(() => undefined);
-  const salt = String(env.HQ_AUDIT_HASH_SALT || 'hq-audit');
-  const userHash = crypto.createHash('sha256').update(`${salt}:${userId}`).digest('hex').slice(0, 16);
-  await appendHqAudit(db, { actor: 'system', action: 'account.deleted', meta: { userHash, workspaces: ids.length } });
   return { deletedWorkspaces: ids.length, revokedWorkspaceIds };
 }
