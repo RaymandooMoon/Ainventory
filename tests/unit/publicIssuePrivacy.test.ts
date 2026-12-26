@@ -160,6 +160,9 @@ describe('CBT reports on GitHub', () => {
       fetchImpl: (async (url: string | URL, init?: RequestInit) => {
         const target = String(url);
         const body = String(init?.body || '');
+        if (target.endsWith('/api/admin/cbt-feedback/12')) {
+          return json({ ok: true, report: { id: 12, aiProcessingConsent: true } });
+        }
         if (target.includes('generativelanguage')) {
           return json(gemini({
             files: [file],
@@ -229,6 +232,9 @@ describe('CBT reports on GitHub', () => {
       runVerificationGate: () => ({ ok: true, failedStep: null, errorOutput: '' }),
       fetchImpl: (async (url: string | URL, init?: RequestInit) => {
         calls.push(String(url));
+        if (String(url).endsWith('/api/admin/cbt-feedback/12')) {
+          return json({ ok: true, report: { id: 12, aiProcessingConsent: true } });
+        }
         if (String(url).includes('generativelanguage')) {
           return json(gemini({
             files: [file],
@@ -286,6 +292,9 @@ describe('CBT reports on GitHub', () => {
               githubIssueUrl: 'https://github.com/o/r/issues/888',
               triagePlan: { ...report.triagePlan, targetFiles: [file] },
             })}].map((r) => ({ ...r, id: comment ? 14 : 13 })) });
+            if (String(url).endsWith('/api/admin/cbt-feedback/13') || String(url).endsWith('/api/admin/cbt-feedback/14')) {
+              return json({ ok: true, report: { id: comment ? 14 : 13, aiProcessingConsent: true } });
+            }
             if (String(url).includes('generativelanguage')) {
               return json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ canFix: true, edits: [{ file: '${file}', find: "'old';", replace: "'new';" + comment }] }) }] } }] });
             }

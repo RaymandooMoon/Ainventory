@@ -41,7 +41,11 @@ const { encryptCredentialSecret, ensureAiCredentialTables } = credMod;
 const { runAlwaysOnClosetChat } = closetChatMod;
 const { curateDailyOutfitsWithDirector } = directorMod;
 const { createDatabaseAdapter } = adapterMod;
-const { runTriageBatch } = triageMod;
+const {
+  checkLiveReportAiConsent,
+  classifyFeedbackWithGemini,
+  runTriageBatch,
+} = triageMod;
 const { runApprovedDevPipeline } = devRunnerMod;
 
 const closers: Array<() => void> = [];
@@ -66,6 +70,12 @@ async function freshDb(name: string) {
       closet_type TEXT NOT NULL DEFAULT 'personal',
       name TEXT NOT NULL DEFAULT 'Closet',
       created_by_user_id INTEGER DEFAULT NULL
+    );
+    CREATE TABLE IF NOT EXISTS closet_members (
+      closet_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      role TEXT NOT NULL DEFAULT 'owner',
+      PRIMARY KEY (closet_id, user_id)
     );
     CREATE TABLE IF NOT EXISTS garments (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -485,7 +495,8 @@ describe('STEP 5 — shared closet consent filtering and own OpenRouter route', 
       (res.directorMeta as { aiSkippedReason?: string }).aiSkippedReason,
       'AI_CONSENT_REQUIRED'
     );
-    assert.equal(queries.length, 1);
+    // Ownerless item in a shared closet is excluded without needing a creator user lookup.
+    assert.equal(queries.length, 0);
     assert.equal(geminiCalls, 0);
   });
 
@@ -508,5 +519,477 @@ describe('STEP 5 — shared closet consent filtering and own OpenRouter route', 
     assert.match(src, /decryptUserOpenRouterKey/);
     assert.match(src, /allowLiveLlm:\s*Boolean\(\(hasAiConsent \|\| hasOpenRouterKey\) && directorRate\?\.allowed\)/);
     assert.match(src, /bodyShapeShort:\s*hasAiConsent \? plan\.bodyMetrics\?\.shapeShortKo \|\| '' : ''/);
+  });
+});
+
+describe('STEP CO6 — per-call live checks, history stripping, OpenRouter isolation, positive personal proof', () => {
+  it('checkLiveReportAiConsent fails closed on odd values, HTTP errors, and thrown errors', async () => {
+    const oddValues: unknown[] = ['yes', 1, null, undefined, false, {}];
+    for (const val of oddValues) {
+      const ok = await checkLiveReportAiConsent({
+        report: { id: 9 },
+        apiBaseUrl: 'https://example.test',
+        batchApiToken: 'tok',
+        fetchImpl: (async () =>
+          new Response(JSON.stringify({ report: { id: 9, aiProcessingConsent: val } }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })) as typeof fetch,
+      });
+      assert.equal(ok, false);
+    }
+
+    const httpFail = await checkLiveReportAiConsent({
+      report: { id: 9 },
+      apiBaseUrl: 'https://example.test',
+      batchApiToken: 'tok',
+      fetchImpl: (async () => new Response('err', { status: 500 })) as typeof fetch,
+    });
+    assert.equal(httpFail, false);
+
+    const threw = await checkLiveReportAiConsent({
+      report: { id: 9 },
+      apiBaseUrl: 'https://example.test',
+      batchApiToken: 'tok',
+      fetchImpl: (async () => {
+        throw new Error('network down');
+      }) as typeof fetch,
+    });
+    assert.equal(threw, false);
+
+    const strictlyTrue = await checkLiveReportAiConsent({
+      report: { id: 9 },
+      apiBaseUrl: 'https://example.test',
+      batchApiToken: 'tok',
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ report: { id: 9, aiProcessingConsent: true } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })) as typeof fetch,
+    });
+    assert.equal(strictlyTrue, true);
+  });
+
+  it('re-checks consent between two reports and between triage and auto-fix plan', async () => {
+    let report301Consent = true;
+    let report302Consent = true;
+    const geminiPrompts: string[] = [];
+
+    const makeTriageResp = (bucket: 'founder_required' | 'agent_auto') =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      bucket,
+                      summaryKo: '테스트 분류입니다.',
+                      recommendationKo: '확인해 주세요.',
+                      confidence: 0.9,
+                      suspectedFiles: ['src/utils/i18n.ts'],
+                      improvementPlan: {
+                        rootCauseKo: '문구 확인',
+                        proposedFixKo: '문구 수정',
+                        implementationSteps: ['수정'],
+                        targetFiles: ['src/utils/i18n.ts'],
+                        deployImpactKo: '프론트엔드',
+                        riskLevel: 'low',
+                      },
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+
+    const fetchImpl = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/api/admin/cbt-feedback/batch')) {
+        return new Response(
+          JSON.stringify({
+            sinceIso: '2026-12-25T00:00:00.000Z',
+            reports: [
+              { id: 301, message: 'FIRST_REPORT_BUG', route: '/closet', aiProcessingConsent: true },
+              { id: 302, message: 'SECOND_REPORT_BUG', route: '/closet', aiProcessingConsent: true },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/api/admin/cbt-feedback/301')) {
+        return new Response(
+          JSON.stringify({ report: { id: 301, aiProcessingConsent: report301Consent } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/api/admin/cbt-feedback/302')) {
+        return new Response(
+          JSON.stringify({ report: { id: 302, aiProcessingConsent: report302Consent } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('generativelanguage.googleapis.com')) {
+        const body = String(init?.body || '');
+        geminiPrompts.push(body);
+        if (body.includes('FIRST_REPORT_BUG')) {
+          // Withdraw consent for BOTH #301 (before auto-fix plan) and #302 (before next report triage).
+          report301Consent = false;
+          report302Consent = false;
+        }
+        return makeTriageResp('agent_auto');
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    const result = await runTriageBatch({
+      dryRun: false,
+      geminiApiKey: 'fake-key',
+      apiBaseUrl: 'https://example.test',
+      batchApiToken: 'tok',
+      githubToken: 'gh-tok',
+      githubRepository: 'owner/repo',
+      enableAutoPr: true,
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+
+    assert.equal(result.processedReportIds.length, 2);
+    assert.equal(geminiPrompts.length, 1);
+    assert.ok(geminiPrompts[0].includes('FIRST_REPORT_BUG'));
+    assert.ok(!geminiPrompts[0].includes('SECOND_REPORT_BUG'));
+    assert.ok(!geminiPrompts[0].includes('candidate_files'));
+  });
+
+  it('stops classifyFeedbackWithGemini retry when consent is withdrawn after model failure', async () => {
+    let consent = true;
+    let geminiCalls = 0;
+    const out = await classifyFeedbackWithGemini(
+      { id: 309, message: 'RETRY_TEST_REPORT', route: '/closet' },
+      'fake-key',
+      {
+        confirmAiConsent: async () => consent,
+        fetchImpl: (async () => {
+          geminiCalls += 1;
+          consent = false;
+          return new Response('err', { status: 500 });
+        }) as typeof fetch,
+      }
+    );
+    assert.equal(geminiCalls, 1);
+    assert.equal(out.fallbackReason, 'ai_consent_withdrawn');
+  });
+
+  it('stops cbt-approved-dev-runner before patch generation when consent is withdrawn after discovery', async () => {
+    let consentChecks = 0;
+    let geminiCalls = 0;
+    const fetchImpl = async (input: string | URL | Request): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/api/admin/cbt-feedback/401')) {
+        consentChecks += 1;
+        // Allow initial check (1) and discoverTargetFiles (2), then withdraw before patch (3).
+        return new Response(
+          JSON.stringify({ report: { id: 401, aiProcessingConsent: consentChecks <= 2 } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('generativelanguage.googleapis.com')) {
+        geminiCalls += 1;
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [{ text: JSON.stringify({ files: ['src/components/common/aiConsentCopy.ts'] }) }],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    const out = await runApprovedDevPipeline({
+      dryRun: true,
+      report: {
+        id: 401,
+        message: '버튼 겹침',
+        approvalStatus: 'approved',
+        aiProcessingConsent: true,
+      },
+      geminiApiKey: 'fake-dev-key',
+      apiBaseUrl: 'https://example.test',
+      batchApiToken: 'tok',
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+
+    assert.equal(out.ok, false);
+    assert.equal(out.status, 'failed');
+    assert.equal(out.publicReason, 'AI_CONSENT_REQUIRED');
+    assert.equal(geminiCalls, 1);
+    assert.ok(consentChecks >= 3);
+  });
+
+  it('drops chat history when garments are excluded and re-checks owners before managed retry', async () => {
+    const rawDb = await freshDb('co6-chat-history-retry');
+    await rawDb
+      .prepare('INSERT INTO users (id, ai_processing_consent_at) VALUES (?, ?), (?, ?)')
+      .run(10, '2026-12-26T00:00:00.000Z', 20, '2026-12-26T00:00:00.000Z');
+    await rawDb
+      .prepare('INSERT INTO closets (closet_key, closet_type, name, created_by_user_id) VALUES (?, ?, ?, ?)')
+      .run('shared_retry', 'shared', 'Shared Retry', 10);
+    await rawDb
+      .prepare('INSERT INTO garments (closet_owner, owner_user_id, name, category) VALUES (?, ?, ?, ?)')
+      .run('shared_retry', 10, 'CALLER_COAT', 'outer');
+    await rawDb
+      .prepare('INSERT INTO garments (closet_owner, owner_user_id, name, category) VALUES (?, ?, ?, ?)')
+      .run('shared_retry', 20, 'PARTNER_WITHDRAWN_KNIT', 'top');
+
+    const sentBodies: string[] = [];
+    const fetchImpl = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!url.includes('generativelanguage.googleapis.com')) {
+        throw new Error(`Unexpected URL: ${url}`);
+      }
+      sentBodies.push(String(init?.body || ''));
+      if (sentBodies.length === 1) {
+        // Partner withdraws right before managed Gemini retries on the fallback model.
+        await rawDb
+          .prepare('UPDATE users SET ai_processing_consent_at = NULL WHERE id = ?')
+          .run(20);
+        return new Response('upstream failure', { status: 500 });
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: 'CALLER_COAT [#1] 추천해요.' }] } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const res = await runAlwaysOnClosetChat(rawDb, {
+      user: { id: 10, role: 'member', subscriptionTier: 'free', defaultCloset: 'shared_retry' },
+      closetKey: 'shared_retry',
+      message: '오늘 뭐 입지?',
+      history: [{ role: 'assistant', content: 'HISTORY_PARTNER_GARMENT_NOTE' }],
+      lang: 'ko',
+      fetchImpl: fetchImpl as typeof fetch,
+      env: TEST_ENV,
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal((res as { excludedGarmentCount?: number }).excludedGarmentCount, 1);
+    assert.equal(sentBodies.length, 2);
+    assert.ok(sentBodies[0].includes('PARTNER_WITHDRAWN_KNIT'));
+    assert.ok(sentBodies[0].includes('HISTORY_PARTNER_GARMENT_NOTE'));
+    assert.ok(!sentBodies[1].includes('PARTNER_WITHDRAWN_KNIT'));
+    assert.ok(!sentBodies[1].includes('HISTORY_PARTNER_GARMENT_NOTE'));
+    assert.ok(sentBodies[1].includes('CALLER_COAT'));
+  });
+
+  it('excludes unconsented co-member garments and history on own OpenRouter in chat and daily look', async () => {
+    const rawDb = await freshDb('co6-openrouter-shared');
+    await rawDb
+      .prepare('INSERT INTO users (id, ai_processing_consent_at) VALUES (?, ?), (?, ?)')
+      .run(51, null, 52, null);
+    await rawDb
+      .prepare('INSERT INTO closets (closet_key, closet_type, name, created_by_user_id) VALUES (?, ?, ?, ?)')
+      .run('shared_or', 'shared', 'Shared OR', 51);
+    await rawDb
+      .prepare('INSERT INTO garments (closet_owner, owner_user_id, name, category) VALUES (?, ?, ?, ?)')
+      .run('shared_or', 51, 'OR_MINE_JACKET', 'outer');
+    await rawDb
+      .prepare('INSERT INTO garments (closet_owner, owner_user_id, name, category) VALUES (?, ?, ?, ?)')
+      .run('shared_or', 52, 'OR_OTHER_SECRET_SHIRT', 'top');
+    await seedOpenRouterKey(rawDb, 51);
+
+    let openRouterBody = '';
+    let openRouterCalls = 0;
+    let geminiCalls = 0;
+    const fetchImpl = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('openrouter.ai/api/v1/chat/completions')) {
+        openRouterCalls += 1;
+        openRouterBody = String(init?.body || '');
+        return new Response(
+          JSON.stringify({
+            model: 'openrouter/auto',
+            choices: [{ message: { content: 'OR_MINE_JACKET [#1] 추천드려요.' } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('generativelanguage.googleapis.com')) geminiCalls += 1;
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const chatRes = await runAlwaysOnClosetChat(rawDb, {
+      user: { id: 51, role: 'member', subscriptionTier: 'free', defaultCloset: 'shared_or' },
+      closetKey: 'shared_or',
+      message: '오늘 뭐 입지?',
+      history: [{ role: 'assistant', content: 'HISTORY_SECRET_OR_TURN' }],
+      lang: 'ko',
+      fetchImpl: fetchImpl as typeof fetch,
+      env: TEST_ENV,
+    });
+    assert.equal(chatRes.ok, true);
+    assert.equal((chatRes as { providerUsed?: string }).providerUsed, 'openrouter_pkce');
+    assert.equal((chatRes as { excludedGarmentCount?: number }).excludedGarmentCount, 1);
+    assert.ok(openRouterBody.includes('OR_MINE_JACKET'));
+    assert.ok(!openRouterBody.includes('OR_OTHER_SECRET_SHIRT'));
+    assert.ok(!openRouterBody.includes('HISTORY_SECRET_OR_TURN'));
+    assert.equal(openRouterCalls, 1);
+    assert.equal(geminiCalls, 0);
+
+    openRouterCalls = 0;
+    const directorRes = await curateDailyOutfitsWithDirector({
+      db: rawDb,
+      userId: 51,
+      closetOwner: 'shared_or',
+      targetDate: '2026-12-26',
+      look1Candidates: [
+        {
+          candidateId: 'C1',
+          ensembleScore: 92,
+          loadoutBySlot: {
+            outer: { id: 1, name: 'OR_MINE_JACKET', owner_user_id: 51 },
+            top: { id: 2, name: 'OR_OTHER_SECRET_SHIRT', owner_user_id: 52 },
+          },
+        },
+      ],
+      look2Candidates: [],
+      garments: [
+        { id: 1, name: 'OR_MINE_JACKET', owner_user_id: 51 },
+        { id: 2, name: 'OR_OTHER_SECRET_SHIRT', owner_user_id: 52 },
+      ],
+      enforceAiConsent: true,
+      allowLiveLlm: true,
+      allowLiveInTest: true,
+      fetchImpl: fetchImpl as typeof fetch,
+      env: TEST_ENV,
+    });
+    assert.equal(directorRes.directorMeta.directorUsed, false);
+    assert.equal(
+      (directorRes.directorMeta as { aiSkippedReason?: string }).aiSkippedReason,
+      'AI_CONSENT_REQUIRED'
+    );
+    assert.equal(openRouterCalls, 0);
+    assert.equal(geminiCalls, 0);
+  });
+
+  it('allows ownerless garments only with positive proof of a personal solo closet', async () => {
+    const rawDb = await freshDb('co6-ownerless-proof');
+    await rawDb
+      .prepare('INSERT INTO closets (closet_key, closet_type, name, created_by_user_id) VALUES (?, ?, ?, ?)')
+      .run('solo_p', 'personal', 'Solo', 100);
+    const soloRow = await rawDb.prepare('SELECT id FROM closets WHERE closet_key = ?').get('solo_p');
+    await rawDb
+      .prepare('INSERT INTO closet_members (closet_id, user_id, role) VALUES (?, ?, ?)')
+      .run(soloRow.id, 100, 'owner');
+
+    await rawDb
+      .prepare('INSERT INTO closets (closet_key, closet_type, name, created_by_user_id) VALUES (?, ?, ?, ?)')
+      .run('promoted_p', 'personal', 'Promoted', 100);
+    const promotedRow = await rawDb
+      .prepare('SELECT id FROM closets WHERE closet_key = ?')
+      .get('promoted_p');
+    await rawDb
+      .prepare('INSERT INTO closet_members (closet_id, user_id, role) VALUES (?, ?, ?), (?, ?, ?)')
+      .run(promotedRow.id, 100, 'owner', promotedRow.id, 101, 'editor');
+
+    await rawDb
+      .prepare('INSERT INTO closets (closet_key, closet_type, name, created_by_user_id) VALUES (?, ?, ?, ?)')
+      .run('shared_owned_by_me', 'shared', 'Shared', 100);
+
+    const ownerless = [{ id: 1, owner_user_id: null, name: 'NoOwner' }];
+
+    // Positive proof passes.
+    const soloRes = await filterGarmentsByOwnerConsent(rawDb, {
+      garments: ownerless,
+      requesterUserId: 100,
+      closetKey: 'solo_p',
+    });
+    assert.equal(soloRes.allowed.length, 1);
+    assert.equal(soloRes.excludedCount, 0);
+
+    // Extra member in personal closet fails closed.
+    const multiMemberRes = await filterGarmentsByOwnerConsent(rawDb, {
+      garments: ownerless,
+      requesterUserId: 100,
+      closetKey: 'promoted_p',
+    });
+    assert.equal(multiMemberRes.allowed.length, 0);
+    assert.equal(multiMemberRes.excludedCount, 1);
+
+    // Shared closet fails closed even if created by caller.
+    const sharedRes = await filterGarmentsByOwnerConsent(rawDb, {
+      garments: ownerless,
+      requesterUserId: 100,
+      closetKey: 'shared_owned_by_me',
+    });
+    assert.equal(sharedRes.allowed.length, 0);
+    assert.equal(sharedRes.excludedCount, 1);
+
+    // Missing closet row fails closed.
+    const missingRes = await filterGarmentsByOwnerConsent(rawDb, {
+      garments: ownerless,
+      requesterUserId: 100,
+      closetKey: 'nonexistent_personal',
+    });
+    assert.equal(missingRes.allowed.length, 0);
+    assert.equal(missingRes.excludedCount, 1);
+
+    // Closet lookup error fails closed.
+    const failingClosetDb = {
+      prepare: (sql: string) => {
+        if (sql.includes('FROM closets')) {
+          return {
+            get: async () => {
+              throw new Error('closets table unavailable');
+            },
+          };
+        }
+        return rawDb.prepare(sql);
+      },
+    };
+    const lookupFailRes = await filterGarmentsByOwnerConsent(failingClosetDb, {
+      garments: ownerless,
+      requesterUserId: 100,
+      closetKey: 'solo_p',
+    });
+    assert.equal(lookupFailRes.allowed.length, 0);
+    assert.equal(lookupFailRes.excludedCount, 1);
+
+    // Member lookup error fails closed.
+    const failingMembersDb = {
+      prepare: (sql: string) => {
+        if (sql.includes('FROM closet_members')) {
+          return {
+            get: async () => {
+              throw new Error('closet_members table unavailable');
+            },
+          };
+        }
+        return rawDb.prepare(sql);
+      },
+    };
+    const memberFailRes = await filterGarmentsByOwnerConsent(failingMembersDb, {
+      garments: ownerless,
+      requesterUserId: 100,
+      closetKey: 'solo_p',
+    });
+    assert.equal(memberFailRes.allowed.length, 0);
+    assert.equal(memberFailRes.excludedCount, 1);
   });
 });

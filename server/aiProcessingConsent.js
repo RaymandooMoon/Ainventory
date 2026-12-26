@@ -102,21 +102,22 @@ export async function getConsentedUserIdSet(db, userIds) {
   }
 }
 
-// 빈 owner_user_id를 옷장 생성자로 보기 위해 옷장 소유·유형 정보를 읽는다.
+// 빈 owner_user_id를 개인 단독 옷장으로만 인정할 수 있게 옷장 소유·유형 정보를 읽는다.
 /**
  * @param {{ prepare?: (sql: string) => { get: (...args: any[]) => any } } | null | undefined} db
  * @param {string | null | undefined} closetKey
- * @returns {Promise<{ creatorUserId: number; closetType: string } | null>}
+ * @returns {Promise<{ closetId: number; creatorUserId: number; closetType: string } | null>}
  */
 export async function getClosetConsentMeta(db, closetKey) {
   const key = String(closetKey || '').trim();
   if (!key || !db || typeof db.prepare !== 'function') return null;
   try {
     const row = await db
-      .prepare('SELECT created_by_user_id, closet_type FROM closets WHERE closet_key = ?')
+      .prepare('SELECT id, created_by_user_id, closet_type FROM closets WHERE closet_key = ?')
       .get(key);
     if (!row) return null;
     return {
+      closetId: parseConsentUserId(row.id),
       creatorUserId: parseConsentUserId(row.created_by_user_id),
       closetType: String(row.closet_type || '').trim().toLowerCase(),
     };
@@ -125,7 +126,32 @@ export async function getClosetConsentMeta(db, closetKey) {
   }
 }
 
-// 공유 옷장에서 다른 회원이 소유하고 동의하지 않은 옷을 쿼리 한 번으로 가려낸다.
+// 개인 옷장에 요청자 외 다른 구성원이 없는지 확인한다. 조회 실패 시 false다.
+/**
+ * @param {{ prepare?: (sql: string) => { get: (...args: any[]) => any } } | null | undefined} db
+ * @param {{ closetId: number; creatorUserId: number; closetType: string } | null} closetMeta
+ * @param {number} requesterId
+ * @returns {Promise<boolean>}
+ */
+async function isProvenPersonalSoloCloset(db, closetMeta, requesterId) {
+  if (!closetMeta || requesterId <= 0) return false;
+  if (closetMeta.closetType !== 'personal') return false;
+  if (closetMeta.creatorUserId !== requesterId) return false;
+  if (closetMeta.closetId <= 0 || !db || typeof db.prepare !== 'function') return false;
+  try {
+    const row = await db
+      .prepare('SELECT COUNT(*) AS cnt FROM closet_members WHERE closet_id = ? AND user_id != ?')
+      .get(closetMeta.closetId, requesterId);
+    if (!row || row.cnt === undefined || row.cnt === null) return false;
+    const otherCount = Number(row.cnt);
+    return Number.isFinite(otherCount) && otherCount === 0;
+  } catch {
+    return false;
+  }
+}
+
+// 다른 회원이 소유하고 동의하지 않은 옷을 쿼리 한 번으로 가려낸다.
+// 소유자가 빈 옷은 요청자 단독 개인 옷장임이 확인된 경우에만 남긴다.
 /**
  * @param {any} db
  * @param {{ garments: any[]; requesterUserId: unknown; closetKey: string }} opts
@@ -136,28 +162,24 @@ export async function filterGarmentsByOwnerConsent(db, { garments, requesterUser
   if (list.length === 0) return { allowed: [], excludedCount: 0 };
 
   const requesterId = parseConsentUserId(requesterUserId);
-  const needsCreatorLookup = list.some((g) => parseConsentUserId(g?.owner_user_id) === 0);
-  const closetMeta = needsCreatorLookup ? await getClosetConsentMeta(db, closetKey) : null;
-  const creatorUserId = closetMeta?.creatorUserId || 0;
-  const isSharedKey =
-    closetMeta?.closetType === 'shared' || String(closetKey || '').trim().startsWith('shared_');
+  const hasOwnerless = list.some((g) => parseConsentUserId(g?.owner_user_id) === 0);
+  const closetMeta = hasOwnerless ? await getClosetConsentMeta(db, closetKey) : null;
+  const allowOwnerless = hasOwnerless
+    ? await isProvenPersonalSoloCloset(db, closetMeta, requesterId)
+    : false;
 
-  const resolvedOwners = list.map((g) => {
-    const explicitOwner = parseConsentUserId(g?.owner_user_id);
-    return explicitOwner > 0 ? explicitOwner : creatorUserId;
-  });
-
-  const otherOwnerIds = resolvedOwners.filter((id) => id > 0 && id !== requesterId);
+  const explicitOwners = list.map((g) => parseConsentUserId(g?.owner_user_id));
+  const otherOwnerIds = explicitOwners.filter((id) => id > 0 && id !== requesterId);
   const consentedOtherIds = await getConsentedUserIdSet(db, otherOwnerIds);
 
   const allowed = [];
   let excludedCount = 0;
   for (let i = 0; i < list.length; i += 1) {
-    const ownerId = resolvedOwners[i];
+    const ownerId = explicitOwners[i];
     const keep =
-      ownerId === requesterId ||
-      (ownerId === 0 && !isSharedKey) ||
-      (ownerId > 0 && consentedOtherIds.has(ownerId));
+      ownerId === 0
+        ? allowOwnerless
+        : ownerId === requesterId || consentedOtherIds.has(ownerId);
     if (keep) {
       allowed.push(list[i]);
     } else {

@@ -32,6 +32,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildScrubbedVerificationEnv,
+  checkLiveReportAiConsent,
   extractJsonObject,
   findPrivateTextInPatch,
   inferSuspectedFiles,
@@ -343,7 +344,7 @@ async function discoverLiveGeminiTextModel(apiKey, fetchImpl) {
   }
 }
 
-async function callGeminiJson({ prompt, apiKey, models, fetchImpl, timeoutMs = 60000 }) {
+async function callGeminiJson({ prompt, apiKey, models, fetchImpl, timeoutMs = 60000, confirmAiConsent = null }) {
   const tried = new Set();
   const queue = Array.from(new Set(models.filter(Boolean)));
   let lastError = 'gemini_no_models';
@@ -353,6 +354,9 @@ async function callGeminiJson({ prompt, apiKey, models, fetchImpl, timeoutMs = 6
     const model = queue[i];
     if (tried.has(model)) continue;
     tried.add(model);
+    if (typeof confirmAiConsent === 'function' && !(await confirmAiConsent())) {
+      return { parsed: null, model: null, lastError: 'AI_CONSENT_REQUIRED', consentWithdrawn: true };
+    }
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     try {
       const res = await fetchWithTimeout(
@@ -378,6 +382,9 @@ async function callGeminiJson({ prompt, apiKey, models, fetchImpl, timeoutMs = 6
         if (res.status !== 404) sawOnly404 = false;
         lastError = `${model}:http_${res.status}`;
         if (i === queue.length - 1 && sawOnly404) {
+          if (typeof confirmAiConsent === 'function' && !(await confirmAiConsent())) {
+            return { parsed: null, model: null, lastError: 'AI_CONSENT_REQUIRED', consentWithdrawn: true };
+          }
           const discovered = await discoverLiveGeminiTextModel(apiKey, fetchImpl);
           if (discovered && !tried.has(discovered)) {
             queue.push(discovered);
@@ -512,7 +519,7 @@ function neutralizeUntrustedPromptText(raw, maxLen = 1500) {
 /**
  * Ask Gemini which repo files (up to 4) are most relevant to read in full before coding.
  */
-async function discoverTargetFiles({ report, plan, founderNote, repoIndex, apiKey, models, fetchImpl, repoRoot }) {
+async function discoverTargetFiles({ report, plan, founderNote, repoIndex, apiKey, models, fetchImpl, repoRoot, confirmAiConsent = null }) {
   const initialCandidates = sanitizeSuspectedFiles([
     ...(plan?.targetFiles || []),
     ...inferSuspectedFiles(report),
@@ -553,7 +560,17 @@ async function discoverTargetFiles({ report, plan, founderNote, repoIndex, apiKe
     '</repo_index>',
   ].join('\n');
 
-  const { parsed } = await callGeminiJson({ prompt, apiKey, models, fetchImpl, timeoutMs: 45000 });
+  const { parsed, consentWithdrawn } = await callGeminiJson({
+    prompt,
+    apiKey,
+    models,
+    fetchImpl,
+    timeoutMs: 45000,
+    confirmAiConsent,
+  });
+  if (consentWithdrawn) {
+    return { files: [], consentWithdrawn: true };
+  }
   const picked = sanitizeSuspectedFiles(parsed?.files).filter((f) =>
     isSafeEditableRepoFile(f, repoRoot)
   );
@@ -562,7 +579,7 @@ async function discoverTargetFiles({ report, plan, founderNote, repoIndex, apiKe
     if (!merged.includes(f)) merged.push(f);
     if (merged.length >= MAX_EDIT_FILES) break;
   }
-  return merged;
+  return { files: merged, consentWithdrawn: false };
 }
 
 /**
@@ -581,6 +598,7 @@ async function requestImplementationPatch({
   apiKey,
   models,
   fetchImpl,
+  confirmAiConsent = null,
 }) {
   const prompt = [
     '당신은 iNVTRY(Ainventory)의 Antigravity 시니어 풀스택 엔지니어입니다.',
@@ -627,14 +645,15 @@ async function requestImplementationPatch({
     '</target_files>',
   ].join('\n');
 
-  const { parsed, model, lastError } = await callGeminiJson({
+  const { parsed, model, lastError, consentWithdrawn } = await callGeminiJson({
     prompt,
     apiKey,
     models,
     fetchImpl,
     timeoutMs: 120000,
+    confirmAiConsent,
   });
-  return { parsed, model, lastError };
+  return { parsed, model, lastError, consentWithdrawn: Boolean(consentWithdrawn) };
 }
 
 /**
@@ -1102,7 +1121,15 @@ export async function runApprovedDevPipeline(options = {}) {
     return out;
   };
 
-  if (report?.aiProcessingConsent !== true) {
+  const confirmAiConsent = () =>
+    checkLiveReportAiConsent({
+      report,
+      apiBaseUrl,
+      batchApiToken,
+      useFixture: Boolean(options.fixturePath),
+      fetchImpl,
+    });
+  if (!(await confirmAiConsent())) {
     const reason = '제보자의 AI 처리 동의가 없어 자동 수정을 실행하지 않습니다.';
     return finalizeFailure(reason, 'AI_CONSENT_REQUIRED');
   }
@@ -1114,7 +1141,7 @@ export async function runApprovedDevPipeline(options = {}) {
 
   // 2. Discover & load target files
   const repoIndex = buildCompactRepoIndex(repoRoot);
-  const targetFiles = await discoverTargetFiles({
+  const discovery = await discoverTargetFiles({
     report,
     plan,
     founderNote,
@@ -1123,7 +1150,13 @@ export async function runApprovedDevPipeline(options = {}) {
     models,
     fetchImpl,
     repoRoot,
+    confirmAiConsent,
   });
+  if (discovery.consentWithdrawn) {
+    const reason = '제보자의 AI 처리 동의가 없어 자동 수정을 실행하지 않습니다.';
+    return finalizeFailure(reason, 'AI_CONSENT_REQUIRED');
+  }
+  const targetFiles = discovery.files;
   const fileContexts = [];
   const allowedFileSet = new Set();
   let totalContextChars = 0;
@@ -1163,7 +1196,7 @@ export async function runApprovedDevPipeline(options = {}) {
 
   for (let attempt = 1; attempt <= MAX_SELF_HEAL_ATTEMPTS; attempt += 1) {
     const canRequestMoreFiles = fileFetchTurns < MAX_FILE_FETCH_TURNS;
-    const { parsed, lastError } = await requestImplementationPatch({
+    const { parsed, lastError, consentWithdrawn } = await requestImplementationPatch({
       report,
       plan,
       founderNote,
@@ -1175,7 +1208,12 @@ export async function runApprovedDevPipeline(options = {}) {
       apiKey: geminiApiKey,
       models,
       fetchImpl,
+      confirmAiConsent,
     });
+    if (consentWithdrawn) {
+      const reason = '제보자의 AI 처리 동의가 없어 자동 수정을 실행하지 않습니다.';
+      return finalizeFailure(reason, 'AI_CONSENT_REQUIRED');
+    }
 
     if (
       canRequestMoreFiles &&

@@ -610,25 +610,25 @@ export async function curateDailyOutfitsWithDirector({
     });
     return filtered.excludedCount > 0;
   };
+  // A member's own OpenRouter choice covers only their own data: other members'
+  // garments without live consent are excluded on both OpenRouter and Google AI.
+  if (mustCheckGeminiConsent && (await hasUnconsentedSharedCandidate())) {
+    return buildConsentSkippedDirectorResult({
+      look1Candidates,
+      look2Candidates,
+      fallback1Opts,
+      fallback2Opts,
+    });
+  }
   // Without an own OpenRouter key, never run Google AI or serve a cached AI answer
-  // if the requester or any other owner of a candidate garment lacks live consent.
-  if (!openRouterCred?.apiKey) {
-    if (enforceAiConsent && !(await hasLiveAiProcessingConsent(db, userId))) {
-      return buildConsentSkippedDirectorResult({
-        look1Candidates,
-        look2Candidates,
-        fallback1Opts,
-        fallback2Opts,
-      });
-    }
-    if (mustCheckGeminiConsent && (await hasUnconsentedSharedCandidate())) {
-      return buildConsentSkippedDirectorResult({
-        look1Candidates,
-        look2Candidates,
-        fallback1Opts,
-        fallback2Opts,
-      });
-    }
+  // if the requester lacks live consent.
+  if (!openRouterCred?.apiKey && enforceAiConsent && !(await hasLiveAiProcessingConsent(db, userId))) {
+    return buildConsentSkippedDirectorResult({
+      look1Candidates,
+      look2Candidates,
+      fallback1Opts,
+      fallback2Opts,
+    });
   }
 
   const cacheKey = buildDailyDirectorCacheKey({
@@ -672,9 +672,11 @@ export async function curateDailyOutfitsWithDirector({
         const isLlmCached = cachedRow.provider_used && cachedRow.provider_used !== 'ensemble_fallback';
         if (
           isLlmCached &&
-          ((!openRouterCred?.apiKey && enforceAiConsent) ||
-            (mustCheckGeminiConsent && cachedRow.provider_used === 'gemini_director')) &&
-          (!(await hasLiveAiProcessingConsent(db, userId)) || (await hasUnconsentedSharedCandidate()))
+          mustCheckGeminiConsent &&
+          ((await hasUnconsentedSharedCandidate()) ||
+            (((!openRouterCred?.apiKey && enforceAiConsent) ||
+              cachedRow.provider_used === 'gemini_director') &&
+              !(await hasLiveAiProcessingConsent(db, userId))))
         ) {
           return buildConsentSkippedDirectorResult({
             look1Candidates,
@@ -709,10 +711,11 @@ export async function curateDailyOutfitsWithDirector({
   if (inFlightByCacheKey.has(cacheKey)) {
     const sharedResult = await inFlightByCacheKey.get(cacheKey);
     if (
-      ((!openRouterCred?.apiKey && enforceAiConsent) ||
-        (mustCheckGeminiConsent &&
-          sharedResult?.directorMeta?.providerUsed === 'gemini_director')) &&
-      (!(await hasLiveAiProcessingConsent(db, userId)) || (await hasUnconsentedSharedCandidate()))
+      mustCheckGeminiConsent &&
+      ((await hasUnconsentedSharedCandidate()) ||
+        (((!openRouterCred?.apiKey && enforceAiConsent) ||
+          sharedResult?.directorMeta?.providerUsed === 'gemini_director') &&
+          !(await hasLiveAiProcessingConsent(db, userId))))
     ) {
       return buildConsentSkippedDirectorResult({
         look1Candidates,
@@ -778,13 +781,17 @@ export async function curateDailyOutfitsWithDirector({
       let abortedForConsent = false;
       try {
         if (openRouterCred?.apiKey) {
-          llmRes = await callDirectorOpenRouter({
-            fetchImpl,
-            cred: openRouterCred,
-            systemPrompt,
-            userPrompt,
-            timeoutMs,
-          });
+          if (mustCheckGeminiConsent && (await hasUnconsentedSharedCandidate())) {
+            abortedForConsent = true;
+          } else {
+            llmRes = await callDirectorOpenRouter({
+              fetchImpl,
+              cred: openRouterCred,
+              systemPrompt,
+              userPrompt,
+              timeoutMs,
+            });
+          }
         } else if (allowServerGeminiCall) {
           if (
             mustCheckGeminiConsent &&

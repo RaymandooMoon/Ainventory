@@ -343,7 +343,14 @@ describe('Antigravity autonomous dev runner safety guardrails and self-healing l
       assert.equal(badApply.ok, false);
 
       let geminiCalls = 0;
-      const mockFetch = (async () => {
+      const mockFetch = (async (input: string | URL | Request) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.endsWith('/api/admin/cbt-feedback/1')) {
+          return new Response(
+            JSON.stringify({ ok: true, report: { id: 1, aiProcessingConsent: true } }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
         geminiCalls += 1;
         if (geminiCalls === 1) {
           // Discovery call
@@ -395,6 +402,8 @@ describe('Antigravity autonomous dev runner safety guardrails and self-healing l
         dryRun: true,
         approvalMode: 'auto_deploy',
         geminiApiKey: testCredential,
+        apiBaseUrl: 'https://ainvtry.com',
+        batchApiToken: testCredential,
         fetchImpl: mockFetch,
         report: {
           aiProcessingConsent: true,

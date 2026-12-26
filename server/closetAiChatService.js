@@ -426,11 +426,15 @@ async function callManagedGemini({
 }
 
 async function runOpenRouterRoute(ctx) {
+  let activeCtx = ctx;
   try {
-    let out = await callOpenRouter(ctx);
+    let out = await callOpenRouter(activeCtx);
     if (!out.ok && out.reason === 'repetitive_loop') {
       console.warn('[closetAiChat] OpenRouter repetitive loop detected — retrying once');
-      out = await callOpenRouter({ ...ctx, safeHistory: [], temperature: 0.75 });
+      if (typeof ctx.refreshContext === 'function') {
+        activeCtx = await ctx.refreshContext();
+      }
+      out = await callOpenRouter({ ...activeCtx, safeHistory: [], temperature: 0.75 });
     }
     if (out.ok) {
       return {
@@ -440,8 +444,11 @@ async function runOpenRouterRoute(ctx) {
         providerUsed: 'openrouter_pkce',
         modelUsed: out.model,
         creditsCharged: 0,
-        suggestedGarmentIds: extractCitedGarmentIds(out.text, ctx.validIds),
-        closetItemCount: ctx.digest.totalItems,
+        suggestedGarmentIds: extractCitedGarmentIds(out.text, activeCtx.validIds),
+        closetItemCount: activeCtx.digest.totalItems,
+        excludedGarmentCount: activeCtx.excludedGarmentCount,
+        _finalGarments: activeCtx.garments,
+        _finalDigest: activeCtx.digest,
       };
     }
     console.warn('[closetAiChat] OpenRouter upstream failed', { status: out.status, reason: out.reason || 'http_error' });
@@ -528,6 +535,7 @@ async function runManagedGeminiRoute(db, ctx, debit) {
   }
   const geminiKey = resolveManagedGeminiApiKey(env);
   let fallbackReason = 'managed_model_not_configured';
+  let activeCtx = ctx;
   if (geminiKey && env.NODE_ENV !== 'test') {
     const candidateModels = buildManagedGeminiCandidateModels(env);
     let lastStatus = 0;
@@ -539,9 +547,12 @@ async function runManagedGeminiRoute(db, ctx, debit) {
         }
         const modelName = candidateModels[i];
         const isRetry = i > 0;
+        if (isRetry && typeof ctx.refreshContext === 'function') {
+          activeCtx = await ctx.refreshContext();
+        }
         const out = await callManagedGemini({
-          ...ctx,
-          safeHistory: isRetry ? [] : ctx.safeHistory,
+          ...activeCtx,
+          safeHistory: isRetry || activeCtx.excludedGarmentCount > 0 ? [] : activeCtx.safeHistory,
           temperature: isRetry ? 0.72 : 0.65,
           geminiKey,
           modelName,
@@ -556,8 +567,11 @@ async function runManagedGeminiRoute(db, ctx, debit) {
             creditsCharged: 1,
             creditsRemaining: debit.remaining,
             creditsTotal: debit.totalAllowance,
-            suggestedGarmentIds: extractCitedGarmentIds(out.text, ctx.validIds),
-            closetItemCount: ctx.digest.totalItems,
+            suggestedGarmentIds: extractCitedGarmentIds(out.text, activeCtx.validIds),
+            closetItemCount: activeCtx.digest.totalItems,
+            excludedGarmentCount: activeCtx.excludedGarmentCount,
+            _finalGarments: activeCtx.garments,
+            _finalDigest: activeCtx.digest,
           };
         }
         lastStatus = out.status;
@@ -583,7 +597,7 @@ async function runManagedGeminiRoute(db, ctx, debit) {
       { reason: fallbackReason }
     );
   }
-  return buildManagedFallback(ctx, debit, state.refunded, fallbackReason);
+  return buildManagedFallback(activeCtx, debit, state.refunded, fallbackReason);
 }
 
 function buildManagedFallback(ctx, debit, wasRefunded, fallbackReason) {
@@ -601,6 +615,9 @@ function buildManagedFallback(ctx, debit, wasRefunded, fallbackReason) {
     creditsTotal: debit.totalAllowance,
     suggestedGarmentIds: fallback.suggestedGarmentIds,
     closetItemCount: ctx.digest.totalItems,
+    excludedGarmentCount: ctx.excludedGarmentCount,
+    _finalGarments: ctx.garments,
+    _finalDigest: ctx.digest,
   };
 }
 
@@ -697,43 +714,56 @@ export async function runAlwaysOnClosetChat(
   const creditUid = await resolveCreditUserIdForUser(user);
   const ctx = { uid, creditUid, env, lang, fetchImpl, systemPrompt, safeHistory, cleanMessage, digest, validIds };
 
-  let outcome;
-  let garmentsForA2ui = rawGarments;
-  let digestForA2ui = digest;
-  let excludedGarmentCount = 0;
-  // Route 1: Track A — User's OpenRouter OAuth PKCE key (0 managed credits)
-  const openRouterCred = await decryptUserOpenRouterKey(db, uid, env);
-  if (openRouterCred?.apiKey) {
-    outcome = await runOpenRouterRoute({ ...ctx, cred: openRouterCred });
-  } else {
-    // Check live consent before debiting managed credits or persisting a session row.
-    if (!(await hasLiveAiProcessingConsent(db, uid))) {
-      return buildClosetChatConsentRefusal();
-    }
+  const buildFilteredContext = async (baseHistory) => {
     const filtered = await filterGarmentsByOwnerConsent(db, {
       garments: rawGarments,
       requesterUserId: uid,
       closetKey: resolvedClosetKey,
     });
-    excludedGarmentCount = filtered.excludedCount;
-    let managedCtx = ctx;
-    if (excludedGarmentCount > 0) {
-      garmentsForA2ui = filtered.allowed;
-      digestForA2ui = buildClosetContextDigest(garmentsForA2ui, {
-        benchmarks,
-        activePerks: progression?.activePerks || {},
-      });
-      managedCtx = {
-        ...ctx,
-        digest: digestForA2ui,
-        validIds: new Set(digestForA2ui.items.map((i) => i.id)),
-        systemPrompt: buildSystemPrompt(digestForA2ui, {
-          lang,
-          weather,
-          atelierLevel: progression?.level || 1,
-        }),
-      };
+    const nextGarments = filtered.allowed;
+    const nextExcluded = filtered.excludedCount;
+    const nextDigest =
+      nextExcluded > 0
+        ? buildClosetContextDigest(nextGarments, {
+            benchmarks,
+            activePerks: progression?.activePerks || {},
+          })
+        : digest;
+    const nextValidIds =
+      nextExcluded > 0 ? new Set(nextDigest.items.map((i) => i.id)) : validIds;
+    const nextSystemPrompt =
+      nextExcluded > 0
+        ? buildSystemPrompt(nextDigest, {
+            lang,
+            weather,
+            atelierLevel: progression?.level || 1,
+          })
+        : systemPrompt;
+    return {
+      ...ctx,
+      garments: nextGarments,
+      excludedGarmentCount: nextExcluded,
+      digest: nextDigest,
+      validIds: nextValidIds,
+      systemPrompt: nextSystemPrompt,
+      // Earlier chat turns can describe garments whose owner has not agreed or withdrew.
+      safeHistory: nextExcluded > 0 ? [] : baseHistory,
+      refreshContext: () => buildFilteredContext([]),
+    };
+  };
+
+  let outcome;
+  // Route 1: Track A — User's OpenRouter OAuth PKCE key (0 managed credits)
+  const openRouterCred = await decryptUserOpenRouterKey(db, uid, env);
+  if (openRouterCred?.apiKey) {
+    const openRouterCtx = await buildFilteredContext(safeHistory);
+    outcome = await runOpenRouterRoute({ ...openRouterCtx, cred: openRouterCred });
+  } else {
+    // Check live consent before debiting managed credits or persisting a session row.
+    if (!(await hasLiveAiProcessingConsent(db, uid))) {
+      return buildClosetChatConsentRefusal();
     }
+    const managedCtx = await buildFilteredContext(safeHistory);
     // Route 2: Managed AI Credits (Pro 200/mo + Skill Bonus / Free 10/mo starter)
     const debit = await consumeManagedAiCredit(db, {
       userId: creditUid,
@@ -752,18 +782,23 @@ export async function runAlwaysOnClosetChat(
   }
 
   if (outcome?.ok) {
+    const {
+      _finalGarments = rawGarments,
+      _finalDigest = digest,
+      ...publicOutcome
+    } = outcome;
     const a2uiPayload = buildClosetA2uiMessages({
-      replyText: outcome.reply,
-      digest: digestForA2ui,
-      rawGarments: garmentsForA2ui,
-      suggestedGarmentIds: outcome.suggestedGarmentIds,
+      replyText: publicOutcome.reply,
+      digest: _finalDigest,
+      rawGarments: _finalGarments,
+      suggestedGarmentIds: publicOutcome.suggestedGarmentIds,
       message: cleanMessage,
       weather,
       lang,
     });
     const enrichedOutcome = {
-      ...outcome,
-      excludedGarmentCount,
+      ...publicOutcome,
+      excludedGarmentCount: publicOutcome.excludedGarmentCount ?? 0,
       a2uiSurfaceId: a2uiPayload.surfaceId,
       a2uiMessages: a2uiPayload.messages,
     };
