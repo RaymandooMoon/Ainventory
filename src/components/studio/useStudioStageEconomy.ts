@@ -116,6 +116,7 @@ interface EconomyCloudResponse {
   readonly code?: string;
   readonly state?: CloudEconomyRemoteState | null;
   readonly economy?: CloudEconomyRemoteState | null;
+  readonly _fromOfflineCache?: boolean; readonly offlineQueued?: boolean;
 }
 
 interface EconomyTxPayloadSpec {
@@ -272,6 +273,7 @@ type EconomyStorageIO = {
   readonly saveState: (state: StageEconomyState, options?: SaveStoredEconomyOptions) => StageEconomyState | null;
 };
 const DEFAULT_ECONOMY_STORAGE: EconomyStorageIO = { loadState: loadStoredEconomyState, saveState: saveStoredEconomyState };
+const isOfflineEconomyAnswer = (r: EconomyCloudResponse | null | undefined): boolean => r?._fromOfflineCache === true || r?.offlineQueued === true || (r?.state || r?.economy)?._fromOfflineCache === true;
 
 function adoptAuthoritativeServerEconomy(
   remote: CloudEconomyRemoteState | null | undefined,
@@ -333,13 +335,13 @@ export async function executeMemberEconomyTx(nextEconomy: StageEconomyState, txS
     if (deps.queueEpochRef.current !== deps.enqueuedEpoch || !matchesExpectedDeviceOwner(deps.expectedOwnerId)) {
       return failEconomyTx(deps, 'refused', deps.loadState(), 'ECONOMY_QUEUE_CANCELLED', false);
     }
-    const authoritative = res?.state || res?.economy;
+    const offline = isOfflineEconomyAnswer(res);
     // Only an explicit yes with the server's own state counts as accepted.
-    if (res?.ok !== true || !authoritative) {
+    if (offline || res?.ok !== true || !(res?.state || res?.economy)) {
       deps.queueEpochRef.current += 1;
-      return failEconomyTx(deps, res?.ok === false ? 'refused' : 'unreachable', revertEconomyTx(deps, prevSnapshot, authoritative), res?.code ? String(res.code) : undefined);
+      return failEconomyTx(deps, !offline && res?.ok === false ? 'refused' : 'unreachable', offline ? prevSnapshot : revertEconomyTx(deps, prevSnapshot, res?.state || res?.economy), !offline && res?.code ? String(res.code) : undefined);
     }
-    const saved = adoptAuthoritativeServerEconomy(authoritative, deps.latestVersionRef, deps.setEconomyState, () => false, { loadState: deps.loadState, saveState: deps.saveState }, deps.expectedOwnerId);
+    const saved = adoptAuthoritativeServerEconomy(res?.state || res?.economy, deps.latestVersionRef, deps.setEconomyState, () => false, { loadState: deps.loadState, saveState: deps.saveState }, deps.expectedOwnerId);
     return { ok: true, txStatus: 'accepted', state: saved };
   } catch (err) {
     if (deps.queueEpochRef.current !== deps.enqueuedEpoch || !matchesExpectedDeviceOwner(deps.expectedOwnerId)) {
@@ -347,9 +349,9 @@ export async function executeMemberEconomyTx(nextEconomy: StageEconomyState, txS
     }
     deps.queueEpochRef.current += 1;
     const conflict = err as { status?: number; data?: EconomyCloudResponse };
-    const unreachable = isUnreachableEconomyError(err);
-    const authoritative = !unreachable ? conflict?.data?.state || conflict?.data?.economy : undefined;
-    return failEconomyTx(deps, unreachable ? 'unreachable' : 'refused', revertEconomyTx(deps, prevSnapshot, authoritative), conflict?.data?.code ? String(conflict.data.code) : undefined);
+    const offline = isOfflineEconomyAnswer(conflict?.data);
+    const unreachable = offline || isUnreachableEconomyError(err);
+    return failEconomyTx(deps, unreachable ? 'unreachable' : 'refused', offline ? prevSnapshot : revertEconomyTx(deps, prevSnapshot, !unreachable ? conflict?.data?.state || conflict?.data?.economy : undefined), !offline && conflict?.data?.code ? String(conflict.data.code) : undefined);
   }
 }
 
@@ -365,9 +367,9 @@ export async function hydrateMemberEconomyFromCloud({
   if (isStale()) return;
   try {
     const res = (await requestApi('/user/economy')) as EconomyCloudResponse | null;
+    if (isStale() || isOfflineEconomyAnswer(res)) return;
     const remote = res?.state || res?.economy;
-    if (isStale()) return;
-    if (remote && !remote._fromOfflineCache) {
+    if (remote) {
       const hasOwnedLocal = hasOwnedStoredEconomyState();
       const local = loadStoredEconomyState();
       const merged = mergeRemoteEconomyState(local, remote);
@@ -387,7 +389,7 @@ export async function hydrateMemberEconomyFromCloud({
             headers: { 'X-Silent-Permission-Check': '1' },
             body: payload,
           }).catch(() => null)) as EconomyCloudResponse | null;
-          if (isStale()) return;
+          if (isStale() || isOfflineEconomyAnswer(seeded)) return;
           adoptAuthoritativeServerEconomy(
             seeded?.state || seeded?.economy,
             latestVersionRef,
