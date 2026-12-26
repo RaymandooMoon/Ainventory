@@ -60,9 +60,12 @@ describe('the logo rides on the wave of the scene behind it', () => {
 
   it('a wave that began on the logo is drawn by the scene and not sent back', () => {
     const scene = read('src/components/auth/loginThreeScenes.ts');
-    // The mark is the reserved place itself, so another wave reserved in the same frame is reported.
-    assert.match(scene, /pendingBurstU === logoBurstU && pendingBurstV === logoBurstV/);
-    assert.match(scene, /pendingBurstStrength > 0\.001 && !fromLogo/);
+    assert.match(scene, /pendingBurstStrength > 0\.001 && !pendingBurstFromLogo/);
+    // Every place that reserves a wave also writes where it came from.
+    const reserved = scene.match(/^ +pendingBurstRadius = .*;$/gm) ?? [];
+    const marked = scene.match(/^ +pendingBurstRadius = .*;\n +pendingBurstFromLogo = (?:false|fromLogo);$/gm) ?? [];
+    assert.ok(reserved.length >= 8, String(reserved.length));
+    assert.equal(marked.length, reserved.length);
     const canvas = read('src/components/auth/LoginBackdropCanvas.tsx');
     assert.match(canvas, /ignorePointerDownSelector: '[^']*\.l3d\.is-live'/);
   });
