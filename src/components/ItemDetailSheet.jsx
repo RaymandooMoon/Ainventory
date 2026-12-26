@@ -2196,20 +2196,23 @@ function ItemDetailContent({
                   if (!guardUserPermission(user, 'btn:closet:laundry')) return;
                   triggerHaptic('selection');
                   const memberAtSubmit = getCurrentDeviceMemberId();
+                  const previous = loadLaundryBasket(laundryClosetKey);
                   const { state, added } = toggleLaundryBasketItem(
                     Number(garment.id),
                     laundryClosetKey
                   );
                   setInLaundryBasket(added);
-                  const result = await pushLaundryBasketToServer(laundryClosetKey, state, apiFetch);
+                  const result = await pushLaundryBasketToServer(
+                    laundryClosetKey,
+                    state,
+                    apiFetch,
+                    { previous }
+                  );
                   if (!result.ok) {
-                    if (
-                      !result.conflict &&
-                      getCurrentDeviceMemberId() === memberAtSubmit &&
-                      loadLaundryBasket(laundryClosetKey).garmentIds.includes(Number(garment.id)) === added
-                    ) {
-                      toggleLaundryBasketItem(Number(garment.id), laundryClosetKey);
-                      setInLaundryBasket(!added);
+                    if (getCurrentDeviceMemberId() === memberAtSubmit) {
+                      setInLaundryBasket(
+                        loadLaundryBasket(laundryClosetKey).garmentIds.includes(Number(garment.id))
+                      );
                     }
                     showToast?.(
                       result.conflict
