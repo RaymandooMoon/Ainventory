@@ -8808,7 +8808,7 @@ html[data-vibrancy-fallback='solid']
 
 .store-free-draw-bubble {
   position: absolute;
-  top: calc(100% + 1px);
+  top: calc(100% + 7px);
   left: -4px;
   right: auto;
   transform: none;

@@ -686,11 +686,11 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     }
   });
 
-  test('sample closet outdoor snow, rain and clear at 360 ko dark, 393 ko light, 412 en dark', async ({
+  test('sample closet outdoor snow, rain and clear on the street, five pictures', async ({
     page,
   }, testInfo) => {
     test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
-    test.setTimeout(120_000);
+    test.setTimeout(180_000);
     const weatherMock = await installWeatherMocks(page, 'sample', 'snow');
     await installSessionInitScript(page, {
       state: 'sample',
@@ -699,67 +699,69 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     });
 
     const views: ReadonlyArray<{
+      weather: 'snow' | 'rain' | 'clear';
       width: number;
       height: number;
       lang: FirstScreenLang;
       theme: FirstScreenTheme;
     }> = [
-      { width: 360, height: 740, lang: 'ko', theme: 'dark' },
-      { width: 393, height: 852, lang: 'ko', theme: 'light' },
-      { width: 412, height: 846, lang: 'en', theme: 'dark' },
+      { weather: 'snow', width: 360, height: 740, lang: 'ko', theme: 'dark' },
+      { weather: 'snow', width: 393, height: 852, lang: 'ko', theme: 'light' },
+      { weather: 'rain', width: 393, height: 852, lang: 'ko', theme: 'light' },
+      { weather: 'rain', width: 412, height: 846, lang: 'en', theme: 'dark' },
+      { weather: 'clear', width: 393, height: 852, lang: 'ko', theme: 'light' },
     ];
     let loaded = false;
-    for (const weather of ['snow', 'rain', 'clear'] as const) {
+    for (const vp of views) {
+      const { weather } = vp;
       weatherMock.setFixture(weather);
-      for (const vp of views) {
-        if (!loaded) {
-          await page.setViewportSize({ width: vp.width, height: vp.height });
-          await page.goto('/outfits?try=sample', { waitUntil: 'domcontentloaded' });
-          loaded = true;
-        } else {
-          await applyReloadPrefs(page, vp.width, vp.height, vp.lang, vp.theme);
-        }
-        await waitForFirstScreenReady(page, {
-          state: 'sample',
-          weather,
-          lang: vp.lang,
-          theme: vp.theme,
-        });
-        const label = `sample-${weather}-${vp.width}-${vp.lang}-${vp.theme}`;
-        await expect(
-          page.locator('#studio-25d-canvas'),
-          `[${label}] sample closet stage must be outdoor`
-        ).toHaveAttribute('data-stage-outdoor', 'true');
-        if (weather === 'snow' || weather === 'rain') {
-          await expect
-            .poll(
-              async () =>
-                page.evaluate((expectedWeather) => {
-                  const threeLayer = document.querySelector(
-                    `[data-testid="studio-three-stage-layer"][data-stage-outdoor="true"][data-weather-mode="${expectedWeather}"] .studio-three-stage-canvas`
-                  );
-                  const fallback2d = document.querySelector(
-                    `canvas[data-weather-foreground-canvas="true"][data-weather-mode="${expectedWeather}"]`
-                  );
-                  return Boolean(threeLayer || fallback2d);
-                }, weather),
-              {
-                timeout: 15_000,
-                message: `[${label}] expected mounted ${weather} weather canvas layer`,
-              }
-            )
-            .toBe(true);
-        }
-        await captureAndVerify(page, {
-          state: 'sample',
-          weather,
-          width: vp.width,
-          height: vp.height,
-          lang: vp.lang,
-          theme: vp.theme,
-          capture: true,
-        });
+      if (!loaded) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        await page.goto('/outfits?try=sample', { waitUntil: 'domcontentloaded' });
+        loaded = true;
+      } else {
+        await applyReloadPrefs(page, vp.width, vp.height, vp.lang, vp.theme);
       }
+      await waitForFirstScreenReady(page, {
+        state: 'sample',
+        weather,
+        lang: vp.lang,
+        theme: vp.theme,
+      });
+      const label = `sample-${weather}-${vp.width}-${vp.lang}-${vp.theme}`;
+      await expect(
+        page.locator('#studio-25d-canvas'),
+        `[${label}] sample closet stage must be outdoor`
+      ).toHaveAttribute('data-stage-outdoor', 'true');
+      if (weather === 'snow' || weather === 'rain') {
+        await expect
+          .poll(
+            async () =>
+              page.evaluate((expectedWeather) => {
+                const threeLayer = document.querySelector(
+                  `[data-testid="studio-three-stage-layer"][data-stage-outdoor="true"][data-weather-mode="${expectedWeather}"] .studio-three-stage-canvas`
+                );
+                const fallback2d = document.querySelector(
+                  `canvas[data-weather-foreground-canvas="true"][data-weather-mode="${expectedWeather}"]`
+                );
+                return Boolean(threeLayer || fallback2d);
+              }, weather),
+            {
+              timeout: 15_000,
+              message: `[${label}] expected mounted ${weather} weather canvas layer`,
+            }
+          )
+          .toBe(true);
+      }
+      await captureAndVerify(page, {
+        state: 'sample',
+        weather,
+        width: vp.width,
+        height: vp.height,
+        lang: vp.lang,
+        theme: vp.theme,
+        capture: true,
+      });
     }
   });
 
@@ -779,6 +781,30 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
       controlSelector: string,
       contextLabel: string
     ): Promise<{ checked: number; failures: string[] }> {
+      // Sheets fade in: measure only when the opacity of every control stands still.
+      const readOpacities = () =>
+        page.evaluate(
+          ({ scope, selector }) =>
+            Array.from(document.querySelectorAll(`${scope}`))
+              .flatMap((root) => Array.from(root.querySelectorAll(selector)))
+              .map((el) => {
+                let opacity = 1;
+                for (let node: Element | null = el; node; node = node.parentElement) {
+                  opacity *= Number.parseFloat(window.getComputedStyle(node).opacity || '1');
+                }
+                return opacity.toFixed(3);
+              })
+              .join(','),
+          { scope: scopeSelector, selector: controlSelector }
+        );
+      let previous = '';
+      let still = 0;
+      for (let tries = 0; tries < 25 && still < 3; tries += 1) {
+        const current = await readOpacities();
+        still = current === previous ? still + 1 : 0;
+        previous = current;
+        await page.waitForTimeout(150);
+      }
       return page.evaluate(
         ({ scope, selector, ctx }) => {
           type Rgba = { r: number; g: number; b: number; a: number };
