@@ -120,6 +120,7 @@ async function hydrateCalendarEconomyFromCloud({
   const isStale = () => isCancelled() || !matchesExpectedDeviceOwner(expectedOwnerId);
   if (isStale()) return;
   try {
+    /** @type {any} */
     const res = await requestApi('/user/economy');
     const remote = res?.state || res?.economy;
     if (isStale() || !remote) return;
