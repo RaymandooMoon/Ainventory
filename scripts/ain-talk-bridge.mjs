@@ -6,7 +6,7 @@
  * coding agent.
  *
  * Commands:
- *   node scripts/ain-talk-bridge.mjs inbox [--all]
+ *   node scripts/ain-talk-bridge.mjs inbox [--all] [--id N]
  *   node scripts/ain-talk-bridge.mjs reply --room <roomId> --outcome <completed|failed> --body-ko "<text>" \
  *     [--body-en "<text>"] [--directive-ids 1,2] [--commit <sha>] \
  *     [--sender-id exec-ceo] [--sender-name Anchor] [--sender-role CEO] \
@@ -76,7 +76,7 @@ async function runInbox(flags) {
     process.exit(1);
   }
   const status = flags.all ? 'all' : 'pending';
-  const url = `${getBaseUrl()}/api/dev-hq/ain-talk/agent-inbox?status=${encodeURIComponent(status)}`;
+  const url = `${getBaseUrl()}/api/dev-hq/ain-talk/agent-inbox?status=${encodeURIComponent(status)}${Number(flags.id) > 0 ? `&id=${Number(flags.id)}` : ''}`;
   const res = await fetch(url, {
     headers: {
       Accept: 'application/json',
@@ -90,7 +90,7 @@ async function runInbox(flags) {
       res.status === 503
         ? `불러오지 못했어요 / Couldn't load (${res.status}):`
         : `Inbox request failed (${res.status}):`,
-      data.error || data
+      data.error || data.code || 'no error text'
     );
     process.exit(1);
   }
@@ -174,11 +174,20 @@ async function runReply(flags) {
       res.status === 503
         ? `불러오지 못했어요 / Couldn't load (${res.status}):`
         : `Reply request failed (${res.status}):`,
-      data.error || data
+      data.error || data.code || 'no error text'
     );
     process.exit(1);
   }
-  console.log(JSON.stringify(data, null, 2));
+  // Public Actions log: the answer repeats the reply text, so only states and ids are printed.
+  console.log(
+    JSON.stringify({
+      ok: true,
+      messageId: Number(data.messageId) || null,
+      directiveIds: directiveMessageIds,
+      outcome,
+      emailDispatched: data.emailDispatched === true,
+    })
+  );
 }
 
 const [command, ...rest] = process.argv.slice(2);

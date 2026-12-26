@@ -150,6 +150,8 @@ describe('API: GET /api/weather/recommendations — Look 1/2 × 3 Variants Paywa
     });
     assert.equal(freeRes.status, 200);
     const freeBody = (await freeRes.json()) as any;
+    assert.equal(freeBody.weather?.scenarioKey, 'crisp_autumn', 'Test must use the simulated crisp_autumn scenario');
+    assert.equal(freeBody.weather?.isSimulated, true, 'Test must not fall through to live weather');
     assert.equal(freeBody.isPremiumAccess, false, 'Free member must receive isPremiumAccess === false');
     assert.equal(freeBody.recommendations.length, 2);
 
@@ -176,6 +178,8 @@ describe('API: GET /api/weather/recommendations — Look 1/2 × 3 Variants Paywa
     );
     assert.equal(freeSampleRes.status, 200);
     const freeSampleBody = (await freeSampleRes.json()) as any;
+    assert.equal(freeSampleBody.weather?.scenarioKey, 'crisp_autumn', 'Test must use the simulated crisp_autumn scenario');
+    assert.equal(freeSampleBody.weather?.isSimulated, true, 'Test must not fall through to live weather');
     assert.equal(
       freeSampleBody.isPremiumAccess,
       false,
@@ -226,6 +230,8 @@ describe('API: GET /api/weather/recommendations — Look 1/2 × 3 Variants Paywa
     });
     assert.equal(beforeRes.status, 200);
     const beforeBody = (await beforeRes.json()) as any;
+    assert.equal(beforeBody.weather?.scenarioKey, 'crisp_autumn', 'Test must use the simulated crisp_autumn scenario');
+    assert.equal(beforeBody.weather?.isSimulated, true, 'Test must not fall through to live weather');
     const targetDate = String(beforeBody.weather?.date || new Date().toISOString().slice(0, 10));
     const yesterday = new Date(`${targetDate}T12:00:00Z`);
     yesterday.setUTCDate(yesterday.getUTCDate() - 1);
@@ -255,6 +261,8 @@ describe('API: GET /api/weather/recommendations — Look 1/2 × 3 Variants Paywa
     });
     assert.equal(afterRes.status, 200);
     const afterBody = (await afterRes.json()) as any;
+    assert.equal(afterBody.weather?.scenarioKey, 'crisp_autumn', 'Test must use the simulated crisp_autumn scenario');
+    assert.equal(afterBody.weather?.isSimulated, true, 'Test must not fall through to live weather');
     const nextPrimary = afterBody.recommendations[0];
     const prevSet = new Set(prevIds);
     for (const slot of ['outer', 'top', 'bottom', 'shoes']) {
