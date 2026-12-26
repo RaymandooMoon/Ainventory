@@ -308,8 +308,8 @@ describe('charmWorkTime and charmWorkLines', () => {
   });
 
   it('provides the 90-day self-report notice in both languages', () => {
-    assert.equal(CHARM_COPY.ko.pastWorkNotice, 'AI가 직접 적은 기록이며 90일 뒤에 지워집니다.');
-    assert.equal(CHARM_COPY.en.pastWorkNotice, 'Written by the AI itself and deleted after 90 days.');
+    assert.equal(CHARM_COPY.ko.pastWorkNotice, 'AI가 직접 적은 기록이고, 시각은 보고가 도착한 때입니다. 90일 뒤에 지워집니다.');
+    assert.equal(CHARM_COPY.en.pastWorkNotice, 'Written by the AI itself; the times are when its reports arrived. Deleted after 90 days.');
   });
 });
 
