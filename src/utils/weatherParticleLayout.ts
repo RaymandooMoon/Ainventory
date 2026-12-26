@@ -977,6 +977,8 @@ export function createPaneMaskWatcher(options: PaneMaskWatcherOptions = {}): Pan
       });
       ro?.observe(pane);
       pane.addEventListener?.('transitionend', onTransitionEnd);
+      // Labels that scroll inside the pane move without any DOM change.
+      pane.addEventListener?.('scroll', onTransitionEnd, { capture: true, passive: true });
     },
     unregister(pane: HTMLElement) {
       const rec = entries.get(pane);
@@ -984,6 +986,7 @@ export function createPaneMaskWatcher(options: PaneMaskWatcherOptions = {}): Pan
       rec.mo?.disconnect();
       ro?.unobserve(pane);
       pane.removeEventListener?.('transitionend', rec.onTransitionEnd);
+      pane.removeEventListener?.('scroll', rec.onTransitionEnd, { capture: true });
       entries.delete(pane);
       dirty.delete(pane);
     },
@@ -1008,6 +1011,7 @@ export function createPaneMaskWatcher(options: PaneMaskWatcherOptions = {}): Pan
         rec.mo?.disconnect();
         ro?.unobserve(pane);
         pane.removeEventListener?.('transitionend', rec.onTransitionEnd);
+        pane.removeEventListener?.('scroll', rec.onTransitionEnd, { capture: true });
       }
       ro?.disconnect();
       entries.clear();

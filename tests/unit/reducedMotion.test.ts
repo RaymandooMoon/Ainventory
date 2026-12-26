@@ -291,6 +291,12 @@ test('createPaneMaskWatcher marks only the mutated, resized, or transitioned pan
   assert.equal(watcher.isDirty(paneA as unknown as HTMLElement), true);
   assert.equal(watcher.isDirty(paneB as unknown as HTMLElement), false);
 
+  // Labels that scroll inside pane A mark only pane A dirty.
+  watcher.consumeDirty(paneA as unknown as HTMLElement);
+  paneA.emit('scroll');
+  assert.equal(watcher.isDirty(paneA as unknown as HTMLElement), true);
+  assert.equal(watcher.isDirty(paneB as unknown as HTMLElement), false);
+
   // Unregistering pane A disconnects its MutationObserver, ResizeObserver target, and transitionend listener.
   watcher.unregister(paneA as unknown as HTMLElement);
   assert.equal(createdMos[0].disconnected, true);
@@ -298,6 +304,7 @@ test('createPaneMaskWatcher marks only the mutated, resized, or transitioned pan
   assert.equal(observedResize.has(paneA as unknown as Element), false);
   assert.equal(observedResize.has(paneB as unknown as Element), true);
   assert.equal(paneA.listenerCount('transitionend'), 0);
+  assert.equal(paneA.listenerCount('scroll'), 0);
   assert.equal(watcher.isDirty(paneA as unknown as HTMLElement), false);
 
   watcher.disconnect();

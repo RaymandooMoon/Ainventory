@@ -65,5 +65,7 @@ it('reinitializes weather resources before resuming frames and disconnects both 
   assert.match(source, /const onContextRestored = .*\{\s*resources = initGlResources\(gl\);\s*syncSize\(\);\s*motionGate\.sync\(/);
   assert.match(source, /if \(!glassState.enabled \|\| clearWeather\) return/);
   assert.match(source, /canAnimate: \(\) => !disposed && Boolean\(resources\) && !document\.hidden/);
+  assert.match(source, /document\.addEventListener\('scroll', onAnyScroll, \{ capture: true, passive: true \}\)/);
+  assert.match(source, /document\.removeEventListener\('scroll', onAnyScroll, \{ capture: true \}\)/);
   assert.match(source, /discoveryObserver\.disconnect\(\);\s*maskWatcher\.disconnect\(\)/);
 });

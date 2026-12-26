@@ -784,6 +784,11 @@ export default function WeatherGlassScissorOverlay() {
       }
     };
 
+    // A page or sheet that scrolls moves whole panes; the still frame has to follow.
+    const onAnyScroll = () => {
+      if (motionGate.isReduced()) scheduleStillFrame();
+    };
+    document.addEventListener('scroll', onAnyScroll, { capture: true, passive: true });
     window.addEventListener('resize', syncSize);
     window.visualViewport?.addEventListener('resize', syncSize);
     window.visualViewport?.addEventListener('scroll', syncSize);
@@ -796,6 +801,7 @@ export default function WeatherGlassScissorOverlay() {
       wakeRef.current = null;
       unsubscribeReducedMotion();
       document.removeEventListener('visibilitychange', syncVisibility);
+      document.removeEventListener('scroll', onAnyScroll, { capture: true });
       discoveryObserver.disconnect();
       maskWatcher.disconnect();
       disposed = true;
