@@ -93,13 +93,13 @@ test('signing out of the same company clears brain banner/error and ignores late
     });
   });
 
-  const render = () => {
+  const useRender = () => {
     index = 0;
     return useSliceCoreState();
   };
   const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-  let core = render();
+  let core = useRender();
   core.ctrlRef.current = {
     getSnapshot: () => ({
       actors: [
@@ -124,7 +124,7 @@ test('signing out of the same company clears brain banner/error and ignores late
   } as unknown as typeof core.ctrlRef.current;
 
   core.setChairmanAuthenticated(true);
-  core = render();
+  core = useRender();
 
   const firstThink = core.triggerAgentBrainThink('exec-ceo');
   thinkResponses[0](
@@ -135,24 +135,24 @@ test('signing out of the same company clears brain banner/error and ignores late
     }),
   );
   await firstThink;
-  core = render();
+  core = useRender();
   assert.match(core.lastBrainBanner, /session one thought/);
 
   const firstUpdate = core.handleUpdateAgentBrain('exec-ceo', { modelId: 'claude:sonnet' });
   updateResponses[0](new Response(null, { status: 500 }));
   await firstUpdate;
-  core = render();
+  core = useRender();
   assert.ok(core.brainErrorByAgent['exec-ceo']);
 
   // Keep a think and an update in flight across sign-out of the same company.
   const lateThink = core.triggerAgentBrainThink('exec-ceo');
   const lateUpdate = core.handleUpdateAgentBrain('exec-ceo', { modelId: 'claude:opus' });
-  core = render();
+  core = useRender();
   assert.equal(core.brainThinkingAgentId, 'exec-ceo');
 
   core.setChairmanAuthenticated(false);
-  render();
-  core = render();
+  useRender();
+  core = useRender();
   assert.equal(core.lastBrainBanner, '');
   assert.deepEqual(core.brainErrorByAgent, {});
   assert.equal(core.brainThinkingAgentId, null);
@@ -167,7 +167,7 @@ test('signing out of the same company clears brain banner/error and ignores late
   updateResponses[1](new Response(null, { status: 500 }));
   await Promise.all([lateThink, lateUpdate]);
   await flush();
-  core = render();
+  core = useRender();
   assert.equal(core.lastBrainBanner, '');
   assert.deepEqual(core.brainErrorByAgent, {});
   assert.equal(core.brainThinkingAgentId, null);
