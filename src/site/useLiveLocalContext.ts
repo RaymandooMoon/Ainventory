@@ -4,6 +4,7 @@ import { fetchDirectOpenMeteoWeather } from '../utils/liveWeatherClient.ts';
 import {
   SITE_WEATHER_SESSION_KEY,
   enforceWeatherGlassEntitlement,
+  setWeatherGlassScope,
   syncLiveWeatherSurface,
 } from '../utils/weatherSurfaceTheme.ts';
 import type { SiteLang } from './siteContent.ts';
@@ -140,6 +141,7 @@ let siteWeatherBootPromise: Promise<void> | null = null;
  */
 export function bootstrapSiteLiveWeatherSurface(): Promise<void> {
   if (typeof window === 'undefined') return Promise.resolve();
+  setWeatherGlassScope('site');
   enforceWeatherGlassEntitlement(null);
 
   try {

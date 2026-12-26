@@ -1,11 +1,13 @@
 // [UPM-HQ-04] Charm view data layer: mood, progress, activity, gestures and KR/EN copy
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import {
   CHARM_LONG_PRESS_MS,
   buildCharmActivity,
   buildCharmWorkLog,
+  charmActivityTime,
   charmWorkLines,
   charmWorkTime,
   classifyPointerGesture,
@@ -439,5 +441,86 @@ describe('charmDecisionError', () => {
     assert.equal(charmDecisionError(new Error('HQ_DECISION_500')), 'other');
     assert.equal(charmDecisionError(new TypeError('Failed to fetch')), 'other');
     assert.equal(charmDecisionError('nope'), 'other');
+  });
+});
+
+describe('charm resilience, honest progress copy, activity time and 403 handling', () => {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+  it('isolates per-agent work-log failures and flags HTTP 403 on audit logs', async () => {
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith('/me')) return json({ workspaces: [{ id: 'ws1' }] });
+      if (url.endsWith('/agents')) {
+        return json({
+          agents: [
+            { id: 'ok_agent', displayName: 'OK', toolKind: 'claude', appearance: null, appearanceReason: null },
+            { id: 'bad_agent', displayName: 'Bad', toolKind: 'cursor', appearance: null, appearanceReason: null },
+          ],
+        });
+      }
+      if (url.includes('/approvals')) return json({ approvals: [] });
+      if (url.includes('/usage')) return json({ usage: [] });
+      if (url.includes('/audit')) return json({ ok: false, error: 'HQ_ROLE_REQUIRED' }, 403);
+      if (url.includes('agentId=bad_agent')) return json({ ok: false, error: 'HQ_INTERNAL' }, 500);
+      if (url.includes('agentId=ok_agent')) {
+        return json({
+          entries: [{ id: 'w_ok', agentId: 'ok_agent', note: 'Kept', startedAt: '2026-12-26T01:00:00.000Z', endedAt: null, endStatus: null, result: null }],
+        });
+      }
+      return json({}, 404);
+    };
+
+    const loaded = await loadCharmData(fetchImpl);
+    if (loaded.kind !== 'ready') assert.fail(`expected ready, got ${loaded.kind}`);
+    assert.equal(loaded.auditForbidden, true);
+    assert.deepEqual(loaded.audit, []);
+    assert.deepEqual(loaded.workLogFailedAgentIds, ['bad_agent']);
+    assert.deepEqual(loaded.workLog.map((row) => row.id), ['w_ok']);
+  });
+
+  it('treats a refused or missing work log (403, 404) as not read, never as no work', async () => {
+    for (const status of [403, 404]) {
+      const fetchImpl: typeof fetch = async (input) => {
+        const url = String(input);
+        if (url.endsWith('/me')) return json({ workspaces: [{ id: 'ws1' }] });
+        if (url.endsWith('/agents')) {
+          return json({ agents: [{ id: 'a1', displayName: 'A', toolKind: 'claude', appearance: null, appearanceReason: null }] });
+        }
+        if (url.includes('/approvals')) return json({ approvals: [] });
+        if (url.includes('/usage')) return json({ usage: [] });
+        if (url.includes('/audit')) return json({ entries: [] });
+        return json({ ok: false }, status);
+      };
+      const loaded = await loadCharmData(fetchImpl);
+      if (loaded.kind !== 'ready') assert.fail(`expected ready, got ${loaded.kind}`);
+      assert.deepEqual(loaded.workLogFailedAgentIds, ['a1'], String(status));
+      assert.deepEqual(loaded.workLog, []);
+    }
+  });
+
+  it('formats activity timestamps with date and 00:xx at midnight in both languages', () => {
+    assert.equal(charmActivityTime('2026-12-26T15:05:00.000Z', 'ko', 'Asia/Seoul'), '12월 27일 00:05');
+    assert.equal(charmActivityTime('2026-12-26T15:05:00.000Z', 'en', 'Asia/Seoul'), 'Dec 27, 00:05');
+    assert.equal(charmActivityTime('not-a-date', 'en', 'Asia/Seoul'), 'not-a-date');
+  });
+
+  it('describes level progress honestly and wires approval decision guards, reload preservation and progressbar aria-label', () => {
+    assert.doesNotMatch(CHARM_COPY.en.nextLook, /unlock/i);
+    assert.doesNotMatch(CHARM_COPY.ko.nextLook, /옷|해금/);
+    assert.match(CHARM_COPY.ko.activityForbidden, /소유자/);
+    assert.match(CHARM_COPY.en.activityForbidden, /owners/i);
+
+    const page = readFileSync('src/hq/charm/CharmPage.tsx', 'utf8');
+    const views = readFileSync('src/hq/charm/charmViews.tsx', 'utf8');
+    assert.match(page, /decidingRef\.current/);
+    assert.match(page, /await onChanged\(\);\s*if \(mountedRef\.current\) setDecision\(\{ busy: false, error: null \}\)/);
+    assert.match(page, /if \(kind === 'already-decided'\)/);
+    assert.match(page, /prev\?\.state\.kind === 'ready' \? prev/);
+    assert.match(page, /data-testid="hq-charm-retry"/);
+    assert.match(views, /data-testid="hq-charm-approval-refresh"/);
+    assert.match(views, /role="progressbar"\s*aria-label=/);
+    assert.match(views, /data-testid="hq-charm-activity-forbidden"/);
   });
 });

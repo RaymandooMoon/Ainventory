@@ -1111,7 +1111,7 @@
   gap: 6px;
   padding: 8px;
   border-radius: 14px;
-  background: var(--hig-bg, #ffffff);
+  background: var(--bg-elevated);
   border: 1px solid rgba(29, 29, 31, 0.08);
 }
 
@@ -1190,7 +1190,7 @@
   gap: 8px;
   padding: 10px;
   border-radius: 14px;
-  background: var(--hig-bg, #ffffff);
+  background: var(--bg-elevated);
   border: 1px solid rgba(29, 29, 31, 0.08);
 }
 
@@ -1245,8 +1245,8 @@
   font-weight: 700;
   cursor: pointer;
   border: 1px solid rgba(29, 29, 31, 0.12);
-  background: var(--hig-bg, #ffffff);
-  color: #1d1d1f;
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
   transition: transform 140ms ease, opacity 140ms ease;
 }
 

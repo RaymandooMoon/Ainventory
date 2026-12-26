@@ -1590,4 +1590,85 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
     assert.ok(Number(afterOmitted?.expires_at_ms) > Number(afterCurrent?.expires_at_ms));
     assert.equal(afterOmitted?.detail_chairman_ko, '기본 하트비트 테스트');
   });
+
+  it('counts pending and total directives beyond LIMIT 20 on GET /api/dev-hq/dev-monitor without leaking counts publicly', async () => {
+    const prevUser = mockSessionUser;
+    const insertedIds: number[] = [];
+    const baseFutureMs = Date.now() + 100_000;
+    try {
+      const before = await dbMod.default
+        .prepare(
+          `SELECT COUNT(*) AS total_count,
+                  COALESCE(SUM(CASE WHEN r.status IS NULL OR r.status = 'pending' THEN 1 ELSE 0 END), 0) AS pending_count
+           FROM dev_hq_ain_talk_messages m
+           LEFT JOIN dev_hq_ain_talk_directive_runs r ON r.message_id = m.id
+           WHERE m.sender_kind = 'chairman'`
+        )
+        .get();
+      const beforeTotal = Number(before?.total_count || 0);
+      const beforePending = Number(before?.pending_count || 0);
+
+      for (let i = 0; i < 2; i += 1) {
+        const res = await dbMod.default
+          .prepare(
+            `INSERT INTO dev_hq_ain_talk_messages
+             (room_id, sender_id, sender_name, sender_role_ko, sender_kind, body_ko, body_en, is_private, created_at_ms)
+             VALUES ('ceo-dm', 'chairman', '의장님', 'Chairman', 'chairman', ?, ?, 1, ?)`
+          )
+          .run(`오래된 대기 지시 ${i + 1}`, `Old pending ${i + 1}`, i + 1);
+        insertedIds.push(Number(res.lastInsertRowid));
+      }
+
+      for (let i = 0; i < 20; i += 1) {
+        const res = await dbMod.default
+          .prepare(
+            `INSERT INTO dev_hq_ain_talk_messages
+             (room_id, sender_id, sender_name, sender_role_ko, sender_kind, body_ko, body_en, is_private, created_at_ms)
+             VALUES ('ceo-dm', 'chairman', '의장님', 'Chairman', 'chairman', ?, ?, 1, ?)`
+          )
+          .run(`최근 완료 지시 ${i + 1}`, `Recent completed ${i + 1}`, baseFutureMs + i);
+        const msgId = Number(res.lastInsertRowid);
+        insertedIds.push(msgId);
+        await dbMod.default
+          .prepare(
+            `INSERT INTO dev_hq_ain_talk_directive_runs
+             (message_id, status, summary_ko, commit_sha, evidence, processed_at_ms)
+             VALUES (?, 'completed', '완료', 'abcdef1', 'self_reported', ?)`
+          )
+          .run(msgId, baseFutureMs + i);
+      }
+
+      mockSessionUser = {
+        id: 1,
+        email: 'raymond@ainvtry.com',
+        role: 'member',
+        auth_provider: 'google',
+      };
+      const chairRes = await fetch(`${baseUrl}/api/dev-hq/dev-monitor`);
+      assert.equal(chairRes.status, 200);
+      const chairJson = await chairRes.json();
+      assert.equal(chairJson.directives.length, 20);
+      assert.equal(
+        chairJson.directives.every((d: { status: string }) => d.status === 'completed'),
+        true
+      );
+      assert.equal(chairJson.summary.pendingDirectives, beforePending + 2);
+      assert.equal(chairJson.summary.totalDirectives, beforeTotal + 22);
+      assert.equal(chairJson.summary.directivesTruncated, true);
+
+      mockSessionUser = null;
+      const pubRes = await fetch(`${baseUrl}/api/dev-hq/dev-monitor`);
+      assert.equal(pubRes.status, 200);
+      const pubJson = await pubRes.json();
+      assert.deepEqual(pubJson.directives, []);
+      assert.equal(pubJson.summary.totalDirectives, null);
+      assert.equal(pubJson.summary.directivesTruncated, false);
+    } finally {
+      mockSessionUser = prevUser;
+      for (const id of insertedIds) {
+        await dbMod.default.prepare('DELETE FROM dev_hq_ain_talk_directive_runs WHERE message_id = ?').run(id);
+        await dbMod.default.prepare('DELETE FROM dev_hq_ain_talk_messages WHERE id = ?').run(id);
+      }
+    }
+  });
 });
