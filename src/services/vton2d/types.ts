@@ -195,6 +195,7 @@ export interface AiVtonSynthesisOutcome {
   bagAssetMirrored?: boolean;
   quotaRefunded?: boolean;
   quotaRefundSkippedReason?: string | null;
+  quotaUnknown?: true;
   createdAt: number;
 }
 
@@ -229,6 +230,7 @@ export interface VtonServerResponse {
   effectiveBagHandedness?: 'right' | 'left' | null;
   quotaRefunded?: boolean;
   quotaRefundSkippedReason?: string | null;
+  quotaUnknown?: true;
 }
 
 export interface InFlightAiEntry {

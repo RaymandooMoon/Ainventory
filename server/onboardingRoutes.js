@@ -20,6 +20,12 @@ import { normalizeHandednessConfig } from './db.js';
 import { getServerGeminiClient } from './geminiClient.js';
 import { AI_CONSENT_REQUIRED_CODE, hasAiProcessingConsent } from './aiProcessingConsent.js';
 import { normalizeBodyShapeKey } from './wardrobeStatsAndGenerator.js';
+import {
+  buildClosetWriteOptions,
+  createClosetAccessRevokedError,
+  OWN_STARTER_ROW_SQL,
+  withClosetWrite,
+} from './closetService.js';
 import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 
 const MAX_ONBOARDING_PHOTO_DATA_URL_LEN = 3_800_000;
@@ -314,6 +320,24 @@ export function mountOnboardingRoutes(
 ) {
   /** @type {Map<string, { windowStart: number; count: number; lastAt: number }>} */
   const photoRateBuckets = new Map();
+
+  /** Lock order as in account deletion: users -> members -> garments. */
+  function writeStarterItems(req, closetKey, run) {
+    return db.transaction(async (tx) => {
+      const conn = tx || db;
+      const lockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+      const member = await conn
+        .prepare(`SELECT id FROM users WHERE id = ?${lockClause}`)
+        .get(req.user.id);
+      // The account may have been deleted since the request was let in.
+      if (!member) throw createClosetAccessRevokedError();
+      return withClosetWrite(
+        db,
+        buildClosetWriteOptions(req, closetKey, 'editor', { tx: conn, skipMembershipCheck: false }),
+        run
+      );
+    });
+  }
 
   function sweepPhotoRateBuckets(nowMs) {
     if (photoRateBuckets.size > 256) {
@@ -776,7 +800,7 @@ export function mountOnboardingRoutes(
       const closetOwner = authz.primaryCloset;
       const body = req.body && typeof req.body === 'object' ? req.body : {};
 
-      const result = await db.transaction(async () => {
+      const result = await writeStarterItems(req, closetOwner, async () => {
         const userRow = (await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id)) || {};
         const prevSteps = parseOnboardingStepsJson(userRow.onboarding_steps_json);
         const personalColor = String(
@@ -833,13 +857,16 @@ export function mountOnboardingRoutes(
         let replacedCount = 0;
         if (staleStarterRows.length > 0) {
           const deleteByIdStmt = db.prepare(
-            'DELETE FROM garments WHERE id = ? AND closet_owner = ? AND notes LIKE ?'
+            `DELETE FROM garments
+             WHERE id = ? AND closet_owner = ? AND notes LIKE ? AND ${OWN_STARTER_ROW_SQL}`
           );
           for (const stale of staleStarterRows) {
             const info = await deleteByIdStmt.run(
               stale.id,
               closetOwner,
-              `${STARTER_CAPSULE_NOTE_TAG}%`
+              `${STARTER_CAPSULE_NOTE_TAG}%`,
+              Number(req.user.id),
+              Number(req.user.id)
             );
             replacedCount += Number(info?.changes || 0);
             existingUrls.delete(String(stale.image_url || ''));
@@ -924,10 +951,18 @@ export function mountOnboardingRoutes(
       }
       const closetOwner = authz.primaryCloset;
 
-      const { removedCount, updatedUser } = await db.transaction(async () => {
+      const { removedCount, updatedUser } = await writeStarterItems(req, closetOwner, async () => {
         const info = await db
-          .prepare('DELETE FROM garments WHERE closet_owner = ? AND notes LIKE ?')
-          .run(closetOwner, `${STARTER_CAPSULE_NOTE_TAG}%`);
+          .prepare(
+            `DELETE FROM garments
+             WHERE closet_owner = ? AND notes LIKE ? AND ${OWN_STARTER_ROW_SQL}`
+          )
+          .run(
+            closetOwner,
+            `${STARTER_CAPSULE_NOTE_TAG}%`,
+            Number(req.user.id),
+            Number(req.user.id)
+          );
         const userAfter = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
         return { removedCount: Number(info?.changes || 0), updatedUser: userAfter };
       });

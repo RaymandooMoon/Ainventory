@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   extractVtonQuotaFields,
+  vtonQuotaFieldsOfFailure,
   vtonQuotaNotice,
 } from '../../src/utils/vtonQuotaNotice.ts';
 
@@ -11,6 +12,28 @@ const KO_CAP = '오늘 돌려드릴 수 있는 횟수를 다 써서 이번 시�
 const EN_CAP = 'The daily limit for returned tries is used up, so this try was counted.';
 const KO_COUNTED = '이번 시도는 횟수에 포함됐어요.';
 const EN_COUNTED = 'This try was counted.';
+
+describe('vtonQuotaFieldsOfFailure', () => {
+  it('says that nobody knows only when the answer never came', () => {
+    const timeout = Object.assign(new Error('timeout'), { isTimeout: true });
+    const cut = Object.assign(new Error('aborted'), { name: 'AbortError' });
+    const broken = new TypeError('Failed to fetch');
+    const gateway = Object.assign(new Error('gateway'), { status: 502, isBackendUnavailable: true });
+    for (const err of [timeout, cut, broken, gateway]) {
+      const fields = vtonQuotaFieldsOfFailure(err);
+      assert.deepEqual(fields, { quotaUnknown: true });
+      assert.match(vtonQuotaNotice(fields, 'ko'), /알 수 없어요/);
+      assert.match(vtonQuotaNotice(fields, 'en'), /not known whether/);
+    }
+    const answered = Object.assign(new Error('failed'), { status: 502, data: { quotaRefunded: true } });
+    assert.deepEqual(vtonQuotaFieldsOfFailure(answered), { quotaRefunded: true });
+    const notSent = { status: 0, isBackendUnavailable: true };
+    const closed = { status: 503, isBackendUnavailable: true, data: { error: 'closed' } };
+    for (const fields of [notSent, closed, { status: 400 }]) {
+      assert.deepEqual(vtonQuotaFieldsOfFailure(Object.assign(new Error('x'), fields)), {});
+    }
+  });
+});
 
 describe('vtonQuotaNotice', () => {
   it('returns empty string when quotaRefunded is missing or non-boolean', () => {

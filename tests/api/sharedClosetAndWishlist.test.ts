@@ -480,7 +480,8 @@ describe('Shared Closet (Invite + Merge) & Private 1-Per-User Wishlist API', () 
     assert.equal(promoteBody.garment.closet_owner, sharedKey);
     assert.equal(promoteBody.garment.ownership_scope, 'shared');
     assert.equal(promoteBody.garment.is_wishlist, false);
-    assert.equal(promoteBody.ownershipProofMethod, 'receipt');
+    // No check of the receipt runs in this test, so it is kept as not checked.
+    assert.equal(promoteBody.ownershipProofMethod, 'none');
 
     // Wife leaves the shared closet and reclaims her personal items back to her personal closet
     const leaveRes = await fetch(

@@ -299,6 +299,40 @@ function isBrandOrShopDomain(urlStr, brandCandidates = []) {
   return false;
 }
 
+const SEARCH_REDIRECT_PREFIX = 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/';
+const SITE_NAME_PATTERN = /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/;
+
+function siteHost(urlStr) {
+  try {
+    const url = new URL(String(urlStr || '').trim());
+    return url.protocol === 'https:' ? url.hostname.toLowerCase().replace(/^www\./, '') : '';
+  } catch {
+    return '';
+  }
+}
+
+function isKnownShopSite(urlStr) {
+  const host = siteHost(urlStr);
+  return [...KNOWN_OFFICIAL_SHOP_DOMAINS].some(
+    (domain) => host === domain || host.endsWith(`.${domain}`)
+  );
+}
+
+/**
+ * Google Search answers name a source by a Google redirect address, with the site's domain as
+ * its title. Such a source can only say that the search saw this site, so it counts only for a
+ * known shop: a domain that merely carries the brand's name can belong to anyone. The page is read
+ * and compared with the tag later, before anything counts as official.
+ */
+function isSearchSourceForUrl(source, productUrl) {
+  if (source.uri === productUrl) return true;
+  if (!source.uri.startsWith(SEARCH_REDIRECT_PREFIX) || !isKnownShopSite(productUrl)) return false;
+  const site = source.title.toLowerCase().replace(/^www\./, '');
+  if (!SITE_NAME_PATTERN.test(site)) return false;
+  const host = siteHost(productUrl);
+  return host === site || host.endsWith(`.${site}`);
+}
+
 const MIN_CONFIRM_IDENTIFIER_LENGTH = 5;
 const JSONLD_IDENTIFIER_KEYS = ['sku', 'mpn', 'productID', 'gtin', 'gtin8', 'gtin12', 'gtin13', 'gtin14'];
 const BARCODE_KEY_RE = /^gtin/i;
@@ -583,7 +617,7 @@ export function verifyOfficialCandidateMatch({
   // Do not fall back to the first search source when the candidate omits product_page_url.
   const matchedSource =
     rawProductUrl && rawProductUrl.startsWith('https://')
-      ? sourceEntries.find((s) => s.uri === rawProductUrl) || null
+      ? sourceEntries.find((s) => isSearchSourceForUrl(s, rawProductUrl)) || null
       : null;
   const urlGrounded = Boolean(matchedSource);
   const primaryUrl = matchedSource ? rawProductUrl : '';
@@ -1434,7 +1468,11 @@ export async function inspectGarmentTagAndLookup({
     /** @type {{ readable: boolean, title?: string, jsonLd?: any, mainProductText?: string }} */
     let pageData = { readable: false };
     const pageFetch = await fetchStorefrontPageSafe(preVerification.primary_url, 2);
-    if (pageFetch.ok && pageFetch.html) {
+    // An error page, or a page on another site after a redirect, says nothing about the product.
+    const landedOnShop =
+      isKnownShopSite(pageFetch.finalUrl) ||
+      siteHost(pageFetch.finalUrl) === siteHost(preVerification.primary_url);
+    if (pageFetch.ok && pageFetch.html && pageFetch.status < 400 && landedOnShop) {
       const extracted = extractStructuredProductFromHtml(pageFetch.html, pageFetch.finalUrl);
       extractedImageCandidates = extracted.imageCandidates;
       pageData = {

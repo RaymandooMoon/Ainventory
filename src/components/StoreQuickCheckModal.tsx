@@ -15,7 +15,7 @@ import type { A2uiAgentToRendererMessage } from '../a2ui/a2uiTypes.ts';
 import type { GarmentRecord, WardrobeCategoryKey } from '../contracts/carbonDesignContract.ts';
 import {
   prepareUploadPreview,
-  runOnDeviceMlCutout,
+  runOnDeviceMlCutoutWithDeadline,
 } from '../services/backgroundRemovalService.ts';
 import {
   isOfflineQueuedGarmentResponse,
@@ -365,40 +365,6 @@ async function compressPhotoToWebp(file: File, maxSide = 960, quality = 0.84): P
   }
 }
 
-async function runFastCutoutWithTimeout(
-  sourceDataUrl: string,
-  fileNameHint: string,
-  timeoutMs = 3500,
-  parentSignal?: AbortSignal
-) {
-  if (parentSignal?.aborted) return null;
-  const controller = new AbortController();
-  const onParentAbort = () => {
-    controller.abort(parentSignal?.reason ?? 'cancelled');
-  };
-  parentSignal?.addEventListener('abort', onParentAbort, { once: true });
-  const timer = setTimeout(() => {
-    controller.abort('timeout');
-  }, timeoutMs);
-  try {
-    const cutout = await runOnDeviceMlCutout(sourceDataUrl, {
-      targetSizePx: 640,
-      paddingRatio: 0.1,
-      fileNameHint,
-      signal: controller.signal,
-    });
-    if (controller.signal.aborted || cutout?.aborted) {
-      return null;
-    }
-    return cutout;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-    parentSignal?.removeEventListener('abort', onParentAbort);
-  }
-}
-
 export default function StoreQuickCheckModal({
   open,
   onClose,
@@ -623,9 +589,9 @@ export default function StoreQuickCheckModal({
       setAnalyzeStatusText(
         tx(lang, '색감과 형태를 읽고 있어요...', 'Reading color and silhouette...')
       );
-      const cutoutRes = await runFastCutoutWithTimeout(
+      const cutoutRes = await runOnDeviceMlCutoutWithDeadline(
         compressedWebp,
-        file.name,
+        { targetSizePx: 640, paddingRatio: 0.1, fileNameHint: file.name },
         3500,
         cutoutController.signal
       );
@@ -1213,7 +1179,9 @@ export default function StoreQuickCheckModal({
         {/* Header */}
         <header className="store-check-header">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
-            <span className="editorial-kicker">ATELIER DECISION BRIEF</span>
+            <span className="editorial-kicker">
+              {tx(lang, '사기 전 확인', 'ATELIER DECISION BRIEF')}
+            </span>
             <h2 id={titleId} className="store-check-title editorial-headline">
               {viewTab === 'history'
                 ? tx(lang, '최근 확인 기록', 'Recent Checks')

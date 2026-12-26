@@ -350,9 +350,10 @@ async function handleAnalytics(req, res, deps) {
       await db.prepare(`SELECT * FROM garments WHERE ${inSpec.clause}`).all(...inSpec.params)
     ).map(deps.parseGarmentRow)
   );
+  // An item that was bought saved nothing, even when it was marked as skipped later.
   const passedChecks = await db
     .prepare(
-      `SELECT * FROM shopping_checks WHERE ${inSpec.clause} AND LOWER(TRIM(COALESCE(decision, ''))) IN ('passed', 'skip')`
+      `SELECT * FROM shopping_checks WHERE ${inSpec.clause} AND LOWER(TRIM(COALESCE(decision, ''))) IN ('passed', 'skip') AND COALESCE(was_bought, 0) = 0`
     )
     .all(...inSpec.params);
 

@@ -8,6 +8,8 @@ export interface VtonQuotaNoticeFields {
 
 export interface VtonQuotaNoticePayload extends VtonQuotaNoticeFields {
   readonly data?: VtonQuotaNoticeFields | null;
+  /** The connection ended before the server could say what became of the try. */
+  readonly quotaUnknown?: unknown;
 }
 
 const DAILY_REFUND_LIMIT_EXCEEDED_REASON = 'daily_refund_limit_exceeded';
@@ -59,6 +61,33 @@ export function extractVtonQuotaFields(
 }
 
 /**
+ * What a failed request tells about the try. Without an answer from the server (a timeout or a
+ * broken connection) nobody knows here whether it was counted, and the member is told so.
+ */
+export function vtonQuotaFieldsOfFailure(
+  err: unknown
+): { quotaRefunded?: boolean; quotaRefundSkippedReason?: string; quotaUnknown?: true } {
+  const fields = extractVtonQuotaFields(err);
+  if (fields.quotaRefunded !== undefined) return fields;
+  const e = err as {
+    status?: number;
+    name?: string;
+    isTimeout?: boolean;
+    isBackendUnavailable?: boolean;
+    data?: unknown;
+  } | null;
+  // A gateway answers 502 to 504 in place of the server; the server itself always sends JSON.
+  const gatewayAnswer = Number(e?.status) >= 502 && Number(e?.status) <= 504 && !e?.data;
+  const cutOff =
+    Boolean(e?.isTimeout) ||
+    e?.name === 'AbortError' ||
+    e?.name === 'TypeError' ||
+    gatewayAnswer ||
+    (e?.status === 0 && !e.isBackendUnavailable);
+  return cutOff ? { quotaUnknown: true } : {};
+}
+
+/**
  * Builds a short notice explaining whether a failed fitting try counted against
  * the member's quota. Returns '' when `quotaRefunded` is absent.
  */
@@ -67,7 +96,15 @@ export function vtonQuotaNotice(
   lang: string | null | undefined = 'ko'
 ): string {
   const fields = extractQuotaNoticeFields(payload);
-  if (!fields) return '';
+  if (!fields) {
+    return (payload as VtonQuotaNoticePayload | null)?.quotaUnknown === true
+      ? tx(
+          lang,
+          '응답을 받지 못해 횟수에 포함됐는지 알 수 없어요. 남은 횟수를 확인해 주세요.',
+          'No answer came back, so it is not known whether this try was counted. Please check the tries you have left.'
+        )
+      : '';
+  }
   if (fields.quotaRefunded) {
     return tx(lang, '이번 시도는 횟수에서 빼지 않았어요.', 'This try was not counted.');
   }
