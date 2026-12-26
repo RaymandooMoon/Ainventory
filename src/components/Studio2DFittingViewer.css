@@ -1159,6 +1159,8 @@
    Outdoor Celestial Sky System (Sunset / Sunrise / Rising Sun / Phased Moon / Stars)
    Strictly GPU-composited CSS + inline SVG (zero <canvas>, pointer-events: none)
    ========================================================================== */
+/* No 3D transforms inside: one of them splits the blended layers into textures that are
+   mixed again on every frame, while a flat sky is painted once. */
 .atelier-outdoor-celestial-sky {
   position: absolute;
   inset: 0;
@@ -1177,6 +1179,8 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
+  /* The mask below is fully clear from here down, so nothing there is ever visible. */
+  clip-path: inset(0 0 calc(88% - var(--celestial-sky-bottom, 58%)) 0);
   transition: opacity 0.65s ease, background 0.65s ease;
   -webkit-mask-image: linear-gradient(
     180deg,
@@ -1289,6 +1293,11 @@
 .atelier-celestial-horizon-bloom {
   position: absolute;
   inset: 0;
+  /* A blended layer is composited over its whole box, empty parts included. Keep the box
+     as it is (the gradients are sized by it) and cut it to where the glow can be seen. */
+  clip-path: inset(
+    calc(var(--celestial-horizon-y, 44%) - 18%) 0 calc(82% - var(--celestial-horizon-y, 44%)) 0
+  );
   pointer-events: none;
   mix-blend-mode: screen;
   transition: opacity 0.65s ease;
@@ -1327,6 +1336,12 @@
       rgba(255, 206, 174, 0.24) 0%,
       transparent 86%
     );
+}
+
+.atelier-outdoor-celestial-sky:is(.is-phase-night, .is-phase-day) .atelier-celestial-horizon-bloom {
+  clip-path: inset(
+    calc(var(--celestial-y, 16%) - 21%) 0 calc(79% - var(--celestial-y, 16%)) 0
+  );
 }
 
 .atelier-outdoor-celestial-sky.is-phase-night .atelier-celestial-horizon-bloom {
@@ -1394,7 +1409,7 @@
   width: 150%;
   height: 92%;
   transform-origin: 50% 0%;
-  transform: translate3d(-50%, -6%, 0) rotate(var(--celestial-beam-angle, -14deg));
+  transform: translate(-50%, -6%) rotate(var(--celestial-beam-angle, -14deg));
   mix-blend-mode: screen;
   pointer-events: none;
   opacity: calc(0.42 * var(--celestial-body-vis, 1));
@@ -1434,7 +1449,7 @@
   position: absolute;
   left: var(--celestial-x, 78%);
   top: var(--celestial-y, 26%);
-  transform: translate3d(-50%, -50%, 0);
+  transform: translate(-50%, -50%);
   pointer-events: none;
   opacity: var(--celestial-body-vis, 1);
   transition: left 1.1s ease, top 1.1s ease, opacity 0.65s ease;
@@ -1466,7 +1481,7 @@
   top: 50%;
   width: 96px;
   height: 96px;
-  transform: translate3d(-50%, -50%, 0);
+  transform: translate(-50%, -50%);
   border-radius: 50%;
   background: radial-gradient(
     circle at 50% 50%,
@@ -1484,7 +1499,7 @@
   top: 50%;
   width: 28px;
   height: 28px;
-  transform: translate3d(-50%, -50%, 0);
+  transform: translate(-50%, -50%);
   border-radius: 50%;
   background: radial-gradient(
     circle at 50% 50%,
@@ -1504,7 +1519,7 @@
   top: 52%;
   width: 196px;
   height: 16px;
-  transform: translate3d(-50%, -50%, 0);
+  transform: translate(-50%, -50%);
   border-radius: 999px;
   background: radial-gradient(
     ellipse 50% 50% at 50% 50%,
@@ -1623,7 +1638,7 @@
   top: 50%;
   width: 58px;
   height: 58px;
-  transform: translate3d(-50%, -50%, 0);
+  transform: translate(-50%, -50%);
   border-radius: 50%;
   mix-blend-mode: screen;
   background: radial-gradient(
@@ -1647,6 +1662,7 @@
 .atelier-celestial-ground-bounce {
   position: absolute;
   inset: 0;
+  clip-path: inset(min(46%, calc(var(--celestial-horizon-y, 44%) + 2%)) 0 0 0);
   pointer-events: none;
   mix-blend-mode: soft-light;
   transition: opacity 0.65s ease;
