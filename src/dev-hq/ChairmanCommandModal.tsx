@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import type { ChairmanCommandResult } from './chairmanCommandResult';
 import {
   CHAIRMAN_DIRECTIVE_MAX_LENGTH,
   getCommandStatusPresentation,
@@ -23,7 +24,7 @@ interface ChairmanCommandModalProps {
     directive: string;
     reportChannel: 'CEO_DIRECT_REPORT' | 'ALL_HANDS_MINUTES_REPORT';
     sendEmailNow: boolean;
-  }) => Promise<{ ok: boolean; message: string }>;
+  }) => Promise<ChairmanCommandResult>;
 }
 
 export const ChairmanCommandModal: React.FC<ChairmanCommandModalProps> = ({
@@ -45,7 +46,7 @@ export const ChairmanCommandModal: React.FC<ChairmanCommandModalProps> = ({
     'CEO_DIRECT_REPORT' | 'ALL_HANDS_MINUTES_REPORT'
   >('CEO_DIRECT_REPORT');
   const [sendEmailNow, setSendEmailNow] = useState(true);
-  const [statusMsg, setStatusMsg] = useState<{ ok: boolean; message: string } | null>(null);
+  const [statusMsg, setStatusMsg] = useState<ChairmanCommandResult | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -91,7 +92,7 @@ export const ChairmanCommandModal: React.FC<ChairmanCommandModalProps> = ({
       sendEmailNow,
     });
     setSubmitting(false);
-    setStatusMsg({ ok: res.ok, message: res.message });
+    setStatusMsg(res);
     if (res.ok) {
       setDirective('');
     }
@@ -312,9 +313,16 @@ export const ChairmanCommandModal: React.FC<ChairmanCommandModalProps> = ({
               {statusMsg && (() => {
                 const presentation = getCommandStatusPresentation(statusMsg);
                 return (
-                  <div className={presentation.className} role={presentation.role}>
-                    {statusMsg.message}
-                  </div>
+                  <>
+                    <div className={presentation.className} role={presentation.role}>
+                      {statusMsg.message}
+                    </div>
+                    {statusMsg.ok && statusMsg.mailProblem ? (
+                      <div className="devhq-error-text" role="alert" data-devhq-mail-problem="true">
+                        {statusMsg.mailProblem}
+                      </div>
+                    ) : null}
+                  </>
                 );
               })()}
             </form>

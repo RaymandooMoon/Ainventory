@@ -20,6 +20,7 @@ import path from 'node:path';
 import express from 'express';
 import { AIN_TALK_MAX_ATTACHMENT_DATA_URL_CHARS } from '../src/shared/ainTalkAttachment.js';
 import { AIN_TALK_MAX_LENGTH, ainTalkLengthError } from '../src/shared/ainTalkLength.js';
+import { classifyWorkflowRun } from '../src/shared/workflowRunState.js';
 import { deliverResendEmail } from '../scripts/send-founder-briefing-email.mjs';
 import {
   A2UI_OPS_CATALOG_ID,
@@ -3343,11 +3344,11 @@ export function registerDevHqRoutes(
         directivesTruncated: access.authenticated ? directivesTruncated : false,
         runningWorkflows:
           sourceStatus.runs === 'ok'
-            ? workflowRuns.filter((r) => r.status !== 'completed').length
+            ? workflowRuns.filter((r) => classifyWorkflowRun(r) === 'running').length
             : null,
         failedWorkflows:
           sourceStatus.runs === 'ok'
-            ? workflowRuns.filter((r) => r.status === 'completed' && r.conclusion === 'failure').length
+            ? workflowRuns.filter((r) => classifyWorkflowRun(r) === 'failed').length
             : null,
         openPrs: sourceStatus.prs === 'ok' ? openPrsTotal : null,
         openPrsTruncated: sourceStatus.prs === 'ok' ? openPrsTruncated : false,

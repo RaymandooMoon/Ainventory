@@ -44,8 +44,8 @@ async function readAudit(res: Response): Promise<{ entries: CharmAuditEntry[]; f
   return { entries: json.entries.map(({ id, actor, action, at }) => ({ id, actor, action, at })), forbidden: false };
 }
 
+/** Any refusal, 403 and 404 included, is a history that was not read, never an empty one. */
 async function readWorkLog(res: Response): Promise<CharmWorkLogEntry[]> {
-  if (res.status === 403 || res.status === 404) return [];
   const json = await readJson<{ entries: CharmWorkLogEntry[] }>(res);
   return Array.isArray(json.entries) ? json.entries : [];
 }

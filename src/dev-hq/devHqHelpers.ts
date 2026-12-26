@@ -2,6 +2,7 @@
  * Pure helpers for `/dev` Virtual HQ controls, state freshness, and status rendering.
  */
 
+import { classifyWorkflowRun } from '../shared/workflowRunState.js';
 import type { DevHqSkinMode } from './devHqTypes.ts';
 
 export const CHAIRMAN_DIRECTIVE_MAX_LENGTH = 500;
@@ -15,7 +16,69 @@ export function isLatestRequestSeq(ref: { current: number }, seq: number): boole
   return seq === ref.current;
 }
 
+/**
+ * Orders the reads of the office state. A newer read replaces an older one, but the 5-second
+ * public poll never starts while a chairman sign-in is being checked, so it cannot drop the
+ * sign-in's answer or paint the public view over it.
+ */
+export interface HqRequestGate {
+  /** The read's number, or null when this read must not start now. */
+  begin: (kind: 'poll' | 'login') => number | null;
+  isCurrent: (seq: number) => boolean;
+  end: (seq: number) => void;
+}
+
+export function createHqRequestGate(): HqRequestGate {
+  const seqRef = { current: 0 };
+  let loginSeq: number | null = null;
+  return {
+    begin(kind) {
+      if (kind === 'poll' && loginSeq !== null) return null;
+      const seq = nextRequestSeq(seqRef);
+      if (kind === 'login') loginSeq = seq;
+      return seq;
+    },
+    isCurrent: (seq) => isLatestRequestSeq(seqRef, seq),
+    end(seq) {
+      if (loginSeq === seq) loginSeq = null;
+    },
+  };
+}
+
 export type DirectiveBadgeKind = 'is-ok' | 'is-error' | 'is-running' | 'is-muted';
+
+export function getWorkflowRunBadgeMeta(
+  run: { status: string; conclusion: string | null },
+  isKo: boolean
+): { badgeKind: DirectiveBadgeKind; badgeText: string } {
+  switch (classifyWorkflowRun(run)) {
+    case 'running':
+      return { badgeKind: 'is-running', badgeText: isKo ? '진행 중' : 'Running' };
+    case 'passed':
+      return { badgeKind: 'is-ok', badgeText: isKo ? '성공' : 'Pass' };
+    case 'failed':
+      return { badgeKind: 'is-error', badgeText: isKo ? '실패' : 'Failed' };
+    case 'cancelled':
+      return { badgeKind: 'is-muted', badgeText: isKo ? '취소됨' : 'Cancelled' };
+    case 'skipped':
+      return { badgeKind: 'is-muted', badgeText: isKo ? '건너뜀' : 'Skipped' };
+    default:
+      return { badgeKind: 'is-muted', badgeText: isKo ? '결과 미확인' : 'Result unknown' };
+  }
+}
+
+/** "running" next to how many runs were read; the size is left out when it was not read. */
+export function getRunningRunsLabel(
+  running: number | null,
+  sampleSize: number | null | undefined,
+  isKo: boolean
+): string {
+  const count = running !== null ? String(running) : '–';
+  if (running === null || typeof sampleSize !== 'number') {
+    return isKo ? `진행 ${count}` : `Running ${count}`;
+  }
+  return isKo ? `최근 ${sampleSize}건 중 진행 ${count}` : `Running ${count} (latest ${sampleSize})`;
+}
 
 export function getDirectiveBadgeMeta(
   status: string,
@@ -59,10 +122,16 @@ export function focusActorFromDialogue<T extends { id: string }>(
   return true;
 }
 
-export function getCommandStatusPresentation(status: { ok: boolean; message: string }): {
-  className: 'devhq-ok-text' | 'devhq-error-text';
+export function getCommandStatusPresentation(status: {
+  ok: boolean;
+  message: string;
+  mailProblem?: string | null;
+}): {
+  className: 'devhq-ok-text' | 'devhq-error-text' | 'devhq-stored-text';
   role: 'status' | 'alert';
 } {
+  // Stored, but the mail that was asked for did not go: true, yet not a success to show in green.
+  if (status.ok && status.mailProblem) return { className: 'devhq-stored-text', role: 'status' };
   return status.ok
     ? { className: 'devhq-ok-text', role: 'status' }
     : { className: 'devhq-error-text', role: 'alert' };

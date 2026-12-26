@@ -480,6 +480,26 @@ describe('charm resilience, honest progress copy, activity time and 403 handling
     assert.deepEqual(loaded.workLog.map((row) => row.id), ['w_ok']);
   });
 
+  it('treats a refused or missing work log (403, 404) as not read, never as no work', async () => {
+    for (const status of [403, 404]) {
+      const fetchImpl: typeof fetch = async (input) => {
+        const url = String(input);
+        if (url.endsWith('/me')) return json({ workspaces: [{ id: 'ws1' }] });
+        if (url.endsWith('/agents')) {
+          return json({ agents: [{ id: 'a1', displayName: 'A', toolKind: 'claude', appearance: null, appearanceReason: null }] });
+        }
+        if (url.includes('/approvals')) return json({ approvals: [] });
+        if (url.includes('/usage')) return json({ usage: [] });
+        if (url.includes('/audit')) return json({ entries: [] });
+        return json({ ok: false }, status);
+      };
+      const loaded = await loadCharmData(fetchImpl);
+      if (loaded.kind !== 'ready') assert.fail(`expected ready, got ${loaded.kind}`);
+      assert.deepEqual(loaded.workLogFailedAgentIds, ['a1'], String(status));
+      assert.deepEqual(loaded.workLog, []);
+    }
+  });
+
   it('formats activity timestamps with date and 00:xx at midnight in both languages', () => {
     assert.equal(charmActivityTime('2026-12-26T15:05:00.000Z', 'ko', 'Asia/Seoul'), '12월 27일 00:05');
     assert.equal(charmActivityTime('2026-12-26T15:05:00.000Z', 'en', 'Asia/Seoul'), 'Dec 27, 00:05');
