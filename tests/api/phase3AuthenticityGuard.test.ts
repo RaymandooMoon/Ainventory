@@ -2923,7 +2923,7 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
         Buffer.concat([JPEG_MAGIC, Buffer.from(`D10-B-${tag}-${angleKey}-` + 'B'.repeat(240))]).toString('base64');
       const ver = await proofMod.verifyCaptureProof(db, {
         userId: userObj.id,
-        challengeId: ch.challengeId,
+        challengeId: String(ch.challengeId),
         frameADataUrl: frameA,
         frameBDataUrl: frameB,
         cameraMeta: { deviceLabel: 'Back Triple Camera', liveStream: true },

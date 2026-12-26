@@ -414,7 +414,7 @@ describe('Live camera prompt wrapping and AtelierMasterySheet English messages',
       'utf8'
     );
     assert.match(camSrc, /data-live-camera-pending-frames="true"/);
-    assert.match(camSrc, /data-live-camera-unavailable-notice="true"/);
+    assert.match(camSrc, /data-live-camera-unavailable-notice=\{checkUnavailable \? 'true' : undefined\}/);
     assert.match(camSrc, /data-live-camera-retry="true"/);
     assert.match(camSrc, /isCaptureSessionValid\(sessionExpiresAt\)/);
 
