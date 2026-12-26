@@ -955,6 +955,8 @@ const MCP_GARMENT_SELECT_COLUMNS = [
 const MCP_EXCLUDED_STATUSES = Object.freeze([...INACTIVE_CLOSET_STATUSES, 'wishlist']);
 const MCP_EXCLUDED_STATUS_PLACEHOLDERS = MCP_EXCLUDED_STATUSES.map(() => '?').join(', ');
 const MCP_ACTIVE_CLOSET_WHERE = `closet_owner = ? AND COALESCE(NULLIF(LOWER(TRIM(status)), ''), 'active') NOT IN (${MCP_EXCLUDED_STATUS_PLACEHOLDERS})`;
+const MCP_MAX_GARMENTS_LOADED = 1000;
+const MCP_PARTIAL_NOTE = `Only the first ${MCP_MAX_GARMENTS_LOADED} garments were checked.`;
 
 const TRUSTED_MCP_HOST_PATTERNS = [
   /^ainvtry\.com$/i,
@@ -1138,21 +1140,22 @@ function mapMcpOccasionToPresetKey(rawOccasion) {
   return 'minimal_daily';
 }
 
-// analyzeShoppingCandidate embeds an owned item's wear_count in this summary sentence.
-function stripWearCountFromSummary(rawSummary) {
-  const s = String(rawSummary || '');
-  const markerStart = "특히 보유 중인 '";
-  const markerMid = "'은(는) 착용 횟수가 ";
-  const markerEnd = '회뿐이라, 새 옷 구매 대신 기존 옷을 먼저 꺼내 입으시는 걸 추천합니다.';
-  const startIdx = s.indexOf(markerStart);
-  if (startIdx < 0) return s;
-  const endIdx = s.indexOf(markerEnd, startIdx + markerStart.length);
-  if (endIdx < 0) return s;
-  const midIdx = s.lastIndexOf(markerMid, endIdx);
-  if (midIdx < startIdx + markerStart.length) return s;
-  const name = s.slice(startIdx + markerStart.length, midIdx);
-  const replacement = `특히 보유 중인 '${name}'은(는) 새 옷과 겹쳐 기존 옷을 먼저 꺼내 입으시는 걸 추천합니다.`;
-  return `${s.slice(0, startIdx)}${replacement}${s.slice(endIdx + markerEnd.length)}`;
+// Give closet:style-only callers constant read/wear/purchase fields so neither
+// outfit ranking nor duplicate-check prose depends on them (wear_count > 2 keeps
+// engine.js from picking its unworn-item summary branch or low-wear boost).
+function neutralizeGarmentForStyleScope(garment) {
+  return {
+    ...garment,
+    price: 0,
+    wear_count: 999,
+    last_worn_date: null,
+    acquisition_type: null,
+    official_locked: 0,
+    possession_verified: 0,
+    authenticity_status: null,
+    inventory_grade: null,
+    created_at: null,
+  };
 }
 
 function projectDuplicateGarmentItem(hydratedItem, rawItem, canReadCloset = false) {
@@ -1193,10 +1196,6 @@ async function buildSanitizedDuplicateAnalysisDto(analysis, thumbOpts, canReadCl
     })
   );
 
-  const rawSummary = canReadCloset
-    ? String(analysis?.summary || '')
-    : stripWearCountFromSummary(analysis?.summary);
-
   return {
     verdict:
       analysis?.verdict === 'skip' || analysis?.verdict === 'buy' || analysis?.verdict === 'consider'
@@ -1204,7 +1203,7 @@ async function buildSanitizedDuplicateAnalysisDto(analysis, thumbOpts, canReadCl
         : 'consider',
     confidenceLabel: stripMcpControlChars(String(analysis?.confidenceLabel || ''), 60),
     headline: stripMcpControlChars(String(analysis?.headline || ''), 180),
-    summary: stripMcpControlChars(rawSummary, 280),
+    summary: stripMcpControlChars(String(analysis?.summary || ''), 280),
     similarCount: Math.max(0, Number(analysis?.similarCount) || 0),
     maxSimilarity: Math.max(0, Math.min(100, Math.round(Number(analysis?.maxSimilarity) || 0))),
     compatibleCount: Math.max(0, Number(analysis?.compatibleCount) || 0),
@@ -1400,22 +1399,31 @@ export async function handleMcpJsonRpcRequest(
   const rawGarments = hasUsableCloset
     ? await db
         .prepare(
-          `SELECT ${MCP_GARMENT_SELECT_COLUMNS} FROM garments WHERE ${MCP_ACTIVE_CLOSET_WHERE} ORDER BY is_favorite DESC, id DESC LIMIT 120`
+          `SELECT ${MCP_GARMENT_SELECT_COLUMNS} FROM garments WHERE ${MCP_ACTIVE_CLOSET_WHERE} ORDER BY is_favorite DESC, id DESC LIMIT ${MCP_MAX_GARMENTS_LOADED}`
         )
         .all(...activeClosetParams)
     : [];
-  const needsTotalCount = method === 'resources/read' || validatedToolName === 'get_closet_stats';
   const totalCountRow =
-    hasUsableCloset && needsTotalCount && rawGarments.length >= 120
+    hasUsableCloset && rawGarments.length >= MCP_MAX_GARMENTS_LOADED
       ? await db
           .prepare(`SELECT COUNT(*) AS cnt FROM garments WHERE ${MCP_ACTIVE_CLOSET_WHERE}`)
           .get(...activeClosetParams)
       : null;
   const totalGarments = totalCountRow !== null ? Number(totalCountRow?.cnt || 0) : rawGarments.length;
-  const benchmarks = rawGarments.length > 0 ? await getCategoryPriceBenchmarks(db) : new Map();
-  const enriched = rawGarments.map((g) => ({
+  const partialFields =
+    totalGarments > MCP_MAX_GARMENTS_LOADED
+      ? { partial: true, partialNote: MCP_PARTIAL_NOTE }
+      : {};
+  const workingGarments = canReadCloset
+    ? rawGarments
+    : rawGarments.map(neutralizeGarmentForStyleScope);
+  const benchmarks =
+    canReadCloset && workingGarments.length > 0 ? await getCategoryPriceBenchmarks(db) : new Map();
+  const enriched = workingGarments.map((g) => ({
     ...g,
-    rarity: computeGarmentInventoryGrade(g, rawGarments, { benchmarks }),
+    rarity: canReadCloset
+      ? computeGarmentInventoryGrade(g, workingGarments, { benchmarks })
+      : { tier: 'normal' },
   }));
 
   if (method === 'resources/read') {
@@ -1434,6 +1442,7 @@ export async function handleMcpJsonRpcRequest(
             mimeType: 'application/json',
             text: JSON.stringify({
               totalGarments,
+              ...partialFields,
               atelierLevel: progression.level,
               activeTitle: progression.activeTitle.nameEn,
               items: hydratedSummaryItems.map((g) => ({
@@ -1491,6 +1500,7 @@ export async function handleMcpJsonRpcRequest(
               type: 'text',
               text: JSON.stringify({
                 count: matched.length,
+                ...partialFields,
                 items: hydrated.map((g) => ({
                   id: g.id,
                   name: g.name,
@@ -1580,6 +1590,7 @@ export async function handleMcpJsonRpcRequest(
                 presetKey: presetMeta.key,
                 engine: topVariant ? 'outfitStylingEngine' : 'categoryFallback',
                 ...(ensembleScore !== null ? { ensembleScore } : {}),
+                ...partialFields,
                 pieces: hydratedPieces.map((g) =>
                   filterMcpGarmentForScopes(g, { canRead: canReadCloset, mode: 'outfit' })
                 ),
@@ -1625,6 +1636,7 @@ export async function handleMcpJsonRpcRequest(
               type: 'text',
               text: JSON.stringify({
                 totalGarments,
+                ...partialFields,
                 verifiedPhysicalCount,
                 gradeCounts,
                 atelierLevel: progression.level,
@@ -1674,7 +1686,7 @@ export async function handleMcpJsonRpcRequest(
         id,
         result: {
           content: [
-            { type: 'text', text: JSON.stringify(safeAnalysis) },
+            { type: 'text', text: JSON.stringify({ ...safeAnalysis, ...partialFields }) },
             a2uiResource,
           ],
         },

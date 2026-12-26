@@ -920,18 +920,30 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       };
     };
 
+    const nowSec = Math.floor(Date.now() / 1000);
     const firstMorePhotos = JSON.stringify({
       order_id: orderId,
       verdict: 'additional_photos_needed',
       requested_angles: ['brand_stamp'],
       notes: '로고 각인 사진이 흐려 다시 촬영해 주세요.',
+      timestamp: nowSec,
+      delivery_id: 'dlv_1',
     });
     const firstRes = await sendSignedWebhook(firstMorePhotos);
     assert.equal(firstRes.idempotentReplay, undefined);
     assert.equal(firstRes.submission?.status, 'additional_photos_needed');
     assert.deepEqual(firstRes.submission?.requestedAdditionalAngles, ['brand_stamp']);
 
-    const replayRes = await sendSignedWebhook(firstMorePhotos);
+    const retryDifferentDeliveryTime = JSON.stringify({
+      order_id: orderId,
+      verdict: 'additional_photos_needed',
+      requested_angles: ['brand_stamp'],
+      notes: '  로고 각인 사진이 흐려 다시 촬영해 주세요.  ',
+      timestamp: nowSec + 1,
+      delivery_id: 'dlv_2',
+      attempt: 2,
+    });
+    const replayRes = await sendSignedWebhook(retryDifferentDeliveryTime);
     assert.equal(replayRes.idempotentReplay, true);
 
     const secondMorePhotos = JSON.stringify({
@@ -939,6 +951,7 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       verdict: 'additional_photos_needed',
       requested_angles: ['serial_date_code'],
       notes: '시리얼 코드 사진도 추가로 보내 주세요.',
+      timestamp: nowSec + 2,
     });
     const secondRes = await sendSignedWebhook(secondMorePhotos);
     assert.equal(secondRes.idempotentReplay, undefined);

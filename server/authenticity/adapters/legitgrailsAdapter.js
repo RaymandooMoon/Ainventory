@@ -46,26 +46,11 @@ export function normalizeLegitGrailsVerdict(rawVerdict) {
   return token;
 }
 
-function canonicalizeWebhookValue(value) {
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value ?? null);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalizeWebhookValue(item)).join(',')}]`;
-  }
-  const keys = Object.keys(value).sort();
-  const parts = [];
-  for (const key of keys) {
-    if (value[key] === undefined) continue;
-    parts.push(`${JSON.stringify(key)}:${canonicalizeWebhookValue(value[key])}`);
-  }
-  return `{${parts.join(',')}}`;
-}
-
 /**
- * Builds a fallback event id from the event content (including timestamps, notes,
- * and requested angles) when a partner omits `event_id`, so distinct follow-up
- * requests are not collapsed as replays while identical retries still deduplicate.
+ * Builds a fallback event id from the fields that identify the partner request
+ * (partner, order, verdict, sorted requested angles, trimmed notes, certificate code)
+ * when a partner omits `event_id`. Delivery timestamps and extra metadata are excluded
+ * so retries with a new delivery time deduplicate as one event.
  *
  * @param {string} partnerId
  * @param {string} externalOrderId
@@ -76,9 +61,23 @@ export function buildWebhookEventId(partnerId, externalOrderId, verdict, body) {
   const explicitEventId =
     body?.event_id === null || body?.event_id === undefined ? '' : String(body.event_id).trim();
   if (explicitEventId) return explicitEventId.slice(0, 128);
+  const rawAngles = body?.requested_angles || body?.missing_angles;
+  const sortedAngles = Array.isArray(rawAngles)
+    ? rawAngles
+        .map((a) => String(a || '').trim().slice(0, 64))
+        .filter(Boolean)
+        .slice(0, 6)
+        .sort()
+    : [];
+  const notes = String(body?.notes || body?.summary || body?.reason || body?.comment_ko || '')
+    .trim()
+    .slice(0, 500);
+  const certificateCode = String(
+    body?.certificate_code || body?.certificate_id || body?.cert_no || ''
+  ).trim();
   const digest = crypto
     .createHash('sha256')
-    .update(canonicalizeWebhookValue({ partnerId, externalOrderId, verdict, body }))
+    .update(JSON.stringify([partnerId, externalOrderId, verdict, sortedAngles, notes, certificateCode]))
     .digest('hex')
     .slice(0, 32);
   const prefix = `${partnerId}:${externalOrderId}:${verdict}`.slice(0, 128 - 1 - digest.length);

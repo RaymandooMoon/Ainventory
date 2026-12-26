@@ -164,7 +164,7 @@ describe('Phase 3 Unit — Authenticity Guard Partner Registry, Pricing, SSRF & 
     assert.equal(devNoKey[1].mode, 'sandbox');
   });
 
-  it('derives fallback webhook eventId from content for both adapters so retries deduplicate and distinct follow-ups differ', () => {
+  it('derives fallback webhook eventId only from request-identity fields (ignoring timestamps and delivery metadata)', () => {
     for (const partnerId of ['legitgrails', 'kr_atelier_partner'] as const) {
       const adapter = getAuthenticityPartnerAdapter(partnerId, { KR_AUTH_PARTNER_ENABLED: '1' });
       assert.ok(adapter);
@@ -179,30 +179,49 @@ describe('Phase 3 Unit — Authenticity Guard Partner Registry, Pricing, SSRF & 
       const first = adapter.normalizeWebhookPayload({
         order_id: 'ord_42',
         verdict: 'additional_photos_needed',
+        requested_angles: ['care_wash_tag', 'brand_neck_label'],
         notes: 'Close-up of main label',
         timestamp: 1766700000,
+        delivery_id: 'dlv_1',
       });
-      const sameReordered = adapter.normalizeWebhookPayload({
-        timestamp: 1766700000,
-        verdict: 'additional_photos_needed',
-        notes: 'Close-up of main label',
+      const sameWithNewTimeAndMeta = adapter.normalizeWebhookPayload({
         order_id: 'ord_42',
+        verdict: 'additional_photos_needed',
+        requested_angles: ['brand_neck_label', 'care_wash_tag'],
+        notes: '  Close-up of main label  ',
+        timestamp: 1766700120,
+        sent_at: '2026-12-26T06:56:00Z',
+        delivery_id: 'dlv_2',
+        attempt: 2,
       });
       const secondDifferentNote = adapter.normalizeWebhookPayload({
         order_id: 'ord_42',
         verdict: 'additional_photos_needed',
+        requested_angles: ['brand_neck_label', 'care_wash_tag'],
         notes: 'Close-up of wash tag',
         timestamp: 1766700000,
       });
-      const secondDifferentTime = adapter.normalizeWebhookPayload({
+      const secondDifferentAngles = adapter.normalizeWebhookPayload({
         order_id: 'ord_42',
         verdict: 'additional_photos_needed',
+        requested_angles: ['serial_date_code'],
         notes: 'Close-up of main label',
-        timestamp: 1766700120,
+        timestamp: 1766700000,
       });
-      assert.equal(first.eventId, sameReordered.eventId);
+      const secondDifferentCert = adapter.normalizeWebhookPayload({
+        order_id: 'ord_42',
+        verdict: 'authentic',
+        certificate_code: 'CERT-1',
+      });
+      const thirdDifferentCert = adapter.normalizeWebhookPayload({
+        order_id: 'ord_42',
+        verdict: 'authentic',
+        certificate_code: 'CERT-2',
+      });
+      assert.equal(first.eventId, sameWithNewTimeAndMeta.eventId);
       assert.notEqual(first.eventId, secondDifferentNote.eventId);
-      assert.notEqual(first.eventId, secondDifferentTime.eventId);
+      assert.notEqual(first.eventId, secondDifferentAngles.eventId);
+      assert.notEqual(secondDifferentCert.eventId, thirdDifferentCert.eventId);
       assert.ok(first.eventId.length <= 128);
 
       const longOrderA = adapter.normalizeWebhookPayload({
