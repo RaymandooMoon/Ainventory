@@ -237,7 +237,7 @@ const enter=(z,y,vh)=>{const from=zone;zone=z;todo.fill(0);
  if(z===0){if(from>0){homing=true;ht=0;for(let i=0;i<N;i++){if(!inView(i,y,vh))spawn(i,G.hx+(rnd(i+800)-.5)*W*.8,y+vh+30+rnd(i+810)*200,G.r);B.S[i]=PULL;B.T[i]=0}}else B.S.fill(HID)}
  else if(z===1){tr=0;tt=9;if(from===0&&!homing){if(G.hy-y+G.hh/2>G.bh)burst();else B.S.fill(HID)}
   else if(from===0);else if(from===2&&G.pb-y>G.bh){tr=D.rows.length;for(let i=0;i<N;i++)later(i,1,(1-i/N)*.9+rnd(i+820)*.2)}else{tr=D.rows.length;settle(1)}homing=false}
- else if(z===2){hold=0;if(from>(NEW?3:2)||from<0&&G.tb-y<vh*.6||G.tb-y<G.bh){flipped=true;settle(2)}else{side='a';flipped=false;window.__side?.('a');const n=D.side.a.count,at=[0,.7,1.7],len=[.55,.85,1.3],c=[0,0,0];for(let i=0;i<N;i++){const b=D.side.a.bin[i];later(i,2,at[b]+c[b]++/n[b]*len[b])}}}
+ else if(z===2){hold=0;if(from>(NEW?3:2)||from<0&&G.tb-y<vh*.6||G.tb-y<G.bh){flipped=true;settle(2)}else{side='a';flipped=false;window.__side?.('a');const n=D.side.a.count,at=[0,1],len=[.85,1.3],c=[0,0];for(let i=0;i<N;i++){const b=D.side.a.bin[i];later(i,2,at[b]+c[b]++/n[b]*len[b])}}}
  else if(z===3){if(from===4){hp=0;for(let i=0;i<N;i++){const s=G.at[R[i].g].s[R[i].k];if(s[1]-y<G.bh||G.fb[1]-y>vh||!inView(i,y,vh))put1(i,s,R[i].g===5?G.cr:G.tr);else{B.RT[i]=R[i].g===5?G.cr:G.tr;later(i,5,rnd(i+830)*.7)}}grp.fill(2)}
   else{grp.fill(0);if(NEW&&from===2&&G.tb-y>G.bh)for(let i=0;i<N;i++)later(i,6,rnd(i+930)*1.2);else B.S.fill(HID)}}
  else{hp=0;ht=0;hm=1;if(G.fb[3]-y<G.bh){hp=5;hm=0;B.S.fill(HID)}else for(let i=0;i<N;i++){const g=R[i].g,s=G.at[g].s[R[i].k];if(B.S[i]===HID&&s[1]-y>G.bh)put1(i,s,g===5?G.cr:G.tr);later(i,4,rnd(i+840)*1.5+(g===5?0:(4-g)*.12))}}};

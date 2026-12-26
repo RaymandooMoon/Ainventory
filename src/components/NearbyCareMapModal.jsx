@@ -65,6 +65,7 @@ export default function NearbyCareMapModal({
   const isSampleAccount = user
     ? Boolean(user.isSampleDemo || isSiteDemoUser(user))
     : isSampleDemoMode();
+  const authUserId = user?.id ?? null;
   const defaultService = useMemo(
     () => initialServiceType || inferDefaultCareServiceType(garment),
     [initialServiceType, garment]
@@ -112,6 +113,11 @@ export default function NearbyCareMapModal({
 
   useEffect(() => {
     if (!open) return undefined;
+    if (isSampleAccount) {
+      setMapsApiKey(null);
+      setKeyLoading(false);
+      return undefined;
+    }
     let cancelled = false;
     setKeyLoading(true);
     fetchGoogleMapsBrowserKey({ retry: keyRetryCount > 0 })
@@ -130,7 +136,7 @@ export default function NearbyCareMapModal({
     return () => {
       cancelled = true;
     };
-  }, [open, keyRetryCount]);
+  }, [open, authUserId, isSampleAccount, keyRetryCount]);
 
   const handleRetryMapKey = useCallback(() => {
     if (keyLoading) return;
@@ -177,11 +183,20 @@ export default function NearbyCareMapModal({
 
   useEffect(() => {
     if (!open) return;
+    if (isSampleAccount) {
+      requestSeqRef.current += 1;
+      setShops([]);
+      setSelectedShopId(null);
+      setLoadingShops(false);
+      setRequestFailed(false);
+      setErrorMsg('');
+      return undefined;
+    }
     void loadShops(center, serviceType);
     return () => {
       requestSeqRef.current += 1;
     };
-  }, [open, center, serviceType, loadShops]);
+  }, [open, isSampleAccount, center, serviceType, loadShops]);
 
   const handleUseCurrentLocation = useCallback(() => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
@@ -337,7 +352,12 @@ export default function NearbyCareMapModal({
               <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                 {centerLabel}
               </span>
-              {!requestFailed && (
+              {isSampleAccount && (
+                <span className="text-xs text-neutral-500 dark:text-neutral-400 max-w-[260px] leading-relaxed break-keep">
+                  {resolveNearbyCareErrorMessage({ isSampleAccount: true, lang })}
+                </span>
+              )}
+              {!isSampleAccount && !requestFailed && (
                 <>
                   <p className="text-xs text-neutral-600 dark:text-neutral-300 m-0 break-keep">
                     {tx(
@@ -359,7 +379,7 @@ export default function NearbyCareMapModal({
                 </>
               )}
             </div>
-          ) : keyLoading || (isSampleAccount && loadingShops) ? (
+          ) : keyLoading ? (
             <div className="w-full h-full flex items-center justify-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
               <Loader2 size={16} className="animate-spin" />
               <span>{tx(lang, '지도를 준비하는 중…', 'Loading map…')}</span>
@@ -451,7 +471,7 @@ export default function NearbyCareMapModal({
         )}
 
         {/* 검색 실패 시에는 빈 결과 문구와 실시간 지도 표기를 숨깁니다. */}
-        {!requestFailed && (
+        {!requestFailed && !isSampleAccount && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs text-neutral-500 dark:text-neutral-400 px-0.5 tabular-nums">
             <span>

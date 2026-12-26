@@ -17,7 +17,8 @@ import { decideHqSignup, resolveHqSignupPolicy, scoreHqSignup } from './hqAbuseG
 import { appendHqAudit } from './hqAuditLog.js';
 import { asyncRoute, cookieOptions, hqClientIpKey, readCookie, resolveHqClientIp } from './hqHttp.js';
 import { buildHqAuthorizationUrl, createHqOAuthStart, exchangeHqOAuthProfile, resolveHqOAuthClient } from './hqOAuthProviders.js';
-import { HQ_PROVIDERS, createHqSession, hqUserExists, revokeHqSession, upsertHqUser } from './hqUserStore.js';
+import { resolveHqRealtimeConfig } from './hqRealtime.js';
+import { HQ_PROVIDERS, createHqSession, hqSessionTag, hqUserExists, revokeHqSession, upsertHqUser } from './hqUserStore.js';
 import { createWorkspace, listWorkspacesForUser } from './hqWorkspaceService.js';
 
 const STATE_TTL_MS = 10 * 60 * 1000;
@@ -145,7 +146,7 @@ function mockLoginHandler(db, env) {
   });
 }
 
-export function registerHqAuthRoutes(router, { db, env, fetchImpl, verifyIdToken }) {
+export function registerHqAuthRoutes(router, { db, env, fetchImpl, verifyIdToken, publish }) {
   const providerGuard = (req, res, next) =>
     HQ_PROVIDERS.includes(String(req.params.provider)) ? next() : res.status(404).json({ ok: false, error: 'HQ_NOT_FOUND' });
   router.use('/auth', rateLimitAuth(db, env));
@@ -153,7 +154,14 @@ export function registerHqAuthRoutes(router, { db, env, fetchImpl, verifyIdToken
   router.get('/auth/:provider/callback', providerGuard, callbackHandler(db, env, { fetchImpl, verifyIdToken }));
   router.post('/auth/mock', mockLoginHandler(db, env));
   router.post('/auth/logout', asyncRoute(async (req, res) => {
-    await revokeHqSession(db, readCookie(req, hqSessionCookieName(env)));
+    const token = readCookie(req, hqSessionCookieName(env));
+    const userId = await revokeHqSession(db, token);
+    if (userId && resolveHqRealtimeConfig(env)) {
+      const tag = hqSessionTag(token);
+      void listWorkspacesForUser(db, userId)
+        .then(rooms => Promise.all(rooms.map(room => publish.revokeSession(room.id, userId, tag))))
+        .catch(() => console.warn('[hq-realtime] session revoke failed'));
+    }
     res.clearCookie(hqSessionCookieName(env), cookieOptions(env));
     return res.json({ ok: true });
   }));

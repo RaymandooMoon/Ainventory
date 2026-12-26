@@ -203,6 +203,7 @@ export function registerGarmentLifeRoutes(router, deps) {
               garmentId,
               String(req.params.eventId || ''),
               {
+                actorUserId: req.user?.id ?? null,
                 tx: conn,
                 expectedClosetOwner: freshCloset,
               }
@@ -227,7 +228,10 @@ export function registerGarmentLifeRoutes(router, deps) {
         return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
       }
       if (removed.value.ok === false) {
-        return res.status(removed.value.status).json({ error: removed.value.error });
+        return res.status(removed.value.status).json({
+          error: removed.value.error,
+          ...(removed.value.code ? { code: removed.value.code } : {}),
+        });
       }
 
       return res.json({ ok: true });
