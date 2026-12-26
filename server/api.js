@@ -778,6 +778,11 @@ function resolveRouteClosets(req, requestedCloset, options) {
   return result;
 }
 
+function canReadClosetOwner(req, rowClosetOwner) {
+  if (!rowClosetOwner) return false;
+  return resolveAuthorizedClosets(req, String(rowClosetOwner), { mode: 'read' }).ok;
+}
+
 function canWriteClosetOwner(req, rowClosetOwner) {
   if (!rowClosetOwner) return false;
   return resolveAuthorizedClosets(req, String(rowClosetOwner), { mode: 'write' }).ok;
@@ -2007,6 +2012,7 @@ export function createApiRouter(options = {}) {
   registerGarmentItemRoutes(router, {
     requireStrictUserAuth,
     requirePermission,
+    canReadClosetOwner,
     canWriteClosetOwner,
     sanitizeGarmentDetailsInput,
     sanitizeSafeHttpsUrl,
@@ -2018,6 +2024,7 @@ export function createApiRouter(options = {}) {
     requireStrictUserAuth,
     requirePermission,
     resolveAuthorizedClosets: resolveRouteClosets,
+    canReadClosetOwner,
     canWriteClosetOwner,
     ...(typeof options.getGarmentLifeToday === 'function'
       ? { getTodayIso: options.getGarmentLifeToday }

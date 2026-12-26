@@ -285,7 +285,7 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
     const eventId = (created.json.event as LifeEventDto).id;
 
     // Another member cannot read or write memberA's garment life history.
-    assert.equal((await api('GET', `/garments/${memberA.garmentId}/life`, memberB.token)).status, 403);
+    assert.equal((await api('GET', `/garments/${memberA.garmentId}/life`, memberB.token)).status, 404);
     assert.equal(
       (
         await api('POST', `/garments/${memberA.garmentId}/life`, memberB.token, {
@@ -294,11 +294,11 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
           method: 'home',
         })
       ).status,
-      403
+      404
     );
     assert.equal(
       (await api('DELETE', `/garments/${memberA.garmentId}/life/${eventId}`, memberB.token)).status,
-      403
+      404
     );
 
     // Sample guest can read sample garment life but gets 401 on write.
