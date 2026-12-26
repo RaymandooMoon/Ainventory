@@ -731,7 +731,15 @@ function AccountSettingsContent({
           return;
         }
       }
-      await purgeAllLocalUserData();
+      const { finished } = await purgeAllLocalUserData({
+        isTarget: () => isOfflineAuthContextSameMember(deleteAuthContext),
+      });
+      if (!finished) {
+        emitStatusCapsule(
+          tx(lang, '이전 계정이 삭제되었습니다', 'The earlier account was deleted')
+        );
+        return;
+      }
       triggerHaptic('heavy');
       emitStatusCapsule(tx(lang, '계정이 삭제되었습니다', 'Account deleted'));
       onAccountDeleted?.();

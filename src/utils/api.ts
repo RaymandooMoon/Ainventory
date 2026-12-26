@@ -712,6 +712,21 @@ export async function apiFetch<T = Record<string, unknown>>(
     authContext: requestAuthContext,
     allowSameMemberRefresh: true,
   };
+  const assertRequestAuthCurrent = (): void => {
+    if (isAuthEndpoint) return;
+    // A token refresh of the same member is fine: a fitting can outlast one token.
+    if (!isGetAuthContextCurrent()) {
+      throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+    }
+  };
+  const fetchForSameMember = async (
+    targetPath: string,
+    fetchOptions: ApiRequestOptions = {}
+  ): Promise<Record<string, unknown>> => {
+    const data = await rawNetworkFetch(targetPath, fetchOptions);
+    assertRequestAuthCurrent();
+    return data;
+  };
   if (isOnlineOnlyCalendarRequest(path, method, options.body)) {
     if (isEffectivelyOffline()) {
       throw new ApiError(ONLINE_ONLY_CALENDAR_OFFLINE_MESSAGE, {
@@ -735,8 +750,11 @@ export async function apiFetch<T = Record<string, unknown>>(
         }
       : options;
     try {
-      return coerceApiPayload<T>(await rawNetworkFetch(path, conditionalOptions));
+      return coerceApiPayload<T>(await fetchForSameMember(path, conditionalOptions));
     } catch (err) {
+      if (isAuthContextChangedError(err)) {
+        throw err;
+      }
       if (isNetworkOrBackendUnavailable(err)) {
         const candidateStatus =
           err && typeof err === 'object' && typeof (err as { status?: unknown }).status === 'number'
@@ -773,7 +791,7 @@ export async function apiFetch<T = Record<string, unknown>>(
         isBackendUnavailable: true,
       });
     }
-    return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+    return coerceApiPayload<T>(await fetchForSameMember(path, options));
   }
   const isGarmentLifeEndpoint = /^\/garments\/[^/?#]+\/life(?:[/?#]|$)/i.test(normalizedApiPath);
   if (isGarmentLifeEndpoint) {
@@ -783,7 +801,7 @@ export async function apiFetch<T = Record<string, unknown>>(
         isBackendUnavailable: true,
       });
     }
-    return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+    return coerceApiPayload<T>(await fetchForSameMember(path, options));
   }
   if (method !== 'GET' && SERVER_ONLY_NO_QUEUE_PATHS.has(normalizeRequestPathname(path))) {
     if (isEffectivelyOffline()) {
@@ -793,9 +811,9 @@ export async function apiFetch<T = Record<string, unknown>>(
       });
     }
     try {
-      return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+      return coerceApiPayload<T>(await fetchForSameMember(path, options));
     } catch (err) {
-      if (options.signal?.aborted) {
+      if (isAuthContextChangedError(err) || options.signal?.aborted) {
         throw err;
       }
       if (isNetworkOrBackendUnavailable(err)) {
@@ -1093,8 +1111,11 @@ export async function apiFetch<T = Record<string, unknown>>(
         return coerceApiPayload<T>({ ok: false, logged: false });
       }
       try {
-        return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+        return coerceApiPayload<T>(await fetchForSameMember(path, options));
       } catch (err) {
+        if (isAuthContextChangedError(err)) {
+          throw err;
+        }
         if (isNetworkOrBackendUnavailable(err)) {
           return coerceApiPayload<T>({ ok: false, logged: false });
         }
@@ -1109,9 +1130,9 @@ export async function apiFetch<T = Record<string, unknown>>(
         });
       }
       try {
-        return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+        return coerceApiPayload<T>(await fetchForSameMember(path, options));
       } catch (err) {
-        if (options.signal?.aborted) {
+        if (isAuthContextChangedError(err) || options.signal?.aborted) {
           throw err;
         }
         if (
@@ -1127,31 +1148,48 @@ export async function apiFetch<T = Record<string, unknown>>(
       }
     }
     if (isBrowserOffline) {
-      return coerceApiPayload<T>(await runStandaloneFallback(path, options));
+      assertRequestAuthCurrent();
+      const localData = await runStandaloneFallback(path, options);
+      assertRequestAuthCurrent();
+      return coerceApiPayload<T>(localData);
     }
     try {
-      return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+      return coerceApiPayload<T>(await fetchForSameMember(path, options));
     } catch (err) {
+      if (isAuthContextChangedError(err)) {
+        throw err;
+      }
       if (
         path === '/vton/synthesize' &&
         isNetworkOrBackendUnavailable(err) &&
         !isEffectivelyOffline() &&
         !options.signal?.aborted
       ) {
+        assertRequestAuthCurrent();
         await new Promise((resolve) => setTimeout(resolve, 1500));
+        assertRequestAuthCurrent();
         if (!options.signal?.aborted) {
           try {
-            return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+            return coerceApiPayload<T>(await fetchForSameMember(path, options));
           } catch (retryErr) {
+            if (isAuthContextChangedError(retryErr)) {
+              throw retryErr;
+            }
             if (isNetworkOrBackendUnavailable(retryErr)) {
-              return coerceApiPayload<T>(await runStandaloneFallback(path, options));
+              assertRequestAuthCurrent();
+              const fallbackData = await runStandaloneFallback(path, options);
+              assertRequestAuthCurrent();
+              return coerceApiPayload<T>(fallbackData);
             }
             throw retryErr;
           }
         }
       }
       if (isNetworkOrBackendUnavailable(err)) {
-        return coerceApiPayload<T>(await runStandaloneFallback(path, options));
+        assertRequestAuthCurrent();
+        const fallbackData = await runStandaloneFallback(path, options);
+        assertRequestAuthCurrent();
+        return coerceApiPayload<T>(fallbackData);
       }
       throw err;
     }

@@ -925,4 +925,139 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
       assert.equal(await getQueuedMutationCount(), 0);
     }
   });
+
+  it('aborts /vton/synthesize retry without sending again and rejects late /garments/:id/life answers after account switch', async () => {
+    const createMemoryStorage = (): Storage => {
+      const map = new Map<string, string>();
+      return {
+        get length() {
+          return map.size;
+        },
+        clear: () => map.clear(),
+        getItem: (k: string) => (map.has(k) ? (map.get(k) as string) : null),
+        key: (i: number) => Array.from(map.keys())[i] ?? null,
+        removeItem: (k: string) => void map.delete(k),
+        setItem: (k: string, v: string) => void map.set(k, String(v)),
+      };
+    };
+
+    const prevMemberId = getCurrentDeviceMemberId();
+    const prevScope = getOfflineUserScope();
+    const prevLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const prevSetTimeout = globalThis.setTimeout;
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: createMemoryStorage(),
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      setSampleDemoMode(false);
+
+      // /vton/synthesize: account switch during the 1.5 s retry wait sends nothing the second time
+      setCurrentDeviceMemberId('7');
+      setStoredToken('tok_member_a_111111111111');
+      let markRetryWaitStarted!: () => void;
+      const retryWaitStarted = new Promise<void>((resolve) => {
+        markRetryWaitStarted = resolve;
+      });
+      let releaseRetryWait!: () => void;
+      globalThis.setTimeout = ((
+        fn: (...args: unknown[]) => void,
+        ms?: number,
+        ...args: unknown[]
+      ) => {
+        if (ms === 1500) {
+          releaseRetryWait = () => fn(...args);
+          markRetryWaitStarted();
+          return 0 as unknown as ReturnType<typeof setTimeout>;
+        }
+        return prevSetTimeout(fn, ms, ...args);
+      }) as unknown as typeof setTimeout;
+
+      let synthesizeCalls = 0;
+      globalThis.fetch = (async () => {
+        synthesizeCalls += 1;
+        throw new TypeError('Failed to fetch');
+      }) as typeof fetch;
+
+      const pendingSynthesize = apiFetch('/vton/synthesize', {
+        method: 'POST',
+        body: JSON.stringify({ photo: 'member-a-photo' }),
+      });
+      await retryWaitStarted;
+      assert.equal(synthesizeCalls, 1);
+
+      setCurrentDeviceMemberId('8');
+      setStoredToken('tok_member_b_222222222222');
+      releaseRetryWait();
+
+      await assert.rejects(
+        () => pendingSynthesize,
+        (err: unknown) =>
+          err instanceof ApiError &&
+          err.status === 0 &&
+          err.message === AUTH_CONTEXT_CHANGED_MESSAGE
+      );
+      assert.equal(synthesizeCalls, 1);
+
+      // The same member's token refresh during a long fitting keeps the answer
+      setCurrentDeviceMemberId('7');
+      setStoredToken('tok_member_a_111111111111');
+      globalThis.fetch = (async () => {
+        setStoredToken('tok_member_a_refreshed_1111');
+        return Response.json({ ok: true, mark: 'kept' });
+      }) as typeof fetch;
+      const kept = await apiFetch<{ mark?: string }>('/vton/synthesize', {
+        method: 'POST',
+        body: JSON.stringify({ photo: 'member-a-photo' }),
+      });
+      assert.equal(kept.mark, 'kept');
+
+      // Early-return path (/garments/x/life): late response after account switch throws
+      setCurrentDeviceMemberId('7');
+      setStoredToken('tok_member_a_111111111111');
+      let markLifeStarted!: () => void;
+      const lifeStarted = new Promise<void>((resolve) => {
+        markLifeStarted = resolve;
+      });
+      let resolveLife!: (res: Response) => void;
+      const lifeGate = new Promise<Response>((resolve) => {
+        resolveLife = resolve;
+      });
+      globalThis.fetch = (async () => {
+        markLifeStarted();
+        return lifeGate;
+      }) as typeof fetch;
+
+      const pendingLife = apiFetch('/garments/x/life', {
+        method: 'POST',
+        body: JSON.stringify({ event: 'repair' }),
+      });
+      await lifeStarted;
+      setCurrentDeviceMemberId('8');
+      setStoredToken('tok_member_b_222222222222');
+      resolveLife(Response.json({ ok: true }));
+
+      await assert.rejects(
+        () => pendingLife,
+        (err: unknown) =>
+          err instanceof ApiError &&
+          err.status === 0 &&
+          err.message === AUTH_CONTEXT_CHANGED_MESSAGE
+      );
+    } finally {
+      globalThis.setTimeout = prevSetTimeout;
+      await purgeAllLocalUserData();
+      setStoredToken(null);
+      setSampleDemoMode(false);
+      setCurrentDeviceMemberId(prevMemberId);
+      setOfflineUserScope(prevScope === 'default' ? null : prevScope);
+      if (prevLocalStorage) {
+        Object.defineProperty(globalThis, 'localStorage', prevLocalStorage);
+      } else {
+        delete (globalThis as unknown as Record<string, unknown>).localStorage;
+      }
+    }
+  });
 });
