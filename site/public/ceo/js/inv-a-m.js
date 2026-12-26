@@ -71,16 +71,19 @@ const va=gl.createVertexArray();gl.bindVertexArray(va);gl.bindBuffer(gl.ARRAY_BU
 gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(I),gl.STATIC_DRAW);
 let U=null;const PAD=20,prevPos=box.style.position,prevTA=box.style.touchAction;
 Object.assign(cv.style,{position:'absolute',pointerEvents:'none',zIndex:1,left:-PAD+'px',top:-PAD+'px',visibility:'hidden'});
-box.style.position='relative';box.style.touchAction='pan-y';box.append(cv);
+box.style.position='relative';box.style.touchAction='pan-y pinch-zoom';box.append(cv);
 const aniso=gl.getExtension('EXT_texture_filter_anisotropic');const tex=[gl.createTexture(),gl.createTexture()];
 const shown=f=>[...f.querySelectorAll('img')].find(i=>i.offsetWidth>0);
-let imgs=[],ready=false,K=0,KMAX=Math.min(devicePixelRatio||1,3),geo=null,vis=false,raf=0,last=0,dead=false,gen=0,idle=true,T0=performance.now();
-const load=async()=>{if(dead)return;const g=++gen,want=figs.map(shown);if(want.some(i=>!i))return;await Promise.all(want.map(i=>i.decode().catch(()=>{})));if(dead||g!==gen||want.some(i=>!i.naturalWidth))return;
- gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
- want.forEach((im,i)=>{gl.bindTexture(gl.TEXTURE_2D,tex[i]);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,im);gl.generateMipmap(gl.TEXTURE_2D);
-  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-  if(aniso)gl.texParameterf(gl.TEXTURE_2D,aniso.TEXTURE_MAX_ANISOTROPY_EXT,4)});
- imgs=want;ready=true;size();kick()};
+let imgs=[],ready=false,ok=false,K=0,KMAX=Math.min(devicePixelRatio||1,3),geo=null,vis=false,raf=0,last=0,prev=0,lastDraw=0,dead=false,gen=0,idle=true,T0=performance.now();
+const load=async()=>{if(dead)return;const g=++gen,want=figs.map(shown);if(want.some(i=>!i))return;await Promise.all(want.map(i=>i.decode().catch(()=>{})));if(dead||g!==gen||want.some(i=>!i.naturalWidth||!i.naturalHeight))return;
+ const mx=gl.getParameter(gl.MAX_TEXTURE_SIZE);if(!mx||want.some(i=>i.naturalWidth>mx||i.naturalHeight>mx)){stop();return}
+ for(let n=0;n<16&&gl.getError()!==gl.NO_ERROR;n++);
+ try{gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+  want.forEach((im,i)=>{gl.bindTexture(gl.TEXTURE_2D,tex[i]);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,im);gl.generateMipmap(gl.TEXTURE_2D);
+   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+   if(aniso)gl.texParameterf(gl.TEXTURE_2D,aniso.TEXTURE_MAX_ANISOTROPY_EXT,4)})}catch{stop();return}
+ if(gl.getError()!==gl.NO_ERROR){stop();return}
+ imgs=want;ready=true;ok=false;size();kick()};
 const size=()=>{if(!imgs.length)return;const b=box.getBoundingClientRect(),r=imgs.map(i=>i.getBoundingClientRect());if(!b.width||!r[0].height||!r[1].height)return;if(!K)K=KMAX;
  const w=b.width+PAD*2,h=Math.max(r[0].bottom,r[1].bottom)-b.top+PAD*2;
  cv.style.width=w+'px';cv.style.height=h+'px';const W=Math.round(w*K),H=Math.round(h*K);if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}
@@ -91,35 +94,39 @@ const aim=now=>{const b=box.getBoundingClientRect(),vh=innerHeight,s=Math.min(1,
  for(let k=0;k<2;k++){const sw=sy?2.5*Math.sin(ph*1.05+k*1.3):0,sp=sy?1.2*Math.sin(ph*.8+k*.9+1.):0;
   tgt[k][0]=((k?-4:4)-e*17+drag+sw)*D;tgt[k][1]=(e*6+sp)*D}};
 const rot=(y,x)=>{const cy=Math.cos(y),sy=Math.sin(y),cx=Math.cos(x),sx=Math.sin(x);return[cy,0,-sy, sy*sx,cx,cy*sx, sy*cx,-sx,cy*cx]};
-const draw=()=>{if(!ready||!geo||dead)return;
- if(!U){if(!gl.getProgramParameter(P,gl.LINK_STATUS)){stop();return}U={};for(const n of['M','C','RES','SC','DK','SH','S'])U[n]=gl.getUniformLocation(P,n)}
- gl.viewport(0,0,cv.width,cv.height);gl.useProgram(P);gl.bindVertexArray(va);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+const draw=()=>{if(!ready||!geo||dead||!cv.width||!cv.height)return false;
+ if(!U){if(!gl.getProgramParameter(P,gl.LINK_STATUS)){stop();return false}U={};for(const n of['M','C','RES','SC','DK','SH','S'])U[n]=gl.getUniformLocation(P,n)}
+ const bw=gl.drawingBufferWidth,bh=gl.drawingBufferHeight;if(!bw||!bh||bw>cv.width||bh>cv.height){stop();return false}
+ gl.viewport(0,0,bw,bh);gl.useProgram(P);gl.bindVertexArray(va);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  const dk=root.dataset.theme==='light'?0:1;gl.uniform2f(U.RES,cv.width,cv.height);gl.uniform1f(U.SC,geo.sc);gl.uniform1f(U.DK,dk);gl.uniform1f(U.SH,dk?.5:.2);gl.uniform1i(U.S,0);gl.activeTexture(gl.TEXTURE0);
  gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.enable(gl.CULL_FACE);
  for(let k=0;k<2;k++){gl.uniformMatrix3fv(U.M,false,rot(...cur[k]));gl.uniform2fv(U.C,geo.c[k]);gl.bindTexture(gl.TEXTURE_2D,tex[k]);
   gl.disable(gl.DEPTH_TEST);gl.drawElements(gl.TRIANGLES,6,gl.UNSIGNED_SHORT,NB*2);
   gl.enable(gl.DEPTH_TEST);gl.drawElements(gl.TRIANGLES,NB,gl.UNSIGNED_SHORT,0)}
- if(!box.classList.contains('on3d')){cv.style.visibility='';box.classList.add('on3d')}};
+ if(!ok){if(gl.getError()!==gl.NO_ERROR||gl.drawingBufferWidth!==bw||gl.drawingBufferHeight!==bh){stop();return false}ok=true}
+ if(!box.classList.contains('on3d')){cv.style.visibility='';box.classList.add('on3d')}return true};
 /* ---- frame clock, readout (?fps=1) and the one-way quality step ---- */
 const iv=[];let slow=0,stepped=0;
-const stats=()=>{const s=[...iv].sort((a,b)=>a-b);return{fps:s.length?Math.round(1e3/(iv.reduce((a,b)=>a+b,0)/iv.length)):0,med:s[s.length>>1]||0,worst:s[s.length-1]||0,px:cv.width*cv.height,K,idle,tris:NB/3*2}};
-const frame=now=>{raf=0;if(!vis||dead||document.hidden)return;const ms=now-last,dt=Math.max(.001,Math.min(.05,ms/1e3||.016));last=now;
- if(!first&&ms<250){iv.push(ms);if(iv.length>120)iv.shift();slow=ms>22?slow+1:Math.max(0,slow-1);
-  if(slow>=30){slow=0;if(stepped===0&&K>2){K=2;stepped=1;size()}else{idle=false;stepped=2}}}  /* 3x -> 2x once; then the idle sway stops (30 f/s cap = low power) */
+const reset=()=>{iv.length=0;slow=0;prev=0;lastDraw=0};
+const stats=()=>{const s=[...iv].sort((a,b)=>a-b);return{fps:s.length?Math.round(1e3/(iv.reduce((a,b)=>a+b,0)/iv.length)):0,med:s[s.length>>1]||0,worst:s[s.length-1]||0,px:cv.width*cv.height,K,idle,tris:NB/3*2,on:!dead&&lastDraw>0&&performance.now()-lastDraw<500}};
+const frame=now=>{raf=0;if(!vis||dead||document.hidden){prev=0;return}const ms=now-last,dt=Math.max(.001,Math.min(.05,ms/1e3||.016));last=now;
  aim(now);let move=0;
  for(let k=0;k<2;k++)for(let j=0;j<2;j++){const a=first?1:1-Math.exp(-dt/(k?.17:.11)),d=tgt[k][j]-cur[k][j];cur[k][j]+=d*a;move=Math.max(move,Math.abs(d))}
- first=false;draw();if(idle&&!window.__metal?.running||dragging||move>3e-4)raf=requestAnimationFrame(frame)};
+ if(!draw()){prev=0;return}first=false;const p=prev;prev=now;lastDraw=performance.now();
+ if(p&&ok){const dms=now-p;if(dms>0&&dms<250){iv.push(dms);if(iv.length>120)iv.shift();slow=dms>22?slow+1:Math.max(0,slow-1);
+  if(slow>=30){slow=0;if(stepped===0&&K>2){K=2;stepped=1;size()}else{idle=false;stepped=2}}}}  /* 3x -> 2x once; then the idle sway stops (30 f/s cap = low power) */
+ if(idle&&!window.__metal?.running||dragging||move>3e-4)raf=requestAnimationFrame(frame);else prev=0};
 const kick=()=>{if(vis&&!raf&&!dead&&!document.hidden){last=performance.now();raf=requestAnimationFrame(frame)}};
-const io=new IntersectionObserver(e=>{vis=e[0].isIntersecting;if(vis){first=true;size();kick()}},{rootMargin:'200px 0px'}),ac=new AbortController(),on={signal:ac.signal,passive:true};io.observe(box);
-addEventListener('scroll',kick,on);addEventListener('resize',()=>{size();kick()},on);document.addEventListener('visibilitychange',kick,on);
-/* finger: a sideways drag turns both phones up to 24 deg and springs back; touch-action:pan-y keeps vertical scrolling with the browser */
+const io=new IntersectionObserver(e=>{vis=e[0].isIntersecting;if(vis){first=true;prev=0;size();kick()}else{prev=0;if(raf){cancelAnimationFrame(raf);raf=0}}},{rootMargin:'200px 0px'}),ac=new AbortController(),on={signal:ac.signal,passive:true};io.observe(box);
+addEventListener('scroll',kick,on);addEventListener('resize',()=>{size();kick()},on);document.addEventListener('visibilitychange',()=>{if(document.hidden){prev=0;if(raf){cancelAnimationFrame(raf);raf=0}}else kick()},on);
+/* finger: a sideways drag turns both phones up to 24 deg and springs back; touch-action:pan-y pinch-zoom keeps vertical scrolling and zoom with the browser */
 box.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button!==0)return;pid=e.pointerId;dragging=true;x0=e.clientX;kick()},on);
 box.addEventListener('pointermove',e=>{if(!dragging||e.pointerId!==pid||!box.clientWidth)return;drag=Math.max(-24,Math.min(24,(e.clientX-x0)/box.clientWidth*70));kick()},on);
 for(const n of['pointerup','pointercancel','pointerleave'])box.addEventListener(n,e=>{if(e.type==='pointercancel'||e.pointerId===pid){dragging=false;drag=0;pid=-1;kick()}},on);
-const mo=new MutationObserver(()=>{ready=false;box.classList.remove('on3d');cv.style.visibility='hidden';load()});mo.observe(root,{attributes:true,attributeFilter:['data-theme','data-lang']});
+const mo=new MutationObserver(()=>{ready=false;ok=false;prev=0;lastDraw=0;box.classList.remove('on3d');cv.style.visibility='hidden';load()});mo.observe(root,{attributes:true,attributeFilter:['data-theme','data-lang']});
 const ro=new ResizeObserver(()=>{size();kick()});ro.observe(box);
-const stop=()=>{if(dead)return;dead=true;if(raf){cancelAnimationFrame(raf);raf=0}ac.abort();io.disconnect();mo.disconnect();ro.disconnect();box.classList.remove('on3d');box.style.position=prevPos;box.style.touchAction=prevTA;cv.remove();free()};
+const stop=()=>{if(dead)return;dead=true;if(raf){cancelAnimationFrame(raf);raf=0}reset();ac.abort();io.disconnect();mo.disconnect();ro.disconnect();box.classList.remove('on3d');box.style.position=prevPos;box.style.touchAction=prevTA;cv.remove();free()};
 cv.addEventListener('webglcontextlost',stop,on);matchMedia('(prefers-reduced-motion:reduce)').addEventListener('change',e=>e.matches&&stop(),on);
-window.__invA={draw,stop,stats,snap(){if(dead)return;vis=false;aim(T0);cur[0]=[...tgt[0]];cur[1]=[...tgt[1]];draw();if(!dead)gl.finish()},set(y0,x0,y1,x1){if(dead)return;cur[0]=[y0*D,x0*D];cur[1]=[y1*D,x1*D];vis=false;draw()},info:()=>({K,w:cv.width,h:cv.height,cur,err:dead?null:gl.getProgramInfoLog(P)})};
+window.__invA={draw,stop,stats,reset,snap(){if(dead)return;vis=false;prev=0;aim(T0);cur[0]=[...tgt[0]];cur[1]=[...tgt[1]];draw();if(!dead)gl.finish()},set(y0,x0,y1,x1){if(dead)return;cur[0]=[y0*D,x0*D];cur[1]=[y1*D,x1*D];vis=false;prev=0;draw()},info:()=>({K,w:cv.width,h:cv.height,cur,err:dead?null:gl.getProgramInfoLog(P)})};
 (window.requestIdleCallback||setTimeout)(load);   /* compile + upload in idle time, before the section is near */
 })();

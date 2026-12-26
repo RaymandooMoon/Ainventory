@@ -53,18 +53,22 @@ let PS,PR;try{gl.getExtension('KHR_parallel_shader_compile');
  PS=prog(VS,'#version 300 es\nprecision highp float;'+FS_S);PR=prog(INV_VS,INV_GLSL+FS_R)}catch{free();root.classList.remove('invb','invm');return}
 let US=null,UR=null;const prevPos=list.style.position,prevTA=list.style.touchAction;
 Object.assign(cv.style,{position:'absolute',pointerEvents:'none',left:-SIDE+'px',bottom:'100%',height:HCSS+'px',width:`calc(100% + ${SIDE*2}px)`,marginBottom:'6px',visibility:'hidden'});
-list.style.position='relative';list.style.touchAction='pan-y';list.append(cv);list.classList.add('rail3d');
-const tex=gl.createTexture();let ready=false,dead=false,K=0,vis=false,raf=0,last=0,u=0,uc=-1,vel=0,dbdt=0,xf=1,sw=0,swv=0,forced=null,stage=-1,idle=true,gen=0,T0=performance.now();
+list.style.position='relative';list.style.touchAction='pan-y pinch-zoom';list.append(cv);
+const tex=gl.createTexture();let ready=false,ok=false,dead=false,K=0,vis=false,raf=0,last=0,prev=0,lastDraw=0,u=0,uc=-1,vel=0,dbdt=0,xf=1,sw=0,swv=0,forced=null,stage=-1,idle=true,gen=0,T0=performance.now();
 const base=(document.currentScript?.dataset.atlas)||'img/';
 const load=async()=>{if(dead)return;const g=++gen,im=new Image();im.src=base+'b-atlas-'+(root.dataset.theme==='light'?'l':'d')+'.webp';try{await im.decode()}catch{return stop()}if(dead||g!==gen)return;
- gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,im);
- gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);ready=true;size();kick()};
+ const mx=gl.getParameter(gl.MAX_TEXTURE_SIZE);if(!mx||!im.naturalWidth||!im.naturalHeight||im.naturalWidth>mx||im.naturalHeight>mx)return stop();
+ for(let n=0;n<16&&gl.getError()!==gl.NO_ERROR;n++);
+ try{gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,im);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)}catch{return stop()}
+ if(gl.getError()!==gl.NO_ERROR)return stop();
+ ready=true;ok=false;size();kick()};
 const size=()=>{const w=cv.clientWidth,h=cv.clientHeight;if(!w||!h)return;if(!K)K=Math.min(devicePixelRatio||1,2);const W=Math.round(w*K),H=Math.round(h*K);if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}};
 const ss=(a,b,x)=>{x=Math.min(1,Math.max(0,(x-a)/(b-a)));return x*x*(3-2*x)};
 const prg=()=>{const b=list.getBoundingClientRect(),vh=innerHeight,y0=vh*.78,y1=vh*.42-b.height;return Math.min(1,Math.max(0,(y0-b.top)/(y0-y1)))};
 const cell=i=>[((i%COLS)*CW+.5)/AW,(Math.floor(i/COLS)*CH+.5)/AH,(CW-1)/AW,(CH-1)/AH];   /* half-texel inset avoids bleeding */
-const draw=now=>{if(dead||!ready)return;const W=cv.width,H=cv.height;if(!W||!H)return;
- if(!US){if(!gl.getProgramParameter(PS,gl.LINK_STATUS)||!gl.getProgramParameter(PR,gl.LINK_STATUS)){console.warn(gl.getProgramInfoLog(PS),gl.getProgramInfoLog(PR));return stop()}
+const draw=now=>{if(dead||!ready||!cv.width||!cv.height)return false;const W=gl.drawingBufferWidth,H=gl.drawingBufferHeight;if(!W||!H||W>cv.width||H>cv.height){stop();return false}
+ if(!US){if(!gl.getProgramParameter(PS,gl.LINK_STATUS)||!gl.getProgramParameter(PR,gl.LINK_STATUS)){console.warn(gl.getProgramInfoLog(PS),gl.getProgramInfoLog(PR));stop();return false}
   US={};for(const n of['Q','RES','PV','RO','S','A','B','MX','SIM','EF'])US[n]=gl.getUniformLocation(PS,n);UR={};for(const n of['RES','SC','DK','AX','CY','FG'])UR[n]=gl.getUniformLocation(PR,n)}
  const SC=H/2,AX=W/2/SC-14*K/SC-.064,freeHalf=W/2/SC-18*K/SC,GS=Math.min(1.02,Math.max(.68,freeHalf/1.40)),hwT=.41*GS,hwC=.49*GS,sum=4*hwT+2*hwC;
  const gap=Math.min(.32*GS,Math.max(.09*GS,(freeHalf*2-sum)/2)),total=sum+2*gap,x1New=-total/2+hwT,x1Tee=x1New+hwT+gap+hwT,x1Coat=x1Tee+hwT+gap+hwC,out=W/2/SC+.55*GS;
@@ -82,24 +86,27 @@ const draw=now=>{if(dead||!ready)return;const W=cv.width,H=cv.height;if(!W||!H)r
   const px=W/2+x*SC,hw=CW/CH*SC*GS;if(px+hw<0||px-hw>W)continue;                       /* quad = one baked cell, scaled by GS about the rail point */
   gl.uniform2f(US.PV,px,cy);gl.uniform4f(US.Q,px-hw,cy-(RY-VC+1)*SC*GS,px+hw,cy+(1-RY+VC)*SC*GS);gl.uniform1f(US.RO,-ro);gl.uniform4fv(US.A,A);gl.uniform4fv(US.B,B);gl.uniform1f(US.MX,mx);gl.uniform1f(US.SIM,sim);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)}
  const ry0=Math.floor(cy);gl.useProgram(PR);gl.uniform1f(UR.FG,1);gl.enable(gl.SCISSOR_TEST);gl.scissor(0,ry0,W,Math.ceil(cy+RR*SC)-ry0);gl.drawArrays(gl.TRIANGLES,0,3);gl.disable(gl.SCISSOR_TEST);   /* upper half of rail over the back hooks */
- cv.style.visibility='';const st=uc<.33?0:uc<.67?1:2;if(st!==stage){stage=st;items.forEach((li,i)=>li.classList.toggle('on',i===st))}};
+ if(!ok){if(gl.getError()!==gl.NO_ERROR||gl.drawingBufferWidth!==W||gl.drawingBufferHeight!==H){stop();return false}ok=true}
+ cv.style.visibility='';if(!list.classList.contains('rail3d'))list.classList.add('rail3d');const st=uc<.33?0:uc<.67?1:2;if(st!==stage){stage=st;items.forEach((li,i)=>li.classList.toggle('on',i===st))}return true};
 const iv=[];let slow=0;
-const stats=()=>{const s=[...iv].sort((a,b)=>a-b);return{fps:s.length?Math.round(1e3/(iv.reduce((a,b)=>a+b,0)/iv.length)):0,med:s[s.length>>1]||0,worst:s[s.length-1]||0,px:cv.width*cv.height,K,idle}};
-const frame=now=>{raf=0;if(!vis||dead||document.hidden)return;const ms=now-last,dt=Math.max(.001,Math.min(.05,ms/1e3||.016));last=now;u=forced??prg();
- if(uc>=0&&ms<250){iv.push(ms);if(iv.length>120)iv.shift();slow=ms>22?slow+1:Math.max(0,slow-1);if(slow>=30){slow=0;if(K>1.5){K=1.5;size()}else idle=false}}
+const reset=()=>{iv.length=0;slow=0;prev=0;lastDraw=0};
+const stats=()=>{const s=[...iv].sort((a,b)=>a-b);return{fps:s.length?Math.round(1e3/(iv.reduce((a,b)=>a+b,0)/iv.length)):0,med:s[s.length>>1]||0,worst:s[s.length-1]||0,px:cv.width*cv.height,K,idle,on:!dead&&lastDraw>0&&performance.now()-lastDraw<500}};
+const frame=now=>{raf=0;if(!vis||dead||document.hidden||!ready||!cv.width||!cv.height){prev=0;return}const ms=now-last,dt=Math.max(.001,Math.min(.05,ms/1e3||.016));last=now;u=forced??prg();
  if(uc<0){uc=u;vel=0;dbdt=0;xf=1}const d=u-uc,step=d*(1-Math.exp(-dt/.14));uc+=step;vel=step/dt;
  const dbdu=uc>.36&&uc<.64?6*(uc-.36)/.28*(1-(uc-.36)/.28)/.28:0;dbdt=Math.abs(dbdu*vel);
  const fTgt=1-ss(.35,.90,dbdt);xf+=(fTgt-xf)*(1-Math.exp(-dt/(fTgt<xf?.03:.12)));if(Math.abs(fTgt-xf)<.005)xf=fTgt;
  swv+=(-vel*.8-sw*62.-swv*10.)*dt;sw+=swv*dt;sw=Math.max(-.14,Math.min(.14,sw));
- draw(now);if(idle&&!window.__metal?.running||Math.abs(d)>4e-4||Math.abs(fTgt-xf)>.005||Math.abs(sw)>2e-3||Math.abs(swv)>2e-2)raf=requestAnimationFrame(frame)};
+ if(!draw(now)){prev=0;return}const p=prev;prev=now;lastDraw=performance.now();
+ if(p&&ok){const dms=now-p;if(dms>0&&dms<250){iv.push(dms);if(iv.length>120)iv.shift();slow=dms>22?slow+1:Math.max(0,slow-1);if(slow>=30){slow=0;if(K>1.5){K=1.5;size()}else idle=false}}}
+ if(idle&&!window.__metal?.running||Math.abs(d)>4e-4||Math.abs(fTgt-xf)>.005||Math.abs(sw)>2e-3||Math.abs(swv)>2e-2)raf=requestAnimationFrame(frame);else prev=0};
 const kick=()=>{if(vis&&!raf&&!dead&&!document.hidden){last=performance.now();raf=requestAnimationFrame(frame)}};
-const io=new IntersectionObserver(e=>{vis=e[0].isIntersecting;if(vis){uc=-1;sw=swv=0;size();kick()}},{rootMargin:'200px 0px'}),ac=new AbortController(),on={signal:ac.signal,passive:true};io.observe(cv);
-addEventListener('scroll',kick,on);addEventListener('resize',()=>{size();kick()},on);document.addEventListener('visibilitychange',kick,on);
+const io=new IntersectionObserver(e=>{vis=e[0].isIntersecting;if(vis){uc=-1;sw=swv=0;prev=0;size();kick()}else{prev=0;if(raf){cancelAnimationFrame(raf);raf=0}}},{rootMargin:'200px 0px'}),ac=new AbortController(),on={signal:ac.signal,passive:true};io.observe(cv);
+addEventListener('scroll',kick,on);addEventListener('resize',()=>{size();kick()},on);document.addEventListener('visibilitychange',()=>{if(document.hidden){prev=0;if(raf){cancelAnimationFrame(raf);raf=0}}else kick()},on);
 list.addEventListener('pointerdown',e=>{swv+=(e.clientX<innerWidth/2?1:-1)*1.6;kick()},on);                  /* a tap pushes the hangers; scrolling is never blocked */
-const mo=new MutationObserver(()=>load());mo.observe(root,{attributes:true,attributeFilter:['data-theme']});
+const mo=new MutationObserver(()=>{ready=false;ok=false;prev=0;lastDraw=0;cv.style.visibility='hidden';load()});mo.observe(root,{attributes:true,attributeFilter:['data-theme']});
 const ro=new ResizeObserver(()=>{size();kick()});ro.observe(list);
-const stop=()=>{if(dead)return;dead=true;if(raf){cancelAnimationFrame(raf);raf=0}ac.abort();io.disconnect();mo.disconnect();ro.disconnect();cv.remove();list.classList.remove('rail3d');list.style.position=prevPos;list.style.touchAction=prevTA;root.classList.remove('invb','invm');items.forEach(li=>li.classList.remove('on'));free()};
+const stop=()=>{if(dead)return;dead=true;if(raf){cancelAnimationFrame(raf);raf=0}reset();ac.abort();io.disconnect();mo.disconnect();ro.disconnect();cv.remove();list.classList.remove('rail3d');list.style.position=prevPos;list.style.touchAction=prevTA;root.classList.remove('invb','invm');items.forEach(li=>li.classList.remove('on'));free()};
 cv.addEventListener('webglcontextlost',stop,on);matchMedia('(prefers-reduced-motion:reduce)').addEventListener('change',e=>e.matches&&stop(),on);
-window.__invB={stop,stats,set(x){if(dead)return;forced=x;uc=x;sw=swv=0;dbdt=0;xf=1;vis=false;idle=false;size();draw(T0);if(!dead)gl.finish()},info:()=>({K,w:cv.width,h:cv.height,u,uc,ready})};
+window.__invB={stop,stats,reset,set(x){if(dead)return;forced=x;uc=x;sw=swv=0;dbdt=0;xf=1;vis=false;prev=0;idle=false;size();draw(T0);if(!dead)gl.finish()},info:()=>({K,w:cv.width,h:cv.height,u,uc,ready})};
 (window.requestIdleCallback||setTimeout)(load);
 })();
