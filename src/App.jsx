@@ -352,13 +352,14 @@ function hasStoredDeviceOwner() {
 }
 
 /**
- * @param {string} [gender]
+ * @param {string | null} [gender]
  * @returns {import('./services/skinProfileStore.ts').StoredSkinProfile}
  */
-function createCleanSkinProfile(gender = 'male') {
+function createCleanSkinProfile(gender = null) {
+  const resolved = gender === 'female' ? 'female' : gender === 'male' ? 'male' : null;
   return {
     ...DEFAULT_SKIN_PROFILE,
-    gender: gender === 'female' ? 'female' : 'male',
+    ...(resolved ? { gender: resolved } : {}),
     portraitDataUrl: null,
   };
 }
@@ -649,12 +650,15 @@ export default function App() {
 
   const resetPurgedMemberStates = useCallback((nextUser) => {
     // 다른 회원으로 전환되어 기기 미디어를 비운 직후 이전 회원의 얼굴과 체형 상태를 초기화한다.
-    const nextGender = nextUser?.gender === 'female' ? 'female' : 'male';
+    const nextGender =
+      nextUser?.gender === 'female' ? 'female' : nextUser?.gender === 'male' ? 'male' : null;
     const cleanSkin = saveStoredSkinProfile(createCleanSkinProfile(nextGender));
     setSkinProfile(cleanSkin);
-    const cleanBody = saveStoredBodySpec(getDefaultBodySpec(nextGender));
+    const cleanBody = saveStoredBodySpec(getDefaultBodySpec(nextGender || 'male'));
     setBodySpec(cleanBody);
-    resetAvatarSpec(nextGender === 'female' ? 'feminine' : 'masculine');
+    resetAvatarSpec(
+      nextGender === 'female' ? 'feminine' : nextGender === 'male' ? 'masculine' : 'androgynous'
+    );
     setHasMemorizedFaceMeta(false);
     setFaceMemoryChecked(false);
     setProfileModalOpen(false);
@@ -664,14 +668,21 @@ export default function App() {
   const syncAccountToAvatar = useCallback((accountUser) => {
     if (!accountUser) return;
     const isSampleAccount = Boolean(accountUser.isSampleDemo || isSiteDemoUser(accountUser));
-    const accountGender = accountUser.gender === 'female' ? 'female' : 'male';
-    const accountFramePreset = normalizeFramePreset(accountGender, 'masculine');
+    const accountGender =
+      accountUser.gender === 'female'
+        ? 'female'
+        : accountUser.gender === 'male'
+          ? 'male'
+          : null;
+    const accountFramePreset = accountGender
+      ? normalizeFramePreset(accountGender, 'androgynous')
+      : 'androgynous';
 
     // 샘플 계정은 실제 회원의 저장된 프로필을 덮어쓰지 않고 화면 상태만 맞춥니다.
     const skinInput = {
       ...(accountUser.skinToneHex ? { skinToneHex: accountUser.skinToneHex } : {}),
       ...(accountUser.personalColor ? { personalColor: accountUser.personalColor } : {}),
-      gender: accountGender,
+      ...(accountGender ? { gender: accountGender } : {}),
     };
     const syncedSkin = isSampleAccount
       ? resolveSkinProfile(skinInput, DEFAULT_SKIN_PROFILE)
@@ -679,7 +690,7 @@ export default function App() {
     setSkinProfile(syncedSkin);
 
     const syncedBody = isSampleAccount
-      ? deriveBodySpecFromUser(accountUser, getDefaultBodySpec(accountGender), {
+      ? deriveBodySpecFromUser(accountUser, getDefaultBodySpec(accountGender || 'male'), {
           allowSample: true,
         })
       : saveStoredBodySpec(deriveBodySpecFromUser(accountUser, getStoredBodySpec()));

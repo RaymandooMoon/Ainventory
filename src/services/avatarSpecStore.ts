@@ -2314,7 +2314,10 @@ export function bridgeLegacyPropsToAvatarSpec(
   // 1. Frame resolution: preserve explicit V2 frame unless no V2 spec was saved yet
   let framePreset = stored.framePreset;
   if (!hasPersistedV2Spec) {
-    const genderHint = realUser?.gender || bodySpec?.gender || skinProfile?.gender;
+    // Do not derive a member's frame from the default local bodySpec when account gender is unset.
+    const genderHint = realUser
+      ? realUser.gender || skinProfile?.gender
+      : bodySpec?.gender || skinProfile?.gender;
     if (genderHint === 'female') {
       framePreset = 'feminine';
     } else if (genderHint === 'male' && realUser) {

@@ -568,7 +568,6 @@ export default function OnboardingWizardModal({
               skinToneHex: nextHex,
               personalColor: nextSeason,
               personalColorLabelKo: nextSeasonMeta.labelKo,
-              ...(gender ? { gender } : {}),
               mstLevel: mst.level,
               mstUndertone: mst.undertone,
               mstCode: swatch.code,
@@ -665,7 +664,6 @@ export default function OnboardingWizardModal({
               skinToneHex,
               personalColor,
               personalColorLabelKo: seasonMeta.labelKo,
-              ...(gender ? { gender } : {}),
               mstLevel: mst.level,
               mstUndertone: mst.undertone,
               mstCode: swatch.code,
@@ -750,6 +748,18 @@ export default function OnboardingWizardModal({
           stepsPatch: { photo_capture: photoAnalyzed ? 'photo' : 'manual', identity_body: true },
         });
         if (!checkMemberUnchanged(expectedOwnerId)) return;
+        const savedConfirmedSkin = saveStoredSkinProfile(
+          {
+            gender: confirmedGender,
+            ...resolveOnboardingSeasonPatch(seasonChosen, personalColor, skinToneHex),
+            ...(seasonChosen ? { personalColorLabelKo: seasonMeta.labelKo } : {}),
+          },
+          { expectedOwnerId }
+        );
+        if (!savedConfirmedSkin) {
+          showAccountChanged();
+          return;
+        }
         saveStoredBodySpec({
           gender: confirmedGender,
           heightCm: confirmedHeightCm,

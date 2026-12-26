@@ -131,6 +131,12 @@ export function normalizeGenderNeutralProfile(
   });
 
   const baseSpec = input?.avatarSpec ? sanitizeAvatarSpec(input.avatarSpec) : bridged.spec;
+  const hasUnsetMemberGender = Boolean(
+    input?.user &&
+      !input.user.isSampleDemo &&
+      input.user.gender !== 'male' &&
+      input.user.gender !== 'female'
+  );
   const rawGenderCandidate =
     input?.gender ??
     input?.profile?.gender ??
@@ -138,11 +144,12 @@ export function normalizeGenderNeutralProfile(
     input?.avatarSpec?.framePreset === 'masculine'
       ? input.avatarSpec.framePreset
       : null) ??
-    input?.user?.gender ??
-    input?.bodySpec?.gender ??
+    (input?.user?.gender === 'male' || input?.user?.gender === 'female'
+      ? input.user.gender
+      : null) ??
+    (!hasUnsetMemberGender ? input?.bodySpec?.gender : null) ??
     input?.skinProfile?.gender ??
-    (baseSpec.framePreset !== 'androgynous' ? baseSpec.framePreset : null) ??
-    storedBody?.gender;
+    (baseSpec.framePreset !== 'androgynous' ? baseSpec.framePreset : null);
   const gender = normalizeCanonicalAvatarGender(rawGenderCandidate, baseSpec.framePreset);
 
   const rawSkinHex =
