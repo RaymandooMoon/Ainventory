@@ -193,7 +193,7 @@ describe('Resume page at /ceo/', () => {
       'V2 keeps K and CH fixed while scrolling and marks busy while a resize waits'
     );
     // one scene at a time: the clothes scenes wait while beads or the big metal move, and the metal keeps its picture while they draw
-    assert.ok(metal.includes('own=(heroOn||forgeOn||flowOn)&&!window.__cloth?.first();yields=!own&&others();if(yields&&!h||o&&!own)wake()'));
+    assert.ok(metal.includes('own=flowOn||(heroOn||forgeOn)&&!window.__cloth?.first();yields=!own&&others();if(yields&&!h||o&&!own)wake()'));
     assert.ok(metal.includes("t.j=j;t.e=0;t.k='';") && metal.includes("t.e=1;t.k=''}continue}") && metal.includes('if(yields&&!mv&&t.k===look)continue;'), 'a canvas laid anew is always drawn');
     assert.match(metal, /t\.c\.height=h\}t\.k='';/, 'a canvas of a new size is drawn again');
     assert.ok(metal.includes('const coarse=!!window.TOUCH||') && source.includes('P=window.TOUCH=window.STILL'), 'a tablet with a trackpad gets the limits of a tablet');

@@ -35,7 +35,7 @@ function paint() {
 /* painted names the ground that is really on the clothes: a request that a later one has overtaken sets nothing */
 async function ground() {
   const l = logo, g = dark ? 'dark' : 'light';
-  if (await l.setGround(g === 'dark') && logo === l) { l.painted = g; wake(); request(); }
+  if (await l.setGround(g === 'dark') && logo === l) { l.painted = g; once(); wake(); request(); }
 }
 
 /* ---------- live or still ---------- */
@@ -69,7 +69,9 @@ async function start() {
   } catch (e) { building = false; if (!gone) { logo = l; fail(); } else if (l) l.dispose(); }
 }
 function fit() { if (!logo || gone) return; const b = boxOf(); if (b.w > 0 && b.h > 0) logo.size(b.w, b.h, F.pr); }
-const ro = new ResizeObserver(() => { fit(); request(); }); ro.observe(el);
+/* a new size empties the canvas: while frozen, the same pose is drawn once more */
+function once() { if (!frozen || !shown || !logo || !logo.ready || !canLive()) return; try { logo.render(); } catch (e) { fail(); } }
+const ro = new ResizeObserver(() => { fit(); once(); request(); }); ro.observe(el);
 const io = new IntersectionObserver(es => { for (const e of es) onScreen = e.isIntersecting; if (onScreen) { wake(); start(); } else stop(); }, { threshold: [0, 0.1] }); io.observe(el);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wake(); start(); } else stop(); }, sig);
 mqStill.addEventListener('change', mode, sig);
