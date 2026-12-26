@@ -84,7 +84,7 @@ HTTPS in transit, encrypted keys, hashed tokens, isolation between workspaces, r
 
 ## 9. Children
 
-You must be at least 14 to sign up. {{Check the age threshold for GDPR countries}}
+You must be at least 14 to sign up. We are still checking the age limits of individual EU countries and will say so in this policy if ours has to change.
 
 ## 10. Contact
 

@@ -17,6 +17,11 @@ describe('resolveHqView', () => {
     assert.equal(resolveHqView('?view=office', '1'), 'connect');
   });
 
+  it('opens the account screen without any build flag', () => {
+    assert.equal(resolveHqView('?view=account', undefined), 'account');
+    assert.equal(resolveHqView('?view=account&do=delete', '0'), 'account');
+  });
+
   it('opens the public demo view without any build flag', () => {
     assert.equal(resolveHqView('?view=demo', undefined), 'demo');
     assert.equal(resolveHqView('?view=demo', '0'), 'demo');
@@ -42,6 +47,7 @@ const views = registerHooks({
 });
 const { ConnectOpeningStage } = await import('../../src/hq/connect/ConnectOpeningStage.tsx');
 const { DemoPage } = await import('../../src/hq/DemoPage.tsx');
+const { AccountPage } = await import('../../src/hq/account/AccountPage.tsx');
 const { renderControlBar, renderPublicTopBar } = await import('../../src/dev-hq/exec-slice/execSliceTopBarsView.tsx');
 const { SaasOnboardingShareDrawer } = await import('../../src/dev-hq/exec-slice/SaasOnboardingShareDrawer.tsx');
 views.deregister();
@@ -57,6 +63,14 @@ for (const lang of ['ko', 'en'] as const) {
       assert.doesNotMatch(badge, /aria-hidden/);
       assert.doesNotMatch(html, /Your AI is on its way|AI가 출근하는 중/);
       if (agents.length) assert.match(html, /Test AI/);
+    }
+  });
+
+  it(`offers no delete button before the account is read (${lang})`, () => {
+    for (const search of ['?view=account', '?view=account&do=delete']) {
+      const html = renderToStaticMarkup(createElement(AccountPage, { lang, search }));
+      assert.match(html, en ? /Loading/ : /불러오는 중/);
+      assert.doesNotMatch(html, /hq-account-(delete|word|download)/);
     }
   });
 
