@@ -3496,10 +3496,14 @@ export async function applyOptimisticLocalMutation(
         logs: calendarCacheCoversDate(row.key, wornDate) ? [logRow, ...prev] : prev,
       });
     }
-    if (entries.length === 0) {
+    if (!entries.some((row) => calendarCacheCoversDate(row.key, wornDate))) {
+      // Only other months are kept here: the new day starts the plain list. It is marked as cut off at that day,
+      // so older months are still asked for.
       await writeOptimisticCache(
         cachePrefixKey(`/calendar?closet=${encodeURIComponent(closetOwner)}`),
-        { logs: [logRow] }
+        entries.length === 0
+          ? { logs: [logRow] }
+          : { logs: [logRow], truncated: true, oldestDate: wornDate }
       );
     }
     return { ok: true, id, status, offlineQueued: shouldQueue };
@@ -3515,6 +3519,7 @@ export async function applyOptimisticLocalMutation(
       nextItemIds !== null ? await listCacheEntriesByPrefix('/garments', isDemo) : [];
     const entries = await listCacheEntriesByPrefix('/calendar', isDemo);
     let changedRow: Record<string, unknown> | null = null;
+    let dateChanged = false;
     const nextLogsByKey = new Map<string, Array<Record<string, unknown>>>();
     for (const row of entries) {
       const prev = Array.isArray(row.data?.logs)
@@ -3568,6 +3573,7 @@ export async function applyOptimisticLocalMutation(
           next.note = String(body.note || '');
         }
         changedRow = next;
+        if (String(l.worn_date || '') !== String(rowDate || '')) dateChanged = true;
         return next;
       });
       nextLogsByKey.set(row.key, nextLogs);
@@ -3575,6 +3581,7 @@ export async function applyOptimisticLocalMutation(
     const moved = changedRow as Record<string, unknown> | null;
     const movedDate = String(moved?.worn_date || '').slice(0, 10);
     const movedCloset = String(moved?.closet_owner || '').trim();
+    let placed = false;
     for (const row of entries) {
       let nextLogs = nextLogsByKey.get(row.key) ?? [];
       if (moved && movedDate) {
@@ -3582,11 +3589,18 @@ export async function applyOptimisticLocalMutation(
         const here = nextLogs.some((l) => Number(l.id) === logId);
         const covers = calendarCacheCoversDate(row.key, movedDate);
         const sameCloset = !movedCloset || matchesTargetClosetQuery(row.key, movedCloset);
-        const isMonth = /[?&]from=/.test(row.key);
         if (here && !covers) nextLogs = nextLogs.filter((l) => Number(l.id) !== logId);
-        else if (!here && isMonth && covers && sameCloset) nextLogs = [moved, ...nextLogs];
+        else if (!here && dateChanged && covers && sameCloset) nextLogs = [moved, ...nextLogs];
+        if (covers && sameCloset) placed = true;
       }
       await writeOptimisticCache(row.key, { ...row.data, logs: nextLogs });
+    }
+    if (moved && movedDate && movedCloset && !placed) {
+      // Moved out of every opened month and no plain list is kept: it must stay visible until it is sent.
+      await writeOptimisticCache(
+        cachePrefixKey(`/calendar?closet=${encodeURIComponent(movedCloset)}`),
+        { logs: [moved], truncated: true, oldestDate: movedDate }
+      );
     }
     return { ok: true, status: updatedStatus, offlineQueued: shouldQueue };
   }

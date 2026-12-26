@@ -501,6 +501,54 @@ describe('Calendar Date, Weather, Selection & Analytics Rules', () => {
     }
   });
 
+  it('a record added or moved offline stays visible also when only other months were opened', async () => {
+    const today = getLocalTodayIso();
+    const idsOf = async (key: string) =>
+      (((await readCachedResponse(key))?.logs as Array<{ id: number }>) ?? []).map((l) => l.id);
+    const MARCH = '/calendar?closet=u1&from=2024-03-01&to=2024-03-31';
+    const oldRow = { id: 7, closet_owner: 'u1', worn_date: '2024-03-02', status: 'worn' };
+    try {
+      // Only March is kept: today's record starts the plain list, cut off at today.
+      await purgeAllLocalUserData();
+      await writeCachedResponse(MARCH, { logs: [oldRow], totalCount: 9 });
+      const added = await applyOptimisticLocalMutation(
+        '/calendar',
+        'POST',
+        { closet_owner: 'u1', worn_date: today, status: 'worn', item_ids: [1] },
+        true
+      );
+      assert.deepEqual(await idsOf(MARCH), [7]);
+      assert.deepEqual(await idsOf('/calendar?closet=u1'), [added.id]);
+      const plain = await readCachedResponse('/calendar?closet=u1');
+      assert.equal(plain?.truncated, true);
+      assert.equal(plain?.oldestDate, today);
+
+      // The plain list holds the newest rows only: an old record moved to today comes in.
+      await purgeAllLocalUserData();
+      await writeCachedResponse(MARCH, { logs: [oldRow], totalCount: 200 });
+      await writeCachedResponse('/calendar?closet=u1', {
+        logs: [{ id: 101, closet_owner: 'u1', worn_date: today, status: 'worn' }],
+        truncated: true,
+        oldestDate: shiftIsoDate(today, -30),
+        totalCount: 200,
+      });
+      await applyOptimisticLocalMutation('/calendar/7', 'PATCH', { note: 'only a memo' }, true);
+      assert.deepEqual(await idsOf('/calendar?closet=u1'), [101]);
+      await applyOptimisticLocalMutation('/calendar/7', 'PATCH', { worn_date: today }, true);
+      assert.deepEqual(await idsOf('/calendar?closet=u1'), [7, 101]);
+      assert.deepEqual(await idsOf(MARCH), []);
+
+      // Only March is kept and the record leaves it.
+      await purgeAllLocalUserData();
+      await writeCachedResponse(MARCH, { logs: [oldRow] });
+      await applyOptimisticLocalMutation('/calendar/7', 'PATCH', { worn_date: today }, true);
+      assert.deepEqual(await idsOf(MARCH), []);
+      assert.deepEqual(await idsOf('/calendar?closet=u1'), [7]);
+    } finally {
+      await purgeAllLocalUserData();
+    }
+  });
+
   it('enforces future-date planned-only rule in offlineSync before queueing mutations', async () => {
     const today = getLocalTodayIso();
     const futureDate = shiftIsoDate(today, 1);
