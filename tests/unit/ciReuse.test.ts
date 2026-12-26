@@ -36,12 +36,17 @@ const reusedPushJobs = [
   { name: REUSE_JOB_NAME, conclusion: 'success' },
   { name: 'Web Build', conclusion: 'skipped' },
   { name: 'Web Lint, Typecheck & Unit/API Tests', conclusion: 'skipped' },
-  { name: 'Playwright E2E (${{ matrix.project }} shard ${{ matrix.shard }})', conclusion: 'skipped' },
+  {
+    name: 'Playwright E2E (${{ matrix.project }} shard ${{ matrix.shard }})',
+    conclusion: 'skipped',
+  },
   { name: ALL_CHECKS_JOB_NAME, conclusion: 'success' },
 ];
 
 type World = {
   commit: Record<string, unknown>;
+  pull: Record<string, unknown>;
+  files: Array<Record<string, string>>;
   artifacts: Array<Record<string, unknown>>;
   run: Record<string, unknown>;
   headTree: string;
@@ -51,8 +56,27 @@ type World = {
   broken?: string;
 };
 const world = (change: Partial<World> = {}): World => ({
-  commit: { commit: { tree: { sha: TREE } }, parents: [{ sha: PARENT }], files: [{ filename: 'src/App.jsx' }] },
-  artifacts: [{ name: testedTreeArtifactName(TREE), expired: false, workflow_run: { id: 77, head_sha: HEAD } }],
+  commit: {
+    commit: { tree: { sha: TREE } },
+    parents: [{ sha: PARENT }],
+    files: [{ filename: 'src/App.jsx' }],
+  },
+  pull: {
+    number: 9,
+    merged: true,
+    merged_at: '2026-12-26T00:00:00Z',
+    merge_commit_sha: MAIN,
+    changed_files: 1,
+    head: { sha: HEAD, repo: { full_name: REPO } },
+  },
+  files: [{ filename: 'src/App.jsx' }],
+  artifacts: [
+    {
+      name: testedTreeArtifactName(TREE),
+      expired: false,
+      workflow_run: { id: 77, head_sha: HEAD },
+    },
+  ],
   run: {
     event: 'pull_request',
     path: CI_WORKFLOW_PATH,
@@ -72,38 +96,76 @@ const github = (w: World) =>
   (async (input: string | URL | Request) => {
     const url = String(input);
     if (w.broken && url.includes(w.broken)) return new Response('{}', { status: 500 });
-    const body = url.includes(`/commits/${MAIN}`)
-      ? w.commit
-      : url.includes(`/git/commits/${HEAD}`)
-        ? { tree: { sha: w.headTree } }
-        : url.includes('/actions/runs/77/jobs')
-          ? { jobs: w.jobs }
-          : url.includes('/actions/runs/88/jobs')
-            ? { jobs: w.pushJobs }
-            : url.includes('/actions/runs/77/artifacts')
-              ? { artifacts: w.builds }
-              : url.includes('/actions/runs/77')
-                ? w.run
-                : url.includes('/actions/artifacts?name=')
-                  ? { artifacts: w.artifacts }
-                  : null;
+    const body = url.includes(`/commits/${MAIN}/pulls`)
+      ? [w.pull]
+      : url.includes('/pulls/9/files')
+        ? w.files
+        : url.includes('/pulls/9')
+          ? w.pull
+          : url.includes(`/commits/${MAIN}`)
+            ? w.commit
+            : url.includes(`/git/commits/${HEAD}`)
+              ? { tree: { sha: w.headTree } }
+              : url.includes('/actions/runs/77/jobs')
+                ? { jobs: w.jobs }
+                : url.includes('/actions/runs/88/jobs')
+                  ? { jobs: w.pushJobs }
+                  : url.includes('/actions/runs/77/artifacts')
+                    ? { artifacts: w.builds }
+                    : url.includes('/actions/runs/77')
+                      ? w.run
+                      : url.includes('/actions/artifacts?name=')
+                        ? { artifacts: w.artifacts }
+                        : null;
     return body ? Response.json(body) : new Response('{}', { status: 404 });
   }) as typeof fetch;
 const find = (change: Partial<World> = {}) =>
-  findReusableRun({ repo: REPO, sha: MAIN, token: 't', fetchImpl: github(world(change)) });
+  findReusableRun({
+    repo: REPO,
+    sha: MAIN,
+    token: 't',
+    fetchImpl: github(world(change)),
+  });
 
 describe('reusing the checks of a pull request on main', () => {
   it('reuses a green run of this repository that tested the same tree', async () => {
-    assert.deepEqual(await find(), { runId: '77', reason: 'SAME_TREE_TESTED', tree: TREE, buildId: '501' });
+    assert.deepEqual(await find(), {
+      runId: '77',
+      reason: 'SAME_TREE_TESTED',
+      tree: TREE,
+      buildId: '501',
+    });
   });
 
   it('tests everything when the tree is another one or nobody wrote it down', async () => {
     assert.equal((await find({ artifacts: [] })).runId, '');
     assert.equal((await find({ headTree: OTHER })).reason, 'HEAD_TREE_DIFFERS');
     // GitHub answers with a record of another name, or one that is gone.
-    assert.equal((await find({ artifacts: [{ name: testedTreeArtifactName(OTHER), workflow_run: { id: 77, head_sha: HEAD } }] })).runId, '');
     assert.equal(
-      (await find({ artifacts: [{ name: testedTreeArtifactName(TREE), expired: true, workflow_run: { id: 77, head_sha: HEAD } }] })).runId,
+      (
+        await find({
+          artifacts: [
+            {
+              name: testedTreeArtifactName(OTHER),
+              workflow_run: { id: 77, head_sha: HEAD },
+            },
+          ],
+        })
+      ).runId,
+      ''
+    );
+    assert.equal(
+      (
+        await find({
+          artifacts: [
+            {
+              name: testedTreeArtifactName(TREE),
+              expired: true,
+              workflow_run: { id: 77, head_sha: HEAD },
+            },
+          ],
+        })
+      ).runId,
       ''
     );
   });
@@ -127,27 +189,67 @@ describe('reusing the checks of a pull request on main', () => {
   });
 
   it('tests everything when the commit changes how things are tested, or is not the only new one', async () => {
-    const commit = world().commit;
-    const touching = (files: Array<Record<string, string>>) => find({ commit: { ...commit, files } });
+    const { commit, pull } = world();
+    const touching = (files: Array<Record<string, string>>) =>
+      find({
+        commit: { ...commit, files },
+        files,
+        pull: { ...pull, changed_files: files.length },
+      });
     for (const filename of [
       '.github/workflows/ci-verify-ftl.yml',
       '.github/workflows/deploy-cloud-run.yml',
       'scripts/ci-reuse.mjs',
       'scripts/verify-deploy-gate.mjs',
       'package.json',
+      'package-lock.json',
       'playwright.config.ts',
+      'tsconfig.json',
     ]) {
-      assert.equal((await touching([{ filename: 'src/App.jsx' }, { filename }])).reason, 'CHECKS_CHANGED', filename);
+      assert.equal(
+        (await touching([{ filename: 'src/App.jsx' }, { filename }])).reason,
+        'CHECKS_CHANGED',
+        filename
+      );
       const moved = await touching([{ filename: 'docs/old.txt', previous_filename: filename }]);
       assert.equal(moved.reason, 'CHECKS_CHANGED', filename);
     }
     assert.equal((await touching([])).reason, 'UNKNOWN_FILES');
-    assert.equal((await touching(Array(300).fill({ filename: 'src/a.ts' }))).reason, 'UNKNOWN_FILES');
+    assert.equal((await touching(Array(100).fill({ filename: 'src/a.ts' }))).reason, 'UNKNOWN_FILES');
+    // The two lists of files have to agree: a push of more than the merge, or a list that was cut.
+    const other = [{ filename: 'src/App.jsx' }, { filename: 'src/b.ts' }];
+    assert.equal((await find({ files: other })).reason, 'UNKNOWN_FILES');
+    assert.equal((await find({ commit: { ...commit, files: other } })).reason, 'UNKNOWN_FILES');
+    assert.equal((await find({ files: [{ filename: 'package.json' }] })).reason, 'CHECKS_CHANGED');
+    for (const change of [
+      { merged_at: null },
+      { merged: false },
+      { merge_commit_sha: OTHER },
+      { head: { sha: HEAD, repo: { full_name: 'someone/app' } } },
+      { head: { sha: HEAD, repo: null } },
+    ]) {
+      assert.equal((await find({ pull: { ...pull, ...change } })).reason, 'NOT_A_MERGED_PULL_REQUEST');
+    }
+    // The run tested another commit of the pull request than the last one.
+    assert.equal(
+      (
+        await find({
+          pull: { ...pull, head: { sha: OTHER, repo: { full_name: REPO } } },
+        })
+      ).runId,
+      ''
+    );
     assert.equal((await find({ commit: { ...commit, parents: [] } })).reason, 'NOT_ONE_NEW_COMMIT');
     const two = { ...commit, parents: [{ sha: PARENT }, { sha: OTHER }] };
     assert.equal((await find({ commit: two })).reason, 'NOT_ONE_NEW_COMMIT');
     const pushedAfter = (before: string) =>
-      findReusableRun({ repo: REPO, sha: MAIN, token: 't', before, fetchImpl: github(world()) });
+      findReusableRun({
+        repo: REPO,
+        sha: MAIN,
+        token: 't',
+        before,
+        fetchImpl: github(world()),
+      });
     assert.equal((await pushedAfter(PARENT)).runId, '77');
     assert.equal((await pushedAfter(OTHER)).reason, 'NOT_ONE_NEW_COMMIT');
     assert.equal((await pushedAfter('0'.repeat(40))).reason, 'NOT_ONE_NEW_COMMIT');
@@ -171,18 +273,41 @@ describe('reusing the checks of a pull request on main', () => {
 
   it('needs every test job of that run, and its build', async () => {
     for (const name of REQUIRED_CI_JOBS) {
-      assert.equal((await find({ jobs: green(REQUIRED_CI_JOBS.filter((job) => job !== name)) })).runId, '', name);
+      assert.equal(
+        (
+          await find({
+            jobs: green(REQUIRED_CI_JOBS.filter((job) => job !== name)),
+          })
+        ).runId,
+        '',
+        name
+      );
       const jobs = green().map((job) => (job.name === name ? { ...job, conclusion: 'skipped' } : job));
       assert.equal((await find({ jobs })).reason, 'REQUIRED_JOBS_INCOMPLETE', name);
     }
     const build = { id: 501, name: 'web-dist', expired: false };
-    for (const builds of [[], [{ ...build, expired: true }], [{ ...build, id: 0 }], [build, { ...build, id: 502 }]]) {
+    for (const builds of [
+      [],
+      [{ ...build, expired: true }],
+      [{ ...build, id: 0 }],
+      [build, { ...build, id: 502 }],
+    ]) {
       assert.equal((await find({ builds })).reason, 'BUILD_MISSING');
     }
   });
 
   it('tests everything when GitHub does not answer or an input is missing', async () => {
-    for (const broken of [`/commits/${MAIN}`, '/git/commits/', '/actions/artifacts', '/actions/runs/77', '/jobs', '/runs/77/artifacts']) {
+    for (const broken of [
+      `/commits/${MAIN}`,
+      `/commits/${MAIN}/pulls`,
+      '/pulls/9',
+      '/pulls/9/files',
+      '/git/commits/',
+      '/actions/artifacts',
+      '/actions/runs/77',
+      '/jobs',
+      '/runs/77/artifacts',
+    ]) {
       const found = await find({ broken });
       assert.equal(found.runId, '', broken);
       assert.match(found.reason, /LOOKUP_FAILED/);
@@ -206,7 +331,12 @@ describe('the deploy gate and a reused run', () => {
       repo: REPO,
       target: 'workers',
       targetSha: MAIN,
-      workflowRun: { event: 'push', head_repo: REPO, head_branch: 'main', conclusion: 'success' },
+      workflowRun: {
+        event: 'push',
+        head_repo: REPO,
+        head_branch: 'main',
+        conclusion: 'success',
+      },
       runJobs,
     });
   };
@@ -219,8 +349,12 @@ describe('the deploy gate and a reused run', () => {
       { run: { ...run, head_repository: { full_name: 'someone/app' } } },
       { headTree: OTHER },
       { artifacts: [] },
-      { jobs: green().map((job, i) => (i === 1 ? { ...job, conclusion: 'failure' } : job)) },
-      { jobs: green().map((job, i) => (i === 5 ? { ...job, conclusion: 'failure' } : job)) },
+      {
+        jobs: green().map((job, i) => (i === 1 ? { ...job, conclusion: 'failure' } : job)),
+      },
+      {
+        jobs: green().map((job, i) => (i === 5 ? { ...job, conclusion: 'failure' } : job)),
+      },
       { broken: '/actions/artifacts' },
     ] as Array<Partial<World>>) {
       const decision = await gate(change);
@@ -233,10 +367,18 @@ describe('the deploy gate and a reused run', () => {
     const runs = (event: string) =>
       (async (input: string | URL | Request) =>
         String(input).includes('/actions/workflows/')
-          ? Response.json({ workflow_runs: [{ id: 88, conclusion: 'success', event }] })
+          ? Response.json({
+              workflow_runs: [{ id: 88, conclusion: 'success', event }],
+            })
           : Response.json({ jobs: green() })) as typeof fetch;
     const jobsFor = (event: string) =>
-      resolveCiJobsForTarget({ repo: REPO, token: 't', ciRunId: '', targetSha: MAIN, fetchImpl: runs(event) });
+      resolveCiJobsForTarget({
+        repo: REPO,
+        token: 't',
+        ciRunId: '',
+        targetSha: MAIN,
+        fetchImpl: runs(event),
+      });
     assert.equal((await jobsFor('push')).length, REQUIRED_CI_JOBS.length);
     assert.equal((await jobsFor('pull_request')).length, 0);
   });
@@ -244,13 +386,25 @@ describe('the deploy gate and a reused run', () => {
   it('a push run that tested something stands on its own results', async () => {
     assert.equal((await gate({ pushJobs: green() })).allow, true);
     const failedUnit = green().map((job) =>
-      job.name.startsWith('Web Lint') || job.name === ALL_CHECKS_JOB_NAME ? { ...job, conclusion: 'failure' } : job
+      job.name.startsWith('Web Lint') || job.name === ALL_CHECKS_JOB_NAME
+        ? { ...job, conclusion: 'failure' }
+        : job
     );
-    assert.equal((await gate({ pushJobs: [{ name: REUSE_JOB_NAME, conclusion: 'success' }, ...failedUnit] })).allow, false);
+    assert.equal(
+      (
+        await gate({
+          pushJobs: [{ name: REUSE_JOB_NAME, conclusion: 'success' }, ...failedUnit],
+        })
+      ).allow,
+      false
+    );
     // Green at the end, but one part never ran and nothing was reused.
     assert.equal((await gate({ pushJobs: green(REQUIRED_CI_JOBS.slice(0, -2)) })).allow, false);
     assert.equal(claimsReuse(reusedPushJobs), true);
-    assert.equal(claimsReuse([...reusedPushJobs, { name: REQUIRED_CI_JOBS[3], conclusion: 'failure' }]), false);
+    assert.equal(
+      claimsReuse([...reusedPushJobs, { name: REQUIRED_CI_JOBS[3], conclusion: 'failure' }]),
+      false
+    );
     assert.equal(claimsReuse(reusedPushJobs.filter((job) => job.name !== ALL_CHECKS_JOB_NAME)), false);
     assert.equal(claimsReuse(reusedPushJobs.filter((job) => !job.name.startsWith('Playwright'))), false);
     assert.equal(claimsReuse(reusedPushJobs.map((job) => ({ ...job, conclusion: 'success' }))), false);
@@ -269,11 +423,20 @@ describe('the workflow', () => {
 
   it('still runs lint, types, unit and API tests, on the build, and every E2E part', () => {
     const verify = job('web-verify');
-    for (const command of ['npx oxlint src server tests', 'npx tsc --noEmit', 'npm run typecheck:js', 'npm run test ', 'test -f dist/index.html']) {
+    for (const command of [
+      'npx oxlint src server tests',
+      'npx tsc --noEmit',
+      'npm run typecheck:js',
+      'npm run test ',
+      'test -f dist/index.html',
+    ]) {
       assert.ok(verify.includes(command), command);
     }
     assert.match(job('web-e2e'), /shard: \['1\/4', '2\/4', '3\/4', '4\/4'\]/);
-    assert.doesNotMatch(ci.replace(/continue-on-error: true\n +timeout-minutes: 3/, ''), /npm run test[^\n]*\|\| true/);
+    assert.doesNotMatch(
+      ci.replace(/continue-on-error: true\n +timeout-minutes: 3/, ''),
+      /npm run test[^\n]*\|\| true/
+    );
   });
 
   it('has the testing steps by the names that a reuse looks for, with no condition on the step or on the event', () => {
@@ -296,7 +459,10 @@ describe('the workflow', () => {
 
   it('gives the Android job the checked build by its number, and only its folders', () => {
     const android = job('firebase-test-lab');
-    assert.match(android, /artifact-ids: \$\{\{ needs\.reuse\.outputs\.build_id \}\}\n {10}path: \/tmp\/reused-build/);
+    assert.match(
+      android,
+      /artifact-ids: \$\{\{ needs\.reuse\.outputs\.build_id \}\}\n {10}path: \/tmp\/reused-build/
+    );
     assert.match(android, /name: web-dist\n[\s\S]{0,120}path: \./);
   });
 
