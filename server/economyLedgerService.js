@@ -481,10 +481,8 @@ export async function creditSystemEconomyInTx(db, userId, { txId, txType, amount
   if (await findRecordedEconomyTx(db, uid, safeId)) {
     return readEconomyStateRaw(db, uid);
   }
-  const { state: current } = await ensureEconomyRowMigratedInTx(db, uid);
+  await ensureEconomyRowMigratedInTx(db, uid);
   const nowIso = new Date().toISOString();
-  const nextBalance = clampBalance(current.iBalance + delta);
-  const nextVersion = current.version + 1;
 
   await db
     .prepare(
@@ -495,6 +493,7 @@ export async function creditSystemEconomyInTx(db, userId, { txId, txType, amount
         WHERE user_id = ?`
     )
     .run(delta, nowIso, uid);
+  const latest = await readEconomyStateRaw(db, uid);
   await recordLedgerTxInTx(db, {
     txId: safeId,
     userId: uid,
@@ -502,11 +501,11 @@ export async function creditSystemEconomyInTx(db, userId, { txId, txType, amount
     deltaI: delta,
     eventDate: null,
     payload,
-    balanceAfter: nextBalance,
-    versionAfter: nextVersion,
+    balanceAfter: latest.iBalance,
+    versionAfter: latest.version,
     createdAt: nowIso,
   });
-  return readEconomyStateRaw(db, uid);
+  return latest;
 }
 
 /**

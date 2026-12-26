@@ -208,11 +208,18 @@ export async function awardProgressionXp(
   await ensureRetroactiveBackfill(db, uid);
   await ensureUserStateTables(db);
 
-  const runTx = typeof db.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn();
+  const runTx = typeof db.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
 
-  return runTx(async () => {
+  return runTx(async (tx) => {
+    const conn = tx || db;
+    // Serialize concurrent awards on the progression row before reading daily count, level, or total_xp.
+    const lockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+    const row = await conn
+      .prepare(`SELECT * FROM user_progression WHERE user_id = ?${lockClause}`)
+      .get(uid);
+
     const dayPrefix = new Date(nowMs).toISOString().slice(0, 10);
-    const todayCountRow = await db
+    const todayCountRow = await conn
       .prepare(
         'SELECT COUNT(*) as c FROM user_progression_events WHERE user_id = ? AND action_type = ? AND created_at >= ?'
       )
@@ -221,7 +228,7 @@ export async function awardProgressionXp(
       return { awarded: false, reason: 'daily_cap_reached', xpDelta: 0, leveledUp: false };
     }
 
-    const allocations = await getAllocationMap(db, uid);
+    const allocations = await getAllocationMap(conn, uid);
     const perks = computeActiveSkillPerks(allocations);
     const baseXp =
       customXp !== null && Number.isFinite(Number(customXp))
@@ -231,7 +238,7 @@ export async function awardProgressionXp(
     const finalXpDelta = Math.max(0, Math.round(baseXp * multiplier));
     const nowIso = new Date(nowMs).toISOString();
 
-    const insertEv = await db
+    const insertEv = await conn
       .prepare(
         `INSERT OR IGNORE INTO user_progression_events (user_id, action_type, event_key, xp_delta, meta_json, created_at)
          VALUES (?, ?, ?, ?, ?, ?)`
@@ -248,14 +255,13 @@ export async function awardProgressionXp(
       return { awarded: false, reason: 'duplicate_event', xpDelta: 0, leveledUp: false };
     }
 
-    const row = await db.prepare('SELECT * FROM user_progression WHERE user_id = ?').get(uid);
     const prevLevel = Number(row?.level || 1);
     const prevTotalXp = Number(row?.total_xp || 0);
     const nextTotalXp = prevTotalXp + finalXpDelta;
     const nextComputed = computeLevelFromXp(nextTotalXp);
     const levelsGained = Math.max(0, nextComputed.level - prevLevel);
 
-    await db
+    await conn
       .prepare(
         'UPDATE user_progression SET level = ?, total_xp = ?, updated_at = ? WHERE user_id = ?'
       )
@@ -264,7 +270,7 @@ export async function awardProgressionXp(
     let bonusIAwarded = 0;
     if (levelsGained > 0) {
       bonusIAwarded = levelsGained * LEVEL_UP_REWARD_I;
-      await creditSystemEconomyInTx(db, uid, {
+      await creditSystemEconomyInTx(conn, uid, {
         txId: `levelup:${uid}:${nextComputed.level}:${cleanEventKey.slice(0, 64)}`,
         txType: 'level_up_reward',
         amountI: bonusIAwarded,
@@ -369,11 +375,16 @@ export async function allocateSkillPoint(db, { userId, skillId }) {
   const uid = Number(userId);
   await ensureRetroactiveBackfill(db, uid);
 
-  const runTx = typeof db.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn();
-  const txOutcome = await runTx(async () => {
-    const row = await db.prepare('SELECT * FROM user_progression WHERE user_id = ?').get(uid);
+  const runTx = typeof db.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
+  const txOutcome = await runTx(async (tx) => {
+    const conn = tx || db;
+    // Serialize concurrent allocations on the progression row so the same skill point cannot be spent twice.
+    const lockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+    const row = await conn
+      .prepare(`SELECT * FROM user_progression WHERE user_id = ?${lockClause}`)
+      .get(uid);
     const computed = computeLevelFromXp(Number(row?.total_xp || 0));
-    const allocations = await getAllocationMap(db, uid);
+    const allocations = await getAllocationMap(conn, uid);
 
     const check = canAllocateSkill({
       level: computed.level,
@@ -385,7 +396,7 @@ export async function allocateSkillPoint(db, { userId, skillId }) {
       return { ok: false, status: 400, code: check.code, error: check.reasonKo };
     }
 
-    const insertRes = await db
+    const insertRes = await conn
       .prepare(
         `INSERT OR IGNORE INTO user_skill_allocations (user_id, skill_id, rank, allocated_at)
          VALUES (?, ?, 1, ?)`

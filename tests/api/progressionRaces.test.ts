@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   applyEconomyLedgerTransaction,
+  creditSystemEconomyInTx,
   syncUserEconomyStateCas,
 } from '../../server/economyLedgerService.js';
 import {
+  allocateSkillPoint,
+  awardProgressionXp,
   ensureRetroactiveBackfill,
   respecSkillPoints,
 } from '../../server/progressionService.js';
@@ -46,13 +49,21 @@ interface EconomyTxRow {
   created_at: string;
 }
 
+interface ProgressionEventRow {
+  user_id: number;
+  action_type: string;
+  event_key: string;
+  xp_delta: number;
+  created_at: string;
+}
+
 interface ProgressionTxCtx {
   heldLocks: Set<number>;
   progressionOverlay: Map<number, ProgressionRow>;
   allocationsOverlay: Map<number, Array<{ skill_id: string; rank: number }>>;
   economyOverlay: Map<number, EconomyRow>;
   pendingEconomyTxs: EconomyTxRow[];
-  pendingProgressionEvents: Array<{ user_id: number; event_key: string; xp_delta: number }>;
+  pendingProgressionEvents: ProgressionEventRow[];
 }
 
 interface EconomyTxCtx {
@@ -107,6 +118,7 @@ function createProgressionStubDb(options: {
   economy?: EconomyRow;
   garmentCount?: number;
   onBeforeAllocationRead?: (ctx: ProgressionTxCtx | undefined) => Promise<void>;
+  onBeforeDailyCountRead?: (ctx: ProgressionTxCtx | undefined) => Promise<void>;
   onProgressionLockWait?: () => void;
   onAfterBackfillCount?: (progression: Map<number, ProgressionRow>) => Promise<void>;
   onBeforeBackfillUpdate?: (sql: string, progression: Map<number, ProgressionRow>) => Promise<void>;
@@ -131,7 +143,7 @@ function createProgressionStubDb(options: {
     economy.set(options.economy.user_id, { ...options.economy });
   }
   const economyTxs: EconomyTxRow[] = [];
-  const progressionEvents: Array<{ user_id: number; event_key: string; xp_delta: number }> = [];
+  const progressionEvents: ProgressionEventRow[] = [];
 
   const readProgression = (uid: number, ctx?: ProgressionTxCtx) =>
     ctx?.progressionOverlay.get(uid) ?? progression.get(uid);
@@ -185,6 +197,21 @@ function createProgressionStubDb(options: {
             const txId = String(args[1]);
             const list = [...economyTxs, ...(ctx?.pendingEconomyTxs ?? [])];
             return list.find((row) => row.user_id === uid && row.tx_id === txId);
+          }
+          if (
+            sql.includes('FROM user_progression_events WHERE user_id = ?') &&
+            sql.includes('action_type = ?')
+          ) {
+            if (options.onBeforeDailyCountRead) await options.onBeforeDailyCountRead(ctx);
+            const uid = Number(args[0]);
+            const actionType = String(args[1]);
+            const sinceIso = String(args[2]);
+            const list = [...progressionEvents, ...(ctx?.pendingProgressionEvents ?? [])];
+            const c = list.filter(
+              (ev) =>
+                ev.user_id === uid && ev.action_type === actionType && ev.created_at >= sinceIso
+            ).length;
+            return { c };
           }
           throw new Error(`Unhandled get SQL in progression stub: ${sql}`);
         },
@@ -241,14 +268,66 @@ function createProgressionStubDb(options: {
             return { changes: 1 };
           }
           if (sql.includes('INSERT OR IGNORE INTO user_progression_events')) {
-            const uid = Number(args[0]);
-            const eventKey = String(args[1]);
-            const xpDelta = Number(args[2]);
+            const isBackfill = sql.includes("'retroactive_backfill'");
+            const ev: ProgressionEventRow = isBackfill
+              ? {
+                  user_id: Number(args[0]),
+                  action_type: 'retroactive_backfill',
+                  event_key: String(args[1]),
+                  xp_delta: Number(args[2]),
+                  created_at: String(args[4]),
+                }
+              : {
+                  user_id: Number(args[0]),
+                  action_type: String(args[1]),
+                  event_key: String(args[2]),
+                  xp_delta: Number(args[3]),
+                  created_at: String(args[5]),
+                };
             const list = [...progressionEvents, ...(ctx?.pendingProgressionEvents ?? [])];
-            if (list.some((ev) => ev.event_key === eventKey)) return { changes: 0 };
-            const ev = { user_id: uid, event_key: eventKey, xp_delta: xpDelta };
+            if (list.some((item) => item.event_key === ev.event_key)) return { changes: 0 };
             if (ctx) ctx.pendingProgressionEvents.push(ev);
             else progressionEvents.push(ev);
+            return { changes: 1 };
+          }
+          if (sql.includes('UPDATE user_progression SET level = ?, total_xp = ?')) {
+            const [level, totalXp, updatedAt, uidRaw] = args;
+            const uid = Number(uidRaw);
+            const current = readProgression(uid, ctx);
+            if (!current) return { changes: 0 };
+            const next: ProgressionRow = {
+              ...current,
+              level: Number(level),
+              total_xp: Number(totalXp),
+              updated_at: String(updatedAt),
+            };
+            if (ctx) ctx.progressionOverlay.set(uid, next);
+            else progression.set(uid, next);
+            return { changes: 1 };
+          }
+          if (sql.includes('UPDATE user_economy_state') && sql.includes('i_balance = i_balance + ?')) {
+            const [delta, updatedAt, uidRaw] = args;
+            const uid = Number(uidRaw);
+            const current = readEconomy(uid, ctx);
+            if (!current) return { changes: 0 };
+            const next: EconomyRow = {
+              ...current,
+              i_balance: current.i_balance + Number(delta),
+              version: current.version + 1,
+              updated_at: String(updatedAt),
+            };
+            if (ctx) ctx.economyOverlay.set(uid, next);
+            else economy.set(uid, next);
+            return { changes: 1 };
+          }
+          if (sql.includes('INSERT OR IGNORE INTO user_skill_allocations')) {
+            const uid = Number(args[0]);
+            const skillId = String(args[1]);
+            const prev = readAllocations(uid, ctx);
+            if (prev.some((row) => row.skill_id === skillId)) return { changes: 0 };
+            const next = [...prev, { skill_id: skillId, rank: 1 }];
+            if (ctx) ctx.allocationsOverlay.set(uid, next);
+            else allocations.set(uid, next);
             return { changes: 1 };
           }
           if (sql.includes('UPDATE user_economy_state') && sql.includes('i_balance = i_balance - ?')) {
@@ -347,6 +426,7 @@ function createEconomyStubDb(
   initialRow: EconomyRow,
   options: {
     onAfterInitialRead?: (ctx: EconomyTxCtx | undefined) => Promise<void>;
+    onBeforeCreditUpdate?: (rows: Map<number, EconomyRow>) => void;
   } = {}
 ) {
   const txStore = new AsyncLocalStorage<EconomyTxCtx>();
@@ -443,6 +523,22 @@ function createEconomyStubDb(
             }
             if (ctx) ctx.pendingTxs.push(row);
             else ledger.push(row);
+            return { changes: 1 };
+          }
+          if (sql.includes('UPDATE user_economy_state') && sql.includes('i_balance = i_balance + ?')) {
+            options.onBeforeCreditUpdate?.(rows);
+            const [delta, updatedAt, uidRaw] = args;
+            const uid = Number(uidRaw);
+            const current = readRow(uid, ctx);
+            if (!current) return { changes: 0 };
+            const next: EconomyRow = {
+              ...current,
+              i_balance: current.i_balance + Number(delta),
+              version: current.version + 1,
+              updated_at: String(updatedAt),
+            };
+            if (ctx) ctx.economyOverlay.set(uid, next);
+            else rows.set(uid, next);
             return { changes: 1 };
           }
           if (sql.includes('WHERE user_id = ? AND version = ? AND i_balance >= ?')) {
@@ -791,5 +887,203 @@ describe('progression and economy ledger concurrency guards (stubbed postgres db
     assert.equal(conflictErr.state?.version, 2);
     assert.equal(stub.rows.get(22)?.version, 2);
     assert.equal(stub.ledger.filter((row) => row.tx_id === 'legacy_seed:v1').length, 1);
+  });
+
+  it('serializes parallel awardProgressionXp calls so XP is not lost and level-up bonus is paid once', async () => {
+    const secondWaited = createDeferred();
+    let waited = false;
+    const nowMs = Date.parse('2026-12-26T04:00:00.000Z');
+    const stub = createProgressionStubDb({
+      progression: {
+        user_id: 31,
+        level: 1,
+        total_xp: 80,
+        active_title: 'apprentice',
+        respec_count: 0,
+        backfilled_at: '2026-12-26T00:00:00.000Z',
+        updated_at: '2026-12-26T00:00:00.000Z',
+      },
+      economy: { ...makeLegacyEconomyRow(31, 0), version: 1, migrated_at: '2026-12-26T00:00:00.000Z' },
+      onProgressionLockWait() {
+        waited = true;
+        secondWaited.resolve();
+      },
+      async onBeforeDailyCountRead(ctx) {
+        if (ctx?.heldLocks.has(31) && !waited) {
+          await secondWaited.promise;
+        }
+      },
+    });
+
+    const [first, second] = await Promise.all([
+      awardProgressionXp(stub.db, {
+        userId: 31,
+        actionType: 'garment_register',
+        eventKey: 'garment-race-1',
+        nowMs,
+      }),
+      awardProgressionXp(stub.db, {
+        userId: 31,
+        actionType: 'garment_register',
+        eventKey: 'garment-race-2',
+        nowMs,
+      }),
+    ]);
+
+    const results = [first, second];
+    assert.equal(results.filter((r) => r.awarded).length, 2);
+    assert.equal(results.filter((r) => r.leveledUp).length, 1);
+    assert.equal(results.reduce((sum, r) => sum + Number(r.bonusIAwarded || 0), 0), 15);
+    assert.equal(stub.progression.get(31)?.total_xp, 120);
+    assert.equal(stub.progression.get(31)?.level, 2);
+    assert.equal(stub.economy.get(31)?.i_balance, 15);
+    assert.equal(stub.economyTxs.filter((tx) => tx.tx_type === 'level_up_reward').length, 1);
+
+    const lockIdx = stub.sqlLog.findIndex((sql) =>
+      sql.includes('SELECT * FROM user_progression WHERE user_id = ? FOR UPDATE')
+    );
+    const dailyCountIdx = stub.sqlLog.findIndex(
+      (sql) =>
+        sql.includes('FROM user_progression_events WHERE user_id = ?') &&
+        sql.includes('action_type = ?')
+    );
+    assert.ok(lockIdx >= 0 && dailyCountIdx > lockIdx);
+  });
+
+  it('enforces the daily cap when two awardProgressionXp calls race', async () => {
+    const secondWaited = createDeferred();
+    let waited = false;
+    const nowMs = Date.parse('2026-12-26T04:00:00.000Z');
+    const stub = createProgressionStubDb({
+      progression: {
+        user_id: 32,
+        level: 1,
+        total_xp: 0,
+        active_title: 'apprentice',
+        respec_count: 0,
+        backfilled_at: '2026-12-26T00:00:00.000Z',
+        updated_at: '2026-12-26T00:00:00.000Z',
+      },
+      economy: { ...makeLegacyEconomyRow(32, 0), version: 1, migrated_at: '2026-12-26T00:00:00.000Z' },
+      onProgressionLockWait() {
+        waited = true;
+        secondWaited.resolve();
+      },
+      async onBeforeDailyCountRead(ctx) {
+        if (ctx?.heldLocks.has(32) && !waited) {
+          await secondWaited.promise;
+        }
+      },
+    });
+
+    const [first, second] = await Promise.all([
+      awardProgressionXp(stub.db, {
+        userId: 32,
+        actionType: 'wear_log',
+        eventKey: 'wear-race-1',
+        nowMs,
+      }),
+      awardProgressionXp(stub.db, {
+        userId: 32,
+        actionType: 'wear_log',
+        eventKey: 'wear-race-2',
+        nowMs,
+      }),
+    ]);
+
+    const results = [first, second];
+    const winners = results.filter((r) => r.awarded);
+    const capped = results.filter((r) => !r.awarded);
+    assert.equal(winners.length, 1);
+    assert.equal(capped.length, 1);
+    assert.equal(capped[0].reason, 'daily_cap_reached');
+    assert.equal(stub.progression.get(32)?.total_xp, 30);
+    assert.equal(stub.progressionEvents.length, 1);
+  });
+
+  it('prevents two parallel allocateSkillPoint calls from spending the same last skill point', async () => {
+    const secondWaited = createDeferred();
+    let waited = false;
+    const stub = createProgressionStubDb({
+      progression: {
+        user_id: 33,
+        level: 1,
+        total_xp: 0,
+        active_title: 'apprentice',
+        respec_count: 0,
+        backfilled_at: '2026-12-26T00:00:00.000Z',
+        updated_at: '2026-12-26T00:00:00.000Z',
+      },
+      allocations: [],
+      onProgressionLockWait() {
+        waited = true;
+        secondWaited.resolve();
+      },
+      async onBeforeAllocationRead(ctx) {
+        if (ctx?.heldLocks.has(33) && !waited) {
+          await secondWaited.promise;
+        }
+      },
+    });
+
+    const [first, second] = await Promise.all([
+      allocateSkillPoint(stub.db, { userId: 33, skillId: 'curator_palette_eye' }),
+      allocateSkillPoint(stub.db, { userId: 33, skillId: 'archivist_tactile_proof' }),
+    ]);
+
+    const results = [first, second];
+    const winners = results.filter((r) => r.ok);
+    const losers = results.filter((r) => !r.ok);
+    assert.equal(winners.length, 1);
+    assert.equal(losers.length, 1);
+    assert.deepEqual(losers[0], {
+      ok: false,
+      status: 400,
+      code: 'NO_SKILL_POINTS',
+      error: '사용 가능한 스킬 포인트가 부족합니다.',
+    });
+    assert.equal(stub.allocations.get(33)?.length, 1);
+
+    const lockIdx = stub.sqlLog.findIndex((sql) =>
+      sql.includes('SELECT * FROM user_progression WHERE user_id = ? FOR UPDATE')
+    );
+    const allocIdx = stub.sqlLog.findIndex((sql) =>
+      sql.includes('FROM user_skill_allocations WHERE user_id = ?')
+    );
+    assert.ok(lockIdx >= 0 && allocIdx > lockIdx);
+  });
+
+  it('records the post-update balance and version in creditSystemEconomyInTx ledger entries', async () => {
+    let mutated = false;
+    const stub = createEconomyStubDb(
+      { ...makeLegacyEconomyRow(34, 100), version: 1, migrated_at: '2026-12-26T00:00:00.000Z' },
+      {
+        onBeforeCreditUpdate(rows) {
+          if (mutated) return;
+          mutated = true;
+          rows.set(34, {
+            ...makeLegacyEconomyRow(34, 140),
+            version: 2,
+            migrated_at: '2026-12-26T00:00:00.000Z',
+          });
+        },
+      }
+    );
+
+    const state = await creditSystemEconomyInTx(stub.db, 34, {
+      txId: 'levelup-post-read-34',
+      txType: 'level_up_reward',
+      amountI: 15,
+      payload: { levelsGained: 1 },
+    });
+
+    assert.equal(state.iBalance, 155);
+    assert.equal(state.version, 3);
+    assert.equal(stub.rows.get(34)?.i_balance, 155);
+    assert.equal(stub.rows.get(34)?.version, 3);
+    assert.equal(stub.ledger.length, 1);
+    assert.equal(stub.ledger[0].delta_i, 15);
+    assert.equal(stub.ledger[0].balance_after, 155);
+    assert.equal(stub.ledger[0].version_after, 3);
   });
 });
