@@ -210,6 +210,33 @@ describe('formatJsonBackupSuccessMessage', () => {
   });
 });
 
+describe('Export wording in the member language', () => {
+  it('names what a backup leaves out in words, not in field names', () => {
+    const payload = {
+      summary: {
+        notIncluded: ['sharedClosetOutfits', 'sharedClosetWearLogs', 'sharedClosetPackingLists'],
+      },
+    };
+    const ko = formatJsonBackupSuccessMessage(payload, { isSampleAccount: false, lang: 'ko' });
+    const en = formatJsonBackupSuccessMessage(payload, { isSampleAccount: false, lang: 'en' });
+    assert.match(ko.message, /공유 옷장의 코디, 공유 옷장의 착용 기록, 공유 옷장의 짐 목록 제외/);
+    assert.match(en.message, /outfits of shared closets/);
+    assert.doesNotMatch(ko.message + en.message, /sharedCloset/);
+  });
+
+  it('writes colour and fabric in English in the English file and leaves typed words alone', () => {
+    const garments = [
+      { name: 'Coat', color_name: '블랙', fabric: '울' },
+      { name: 'Tee', color_name: 'Ecru', fabric: 'Cotton 98%, Elastane 2%' },
+    ];
+    const en = buildWardrobeCsvExport(garments, 'en');
+    assert.doesNotMatch(en, /[가-힣]/);
+    assert.match(en, /Ecru,"Cotton 98%, Elastane 2%"/);
+    const ko = buildWardrobeCsvExport(garments, 'ko');
+    assert.match(ko, /블랙,울/);
+  });
+});
+
 describe('WardrobeCareArchiveSheet export error and notice contracts', () => {
   it('saves nothing and offers retry on signed-in export failure, and uses partial-backup messaging', () => {
     const src = readFileSync(
@@ -217,7 +244,7 @@ describe('WardrobeCareArchiveSheet export error and notice contracts', () => {
       'utf8'
     );
     assert.match(src, /formatJsonBackupSuccessMessage/);
-    assert.match(src, /if \(res\?\.backup && !res\?\.offlineQueued\)/);
+    assert.match(src, /if \(res\?\.backup && !res\.offlineQueued && !res\._fromOfflineCache\)/);
     assert.match(src, /setExportError\(msg\);[\s\S]*return;[\s\S]*triggerBrowserDownload/);
     assert.match(src, /role="alert"[\s\S]*data-export-error="true"[\s\S]*data-export-retry-btn="true"/);
     assert.match(src, /data-export-notice="true"/);

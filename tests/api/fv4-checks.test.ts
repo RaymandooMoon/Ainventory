@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import express from 'express';
+import sharp from 'sharp';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fv4-api-'));
 process.env.AINVENTORY_DB_PATH = path.join(tmpDir, 'fv4-api.db');
@@ -192,6 +193,29 @@ async function runQcMiddleware(
   });
   return { result: res.locals.vtonResult || {}, err: capturedErr };
 }
+
+test('a JPEG or WebP that stops early is no usable picture, whole ones and ones with trailing bytes are', async () => {
+  const noise = Buffer.alloc(96 * 96 * 3);
+  for (let i = 0; i < noise.length; i += 1) noise[i] = (i * 7919) % 251;
+  const picture = () => sharp(noise, { raw: { width: 96, height: 96, channels: 3 } });
+  const samples: Array<[string, Buffer]> = [
+    ['image/jpeg', await picture().jpeg().toBuffer()],
+    ['image/jpeg', await picture().jpeg({ progressive: true }).toBuffer()],
+    ['image/webp', await picture().webp().toBuffer()],
+    ['image/webp', await picture().webp({ lossless: true }).toBuffer()],
+    ['image/webp', await picture().ensureAlpha(0.5).webp().toBuffer()],
+  ];
+  const inspect = (mime: string, bytes: Buffer) =>
+    inspectUsablePicture({ compositeImageUrl: `data:${mime};base64,${bytes.toString('base64')}` });
+  for (const [mime, bytes] of samples) {
+    assert.equal(inspect(mime, bytes).ok, true);
+    assert.equal(inspect(mime, Buffer.concat([bytes, Buffer.alloc(64)])).ok, true);
+    assert.deepEqual(inspect(mime, bytes.subarray(0, Math.floor(bytes.length / 2))), {
+      ok: false,
+      reason: 'invalid_image_payload',
+    });
+  }
+});
 
 test('FV4 #1: /jobs and enqueueVtonJob treat 32x32 and corrupt PNG as no picture, refund once, and invalidate cache', async () => {
   const validPng = makeStudioPersonPngDataUrl(128, 128);

@@ -37,8 +37,8 @@ export const DEFAULT_MAX_QC_ATTEMPTS = 3;
 export const QC_FRONT_ONLY_NOTIFICATION_POPUP = Object.freeze({
   code: 'QC_FRONT_ONLY_FALLBACK',
   durationMs: 3000,
-  messageKo: '일시적인 통신 오류로 정면 모습만 표시됩니다.',
-  messageEn: 'Due to a temporary connection issue, only the front view is shown.',
+  messageKo: '다른 각도를 만들지 못해 정면 모습만 보여드려요.',
+  messageEn: 'The other angles could not be made, so only the front view is shown.',
 });
 
 const QC_SOFT_FAILURE_NOTIFICATION_POPUP = Object.freeze({
@@ -328,10 +328,26 @@ function parseJpegDimensions(buffer) {
   return null;
 }
 
+const JPEG_END_SEARCH_BYTES = 1024;
+const JPEG_END_MARKER = Buffer.from([0xff, 0xd9]);
+
+function hasJpegEnd(buffer) {
+  return buffer
+    .subarray(Math.max(0, buffer.length - JPEG_END_SEARCH_BYTES))
+    .includes(JPEG_END_MARKER);
+}
+
+/**
+ * Null when the header can't be read, or when a JPEG or WebP stops before its end: its header
+ * still reads fine then. Bytes after the end (padding, metadata) are allowed.
+ */
 function parseRasterHeaderDimensions(mimeType, buffer) {
   if (mimeType === 'image/png') return parsePngHeaderDimensions(buffer);
-  if (mimeType === 'image/webp') return parseWebpHeaderDimensions(buffer);
-  return parseJpegDimensions(buffer);
+  if (mimeType === 'image/webp') {
+    const dims = parseWebpHeaderDimensions(buffer);
+    return dims && buffer.readUInt32LE(4) + 8 <= buffer.length ? dims : null;
+  }
+  return hasJpegEnd(buffer) ? parseJpegDimensions(buffer) : null;
 }
 
 function cropRgbaRect(src, srcW, sx, sy, cw, ch) {

@@ -163,20 +163,24 @@ export function sanitizeStoreOrChannel(raw) {
 /** @param {unknown} rawReceipt */
 function pickReceiptFields(rawReceipt) {
   const r = asObj(rawReceipt);
-  if (!r) return { month: null, priceKrw: null, marked: false };
+  if (!r) return { month: null, priceKrw: null, verified: false, unverified: false };
   return {
     month: normalizeYearMonth(r.purchaseDate ?? r.purchase_date ?? r.date),
     priceKrw: parseSafePriceKrw(
       r.totalAmountKrw ?? r.total_amount_krw ?? r.pricePaid ?? r.price_paid ?? r.amountKrw ?? r.amount_krw ?? r.amount ?? r.price
     ),
-    marked: Boolean(
-      r.proofType === 'receipt' ||
-      r.proof_type === 'receipt' ||
-      r.hasReceipt === true ||
-      r.has_receipt === true ||
+    verified: Boolean(
       r.verified === true ||
-      String(r.receiptImageUrl || r.receipt_image_url || r.verifiedAt || r.verified_at || '').trim()
+      r.receiptVerified === true ||
+      r.receiptCheck === 'checked' ||
+      String(r.verifiedAt || r.verified_at || '').trim()
     ),
+    unverified:
+      r.verified === false ||
+      r.receiptVerified === false ||
+      r.receiptCheck === 'not_checked' ||
+      r.inspectionMode === 'magic_bytes_only' ||
+      r.inspectionMode === 'consent_missing',
   };
 }
 
@@ -186,21 +190,21 @@ export function whitelistPurchaseProof(garment, receiptOverride = null) {
   const g = asObj(garment) || {};
   let rMonth = null;
   let rPrice = null;
-  let rMarked = false;
+  let rVerified = false;
+  let rUnverified = false;
 
   for (const src of [receiptOverride, g.receipt, g.receipt_meta, g.receipt_meta_json]) {
     const p = pickReceiptFields(src);
     if (!rMonth && p.month) rMonth = p.month;
     if (rPrice === null && p.priceKrw !== null) rPrice = p.priceKrw;
-    if (p.marked) rMarked = true;
+    if (p.verified) rVerified = true;
+    if (p.unverified) rUnverified = true;
   }
 
-  const hasReceipt = Boolean(
-    rMarked ||
-    String(g.ownership_proof_method || '').trim().toLowerCase() === 'receipt' ||
-    String(g.receipt_image_url || '').trim() ||
-    String(g.receipt_verified_at || '').trim()
-  );
+  // The listing speaks to a buyer, so a stored picture alone is no receipt. Older rows can carry
+  // a verified time although their record says that the receipt was never checked.
+  const hasReceipt =
+    !rUnverified && Boolean(rVerified || String(g.receipt_verified_at || '').trim());
   const acq = String(g.acquisition_type || '').trim().toLowerCase();
   const storeChannelKey = Object.prototype.hasOwnProperty.call(ACQ_CHANNEL, acq) ? ACQ_CHANNEL[acq] : null;
   const purchaseMonth = normalizeYearMonth(g.purchase_date) || rMonth || null;

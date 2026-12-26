@@ -285,7 +285,7 @@ function ItemDetailContent({
   const initialCategory = String(garment.category ?? '').trim();
   const [savedCategory, setSavedCategory] = useState(initialCategory);
   const initialCategoryLower = savedCategory.toLowerCase();
-  /** @type {Array<{ key: string; label: string; defaultSubcategory: string }>} */
+  /** @type {Array<{ key: string; label: string; labelKo?: string; defaultSubcategory: string }>} */
   const categoryOptions = [
     ...WARDROBE_CATEGORY_OPTIONS,
     { key: 'dress', label: tx(lang, '원피스', 'Dress'), defaultSubcategory: 'dress' },
@@ -1956,7 +1956,7 @@ function ItemDetailContent({
               id="detail-brand-input"
               type="text"
               className="hig-native-input"
-              placeholder="Brand"
+              placeholder={tx(lang, '브랜드', 'Brand')}
               value={brand}
               onChange={(e) => setBrand(e.target.value)}
               disabled={isFieldLocked('brand')}
@@ -1967,7 +1967,7 @@ function ItemDetailContent({
 
         <div className="hig-field-group">
           <label className="hig-field-label">{tx(lang, '카테고리', 'Category')}</label>
-          <div className="hig-pill-row" role="radiogroup" aria-label="Item Category">
+          <div className="hig-pill-row" role="radiogroup" aria-label={tx(lang, '카테고리', 'Item Category')}>
             {categoryOptions.map((opt) => {
               const active =
                 String(category || '').trim().toLowerCase() === opt.key.toLowerCase();
@@ -1990,7 +1990,7 @@ function ItemDetailContent({
                     }
                   }}
                 >
-                  {opt.label}
+                  {tx(lang, opt.labelKo || opt.label, opt.label)}
                 </button>
               );
             })}
@@ -2117,7 +2117,7 @@ function ItemDetailContent({
               </button>
             </div>
             {hasStrap && (
-              <div className="hig-pill-row" role="radiogroup" aria-label="Bag Carry Style">
+              <div className="hig-pill-row" role="radiogroup" aria-label={tx(lang, '가방 드는 방법', 'Bag Carry Style')}>
                 {Object.values(BAG_CARRY_STYLES)
                   .filter((s) => s.hasStrap)
                   .map((styleOpt) => {
@@ -2204,7 +2204,7 @@ function ItemDetailContent({
               id="detail-code-input"
               type="text"
               className="hig-native-input tabular-nums"
-              placeholder="SKU / Code"
+              placeholder={tx(lang, '예: AB-1234', 'SKU / Code')}
               value={productCode}
               disabled={isFieldLocked('product_code')}
               onChange={(e) => setProductCode(e.target.value)}

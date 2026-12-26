@@ -1,6 +1,7 @@
 import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
 import { costPerWear } from '../shared/costPerWear.js';
 import { englishGarmentName } from '../utils/i18n.ts';
+import { formatResaleColorLabel, formatResaleFabricLabel } from '../utils/resaleListingKit.ts';
 
 export type FabricCareKey =
   | 'wool'
@@ -222,6 +223,15 @@ function csvEscapeCell(raw: unknown): string {
   return s;
 }
 
+/** What the member typed in English stays word for word. */
+function englishIfKorean(
+  raw: string | null | undefined,
+  translate: (value: string, lang: 'en') => string
+): string {
+  const value = String(raw ?? '').trim();
+  return /[가-힣]/.test(value) ? translate(value, 'en') : value;
+}
+
 /**
  * Generates an Excel-compatible UTF-8 BOM RFC-4180 CSV export of the user's wardrobe.
  */
@@ -246,8 +256,8 @@ export function buildWardrobeCsvExport(
         g.category || '',
         g.subcategory || '',
         g.brand || '',
-        g.color_name || '',
-        g.fabric || '',
+        isEn ? englishIfKorean(g.color_name, formatResaleColorLabel) : g.color_name || '',
+        isEn ? englishIfKorean(g.fabric, formatResaleFabricLabel) : g.fabric || '',
         price,
         wears,
         cpw ?? '',
@@ -319,6 +329,15 @@ export interface JsonBackupMessageResult {
   isPartial: boolean;
 }
 
+const NOT_INCLUDED_LABELS: Record<string, { ko: string; en: string }> = {
+  sharedClosetOutfits: { ko: '공유 옷장의 코디', en: 'outfits of shared closets' },
+  sharedClosetWearLogs: { ko: '공유 옷장의 착용 기록', en: 'wear logs of shared closets' },
+  sharedClosetPackingLists: {
+    ko: '공유 옷장의 짐 목록',
+    en: 'packing lists of shared closets',
+  },
+};
+
 /**
  * Picks the backup completion notice based on whether the file is a sample snapshot
  * or whether the server omitted any records.
@@ -344,7 +363,13 @@ export function formatJsonBackupSuccessMessage(
       : null;
   const rawNotIncluded = summary?.notIncluded;
   const notIncludedItems = Array.isArray(rawNotIncluded)
-    ? rawNotIncluded.map((item) => String(item ?? '').trim()).filter(Boolean)
+    ? rawNotIncluded
+        .map((item) => String(item ?? '').trim())
+        .filter(Boolean)
+        .map((item) => {
+          const label = NOT_INCLUDED_LABELS[item];
+          return label ? (isEn ? label.en : label.ko) : item;
+        })
     : typeof rawNotIncluded === 'string' && rawNotIncluded.trim()
       ? [rawNotIncluded.trim()]
       : [];
