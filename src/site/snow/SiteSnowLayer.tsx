@@ -18,6 +18,7 @@ import type { SiteLang, SiteTheme } from '../siteContent.ts';
 import type { SnowCapElement, SnowSceneController } from './snowScene.js';
 import { snowWaitReason } from './snowStart.ts';
 import { startSnowUpgrade } from './snowUpgrade.ts';
+import { createSnowmanStills } from './snowmanStills.ts';
 import './siteSnow.css';
 
 declare global {
@@ -148,6 +149,7 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
     const ctas = root.querySelectorAll<HTMLElement>('.site-hero-cta');
     for (let i = 0; i < ctas.length; i += 1) {
       const el = ctas[i];
+      if (el.dataset.irOpen === 'true') continue;
       if (isElementVisible(el)) caps.push({ el, kind: 'pill' });
     }
 
@@ -300,6 +302,9 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
     };
 
     const onMutations = (records: MutationRecord[]) => {
+      if (records.some((record) => record.attributeName === 'data-ir-open')) {
+        scheduleMeasure();
+      }
       for (let i = 0; i < records.length; i += 1) {
         const rec = records[i];
         if (isSnowNode(rec.target)) continue;
@@ -334,15 +339,27 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['class', 'hidden', 'aria-hidden', 'aria-modal', 'role'],
+        attributeFilter: ['class', 'hidden', 'aria-hidden', 'aria-modal', 'role', 'data-ir-open'],
       });
     }
+    // The attribute covers reduced motion. Recheck the final width after an animated close.
+    const onTransitionEnd = (event: TransitionEvent) => {
+      if (
+        event.propertyName === 'width' &&
+        event.target instanceof HTMLElement &&
+        event.target.dataset.irOpen === 'false'
+      ) {
+        scheduleMeasure();
+      }
+    };
+    document.addEventListener('transitionend', onTransitionEnd);
     return () => {
       disposed = true;
       if (throttleTimer !== null) clearTimeout(throttleTimer);
       mo?.disconnect();
+      document.removeEventListener('transitionend', onTransitionEnd);
     };
-  }, [activeStage]);
+  }, [activeStage, scheduleMeasure]);
 
   // Capture-phase press listener for non-dock cap elements without an in-flight marble strike.
   useEffect(() => {
@@ -429,6 +446,10 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
       if (disposed) return;
       let ctrl: SnowSceneController | null = null;
       try {
+        // Ask for the pictures together with the code that draws them.
+        const stills = createSnowmanStills();
+        stills.get(themeRef.current, 'adult');
+        if (!reducedMotionRef.current) stills.get(themeRef.current, 'grow');
         const sceneMod = await importSceneChunk(() => import('./snowScene.js')).catch(() => null);
         if (disposed) return;
         if (!sceneMod) return fail('chunk failed');
@@ -452,6 +473,7 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
           theme: themeRef.current,
           level: levelRef.current,
           showFlakes: activeStageRef.current === 'hero',
+          stills,
           onFirstFrame: () => {
             if (!ctrl || disposed) return;
             startLog.mark('snow2D');

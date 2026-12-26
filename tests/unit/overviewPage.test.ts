@@ -10,19 +10,23 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 describe('Public /overview/ one-page overview', () => {
   it('links the hero pill in the same tab and tags each Blueprint helper as AI', () => {
     const app = read('src/site/AinvtrySiteApp.tsx');
-    const link = app.match(/<a\s[^>]*data-testid="site-hero-overview-link"[\s\S]*?<\/a>/)?.[0];
+    assert.ok(app.includes('<HeroIrMenu'));
+    const menu = read('src/site/hud/HeroIrMenu.tsx');
+    const link = menu.match(/<a\s[^>]*data-testid="site-hero-overview-link"[\s\S]*?<\/a>/)?.[0];
     assert.ok(link?.includes('href={`/overview/?lang=${lang}&theme=${theme}`}'));
     assert.doesNotMatch(link ?? '', /\starget=|window\.open/);
     assert.ok(app.includes('{copy.hero.heroTech}'));
+    // centred by its transform: the rule that stops hover movement must leave it alone
+    const landing = read('src/site/styles/landing.css');
+    assert.match(landing, /\.site-hero-cta:not\(\.site-hero-ir\):is\(:hover, :active\) \{\s*transform: none;/);
+    assert.doesNotMatch(landing, /\.site-hero-cta:is\(:hover, :active\) \{\s*transform: none;/);
+    // the marble rests below the last line that shows, the motion switch included
+    assert.ok(read('src/site/SiteMarbleHero.tsx').includes("restBelowSelector: '.site-hero-inception-label, .site-hero-motion-strip'"));
     const hud = read('src/site/hud/SpecsAboutHud.tsx');
-    assert.doesNotMatch(hud, /aiTeam|hud-ai-tag/);
-    const architecture = read('src/site/hud/StudioArchitectureHud.tsx');
-    const blueprint = architecture.split("interaction.architectureSubtab === 'blueprint'")[1]
-      .split("interaction.architectureSubtab === 'metrics'")[0];
-    assert.ok(blueprint.includes('{vision.aiTeamTitle}'));
-    assert.ok(blueprint.includes('{vision.aiTeamNote}'));
-    assert.ok(blueprint.includes('{member.line}'));
-    assert.match(blueprint, /vision\.aiTeam\.map[\s\S]*?\{member.name\}.*>AI</);
+    // the status line stands alone: no list of helpers explains its α anywhere
+    for (const file of ['src/site/hud/SpecsAboutHud.tsx', 'src/site/hud/StudioArchitectureHud.tsx', 'src/data/content.ts']) {
+      assert.doesNotMatch(read(file), /aiTeam|hud-ai-tag|>AI<\/span>/);
+    }
     assert.ok(hud.includes('{vision.founderStatus}'));
   });
 
@@ -50,21 +54,12 @@ describe('Public /overview/ one-page overview', () => {
       assert.ok(team.includes(vision.founderBio));
       assert.ok(team.includes(vision.founderStatus));
       assert.equal(vision.founderStatus, lang === 'en'
-        ? 'Solo founder + α (AI team), preparing to incorporate'
-        : '1인 창업 + α(AI 팀), 법인 설립 준비 중');
-      const tech = html.split(`id="${lang}-tech"`)[1].split('</section>')[0];
-      assert.ok(tech.includes(`id="${lang}-arch"`));
-      assert.doesNotMatch(team, /ai-team|>AI<\/span>/);
-      for (const text of [vision.aiTeamTitle, vision.aiTeamNote, ...vision.aiTeam.map(m => m.line)]) {
-        assert.ok(!team.includes(text));
-      }
-      assert.ok(tech.includes(vision.aiTeamTitle));
-      assert.ok(tech.includes(vision.aiTeamNote));
-      assert.equal(vision.aiTeam.length, 4);
-      const entries = [...tech.matchAll(/<li><strong>([^<]+)<\/strong> <span class="[^"]+">AI<\/span> (.*?)<\/li>/g)];
-      assert.deepEqual(entries.map(([, name, line]) => ({ name, line })), vision.aiTeam);
+        ? 'Solo developer + α (AI team), preparing to incorporate'
+        : '1인 개발 + α(AI 팀), 법인 설립 준비 중');
+      assert.ok(html.split(`id="${lang}-tech"`)[1].split('</section>')[0].includes(`id="${lang}-arch"`));
     }
 
+    assert.doesNotMatch(html, /ai-team|>AI<\/span>/);
     assert.ok(!html.includes('/mnt/'), 'overview page must not contain /mnt/');
     assert.ok(!html.includes('docs/'), 'overview page must not contain docs/');
     assert.doesNotMatch(html, /passcode/i, 'overview page must not contain passcode');

@@ -1248,9 +1248,15 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
 
     await historyBtn.click();
     await expect(historyPopover).toBeVisible();
-    await studioCanvas
-      .locator('[data-vton-popover-backdrop="true"]')
-      .click({ position: { x: 24, y: 120 } });
+    // Outside = halfway between the stage's top edge and the popover, whatever the stage height is.
+    const popoverBackdrop = studioCanvas.locator('[data-vton-popover-backdrop="true"]');
+    const [backdropBox, popoverBox] = await Promise.all([
+      popoverBackdrop.boundingBox(),
+      historyPopover.boundingBox(),
+    ]);
+    const roomAbove = (popoverBox?.y ?? 0) - (backdropBox?.y ?? 0);
+    expect(roomAbove, 'room to tap outside above the popover').toBeGreaterThanOrEqual(44);
+    await popoverBackdrop.click({ position: { x: 24, y: Math.floor(roomAbove / 2) } });
     await expect(historyPopover).toHaveCount(0);
 
     await historyBtn.click();

@@ -79,6 +79,46 @@ describe('[UPM-STUDIO-04][UPM-CAL-02] Wave C API: Server-authoritative economy l
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
+  it('accepts the very first free draw of a member whose record does not exist yet, once', async () => {
+    const member = await registerMember('wavec-first-draw@example.com', 'FirstDraw');
+    const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${member.token}` };
+    const seen = (await (await fetch(`${baseUrl}/api/user/economy`, { headers })).json()) as {
+      state: { synced: boolean; version: number };
+    };
+    assert.equal(seen.state.synced, false);
+    const today = new Date().toISOString().slice(0, 10);
+    const draw = (txId: string, baseVersion: number) =>
+      fetch(`${baseUrl}/api/user/economy/tx`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          txId,
+          txType: 'gacha_draw',
+          usedFreeDraw: true,
+          eventDate: today,
+          baseVersion,
+          ownedBackgroundIds: ['c_atelier_plaster', 'c_gallery_white'],
+          ownedCounts: { c_atelier_plaster: 1 },
+          guaranteedPrisms: { B: 0, A: 0, S: 0 },
+        }),
+      });
+    const first = await draw('gacha_draw:first', 0);
+    const firstBody = (await first.json()) as { ok: boolean; state: { version: number; iBalance: number } };
+    assert.equal(first.status, 200, JSON.stringify(firstBody));
+    assert.equal(firstBody.ok, true);
+    assert.equal(firstBody.state.iBalance, 0);
+    assert.ok(firstBody.state.version > 0);
+    // Version 0 is good for the draw that made the record, not for a later one.
+    const again = await draw('gacha_draw:second', 0);
+    assert.equal(again.status, 409);
+
+    // Two first draws at the same moment: one makes the record, the other is refused.
+    const pair = await registerMember('wavec-first-pair@example.com', 'FirstPair');
+    headers.Authorization = `Bearer ${pair.token}`;
+    const both = await Promise.all([draw('gacha_draw:left', 0), draw('gacha_draw:right', 0)]);
+    assert.deepEqual(both.map((res) => res.status).sort(), [200, 409]);
+  });
+
   it('losslessly migrates pre-ledger version=0 users, blocks stale Device B balance resurrection, and handles concurrent Day 7 single payout', async () => {
     const member = await registerMember('wavec-legacy@example.com', 'LegacyUser');
     const todayUtc = new Date().toISOString().slice(0, 10);

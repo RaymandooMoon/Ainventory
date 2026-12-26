@@ -871,4 +871,587 @@ describe('[UPM-AI-02] Wave 4 Track 4A — Remote MCP A2UI 1.0, Security Hardenin
     assert.ok(startJs.includes('checkRateLimit: checkDistributedRateLimit'));
     assert.ok(startJs.includes('-32700'));
   });
+
+  it('restricts closet:style-only tokens to id/name/category/color (and similarity) with no photos, prices, wear counts, or GCS signing', async () => {
+    const styleOnlyUser = await registerUserAndMintMcpToken('wave4-style-min@example.com', 'closet:style');
+    const db = dbMod.default;
+    const seedItems = [
+      {
+        name: 'Black Cashmere Coat One',
+        category: 'outer',
+        subcategory: 'coat',
+        brand: 'PrivateLabelOne',
+        color_name: '블랙',
+        color_hex: '#1C1C1E',
+        price: 1200000,
+        wear_count: 1,
+        image_url: '/uploads/style-coat-1.webp',
+      },
+      {
+        name: 'Black Cashmere Coat Two',
+        category: 'outer',
+        subcategory: 'coat',
+        brand: 'PrivateLabelTwo',
+        color_name: '블랙',
+        color_hex: '#1D1D1F',
+        price: 980000,
+        wear_count: 0,
+        image_url: '/uploads/style-coat-2.webp',
+      },
+      {
+        name: 'Ivory Oxford Shirt',
+        category: 'top',
+        subcategory: 'shirt',
+        brand: 'PrivateTopBrand',
+        color_name: '아이보리',
+        color_hex: '#F4F1EA',
+        price: 200000,
+        wear_count: 5,
+        image_url: '/uploads/style-top-3.webp',
+      },
+      {
+        name: 'Charcoal Wool Slacks',
+        category: 'bottom',
+        subcategory: 'slacks',
+        brand: 'PrivateBottomBrand',
+        color_name: '차콜',
+        color_hex: '#36383B',
+        price: 300000,
+        wear_count: 7,
+        image_url: '/uploads/style-bottom-4.webp',
+      },
+      {
+        name: 'Black Leather Derby',
+        category: 'shoes',
+        subcategory: 'derby',
+        brand: 'PrivateShoeBrand',
+        color_name: '블랙',
+        color_hex: '#161618',
+        price: 450000,
+        wear_count: 3,
+        image_url: '/uploads/style-shoes-5.webp',
+      },
+    ];
+    let coat1Id = 0;
+    for (const item of seedItems) {
+      const inserted = await db
+        .prepare(
+          `INSERT INTO garments (
+            closet_owner, name, category, subcategory, brand, color_name, color_hex,
+            fabric, seasons, min_temp, max_temp, water_resistant, formality,
+            price, wear_count, status, possession_verified, image_url,
+            purchase_date, purchase_store
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'wool', '["봄","가을","겨울"]', 2, 22, 1, 'smart', ?, ?, 'active', 1, ?, '2026-01-15', 'Private Boutique')`
+        )
+        .run(
+          styleOnlyUser.user.defaultCloset,
+          item.name,
+          item.category,
+          item.subcategory,
+          item.brand,
+          item.color_name,
+          item.color_hex,
+          item.price,
+          item.wear_count,
+          item.image_url
+        );
+      if (item.name === 'Black Cashmere Coat One') {
+        coat1Id = Number(inserted.lastInsertRowid);
+      }
+    }
+
+    // Mint a second token with both scopes for the same member to verify full output is preserved.
+    const redirectUri = 'https://claude.ai/api/mcp/auth_callback';
+    const dcrRes = await fetch(`${baseUrl}/oauth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'Wave4 Both Scopes Client',
+        redirect_uris: [redirectUri],
+        scope: 'closet:read closet:style',
+      }),
+    });
+    assert.equal(dcrRes.status, 201);
+    const { client_id: bothClientId } = (await dcrRes.json()) as { client_id: string };
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+    const authzRes = await fetch(
+      `${baseUrl}/oauth/authorize?response_type=code&client_id=${encodeURIComponent(bothClientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=${encodeURIComponent('closet:read closet:style')}&code_challenge=${challenge}&code_challenge_method=S256`,
+      { redirect: 'manual' }
+    );
+    const reqId = new URL(authzRes.headers.get('location') || '').searchParams.get('mcp_oauth_req') || '';
+    const approveRes = await fetch(`${baseUrl}/api/ai/mcp/authorize`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${styleOnlyUser.userToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ consentRequestId: reqId }),
+    });
+    const { code } = (await approveRes.json()) as { code: string };
+    const tokenRes = await fetch(`${baseUrl}/oauth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        client_id: bothClientId,
+        code,
+        redirect_uri: redirectUri,
+        code_verifier: verifier,
+      }),
+    });
+    const bothToken = ((await tokenRes.json()) as { access_token: string }).access_token;
+
+    // closet:style-only get_outfit_recommendation (text JSON + A2UI createSurface & updateDataModel)
+    signedCalls.length = 0;
+    const outfitStyleRes = await mcpRpc(styleOnlyUser.mcpToken, 21, 'tools/call', {
+      name: 'get_outfit_recommendation',
+      arguments: { occasion: 'office', tempC: 12 },
+    });
+    assert.equal(outfitStyleRes.status, 200);
+    assert.equal(signedCalls.length, 0);
+    const outfitStyleContent = (outfitStyleRes.body.result?.content as Array<Record<string, unknown>>) || [];
+    const outfitStyleJson = JSON.parse(String(outfitStyleContent[0]?.text || '{}')) as {
+      pieces: Array<Record<string, unknown>>;
+    };
+    assert.ok(outfitStyleJson.pieces.length >= 3);
+    for (const piece of outfitStyleJson.pieces) {
+      assert.deepEqual(Object.keys(piece).sort(), ['category', 'color', 'id', 'name']);
+    }
+    const outfitStyleA2ui = assertValidA2uiEmbeddedResource(
+      outfitStyleContent[1] as never,
+      'a2ui://atelier/outfit-card'
+    );
+    const createMsg = outfitStyleA2ui.messages[0] as {
+      createSurface: { dataModel: { outfit: { garments: Array<Record<string, unknown>> } } };
+    };
+    const updateMsg = outfitStyleA2ui.messages[1] as {
+      updateDataModel: { value: Array<Record<string, unknown>> };
+    };
+    assert.ok(createMsg.createSurface.dataModel.outfit.garments.length >= 3);
+    for (const g of createMsg.createSurface.dataModel.outfit.garments) {
+      assert.deepEqual(Object.keys(g).sort(), ['category', 'color', 'id', 'name']);
+    }
+    for (const g of updateMsg.updateDataModel.value) {
+      assert.deepEqual(Object.keys(g).sort(), ['category', 'color', 'id', 'name']);
+    }
+
+    // closet:style-only check_duplicate_candidate (similarItems, pairingOutfits, summary wear-count scrub)
+    const dupStyleRes = await mcpRpc(styleOnlyUser.mcpToken, 22, 'tools/call', {
+      name: 'check_duplicate_candidate',
+      arguments: {
+        name: 'Black Cashmere Coat',
+        category: 'outer',
+        subcategory: 'coat',
+        color_name: '블랙',
+        price: 1000000,
+      },
+    });
+    assert.equal(dupStyleRes.status, 200);
+    assert.equal(signedCalls.length, 0);
+    const dupStyleContent = (dupStyleRes.body.result?.content as Array<Record<string, unknown>>) || [];
+    const dupStyleJson = JSON.parse(String(dupStyleContent[0]?.text || '{}')) as {
+      summary: string;
+      similarItems: Array<Record<string, unknown>>;
+      pairingOutfits: Array<{ existingItems: Array<Record<string, unknown>> }>;
+    };
+    assert.ok(dupStyleJson.similarItems.length >= 2);
+    assert.ok(dupStyleJson.pairingOutfits.length >= 1 && dupStyleJson.pairingOutfits[0].existingItems.length >= 1);
+    assert.equal(/착용 횟수/.test(dupStyleJson.summary), false);
+    for (const item of dupStyleJson.similarItems) {
+      assert.deepEqual(Object.keys(item).sort(), ['category', 'color', 'id', 'name', 'similarity']);
+    }
+    for (const pairing of dupStyleJson.pairingOutfits) {
+      for (const item of pairing.existingItems) {
+        assert.deepEqual(Object.keys(item).sort(), ['category', 'color', 'id', 'name']);
+      }
+    }
+    const dupStyleA2ui = assertValidA2uiEmbeddedResource(
+      dupStyleContent[1] as never,
+      'a2ui://atelier/duplicate-verdict'
+    );
+    assert.equal(/착용 횟수/.test(JSON.stringify(dupStyleA2ui.messages)), false);
+
+    // closet:style-only check_duplicate_candidate non-matching category (closestOtherItems)
+    const noMatchRes = await mcpRpc(styleOnlyUser.mcpToken, 23, 'tools/call', {
+      name: 'check_duplicate_candidate',
+      arguments: {
+        name: 'White Strappy Sandals',
+        category: 'shoes',
+        subcategory: 'sandals',
+        color_name: '화이트',
+        price: 150000,
+      },
+    });
+    assert.equal(noMatchRes.status, 200);
+    assert.equal(signedCalls.length, 0);
+    const noMatchContent = (noMatchRes.body.result?.content as Array<Record<string, unknown>>) || [];
+    const noMatchJson = JSON.parse(String(noMatchContent[0]?.text || '{}')) as {
+      closestOtherItems: Array<Record<string, unknown>>;
+    };
+    assert.ok(noMatchJson.closestOtherItems.length >= 1);
+    for (const item of noMatchJson.closestOtherItems) {
+      assert.deepEqual(Object.keys(item).sort(), ['category', 'color', 'id', 'name', 'similarity']);
+    }
+
+    // Both-scopes token on the same closet keeps existing fields intact.
+    const bothOutfitRes = await mcpRpc(bothToken, 24, 'tools/call', {
+      name: 'get_outfit_recommendation',
+      arguments: { occasion: 'office', tempC: 12 },
+    });
+    const bothOutfitContent = (bothOutfitRes.body.result?.content as Array<Record<string, unknown>>) || [];
+    const bothOutfitJson = JSON.parse(String(bothOutfitContent[0]?.text || '{}')) as {
+      pieces: Array<Record<string, unknown>>;
+    };
+    assert.ok(bothOutfitJson.pieces[0]?.brand);
+    assert.ok(bothOutfitJson.pieces[0]?.grade);
+    assert.ok(String(bothOutfitJson.pieces[0]?.imageUrl || '').startsWith('https://storage.googleapis.com/'));
+    const bothOutfitA2ui = assertValidA2uiEmbeddedResource(
+      bothOutfitContent[1] as never,
+      'a2ui://atelier/outfit-card'
+    );
+    const bothCreateMsg = bothOutfitA2ui.messages[0] as {
+      createSurface: { dataModel: { outfit: { garments: Array<Record<string, unknown>> } } };
+    };
+    assert.ok(bothCreateMsg.createSurface.dataModel.outfit.garments[0]?.price !== undefined);
+    assert.ok(bothCreateMsg.createSurface.dataModel.outfit.garments[0]?.wear_count !== undefined);
+    assert.ok(String(bothCreateMsg.createSurface.dataModel.outfit.garments[0]?.image_url || '').startsWith('https://storage.googleapis.com/'));
+
+    const bothDupRes = await mcpRpc(bothToken, 25, 'tools/call', {
+      name: 'check_duplicate_candidate',
+      arguments: {
+        name: 'Black Cashmere Coat',
+        category: 'outer',
+        subcategory: 'coat',
+        color_name: '블랙',
+        price: 1000000,
+      },
+    });
+    const bothDupContent = (bothDupRes.body.result?.content as Array<Record<string, unknown>>) || [];
+    const bothDupJson = JSON.parse(String(bothDupContent[0]?.text || '{}')) as {
+      similarItems: Array<Record<string, unknown>>;
+    };
+    const coat1Both = bothDupJson.similarItems.find((i) => i.id === coat1Id);
+    assert.ok(coat1Both);
+    assert.equal(coat1Both.price, 1200000);
+    assert.equal(coat1Both.wearCount, 1);
+    assert.equal(coat1Both.cpw, 1200000);
+    assert.ok(String(coat1Both.imageUrl || '').startsWith('https://storage.googleapis.com/'));
+  });
+
+  it('excludes donated, sold, archived, and wishlist garments across summary, search, stats, outfit fallback, and duplicate checks without mentioning hidden items', async () => {
+    const activeOnlyUser = await registerUserAndMintMcpToken('wave4-active-only@example.com', 'closet:read closet:style');
+    const db = dbMod.default;
+    const rows = [
+      { name: 'Visible Active Shirt', category: 'top', subcategory: 'shirt', status: 'active' },
+      { name: 'Hidden Donated Coat', category: 'outer', subcategory: 'coat', status: 'donated' },
+      { name: 'Hidden Sold Slacks', category: 'bottom', subcategory: 'slacks', status: ' Sold ' },
+      { name: 'Hidden Archived Loafers', category: 'shoes', subcategory: 'loafers', status: 'ARCHIVED' },
+      { name: 'Hidden Wishlist Denim', category: 'bottom', subcategory: 'denim', status: ' Wishlist ' },
+    ];
+    for (const row of rows) {
+      await db
+        .prepare(
+          `INSERT INTO garments (
+            closet_owner, name, category, subcategory, brand, color_name, color_hex,
+            fabric, seasons, min_temp, max_temp, water_resistant, formality,
+            price, wear_count, status, possession_verified, image_url
+          ) VALUES (?, ?, ?, ?, 'BrandX', '블랙', '#1C1C1E', 'cotton', '["봄","가을"]', 5, 25, 0, 'smart', 100000, 0, ?, 1, '/seed/a.webp')`
+        )
+        .run(activeOnlyUser.user.defaultCloset, row.name, row.category, row.subcategory, row.status);
+    }
+
+    const forbiddenTerms = [
+      'Hidden Donated Coat',
+      'Hidden Sold Slacks',
+      'Hidden Archived Loafers',
+      'Hidden Wishlist Denim',
+      'hidden',
+      'excluded',
+      'donated',
+      'sold',
+      'archived',
+      'wishlist',
+    ];
+    const assertNoHiddenMention = (payload: unknown, label: string) => {
+      const lowered = JSON.stringify(payload).toLowerCase();
+      for (const term of forbiddenTerms) {
+        assert.equal(lowered.includes(term.toLowerCase()), false, `${label} must not mention "${term}"`);
+      }
+    };
+
+    const summaryRes = await mcpRpc(activeOnlyUser.mcpToken, 31, 'resources/read', {
+      uri: 'ainventory://closet/summary',
+    });
+    const summaryText = ((summaryRes.body.result?.contents as Array<{ text: string }>) || [])[0]?.text || '{}';
+    const summaryJson = JSON.parse(summaryText) as { totalGarments: number; items: Array<{ name: string }> };
+    assert.equal(summaryJson.totalGarments, 1);
+    assert.deepEqual(summaryJson.items.map((i) => i.name), ['Visible Active Shirt']);
+    assertNoHiddenMention(summaryJson, 'summary');
+
+    const searchRes = await mcpRpc(activeOnlyUser.mcpToken, 32, 'tools/call', {
+      name: 'search_closet',
+      arguments: {},
+    });
+    const searchContent = (searchRes.body.result?.content as Array<Record<string, unknown>>) || [];
+    const searchJson = JSON.parse(String(searchContent[0]?.text || '{}')) as {
+      count: number;
+      items: Array<{ name: string }>;
+    };
+    assert.equal(searchJson.count, 1);
+    assert.deepEqual(searchJson.items.map((i) => i.name), ['Visible Active Shirt']);
+    assertNoHiddenMention(searchContent, 'search_closet');
+
+    const statsRes = await mcpRpc(activeOnlyUser.mcpToken, 33, 'tools/call', {
+      name: 'get_closet_stats',
+      arguments: {},
+    });
+    const statsContent = (statsRes.body.result?.content as Array<Record<string, unknown>>) || [];
+    const statsJson = JSON.parse(String(statsContent[0]?.text || '{}')) as {
+      totalGarments: number;
+      verifiedPhysicalCount: number;
+      sleepingGarmentCount: number;
+    };
+    assert.equal(statsJson.totalGarments, 1);
+    assert.equal(statsJson.verifiedPhysicalCount, 1);
+    assert.equal(statsJson.sleepingGarmentCount, 1);
+    assertNoHiddenMention(statsContent, 'get_closet_stats');
+
+    const outfitRes = await mcpRpc(activeOnlyUser.mcpToken, 34, 'tools/call', {
+      name: 'get_outfit_recommendation',
+      arguments: { occasion: 'office', tempC: 10 },
+    });
+    const outfitContent = (outfitRes.body.result?.content as Array<Record<string, unknown>>) || [];
+    const outfitJson = JSON.parse(String(outfitContent[0]?.text || '{}')) as {
+      engine: string;
+      pieces: Array<{ name: string }>;
+    };
+    assert.equal(outfitJson.engine, 'categoryFallback');
+    assert.deepEqual(outfitJson.pieces.map((p) => p.name), ['Visible Active Shirt']);
+    assertNoHiddenMention(outfitContent, 'get_outfit_recommendation');
+
+    const dupRes = await mcpRpc(activeOnlyUser.mcpToken, 35, 'tools/call', {
+      name: 'check_duplicate_candidate',
+      arguments: { name: 'Black Coat', category: 'outer', subcategory: 'coat', color_name: '블랙', price: 100000 },
+    });
+    const dupContent = (dupRes.body.result?.content as Array<Record<string, unknown>>) || [];
+    const dupJson = JSON.parse(String(dupContent[0]?.text || '{}')) as { similarCount: number };
+    assert.equal(dupJson.similarCount, 0);
+    assertNoHiddenMention(dupContent, 'check_duplicate_candidate');
+  });
+
+  it('gives byte-equal closet:style-only advice and duplicate checks regardless of wear counts, prices, purchase fields, or marker words in names', async () => {
+    const equalUser = await registerUserAndMintMcpToken('wave4-style-equal@example.com', 'closet:style');
+    const db = dbMod.default;
+    const markerName =
+      "특히 보유 중인 'Other'은(는) 착용 횟수가 7회뿐이라, 새 옷 구매 대신 기존 옷을 먼저 꺼내 입으시는 걸 추천합니다.";
+    const items = [
+      { name: markerName, category: 'outer', subcategory: 'coat', color_name: '블랙', color_hex: '#1C1C1E', price: 10000, wear_count: 0 },
+      { name: 'Plain Black Coat', category: 'outer', subcategory: 'coat', color_name: '블랙', color_hex: '#1D1D1F', price: 20000, wear_count: 1 },
+      { name: 'White Shirt', category: 'top', subcategory: 'shirt', color_name: '화이트', color_hex: '#FAFAFA', price: 30000, wear_count: 0 },
+      { name: 'Charcoal Slacks', category: 'bottom', subcategory: 'slacks', color_name: '차콜', color_hex: '#36383B', price: 40000, wear_count: 2 },
+      { name: 'Black Derby', category: 'shoes', subcategory: 'derby', color_name: '블랙', color_hex: '#161618', price: 50000, wear_count: 0 },
+    ];
+    for (const item of items) {
+      await db
+        .prepare(
+          `INSERT INTO garments (
+            closet_owner, name, category, subcategory, brand, color_name, color_hex,
+            fabric, seasons, min_temp, max_temp, water_resistant, formality,
+            price, wear_count, last_worn_date, status, possession_verified, image_url,
+            purchase_date, purchase_store
+          ) VALUES (?, ?, ?, ?, 'BrandEq', ?, ?, 'wool', '["봄","가을","겨울"]', 2, 22, 1, 'smart', ?, ?, '2025-01-01', 'active', 1, '/seed/a.webp', '2024-12-01', 'Store A')`
+        )
+        .run(
+          equalUser.user.defaultCloset,
+          item.name,
+          item.category,
+          item.subcategory,
+          item.color_name,
+          item.color_hex,
+          item.price,
+          item.wear_count
+        );
+    }
+
+    const dupParams = {
+      name: 'check_duplicate_candidate',
+      arguments: {
+        name: 'Black Cashmere Coat',
+        category: 'outer',
+        subcategory: 'coat',
+        color_name: '블랙',
+        price: 1000000,
+      },
+    };
+    const outfitParams = {
+      name: 'get_outfit_recommendation',
+      arguments: { occasion: 'office', tempC: 12 },
+    };
+
+    const dupBefore = JSON.stringify((await mcpRpc(equalUser.mcpToken, 51, 'tools/call', dupParams)).body);
+    const outfitBefore = JSON.stringify((await mcpRpc(equalUser.mcpToken, 52, 'tools/call', outfitParams)).body);
+    assert.equal(dupBefore.includes('0회'), false);
+    assert.equal(dupBefore.includes('1회'), false);
+
+    await db
+      .prepare(
+        `UPDATE garments
+         SET wear_count = 88, price = 9999000, last_worn_date = '2026-12-20',
+             purchase_date = '2026-12-10', purchase_store = 'Store Z'
+         WHERE closet_owner = ?`
+      )
+      .run(equalUser.user.defaultCloset);
+
+    const dupAfter = JSON.stringify((await mcpRpc(equalUser.mcpToken, 51, 'tools/call', dupParams)).body);
+    const outfitAfter = JSON.stringify((await mcpRpc(equalUser.mcpToken, 52, 'tools/call', outfitParams)).body);
+
+    assert.equal(dupAfter, dupBefore);
+    assert.equal(outfitAfter, outfitBefore);
+  });
+
+  it('checks up to 1000 active garments (finding match #130) and flags partial: true above 1000', async () => {
+    const largeClosetUser = await registerUserAndMintMcpToken(
+      'wave4-large-closet@example.com',
+      'closet:read closet:style'
+    );
+    const db = dbMod.default;
+    await db.transaction(async (tx: typeof db) => {
+      const conn = tx || db;
+      const insert = conn.prepare(
+        `INSERT INTO garments (
+          closet_owner, name, category, subcategory, brand, color_name, color_hex,
+          fabric, seasons, min_temp, max_temp, water_resistant, formality,
+          price, wear_count, status, is_favorite, possession_verified, image_url
+        ) VALUES (?, ?, ?, ?, 'BrandL', '블랙', '#1C1C1E', 'cotton', '["봄","가을"]', 2, 24, 0, 'smart', 50000, 1, ?, ?, 0, '/seed/a.webp')`
+      );
+      for (let i = 0; i < 129; i += 1) {
+        await insert.run(largeClosetUser.user.defaultCloset, `Active Shirt ${i}`, 'top', 'shirt', 'active', 1);
+      }
+      // Lowest sort priority (is_favorite = 0) places this outer at row #130, past the old LIMIT 120.
+      await insert.run(largeClosetUser.user.defaultCloset, 'Unique Velvet Trench', 'outer', 'trench', 'active', 0);
+      for (let i = 0; i < 3; i += 1) {
+        await insert.run(largeClosetUser.user.defaultCloset, `Donated Garment ${i}`, 'top', 'shirt', 'donated', 1);
+      }
+    });
+
+    const summaryRes = await mcpRpc(largeClosetUser.mcpToken, 41, 'resources/read', {
+      uri: 'ainventory://closet/summary',
+    });
+    assert.equal(summaryRes.status, 200);
+    const summaryText = ((summaryRes.body.result?.contents as Array<{ text: string }>) || [])[0]?.text || '{}';
+    const summaryJson = JSON.parse(summaryText) as { totalGarments: number; partial?: boolean };
+    assert.equal(summaryJson.totalGarments, 130);
+    assert.equal(summaryJson.partial, undefined);
+
+    const search130Res = await mcpRpc(largeClosetUser.mcpToken, 42, 'tools/call', {
+      name: 'search_closet',
+      arguments: { query: 'Unique Velvet Trench' },
+    });
+    const search130Json = JSON.parse(
+      String(((search130Res.body.result?.content as Array<Record<string, unknown>>) || [])[0]?.text || '{}')
+    ) as { count: number; partial?: boolean; items: Array<{ name: string }> };
+    assert.equal(search130Json.count, 1);
+    assert.equal(search130Json.items[0]?.name, 'Unique Velvet Trench');
+    assert.equal(search130Json.partial, undefined);
+
+    const dup130Res = await mcpRpc(largeClosetUser.mcpToken, 43, 'tools/call', {
+      name: 'check_duplicate_candidate',
+      arguments: { name: 'Black Trench', category: 'outer', subcategory: 'trench', color_name: '블랙', price: 100000 },
+    });
+    const dup130Json = JSON.parse(
+      String(((dup130Res.body.result?.content as Array<Record<string, unknown>>) || [])[0]?.text || '{}')
+    ) as { similarCount: number; partial?: boolean; similarItems: Array<{ name: string }> };
+    assert.equal(dup130Json.similarCount, 1);
+    assert.equal(dup130Json.similarItems[0]?.name, 'Unique Velvet Trench');
+    assert.equal(dup130Json.partial, undefined);
+
+    const outfit130Res = await mcpRpc(largeClosetUser.mcpToken, 44, 'tools/call', {
+      name: 'get_outfit_recommendation',
+      arguments: { occasion: 'office', tempC: 10 },
+    });
+    const outfit130Json = JSON.parse(
+      String(((outfit130Res.body.result?.content as Array<Record<string, unknown>>) || [])[0]?.text || '{}')
+    ) as { partial?: boolean; pieces: Array<{ name: string }> };
+    assert.equal(outfit130Json.pieces.some((p) => p.name === 'Unique Velvet Trench'), true);
+    assert.equal(outfit130Json.partial, undefined);
+
+    const statsRes = await mcpRpc(largeClosetUser.mcpToken, 45, 'tools/call', {
+      name: 'get_closet_stats',
+      arguments: {},
+    });
+    assert.equal(statsRes.status, 200);
+    const statsContent = (statsRes.body.result?.content as Array<Record<string, unknown>>) || [];
+    const statsJson = JSON.parse(String(statsContent[0]?.text || '{}')) as { totalGarments: number; partial?: boolean };
+    assert.equal(statsJson.totalGarments, 130);
+    assert.equal(statsJson.partial, undefined);
+    const statsA2ui = assertValidA2uiEmbeddedResource(statsContent[1] as never, 'a2ui://atelier/closet-stats');
+    const statsSurface = Object.values(statsA2ui.store.surfaces)[0];
+    const metrics = resolveA2uiValue({ '@path': '/metrics' }, statsSurface.dataModel) as Array<{
+      label: string;
+      value: string;
+    }>;
+    assert.equal(metrics.find((m) => m.label === 'Total Garments')?.value, '130');
+
+    // Push total active count to 1001 so the non-favorite trench falls past row #1000.
+    await db.transaction(async (tx: typeof db) => {
+      const conn = tx || db;
+      const insert = conn.prepare(
+        `INSERT INTO garments (
+          closet_owner, name, category, subcategory, brand, color_name, color_hex,
+          fabric, seasons, min_temp, max_temp, water_resistant, formality,
+          price, wear_count, status, is_favorite, possession_verified, image_url
+        ) VALUES (?, ?, 'top', 'shirt', 'BrandL', '블랙', '#1C1C1E', 'cotton', '["봄","가을"]', 2, 24, 0, 'smart', 50000, 1, 'active', 1, 0, '/seed/a.webp')`
+      );
+      for (let i = 0; i < 871; i += 1) {
+        await insert.run(largeClosetUser.user.defaultCloset, `Extra Shirt ${i}`);
+      }
+    });
+
+    const summaryOver = JSON.parse(
+      (((await mcpRpc(largeClosetUser.mcpToken, 46, 'resources/read', { uri: 'ainventory://closet/summary' })).body
+        .result?.contents as Array<{ text: string }>) || [])[0]?.text || '{}'
+    ) as { totalGarments: number; partial?: boolean; partialNote?: string };
+    assert.equal(summaryOver.totalGarments, 1001);
+    assert.equal(summaryOver.partial, true);
+    assert.ok(summaryOver.partialNote?.includes('1000'));
+
+    const searchOver = JSON.parse(
+      String(
+        (((await mcpRpc(largeClosetUser.mcpToken, 47, 'tools/call', { name: 'search_closet', arguments: { query: 'Unique Velvet Trench' } })).body
+          .result?.content as Array<Record<string, unknown>>) || [])[0]?.text || '{}'
+      )
+    ) as { count: number; partial?: boolean; partialNote?: string };
+    assert.equal(searchOver.count, 0);
+    assert.equal(searchOver.partial, true);
+    assert.ok(searchOver.partialNote?.includes('1000'));
+
+    const statsOver = JSON.parse(
+      String(
+        (((await mcpRpc(largeClosetUser.mcpToken, 48, 'tools/call', { name: 'get_closet_stats', arguments: {} })).body
+          .result?.content as Array<Record<string, unknown>>) || [])[0]?.text || '{}'
+      )
+    ) as { totalGarments: number; partial?: boolean; partialNote?: string };
+    assert.equal(statsOver.totalGarments, 1001);
+    assert.equal(statsOver.partial, true);
+    assert.ok(statsOver.partialNote?.includes('1000'));
+
+    const outfitOver = JSON.parse(
+      String(
+        (((await mcpRpc(largeClosetUser.mcpToken, 49, 'tools/call', { name: 'get_outfit_recommendation', arguments: { occasion: 'office', tempC: 10 } })).body
+          .result?.content as Array<Record<string, unknown>>) || [])[0]?.text || '{}'
+      )
+    ) as { partial?: boolean; partialNote?: string };
+    assert.equal(outfitOver.partial, true);
+    assert.ok(outfitOver.partialNote?.includes('1000'));
+
+    const dupOver = JSON.parse(
+      String(
+        (((await mcpRpc(largeClosetUser.mcpToken, 50, 'tools/call', {
+          name: 'check_duplicate_candidate',
+          arguments: { name: 'Black Trench', category: 'outer', subcategory: 'trench', color_name: '블랙', price: 100000 },
+        })).body.result?.content as Array<Record<string, unknown>>) || [])[0]?.text || '{}'
+      )
+    ) as { similarCount: number; partial?: boolean; partialNote?: string };
+    assert.equal(dupOver.similarCount, 0);
+    assert.equal(dupOver.partial, true);
+    assert.ok(dupOver.partialNote?.includes('1000'));
+  });
 });

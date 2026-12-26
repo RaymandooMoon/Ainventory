@@ -14,8 +14,9 @@ import { clean, createHqApproval, getHqApprovalForAgent, listDecidedApprovalsFor
 import { HQ_AGENT_STATUSES, HQ_AGENT_STATUS_NOTE_MAX, HQ_AGENT_STATUS_RESULT_MAX, setHqAgentStatus } from './hqAgentStatus.js';
 import { recordHqUsage } from './hqUsage.js';
 import { hqClientIpKey, resolveHqClientIp } from './hqHttp.js';
+import { evaluateAppearanceChange } from './hqEntitlements.js';
 import { ensureHqSchema } from './hqSchema.js';
-import { HqError, lockHqWorkspace } from './hqWorkspaceService.js';
+import { HqError, lockHqWorkspace, toEntitlements } from './hqWorkspaceService.js';
 
 export const HQ_MCP_PROTOCOL_VERSION = '2025-06-18';
 /** Versions this JSON-only tools subset can answer (newest first); 2025-03-26 clients ignore structuredContent. */
@@ -105,10 +106,14 @@ async function chooseAppearance(db, agent, args, now = new Date(), { auditActor 
   if (!reason) throw new HqError('APPEARANCE_REASON_REQUIRED', 400);
   await ensureHqSchema(db);
   await db.transaction(async (tx) => {
-    await lockHqWorkspace(tx, agent.workspaceId);
+    const entRow = await lockHqWorkspace(tx, agent.workspaceId);
     const lock = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
-    const known = await tx.prepare(`SELECT id FROM hq_agents WHERE id = ? AND workspace_id = ?${lock}`).get(agent.agentId, agent.workspaceId);
+    const known = await tx
+      .prepare(`SELECT id, appearance_json FROM hq_agents WHERE id = ? AND workspace_id = ?${lock}`)
+      .get(agent.agentId, agent.workspaceId);
     if (!known) throw new HqError('HQ_AGENT_NOT_FOUND', 404);
+    const change = evaluateAppearanceChange(toEntitlements(entRow), { hasAppearance: Boolean(known.appearance_json) });
+    if (!change.allowed) throw new HqError('HQ_APPEARANCE_LOCKED', 403);
     await tx
       .prepare('UPDATE hq_agents SET appearance_proposal_json = ?, appearance_proposal_reason = ? WHERE id = ? AND workspace_id = ?')
       .run(JSON.stringify(verdict.appearance), reason, agent.agentId, agent.workspaceId);

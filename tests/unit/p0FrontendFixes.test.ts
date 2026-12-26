@@ -401,10 +401,15 @@ it('requests silent permission checks for batch vision analysis', () => {
 
 it('checks profile and outfit permissions before committing changes', () => {
   const avatar = readText('src/components/SkinToneAnalysisModal.jsx');
-  const commit = avatar.slice(avatar.indexOf('const commitAvatarStudioChanges'));
+  const commitStart = avatar.indexOf('const commitAvatarStudioChanges');
+  assert.ok(commitStart >= 0, 'Expected commitAvatarStudioChanges in SkinToneAnalysisModal.jsx');
+  const commit = avatar.slice(commitStart);
+  const bodyStart = commit.indexOf('{');
+  const stopIdx = commit.indexOf('if (savingProfile');
+  assert.ok(bodyStart >= 0 && stopIdx > bodyStart, 'Expected savingProfile guard in commitAvatarStudioChanges');
   for (const missing of ['btn:profile:edit', 'profile:write', null]) {
     const canProceed = vm.runInNewContext(
-      '(function () {' + commit.slice(commit.indexOf('{') + 1, commit.indexOf('if (savingProfile)')) + 'return true; })()',
+      '(function () {' + commit.slice(bodyStart + 1, stopIdx) + 'return true; })()',
       {
         isSignedAccount: true, user: {}, isSiteDemoUser: () => false,
         guardUserPermission: (_: unknown, key: string) => key !== missing,

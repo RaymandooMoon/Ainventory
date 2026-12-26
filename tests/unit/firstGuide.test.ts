@@ -535,7 +535,7 @@ test('both ko and en copy exist for every step, variant, and sample label', () =
   });
   assert.ok(lookOtherTab);
   assert.equal(lookOtherTab.progressLabel, '1/3');
-  assert.equal(lookOtherTab.message.ko, '마음에 드는 코디를 입혀 보세요');
+  assert.equal(lookOtherTab.message.ko, '코디를 입혀 보세요');
   assert.equal(lookOtherTab.message.en, 'Try a look you like');
   assert.ok(lookOtherTab.cta.ko.length > 0);
   assert.ok(lookOtherTab.cta.en.length > 0);

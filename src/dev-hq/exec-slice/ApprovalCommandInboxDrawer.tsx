@@ -1,4 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  clearConfirmCloseTimer,
+  scheduleConfirmCloseTimer,
+  shouldCloseConfirmItem,
+  type TimerApi,
+} from './confirmModalTimer.ts';
 import { BOARD_ACTIVITY_COPY } from '../devHqCopy.ts';
 import type { QueuedCommandItem } from './OfficeIntegrationsDrawer.tsx';
 import { SourceMark } from './SourcedCount.tsx';
@@ -93,6 +99,18 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
     message: string;
     manualUrl?: string | null;
   } | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const confirmIdRef = useRef<string | null>(null);
+  const timerApi: TimerApi = {
+    setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+    clearTimeout: (id) => window.clearTimeout(id),
+  };
+
+  useEffect(() => {
+    confirmIdRef.current = confirmItem?.id ?? null;
+  }, [confirmItem]);
+
+  useEffect(() => () => clearConfirmCloseTimer(closeTimerRef, timerApi), []);
 
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
   const historyApprovals = approvals.filter((a) => a.status !== 'pending').slice(0, 6);
@@ -108,8 +126,17 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
   const confirmLocked = Boolean(confirmItem && !confirmItem.isSimulated && officeStateRead !== 'read');
 
   const openConfirmFor = (item: PendingApprovalItem) => {
+    clearConfirmCloseTimer(closeTimerRef, timerApi);
+    confirmIdRef.current = item.id;
     setConfirmItem(item);
     setConfirmNote('');
+    setExecFeedback(null);
+  };
+
+  const closeConfirm = () => {
+    clearConfirmCloseTimer(closeTimerRef, timerApi);
+    confirmIdRef.current = null;
+    setConfirmItem(null);
     setExecFeedback(null);
   };
 
@@ -128,11 +155,13 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
     try {
       const res = await onExecuteApproval(current, confirmNote.trim() || undefined);
       if (res.ok) {
+        const executedId = current.id;
         setExecFeedback({ ok: true, message: res.summary || '2단계 안전 확인 후 실행을 완료했습니다.' });
-        window.setTimeout(() => {
+        scheduleConfirmCloseTimer(closeTimerRef, timerApi, 1200, () => {
+          if (!shouldCloseConfirmItem(confirmIdRef.current, executedId)) return;
           setConfirmItem(null);
           setExecFeedback(null);
-        }, 1200);
+        });
       } else {
         setExecFeedback({
           ok: false,
@@ -714,7 +743,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                 type="button"
                 data-testid="inbox-confirm-cancel-btn"
                 disabled={executing}
-                onClick={() => setConfirmItem(null)}
+                onClick={closeConfirm}
                 style={{
                   flex: 1,
                   padding: '8px 10px',

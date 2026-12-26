@@ -1651,7 +1651,7 @@
     'OOTD 캘린더 · 코디 공유': 'OOTD Calendar · Outfit Share',
     '풀스택 단독 구현 · 약력 협의 후 공유': 'Solo Full-Stack Build · Bio Shared on Discussion',
     '제품 전체 직접 설계 · 개발': 'Designed and built the full product end to end',
-    '제품 전체 직접 설계 · 개발 · 법인 설립 준비 중': 'Built end to end · Incorporation pending',
+    '제품 전체 직접 설계 · AI 팀과 개발 · 법인 설립 준비 중': 'Designed end to end · Built with a team of AIs · Incorporation pending',
     '다각도 가상 피팅 품질 고도화': 'Multi-Angle AI Try-On Quality Lead',
     '클라우드 암호화 · 보안 인프라 (예정)': 'Cloud Encryption & Security Infra (Planned)',
     'GCP 암호화 이관 (예정)': 'GCP Encrypted Migration (Planned)',

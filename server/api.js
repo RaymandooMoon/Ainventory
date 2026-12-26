@@ -1080,6 +1080,7 @@ export function createApiRouter(options = {}) {
   const MAX_HQ_BODY_BYTES = 32 * 1024;
   const PARTNER_API_PATH_RE = /^\/(?:api\/)?partner\/v1(?:\/|$)/i;
   const MAX_PARTNER_API_BODY_BYTES = 7 * 1024 * 1024;
+  const OFFICE_PLATFORM_PATH_RE = /^\/(?:api\/)?office-platform\/v1(?:[/?]|$)/i;
   router.use(
     express.json({
       limit: '24mb',
@@ -1092,6 +1093,9 @@ export function createApiRouter(options = {}) {
         }
         if (PARTNER_API_PATH_RE.test(reqPath) && buf.length > MAX_PARTNER_API_BODY_BYTES) {
           throw Object.assign(new Error('Partner API payload too large'), { status: 413 });
+        }
+        if (OFFICE_PLATFORM_PATH_RE.test(reqPath)) {
+          (/** @type {{ rawBody?: Buffer }} */ (req)).rawBody = buf;
         }
         if (AUTH_WEBHOOK_PATH_RE.test(reqPath) || PORTONE_WEBHOOK_PATH_RE.test(reqPath)) {
           if (buf.length > MAX_AUTH_WEBHOOK_BYTES) {
@@ -1339,6 +1343,11 @@ export function createApiRouter(options = {}) {
     }
 
     const body = req.body || {};
+    const headerIdempotencyKey =
+      typeof req.headers?.['x-idempotency-key'] === 'string' &&
+      req.headers['x-idempotency-key'].trim()
+        ? req.headers['x-idempotency-key']
+        : null;
     const result = await createFeedbackReport(
       db,
       storage,
@@ -1351,6 +1360,7 @@ export function createApiRouter(options = {}) {
           body.user_display_name ||
           body.displayName ||
           null,
+        idempotency_key: headerIdempotencyKey ?? body.idempotencyKey ?? body.idempotency_key ?? null,
         category: body.category,
         severity: body.severity,
         message: body.message,
@@ -1376,9 +1386,13 @@ export function createApiRouter(options = {}) {
       });
     }
 
+    if (result.duplicate) {
+      res.setHeader('X-Idempotent-Replay', 'true');
+    }
+
     // Non-blocking instant trigger: sends improvement plan + 1-click approval email within ~30s
     // while keeping the 08:00 KST daily health/retention summary duplicate-free via digest_sent_at.
-    if (result.id > 0) {
+    if (result.id > 0 && !result.duplicate) {
       Promise.resolve()
         .then(() => dispatchCbtInstantTriageWorkflow({ reportId: result.id }))
         .then((outcome) => {
@@ -1400,11 +1414,12 @@ export function createApiRouter(options = {}) {
         });
     }
 
-    return res.status(201).json({
+    return res.status(result.duplicate ? 200 : 201).json({
       ok: true,
       id: result.id,
       notifiedImmediately: result.notifiedImmediately,
       attachmentCount: result.attachmentCount ?? 0,
+      ...(result.duplicate ? { duplicate: true } : {}),
     });
   });
 
