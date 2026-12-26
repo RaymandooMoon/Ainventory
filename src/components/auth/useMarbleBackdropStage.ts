@@ -111,7 +111,7 @@ export interface UseMarbleBackdropStageOptions {
   readonly listenDocumentScroll?: boolean;
   /** Optional website-only bottom floor rail selector for physical marble containment. */
   readonly floorRailSelector?: string;
-  /** Text the marble rests clear of until someone moves it. */
+  /** Text the marble rests clear of until someone moves it. With several matches the last one shown counts. */
   readonly restBelowSelector?: string;
   /** Optional single-canvas Pass 4 3D stage overlay callbacks (website-only; unused on Login). */
   readonly onOverlayRender?: (ctx: LoginThreeOverlayRenderContext) => boolean;
@@ -1044,17 +1044,17 @@ export function useMarbleBackdropStage(
         stageRect.height,
         floorRect.top
       );
-      const restBelowEl = restBelowSelector
-        ? rootEl?.querySelector<HTMLElement>(restBelowSelector) ?? null
-        : null;
+      const restBelowEls = restBelowSelector
+        ? [...(rootEl?.querySelectorAll<HTMLElement>(restBelowSelector) ?? [])]
+        : [];
       // The whole text block: fonts, a language switch or a wrapped line move its last line.
-      const textEl = restBelowEl?.parentElement?.parentElement ?? null;
+      const textEl = restBelowEls[0]?.parentElement?.parentElement ?? null;
       if (resizeObserver && textEl !== observedTextEl) {
         if (observedTextEl) resizeObserver.unobserve(observedTextEl);
         if (textEl) resizeObserver.observe(textEl);
         observedTextEl = textEl;
       }
-      const restBelow = restBelowEl?.getBoundingClientRect();
+      const restBelow = restBelowEls.map((el) => el.getBoundingClientRect()).findLast((r) => r.height > 0);
       controller.setPlayBounds?.({
         bottomInsetWorld,
         ...(restBelow?.height

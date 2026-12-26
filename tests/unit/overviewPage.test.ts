@@ -16,6 +16,12 @@ describe('Public /overview/ one-page overview', () => {
     assert.ok(link?.includes('href={`/overview/?lang=${lang}&theme=${theme}`}'));
     assert.doesNotMatch(link ?? '', /\starget=|window\.open/);
     assert.ok(app.includes('{copy.hero.heroTech}'));
+    // centred by its transform: the rule that stops hover movement must leave it alone
+    const landing = read('src/site/styles/landing.css');
+    assert.match(landing, /\.site-hero-cta:not\(\.site-hero-ir\):is\(:hover, :active\) \{\s*transform: none;/);
+    assert.doesNotMatch(landing, /\.site-hero-cta:is\(:hover, :active\) \{\s*transform: none;/);
+    // the marble rests below the last line that shows, the motion switch included
+    assert.ok(read('src/site/SiteMarbleHero.tsx').includes("restBelowSelector: '.site-hero-inception-label, .site-hero-motion-strip'"));
     const hud = read('src/site/hud/SpecsAboutHud.tsx');
     assert.doesNotMatch(hud, /aiTeam|hud-ai-tag/);
     const architecture = read('src/site/hud/StudioArchitectureHud.tsx');
