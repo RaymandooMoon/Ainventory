@@ -1,7 +1,10 @@
 import { Cloud, CloudRain, CloudSun, Snowflake, Sun } from 'lucide-react';
 import { getCurrentLookItemIds } from '../../services/currentLook.ts';
 import { isFutureCalendarDate, isValidIsoCalendarDate } from '../../shared/calendarDateRules.js';
-import { filterActiveClosetGarments } from '../../shared/garmentStatus.js';
+import {
+  filterActiveClosetGarments,
+  isActiveClosetGarment,
+} from '../../shared/garmentStatus.js';
 import {
   localizeCalendarNote,
   localizeOutfitTitle,
@@ -415,14 +418,17 @@ export function buildCalendarPickerGarments({
 }
 
 /**
- * Splits an outfit's garment IDs into calendar-eligible (owned or unknown/deleted)
- * and wishlist-only IDs so mixed outfits can still be linked with owned `item_ids`.
+ * Splits an outfit's garment IDs into calendar-eligible (owned or unknown/deleted),
+ * wishlist-only, and inactive (donated, sold, or archived) IDs so mixed outfits can
+ * still be linked with active owned `item_ids`.
  *
  * @param {Record<string, any> | null | undefined} outfit
  * @param {Map<number, any> | null} [garmentMap]
- * @returns {{ ownedIds: number[], wishlistIds: number[] }}
+ * @param {{ keepInactive?: boolean }} [options]
+ * @returns {{ ownedIds: number[], wishlistIds: number[], inactiveIds: number[] }}
  */
-export function splitOutfitWishlistItemIds(outfit, garmentMap = null) {
+export function splitOutfitWishlistItemIds(outfit, garmentMap = null, options = {}) {
+  const keepInactive = options?.keepInactive === true;
   const rawIds = Array.isArray(outfit?.item_ids) ? outfit.item_ids : [];
   const itemById = new Map(
     (Array.isArray(outfit?.items) ? outfit.items : [])
@@ -431,6 +437,7 @@ export function splitOutfitWishlistItemIds(outfit, garmentMap = null) {
   );
   const ownedIds = [];
   const wishlistIds = [];
+  const inactiveIds = [];
   const seen = new Set();
   for (const rawId of rawIds) {
     const id = Number(rawId);
@@ -440,11 +447,13 @@ export function splitOutfitWishlistItemIds(outfit, garmentMap = null) {
       (garmentMap instanceof Map ? garmentMap.get(id) : null) || itemById.get(id) || null;
     if (resolved?.is_wishlist) {
       wishlistIds.push(id);
+    } else if (!keepInactive && resolved && !isActiveClosetGarment(resolved)) {
+      inactiveIds.push(id);
     } else {
       ownedIds.push(id);
     }
   }
-  return { ownedIds, wishlistIds };
+  return { ownedIds, wishlistIds, inactiveIds };
 }
 
 /**
@@ -508,7 +517,7 @@ export function resolveNewCalendarEntrySelection({
   }
 
   for (const outfit of Array.isArray(outfits) ? outfits : []) {
-    const { ownedIds, wishlistIds } = splitOutfitWishlistItemIds(outfit, garmentMap);
+    const { ownedIds, wishlistIds, inactiveIds } = splitOutfitWishlistItemIds(outfit, garmentMap);
     if (ownedIds.length > 0) {
       return {
         selectedOutfitId: String(outfit.id),
@@ -517,7 +526,7 @@ export function resolveNewCalendarEntrySelection({
         fromStudioLook: false,
       };
     }
-    if (wishlistIds.length === 0) {
+    if (wishlistIds.length === 0 && inactiveIds.length === 0) {
       return {
         selectedOutfitId: String(outfit.id),
         selectedItemIds: [],
