@@ -9,6 +9,7 @@ import {
   GUEST_DEVICE_OWNER_ID,
   isGuestOnMemberDevice,
   normalizeDeviceMemberId,
+  getCurrentDeviceMemberId,
 } from './deviceOwner.ts';
 import {
   type DominantHand,
@@ -218,7 +219,8 @@ function writeCachedServerHandedness(handedness: DominantHand): void {
   }
 }
 
-function isMatchingServerUserId(
+/** True only when the server's answer names the member the save was sent for. */
+export function isMatchingServerUserId(
   configUserId: unknown,
   expectedMemberId: string
 ): boolean {
@@ -234,6 +236,21 @@ function isMatchingServerUserId(
     return Boolean(trimmed) && trimmed === expected;
   }
   return false;
+}
+
+type ServerUserLike = { readonly id?: unknown };
+
+/**
+ * Merges a server user into the signed-in one. An answer about another member, or one that names
+ * nobody, changes nothing: it may have arrived after a switch of accounts.
+ */
+export function mergeServerUser<T extends ServerUserLike>(
+  current: T | null | undefined,
+  incoming: Partial<T> | null | undefined
+): T | null {
+  if (!incoming) return current ?? null;
+  if (!current) return isMatchingServerUserId(incoming.id, getCurrentDeviceMemberId()) ? (incoming as T) : null;
+  return isMatchingServerUserId(incoming.id, String(current.id ?? '')) ? { ...current, ...incoming } : current;
 }
 
 function validateServerProfileConfigResponse(

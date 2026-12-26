@@ -37,6 +37,8 @@ import {
   fetchServerProfileConfig,
   getMemberProfileRevision,
   hasPendingMemberProfileSave,
+  isMatchingServerUserId,
+  mergeServerUser,
 } from './services/profileConfigService.ts';
 import {
   DEFAULT_SKIN_PROFILE,
@@ -1111,7 +1113,7 @@ export default function App() {
       .then(/** @param {{ user?: typeof user }} res */ (res) => {
         if (cancelled) return;
         if (res?.user) {
-          setUser((prev) => ({ ...(prev || {}), ...res.user }));
+          setUser((prev) => mergeServerUser(prev, res.user));
         }
         triggerHaptic('success');
         emitStatusCapsule(
@@ -1714,7 +1716,8 @@ export default function App() {
               !profileRes ||
               profileRes.offlineQueued ||
               profileRes._fromOfflineCache ||
-              !profileRes.user
+              !profileRes.user ||
+              !isMatchingServerUserId(profileRes.user.id, expectedOwnerId)
             ) {
               throw new Error(
                 tx(
@@ -1868,7 +1871,8 @@ export default function App() {
               !profileRes ||
               profileRes.offlineQueued ||
               profileRes._fromOfflineCache ||
-              !profileRes.user
+              !profileRes.user ||
+              !isMatchingServerUserId(profileRes.user.id, expectedOwnerId)
             ) {
               throw new Error(
                 tx(
@@ -2778,7 +2782,7 @@ export default function App() {
 
   const handleAiConsentUserUpdated = useCallback((nextUser) => {
     if (!nextUser) return;
-    setUser((prev) => ({ ...(prev || {}), ...nextUser }));
+    setUser((prev) => mergeServerUser(prev, nextUser));
   }, []);
 
   const handleOpenOnboardingGuide = useCallback(
@@ -3207,7 +3211,7 @@ export default function App() {
         body: JSON.stringify({}),
       });
       if (res?.user) {
-        setUser((prev) => ({ ...(prev || {}), ...res.user }));
+        setUser((prev) => mergeServerUser(prev, res.user));
       } else {
         setUser((prev) =>
           prev
@@ -3871,7 +3875,7 @@ export default function App() {
             user={user}
             lang={lang}
             theme={resolvedTheme}
-            onUserUpdated={(updated) => setUser((prev) => ({ ...(prev || {}), ...updated }))}
+            onUserUpdated={(updated) => setUser((prev) => mergeServerUser(prev, updated))}
             showToast={showToast}
           />
         </Suspense>
