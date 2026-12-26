@@ -42,6 +42,15 @@ export function isPrivateTalkMessage(message) {
   return message.senderKind !== 'chairman' && message.fromPublicOnly !== true;
 }
 
+/**
+ * Is what a worker says about this job private? Only a job made with `publicInputsOnly` in its payload is public:
+ * one queued before that mark may have been given private notes.
+ * @param {any} job
+ */
+export function isPrivateWorkerJob(job) {
+  return AIN_TALK_PRIVATE_SET.has(job?.roomId) || job?.payload?.publicInputsOnly !== true;
+}
+
 /** Card fields that are states, counts and times. Everything else may hold a command, a run title or an address. */
 const CARD_FACT_KEYS = Object.freeze([
   'id',
