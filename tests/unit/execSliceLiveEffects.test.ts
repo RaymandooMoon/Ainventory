@@ -321,8 +321,10 @@ test('brain models/profiles reset per company and access change, replace instead
       effects.set(slot, { deps, cleanup: run() });
     },
   };
+  let openStreams = 0;
   class Source {
-    close() {}
+    constructor() { openStreams += 1; }
+    close() { openStreams -= 1; }
     addEventListener() {}
   }
   Object.assign(globalThis, {
@@ -347,7 +349,9 @@ test('brain models/profiles reset per company and access change, replace instead
   const { useSliceLiveEffects } = await import('../../src/dev-hq/exec-slice/execSliceLiveEffects.ts');
   const brainReads: Array<{ url: string; signal?: AbortSignal | null; resolve: (r: Response) => void }> = [];
   const workerReads: Array<{ url: string; signal?: AbortSignal | null; resolve: (r: Response) => void }> = [];
+  const officeReads: string[] = [];
   t.mock.method(globalThis, 'fetch', (url: string, init?: RequestInit) => {
+    if (/\/(state|live-probe)$/.test(url)) officeReads.push(url);
     return new Promise<Response>(resolve => {
       if (url.endsWith('/agent-brains')) brainReads.push({ url, signal: init?.signal, resolve });
       else if (url.endsWith('/worker/status')) workerReads.push({ url, signal: init?.signal, resolve });
@@ -459,6 +463,21 @@ test('brain models/profiles reset per company and access change, replace instead
   await flush();
   assert.deepEqual(values.setBrainModels, []);
   assert.deepEqual(values.setAgentBrainProfiles, {});
+
+  // Public view: the operator's stream closes and nothing of theirs is read again.
+  assert.equal(openStreams, 1);
+  officeReads.length = 0;
+  state.publicViewMode = true;
+  Page('company-c', true);
+  assert.equal(openStreams, 0);
+  assert.deepEqual(officeReads, []);
+  assert.equal(values.setOfficeStateRead, 'unread');
+  assert.equal(values.setIntegrationsRead, 'unread');
+  assert.deepEqual(values.setAllApprovals, []);
+  state.publicViewMode = false;
+  Page('company-c', true);
+  assert.equal(openStreams, 1);
+  assert.equal(officeReads.length, 2);
 });
 
 test('/api/dev-hq/state fills only our own board and is cleared on scope change', async t => {
@@ -613,6 +632,14 @@ test('/api/dev-hq/state fills only our own board and is cleared on scope change'
   assert.equal((values.setLiveOpsTasks as { activeTasks: unknown[] }).activeTasks.length, 1);
   assert.ok((values.setLiveTelemetryChips as Record<string, unknown>)['exec-cto']);
   assert.equal(bridgeEvents.length, 1);
+
+  // A refusal is a sign-out.
+  for (const fn of intervals.values()) fn();
+  stateReads[2].resolve(new Response(null, { status: 401 }));
+  await flush();
+  assert.equal(values.setChairmanAuthenticated, false);
+  assert.deepEqual(values.setLiveOpsTasks, emptyOps);
+  stateReads.splice(2, 1);
 
   // Queue another poll, then enter public mode: request is aborted, applied state is cleared, late response ignored.
   for (const fn of intervals.values()) fn();

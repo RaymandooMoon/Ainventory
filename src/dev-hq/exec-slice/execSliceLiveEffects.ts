@@ -278,6 +278,13 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           void res.body?.cancel();
           return;
         }
+        if (res.status === 401 || res.status === 403) {
+          // A refusal is a sign-out, unlike no answer
+          lastCheckedIso = null;
+          setChairmanAuthenticated(false);
+          clearAppliedDevState();
+          return;
+        }
         if (!res.ok) {
           applyStaleState(lastCheckedIso);
           return;
@@ -616,6 +623,17 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       )
     );
 
+    // The public view shows what a visitor sees, so a signed-in operator's records and stream stay out of it.
+    if (publicViewMode && !readTok) {
+      setLatestHeadline('연동 상태를 읽지 못했어요. 의장 로그인 뒤에 보여요.');
+      setInitialProbeDone(true);
+      setOfficeStateRead('unread');
+      setIntegrationsRead('unread');
+      return () => {
+        closed = true;
+      };
+    }
+
     // Re-read on reconnect or a content-free nudge from the realtime room; only the first read replays events.
     type StateReadPayload = {
       ok?: boolean;
@@ -832,7 +850,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       window.clearInterval(refreshTimer);
       es?.close();
     };
-  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, handleRunLiveProbe, mooncrewMode, chairmanAuthenticated, tenantGenerationRef, rehydrateStateRef, resetThinkingState]);
+  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, handleRunLiveProbe, mooncrewMode, publicViewMode, chairmanAuthenticated, tenantGenerationRef, rehydrateStateRef, resetThinkingState]);
 
   useEffect(() => {
     if (publicViewMode) return;
