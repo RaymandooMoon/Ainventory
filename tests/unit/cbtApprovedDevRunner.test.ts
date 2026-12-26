@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,6 +33,7 @@ import {
   detectDeployTargets,
   extractFocusedVerificationError,
   isSafeEditableRepoFile,
+  recordDeployOutcome,
   renderDevOutcomeEmail,
   runApprovedDevPipeline,
 } from '../../scripts/cbt-approved-dev-runner.mjs';
@@ -474,6 +476,170 @@ describe('Antigravity autonomous dev runner safety guardrails and self-healing l
     assert.match(triageWorkflow, /format\('report-\{0\}', inputs\.report_id\)/);
     assert.match(triageWorkflow, /\^\[\s*0-9\s*\]\+\$/);
     assert.match(triageWorkflow, /--report-id "\$REPORT_ID"/);
+  });
+});
+
+describe('Deploy result of an approved CBT fix', () => {
+  const sha = 'a'.repeat(40);
+  const unused = ['unit', 'test', 'credential'].join('-');
+  const workflow = () =>
+    fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/cbt-approved-dev-deploy.yml'), 'utf8');
+
+  async function record(options: Record<string, unknown>, storeStatus = 200) {
+    const stored: Record<string, unknown>[] = [];
+    let email = { subject: '', text: '', html: '' };
+    const result = await recordDeployOutcome({
+      reportId: 7,
+      apiBaseUrl: 'https://api.example.com',
+      batchApiToken: unused,
+      resendApiKey: unused,
+      toEmail: 'owner@example.com',
+      commitSha: sha,
+      ...options,
+      fetchImpl: (async (url: string | URL, init?: RequestInit) => {
+        if (String(url).includes('resend')) email = JSON.parse(String(init?.body));
+        if (init?.method === 'PATCH') {
+          stored.push(JSON.parse(String(init.body)));
+          return new Response('{}', { status: storeStatus });
+        }
+        return new Response(JSON.stringify({ report: { id: 7, triageSummary: '요약' } }), { status: 200 });
+      }) as typeof fetch,
+    });
+    return { result, stored, email };
+  }
+
+  test('stores deployed only when every changed target was deployed', async () => {
+    const { result, stored, email } = await record({ backendChanged: 'true', backendResult: 'success' });
+    assert.equal(result.ok, true);
+    assert.equal(stored.length, 1);
+    assert.equal(stored[0].status, 'deployed');
+    assert.equal(stored[0].approvalStatus, 'deployed');
+    assert.equal(stored[0].deployCommitSha, sha);
+    assert.ok(Date.parse(String(stored[0].deployedAt)) > 0);
+    assert.match(email.subject, /배포 반영 완료/);
+    assert.match(email.text, /Cloud Run\): 배포 성공/);
+  });
+
+  test('a failed, skipped, cancelled or unknown deploy is never stored as deployed', async () => {
+    const cases: [Record<string, unknown>, RegExp][] = [
+      [{ backendChanged: 'true', backendResult: 'failure', frontendChanged: 'true', frontendResult: 'success' }, /배포 실패/],
+      [{ backendChanged: 'true', backendResult: 'skipped' }, /배포가 실행되지 않음/],
+      [{ frontendChanged: 'true', frontendResult: 'cancelled' }, /배포 취소됨/],
+      [{ frontendChanged: 'true', frontendResult: '' }, /결과를 알 수 없음/],
+      [{ backendChanged: 'true', backendResult: 'success', commitSha: '' }, /병합 커밋 번호 없음/],
+      [{}, /배포할 대상 없음/],
+      // GitHub Pages is a copy: this run cannot know whether ainvtry.com shows the web change.
+      [{ backendChanged: 'true', backendResult: 'success', frontendChanged: 'true', frontendResult: 'success' },
+        /웹\(GitHub Pages\): 배포 성공, ainvtry\.com 웹 화면 반영은 이 실행에서 확인하지 않음/],
+    ];
+    for (const [options, reason] of cases) {
+      const { result, stored, email } = await record(options);
+      assert.equal(result.ok, false);
+      assert.deepEqual(stored, [{ status: 'needs_founder', approvalStatus: 'failed' }]);
+      assert.match(email.subject, /배포 확인 안 됨/);
+      assert.match(email.text, reason);
+    }
+  });
+
+  test('a deploy that could not be stored is not ok', async () => {
+    const { result } = await record({ backendChanged: 'true', backendResult: 'success' }, 503);
+    assert.deepEqual({ ok: result.ok, recorded: result.recorded }, { ok: false, recorded: false });
+  });
+
+  test('the record step is red without a confirmed deploy and prints fixed words only', () => {
+    const run = spawnSync(process.execPath, ['scripts/cbt-approved-dev-runner.mjs', '--record-deploy'], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, REPORT_ID: '7', COMMIT_SHA: sha, BACKEND_CHANGED: 'true', BACKEND_RESULT: 'skipped' },
+    });
+    assert.equal(run.status, 1);
+    assert.match(run.stdout, /Report #7 -> deploy_unconfirmed recorded=false\n::error::병합됐지만/);
+  });
+
+  test('both deploy jobs use the merged commit, never the newest main, and stop without it', () => {
+    const jobs = workflow().split(/\n(?= {2}[a-z-]+:\n)/);
+    for (const name of ['deploy-cloud-run', 'deploy-pages']) {
+      const job = jobs.find((part) => part.startsWith(`  ${name}:`)) || '';
+      assert.match(job, /needs\.antigravity-dev\.outputs\.commit_sha != ''/, name);
+      assert.deepEqual(job.match(/^ +ref: .*$/gm)?.map((line) => line.trim()), ['ref: ${{ needs.antigravity-dev.outputs.commit_sha }}'], name);
+    }
+    const recordJob = jobs.find((part) => part.startsWith('  record-deploy:')) || '';
+    assert.match(recordJob, /needs: \[antigravity-dev, deploy-cloud-run, deploy-pages\]/);
+    assert.match(recordJob, /if: always\(\) && needs\.antigravity-dev\.outputs\.merged == 'true'/);
+    assert.match(recordJob, /--record-deploy/);
+  });
+
+  test('the Cloud Run step never replaces a later live commit with the approved older one', (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cbt-deploy-order-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const bin = path.join(dir, 'bin');
+    const work = path.join(dir, 'work');
+    fs.mkdirSync(bin);
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', path.join(dir, 'origin.git')]);
+    execFileSync('git', ['clone', '-q', path.join(dir, 'origin.git'), work], { stdio: 'pipe' });
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: work, encoding: 'utf8', stdio: 'pipe' }).trim();
+    git('checkout', '-q', '-B', 'main');
+    const shas = ['before', 'approved', 'later'].map((name) => {
+      git('commit', '-q', '--allow-empty', '-m', name);
+      return git('rev-parse', 'HEAD');
+    });
+    git('push', '-q', 'origin', 'main');
+    git('checkout', '-q', shas[1]);
+
+    const script = (workflow().split('        id: deploy\n')[1] || '')
+      .split('        run: |\n')[1]
+      .split(/\n\n {2}[a-z-]+:\n/)[0]
+      .replace(/^ {10}/gm, '')
+      .replace(/\$\{\{[^}]*\}\}/g, 'image');
+    const calls = path.join(dir, 'calls');
+    // `run deploy` moves the visitors to the approved commit unless the revision is stuck.
+    fs.writeFileSync(
+      path.join(bin, 'gcloud'),
+      `#!/bin/bash
+case "$1 $2 $3" in
+  "run deploy "*) echo deploy >> "${calls}"; [ -e "${dir}/stuck" ] || cp "${dir}/after.json" "${dir}/revision.json";;
+  "run services describe") [ -e "${dir}/unreadable" ] && exit 1; case "$*" in *--format=json*) cat "${dir}/service.json";; esac;;
+  "run revisions describe") [ "$4" = r1 ] && cat "${dir}/revision.json";;
+esac
+exit 0
+`,
+      { mode: 0o755 }
+    );
+    for (const name of ['node', 'curl']) fs.writeFileSync(path.join(bin, name), '#!/bin/bash\nexit 0\n', { mode: 0o755 });
+
+    const revision = (sha: string) => JSON.stringify({ spec: { containers: [{ image: `host/project/repo/api:${sha}` }] } });
+    const deploy = (liveSha: string, flags: string[] = [], traffic = [{ revisionName: 'r1', percent: 100 }]) => {
+      fs.rmSync(calls, { force: true });
+      for (const flag of ['stuck', 'unreadable']) {
+        if (flags.includes(flag)) fs.writeFileSync(path.join(dir, flag), '');
+        else fs.rmSync(path.join(dir, flag), { force: true });
+      }
+      fs.writeFileSync(path.join(dir, 'revision.json'), revision(liveSha));
+      fs.writeFileSync(path.join(dir, 'after.json'), revision(shas[1]));
+      // The template names a newer image: what counts is the revision that the visitors get.
+      fs.writeFileSync(
+        path.join(dir, 'service.json'),
+        JSON.stringify({ status: { traffic }, spec: { template: { spec: { containers: [{ image: `host/project/repo/api:${shas[2]}` }] } } } })
+      );
+      const run = spawnSync('bash', ['-c', script], {
+        cwd: work,
+        encoding: 'utf8',
+        env: {
+          PATH: `${bin}:${process.env.PATH}`, HOME: dir, GCP_PROJECT_ID: 'p', GCP_REGION: 'r', RUN_SERVICE: 's',
+          RUNTIME_SA: 'a', DEPLOY_SA: 'a', SQL_CONN: '', GCS_PRIVATE: 'g', GCS_SCRATCH: 'g', CBT_BATCH_SECRET_ENABLED: 'false',
+        },
+      });
+      return { code: run.status, deployed: fs.existsSync(calls), stderr: run.stderr };
+    };
+
+    assert.deepEqual(deploy(shas[0]), { code: 0, deployed: true, stderr: '' });
+    assert.deepEqual(deploy(shas[2]), { code: 0, deployed: false, stderr: '' });
+    assert.deepEqual(deploy('b'.repeat(40)), { code: 1, deployed: false, stderr: '' }, 'unknown live commit');
+    assert.deepEqual(deploy(shas[0], ['unreadable']), { code: 1, deployed: false, stderr: '' }, 'the service could not be read');
+    assert.deepEqual(deploy('latest'), { code: 1, deployed: false, stderr: '' }, 'an image without a commit');
+    assert.equal(deploy(shas[0], [], [{ revisionName: 'r1', percent: 50 }, { revisionName: 'r0', percent: 50 }]).code, 1, 'split visitors');
+    assert.deepEqual(deploy(shas[0], ['stuck']), { code: 1, deployed: true, stderr: '' }, 'the visitors stayed on the old one');
   });
 });
 

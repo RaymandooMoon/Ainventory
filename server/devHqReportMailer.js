@@ -265,12 +265,14 @@ export async function dispatchDualChannelReportEmail(
       subject: built.subject,
       recipientCount: built.to.length,
     };
-  } catch {
+  } catch (err) {
     return {
       ok: false,
       delivered: false,
       dryRun: false,
       reason: 'DELIVERY_FAILED',
+      // The mail service answered no. Without an answer the e-mail may still have gone out.
+      refused: /\bHTTP 4\d\d\b/.test(String(err?.message)),
       channel: built.channel,
       subject: built.subject,
       recipientCount: built.to.length,

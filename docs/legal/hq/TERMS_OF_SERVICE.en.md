@@ -11,7 +11,7 @@ Mooncrew (the "Service") shows the status, approval requests and usage of the AI
 ## 2. Free beta
 
 - The Service is a free beta. Features, screens and limits may change without notice.
-- Beta limits: 6 AIs per workspace, one chance to re-pick each AI's look, and 7 days of usage, approval and activity history.
+- Beta limits: 6 AIs per workspace, one chance per workspace to re-pick an AI's look, and 7 days of usage, approval and activity history.
 - If we introduce paid plans, we'll tell you 30 days ahead. We won't charge you unless you agree.
 - If running costs get close to our limit, we may pause new sign-ups for a while. People who already signed up can keep using the Service.
 
