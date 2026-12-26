@@ -794,6 +794,45 @@ it('stores mixed care profile source with analysis provenance and warns old draf
     }
   );
 
+  // Per-field fieldSources override rawCp.source; missing/invalid entries stay photo
+  assert.deepEqual(
+    runAnalysis(null, [], {
+      washMethod: 'hand_wash',
+      iron: 'low_cloth',
+      source: 'mixed',
+      fieldSources: { washMethod: 'label', iron: 'photo' },
+    }),
+    {
+      care: { washMethod: 'hand_wash', iron: 'low_cloth', source: 'mixed' },
+      origins: { washMethod: 'label', iron: 'photo' },
+    }
+  );
+  assert.deepEqual(
+    runAnalysis(null, [], {
+      washMethod: 'hand_wash',
+      waterTempC: 30,
+      source: 'care_label_scan',
+      fieldSources: { washMethod: 'photo', waterTempC: 'photo' },
+    }),
+    {
+      care: { washMethod: 'hand_wash', waterTempC: 30, source: 'inferred' },
+      origins: { washMethod: 'photo', waterTempC: 'photo' },
+    }
+  );
+  assert.deepEqual(
+    runAnalysis(null, [], {
+      washMethod: 'hand_wash',
+      iron: 'no_iron',
+      colorGroup: 'dark_vivid',
+      source: 'care_label_scan',
+      fieldSources: { washMethod: 'label', iron: 'hand' },
+    }),
+    {
+      care: { washMethod: 'hand_wash', iron: 'no_iron', colorGroup: 'dark_vivid', source: 'mixed' },
+      origins: { washMethod: 'label', iron: 'photo', colorGroup: 'photo' },
+    }
+  );
+
   // 2) Member care edit helper: derives source from per-field origins and keeps old-draft notice open
   const editStart = modalSrc.indexOf('const applyMemberCareEdit =');
   const editEnd = modalSrc.indexOf('const categoryOptions =', editStart);
@@ -960,6 +999,14 @@ it('stores mixed care profile source with analysis provenance and warns old draf
   assert.equal(editedWithStale.source, 'user_edited');
   assert.equal('analysisSource' in editedWithStale, false);
 
+  const mixedWithFieldSources = sanitizeGarmentCareProfile(
+    { source: 'mixed', fieldSources: { washMethod: 'label', iron: 'photo' } },
+    fallbackProfile
+  );
+  assert.equal(mixedWithFieldSources.source, 'mixed');
+  assert.equal('analysisSource' in mixedWithFieldSources, false);
+  assert.equal('fieldSources' in mixedWithFieldSources, false);
+
   const mediaStart = mediaSrc.indexOf('function sanitizeCareProfileInput(cp) {');
   const mediaEnd = mediaSrc.indexOf('export function sanitizeGarmentDetailsInput(', mediaStart);
   assert.ok(mediaStart > 0 && mediaEnd > mediaStart);
@@ -974,6 +1021,145 @@ it('stores mixed care profile source with analysis provenance and warns old draf
     clone(sanitizeCareProfileInput({ source: 'user_edited', analysisSource: 'care_label_scan' })),
     { source: 'user_edited' }
   );
+  assert.deepEqual(
+    clone(
+      sanitizeCareProfileInput({
+        washMethod: 'hand_wash',
+        source: 'mixed',
+        fieldSources: { washMethod: 'label' },
+      })
+    ),
+    { washMethod: 'hand_wash', source: 'mixed' }
+  );
+
+  // 3b) Vision care sanitizer assigns per-field fieldSources from validated care_label_fields
+  const visionSrc = readRepoFile('server/garmentVisionService.js');
+  const visionStart = visionSrc.indexOf(
+    "const rawCare = parsed.care_profile && typeof parsed.care_profile === 'object'"
+  );
+  const visionEnd = visionSrc.indexOf('const rawMinTemp = parseOptionalRoundedInt(', visionStart);
+  assert.ok(visionStart > 0 && visionEnd > visionStart, 'Expected vision care sanitizer block');
+  const runVisionCare = (parsed: Record<string, unknown>, tags: unknown[] = [{}]) =>
+    clone(
+      runInNewContext(`${visionSrc.slice(visionStart, visionEnd)}\n;sanitizedCareProfile`, {
+        parsed,
+        validTags: tags,
+      }) as Record<string, unknown> | null
+    );
+
+  // Composition read without care_label_fields stays inferred with all fieldSources photo
+  assert.deepEqual(
+    runVisionCare({
+      material_composition: '면 100%',
+      care_tip_ko: '찬물 손세탁',
+      care_profile: { wash_method: 'hand_wash', water_temp_c: 30, color_group: 'white_light' },
+    }),
+    {
+      washMethod: 'hand_wash',
+      waterTempC: 30,
+      colorGroup: 'white_light',
+      source: 'inferred',
+      fieldSources: { washMethod: 'photo', waterTempC: 'photo', colorGroup: 'photo' },
+    }
+  );
+  // wash_method listed and iron not -> mixed without analysisSource
+  assert.deepEqual(
+    runVisionCare({
+      care_profile: {
+        wash_method: 'hand_wash',
+        iron: 'low_cloth',
+        care_label_fields: ['wash_method'],
+      },
+    }),
+    {
+      washMethod: 'hand_wash',
+      iron: 'low_cloth',
+      source: 'mixed',
+      fieldSources: { washMethod: 'label', iron: 'photo' },
+    }
+  );
+  // Every kept value listed -> care_label_scan
+  assert.deepEqual(
+    runVisionCare({
+      care_profile: {
+        wash_method: 'hand_wash',
+        water_temp_c: 30,
+        care_label_fields: ['wash_method', 'water_temp_c', 'tumble_dry', 'bleach', 'iron'],
+      },
+    }),
+    {
+      washMethod: 'hand_wash',
+      waterTempC: 30,
+      source: 'care_label_scan',
+      fieldSources: { washMethod: 'label', waterTempC: 'label' },
+    }
+  );
+  // color_group / color_bleed_risk / needs_laundry_net, unknown names, non-strings, and duplicates stay ignored
+  assert.deepEqual(
+    runVisionCare({
+      care_profile: {
+        color_group: 'dark_vivid',
+        care_label_fields: ['color_group'],
+      },
+    }),
+    {
+      colorGroup: 'dark_vivid',
+      source: 'inferred',
+      fieldSources: { colorGroup: 'photo' },
+    }
+  );
+  assert.deepEqual(
+    runVisionCare({
+      care_profile: {
+        wash_method: 'hand_wash',
+        color_bleed_risk: 'high',
+        color_group: 'dark_vivid',
+        needs_laundry_net: true,
+        care_label_fields: [
+          'wash_method',
+          'wash_method',
+          'color_bleed_risk',
+          'color_group',
+          'needs_laundry_net',
+          'unknown_field',
+          123,
+          null,
+        ],
+      },
+    }),
+    {
+      washMethod: 'hand_wash',
+      colorBleedRisk: 'high',
+      colorGroup: 'dark_vivid',
+      needsLaundryNet: true,
+      source: 'mixed',
+      fieldSources: {
+        washMethod: 'label',
+        colorBleedRisk: 'photo',
+        colorGroup: 'photo',
+        needsLaundryNet: 'photo',
+      },
+    }
+  );
+  // Without tag images even listed care_label_fields remain photo / inferred
+  assert.deepEqual(
+    runVisionCare(
+      {
+        care_profile: {
+          wash_method: 'hand_wash',
+          care_label_fields: ['wash_method'],
+        },
+      },
+      []
+    ),
+    {
+      washMethod: 'hand_wash',
+      source: 'inferred',
+      fieldSources: { washMethod: 'photo' },
+    }
+  );
+  assert.match(visionSrc, /care_label_fields:\s*\{\s*type:\s*Type\.ARRAY/);
+  assert.match(visionSrc, /never list color_bleed_risk, color_group, or needs_laundry_net/);
 
   // 4) Resale listing proof treats mixed + care_label_scan as scanned, mixed + inferred (no URL) as not scanned
   assert.equal(
@@ -1098,6 +1284,8 @@ it('stores mixed care profile source with analysis provenance and warns old draf
   // 6) UI copy, save-time derivation, and 44px Checked confirmation button assertions
   assert.match(detailSrc, /'직접 고른 값과 세탁 라벨 분석', 'Your choices and care label'/);
   assert.match(detailSrc, /'직접 고른 값과 사진 추정', 'Your choices and photo estimate'/);
+  assert.match(detailSrc, /'여러 방법으로 얻은 값', 'From several sources'/);
+  assert.doesNotMatch(detailSrc, /'직접 고른 값과 자동 분석'|'Your choices and photo analysis'/);
   assert.match(modalSrc, /deriveCareProfileSource\(careProfileOverride, origins\)/);
   assert.match(modalSrc, /careFieldOrigins,/);
   assert.match(modalSrc, /className="acq-notice-box"/);

@@ -1076,14 +1076,25 @@ function AddGarmentForm({
                 careProfileOverrideRef.current && typeof careProfileOverrideRef.current === 'object'
                   ? careProfileOverrideRef.current
                   : {};
-              const incomingOrigin = rawCp.source === 'care_label_scan' ? 'label' : 'photo';
+              const rawFieldSources =
+                rawCp.fieldSources &&
+                typeof rawCp.fieldSources === 'object' &&
+                !Array.isArray(rawCp.fieldSources)
+                  ? rawCp.fieldSources
+                  : null;
+              const fallbackOrigin = rawCp.source === 'care_label_scan' ? 'label' : 'photo';
               const nextOrigins = seedCareOriginsFromProfile(
                 prevObj,
                 dirty,
                 careFieldOriginsRef.current
               );
               for (const key of Object.keys(incomingCare)) {
-                nextOrigins[key] = incomingOrigin;
+                const fieldSource = rawFieldSources ? rawFieldSources[key] : undefined;
+                if (fieldSource === 'label' || fieldSource === 'photo') {
+                  nextOrigins[key] = fieldSource;
+                } else {
+                  nextOrigins[key] = rawFieldSources ? 'photo' : fallbackOrigin;
+                }
               }
               careFieldOriginsRef.current = nextOrigins;
               setCareFieldOrigins(nextOrigins);
