@@ -577,6 +577,20 @@ export function createOfficeWorkerCoordinator({ db = null, env = process.env } =
     return true;
   }
 
+  /** The office has saved what this job brought; a repeated report has nothing to add. */
+  async function markResultRecorded(tenantId, jobId, nowMs = Date.now()) {
+    const job = await getJob(jobId);
+    if (!job || job.tenantId !== tenantId) return;
+    const result = { ...(job.result || {}), recordedAtMs: nowMs };
+    if (db && typeof db.prepare === 'function') {
+      await db
+        .prepare('UPDATE office_platform_worker_jobs SET result_json = ? WHERE id = ? AND tenant_id = ?')
+        .run(JSON.stringify(result), jobId, tenantId);
+    } else {
+      memJobs.set(jobId, { ...job, result });
+    }
+  }
+
   async function completeJob(tenantId, jobId, workerId, { status = 'completed', result = {} } = {}, nowMs = Date.now()) {
     const finalStatus = status === 'failed' ? 'failed' : 'completed';
     const cleanWorkerId = sanitizeShort(workerId || 'worker-default', 48);
@@ -652,6 +666,7 @@ export function createOfficeWorkerCoordinator({ db = null, env = process.env } =
     createJob,
     getJob,
     claimNextJob,
+    markResultRecorded,
     cancelPendingJob,
     completeJob,
     listRecentJobs,
