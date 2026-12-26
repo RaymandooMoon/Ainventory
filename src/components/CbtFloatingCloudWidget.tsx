@@ -22,6 +22,7 @@ import {
   getRecentDiagnostics,
   installDiagnosticsCollector,
   isDragExceeded,
+  isTouchHoldReady,
   migrateLegacyCloudPositionStorage,
   resolveCloudPositionFromRatio,
   snapCloudPositionToNearestEdge,
@@ -54,6 +55,8 @@ interface DragSession {
   pointerType: string;
   downAtMs: number;
   holdReady: boolean;
+  /** The first move after the hold timer was compared with the time the finger really moved. */
+  holdChecked: boolean;
   startClientX: number;
   startClientY: number;
   startPosX: number;
@@ -1085,8 +1088,9 @@ export default function CbtFloatingCloudWidget({
     dragSessionRef.current = {
       pointerId,
       pointerType: event.pointerType,
-      downAtMs: performance.now(),
+      downAtMs: event.timeStamp,
       holdReady: !isTouch,
+      holdChecked: !isTouch,
       startClientX: event.clientX,
       startClientY: event.clientY,
       startPosX: posRef.current.x,
@@ -1123,6 +1127,20 @@ export default function CbtFloatingCloudWidget({
         dragSessionRef.current = null;
       }
       return;
+    }
+
+    // On a slow phone the hold timer can run before a move that came earlier. That was a swipe.
+    if (!session.holdChecked) {
+      session.holdChecked = true;
+      if (
+        !isTouchHoldReady(session.downAtMs, event.timeStamp) &&
+        isDragExceeded(session.startClientX, session.startClientY, event.clientX, event.clientY)
+      ) {
+        suppressClickUntilRef.current = Date.now() + 280;
+        dragSessionRef.current = null;
+        setIsDragging(false);
+        return;
+      }
     }
 
     if (

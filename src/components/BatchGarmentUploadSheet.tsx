@@ -30,7 +30,7 @@ import {
 } from '../services/batchUploadRows.ts';
 import {
   prepareUploadPreview,
-  runOnDeviceMlCutout,
+  runOnDeviceMlCutoutWithDeadline,
 } from '../services/backgroundRemovalService.ts';
 import {
   clearAiConsentDeclineCooldown,
@@ -59,22 +59,7 @@ export interface BatchGarmentUploadSheetProps {
   showToast?: (message: string) => void;
 }
 
-async function runCutoutWithTimeout(previewUrl: string, timeoutMs = 9500): Promise<string> {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  try {
-    const cutout = await Promise.race([
-      runOnDeviceMlCutout(previewUrl),
-      new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), timeoutMs);
-      }),
-    ]);
-    return cutout?.cutoutDataUrl || previewUrl;
-  } catch {
-    return previewUrl;
-  } finally {
-    if (timer !== null) clearTimeout(timer);
-  }
-}
+const CUTOUT_DEADLINE_MS = 9500;
 
 export default function BatchGarmentUploadSheet({
   open,
@@ -305,7 +290,13 @@ export default function BatchGarmentUploadSheet({
               )
             );
 
-            const cutoutUrl = await runCutoutWithTimeout(previewUrl);
+            const cutout = await runOnDeviceMlCutoutWithDeadline(
+              previewUrl,
+              {},
+              CUTOUT_DEADLINE_MS,
+              signal
+            );
+            const cutoutUrl = cutout?.cutoutDataUrl || previewUrl;
             if (!mountedRef.current || queueEpochRef.current !== epoch) return;
             if (signal.aborted) continue;
 

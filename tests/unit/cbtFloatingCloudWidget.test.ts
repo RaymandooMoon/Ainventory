@@ -516,6 +516,9 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       assert.match(widgetSrc, /snapCloudPositionToNearestEdge/);
       assert.match(widgetSrc, /snapCloudRatioToEdge/);
       assert.match(widgetSrc, /TOUCH_HOLD_DELAY_MS/);
+      // A slow phone may run the hold timer late: the time of the touch itself decides.
+      assert.match(widgetSrc, /downAtMs: event\.timeStamp/);
+      assert.match(widgetSrc, /!isTouchHoldReady\(session\.downAtMs, event\.timeStamp\)/);
       assert.match(widgetSrc, /data-first-guide-visible/);
       assert.match(widgetSrc, /--first-guide-strip-h/);
     });

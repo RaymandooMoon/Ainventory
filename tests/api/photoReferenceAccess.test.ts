@@ -799,11 +799,13 @@ describe('Photo reference access and wishlist error parity', () => {
   });
 
   it('checks access before wishlist validation in possession verification and authenticity routes', async () => {
-    // Phase 1: verify-possession returns identical 403 FORBIDDEN for another member's wishlist and regular garments.
+    // Phase 1: verify-possession answers another member's wishlist and regular garments like a missing one.
     const p1Regular = await api('POST', `/garments/${memberARegularId}/verify-possession`, memberB.token, {});
     const p1Wishlist = await api('POST', `/garments/${memberAWishlistId}/verify-possession`, memberB.token, {});
-    assert.equal(p1Regular.status, 403);
-    assert.deepEqual(p1Wishlist, p1Regular);
+    const p1Missing = await api('POST', '/garments/99999999/verify-possession', memberB.token, {});
+    assert.equal(p1Missing.status, 404);
+    assert.deepEqual(p1Regular, p1Missing);
+    assert.deepEqual(p1Wishlist, p1Missing);
 
     // Owner still receives the wishlist validation error for their own wishlist garment.
     const p1OwnWishlist = await api('POST', `/garments/${memberAWishlistId}/verify-possession`, memberA.token, {});

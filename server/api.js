@@ -34,6 +34,7 @@ import {
   ensureUserPersonalAndWishlistClosets,
   getAuthorizedClosetsForUser,
   isWishlistClosetKey,
+  OWN_STARTER_ROW_SQL,
 } from './closetService.js';
 import {
   SITE_DEMO_ROLE_CODE,
@@ -403,11 +404,11 @@ export async function formatUserPayload(u) {
         const counts = await db
           .prepare(
             `SELECT COUNT(*) AS total,
-                    SUM(CASE WHEN notes LIKE ? THEN 1 ELSE 0 END) AS starter
+                    SUM(CASE WHEN notes LIKE ? AND ${OWN_STARTER_ROW_SQL} THEN 1 ELSE 0 END) AS starter
              FROM garments
              WHERE closet_owner = ?`
           )
-          .get(`${STARTER_CAPSULE_NOTE_TAG}%`, u.default_closet);
+          .get(`${STARTER_CAPSULE_NOTE_TAG}%`, Number(u.id), Number(u.id), u.default_closet);
         garmentCount = Number(counts?.total || 0);
         starterCapsuleCount = Number(counts?.starter || 0);
       } catch {

@@ -1147,7 +1147,7 @@ function SampleImportSheetInner({ onClose, targetOwner, onImported, lang }) {
       open
       onClose={onClose}
       lang={resolvedLang}
-      eyebrow="SAMPLE CAPSULE IMPORT"
+      eyebrow={tx(resolvedLang, '샘플 가져오기', 'SAMPLE CAPSULE IMPORT')}
       title={tx(resolvedLang, '샘플 아이템 선택 가져오기', 'Import Sample Closet Items')}
       maxWidth={680}
     >

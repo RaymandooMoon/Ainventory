@@ -94,7 +94,7 @@ export function MostWornRankingCard({
             {wearCountsUnresolved
               ? tx(lang, '착용 기록 확인 전', 'WEAR LOGS NOT CHECKED')
               : !isLowData
-                ? tx(lang, `TOP ${rankedWorn.length}`, `TOP ${rankedWorn.length}`)
+                ? tx(lang, `상위 ${rankedWorn.length}벌`, `TOP ${rankedWorn.length}`)
                 : tx(lang, '첫 착용 대기', 'FIRST WEAR QUEUE')}
           </span>
         </span>

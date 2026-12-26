@@ -6052,9 +6052,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             {(() => {
               const baseFrontOnlyMsg = isEn
                 ? frontOnlyPopupInfo?.messageEn ||
-                  'Due to a temporary connection issue, only the front view is shown.'
+                  'The other angles could not be made, so only the front view is shown.'
                 : frontOnlyPopupInfo?.messageKo ||
-                  '일시적인 통신 오류로 정면 모습만 표시됩니다.';
+                  '다른 각도를 만들지 못해 정면 모습만 보여드려요.';
               const quotaNote = isDemoAccount
                 ? ''
                 : vtonQuotaNotice(frontOnlyQuotaPayload, resolvedLang);

@@ -314,6 +314,7 @@ test('Vision QC middleware retries up to 3 attempts and escalates to preferFallb
   jpegBuf[9] = 0x01;
   jpegBuf[10] = 0x80;
   jpegBuf[11] = 0x03;
+  jpegBuf.set([0xff, 0xd9], jpegBuf.length - 2);
   const fakeJpegDataUrl = 'data:image/jpeg;base64,' + jpegBuf.toString('base64');
   let synthCalls = 0;
   const preferFallbackFlags: boolean[] = [];
@@ -574,6 +575,7 @@ test('90° far-occluded right-handed side profile allows bag peeking behind back
   jpegBuf[9] = 0x01;
   jpegBuf[10] = 0x80;
   jpegBuf[11] = 0x03;
+  jpegBuf.set([0xff, 0xd9], jpegBuf.length - 2);
   const fakeJpegDataUrl = 'data:image/jpeg;base64,' + jpegBuf.toString('base64');
 
   let calls = 0;
@@ -637,6 +639,7 @@ test('Vision QC retries candidate-only on AbortError, skips oversized anchors, a
   jpegBuf[9] = 0x01;
   jpegBuf[10] = 0x80;
   jpegBuf[11] = 0x03;
+  jpegBuf.set([0xff, 0xd9], jpegBuf.length - 2);
   const compactJpegUrl = 'data:image/jpeg;base64,' + jpegBuf.toString('base64');
 
   // 1) Compact anchor aborts on attempt 1 -> automatically retries with candidate-only (1 image) and catches real defect!
@@ -868,6 +871,7 @@ test('Strict bag QC blocks soft tolerance on visible angles, escalates 0° bag r
   jpegBuf[9] = 0x01;
   jpegBuf[10] = 0x80;
   jpegBuf[11] = 0x03;
+  jpegBuf.set([0xff, 0xd9], jpegBuf.length - 2);
   const fakeJpegDataUrl = 'data:image/jpeg;base64,' + jpegBuf.toString('base64');
 
   // 3) Persistent 45:wrong_bag_side MUST FAIL with angleQcFailed: true instead of silently soft-passing

@@ -359,6 +359,8 @@ export function mountClosetRoutes(router, deps) {
       let resolvedPurchaseStore = String(req.body?.purchaseStore || req.body?.purchase_store || '').trim();
       let xpAward = null;
       let receiptConsentMissing = false;
+      /** @type {'checked' | 'not_checked' | null} */
+      let receiptCheck = null;
       /** @type {string[]} */
       const newlyUploadedUrls = [];
       let result;
@@ -464,11 +466,15 @@ export function mountClosetRoutes(router, deps) {
             resolvedPurchaseDate = receiptOutcome.purchaseDate;
           }
           receiptConsentMissing = receiptOutcome.meta?.inspectionMode === 'consent_missing';
+          const receiptVerified =
+            receiptOutcome.meta?.inspectionMode === 'gemini_vision' &&
+            receiptOutcome.meta?.receiptVerified === true;
+          receiptCheck = receiptVerified ? 'checked' : 'not_checked';
           ownershipProof = {
-            method: 'receipt',
-            verifiedAt: receiptConsentMissing ? null : new Date().toISOString(),
+            method: receiptVerified ? 'receipt' : 'none',
+            verifiedAt: receiptVerified ? new Date().toISOString() : null,
             receiptUrl,
-            receiptMeta: receiptOutcome.meta,
+            receiptMeta: receiptOutcome.meta || {},
           };
         }
 
@@ -501,18 +507,6 @@ export function mountClosetRoutes(router, deps) {
           .json({ error: result.error, ...(result.code ? { code: result.code } : {}) });
       }
 
-      if (receiptConsentMissing && result?.garment?.id) {
-        // closetService defaults null verifiedAt to now, so clear it explicitly for unconsented receipts.
-        await db
-          .prepare(
-            'UPDATE garments SET receipt_verified_at = NULL, possession_verified = 0 WHERE id = ?'
-          )
-          .run(result.garment.id);
-        result.garment =
-          (await db.prepare('SELECT * FROM garments WHERE id = ?').get(result.garment.id)) ||
-          result.garment;
-      }
-
       if (ownershipProof?.method === 'live_camera') {
         try {
           xpAward = await awardProgressionXp(db, {
@@ -530,6 +524,7 @@ export function mountClosetRoutes(router, deps) {
         ok: true,
         garment: parseGarmentRow(result.garment),
         ownershipProofMethod: ownershipProof.method,
+        ...(receiptCheck ? { receiptCheck } : {}),
         ...(receiptConsentMissing
           ? {
               inspectionMode: 'consent_missing',

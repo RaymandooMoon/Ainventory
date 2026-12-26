@@ -1010,6 +1010,33 @@ export function runOnDeviceMlCutout(
   return onDeviceMlProvider.process(source, options);
 }
 
+/**
+ * Cutout with a deadline. Null when the deadline or the caller's signal ends it first; the model
+ * download and the wait for the shared slot then end too, instead of going on unseen.
+ */
+export async function runOnDeviceMlCutoutWithDeadline(
+  source: File | Blob | string,
+  options: BackgroundRemovalOptions,
+  timeoutMs: number,
+  parentSignal?: AbortSignal,
+  run: typeof runOnDeviceMlCutout = runOnDeviceMlCutout
+): Promise<ProcessedGarmentAsset | null> {
+  if (parentSignal?.aborted) return null;
+  const controller = new AbortController();
+  const onParentAbort = () => controller.abort(parentSignal?.reason ?? 'cancelled');
+  parentSignal?.addEventListener('abort', onParentAbort, { once: true });
+  const timer = setTimeout(() => controller.abort('timeout'), timeoutMs);
+  try {
+    const cutout = await run(source, { ...options, signal: controller.signal });
+    return controller.signal.aborted || cutout?.aborted ? null : cutout;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    parentSignal?.removeEventListener('abort', onParentAbort);
+  }
+}
+
 export function processGarmentUpload(
   source: File | Blob | string,
   options?: BackgroundRemovalOptions

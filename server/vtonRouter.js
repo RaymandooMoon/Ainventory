@@ -1052,6 +1052,7 @@ export function createVtonRouter(options = {}) {
       const responsePayload = isNoPictureFallback
         ? {
             ...result,
+            quotaCharged: hasConsumedQuota,
             quotaRefunded: refundOutcome.refunded,
             ...(refundOutcome.skippedReason
               ? { quotaRefundSkippedReason: refundOutcome.skippedReason }
@@ -1065,7 +1066,9 @@ export function createVtonRouter(options = {}) {
               ...result,
               quotaCharged: refundOutcome ? !refundOutcome.refunded : false,
             }
-          : result;
+          : result.frontOnlyDegraded
+            ? { ...result, quotaCharged: hasConsumedQuota, quotaRefunded: false }
+            : result;
       void recordVtonTelemetryEvent(targetDb, {
         userId: req.vtonAuth?.userRow?.id ?? 0,
         feature: VTON_TELEMETRY_FEATURES.finalize,

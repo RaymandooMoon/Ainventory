@@ -878,10 +878,17 @@ describe('AI processing consent across all server model paths', () => {
     );
     assert.equal(promoGrantedRes.status, 200);
     const promoGrantedBody = (await promoGrantedRes.json()) as {
-      garment: { receipt_verified_at: string | null; receipt_meta: { inspectionMode?: string } };
+      receiptCheck?: string;
+      garment: {
+        receipt_verified_at: string | null;
+        ownership_proof_method: string;
+        receipt_meta: { inspectionMode?: string };
+      };
     };
     assert.equal(modelCalls, 1);
     assert.ok(promoGrantedBody.garment.receipt_verified_at);
+    assert.equal(promoGrantedBody.garment.ownership_proof_method, 'receipt');
+    assert.equal(promoGrantedBody.receiptCheck, 'checked');
     assert.equal(promoGrantedBody.garment.receipt_meta.inspectionMode, 'gemini_vision');
 
     await setConsent(user.token, false);

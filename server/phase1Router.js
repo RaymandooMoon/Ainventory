@@ -287,6 +287,10 @@ export function registerPhase1Routes(
       }
 
       const closetAuth = await getAuthorizedClosetsForUser(db, req.user, req.user.role);
+      if (!closetAuth.allReadable.includes(String(garment.closet_owner))) {
+        // Same answer as a number that doesn't exist, so it doesn't tell that the garment does.
+        return res.status(404).json({ ok: false, code: 'GARMENT_NOT_FOUND', error: '의류를 찾을 수 없습니다.' });
+      }
       if (!closetAuth.allWritable.includes(String(garment.closet_owner))) {
         return res.status(403).json({ ok: false, code: 'FORBIDDEN', error: '이 의류의 실물 인증 권한이 없습니다.' });
       }

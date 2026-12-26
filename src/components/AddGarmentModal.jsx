@@ -277,6 +277,7 @@ function AddGarmentForm({
     new Set(Array.isArray(initialDraft?.officialFields) ? initialDraft.officialFields : [])
   );
   const cutoutRunIdRef = useRef(0);
+  const cutoutAbortRef = useRef(null);
   const webLookupSeqRef = useRef(0);
   const photoSeqRef = useRef(0);
 
@@ -285,6 +286,7 @@ function AddGarmentForm({
     return () => {
       mountedRef.current = false;
       cutoutRunIdRef.current += 1;
+      cutoutAbortRef.current?.abort('closed');
     };
   }, []);
 
@@ -765,6 +767,7 @@ function AddGarmentForm({
       if (!dirty.has('fitNote')) setFitNote('');
     }
     photoSeqRef.current += 1;
+    cutoutAbortRef.current?.abort('photo-changed');
     setAnalysisStatus('idle');
     setAnalysisNote('');
     setLabelSearchBusy(false);
@@ -1025,6 +1028,9 @@ function AddGarmentForm({
     setActivePreviewSide('front');
     setShowOriginal(false);
     const runId = ++cutoutRunIdRef.current;
+    cutoutAbortRef.current?.abort('new-run');
+    const cutoutController = new AbortController();
+    cutoutAbortRef.current = cutoutController;
     const photoSeq = photoSeqRef.current;
     const isStale = () =>
       !mountedRef.current || photoSeqRef.current !== photoSeq || cutoutRunIdRef.current !== runId;
@@ -1043,6 +1049,7 @@ function AddGarmentForm({
           const frontRes = await runOnDeviceMlCutout(frontPreview, {
             targetSizePx: 640,
             paddingRatio: 0.1,
+            signal: cutoutController.signal,
           });
           if (isStale()) return;
           setFrontCutout(frontRes);
@@ -1067,6 +1074,7 @@ function AddGarmentForm({
           const backRes = await runOnDeviceMlCutout(backPreview, {
             targetSizePx: 640,
             paddingRatio: 0.1,
+            signal: cutoutController.signal,
           });
           if (isStale()) return;
           setBackCutout(backRes);
@@ -2420,7 +2428,7 @@ function AddGarmentForm({
               {/* Category */}
               <div className="hig-field-group">
                 <label className="hig-field-label">{tx(lang, '카테고리', 'Category')}</label>
-                <div className="hig-pill-row" role="radiogroup" aria-label="Category">
+                <div className="hig-pill-row" role="radiogroup" aria-label={tx(lang, '카테고리', 'Category')}>
                   {categoryOptions.map((opt) => {
                     const selected = category === opt.key;
                     return (
@@ -2432,7 +2440,7 @@ function AddGarmentForm({
                         className={`hig-filter-pill ${selected ? 'active' : ''}`}
                         onClick={() => handleSelectCategory(opt.key, true)}
                       >
-                        {opt.label}
+                        {tx(lang, opt.labelKo || opt.label, opt.label)}
                       </button>
                     );
                   })}

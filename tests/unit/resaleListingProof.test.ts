@@ -57,6 +57,7 @@ describe('Resale listing purchase proof & care history', () => {
       purchase_store: '성수동 개인 편집숍',
       ownership_proof_method: 'receipt',
       receipt_image_url: '/uploads/private-receipt-999.jpg',
+      receipt_verified_at: '2026-12-01T00:00:00.000Z',
       receipt_meta: sensitiveReceipt,
       care_events: [
         {
@@ -167,6 +168,7 @@ describe('Resale listing purchase proof & care history', () => {
       purchase_date: '2025-03-21',
       acquisition_type: 'new_online_url',
       ownership_proof_method: 'receipt',
+      receipt_verified_at: '2026-12-01T00:00:00.000Z',
       care_events: [
         { type: 'dry_clean', date: '2025-11-04' },
         { type: 'dry_clean', date: '2026-04-12' },
@@ -288,9 +290,40 @@ describe('Resale listing purchase proof & care history', () => {
     assert.equal(bundle.purchase.summary?.includes('Purchase receipt on file'), false);
     assert.equal(bundle.purchase.bulletLine, '- Purchase info: 2025-04, ₩150,000');
     assert.equal(bundle.purchase.bulletLine?.includes('COS'), false);
+  });
 
-    const withImage = whitelistPurchaseProof({ id: 502, name: '니트', receipt_image_url: '/r.jpg' });
-    assert.equal(withImage.hasReceipt, true);
+  it('claims a receipt only when it was verified, never from a stored picture alone', () => {
+    const picture = { id: 502, name: '니트', purchase_date: '2025-04-12', receipt_image_url: '/r.jpg' };
+    const verifiedAt = '2026-12-01T00:00:00.000Z';
+    const claims = (extra: object) => {
+      const garment = { ...picture, ...extra } as ResaleGarmentInput;
+      const body = generateResaleListingCopy(garment, 'danggeun', 'ko').body;
+      assert.equal(body.includes('구매 영수증 보유'), whitelistPurchaseProof(garment).hasReceipt);
+      return whitelistPurchaseProof(garment).hasReceipt;
+    };
+    assert.equal(claims({}), false);
+    assert.equal(claims({ ownership_proof_method: 'receipt' }), false);
+    assert.equal(
+      claims({ receipt_meta: { proofType: 'receipt', receiptVerified: false, receiptCheck: 'not_checked' } }),
+      false
+    );
+    // Rows moved from the wishlist before this rule carry a verified time without a check.
+    assert.equal(
+      claims({
+        ownership_proof_method: 'receipt',
+        receipt_verified_at: verifiedAt,
+        receipt_meta: { proofType: 'receipt', inspectionMode: 'magic_bytes_only' },
+      }),
+      false
+    );
+    assert.equal(
+      claims({
+        ownership_proof_method: 'receipt',
+        receipt_verified_at: verifiedAt,
+        receipt_meta: { proofType: 'receipt', inspectionMode: 'gemini_vision', receiptVerified: true },
+      }),
+      true
+    );
   });
 
   it('attributes generic laundry dates to last cleaned rather than dry cleaning', () => {

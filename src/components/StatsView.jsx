@@ -469,7 +469,7 @@ export default function StatsView({
   const swatchHex = skinProfile?.skinToneHex || '#DFBA9B';
 
   return (
-    <section className="hig-screen-container" aria-label="Stats">
+    <section className="hig-screen-container" aria-label={tx(lang, '통계', 'Stats')}>
       <header className="hig-top-bar">
         <div className="hig-top-bar-left ui-nav-utility-group">
           <button
