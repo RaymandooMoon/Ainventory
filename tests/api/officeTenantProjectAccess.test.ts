@@ -24,7 +24,9 @@ function fakeDb() {
   const state = JSON.stringify({
     ainTalkMessages: [
       { id: 1, roomId: 'ceo-dm', bodyKo: 'private note', isPrivate: true },
-      { id: 2, roomId: 'all-hands', bodyKo: 'public note', isPrivate: false },
+      { id: 2, roomId: 'all-hands', bodyKo: 'public note', isPrivate: false, fromPublicOnly: true },
+      // An answer from before the mark may have been written with private notes at hand.
+      { id: 4, roomId: 'product', senderKind: 'employee', bodyKo: 'private note repeated', isPrivate: false },
       { id: 3, roomId: 'finance', bodyKo: 'note from before the mark' },
     ],
     approvals: [{ id: 'apr_1', title: 'own approval', status: 'pending', isPrivate: false }],
@@ -81,7 +83,7 @@ test('[UPM-OPS-06] a read token set by the operator or issued to a tenant reads 
     }
     for (const [tenant, token] of [['invtry-hq', API], ['issued-co', ISSUED_API]] as const) {
       const keyHolder = await talk(tenant, token);
-      assert.deepEqual(keyHolder.messages.map((m) => m.roomId), ['ceo-dm', 'all-hands', 'finance'], `${tenant}: a write key still reads them`);
+      assert.deepEqual(keyHolder.messages.map((m) => m.roomId), ['ceo-dm', 'all-hands', 'product', 'finance'], `${tenant}: a write key still reads them`);
     }
   } finally {
     await office.close();
@@ -336,7 +338,7 @@ function storedOffice(state: Record<string, unknown>) {
 const send = (office: Office, route: string, body: unknown, headers: Record<string, string> = operator) =>
   fetch(`${office.base}/${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
 
-test('[UPM-OPS-06] a connection card shows a view-only reader states, counts and probe results, never command words or links', async () => {
+test('[UPM-OPS-06] a connection card shows a view-only reader states and counts, never words or links', async () => {
   const stored = storedOffice({
     integrations: {
       antigravity: { status: 'ok', connection: 'ok', summary: 'HUSHED old result', metric: 'HUSHED metric', waitingCount: 2, externalUrl: 'https://example.com/HUSHED' },
@@ -366,8 +368,10 @@ test('[UPM-OPS-06] a connection card shows a view-only reader states, counts and
     const probed = await send(office, 'invtry-hq/telemetry/live-probe', {}, viewer);
     assert.equal(probed.status, 200);
     assert.doesNotMatch(await probed.text(), PRIVATE_TRACE);
-    assert.match((await card(viewer)).github.summary, /PR 0건/, 'what our own probe measured stays');
-    assert.doesNotMatch(await live.until('PR 0건'), PRIVATE_TRACE);
+    // A run title or an address from the probe is not for everyone either.
+    assert.deepEqual([(await card(viewer)).github.summary, (await card(viewer)).github.externalUrl], ['연결 확인 전 / Not checked', null]);
+    assert.match((await card(operator)).github.summary, /PR 0건/);
+    assert.doesNotMatch(await live.until('연결 확인 전'), PRIVATE_TRACE);
   } finally {
     await live.close();
     await office.close();
@@ -398,12 +402,12 @@ test('[UPM-OPS-06] everything the office stores says whether it is private, and 
     db,
     env: { OFFICE_PLATFORM_READ_TOKEN: READ },
     fetchImpl: async (url: string) =>
-      new Response(JSON.stringify(String(url).includes('/pulls') ? [{ number: 5, title: 'OPEN pull', html_url: 'https://github.com/a/b/pull/5' }] : {}), { status: 200 }),
+      new Response(JSON.stringify(String(url).includes('/pulls') ? [{ number: 5, title: 'HUSHED pull', html_url: 'https://github.com/a/b/pull/5' }] : {}), { status: 200 }),
     getGeminiClient: () => ({ models: { generateContent: async () => ({ text: JSON.stringify({ action: 'WINDOW', thought: 'OPEN thought' }) }) } }),
   });
   try {
     for (const [route, body] of [
-      ['events', { title: 'OPEN event', requiresApproval: true }],
+      ['events', { title: 'HUSHED report', action: 'WORKING', requiresApproval: true }],
       ['commands', { note: '/goal OPEN goal', awaitBrief: true }],
       ['agents/exec-cto/think', {}],
       ['test-signal', {}],
@@ -418,7 +422,10 @@ test('[UPM-OPS-06] everything the office stores says whether it is private, and 
     }
     assert.ok(JSON.stringify(full).includes(REPORT));
     const seen = JSON.stringify(await state(viewer));
-    for (const text of ['OPEN event', 'OPEN goal', 'OPEN thought', 'OPEN pull']) assert.ok(seen.includes(text), text);
+    for (const text of ['OPEN goal', 'OPEN thought', '작업 소식']) assert.ok(seen.includes(text), text);
+    // A connector's report shows as motion only, and a synced pull request not at all.
+    assert.doesNotMatch(seen, /HUSHED/);
+    assert.match(JSON.stringify(full), /HUSHED report.*HUSHED pull|HUSHED pull.*HUSHED report/);
     assert.equal(seen.includes(REPORT), false);
   } finally {
     await office.close();
