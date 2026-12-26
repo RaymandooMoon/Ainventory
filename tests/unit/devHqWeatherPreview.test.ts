@@ -35,3 +35,15 @@ it('cycles through distinct office surfaces and labels without replacing live we
   assert.equal(office.resolveOfficeWeather(office.officeWeatherPresets[9], updated).surface, 'clear_night');
   assert.equal(office.resolveOfficeWeather(office.officeWeatherPresets[0], updated), updated);
 });
+
+it('lights a preview by its own scene, not by the clock on the wall', () => {
+  const live = syncLiveWeatherSurface({ weatherCode: 3, isDay: true, tempC: 9 });
+  const evening = new Date(2026, 11, 26, 21, 0);
+  const wall = (key: (typeof office.officeWeatherPresets)[number]) =>
+    office.computeShellNoirAlpha(office.resolveOfficeWeather(key, live), evening);
+  assert.equal(wall('live'), 1);
+  assert.equal(wall('crisp_autumn'), 0);
+  assert.equal(wall('fog_mist'), 0);
+  assert.equal(wall('golden_hour'), 0.56);
+  assert.equal(wall('clear_night'), 1);
+});

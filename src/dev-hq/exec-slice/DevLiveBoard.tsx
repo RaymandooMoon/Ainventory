@@ -11,6 +11,7 @@ import {
   TASKS_OLD_AFTER_MS,
   TASK_STATE_KO,
   boardCounts,
+  formatOpenPrCount,
   checkStateToSymbolState,
   claudeReasonText,
   computeBoardKeyCounts,
@@ -235,7 +236,7 @@ function Count({
   tone,
 }: {
   label: string;
-  value: number | null;
+  value: number | string | null;
   source: BoardSourceInfo;
   isNoir: boolean;
   tone?: 'bad' | 'ask';
@@ -256,7 +257,7 @@ function Counts({ board, locale, now, isNoir }: { board: DevBoardDto; locale: De
   const claude = board.claude ?? NO_CLAUDE;
   const readableRepos = board.github.repos.filter((r) => r.status === 'ok');
   const checkRepos = readableRepos.filter((r) => !r.failuresReason);
-  const firstRepoReason = board.github.repos.find((r) => r.status !== 'ok')?.reason ?? 'UNREACHABLE';
+  const firstRepoReason = board.github.repos.find((r) => r.status !== 'ok' || r.stale)?.reason ?? 'UNREACHABLE';
   const firstCheckRepo = board.github.repos.find((r) => r.status !== 'ok' || Boolean(r.failuresReason));
   const firstCheckReason = firstCheckRepo?.failuresReason ?? firstCheckRepo?.reason ?? 'UNREACHABLE';
 
@@ -272,7 +273,7 @@ function Counts({ board, locale, now, isNoir }: { board: DevBoardDto; locale: De
   const openPrsSrc = resolveBoardSource(
     {
       kind: 'github_pr',
-      readable: readableRepos.length > 0,
+      readable: c.openPrs !== null,
       reason: firstRepoReason,
       timestampIso: newestValidIso(readableRepos.map((r) => r.measuredAtIso)),
       locale,
@@ -300,7 +301,7 @@ function Counts({ board, locale, now, isNoir }: { board: DevBoardDto; locale: De
       <dl className="dev-board-counts" data-testid="dev-board-counts">
         <Count label="작업 중" value={c.working} source={workingSrc} isNoir={isNoir} />
         <Count label="내 확인" value={c.needsYou} source={needsYouSrc} isNoir={isNoir} tone="ask" />
-        <Count label="열린 PR" value={c.openPrs} source={openPrsSrc} isNoir={isNoir} />
+        <Count label={locale === 'ko' ? '열린 PR' : 'Open PRs'} value={formatOpenPrCount(c, locale)} source={openPrsSrc} isNoir={isNoir} />
         <Count label="실패한 검사" value={c.failing} source={failingSrc} isNoir={isNoir} tone="bad" />
       </dl>
       {c.missingRepos.length > 0 && (
