@@ -61,6 +61,9 @@ export function constantTimeTokenMatch(provided, expected) {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
+// `/ship` text that itself speaks about merging, approval, waiting or not deploying: unsure, so it does not merge.
+const SHIP_HOLD_RE = /머지|병합|승인|보류|금지|기다|하지\s*(?:마|말|않)|말고|pr\s*(?:만|까지만)|\b(?:merge|approv\w*|hold|wait|pr\s+only|only\s+(?:a\s+)?pr|do\s+not|don'?t|(?:without|no)\s+(?:deploy|ship|release)\w*)\b/i;
+
 /**
  * Classifies an AIN Talk message into `chat`, `review`, or `dev` execution intent.
  * Pure function shared by server router and local worker.
@@ -69,7 +72,7 @@ export function classifyAinTalkIntent(rawBody) {
   const text = String(rawBody || '').trim();
   const lower = text.toLowerCase();
 
-  const slashMatch = /^\/(build|fix|dev|implement|ship|push|pr|review)\b\s*([\s\S]*)$/i.exec(text);
+  const slashMatch = /^\/(build|fix|dev|implement|ship|push|pr|review)(?=\s|$)\s*([\s\S]*)$/i.exec(text);
   if (slashMatch) {
     const cmd = slashMatch[1].toLowerCase();
     const rest = (slashMatch[2] || '').trim() || text;
@@ -78,7 +81,8 @@ export function classifyAinTalkIntent(rawBody) {
     }
     return {
       kind: 'dev',
-      autoMergeRequested: cmd === 'ship' || cmd === 'push',
+      // Only `/ship` merges by itself. Every other wording opens a PR that waits for approval.
+      autoMergeRequested: cmd === 'ship' && !SHIP_HOLD_RE.test(rest),
       cleanPrompt: rest,
       trigger: `/${cmd}`,
     };
@@ -91,8 +95,7 @@ export function classifyAinTalkIntent(rawBody) {
     /\b(implement|fix\s+the\s+bug|refactor|commit\s+and\s+push|open\s+a?\s*pr|ship\s+this)\b/i.test(lower);
 
   if (hasDevVerb) {
-    const autoMergeRequested = /(배포해|자동\s*머지|main\s*머지|푸시까지|push\s*까지|auto[\s-]?merge)/i.test(text);
-    return { kind: 'dev', autoMergeRequested, cleanPrompt: text, trigger: 'natural-dev' };
+    return { kind: 'dev', autoMergeRequested: false, cleanPrompt: text, trigger: 'natural-dev' };
   }
 
   const hasReviewVerb = /(diff\s*리뷰|코드\s*리뷰해|보안\s*감사해|pr\s*리뷰)/i.test(text);
