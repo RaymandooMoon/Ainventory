@@ -96,8 +96,8 @@ async function completeLogin(db, env, res, profile, { risk = null, ageConfirmed 
  * The age question lives in one signed cookie: the callback of a first sign-in writes it with the
  * provider, the button's POST marks it answered, and the next start uses it up.
  */
-function writeAgeCookie(res, env, provider, confirmed) {
-  const value = signOAuthStateCookie({ purpose: 'age', provider, confirmed, exp: Date.now() + STATE_TTL_MS }, stateSecret(env));
+function writeAgeCookie(res, env, provider, confirmed, exp = Date.now() + STATE_TTL_MS) {
+  const value = signOAuthStateCookie({ purpose: 'age', provider, confirmed, exp }, stateSecret(env));
   res.cookie(HQ_AGE_COOKIE, value, cookieOptions(env, STATE_TTL_MS));
 }
 
@@ -116,7 +116,8 @@ function confirmAgeHandler(env) {
   return (req, res) => {
     const asked = readAgeCookie(req, env);
     if (!asked) return res.status(409).json({ ok: false, error: 'HQ_AGE_NOT_ASKED' });
-    writeAgeCookie(res, env, asked.provider, true);
+    // The answer keeps the question's own ten minutes, however often it is sent.
+    writeAgeCookie(res, env, asked.provider, true, asked.exp);
     return res.json({ ok: true, provider: asked.provider });
   };
 }
