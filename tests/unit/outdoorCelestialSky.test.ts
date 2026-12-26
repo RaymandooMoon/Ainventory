@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import { STAGE_BACKGROUNDS } from '../../src/utils/stageBackgroundCatalog.ts';
 import {
   computeSolarEphemeris,
+  type WeatherOpticalInput,
   resolveStageLightingFrame,
 } from '../../src/utils/stageLightingEngine.ts';
 import {
@@ -41,11 +42,12 @@ describe('Outdoor Celestial Sky System & Weather Glass Stage HUD Parity', () => 
 
   it('syncs 16:50 Seoul winter golden hour to sunset sky + setting sun on Seoul Plaza (fixes day/sunset desync)', () => {
     // Matches the exact 16:50 Seoul December golden_hour screenshot where sunset is ~17:15
-    const dec1650Ms = new Date(2026, 11, 6, 16, 50, 0).getTime();
+    const dec1650Ms = Date.parse('2026-12-06T16:50:00+09:00');
     const solar = computeSolarEphemeris({
       timestampMs: dec1650Ms,
       latitude: 37.5665,
       longitude: 126.978,
+      timezone: 'Asia/Seoul',
       sunriseIso: '2026-12-06T07:32',
       sunsetIso: '2026-12-06T17:15',
     });
@@ -98,6 +100,7 @@ describe('Outdoor Celestial Sky System & Weather Glass Stage HUD Parity', () => 
       isOutdoor: true,
       weather: {
         weatherCode: 0,
+        timezone: 'Asia/Seoul',
         sunrise: '2026-12-06T07:32',
         sunset: '2026-12-06T17:15',
       },
@@ -314,4 +317,61 @@ describe('Outdoor Celestial Sky System & Weather Glass Stage HUD Parity', () => 
       }
     }
   });
+});
+
+it('keeps stage lighting, weather glass and sky on the same place day across device zones', () => {
+  const seoul = { latitude: 37.5665, longitude: 126.978, timezone: 'Asia/Seoul' };
+  const cached = { sunrise: '2026-12-26T07:46', sunset: '2026-12-26T17:20' };
+  function observe(deviceZone: string) {
+    process.env.TZ = deviceZone;
+    function stage(now: string, weather: WeatherOpticalInput) {
+      const nowMs = Date.parse(now);
+      const { solar } = resolveStageLightingFrame({ timestampMs: nowMs, weather, isOutdoor: true });
+      const weatherSurface = classifyWeatherSurface({ ...weather, weatherCode: 0, nowMs });
+      const phase = resolveOutdoorSkyPhase({ solar, weatherSurface, scenarioKey: 'live' });
+      return { solar, timePhase: weatherSurface.timePhase, phase };
+    }
+    const dusk = '2026-12-27T08:20:00Z';
+    return {
+      wall: stage(dusk, { ...seoul, ...cached }),
+      instant: stage(dusk, { ...seoul, sunrise: '2026-12-26T22:46:00Z', sunset: '2026-12-27T08:20:00Z' }),
+      night: stage('2026-12-26T15:10:00Z', { ...seoul, ...cached }),
+      offset: stage(dusk, { ...seoul, sunrise: '2026-12-26T07:46:00+09:00', sunset: '2026-12-27T09:20:15+01:00' }),
+      coordinates: stage(dusk, { ...seoul, timezone: undefined, sunrise: '2026-12-27T01:00', sunset: '2026-12-27T23:00' }),
+      paris: stage('2026-07-12T19:50:00Z', {
+        latitude: 48.86, longitude: 2.35, timezone: 'Europe/Paris',
+        sunrise: '2026-07-12T05:59', sunset: '2026-07-12T21:50',
+      }),
+      sydney: stage('2026-12-26T18:43:00Z', {
+        latitude: -33.87, longitude: 151.21, timezone: 'Australia/Sydney',
+        sunrise: '2026-12-27T05:43', sunset: '2026-12-27T20:09',
+      }),
+    };
+  }
+  const original = process.env.TZ;
+  try {
+    const result = observe('Asia/Seoul');
+    assert.deepEqual(observe('America/New_York'), result);
+    assert.deepEqual(result.wall, result.instant);
+    assert.equal(result.wall.solar.sunriseMs, Date.parse('2026-12-26T22:46:00Z'));
+    assert.equal(result.wall.solar.twilightBlend, 0.5);
+    assert.equal(result.wall.phase, 'sunset');
+    assert.equal(result.wall.timePhase, 'golden');
+    assert.equal(result.night.solar.dayOfYear, 361);
+    assert.equal(result.night.solar.sunriseMs, result.wall.solar.sunriseMs);
+    assert.equal(result.night.timePhase, 'night');
+    assert.equal(result.offset.solar.sunriseMs, result.wall.solar.sunriseMs);
+    assert.equal(result.offset.solar.sunsetMs, Date.parse('2026-12-27T08:20:15Z'));
+    assert.ok(Math.abs(result.coordinates.solar.sunriseMs - result.wall.solar.sunriseMs) < 15 * 60_000);
+    assert.ok(Math.abs(result.coordinates.solar.sunsetMs - result.wall.solar.sunsetMs) < 15 * 60_000);
+    assert.equal(result.coordinates.timePhase, 'golden');
+    assert.equal(result.paris.solar.sunsetMs, Date.parse('2026-07-12T19:50:00Z'));
+    assert.equal(result.paris.timePhase, 'golden');
+    assert.equal(result.sydney.solar.sunriseMs, Date.parse('2026-12-26T18:43:00Z'));
+    assert.equal(result.sydney.phase, 'sunrise');
+    assert.ok(result.sydney.solar.azimuthDeg < 180);
+  } finally {
+    if (original === undefined) delete process.env.TZ;
+    else process.env.TZ = original;
+  }
 });

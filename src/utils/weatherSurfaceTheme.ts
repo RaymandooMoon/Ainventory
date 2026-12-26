@@ -1,5 +1,6 @@
 import { hasStrictPremiumAccess } from '../shared/premiumFeatures.js';
 import { fetchDirectOpenMeteoWeather, type OpenMeteoAirQuality } from './liveWeatherClient.ts';
+import { computeSolarEphemeris } from './stageLightingEngine.ts';
 import { type AirParticleKind, classifyAirParticles } from './airParticleKind.ts';
 
 /**
@@ -106,6 +107,7 @@ export interface LiveWeatherSurfaceInput {
   readonly visibilityM?: number | null;
   readonly directRadiation?: number | null;
   readonly isDay?: boolean | number | null;
+  readonly timezone?: string | null;
   readonly sunrise?: string | null;
   readonly sunset?: string | null;
   readonly isRainy?: boolean;
@@ -409,24 +411,15 @@ function toFiniteNumber(val: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+function isDeviceDaytime(nowMs: number): boolean {
+  const hour = new Date(nowMs).getHours();
+  return hour >= 6 && hour < 19;
+}
+
 function parseIsoTimestampMs(iso?: string | null): number | null {
   if (!iso || typeof iso !== 'string') return null;
   const ms = Date.parse(iso);
   return Number.isFinite(ms) ? ms : null;
-}
-
-function isWithinGoldenHour(
-  nowMs: number,
-  _sunrise?: string | null,
-  sunset?: string | null
-): boolean {
-  // "노을빛 (Golden Hour)" applies strictly to evening sunset (±55 min around sunset),
-  // avoiding confusing sunset glow during early morning sunrise (~07:00 AM).
-  const ss = parseIsoTimestampMs(sunset);
-  if (ss !== null && Math.abs(nowMs - ss) <= GOLDEN_HOUR_WINDOW_MS) {
-    return true;
-  }
-  return false;
 }
 
 function detectDustOverlay(input: LiveWeatherSurfaceInput): WeatherDustOverlay {
@@ -489,9 +482,20 @@ export function classifyWeatherSurface(
   const cond = String(input.condition || '').toLowerCase();
 
   const dustOverlay = detectDustOverlay(input);
-  const goldenNow = isWithinGoldenHour(nowMs, input.sunrise, input.sunset);
-  const localHour = new Date(nowMs).getHours();
-  const resolvedIsDay = isDayFlag !== undefined ? isDayFlag : localHour >= 6 && localHour < 19;
+  const solar = weatherGlassScope === 'app' && (input.timezone || Number.isFinite(input.longitude))
+    ? computeSolarEphemeris({
+        timestampMs: nowMs,
+        latitude: input.latitude ?? undefined,
+        longitude: input.longitude ?? undefined,
+        timezone: input.timezone,
+        sunriseIso: input.sunrise,
+        sunsetIso: input.sunset,
+      })
+    : null;
+  // Golden glass is reserved for evening, even when the stage is near sunrise.
+  const sunsetMs = solar?.sunsetMs ?? parseIsoTimestampMs(input.sunset);
+  const goldenNow = sunsetMs !== null && Math.abs(nowMs - sunsetMs) <= GOLDEN_HOUR_WINDOW_MS;
+  const resolvedIsDay = isDayFlag ?? (solar ? !solar.isPostSunset : isDeviceDaytime(nowMs));
   const timePhase: WeatherTimePhase = goldenNow
     ? 'golden'
     : resolvedIsDay

@@ -12,8 +12,8 @@ import {
 } from '../../src/utils/stageLightingEngine.ts';
 
 test('computeSolarEphemeris differentiates summer vs winter solar altitude and morning vs afternoon azimuth', () => {
-  const summerNoon = new Date(2026, 5, 21, 12, 30, 0).getTime();
-  const winterNoon = new Date(2026, 11, 21, 12, 30, 0).getTime();
+  const summerNoon = Date.parse('2026-06-21T12:30:00+09:00');
+  const winterNoon = Date.parse('2026-12-21T12:30:00+09:00');
 
   const summer = computeSolarEphemeris({
     timestampMs: summerNoon,
@@ -36,12 +36,12 @@ test('computeSolarEphemeris differentiates summer vs winter solar altitude and m
   assert.ok(winter.seasonIndex < -0.9);
 
   const morning = computeSolarEphemeris({
-    timestampMs: new Date(2026, 4, 15, 9, 0, 0).getTime(),
+    timestampMs: Date.parse('2026-05-15T09:00:00+09:00'),
     latitude: 37.5665,
     longitude: 126.978,
   });
   const afternoon = computeSolarEphemeris({
-    timestampMs: new Date(2026, 4, 15, 15, 30, 0).getTime(),
+    timestampMs: Date.parse('2026-05-15T15:30:00+09:00'),
     latitude: 37.5665,
     longitude: 126.978,
   });
@@ -219,4 +219,15 @@ test('user lighting preset and brightness slider override colors and scale inten
   assert.equal(muted0.keyHex, 0xe4f0ff);
   assert.equal(muted0.keyIntensity, 0);
   assert.equal(muted0.beamVisible, false);
+});
+
+test('uses the offset at sunrise when the clocks change after local midnight', () => {
+  const solar = computeSolarEphemeris({
+    timestampMs: Date.parse('2026-03-29T00:30:00+01:00'),
+    latitude: 48.86, longitude: 2.35, timezone: 'Europe/Paris',
+    sunriseIso: '2026-03-28T06:36:00+01:00',
+    sunsetIso: '2026-03-28T20:15',
+  });
+  assert.equal(solar.sunriseMs, Date.parse('2026-03-29T04:36:00Z'));
+  assert.equal(solar.sunsetMs, Date.parse('2026-03-29T18:15:00Z'));
 });
