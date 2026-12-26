@@ -3265,10 +3265,11 @@ export function createOfficePlatformRouter(options = {}) {
     lang,
     isChairmanOperator = false,
   }) {
-    const [store, packRec] = await Promise.all([
+    const [shared, packRec] = await Promise.all([
       getTenantStore(tenantId, { fresh: true }),
       getStoredPackRecord(tenantId),
     ]);
+    const { store, send } = holdBroadcasts(shared);
     if (!Array.isArray(store.ainTalkMessages)) store.ainTalkMessages = [];
     const targetAgentId = resolveAinTalkTargetAgent(rawBody, roomId, packRec?.pack);
     const nowMs = Date.now();
@@ -3319,6 +3320,7 @@ export function createOfficePlatformRouter(options = {}) {
         error: '메시지를 저장하지 못했어요. 잠시 뒤 다시 보내 주세요.',
       };
     }
+    if (workerAllowed && isChairmanOperator) send();
 
     // Track A: Real Dev / Push pipeline via Subscription OAuth Worker (Chairman-only)
     if (intent.kind === 'dev' && workerAllowed && isChairmanOperator) {
@@ -3389,10 +3391,14 @@ export function createOfficePlatformRouter(options = {}) {
       broadcastSse(store, 'office_event', visualEvent);
       broadcastSse(store, 'worker_job_update', { jobId: devJob.id, status: devJob.status, kind: 'dev', agentId: targetAgentId });
       appendAudit(store, `oauth-worker:${targetAgentId}`, 'WORKER_DEV_JOB_QUEUED', `${devJob.id} (${assignedEngine})`, isPrivate);
-      await persistTenant(tenantId, store);
+      // The job itself exists either way; only its line in the room may be missing.
+      const recordSaved = await persistTenant(tenantId, store);
+      if (recordSaved) send();
+      else await forgetUnsaved(tenantId);
 
       return {
         ok: true,
+        recordSaved,
         modelUsed: assignedEngine,
         executionMode: workerStatus.online ? 'subscription-oauth-dev' : 'subscription-oauth-dev-queued',
         aiPowered: true,
@@ -3432,10 +3438,10 @@ export function createOfficePlatformRouter(options = {}) {
         },
         nowMs,
       });
-      broadcastSse(store, 'worker_job_update', { jobId: chatJob.id, status: 'pending', kind: chatJob.kind, agentId: targetAgentId });
+      broadcastSse(shared, 'worker_job_update', { jobId: chatJob.id, status: 'pending', kind: chatJob.kind, agentId: targetAgentId });
 
       const buildSettledWorkerResponse = async (jobSnap) => {
-        const latestStore = await getTenantStore(tenantId, { fresh: true });
+        const { store: latestStore, send: sendLatest } = holdBroadcasts(await getTenantStore(tenantId, { fresh: true }));
         if (jobSnap.status === 'completed' && jobSnap.result?.replyKo) {
           const replyMs = Date.now();
           const engineUsed = sanitizeText(String(jobSnap.result.engineUsed || assignedEngine), 64);
@@ -3467,9 +3473,11 @@ export function createOfficePlatformRouter(options = {}) {
             thought: `AIN Talk(${roomId}) 구독 OAuth 응답`,
             speech: '',
           });
-          await persistTenant(tenantId, latestStore);
+          const recordSaved = await persistTenant(tenantId, latestStore);
+          if (recordSaved) sendLatest();
           return {
             ok: true,
+            recordSaved,
             modelUsed: engineUsed,
             executionMode: 'subscription-oauth-cli',
             aiPowered: true,
@@ -3514,9 +3522,11 @@ export function createOfficePlatformRouter(options = {}) {
               createdAtMs: replyMs,
               createdAt: new Date(replyMs).toISOString(),
             });
-          await persistTenant(tenantId, latestStore);
+          const recordSaved = await persistTenant(tenantId, latestStore);
+          if (recordSaved) sendLatest();
           return {
             ok: true,
+            recordSaved,
             modelUsed: engineUsed,
             executionMode: 'subscription-oauth-failed',
             aiPowered: false,
@@ -3546,9 +3556,11 @@ export function createOfficePlatformRouter(options = {}) {
             createdAtMs: replyMs,
             createdAt: new Date(replyMs).toISOString(),
           });
-          await persistTenant(tenantId, latestStore);
+          const recordSaved = await persistTenant(tenantId, latestStore);
+          if (recordSaved) sendLatest();
           return {
             ok: true,
+            recordSaved,
             modelUsed: assignedEngine,
             executionMode: 'subscription-oauth-async',
             aiPowered: true,
@@ -3595,7 +3607,8 @@ export function createOfficePlatformRouter(options = {}) {
     });
 
     if (!aiReply.ok) {
-      await persistTenant(tenantId, store);
+      if (await persistTenant(tenantId, store)) send();
+      else await forgetUnsaved(tenantId);
       return {
         ok: false,
         status: aiReply.code === 'BRAIN_RATE_LIMITED' ? 429 : aiReply.code === 'GEMINI_API_KEY_MISSING' ? 503 : 502,
@@ -3614,8 +3627,7 @@ export function createOfficePlatformRouter(options = {}) {
       enqueueCommand: null,
     };
 
-    const reply = holdBroadcasts(store);
-    const execReplyMessage = appendAinTalkMessage(reply.store, {
+    const execReplyMessage = appendAinTalkMessage(store, {
       roomId,
       senderId: targetAgentId,
       senderName: aiReply.responder?.name || targetAgentId,
@@ -3650,7 +3662,7 @@ export function createOfficePlatformRouter(options = {}) {
       };
       store.commands.unshift(queuedCmd);
       if (store.commands.length > 40) store.commands.length = 40;
-      broadcastSse(reply.store, 'command_update', queuedCmd);
+      broadcastSse(store, 'command_update', queuedCmd);
     }
 
     const mappedOfficeAction =
@@ -3678,9 +3690,9 @@ export function createOfficePlatformRouter(options = {}) {
     };
     store.events.unshift(visualEvent);
     if (store.events.length > 60) store.events.length = 60;
-    broadcastSse(reply.store, 'office_event', visualEvent);
+    broadcastSse(store, 'office_event', visualEvent);
 
-    const activityEntry = recordActivity(reply.store, {
+    const activityEntry = recordActivity(store, {
       agentId: targetAgentId,
       agentName: actorMeta.name,
       role: actorMeta.role,
@@ -3701,7 +3713,7 @@ export function createOfficePlatformRouter(options = {}) {
       isPrivate,
     });
 
-    appendAudit(reply.store, `ain-talk:${targetAgentId}`, 'AIN_TALK_REPLY', `[${aiReply.modelId}] ${roomId} · ${directive.moveAction}`, isPrivate);
+    appendAudit(store, `ain-talk:${targetAgentId}`, 'AIN_TALK_REPLY', `[${aiReply.modelId}] ${roomId} · ${directive.moveAction}`, isPrivate);
     if (!(await persistTenant(tenantId, store, queuedCmd))) {
       store.ainTalkMessages = store.ainTalkMessages.filter((m) => m !== execReplyMessage);
       if (queuedCmd) store.commands = store.commands.filter((c) => c !== queuedCmd);
@@ -3713,7 +3725,7 @@ export function createOfficePlatformRouter(options = {}) {
         error: '답을 저장하지 못했어요. 대화를 새로 고쳐 확인한 뒤 다시 보내 주세요.',
       };
     }
-    reply.send();
+    send();
 
     return {
       ok: true,
@@ -4133,7 +4145,8 @@ export function createOfficePlatformRouter(options = {}) {
     const jobId = sanitizeText(String(req.params.jobId || ''), 64);
     const workerId = sanitizeText(String(req.body?.workerId || 'worker-default'), 48);
     let status = req.body?.status === 'failed' ? 'failed' : 'completed';
-    let rawResult = req.body?.result && typeof req.body.result === 'object' ? req.body.result : {};
+    let rawResult = req.body?.result && typeof req.body.result === 'object' ? { ...req.body.result } : {};
+    delete rawResult.recordedAtMs; // Only the server sets this mark.
     // Load tenant store BEFORE marking job complete so transient DB reload failures leave job retryable
     const { store, send } = holdBroadcasts(await getTenantStore(tenantId, { fresh: true }));
     const completion = await workerCoordinator.completeJob(tenantId, jobId, workerId, { status, result: rawResult });
@@ -4290,11 +4303,17 @@ export function createOfficePlatformRouter(options = {}) {
         res.status(503).json({ ok: false, code: 'WORKER_RESULT_NOT_SAVED', error: '작업 결과를 저장하지 못했어요. 다시 보내 주세요.' });
         return;
       }
-      await workerCoordinator.markResultRecorded(tenantId, job.id).catch(() => {});
       if (approval) broadcastSse(store, 'approval_update', approval);
       broadcastSse(store, 'office_event', doneEv);
       broadcastSse(store, 'worker_job_update', { jobId: job.id, status: job.status, kind: job.kind, agentId: replyAgentId });
       send();
+      try {
+        await workerCoordinator.markResultRecorded(tenantId, job.id);
+      } catch {
+        // Asked for again at once: the same lines get the same ids, and the mark is tried again.
+        res.status(503).json({ ok: false, code: 'WORKER_RESULT_NOT_SAVED', error: '작업 결과를 저장하지 못했어요. 다시 보내 주세요.' });
+        return;
+      }
     }
     // Also on a repeated report: the first one may have finished the job but not the command.
     try {

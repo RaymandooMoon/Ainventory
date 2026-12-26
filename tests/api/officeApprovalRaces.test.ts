@@ -327,3 +327,24 @@ test('[UPM-OPS-06] a rejection that fails does not make a cut-off run possible a
   assert.equal(calls, 1);
   assert.equal((await call('commands', { kind: 'reject', approvalId: id })).status, 200);
 });
+
+test('[UPM-OPS-06] a finished job is recorded once even when its mark could not be saved the first time', async (t) => {
+  const workerToken = 'worker-test-'.repeat(3);
+  const { db, office } = await setup(t, { workerToken });
+  const jobs = createOfficeWorkerCoordinator({ db: db as never });
+  const call = office();
+  const job = await jobs.createJob({ tenantId: 'invtry-hq', kind: 'dev', roomId: 'dev', agentId: 'exec-cto', assignedEngine: 'opencode', promptText: 'fix', payload: {} });
+  await jobs.claimNextJob('invtry-hq', 'mac-1');
+  // The worker cannot set the mark itself.
+  const result = { recordedAtMs: 1, approvalRequest: { pullNumber: 9, headSha: sha('c'), title: 'Merge 9' } };
+  const send = () => call(`worker/jobs/${job.id}/complete`, { workerId: 'mac-1', result }, { 'x-dev-hq-worker-token': workerToken });
+  await db.exec("CREATE TRIGGER fail BEFORE UPDATE ON office_platform_worker_jobs WHEN NEW.result_json LIKE '%recordedAtMs%' BEGIN SELECT RAISE(ABORT, 'write failed'); END;");
+  assert.equal((await send()).status, 503);
+  await db.exec('DROP TRIGGER fail');
+  const again = await send();
+  assert.equal(again.status, 200);
+  const { id } = again.json.approval;
+  assert.equal((await call('commands', { kind: 'reject', approvalId: id })).status, 200);
+  assert.equal((await send()).json.approval, null);
+  assert.deepEqual((await office()('state')).json.approvals.map((x: Json) => [x.id, x.status]), [[id, 'rejected']]);
+});
