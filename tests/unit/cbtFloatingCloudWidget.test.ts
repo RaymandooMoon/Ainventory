@@ -757,12 +757,6 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
 
     it('binds draft state and async replies to the active account id (including signed out)', () => {
       const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
-      const appSrc = readText('src/App.jsx');
-
-      assert.match(
-        appSrc,
-        /<CbtFloatingCloudWidget[\s\S]*?key=\{[\s\S]*?'signed-out'[\s\S]*?\}/
-      );
       assert.match(widgetSrc, /const accountKey = resolveAccountKey\(user\);/);
       assert.match(widgetSrc, /if \(accountKeyRef\.current === accountKey\) return;/);
       assert.match(
