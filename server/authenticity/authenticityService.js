@@ -79,7 +79,7 @@ function parsePositiveInt(val) {
 
 async function markPaidOrderRefundPending(
   conn,
-  { orderId, provider, userId, amountKrw, reason, submissionId = null, nowIso }
+  { orderId, provider, amountKrw, reason, submissionId = null, nowIso }
 ) {
   const upd =
     submissionId == null
@@ -94,6 +94,16 @@ async function markPaidOrderRefundPending(
           )
           .run(orderId, submissionId);
   if (Number(upd?.changes ?? 0) === 0) return false;
+  // Re-read owner under the transaction's row lock so an intervening account erasure keeps user_id NULL.
+  const forUpdateSql = conn.dialect === 'postgres' ? ' FOR UPDATE' : '';
+  const cur = await conn
+    .prepare(
+      `SELECT user_id, account_erased_at FROM authenticity_payment_orders WHERE order_id = ?${forUpdateSql}`
+    )
+    .get(orderId);
+  const currentUserId = parsePositiveInt(cur?.user_id);
+  const eventUserId =
+    cur?.account_erased_at != null || currentUserId == null ? null : currentUserId;
   const eventId = `auth_refund_pending:${orderId}`;
   await conn
     .prepare(
@@ -104,7 +114,7 @@ async function markPaidOrderRefundPending(
     .run(
       eventId,
       provider || 'toss_portone',
-      userId,
+      eventUserId,
       orderId,
       amountKrw,
       JSON.stringify({
@@ -204,7 +214,6 @@ async function recordConfirmedPaymentByClaimToken(
       refundPending = await markPaidOrderRefundPending(conn, {
         orderId,
         provider,
-        userId: null,
         amountKrw: paidAmount,
         reason: 'ACCOUNT_ERASED',
         nowIso: paidAtIso,
@@ -321,7 +330,7 @@ export async function sweepStaleConfirmingPaymentOrders(
     .prepare(
       `SELECT * FROM authenticity_payment_orders
        WHERE status = 'confirming' AND created_at <= ?
-       ORDER BY created_at ASC
+       ORDER BY CASE WHEN last_checked_at IS NULL THEN 0 ELSE 1 END ASC, last_checked_at ASC, created_at ASC
        LIMIT ?`
     )
     .all(cutoffIso, maxRows);
@@ -339,6 +348,10 @@ export async function sweepStaleConfirmingPaymentOrders(
     if (Number.isFinite(createdMs) && createdMs > cutoffMs) continue;
     checked += 1;
     try {
+      const checkedAtIso = new Date(nowMs).toISOString();
+      await db
+        .prepare('UPDATE authenticity_payment_orders SET last_checked_at = ? WHERE order_id = ?')
+        .run(checkedAtIso, String(orderRow.order_id));
       const resolvedProvider = String(orderRow.provider || 'toss_portone');
       const settled = await settleConfirmingPaymentOrder(db, {
         orderRow,
@@ -365,10 +378,9 @@ export async function sweepStaleConfirmingPaymentOrders(
               markPaidOrderRefundPending(tx || db, {
                 orderId: String(orderRow.order_id),
                 provider: resolvedProvider,
-                userId: Number(orderRow.user_id) > 0 ? Number(orderRow.user_id) : null,
                 amountKrw: Number(orderRow.amount_krw || 0),
                 reason: unusableReason,
-                nowIso: new Date(nowMs).toISOString(),
+                nowIso: checkedAtIso,
               })
             );
             if (marked) refundPending += 1;
@@ -497,12 +509,19 @@ export async function ensureAuthenticityTables(db) {
       submission_id INTEGER DEFAULT NULL,
       expires_at TEXT NOT NULL,
       paid_at TEXT DEFAULT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      last_checked_at TEXT DEFAULT NULL
     )
   `);
 
   try {
     await db.exec('ALTER TABLE authenticity_payment_orders ADD COLUMN confirm_claim_token TEXT DEFAULT NULL');
+  } catch {
+    // Column already exists
+  }
+
+  try {
+    await db.exec('ALTER TABLE authenticity_payment_orders ADD COLUMN last_checked_at TEXT DEFAULT NULL');
   } catch {
     // Column already exists
   }
@@ -850,6 +869,40 @@ export async function createAuthenticityCheckoutOrder(
   };
 }
 
+async function buildSettledSubmissionAnswer(
+  db,
+  { user, userId, storedSubmission, txResult, env, nowMs }
+) {
+  let savedRefundPending = false;
+  if (txResult.paymentOrderId) {
+    const savedOrder = await db
+      .prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?')
+      .get(txResult.paymentOrderId);
+    savedRefundPending = String(savedOrder?.status || '') === 'refund_pending';
+  }
+  const proCreditsRemaining =
+    txResult.pricing.paymentMethod === 'pro_monthly_credit'
+      ? (
+          await getMonthlyAuthCreditSummary(db, {
+            userId,
+            subscriptionTier: user?.subscriptionTier || user?.subscription_tier || 'free',
+            role: user?.role || 'member',
+            env,
+            nowMs,
+          })
+        ).remaining
+      : txResult.proCreditsRemaining;
+  return {
+    ok: true,
+    status: 201,
+    submission: storedSubmission,
+    pricing: txResult.pricing,
+    proCreditsRemaining,
+    refundPending: savedRefundPending,
+    paymentOrderId: txResult.paymentOrderId || null,
+  };
+}
+
 /**
  * Create a new Authenticity Guard order bound strictly to fresh live-camera
  * `authenticity_check` possession proofs (zero gallery uploads / zero photo reuse).
@@ -1034,7 +1087,6 @@ export async function createAuthenticitySubmission(
       markPaidOrderRefundPending(tx || db, {
         orderId: target.orderId,
         provider: target.provider,
-        userId: uid,
         amountKrw: target.amountKrw,
         reason,
         nowIso: new Date(nowMs).toISOString(),
@@ -1064,7 +1116,6 @@ export async function createAuthenticitySubmission(
           const marked = await markPaidOrderRefundPending(conn, {
             orderId: String(ord.order_id),
             provider: String(ord.provider || 'toss_portone'),
-            userId: uid,
             amountKrw: Number(ord.amount_krw || 0),
             reason: 'GARMENT_NOT_FOUND',
             nowIso: nowRefundIso,
@@ -1246,7 +1297,6 @@ export async function createAuthenticitySubmission(
         markPaidOrderRefundPending(tx || db, {
           orderId: verifiedPayment.orderId,
           provider: verifiedPayment.provider,
-          userId: uid,
           amountKrw: verifiedPayment.amountKrw,
           reason: 'ALREADY_AUTHENTIC',
           nowIso: new Date(nowMs).toISOString(),
@@ -1366,7 +1416,6 @@ export async function createAuthenticitySubmission(
             markPaidOrderRefundPending(tx || db, {
               orderId: cleanPaymentOrderId,
               provider: resolvedProvider,
-              userId: uid,
               amountKrw: Number(orderRow.amount_krw),
               reason: 'ALREADY_AUTHENTIC',
               nowIso: new Date(nowMs).toISOString(),
@@ -1810,7 +1859,6 @@ export async function createAuthenticitySubmission(
           markPaidOrderRefundPending(tx || db, {
             orderId: verifiedPayment.orderId,
             provider: verifiedPayment.provider,
-            userId: uid,
             amountKrw: verifiedPayment.amountKrw,
             reason: 'GARMENT_NOT_FOUND',
             nowIso: new Date().toISOString(),
@@ -1843,7 +1891,6 @@ export async function createAuthenticitySubmission(
           markPaidOrderRefundPending(tx || db, {
             orderId: verifiedPayment.orderId,
             provider: verifiedPayment.provider,
-            userId: uid,
             amountKrw: verifiedPayment.amountKrw,
             reason: 'ALREADY_AUTHENTIC',
             nowIso: new Date().toISOString(),
@@ -1912,15 +1959,25 @@ export async function createAuthenticitySubmission(
           "UPDATE authenticity_submissions SET verdict_notes = ?, updated_at = ? WHERE id = ? AND status = 'submitted'"
         )
         .run(unconfirmedNote, new Date().toISOString(), txResult.submissionId);
-      const pendingSubmission = await getUserAuthenticitySubmissionById(db, {
+      const storedSubmission = await getUserAuthenticitySubmissionById(db, {
         userId: uid,
         submissionId: txResult.submissionId,
       });
+      if (storedSubmission && storedSubmission.status !== 'submitted') {
+        return buildSettledSubmissionAnswer(db, {
+          user,
+          userId: uid,
+          storedSubmission,
+          txResult,
+          env,
+          nowMs,
+        });
+      }
       return {
         ...dispatch,
         ok: false,
         error: unconfirmedNote,
-        submission: pendingSubmission,
+        submission: storedSubmission,
         refundPending: false,
         paymentOrderId: txResult.paymentOrderId || null,
       };
@@ -1928,15 +1985,19 @@ export async function createAuthenticitySubmission(
 
     // Transactional rollback of submission state + Pro credit refund + PG refund-pending ledger
     const rollbackIso = new Date().toISOString();
+    let cancelledByRollback = false;
     let savedRefundPending = false;
     await runTx(async (tx) => {
+      cancelledByRollback = false;
+      savedRefundPending = false;
       const conn = tx || db;
       const cancelRes = await conn
         .prepare(
           "UPDATE authenticity_submissions SET status = 'cancelled', verdict_notes = ?, updated_at = ? WHERE id = ? AND status = 'submitted'"
         )
         .run(dispatch.error || 'Partner dispatch failed', rollbackIso, txResult.submissionId);
-      if (Number(cancelRes?.changes ?? 0) > 0) {
+      cancelledByRollback = Number(cancelRes?.changes ?? 0) > 0;
+      if (cancelledByRollback) {
         await conn
           .prepare(
             "UPDATE garments SET authenticity_status = 'unverified', authenticity_submission_id = NULL WHERE id = ? AND authenticity_submission_id = ?"
@@ -1955,7 +2016,6 @@ export async function createAuthenticitySubmission(
           await markPaidOrderRefundPending(conn, {
             orderId: txResult.paymentOrderId,
             provider: txResult.paymentProvider || 'toss_portone',
-            userId: uid,
             amountKrw: txResult.paymentAmountKrw,
             reason: dispatch.code || 'PARTNER_DISPATCH_FAILED',
             submissionId: txResult.submissionId,
@@ -1970,6 +2030,22 @@ export async function createAuthenticitySubmission(
         savedRefundPending = String(savedOrder?.status || '') === 'refund_pending';
       }
     });
+    if (!cancelledByRollback) {
+      const storedSubmission = await getUserAuthenticitySubmissionById(db, {
+        userId: uid,
+        submissionId: txResult.submissionId,
+      });
+      if (storedSubmission && storedSubmission.status !== 'submitted') {
+        return buildSettledSubmissionAnswer(db, {
+          user,
+          userId: uid,
+          storedSubmission,
+          txResult,
+          env,
+          nowMs,
+        });
+      }
+    }
     return {
       ...dispatch,
       refundPending: savedRefundPending,
@@ -2270,7 +2346,6 @@ export async function applyAuthenticityVerdict(
       await markPaidOrderRefundPending(conn, {
         orderId: String(row.payment_order_id),
         provider: row.payment_provider || 'toss_portone',
-        userId: Number(row.user_id),
         amountKrw: Number(row.charged_krw || 0),
         reason: `verdict_${cleanVerdict}`,
         submissionId: Number(row.id),
