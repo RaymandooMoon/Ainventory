@@ -554,17 +554,19 @@ export async function fetchGoogleWeatherSnapshot({
         cachedWeather.currentPayload?.timeZone?.id ||
         ''
     ).trim();
-    const cachedDayRecord =
-      cachedWeather.dailyPayload?.forecastDays?.[dayTarget === 'tomorrow' ? 1 : 0];
-    const cachedDate = formatDisplayDate(cachedDayRecord?.displayDate);
     const expectedCachedDate = cachedTz
       ? formatDateKeyInTimeZone(now, cachedTz, dayTarget)
       : resolvedDateKey;
+    const forecastDays = Array.isArray(cachedWeather.dailyPayload?.forecastDays)
+      ? cachedWeather.dailyPayload.forecastDays
+      : [];
+    const cachedDayRecord = expectedCachedDate
+      ? forecastDays.find((day) => formatDisplayDate(day?.displayDate) === expectedCachedDate) || null
+      : null;
     if (
       now - cachedWeather.fetchedAt >= WEATHER_TTL_MS ||
-      !cachedDate ||
       !expectedCachedDate ||
-      cachedDate !== expectedCachedDate
+      !cachedDayRecord
     ) {
       weatherCache.delete(weatherCacheKey);
       alertsCache.delete(weatherCacheKey);

@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  deriveCareProfileSource,
   extractRecentCalendarGarmentIds,
   formatCareSummaryTokens,
   getCareFieldLabel,
@@ -230,6 +231,87 @@ describe('Smart Laundry Care Engine & Mixed-Load Conflict Detection', () => {
 
     assert.deepEqual(formatCareSummaryTokens({ washMethod: 'machine_normal' }, 'ko'), ['일반 물세탁']);
     assert.deepEqual(formatCareSummaryTokens({ tumbleDry: '' as never }, 'en'), []);
+  });
+
+  it('derives the single stored care profile source honestly from per-field origins', () => {
+    assert.equal(deriveCareProfileSource(null, {}), null);
+    assert.equal(deriveCareProfileSource(undefined, {}), null);
+    assert.equal(deriveCareProfileSource({}, { washMethod: 'label' }), null);
+
+    // Single origins (including falsy valid values 0 and false)
+    assert.deepEqual(
+      deriveCareProfileSource(
+        { washMethod: 'dry_clean_only', waterTempC: 0, needsLaundryNet: false },
+        { washMethod: 'label', waterTempC: 'label', needsLaundryNet: 'label' }
+      ),
+      { source: 'care_label_scan' }
+    );
+    assert.deepEqual(
+      deriveCareProfileSource(
+        { washMethod: 'machine_normal', tumbleDry: 'no_tumble_hang' },
+        { washMethod: 'photo', tumbleDry: 'photo' }
+      ),
+      { source: 'inferred' }
+    );
+    assert.deepEqual(
+      deriveCareProfileSource({ needsLaundryNet: true }, { needsLaundryNet: 'hand' }),
+      { source: 'user_edited' }
+    );
+
+    // Bleach-only label scan after photo guesses must return mixed without analysisSource
+    assert.deepEqual(
+      deriveCareProfileSource(
+        { washMethod: 'machine_normal', tumbleDry: 'no_tumble_hang', bleach: 'no_bleach' },
+        { washMethod: 'photo', tumbleDry: 'photo', bleach: 'label' }
+      ),
+      { source: 'mixed' }
+    );
+
+    // Label + hand and photo + hand keep provenance; all three together omit analysisSource
+    assert.deepEqual(
+      deriveCareProfileSource(
+        { washMethod: 'hand_wash', bleach: 'no_bleach' },
+        { washMethod: 'hand', bleach: 'label' }
+      ),
+      { source: 'mixed', analysisSource: 'care_label_scan' }
+    );
+    assert.deepEqual(
+      deriveCareProfileSource(
+        { washMethod: 'hand_wash', waterTempC: 30 },
+        { washMethod: 'hand', waterTempC: 'photo' }
+      ),
+      { source: 'mixed', analysisSource: 'inferred' }
+    );
+    assert.deepEqual(
+      deriveCareProfileSource(
+        { washMethod: 'hand_wash', waterTempC: 30, bleach: 'no_bleach' },
+        { washMethod: 'hand', waterTempC: 'photo', bleach: 'label' }
+      ),
+      { source: 'mixed' }
+    );
+
+    // Absent keys in fieldOrigins are ignored; missing origin on a present key never claims label
+    assert.deepEqual(
+      deriveCareProfileSource(
+        { bleach: 'no_bleach' },
+        { washMethod: 'photo', bleach: 'label' }
+      ),
+      { source: 'care_label_scan' }
+    );
+    assert.deepEqual(
+      deriveCareProfileSource(
+        { washMethod: 'machine_normal', bleach: 'no_bleach' },
+        { bleach: 'label' }
+      ),
+      { source: 'mixed' }
+    );
+    assert.deepEqual(
+      deriveCareProfileSource({ needsLaundryNet: true, source: 'user_edited' }, {}),
+      { source: 'user_edited' }
+    );
+    assert.deepEqual(deriveCareProfileSource({ washMethod: 'machine_normal' }, {}), {
+      source: 'inferred',
+    });
   });
 });
 

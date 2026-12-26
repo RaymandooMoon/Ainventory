@@ -243,8 +243,12 @@ function readCareProfile(g) {
   const det = asObj(g.garment_details) || asObj(g.garment_details_json);
   const p = asObj(det?.care_profile) || asObj(det?.careProfile) || asObj(g.care_profile);
   const labelWashMethod = normCleanMethod(p?.washMethod ?? p?.wash_method);
+  const analysisSource = String(p?.analysisSource ?? p?.analysis_source ?? '').trim();
   const careLabelScanned = Boolean(
-    p && (p.source === 'care_label_scan' || String(p.careLabelImageUrl || p.care_label_image_url || '').trim())
+    p &&
+      (p.source === 'care_label_scan' ||
+        (p.source === 'mixed' && analysisSource === 'care_label_scan') ||
+        String(p.careLabelImageUrl || p.care_label_image_url || '').trim())
   );
   return { careLabelMethod: careLabelScanned ? labelWashMethod : null, careLabelScanned };
 }

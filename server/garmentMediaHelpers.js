@@ -262,6 +262,8 @@ function sanitizeCareProfileInput(cp) {
       /^\/uploads\/[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp)$/i.test(cp.careLabelImageUrl))
       ? cp.careLabelImageUrl
       : null;
+  const normalizedSource = cp.source ? String(cp.source).trim().slice(0, 32) : '';
+  const normalizedAnalysisSource = String(cp.analysisSource || cp.analysis_source || '').trim();
   return {
     ...(cp.washMethod ? { washMethod: String(cp.washMethod).trim().slice(0, 32) } : {}),
     ...(Number.isFinite(Number(cp.waterTempC)) ? { waterTempC: Number(cp.waterTempC) } : {}),
@@ -271,7 +273,11 @@ function sanitizeCareProfileInput(cp) {
     ...(cp.colorBleedRisk ? { colorBleedRisk: String(cp.colorBleedRisk).trim().slice(0, 24) } : {}),
     ...(cp.colorGroup ? { colorGroup: String(cp.colorGroup).trim().slice(0, 24) } : {}),
     ...(typeof cp.needsLaundryNet === 'boolean' ? { needsLaundryNet: cp.needsLaundryNet } : {}),
-    ...(cp.source ? { source: String(cp.source).trim().slice(0, 32) } : {}),
+    ...(normalizedSource ? { source: normalizedSource } : {}),
+    ...(normalizedSource === 'mixed' &&
+    (normalizedAnalysisSource === 'care_label_scan' || normalizedAnalysisSource === 'inferred')
+      ? { analysisSource: normalizedAnalysisSource }
+      : {}),
     ...(safeCareLabelUrl ? { careLabelImageUrl: safeCareLabelUrl } : {}),
   };
 }

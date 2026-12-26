@@ -14,6 +14,7 @@
  *     from item `key` and `category`.
  */
 
+import { getSeoulTodayIso } from '../../src/shared/garmentLifePolicy.js';
 import { buildTravelPackingA2uiSurface } from '../a2uiDecisionBuilder.js';
 import {
   buildClosetWriteOptions,
@@ -255,8 +256,8 @@ export function registerPackingListRoutes(router, deps) {
         closet_owner = req.user.defaultCloset,
         title = '',
         destination = '도쿄',
-        start_date = new Date().toISOString().slice(0, 10),
-        end_date = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
+        start_date = getSeoulTodayIso(),
+        end_date = getSeoulTodayIso(Date.now() + 2 * 86400000),
         climate = 'mild',
         items,
         lang = 'ko',

@@ -13,6 +13,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import { clearNonMemberLifeEventDetails } from './garmentLifeEventService.js';
 import { SITE_DEMO_ROLE_CODE } from './rbac.js';
+import { getSeoulTodayIso } from '../src/shared/garmentLifePolicy.js';
 import { areUploadsUsableInCloset, releaseDepartedCheckPictures } from './uploadAccess.js';
 
 export const CLOSET_ACCESS_REVOKED_CODE = 'CLOSET_ACCESS_REVOKED';
@@ -2001,7 +2002,7 @@ export async function promoteWishlistGarmentToCloset(
   }
 
   const cleanScope = normalizeOwnershipScope(ownershipScope, 'personal');
-  const cleanDate = String(purchaseDate || new Date().toISOString().slice(0, 10)).trim().slice(0, 20);
+  const cleanDate = String(purchaseDate || garment.purchase_date || getSeoulTodayIso()).trim().slice(0, 20);
   const cleanStore = String(purchaseStore || garment.purchase_store || '').trim().slice(0, 80);
   const proofMethod = ownershipProof?.method || 'none';
   const possessionVerified = proofMethod === 'live_camera' ? 1 : Number(garment.possession_verified || 0);

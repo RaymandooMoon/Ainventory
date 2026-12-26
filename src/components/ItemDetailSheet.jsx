@@ -571,11 +571,15 @@ function ItemDetailContent({
     }
     setPromoting(true);
     try {
+      const trimmedPurchaseDate = purchaseDate.trim();
       const payload = {
         targetClosetKey: promoteTargetKey,
         ownershipScope: promoteScope,
         purchaseStore: purchaseStore.trim(),
       };
+      if (trimmedPurchaseDate && trimmedPurchaseDate !== String(garment.purchase_date || '').trim()) {
+        payload.purchaseDate = trimmedPurchaseDate;
+      }
       if (promoteProofMode === 'live_camera' && promoteLiveCapture) {
         payload.captureProofToken = promoteLiveCapture.captureProofToken;
         payload.originalFrontData = promoteLiveCapture.frameADataUrl;
@@ -1583,6 +1587,7 @@ function ItemDetailContent({
                       <button
                         type="button"
                         className="hig-mini-chip"
+                        aria-label={tx(lang, '영수증 첨부 삭제', 'Remove receipt photo')}
                         onClick={() => setPromoteReceiptData('')}
                       >
                         <X size={12} aria-hidden="true" />
@@ -1943,8 +1948,12 @@ function ItemDetailContent({
               id="detail-purchase-date"
               type="month"
               className="hig-native-input tabular-nums"
-              value={purchaseDate}
-              onChange={(e) => setPurchaseDate(e.target.value)}
+              value={purchaseDate.slice(0, 7)}
+              onChange={(e) => {
+                const month = e.target.value;
+                const stored = garment.purchase_date || '';
+                setPurchaseDate(month && stored.startsWith(month) ? stored : month);
+              }}
             />
           </div>
         </div>
@@ -2042,9 +2051,15 @@ function ItemDetailContent({
                 ? tx(lang, '공식 세탁 정보 잠금', 'Locked official care')
                 : careProfile.source === 'care_label_scan'
                   ? tx(lang, '세탁탭 분석 반영', 'From care label')
-                  : careProfile.source === 'user_edited'
-                    ? tx(lang, '직접 설정됨', 'Custom')
-                    : tx(lang, '소재 자동 추정', 'Auto-inferred')}
+                  : careProfile.source === 'mixed'
+                    ? careProfile.analysisSource === 'care_label_scan'
+                      ? tx(lang, '직접 고른 값과 세탁 라벨 분석', 'Your choices and care label')
+                      : careProfile.analysisSource === 'inferred'
+                        ? tx(lang, '직접 고른 값과 사진 추정', 'Your choices and photo estimate')
+                        : tx(lang, '여러 방법으로 얻은 값', 'From several sources')
+                    : careProfile.source === 'user_edited'
+                      ? tx(lang, '직접 설정됨', 'Custom')
+                      : tx(lang, '소재 자동 추정', 'Auto-inferred')}
             </span>
           </div>
 
@@ -2183,15 +2198,43 @@ function ItemDetailContent({
             <div className="grid grid-cols-2 gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   if (!guardUserPermission(user, 'btn:closet:laundry')) return;
                   triggerHaptic('selection');
+                  const memberAtSubmit = getCurrentDeviceMemberId();
+                  const previous = loadLaundryBasket(laundryClosetKey);
                   const { state, added } = toggleLaundryBasketItem(
                     Number(garment.id),
                     laundryClosetKey
                   );
                   setInLaundryBasket(added);
-                  void pushLaundryBasketToServer(laundryClosetKey, state, apiFetch);
+                  const result = await pushLaundryBasketToServer(
+                    laundryClosetKey,
+                    state,
+                    apiFetch,
+                    { previous }
+                  );
+                  if (!result.ok) {
+                    if (getCurrentDeviceMemberId() === memberAtSubmit) {
+                      setInLaundryBasket(
+                        loadLaundryBasket(laundryClosetKey).garmentIds.includes(Number(garment.id))
+                      );
+                    }
+                    showToast?.(
+                      result.conflict
+                        ? tx(
+                            lang,
+                            '다른 기기에서 세탁 바구니가 변경되어 최신 상태로 맞췄습니다. 다시 확인해 주세요.',
+                            'Your laundry basket changed on another device and was refreshed. Please try again.'
+                          )
+                        : tx(
+                            lang,
+                            '세탁 바구니에 저장하지 못했어요. 다시 시도해 주세요.',
+                            'Could not save to the laundry basket. Please try again.'
+                          )
+                    );
+                    return;
+                  }
                   showToast?.(
                     added
                       ? tx(lang, '스마트 세탁 바구니에 담았습니다.', 'Added to Smart Laundry Basket.')

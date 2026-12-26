@@ -1230,6 +1230,8 @@ const API_ERROR_KO_TO_EN: Readonly<Record<string, string>> = {
   '통계는 보유 중인 옷장 기준으로만 집계됩니다.':
     'Wardrobe analytics are calculated only for owned closets.',
   '유효하지 않은 의류 상태입니다.': 'Invalid garment status.',
+  '지금은 연결할 수 없어요. 잠시 후 다시 시도해 주세요.':
+    "Can't connect right now. Please try again shortly.",
 };
 
 export function localizeApiMessage(

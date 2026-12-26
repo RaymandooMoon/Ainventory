@@ -109,11 +109,16 @@ interface WarmthInput {
   readonly isOuterMissing: boolean;
   readonly isWarmthKnown: boolean;
   readonly hasOuter: boolean;
+  /** 실제 기온이 없어 체감온도로 비교했는지 */
+  readonly comparedFeelsLike: boolean;
 }
 
 // 옷에 적힌 최저 기온으로 확인되는 만큼만 말해요.
-function describeWarmth({ lang, coldItem, isOuterMissing, isWarmthKnown, hasOuter }: WarmthInput): string {
+function describeWarmth({ lang, coldItem, isOuterMissing, isWarmthKnown, hasOuter, comparedFeelsLike }: WarmthInput): string {
   const en = lang === 'en';
+  const basis = en
+    ? `the ${comparedFeelsLike ? 'feels-like' : 'actual'} temperature`
+    : comparedFeelsLike ? '체감온도와' : '실제 기온과';
   if (coldItem) {
     return en
       ? `may feel cold: the ${coldItem.name} is listed down to ${coldItem.minTemp}°C.`
@@ -129,12 +134,12 @@ function describeWarmth({ lang, coldItem, isOuterMissing, isWarmthKnown, hasOute
   }
   if (hasOuter) {
     return en
-      ? 'outerwear selected based on feels-like thermal comfort.'
-      : '기준에 맞춰 체감온도를 고려한 아우터와 두께감으로 보온·보호 기능을 챙겼습니다.';
+      ? `outerwear included, checked against ${basis}.`
+      : `기준이에요. ${basis} 옷에 적힌 최저 기온을 비교해 겉옷까지 챙겼어요.`;
   }
   return en
-    ? 'light breathable layering suited for mild feels-like temperatures.'
-    : '기준에 맞춰 답답하지 않은 가벼운 레이어로 쾌적하게 구성했습니다.';
+    ? `light layering, checked against ${basis}.`
+    : `기준이에요. ${basis} 옷에 적힌 최저 기온을 비교해 겉옷 없이 가볍게 구성했어요.`;
 }
 
 // 예전에 한글 이름으로 저장된 퍼스널 컬러도 영어로 바꿔요. 모르는 한글 이름은 영어 노트에 쓰지 않아요.
@@ -280,7 +285,7 @@ export function buildOutfitRationaleNote({
     `${actualTemp !== null ? `${actualTemp}°C` : ''}${feelsPartEn}` +
     `${isRainy ? ' · Rain' : ''}${isWindy ? ' · Windy' : ''}${uvPartEn}${alertPartEn}`;
 
-  const warmthInput = { lang, coldItem, isOuterMissing, isWarmthKnown, hasOuter };
+  const warmthInput = { lang, coldItem, isOuterMissing, isWarmthKnown, hasOuter, comparedFeelsLike: actualTemp === null };
 
   const weatherSummary =
     actualTemp !== null || feelsLikeTemp !== null
@@ -349,12 +354,14 @@ export function buildOutfitRationaleNote({
       : headlineTemp !== null
         ? `${headlineTemp}°C`
         : '';
-  const headline =
-    lang === 'en'
-      ? [shortPlace, `${densityLabel} ${count} pcs`, tempToken].filter(Boolean).join(' · ')
-      : [shortPlace, `${densityLabel} ${count}종`, tempToken ? `${tempToken} 대응` : '']
-          .filter(Boolean)
-          .join(' · ');
+  // 기온만 적어요. 충분한지는 날씨 줄에서 말해요.
+  const headline = [
+    shortPlace,
+    lang === 'en' ? `${densityLabel} ${count} pcs` : `${densityLabel} ${count}종`,
+    tempToken,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return {
     headline,

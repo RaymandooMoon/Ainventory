@@ -49,8 +49,9 @@ export function CompactPreviewBar({
   const isStudioBusy = studioBusySide === activeSide;
   const isLocalWorking =
     currentStatus === 'processing_local' ||
-    (isFront && cutoutStatusFront === 'idle') ||
-    (!isFront && Boolean(backOriginal) && cutoutStatusBack === 'idle');
+    (analysisStatus === 'analyzing' &&
+      currentStatus === 'idle' &&
+      (isFront || Boolean(backOriginal)));
 
   const statusText = (() => {
     if (usingOfficialPhoto && isFront) {
