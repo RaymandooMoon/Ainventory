@@ -12,12 +12,14 @@ import {
   applyBatchRowCategorySelection,
   applyVisionAnalysisResult,
   buildBatchGarmentPayload,
+  clearHandedOverBatchRows,
   createBatchRowAttemptStore,
   createEmptyBatchRow,
   executeBatchRowSaveAttempt,
   formatBatchSubmitMessage,
   getBatchCategoryMeta,
   getBatchRowCounts,
+  getRemainingBatchSlots,
   getSubmittableBatchRows,
   markBatchRowQueued,
   markBatchRowReadFailed,
@@ -94,6 +96,13 @@ export default function BatchGarmentUploadSheet({
   const queuedIdsRef = useRef(new Set<string>());
   const inFlightIdsRef = useRef(new Set<string>());
   const rowAttemptsRef = useRef(createBatchRowAttemptStore());
+  const itemsRef = useRef(items);
+  const langRef = useRef(lang);
+
+  useEffect(() => {
+    itemsRef.current = items;
+    langRef.current = lang;
+  }, [items, lang]);
 
   useEffect(() => {
     const controllers = analysisControllers.current;
@@ -114,19 +123,31 @@ export default function BatchGarmentUploadSheet({
     };
   }, []);
 
-  // 창을 닫으면 진행 중인 사진 분석을 멈추고 대기열을 비워요 (닫힌 뒤에도 AI 요청이 계속 나가지 않도록).
+  // 창을 닫으면 진행 중인 분석은 멈추고, 이미 넘긴 항목(등록됨, 저장 대기)만 비워요.
   useEffect(() => {
     if (open) return;
-    if (analysisControllers.current.size === 0) return;
-    queueEpochRef.current += 1;
-    for (const controller of analysisControllers.current.values()) controller.abort();
-    analysisControllers.current.clear();
-    savedIdsRef.current.clear();
-    queuedIdsRef.current.clear();
-    inFlightIdsRef.current.clear();
-    rowAttemptsRef.current.frozen.clear();
-    rowAttemptsRef.current.nextAttempt.clear();
-    setItems([]);
+    if (analysisControllers.current.size > 0) {
+      queueEpochRef.current += 1;
+      for (const controller of analysisControllers.current.values()) controller.abort();
+      analysisControllers.current.clear();
+    }
+    const prev = itemsRef.current;
+    const { kept, clearedIds } = clearHandedOverBatchRows(prev, {
+      savedIds: savedIdsRef.current,
+      queuedIds: queuedIdsRef.current,
+      abortProcessing: true,
+      lang: langRef.current,
+    });
+    for (const id of clearedIds) {
+      savedIdsRef.current.delete(id);
+      queuedIdsRef.current.delete(id);
+      inFlightIdsRef.current.delete(id);
+      rowAttemptsRef.current.frozen.delete(id);
+      rowAttemptsRef.current.nextAttempt.delete(id);
+    }
+    if (kept.length !== prev.length || kept.some((item, idx) => item !== prev[idx])) {
+      setItems(kept);
+    }
   }, [open]);
 
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -298,7 +319,12 @@ export default function BatchGarmentUploadSheet({
     e.target.value = '';
     if (picked.length === 0) return;
 
-    const remainingSlots = Math.max(0, MAX_BATCH_UPLOAD_ITEMS - items.length);
+    const remainingSlots = getRemainingBatchSlots(
+      items,
+      MAX_BATCH_UPLOAD_ITEMS,
+      savedIdsRef.current,
+      queuedIdsRef.current
+    );
     if (remainingSlots === 0) {
       showToast?.(
         tx(
@@ -573,7 +599,7 @@ export default function BatchGarmentUploadSheet({
 
   if (!open) return null;
 
-  const canAddMore = items.length < MAX_BATCH_UPLOAD_ITEMS && !submitting;
+  const canAddMore = getRemainingBatchSlots(items, MAX_BATCH_UPLOAD_ITEMS) > 0 && !submitting;
 
   const modalNode = (
     <div

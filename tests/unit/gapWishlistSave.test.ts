@@ -1,0 +1,375 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { localizeApiMessage, tx } from '../../src/utils/i18n.ts';
+
+const statsSource = readFileSync(
+  new URL('../../src/components/StatsView.jsx', import.meta.url),
+  'utf8'
+);
+const sheetSource = readFileSync(
+  new URL('../../src/components/GapAffiliateSheet.tsx', import.meta.url),
+  'utf8'
+);
+
+function extractBracedBody(source: string, marker: string): string {
+  const startIdx = source.indexOf(marker);
+  assert.notEqual(startIdx, -1, `Could not find marker: ${marker}`);
+  const openBraceIdx = startIdx + marker.length - 1;
+  assert.equal(source[openBraceIdx], '{');
+
+  let depth = 1;
+  let i = openBraceIdx + 1;
+  const templateBraceStack: number[] = [];
+
+  while (i < source.length && depth > 0) {
+    const ch = source[i];
+    const next = source[i + 1];
+
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < source.length && source[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) i += 1;
+      i += 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      i += 1;
+      while (i < source.length) {
+        if (source[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (source[i] === quote) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '`') {
+      i += 1;
+      while (i < source.length) {
+        if (source[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (source[i] === '$' && source[i + 1] === '{') {
+          templateBraceStack.push(depth);
+          depth += 1;
+          i += 2;
+          break;
+        }
+        if (source[i] === '`') {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '{') {
+      depth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === '}') {
+      depth -= 1;
+      i += 1;
+      if (
+        templateBraceStack.length > 0 &&
+        depth === templateBraceStack[templateBraceStack.length - 1]
+      ) {
+        templateBraceStack.pop();
+        while (i < source.length) {
+          if (source[i] === '\\') {
+            i += 2;
+            continue;
+          }
+          if (source[i] === '$' && source[i + 1] === '{') {
+            templateBraceStack.push(depth);
+            depth += 1;
+            i += 2;
+            break;
+          }
+          if (source[i] === '`') {
+            i += 1;
+            break;
+          }
+          i += 1;
+        }
+      }
+      continue;
+    }
+    i += 1;
+  }
+
+  assert.equal(depth, 0, `Unclosed block for marker: ${marker}`);
+  return source.slice(openBraceIdx, i);
+}
+
+const handleSaveBody = extractBracedBody(
+  statsSource,
+  'const handleSaveGapToWishlist = async (rec) => {'
+);
+const onSaveAndTryBody = extractBracedBody(statsSource, 'onSaveAndTry={async (rec) => {');
+
+const sampleRec = {
+  key: 'neutral_loafers',
+  titleKo: '블랙 레더 로퍼',
+  titleEn: 'Black Leather Loafers',
+  category: 'shoes',
+  subcategory: 'loafers',
+  colorNameKo: '블랙',
+  colorNameEn: 'Black',
+  colorHex: '#1D1D1F',
+  fabric: 'Leather',
+  estimatedPriceKrw: 149000,
+  seasons: ['봄', '가을'],
+  unlockOutfitsCount: 6,
+};
+
+function createHarness(options: {
+  wishlistClosetKey?: string | null;
+  lang?: 'ko' | 'en';
+  apiFetch: (path: string, init: Record<string, unknown>) => Promise<unknown>;
+}) {
+  let savedGapKeys: Record<string, boolean> = {};
+  let queuedGapKeys: Record<string, boolean> = {};
+  let savingGapKey: string | null = null;
+  let gapSaveError: { key: string; message: string } | null = null;
+  let gapSheetKey: string | null = sampleRec.key;
+  let outfitsOpened = 0;
+  const toasts: string[] = [];
+  const apiCalls: Array<{ path: string; init: Record<string, unknown> }> = [];
+  const savingGapKeyRef = { current: null as string | null };
+  const savedGapKeysRef = { current: {} as Record<string, boolean> };
+  const queuedGapKeysRef = { current: {} as Record<string, boolean> };
+
+  const buildHandleSave = new Function(
+    'deps',
+    `const {
+      savingGapKeyRef,
+      savedGapKeysRef,
+      queuedGapKeysRef,
+      getSavedGapKeys,
+      getQueuedGapKeys,
+      setSavedGapKeys,
+      setQueuedGapKeys,
+      setSavingGapKey,
+      setGapSaveError,
+      showToast,
+      trackProductEvent,
+      user,
+      lang,
+      tx,
+      localizeApiMessage,
+      apiFetch,
+    } = deps;
+    return async (rec) => {
+      const savedGapKeys = getSavedGapKeys();
+      const queuedGapKeys = getQueuedGapKeys();
+      ${handleSaveBody.slice(1, -1)}
+    };`
+  );
+
+  const handleSaveGapToWishlist = buildHandleSave({
+    savingGapKeyRef,
+    savedGapKeysRef,
+    queuedGapKeysRef,
+    getSavedGapKeys: () => savedGapKeys,
+    getQueuedGapKeys: () => queuedGapKeys,
+    setSavedGapKeys: (updater: (prev: Record<string, boolean>) => Record<string, boolean>) => {
+      savedGapKeys = updater(savedGapKeys);
+    },
+    setQueuedGapKeys: (updater: (prev: Record<string, boolean>) => Record<string, boolean>) => {
+      queuedGapKeys = updater(queuedGapKeys);
+    },
+    setSavingGapKey: (next: string | null) => {
+      savingGapKey = next;
+    },
+    setGapSaveError: (next: { key: string; message: string } | null) => {
+      gapSaveError = next;
+    },
+    showToast: (msg: string) => {
+      toasts.push(msg);
+    },
+    trackProductEvent: () => {},
+    user: options.wishlistClosetKey ? { wishlistClosetKey: options.wishlistClosetKey } : {},
+    lang: options.lang ?? 'ko',
+    tx,
+    localizeApiMessage,
+    apiFetch: async (path: string, init: Record<string, unknown>) => {
+      apiCalls.push({ path, init });
+      return options.apiFetch(path, init);
+    },
+  }) as (rec: typeof sampleRec) => Promise<'saved' | 'queued' | 'failed' | undefined>;
+
+  const buildOnSaveAndTry = new Function(
+    'deps',
+    `const { handleSaveGapToWishlist, setGapSheetKey, setGapSaveError, onOpenOutfits } = deps;
+    return async (rec) => ${onSaveAndTryBody};`
+  );
+
+  const onSaveAndTry = buildOnSaveAndTry({
+    handleSaveGapToWishlist,
+    setGapSheetKey: (next: string | null) => {
+      gapSheetKey = next;
+    },
+    setGapSaveError: (next: { key: string; message: string } | null) => {
+      gapSaveError = next;
+    },
+    onOpenOutfits: () => {
+      outfitsOpened += 1;
+    },
+  }) as (rec: typeof sampleRec) => Promise<void>;
+
+  return {
+    handleSaveGapToWishlist,
+    onSaveAndTry,
+    state: () => ({
+      savedGapKeys,
+      queuedGapKeys,
+      savingGapKey,
+      gapSaveError,
+      gapSheetKey,
+      outfitsOpened,
+      toasts,
+      apiCalls,
+    }),
+  };
+}
+
+test('gap wishlist save returns saved, marks savedGapKeys, closes sheet, and opens outfits', async () => {
+  const harness = createHarness({
+    wishlistClosetKey: 'wish_1',
+    lang: 'en',
+    apiFetch: async () => ({ garment: { id: 42 } }),
+  });
+
+  await harness.onSaveAndTry(sampleRec);
+  const s = harness.state();
+  assert.equal(s.apiCalls.length, 1);
+  assert.deepEqual(s.savedGapKeys, { neutral_loafers: true });
+  assert.deepEqual(s.queuedGapKeys, {});
+  assert.equal(s.savingGapKey, null);
+  assert.equal(s.gapSaveError, null);
+  assert.equal(s.gapSheetKey, null);
+  assert.equal(s.outfitsOpened, 1);
+
+  // Tapping again while already saved returns saved without another POST request.
+  const second = await harness.handleSaveGapToWishlist(sampleRec);
+  assert.equal(second, 'saved');
+  assert.equal(harness.state().apiCalls.length, 1);
+});
+
+test('gap wishlist save returns queued for offlineQueued response, stays open, and does not set savedGapKeys', async () => {
+  const harness = createHarness({
+    wishlistClosetKey: 'wish_1',
+    lang: 'ko',
+    apiFetch: async () => ({ garment: { id: -1, offlinePending: true }, offlineQueued: true }),
+  });
+
+  const result = await harness.handleSaveGapToWishlist(sampleRec);
+  assert.equal(result, 'queued');
+  assert.deepEqual(harness.state().savedGapKeys, {});
+  assert.deepEqual(harness.state().queuedGapKeys, { neutral_loafers: true });
+  assert.equal(harness.state().savingGapKey, null);
+  assert.equal(harness.state().toasts.length, 1);
+  assert.match(harness.state().toasts[0], /대기/);
+
+  // onSaveAndTry while already queued does not close sheet, open outfits, or send a duplicate request.
+  await harness.onSaveAndTry(sampleRec);
+  const s = harness.state();
+  assert.equal(s.apiCalls.length, 1);
+  assert.deepEqual(s.savedGapKeys, {});
+  assert.equal(s.gapSheetKey, sampleRec.key);
+  assert.equal(s.outfitsOpened, 0);
+
+  // Also treats garment.offlinePending === true alone as queued.
+  const pendingOnly = createHarness({
+    wishlistClosetKey: 'wish_1',
+    lang: 'en',
+    apiFetch: async () => ({ garment: { id: -2, offlinePending: true } }),
+  });
+  assert.equal(await pendingOnly.handleSaveGapToWishlist(sampleRec), 'queued');
+  assert.deepEqual(pendingOnly.state().savedGapKeys, {});
+  assert.deepEqual(pendingOnly.state().queuedGapKeys, { neutral_loafers: true });
+});
+
+test('gap wishlist save returns failed when no wishlist exists or request fails, stays open, and remains retryable', async () => {
+  const missingWishlist = createHarness({
+    wishlistClosetKey: null,
+    lang: 'en',
+    apiFetch: async () => ({ garment: { id: 99 } }),
+  });
+
+  await missingWishlist.onSaveAndTry(sampleRec);
+  const missingState = missingWishlist.state();
+  assert.equal(missingState.apiCalls.length, 0);
+  assert.deepEqual(missingState.savedGapKeys, {});
+  assert.equal(missingState.gapSheetKey, sampleRec.key);
+  assert.equal(missingState.outfitsOpened, 0);
+  assert.match(missingState.gapSaveError?.message || '', /try again/i);
+  assert.equal(missingState.savingGapKey, null);
+
+  let shouldFail = true;
+  const failingRequest = createHarness({
+    wishlistClosetKey: 'wish_1',
+    lang: 'ko',
+    apiFetch: async () => {
+      if (shouldFail) throw new Error('서버 연결에 실패했어요.');
+      return { garment: { id: 77 } };
+    },
+  });
+
+  const failedResult = await failingRequest.handleSaveGapToWishlist(sampleRec);
+  assert.equal(failedResult, 'failed');
+  assert.deepEqual(failingRequest.state().savedGapKeys, {});
+  assert.deepEqual(failingRequest.state().queuedGapKeys, {});
+  assert.equal(failingRequest.state().savingGapKey, null);
+  assert.match(failingRequest.state().gapSaveError?.message || '', /다시 시도/);
+
+  // Button stays usable and retrying succeeds cleanly.
+  shouldFail = false;
+  await failingRequest.onSaveAndTry(sampleRec);
+  const recovered = failingRequest.state();
+  assert.equal(recovered.apiCalls.length, 2);
+  assert.deepEqual(recovered.savedGapKeys, { neutral_loafers: true });
+  assert.equal(recovered.gapSaveError, null);
+  assert.equal(recovered.gapSheetKey, null);
+  assert.equal(recovered.outfitsOpened, 1);
+});
+
+test('double tap sends only one request and GapAffiliateSheet guards save-and-try clicks', async () => {
+  const deferred: { resolve: ((value: unknown) => void) | null } = { resolve: null };
+  const harness = createHarness({
+    wishlistClosetKey: 'wish_1',
+    lang: 'en',
+    apiFetch: () =>
+      new Promise((resolve) => {
+        deferred.resolve = resolve;
+      }),
+  });
+
+  const first = harness.handleSaveGapToWishlist(sampleRec);
+  const second = harness.handleSaveGapToWishlist(sampleRec);
+  assert.equal(harness.state().apiCalls.length, 1);
+  assert.equal(await second, undefined);
+
+  assert.ok(deferred.resolve);
+  deferred.resolve({ garment: { id: 55 } });
+  assert.equal(await first, 'saved');
+  assert.equal(harness.state().apiCalls.length, 1);
+  assert.deepEqual(harness.state().savedGapKeys, { neutral_loafers: true });
+
+  assert.match(sheetSource, /saveInFlightRef\.current/);
+  assert.match(sheetSource, /disabled=\{isSaving \|\| isQueued\}/);
+  assert.match(sheetSource, /data-gap-save-error="true"/);
+});

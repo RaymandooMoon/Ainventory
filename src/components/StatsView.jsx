@@ -19,7 +19,7 @@ import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
 import { analyzeWardrobeGaps } from '../services/wardrobeGapEngine.ts';
 import { apiFetch, formatKRW, hasUserPermission, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
-import { localizeMaterialLabel, tx } from '../utils/i18n.ts';
+import { localizeApiMessage, localizeMaterialLabel, tx } from '../utils/i18n.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
 import { computeWardrobeUtilization } from '../utils/wardrobeUtilization.ts';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
@@ -80,7 +80,12 @@ export default function StatsView({
   const [gapPanelOpen, setGapPanelOpen] = useState(true);
   const [gapSheetKey, setGapSheetKey] = useState(null);
   const [savedGapKeys, setSavedGapKeys] = useState({});
+  const [queuedGapKeys, setQueuedGapKeys] = useState({});
   const [savingGapKey, setSavingGapKey] = useState(null);
+  const [gapSaveError, setGapSaveError] = useState(null);
+  const savingGapKeyRef = useRef(null);
+  const savedGapKeysRef = useRef({});
+  const queuedGapKeysRef = useRef({});
 
   const closetOwner = activeCloset || closetGarments[0]?.closet_owner || 'sample';
   const isSiteDemo = isSiteDemoUser(user);
@@ -176,7 +181,20 @@ export default function StatsView({
   }, [gapRecommendations, garments.length, lang]);
 
   const handleSaveGapToWishlist = async (rec) => {
-    if (savingGapKey || savedGapKeys[rec.key]) return;
+    if (!rec?.key || savingGapKeyRef.current) return undefined;
+    if (savedGapKeysRef.current[rec.key] || savedGapKeys[rec.key]) {
+      return 'saved';
+    }
+    if (queuedGapKeysRef.current[rec.key] || queuedGapKeys[rec.key]) {
+      showToast?.(
+        tx(
+          lang,
+          '이미 전송 대기 중이에요. 인터넷에 연결되면 위시리스트에 저장돼요.',
+          'Already waiting to be sent. It will save to your wishlist when you are back online.'
+        )
+      );
+      return 'queued';
+    }
     trackProductEvent('gap_rec_clicked', {
       gapKey: rec.key,
       category: rec.category,
@@ -184,12 +202,20 @@ export default function StatsView({
     });
     const targetWishlist = user?.wishlistClosetKey;
     if (!targetWishlist) {
-      setSavedGapKeys((prev) => ({ ...prev, [rec.key]: true }));
-      return;
+      const errorMessage = tx(
+        lang,
+        '위시리스트를 찾지 못했어요. 로그인 상태를 확인한 뒤 다시 시도해 주세요.',
+        'No wishlist was found. Check your sign-in status and try again.'
+      );
+      setGapSaveError({ key: rec.key, message: errorMessage });
+      showToast?.(errorMessage);
+      return 'failed';
     }
+    savingGapKeyRef.current = rec.key;
     setSavingGapKey(rec.key);
+    setGapSaveError(null);
     try {
-      await apiFetch('/garments', {
+      const res = await apiFetch('/garments', {
         method: 'POST',
         body: JSON.stringify({
           closet_owner: targetWishlist,
@@ -209,10 +235,44 @@ export default function StatsView({
           ),
         }),
       });
+      const resGarment =
+        res && typeof res.garment === 'object' && res.garment !== null ? res.garment : null;
+      if (
+        res?.offlineQueued === true ||
+        (resGarment && 'offlinePending' in resGarment && resGarment.offlinePending === true)
+      ) {
+        queuedGapKeysRef.current = { ...queuedGapKeysRef.current, [rec.key]: true };
+        setQueuedGapKeys((prev) => ({ ...prev, [rec.key]: true }));
+        showToast?.(
+          tx(
+            lang,
+            '전송 대기 중이에요. 인터넷에 연결되면 위시리스트에 저장돼요.',
+            'Waiting to be sent. It will be saved to your wishlist when you are back online.'
+          )
+        );
+        return 'queued';
+      }
+      savedGapKeysRef.current = { ...savedGapKeysRef.current, [rec.key]: true };
       setSavedGapKeys((prev) => ({ ...prev, [rec.key]: true }));
-    } catch {
-      // Non-blocking fallback
+      return 'saved';
+    } catch (err) {
+      const rawDetail = localizeApiMessage(err?.message, lang);
+      const fallbackError = tx(
+        lang,
+        '위시리스트에 저장하지 못했어요. 잠시 후 다시 시도해 주세요.',
+        'Could not save to your wishlist. Please try again.'
+      );
+      const needsRetryHint = rawDetail && !/다시\s*시도|try\s*again/i.test(rawDetail);
+      const errorMessage = rawDetail
+        ? needsRetryHint
+          ? tx(lang, `${rawDetail} 잠시 후 다시 시도해 주세요.`, `${rawDetail} Please try again.`)
+          : rawDetail
+        : fallbackError;
+      setGapSaveError({ key: rec.key, message: errorMessage });
+      showToast?.(errorMessage);
+      return 'failed';
     } finally {
+      savingGapKeyRef.current = null;
       setSavingGapKey(null);
     }
   };
@@ -368,6 +428,7 @@ export default function StatsView({
             <div className="stats-gap-grid" data-stats-gap-cards="true">
               {gapRecommendations.map((rec) => {
                 const isSaved = Boolean(savedGapKeys[rec.key]);
+                const isQueued = !isSaved && Boolean(queuedGapKeys[rec.key]);
                 return (
                   <article key={rec.key} className="stats-gap-card" data-gap-rec-key={rec.key}>
                     <div className="stats-gap-card-top">
@@ -410,14 +471,16 @@ export default function StatsView({
                           type="button"
                           className={`stats-gap-wish-btn ${isSaved ? 'is-saved' : ''}`}
                           data-gap-save-btn={rec.key}
-                          disabled={savingGapKey === rec.key || isSaved}
+                          disabled={savingGapKey === rec.key || isSaved || isQueued}
                           onClick={() => void handleSaveGapToWishlist(rec)}
                         >
                           {isSaved ? <Check size={13} /> : <Plus size={13} />}
                           <span>
                             {isSaved
                               ? tx(lang, '위시에 담김', 'In Wishlist')
-                              : tx(lang, '위시에 후보 담기', 'Add to Wishlist')}
+                              : isQueued
+                                ? tx(lang, '전송 대기 중', 'Waiting to send')
+                                : tx(lang, '위시에 후보 담기', 'Add to Wishlist')}
                           </span>
                         </button>
                       </div>
@@ -560,14 +623,22 @@ export default function StatsView({
         skinProfile={skinProfile}
         bodySpec={bodySpec}
         savedGapKeys={savedGapKeys}
+        queuedGapKeys={queuedGapKeys}
         savingGapKey={savingGapKey}
+        saveError={gapSaveError}
         lang={lang}
-        onClose={() => setGapSheetKey(null)}
+        onClose={() => {
+          setGapSheetKey(null);
+          setGapSaveError(null);
+        }}
         onOpenOutfits={onOpenOutfits}
         onSaveAndTry={async (rec) => {
-          await handleSaveGapToWishlist(rec);
-          setGapSheetKey(null);
-          onOpenOutfits?.();
+          const result = await handleSaveGapToWishlist(rec);
+          if (result === 'saved') {
+            setGapSheetKey(null);
+            setGapSaveError(null);
+            onOpenOutfits?.();
+          }
         }}
       />
 

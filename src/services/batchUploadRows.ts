@@ -478,6 +478,91 @@ export function shouldCloseBatchSheetAfterSubmit(
   return items.every((item) => item.status === 'saved');
 }
 
+export function isBatchRowHandedOver(
+  item: BatchUploadQueueItem,
+  savedIds?: ReadonlySet<string>,
+  queuedIds?: ReadonlySet<string>
+): boolean {
+  return (
+    item.status === 'saved' ||
+    item.status === 'queued' ||
+    Boolean(savedIds?.has(item.id)) ||
+    Boolean(queuedIds?.has(item.id))
+  );
+}
+
+export function getRemainingBatchSlots(
+  items: readonly BatchUploadQueueItem[],
+  maxItems: number,
+  savedIds?: ReadonlySet<string>,
+  queuedIds?: ReadonlySet<string>
+): number {
+  const limit = Math.max(0, Math.floor(maxItems));
+  let pendingCount = 0;
+  for (const item of items) {
+    if (!isBatchRowHandedOver(item, savedIds, queuedIds)) {
+      pendingCount += 1;
+    }
+  }
+  return Math.max(0, limit - pendingCount);
+}
+
+export function clearHandedOverBatchRows(
+  items: readonly BatchUploadQueueItem[],
+  options?: {
+    savedIds?: ReadonlySet<string>;
+    queuedIds?: ReadonlySet<string>;
+    abortProcessing?: boolean;
+    lang?: string;
+  }
+): { kept: BatchUploadQueueItem[]; clearedIds: string[] } {
+  const savedIds = options?.savedIds;
+  const queuedIds = options?.queuedIds;
+  const abortProcessing = options?.abortProcessing === true;
+  const lang = options?.lang ?? 'ko';
+  const kept: BatchUploadQueueItem[] = [];
+  const clearedIds: string[] = [];
+
+  for (const item of items) {
+    if (isBatchRowHandedOver(item, savedIds, queuedIds)) {
+      clearedIds.push(item.id);
+      continue;
+    }
+    if (abortProcessing && item.status === 'processing') {
+      // Aborted processing rows without a preview cannot be retried or submitted.
+      if (!item.cutoutUrl && !item.previewUrl) {
+        clearedIds.push(item.id);
+        continue;
+      }
+      if (item.category) {
+        kept.push({
+          ...item,
+          status: 'ready',
+          stageText: localized(lang, '준비 완료', 'Ready'),
+          errorMessage: undefined,
+          failureKind: undefined,
+        });
+      } else {
+        kept.push({
+          ...item,
+          status: 'needs_review',
+          stageText: localized(lang, '확인 필요', 'Needs review'),
+          errorMessage: localized(
+            lang,
+            BATCH_NEEDS_REVIEW_MESSAGE.ko,
+            BATCH_NEEDS_REVIEW_MESSAGE.en
+          ),
+          failureKind: 'analysis',
+        });
+      }
+      continue;
+    }
+    kept.push(item);
+  }
+
+  return { kept, clearedIds };
+}
+
 export const BATCH_FROZEN_SAVED_NOTICE = {
   ko: '이전 요청이 먼저 저장되어 기존 내용과 옷장으로 등록되었어요.',
   en: 'Your earlier request had already saved using the previous details and closet.',

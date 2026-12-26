@@ -7,12 +7,15 @@ import {
   applyVisionAnalysisResult,
   buildBatchGarmentPayload,
   buildBatchRowMutationId,
+  clearHandedOverBatchRows,
   createBatchRowAttemptStore,
   createEmptyBatchRow,
   executeBatchRowSaveAttempt,
   formatBatchSubmitMessage,
   getBatchRowCounts,
+  getRemainingBatchSlots,
   getSubmittableBatchRows,
+  isBatchRowHandedOver,
   isBatchRowSubmittable,
   isDefiniteClientRefusal,
   isOfflineQueuedGarmentResponse,
@@ -607,4 +610,169 @@ test('partial batch failure retry sends only the failed rows and preserves mutat
   const thirdPass = await runBatchPass(new Set());
   assert.deepEqual(thirdPass, []);
   assert.equal(sentCalls.length, 4);
+});
+
+test('closing clears handed-over rows, preserves pending and failed rows, and counts limit of 10 on pending rows only', () => {
+  const makeReady = (id: string) =>
+    applyVisionAnalysisResult(
+      createEmptyBatchRow({ id, fileName: `${id}.jpg`, preparingLabel: 'Preparing' }),
+      {
+        cutoutUrl: `data:image/webp;base64,${id}`,
+        analysis: { category: 'top', color_name: '네이비', brand: 'Studio' },
+        lang: 'ko',
+      }
+    );
+
+  const saved = markBatchRowSaved(makeReady('saved'), 'ko');
+  const queued = markBatchRowQueued(makeReady('queued'), 'ko');
+  const queuedBySet = makeReady('queued_by_set');
+  const savedBySet = makeReady('saved_by_set');
+  const ready = makeReady('ready');
+  const saveFailed = markBatchRowSaveFailed(makeReady('save_err'), '일시적 오류', 'ko');
+  const readFailed = markBatchRowReadFailed(
+    createEmptyBatchRow({ id: 'read_err', fileName: 'read.jpg', preparingLabel: 'Preparing' }),
+    '사진을 읽지 못했어요.',
+    'ko'
+  );
+  const needsReview = applyVisionAnalysisResult(
+    createEmptyBatchRow({ id: 'review', fileName: 'review.jpg', preparingLabel: 'Preparing' }),
+    { cutoutUrl: 'data:image/webp;base64,review', analysis: null, lang: 'ko' }
+  );
+  const saving = { ...makeReady('saving'), status: 'saving' as const };
+  const processingNoImage = createEmptyBatchRow({
+    id: 'proc_empty',
+    fileName: 'empty.jpg',
+    preparingLabel: 'Preparing',
+  });
+  const processingWithPreview = {
+    ...createEmptyBatchRow({ id: 'proc_preview', fileName: 'p.jpg', preparingLabel: 'Preparing' }),
+    previewUrl: 'data:image/jpeg;base64,preview',
+    colorName: '아이보리',
+    brand: 'Archive',
+  };
+  const processingWithCategory = {
+    ...makeReady('proc_cat'),
+    status: 'processing' as const,
+  };
+
+  assert.equal(isBatchRowHandedOver(saved), true);
+  assert.equal(isBatchRowHandedOver(queued), true);
+  assert.equal(isBatchRowHandedOver(savedBySet, new Set(['saved_by_set'])), true);
+  assert.equal(isBatchRowHandedOver(queuedBySet, undefined, new Set(['queued_by_set'])), true);
+  assert.equal(isBatchRowHandedOver(ready), false);
+  assert.equal(isBatchRowHandedOver(saveFailed), false);
+  assert.equal(isBatchRowHandedOver(readFailed), false);
+  assert.equal(isBatchRowHandedOver(needsReview), false);
+  assert.equal(isBatchRowHandedOver(processingNoImage), false);
+  assert.equal(isBatchRowHandedOver(saving), false);
+
+  const savedIds = new Set(['saved_by_set']);
+  const queuedIds = new Set(['queued_by_set']);
+
+  // Default behavior clears only handed-over rows and leaves processing rows untouched.
+  const all = [
+    saved,
+    queued,
+    savedBySet,
+    queuedBySet,
+    ready,
+    saveFailed,
+    readFailed,
+    needsReview,
+    saving,
+    processingNoImage,
+  ];
+  const defaultResult = clearHandedOverBatchRows(all, { savedIds, queuedIds });
+  assert.deepEqual(defaultResult.clearedIds, ['saved', 'queued', 'saved_by_set', 'queued_by_set']);
+  assert.deepEqual(
+    defaultResult.kept.map((it) => it.id),
+    ['ready', 'save_err', 'read_err', 'review', 'saving', 'proc_empty']
+  );
+
+  // On close (abortProcessing), previewed processing rows stop as needs_review/ready and empty ones are cleared.
+  const closeResult = clearHandedOverBatchRows(
+    [...all, processingWithPreview, processingWithCategory],
+    { savedIds, queuedIds, abortProcessing: true, lang: 'ko' }
+  );
+  assert.deepEqual(closeResult.clearedIds, [
+    'saved',
+    'queued',
+    'saved_by_set',
+    'queued_by_set',
+    'proc_empty',
+  ]);
+  assert.deepEqual(
+    closeResult.kept.map((it) => it.id),
+    ['ready', 'save_err', 'read_err', 'review', 'saving', 'proc_preview', 'proc_cat']
+  );
+  const keptReady = closeResult.kept.find((it) => it.id === 'ready');
+  const keptSaveFailed = closeResult.kept.find((it) => it.id === 'save_err');
+  const keptReadFailed = closeResult.kept.find((it) => it.id === 'read_err');
+  const keptReview = closeResult.kept.find((it) => it.id === 'review');
+  assert.equal(keptReady, ready);
+  assert.equal(keptSaveFailed, saveFailed);
+  assert.equal(keptReadFailed, readFailed);
+  assert.equal(keptReview, needsReview);
+
+  const keptProcPreview = closeResult.kept.find((it) => it.id === 'proc_preview');
+  assert.equal(keptProcPreview?.status, 'needs_review');
+  assert.equal(keptProcPreview?.failureKind, 'analysis');
+  assert.equal(keptProcPreview?.stageText, '확인 필요');
+  assert.equal(keptProcPreview?.errorMessage, BATCH_NEEDS_REVIEW_MESSAGE.ko);
+  assert.equal(keptProcPreview?.colorName, '아이보리');
+  assert.equal(keptProcPreview?.brand, 'Archive');
+
+  const keptProcCat = closeResult.kept.find((it) => it.id === 'proc_cat');
+  assert.equal(keptProcCat?.status, 'ready');
+  assert.equal(keptProcCat?.stageText, '준비 완료');
+  assert.equal(keptProcCat?.errorMessage, undefined);
+
+  // 10 offline-queued rows leave all 10 slots open for unsubmitted items, and clear cleanly on close.
+  const tenQueued = Array.from({ length: 10 }, (_, idx) =>
+    markBatchRowQueued(makeReady(`q-${idx}`), 'ko')
+  );
+  assert.equal(getRemainingBatchSlots(tenQueued, 10), 10);
+  const clearedTen = clearHandedOverBatchRows(tenQueued, { abortProcessing: true, lang: 'ko' });
+  assert.deepEqual(clearedTen.kept, []);
+  assert.equal(clearedTen.clearedIds.length, 10);
+  assert.equal(getRemainingBatchSlots(clearedTen.kept, 10), 10);
+
+  // Limit of 10 applies to rows not handed over yet, even alongside handed-over rows.
+  const threePending = [ready, saveFailed, needsReview];
+  assert.equal(getRemainingBatchSlots([...tenQueued, ...threePending], 10), 7);
+  const tenPending = Array.from({ length: 10 }, (_, idx) => makeReady(`p-${idx}`));
+  assert.equal(getRemainingBatchSlots(tenPending, 10), 0);
+  assert.equal(getRemainingBatchSlots([...tenPending, ready], 10), 0);
+  assert.equal(
+    getRemainingBatchSlots(tenPending, 10, undefined, new Set(['p-0'])),
+    1
+  );
+  assert.equal(getRemainingBatchSlots([], -1), 0);
+  assert.equal(getRemainingBatchSlots([], 10.9), 10);
+
+  // Deleting clearedIds from the attempt store preserves frozen idempotency state for save-failed rows.
+  const store = createBatchRowAttemptStore();
+  store.frozen.set('queued', {
+    mutationId: 'batch_save_queued',
+    targetOwner: 'c1',
+    isWishlist: false,
+    payload: {},
+    payloadJson: '{}',
+    outcome: 'unknown',
+    attemptNumber: 0,
+  });
+  store.frozen.set('save_err', {
+    mutationId: 'batch_save_save_err',
+    targetOwner: 'c1',
+    isWishlist: false,
+    payload: {},
+    payloadJson: '{}',
+    outcome: 'unknown',
+    attemptNumber: 0,
+  });
+  for (const id of closeResult.clearedIds) {
+    store.frozen.delete(id);
+  }
+  assert.equal(store.frozen.has('queued'), false);
+  assert.equal(store.frozen.has('save_err'), true);
 });
