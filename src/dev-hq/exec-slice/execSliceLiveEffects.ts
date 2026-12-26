@@ -1,3 +1,4 @@
+import { applyApprovalUpdate } from './execSliceCommandActions.ts';
 import { useDevLiveBoard } from './useDevLiveBoard.ts';
 import { useMooncrewOfficeSource } from './useMooncrewOfficeSource.ts';
 import { officeReadHeaders, readOfficeReadToken } from './officeReadToken.ts';
@@ -85,6 +86,9 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     setApprovalHighlight,
     commands,
     setCommands,
+    setCommandSending,
+    setCommandFeedback,
+    setGlobalCommandNotice,
     integrations,
     setIntegrations,
     integrationsRead,
@@ -594,6 +598,9 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     setIntegrationsRead('pending');
     setAllApprovals([]);
     setCommands([]);
+    setCommandSending(false);
+    setCommandFeedback(null);
+    setGlobalCommandNotice(null);
     setActivityLog([]);
     setProbing(false);
     setProjectRefreshing(false);
@@ -731,7 +738,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         try {
           const item = JSON.parse(msg.data) as PendingApprovalItem;
           liveChanges += 1;
-          setAllApprovals((prev) => [item, ...prev.filter((p) => p.id !== item.id)].slice(0, 25));
+          setAllApprovals((prev) => applyApprovalUpdate(prev, item));
           if (item.status === 'pending') {
             notifyIfEnabled(`${pack.tenant.brandName} · 결재 요청`, item.title);
           }

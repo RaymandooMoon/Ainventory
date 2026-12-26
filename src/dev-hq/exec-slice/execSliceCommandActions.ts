@@ -5,9 +5,27 @@ import { type OfficePackManifest } from '../../office-platform/officePackSchema.
 import { type PendingApprovalItem } from './ApprovalCommandInboxDrawer.tsx';
 import { type QueuedCommandItem } from './OfficeIntegrationsDrawer.tsx';
 import { parseExecSlashCommand } from './slashCommandParser.ts';
-import type { useSliceCoreState } from './execSliceCoreState.ts';
+import type { CommandNotice, useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
 import type { useSliceViewModel } from './execSliceViewModel.ts';
+
+// The server keeps the 40 newest requests. Decisions do not change their order.
+export function applyApprovalUpdate(prev: PendingApprovalItem[], item: PendingApprovalItem) {
+  if (prev.some((p) => p.id === item.id)) return prev.map((p) => p.id === item.id ? item : p);
+  const samples = prev.filter((p) => p.isSimulated);
+  const real = [item, ...prev.filter((p) => !p.isSimulated)];
+  return [...samples, ...real.slice(0, 40)];
+}
+
+export const COMMAND_LIMIT = 240;
+
+/** An order the server refused or never answered. The box keeps its text; a shortcut has none. */
+function notSentNotice(locale: string, fromInput: boolean): CommandNotice {
+  const text = locale === 'en'
+    ? `Not sent.${fromInput ? ' Your text is still here.' : ''}`
+    : `보내지 못했어요.${fromInput ? ' 적은 내용은 그대로 있어요.' : ''}`;
+  return { failed: true, text };
+}
 
 /** Directive, slash-command, approval and adapter handlers. */
 export function createSliceCommandActions(
@@ -38,9 +56,10 @@ export function createSliceCommandActions(
     handleRunLiveProbe,
     selectedLive,
   } = s;
-  const sendDirectiveText = async (rawNote: string) => {
+  const sendDirectiveText = async (rawNote: string, fromInput = false) => {
     const note = rawNote.trim();
-    if (!note || !selectedLive || commandSending) return;
+    if (!note || !selectedLive || commandSending || rawNote.length > COMMAND_LIMIT) return;
+    const gen = tenantGenerationRef.current;
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
     setCommandSending(true);
     setCommandFeedback(null);
@@ -56,40 +75,37 @@ export function createSliceCommandActions(
         }),
       });
       if (!res.ok) throw new Error('offline');
-      const data = (await res.json()) as { command?: QueuedCommandItem };
-      if (data.command) {
-        setCommands((prev) => [data.command!, ...prev.filter((c) => c.id !== data.command!.id)].slice(0, 20));
-      }
-      setCommandInput('');
-      setCommandFeedback('Pull 큐 적재 + Gemini 1차 브리핑 생성 중...');
+      const { ok, command } = (await res.json()) as { ok?: boolean; command?: QueuedCommandItem };
+      if (gen !== tenantGenerationRef.current) return;
+      if (ok === false || !command?.id) throw new Error('Command not accepted');
+      setCommands((prev) => [command, ...prev.filter((c) => c.id !== command.id)].slice(0, 20));
+      if (fromInput) setCommandInput((current) => current === rawNote ? '' : current);
+      setCommandFeedback({ text: 'Pull 큐 적재 + Gemini 1차 브리핑 생성 중...' });
     } catch {
-      // Offline preview visual fallback
-      ctrlRef.current?.handlePlatformBridgeEvent({
-        agentId: selectedLive.id,
-        action: 'WORKING',
-        sourceApp: 'human-command',
-        sourceKind: 'staged',
-        title: note,
-        deskProps: { notebook: true },
-      });
-      setCommandInput('');
-      setCommandFeedback('로컬 프리뷰 지시 반영됨');
+      if (gen !== tenantGenerationRef.current) return;
+      setCommandFeedback(notSentNotice(s.locale, fromInput));
     } finally {
-      setCommandSending(false);
-      window.setTimeout(() => setCommandFeedback(null), 3200);
+      if (gen === tenantGenerationRef.current) {
+        setCommandSending(false);
+        window.setTimeout(() => {
+          if (gen === tenantGenerationRef.current) setCommandFeedback(null);
+        }, 3200);
+      }
     }
   };
 
   const handleSendDirectCommand = async (e: React.FormEvent) => {
     e.preventDefault();
-    await sendDirectiveText(commandInput);
+    await sendDirectiveText(commandInput, true);
   };
 
   // SaaS Stage 2: Global Slash Command Bar (`/goal`, `/meeting`, `/deploy`, `/status`)
   const handleSendGlobalSlashCommand = async (e?: React.FormEvent, explicitText?: string) => {
     if (e) e.preventDefault();
-    const raw = (explicitText ?? globalCommandInput).trim();
-    if (!raw || commandSending) return;
+    const input = explicitText ?? globalCommandInput;
+    const raw = input.trim();
+    if (!raw || commandSending || input.length > COMMAND_LIMIT) return;
+    const gen = tenantGenerationRef.current;
 
     const parsed = parseExecSlashCommand(raw, selectedLive?.id || 'exec-ceo');
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
@@ -112,40 +128,34 @@ export function createSliceCommandActions(
         }),
       });
       if (!res.ok) throw new Error('offline');
-      const data = (await res.json()) as { command?: QueuedCommandItem };
-      if (data.command) {
-        setCommands((prev) => [data.command!, ...prev.filter((c) => c.id !== data.command!.id)].slice(0, 20));
-      }
+      const { ok, command } = (await res.json()) as { ok?: boolean; command?: QueuedCommandItem };
+      if (gen !== tenantGenerationRef.current) return;
+      if (ok === false || !command?.id) throw new Error('Command not accepted');
+      setCommands((prev) => [command, ...prev.filter((c) => c.id !== command.id)].slice(0, 20));
       setLatestHeadline(parsed.relayHeadline);
       if (parsed.triggersBoardroom && parsed.kind === 'meeting') {
         ctrlRef.current?.triggerAppEvent('boardroom-council');
       } else {
         ctrlRef.current?.triggerRelayBriefing(parsed.relayHeadline, parsed.kind);
       }
-      setGlobalCommandInput('');
-      setGlobalCommandNotice(
-        parsed.kind === 'goal'
-          ? `CEO→CTO→ARO 3단계 분해 및 큐 적재 완료`
-          : `지시 전송 완료 (${parsed.targetAgentId.replace('exec-', '').toUpperCase()})`
-      );
-    } catch {
-      for (const step of parsed.steps.length > 0 ? parsed.steps : [{ agentId: parsed.targetAgentId, roleLabel: 'EXEC', task: parsed.relayHeadline }]) {
-        ctrlRef.current?.handlePlatformBridgeEvent({
-          agentId: step.agentId,
-          action: parsed.kind === 'meeting' ? 'MEETING' : 'WORKING',
-          sourceApp: 'slash-command',
-          sourceKind: 'staged',
-          title: step.task,
-          deskProps: { notebook: true },
-        });
+      if (explicitText === undefined) {
+        setGlobalCommandInput((current) => current === globalCommandInput ? '' : current);
       }
-      ctrlRef.current?.triggerRelayBriefing(parsed.relayHeadline, parsed.kind);
-      setLatestHeadline(parsed.relayHeadline);
-      setGlobalCommandInput('');
-      setGlobalCommandNotice('로컬 프리뷰 명령 반영 완료');
+      setGlobalCommandNotice({
+        text: parsed.kind === 'goal'
+          ? `CEO→CTO→ARO 3단계 분해 및 큐 적재 완료`
+          : `지시 전송 완료 (${parsed.targetAgentId.replace('exec-', '').toUpperCase()})`,
+      });
+    } catch {
+      if (gen !== tenantGenerationRef.current) return;
+      setGlobalCommandNotice(notSentNotice(s.locale, explicitText === undefined));
     } finally {
-      setCommandSending(false);
-      window.setTimeout(() => setGlobalCommandNotice(null), 3400);
+      if (gen === tenantGenerationRef.current) {
+        setCommandSending(false);
+        window.setTimeout(() => {
+          if (gen === tenantGenerationRef.current) setGlobalCommandNotice(null);
+        }, 3400);
+      }
     }
   };
 
@@ -213,6 +223,8 @@ export function createSliceCommandActions(
   const handleSyncLiveApprovals = async () => {
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
     const gen = tenantGenerationRef.current;
+    const en = s.locale === 'en';
+    const failed = en ? 'Could not read approval requests.' : '결재 요청을 읽지 못했습니다.';
     setSyncingApprovals(true);
     setSyncNotice(null);
     try {
@@ -227,24 +239,40 @@ export function createSliceCommandActions(
       );
       if (gen !== tenantGenerationRef.current) return;
       if (!res.ok) {
-        setSyncNotice(res.status === 401 || res.status === 503 ? '운영자 세션 또는 API 키 인증이 필요합니다.' : '실데이터 동기화 요청에 실패했습니다.');
+        setSyncNotice(res.status === 401
+          ? (en ? 'Sign in as an operator to sync.' : '운영자로 로그인해 주세요.')
+          : failed);
         return;
       }
       const data = (await res.json()) as {
-        ok?: boolean;
+        complete?: boolean;
         addedCount?: number;
-        totalScanned?: number;
+        sources?: { github?: number | null; cbt?: number | null };
       };
       if (gen !== tenantGenerationRef.current) return;
       rehydrateStateRef.current?.();
-      setSyncNotice(
-        data.addedCount && data.addedCount > 0
-          ? `신규 결재 ${data.addedCount}건 동기화 완료 (총 스캔 ${data.totalScanned ?? data.addedCount}건)`
-          : `최신 상태입니다 (열린 PR · CBT ${data.totalScanned ?? 0}건 스캔됨)`
-      );
+      const { complete, sources, addedCount } = data;
+      if (!sources) {
+        setSyncNotice(failed);
+        return;
+      }
+      const message: string[] = [];
+      if (sources.github !== undefined) message.push(`GitHub PR ${sources.github ?? '–'}`);
+      if (sources.cbt !== undefined) message.push(`CBT ${sources.cbt ?? '–'}`);
+      if (message.length === 0) {
+        setSyncNotice(en ? 'No source of approval requests is connected.' : '결재 요청을 읽어 올 출처가 연결되어 있지 않습니다.');
+        return;
+      }
+      if (complete || addedCount) {
+        message.push(en ? `Added ${addedCount ?? '–'}` : `새 결재 ${addedCount ?? '–'}건`);
+      }
+      if (!complete) {
+        message.push(en ? 'Could not read the sources marked –.' : '–로 표시된 출처를 읽지 못했습니다.');
+      }
+      setSyncNotice(message.join(' · '));
     } catch {
       if (gen !== tenantGenerationRef.current) return;
-      setSyncNotice('네트워크 연결을 확인해 주세요.');
+      setSyncNotice(failed);
     } finally {
       if (gen === tenantGenerationRef.current) {
         setSyncingApprovals(false);
@@ -289,7 +317,7 @@ export function createSliceCommandActions(
       };
       // 답이 오는 사이 다른 회사로 바꿨으면 그 회사 목록에 넣지 않습니다.
       if (data.approval && gen === tenantGenerationRef.current) {
-        setAllApprovals((prev) => [data.approval!, ...prev.filter((a) => a.id !== data.approval!.id)].slice(0, 25));
+        setAllApprovals((prev) => applyApprovalUpdate(prev, data.approval!));
       }
       if (res.ok && data.ok) {
         ctrlRef.current?.playSoundCue('approved');
@@ -320,7 +348,7 @@ export function createSliceCommandActions(
         status: 'pending',
         isSimulated: true,
       };
-      setAllApprovals((prev) => [sample, ...prev].slice(0, 25));
+      setAllApprovals((prev) => [sample, ...prev]);
     }
     ctrlRef.current?.handlePlatformBridgeEvent({
       agentId: source === 'gemini-browser' ? 'exec-aro' : source === 'stitch' ? 'exec-ceo' : 'exec-cto',
@@ -343,7 +371,7 @@ export function createSliceCommandActions(
       status: 'pending',
       isSimulated: true,
     };
-    setAllApprovals((prev) => [localItem, ...prev].slice(0, 25));
+    setAllApprovals((prev) => [localItem, ...prev]);
     ctrlRef.current?.handlePlatformBridgeEvent({
       agentId: 'exec-cto',
       action: 'APPROVAL_REQUEST',

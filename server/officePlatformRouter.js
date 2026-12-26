@@ -1591,7 +1591,7 @@ export function createOfficePlatformRouter(options = {}) {
       tenantId,
       roomControls: store.roomControls,
       events: store.events.slice(0, 25),
-      approvals: store.approvals.slice(0, 25),
+      approvals: store.approvals,
       commands: store.commands.slice(0, 20),
       integrations: store.integrations,
       activityLog: Array.isArray(store.activityLog) ? store.activityLog.slice(0, 60) : [],
@@ -1727,7 +1727,12 @@ export function createOfficePlatformRouter(options = {}) {
     const body = req.body || {};
     const kind = String(body.kind || 'message').toLowerCase();
     const agentId = sanitizeText(body.agentId || 'exec-ceo', 64);
-    const note = sanitizeText(body.note || body.message || '', 240);
+    const rawNote = body.note || body.message || '';
+    if (typeof rawNote === 'string' && rawNote.length > 240) {
+      res.status(400).json({ ok: false, error: '지시는 240자까지 보낼 수 있어요. / Commands can be up to 240 characters.' });
+      return;
+    }
+    const note = sanitizeText(rawNote, 240);
 
     let updatedApproval = null;
     let queuedCommand = null;
@@ -2119,7 +2124,7 @@ export function createOfficePlatformRouter(options = {}) {
       (tenantId === 'invtry-hq' ? githubRepo : '');
     const includeCbt = tenantId === 'invtry-hq' && req.body?.includeCbt !== false;
 
-    const candidates = await collectLiveApprovalCandidates({
+    const { candidates, sources } = await collectLiveApprovalCandidates({
       db,
       env,
       fetchImpl,
@@ -2166,10 +2171,12 @@ export function createOfficePlatformRouter(options = {}) {
     res.json({
       ok: true,
       tenantId,
+      complete: Object.values(sources).every(count => count !== null),
+      sources,
       addedCount: added.length,
       totalScanned: candidates.length,
       added,
-      approvals: store.approvals.slice(0, 25),
+      approvals: store.approvals,
     });
   });
 
