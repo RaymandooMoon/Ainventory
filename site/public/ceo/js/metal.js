@@ -159,7 +159,7 @@ const measure=()=>{const y0=scrollY,h=slot.getBoundingClientRect(),c=stack.getBo
  G.side={};for(const s of['a','b'])G.side[s]=D.side[s].place.map(([u,row,col])=>[w.left+(u+.5+col+(row%2)*.5)*td,G.tb-td/2-row*td*.8661]);
  G.top=sheet.getBoundingClientRect().bottom+y0;G.end=trail.getBoundingClientRect().bottom+y0;G.hb=$('.ht').getBoundingClientRect().bottom+y0;G.tr=e/2;G.cr=big?7.4:5.4;
  G.t0=Math.max(G.top-vh,G.tb-G.bh);G.p0=NEW?Math.min(G.t0,G.tb-vh*.3):G.t0;
- G.at=SPL.map((n,g)=>{const w=g===5,q=w?G.cr*2:e,c=w?10:per,ny=w?dt.top+y0+dt.height/2:nodes[g].top+y0+18,by=w?ny-14:CARD==='b'&&big?Math.max(ny+24,stops[g].querySelector('.cnt').getBoundingClientRect().bottom+y0+4):ny+24,x0=w?big?dt.left+q/2:pr.right-q*(c+.5)+q/2:big?G.lx-36-q*(c+.5)+q/2:G.lx-q*(c+.5)/2+q/2,ty=w?big?dt.bottom+y0+q/2+3:ny-q*.43:by+4+(big?0:-1)+q/2,rows=Math.ceil(n/c);
+ G.at=SPL.map((n,g)=>{const w=g===5,q=w?G.cr*2:e,c=w?10:per,ny=w?dt.top+y0+dt.height/2:nodes[g].top+y0+18,by=w?ny-14:big?Math.max(ny+24,stops[g].querySelector('.cnt').getBoundingClientRect().bottom+y0+4):ny+24,x0=w?big?dt.left+q/2:pr.right-q*(c+.5)+q/2:big?G.lx-36-q*(c+.5)+q/2:G.lx-q*(c+.5)/2+q/2,ty=w?big?dt.bottom+y0+q/2+3:ny-q*.43:by+4+(big?0:-1)+q/2,rows=Math.ceil(n/c);
   if(!w)stops[g].style.setProperty('--bh',Math.round(rows*q*.8661+16)+'px');
   return{ny,by,n,s:Array.from({length:n},(_,k)=>{const r=Math.floor(k/c);return[x0+(k%c)*q+(r%2)*q/2,ty+r*q*.8661]})}});
  const f=forge.getBoundingClientRect(),fy=f.top+y0;G.fu=Math.min(f.height*.31,f.width*.225);G.fx=f.left+f.width/2;G.fy=fy+f.height/2+G.fu*.31;G.fb=[Math.min(f.left,G.fx-G.fu*2.8),fy,Math.max(f.right,G.fx+G.fu*2.9),fy+f.height+(big?60:38)];
@@ -189,7 +189,7 @@ const letter=(i,f,x,y,u)=>{const[a,b]=PT[f][i],z0=0,cy=Math.cos(ry),sy=Math.sin(
 /* ---- the show: who sends the balls where. The scroll only starts each part; after that they fall in their own time ---- */
 const B=window.BEAD_PHYSICS(N),{HID,AIR,DROP,KEEP,TUBE,PULL,FLOW}=B,GL_=new Float32Array(N),GT=new Float32Array(N),gm=new Float32Array(N).fill(1);
 /* [selector, kind]; LIM[kind]=[lowest bead brightness in light, highest in dark]; kinds 1 and 2 have a solid plate without ?card */
-const CARD=root.classList.contains('cb')?'b':root.classList.contains('ca')?'a':'',VSEL=[['.ht',1],['#bs',2],['.nts',2],['.when',3],['.sb',3],['.pre',3],['.trail h2',3],['.bins',3],['.say',3],...(CARD==='b'?[['.one',3],['.stack ol b',3],['.both h2',3],['.both .ld',3],['.fs h3',3],['.per',3],['.unit',3],['.eq',3],['.sl .cnt',3],['.sign',3]]:[])],NEW=WORLD||!!CARD/* the rain and the dimming; the plain computer page stays as it was */,
+const CARD=root.classList.contains('cb')?'b':root.classList.contains('ca')?'a':'',VSEL=[['.ht',1],['#bs',2],['.nts',2],['.when',3],['.sl .cnt',3],['.sb',3],['.pre',3],['.trail h2',3],['.bins',3],['.say',3],...(CARD==='b'?[['.one',3],['.stack ol b',3],['.both h2',3],['.both .ld',3],['.fs h3',3],['.per',3],['.unit',3],['.eq',3],['.sign',3]]:[])],NEW=WORLD||!!CARD/* the rain and the dimming; the plain computer page stays as it was */,
  LIM=CARD==='a'?{1:[.05,1],2:[.05,1],3:[.76,.29]}:CARD==='b'?{1:[.62,.46],2:[.62,.46],3:[.74,.30]}:WORLD?{3:[.87,.22]}:{},lo=new Float32Array(N),hi=new Float32Array(N).fill(1);
 /* only where letters are: a bead beside or between the lines keeps its full light */
 const tame=(i,dt)=>{let tl=0,th=1,hard=false;const x=B.X[i],y=B.Y[i],r=B.R[i]+2,dk=dark(),near=B.S[i]===KEEP||B.S[i]===DROP?0:12;

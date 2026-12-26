@@ -213,7 +213,19 @@ export function registerPickupRoutes(router, deps) {
   router.post(
     '/pickup/requests',
     ...partnerWrite,
-    createIdempotencyMiddleware(db, 'POST /pickup/requests'),
+    createIdempotencyMiddleware(db, 'POST /pickup/requests', {
+      // A retry gets the stored answer only while the request is still the caller's own.
+      checkReplayAccess: async ({ req, body }) => {
+        const requestId = String(body?.request?.id || '');
+        const row = requestId ? await getOwnedPickupRequestRow(db, req.user.id, requestId) : null;
+        if (row) return { allowed: true };
+        return {
+          allowed: false,
+          status: 404,
+          body: { ok: false, error: '방문수거 요청을 찾을 수 없습니다.' },
+        };
+      },
+    }),
     async (req, res) => {
     const consented = await hasPickupConsent(db, req.user.id);
     if (!consented) {

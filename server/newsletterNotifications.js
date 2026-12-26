@@ -11,10 +11,65 @@
  *   mail providers experience transient errors.
  */
 
+import crypto from 'node:crypto';
+
 const RESEND_API_URL = 'https://api.resend.com/emails';
 const DEFAULT_FROM_EMAIL = 'iNVTRY <newsletter@ainvtry.com>';
 const DEFAULT_NOTIFY_EMAIL = 'raymond@ainvtry.com';
+const DEFAULT_SITE_ORIGIN = 'https://ainvtry.com';
 const NOTIFY_TIMEOUT_MS = 8000;
+
+export const NEWSLETTER_UNSUB_PURPOSE = 'newsletter_unsubscribe';
+
+export function resolveNewsletterUnsubSecret(env = process.env) {
+  const configured = String(
+    env?.NEWSLETTER_UNSUBSCRIBE_SECRET ||
+      env?.NEWSLETTER_SIGNING_SECRET ||
+      env?.NEWSLETTER_SYNC_SECRET ||
+      env?.OAUTH_STATE_SECRET ||
+      ''
+  ).trim();
+  if (configured.length >= 16) return configured;
+  if (String(env?.NODE_ENV || '').trim().toLowerCase() !== 'production') {
+    return 'dev-newsletter-unsubscribe-secret-not-for-prod';
+  }
+  return '';
+}
+
+// No expiry: readers may open a newsletter months later. The purpose string binds this HMAC to unsubscribe only.
+export function signNewsletterUnsubscribe(email, secret) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanSecret = String(secret || '').trim();
+  if (!cleanEmail || !cleanSecret) return '';
+  return crypto
+    .createHmac('sha256', cleanSecret)
+    .update(`ainvtry-nl-unsub-v2:${NEWSLETTER_UNSUB_PURPOSE}:${cleanEmail}`)
+    .digest('hex');
+}
+
+export function buildNewsletterUnsubscribeLinks({
+  email,
+  env = process.env,
+  siteOrigin = DEFAULT_SITE_ORIGIN,
+}) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const origin =
+    String(siteOrigin || DEFAULT_SITE_ORIGIN).trim().replace(/\/+$/, '') || DEFAULT_SITE_ORIGIN;
+  const secret = resolveNewsletterUnsubSecret(env);
+  if (!cleanEmail || !secret) return null;
+  const sig = signNewsletterUnsubscribe(cleanEmail, secret);
+  const pageUrl = `${origin}/?nl_unsubscribe=1&email=${encodeURIComponent(cleanEmail)}&sig=${encodeURIComponent(sig)}`;
+  const oneClickUrl = `${origin}/api/newsletter/unsubscribe?email=${encodeURIComponent(cleanEmail)}&sig=${encodeURIComponent(sig)}`;
+  return {
+    sig,
+    pageUrl,
+    oneClickUrl,
+    headers: {
+      'List-Unsubscribe': `<${oneClickUrl}>`,
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    },
+  };
+}
 
 export function escapeHtml(raw) {
   return String(raw ?? '')
@@ -64,9 +119,29 @@ export function resolveSafeWebhookUrl(rawUrl) {
   }
 }
 
-export function buildWelcomeEmailPayload({ email, lang, fromEmail, replyToEmail }) {
+export function buildWelcomeEmailPayload({
+  email,
+  lang,
+  fromEmail,
+  replyToEmail,
+  env = process.env,
+  siteOrigin = DEFAULT_SITE_ORIGIN,
+}) {
   const isEn = lang === 'en';
   const safeEmail = escapeHtml(email);
+  const resolvedOrigin =
+    String(siteOrigin || env?.SITE_PUBLIC_ORIGIN || DEFAULT_SITE_ORIGIN)
+      .trim()
+      .replace(/\/+$/, '') || DEFAULT_SITE_ORIGIN;
+  const unsubLinks = buildNewsletterUnsubscribeLinks({
+    email,
+    env,
+    siteOrigin: resolvedOrigin,
+  });
+  const unsubPageUrl =
+    unsubLinks?.pageUrl ||
+    `${resolvedOrigin}/?nl_unsubscribe=1&email=${encodeURIComponent(String(email || '').trim().toLowerCase())}`;
+  const safeUnsubUrl = escapeHtml(unsubPageUrl);
   const subject = isEn
     ? '[iNVTRY] Welcome to the iNVTRY Newsletter'
     : '[iNVTRY] 뉴스레터 구독이 완료되었습니다';
@@ -78,9 +153,9 @@ export function buildWelcomeEmailPayload({ email, lang, fromEmail, replyToEmail 
         `Your email (${email}) has been registered for the iNVTRY newsletter.`,
         'We will share private beta invitations, product releases, and wardrobe intelligence updates.',
         '',
-        'No spam. Unsubscribe anytime at https://ainvtry.com/#about',
+        `No spam. Unsubscribe anytime: ${unsubPageUrl}`,
         '',
-        '— Ainvtry (iNVTRY) · Seoul',
+        'Ainvtry (iNVTRY) · Seoul',
       ].join('\n')
     : [
         '안녕하세요, iNVTRY입니다.',
@@ -88,9 +163,9 @@ export function buildWelcomeEmailPayload({ email, lang, fromEmail, replyToEmail 
         `${email} 주소로 뉴스레터 구독이 정상 등록되었습니다.`,
         '프라이빗 베타 초대, 주요 기능 업데이트 및 제품 소식을 가장 먼저 전해 드리겠습니다.',
         '',
-        '광고성 스팸을 발송하지 않으며, 언제든 https://ainvtry.com/#about 에서 즉시 수신 거부할 수 있습니다.',
+        `광고성 스팸을 보내지 않아요. 수신 거부는 아래 링크에서 할 수 있어요: ${unsubPageUrl}`,
         '',
-        '— Ainvtry (iNVTRY) · 서울',
+        'Ainvtry (iNVTRY) · 서울',
       ].join('\n');
 
   const html = `<!doctype html>
@@ -108,7 +183,7 @@ export function buildWelcomeEmailPayload({ email, lang, fromEmail, replyToEmail 
             ? `<strong>${safeEmail}</strong> is now subscribed to iNVTRY private beta invitations and major release notes.`
             : `<strong>${safeEmail}</strong> 주소로 iNVTRY 프라이빗 베타 초대 및 주요 업데이트 알림이 등록되었습니다.`
         }</p>
-        <a href="https://ainvtry.com" style="display:inline-block;margin-top:8px;padding:11px 20px;border-radius:999px;background:#f5f5f7;color:#101013;font-size:13px;font-weight:600;text-decoration:none;">${
+        <a href="${escapeHtml(resolvedOrigin)}" style="display:inline-block;margin-top:8px;padding:11px 20px;border-radius:999px;background:#f5f5f7;color:#101013;font-size:13px;font-weight:600;text-decoration:none;">${
           isEn ? 'Open iNVTRY' : 'iNVTRY 바로가기'
         }</a>
       </td>
@@ -117,8 +192,8 @@ export function buildWelcomeEmailPayload({ email, lang, fromEmail, replyToEmail 
       <td style="padding:16px 28px;border-top:1px solid rgba(245,245,247,0.08);font-size:12px;line-height:1.5;color:#8e8e93;">
         ${
           isEn
-            ? 'No spam. Unsubscribe anytime from the Connect tab on <a href="https://ainvtry.com" style="color:#d6b889;">ainvtry.com</a>.'
-            : '광고성 스팸 없음 · 언제든 <a href="https://ainvtry.com" style="color:#d6b889;">ainvtry.com</a> 소통 탭에서 즉시 수신 거부할 수 있습니다.'
+            ? `No spam. Unsubscribe anytime: <a href="${safeUnsubUrl}" style="color:#d6b889;">Unsubscribe</a>.`
+            : `광고성 스팸 없음 · <a href="${safeUnsubUrl}" style="color:#d6b889;">수신 거부</a> 링크에서 언제든 해지할 수 있어요.`
         }
       </td>
     </tr>
@@ -133,6 +208,7 @@ export function buildWelcomeEmailPayload({ email, lang, fromEmail, replyToEmail 
     subject,
     text,
     html,
+    ...(unsubLinks ? { headers: unsubLinks.headers } : {}),
   };
 }
 
@@ -371,6 +447,8 @@ export async function dispatchNewsletterNotifications(event, env = process.env, 
           lang: event.lang,
           fromEmail,
           replyToEmail: notifyEmail,
+          env,
+          siteOrigin: env?.SITE_PUBLIC_ORIGIN || DEFAULT_SITE_ORIGIN,
         }),
         'welcomeSent'
       )

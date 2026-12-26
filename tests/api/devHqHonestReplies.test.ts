@@ -169,6 +169,18 @@ describe('devHqRouter honest replies (C4/C5)', () => {
             if (failReadCbt) throw new Error('CBT_READ_BOOM');
             return { cnt: 0 };
           }
+          if (
+            cleanSql.startsWith('SELECT COUNT(*) AS total_count') &&
+            cleanSql.includes('FROM dev_hq_ain_talk_messages m LEFT JOIN dev_hq_ain_talk_directive_runs r')
+          ) {
+            if (failReadMonitor) throw new Error('DB_MON_DOWN');
+            const chairman = Array.from(messages.values()).filter((m) => m.sender_kind === 'chairman');
+            const pending = chairman.filter((m) => {
+              const status = runs.get(m.id)?.status;
+              return status === undefined || status === 'pending';
+            });
+            return { total_count: chairman.length, pending_count: pending.length };
+          }
           return undefined;
         },
         async all(...params: unknown[]) {
@@ -527,6 +539,7 @@ describe('devHqRouter honest replies (C4/C5)', () => {
       readonly commitsOk: boolean;
       readonly prCount: number;
       readonly pullsLink?: string;
+      readonly runs?: ReadonlyArray<{ id: number; name: string; status: string; conclusion: string }>;
       readonly running: number | null;
       readonly failed: number | null;
       readonly prs: number | null;
@@ -644,6 +657,24 @@ describe('devHqRouter honest replies (C4/C5)', () => {
         sample: 2,
       },
       {
+        name: 'every_failed_conclusion_counts',
+        runsOk: true,
+        prsOk: true,
+        commitsOk: true,
+        prCount: 0,
+        runs: ['timed_out', 'startup_failure', 'action_required', 'failure', 'cancelled', 'skipped', 'success'].map(
+          (conclusion, i) => ({ id: i + 1, name: `CI ${i + 1}`, status: 'completed', conclusion })
+        ),
+        running: 0,
+        failed: 4,
+        prs: 0,
+        prsListed: 0,
+        prsTruncated: false,
+        prsLabelKo: '0',
+        prsLabelEn: '0',
+        sample: 7,
+      },
+      {
         name: 'all_fail',
         runsOk: false,
         prsOk: false,
@@ -665,6 +696,10 @@ describe('devHqRouter honest replies (C4/C5)', () => {
     });
     assert.equal(testMonRes.status, 200);
     const testMonJson = await testMonRes.json();
+    const listedPending = testMonJson.directives.filter((d: { status: string }) => d.status === 'pending');
+    assert.equal(testMonJson.summary.totalDirectives, testMonJson.directives.length);
+    assert.equal(testMonJson.summary.pendingDirectives, listedPending.length);
+    assert.ok(testMonJson.summary.totalDirectives > testMonJson.summary.pendingDirectives);
     assert.deepEqual(testMonJson.sourceStatus, {
       runs: 'skipped',
       prs: 'skipped',
@@ -696,7 +731,7 @@ describe('devHqRouter honest replies (C4/C5)', () => {
             ok: true,
             status: 200,
             json: async () => ({
-              workflow_runs: [
+              workflow_runs: activeCase.runs ?? [
                 { id: 1, name: 'CI A', status: 'in_progress', conclusion: null, html_url: 'https://github.com/o/r/actions/runs/1' },
                 { id: 2, name: 'CI B', status: 'completed', conclusion: 'failure', html_url: 'https://github.com/o/r/actions/runs/2' },
               ],

@@ -536,7 +536,7 @@ test('both ko and en copy exist for every step, variant, and sample label', () =
   assert.ok(lookOtherTab);
   assert.equal(lookOtherTab.progressLabel, '1/3');
   assert.equal(lookOtherTab.message.ko, '마음에 드는 코디를 입혀 보세요');
-  assert.ok(lookOtherTab.message.en.length > 0);
+  assert.equal(lookOtherTab.message.en, 'Try a look you like');
   assert.ok(lookOtherTab.cta.ko.length > 0);
   assert.ok(lookOtherTab.cta.en.length > 0);
   assert.equal(lookOtherTab.skipLabel.ko, '건너뛰기');
@@ -576,7 +576,7 @@ test('both ko and en copy exist for every step, variant, and sample label', () =
   assert.ok(recordView);
   assert.equal(recordView.progressLabel, '2/3');
   assert.equal(recordView.message.ko, '오늘 입었다고 기록해요');
-  assert.ok(recordView.message.en.length > 0);
+  assert.equal(recordView.message.en, 'Mark it worn today');
   assert.equal(recordView.sampleLabel?.ko, '샘플 옷장');
 
   const resultVariants = [
@@ -673,6 +673,7 @@ test('both ko and en copy exist for every step, variant, and sample label', () =
     hasCurrentLook: true,
   });
   assert.match(unchangedReal?.message.ko ?? '', /이미 입은 적 있는 옷이라 활용률은 그대로예요\. 입은 횟수가 늘었어요\./);
+  assert.match(unchangedReal?.message.en ?? '', /^Utilization 100% → 100%/);
 
   const sampleUnconfirmedView = getFirstGuidePresentation({
     state: transitionFirstGuideState(recordState, {
@@ -906,7 +907,8 @@ test('reviewer point 1: CalendarView shows error toast, keeps drawer open, and s
 
   const calendarSrc = fs.readFileSync(path.join(ROOT, 'src/components/CalendarView.jsx'), 'utf8');
   assert.match(calendarSrc, /const savedRow = saveDemoCalendarLog\(/);
-  assert.match(calendarSrc, /item_ids:\s*resolvedSavedItemIds/);
+  assert.match(calendarSrc, /item_ids:\s*preservedDemoItemIds/);
+  assert.match(calendarSrc, /const preservedDemoItemIds =[\s\S]*:\s*resolvedSavedItemIds;/);
   assert.match(
     calendarSrc,
     /if \(!savedRow\)[\s\S]*triggerHaptic\('warning'\)[\s\S]*이 브라우저에 저장하지 못했어요\. 저장 공간이나 사생활 보호 설정을 확인해 주세요\.[\s\S]*return;/

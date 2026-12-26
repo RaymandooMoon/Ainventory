@@ -15,6 +15,7 @@ import { detectOfficialLockedPatchViolations } from '../../src/shared/garmentAcq
 import { normalizeGarmentStatus } from '../../src/shared/garmentStatus.js';
 import { inferBagCarrySpec, resolveManifestSlotAndGlb } from '../../src/shared/garmentTaxonomy.js';
 import {
+  buildClosetWriteOptions,
   createClosetAccessRevokedError,
   createGarmentMovedRetryError,
   isClosetAccessRevokedError,
@@ -22,6 +23,7 @@ import {
   isWishlistClosetKey,
   normalizeOwnershipScope,
   normalizeWishlistPriority,
+  withClosetWrite,
   withGarmentWrite,
 } from '../closetService.js';
 import { enqueuePendingUploadUrls } from '../pendingStorageDeletionService.js';
@@ -442,12 +444,84 @@ export function registerGarmentItemRoutes(router, deps) {
     res.json({ garment: parseGarmentRow(patchOutcome.value.updated) });
   });
 
+  async function checkGarmentWearReplayAccess({ req, body }) {
+    const id = parseGarmentId(req.params.id);
+    if (!id) {
+      return {
+        allowed: false,
+        status: 400,
+        body: {
+          error: '올바른 아이템 번호가 아니에요.',
+          code: 'INVALID_GARMENT_ID',
+        },
+      };
+    }
+    if (body?.garment?.id !== undefined && Number(body.garment.id) !== id) {
+      return {
+        allowed: false,
+        status: 403,
+        body: { error: '다른 사용자의 옷장 아이템은 착용 기록할 수 없습니다.' },
+      };
+    }
+    const storedCloset =
+      typeof body?.garment?.closet_owner === 'string' ? body.garment.closet_owner.trim() : '';
+    if (storedCloset) {
+      try {
+        await withClosetWrite(
+          db,
+          buildClosetWriteOptions(req, storedCloset, 'viewer', { skipMembershipCheck: false }),
+          () => true
+        );
+      } catch (err) {
+        if (isClosetAccessRevokedError(err)) {
+          return {
+            allowed: false,
+            status: 403,
+            body: {
+              error: '다른 사용자의 옷장 아이템은 착용 기록할 수 없습니다.',
+              code: err.code,
+            },
+          };
+        }
+        throw err;
+      }
+    }
+    try {
+      const outcome = await withGarmentWrite(db, req, id, async () => true, { need: 'viewer' });
+      if (outcome.notFound) {
+        return {
+          allowed: false,
+          status: 404,
+          body: { error: '아이템을 찾을 수 없습니다.' },
+        };
+      }
+      return { allowed: true };
+    } catch (err) {
+      if (isClosetAccessRevokedError(err)) {
+        return {
+          allowed: false,
+          status: 403,
+          body: {
+            error: '다른 사용자의 옷장 아이템은 착용 기록할 수 없습니다.',
+            code: err.code,
+          },
+        };
+      }
+      if (isGarmentWriteConflictError(err)) {
+        return { allowed: false, status: 409, body: { error: err.message, code: err.code } };
+      }
+      throw err;
+    }
+  }
+
   router.post(
     '/garments/:id/wear',
     requireStrictUserAuth,
     requirePermission('closet:write'),
     requireValidGarmentId,
-    createIdempotencyMiddleware(db, (req) => `POST /garments/${req.params.id}/wear`),
+    createIdempotencyMiddleware(db, (req) => `POST /garments/${req.params.id}/wear`, {
+      checkReplayAccess: checkGarmentWearReplayAccess,
+    }),
     async (req, res) => {
     const id = parseGarmentId(req.params.id);
     if (!id) return sendInvalidGarmentId(res);

@@ -13,11 +13,47 @@
 
 import crypto from 'node:crypto';
 import db, { DB_DIALECT } from '../db.js';
+import { escapeHtml, sendEmail } from '../mailer.js';
 import {
+  buildNewsletterUnsubscribeLinks,
   dispatchNewsletterNotifications,
+  resolveNewsletterUnsubSecret,
   resolveSafeWebhookUrl,
+  signNewsletterUnsubscribe,
 } from '../newsletterNotifications.js';
+import { sessionTokenLookupKeys } from '../sessionTokenStore.js';
 import { createNewsletterSupport } from './newsletterSupport.js';
+
+export { signNewsletterUnsubscribe };
+
+const NEWSLETTER_UNSUB_MAX_EMAILS_PER_WINDOW = 3;
+
+function resolveNewsletterUnsubBaseUrl(req) {
+  const configured = String(process.env.SITE_PUBLIC_ORIGIN || '').trim().replace(/\/+$/, '');
+  if (configured && /^https:\/\//i.test(configured)) {
+    return configured;
+  }
+  const originHeader = String(req?.headers?.origin || '').trim();
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(originHeader)) {
+    return originHeader;
+  }
+  return 'https://ainvtry.com';
+}
+
+function getNewsletterAuthToken(req) {
+  const authHeader = String(req?.headers?.authorization || '');
+  if (authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7).trim() || null;
+  }
+  const cookieHeader = String(req?.headers?.cookie || '');
+  const match = cookieHeader.match(/(?:^|;\s*)ainventory_token=([^;]+)/);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]) || null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * @param {import('express').Router} router
@@ -441,6 +477,39 @@ export function registerNewsletterRoutes(router, deps) {
     return res.status(200).json({ ok: true, status: 'subscribed', verified: true, email });
   });
 
+  async function isSignedInEmailOwner(req, email) {
+    const token = getNewsletterAuthToken(req);
+    if (!token) return false;
+    try {
+      const session = await db
+        .prepare(
+          `SELECT s.expires_at, u.id, u.email, u.role
+           FROM sessions s
+           JOIN users u ON u.id = s.user_id
+           WHERE s.token IN (?, ?)`
+        )
+        .get(...sessionTokenLookupKeys(token));
+      if (!session || new Date(session.expires_at) < new Date()) return false;
+      const role = String(session.role || '').trim().toLowerCase();
+      if (role === 'site_demo' || role === 'guest' || Number(session.id || 0) <= 0) return false;
+      return normalizeNewsletterEmail(session.email) === email;
+    } catch {
+      return false;
+    }
+  }
+
+  // Read-only redirect so GET opens the site confirmation flow without mutating state on prefetch.
+  router.get('/newsletter/unsubscribe', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const baseUrl = resolveNewsletterUnsubBaseUrl(req);
+    const email = normalizeNewsletterEmail(req.query?.email);
+    const rawSig = typeof req.query?.sig === 'string' ? req.query.sig.trim() : '';
+    const params = new URLSearchParams({ nl_unsubscribe: '1' });
+    if (email) params.set('email', email);
+    if (/^[a-f0-9]{64}$/i.test(rawSig)) params.set('sig', rawSig);
+    return res.redirect(302, `${baseUrl}/?${params.toString()}`);
+  });
+
   router.post('/newsletter/unsubscribe', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const clientIp = String(req.ip || req.socket?.remoteAddress || 'unknown').slice(0, 64);
@@ -459,12 +528,125 @@ export function registerNewsletterRoutes(router, deps) {
     }
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const email = normalizeNewsletterEmail(body.email);
+    // Accept query params too so RFC 8058 One-Click POSTs work with form-encoded bodies.
+    const email = normalizeNewsletterEmail(body.email ?? req.query?.email);
     if (!email) {
       return res.status(400).json({
         ok: false,
         error: '올바른 이메일 주소를 입력해 주세요.',
         code: 'INVALID_EMAIL',
+      });
+    }
+
+    const rawTs = body.ts ?? req.query?.ts ?? req.headers?.['x-newsletter-unsub-ts'];
+    const rawSig = body.sig ?? req.query?.sig ?? req.headers?.['x-newsletter-unsub-signature'];
+    const hasSignedParams =
+      (rawTs !== undefined && rawTs !== null && String(rawTs).trim() !== '') ||
+      (rawSig !== undefined && rawSig !== null && String(rawSig).trim() !== '');
+
+    const secret = resolveNewsletterUnsubSecret(process.env);
+    let authorized = false;
+
+    if (hasSignedParams) {
+      const sig = String(rawSig ?? '').trim();
+      const expectedSig = secret ? signNewsletterUnsubscribe(email, secret) : '';
+      if (!secret || sig.length !== 64 || !timingSafeStringEquals(expectedSig, sig)) {
+        return res.status(401).json({
+          ok: false,
+          code: 'INVALID_UNSUBSCRIBE_SIGNATURE',
+          error: '유효하지 않은 수신 거부 링크예요. 아래 버튼으로 새 확인 메일을 받아 주세요.',
+          errorEn: 'This unsubscribe link is not valid. Please request a fresh confirmation link below.',
+        });
+      }
+      authorized = true;
+    } else {
+      authorized = await isSignedInEmailOwner(req, email);
+    }
+
+    if (!authorized) {
+      const resendConfigured = Boolean(String(process.env.RESEND_API_KEY || '').trim());
+      if (resendConfigured && secret) {
+        const emailRate = checkRateLimit(
+          `newsletter:unsubmail:${email}`,
+          NEWSLETTER_UNSUB_MAX_EMAILS_PER_WINDOW
+        );
+        if (emailRate.allowed) {
+          const baseUrl = resolveNewsletterUnsubBaseUrl(req);
+          // Run lookup and mail send off the response path so timing never reveals subscription state.
+          void Promise.resolve()
+            .then(async () => {
+              const row = await db
+                .prepare("SELECT lang FROM newsletter_subscribers WHERE email = ? AND status <> 'unsubscribed'")
+                .get(email);
+              if (!row) return;
+              const isEn = row.lang === 'en';
+              const unsubLinks = buildNewsletterUnsubscribeLinks({
+                email,
+                env: process.env,
+                siteOrigin: baseUrl,
+              });
+              if (!unsubLinks) return;
+              const unsubUrl = unsubLinks.pageUrl;
+              const safeUrl = escapeHtml(unsubUrl);
+              await sendEmail(
+                {
+                  to: email,
+                  subject: isEn
+                    ? '[iNVTRY] Confirm newsletter unsubscribe'
+                    : '[iNVTRY] 뉴스레터 수신 거부 확인',
+                  text: isEn
+                    ? [
+                        'Open the link below to unsubscribe from the iNVTRY newsletter.',
+                        '',
+                        unsubUrl,
+                        '',
+                        'If you did not request this, you can ignore this email.',
+                      ].join('\n')
+                    : [
+                        '아래 링크를 눌러 뉴스레터 수신 거부를 완료해 주세요.',
+                        '',
+                        unsubUrl,
+                        '',
+                        '본인이 요청하지 않으셨다면 이 메일은 무시하셔도 돼요.',
+                      ].join('\n'),
+                  html: `<div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:24px;background:#111114;color:#f5f5f7;border-radius:12px;">
+                    <p style="margin:0 0 12px;font-size:14px;line-height:1.6;">${
+                      isEn
+                        ? 'Open the link below to unsubscribe from the iNVTRY newsletter.'
+                        : '아래 링크를 눌러 뉴스레터 수신 거부를 완료해 주세요.'
+                    }</p>
+                    <p style="margin:0 0 16px;"><a href="${safeUrl}" style="display:inline-block;padding:11px 20px;border-radius:999px;background:#f5f5f7;color:#101013;font-size:13px;font-weight:600;text-decoration:none;">${
+                      isEn ? 'Confirm unsubscribe' : '수신 거부 확인하기'
+                    }</a></p>
+                    <p style="margin:0;font-size:12px;color:#8e8e93;">${
+                      isEn
+                        ? 'If you did not request this, you can ignore this email.'
+                        : '본인이 요청하지 않으셨다면 이 메일은 무시하셔도 돼요.'
+                    }</p>
+                  </div>`,
+                  headers: unsubLinks.headers,
+                },
+                {
+                  env: process.env,
+                  fetchImpl: newsletterFetchImpl,
+                  outboxDir: deps.options?.outboxDir,
+                }
+              );
+            })
+            .catch(() => {});
+        }
+        return res.status(202).json({
+          ok: true,
+          status: 'confirmation_requested',
+          message: '요청을 받았어요. 이 주소로 소식을 받고 있다면 확인 메일이 갑니다. 몇 분 안에 오지 않으면 다시 눌러 주세요.',
+          messageEn: 'We received your request. If this address gets our newsletter, a confirmation email is on its way. If it does not arrive within a few minutes, please try again.',
+        });
+      }
+      return res.status(200).json({
+        ok: true,
+        status: 'link_required',
+        message: '보안을 위해 메일 주소만으로는 바로 수신 거부할 수 없어요. 받은 뉴스레터 메일 아래에 있는 수신 거부 링크를 이용해 주세요.',
+        messageEn: 'For your security, we cannot unsubscribe by email address alone. Please use the unsubscribe link in the newsletter emails you received.',
       });
     }
 
