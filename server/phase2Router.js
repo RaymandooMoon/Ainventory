@@ -19,12 +19,19 @@
 
 import { ATELIER_CATALOG_ID } from './a2uiClosetBuilder.js';
 import {
+  decryptUserOpenRouterKey,
   disconnectOpenRouter,
   exchangeOpenRouterPkceCode,
   getUserAiConnectionSummary,
   issueOpenRouterPkceSession,
   updateOpenRouterPreferredModel,
 } from './aiCredentialService.js';
+import {
+  AI_CONSENT_REQUIRED_CODE,
+  AI_CONSENT_REQUIRED_STATUS,
+  buildAiConsentRequiredBody,
+  hasLiveAiProcessingConsent,
+} from './aiProcessingConsent.js';
 import {
   deleteClosetAiSession,
   getClosetAiSessionWithMessages,
@@ -211,6 +218,13 @@ export function registerPhase2Routes(
         fetchImpl,
       });
       if (!outcome.ok) {
+        if (
+          outcome.status === AI_CONSENT_REQUIRED_STATUS ||
+          outcome.code === AI_CONSENT_REQUIRED_CODE
+        ) {
+          res.setHeader('Cache-Control', 'no-store');
+          return res.status(AI_CONSENT_REQUIRED_STATUS).json(buildAiConsentRequiredBody());
+        }
         return res.status(outcome.status || 400).json(outcome);
       }
       res.setHeader('Cache-Control', 'private, no-store');
@@ -246,6 +260,18 @@ export function registerPhase2Routes(
 
       const closetKey =
         requestedCloset || authz.realClosets?.[0] || req.user.defaultCloset;
+
+      // Return HTTP 428 before flushing SSE headers unless the member uses their own connected key.
+      let openRouterCred = null;
+      try {
+        openRouterCred = await decryptUserOpenRouterKey(db, req.user.id);
+      } catch {
+        openRouterCred = null;
+      }
+      if (!openRouterCred?.apiKey && !(await hasLiveAiProcessingConsent(db, req.user.id))) {
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(AI_CONSENT_REQUIRED_STATUS).json(buildAiConsentRequiredBody());
+      }
 
       res.status(200);
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');

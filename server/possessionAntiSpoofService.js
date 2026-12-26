@@ -13,6 +13,7 @@
  *    commerce order/refund API integration ships in a future project.
  */
 
+import { AI_CONSENT_REQUIRED_CODE, hasLiveAiProcessingConsent } from './aiProcessingConsent.js';
 import { computeBufferSha256, decodeImageDataUrl } from './possessionProofService.js';
 import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 
@@ -106,11 +107,14 @@ export function evaluateLiveMotionHeuristics({
  * @param {{
  *   env?: Record<string, string | undefined>;
  *   fetchImpl?: typeof globalThis.fetch | null;
+ *   db?: any;
  * }} [options]
+ * @returns {(input: Record<string, any>) => Promise<any>}
  */
 export function createGeminiAntiSpoofChecker({
   env = process.env,
   fetchImpl = null,
+  db = null,
 } = {}) {
   const customFetchProvided = typeof fetchImpl === 'function';
   const activeFetch = customFetchProvided ? fetchImpl : globalThis.fetch;
@@ -124,6 +128,8 @@ export function createGeminiAntiSpoofChecker({
    *   motionTelemetry?: Record<string, unknown> | null;
    *   divergence?: number;
    *   expectedMotionCode?: string;
+   *   db?: any;
+   *   userId?: number | string | null;
    * }} input
    */
   return async function checkLiveCaptureAntiSpoof({
@@ -134,6 +140,8 @@ export function createGeminiAntiSpoofChecker({
     motionTelemetry = null,
     divergence = 0,
     expectedMotionCode = '',
+    db: callDb = null,
+    userId = null,
   }) {
     const heuristic = evaluateLiveMotionHeuristics({
       divergence,
@@ -153,6 +161,16 @@ export function createGeminiAntiSpoofChecker({
 
     if (!shouldCallVision) {
       return { isSpoof: false, reason: null, signals: [] };
+    }
+
+    const consentDb = callDb ?? db;
+    if (!(await hasLiveAiProcessingConsent(consentDb, userId))) {
+      return {
+        isSpoof: false,
+        reason: null,
+        signals: ['ai_consent_required'],
+        aiSkippedReason: AI_CONSENT_REQUIRED_CODE,
+      };
     }
 
     const modelName = String(
@@ -252,14 +270,19 @@ export function createGeminiAntiSpoofChecker({
  *   receiptImageData: string;
  *   purchaseStore?: string;
  *   purchaseDate?: string;
+ *   db?: any;
+ *   userId?: number | string | null;
  *   env?: Record<string, string | undefined>;
  *   fetchImpl?: typeof globalThis.fetch | null;
  * }} params
+ * @returns {Promise<any>}
  */
 export async function validateAndInspectReceipt({
   receiptImageData,
   purchaseStore = '',
   purchaseDate = '',
+  db = null,
+  userId = null,
   env = process.env,
   fetchImpl = null,
 }) {
@@ -282,10 +305,12 @@ export async function validateAndInspectReceipt({
   }
 
   const imageSha256 = computeBufferSha256(decoded.buffer);
+  const hasConsent = await hasLiveAiProcessingConsent(db, userId);
   const customFetchProvided = typeof fetchImpl === 'function';
   const activeFetch = customFetchProvided ? fetchImpl : globalThis.fetch;
   const apiKey = readGeminiKey(env);
   const shouldCallVision =
+    hasConsent &&
     Boolean(apiKey) &&
     typeof activeFetch === 'function' &&
     (customFetchProvided || env.NODE_ENV !== 'test');
@@ -293,7 +318,7 @@ export async function validateAndInspectReceipt({
   let extractedStore = String(purchaseStore || '').trim().slice(0, 80);
   let extractedDate = String(purchaseDate || '').trim().slice(0, 20);
   let extractedAmountKrw = null;
-  let inspectionMode = 'magic_bytes_only';
+  let inspectionMode = hasConsent ? 'magic_bytes_only' : 'consent_missing';
 
   if (shouldCallVision) {
     const modelName = String(
@@ -382,10 +407,22 @@ export async function validateAndInspectReceipt({
     imageSha256,
     purchaseStore: extractedStore,
     purchaseDate: extractedDate,
+    ...(hasConsent
+      ? {}
+      : {
+          verified: false,
+          aiSkippedReason: AI_CONSENT_REQUIRED_CODE,
+        }),
     meta: {
       proofType: 'receipt',
       imageSha256,
       inspectionMode,
+      ...(hasConsent
+        ? {}
+        : {
+            verified: false,
+            aiSkippedReason: AI_CONSENT_REQUIRED_CODE,
+          }),
       storeName: extractedStore || null,
       purchaseDate: extractedDate || null,
       totalAmountKrw: extractedAmountKrw,

@@ -33,6 +33,11 @@ import {
   sanitizeModelReply,
   sanitizePromptText,
 } from './closetAiChatService.js';
+import {
+  AI_CONSENT_REQUIRED_CODE,
+  filterGarmentsByOwnerConsent,
+  hasLiveAiProcessingConsent,
+} from './aiProcessingConsent.js';
 import { getServerGeminiApiKey } from './geminiClient.js';
 
 const OPENROUTER_CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
@@ -473,10 +478,61 @@ function collectPrimaryItemIds(look1Variants) {
   return Array.from(ids);
 }
 
+function collectCandidateGarments(look1Candidates, look2Candidates, garments) {
+  const byId = new Map();
+  for (const g of Array.isArray(garments) ? garments : []) {
+    const id = Number(g?.id);
+    if (Number.isSafeInteger(id) && id > 0) byId.set(id, g);
+  }
+  const seen = new Set();
+  const collected = [];
+  const add = (g) => {
+    if (!g || typeof g !== 'object') return;
+    const id = Number(g.id);
+    const key = Number.isSafeInteger(id) && id > 0 ? `id:${id}` : g;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const full = Number.isSafeInteger(id) && id > 0 ? byId.get(id) : null;
+    collected.push(
+      g.owner_user_id !== undefined && g.owner_user_id !== null
+        ? g
+        : full || g
+    );
+  };
+  for (const cand of [...(look1Candidates || []), ...(look2Candidates || [])]) {
+    if (cand?.loadoutBySlot && typeof cand.loadoutBySlot === 'object') {
+      for (const g of Object.values(cand.loadoutBySlot)) add(g);
+    }
+    if (Array.isArray(cand?.items)) {
+      for (const g of cand.items) add(g);
+    }
+  }
+  return collected;
+}
+
+function buildConsentSkippedDirectorResult({
+  look1Candidates,
+  look2Candidates,
+  fallback1Opts,
+  fallback2Opts,
+}) {
+  return {
+    look1Variants: selectDistinctVariantsFromCandidates(look1Candidates, fallback1Opts),
+    look2Variants: selectDistinctVariantsFromCandidates(look2Candidates, fallback2Opts),
+    directorMeta: {
+      directorUsed: false,
+      cacheHit: false,
+      providerUsed: 'ensemble_fallback',
+      modelUsed: 'ensemble-v1',
+      aiSkippedReason: AI_CONSENT_REQUIRED_CODE,
+    },
+  };
+}
+
 /**
  * Resolves the final 3 variants for Look 1 and 3 variants for Look 2 via
  * 1x/day DB cache + Hybrid LLM Director (with 0ms deterministic fallback).
- * @param {{ db?: any, userId?: number | null, closetOwner?: string, targetDate?: string | null, dayTarget?: string, look1Style?: string, look2Style?: string, look1Candidates?: Array<Record<string, any>>, look2Candidates?: Array<Record<string, any>>, weatherCtx?: Record<string, any>, tpoCategory?: string, locationLabel?: string, personalColorKey?: string, personalColorLabel?: string, bodyShapeShort?: string, garments?: Array<Record<string, any>>, previousDayIds?: number[], isSampleDemo?: boolean, allowLiveLlm?: boolean, fetchImpl?: (...args: any[]) => Promise<any>, env?: Record<string, any>, allowLiveInTest?: boolean, timeoutMs?: number }} params
+ * @param {{ db?: any, userId?: number | null, closetOwner?: string, targetDate?: string | null, dayTarget?: string, look1Style?: string, look2Style?: string, look1Candidates?: Array<Record<string, any>>, look2Candidates?: Array<Record<string, any>>, weatherCtx?: Record<string, any>, tpoCategory?: string, locationLabel?: string, personalColorKey?: string, personalColorLabel?: string, bodyShapeShort?: string, garments?: Array<Record<string, any>>, previousDayIds?: number[], isSampleDemo?: boolean, enforceAiConsent?: boolean, allowLiveLlm?: boolean, fetchImpl?: (...args: any[]) => Promise<any>, env?: Record<string, any>, allowLiveInTest?: boolean, timeoutMs?: number }} params
  */
 export async function curateDailyOutfitsWithDirector({
   db,
@@ -497,6 +553,7 @@ export async function curateDailyOutfitsWithDirector({
   garments = [],
   previousDayIds = [],
   isSampleDemo = false,
+  enforceAiConsent = false,
   allowLiveLlm = true,
   fetchImpl = globalThis.fetch,
   env = process.env,
@@ -527,6 +584,53 @@ export async function curateDailyOutfitsWithDirector({
     };
   }
 
+  const mustCheckGeminiConsent = Boolean(
+    enforceAiConsent ||
+      (!isSampleDemo && userId !== null && userId !== undefined && Number(userId) > 0)
+  );
+  // Resolve the member's own OpenRouter key first so it keeps working without Google AI consent.
+  const canCallLiveLlm = Boolean(allowLiveLlm && (allowLiveInTest || env.NODE_ENV !== 'test'));
+  let openRouterCred = null;
+  if (canCallLiveLlm && db && Number(userId) > 0) {
+    try {
+      openRouterCred = await decryptUserOpenRouterKey(db, Number(userId), env);
+    } catch {
+      openRouterCred = null;
+    }
+  }
+  const candidateGarments = mustCheckGeminiConsent
+    ? collectCandidateGarments(look1Candidates, look2Candidates, garments)
+    : [];
+  const hasUnconsentedSharedCandidate = async () => {
+    if (!mustCheckGeminiConsent || candidateGarments.length === 0) return false;
+    const filtered = await filterGarmentsByOwnerConsent(db, {
+      garments: candidateGarments,
+      requesterUserId: userId,
+      closetKey: closetOwner,
+    });
+    return filtered.excludedCount > 0;
+  };
+  // A member's own OpenRouter choice covers only their own data: other members'
+  // garments without live consent are excluded on both OpenRouter and Google AI.
+  if (mustCheckGeminiConsent && (await hasUnconsentedSharedCandidate())) {
+    return buildConsentSkippedDirectorResult({
+      look1Candidates,
+      look2Candidates,
+      fallback1Opts,
+      fallback2Opts,
+    });
+  }
+  // Without an own OpenRouter key, never run Google AI or serve a cached AI answer
+  // if the requester lacks live consent.
+  if (!openRouterCred?.apiKey && enforceAiConsent && !(await hasLiveAiProcessingConsent(db, userId))) {
+    return buildConsentSkippedDirectorResult({
+      look1Candidates,
+      look2Candidates,
+      fallback1Opts,
+      fallback2Opts,
+    });
+  }
+
   const cacheKey = buildDailyDirectorCacheKey({
     closetOwner,
     userId,
@@ -544,16 +648,6 @@ export async function curateDailyOutfitsWithDirector({
     previousDayIds,
   });
 
-  // Resolve available live LLM credentials (OpenRouter PKCE -> Server Gemini)
-  const canCallLiveLlm = Boolean(allowLiveLlm && (allowLiveInTest || env.NODE_ENV !== 'test'));
-  let openRouterCred = null;
-  if (canCallLiveLlm && db && Number(userId) > 0) {
-    try {
-      openRouterCred = await decryptUserOpenRouterKey(db, Number(userId), env);
-    } catch {
-      openRouterCred = null;
-    }
-  }
   const serverGeminiKey = canCallLiveLlm
     ? String(
         env.GEMINI_API_KEY ||
@@ -576,6 +670,21 @@ export async function curateDailyOutfitsWithDirector({
         .get(cacheKey);
       if (cachedRow?.payload_json) {
         const isLlmCached = cachedRow.provider_used && cachedRow.provider_used !== 'ensemble_fallback';
+        if (
+          isLlmCached &&
+          mustCheckGeminiConsent &&
+          ((await hasUnconsentedSharedCandidate()) ||
+            (((!openRouterCred?.apiKey && enforceAiConsent) ||
+              cachedRow.provider_used === 'gemini_director') &&
+              !(await hasLiveAiProcessingConsent(db, userId))))
+        ) {
+          return buildConsentSkippedDirectorResult({
+            look1Candidates,
+            look2Candidates,
+            fallback1Opts,
+            fallback2Opts,
+          });
+        }
         // Reuse cache immediately unless it was a fallback snapshot and a healthy live provider is available
         if (isLlmCached || !hasLiveProvider) {
           const parsed = JSON.parse(String(cachedRow.payload_json));
@@ -600,7 +709,22 @@ export async function curateDailyOutfitsWithDirector({
 
   // Deduplicate concurrent requests for the exact same daily cacheKey
   if (inFlightByCacheKey.has(cacheKey)) {
-    return inFlightByCacheKey.get(cacheKey);
+    const sharedResult = await inFlightByCacheKey.get(cacheKey);
+    if (
+      mustCheckGeminiConsent &&
+      ((await hasUnconsentedSharedCandidate()) ||
+        (((!openRouterCred?.apiKey && enforceAiConsent) ||
+          sharedResult?.directorMeta?.providerUsed === 'gemini_director') &&
+          !(await hasLiveAiProcessingConsent(db, userId))))
+    ) {
+      return buildConsentSkippedDirectorResult({
+        look1Candidates,
+        look2Candidates,
+        fallback1Opts,
+        fallback2Opts,
+      });
+    }
+    return sharedResult;
   }
 
   const runJob = (async () => {
@@ -654,28 +778,49 @@ export async function curateDailyOutfitsWithDirector({
       });
 
       let llmRes = null;
+      let abortedForConsent = false;
       try {
         if (openRouterCred?.apiKey) {
-          llmRes = await callDirectorOpenRouter({
-            fetchImpl,
-            cred: openRouterCred,
-            systemPrompt,
-            userPrompt,
-            timeoutMs,
-          });
+          if (mustCheckGeminiConsent && (await hasUnconsentedSharedCandidate())) {
+            abortedForConsent = true;
+          } else {
+            llmRes = await callDirectorOpenRouter({
+              fetchImpl,
+              cred: openRouterCred,
+              systemPrompt,
+              userPrompt,
+              timeoutMs,
+            });
+          }
         } else if (allowServerGeminiCall) {
-          const geminiModel = String(env.CLOSET_AI_GEMINI_MODEL || 'gemini-3.1-flash-lite').trim();
-          llmRes = await callDirectorGemini({
-            fetchImpl,
-            apiKey: serverGeminiKey,
-            modelName: geminiModel,
-            systemPrompt,
-            userPrompt,
-            timeoutMs,
-          });
+          if (
+            mustCheckGeminiConsent &&
+            (!(await hasLiveAiProcessingConsent(db, userId)) || (await hasUnconsentedSharedCandidate()))
+          ) {
+            abortedForConsent = true;
+          } else {
+            const geminiModel = String(env.CLOSET_AI_GEMINI_MODEL || 'gemini-3.1-flash-lite').trim();
+            llmRes = await callDirectorGemini({
+              fetchImpl,
+              apiKey: serverGeminiKey,
+              modelName: geminiModel,
+              systemPrompt,
+              userPrompt,
+              timeoutMs,
+            });
+          }
         }
       } catch {
         llmRes = null;
+      }
+
+      if (abortedForConsent) {
+        return buildConsentSkippedDirectorResult({
+          look1Candidates,
+          look2Candidates,
+          fallback1Opts,
+          fallback2Opts,
+        });
       }
 
       if (llmRes?.ok && llmRes.parsed) {
