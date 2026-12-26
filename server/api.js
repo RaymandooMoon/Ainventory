@@ -1070,6 +1070,7 @@ export function createApiRouter(options = {}) {
   const router = express.Router();
   const AUTH_WEBHOOK_PATH_RE =
     /^\/(?:api\/)?authenticity\/webhooks\/(?:legitgrails|kr_atelier_partner)(?:\?.*)?$/i;
+  const PORTONE_WEBHOOK_PATH_RE = /^\/(?:api\/)?billing\/webhook\/portone\/?(?:\?.*)?$/i;
   const MAX_AUTH_WEBHOOK_BYTES = 128 * 1024;
   const HQ_PATH_RE = /^\/(?:api\/)?hq\/v1(?:\/|$)/i;
   const MAX_HQ_BODY_BYTES = 32 * 1024;
@@ -1088,13 +1089,13 @@ export function createApiRouter(options = {}) {
         if (PARTNER_API_PATH_RE.test(reqPath) && buf.length > MAX_PARTNER_API_BODY_BYTES) {
           throw Object.assign(new Error('Partner API payload too large'), { status: 413 });
         }
-        if (AUTH_WEBHOOK_PATH_RE.test(reqPath)) {
+        if (AUTH_WEBHOOK_PATH_RE.test(reqPath) || PORTONE_WEBHOOK_PATH_RE.test(reqPath)) {
           if (buf.length > MAX_AUTH_WEBHOOK_BYTES) {
             const err = new Error('Webhook payload too large');
             err.status = 413;
             throw err;
           }
-          req.rawBody = buf;
+          (/** @type {{ rawBody?: Buffer }} */ (req)).rawBody = buf;
         }
       },
     })
@@ -1752,12 +1753,16 @@ export function createApiRouter(options = {}) {
         req.headers['x-toss-signature'] ||
         ''
     );
-    if (!verifyPortoneWebhookSignature(req.body, sig)) {
+    if (!verifyPortoneWebhookSignature((/** @type {{ rawBody?: Buffer }} */ (req)).rawBody, sig)) {
       return res.status(401).json({ ok: false, error: 'Invalid webhook signature' });
     }
     const outcome = await processPortoneWebhookEvent(db, req.body || {});
     if (!outcome.ok) {
-      return res.status(outcome.status || 400).json(outcome);
+      const status =
+        'status' in outcome && typeof outcome.status === 'number' && outcome.status > 0
+          ? outcome.status
+          : 400;
+      return res.status(status).json(outcome);
     }
     return res.status(200).json(outcome);
   });

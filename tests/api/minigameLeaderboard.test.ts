@@ -3,6 +3,7 @@ import http from 'node:http';
 import test from 'node:test';
 import express from 'express';
 import { createApiRouter } from '../../server/api.js';
+import db from '../../server/db.js';
 
 function startTestServer() {
   const app = express();
@@ -82,6 +83,71 @@ test('APPLE 10 Hall of Fame API rejects <=100 scores and returns sorted Top 5 pe
     assert.ok(listJson.classic.some((e) => e.score === 245 && e.allClear));
     assert.ok(listJson.fever.some((e) => e.score === 412 && e.allClear));
   } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('APPLE 10 Hall of Fame API stores clearTimeMs only for non-negative finite numbers', async () => {
+  const { server, baseUrl } = await startTestServer();
+  const createdIds: string[] = [];
+  const submit = async (playerName: string, clearTimeMs: unknown) => {
+    const res = await fetch(`${baseUrl}/api/minigame/leaderboard`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'classic',
+        playerName,
+        score: 9991,
+        maxCombo: 10,
+        allClear: true,
+        clearTimeMs,
+      }),
+    });
+    assert.equal(res.status, 201, `playerName=${playerName}`);
+    const json = (await res.json()) as {
+      ok: boolean;
+      entry: { id: string; clearTimeMs: number | null };
+    };
+    createdIds.push(json.entry.id);
+    return json.entry;
+  };
+
+  try {
+    const invalidInputs: Array<[string, unknown]> = [
+      ['EmptyStr', ''],
+      ['SpaceStr', '   '],
+      ['BoolFalse', false],
+      ['BoolTrue', true],
+      ['NumStr', '1234'],
+      ['EmptyArr', []],
+      ['NegNum', -5],
+    ];
+    for (const [name, value] of invalidInputs) {
+      const entry = await submit(name, value);
+      assert.equal(entry.clearTimeMs, null, `expected null for ${name}`);
+    }
+
+    const realFast = await submit('RealFast', 50000);
+    assert.equal(realFast.clearTimeMs, 50000);
+    const realZero = await submit('RealZero', 0);
+    assert.equal(realZero.clearTimeMs, 0);
+
+    const getRes = await fetch(`${baseUrl}/api/minigame/leaderboard`);
+    assert.equal(getRes.status, 200);
+    const listJson = (await getRes.json()) as {
+      ok: boolean;
+      classic: Array<{ id: string; score: number; clearTimeMs: number | null }>;
+    };
+    const tied = listJson.classic.filter((e) => e.score === 9991);
+    assert.equal(tied[0]?.id, realZero.id);
+    assert.equal(tied[1]?.id, realFast.id);
+    for (const entry of tied.slice(2)) {
+      assert.equal(entry.clearTimeMs, null);
+    }
+  } finally {
+    for (const id of createdIds) {
+      await db.prepare('DELETE FROM minigame_leaderboard WHERE id = ?').run(id);
+    }
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
