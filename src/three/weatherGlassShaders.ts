@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import type { WeatherSurfaceState } from '../utils/weatherSurfaceTheme.ts';
+import {
+  resolveWeatherGlassSurface,
+  type WeatherSurfaceState,
+} from '../utils/weatherSurfaceTheme.ts';
 
 /**
  * Option B Global Single-Context Three.js Scissor Multi-Window Glass Weather Shader (v2.0)
@@ -861,10 +864,11 @@ export interface WeatherGlassShaderProfile {
 export function resolveWeatherGlassShaderProfile(
   state: WeatherSurfaceState
 ): WeatherGlassShaderProfile {
+  const glassState = resolveWeatherGlassSurface(state);
   const sevScale =
-    state.severity === 'heavy' ? 1.22 : state.severity === 'light' ? 0.78 : 1.0;
+    glassState.severity === 'heavy' ? 1.22 : glassState.severity === 'light' ? 0.78 : 1.0;
   const hasDust =
-    state.dustOverlay !== 'none' && state.surface !== 'yellow_dust' ? 1 : 0;
+    glassState.dustOverlay !== 'none' && glassState.surface !== 'yellow_dust' ? 1 : 0;
 
   const base: WeatherGlassShaderProfile = {
     mode: 0,
@@ -880,9 +884,9 @@ export function resolveWeatherGlassShaderProfile(
     animate: false,
   };
 
-  if (state.disabled) return base;
+  if (glassState.disabled) return base;
 
-  switch (state.surface) {
+  switch (glassState.surface) {
     case 'earthquake':
       return {
         ...base,
@@ -934,7 +938,7 @@ export function resolveWeatherGlassShaderProfile(
         ...base,
         mode: 1,
         intensity: 1.05 * sevScale,
-        rainSpeed: state.severity === 'heavy' ? 1.32 : 1.0,
+        rainSpeed: glassState.severity === 'heavy' ? 1.32 : 1.0,
         dustOverlay: hasDust,
         animate: true,
       };
@@ -1005,7 +1009,7 @@ export function resolveWeatherGlassShaderProfile(
       return {
         ...base,
         mode: 5,
-        intensity: state.surface === 'golden_hour' ? 1.22 : 0.96,
+        intensity: glassState.surface === 'golden_hour' ? 1.22 : 0.96,
         animate: true,
       };
     default:

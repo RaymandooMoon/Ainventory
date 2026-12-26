@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { ArrowLeft, Check, MoveHorizontal, Share2, X } from 'lucide-react';
+import { ArrowLeft, CalendarCheck, Check, MoveHorizontal, Share2, X } from 'lucide-react';
 import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
 import { getMstSwatch } from '../services/monkSkinTone.ts';
 import {
@@ -184,6 +184,17 @@ const FlatLayLookbookSurface = memo(function FlatLayLookbookSurface({
 }) {
   const isEn = resolvedLang === 'en';
   const titleInputRef = useRef(null);
+  const [isCompactPhone, setIsCompactPhone] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 430 : false
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mq = window.matchMedia('(max-width: 429px)');
+    const sync = () => setIsCompactPhone(mq.matches);
+    sync();
+    mq.addEventListener?.('change', sync);
+    return () => mq.removeEventListener?.('change', sync);
+  }, []);
   const { cols, rows } = useMemo(
     () => resolveFlatLayGridMetrics(placements.length),
     [placements.length]
@@ -242,7 +253,15 @@ const FlatLayLookbookSurface = memo(function FlatLayLookbookSurface({
                 ref={titleInputRef}
                 type="text"
                 className="editorial-flatlay-save-input"
-                placeholder={isEn ? 'Outfit Name' : '코디 이름'}
+                placeholder={
+                  isEn
+                    ? isCompactPhone
+                      ? 'Name'
+                      : 'Outfit Name'
+                    : isCompactPhone
+                      ? '이름'
+                      : '코디 이름'
+                }
                 aria-label={isEn ? 'Outfit Name' : '코디 이름'}
                 value={outfitSaveBar.title || ''}
                 onChange={(e) => outfitSaveBar.onTitleChange?.(e.target.value)}
@@ -283,7 +302,9 @@ const FlatLayLookbookSurface = memo(function FlatLayLookbookSurface({
               title={isEn ? 'Save outfit' : '저장'}
             >
               <Check size={14} strokeWidth={2.5} aria-hidden="true" />
-              <span>{isEn ? 'Save' : '저장'}</span>
+              <span className="editorial-flatlay-btn-label editorial-flatlay-save-label">
+                {isEn ? 'Save' : '저장'}
+              </span>
             </button>
             {typeof outfitSaveBar.onLogWornToday === 'function' ? (
               <button
@@ -300,7 +321,10 @@ const FlatLayLookbookSurface = memo(function FlatLayLookbookSurface({
                 title={isEn ? 'Log worn today' : '오늘 이 코디 입었어요'}
                 onClick={() => outfitSaveBar.onLogWornToday?.()}
               >
-                <span>{isEn ? 'Wore Today' : '오늘 입었어요'}</span>
+                <CalendarCheck size={13} strokeWidth={2.2} aria-hidden="true" />
+                <span className="editorial-flatlay-btn-label editorial-flatlay-worn-label">
+                  {isEn ? 'Wore Today' : '오늘 입었어요'}
+                </span>
               </button>
             ) : null}
             {typeof outfitSaveBar.onOpenOotdShare === 'function' ? (

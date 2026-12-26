@@ -151,9 +151,15 @@ html[data-weather-webgl='active'] :is(
   transition: opacity 0.35s ease;
 }
 
+/* App scope never renders frost, snow, or ice glass effects even if a stale attribute appears. */
+html:not([data-weather-glass-scope='site']) :is(.wg-p-snow, .wg-p-diamond),
+html:not([data-weather-glass-scope='site']) .wg-veil-texture:is([data-veil='frost-veins'], [data-veil='sleet-frost']) {
+  display: none !important;
+}
+
 /* Veil presets (Dark default + Light contrast compensation) */
-.wg-veil-texture[data-veil='frost-veins'],
-.wg-veil-texture[data-veil='sleet-frost'] {
+html[data-weather-glass-scope='site'] .wg-veil-texture[data-veil='frost-veins'],
+html[data-weather-glass-scope='site'] .wg-veil-texture[data-veil='sleet-frost'] {
   background-image:
     var(--wg-frost-svg-dark),
     radial-gradient(ellipse 36% 120% at 0% 50%, rgba(224, 242, 254, 0.24), transparent 72%),
@@ -162,7 +168,7 @@ html[data-weather-webgl='active'] :is(
   background-position: center, left center, right center;
 }
 
-.wg-veil-texture[data-veil='sleet-frost'] {
+html[data-weather-glass-scope='site'] .wg-veil-texture[data-veil='sleet-frost'] {
   background-image:
     var(--wg-frost-svg-dark),
     var(--wg-droplets-svg-dark),
@@ -236,16 +242,16 @@ html[data-weather-webgl='active'] :is(
 }
 
 /* Light-mode contrast compensation so frost, snow, and raindrops remain sharp on white surfaces */
-[data-theme='light'] .wg-veil-texture[data-veil='frost-veins'],
-.site-root[data-site-theme='light'] .wg-veil-texture[data-veil='frost-veins'] {
+html[data-weather-glass-scope='site'][data-theme='light'] .wg-veil-texture[data-veil='frost-veins'],
+html[data-weather-glass-scope='site'] .site-root[data-site-theme='light'] .wg-veil-texture[data-veil='frost-veins'] {
   background-image:
     var(--wg-frost-svg-light),
     radial-gradient(ellipse 36% 120% at 0% 50%, rgba(148, 163, 184, 0.24), transparent 72%),
     radial-gradient(ellipse 36% 120% at 100% 50%, rgba(148, 163, 184, 0.26), transparent 72%);
 }
 
-[data-theme='light'] .wg-veil-texture[data-veil='sleet-frost'],
-.site-root[data-site-theme='light'] .wg-veil-texture[data-veil='sleet-frost'] {
+html[data-weather-glass-scope='site'][data-theme='light'] .wg-veil-texture[data-veil='sleet-frost'],
+html[data-weather-glass-scope='site'] .site-root[data-site-theme='light'] .wg-veil-texture[data-veil='sleet-frost'] {
   background-image:
     var(--wg-frost-svg-light),
     var(--wg-droplets-svg-light),
@@ -838,8 +844,8 @@ html[data-weather-surface]:not([data-weather-disabled='true']) :is(
   transition: opacity 0.35s ease;
 }
 
-/* Tier 2 Snow / Coldwave / Frost / Sleet */
-html[data-weather-veil='frost-veins']:not([data-weather-disabled='true']) :is(
+/* Tier 2 Snow / Coldwave / Frost / Sleet (site scope only) */
+html[data-weather-glass-scope='site'][data-weather-veil='frost-veins']:not([data-weather-disabled='true']) :is(
   .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
   .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
   .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
@@ -853,13 +859,13 @@ html[data-weather-veil='frost-veins']:not([data-weather-disabled='true']) :is(
   box-shadow: inset 0 2.5px 0 rgba(244, 249, 255, 0.72), inset 0 5px 12px rgba(186, 230, 253, 0.22);
 }
 
-html[data-theme='light'][data-weather-veil='frost-veins']:not([data-weather-disabled='true']) :is(
+html[data-weather-glass-scope='site'][data-theme='light'][data-weather-veil='frost-veins']:not([data-weather-disabled='true']) :is(
   .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
   .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
   .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
   .dfp-banner, .cbt-feedback-sheet
 )::after,
-html[data-weather-veil='frost-veins']:not([data-weather-disabled='true']) .site-root[data-site-theme='light'] :is(
+html[data-weather-glass-scope='site'][data-weather-veil='frost-veins']:not([data-weather-disabled='true']) .site-root[data-site-theme='light'] :is(
   .site-hud-panel, .site-hero-proof-card, .site-bottombar-tray, .site-stage-motion-banner, .site-modal-card, .site-analytics-sheet
 )::after {
   background-image:
@@ -1087,7 +1093,7 @@ html[data-weather-surface='fog_mist']:not([data-weather-disabled='true']) {
    Zero pseudo-element conflicts & zero top-edge cap bars (subtle ambient shadow only)
    ========================================================================== */
 
-html:is([data-weather-rim='snow-drift'], [data-weather-rim='ice-glaze'], [data-weather-rim='frost-rime']):not([data-weather-disabled='true']) :is(
+html[data-weather-glass-scope='site']:is([data-weather-rim='snow-drift'], [data-weather-rim='ice-glaze'], [data-weather-rim='frost-rime']):not([data-weather-disabled='true']) :is(
   #floating-ai-chat-btn,
   .studio-hud-left-slot button,
   .studio-top-left-vton-utility-stack > :is(a, button),
@@ -1102,7 +1108,19 @@ html:is([data-weather-rim='snow-drift'], [data-weather-rim='ice-glaze'], [data-w
   box-shadow: 0 6px 16px rgba(15, 23, 42, 0.16);
 }
 
-html:is([data-weather-rim='rain-meniscus'], [data-weather-rim='dew-beads'], [data-weather-rim='sleet-mix']):not([data-weather-disabled='true']) :is(
+html:is([data-weather-rim='rain-meniscus'], [data-weather-rim='dew-beads']):not([data-weather-disabled='true']) :is(
+  #floating-ai-chat-btn,
+  .studio-hud-left-slot button,
+  .studio-top-left-vton-utility-stack > :is(a, button),
+  .studio-stage-blur-switcher,
+  .studio-stage-map-toggle-btn,
+  [data-bottom-left-hud='true'] button,
+  .studio-bottom-right-add-btn,
+  .atelier-weather-capsule,
+  .site-hero-cta--secondary,
+  .site-brand-pill
+),
+html[data-weather-glass-scope='site'][data-weather-rim='sleet-mix']:not([data-weather-disabled='true']) :is(
   #floating-ai-chat-btn,
   .studio-hud-left-slot button,
   .studio-top-left-vton-utility-stack > :is(a, button),
