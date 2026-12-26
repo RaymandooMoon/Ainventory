@@ -113,6 +113,7 @@ import {
 } from './utils/nativeBridge.ts';
 import {
   closetAccessGeneration,
+  confirmClosetMembershipFromServer,
   filterDeniedClosets,
   purgeDeniedClosetOfflineCache,
   purgeLostClosetsOfflineCache,
@@ -1228,10 +1229,14 @@ export default function App() {
         !purgeStatus.confirmed &&
         !overview._fromOfflineCache &&
         typeof expectedGeneration === 'number';
+      if (canKeepFreshMembership) {
+        confirmClosetMembershipFromServer(
+          overview.realClosets.map((c) => c?.closetKey),
+          purgeStatus.committedGeneration ?? expectedGeneration
+        );
+      }
       return {
-        realClosets: canKeepFreshMembership
-          ? overview.realClosets
-          : filterDeniedClosets(overview.realClosets),
+        realClosets: filterDeniedClosets(overview.realClosets),
         wishlistCloset: nextWishlist,
       };
     },
