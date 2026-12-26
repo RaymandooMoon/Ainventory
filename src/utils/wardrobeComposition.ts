@@ -24,6 +24,8 @@ export interface SeasonCompositionResult {
   total: number;
 }
 
+const ALL_SEASON_RE = /사계절|4\s*계절|\ball[\s-]*seasons?\b/i;
+
 export const SEASON_DEFS: ReadonlyArray<{
   key: SeasonKey;
   ko: string;
@@ -83,8 +85,9 @@ export function countWardrobeByCategory(
 }
 
 /**
- * Counts season mentions across garments. Garments with no recognized season tag are counted as `unknown`
- * instead of being assumed to belong to spring and autumn. Shares use `mentions` as the denominator.
+ * Counts season mentions across garments. All-season tags count once for each of the four seasons.
+ * Garments with no recognized season tag are counted as `unknown` instead of being assumed to belong
+ * to spring and autumn. Shares use `mentions` as the denominator.
  */
 export function countWardrobeBySeason(
   garments: readonly (CompositionGarmentLike | null | undefined)[] | null | undefined
@@ -103,8 +106,9 @@ export function countWardrobeBySeason(
     const joined = rawSeasons.filter((s): s is string => typeof s === 'string').join(' ');
     let matched = false;
     if (joined.trim().length > 0) {
+      const isAllSeason = ALL_SEASON_RE.test(joined);
       for (const sDef of SEASON_DEFS) {
-        if (sDef.matchRe.test(joined)) {
+        if (isAllSeason || sDef.matchRe.test(joined)) {
           counts[sDef.key] += 1;
           matched = true;
         }

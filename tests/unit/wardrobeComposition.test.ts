@@ -115,4 +115,31 @@ describe('wardrobeComposition pure counting helpers', () => {
       total: 2,
     });
   });
+
+  it('counts all-season tags across all four seasons without double counting', () => {
+    const result = countWardrobeBySeason([
+      { seasons: ['사계절'] },
+      { seasons: ['All-Season'] },
+      { seasons: ['all season'] },
+      { seasons: ['4계절'] },
+      { seasons: ['사계절', '봄'] },
+      { seasons: ['fall season'] },
+    ]);
+
+    assert.equal(result.total, 6);
+    assert.equal(result.unknown, 0);
+    assert.equal(result.mentions, 21);
+    assert.deepEqual(result.counts, {
+      spring: 5,
+      summer: 5,
+      autumn: 6,
+      winter: 5,
+    });
+    assert.deepEqual(result.shares, {
+      spring: Math.round((5 / 21) * 100),
+      summer: Math.round((5 / 21) * 100),
+      autumn: Math.round((6 / 21) * 100),
+      winter: Math.round((5 / 21) * 100),
+    });
+  });
 });

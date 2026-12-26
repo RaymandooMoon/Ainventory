@@ -512,7 +512,15 @@ export function InteractiveCompositionWidget({
         </div>
       </div>
 
-      {dimension === 'season' && (
+      {dimension === 'category' ? (
+        <p className="stats-kpi-note" style={{ lineHeight: 1.45 }}>
+          {tx(
+            lang,
+            '원피스는 상의에, 양말·속옷·장갑처럼 따로 없는 분류는 액세서리에 함께 세요.',
+            'Dresses count as tops. Socks, underwear, gloves and anything without its own group count as accessories.'
+          )}
+        </p>
+      ) : (
         <p className="stats-kpi-note" style={{ lineHeight: 1.45 }}>
           {tx(
             lang,
