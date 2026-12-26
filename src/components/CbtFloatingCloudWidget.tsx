@@ -69,6 +69,7 @@ const AUTO_CLOSE_DELAY_MS = 1400;
 const DEFAULT_BUTTON_SIZE = { width: 88, height: 44 };
 const DEFAULT_PHONE_GUIDE_STRIP_H = 96;
 const CLOUD_EDGE_INSET_PX = 12;
+const MAX_EDGE_STEP_ASIDE_PX = 72;
 const APP_VERSION = String(import.meta.env?.VITE_APP_VERSION || '0.1.0-cbt').slice(0, 64);
 
 let legacyPositionCleared = false;
@@ -184,10 +185,8 @@ function collectVisibleCloudObstacles(viewportHeight: number): ObstacleRect[] {
   document.querySelectorAll(STAGE_CONTROL_OBSTACLE_SELECTOR).forEach((el) => pushIfVisible(el, 4));
   document.querySelectorAll(CLOSET_OBSTACLE_SELECTOR).forEach((el) => pushIfVisible(el, 4));
   document.querySelectorAll(OTHER_SCREEN_OBSTACLE_SELECTOR).forEach((el) => pushIfVisible(el, 4));
-  const fixedGuide = document.querySelector('[data-testid="first-guide-bar"]');
-  if (fixedGuide instanceof HTMLElement && window.getComputedStyle(fixedGuide).position === 'fixed') {
-    pushIfVisible(fixedGuide, 8);
-  }
+  // The guide card has a sentence to read, so the button keeps off it wherever the card stands.
+  document.querySelectorAll('[data-testid="first-guide-bar"]').forEach((el) => pushIfVisible(el, 8));
   return results;
 }
 
@@ -250,6 +249,24 @@ function findLowestFreeYOnEdge(
   return null;
 }
 
+/** With both edges full, a spot next to the edge controls is better than covering one of them. */
+function findSpotBesideEdgeControls(
+  minX: number,
+  maxX: number,
+  maxY: number,
+  bounds: ClampCloudBounds,
+  obstacles: readonly ObstacleRect[]
+): CloudPosition | null {
+  const maxInset = Math.min(MAX_EDGE_STEP_ASIDE_PX, (maxX - minX) / 2);
+  for (let inset = 8; inset <= maxInset; inset += 8) {
+    for (const x of [minX + inset, maxX - inset]) {
+      const y = findLowestFreeYOnEdge(x, maxY, bounds, obstacles);
+      if (y !== null) return { x: Math.round(x), y };
+    }
+  }
+  return null;
+}
+
 function resolveObstacleSafeCloudPosition(
   ratio: CloudPositionRatio,
   userChosen: boolean,
@@ -280,7 +297,7 @@ function resolveObstacleSafeCloudPosition(
     if (primaryY !== null) return { x: Math.round(primaryEdge), y: primaryY };
     const altY = findLowestFreeYOnEdge(altEdge, desired.y, bounds, obstacles);
     if (altY !== null) return { x: Math.round(altEdge), y: altY };
-    return desired;
+    return findSpotBesideEdgeControls(minX, maxX, maxY, bounds, obstacles) ?? desired;
   }
 
   const leftY = findLowestFreeYOnEdge(minX, maxY, bounds, obstacles);
@@ -292,7 +309,7 @@ function resolveObstacleSafeCloudPosition(
   }
   if (leftY !== null) return { x: Math.round(minX), y: leftY };
   if (rightY !== null) return { x: Math.round(maxX), y: rightY };
-  return desired;
+  return findSpotBesideEdgeControls(minX, maxX, maxY, bounds, obstacles) ?? desired;
 }
 const SIGNED_OUT_ACCOUNT_KEY = 'signed-out';
 
@@ -659,7 +676,23 @@ export default function CbtFloatingCloudWidget({
     if (isEmbedded) return undefined;
 
     let scheduledRaf = 0;
+    // A late font or picture changes the stage and the guide card without touching the page itself.
+    const sizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => scheduleSync()) : null;
+    const watched = new Set<Element>();
+    const watchSizes = () => {
+      watched.forEach((el) => {
+        if (el.isConnected) return;
+        sizeObserver?.unobserve(el);
+        watched.delete(el);
+      });
+      document.querySelectorAll('#studio-25d-canvas, [data-testid="first-guide-bar"]').forEach((el) => {
+        if (watched.has(el)) return;
+        watched.add(el);
+        sizeObserver?.observe(el);
+      });
+    };
     const syncPositionToViewport = () => {
+      watchSizes();
       if (dragSessionRef.current?.exceeded) return;
       const next = resolveObstacleSafeCloudPosition(
         ratioRef.current,
@@ -690,7 +723,9 @@ export default function CbtFloatingCloudWidget({
 
     let shellObserver: MutationObserver | null = null;
     let bodyObserver: MutationObserver | null = null;
+    let observedShell: HTMLElement | null = null;
     const attachShellObserver = (shell: HTMLElement) => {
+      observedShell = shell;
       shellObserver?.disconnect();
       shellObserver = new MutationObserver(scheduleSync);
       shellObserver.observe(shell, {
@@ -711,20 +746,16 @@ export default function CbtFloatingCloudWidget({
 
     if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
       const existingShell = document.querySelector<HTMLElement>('.hig-native-shell');
-      if (existingShell) {
-        attachShellObserver(existingShell);
-      } else {
-        bodyObserver = new MutationObserver(() => {
-          const shell = document.querySelector<HTMLElement>('.hig-native-shell');
-          if (shell) {
-            bodyObserver?.disconnect();
-            bodyObserver = null;
-            attachShellObserver(shell);
-            scheduleSync();
-          }
-        });
-        bodyObserver.observe(document.body, { childList: true });
-      }
+      if (existingShell) attachShellObserver(existingShell);
+      // The shell is built anew when the sample or an account opens, so it is looked up again.
+      bodyObserver = new MutationObserver(() => {
+        if (observedShell?.isConnected) return;
+        const shell = document.querySelector<HTMLElement>('.hig-native-shell');
+        if (!shell) return;
+        attachShellObserver(shell);
+        scheduleSync();
+      });
+      bodyObserver.observe(document.body, { childList: true, subtree: true });
     }
 
     return () => {
@@ -734,6 +765,7 @@ export default function CbtFloatingCloudWidget({
       window.removeEventListener('orientationchange', scheduleSync);
       shellObserver?.disconnect();
       bodyObserver?.disconnect();
+      sizeObserver?.disconnect();
     };
   }, [isEmbedded, lang, marginTop, activeTab]);
 
