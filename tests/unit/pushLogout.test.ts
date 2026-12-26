@@ -792,7 +792,7 @@ describe('signed-out push suppression marker and service worker', () => {
       assert.equal(shown[0].title, 'iNVTRY');
       assert.equal(shown[0].options.body, '새 알림이 있어요. 로그인해서 확인해 주세요.');
       assert.equal(shown[0].options.tag, 'ainventory-push-signed-out');
-      assert.deepEqual(shown[0].options.data, { url: '/app/login' });
+      assert.equal(JSON.stringify(shown[0].options.data), JSON.stringify({ url: '/app/login' }));
       assert.equal(JSON.stringify(shown[0]).includes('Secret'), false);
       assert.equal(JSON.stringify(shown[0]).includes('777'), false);
 

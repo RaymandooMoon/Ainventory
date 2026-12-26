@@ -74,7 +74,7 @@ describe('vtonJobService completed job quota fields', () => {
             fallbackReason: 'vton_flatlay_fallback',
           }),
         });
-        results.push(await waitForTerminalJob(db, initial.id));
+        results.push(await waitForTerminalJob(db, String(initial?.id)));
       }
 
       const first = results[0];
@@ -116,7 +116,7 @@ describe('vtonJobService completed job quota fields', () => {
           quotaRefunded: true,
         }),
       });
-      const refundedJob = await waitForTerminalJob(db, refundedInitial.id);
+      const refundedJob = await waitForTerminalJob(db, String(refundedInitial?.id));
       assert.equal(refundedJob.quotaCharged, false);
       assert.equal(refundedJob.quotaRefunded, true);
       assert.equal(refundedJob.result?.quotaCharged, false);
@@ -139,7 +139,7 @@ describe('vtonJobService completed job quota fields', () => {
           quotaRefundSkippedReason: 'refund_error',
         }),
       });
-      const chargedJob = await waitForTerminalJob(db, chargedInitial.id);
+      const chargedJob = await waitForTerminalJob(db, String(chargedInitial?.id));
       assert.equal(chargedJob.quotaCharged, true);
       assert.equal(chargedJob.quotaRefunded, false);
       assert.equal(chargedJob.result?.quotaCharged, true);

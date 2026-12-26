@@ -304,7 +304,7 @@ export async function unregisterPushOnLogout(
     await markPushSignedOut({
       caches: deps.caches,
       endpoint: knownEndpoint || null,
-      userId: user.id ?? null,
+      userId: user?.id ?? null,
     });
   }
   return result;

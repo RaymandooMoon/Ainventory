@@ -372,7 +372,7 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
       closeEnd
     );
 
-    const finallyStart = modalSrc.indexOf('      if (cutoutAbortRef.current === cutoutController) {');
+    const finallyStart = modalSrc.lastIndexOf('      if (cutoutAbortRef.current === cutoutController) {');
     const finallyEnd = modalSrc.indexOf('\n    }\n  };\n\n  const handleRecompare', finallyStart);
     assert.ok(finallyStart >= 0 && finallyEnd > finallyStart);
     const finallyBody = modalSrc.slice(finallyStart, finallyEnd);
@@ -405,7 +405,8 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
       },
     };
 
-    runInNewContext(stripTypeScriptTypes(closeBody), ctx);
+    // The effect body may return early, so it runs as a function.
+    runInNewContext(stripTypeScriptTypes(`(() => {\n${closeBody}\n})();`), ctx);
     assert.equal(runIdRef.current, 2);
     assert.deepEqual(abortReasons, ['modal_closed']);
     assert.equal(analyzing, false);

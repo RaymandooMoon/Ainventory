@@ -334,6 +334,8 @@ export function resolveConsentWithdrawalRefund(providerCalled) {
  * background. On failure or no-picture `flatlay-fallback` completion, refunds
  * consumed AI quota units exactly once so unusable runs never burn the user's
  * allowance.
+ * @param {any} db
+ * @param {{ userId?: number | string | null, params?: Record<string, any>, quotaUnits?: number, quotaUserId?: number | string | null, quotaTier?: string | null, quotaRequestId?: string | null, providerCallTracker?: any, executor: (...args: any[]) => Promise<any> }} options
  */
 export async function enqueueVtonJob(
   db,
