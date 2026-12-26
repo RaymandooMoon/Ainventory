@@ -1285,3 +1285,195 @@ describe('STEP CO8 — pre-call owner check, solo history proof, and OpenRouter 
     assert.equal(geminiCalls, 0);
   });
 });
+
+describe('STEP CO9 — single prepareOutgoing builder and forced-order races', () => {
+  it('refuses with AI_CONSENT_REQUIRED and refunds credit when caller withdraws during rebuild', async () => {
+    const rawDb = await freshDb('co9-caller-withdraw-rebuild');
+    await rawDb
+      .prepare('INSERT INTO users (id, ai_processing_consent_at) VALUES (?, ?)')
+      .run(10, '2026-12-26T00:00:00.000Z');
+    await rawDb
+      .prepare('INSERT INTO closets (closet_key, closet_type, name, created_by_user_id) VALUES (?, ?, ?, ?)')
+      .run('solo_caller_withdraw', 'personal', 'Solo Withdraw', 10);
+    const soloRow = await rawDb
+      .prepare('SELECT id FROM closets WHERE closet_key = ?')
+      .get('solo_caller_withdraw');
+    await rawDb
+      .prepare('INSERT INTO closet_members (closet_id, user_id, role) VALUES (?, ?, ?)')
+      .run(soloRow.id, 10, 'owner');
+    await rawDb
+      .prepare('INSERT INTO garments (closet_owner, owner_user_id, name, category) VALUES (?, ?, ?, ?)')
+      .run('solo_caller_withdraw', 10, 'CALLER_ONLY_COAT', 'outer');
+
+    const events: string[] = [];
+    let withdrew = false;
+    const wrapPrepare = (conn: any) => ({
+      exec: (sql: string) => conn.exec(sql),
+      transaction:
+        typeof conn.transaction === 'function'
+          ? (fn: (tx: any) => Promise<any>) => conn.transaction((tx: any) => fn(tx ? wrapPrepare(tx) : conn))
+          : undefined,
+      prepare: (sql: string) => {
+        const stmt = conn.prepare(sql);
+        if (sql.includes('INSERT INTO ai_credit_ledger')) {
+          return {
+            ...stmt,
+            run: async (...args: unknown[]) => {
+              const out = await stmt.run(...args);
+              events.push(events.includes('credit_debit') ? 'credit_refund' : 'credit_debit');
+              return out;
+            },
+          };
+        }
+        if (sql.includes('FROM garments') && sql.includes('closet_owner = ?')) {
+          return {
+            ...stmt,
+            all: async (...args: unknown[]) => {
+              const rows = await stmt.all(...args);
+              if (events.includes('credit_debit') && !withdrew) {
+                withdrew = true;
+                events.push('garment_read');
+                // Force caller withdrawal during prepareOutgoing, before its single consent query.
+                await conn
+                  .prepare('UPDATE users SET ai_processing_consent_at = NULL WHERE id = ?')
+                  .run(10);
+              }
+              return rows;
+            },
+          };
+        }
+        if (sql.includes('FROM users WHERE id IN (')) {
+          events.push('consent_query');
+        }
+        return stmt;
+      },
+    });
+
+    let modelCalls = 0;
+    const fetchImpl = async (): Promise<Response> => {
+      modelCalls += 1;
+      events.push('model_call');
+      throw new Error('model must not be called after caller withdrawal');
+    };
+
+    const res = await runAlwaysOnClosetChat(wrapPrepare(rawDb), {
+      user: { id: 10, role: 'member', subscriptionTier: 'free', defaultCloset: 'solo_caller_withdraw' },
+      closetKey: 'solo_caller_withdraw',
+      message: '오늘 뭐 입지?',
+      lang: 'ko',
+      fetchImpl: fetchImpl as typeof fetch,
+      env: TEST_ENV,
+    });
+
+    assert.equal(res.ok, false);
+    assert.equal((res as { status?: number }).status, 428);
+    assert.equal((res as { code?: string }).code, 'AI_CONSENT_REQUIRED');
+    assert.equal(modelCalls, 0);
+    assert.deepEqual(events, ['credit_debit', 'garment_read', 'consent_query', 'credit_refund']);
+
+    const balance = await rawDb
+      .prepare('SELECT COALESCE(SUM(delta), 0) AS net FROM ai_credit_ledger WHERE user_id = ?')
+      .get(10);
+    assert.equal(Number(balance?.net || 0), 0);
+  });
+
+  it('does not mark turn as solo history when a shared closet becomes solo during rebuild', async () => {
+    const rawDb = await freshDb('co9-shared-to-solo-rebuild');
+    await rawDb
+      .prepare('INSERT INTO users (id, ai_processing_consent_at) VALUES (?, ?), (?, ?)')
+      .run(10, '2026-12-26T00:00:00.000Z', 20, '2026-12-26T00:00:00.000Z');
+    await rawDb
+      .prepare('INSERT INTO closets (closet_key, closet_type, name, created_by_user_id) VALUES (?, ?, ?, ?)')
+      .run('flip_shared_to_solo', 'shared', 'Flip Closet', 10);
+    const closetRow = await rawDb
+      .prepare('SELECT id FROM closets WHERE closet_key = ?')
+      .get('flip_shared_to_solo');
+    await rawDb
+      .prepare('INSERT INTO closet_members (closet_id, user_id, role) VALUES (?, ?, ?), (?, ?, ?)')
+      .run(closetRow.id, 10, 'owner', closetRow.id, 20, 'editor');
+    await rawDb
+      .prepare('INSERT INTO garments (closet_owner, owner_user_id, name, category) VALUES (?, ?, ?, ?)')
+      .run('flip_shared_to_solo', 10, 'FLIP_CALLER_COAT', 'outer');
+
+    let flipped = false;
+    const wrapPrepare = (conn: any) => ({
+      exec: (sql: string) => conn.exec(sql),
+      transaction:
+        typeof conn.transaction === 'function'
+          ? (fn: (tx: any) => Promise<any>) => conn.transaction((tx: any) => fn(tx ? wrapPrepare(tx) : conn))
+          : undefined,
+      prepare: (sql: string) => {
+        const stmt = conn.prepare(sql);
+        if (sql.includes('FROM garments') && sql.includes('closet_owner = ?')) {
+          return {
+            ...stmt,
+            all: async (...args: unknown[]) => {
+              const rows = await stmt.all(...args);
+              if (!flipped) {
+                flipped = true;
+                // Closet was shared at step 1 of prepareOutgoing; become solo during step 2.
+                await conn
+                  .prepare("UPDATE closets SET closet_type = 'personal' WHERE id = ?")
+                  .run(closetRow.id);
+                await conn
+                  .prepare('DELETE FROM closet_members WHERE closet_id = ? AND user_id = ?')
+                  .run(closetRow.id, 20);
+              }
+              return rows;
+            },
+          };
+        }
+        return stmt;
+      },
+    });
+
+    const sentBodies: string[] = [];
+    const fetchImpl = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.includes('generativelanguage.googleapis.com')) {
+        throw new Error(`Unexpected URL: ${url}`);
+      }
+      sentBodies.push(String(init?.body || ''));
+      const text =
+        sentBodies.length === 1
+          ? 'TURN_1_FLIP_SECRET FLIP_CALLER_COAT [#1]'
+          : 'TURN_2_CLEAN FLIP_CALLER_COAT [#1]';
+      return new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const turn1 = await runAlwaysOnClosetChat(wrapPrepare(rawDb), {
+      user: { id: 10, role: 'member', subscriptionTier: 'free', defaultCloset: 'flip_shared_to_solo' },
+      closetKey: 'flip_shared_to_solo',
+      message: 'TURN_1_QUESTION',
+      lang: 'ko',
+      fetchImpl: fetchImpl as typeof fetch,
+      env: TEST_ENV,
+    });
+    assert.equal(turn1.ok, true);
+    assert.equal(flipped, true);
+    const sessionId = (turn1 as { sessionId?: string }).sessionId;
+    assert.ok(sessionId);
+
+    const storedRows = await rawDb
+      .prepare('SELECT is_solo_personal FROM closet_ai_messages WHERE session_id = ?')
+      .all(sessionId);
+    assert.equal(storedRows.length, 2);
+    assert.ok(storedRows.every((r: { is_solo_personal: number | null }) => Number(r.is_solo_personal) === 0));
+
+    const turn2 = await runAlwaysOnClosetChat(rawDb, {
+      user: { id: 10, role: 'member', subscriptionTier: 'free', defaultCloset: 'flip_shared_to_solo' },
+      closetKey: 'flip_shared_to_solo',
+      sessionId,
+      message: 'TURN_2_CHECK',
+      lang: 'ko',
+      fetchImpl: fetchImpl as typeof fetch,
+      env: TEST_ENV,
+    });
+    assert.equal(turn2.ok, true);
+    assert.equal(sentBodies.length, 2);
+    assert.ok(!sentBodies[1].includes('TURN_1_FLIP_SECRET'));
+  });
+});
