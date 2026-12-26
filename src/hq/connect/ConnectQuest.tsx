@@ -67,9 +67,12 @@ function PasteBody({
   const copy = HQ_TOOL_COPY[lang][tool];
   if (!snippet) {
     return (
-      <button type="button" className="hq-quest-btn" data-testid="hq-connect-get-key" disabled={issuingKey} onClick={onGetKey}>
-        {t.getKey}
-      </button>
+      <>
+        <button type="button" className="hq-quest-btn" data-testid="hq-connect-get-key" aria-describedby="hq-get-key-replaces" disabled={issuingKey} onClick={onGetKey}>
+          {t.getKey}
+        </button>
+        <p className="hq-quest-hint" id="hq-get-key-replaces">{t.keyReplaces}</p>
+      </>
     );
   }
   const shown = snippet.action === 'copy' && snippet.preview.includes(' ') ? snippet.preview : copy.how;

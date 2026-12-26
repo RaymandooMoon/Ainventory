@@ -1,7 +1,8 @@
 // [UPM-HQ-01] HQ cost and abuse guards: signup pause, risk scoring, per-IP limit, retention purge (masterplan H·I)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { upsertHqUser } from '../../server/hq/hqUserStore.js';
+import { readFile } from 'node:fs/promises';
+import { refreshHqUser, upsertHqUser } from '../../server/hq/hqUserStore.js';
 import { HQ_TEST_ENV, hqClient, startHqServer } from './hqTestHarness.ts';
 import type { Json } from './hqTestHarness.ts';
 
@@ -216,6 +217,114 @@ test('[UPM-HQ-01] the OAuth callback sends new users to ?signup=paused while sig
     assert.equal(res.headers.get('location'), '/hq/?signup=paused');
     const users = await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_users').get();
     assert.equal(Number(users.n), 0);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] until the new policy is in force a first sign-up is not asked and nothing new is stored', async () => {
+  const fakeFetch = async (url: string) => {
+    const body = url.includes('access_token') ? { access_token: 'gh-test-access' } : url.endsWith('/user') ? { id: 11, login: 'early', created_at: '2018-05-01T00:00:00Z' } : [];
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const env = {
+    ...HQ_TEST_ENV,
+    HQ_GITHUB_OAUTH_CLIENT_ID: 'cid',
+    HQ_GITHUB_OAUTH_CLIENT_SECRET: 'test-only',
+    HQ_OAUTH_STATE_SECRET: 'state-secret-for-tests',
+    HQ_PUBLIC_ORIGIN: 'http://localhost:3000',
+    HQ_AGE_GATE_FROM: '2999-01-01T00:00:00Z',
+  };
+  const hq = await startHqServer(env, { fetchImpl: fakeFetch as typeof fetch });
+  try {
+    const start = await fetch(`${hq.base}/auth/github/start`, { redirect: 'manual' });
+    const stateCookie = /hq_oauth=([^;]*)/.exec(String(start.headers.get('set-cookie')))?.[1] || '';
+    const state = new URL(String(start.headers.get('location'))).searchParams.get('state');
+    const res = await fetch(`${hq.base}/auth/github/callback?code=c&state=${state}`, { redirect: 'manual', headers: { cookie: `hq_oauth=${stateCookie}` } });
+    assert.equal(res.headers.get('location'), '/hq/');
+    assert.doesNotMatch(String(res.headers.get('set-cookie')), /hq_age=[^;]/);
+    const [row] = (await hq.db.prepare('SELECT age_confirmed_at FROM hq_users').all()) as Array<{ age_confirmed_at: string | null }>;
+    assert.equal(row.age_confirmed_at, null);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] production ignores the test date for the age question', async () => {
+  const source = await readFile(new URL('../../server/hq/hqAuthRoutes.js', import.meta.url), 'utf8');
+  assert.match(source, /!isProductionRuntime\(env\) && env\.HQ_AGE_GATE_FROM/);
+});
+
+test('[UPM-HQ-01] a first sign-up is asked once whether they are 14 or older; no account is made before the answer', async () => {
+  const fakeFetch = async (url: string) => {
+    const body = url.includes('access_token')
+      ? { access_token: 'gh-test-access' }
+      : url.endsWith('/user')
+        ? { id: 9, login: 'first', created_at: '2018-05-01T00:00:00Z' }
+        : [{ email: 'first@example.com', primary: true, verified: true }];
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const env = {
+    ...HQ_TEST_ENV,
+    HQ_GITHUB_OAUTH_CLIENT_ID: 'cid',
+    HQ_GITHUB_OAUTH_CLIENT_SECRET: 'test-only',
+    HQ_OAUTH_STATE_SECRET: 'state-secret-for-tests',
+    HQ_PUBLIC_ORIGIN: 'http://localhost:3000',
+    HQ_AGE_GATE_FROM: '2020-01-01T00:00:00Z',
+  };
+  const hq = await startHqServer(env, { fetchImpl: fakeFetch as typeof fetch });
+  const jar = new Map<string, string>();
+  const call = async (path: string, init: RequestInit = {}) => {
+    const cookie = [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+    const res = await fetch(`${hq.base}${path}`, { redirect: 'manual', ...init, headers: { cookie, ...(init.headers as Record<string, string>) } });
+    for (const line of res.headers.getSetCookie()) {
+      const [, name, value] = /^([^=]+)=([^;]*)/.exec(line) ?? [];
+      if (value) jar.set(name, value);
+      else jar.delete(name);
+    }
+    return res;
+  };
+  const signIn = async (query = '', callbackQuery = '', whileAway: () => Promise<unknown> = async () => undefined) => {
+    jar.delete('hq_session');
+    const start = await call(`/auth/github/start${query}`);
+    const state = new URL(String(start.headers.get('location'))).searchParams.get('state');
+    await whileAway();
+    const res = await call(`/auth/github/callback?code=c&state=${state}${callbackQuery}`);
+    return { to: res.headers.get('location'), session: jar.has('hq_session') };
+  };
+  const ASKED = { to: '/hq/?signup=age', session: false };
+  const answer = (headers: Record<string, string> = { 'x-hq-request': '1' }) => call('/auth/age', { method: 'POST', headers });
+  const users = () => hq.db.prepare('SELECT age_confirmed_at FROM hq_users').all() as Promise<Array<{ age_confirmed_at: string | null }>>;
+  try {
+    // Nobody can answer before the question was asked in this browser.
+    assert.equal((await answer()).status, 409);
+    // No address counts as the answer, whoever wrote the link.
+    for (const [query, extra] of [['', ''], ['?age14=1', ''], ['', '&age14=1']]) {
+      assert.deepEqual(await signIn(query, extra), ASKED);
+      assert.equal((await users()).length, 0);
+    }
+    // Another site's form cannot send the header, so it cannot press the button.
+    assert.equal((await answer({})).status, 403);
+    assert.deepEqual(await signIn(), ASKED);
+    // The answer belongs to the provider the person started with.
+    assert.deepEqual(await (await answer()).json(), { ok: true, provider: 'github' });
+    const pressedBy = Date.now();
+    assert.deepEqual(await signIn('', '', () => new Promise((done) => setTimeout(done, 30))), { to: '/hq/', session: true });
+    assert.equal(jar.has('hq_age'), false);
+    // Kept: the moment of the press, not of the sign-in after it.
+    const [created] = await users();
+    assert.ok(Date.parse(String(created.age_confirmed_at)) <= pressedBy);
+    // A member is not asked again.
+    assert.deepEqual(await signIn(), { to: '/hq/', session: true });
+    assert.deepEqual(await users(), [created]);
+    // Someone who joined before the question existed keeps signing in.
+    await hq.db.prepare('UPDATE hq_users SET age_confirmed_at = NULL').run();
+    assert.deepEqual(await signIn(), { to: '/hq/', session: true });
+    // An account deleted meanwhile comes back as a new sign-up, with the question.
+    assert.deepEqual(await signIn('', '', () => hq.db.prepare('DELETE FROM hq_users').run()), ASKED);
+    // Deleted in the last instant, after the member check: the sign-in itself never makes an account.
+    assert.equal(await refreshHqUser(hq.db, { provider: 'github', subject: '9' }), null);
+    assert.equal((await users()).length, 0);
   } finally {
     await hq.close();
   }

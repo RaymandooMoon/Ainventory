@@ -41,6 +41,18 @@ export async function loadConnectState(fetchImpl: typeof fetch = fetch): Promise
   }
 }
 
+/** Records the age answer; resolves to the sign-in address of the provider the person started with, or null when the question has expired. */
+export async function confirmSignupAge(fetchImpl: typeof fetch = fetch): Promise<string | null> {
+  try {
+    const res = await fetchImpl(api('/auth/age'), { method: 'POST', credentials: 'same-origin', headers: { 'x-hq-request': '1' } });
+    if (!res.ok) return null;
+    const { provider } = (await res.json()) as { provider?: unknown };
+    return provider === 'google' || provider === 'github' ? api(`/auth/${provider}/start`) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function issueAgentToken(workspaceId: string, agentId: string, fetchImpl: typeof fetch = fetch) {
   const res = await fetchImpl(api(`/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/token`), {
     method: 'POST',

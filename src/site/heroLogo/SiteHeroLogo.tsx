@@ -170,6 +170,10 @@ export default function SiteHeroLogo({
             onLoad={() => {
               if (of === groundRef.current) setArrived(of);
             }}
+            onError={() => {
+              // No picture to start from: the glass weather gets the place back.
+              if (!stillReady && of === groundRef.current) setGaveUp(true);
+            }}
           />
         ))}
       </span>

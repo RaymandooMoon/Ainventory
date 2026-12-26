@@ -7,7 +7,7 @@ import { CastingCommitError, commitMooncrewLineup } from '../studio/avatarCastin
 import { buildInitialMooncrewSlots, type CastingSlot } from '../studio/avatarCastingModel.ts';
 import { scheduleReportExpiry, startConnectPolling } from './connectPolling.ts';
 import { buildConnectSnippets } from './connectSnippets.ts';
-import { signupNoticeFor } from './signupNotice.ts';
+import { asksForAge, signupNoticeFor } from './signupNotice.ts';
 import type { ConnectSnippet, ConnectToolId } from './connectSnippets.ts';
 import {
   agentHasCheckedIn,
@@ -18,8 +18,9 @@ import {
 } from './connectQuest.ts';
 import type { ConnectAgentBadge } from './connectQuest.ts';
 import { QuestCard, StatusLegend } from './ConnectQuest.tsx';
+import { PolicyNotice } from './PolicyNotice.tsx';
 import { ConnectOpeningStage } from './ConnectOpeningStage.tsx';
-import { issueAgentToken, loadConnectState, runSnippetAction } from './hqConnectApi.ts';
+import { confirmSignupAge, issueAgentToken, loadConnectState, runSnippetAction } from './hqConnectApi.ts';
 import type { HqAgentSummary, HqLoadState } from './hqConnectApi.ts';
 import './connect.css';
 
@@ -77,6 +78,7 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
   const [issuingKey, setIssuingKey] = useState(false);
   const [refreshError, setRefreshError] = useState(false);
   const [keyError, setKeyError] = useState(false);
+  const [ageAnswer, setAgeAnswer] = useState<'idle' | 'sending' | 'failed'>('idle');
   const [tool, setTool] = useState<ConnectToolId>('claude-code');
   const [initialCastingSlots, setInitialCastingSlots] = useState<CastingSlot[] | null>(null);
 
@@ -251,7 +253,17 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
     }
   };
 
-  const signupNotice = signupNoticeFor(typeof window === 'undefined' ? '' : window.location.search, lang);
+  const search = typeof window === 'undefined' ? '' : window.location.search;
+  const signupNotice = ageAnswer === 'failed' ? t.authFailed : signupNoticeFor(search, lang);
+  const askAge = asksForAge(search) && ageAnswer !== 'failed';
+  // The server asks only under the new texts, so link those even when this device's clock runs behind.
+  const askedVersion = askAge ? '&version=next' : '';
+  const confirmAge = async () => {
+    setAgeAnswer('sending');
+    const next = await confirmSignupAge();
+    if (next) window.location.assign(next);
+    else if (mountedRef.current) setAgeAnswer('failed');
+  };
   const message = !state ? null : state.kind === 'closed' ? t.closed : state.kind === 'signed-out' ? signupNotice ?? t.signIn : state.kind === 'error' ? t.loadFailed : !agent ? t.noAgents : null;
 
   return (
@@ -260,6 +272,7 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
         <span className="hq-connect-brand"><span className="hq-connect-mark" aria-hidden="true">☾</span>{HQ_CLIENT_BRAND.productName}</span>
         <span className="hq-connect-beta">{t.beta}</span>
       </header>
+      {askAge ? null : <PolicyNotice lang={lang} />}
       <ConnectOpeningStage lang={lang} agents={agents} />
       <h1 className="hq-connect-visually-hidden">{t.title}</h1>
       <p className="hq-connect-demo-row">
@@ -287,13 +300,15 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
       ) : null}
       {state?.kind === 'signed-out' ? (
         <div className="hq-connect-auth-actions">
-          <a
-            className="hq-connect-btn"
-            href={`${HQ_CLIENT_BRAND.apiBase}/auth/google/start`}
-            data-testid="hq-connect-signin-google"
-          >
-            {t.signInGoogle}
-          </a>
+          {askAge ? (
+            <button type="button" className="hq-connect-btn" data-testid="hq-connect-confirm-age" disabled={ageAnswer === 'sending'} onClick={() => void confirmAge()}>
+              {t.signupAgeConfirm}
+            </button>
+          ) : (
+            <a className="hq-connect-btn" href={`${HQ_CLIENT_BRAND.apiBase}/auth/google/start`} data-testid="hq-connect-signin-google">
+              {t.signInGoogle}
+            </a>
+          )}
         </div>
       ) : null}
       {agents.length > 1 ? (
@@ -362,10 +377,12 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
       {activeKey ? (
         <>
           <p className="hq-connect-note">{t.keyNote}</p>
+          <p className="hq-connect-note" id="hq-key-replaces">{t.keyReplaces}</p>
           <button
             type="button"
             className="hq-connect-btn is-ghost"
             data-testid="hq-connect-make-key"
+            aria-describedby="hq-key-replaces"
             disabled={issuingKey || copyingSnippet}
             onClick={requestKey}
           >
@@ -398,8 +415,8 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
         />
       ) : null}
       <nav className="hq-connect-legal" aria-label={`${t.privacy} · ${t.terms}`}>
-        <a href={`/hq/?view=privacy&lang=${lang}`} data-testid="hq-connect-privacy">{t.privacy}</a>
-        <a href={`/hq/?view=terms&lang=${lang}`}>{t.terms}</a>
+        <a href={`/hq/?view=privacy&lang=${lang}${askedVersion}`} data-testid="hq-connect-privacy">{t.privacy}</a>
+        <a href={`/hq/?view=terms&lang=${lang}${askedVersion}`}>{t.terms}</a>
       </nav>
     </main>
   );
