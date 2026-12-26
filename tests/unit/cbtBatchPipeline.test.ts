@@ -211,7 +211,7 @@ describe('CBT triage heuristic & Gemini classification', () => {
     assert.equal(fallbackResult.fallbackReason, 'gemini_http_500');
   });
 
-  test('buildIssueMarkdown includes metadata, suspected files, valid screenshot URL, and strips unsafe URLs', () => {
+  test('buildIssueMarkdown includes metadata and suspected files, and leaves screenshots and console output out', () => {
     const report = makeReport({
       diagnostics: {
         consoleErrors: ['TypeError: cannot read property width'],
@@ -225,14 +225,8 @@ describe('CBT triage heuristic & Gemini classification', () => {
     assert.match(md, /CBT 제보 #12/);
     assert.match(md, /agent_auto/);
     assert.match(md, /src\/components\/WardrobeView\.jsx/);
-    assert.match(md, /스크린샷 보기/);
-    assert.match(md, /TypeError: cannot read property width/);
-
-    const unsafeShotReport = makeReport({
-      screenshotSignedUrl: 'javascript:alert(1)',
-    });
-    const safeMd = buildIssueMarkdown(unsafeShotReport, triage);
-    assert.ok(!safeMd.includes('javascript:alert(1)'));
+    assert.doesNotMatch(md, /screenshot\?|sig=/);
+    assert.doesNotMatch(md, /TypeError: cannot read property width/);
   });
 
   test('runTriageBatch enforces shared backend contract, idempotent GitHub issues, and graceful skip without token', async () => {
@@ -456,7 +450,7 @@ describe('CBT 08:00 KST daily digest email rendering & delivery', () => {
     assert.match(text, /PR 바로가기: https:\/\/github\.com\/RaymandooMoon\/Ainventory\/pull\/305/);
   });
 
-  test('renders extra attached images in buildIssueMarkdown, runTriageBatch, and both HTML/plain-text daily digest emails', async () => {
+  test('renders extra attached images in runTriageBatch and both HTML/plain-text daily digest emails', async () => {
     const att0 = 'https://ainvtry.com/api/admin/cbt-feedback/77/screenshot?att=0&sig=sig0&exp=1900000000';
     const att1 = 'https://ainvtry.com/api/admin/cbt-feedback/77/screenshot?att=1&sig=sig1&exp=1900000000';
 
@@ -470,29 +464,11 @@ describe('CBT 08:00 KST daily digest email rendering & delivery', () => {
       attachmentSignedUrls: [att0, 'javascript:alert(9)', att1],
     });
 
-    // 1. buildIssueMarkdown lists primary screenshot + sanitized extra attachments beneath it
+    // 1. The public issue carries no image link at all
     const triage = classifyFeedbackHeuristic(multiReport);
-    const issueMd = buildIssueMarkdown(multiReport, triage);
-    assert.match(issueMd, /- \[스크린샷 보기\]\(https:\/\/ainvtry\.com\/api\/admin\/cbt-feedback\/77\/screenshot\?sig=primary&exp=1900000000\)/);
-    assert.match(issueMd, /- \[추가 이미지 1\]\(https:\/\/ainvtry\.com\/api\/admin\/cbt-feedback\/77\/screenshot\?att=0&sig=sig0&exp=1900000000\)/);
-    assert.match(issueMd, /- \[추가 이미지 2\]\(https:\/\/ainvtry\.com\/api\/admin\/cbt-feedback\/77\/screenshot\?att=1&sig=sig1&exp=1900000000\)/);
-    assert.ok(!issueMd.includes('javascript:alert(9)'), 'Unsafe attachment URL must be stripped');
-    assert.ok(
-      issueMd.indexOf('[스크린샷 보기]') < issueMd.indexOf('[추가 이미지 1]') &&
-        issueMd.indexOf('[추가 이미지 1]') < issueMd.indexOf('[추가 이미지 2]'),
-      'Extra image links should appear in order right beneath primary screenshot'
-    );
+    assert.doesNotMatch(buildIssueMarkdown(multiReport, triage), /screenshot\?|sig=|javascript:/);
 
-    // 2. buildIssueMarkdown still renders attachment section when primary screenshot is absent
-    const extraOnlyMd = buildIssueMarkdown(
-      makeReport({ id: 78, screenshotSignedUrl: null, attachmentUrls: [att0] }),
-      triage
-    );
-    assert.match(extraOnlyMd, /### 첨부 스크린샷/);
-    assert.match(extraOnlyMd, /- \[추가 이미지 1\]/);
-    assert.ok(!extraOnlyMd.includes('[스크린샷 보기]'));
-
-    // 3. runTriageBatch preserves sanitized attachmentSignedUrls on enriched items (including attachmentUrls fallback)
+    // 2. runTriageBatch preserves sanitized attachmentSignedUrls on enriched items (including attachmentUrls fallback)
     const batchFetch = (async (url: string | URL) => {
       if (String(url).includes('/api/admin/cbt-feedback/batch')) {
         return new Response(
@@ -526,7 +502,7 @@ describe('CBT 08:00 KST daily digest email rendering & delivery', () => {
     assert.equal(batchOutcome.founderItems.length, 1);
     assert.deepEqual(batchOutcome.founderItems[0].attachmentSignedUrls, [att0, att1]);
 
-    // 4. renderDailyDigestEmail renders monochrome pill buttons + plain-text links for extra images
+    // 3. renderDailyDigestEmail renders monochrome pill buttons + plain-text links for extra images
     const { html, text } = renderDailyDigestEmail({
       dateKst: '2026-11-30',
       founderItems: [
