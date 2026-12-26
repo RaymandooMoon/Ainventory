@@ -15,6 +15,7 @@
 
 import { ensureStaffGait } from './staffGait.ts';
 import { spriteFramePaths, toActorSpriteKey, type ActorSpriteKey } from './execCrewSprites.ts';
+import { WALL_SIGN_VERSION } from '../../office-platform/defaultInvtryPack.ts';
 import type { OfficePackManifest } from '../../office-platform/officePackSchema.ts';
 import {
   BOARDROOM_CURTAIN_PATCH_UV,
@@ -234,9 +235,9 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
 
   const execAssets = {
     bg: {
-      day: loadExec(`${bpRoot}/suite-day-closed.webp`, 'shared'),
-      golden: loadExec(`${bpRoot}/suite-golden-closed.webp`, 'golden'),
-      noir: loadExec(`${bpRoot}/suite-noir-closed.webp`, 'noir'),
+      day: loadExec(`${bpRoot}/suite-day-closed.webp${WALL_SIGN_VERSION}`, 'shared'),
+      golden: loadExec(`${bpRoot}/suite-golden-closed.webp${WALL_SIGN_VERSION}`, 'golden'),
+      noir: loadExec(`${bpRoot}/suite-noir-closed.webp${WALL_SIGN_VERSION}`, 'noir'),
     },
     doorOpen: {
       noir: loadExec(`${bpRoot}/door-open-noir.webp`, 'noir'),
@@ -246,7 +247,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
       noir: loadExec(`${bpRoot}/curtain-noir.webp`, 'noir'),
       day: loadExec(`${bpRoot}/curtain-day.webp`, 'day'),
     },
-    logoLight: loadExec(`${bpRoot}/light-logo-noir.webp`, 'noir'),
+    logoLight: loadExec(`${bpRoot}/light-logo-noir.webp${WALL_SIGN_VERSION}`, 'noir'),
     deskPatches: {
       ceo: {
         busyNoir: loadExec(`${bpRoot}/desk-ceo-busy-noir.webp`, 'noir'),
@@ -337,9 +338,9 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
 
   const boardroomAssets = {
     bg: {
-      day: loadBr(`${brRoot}/boardroom-day-closed.webp`, 'shared'),
-      golden: loadBr(`${brRoot}/boardroom-golden-closed.webp`, 'golden'),
-      noir: loadBr(`${brRoot}/boardroom-noir-closed.webp`, 'noir'),
+      day: loadBr(`${brRoot}/boardroom-day-closed.webp${WALL_SIGN_VERSION}`, 'shared'),
+      golden: loadBr(`${brRoot}/boardroom-golden-closed.webp${WALL_SIGN_VERSION}`, 'golden'),
+      noir: loadBr(`${brRoot}/boardroom-noir-closed.webp${WALL_SIGN_VERSION}`, 'noir'),
     },
     doorOpen: {
       noir: loadBr(`${brRoot}/door-open-noir.webp`, 'noir'),
@@ -349,7 +350,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
       noir: loadBr(`${brRoot}/curtain-noir.webp`, 'noir'),
       day: loadBr(`${brRoot}/curtain-day.webp`, 'day'),
     },
-    logoLight: loadBr(`${brRoot}/light-logo-noir.webp`, 'noir'),
+    logoLight: loadBr(`${brRoot}/light-logo-noir.webp${WALL_SIGN_VERSION}`, 'noir'),
     oledActive: {
       noir: loadBr(`${brRoot}/oled-active-noir.webp`, 'noir'),
       day: loadBr(`${brRoot}/oled-active-day.webp`, 'day'),
