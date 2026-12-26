@@ -13,16 +13,31 @@ import type { SiteLang } from './siteContent.ts';
 
 const createGame = () => lazy(() => import('../minigame/FruitBoxGamePage.tsx'));
 
-/** This card comes up when the connection is down, so the game's own files may well not arrive. */
-class GameLoadBoundary extends Component<{ fallback: ReactNode; children: ReactNode }> {
-  state = { failed: false };
+type GameFailure = 'files' | 'game';
 
-  static getDerivedStateFromError() {
-    return { failed: true };
+/** What the browsers say when a file of the game does not arrive; anything else is the game's own fault. */
+const isMissingFile = (error: unknown) =>
+  /dynamically imported module|importing a module script|module script failed|preload css/i.test(
+    error instanceof Error ? error.message : String(error)
+  );
+
+/** This card comes up when the connection is down, so the game's own files may well not arrive. */
+class GameLoadBoundary extends Component<{
+  fallback: (why: GameFailure) => ReactNode;
+  children: ReactNode;
+}> {
+  state: { why: GameFailure | null } = { why: null };
+
+  static getDerivedStateFromError(error: unknown): { why: GameFailure } {
+    return { why: isMissingFile(error) ? 'files' : 'game' };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.error('[offline game]', error);
   }
 
   render() {
-    return this.state.failed ? this.props.fallback : this.props.children;
+    return this.state.why ? this.props.fallback(this.state.why) : this.props.children;
   }
 }
 
@@ -115,19 +130,32 @@ export default function SiteOfflineGameModal({
     };
   }, [isPlayingInline]);
 
+  const minigameHref = `${resolveMinigamePath()}?lang=${lang}`;
+
   if (isPlayingInline) {
     const { Screen, attempt } = game;
     const waitingCard = (message: ReactNode, failed: boolean) => (
-      <div className="site-modal-backdrop site-offline-backdrop">
+      <div
+        className="site-modal-backdrop site-offline-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-label="APPLE 10 // 3D"
+      >
         <div className="site-modal-card site-offline-card">
           <div className="site-modal-body">
             <p className="site-offline-loading" role={failed ? 'alert' : 'status'}>
               {message}
             </p>
             {failed && (
-              <button type="button" className="site-offline-play-btn" onClick={newTry}>
+              <button type="button" className="site-offline-play-btn" onClick={newTry} autoFocus>
                 {lang === 'ko' ? '다시 시도' : 'Try again'}
               </button>
+            )}
+            {/* Some browsers keep a failed file for as long as this page is open; a page of its own starts clean. */}
+            {failed && (
+              <a href={minigameHref} className="site-offline-route-btn">
+                {lang === 'ko' ? '게임 페이지로 가기' : 'Open the game page'}
+              </a>
             )}
             <button
               type="button"
@@ -144,12 +172,18 @@ export default function SiteOfflineGameModal({
       <div ref={gameRef} style={{ display: 'contents' }}>
         <GameLoadBoundary
           key={attempt}
-          fallback={waitingCard(
-            lang === 'ko'
-              ? '게임을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.'
-              : "Couldn't load the game. Check your connection.",
-            true
-          )}
+          fallback={(why) =>
+            waitingCard(
+              why === 'files'
+                ? lang === 'ko'
+                  ? '게임을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.'
+                  : "Couldn't load the game. Check your connection."
+                : lang === 'ko'
+                  ? '게임을 여는 중에 문제가 생겼어요.'
+                  : 'Something went wrong while opening the game.',
+              true
+            )
+          }
         >
           <Suspense
             fallback={waitingCard(lang === 'ko' ? 'APPLE 10 // 3D 준비 중…' : 'Loading APPLE 10 // 3D…', false)}
@@ -164,7 +198,6 @@ export default function SiteOfflineGameModal({
   if (!isOpen) return null;
 
   const isOffline = health === 'offline';
-  const minigameHref = `${resolveMinigamePath()}?lang=${lang}`;
 
   const title =
     lang === 'ko'
