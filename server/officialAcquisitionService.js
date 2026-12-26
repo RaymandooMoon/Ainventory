@@ -299,10 +299,170 @@ function isBrandOrShopDomain(urlStr, brandCandidates = []) {
   return false;
 }
 
+const MIN_CONFIRM_IDENTIFIER_LENGTH = 5;
+const JSONLD_IDENTIFIER_KEYS = ['sku', 'mpn', 'productID', 'gtin', 'gtin8', 'gtin12', 'gtin13', 'gtin14'];
+const NAME_STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'official', 'store', 'shop', 'online', '공식', '온라인', '스토어']);
+const CODE_LABEL_RE =
+  /(?:품번|상품\s*코드|모델\s*번호|\bstyle(?:\s*(?:no|num|number|code))?|\bsku|\bitem(?:\s*(?:no|num|number|code))?|\bmodel\s*(?:no|num|number|code)|\bbarcode|바코드|\bgtin(?:[-\s]?(?:8|12|13|14))?)(?:\s*[:：#.=/-]|\s)+\s*([A-Za-z0-9]+(?:[-\s][A-Za-z0-9]+){0,4})/gi;
+const RELATED_SECTION_MARKER_RE =
+  /(?:related|recommend|similar|also[-_\s]?like|cross[-_\s]?sell|up[-_\s]?sell|recent(?:ly)?[-_\s]?view|other[-_\s]?product|best[-_\s]?seller)/i;
+
+function isCodeContinuationChunk(chunk) {
+  if (/^(?:XS|S|M|L|XL|XXL|XXXL|2XL|3XL|FREE|OS)$/i.test(chunk)) return false;
+  return /^\d+$/.test(chunk) || /^[A-Z0-9]{1,4}$/.test(chunk) || /\d/.test(chunk);
+}
+
 /**
- * Verifies that a tag-lookup candidate is grounded in a brand or shop source page that names
- * the tag's normalized identifier, or that a link-lookup result matches the requested page URL.
- * @param {{ parsed?: Record<string, any>, tagInfo?: Record<string, any>, sources?: any[], lookupMode?: 'tag' | 'url', requestedUrl?: string, sourceText?: string }} params
+ * Extracts normalized whole identifiers from JSON-LD Product fields (never related items).
+ * @param {any} jsonLd
+ * @returns {Set<string>}
+ */
+function extractJsonLdIdentifiers(jsonLd) {
+  /** @type {Set<string>} */
+  const ids = new Set();
+  const addVal = (raw) => {
+    if (Array.isArray(raw)) {
+      for (const entry of raw) addVal(entry);
+      return;
+    }
+    if (typeof raw !== 'string' && typeof raw !== 'number') return;
+    const text = String(raw).trim();
+    if (!text) return;
+    const whole = normalizeCodeForCompare(text);
+    if (whole) ids.add(whole);
+    // Split multi-identifier strings only at explicit list delimiters so hyphenated/spaced codes stay intact.
+    for (const part of text.split(/[,;/|()[\]{}<>"']+/)) {
+      const norm = normalizeCodeForCompare(part);
+      if (norm) ids.add(norm);
+    }
+  };
+  const visitProductNode = (node) => {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return;
+    for (const key of JSONLD_IDENTIFIER_KEYS) {
+      if (node[key] !== undefined) addVal(node[key]);
+    }
+    if (node.offers) {
+      const offers = Array.isArray(node.offers) ? node.offers : [node.offers];
+      for (const offer of offers) {
+        if (!offer || typeof offer !== 'object') continue;
+        for (const key of JSONLD_IDENTIFIER_KEYS) {
+          if (offer[key] !== undefined) addVal(offer[key]);
+        }
+      }
+    }
+  };
+  visitProductNode(jsonLd);
+  return ids;
+}
+
+/**
+ * Extracts normalized whole identifiers that appear beside an explicit code label in product text.
+ * @param {any} text
+ * @returns {Set<string>}
+ */
+function extractLabeledIdentifiers(text) {
+  /** @type {Set<string>} */
+  const ids = new Set();
+  const clean = String(text || '');
+  if (!clean) return ids;
+  CODE_LABEL_RE.lastIndex = 0;
+  let match;
+  while ((match = CODE_LABEL_RE.exec(clean)) !== null) {
+    const rawCapture = String(match[1] || '').trim();
+    if (!rawCapture) continue;
+    const chunks = rawCapture.split(/\s+/).filter(Boolean);
+    if (chunks.length === 0) continue;
+    let combined = chunks[0];
+    for (let i = 1; i < chunks.length; i += 1) {
+      if (!isCodeContinuationChunk(chunks[i])) break;
+      combined = `${combined} ${chunks[i]}`;
+    }
+    const norm = normalizeCodeForCompare(combined);
+    if (norm) ids.add(norm);
+  }
+  return ids;
+}
+
+function normalizeTextForNameCompare(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9가-힣\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractNameTokens(raw) {
+  return normalizeTextForNameCompare(raw)
+    .split(' ')
+    .filter((tok) => tok.length >= 2 && !NAME_STOP_WORDS.has(tok));
+}
+
+function doesNameAgree(candidateName, pageText) {
+  const candNorm = normalizeTextForNameCompare(candidateName);
+  const pageNorm = normalizeTextForNameCompare(pageText);
+  if (!candNorm || !pageNorm) return false;
+  if (candNorm === pageNorm) return true;
+  if (candNorm.length >= 4 && pageNorm.includes(candNorm)) return true;
+  if (pageNorm.length >= 4 && candNorm.includes(pageNorm)) return true;
+  const candTokens = extractNameTokens(candidateName);
+  const pageTokens = new Set(extractNameTokens(pageText));
+  if (candTokens.length < 2 || pageTokens.size === 0) return false;
+  const matched = candTokens.filter((tok) => pageTokens.has(tok)).length;
+  return matched >= 2 && matched / candTokens.length >= 0.6;
+}
+
+/**
+ * Strips script/style/nav/footer/aside and related-product blocks using balanced tag depth.
+ * @param {string} rawHtml
+ * @returns {string}
+ */
+function stripNonMainProductBlocks(rawHtml) {
+  const base = String(rawHtml || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ');
+  const tagRe = /<(\/?)(section|div|aside|nav|footer|ul)\b([^>]*)>/gi;
+  let out = '';
+  let lastIdx = 0;
+  let skipDepth = 0;
+  let skipTag = '';
+  let m;
+  while ((m = tagRe.exec(base)) !== null) {
+    const isClose = m[1] === '/';
+    const tagName = m[2].toLowerCase();
+    const attrs = m[3] || '';
+    if (skipDepth > 0) {
+      if (tagName === skipTag) {
+        skipDepth += isClose ? -1 : 1;
+        if (skipDepth === 0) {
+          lastIdx = tagRe.lastIndex;
+          skipTag = '';
+        }
+      }
+      continue;
+    }
+    if (!isClose) {
+      const idClassMatch = attrs.match(/(?:id|class)\s*=\s*["']([^"']+)["']/i);
+      const isRelated = Boolean(idClassMatch && RELATED_SECTION_MARKER_RE.test(idClassMatch[1]));
+      const isChrome = tagName === 'aside' || tagName === 'nav' || tagName === 'footer';
+      if (isRelated || isChrome) {
+        out += `${base.slice(lastIdx, m.index)} `;
+        skipDepth = 1;
+        skipTag = tagName;
+      }
+    }
+  }
+  if (skipDepth === 0) {
+    out += base.slice(lastIdx);
+  }
+  return out;
+}
+
+/**
+ * Verifies that a tag-lookup candidate is grounded in a readable brand or shop source page whose
+ * own product data names the tag's full normalized identifier, or that a link-lookup result agrees
+ * with the fetched page's own product data.
+ * @param {{ parsed?: Record<string, any>, tagInfo?: Record<string, any>, sources?: any[], lookupMode?: 'tag' | 'url', requestedUrl?: string, pageData?: { readable?: boolean, title?: string, jsonLd?: any, mainProductText?: string }, sourceText?: string }} params
  */
 export function verifyOfficialCandidateMatch({
   parsed = {},
@@ -310,6 +470,7 @@ export function verifyOfficialCandidateMatch({
   sources = [],
   lookupMode = 'tag',
   requestedUrl = '',
+  pageData,
   sourceText = '',
 }) {
   const rawProductUrl =
@@ -317,20 +478,68 @@ export function verifyOfficialCandidateMatch({
 
   if (lookupMode === 'url') {
     const requestedNormalized = normalizeUrlForExactPageCompare(requestedUrl);
-    const candidateNormalized = rawProductUrl
-      ? normalizeUrlForExactPageCompare(rawProductUrl)
-      : requestedNormalized;
-    const urlGrounded = Boolean(
-      requestedNormalized && candidateNormalized && requestedNormalized === candidateNormalized
+    if (rawProductUrl) {
+      const candidateNormalized = normalizeUrlForExactPageCompare(rawProductUrl);
+      if (!requestedNormalized || !candidateNormalized || requestedNormalized !== candidateNormalized) {
+        return {
+          confirmed: false,
+          url_grounded: false,
+          domain_matched: false,
+          identifier_matched: false,
+          primary_url: '',
+          mismatches: [],
+          color_mismatch: false,
+        };
+      }
+    }
+
+    const pageReadable =
+      pageData?.readable !== undefined
+        ? Boolean(pageData.readable)
+        : Boolean(
+            pageData?.title ||
+              pageData?.jsonLd ||
+              pageData?.mainProductText ||
+              String(sourceText || '').trim()
+          );
+    const jsonLdIds = extractJsonLdIdentifiers(pageData?.jsonLd);
+    const labeledIds = extractLabeledIdentifiers(pageData?.mainProductText || sourceText || '');
+    const pageIds = new Set([...jsonLdIds, ...labeledIds]);
+    const candCode = normalizeCodeForCompare(parsed?.product_code);
+    const candBarcode = normalizeBarcodeForCompare(parsed?.barcode);
+    const codeEligible = candCode.length >= MIN_CONFIRM_IDENTIFIER_LENGTH;
+    const barcodeEligible = candBarcode.length >= MIN_CONFIRM_IDENTIFIER_LENGTH;
+    const codeAgrees = Boolean(
+      (codeEligible && pageIds.has(candCode)) ||
+        (barcodeEligible && pageIds.has(candBarcode))
     );
-    const confirmed = urlGrounded && parsed?.confidence !== 'low';
+    const codeConflicts = Boolean(
+      (codeEligible && jsonLdIds.size > 0 && !jsonLdIds.has(candCode) && !labeledIds.has(candCode)) ||
+        (barcodeEligible &&
+          jsonLdIds.size > 0 &&
+          !jsonLdIds.has(candBarcode) &&
+          !labeledIds.has(candBarcode))
+    );
+    const candName = String(parsed?.official_name || parsed?.name || '').trim();
+    const pageTitle = String(pageData?.title || '').trim();
+    const pageTitleHead = pageTitle.split(/\s*[|·—-]\s*/)[0].trim();
+    const jsonLdName =
+      typeof pageData?.jsonLd?.name === 'string' ? pageData.jsonLd.name.trim() : '';
+    const nameAgrees = Boolean(
+      (jsonLdName && doesNameAgree(candName, jsonLdName)) ||
+        (pageTitleHead && doesNameAgree(candName, pageTitleHead)) ||
+        (pageTitle && doesNameAgree(candName, pageTitle))
+    );
+    const pageAgreed = pageReadable && !codeConflicts && (codeAgrees || nameAgrees);
+    const urlGrounded = Boolean(requestedNormalized && pageAgreed);
+    const confirmed = Boolean(urlGrounded && parsed?.confidence !== 'low');
     return {
       confirmed,
-      url_grounded: urlGrounded,
-      domain_matched: urlGrounded,
-      identifier_matched: urlGrounded,
-      primary_url: urlGrounded ? String(requestedUrl).trim() : '',
-      mismatches: [],
+      url_grounded: Boolean(requestedNormalized && pageReadable),
+      domain_matched: Boolean(requestedNormalized),
+      identifier_matched: pageAgreed,
+      primary_url: confirmed ? String(requestedUrl).trim() : '',
+      mismatches: codeConflicts ? ['product_code'] : [],
       color_mismatch: false,
     };
   }
@@ -381,20 +590,38 @@ export function verifyOfficialCandidateMatch({
     mismatches.push('color_name');
   }
 
-  const hasTagIdentifier = Boolean(tagCode || tagBarcode);
-  const sourceHaystack = normalizeCodeForCompare(
-    [primaryUrl, matchedSource?.title || '', sourceText || ''].join(' ')
-  );
-  const pageMentionsCode = Boolean(tagCode && sourceHaystack.includes(tagCode));
-  const pageMentionsBarcode = Boolean(tagBarcode && sourceHaystack.includes(tagBarcode));
-  const identifierMatched = hasTagIdentifier && (pageMentionsCode || pageMentionsBarcode);
+  // Only confirm from a readable source page's own product fields or labeled free text;
+  // never fall back to the URL or title, and never confirm codes shorter than 5 characters alone.
+  const pageReadable =
+    pageData?.readable !== undefined
+      ? Boolean(pageData.readable)
+      : Boolean(pageData?.jsonLd || pageData?.mainProductText || String(sourceText || '').trim());
+  const codeEligible = tagCode.length >= MIN_CONFIRM_IDENTIFIER_LENGTH;
+  const barcodeEligible = tagBarcode.length >= MIN_CONFIRM_IDENTIFIER_LENGTH;
+  let identifierMatched = false;
+  if (pageReadable && (codeEligible || barcodeEligible)) {
+    const jsonLdIds = extractJsonLdIdentifiers(pageData?.jsonLd);
+    const labeledIds = extractLabeledIdentifiers(pageData?.mainProductText || sourceText || '');
+    const pageMentionsCode = Boolean(
+      codeEligible && (jsonLdIds.has(tagCode) || labeledIds.has(tagCode))
+    );
+    const pageMentionsBarcode = Boolean(
+      barcodeEligible && (jsonLdIds.has(tagBarcode) || labeledIds.has(tagBarcode))
+    );
+    identifierMatched = pageMentionsCode || pageMentionsBarcode;
+  }
 
   return {
     confirmed: Boolean(
-      urlGrounded && domainMatched && identifierMatched && mismatches.length === 0
+      urlGrounded &&
+        domainMatched &&
+        pageReadable &&
+        identifierMatched &&
+        mismatches.length === 0
     ),
     url_grounded: urlGrounded,
     domain_matched: domainMatched,
+    page_readable: pageReadable,
     identifier_matched: identifierMatched,
     primary_url: primaryUrl,
     mismatches,
@@ -829,6 +1056,13 @@ export function extractStructuredProductFromHtml(html, baseUrl) {
     .trim()
     .slice(0, 9000);
 
+  const mainProductText = stripNonMainProductBlocks(rawHtml)
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 9000);
+
   return {
     title: ogTitle || titleTag,
     description: ogDesc,
@@ -836,6 +1070,7 @@ export function extractStructuredProductFromHtml(html, baseUrl) {
     jsonLd: jsonLdProducts[0] || null,
     imageCandidates: imageCandidates.slice(0, 10),
     plainText,
+    mainProductText,
   };
 }
 
@@ -1166,25 +1401,24 @@ export async function inspectGarmentTagAndLookup({
     preVerification.mismatches.length === 0 &&
     preVerification.primary_url
   ) {
-    let sourceText = '';
+    /** @type {{ readable: boolean, title?: string, jsonLd?: any, mainProductText?: string }} */
+    let pageData = { readable: false };
     const pageFetch = await fetchStorefrontPageSafe(preVerification.primary_url, 2);
     if (pageFetch.ok && pageFetch.html) {
       const extracted = extractStructuredProductFromHtml(pageFetch.html, pageFetch.finalUrl);
       extractedImageCandidates = extracted.imageCandidates;
-      sourceText = [
-        extracted.title,
-        extracted.description,
-        extracted.jsonLd ? JSON.stringify(extracted.jsonLd) : '',
-        extracted.plainText,
-      ]
-        .filter(Boolean)
-        .join(' ');
+      pageData = {
+        readable: true,
+        title: extracted.title,
+        jsonLd: extracted.jsonLd,
+        mainProductText: extracted.mainProductText,
+      };
     }
     verification = verifyOfficialCandidateMatch({
       parsed,
       tagInfo,
       sources,
-      sourceText,
+      pageData,
     });
   }
   const rawForSnapshot = buildTagCandidateRawPayload(parsed, tagInfo, verification);
@@ -1423,6 +1657,12 @@ export async function ingestOnlineProductUrl({ userId, url = '', lang = 'ko' }) 
     sources: [{ uri: fetched.finalUrl, title: extracted.siteName || hostName }],
     lookupMode: 'url',
     requestedUrl: fetched.finalUrl,
+    pageData: {
+      readable: true,
+      title: extracted.title,
+      jsonLd: extracted.jsonLd,
+      mainProductText: extracted.mainProductText,
+    },
   });
 
   if (!urlVerification.confirmed) {

@@ -114,6 +114,8 @@ export default function NewAcquisitionWizard({
 
   // Lookup & Review state
   const [busy, setBusy] = useState(false);
+  const [preparingPhotoCount, setPreparingPhotoCount] = useState(0);
+  const preparingPhoto = preparingPhotoCount > 0;
   const [errorMsg, setErrorMsg] = useState('');
   const [consentNotice, setConsentNotice] = useState(false);
   const [lookupToken, setLookupToken] = useState(() => initialDraft?.lookupToken ?? '');
@@ -341,9 +343,11 @@ export default function NewAcquisitionWizard({
     invalidatePendingLookup();
     clearSlotBarcode(slotKey);
     setErrorMsg('');
+    setPreparingPhotoCount((c) => c + 1);
     try {
       const dataUrl = await compressUploadedImage(file, 1440, 0.88);
       if (!mountedRef.current || tagPhotoSeqRef.current[slotKey] !== slotSeq) return;
+      invalidatePendingLookup();
       if (slotKey === 'primary') {
         setTagPrimaryImg(dataUrl);
       } else {
@@ -352,6 +356,7 @@ export default function NewAcquisitionWizard({
       const barcodeRes = await detectBarcodeFromImageDataUrl(dataUrl);
       if (!mountedRef.current || tagPhotoSeqRef.current[slotKey] !== slotSeq) return;
       if (barcodeRes?.rawValue) {
+        invalidatePendingLookup();
         tagBarcodeBySlotRef.current[slotKey] = barcodeRes.rawValue;
         setDetectedBarcode(barcodeRes.rawValue);
         showToast?.(
@@ -365,10 +370,15 @@ export default function NewAcquisitionWizard({
     } catch (err) {
       if (!mountedRef.current || tagPhotoSeqRef.current[slotKey] !== slotSeq) return;
       setErrorMsg(err?.message || tx(lang, '사진을 불러오지 못했어요.', 'Failed to read photo.'));
+    } finally {
+      if (mountedRef.current) {
+        setPreparingPhotoCount((c) => Math.max(0, c - 1));
+      }
     }
   };
 
   const handleRunOfflineLookup = async () => {
+    if (preparingPhoto) return;
     const tagImages = [tagPrimaryImg, tagSecondaryImg].filter(Boolean);
     if (tagImages.length === 0 && !detectedBarcode.trim() && !manualQuery.trim()) {
       setErrorMsg(
@@ -531,17 +541,24 @@ export default function NewAcquisitionWizard({
     screenshotSeqRef.current[key] = nextSeq;
     invalidatePendingLookup();
     setErrorMsg('');
+    setPreparingPhotoCount((c) => c + 1);
     try {
       const dataUrl = await compressUploadedImage(file, 1440, 0.86);
       if (!mountedRef.current || screenshotSeqRef.current[key] !== nextSeq) return;
+      invalidatePendingLookup();
       setScreenshots((prev) => ({ ...prev, [key]: dataUrl }));
     } catch (err) {
       if (!mountedRef.current || screenshotSeqRef.current[key] !== nextSeq) return;
       setErrorMsg(err?.message || tx(lang, '캡처 이미지를 불러오지 못했어요.', 'Failed to load screenshot.'));
+    } finally {
+      if (mountedRef.current) {
+        setPreparingPhotoCount((c) => Math.max(0, c - 1));
+      }
     }
   };
 
   const handleRunScreenshotIngest = async () => {
+    if (preparingPhoto) return;
     const orderedShots = [
       screenshots.main,
       screenshots.back,
@@ -1786,18 +1803,20 @@ export default function NewAcquisitionWizard({
             type="button"
             className="acq-primary-btn"
             data-acq-offline-submit="true"
-            disabled={busy || (!tagPrimaryImg && !tagSecondaryImg && !detectedBarcode.trim() && !manualQuery.trim())}
+            disabled={busy || preparingPhoto || (!tagPrimaryImg && !tagSecondaryImg && !detectedBarcode.trim() && !manualQuery.trim())}
             onClick={handleRunOfflineLookup}
           >
-            {busy ? <Loader2 size={16} className="animate-spin" /> : <ScanLine size={16} />}
+            {busy || preparingPhoto ? <Loader2 size={16} className="animate-spin" /> : <ScanLine size={16} />}
             <span>
-              {busy
-                ? isEn
-                  ? 'Looking up official product info...'
-                  : '인터넷에서 공식 정보를 찾는 중...'
-                : isEn
-                  ? 'Fetch official product info'
-                  : '공식 상품 정보 불러오기'}
+              {preparingPhoto
+                ? tx(lang, '사진을 준비하고 있어요...', 'Preparing photo...')
+                : busy
+                  ? isEn
+                    ? 'Looking up official product info...'
+                    : '인터넷에서 공식 정보를 찾는 중...'
+                  : isEn
+                    ? 'Fetch official product info'
+                    : '공식 상품 정보 불러오기'}
             </span>
           </button>
         </div>
@@ -1841,7 +1860,7 @@ export default function NewAcquisitionWizard({
             type="button"
             className="acq-primary-btn"
             data-acq-online-url-submit="true"
-            disabled={busy || !productUrl.trim()}
+            disabled={busy || preparingPhoto || !productUrl.trim()}
             onClick={handleRunOnlineUrlLookup}
           >
             {busy ? <Loader2 size={16} className="animate-spin" /> : <Globe size={16} />}
@@ -1986,18 +2005,20 @@ export default function NewAcquisitionWizard({
             type="button"
             className="acq-primary-btn"
             data-acq-capture-submit="true"
-            disabled={busy || !screenshots.main}
+            disabled={busy || preparingPhoto || !screenshots.main}
             onClick={handleRunScreenshotIngest}
           >
-            {busy ? <Loader2 size={16} className="animate-spin" /> : <ScanLine size={16} />}
+            {busy || preparingPhoto ? <Loader2 size={16} className="animate-spin" /> : <ScanLine size={16} />}
             <span>
-              {busy
-                ? isEn
-                  ? 'Reading official details...'
-                  : '캡처에서 공식 정보 읽어오는 중...'
-                : isEn
-                  ? 'Import official details from screenshots'
-                  : '캡처로 공식 정보 불러오기'}
+              {preparingPhoto
+                ? tx(lang, '사진을 준비하고 있어요...', 'Preparing photo...')
+                : busy
+                  ? isEn
+                    ? 'Reading official details...'
+                    : '캡처에서 공식 정보 읽어오는 중...'
+                  : isEn
+                    ? 'Import official details from screenshots'
+                    : '캡처로 공식 정보 불러오기'}
             </span>
           </button>
         </div>

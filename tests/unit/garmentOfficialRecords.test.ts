@@ -14,6 +14,7 @@ process.env.FORCE_SQLJS = '1';
 const {
   buildAuthoritativeOfficialGarmentData,
   buildTagCandidateRawPayload,
+  extractStructuredProductFromHtml,
   isAcceptableScreenshotExtraction,
   normalizeSnapshotPayload,
   resolveFrontAndBackOfficialImages,
@@ -331,20 +332,75 @@ describe('STEP 2 (2): grounding URL, domain, and tag identifier verification bef
     const urlLookupOk = verifyOfficialCandidateMatch({
       parsed: {
         product_page_url: 'https://shop.example.org/products/99/',
+        official_name: 'Relaxed Oxford Shirt',
         confidence: 'high',
       },
       lookupMode: 'url',
       requestedUrl: 'https://shop.example.org/products/99',
+      pageData: {
+        readable: true,
+        title: 'Relaxed Oxford Shirt | Example Shop',
+        jsonLd: { name: 'Relaxed Oxford Shirt', sku: 'OX-10099' },
+      },
     }) as Record<string, any>;
     assert.equal(urlLookupOk.confirmed, true);
+
+    const urlLookupOmittedUrlAgrees = verifyOfficialCandidateMatch({
+      parsed: {
+        official_name: 'Relaxed Oxford Shirt',
+        product_code: 'OX-10099',
+        confidence: 'high',
+      },
+      lookupMode: 'url',
+      requestedUrl: 'https://shop.example.org/products/99',
+      pageData: {
+        readable: true,
+        title: 'Relaxed Oxford Shirt | Example Shop',
+        jsonLd: { name: 'Relaxed Oxford Shirt', sku: 'OX-10099' },
+      },
+    }) as Record<string, any>;
+    assert.equal(urlLookupOmittedUrlAgrees.confirmed, true);
+
+    const urlLookupOmittedUrlDisagrees = verifyOfficialCandidateMatch({
+      parsed: {
+        official_name: 'Heavy Leather Trench Coat',
+        product_code: 'TR-55555',
+        confidence: 'high',
+      },
+      lookupMode: 'url',
+      requestedUrl: 'https://shop.example.org/products/99',
+      pageData: {
+        readable: true,
+        title: 'Relaxed Oxford Shirt | Example Shop',
+        jsonLd: { name: 'Relaxed Oxford Shirt', sku: 'OX-10099' },
+      },
+    }) as Record<string, any>;
+    assert.equal(urlLookupOmittedUrlDisagrees.confirmed, false);
+    assert.equal(urlLookupOmittedUrlDisagrees.identifier_matched, false);
+
+    const urlLookupOmittedUrlNoData = verifyOfficialCandidateMatch({
+      parsed: {
+        official_name: 'Relaxed Oxford Shirt',
+        confidence: 'high',
+      },
+      lookupMode: 'url',
+      requestedUrl: 'https://shop.example.org/products/99',
+      pageData: { readable: false },
+    }) as Record<string, any>;
+    assert.equal(urlLookupOmittedUrlNoData.confirmed, false);
 
     const urlLookupDifferentPage = verifyOfficialCandidateMatch({
       parsed: {
         product_page_url: 'https://other.example.org/products/100',
+        official_name: 'Relaxed Oxford Shirt',
         confidence: 'high',
       },
       lookupMode: 'url',
       requestedUrl: 'https://shop.example.org/products/99',
+      pageData: {
+        readable: true,
+        title: 'Relaxed Oxford Shirt',
+      },
     }) as Record<string, any>;
     assert.equal(urlLookupDifferentPage.confirmed, false);
 
@@ -376,6 +432,159 @@ describe('STEP 2 (2): grounding URL, domain, and tag identifier verification bef
     const serviceSrc = fs.readFileSync(SERVICE_PATH, 'utf8');
     assert.ok(serviceSrc.includes('official_lookup_token: null'));
     assert.ok(serviceSrc.includes('confirmed: false'));
+  });
+
+  it('GE5 (2): rejects partial codes (123 in 123456), related-product codes, short codes, unlabeled text, and unreadable pages', () => {
+    const partialSources = [
+      { uri: 'https://www.tagbrand.com/item/123456', title: 'TAGBRAND 123456' },
+    ];
+    const partialMatch = verifyOfficialCandidateMatch({
+      parsed: {
+        product_page_url: 'https://www.tagbrand.com/item/123456',
+        product_code: '123',
+        color_name: '블랙',
+      },
+      tagInfo: {
+        brand: 'TAGBRAND',
+        product_code: '123',
+        color_name: '블랙',
+      },
+      sources: partialSources,
+      pageData: {
+        readable: true,
+        jsonLd: { name: 'Shirt', sku: '123456' },
+        mainProductText: 'SKU: 123456',
+      },
+    }) as Record<string, any>;
+    assert.equal(partialMatch.confirmed, false);
+    assert.equal(partialMatch.identifier_matched, false);
+
+    const shortCodeOnly = verifyOfficialCandidateMatch({
+      parsed: {
+        product_page_url: 'https://www.tagbrand.com/item/123',
+        product_code: '123',
+      },
+      tagInfo: {
+        brand: 'TAGBRAND',
+        product_code: '123',
+      },
+      sources: [{ uri: 'https://www.tagbrand.com/item/123', title: 'TAGBRAND 123' }],
+      pageData: {
+        readable: true,
+        jsonLd: { name: 'Tee', sku: '123' },
+        mainProductText: 'SKU: 123',
+      },
+    }) as Record<string, any>;
+    assert.equal(shortCodeOnly.confirmed, false);
+    assert.equal(shortCodeOnly.identifier_matched, false);
+
+    const fiveCharPrefixMismatch = verifyOfficialCandidateMatch({
+      parsed: {
+        product_page_url: 'https://www.tagbrand.com/item/12345',
+        product_code: '12345',
+      },
+      tagInfo: {
+        brand: 'TAGBRAND',
+        product_code: '12345',
+      },
+      sources: [{ uri: 'https://www.tagbrand.com/item/12345', title: 'TAGBRAND 12345' }],
+      pageData: {
+        readable: true,
+        mainProductText: '품번: 123456',
+      },
+    }) as Record<string, any>;
+    assert.equal(fiveCharPrefixMismatch.confirmed, false);
+    assert.equal(fiveCharPrefixMismatch.identifier_matched, false);
+
+    const htmlWithRelatedProduct = `
+      <html>
+        <head>
+          <title>Main Shirt | TAGBRAND</title>
+          <script type="application/ld+json">
+            { "@type": "Product", "name": "Main Shirt", "sku": "MAIN-99999", "isRelatedTo": { "sku": "REL-54321" } }
+          </script>
+        </head>
+        <body>
+          <main><h1>Main Shirt</h1><p>품번: MAIN-99999</p></main>
+          <section class="related-products">
+            <div class="card"><p>SKU: REL-54321</p></div>
+          </section>
+        </body>
+      </html>
+    `;
+    const extracted = extractStructuredProductFromHtml(
+      htmlWithRelatedProduct,
+      'https://www.tagbrand.com/item/MAIN-99999'
+    ) as Record<string, any>;
+    const relatedOnly = verifyOfficialCandidateMatch({
+      parsed: {
+        product_page_url: 'https://www.tagbrand.com/item/MAIN-99999',
+        product_code: 'REL-54321',
+      },
+      tagInfo: {
+        brand: 'TAGBRAND',
+        product_code: 'REL-54321',
+      },
+      sources: [{ uri: 'https://www.tagbrand.com/item/MAIN-99999', title: 'REL-54321' }],
+      pageData: {
+        readable: true,
+        title: extracted.title,
+        jsonLd: extracted.jsonLd,
+        mainProductText: extracted.mainProductText,
+      },
+    }) as Record<string, any>;
+    assert.equal(relatedOnly.confirmed, false);
+    assert.equal(relatedOnly.identifier_matched, false);
+
+    const unreadablePage = verifyOfficialCandidateMatch({
+      parsed: {
+        product_page_url: 'https://www.tagbrand.com/item/AB-12345',
+        product_code: 'AB-12345',
+      },
+      tagInfo: {
+        brand: 'TAGBRAND',
+        product_code: 'AB-12345',
+      },
+      sources: [{ uri: 'https://www.tagbrand.com/item/AB-12345', title: 'TAGBRAND AB-12345' }],
+      pageData: { readable: false },
+    }) as Record<string, any>;
+    assert.equal(unreadablePage.confirmed, false);
+    assert.equal(unreadablePage.page_readable, false);
+    assert.equal(unreadablePage.identifier_matched, false);
+
+    const unlabeledText = verifyOfficialCandidateMatch({
+      parsed: {
+        product_page_url: 'https://www.tagbrand.com/item/AB-12345',
+        product_code: 'AB-12345',
+      },
+      tagInfo: {
+        brand: 'TAGBRAND',
+        product_code: 'AB-12345',
+      },
+      sources: [{ uri: 'https://www.tagbrand.com/item/AB-12345', title: 'TAGBRAND AB-12345' }],
+      pageData: {
+        readable: true,
+        mainProductText: 'Pairs nicely with AB-12345 jacket in winter',
+      },
+    }) as Record<string, any>;
+    assert.equal(unlabeledText.confirmed, false);
+
+    const spacedMatch = verifyOfficialCandidateMatch({
+      parsed: {
+        product_page_url: 'https://www.tagbrand.com/item/AB-12345',
+        product_code: 'AB12345',
+      },
+      tagInfo: {
+        brand: 'TAGBRAND',
+        product_code: 'AB-12345',
+      },
+      sources: [{ uri: 'https://www.tagbrand.com/item/AB-12345', title: 'TAGBRAND' }],
+      pageData: {
+        readable: true,
+        mainProductText: 'Style No: AB 12345 XL Cotton',
+      },
+    }) as Record<string, any>;
+    assert.equal(spacedMatch.confirmed, true);
   });
 });
 
@@ -504,7 +713,17 @@ describe('STEP 2 (5): NewAcquisitionWizard barcode clear, hidden link, and stale
     assert.ok(seqGuards.length >= 6, `Expected >= 6 stale-response guards, got ${seqGuards.length}`);
     assert.ok(src.includes('const tagPhotoSeqRef = useRef({ primary: 0, secondary: 0 });'));
     assert.ok(src.includes('const screenshotSeqRef = useRef({ main: 0, back: 0, size: 0, care: 0 });'));
+    assert.ok(src.includes('const [preparingPhotoCount, setPreparingPhotoCount] = useState(0);'));
+    assert.ok(src.includes('const preparingPhoto = preparingPhotoCount > 0;'));
+    assert.ok(src.includes('if (preparingPhoto) return;'));
+    assert.ok(src.includes('disabled={busy || preparingPhoto ||'));
     assert.ok(src.includes('if (!mountedRef.current || screenshotSeqRef.current[key] !== nextSeq) return;'));
+    const tagPhotoStart = src.indexOf('const handleTagPhotoFile = async (slot, file) => {');
+    const tagPhotoBlock = src.slice(tagPhotoStart, src.indexOf('const handleRunOfflineLookup =', tagPhotoStart));
+    assert.ok((tagPhotoBlock.match(/invalidatePendingLookup\(\);/g) || []).length >= 3);
+    const shotPhotoStart = src.indexOf('const handleScreenshotFile = async (slotKey, file) => {');
+    const shotPhotoBlock = src.slice(shotPhotoStart, src.indexOf('const handleRunScreenshotIngest =', shotPhotoStart));
+    assert.ok((shotPhotoBlock.match(/invalidatePendingLookup\(\);/g) || []).length >= 2);
     assert.ok(src.includes('screenshotSeqRef.current[key] += 1;'));
     assert.ok(src.includes('screenshotSeqRef.current.main += 1;'));
     const manualIdx = src.indexOf('data-acq-manual-query="true"');

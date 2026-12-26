@@ -232,4 +232,80 @@ describe('GE4 PATCH enforcement with per-field locked_fields_json', () => {
     assert.equal(changedJson.code, 'OFFICIAL_LOCKED_FIELD');
     assert.deepEqual(changedJson.lockedFields, ['size']);
   });
+
+  it('GE5 (4): checks derived subcategory changes when only category is patched', async () => {
+    // Valid pair (top -> outer with locked subcategory cardigan): keeps locked subcategory.
+    const cardiganRes = await dbRef
+      .prepare(
+        `INSERT INTO garments (
+           closet_owner, name, category, subcategory, color_name, color_hex,
+           size, image_url, fabric, official_locked, locked_fields_json, acquisition_type
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'new_online_url')`
+      )
+      .run(
+        userPersonalCloset,
+        'Locked Subcategory Cardigan',
+        'top',
+        'cardigan',
+        '네이비',
+        '#1F2A44',
+        'M',
+        '/seed/navy-knit.jpg',
+        'Wool',
+        JSON.stringify(['subcategory'])
+      );
+    const cardiganId = Number(cardiganRes.lastInsertRowid);
+
+    const validCategoryPatch = await fetch(`${baseUrl}/garments/${cardiganId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${userToken}`,
+      },
+      body: JSON.stringify({ category: 'outer' }),
+    });
+    assert.equal(validCategoryPatch.status, 200);
+    const validUpdated = ((await validCategoryPatch.json()) as { garment: Record<string, any> })
+      .garment;
+    assert.equal(validUpdated.category, 'outer');
+    assert.equal(validUpdated.subcategory, 'cardigan');
+
+    // Invalid pair (outer -> bottom with locked subcategory coat): rejected with OFFICIAL_LOCKED_FIELD.
+    const coatRes = await dbRef
+      .prepare(
+        `INSERT INTO garments (
+           closet_owner, name, category, subcategory, color_name, color_hex,
+           size, image_url, fabric, official_locked, locked_fields_json, acquisition_type
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'new_online_url')`
+      )
+      .run(
+        userPersonalCloset,
+        'Locked Subcategory Coat',
+        'outer',
+        'coat',
+        '블랙',
+        '#1D1D1F',
+        'L',
+        '/seed/black-blazer.jpg',
+        'Wool',
+        JSON.stringify(['subcategory'])
+      );
+    const coatId = Number(coatRes.lastInsertRowid);
+
+    const invalidCategoryPatch = await fetch(`${baseUrl}/garments/${coatId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${userToken}`,
+      },
+      body: JSON.stringify({ category: 'bottom' }),
+    });
+    assert.equal(invalidCategoryPatch.status, 403);
+    const invalidJson = (await invalidCategoryPatch.json()) as {
+      code?: string;
+      lockedFields?: string[];
+    };
+    assert.equal(invalidJson.code, 'OFFICIAL_LOCKED_FIELD');
+    assert.deepEqual(invalidJson.lockedFields, ['subcategory']);
+  });
 });
