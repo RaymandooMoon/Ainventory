@@ -555,6 +555,11 @@ describe('Photo reference access and wishlist error parity', () => {
       (await dbMod.default
         .prepare('SELECT image_url, picture_released FROM shopping_checks WHERE id = ?')
         .get(check.json.checkId)) as { image_url: string; picture_released: number };
+    // New checks of a stored picture never open it on their own. Older ones were saved without the mark.
+    assert.equal(Number((await saved()).picture_released), 1);
+    await dbMod.default
+      .prepare('UPDATE shopping_checks SET picture_released = 0 WHERE id = ?')
+      .run(check.json.checkId);
     await uploadAccess.releaseDepartedCheckPictures(dbMod.default);
     assert.equal(Number((await saved()).picture_released), 0);
 
@@ -670,6 +675,45 @@ describe('Photo reference access and wishlist error parity', () => {
         .run(memberA.defaultCloset, garment.id)
     );
     assert.equal(leaves.status, 403);
+    assert.equal(await fetchUpload(garment.image_url, memberB.token), 404);
+  });
+
+  it('compares a wishlist garment with a photo, and shows the photo only to its owner', async () => {
+    const key = await shareCloset(memberB, memberA, 'Wishlist check');
+    const wish = await createGarment(memberB.token, memberB.wishlistClosetKey, 'Wished', {
+      image_data: makePngDataUrl(101),
+    });
+    const garment = wish.json.garment as GarmentDto;
+    const historyPhoto = async (token: string, checkId: unknown, closet: string) => {
+      const res = await api('GET', `/shopping/history?closet=${closet}`, token);
+      const rows = res.json.history as Array<{ id: number; image_url: string }>;
+      return rows.find((row) => Number(row.id) === Number(checkId))?.image_url || '';
+    };
+    const check = async (closet: string, token = memberB.token) =>
+      api('POST', '/shopping/analyze', token, {
+        closet_owner: closet,
+        candidate_name: 'Wished',
+        category: 'top',
+        subcategory: 'shirt',
+        image_url: garment.image_url,
+        save_history: true,
+      });
+
+    const own = await check(memberB.defaultCloset);
+    const shared = await check(key);
+    assert.equal(own.status, 200);
+    assert.equal(shared.status, 200);
+    assert.equal(await historyPhoto(memberB.token, own.json.checkId, memberB.defaultCloset), garment.image_url);
+    assert.equal(await historyPhoto(memberB.token, shared.json.checkId, key), garment.image_url);
+
+    // The other member sees the check without the wishlist photo and can't use its address.
+    assert.match(await historyPhoto(memberA.token, shared.json.checkId, key), /^\/seed\//);
+    assert.equal(await fetchUpload(garment.image_url, memberA.token), 404);
+    assert.equal((await check(key, memberA.token)).status, 403);
+
+    // The photo goes with the garment, also when it is deleted while the closet stays shared.
+    assert.equal((await api('DELETE', `/garments/${garment.id}`, memberB.token)).status, 200);
+    assert.match(await historyPhoto(memberB.token, shared.json.checkId, key), /^\/seed\//);
     assert.equal(await fetchUpload(garment.image_url, memberB.token), 404);
   });
 

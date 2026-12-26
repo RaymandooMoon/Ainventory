@@ -1,9 +1,10 @@
 import { Component, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { tx } from '../../utils/i18n.ts';
-import type {
-  GachaRollOutcome,
-  GuaranteedPrismTier,
+import {
+  SYNTHESIS_STACK_REQUIRED,
+  type GachaRollOutcome,
+  type GuaranteedPrismTier,
 } from '../../utils/stageBackgroundCatalog.ts';
 
 const OVERLAY_STYLE: CSSProperties = {
@@ -97,6 +98,32 @@ export interface GachaPortalFallbackProps {
   onKeepInVault: () => void;
 }
 
+function formatFallbackOutcomeMeta(
+  entry: GachaRollOutcome,
+  lang: string,
+  compact = false
+): string {
+  if (entry.craftedPrismTier !== null) {
+    return compact
+      ? tx(
+          lang,
+          `${SYNTHESIS_STACK_REQUIRED}/${SYNTHESIS_STACK_REQUIRED} · ${entry.craftedPrismTier} 프리즘 생성`,
+          `${SYNTHESIS_STACK_REQUIRED}/${SYNTHESIS_STACK_REQUIRED} · ${entry.craftedPrismTier} Prism`
+        )
+      : tx(
+          lang,
+          `${SYNTHESIS_STACK_REQUIRED}/${SYNTHESIS_STACK_REQUIRED} · ${entry.craftedPrismTier}등급 프리즘 생성`,
+          `${SYNTHESIS_STACK_REQUIRED}/${SYNTHESIS_STACK_REQUIRED} · ${entry.craftedPrismTier}-Tier Prism Crafted`
+        );
+  }
+  if (entry.isNewUnlock) {
+    return compact ? tx(lang, '신규', 'New') : tx(lang, '신규 획득', 'New');
+  }
+  return compact
+    ? tx(lang, `${entry.newStackCount}개`, `×${entry.newStackCount}`)
+    : tx(lang, `중복 ${entry.newStackCount}개`, `${entry.newStackCount} owned`);
+}
+
 function summarizeCraftedPrisms(
   summary: Record<GuaranteedPrismTier, number> | null | undefined,
   lang: string
@@ -159,10 +186,7 @@ export function GachaPortalFallbackCard({
           }}
         >
           <div style={{ fontSize: '12px', opacity: 0.72, marginBottom: '4px' }}>
-            {bg.tier} ·{' '}
-            {outcome.isNewUnlock
-              ? tx(lang, '신규 획득', 'New')
-              : tx(lang, `중복 ${outcome.newStackCount}개`, `${outcome.newStackCount} owned`)}
+            {bg.tier} · {formatFallbackOutcomeMeta(outcome, lang)}
           </div>
           <strong style={{ fontSize: '16px' }}>{bgTitle}</strong>
           {prismLine ? (
@@ -194,9 +218,7 @@ export function GachaPortalFallbackCard({
                     {lang === 'ko' ? item.background.nameKo : item.background.nameEn}
                   </span>
                   <span style={{ opacity: 0.72 }}>
-                    {item.isNewUnlock
-                      ? tx(lang, '신규', 'New')
-                      : tx(lang, `${item.newStackCount}개`, `×${item.newStackCount}`)}
+                    {formatFallbackOutcomeMeta(item, lang, true)}
                   </span>
                 </li>
               ))}

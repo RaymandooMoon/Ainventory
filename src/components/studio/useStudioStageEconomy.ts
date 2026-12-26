@@ -58,10 +58,20 @@ export interface StageLightingPatch {
   readonly lightingIntensity?: number;
 }
 
-export interface StoreSingleDrawResult extends GachaRollOutcome {
+export type EconomyTxStatus = 'local' | 'accepted' | 'refused' | 'unreachable';
+
+export interface StoreDrawErrorFields {
+  readonly txStatus?: EconomyTxStatus;
+  readonly errorCode?: string;
+  readonly errorMessage?: string;
+}
+
+export interface StoreSingleDrawResult extends GachaRollOutcome, StoreDrawErrorFields {
   readonly drawnItem: StageBackgroundItem;
   readonly isDuplicate: boolean;
 }
+
+export interface StoreMultiDrawResult extends MultiGachaRollOutcome, StoreDrawErrorFields {}
 
 export interface UseStudioStageEconomyOptions {
   readonly user: StudioEconomyUserLike | null | undefined;
@@ -81,6 +91,7 @@ export interface UseStudioStageEconomyResult {
   readonly defaultLightingIntensity: number;
   readonly bgPickerOpen: boolean;
   readonly storeOpen: boolean;
+  readonly economyTxPending: boolean;
   readonly handleOpenBackgroundPicker: () => void;
   readonly handleCloseBgPicker: () => void;
   readonly handleOpenStoreFromHeader: () => void;
@@ -88,12 +99,14 @@ export interface UseStudioStageEconomyResult {
   readonly handleCloseStore: () => void;
   readonly handleSelectStageBackground: (bgId: string) => void;
   readonly handleUpdateStageLighting: (patch: StageLightingPatch) => void;
-  readonly handlePerformStoreDraw: () => StoreSingleDrawResult;
-  readonly handlePerformStoreMultiDraw: () => MultiGachaRollOutcome;
-  readonly handleConsumeGuaranteedPrism: (prismTier: GuaranteedPrismTier) => StoreSingleDrawResult;
+  readonly handlePerformStoreDraw: () => StoreSingleDrawResult | Promise<StoreSingleDrawResult | null> | null;
+  readonly handlePerformStoreMultiDraw: () => StoreMultiDrawResult | Promise<StoreMultiDrawResult | null> | null;
+  readonly handleConsumeGuaranteedPrism: (prismTier: GuaranteedPrismTier) => StoreSingleDrawResult | Promise<StoreSingleDrawResult | null> | null;
 }
 
 interface EconomyCloudResponse {
+  readonly ok?: boolean;
+  readonly code?: string;
   readonly state?: CloudEconomyRemoteState | null;
   readonly economy?: CloudEconomyRemoteState | null;
 }
@@ -106,6 +119,21 @@ interface EconomyTxPayloadSpec {
   readonly prismTier?: GuaranteedPrismTier;
 }
 
+export interface EconomyTxExecutionDeps {
+  readonly requestTx: (body: string) => Promise<EconomyCloudResponse | null>;
+  readonly loadState: () => StageEconomyState;
+  readonly saveState: (state: StageEconomyState) => StageEconomyState;
+  readonly setEconomyState: Dispatch<SetStateAction<StageEconomyState>>;
+  readonly latestVersionRef: MutableRefObject<number>;
+  readonly queueEpochRef: MutableRefObject<number>;
+  readonly enqueuedEpoch: number;
+  readonly lang: string;
+  readonly showToast?: (message: string) => void;
+}
+export type EconomyTxExecutionResult =
+  | { readonly ok: true; readonly txStatus: 'accepted'; readonly state: StageEconomyState; readonly errorCode?: undefined; readonly errorMessage?: undefined }
+  | { readonly ok: false; readonly txStatus: 'refused' | 'unreachable'; readonly state: StageEconomyState; readonly errorCode?: string; readonly errorMessage?: string };
+
 interface HydrateMemberEconomyParams {
   readonly isCancelled: () => boolean;
   readonly hydratedRef: MutableRefObject<boolean>;
@@ -115,6 +143,7 @@ interface HydrateMemberEconomyParams {
 
 interface EquipActionParams {
   readonly isDemoShowcaseAccount: boolean;
+  readonly economyState: StageEconomyState;
   readonly lang: string;
   readonly showToast?: (message: string) => void;
   readonly setEconomyState: Dispatch<SetStateAction<StageEconomyState>>;
@@ -191,6 +220,14 @@ export function applyDemoStageLightingPatch(
   };
 }
 
+export function didStageBackgroundEquipChange(
+  prevState: StageEconomyState,
+  nextState: StageEconomyState,
+  bgId: string
+): boolean {
+  return nextState.equippedBackgroundId === bgId && prevState.equippedBackgroundId !== bgId;
+}
+
 export function formatStageEquippedToast(bgId: string, lang: string): string {
   const item = getStageBackgroundById(bgId);
   return tx(
@@ -198,6 +235,12 @@ export function formatStageEquippedToast(bgId: string, lang: string): string {
     `${item.tier}등급 '${item.nameKo}' 배경 적용됨`,
     `Equipped ${item.tier} · ${item.nameEn}`
   );
+}
+
+export function formatEconomyTxErrorMessage(txStatus: 'refused' | 'unreachable', lang: string): string {
+  return txStatus === 'unreachable'
+    ? tx(lang, '서버에 연결하지 못해 결과를 확인하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.', 'Could not reach the server to confirm this result. Please check your connection and try again.')
+    : tx(lang, '서버가 요청을 받아들이지 않아 아무것도 쓰지 않았어요. 최신 상태로 되돌렸어요.', 'The server did not accept this request, so nothing was used. Your state has been restored to the server state.');
 }
 
 export function toStoreSingleDrawResult(outcome: GachaRollOutcome): StoreSingleDrawResult {
@@ -208,19 +251,71 @@ export function toStoreSingleDrawResult(outcome: GachaRollOutcome): StoreSingleD
   };
 }
 
+function isUnreachableEconomyError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return true;
+  const c = err as { status?: number; isBackendUnavailable?: boolean; isTimeout?: boolean };
+  return !c.status || Boolean(c.isBackendUnavailable) || Boolean(c.isTimeout);
+}
+
+type EconomyStorageIO = { readonly loadState: () => StageEconomyState; readonly saveState: (state: StageEconomyState) => StageEconomyState };
+const DEFAULT_ECONOMY_STORAGE: EconomyStorageIO = { loadState: loadStoredEconomyState, saveState: saveStoredEconomyState };
+
 function adoptAuthoritativeServerEconomy(
   remote: CloudEconomyRemoteState | null | undefined,
   latestVersionRef: MutableRefObject<number>,
   setEconomyState: Dispatch<SetStateAction<StageEconomyState>>,
-  isCancelled: () => boolean = () => false
-): void {
-  if (!remote || isCancelled()) return;
-  const reconciled = mergeRemoteEconomyState(loadStoredEconomyState(), remote);
-  const saved = saveStoredEconomyState(reconciled);
-  if (typeof saved.version === 'number') {
-    latestVersionRef.current = saved.version;
-  }
+  isCancelled: () => boolean = () => false,
+  storage: EconomyStorageIO = DEFAULT_ECONOMY_STORAGE
+): StageEconomyState {
+  const fallback = storage.loadState();
+  if (!remote || isCancelled()) return fallback;
+  const saved = storage.saveState(mergeRemoteEconomyState(fallback, remote));
+  if (typeof saved.version === 'number') latestVersionRef.current = saved.version;
   if (!isCancelled()) setEconomyState(saved);
+  return saved;
+}
+
+function restoreEconomySnapshot(snapshot: StageEconomyState, saveState: (s: StageEconomyState) => StageEconomyState, setEconomyState: Dispatch<SetStateAction<StageEconomyState>>): StageEconomyState {
+  const rolledBack = saveState(snapshot);
+  setEconomyState(rolledBack);
+  return rolledBack;
+}
+
+function failEconomyTx(deps: EconomyTxExecutionDeps, txStatus: 'refused' | 'unreachable', state: StageEconomyState, errorCode?: string, notify = true): EconomyTxExecutionResult {
+  const errorMessage = formatEconomyTxErrorMessage(txStatus, deps.lang);
+  if (notify) deps.showToast?.(errorMessage);
+  return { ok: false, txStatus, state, ...(errorCode ? { errorCode } : {}), errorMessage };
+}
+
+function revertEconomyTx(deps: EconomyTxExecutionDeps, prevSnapshot: StageEconomyState, authoritative: CloudEconomyRemoteState | null | undefined): StageEconomyState {
+  return authoritative
+    ? adoptAuthoritativeServerEconomy(authoritative, deps.latestVersionRef, deps.setEconomyState, () => false, { loadState: deps.loadState, saveState: deps.saveState })
+    : restoreEconomySnapshot(prevSnapshot, deps.saveState, deps.setEconomyState);
+}
+
+export async function executeMemberEconomyTx(nextEconomy: StageEconomyState, txSpec: EconomyTxPayloadSpec, deps: EconomyTxExecutionDeps): Promise<EconomyTxExecutionResult> {
+  const prevSnapshot = deps.loadState();
+  if (deps.queueEpochRef.current !== deps.enqueuedEpoch) return failEconomyTx(deps, 'refused', prevSnapshot, 'ECONOMY_QUEUE_CANCELLED', false);
+  const txId = createEconomyTxId(txSpec.txType);
+  try {
+    const res = await deps.requestTx(JSON.stringify({ txId, ...txSpec, baseVersion: deps.latestVersionRef.current, ownedBackgroundIds: nextEconomy.unlockedIds, ownedCounts: nextEconomy.ownedCounts, guaranteedPrisms: nextEconomy.guaranteedPrisms }));
+    if (deps.queueEpochRef.current !== deps.enqueuedEpoch) return failEconomyTx(deps, 'refused', deps.loadState(), 'ECONOMY_QUEUE_CANCELLED', false);
+    const authoritative = res?.state || res?.economy;
+    // Only an explicit yes with the server's own state counts as accepted.
+    if (res?.ok !== true || !authoritative) {
+      deps.queueEpochRef.current += 1;
+      return failEconomyTx(deps, res?.ok === false ? 'refused' : 'unreachable', revertEconomyTx(deps, prevSnapshot, authoritative), res?.code ? String(res.code) : undefined);
+    }
+    const saved = adoptAuthoritativeServerEconomy(authoritative, deps.latestVersionRef, deps.setEconomyState, () => false, { loadState: deps.loadState, saveState: deps.saveState });
+    return { ok: true, txStatus: 'accepted', state: saved };
+  } catch (err) {
+    if (deps.queueEpochRef.current !== deps.enqueuedEpoch) return failEconomyTx(deps, 'refused', deps.loadState(), 'ECONOMY_QUEUE_CANCELLED', false);
+    deps.queueEpochRef.current += 1;
+    const conflict = err as { status?: number; data?: EconomyCloudResponse };
+    const unreachable = isUnreachableEconomyError(err);
+    const authoritative = !unreachable ? conflict?.data?.state || conflict?.data?.economy : undefined;
+    return failEconomyTx(deps, unreachable ? 'unreachable' : 'refused', revertEconomyTx(deps, prevSnapshot, authoritative), conflict?.data?.code ? String(conflict.data.code) : undefined);
+  }
 }
 
 async function hydrateMemberEconomyFromCloud({
@@ -303,6 +398,16 @@ function useEconomyCloudSync(
   const latestVersionRef = useRef(economyStateVersion ?? 0);
   const queueEpochRef = useRef(0);
   const economyPutQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const txInFlightRef = useRef(false);
+  const txRunIdRef = useRef(0);
+  const [txPending, setTxPending] = useState(false);
+
+  const accountKey = `${isMemberEconomyAccount}:${String(userId ?? '')}`;
+  const [trackedAccountKey, setTrackedAccountKey] = useState(accountKey);
+  if (trackedAccountKey !== accountKey) {
+    setTrackedAccountKey(accountKey);
+    setTxPending(false);
+  }
 
   useEffect(() => {
     if (typeof economyStateVersion === 'number' && economyStateVersion > latestVersionRef.current) {
@@ -313,6 +418,8 @@ function useEconomyCloudSync(
   useEffect(() => {
     economyCloudHydratedRef.current = false;
     queueEpochRef.current += 1;
+    txRunIdRef.current += 1;
+    txInFlightRef.current = false;
     if (!isMemberEconomyAccount) return undefined;
     let cancelled = false;
     economyPutQueueRef.current = economyPutQueueRef.current
@@ -327,83 +434,110 @@ function useEconomyCloudSync(
       .catch(() => {});
     return () => {
       cancelled = true;
+      // A late answer must not write to the device after leaving the studio or changing the account.
+      queueEpochRef.current += 1;
     };
   }, [isMemberEconomyAccount, userId, setEconomyState]);
 
-  const persistStudioEconomyChange = useCallback(
-    (nextEconomy: StageEconomyState, txSpec?: EconomyTxPayloadSpec): StageEconomyState => {
-      const prevSnapshot = loadStoredEconomyState();
+  const saveLocalEconomyChange = useCallback(
+    (nextEconomy: StageEconomyState): StageEconomyState => {
       const saved = saveStoredEconomyState(nextEconomy);
       setEconomyState(saved);
-      if (isMemberEconomyAccount && txSpec) {
-        const txId = createEconomyTxId(txSpec.txType);
-        const enqueuedEpoch = queueEpochRef.current;
-        economyPutQueueRef.current = economyPutQueueRef.current
-          .then(async () => {
-            if (queueEpochRef.current !== enqueuedEpoch) return;
-            try {
-              const res = (await apiFetch('/user/economy/tx', {
-                method: 'POST',
-                body: JSON.stringify({
-                  txId,
-                  ...txSpec,
-                  baseVersion: latestVersionRef.current,
-                  ownedBackgroundIds: saved.unlockedIds,
-                  ownedCounts: saved.ownedCounts,
-                  guaranteedPrisms: saved.guaranteedPrisms,
-                }),
-              })) as EconomyCloudResponse | null;
-              if (queueEpochRef.current !== enqueuedEpoch) return;
-              adoptAuthoritativeServerEconomy(
-                res?.state || res?.economy,
-                latestVersionRef,
-                setEconomyState
-              );
-            } catch (err) {
-              if (queueEpochRef.current !== enqueuedEpoch) return;
-              queueEpochRef.current += 1;
-              const conflict = err as { status?: number; data?: EconomyCloudResponse };
-              const authoritative = conflict?.data?.state || conflict?.data?.economy;
-              if (conflict?.status === 409 && authoritative) {
-                adoptAuthoritativeServerEconomy(authoritative, latestVersionRef, setEconomyState);
-                return;
-              }
-              const rolledBack = saveStoredEconomyState(prevSnapshot);
-              setEconomyState(rolledBack);
-              showToast?.(
-                tx(
-                  lang,
-                  '네트워크 연결 후 다시 시도해 주세요.',
-                  'Please reconnect and try again.'
-                )
-              );
-            }
-          })
-          .catch(() => {});
-      }
       return saved;
     },
-    [isMemberEconomyAccount, lang, showToast, setEconomyState]
+    [setEconomyState]
   );
 
-  return { persistStudioEconomyChange };
+  const commitMemberEconomyTx = useCallback(
+    <TOutcome extends { ok: boolean; nextState: StageEconomyState }>(
+      computeOutcome: (baseState: StageEconomyState) => {
+        outcome: TOutcome;
+        txSpec?: EconomyTxPayloadSpec;
+      }
+    ): Promise<EconomyTxExecutionResult & { outcome: TOutcome }> | null => {
+      if (txInFlightRef.current) return null;
+      const myRunId = txRunIdRef.current + 1;
+      txRunIdRef.current = myRunId;
+      txInFlightRef.current = true;
+      setTxPending(true);
+      const enqueuedEpoch = queueEpochRef.current;
+
+      const job = economyPutQueueRef.current.then(async () => {
+        const baseState = loadStoredEconomyState();
+        const { outcome, txSpec } = computeOutcome(baseState);
+        if (!outcome.ok || !txSpec) {
+          const errorMessage = formatEconomyTxErrorMessage('refused', lang);
+          showToast?.(errorMessage);
+          return {
+            ok: false as const,
+            txStatus: 'refused' as const,
+            state: baseState,
+            outcome,
+            errorMessage,
+          };
+        }
+        const txResult = await executeMemberEconomyTx(outcome.nextState, txSpec, {
+          requestTx: (body) =>
+            apiFetch('/user/economy/tx', {
+              method: 'POST',
+              body,
+            }) as Promise<EconomyCloudResponse | null>,
+          loadState: loadStoredEconomyState,
+          saveState: saveStoredEconomyState,
+          setEconomyState,
+          latestVersionRef,
+          queueEpochRef,
+          enqueuedEpoch,
+          lang,
+          showToast,
+        });
+        return { ...txResult, outcome };
+      });
+
+      economyPutQueueRef.current = job.catch(() => {});
+      return job.finally(() => {
+        if (txRunIdRef.current === myRunId) {
+          txInFlightRef.current = false;
+          setTxPending(false);
+        }
+      });
+    },
+    [lang, showToast, setEconomyState]
+  );
+
+  return { txPending, saveLocalEconomyChange, commitMemberEconomyTx };
 }
 
 function useStudioStageEquipActions({
   isDemoShowcaseAccount,
+  economyState,
   lang,
   showToast,
   setEconomyState,
 }: EquipActionParams) {
+  const economyStateRef = useRef(economyState);
+  useEffect(() => {
+    economyStateRef.current = economyState;
+  }, [economyState]);
+
   const handleSelectStageBackground = useCallback(
     (bgId: string) => {
       if (isDemoShowcaseAccount) {
-        setEconomyState((prev) => applyDemoStageBackgroundEquip(prev, bgId));
-      } else {
-        const next = equipStageBackground(bgId);
-        setEconomyState(next);
+        const prev = economyStateRef.current;
+        const next = applyDemoStageBackgroundEquip(prev, bgId);
+        if (didStageBackgroundEquipChange(prev, next, bgId)) {
+          economyStateRef.current = next;
+          setEconomyState(next);
+          showToast?.(formatStageEquippedToast(bgId, lang));
+        }
+        return;
       }
-      showToast?.(formatStageEquippedToast(bgId, lang));
+      const prev = loadStoredEconomyState();
+      const next = equipStageBackground(bgId);
+      setEconomyState(next);
+      if (didStageBackgroundEquipChange(prev, next, bgId)) {
+        showToast?.(formatStageEquippedToast(bgId, lang));
+      }
     },
     [isDemoShowcaseAccount, lang, showToast, setEconomyState]
   );
@@ -423,56 +557,69 @@ function useStudioStageEquipActions({
   return { handleSelectStageBackground, handleUpdateStageLighting };
 }
 
+function toFailedSingleResult(outcome: GachaRollOutcome, state: StageEconomyState, txStatus: 'refused' | 'unreachable', errorCode?: string, errorMessage?: string): StoreSingleDrawResult {
+  return { ...toStoreSingleDrawResult({ ...outcome, ok: false, nextState: state }), txStatus, ...(errorCode ? { errorCode } : {}), ...(errorMessage ? { errorMessage } : {}) };
+}
+
+function toFailedMultiResult(outcome: MultiGachaRollOutcome, state: StageEconomyState, txStatus: 'refused' | 'unreachable', errorCode?: string, errorMessage?: string): StoreMultiDrawResult {
+  return { ...outcome, ok: false, results: [], highlightOutcome: null, craftedPrismsSummary: { B: 0, A: 0, S: 0 }, newUnlockCount: 0, nextState: state, txStatus, ...(errorCode ? { errorCode } : {}), ...(errorMessage ? { errorMessage } : {}) };
+}
+
+type CommitMemberEconomyTxFn = <TOutcome extends { ok: boolean; nextState: StageEconomyState }>(
+  computeOutcome: (baseState: StageEconomyState) => { outcome: TOutcome; txSpec?: EconomyTxPayloadSpec }
+) => Promise<EconomyTxExecutionResult & { outcome: TOutcome }> | null;
+
 function useStudioEconomyGachaActions(
   economyState: StageEconomyState,
-  persistStudioEconomyChange: (
-    nextEconomy: StageEconomyState,
-    txSpec?: EconomyTxPayloadSpec
-  ) => StageEconomyState
+  isMemberEconomyAccount: boolean,
+  saveLocalEconomyChange: (nextEconomy: StageEconomyState) => StageEconomyState,
+  commitMemberEconomyTx: CommitMemberEconomyTxFn
 ) {
-  const handlePerformStoreDraw = useCallback((): StoreSingleDrawResult => {
-    const todayKey = getLocalDateKey();
-    const outcome = rollBackgroundGacha(economyState, todayKey);
-    if (outcome.ok) {
-      persistStudioEconomyChange(outcome.nextState, {
-        txType: 'gacha_draw',
-        usedFreeDraw: outcome.usedFreeDraw,
-        eventDate: todayKey,
-      });
-    }
-    return toStoreSingleDrawResult(outcome);
-  }, [economyState, persistStudioEconomyChange]);
-
-  const handlePerformStoreMultiDraw = useCallback((): MultiGachaRollOutcome => {
-    const outcome = rollBackgroundGachaMulti(economyState, STORE_MULTI_DRAW_COUNT);
-    if (outcome.ok) {
-      persistStudioEconomyChange(outcome.nextState, {
-        txType: 'gacha_multi_draw',
-        drawCount: outcome.count,
-      });
-    }
-    return outcome;
-  }, [economyState, persistStudioEconomyChange]);
-
-  const handleConsumeGuaranteedPrism = useCallback(
-    (prismTier: GuaranteedPrismTier): StoreSingleDrawResult => {
-      const outcome = consumeGuaranteedPrism(economyState, prismTier);
-      if (outcome.ok) {
-        persistStudioEconomyChange(outcome.nextState, {
-          txType: 'prism_draw',
-          prismTier,
-        });
+  const runGachaAction = useCallback(
+    <TOutcome extends { ok: boolean; nextState: StageEconomyState }, TResult>(
+      roll: (base: StageEconomyState) => { outcome: TOutcome; txSpec?: EconomyTxPayloadSpec },
+      toOk: (outcome: TOutcome, state: StageEconomyState, txStatus: 'local' | 'accepted') => TResult,
+      toRaw: (outcome: TOutcome) => TResult,
+      toFail: (outcome: TOutcome, state: StageEconomyState, txStatus: 'refused' | 'unreachable', errorCode?: string, errorMessage?: string) => TResult
+    ): TResult | Promise<TResult | null> | null => {
+      if (!isMemberEconomyAccount) {
+        const { outcome } = roll(economyState);
+        return outcome.ok ? toOk(outcome, saveLocalEconomyChange(outcome.nextState), 'local') : toRaw(outcome);
       }
-      return toStoreSingleDrawResult(outcome);
+      const pending = commitMemberEconomyTx(roll);
+      return pending
+        ? pending.then((r) =>
+            r.txStatus === 'accepted'
+              ? toOk(r.outcome, r.state, 'accepted')
+              : toFail(r.outcome, r.state, r.txStatus, r.errorCode, r.errorMessage)
+          )
+        : null;
     },
-    [economyState, persistStudioEconomyChange]
+    [economyState, isMemberEconomyAccount, saveLocalEconomyChange, commitMemberEconomyTx]
   );
 
-  return {
-    handlePerformStoreDraw,
-    handlePerformStoreMultiDraw,
-    handleConsumeGuaranteedPrism,
-  };
+  const mapSingleOk = (o: GachaRollOutcome, s: StageEconomyState, txStatus: 'local' | 'accepted'): StoreSingleDrawResult => ({ ...toStoreSingleDrawResult({ ...o, nextState: s }), txStatus });
+  const handlePerformStoreDraw = useCallback(() => {
+    const todayKey = getLocalDateKey();
+    return runGachaAction((base) => {
+      const outcome = rollBackgroundGacha(base, todayKey);
+      return { outcome, txSpec: outcome.ok ? { txType: 'gacha_draw', usedFreeDraw: outcome.usedFreeDraw, eventDate: todayKey } : undefined };
+    }, mapSingleOk, toStoreSingleDrawResult, toFailedSingleResult);
+  }, [runGachaAction]);
+  const handlePerformStoreMultiDraw = useCallback(() =>
+    runGachaAction((base) => {
+      const outcome = rollBackgroundGachaMulti(base, STORE_MULTI_DRAW_COUNT);
+      return { outcome, txSpec: outcome.ok ? { txType: 'gacha_multi_draw', drawCount: outcome.count } : undefined };
+    }, (o, s, txStatus): StoreMultiDrawResult => ({ ...o, nextState: s, txStatus }), (o): StoreMultiDrawResult => o, toFailedMultiResult),
+  [runGachaAction]);
+  const handleConsumeGuaranteedPrism = useCallback((prismTier: GuaranteedPrismTier) =>
+    runGachaAction((base) => {
+      const outcome = consumeGuaranteedPrism(base, prismTier);
+      return { outcome, txSpec: outcome.ok ? { txType: 'prism_draw', prismTier } : undefined };
+    }, mapSingleOk, toStoreSingleDrawResult, toFailedSingleResult),
+  [runGachaAction]);
+
+  return { handlePerformStoreDraw, handlePerformStoreMultiDraw, handleConsumeGuaranteedPrism };
 }
 
 function useStudioStageModalControls(
@@ -527,7 +674,7 @@ export function useStudioStageEconomy({
 }: UseStudioStageEconomyOptions): UseStudioStageEconomyResult {
   const { economyState, setEconomyState } = useEconomyStorageAndDemoSync(isDemoShowcaseAccount);
   const isMemberEconomyAccount = isMemberEconomySyncEligible(user, isDemoShowcaseAccount);
-  const { persistStudioEconomyChange } = useEconomyCloudSync(
+  const { txPending, saveLocalEconomyChange, commitMemberEconomyTx } = useEconomyCloudSync(
     isMemberEconomyAccount,
     user?.id,
     economyState.version,
@@ -537,11 +684,17 @@ export function useStudioStageEconomy({
   );
   const equipActions = useStudioStageEquipActions({
     isDemoShowcaseAccount,
+    economyState,
     lang,
     showToast,
     setEconomyState,
   });
-  const gachaActions = useStudioEconomyGachaActions(economyState, persistStudioEconomyChange);
+  const gachaActions = useStudioEconomyGachaActions(
+    economyState,
+    isMemberEconomyAccount,
+    saveLocalEconomyChange,
+    commitMemberEconomyTx
+  );
   const modalControls = useStudioStageModalControls(user, onRequestPremiumFeature);
 
   const freeDailyDrawAvailable = hasFreeDailyDrawRemaining(economyState, getLocalDateKey());
@@ -561,6 +714,7 @@ export function useStudioStageEconomy({
       onboardingStatus: user?.onboarding?.status,
     }),
     defaultLightingIntensity: resolveStudioDefaultLightingIntensity(isDemoShowcaseAccount),
+    economyTxPending: txPending,
     ...modalControls,
     ...equipActions,
     ...gachaActions,

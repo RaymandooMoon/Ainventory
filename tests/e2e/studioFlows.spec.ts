@@ -100,7 +100,7 @@ for (const pending of ['POST', 'PATCH']) {
 }
 
 for (const switchAccount of [false, true]) {
-  test('failed draw rolls back only for the original account, switch=' + switchAccount, async ({ page }) => {
+  test('refused draw changes nothing and tells only the original account, switch=' + switchAccount, async ({ page }) => {
     let hydrations = 0;
     await page.route('**/user/economy', route => {
       hydrations++;
@@ -111,16 +111,17 @@ for (const switchAccount of [false, true]) {
     await mount(page, 'economy');
     await page.getByText('Draw').click();
     await expect.poll(() => Boolean(transaction)).toBe(true);
-    await expect(page.locator('output')).toHaveText('1-used');
+    // The result counts only after the server accepted it.
+    await expect(page.locator('output')).toHaveText('1-free');
     if (switchAccount) await page.getByText('Switch account').click();
     await transaction!.fulfill({ status: 400, json: {} });
     if (switchAccount) {
       await expect.poll(() => hydrations).toBe(2);
-      await expect(page.locator('output')).toHaveText('2-used');
+      await expect(page.locator('output')).toHaveText('2-free');
       await expect(page).toHaveTitle('');
     } else {
       await expect(page.locator('output')).toHaveText('1-free');
-      await expect(page).toHaveTitle(/reconnect/);
+      await expect(page).toHaveTitle(/nothing was used/);
     }
   });
 }
