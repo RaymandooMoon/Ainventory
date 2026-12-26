@@ -11,13 +11,13 @@ process.env.AINVENTORY_DB_PATH = isolatedDbPath;
 process.env.NODE_ENV = 'test';
 process.env.ALLOW_DEV_OTP_PREVIEW = 'true';
 
-const [{ default: express }, { createApiRouter }, dbMod, closetServiceMod, uploadAccessMod] =
+const [{ default: express }, { createApiRouter }, dbMod, uploadAccessMod, lifeEventMod] =
   await Promise.all([
     import('express'),
     import('../../server/api.js'),
     import('../../server/db.js'),
-    import('../../server/closetService.js'),
     import('../../server/uploadAccess.js'),
+    import('../../server/garmentLifeEventService.js'),
   ]);
 
 const TINY_PNG_DATA_URL =
@@ -36,15 +36,22 @@ describe('Last member leaving a shared closet', () => {
   let baseUrl = '';
   let server: ReturnType<ReturnType<typeof express>['listen']> | null = null;
   const dispatchedEmails: Array<Record<string, unknown>> = [];
+  let registeredUsers = 0;
 
   async function registerEmailUser(
     email: string,
     displayName: string,
     password = 'Password123!'
   ): Promise<TestUser> {
+    // Each member registers from an address of their own, so the sign-up limit per address stays out.
+    registeredUsers += 1;
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-Forwarded-For': `203.0.113.${registeredUsers}`,
+    };
     const otpRes = await fetch(`${baseUrl}/api/auth/send-verification`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ email }),
     });
     assert.equal(otpRes.status, 200);
@@ -54,7 +61,7 @@ describe('Last member leaving a shared closet', () => {
 
     const regRes = await fetch(`${baseUrl}/api/auth/register-email`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         email,
         code,
@@ -115,6 +122,7 @@ describe('Last member leaving a shared closet', () => {
   before(async () => {
     const app = express();
     app.disable('x-powered-by');
+    app.set('trust proxy', true);
     app.use(
       '/api',
       createApiRouter({
@@ -526,7 +534,7 @@ describe('Last member leaving a shared closet', () => {
     );
   });
 
-  it('keeps no-default-closet leave safe and preserves account-deletion purge of emptied shared closets', async () => {
+  it('keeps the closet as personal when the last member has no private default closet, and preserves account-deletion purge', async () => {
     const db = dbMod.default;
     const former = await registerEmailUser('nodef_former@example.com', '이전멤버');
     const noDef = await registerEmailUser('nodef_last@example.com', '기본없음');
@@ -537,22 +545,124 @@ describe('Last member leaving a shared closet', () => {
       ownership_scope: 'shared',
     });
     const formerItemId = Number((formerItem.body.garment as Record<string, unknown>).id);
+    const formerImageUrl = String((formerItem.body.garment as Record<string, unknown>).image_url);
+    await db
+      .prepare(
+        `INSERT INTO garment_life_events (id, garment_id, closet_owner, kind, event_date, method, note, cost, created_by_user_id)
+         VALUES ('ev_nodef_former', ?, ?, 'wash', '2026-12-20', 'dry_clean', '타인 메모', 13000, ?),
+                ('ev_nodef_null', ?, ?, 'wash', '2026-12-21', 'home', '작성자 없음 메모', 5000, NULL),
+                ('ev_nodef_owner', ?, ?, 'wash', '2026-12-22', 'hand', '본인 메모', 3000, ?)`
+      )
+      .run(formerItemId, sharedKey, former.id, formerItemId, sharedKey, formerItemId, sharedKey, noDef.id);
+    await db
+      .prepare("INSERT INTO outfits (closet_owner, title, item_ids) VALUES (?, '유지 코디', ?)")
+      .run(sharedKey, JSON.stringify([formerItemId]));
+    await db
+      .prepare("INSERT INTO wear_logs (closet_owner, worn_date, item_ids, status) VALUES (?, '2026-12-21', ?, 'worn')")
+      .run(sharedKey, JSON.stringify([formerItemId]));
+    await db
+      .prepare(
+        "INSERT INTO packing_lists (closet_owner, title, destination, start_date, end_date, climate, items_json) VALUES (?, '유지 패킹', '강릉', '2026-12-29', '2026-12-31', 'cold', '[]')"
+      )
+      .run(sharedKey);
+    const pendingInvRes = await fetch(`${baseUrl}/api/closets/invitations`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${noDef.token}`,
+      },
+      body: JSON.stringify({ closetKey: sharedKey, mode: 'invite', channel: 'link' }),
+    });
+    assert.equal(pendingInvRes.status, 201);
+    const pendingInviteToken = String(
+      ((await pendingInvRes.json()) as { inviteUrl: string }).inviteUrl
+    ).split('/invite/')[1];
+
     await leaveCloset(former.token, sharedKey);
 
-    const noDefRow = (await db.prepare('SELECT * FROM users WHERE id = ?').get(noDef.id)) as Record<
-      string,
-      unknown
-    >;
-    const noDefRes = await closetServiceMod.leaveSharedCloset(
-      db,
-      { ...noDefRow, default_closet: '' },
-      sharedKey
-    );
-    assert.deepEqual(noDefRes, { ok: true, reclaimedCount: 0, movedOthersCount: 0 });
+    // Re-seed former's note/cost to confirm keeping the closet still strips non-owner notes and costs.
+    await db
+      .prepare("UPDATE garment_life_events SET note = '타인 메모 재확인', cost = 13000 WHERE id = 'ev_nodef_former'")
+      .run();
+
+    // Remove the member's personal default closet so no other private destination exists.
+    await db.prepare('DELETE FROM closets WHERE closet_key = ?').run(noDef.defaultCloset);
+    await db.prepare("UPDATE users SET default_closet = '' WHERE id = ?").run(noDef.id);
+
+    const previewRes = await fetch(`${baseUrl}/api/closets`, {
+      headers: { Authorization: `Bearer ${noDef.token}` },
+    });
+    assert.equal(previewRes.status, 200);
+    const previewCloset = (
+      (await previewRes.json()) as {
+        realClosets: Array<{
+          closetKey: string;
+          leaveKeepsCloset: boolean;
+          leaveDestinationClosetKey: string | null;
+        }>;
+      }
+    ).realClosets.find((c) => c.closetKey === sharedKey);
+    assert.equal(previewCloset?.leaveKeepsCloset, true);
+    assert.equal(previewCloset?.leaveDestinationClosetKey, sharedKey);
+
+    const noDefLeave = await leaveCloset(noDef.token, sharedKey);
+    assert.equal(noDefLeave.status, 200);
+    assert.equal(noDefLeave.body.reclaimedCount, 0);
+    assert.equal(noDefLeave.body.movedOthersCount, 0);
+    assert.equal(noDefLeave.body.keptAsPersonal, true);
+    assert.equal(noDefLeave.body.destinationClosetKey, sharedKey);
+
+    const keptCloset = (await db
+      .prepare('SELECT id, closet_type, created_by_user_id FROM closets WHERE closet_key = ?')
+      .get(sharedKey)) as { id: number; closet_type: string; created_by_user_id: number } | undefined;
+    assert.ok(keptCloset);
+    assert.equal(keptCloset.closet_type, 'personal');
+    assert.equal(Number(keptCloset.created_by_user_id), noDef.id);
+
+    const keptMembers = (await db
+      .prepare('SELECT user_id, role FROM closet_members WHERE closet_id = ?')
+      .all(keptCloset.id)) as Array<{ user_id: number; role: string }>;
+    assert.deepEqual(keptMembers.map((m) => ({ ...m })), [{ user_id: noDef.id, role: 'owner' }]);
+
+    const invPreview = (await (
+      await fetch(`${baseUrl}/api/closets/invitations/${encodeURIComponent(pendingInviteToken)}`)
+    ).json()) as { invitation: { valid: boolean; status: string } };
+    assert.deepEqual(invPreview.invitation, { valid: false, status: 'revoked' });
+
     const stayedGarment = (await db
       .prepare('SELECT closet_owner FROM garments WHERE id = ?')
       .get(formerItemId)) as { closet_owner: string };
     assert.equal(stayedGarment.closet_owner, sharedKey);
+    for (const table of ['outfits', 'wear_logs', 'packing_lists']) {
+      assert.equal(
+        (await db.prepare(`SELECT closet_owner FROM ${table} WHERE closet_owner = ?`).all(sharedKey))
+          .length,
+        1
+      );
+    }
+
+    const lifeRows = (await db
+      .prepare(
+        "SELECT id, note, cost FROM garment_life_events WHERE id IN ('ev_nodef_former', 'ev_nodef_null', 'ev_nodef_owner')"
+      )
+      .all()) as Array<{ id: string; note: string; cost: number | null }>;
+    const lifeMap = new Map(lifeRows.map((r) => [r.id, r]));
+    assert.equal(lifeMap.get('ev_nodef_former')?.note, '');
+    assert.equal(lifeMap.get('ev_nodef_former')?.cost, null);
+    assert.equal(lifeMap.get('ev_nodef_null')?.note, '');
+    assert.equal(lifeMap.get('ev_nodef_null')?.cost, null);
+    assert.equal(lifeMap.get('ev_nodef_owner')?.note, '본인 메모');
+    assert.equal(lifeMap.get('ev_nodef_owner')?.cost, 3000);
+
+    assert.ok(await uploadAccessMod.findReadableUploadRow(db, [sharedKey], formerImageUrl));
+    const formerRead = await fetch(`${baseUrl}/api/garments?closet=${encodeURIComponent(sharedKey)}`, {
+      headers: { Authorization: `Bearer ${former.token}` },
+    });
+    assert.equal(formerRead.status, 403);
+    const ownerRead = await fetch(`${baseUrl}/api/garments?closet=${encodeURIComponent(sharedKey)}`, {
+      headers: { Authorization: `Bearer ${noDef.token}` },
+    });
+    assert.equal(ownerRead.status, 200);
 
     // Account deletion as the last member keeps purging the emptied shared closet and its uploads.
     const leaver = await registerEmailUser('del_last_former@example.com', '먼저탈퇴전');
@@ -577,5 +687,283 @@ describe('Last member leaving a shared closet', () => {
     assert.equal(await db.prepare('SELECT id FROM closets WHERE closet_key = ?').get(emptiedKey), undefined);
     assert.equal(await db.prepare('SELECT id FROM garments WHERE id = ?').get(leftBehindId), undefined);
     assert.equal(await dbMod.storage.readUploadBuffer(path.basename(leftBehindImage)), null);
+  });
+
+  it('keeps the closet when the closet being left is the sole member default closet', async () => {
+    const db = dbMod.default;
+    const owner = await registerEmailUser('selfdef_owner@example.com', '기본주인');
+    const guest = await registerEmailUser('selfdef_guest@example.com', '게스트');
+
+    const invRes = await fetch(`${baseUrl}/api/closets/invitations`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${owner.token}`,
+      },
+      body: JSON.stringify({ closetKey: owner.defaultCloset, mode: 'invite', channel: 'link' }),
+    });
+    assert.equal(invRes.status, 201);
+    const invToken = String(((await invRes.json()) as { inviteUrl: string }).inviteUrl).split('/invite/')[1];
+    const acceptRes = await fetch(
+      `${baseUrl}/api/closets/invitations/${encodeURIComponent(invToken)}/accept`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${guest.token}`,
+        },
+      }
+    );
+    assert.equal(acceptRes.status, 200);
+
+    const guestItem = await createGarment(guest.token, owner.defaultCloset, '게스트 공용 자켓', {
+      ownership_scope: 'shared',
+    });
+    const guestItemId = Number((guestItem.body.garment as Record<string, unknown>).id);
+    await leaveCloset(guest.token, owner.defaultCloset);
+
+    const leaveRes = await leaveCloset(owner.token, owner.defaultCloset);
+    assert.equal(leaveRes.status, 200);
+    assert.equal(leaveRes.body.keptAsPersonal, true);
+    assert.equal(leaveRes.body.destinationClosetKey, owner.defaultCloset);
+
+    const keptRow = (await db
+      .prepare('SELECT closet_type, created_by_user_id FROM closets WHERE closet_key = ?')
+      .get(owner.defaultCloset)) as { closet_type: string; created_by_user_id: number };
+    assert.equal(keptRow.closet_type, 'personal');
+    assert.equal(Number(keptRow.created_by_user_id), owner.id);
+    const itemRow = (await db
+      .prepare('SELECT closet_owner FROM garments WHERE id = ?')
+      .get(guestItemId)) as { closet_owner: string };
+    assert.equal(itemRow.closet_owner, owner.defaultCloset);
+  });
+
+  it('never moves garments into a shared default closet, picks another private closet when present, and handles concurrent default-closet sharing', async () => {
+    const db = dbMod.default;
+    const owner = await registerEmailUser('shareddef_owner@example.com', '공유기본주인');
+    const stranger = await registerEmailUser('shareddef_stranger@example.com', '다른사람');
+    const former = await registerEmailUser('shareddef_former@example.com', '이전사람');
+
+    // Share owner's default closet with stranger so default_closet is no longer private.
+    const shareDefRes = await fetch(`${baseUrl}/api/closets/invitations`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${owner.token}`,
+      },
+      body: JSON.stringify({ closetKey: owner.defaultCloset, mode: 'invite', channel: 'link' }),
+    });
+    assert.equal(shareDefRes.status, 201);
+    const defInvToken = String(((await shareDefRes.json()) as { inviteUrl: string }).inviteUrl).split('/invite/')[1];
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/closets/invitations/${encodeURIComponent(defInvToken)}/accept`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${stranger.token}` },
+        })
+      ).status,
+      200
+    );
+
+    const sharedKey = await createSharedWithMembers(owner, [former], '비밀 공유 옷장');
+    const formerItem = await createGarment(former.token, sharedKey, '비공개 코트', {
+      ownership_scope: 'shared',
+    });
+    const formerItemId = Number((formerItem.body.garment as Record<string, unknown>).id);
+    const formerImg = String((formerItem.body.garment as Record<string, unknown>).image_url);
+    await db
+      .prepare(
+        "INSERT INTO packing_lists (closet_owner, title, destination, start_date, end_date, climate, items_json) VALUES (?, '비밀 여행', '여수', '2026-12-28', '2026-12-29', 'mild', '[]')"
+      )
+      .run(sharedKey);
+    await leaveCloset(former.token, sharedKey);
+
+    // No other personal closet: keep sharedKey as owner's personal closet instead of leaking into shared defaultCloset.
+    const preview1 = (
+      (await (
+        await fetch(`${baseUrl}/api/closets`, { headers: { Authorization: `Bearer ${owner.token}` } })
+      ).json()) as {
+        realClosets: Array<{ closetKey: string; leaveKeepsCloset: boolean; leaveDestinationClosetKey: string | null }>;
+      }
+    ).realClosets.find((c) => c.closetKey === sharedKey);
+    assert.equal(preview1?.leaveKeepsCloset, true);
+    assert.equal(preview1?.leaveDestinationClosetKey, sharedKey);
+
+    const keptLeave = await leaveCloset(owner.token, sharedKey);
+    assert.equal(keptLeave.status, 200);
+    assert.equal(keptLeave.body.keptAsPersonal, true);
+    assert.equal(keptLeave.body.destinationClosetKey, sharedKey);
+    assert.equal(
+      (await db.prepare('SELECT closet_owner FROM garments WHERE id = ?').get(formerItemId) as { closet_owner: string }).closet_owner,
+      sharedKey
+    );
+    assert.equal(
+      await uploadAccessMod.findReadableUploadRow(db, [owner.defaultCloset], formerImg),
+      null
+    );
+
+    // With another private personal closet, move left-behind garments and records there instead of the shared default closet.
+    const altKey = 'personal_alt_shareddef';
+    const altIns = await db
+      .prepare(
+        "INSERT INTO closets (closet_key, closet_type, name, created_by_user_id) VALUES (?, 'personal', '두 번째 개인 옷장', ?)"
+      )
+      .run(altKey, owner.id);
+    await db
+      .prepare("INSERT INTO closet_members (closet_id, user_id, role, display_label) VALUES (?, ?, 'owner', 'owner')")
+      .run(Number(altIns.lastInsertRowid), owner.id);
+
+    const sharedKey2 = await createSharedWithMembers(owner, [former], '두 번째 공유 옷장');
+    const formerItem2 = await createGarment(former.token, sharedKey2, '대체 옷장 코트', {
+      ownership_scope: 'shared',
+    });
+    const formerItem2Id = Number((formerItem2.body.garment as Record<string, unknown>).id);
+    const formerImg2 = String((formerItem2.body.garment as Record<string, unknown>).image_url);
+    await db
+      .prepare(
+        "INSERT INTO packing_lists (closet_owner, title, destination, start_date, end_date, climate, items_json) VALUES (?, '대체 여행', '속초', '2026-12-28', '2026-12-29', 'cold', '[]')"
+      )
+      .run(sharedKey2);
+    await leaveCloset(former.token, sharedKey2);
+
+    const preview2 = (
+      (await (
+        await fetch(`${baseUrl}/api/closets`, { headers: { Authorization: `Bearer ${owner.token}` } })
+      ).json()) as {
+        realClosets: Array<{
+          closetKey: string;
+          leaveKeepsCloset: boolean;
+          leaveDestinationClosetKey: string | null;
+          leaveDestinationClosetName: string | null;
+        }>;
+      }
+    ).realClosets.find((c) => c.closetKey === sharedKey2);
+    assert.equal(preview2?.leaveKeepsCloset, false);
+    assert.equal(preview2?.leaveDestinationClosetKey, altKey);
+    assert.equal(preview2?.leaveDestinationClosetName, '두 번째 개인 옷장');
+
+    const altLeave = await leaveCloset(owner.token, sharedKey2);
+    assert.equal(altLeave.status, 200);
+    assert.equal(altLeave.body.keptAsPersonal, false);
+    assert.equal(altLeave.body.destinationClosetKey, altKey);
+    assert.equal(altLeave.body.movedOthersCount, 1);
+    assert.equal(
+      (await db.prepare('SELECT closet_owner FROM garments WHERE id = ?').get(formerItem2Id) as { closet_owner: string }).closet_owner,
+      altKey
+    );
+    assert.equal(
+      await uploadAccessMod.findReadableUploadRow(db, [altKey], formerImg2) !== null,
+      true
+    );
+    assert.equal(
+      await uploadAccessMod.findReadableUploadRow(db, [owner.defaultCloset], formerImg2),
+      null
+    );
+    assert.equal(
+      (await db.prepare('SELECT closet_owner FROM packing_lists WHERE title = ?').get('대체 여행') as { closet_owner: string }).closet_owner,
+      altKey
+    );
+
+    // Non-last member whose default closet is shared does not reclaim personal items into that shared closet.
+    const stayMember = await registerEmailUser('shareddef_stay@example.com', '남는사람');
+    const sharedKey3 = await createSharedWithMembers(owner, [stayMember], '남는 공유 옷장');
+    const ownerPersonalInS3 = await createGarment(owner.token, sharedKey3, '누수 방지 셔츠', {
+      category: 'top',
+      subcategory: 'shirt',
+      ownership_scope: 'personal',
+    });
+    const ownerPersonalInS3Id = Number((ownerPersonalInS3.body.garment as Record<string, unknown>).id);
+    // Remove altKey so owner has no private personal closet at all.
+    await db.prepare('DELETE FROM closets WHERE closet_key = ?').run(altKey);
+    const nonLastLeave = await leaveCloset(owner.token, sharedKey3);
+    assert.equal(nonLastLeave.status, 200);
+    assert.equal(nonLastLeave.body.reclaimedCount, 0);
+    assert.equal(nonLastLeave.body.destinationClosetKey, null);
+    assert.equal(
+      (await db.prepare('SELECT closet_owner FROM garments WHERE id = ?').get(ownerPersonalInS3Id) as { closet_owner: string }).closet_owner,
+      sharedKey3
+    );
+
+    // Concurrent race: accepting an invite to defaultCloset while leaving a shared closet keeps invariants intact.
+    const raceOwner = await registerEmailUser('racedef_owner@example.com', '경쟁주인');
+    const raceJoiner = await registerEmailUser('racedef_joiner@example.com', '경쟁합류');
+    const raceFormer = await registerEmailUser('racedef_former@example.com', '경쟁이전');
+    const raceShared = await createSharedWithMembers(raceOwner, [raceFormer], '경쟁 옷장');
+    const raceItem = await createGarment(raceFormer.token, raceShared, '경쟁 코트', {
+      ownership_scope: 'shared',
+    });
+    const raceItemId = Number((raceItem.body.garment as Record<string, unknown>).id);
+    await leaveCloset(raceFormer.token, raceShared);
+    const defInv = await fetch(`${baseUrl}/api/closets/invitations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${raceOwner.token}` },
+      body: JSON.stringify({ closetKey: raceOwner.defaultCloset, mode: 'invite', channel: 'link' }),
+    });
+    const defTok = String(((await defInv.json()) as { inviteUrl: string }).inviteUrl).split('/invite/')[1];
+
+    const [acceptRace, leaveRace] = await Promise.all([
+      fetch(`${baseUrl}/api/closets/invitations/${encodeURIComponent(defTok)}/accept`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${raceJoiner.token}` },
+      }),
+      leaveCloset(raceOwner.token, raceShared),
+    ]);
+    assert.equal(acceptRace.status, 200);
+    assert.equal(leaveRace.status, 200);
+    const raceItemRow = (await db
+      .prepare('SELECT closet_owner FROM garments WHERE id = ?')
+      .get(raceItemId)) as { closet_owner: string };
+    const raceOwnerCloset = await db
+      .prepare('SELECT closet_type FROM closets WHERE closet_key = ?')
+      .get(raceItemRow.closet_owner);
+    assert.ok(raceOwnerCloset, 'moved or kept garment must never be orphaned');
+    if (leaveRace.body.keptAsPersonal) {
+      assert.equal(raceItemRow.closet_owner, raceShared);
+      assert.equal((raceOwnerCloset as { closet_type: string }).closet_type, 'personal');
+    } else {
+      assert.equal(raceItemRow.closet_owner, raceOwner.defaultCloset);
+    }
+  });
+
+  it('carries over only the leaving member own notes and costs even when another author is in the destination', async () => {
+    const db = dbMod.default;
+    const owner = await registerEmailUser('life_dest_owner@example.com', '이동기록주인');
+    const other = await registerEmailUser('life_dest_other@example.com', '목적지멤버');
+    const garmentRes = await createGarment(owner.token, owner.defaultCloset, '메모 검증 코트');
+    assert.equal(garmentRes.status, 201);
+    const garmentId = Number((garmentRes.body.garment as Record<string, unknown>).id);
+    const destClosetRow = (await db
+      .prepare('SELECT id FROM closets WHERE closet_key = ?')
+      .get(owner.defaultCloset)) as { id: number };
+    await db
+      .prepare("INSERT INTO closet_members (closet_id, user_id, role, display_label) VALUES (?, ?, 'editor', 'other')")
+      .run(destClosetRow.id, other.id);
+
+    await db
+      .prepare(
+        `INSERT INTO garment_life_events (id, garment_id, closet_owner, kind, event_date, method, note, cost, created_by_user_id)
+         VALUES ('ev_dest_owner', ?, ?, 'wash', '2026-12-20', 'home', '주인 메모', 2000, ?),
+                ('ev_dest_other', ?, ?, 'wash', '2026-12-21', 'dry_clean', '타멤버 메모', 14000, ?),
+                ('ev_dest_null', ?, ?, 'wash', '2026-12-22', 'hand', '작성자불명 메모', 6000, NULL)`
+      )
+      .run(garmentId, owner.defaultCloset, owner.id, garmentId, owner.defaultCloset, other.id, garmentId, owner.defaultCloset);
+
+    await lifeEventMod.clearNonMemberLifeEventDetails(db, [garmentId], owner.defaultCloset, {
+      allowedAuthorIds: [owner.id],
+    });
+    const rows = (await db
+      .prepare(
+        "SELECT id, method, note, cost FROM garment_life_events WHERE id IN ('ev_dest_owner', 'ev_dest_other', 'ev_dest_null')"
+      )
+      .all()) as Array<{ id: string; method: string; note: string; cost: number | null }>;
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    assert.equal(byId.get('ev_dest_owner')?.note, '주인 메모');
+    assert.equal(byId.get('ev_dest_owner')?.cost, 2000);
+    assert.equal(byId.get('ev_dest_other')?.method, 'dry_clean');
+    assert.equal(byId.get('ev_dest_other')?.note, '');
+    assert.equal(byId.get('ev_dest_other')?.cost, null);
+    assert.equal(byId.get('ev_dest_null')?.method, 'hand');
+    assert.equal(byId.get('ev_dest_null')?.note, '');
+    assert.equal(byId.get('ev_dest_null')?.cost, null);
   });
 });

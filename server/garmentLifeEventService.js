@@ -708,21 +708,23 @@ export async function removeGarmentLifeEvent(
 
 /**
  * Clears note and cost on events belonging to the given garments when the
- * author is not a current member of `newClosetKey`. Date, kind, and method
- * travel with the garment and are preserved.
+ * author is not allowed to carry details into `newClosetKey`. When
+ * `allowedAuthorIds` is passed, only those authors keep note/cost (including
+ * clearing NULL-authored rows and authors who happen to be in `newClosetKey`).
+ * Date, kind, and method travel with the garment and are preserved.
  * Uses a nested transaction (PostgreSQL SAVEPOINT) so a missing table never aborts the caller.
  *
  * @param {any} db
  * @param {number[]} garmentIds
  * @param {string} newClosetKey
- * @param {{ fallbackMemberIds?: number[] }} [options]
+ * @param {{ fallbackMemberIds?: number[]; allowedAuthorIds?: number[] | null }} [options]
  * @returns {Promise<number>}
  */
 export async function clearNonMemberLifeEventDetails(
   db,
   garmentIds,
   newClosetKey,
-  { fallbackMemberIds = [] } = {}
+  { fallbackMemberIds = [], allowedAuthorIds = null } = {}
 ) {
   const ids = Array.from(
     new Set(
@@ -731,24 +733,30 @@ export async function clearNonMemberLifeEventDetails(
         .filter((n) => Number.isSafeInteger(n) && n > 0)
     )
   );
+  const hasAllowedAuthors = Array.isArray(allowedAuthorIds);
   const cleanKey = String(newClosetKey || '').trim();
-  if (!db || ids.length === 0 || !cleanKey) return 0;
+  if (!db || ids.length === 0 || (!hasAllowedAuthors && !cleanKey)) return 0;
 
   try {
     const run = async (tx) => {
       const conn = tx || db;
-      const memberRows = await conn
-        .prepare(
-          `SELECT cm.user_id
-           FROM closet_members cm
-           JOIN closets c ON c.id = cm.closet_id
-           WHERE c.closet_key = ?`
-        )
-        .all(cleanKey);
-      const sourceIds =
-        memberRows && memberRows.length > 0
-          ? memberRows.map((r) => Number(r.user_id))
-          : fallbackMemberIds.map((v) => Number(v));
+      let sourceIds;
+      if (hasAllowedAuthors) {
+        sourceIds = allowedAuthorIds.map((v) => Number(v));
+      } else {
+        const memberRows = await conn
+          .prepare(
+            `SELECT cm.user_id
+             FROM closet_members cm
+             JOIN closets c ON c.id = cm.closet_id
+             WHERE c.closet_key = ?`
+          )
+          .all(cleanKey);
+        sourceIds =
+          memberRows && memberRows.length > 0
+            ? memberRows.map((r) => Number(r.user_id))
+            : fallbackMemberIds.map((v) => Number(v));
+      }
       const memberIds = Array.from(
         new Set(sourceIds.filter((n) => Number.isSafeInteger(n) && n > 0))
       );
@@ -770,13 +778,15 @@ export async function clearNonMemberLifeEventDetails(
           changed += Number(res?.changes || 0);
         } else {
           const memberPlaceholders = memberIds.map(() => '?').join(', ');
+          const authorMismatchClause = hasAllowedAuthors
+            ? `(created_by_user_id IS NULL OR created_by_user_id NOT IN (${memberPlaceholders}))`
+            : `created_by_user_id IS NOT NULL AND created_by_user_id NOT IN (${memberPlaceholders})`;
           const res = await conn
             .prepare(
               `UPDATE garment_life_events
                SET note = '', cost = NULL
                WHERE garment_id IN (${garmentPlaceholders})
-                 AND created_by_user_id IS NOT NULL
-                 AND created_by_user_id NOT IN (${memberPlaceholders})
+                 AND ${authorMismatchClause}
                  AND (note != '' OR cost IS NOT NULL)`
             )
             .run(...chunk, ...memberIds);

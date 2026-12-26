@@ -132,6 +132,8 @@ export function mountClosetRoutes(router, deps) {
         ok: true,
         reclaimedCount: result.reclaimedCount,
         movedOthersCount: result.movedOthersCount,
+        keptAsPersonal: Boolean(result.keptAsPersonal),
+        destinationClosetKey: result.destinationClosetKey ?? null,
         ...overview,
       });
     }

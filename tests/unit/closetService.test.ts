@@ -580,7 +580,7 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
     }
   });
 
-  it('locks the closet row FOR UPDATE on Postgres before departing as the last member', async () => {
+  it('locks source and destination closets in ascending id order FOR UPDATE on Postgres before departing as the last member', async () => {
     const queries: string[] = [];
     const mockDb = {
       dialect: 'postgres',
@@ -588,25 +588,53 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
         return fn(mockDb);
       },
       prepare(sql: string) {
-        queries.push(sql.replace(/\s+/g, ' ').trim());
+        const normalized = sql.replace(/\s+/g, ' ').trim();
+        queries.push(normalized);
         return {
-          async get() {
-            if (sql.includes('FROM closets WHERE closet_key')) {
-              return { id: 9, closet_key: 'shared_pg1', closet_type: 'shared' };
+          async get(...params: unknown[]) {
+            if (normalized === 'SELECT id, closet_key FROM closets WHERE closet_key = ?') {
+              return { id: 9, closet_key: 'shared_pg1' };
             }
-            if (sql.includes('FROM closet_members') && sql.includes('user_id = ?')) {
-              return { closet_id: 9, user_id: 2, role: 'owner' };
+            if (normalized.startsWith('SELECT * FROM closets WHERE id = ?')) {
+              const id = Number(params[0]);
+              if (id === 4) {
+                return {
+                  id: 4,
+                  closet_key: 'closet_u2',
+                  closet_type: 'personal',
+                  name: '내 개인 옷장',
+                  created_by_user_id: 2,
+                };
+              }
+              if (id === 9) {
+                return {
+                  id: 9,
+                  closet_key: 'shared_pg1',
+                  closet_type: 'shared',
+                  name: '공유 옷장',
+                  created_by_user_id: 1,
+                };
+              }
             }
             return undefined;
           },
-          async all() {
-            if (sql.includes('SELECT id, owner_user_id FROM garments')) {
+          async all(...params: unknown[]) {
+            if (normalized.includes('JOIN closet_members cm ON cm.closet_id = c.id')) {
+              return [{ id: 4, closet_key: 'closet_u2', name: '내 개인 옷장' }];
+            }
+            if (normalized.includes('FROM closet_members cm WHERE cm.closet_id = ?')) {
+              const cid = Number(params[0]);
+              if (cid === 4) return [{ closet_id: 4, user_id: 2, role: 'owner' }];
+              if (cid === 9) return [{ closet_id: 9, user_id: 2, role: 'owner' }];
+              return [];
+            }
+            if (normalized.includes('SELECT id, owner_user_id FROM garments')) {
               return [{ id: 101, owner_user_id: 1 }];
             }
             return [];
           },
           async run() {
-            if (sql.includes('UPDATE garments') && sql.includes('owner_user_id = ?')) {
+            if (normalized.includes('UPDATE garments') && normalized.includes('owner_user_id = ?')) {
               return { changes: 0, lastInsertRowid: 0 };
             }
             return { changes: 1, lastInsertRowid: 0 };
@@ -620,14 +648,129 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
       { id: 2, default_closet: 'closet_u2' },
       'shared_pg1'
     );
-    assert.deepEqual(res, { ok: true, reclaimedCount: 0, movedOthersCount: 1 });
-    assert.match(queries[0], /SELECT \* FROM closets WHERE closet_key = \? FOR UPDATE/);
+    assert.deepEqual(res, {
+      ok: true,
+      reclaimedCount: 0,
+      movedOthersCount: 1,
+      keptAsPersonal: false,
+      destinationClosetKey: 'closet_u2',
+    });
+    const lockClosetIndices = queries
+      .map((q, idx) => (q === 'SELECT * FROM closets WHERE id = ? FOR UPDATE' ? idx : -1))
+      .filter((idx) => idx >= 0);
+    assert.equal(lockClosetIndices.length, 2);
+    const lockMemberIndices = queries
+      .map((q, idx) =>
+        q.includes('FROM closet_members cm WHERE cm.closet_id = ? ORDER BY cm.user_id ASC FOR UPDATE OF cm')
+          ? idx
+          : -1
+      )
+      .filter((idx) => idx >= 0);
+    assert.equal(lockMemberIndices.length, 2);
+    assert.ok(lockClosetIndices[1] < lockMemberIndices[0]);
     assert.ok(queries.some((q) => q.includes('UPDATE garments SET closet_owner = ? WHERE closet_owner = ?')));
     assert.ok(queries.some((q) => q.includes('UPDATE wear_logs SET closet_owner = ? WHERE closet_owner = ?')));
     assert.ok(queries.some((q) => q.includes('UPDATE packing_lists SET closet_owner = ? WHERE closet_owner = ?')));
     assert.ok(queries.some((q) => q.includes('UPDATE outfits SET closet_owner = ? WHERE closet_owner = ?')));
     assert.ok(queries.some((q) => q.includes('UPDATE garment_life_events SET closet_owner = ?')));
+    assert.ok(queries.some((q) => q.includes('created_by_user_id IS NULL OR created_by_user_id NOT IN')));
     assert.ok(queries.some((q) => q.includes('UPDATE shopping_checks SET picture_released = 1')));
+  });
+
+  it('keeps the closet as personal on Postgres when the locked destination becomes shared, and retries when a new personal closet appears', async () => {
+    const queries: string[] = [];
+    let attempt = 0;
+    let depth = 0;
+    const mockDb = {
+      dialect: 'postgres',
+      async transaction(fn: (tx: unknown) => Promise<unknown>) {
+        // Nested calls are savepoints of the same attempt.
+        if (depth === 0) attempt += 1;
+        depth += 1;
+        try {
+          return await fn(mockDb);
+        } finally {
+          depth -= 1;
+        }
+      },
+      prepare(sql: string) {
+        const normalized = sql.replace(/\s+/g, ' ').trim();
+        queries.push(normalized);
+        return {
+          async get(...params: unknown[]) {
+            if (normalized === 'SELECT id, closet_key FROM closets WHERE closet_key = ?') {
+              return { id: 9, closet_key: 'shared_pg2' };
+            }
+            if (normalized.startsWith('SELECT * FROM closets WHERE id = ?')) {
+              const id = Number(params[0]);
+              if (id === 4) {
+                return {
+                  id: 4,
+                  closet_key: 'closet_u2',
+                  closet_type: 'shared',
+                  name: '공유된 기본 옷장',
+                  created_by_user_id: 2,
+                };
+              }
+              if (id === 9) {
+                return {
+                  id: 9,
+                  closet_key: 'shared_pg2',
+                  closet_type: 'shared',
+                  name: '나갈 공유 옷장',
+                  created_by_user_id: 1,
+                };
+              }
+            }
+            return undefined;
+          },
+          async all(...params: unknown[]) {
+            if (normalized.includes('JOIN closet_members cm ON cm.closet_id = c.id')) {
+              // On attempt 1, a new personal closet appears after locking; on attempt 2 it is shared so source is kept.
+              if (attempt === 1) {
+                return [{ id: 4, closet_key: 'closet_u2', name: '공유된 기본 옷장' }];
+              }
+              return [];
+            }
+            if (normalized.includes('FROM closet_members cm WHERE cm.closet_id = ?')) {
+              const cid = Number(params[0]);
+              if (cid === 9) return [{ closet_id: 9, user_id: 2, role: 'editor' }];
+              if (cid === 4) {
+                return [
+                  { closet_id: 4, user_id: 2, role: 'owner' },
+                  { closet_id: 4, user_id: 3, role: 'editor' },
+                ];
+              }
+            }
+            if (normalized === 'SELECT id FROM garments WHERE closet_owner = ?') {
+              return [{ id: 202 }];
+            }
+            return [];
+          },
+          async run() {
+            return { changes: 1, lastInsertRowid: 0 };
+          },
+        };
+      },
+    };
+
+    const res = await leaveSharedCloset(
+      mockDb,
+      { id: 2, default_closet: 'closet_u2' },
+      'shared_pg2'
+    );
+    assert.equal(attempt, 2);
+    assert.deepEqual(res, {
+      ok: true,
+      reclaimedCount: 0,
+      movedOthersCount: 0,
+      keptAsPersonal: true,
+      destinationClosetKey: 'shared_pg2',
+    });
+    assert.ok(queries.some((q) => q.includes("UPDATE closets SET closet_type = 'personal'")));
+    assert.ok(queries.some((q) => q.includes("UPDATE closet_members SET role = 'owner'")));
+    assert.ok(queries.some((q) => q.includes("UPDATE closet_invitations SET status = 'revoked'")));
+    assert.equal(queries.some((q) => q.includes('DELETE FROM closets')), false);
   });
 
   it('shows exact bilingual notices for last-member leave and shared-closet account deletion', () => {
@@ -637,9 +780,16 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
       'utf8'
     );
     assert.match(modalSrc, /activeCloset\.memberCount === 1 && othersItemCount > 0/);
+    assert.ok(modalSrc.includes('옮길 다른 개인 옷장이 없어 이 옷장을 내 개인 옷장으로 바꿔 그대로 둬요.'));
+    assert.ok(modalSrc.includes('다른 사람이 두고 간 옷 ${othersItemCount}벌도 이 옷장에 남아요.'));
+    assert.ok(modalSrc.includes('옮길 개인 옷장이 없어 내가 올린 옷도 이 공유 옷장에 남아요.'));
+    assert.ok(modalSrc.includes('공유 옷장에서 나가면 내가 원래 등록한 옷은 "${leaveDestLabel}"(내 개인 옷장)으로 옮겨져요.'));
+    assert.ok(modalSrc.includes('다른 사람이 두고 간 옷 ${othersItemCount}벌도 "${leaveDestLabel}" 옷장으로 옮겨요.'));
     assert.ok(modalSrc.includes('다른 사람이 두고 간 옷 ${othersItemCount}벌도 내 옷장으로 옮겨요.'));
-    assert.ok(modalSrc.includes('left by others will move to your closet too.'));
+    assert.ok(modalSrc.includes('left by others will move to "${leaveDestLabel}" too.'));
+    assert.ok(modalSrc.includes('다른 사람이 두고 간 옷 ${movedOthersCount}벌을 "${destClosetName}" 옷장으로 옮겼어요.'));
     assert.ok(modalSrc.includes('다른 사람이 두고 간 옷 ${movedOthersCount}벌을 내 옷장으로 옮겼어요.'));
+    assert.ok(modalSrc.includes('이 옷장을 내 개인 옷장으로 바꿨어요.'));
     assert.equal(modalSrc.includes('—'), false);
 
     const sheetSrc = fs.readFileSync(
