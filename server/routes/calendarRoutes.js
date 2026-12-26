@@ -237,9 +237,16 @@ export function registerCalendarRoutes(router, deps) {
    * @param {Map<number, string>} ownerById
    * @param {string[]} allowedRealClosets
    * @param {number[]} candidateIds
+   * @param {Set<number>} [preserveOutOfReachIds]
    * @returns {{ ok: true, validIds: number[] } | { ok: false, status: number, code: string | null, error: string }}
    */
-  function validateAndFilterCalendarGarments(req, ownerById, allowedRealClosets, candidateIds) {
+  function validateAndFilterCalendarGarments(
+    req,
+    ownerById,
+    allowedRealClosets,
+    candidateIds,
+    preserveOutOfReachIds = new Set()
+  ) {
     const allowedSet = new Set(allowedRealClosets);
     let hasForeign = false;
     let hasOwnWishlist = false;
@@ -249,6 +256,9 @@ export function registerCalendarRoutes(router, deps) {
       if (!ownerById.has(gid)) continue;
       const owner = ownerById.get(gid);
       if (allowedSet.has(owner)) {
+        validIds.push(gid);
+      } else if (preserveOutOfReachIds.has(gid) && owner && !isWishlistClosetKey(owner)) {
+        // Keep existing garment references when the caller did not change item_ids after losing closet access.
         validIds.push(gid);
       } else if (isWishlistClosetKey(owner) && canWriteClosetOwner(req, owner)) {
         hasOwnWishlist = true;
@@ -342,11 +352,138 @@ export function registerCalendarRoutes(router, deps) {
     res.send(lines.join('\r\n'));
   });
 
+  async function checkCalendarClosetRead(req, closetKey) {
+    const authz = resolveAuthorizedClosets(req, closetKey, { mode: 'read' });
+    if (!authz.ok) {
+      return { allowed: false, status: authz.status, body: { error: authz.error } };
+    }
+    try {
+      await withClosetWrite(
+        db,
+        buildClosetWriteOptions(req, closetKey, 'viewer', { skipMembershipCheck: false }),
+        () => true
+      );
+      return { allowed: true };
+    } catch (err) {
+      if (isClosetAccessRevokedError(err)) {
+        return { allowed: false, status: 403, body: { error: err.message, code: err.code } };
+      }
+      throw err;
+    }
+  }
+
+  async function checkCalendarCreateReplayAccess({ req, body }) {
+    const storedCloset =
+      typeof body?.log?.closet_owner === 'string' ? body.log.closet_owner.trim() : '';
+    const logId = Number(body?.id);
+    if (storedCloset) {
+      const storedCheck = await checkCalendarClosetRead(req, storedCloset);
+      if (!storedCheck.allowed) return storedCheck;
+    }
+    if (!Number.isSafeInteger(logId) || logId <= 0) {
+      return {
+        allowed: false,
+        status: 403,
+        body: { error: '다른 사용자의 일정 기록에는 접근할 수 없습니다.' },
+      };
+    }
+    const row = await db.prepare('SELECT id, closet_owner FROM wear_logs WHERE id = ?').get(logId);
+    if (!row) {
+      return {
+        allowed: false,
+        status: 404,
+        body: { error: '일정 기록을 찾을 수 없습니다.' },
+      };
+    }
+    const logCloset = String(row.closet_owner || '');
+    const liveCheck = await checkCalendarClosetRead(req, logCloset);
+    if (!liveCheck.allowed) return liveCheck;
+
+    const rawItems = Array.isArray(body?.log?.items) ? body.log.items : [];
+    const garmentIds = dedupePositiveIntIds(rawItems.map((it) => it?.id));
+    if (garmentIds.length > 0) {
+      const ownerById = await loadGarmentOwnersByIds(db, garmentIds);
+      if (garmentIds.some((gid) => !ownerById.has(gid))) {
+        return {
+          allowed: false,
+          status: 404,
+          body: { error: '아이템을 찾을 수 없습니다.' },
+        };
+      }
+      const uniqueOwners = Array.from(new Set(ownerById.values()));
+      for (const owner of uniqueOwners) {
+        if (owner === logCloset || owner === storedCloset) continue;
+        const gCheck = await checkCalendarClosetRead(req, owner);
+        if (!gCheck.allowed) return gCheck;
+      }
+    }
+    return { allowed: true };
+  }
+
+  /**
+   * Verifies live editor-or-owner membership in sorted closet order inside `conn`
+   * before garment rows are locked or wear stats are updated.
+   * @param {any} conn
+   * @param {any} req
+   * @param {Array<{ item_ids?: any, outfit_id?: any } | null | undefined>} logs
+   * @returns {Promise<Set<string>>}
+   */
+  async function resolveWritableClosetsForStats(conn, req, logs) {
+    const garmentIds = dedupePositiveIntIds(
+      logs.flatMap((log) => (log ? safeParseJsonArray(log.item_ids, []) : []))
+    );
+    const outfitIds = dedupePositiveIntIds(
+      logs.map((log) => (log && log.outfit_id ? Number(log.outfit_id) : 0))
+    );
+    /** @type {Set<string>} */
+    const candidateClosets = new Set();
+    if (garmentIds.length > 0) {
+      const ownerById = await loadGarmentOwnersByIds(conn, garmentIds);
+      for (const owner of ownerById.values()) {
+        if (owner && !isWishlistClosetKey(owner)) candidateClosets.add(owner);
+      }
+    }
+    if (outfitIds.length > 0) {
+      const chunkSize = 200;
+      for (let i = 0; i < outfitIds.length; i += chunkSize) {
+        const chunk = outfitIds.slice(i, i + chunkSize);
+        const placeholders = chunk.map(() => '?').join(', ');
+        const rows = await conn
+          .prepare(`SELECT closet_owner FROM outfits WHERE id IN (${placeholders})`)
+          .all(...chunk);
+        for (const row of rows) {
+          const owner = String(row.closet_owner || '');
+          if (owner && !isWishlistClosetKey(owner)) candidateClosets.add(owner);
+        }
+      }
+    }
+    /** @type {Set<string>} */
+    const writableClosets = new Set();
+    for (const closetKey of Array.from(candidateClosets).sort()) {
+      try {
+        await withClosetWrite(
+          db,
+          buildClosetWriteOptions(req, closetKey, 'editor', {
+            tx: conn,
+            skipMembershipCheck: false,
+          }),
+          () => true
+        );
+        writableClosets.add(closetKey);
+      } catch (err) {
+        if (!isClosetAccessRevokedError(err)) throw err;
+      }
+    }
+    return writableClosets;
+  }
+
   router.post(
     '/calendar',
     requireStrictUserAuth,
     requirePermission('calendar:write'),
-    createIdempotencyMiddleware(db, 'POST /calendar'),
+    createIdempotencyMiddleware(db, 'POST /calendar', {
+      checkReplayAccess: checkCalendarCreateReplayAccess,
+    }),
     async (req, res) => {
     const todayStr = new Date().toISOString().slice(0, 10);
     const {
@@ -511,8 +648,12 @@ export function registerCalendarRoutes(router, deps) {
               .get(`calendar_worn_once|${targetCloset}|${cleanDate}`);
           }
           // Re-read ownership and status under lock for every date so a concurrent delete, move, or donation cannot slip through.
+          // Verify writable closets for wear stats before locking garment rows FOR UPDATE.
           let txResolvedIds = resolvedIds;
           let txSkippedInactiveIds = skippedInactiveIds;
+          const writableClosets = await resolveWritableClosetsForStats(conn, req, [
+            { item_ids: txResolvedIds, outfit_id: validOutfitId },
+          ]);
           if (txResolvedIds.length > 0) {
             const txStatusById = new Map();
             const txOwnerById = await loadGarmentOwnersByIds(conn, txResolvedIds, txStatusById, {
@@ -601,7 +742,7 @@ export function registerCalendarRoutes(router, deps) {
               resolvedStatus
             );
 
-          await reconcileCalendarMutationStatsInTx(conn, {
+          const statsOutcome = await reconcileCalendarMutationStatsInTx(conn, {
             prevLog: null,
             nextLog: {
               closet_owner: targetCloset,
@@ -610,6 +751,7 @@ export function registerCalendarRoutes(router, deps) {
               item_ids: txResolvedIds,
               status: resolvedStatus,
             },
+            allowedClosets: writableClosets,
           });
 
           const insertedRow = onlyIfNoWornLog
@@ -621,6 +763,7 @@ export function registerCalendarRoutes(router, deps) {
             insertedId: insert.lastInsertRowid,
             insertedRow,
             skippedInactiveIds: txSkippedInactiveIds,
+            wearCountSkipped: Boolean(statsOutcome.wearCountSkipped),
           };
         }
       );
@@ -679,6 +822,7 @@ export function registerCalendarRoutes(router, deps) {
       ...(txOutcome.skippedInactiveIds.length > 0
         ? { skipped_inactive_ids: txOutcome.skippedInactiveIds }
         : {}),
+      ...(txOutcome.wearCountSkipped ? { wearCountSkipped: true } : {}),
       ...(createdLog ? { log: createdLog } : {}),
       xpAward,
     });
@@ -828,6 +972,8 @@ export function registerCalendarRoutes(router, deps) {
           let hasUsableItems = rawNextItemIds.length > 0 || Boolean(nextOutfitId);
           /** @type {number[]} */
           let skippedInactiveIds = [];
+          /** @type {Set<string>} */
+          let writableClosets;
           if (touchedItems || touchedOutfit || touchedStatus || checkAllForInactive) {
             const canUseOutfitItems =
               Boolean(nextOutfitId) && !sentNonEmptyItemIds && !(touchedItems && !touchedOutfit);
@@ -838,9 +984,20 @@ export function registerCalendarRoutes(router, deps) {
                 : await conn
                     .prepare('SELECT id, closet_owner, item_ids FROM outfits WHERE id = ?')
                     .get(Number(nextOutfitId));
-            const candidateIds = dedupePositiveIntIds([
+            const rawCandidateIds = dedupePositiveIntIds([
               ...rawNextItemIds,
               ...(outfitRow && canWriteClosetOwner(req, outfitRow.closet_owner)
+                ? dedupePositiveIntIds(safeParseJsonArray(outfitRow.item_ids, []))
+                : []),
+            ]);
+            // Lock closet memberships in sorted order before locking garment rows FOR UPDATE.
+            writableClosets = await resolveWritableClosetsForStats(conn, req, [
+              existing,
+              { item_ids: rawCandidateIds, outfit_id: nextOutfitId },
+            ]);
+            const candidateIds = dedupePositiveIntIds([
+              ...rawNextItemIds,
+              ...(outfitRow && writableClosets.has(String(outfitRow.closet_owner || ''))
                 ? dedupePositiveIntIds(safeParseJsonArray(outfitRow.item_ids, []))
                 : []),
             ]);
@@ -853,11 +1010,14 @@ export function registerCalendarRoutes(router, deps) {
                   forUpdate: true,
                 })
               : new Map();
+            const prevItemIdSet = new Set(prevItemIds);
+            const preserveOutOfReachIds = !touchedItems ? prevItemIdSet : new Set();
             const garmentCheck = validateAndFilterCalendarGarments(
               req,
               ownerById,
               allowedRealClosets,
-              candidateIds
+              candidateIds,
+              preserveOutOfReachIds
             );
             if (garmentCheck.ok === false) {
               return {
@@ -868,11 +1028,20 @@ export function registerCalendarRoutes(router, deps) {
                 },
               };
             }
+            const allowedRealSet = new Set(allowedRealClosets);
+            const inactiveExemptIds = checkAllForInactive
+              ? new Set(
+                  Array.from(preserveOutOfReachIds).filter((gid) => {
+                    const owner = ownerById.get(gid);
+                    return owner && !allowedRealSet.has(owner) && !isWishlistClosetKey(owner);
+                  })
+                )
+              : prevItemIdSet;
             const inactiveCheck = filterInactiveCalendarGarments(
               garmentCheck.validIds,
               statusById,
               nextDate,
-              checkAllForInactive ? new Set() : new Set(prevItemIds)
+              inactiveExemptIds
             );
             if (inactiveCheck.ok === false) {
               return {
@@ -886,7 +1055,16 @@ export function registerCalendarRoutes(router, deps) {
             }
             nextItemIds = inactiveCheck.validIds;
             skippedInactiveIds = inactiveCheck.skippedInactiveIds;
-            hasUsableItems = nextItemIds.length > 0;
+            const preservedOutOfReachOutfit =
+              !touchedItems &&
+              !touchedOutfit &&
+              Boolean(outfitRow && !writableClosets.has(String(outfitRow.closet_owner || '')));
+            hasUsableItems = nextItemIds.length > 0 || preservedOutOfReachOutfit;
+          } else {
+            writableClosets = await resolveWritableClosetsForStats(conn, req, [
+              existing,
+              { item_ids: nextItemIds, outfit_id: nextOutfitId },
+            ]);
           }
 
           const selectionCheck = evaluateCalendarEntrySelection({
@@ -928,7 +1106,7 @@ export function registerCalendarRoutes(router, deps) {
               id
             );
 
-          await reconcileCalendarMutationStatsInTx(conn, {
+          const statsOutcome = await reconcileCalendarMutationStatsInTx(conn, {
             prevLog: existing,
             nextLog: {
               closet_owner: existing.closet_owner,
@@ -937,6 +1115,7 @@ export function registerCalendarRoutes(router, deps) {
               item_ids: nextItemIds,
               status: nextStatus,
             },
+            allowedClosets: writableClosets,
           });
 
           const rawUpdated = await conn.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
@@ -946,6 +1125,7 @@ export function registerCalendarRoutes(router, deps) {
             status: nextStatus,
             log: { ...rawUpdated, item_ids: parsedItemIds },
             skippedInactiveIds,
+            wearCountSkipped: Boolean(statsOutcome.wearCountSkipped),
           };
         }
       );
@@ -984,6 +1164,7 @@ export function registerCalendarRoutes(router, deps) {
       ...(txResult.skippedInactiveIds.length > 0
         ? { skipped_inactive_ids: txResult.skippedInactiveIds }
         : {}),
+      ...(txResult.wearCountSkipped ? { wearCountSkipped: true } : {}),
     });
   });
 
@@ -1046,10 +1227,18 @@ export function registerCalendarRoutes(router, deps) {
           if (hasExpect && !matchesExpectedCalendarLog(existing, expectedLog)) {
             return { status: 'changed' };
           }
+          const writableClosets = await resolveWritableClosetsForStats(conn, req, [existing]);
           const del = await conn.prepare('DELETE FROM wear_logs WHERE id = ?').run(id);
           if (!Number(del?.changes)) return { status: 'not_found' };
-          await reconcileCalendarMutationStatsInTx(conn, { prevLog: existing, nextLog: null });
-          return { status: 'deleted' };
+          const statsOutcome = await reconcileCalendarMutationStatsInTx(conn, {
+            prevLog: existing,
+            nextLog: null,
+            allowedClosets: writableClosets,
+          });
+          return {
+            status: 'deleted',
+            wearCountSkipped: Boolean(statsOutcome.wearCountSkipped),
+          };
         }
       );
     } catch (err) {
@@ -1068,6 +1257,9 @@ export function registerCalendarRoutes(router, deps) {
     if (txOutcome.status === 'changed') {
       return res.status(409).json({ ok: false, error: 'LOG_CHANGED' });
     }
-    res.json({ ok: true });
+    res.json({
+      ok: true,
+      ...(txOutcome.wearCountSkipped ? { wearCountSkipped: true } : {}),
+    });
   });
 }

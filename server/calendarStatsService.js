@@ -134,24 +134,73 @@ function buildWearDeltas(prevLog, nextLog) {
   };
 }
 
-async function applyAtomicTableWearStats(db, { table, deltas, prevSet, prevDate, maxMap, countMap }) {
+async function applyAtomicTableWearStats(
+  db,
+  {
+    table,
+    deltas,
+    prevSet,
+    prevDate,
+    maxMap,
+    countMap,
+    allowedClosets = null,
+    prevChangedDate = false,
+    skippedIds = null,
+  }
+) {
   const sortedIds = Array.from(deltas.keys()).sort((a, b) => a - b);
   if (sortedIds.length === 0) return;
 
-  const deltaStmt = db.prepare(
-    `UPDATE ${table}
-     SET wear_count = CASE WHEN COALESCE(wear_count, 0) + ? > 0 THEN COALESCE(wear_count, 0) + ? ELSE 0 END
-     WHERE id = ?`
-  );
-  const selectStmt = db.prepare(`SELECT wear_count, last_worn_date FROM ${table} WHERE id = ?`);
-  const dateStmt = db.prepare(`UPDATE ${table} SET last_worn_date = ? WHERE id = ?`);
+  const ownerStmt = allowedClosets ? db.prepare(`SELECT closet_owner FROM ${table} WHERE id = ?`) : null;
+  const deltaStmt = allowedClosets
+    ? db.prepare(
+        `UPDATE ${table}
+         SET wear_count = CASE WHEN COALESCE(wear_count, 0) + ? > 0 THEN COALESCE(wear_count, 0) + ? ELSE 0 END
+         WHERE id = ? AND closet_owner = ?`
+      )
+    : db.prepare(
+        `UPDATE ${table}
+         SET wear_count = CASE WHEN COALESCE(wear_count, 0) + ? > 0 THEN COALESCE(wear_count, 0) + ? ELSE 0 END
+         WHERE id = ?`
+      );
+  const selectStmt = allowedClosets
+    ? db.prepare(`SELECT wear_count, last_worn_date FROM ${table} WHERE id = ? AND closet_owner = ?`)
+    : db.prepare(`SELECT wear_count, last_worn_date FROM ${table} WHERE id = ?`);
+  const dateStmt = allowedClosets
+    ? db.prepare(`UPDATE ${table} SET last_worn_date = ? WHERE id = ? AND closet_owner = ?`)
+    : db.prepare(`UPDATE ${table} SET last_worn_date = ? WHERE id = ?`);
 
   for (const entityId of sortedIds) {
     const delta = deltas.get(entityId) || 0;
-    if (delta !== 0) {
-      await deltaStmt.run(delta, delta, entityId);
+    let verifiedOwner = null;
+    if (allowedClosets && ownerStmt) {
+      const ownerRow = await ownerStmt.get(entityId);
+      if (!ownerRow) continue;
+      verifiedOwner = String(ownerRow.closet_owner || '');
+      if (!allowedClosets.has(verifiedOwner)) {
+        if (skippedIds && (delta !== 0 || (prevSet.has(entityId) && prevChangedDate))) {
+          skippedIds.push(entityId);
+        }
+        continue;
+      }
     }
-    const row = await selectStmt.get(entityId);
+    if (delta !== 0) {
+      const updRes =
+        verifiedOwner !== null
+          ? await deltaStmt.run(delta, delta, entityId, verifiedOwner)
+          : await deltaStmt.run(delta, delta, entityId);
+      if (verifiedOwner !== null && Number(updRes?.changes || 0) === 0) {
+        if (skippedIds) {
+          const stillExists = await ownerStmt.get(entityId);
+          if (stillExists) skippedIds.push(entityId);
+        }
+        continue;
+      }
+    }
+    const row =
+      verifiedOwner !== null
+        ? await selectStmt.get(entityId, verifiedOwner)
+        : await selectStmt.get(entityId);
     if (!row) continue;
     const nextLastWorn = reconcileLastWornDate({
       currentLastWorn: row.last_worn_date,
@@ -161,7 +210,11 @@ async function applyAtomicTableWearStats(db, { table, deltas, prevSet, prevDate,
       prevContributedDate: prevSet.has(entityId) ? prevDate : null,
     });
     if (nextLastWorn !== (row.last_worn_date ?? null)) {
-      await dateStmt.run(nextLastWorn, entityId);
+      if (verifiedOwner !== null) {
+        await dateStmt.run(nextLastWorn, entityId, verifiedOwner);
+      } else {
+        await dateStmt.run(nextLastWorn, entityId);
+      }
     }
   }
 }
@@ -257,13 +310,41 @@ export async function getGarmentWearSummary(db, garmentId) {
 /**
  * Reconciles garment & outfit `wear_count` and `last_worn_date` INSIDE an active
  * `db.transaction` right after the `wear_logs` INSERT/UPDATE/DELETE statement.
+ * When `allowedClosets` is provided, only rows currently inside those verified
+ * writable closets are updated, and skipped ids are returned.
+ *
+ * @param {any} db
+ * @param {{
+ *   prevLog?: any,
+ *   nextLog?: any,
+ *   allowedClosets?: Set<string> | null,
+ * }} [params]
+ * @returns {Promise<{
+ *   skippedGarmentIds: number[],
+ *   skippedOutfitIds: number[],
+ *   wearCountSkipped: boolean,
+ * }>}
  */
-export async function reconcileCalendarMutationStatsInTx(db, { prevLog = null, nextLog = null }) {
+export async function reconcileCalendarMutationStatsInTx(
+  db,
+  { prevLog = null, nextLog = null, allowedClosets = null } = {}
+) {
   const { garmentDeltas, outfitDeltas, prevGarmentSet, prevOutfitSet, prevDate } = buildWearDeltas(
     prevLog,
     nextLog
   );
-  if (garmentDeltas.size === 0 && outfitDeltas.size === 0) return;
+  /** @type {number[]} */
+  const skippedGarmentIds = [];
+  /** @type {number[]} */
+  const skippedOutfitIds = [];
+  if (garmentDeltas.size === 0 && outfitDeltas.size === 0) {
+    return { skippedGarmentIds, skippedOutfitIds, wearCountSkipped: false };
+  }
+
+  const prevWorn = Boolean(prevLog && prevLog.status === 'worn');
+  const nextWorn = Boolean(nextLog && nextLog.status === 'worn');
+  const nextDate = nextWorn && nextLog.worn_date ? String(nextLog.worn_date).slice(0, 10) : null;
+  const prevChangedDate = Boolean(prevWorn && nextWorn && prevDate !== nextDate);
 
   const scan = await scanRemainingWornLogs(
     db,
@@ -277,6 +358,9 @@ export async function reconcileCalendarMutationStatsInTx(db, { prevLog = null, n
     prevDate,
     maxMap: scan.maxByGarment,
     countMap: scan.countByGarment,
+    allowedClosets,
+    prevChangedDate,
+    skippedIds: skippedGarmentIds,
   });
   await applyAtomicTableWearStats(db, {
     table: 'outfits',
@@ -285,5 +369,13 @@ export async function reconcileCalendarMutationStatsInTx(db, { prevLog = null, n
     prevDate,
     maxMap: scan.maxByOutfit,
     countMap: scan.countByOutfit,
+    allowedClosets,
+    prevChangedDate,
+    skippedIds: skippedOutfitIds,
   });
+  return {
+    skippedGarmentIds,
+    skippedOutfitIds,
+    wearCountSkipped: skippedGarmentIds.length > 0 || skippedOutfitIds.length > 0,
+  };
 }
