@@ -186,7 +186,8 @@ export default function ResaleListingKitModal({
   );
   const [editableCopy, setEditableCopy] = useState(generated.body);
   const [draftEdited, setDraftEdited] = useState(false);
-  const [leftoverWarning, setLeftoverWarning] = useState(false);
+  const [leftoverFlags, setLeftoverFlags] = useState({ purchase: false, care: false });
+  const leftoverWarning = leftoverFlags.purchase || leftoverFlags.care;
 
   useEffect(() => {
     if (!draftEdited) {
@@ -201,7 +202,7 @@ export default function ResaleListingKitModal({
       setIncludePurchaseProof(true);
       setIncludeCareHistory(true);
       setDraftEdited(false);
-      setLeftoverWarning(false);
+      setLeftoverFlags({ purchase: false, care: false });
     }
   }, [open, initialTab, targetGarment?.id]);
 
@@ -340,8 +341,13 @@ export default function ResaleListingKitModal({
   const handleResetGeneratedCopy = () => {
     triggerHaptic('selection');
     setDraftEdited(false);
-    setLeftoverWarning(false);
+    setLeftoverFlags({ purchase: false, care: false });
     setEditableCopy(generated.body);
+  };
+
+  const handleDismissLeftoverWarning = () => {
+    triggerHaptic('selection');
+    setLeftoverFlags({ purchase: false, care: false });
   };
 
   const handleCopyListing = async () => {
@@ -608,14 +614,19 @@ export default function ResaleListingKitModal({
                           const nextChecked = e.target.checked;
                           triggerHaptic('selection');
                           setIncludePurchaseProof(nextChecked);
-                          if (!nextChecked && draftEdited) {
+                          if (nextChecked) {
+                            setLeftoverFlags((prev) => ({ ...prev, purchase: false }));
+                          } else if (draftEdited) {
                             const purchaseLine = proofBundle?.purchase.bulletLine;
                             if (purchaseLine) {
                               const result = stripGeneratedLinesFromDraft(editableCopy, [
                                 purchaseLine,
                               ]);
                               setEditableCopy(result.text);
-                              setLeftoverWarning((prev) => prev || result.leftover);
+                              setLeftoverFlags((prev) => ({
+                                ...prev,
+                                purchase: prev.purchase || result.leftover,
+                              }));
                             }
                           }
                         }}
@@ -648,14 +659,19 @@ export default function ResaleListingKitModal({
                           const nextChecked = e.target.checked;
                           triggerHaptic('selection');
                           setIncludeCareHistory(nextChecked);
-                          if (!nextChecked && draftEdited) {
+                          if (nextChecked) {
+                            setLeftoverFlags((prev) => ({ ...prev, care: false }));
+                          } else if (draftEdited) {
                             const careLines = proofBundle?.care.bulletLines ?? [];
                             if (careLines.length > 0) {
                               const result = stripGeneratedLinesFromDraft(editableCopy, [
                                 ...careLines,
                               ]);
                               setEditableCopy(result.text);
-                              setLeftoverWarning((prev) => prev || result.leftover);
+                              setLeftoverFlags((prev) => ({
+                                ...prev,
+                                care: prev.care || result.leftover,
+                              }));
                             }
                           }
                         }}
@@ -719,8 +735,11 @@ export default function ResaleListingKitModal({
                 onChange={(e) => {
                   const nextValue = e.target.value;
                   setEditableCopy(nextValue);
-                  setDraftEdited(nextValue !== generated.body);
-                  setLeftoverWarning(false);
+                  const isEdited = nextValue !== generated.body;
+                  setDraftEdited(isEdited);
+                  if (!isEdited) {
+                    setLeftoverFlags({ purchase: false, care: false });
+                  }
                 }}
               />
             </>
@@ -824,18 +843,28 @@ export default function ResaleListingKitModal({
             )}
           </p>
           {activeTab === 'resale' && leftoverWarning ? (
-            <p
-              className="resale-proof-preview"
+            <div
+              className="resale-draft-notice"
               role="status"
               data-resale-leftover-warning="true"
-              style={{ gridColumn: '1 / -1', margin: 0 }}
+              style={{ gridColumn: '1 / -1' }}
             >
-              {tx(
-                lang,
-                '직접 고친 글이라 뺀 정보가 남아 있을 수 있어요. 복사하기 전에 확인해 주세요.',
-                'You edited this text, so the removed details may still be in it. Check before you copy.'
-              )}
-            </p>
+              <span className="resale-draft-notice-text">
+                {tx(
+                  lang,
+                  '직접 고친 글이라 뺀 정보가 남아 있을 수 있어요. 복사하기 전에 확인해 주세요.',
+                  'You edited this text, so the removed details may still be in it. Check before you copy.'
+                )}
+              </span>
+              <button
+                type="button"
+                className="resale-draft-reset-btn"
+                data-resale-leftover-dismiss-btn="true"
+                onClick={handleDismissLeftoverWarning}
+              >
+                {tx(lang, '확인했어요', 'I checked it')}
+              </button>
+            </div>
           ) : null}
           {activeTab === 'resale' ? (
             <>

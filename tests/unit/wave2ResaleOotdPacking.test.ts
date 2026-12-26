@@ -275,15 +275,63 @@ describe('Wave 2 Resale Listing Kit, OOTD Share Card, Travel Packing & Admin CBT
     });
 
     const duplicate = stripGeneratedLinesFromDraft(
-      ['제목', purchaseLine, purchaseLine].join('\r\n'),
+      ['제목', purchaseLine, `  ${purchaseLine}  `, '내 메모'].join('\r\n'),
       [purchaseLine]
     );
     assert.deepEqual(duplicate, {
-      text: ['제목', purchaseLine].join('\r\n'),
+      text: ['제목', '내 메모'].join('\r\n'),
       leftover: false,
+    });
+
+    const duplicateWithMissing = stripGeneratedLinesFromDraft(
+      ['제목', purchaseLine, purchaseLine, '• 수선 한 번 했어요'].join('\r\n'),
+      [purchaseLine, careLine2]
+    );
+    assert.deepEqual(duplicateWithMissing, {
+      text: ['제목', '• 수선 한 번 했어요'].join('\r\n'),
+      leftover: true,
     });
 
     const empty = stripGeneratedLinesFromDraft('제목\n내 메모', []);
     assert.deepEqual(empty, { text: '제목\n내 메모', leftover: false });
+  });
+
+  it('keeps the leftover warning until restored, re-enabled, or dismissed explicitly', () => {
+    const modalSource = fs.readFileSync(
+      path.join(ROOT, 'src/components/ResaleListingKitModal.tsx'),
+      'utf8'
+    );
+
+    assert.ok(modalSource.includes('const [leftoverFlags, setLeftoverFlags] = useState({ purchase: false, care: false });'));
+    assert.ok(modalSource.includes('const leftoverWarning = leftoverFlags.purchase || leftoverFlags.care;'));
+    assert.ok(modalSource.includes('setLeftoverFlags((prev) => ({ ...prev, purchase: false }));'));
+    assert.ok(modalSource.includes('setLeftoverFlags((prev) => ({ ...prev, care: false }));'));
+    assert.equal(modalSource.includes('setLeftoverWarning(false)'), false);
+
+    const textareaStart = modalSource.indexOf('className="resale-copy-textarea"');
+    assert.ok(textareaStart > -1);
+    const textareaEnd = modalSource.indexOf('/>', textareaStart);
+    assert.ok(textareaEnd > textareaStart);
+    const textareaBlock = modalSource.slice(textareaStart, textareaEnd);
+    assert.ok(textareaBlock.includes('const isEdited = nextValue !== generated.body;'));
+    assert.ok(textareaBlock.includes('if (!isEdited) {'));
+    assert.ok(textareaBlock.includes('setLeftoverFlags({ purchase: false, care: false });'));
+
+    const warningStart = modalSource.indexOf('data-resale-leftover-warning="true"');
+    assert.ok(warningStart > -1);
+    const warningEnd = modalSource.indexOf('</div>', warningStart);
+    assert.ok(warningEnd > warningStart);
+    const warningBlock = modalSource.slice(warningStart, warningEnd);
+    assert.ok(warningBlock.includes('className="resale-draft-reset-btn"'));
+    assert.ok(warningBlock.includes('data-resale-leftover-dismiss-btn="true"'));
+    assert.ok(warningBlock.includes("tx(lang, '확인했어요', 'I checked it')"));
+    assert.ok(warningBlock.includes('onClick={handleDismissLeftoverWarning}'));
+
+    const copyStart = modalSource.indexOf('const handleCopyListing = async () => {');
+    assert.ok(copyStart > -1);
+    const copyEnd = modalSource.indexOf('const handleExportResaleCard', copyStart);
+    assert.ok(copyEnd > copyStart);
+    const copyBlock = modalSource.slice(copyStart, copyEnd);
+    assert.equal(copyBlock.includes('setLeftoverFlags'), false);
   });
 });
