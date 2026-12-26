@@ -26,7 +26,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describePrivateText, findPrivateText, gitKnownTextArgs } from './public-text-guard.mjs';
+import { describePrivateText, findPrivateText, gitKnownTextArgs, parsePrivateNames } from './public-text-guard.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1279,7 +1279,7 @@ export async function findPrivateTextInPatch({ report, note = '', range = 'HEAD'
   return findPrivateText({
     diffText: execFileSync('git', ['diff', '--no-color', '--no-ext-diff', '--no-textconv', range], options),
     paths: execFileSync('git', ['diff', '--name-only', '-z', range], options).split('\0'),
-    names: [report?.userDisplayName, report?.user_display_name],
+    names: [report?.userDisplayName, report?.user_display_name, ...parsePrivateNames(process.env.PRIVATE_NAMES)],
     privateTexts: [report?.message, note, report?.founderNote, report?.founder_note, report?.userEmail, report?.user_email],
     isKnown: (text) => {
       try {

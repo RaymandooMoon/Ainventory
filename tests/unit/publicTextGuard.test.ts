@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { describePrivateText, findPrivateText, splitDiff } from '../../scripts/public-text-guard.mjs';
+import { describePrivateText, findPrivateText, parsePrivateNames, splitDiff } from '../../scripts/public-text-guard.mjs';
 
 const diffOf = (added: string[], removed: string[] = []) =>
   [
@@ -71,6 +71,14 @@ describe('public text guard', () => {
     const diffText = diffOf(['// 가나다님 요청']).replace(' const a = 1;', ' // 가나다');
     assert.deepEqual(await findPrivateText({ diffText, names: ['가나다'] }), ['name']);
     assert.deepEqual(await check(['// 가나다 (이동)'], {}, ['// 가나다']), []);
+  });
+
+  test('a name counts in any order, spacing and case', async () => {
+    for (const line of ['// Roe Jane', '// ROE, JANE', '// janeroe', 'const roe_jane = 1;', '// Jane-Roe']) {
+      assert.deepEqual(await check([line]), ['name'], line);
+    }
+    assert.deepEqual(await check(['// Jane met Roe'], { names: ['Jane Roe'] }), []);
+    assert.deepEqual(parsePrivateNames(' Jane Roe; 가나다 ;'), ['Jane Roe', '가나다']);
   });
 
   test("the reporter's own address is never known text", async () => {

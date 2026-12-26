@@ -75,19 +75,36 @@ export function splitDiff(diffText) {
   return { added: added.join('\n'), before: before.join('\n'), removed: removed.join('\n') };
 }
 
+/** Every order of up to four words. @param {string[]} words @returns {string[][]} */
+function orders(words) {
+  if (words.length < 2) return [words];
+  if (words.length > 4) return [words, [...words].reverse()];
+  return words.flatMap((word, i) => orders([...words.slice(0, i), ...words.slice(i + 1)]).map((rest) => [word, ...rest]));
+}
+
 /** @param {string} text @param {string} name */
 function countName(text, name) {
-  // One Latin word needs word limits ("ann" is not in "annotation"). Several words also match
-  // as an identifier ("jane roe" in fixForJaneRoe), and Korean names take particles.
+  // One Latin word needs word limits ("ann" is not in "annotation"). Several words match in any
+  // order, with any separator or none ("Roe, Jane", "janeroe"). Korean names take particles.
   if (/^[ -\u024f]+$/.test(name)) {
-    const words = name.split(' ').map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const words = name.split(/[^a-z0-9\u00c0-\u024f]+/).filter(Boolean);
+    if (words.length === 0) return 0;
     const source =
       words.length > 1
-        ? words.join('[\\s_.-]*')
+        ? orders(words).map((order) => order.join('[\\s_.,-]*')).join('|')
         : `(?<![a-z0-9\u00c0-\u024f])${words[0]}(?![a-z0-9\u00c0-\u024f])`;
     return text.match(new RegExp(source, 'g'))?.length || 0;
   }
   return text.replace(/\s/g, '').split(name.replace(/\s/g, '')).length - 1;
+}
+
+/**
+ * Names that must never be public whoever wrote the text, from the secret `PRIVATE_NAMES`
+ * ("Jane Roe; 가나다"). They are not listed here, because this file is public too.
+ * @param {string | undefined} raw
+ */
+export function parsePrivateNames(raw) {
+  return String(raw || '').split(/[;\n]/).map((name) => name.trim()).filter(Boolean);
 }
 
 /** @param {string} text */

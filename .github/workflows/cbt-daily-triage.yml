@@ -89,6 +89,8 @@ jobs:
           CBT_API_BASE_URL: ${{ secrets.CBT_API_BASE_URL || vars.CBT_API_BASE_URL || 'https://ainvtry.com' }}
           CBT_BATCH_API_TOKEN: ${{ secrets.CBT_BATCH_API_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.VITE_GEMINI_API_KEY }}
+          # Names that automatic patches must never hold, separated by ';'.
+          PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
           GEMINI_TRIAGE_MODEL: ${{ vars.GEMINI_TRIAGE_MODEL || 'gemini-4-hydrogen' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}

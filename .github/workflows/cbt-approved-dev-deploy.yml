@@ -108,6 +108,8 @@ jobs:
           CBT_API_BASE_URL: ${{ secrets.CBT_API_BASE_URL || vars.CBT_API_BASE_URL || 'https://ainvtry.com' }}
           CBT_BATCH_API_TOKEN: ${{ secrets.CBT_BATCH_API_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.VITE_GEMINI_API_KEY }}
+          # Names that automatic patches must never hold, separated by ';'.
+          PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
           GEMINI_DEV_MODEL: ${{ vars.GEMINI_DEV_MODEL || 'gemini-4-hydrogen' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -116,8 +118,6 @@ jobs:
           CBT_FOUNDER_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL }}
         run: |
           set -euo pipefail
-          # Step env values are printed in the public log, so the note is read from the event file.
-          FOUNDER_NOTE="$(jq -r '.inputs.founder_note // ""' "$GITHUB_EVENT_PATH")"
           ARGS=(--report-id "${REPORT_ID}" --mode "${APPROVAL_MODE}" --out /tmp/antigravity-dev-outcome.json)
           if [ "${DRY_RUN}" = "true" ]; then
             ARGS+=(--dry-run)

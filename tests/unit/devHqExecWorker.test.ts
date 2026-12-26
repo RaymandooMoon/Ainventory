@@ -27,7 +27,7 @@ function worker({ enabled = true, prOnly = false, auditCode = 0, replyOk = true,
     ...helpers, ...guard, evaluateAutoMergePolicy, path, setInterval, clearInterval,
     FLAGS: {}, ENABLE_DEV_JOBS: enabled, CODER_USER: 'coder', PR_ONLY: prOnly, DRY_RUN: false,
     REPO_ROOT: '/repo', WORKER_ID: 'worker', jobTelemetry: null, emitAgentPulse: noop,
-    os: { tmpdir: () => '/tmp' },
+    os: { tmpdir: () => '/tmp' }, process: { env: { PRIVATE_NAMES: 'Jane Roe' } },
     fs: { existsSync: () => false, mkdirSync: noop, chmodSync: noop, unlinkSync: noop, writeFileSync: noop },
     probeLocalAuthAndQuota: () => ({}),
     createSessionLogStreamer: () => ({ emitStatus: noop, flush: async () => {} }),
@@ -128,13 +128,13 @@ for (const auditCode of [1, 124]) {
 test('a patch that copies the directive or an address is not pushed, and the reply does not repeat it', async () => {
   const promptText = '의장 지시: 신규 투자자 미팅 일정에 맞춰 첫 화면 문구를 바꿔 주세요';
   const added = (line: string) => `diff --git a/src/view.ts b/src/view.ts\n--- a/src/view.ts\n+++ b/src/view.ts\n@@ -1 +1,2 @@\n a\n+${line}\n`;
-  for (const line of ['// 신규 투자자 미팅 일정에 맞춰 첫 화면 문구를', "const owner = 'hong@private-mail.kr';"]) {
+  for (const line of ['// 신규 투자자 미팅 일정에 맞춰 첫 화면 문구를', "const owner = 'hong@private-mail.kr';", '// roe, jane']) {
     const run = await worker({ diff: added(line) }).dev(true, 'product', promptText);
     assert.equal(run.push, undefined, line);
     assert.equal(run.pr, undefined);
     assert.equal(run.status, 'failed');
     assert.ok(run.result.replyKo && run.result.replyEn);
-    assert.doesNotMatch(JSON.stringify(run.result), /투자자|hong@/);
+    assert.doesNotMatch(JSON.stringify(run.result), /투자자|hong@|roe/);
   }
   assert.ok((await worker({ diff: added("const title = '새 문구';") }).dev(true, 'product', promptText)).push);
   assert.ok((await worker({ diff: added("const owner = 'hong@private-mail.kr';"), knownText: true }).dev(true)).push);
