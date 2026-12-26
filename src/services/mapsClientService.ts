@@ -78,10 +78,11 @@ export function createPlacesSessionToken(): string {
   return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export async function fetchGoogleMapsBrowserKey(): Promise<string | null> {
+/** `retry` asks the server again after a failed answer was remembered. */
+export async function fetchGoogleMapsBrowserKey({ retry = false } = {}): Promise<string | null> {
   const envKey = String(import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
   if (envKey) return envKey;
-  if (cachedBrowserMapsKey !== undefined) return cachedBrowserMapsKey;
+  if (cachedBrowserMapsKey || (cachedBrowserMapsKey === null && !retry)) return cachedBrowserMapsKey;
 
   try {
     const res = await fetch(resolveApiUrl('/maps/config'));
