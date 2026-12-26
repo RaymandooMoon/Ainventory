@@ -13,6 +13,7 @@
 
 import crypto from 'node:crypto';
 import db, { DB_DIALECT } from '../db.js';
+import { mailLogoHtml } from '../mailBrand.js';
 import { escapeHtml, sendEmail } from '../mailer.js';
 import {
   buildNewsletterUnsubscribeLinks,
@@ -610,6 +611,7 @@ export function registerNewsletterRoutes(router, deps) {
                         '본인이 요청하지 않으셨다면 이 메일은 무시하셔도 돼요.',
                       ].join('\n'),
                   html: `<div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:24px;background:#111114;color:#f5f5f7;border-radius:12px;">
+                    ${mailLogoHtml()}
                     <p style="margin:0 0 12px;font-size:14px;line-height:1.6;">${
                       isEn
                         ? 'Open the link below to unsubscribe from the iNVTRY newsletter.'
