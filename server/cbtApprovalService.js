@@ -15,6 +15,7 @@
  */
 
 import express from 'express';
+import { hasLiveAiProcessingConsent, parseConsentUserId } from './aiProcessingConsent.js';
 import {
   buildSignedFeedbackApprovalUrl,
   buildSignedFeedbackAttachmentUrls,
@@ -673,10 +674,14 @@ export function registerCbtApprovalRoutes(
       });
     }
     const urls = enrichReportUrls(req, report);
+    const reporterId = parseConsentUserId(report.user_id ?? report.userId);
+    const aiProcessingConsent =
+      reporterId > 0 ? await hasLiveAiProcessingConsent(db, reporterId) : false;
     return res.json({
       ok: true,
       report: {
         ...report,
+        aiProcessingConsent,
         screenshotUrl: urls.screenshotUrl,
         screenshotSignedUrl: urls.screenshotUrl,
         attachmentCount: urls.attachmentCount,

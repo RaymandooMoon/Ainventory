@@ -3,11 +3,16 @@ import { useModalA11y } from '../../hooks/useModalA11y.ts';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import {
+  clearAiConsentDeclineCooldown,
+  isAiConsentRequiredError,
+} from '../../services/aiConsentGate.ts';
+import {
   type CaptureMotionTelemetry,
   type CaptureProofPurpose,
   createCaptureProofSession,
   verifyCaptureProofBurst,
 } from '../../services/possessionCaptureService';
+import { AI_CONSENT_REFUSED_COPY } from '../common/aiConsentCopy.ts';
 
 export interface LivePossessionCaptureResult {
   frameADataUrl: string;
@@ -183,6 +188,7 @@ export default function LivePossessionCamera({
   const [motionCode, setMotionCode] = useState('tilt_left');
   const [cameraStatus, setCameraStatus] = useState<'idle' | 'ready' | 'capturing' | 'verifying' | 'error'>('idle');
   const [errorMsg, setErrorMsg] = useState('');
+  const [consentRequired, setConsentRequired] = useState(false);
 
   const stopCamera = useCallback(() => {
     sessionGenRef.current += 1;
@@ -216,6 +222,7 @@ export default function LivePossessionCamera({
     stopCamera();
     const gen = sessionGenRef.current;
     setErrorMsg('');
+    setConsentRequired(false);
     setCameraStatus('idle');
 
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -298,8 +305,10 @@ export default function LivePossessionCamera({
     const stream = streamRef.current;
     if (!video || !stream || !challengeId || cameraStatus !== 'ready') return;
 
+    clearAiConsentDeclineCooldown();
     setCameraStatus('capturing');
     setErrorMsg('');
+    setConsentRequired(false);
 
     let firstOrientation: { beta: number; gamma: number } | null = null;
     let maxGyroDelta = 0;
@@ -380,6 +389,17 @@ export default function LivePossessionCamera({
       });
     } catch (err) {
       if (sessionGenRef.current !== gen) return;
+      if (isAiConsentRequiredError(err)) {
+        setConsentRequired(true);
+        setCameraStatus('ready');
+        setErrorMsg(
+          isEn
+            ? AI_CONSENT_REFUSED_COPY.liveCapture.en
+            : AI_CONSENT_REFUSED_COPY.liveCapture.ko
+        );
+        return;
+      }
+      setConsentRequired(false);
       setCameraStatus('error');
       setErrorMsg(
         err instanceof Error && err.message
@@ -482,7 +502,8 @@ export default function LivePossessionCamera({
         <div className="live-cam-prompt-pill">{statusBanner}</div>
         {errorMsg && (
           <div
-            role="alert"
+            role={consentRequired ? 'status' : 'alert'}
+            data-live-camera-consent-notice={consentRequired ? 'true' : undefined}
             style={{
               position: 'absolute',
               bottom: 20,
@@ -490,7 +511,8 @@ export default function LivePossessionCamera({
               right: 20,
               padding: '12px 14px',
               borderRadius: 14,
-              background: 'rgba(180, 35, 24, 0.92)',
+              background: consentRequired ? 'rgba(28, 28, 30, 0.92)' : 'rgba(180, 35, 24, 0.92)',
+              border: consentRequired ? '1px solid rgba(255, 255, 255, 0.22)' : 'none',
               color: '#ffffff',
               fontSize: '0.8125rem',
               display: 'flex',
@@ -502,7 +524,10 @@ export default function LivePossessionCamera({
             <span>{errorMsg}</span>
             <button
               type="button"
-              onClick={() => void startSessionAndCamera()}
+              onClick={() => {
+                clearAiConsentDeclineCooldown();
+                void startSessionAndCamera();
+              }}
               style={{
                 flexShrink: 0,
                 padding: '6px 10px',
@@ -515,7 +540,13 @@ export default function LivePossessionCamera({
                 cursor: 'pointer',
               }}
             >
-              {isEn ? 'Retry' : '다시 시도'}
+              {consentRequired
+                ? isEn
+                  ? 'Verify again'
+                  : '다시 확인'
+                : isEn
+                  ? 'Retry'
+                  : '다시 시도'}
             </button>
           </div>
         )}
