@@ -286,8 +286,10 @@ async function commitOrPromoteVtonCache(result, options = {}) {
   if (!result.cached || options?.owner !== 'direct' || !result.cacheKey) {
     return false;
   }
+  if (normalizeCheckLevel(options?.level || 'vision') !== 'vision') return false;
   const existing = await getCacheEntryAsync(result.cacheKey);
-  if (!existing) return false;
+  // Another request may have replaced the picture meanwhile: only the picture that was checked is raised.
+  if (!existing || existing.dataUrl !== result.compositeImageUrl) return false;
   const qcWarning = sanitizeQcWarning(options?.qcWarning);
   return Boolean(
     await setCacheEntry(result.cacheKey, {

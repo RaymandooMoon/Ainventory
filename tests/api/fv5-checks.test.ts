@@ -298,6 +298,8 @@ test('FV5 #1: job finishing first cannot commit over pending direct vision check
     assert.equal(rasterEntry?.checkLevel, 'raster');
 
     let promoteQcCalls = 0;
+    let visionUnavailable = true;
+    let duringCheck: (() => Promise<void>) | null = null;
     const promoteMw = createVtonQcMiddleware({
       maxAttempts: 1,
       logFilePath: path.join(tmpDir, 'fv5-promote.log'),
@@ -307,9 +309,29 @@ test('FV5 #1: job finishing first cannot commit over pending direct vision check
       synthesizeLook: (params: Record<string, any>) => synthesizeVtonLook(params),
       visionQcImpl: async () => {
         promoteQcCalls += 1;
-        return { ok: true, skipped: false, reasons: [] };
+        if (duringCheck) await duringCheck();
+        return { ok: true, skipped: visionUnavailable, reasons: [] };
       },
     });
+
+    // No verdict (no key, timeout): shown, but still to be checked next time.
+    await runQcMiddleware(promoteMw, rasterParams);
+    assert.equal(promoteQcCalls, 1);
+    assert.equal((await getCacheEntryAsync(String(soloJobResult.cacheKey)))?.checkLevel, 'raster');
+    visionUnavailable = false;
+
+    // Replaced while the check ran: the new picture was not the one that was checked.
+    const original = await getCacheEntryAsync(String(soloJobResult.cacheKey));
+    duringCheck = async () => {
+      await vtonCacheMod.setCacheEntry(String(soloJobResult.cacheKey), {
+        ...(original as any),
+        dataUrl: makeStudioPersonPngDataUrl(160, 160),
+      });
+    };
+    await runQcMiddleware(promoteMw, rasterParams);
+    assert.equal((await getCacheEntryAsync(String(soloJobResult.cacheKey)))?.checkLevel, 'raster');
+    duringCheck = null;
+    promoteQcCalls = 0;
 
     const firstDirect = await runQcMiddleware(promoteMw, rasterParams);
     assert.equal(firstDirect.result.qcStatus, 'passed');

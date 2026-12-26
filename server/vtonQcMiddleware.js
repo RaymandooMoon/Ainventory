@@ -1789,13 +1789,17 @@ export function createVtonQcMiddleware({
         const hasVisionLevelCache = Boolean(
           result.cached && result.cacheCheckLevel === 'vision'
         );
+        const needsVisionQc =
+          isSingleNonZeroAngle ||
+          ((hasEquippedBagForQc || needsNoOuterwearQc) && !baseParams.turnaroundSheet);
         const shouldRunVisionQc =
           report.ok &&
           !baseParams.skipVisionQc &&
           !hasVisionLevelCache &&
-          (isSingleNonZeroAngle ||
-            ((hasEquippedBagForQc || needsNoOuterwearQc) && !baseParams.turnaroundSheet)) &&
+          needsVisionQc &&
           (typeof visionQcImpl === 'function' || Boolean(getServerGeminiApiKey()));
+        // A check that was needed but gave no verdict (no key, timeout) leaves the picture at raster level.
+        let visionConfirmed = !needsVisionQc;
 
         if (shouldRunVisionQc) {
           // 비전 품질 검사 전에 회원의 최신 AI 처리 동의를 다시 확인한다.
@@ -1827,6 +1831,7 @@ export function createVtonQcMiddleware({
           if (visionReport && 'verdict' in visionReport && visionReport.verdict) {
             lastVisionVerdict = visionReport.verdict;
           }
+          visionConfirmed = Boolean(visionReport?.ok) && !visionReport.skipped;
           if (visionReport && visionReport.ok === false) {
             report.ok = false;
             report.frontValid = false;
@@ -1856,7 +1861,7 @@ export function createVtonQcMiddleware({
           if (!hasVisionLevelCache) {
             await commitOrPromoteVtonCache(result, {
               owner: 'direct',
-              level: 'vision',
+              level: visionConfirmed ? 'vision' : 'raster',
               excludeKinds: droppedBase ? ['base'] : [],
             });
           }
