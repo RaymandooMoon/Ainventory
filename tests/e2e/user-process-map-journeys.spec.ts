@@ -1039,7 +1039,7 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
   test(
     journeyTitle(
       'UPM-CLOSET-03',
-      'imports an online product via NewAcquisitionWizard URL ingest and saves official specs to My Closet'
+      'imports an online product via NewAcquisitionWizard URL ingest and saves official specs'
     ),
     async ({ page }) => {
       const tinyPngDataUrl =
@@ -1127,6 +1127,13 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
       await page.locator('[data-official-size-option="M"]').click();
 
       const saveBtn = page.locator('[data-official-save-btn="true"]');
+      // My closet is preselected and asks for proof of ownership first; the wishlist needs none.
+      await expect(page.locator('[data-official-save-target="closet"]')).toHaveAttribute(
+        'aria-selected',
+        'true'
+      );
+      await expect(saveBtn).toBeDisabled();
+      await page.locator('[data-official-save-target="wishlist"]').click();
       await expect(saveBtn).toBeEnabled({ timeout: 10000 });
       const postPromise = page.waitForResponse(
         (res) => res.url().endsWith('/api/garments') && res.request().method() === 'POST',
