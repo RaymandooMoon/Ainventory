@@ -136,6 +136,9 @@ function AddGarmentForm({
   const dirtyFieldsRef = useRef(
     new Set(Array.isArray(initialDraft?.dirtyFields) ? initialDraft.dirtyFields : [])
   );
+  const officialFieldsRef = useRef(
+    new Set(Array.isArray(initialDraft?.officialFields) ? initialDraft.officialFields : [])
+  );
   const cutoutRunIdRef = useRef(0);
   const webLookupSeqRef = useRef(0);
   const photoSeqRef = useRef(0);
@@ -308,6 +311,7 @@ function AddGarmentForm({
       officialImageCutout,
       usingOfficialPhoto,
       dirtyFields: Array.from(dirtyFieldsRef.current),
+      officialFields: Array.from(officialFieldsRef.current),
       category,
       subcategory,
       name,
@@ -396,6 +400,13 @@ function AddGarmentForm({
 
   const markDirty = (field) => {
     dirtyFieldsRef.current.add(field);
+    officialFieldsRef.current.delete(field);
+  };
+
+  // Official values stay protected from photo AI, yet clear when the photo is replaced.
+  const markOfficial = (field) => {
+    dirtyFieldsRef.current.add(field);
+    officialFieldsRef.current.add(field);
   };
 
   const categoryOptions = [
@@ -444,12 +455,40 @@ function AddGarmentForm({
     }
   };
 
-  const invalidatePhotoAnalysis = () => {
-    cutoutRunIdRef.current += 1;
-    webLookupSeqRef.current += 1;
+  const clearOfficialInfo = () => {
+    setWebMatch(null);
+    setOfficialImageCutout(null);
+    setUsingOfficialPhoto(false);
+    setWebLookupStatus('idle');
+    setSyncModalOpen(false);
+    setOfficialSourceUrl('');
+    setCutoutSource((s) => (s === 'official_web' ? 'local_ml' : s));
+    const official = officialFieldsRef.current;
+    const dirty = dirtyFieldsRef.current;
+    for (const field of official) dirty.delete(field);
+    if (official.has('name')) setName('');
+    if (official.has('color')) setColorName('');
+    if (official.has('material')) setMaterial('');
+    if (official.has('fit')) setFit('relaxed');
+    if (official.has('price')) setPrice('');
+    if (official.has('purchaseStore')) setPurchaseStore('');
+    if (official.has('fitNote')) setFitNote('');
+    official.clear();
+    if (!dirty.has('brand')) setBrand('');
+    if (!dirty.has('productCode')) setProductCode('');
+    if (!dirty.has('size')) setSize('');
+    if (!dirty.has('materialComposition')) setMaterialComposition('');
+    if (!dirty.has('careTip')) setCareTip('');
+    if (!dirty.has('careProfile')) setCareProfileOverride(null);
+  };
+
+  const invalidatePhotoAnalysis = ({ replaced = false } = {}) => {
+    if (replaced) clearOfficialInfo();
     photoSeqRef.current += 1;
     setAnalysisStatus('idle');
     setAnalysisNote('');
+    setLabelSearchBusy(false);
+    setStudioBusySide('');
     setCutoutStatusFront((s) =>
       s === 'processing_studio' && frontCutout ? 'ready_local' : s.startsWith('processing') ? 'idle' : s
     );
@@ -471,21 +510,23 @@ function AddGarmentForm({
       if (!mountedRef.current) return;
 
       if (slot === 'front') {
-        invalidatePhotoAnalysis();
+        invalidatePhotoAnalysis({ replaced: Boolean(frontPreview) });
         setFrontPreview(compressed);
         setFrontCutout(null);
         setCutoutStatusFront('idle');
         setNeedsStudioFront(false);
         setUsingOfficialPhoto(false);
       } else if (slot === 'back') {
-        invalidatePhotoAnalysis();
+        invalidatePhotoAnalysis({ replaced: Boolean(backPreview) });
         setBackPreview(compressed);
         setBackCutout(null);
         setCutoutStatusBack('idle');
         setNeedsStudioBack(false);
       } else if (slot === 'tag') {
+        invalidatePhotoAnalysis({ replaced: Boolean(neckTagPreview) });
         setNeckTagPreview(compressed);
       } else if (slot === 'care_label') {
+        invalidatePhotoAnalysis({ replaced: Boolean(careLabelPreview) });
         setCareLabelPreview(compressed);
       }
       triggerHaptic('selection');
@@ -501,6 +542,9 @@ function AddGarmentForm({
 
   const triggerWebLookup = async (params, { openModalOnMatch = false } = {}) => {
     const seq = ++webLookupSeqRef.current;
+    const photoSeq = photoSeqRef.current;
+    const isStale = () =>
+      !mountedRef.current || photoSeqRef.current !== photoSeq || seq !== webLookupSeqRef.current;
     setWebMatch(null);
     setOfficialImageCutout(null);
     setUsingOfficialPhoto(false);
@@ -510,7 +554,7 @@ function AddGarmentForm({
         method: 'POST',
         body: JSON.stringify({ ...params, lang }),
       });
-      if (!mountedRef.current || seq !== webLookupSeqRef.current) return null;
+      if (isStale()) return null;
       const match = res?.match;
       if (match?.found) {
         setWebMatch(match);
@@ -518,11 +562,11 @@ function AddGarmentForm({
         if (match.official_image_data) {
           keyStudioWhiteCutout(match.official_image_data, { targetSizePx: 640 })
             .then((keyed) => {
-              if (!mountedRef.current || seq !== webLookupSeqRef.current) return null;
+              if (isStale()) return null;
               setOfficialImageCutout(keyed.cutoutDataUrl);
             })
             .catch(() => {
-              if (!mountedRef.current || seq !== webLookupSeqRef.current) return null;
+              if (isStale()) return null;
               setOfficialImageCutout(match.official_image_data);
             });
         }
@@ -545,7 +589,7 @@ function AddGarmentForm({
         return null;
       }
     } catch {
-      if (!mountedRef.current || seq !== webLookupSeqRef.current) return null;
+      if (isStale()) return null;
       setWebLookupStatus('idle');
       if (openModalOnMatch) {
         showToast?.(
@@ -573,6 +617,7 @@ function AddGarmentForm({
       return;
     }
 
+    const photoSeq = photoSeqRef.current;
     setLabelSearchBusy(true);
     triggerHaptic('selection');
     try {
@@ -596,7 +641,7 @@ function AddGarmentForm({
             lang,
           }),
         });
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || photoSeqRef.current !== photoSeq) return;
         const a = visionRes?.analysis;
         if (a) {
           if (a.brand && !dirtyFieldsRef.current.has('brand')) setBrand(a.brand);
@@ -623,14 +668,14 @@ function AddGarmentForm({
 
       await triggerWebLookup(lookupPayload, { openModalOnMatch: true });
     } catch (err) {
-      if (mountedRef.current) {
+      if (mountedRef.current && photoSeqRef.current === photoSeq) {
         showToast?.(
           localizeApiMessage(err?.message, lang) ||
             tx(lang, '라벨 분석 및 공식 DB 검색에 실패했습니다.', 'Label scan & brand DB search failed.')
         );
       }
     } finally {
-      if (mountedRef.current) setLabelSearchBusy(false);
+      if (mountedRef.current && photoSeqRef.current === photoSeq) setLabelSearchBusy(false);
     }
   };
 
@@ -659,6 +704,9 @@ function AddGarmentForm({
     setActivePreviewSide('front');
     setShowOriginal(false);
     const runId = ++cutoutRunIdRef.current;
+    const photoSeq = photoSeqRef.current;
+    const isStale = () =>
+      !mountedRef.current || photoSeqRef.current !== photoSeq || cutoutRunIdRef.current !== runId;
 
     (async () => {
       setAnalysisStatus('analyzing');
@@ -675,7 +723,7 @@ function AddGarmentForm({
             targetSizePx: 640,
             paddingRatio: 0.1,
           });
-          if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
+          if (isStale()) return;
           setFrontCutout(frontRes);
           frontCutoutPreview = frontRes?.cutoutDataUrl || null;
           setCutoutStatusFront('ready_local');
@@ -684,13 +732,13 @@ function AddGarmentForm({
             setNeedsStudioFront(true);
           }
         } catch {
-          if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
+          if (isStale()) return;
           setCutoutStatusFront('needs_studio');
           setNeedsStudioFront(true);
         }
       }
 
-      if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
+      if (isStale()) return;
 
       if (backPreview && !backCutoutPreview) {
         setCutoutStatusBack('processing_local');
@@ -699,7 +747,7 @@ function AddGarmentForm({
             targetSizePx: 640,
             paddingRatio: 0.1,
           });
-          if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
+          if (isStale()) return;
           setBackCutout(backRes);
           backCutoutPreview = backRes?.cutoutDataUrl || null;
           setCutoutStatusBack('ready_local');
@@ -707,13 +755,13 @@ function AddGarmentForm({
             setNeedsStudioBack(true);
           }
         } catch {
-          if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
+          if (isStale()) return;
           setCutoutStatusBack('needs_studio');
           setNeedsStudioBack(true);
         }
       }
 
-      if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
+      if (isStale()) return;
 
       // Track A: Server-side Vision analysis prefers on-device cutout WebP to avoid uploading room backgrounds
       const visionFrontImage = frontCutoutPreview || frontPreview;
@@ -728,7 +776,7 @@ function AddGarmentForm({
             lang,
           }),
         });
-        if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
+        if (isStale()) return;
         const a = /** @type {Record<string, any> | null | undefined} */ (res?.analysis);
         if (!a) {
           setAnalysisStatus('fallback');
@@ -879,7 +927,7 @@ function AddGarmentForm({
           });
         }
       } catch (err) {
-        if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
+        if (isStale()) return;
         setAnalysisStatus('fallback');
         setAnalysisNote(
           sanitizeAnalysisErrorMessage(
@@ -955,23 +1003,56 @@ function AddGarmentForm({
         );
       }
     } finally {
-      if (mountedRef.current) setStudioBusySide('');
+      if (mountedRef.current && photoSeqRef.current === photoSeq) setStudioBusySide('');
     }
   };
 
   const applyOfficialMatchFields = (includePhoto) => {
     if (!webMatch) return;
-    if (webMatch.official_name) setName(webMatch.official_name);
-    if (webMatch.brand) setBrand(webMatch.brand);
-    if (webMatch.product_code) setProductCode(webMatch.product_code);
-    if (webMatch.color_name) setColorName(webMatch.color_name);
-    if (webMatch.material) setMaterial(webMatch.material);
-    if (webMatch.material_composition) setMaterialComposition(webMatch.material_composition);
-    if (webMatch.fit) setFit(webMatch.fit);
-    if (webMatch.retail_price_krw > 0 && !price) setPrice(String(webMatch.retail_price_krw));
-    if (webMatch.purchase_store && !purchaseStore) setPurchaseStore(webMatch.purchase_store);
-    if (webMatch.care_tip) setCareTip(webMatch.care_tip);
-    if (webMatch.fit_summary && !fitNote) setFitNote(webMatch.fit_summary);
+    if (webMatch.official_name) {
+      markOfficial('name');
+      setName(webMatch.official_name);
+    }
+    if (webMatch.brand) {
+      markOfficial('brand');
+      setBrand(webMatch.brand);
+    }
+    if (webMatch.product_code) {
+      markOfficial('productCode');
+      setProductCode(webMatch.product_code);
+    }
+    if (webMatch.color_name) {
+      markOfficial('color');
+      setColorName(webMatch.color_name);
+    }
+    if (webMatch.material) {
+      markOfficial('material');
+      setMaterial(webMatch.material);
+    }
+    if (webMatch.material_composition) {
+      markOfficial('materialComposition');
+      setMaterialComposition(webMatch.material_composition);
+    }
+    if (webMatch.fit) {
+      markOfficial('fit');
+      setFit(webMatch.fit);
+    }
+    if (webMatch.retail_price_krw > 0 && !price) {
+      markOfficial('price');
+      setPrice(String(webMatch.retail_price_krw));
+    }
+    if (webMatch.purchase_store && !purchaseStore) {
+      markOfficial('purchaseStore');
+      setPurchaseStore(webMatch.purchase_store);
+    }
+    if (webMatch.care_tip) {
+      markOfficial('careTip');
+      setCareTip(webMatch.care_tip);
+    }
+    if (webMatch.fit_summary && !fitNote) {
+      markOfficial('fitNote');
+      setFitNote(webMatch.fit_summary);
+    }
     if (webMatch.official_source_url) setOfficialSourceUrl(webMatch.official_source_url);
 
     if (includePhoto && (officialImageCutout || webMatch.official_image_data)) {
@@ -998,45 +1079,47 @@ function AddGarmentForm({
 
   const handleConfirmSyncModal = ({ patch, applyOfficialPhoto, appliedCount }) => {
     if (patch.name) {
-      markDirty('name');
+      markOfficial('name');
       setName(patch.name);
     }
     if (patch.brand) {
-      markDirty('brand');
+      markOfficial('brand');
       setBrand(patch.brand);
     }
     if (patch.productCode) {
-      markDirty('productCode');
+      markOfficial('productCode');
       setProductCode(patch.productCode);
     }
     if (patch.colorName) {
-      markDirty('color');
+      markOfficial('color');
       setColorName(patch.colorName);
     }
     if (patch.material) {
-      markDirty('material');
+      markOfficial('material');
       setMaterial(patch.material);
     }
     if (patch.materialComposition) {
-      markDirty('materialComposition');
+      markOfficial('materialComposition');
       setMaterialComposition(patch.materialComposition);
     }
     if (patch.fit) {
-      markDirty('fit');
+      markOfficial('fit');
       setFit(patch.fit);
     }
     if (patch.price) {
+      markOfficial('price');
       setPrice(patch.price);
     }
     if (patch.purchaseStore) {
+      markOfficial('purchaseStore');
       setPurchaseStore(patch.purchaseStore);
     }
     if (patch.careTip) {
-      markDirty('careTip');
+      markOfficial('careTip');
       setCareTip(patch.careTip);
     }
     if (patch.fitNote) {
-      markDirty('fitNote');
+      markOfficial('fitNote');
       setFitNote(patch.fitNote);
     }
     if (patch.officialSourceUrl) {
@@ -1366,7 +1449,7 @@ function AddGarmentForm({
         lang={lang}
         title={tx(lang, '실물 앞면 라이브 촬영', 'Live Front Capture')}
         onCaptured={(result) => {
-          invalidatePhotoAnalysis();
+          invalidatePhotoAnalysis({ replaced: Boolean(frontPreview) });
           setFrontPreview(result.frameADataUrl);
           setCaptureProofToken(result.captureProofToken);
           setFrontCutout(null);
@@ -1650,7 +1733,10 @@ function AddGarmentForm({
                       type="button"
                       className="hig-tag-remove-btn"
                       aria-label={tx(lang, '목탭 사진 삭제', 'Remove neck tag photo')}
-                      onClick={() => setNeckTagPreview(null)}
+                      onClick={() => {
+                        invalidatePhotoAnalysis({ replaced: true });
+                        setNeckTagPreview(null);
+                      }}
                     >
                       <X size={12} />
                     </button>
@@ -1690,7 +1776,10 @@ function AddGarmentForm({
                       type="button"
                       className="hig-tag-remove-btn"
                       aria-label={tx(lang, '세탁 라벨 사진 삭제', 'Remove care label photo')}
-                      onClick={() => setCareLabelPreview(null)}
+                      onClick={() => {
+                        invalidatePhotoAnalysis({ replaced: true });
+                        setCareLabelPreview(null);
+                      }}
                     >
                       <X size={12} />
                     </button>
@@ -2526,7 +2615,10 @@ function AddGarmentForm({
                     className="hig-native-input tabular-nums"
                     placeholder="89000"
                     value={price}
-                    onChange={(e) => setPrice(e.target.value)}
+                    onChange={(e) => {
+                      markDirty('price');
+                      setPrice(e.target.value);
+                    }}
                   />
                 </div>
 
@@ -2554,7 +2646,10 @@ function AddGarmentForm({
                   className="hig-native-input"
                   placeholder={tx(lang, '예: 29CM, 성수 매장', 'e.g. SSENSE, Flagship')}
                   value={purchaseStore}
-                  onChange={(e) => setPurchaseStore(e.target.value)}
+                  onChange={(e) => {
+                    markDirty('purchaseStore');
+                    setPurchaseStore(e.target.value);
+                  }}
                   maxLength={80}
                 />
               </div>

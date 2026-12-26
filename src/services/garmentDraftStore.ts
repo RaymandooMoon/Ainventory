@@ -42,6 +42,7 @@ export interface AddGarmentExistingDraft {
   readonly officialImageCutout?: string | null;
   readonly usingOfficialPhoto?: boolean;
   readonly dirtyFields?: readonly string[];
+  readonly officialFields?: readonly string[];
   readonly category?: string;
   readonly subcategory?: string;
   readonly name?: string;
