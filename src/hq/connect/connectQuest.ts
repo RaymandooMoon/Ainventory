@@ -12,6 +12,7 @@ export type ConnectAgentBadge = 'working' | 'break' | 'blocked' | 'offline' | 'w
 export const CONNECT_REPORT_FRESH_MS = 30 * 60_000;
 
 export interface QuestAgent {
+  checkedInWithCurrentKey?: boolean;
   reportedStatus?: unknown;
   progress?: { lastActiveDay?: string | null } | null;
   appearanceProposal?: unknown;
@@ -30,10 +31,10 @@ export interface QuestView {
   doneCount: number;
 }
 
-/** An AI has checked in once it reported a status, proposed a look or did any counted work. */
+/** Fall back to lifetime activity for older summaries and agents without a key. */
 export function agentHasCheckedIn(agent: QuestAgent | null | undefined): boolean {
   if (!agent) return false;
-  return Boolean(agent.reportedStatus || agent.appearanceProposal || agent.progress?.lastActiveDay);
+  return agent.checkedInWithCurrentKey ?? Boolean(agent.reportedStatus || agent.appearanceProposal || agent.progress?.lastActiveDay);
 }
 
 interface FreshStatusReport {
@@ -43,7 +44,7 @@ interface FreshStatusReport {
 
 function readFreshReport(agent: QuestAgent | null | undefined, nowMs: number): FreshStatusReport | null {
   const report = agent?.reportedStatus as { status?: unknown; note?: unknown; updatedAt?: unknown } | null | undefined;
-  if (!report) return null;
+  if (!report || agent?.checkedInWithCurrentKey === false) return null;
   if (report.status !== 'working' && report.status !== 'break' && report.status !== 'blocked') return null;
   if (typeof report.updatedAt !== 'string') return null;
   const age = nowMs - Date.parse(report.updatedAt);
