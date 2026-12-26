@@ -296,23 +296,89 @@ export function registerCalendarRoutes(router, deps) {
     };
   }
 
+  const CALENDAR_DEFAULT_LIMIT = 120;
+  const CALENDAR_RANGE_MAX_LIMIT = 500;
+  const CALENDAR_RANGE_MAX_DAYS = 62;
+  const CALENDAR_RANGE_PAIR_ERROR_KO = '조회 시작일과 종료일을 함께 입력해 주세요.';
+  const CALENDAR_RANGE_PAIR_ERROR_EN = 'Please provide both start and end dates.';
+  const CALENDAR_RANGE_ORDER_ERROR_KO = '시작일은 종료일보다 늦을 수 없어요.';
+  const CALENDAR_RANGE_ORDER_ERROR_EN = 'The start date cannot be after the end date.';
+  const CALENDAR_RANGE_SPAN_ERROR_KO = '한 번에 최대 62일까지 조회할 수 있어요.';
+  const CALENDAR_RANGE_SPAN_ERROR_EN = 'You can load at most 62 days at a time.';
+
+  function diffCalendarDaysInclusive(fromDate, toDate) {
+    const [fy, fm, fd] = fromDate.split('-').map(Number);
+    const [ty, tm, td] = toDate.split('-').map(Number);
+    return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86_400_000) + 1;
+  }
+
   // Calendar / OOTD Wear Logs + Future Outfit Reservations (Requirement 7.a)
   router.get('/calendar', async (req, res) => {
     const authz = resolveAuthorizedClosets(req, req.query.closet, { mode: 'read' });
     if (!authz.ok) {
       return res.status(authz.status).json({ error: authz.error });
     }
+
+    const rawFrom = req.query.from;
+    const rawTo = req.query.to;
+    const hasFrom = rawFrom !== undefined;
+    const hasTo = rawTo !== undefined;
+    let isRangeQuery = false;
+    let fromDate = '';
+    let toDate = '';
+
+    if (hasFrom || hasTo) {
+      if (hasFrom !== hasTo) {
+        return res.status(400).json({
+          error: CALENDAR_RANGE_PAIR_ERROR_KO,
+          errorEn: CALENDAR_RANGE_PAIR_ERROR_EN,
+        });
+      }
+      if (typeof rawFrom !== 'string' || typeof rawTo !== 'string') {
+        return res.status(400).json({
+          error: INVALID_DATE_ERROR_KO,
+          errorEn: INVALID_DATE_ERROR_EN,
+        });
+      }
+      fromDate = rawFrom.trim();
+      toDate = rawTo.trim();
+      if (!isValidIsoCalendarDate(fromDate) || !isValidIsoCalendarDate(toDate)) {
+        return res.status(400).json({
+          error: INVALID_DATE_ERROR_KO,
+          errorEn: INVALID_DATE_ERROR_EN,
+        });
+      }
+      if (fromDate > toDate) {
+        return res.status(400).json({
+          error: CALENDAR_RANGE_ORDER_ERROR_KO,
+          errorEn: CALENDAR_RANGE_ORDER_ERROR_EN,
+        });
+      }
+      if (diffCalendarDaysInclusive(fromDate, toDate) > CALENDAR_RANGE_MAX_DAYS) {
+        return res.status(400).json({
+          error: CALENDAR_RANGE_SPAN_ERROR_KO,
+          errorEn: CALENDAR_RANGE_SPAN_ERROR_EN,
+        });
+      }
+      isRangeQuery = true;
+    }
+
     const inSpec = buildClosetInClause(authz.closets, 'closet_owner');
-    const rows = await db
-      .prepare(
-        `SELECT * FROM wear_logs WHERE ${inSpec.clause} ORDER BY worn_date DESC, id DESC LIMIT 120`
-      )
-      .all(...inSpec.params);
+    const limit = isRangeQuery ? CALENDAR_RANGE_MAX_LIMIT : CALENDAR_DEFAULT_LIMIT;
+    const sql = isRangeQuery
+      ? `SELECT * FROM wear_logs WHERE ${inSpec.clause} AND worn_date >= ? AND worn_date <= ? ORDER BY worn_date DESC, id DESC LIMIT ${CALENDAR_RANGE_MAX_LIMIT + 1}`
+      : `SELECT * FROM wear_logs WHERE ${inSpec.clause} ORDER BY worn_date DESC, id DESC LIMIT ${CALENDAR_DEFAULT_LIMIT + 1}`;
+    const params = isRangeQuery ? [...inSpec.params, fromDate, toDate] : inSpec.params;
+    const rowsPlusOne = await db.prepare(sql).all(...params);
+    const truncated = rowsPlusOne.length > limit;
+    const rows = truncated ? rowsPlusOne.slice(0, limit) : rowsPlusOne;
+    const oldestDate =
+      rows.length > 0 ? String(rows[rows.length - 1].worn_date || '').slice(0, 10) || null : null;
 
     const garmentMap = await loadAuthorizedGarmentMap(req, authz);
     const logs = rows.map((log) => formatCalendarLogRow(log, garmentMap));
 
-    res.json({ logs });
+    res.json({ logs, truncated, oldestDate });
   });
 
   router.get('/calendar/ics', async (req, res) => {
