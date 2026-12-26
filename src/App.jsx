@@ -1169,7 +1169,7 @@ export default function App() {
   );
 
   const purgeLostClosetsFromOverview = useCallback(
-    (overview, extraKnownKeys = [], expectedGeneration = undefined) => {
+    (overview, extraKnownKeys, expectedGeneration) => {
       if (
         !overview ||
         overview._fromOfflineCache ||
@@ -1201,8 +1201,8 @@ export default function App() {
       ];
       void purgeLostClosetsOfflineCache(
         validClosetKeys,
-        [...prevRealClosetKeys, ...extraKnownKeys],
-        typeof expectedGeneration === 'number' ? { expectedGeneration } : undefined
+        [...prevRealClosetKeys, ...(extraKnownKeys || [])],
+        { expectedGeneration }
       );
       return {
         realClosets: overview.realClosets,
@@ -3204,9 +3204,9 @@ export default function App() {
   );
 
   const handleClosetsOverviewUpdated = useCallback(
-    (nextOverview, switchToClosetKey) => {
+    (nextOverview, switchToClosetKey, expectedGeneration) => {
       if (nextOverview?.realClosets) {
-        const refreshed = purgeLostClosetsFromOverview(nextOverview);
+        const refreshed = purgeLostClosetsFromOverview(nextOverview, [], expectedGeneration);
         setClosetsOverview(
           refreshed || {
             realClosets: nextOverview.realClosets,
@@ -3228,11 +3228,11 @@ export default function App() {
   );
 
   const handleInviteAccepted = useCallback(
-    (res) => {
+    (res, expectedGeneration) => {
       clearPendingInviteToken();
       setPendingInviteToken(null);
       if (res?.realClosets) {
-        const refreshed = purgeLostClosetsFromOverview(res);
+        const refreshed = purgeLostClosetsFromOverview(res, [], expectedGeneration);
         setClosetsOverview(
           refreshed || {
             realClosets: res.realClosets,

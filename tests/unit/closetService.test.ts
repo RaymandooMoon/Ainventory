@@ -544,7 +544,7 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
     assert.match(modalSrc, /if \(overviewSeq <= appliedSeq\) return false;/);
     assert.match(
       modalSrc,
-      /onOverviewUpdated\(overview, isCurrentSheet\(\) \? switchToClosetKey : undefined\);/
+      /onOverviewUpdated\(\s*overview,\s*isCurrentSheet\(\) \? switchToClosetKey : undefined,\s*expectedGeneration\s*\);/
     );
     assert.match(modalSrc, /key=\{`\$\{getCurrentDeviceMemberId\(\)\}:\$\{user\?\.id \?\? ''\}:/);
 
