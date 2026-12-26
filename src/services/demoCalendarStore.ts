@@ -14,6 +14,7 @@ import {
   isValidIsoCalendarDate,
 } from '../shared/calendarDateRules.js';
 import { costPerWear } from '../shared/costPerWear.js';
+import { isActiveClosetGarment } from '../shared/garmentStatus.js';
 
 export type DemoCalendarLog = {
   id: number;
@@ -94,9 +95,52 @@ export function listDemoCalendarLogs(closet: string): DemoCalendarLog[] {
     .sort((a, b) => String(b.worn_date).localeCompare(String(a.worn_date)));
 }
 
-export function saveDemoCalendarLog(
-  input: Omit<DemoCalendarLog, 'id'> & { id?: number | null }
-): DemoCalendarLog | null {
+export type DemoCalendarGarmentStatusLike = {
+  is_wishlist?: boolean | null;
+  status?: string | null;
+};
+
+export type DemoCalendarSaveOptions = {
+  garmentMap?: ReadonlyMap<number, DemoCalendarGarmentStatusLike | null | undefined> | null;
+  outfitItemsById?: DemoOutfitItemIdsLookup | null;
+};
+
+export type DemoCalendarSaveOutcome =
+  | { ok: true; row: DemoCalendarLog; skipped_inactive_ids: number[] }
+  | {
+      ok: false;
+      code: 'INVALID_DATE' | 'FUTURE_WORN' | 'GARMENT_INACTIVE' | 'WISHLIST' | 'STORAGE_ERROR';
+      skipped_inactive_ids: number[];
+    };
+
+function classifyDemoGarmentIds(
+  ids: readonly number[],
+  garmentMap: ReadonlyMap<number, DemoCalendarGarmentStatusLike | null | undefined>
+): { ownedIds: number[]; wishlistIds: number[]; inactiveIds: number[] } {
+  const ownedIds: number[] = [];
+  const wishlistIds: number[] = [];
+  const inactiveIds: number[] = [];
+  const seen = new Set<number>();
+  for (const rawId of ids) {
+    const id = Number(rawId);
+    if (!Number.isFinite(id) || id <= 0 || seen.has(id)) continue;
+    seen.add(id);
+    const resolved = garmentMap.get(id) ?? null;
+    if (resolved?.is_wishlist) {
+      wishlistIds.push(id);
+    } else if (resolved && !isActiveClosetGarment(resolved)) {
+      inactiveIds.push(id);
+    } else {
+      ownedIds.push(id);
+    }
+  }
+  return { ownedIds, wishlistIds, inactiveIds };
+}
+
+export function saveDemoCalendarLogWithResult(
+  input: Omit<DemoCalendarLog, 'id'> & { id?: number | null },
+  options?: DemoCalendarSaveOptions
+): DemoCalendarSaveOutcome {
   const rows = readAll();
   const existingIndex =
     input.id != null ? rows.findIndex((row) => Number(row.id) === Number(input.id)) : -1;
@@ -104,7 +148,7 @@ export function saveDemoCalendarLog(
   const localToday = getLocalTodayIso();
   const wornDate = String(input.worn_date || '').trim();
   if (!isValidIsoCalendarDate(wornDate)) {
-    return null;
+    return { ok: false, code: 'INVALID_DATE', skipped_inactive_ids: [] };
   }
   const status =
     input.status === 'planned' || input.status === 'worn'
@@ -115,18 +159,64 @@ export function saveDemoCalendarLog(
   const dateChanged = !existing || wornDate !== String(existing.worn_date || '').slice(0, 10);
   const statusChanged = !existing || status !== String(existing.status || 'worn');
   if ((dateChanged || statusChanged) && isFutureWornDisallowed(wornDate, status, localToday)) {
-    return null;
+    return { ok: false, code: 'FUTURE_WORN', skipped_inactive_ids: [] };
   }
+  const outfitId =
+    input.outfit_id != null && Number(input.outfit_id) > 0 ? Number(input.outfit_id) : null;
+  let itemIds = Array.isArray(input.item_ids)
+    ? input.item_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)
+    : [];
+  let skippedInactiveIds: number[] = [];
+
+  if (!existing && options?.garmentMap) {
+    const itemSplit = classifyDemoGarmentIds(itemIds, options.garmentMap);
+    const rawOutfitIds = outfitId ? lookupOutfitItemIds(outfitId, options.outfitItemsById) : null;
+    const outfitSplit = rawOutfitIds
+      ? classifyDemoGarmentIds(getPositiveNumericIds(rawOutfitIds), options.garmentMap)
+      : { ownedIds: [], wishlistIds: [], inactiveIds: [] };
+    const outfitIdSet = new Set([
+      ...outfitSplit.ownedIds,
+      ...outfitSplit.wishlistIds,
+      ...outfitSplit.inactiveIds,
+    ]);
+    const outfitContributed =
+      outfitId !== null && (itemIds.length === 0 || itemIds.some((id) => outfitIdSet.has(id)));
+    skippedInactiveIds = Array.from(
+      new Set([
+        ...itemSplit.inactiveIds,
+        ...(outfitContributed ? outfitSplit.inactiveIds : []),
+      ])
+    );
+
+    if (itemIds.length > 0) {
+      itemIds = itemSplit.ownedIds;
+      if (itemIds.length === 0 && itemSplit.wishlistIds.length > 0) {
+        return { ok: false, code: 'WISHLIST', skipped_inactive_ids: skippedInactiveIds };
+      }
+      if (itemIds.length === 0 && itemSplit.inactiveIds.length > 0) {
+        return { ok: false, code: 'GARMENT_INACTIVE', skipped_inactive_ids: skippedInactiveIds };
+      }
+    } else if (outfitContributed) {
+      if (outfitSplit.ownedIds.length === 0 && outfitSplit.wishlistIds.length > 0) {
+        return { ok: false, code: 'WISHLIST', skipped_inactive_ids: skippedInactiveIds };
+      }
+      if (outfitSplit.ownedIds.length === 0 && outfitSplit.inactiveIds.length > 0) {
+        return { ok: false, code: 'GARMENT_INACTIVE', skipped_inactive_ids: skippedInactiveIds };
+      }
+      if (outfitSplit.inactiveIds.length > 0 || outfitSplit.wishlistIds.length > 0) {
+        itemIds = outfitSplit.ownedIds;
+      }
+    }
+  }
+
   const id = existingIndex >= 0 ? Number(rows[existingIndex].id) : nextDemoCalendarLogId(rows);
   const row: DemoCalendarLog = {
     id,
     closet_owner: String(input.closet_owner || 'sample'),
     worn_date: wornDate,
-    outfit_id: input.outfit_id != null && Number(input.outfit_id) > 0 ? Number(input.outfit_id) : null,
+    outfit_id: outfitId,
     status,
-    item_ids: Array.isArray(input.item_ids)
-      ? input.item_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)
-      : [],
+    item_ids: itemIds,
     weather_summary: String(input.weather_summary || ''),
     temp_c: input.temp_c == null || input.temp_c === ('' as unknown) ? null : Number(input.temp_c),
     note: String(input.note || ''),
@@ -134,9 +224,17 @@ export function saveDemoCalendarLog(
   if (existingIndex >= 0) rows[existingIndex] = row;
   else rows.unshift(row);
   if (!writeAll(rows)) {
-    return null;
+    return { ok: false, code: 'STORAGE_ERROR', skipped_inactive_ids: [] };
   }
-  return row;
+  return { ok: true, row, skipped_inactive_ids: skippedInactiveIds };
+}
+
+export function saveDemoCalendarLog(
+  input: Omit<DemoCalendarLog, 'id'> & { id?: number | null },
+  options?: DemoCalendarSaveOptions
+): DemoCalendarLog | null {
+  const result = saveDemoCalendarLogWithResult(input, options);
+  return result.ok ? result.row : null;
 }
 
 export type DemoCalendarLogExpect = {

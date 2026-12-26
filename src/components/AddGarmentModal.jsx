@@ -3361,7 +3361,7 @@ function AddGarmentModalContent({
   showToast,
 }) {
   const effectiveRealCloset = realClosetKey || activeCloset;
-  const effectiveWishlistCloset = wishlistClosetKey || activeCloset;
+  const effectiveWishlistCloset = wishlistClosetKey || '';
   const draftScopeKey = normalizeDraftScopeKey(effectiveRealCloset || activeCloset);
 
   const [savedDraft, setSavedDraft] = useState(() => getGarmentDraftSync(draftScopeKey));
@@ -3569,15 +3569,21 @@ function AddGarmentModalContent({
                     {tx(lang, '공식 상품 정보로 등록', 'Official Product Lookup')}
                   </span>
                   <span className="acq-mode-pill">
-                    {tx(lang, '위시 · 공식 조회', 'Wishlist / Official')}
+                    {tx(lang, '내 옷장 · 공식 조회', 'My Closet / Official')}
                   </span>
                 </span>
                 <p className="acq-mode-copy">
-                  {tx(
-                    lang,
-                    '상품 링크나 매장 택 바코드로 공식 사진과 실측을 불러와 위시리스트에 담아요. 내 옷장에 바로 저장하려면 라이브 1회 촬영 또는 구매 영수증을 함께 등록합니다.',
-                    'Import official photos, measurements, and care info via link or barcode into your wishlist. Add a quick live shot or receipt to save directly to your closet.'
-                  )}
+                  {effectiveWishlistCloset
+                    ? tx(
+                        lang,
+                        '상품 링크나 매장 택 바코드로 공식 사진과 실측을 불러와 기본으로 내 옷장에 저장해요. 라이브 1회 촬영이나 구매 영수증이 필요하고, 구매 전이면 위시리스트로 바꿀 수 있어요.',
+                        'Import official photos, measurements, and care info via link or barcode, saved to your closet by default with a quick live shot or receipt. You can switch to your wishlist before buying.'
+                      )
+                    : tx(
+                        lang,
+                        '상품 링크나 매장 택 바코드로 공식 사진과 실측을 불러와 내 옷장에 저장해요. 저장하려면 라이브 1회 촬영이나 구매 영수증이 필요해요.',
+                        'Import official photos, measurements, and care info via link or barcode and save to your closet with a quick live shot or receipt.'
+                      )}
                 </p>
               </span>
             </button>
@@ -3646,7 +3652,7 @@ function AddGarmentModalContent({
             wishlistClosetKey={effectiveWishlistCloset}
             realClosetKey={effectiveRealCloset}
             fallbackClosetKey={activeCloset}
-            defaultSaveTarget="wishlist"
+            defaultSaveTarget="closet"
             lang={lang}
             initialDraft={
               savedDraft?.entryMode === 'new_acquisition' ? savedDraft.newAcquisition || null : null

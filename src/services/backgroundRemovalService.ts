@@ -1,12 +1,20 @@
 import type { WardrobeCategoryKey } from '../contracts/carbonDesignContract.ts';
 import { matchClosestPaletteColor, rgbToHex } from '../shared/colorMath.js';
 import { isGeneratedCameraFilename } from '../shared/garmentMetadata.js';
+import {
+  createCutoutAbortError,
+  isCutoutAbortError,
+  runExclusiveImglyTask,
+} from './cutoutService.ts';
+
+export const CUTOUT_ABORT_PROVIDER_ID = 'cutout-aborted';
 
 export interface BackgroundRemovalOptions {
   targetSizePx?: number;
   paddingRatio?: number;
   fileNameHint?: string;
   onProgress?: (progress: number) => void;
+  signal?: AbortSignal;
 }
 
 export interface CutoutQualityMetrics {
@@ -30,6 +38,47 @@ export interface ProcessedGarmentAsset {
   borderTouchRatio?: number;
   quality?: CutoutQualityMetrics;
   providerId: string;
+  aborted?: boolean;
+  abortReason?: string;
+}
+
+export interface AbortedGarmentAsset extends ProcessedGarmentAsset {
+  aborted: true;
+  abortReason: string;
+}
+
+export function isAbortedCutoutAsset(
+  asset: ProcessedGarmentAsset | null | undefined
+): asset is AbortedGarmentAsset {
+  return Boolean(asset && asset.aborted === true);
+}
+
+function createAbortedCutoutAsset(
+  signal: AbortSignal | undefined,
+  stage: string
+): AbortedGarmentAsset {
+  const rawReason = signal?.reason;
+  const abortReason =
+    typeof rawReason === 'string' && rawReason.trim()
+      ? rawReason.trim()
+      : rawReason instanceof Error && rawReason.message
+        ? rawReason.message
+        : stage;
+  return {
+    aborted: true,
+    abortReason,
+    cutoutDataUrl: '',
+    width: 0,
+    height: 0,
+    aspectRatio: '1:1',
+    dominantColorHex: '',
+    dominantColorName: '',
+    suggestedCategory: 'top',
+    suggestedName: '',
+    foregroundCoverage: 0,
+    borderTouchRatio: 0,
+    providerId: CUTOUT_ABORT_PROVIDER_ID,
+  };
 }
 
 export interface BackgroundRemovalProvider {
@@ -40,24 +89,81 @@ export interface BackgroundRemovalProvider {
   ): Promise<ProcessedGarmentAsset>;
 }
 
-function readSourceAsDataUrl(source: File | Blob | string): Promise<string> {
+function readSourceAsDataUrl(source: File | Blob | string, signal?: AbortSignal): Promise<string> {
+  if (signal?.aborted) {
+    return Promise.reject(createCutoutAbortError(signal, 'before-read'));
+  }
   if (typeof source === 'string') {
     return Promise.resolve(source);
   }
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('이미지 파일을 읽을 수 없습니다.'));
+    let done = false;
+    const finish = () => {
+      if (done) return true;
+      done = true;
+      signal?.removeEventListener('abort', onAbort);
+      reader.onload = null;
+      reader.onerror = null;
+      reader.onabort = null;
+      return false;
+    };
+    const onAbort = () => {
+      if (finish()) return;
+      try {
+        reader.abort();
+      } catch {
+        // Ignore abort errors from readers that already ended
+      }
+      reject(createCutoutAbortError(signal, 'read'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    reader.onload = () => {
+      if (finish()) return;
+      resolve(String(reader.result || ''));
+    };
+    reader.onerror = () => {
+      if (finish()) return;
+      reject(new Error('이미지 파일을 읽을 수 없습니다.'));
+    };
+    reader.onabort = () => {
+      if (finish()) return;
+      reject(createCutoutAbortError(signal, 'read'));
+    };
     reader.readAsDataURL(source);
   });
 }
 
-function loadImageElement(src: string): Promise<HTMLImageElement> {
+function loadImageElement(src: string, signal?: AbortSignal): Promise<HTMLImageElement> {
+  if (signal?.aborted) {
+    return Promise.reject(createCutoutAbortError(signal, 'before-decode'));
+  }
   return new Promise<HTMLImageElement>((resolve, reject) => {
     const img = new Image();
+    let done = false;
+    const finish = () => {
+      if (done) return true;
+      done = true;
+      signal?.removeEventListener('abort', onAbort);
+      img.onload = null;
+      img.onerror = null;
+      return false;
+    };
+    const onAbort = () => {
+      if (finish()) return;
+      img.src = '';
+      reject(createCutoutAbortError(signal, 'decode'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
     img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('이미지를 디코딩할 수 없습니다.'));
+    img.onload = () => {
+      if (finish()) return;
+      resolve(img);
+    };
+    img.onerror = () => {
+      if (finish()) return;
+      reject(new Error('이미지를 디코딩할 수 없습니다.'));
+    };
     img.src = src;
   });
 }
@@ -354,8 +460,12 @@ function normalizeAndExtractSquareAsset(
   paddingRatio: number,
   fileNameHint: string,
   providerId: string,
-  uniformBg = true
+  uniformBg = true,
+  signal?: AbortSignal
 ): ProcessedGarmentAsset {
+  if (signal?.aborted) {
+    throw createCutoutAbortError(signal, 'before-mask');
+  }
   const w = workCanvas.width;
   const h = workCanvas.height;
   const ctx = workCanvas.getContext('2d', { willReadFrequently: true });
@@ -364,6 +474,9 @@ function normalizeAndExtractSquareAsset(
   }
 
   const imgData = ctx.getImageData(0, 0, w, h);
+  if (signal?.aborted) {
+    throw createCutoutAbortError(signal, 'before-encode');
+  }
   const d = imgData.data;
 
   let minX = w;
@@ -414,53 +527,59 @@ function normalizeAndExtractSquareAsset(
   const outCanvas = document.createElement('canvas');
   outCanvas.width = targetSizePx;
   outCanvas.height = targetSizePx;
-  const outCtx = outCanvas.getContext('2d');
-  if (!outCtx) {
-    throw new Error('정방형 정규화 캔버스를 초기화할 수 없습니다.');
+  try {
+    const outCtx = outCanvas.getContext('2d');
+    if (!outCtx) {
+      throw new Error('정방형 정규화 캔버스를 초기화할 수 없습니다.');
+    }
+
+    outCtx.clearRect(0, 0, targetSizePx, targetSizePx);
+    outCtx.imageSmoothingEnabled = true;
+    outCtx.imageSmoothingQuality = 'high';
+
+    const usableSpan = targetSizePx * (1 - paddingRatio * 2);
+    const scale = Math.min(usableSpan / cropW, usableSpan / cropH);
+    const drawW = Math.round(cropW * scale);
+    const drawH = Math.round(cropH * scale);
+    const drawX = Math.round((targetSizePx - drawW) / 2);
+    const drawY = Math.round((targetSizePx - drawH) / 2);
+
+    outCtx.drawImage(workCanvas, minX, minY, cropW, cropH, drawX, drawY, drawW, drawH);
+
+    const avgR = fgPixels > 0 ? Math.round(sumR / fgPixels) : 32;
+    const avgG = fgPixels > 0 ? Math.round(sumG / fgPixels) : 32;
+    const avgB = fgPixels > 0 ? Math.round(sumB / fgPixels) : 36;
+    const rawHex = rgbToHex(avgR, avgG, avgB);
+    const matchedColor = matchClosestPaletteColor(rawHex);
+    const { category, defaultName } = inferCategoryAndNameFromHint(fileNameHint, fgAspect);
+
+    if (signal?.aborted) {
+      throw createCutoutAbortError(signal, 'before-encode');
+    }
+
+    const cutoutDataUrl = encodeTransparentCanvas(outCanvas);
+    const foregroundCoverage = Number((fgPixels / Math.max(1, w * h)).toFixed(3));
+    const borderTouchRatio = Number((borderOpaque / Math.max(1, borderTotal)).toFixed(3));
+    const quality = evaluateCutoutQuality(foregroundCoverage, borderTouchRatio, providerId, uniformBg);
+
+    return {
+      cutoutDataUrl,
+      width: targetSizePx,
+      height: targetSizePx,
+      aspectRatio: '1:1',
+      dominantColorHex: matchedColor?.hex || rawHex,
+      dominantColorName: matchedColor?.name || '차콜',
+      suggestedCategory: category,
+      suggestedName: defaultName,
+      foregroundCoverage,
+      borderTouchRatio,
+      quality,
+      providerId,
+    };
+  } finally {
+    outCanvas.width = 0;
+    outCanvas.height = 0;
   }
-
-  outCtx.clearRect(0, 0, targetSizePx, targetSizePx);
-  outCtx.imageSmoothingEnabled = true;
-  outCtx.imageSmoothingQuality = 'high';
-
-  const usableSpan = targetSizePx * (1 - paddingRatio * 2);
-  const scale = Math.min(usableSpan / cropW, usableSpan / cropH);
-  const drawW = Math.round(cropW * scale);
-  const drawH = Math.round(cropH * scale);
-  const drawX = Math.round((targetSizePx - drawW) / 2);
-  const drawY = Math.round((targetSizePx - drawH) / 2);
-
-  outCtx.drawImage(workCanvas, minX, minY, cropW, cropH, drawX, drawY, drawW, drawH);
-
-  const avgR = fgPixels > 0 ? Math.round(sumR / fgPixels) : 32;
-  const avgG = fgPixels > 0 ? Math.round(sumG / fgPixels) : 32;
-  const avgB = fgPixels > 0 ? Math.round(sumB / fgPixels) : 36;
-  const rawHex = rgbToHex(avgR, avgG, avgB);
-  const matchedColor = matchClosestPaletteColor(rawHex);
-  const { category, defaultName } = inferCategoryAndNameFromHint(fileNameHint, fgAspect);
-
-  const cutoutDataUrl = encodeTransparentCanvas(outCanvas);
-  const foregroundCoverage = Number((fgPixels / Math.max(1, w * h)).toFixed(3));
-  const borderTouchRatio = Number((borderOpaque / Math.max(1, borderTotal)).toFixed(3));
-  const quality = evaluateCutoutQuality(foregroundCoverage, borderTouchRatio, providerId, uniformBg);
-
-  outCanvas.width = 0;
-  outCanvas.height = 0;
-
-  return {
-    cutoutDataUrl,
-    width: targetSizePx,
-    height: targetSizePx,
-    aspectRatio: '1:1',
-    dominantColorHex: matchedColor?.hex || rawHex,
-    dominantColorName: matchedColor?.name || '차콜',
-    suggestedCategory: category,
-    suggestedName: defaultName,
-    foregroundCoverage,
-    borderTouchRatio,
-    quality,
-    providerId,
-  };
 }
 
 /**
@@ -548,73 +667,113 @@ export class ClientStudioCutoutProvider implements BackgroundRemovalProvider {
     source: File | Blob | string,
     options: BackgroundRemovalOptions = {}
   ): Promise<ProcessedGarmentAsset> {
+    const signal = options.signal;
+    if (signal?.aborted) {
+      return createAbortedCutoutAsset(signal, 'before-read');
+    }
     const targetSizePx = options.targetSizePx || 640;
     const paddingRatio = options.paddingRatio ?? 0.1;
     const fileNameHint =
       options.fileNameHint || (source instanceof File ? source.name : '');
 
-    const dataUrl = await readSourceAsDataUrl(source);
-    const img = await loadImageElement(dataUrl);
-
-    const maxWorkSide = 768;
-    const srcW = img.naturalWidth || img.width || 640;
-    const srcH = img.naturalHeight || img.height || 640;
-    const workScale = Math.min(1, maxWorkSide / Math.max(srcW, srcH));
-    const w = Math.max(16, Math.round(srcW * workScale));
-    const h = Math.max(16, Math.round(srcH * workScale));
-
-    const workCanvas = document.createElement('canvas');
-    workCanvas.width = w;
-    workCanvas.height = h;
-    const ctx = workCanvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) {
-      throw new Error('배경제거용 캔버스 컨텍스트를 열 수 없습니다.');
-    }
-
-    ctx.clearRect(0, 0, w, h);
-    ctx.drawImage(img, 0, 0, w, h);
-
-    const imgData = ctx.getImageData(0, 0, w, h);
-    const d = imgData.data;
-    const perimeter = samplePerimeterBackground(d, w, h);
-
-    if (!perimeter.alreadyTransparent) {
-      const bgMask = floodFillBackgroundMask(d, w, h, perimeter.r, perimeter.g, perimeter.b);
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const p = y * w + x;
-          const i = p * 4;
-          if (bgMask[p]) {
-            d[i + 3] = 0;
-            continue;
-          }
-          let bgNeighbors = 0;
-          if (x > 0 && bgMask[p - 1]) bgNeighbors += 1;
-          if (x < w - 1 && bgMask[p + 1]) bgNeighbors += 1;
-          if (y > 0 && bgMask[p - w]) bgNeighbors += 1;
-          if (y < h - 1 && bgMask[p + w]) bgNeighbors += 1;
-          if (bgNeighbors > 0) {
-            d[i + 3] = Math.round(d[i + 3] * (1 - bgNeighbors * 0.16));
-          }
-        }
-      }
-      ctx.putImageData(imgData, 0, 0);
-    }
-
     try {
-      return normalizeAndExtractSquareAsset(
-        workCanvas,
-        targetSizePx,
-        paddingRatio,
-        fileNameHint,
-        this.id,
-        perimeter.isUniform
-      );
-    } finally {
-      workCanvas.width = 0;
-      workCanvas.height = 0;
+      const dataUrl = await readSourceAsDataUrl(source, signal);
+      if (signal?.aborted) {
+        return createAbortedCutoutAsset(signal, 'before-decode');
+      }
+      const img = await loadImageElement(dataUrl, signal);
+      if (signal?.aborted) {
+        return createAbortedCutoutAsset(signal, 'before-mask');
+      }
+
+      const maxWorkSide = 768;
+      const srcW = img.naturalWidth || img.width || 640;
+      const srcH = img.naturalHeight || img.height || 640;
+      const workScale = Math.min(1, maxWorkSide / Math.max(srcW, srcH));
+      const w = Math.max(16, Math.round(srcW * workScale));
+      const h = Math.max(16, Math.round(srcH * workScale));
+
+      const workCanvas = document.createElement('canvas');
+      workCanvas.width = w;
+      workCanvas.height = h;
+      try {
+        const ctx = workCanvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) {
+          throw new Error('배경제거용 캔버스 컨텍스트를 열 수 없습니다.');
+        }
+
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+
+        if (signal?.aborted) {
+          return createAbortedCutoutAsset(signal, 'before-mask');
+        }
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const d = imgData.data;
+        const perimeter = samplePerimeterBackground(d, w, h);
+
+        if (!perimeter.alreadyTransparent) {
+          const bgMask = floodFillBackgroundMask(d, w, h, perimeter.r, perimeter.g, perimeter.b);
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+              const p = y * w + x;
+              const i = p * 4;
+              if (bgMask[p]) {
+                d[i + 3] = 0;
+                continue;
+              }
+              let bgNeighbors = 0;
+              if (x > 0 && bgMask[p - 1]) bgNeighbors += 1;
+              if (x < w - 1 && bgMask[p + 1]) bgNeighbors += 1;
+              if (y > 0 && bgMask[p - w]) bgNeighbors += 1;
+              if (y < h - 1 && bgMask[p + w]) bgNeighbors += 1;
+              if (bgNeighbors > 0) {
+                d[i + 3] = Math.round(d[i + 3] * (1 - bgNeighbors * 0.16));
+              }
+            }
+          }
+          ctx.putImageData(imgData, 0, 0);
+        }
+
+        if (signal?.aborted) {
+          return createAbortedCutoutAsset(signal, 'before-encode');
+        }
+        return normalizeAndExtractSquareAsset(
+          workCanvas,
+          targetSizePx,
+          paddingRatio,
+          fileNameHint,
+          this.id,
+          perimeter.isUniform,
+          signal
+        );
+      } finally {
+        workCanvas.width = 0;
+        workCanvas.height = 0;
+      }
+    } catch (err) {
+      if (signal?.aborted || isCutoutAbortError(err)) {
+        return createAbortedCutoutAsset(signal, 'aborted');
+      }
+      throw err;
     }
   }
+}
+
+type ImglyRemoveBackgroundFn = (
+  source: File | Blob | string,
+  config: {
+    model: 'isnet_fp16';
+    fetchArgs?: { signal: AbortSignal };
+    output: { format: 'image/png'; quality: number };
+    progress: (key: string, current: number, total: number) => void;
+  }
+) => Promise<Blob>;
+
+export interface OnDeviceMlCutoutDeps {
+  loadModule?: () => Promise<{ removeBackground: ImglyRemoveBackgroundFn }>;
+  decodeBlob?: (blob: Blob, signal?: AbortSignal) => Promise<HTMLImageElement>;
+  fallback?: BackgroundRemovalProvider;
 }
 
 /**
@@ -624,12 +783,30 @@ export class ClientStudioCutoutProvider implements BackgroundRemovalProvider {
  */
 export class OnDeviceMlCutoutProvider implements BackgroundRemovalProvider {
   readonly id = 'ondevice-ml-cutout-v1';
-  private readonly fallback = new ClientStudioCutoutProvider();
+  private readonly fallback: BackgroundRemovalProvider;
+  private readonly loadModule: () => Promise<{ removeBackground: ImglyRemoveBackgroundFn }>;
+  private readonly decodeBlob?: (blob: Blob, signal?: AbortSignal) => Promise<HTMLImageElement>;
+
+  constructor(deps: OnDeviceMlCutoutDeps = {}) {
+    this.fallback = deps.fallback ?? new ClientStudioCutoutProvider();
+    this.loadModule =
+      deps.loadModule ??
+      (() =>
+        import('@imgly/background-removal') as unknown as Promise<{
+          removeBackground: ImglyRemoveBackgroundFn;
+        }>);
+    this.decodeBlob = deps.decodeBlob;
+  }
 
   async process(
     source: File | Blob | string,
     options: BackgroundRemovalOptions = {}
   ): Promise<ProcessedGarmentAsset> {
+    const signal = options.signal;
+    if (signal?.aborted) {
+      return createAbortedCutoutAsset(signal, 'before-import');
+    }
+
     const targetSizePx = options.targetSizePx || 640;
     const paddingRatio = options.paddingRatio ?? 0.1;
     const fileNameHint =
@@ -637,52 +814,96 @@ export class OnDeviceMlCutoutProvider implements BackgroundRemovalProvider {
 
     try {
       options.onProgress?.(0.12);
-      const { removeBackground } = await import('@imgly/background-removal');
-      const resultBlob = await removeBackground(source, {
-        model: 'isnet_fp16',
-        output: {
-          format: 'image/png',
-          quality: 0.92,
-        },
-        progress: (_key: string, current: number, total: number) => {
-          if (total > 0 && options.onProgress) {
-            const pct = Math.min(0.92, Math.max(0.15, (current / total) * 0.8 + 0.12));
-            options.onProgress(pct);
-          }
-        },
-      });
+      // Share one module-wide slot so a second call waits while an earlier
+      // uninterruptible main-thread inference is still running.
+      const mlTask = await runExclusiveImglyTask(async () => {
+        if (signal?.aborted) {
+          return { aborted: true as const, stage: 'before-import' };
+        }
+        const { removeBackground } = await this.loadModule();
+        if (signal?.aborted) {
+          return { aborted: true as const, stage: 'before-inference' };
+        }
+        const resultBlob = await removeBackground(source, {
+          model: 'isnet_fp16',
+          ...(signal ? { fetchArgs: { signal } } : {}),
+          output: {
+            format: 'image/png',
+            quality: 0.92,
+          },
+          progress: (_key: string, current: number, total: number) => {
+            if (signal?.aborted) return;
+            if (total > 0 && options.onProgress) {
+              const pct = Math.min(0.92, Math.max(0.15, (current / total) * 0.8 + 0.12));
+              options.onProgress(pct);
+            }
+          },
+        });
+        return { aborted: false as const, blob: resultBlob };
+      }, signal);
 
-      const blobUrl = URL.createObjectURL(resultBlob);
+      const mlValue = mlTask.value;
+      if (mlTask.aborted || !mlValue || mlValue.aborted || signal?.aborted) {
+        return createAbortedCutoutAsset(
+          signal,
+          mlValue && mlValue.aborted ? mlValue.stage : 'during-inference'
+        );
+      }
+
+      const resultBlob = mlValue.blob;
+      if (!resultBlob) {
+        throw new Error('Background removal returned empty image');
+      }
+
+      const blobUrl = this.decodeBlob ? null : URL.createObjectURL(resultBlob);
       try {
-        const img = await loadImageElement(blobUrl);
+        const img = this.decodeBlob
+          ? await this.decodeBlob(resultBlob, signal)
+          : await loadImageElement(blobUrl!, signal);
+        if (signal?.aborted) {
+          return createAbortedCutoutAsset(signal, 'before-mask');
+        }
         const workCanvas = document.createElement('canvas');
         workCanvas.width = img.naturalWidth || 640;
         workCanvas.height = img.naturalHeight || 640;
-        const ctx = workCanvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) {
-          throw new Error('Canvas unavailable');
-        }
-        ctx.drawImage(img, 0, 0);
-        options.onProgress?.(1);
         try {
-          return normalizeAndExtractSquareAsset(
+          const ctx = workCanvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) {
+            throw new Error('Canvas unavailable');
+          }
+          ctx.drawImage(img, 0, 0);
+          if (signal?.aborted) {
+            return createAbortedCutoutAsset(signal, 'before-encode');
+          }
+          const asset = normalizeAndExtractSquareAsset(
             workCanvas,
             targetSizePx,
             paddingRatio,
             fileNameHint,
             this.id,
-            true
+            true,
+            signal
           );
+          options.onProgress?.(1);
+          return asset;
         } finally {
           workCanvas.width = 0;
           workCanvas.height = 0;
         }
       } finally {
-        URL.revokeObjectURL(blobUrl);
+        if (blobUrl) {
+          URL.revokeObjectURL(blobUrl);
+        }
       }
-    } catch {
+    } catch (err) {
+      if (signal?.aborted || isCutoutAbortError(err)) {
+        return createAbortedCutoutAsset(signal, 'aborted');
+      }
       options.onProgress?.(0.85);
       const fallbackAsset = await this.fallback.process(source, options);
+      if (isAbortedCutoutAsset(fallbackAsset)) {
+        return fallbackAsset;
+      }
       options.onProgress?.(1);
       return fallbackAsset;
     }

@@ -12,11 +12,14 @@ import {
   AUTH_CONTEXT_CHANGED_MESSAGE,
   applyOptimisticLocalMutation,
   bumpOfflineAuthGeneration,
+  canRetryUnknownClosetAccess,
   captureOfflineAuthContext,
+  checkClosetCacheAccess,
   clearUserSessionOfflineCache,
   flushOfflineQueue,
   generateClientMutationId,
   getQueuedMutationCount,
+  hasLocalClosetDenialOrGenChange,
   hasQueuedMutationAffectingPath,
   isOfflineAuthContextCurrent,
   isOfflineAuthContextSameMember,
@@ -27,6 +30,7 @@ import {
   waitForOfflineSyncSettled,
   writeCachedResponse,
 } from './offlineSync.ts';
+import { isClosetScopedCacheKey } from './closetAccessLoss.ts';
 import { resolveApiRuntimeConfig } from './apiRuntimeConfig.ts';
 import {
   isAiConsentRequiredError,
@@ -804,6 +808,12 @@ async function sendApiRequest<T = Record<string, unknown>>(
     }
     return data;
   };
+  const requestPathname = normalizeRequestPathname(path);
+  const isClosetsWrite =
+    method !== 'GET' &&
+    (requestPathname === '/closets' || requestPathname.startsWith('/closets/'));
+  const isClosetInvitationPreviewGet =
+    method === 'GET' && requestPathname.startsWith('/closets/invitations/');
   if (isOnlineOnlyCalendarRequest(path, method, options.body)) {
     if (isEffectivelyOffline()) {
       throw new ApiError(ONLINE_ONLY_CALENDAR_OFFLINE_MESSAGE, {
@@ -933,7 +943,8 @@ async function sendApiRequest<T = Record<string, unknown>>(
     method !== 'GET' &&
     !isAuthEndpoint &&
     !isProfileConfigEndpoint &&
-    !isStatelessCompute
+    !isStatelessCompute &&
+    !isClosetsWrite
   ) {
     if (path.startsWith('/garments')) {
       const existingDemo = await readCachedResponse<Record<string, unknown>>(
@@ -988,7 +999,11 @@ async function sendApiRequest<T = Record<string, unknown>>(
       path.startsWith('/weather/recommendations?') ||
       path === '/weather-styling' ||
       path.startsWith('/weather-styling?');
-    const skipStaleIdbCache = isAuthEndpoint || isLiveStatusEndpoint || isLiveWeatherEndpoint;
+    const skipStaleIdbCache =
+      isAuthEndpoint ||
+      isLiveStatusEndpoint ||
+      isLiveWeatherEndpoint ||
+      isClosetInvitationPreviewGet;
     const cacheKey = sampleDemo ? `demo:${path}` : path;
     const isSampleGarmentsRequest = path === '/garments?closet=sample';
     if (sampleDemo && isSampleDemoMutated() && !isProfileConfigEndpoint && !skipStaleIdbCache) {
@@ -1121,15 +1136,56 @@ async function sendApiRequest<T = Record<string, unknown>>(
           return coerceApiPayload<T>({ ...pendingCached, _fromOfflineCache: true });
         }
       }
-      if (!skipStaleIdbCache && !shouldPreservePendingCache) {
+      if (!skipStaleIdbCache) {
         if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
           throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
         }
-        writeCachedResponse(cacheKey, data, getCacheWriteOptions).catch(() => {});
+        if (isClosetScopedCacheKey(cacheKey)) {
+          let accessVerdict = await checkClosetCacheAccess(cacheKey, {
+            authContext: requestAuthContext,
+          });
+          if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
+            throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+          }
+          if (
+            accessVerdict === 'unknown' &&
+            canRetryUnknownClosetAccess(cacheKey, { authContext: requestAuthContext })
+          ) {
+            accessVerdict = await checkClosetCacheAccess(cacheKey, {
+              authContext: requestAuthContext,
+            });
+            if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
+              throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+            }
+          }
+          if (accessVerdict === 'refused') {
+            throw new ApiError('이 공유 옷장을 더 볼 수 없어요.', {
+              status: 403,
+              data: { code: 'CLOSET_ACCESS_REVOKED' },
+              isBackendUnavailable: false,
+            });
+          }
+          if (
+            accessVerdict === 'unknown' &&
+            hasLocalClosetDenialOrGenChange(cacheKey, { authContext: requestAuthContext })
+          ) {
+            throw new ApiError('옷장을 확인하지 못했어요. 다시 시도해 주세요.', {
+              status: 0,
+              data: { code: 'CLOSET_ACCESS_UNCONFIRMED' },
+              isBackendUnavailable: false,
+            });
+          }
+        }
+        if (!shouldPreservePendingCache) {
+          writeCachedResponse(cacheKey, data, getCacheWriteOptions).catch(() => {});
+        }
       }
       return coerceApiPayload<T>(data);
     } catch (err) {
-      if (isAuthContextChangedError(err)) {
+      if (
+        isAuthContextChangedError(err) ||
+        (err instanceof ApiError && err.data?.code === 'CLOSET_ACCESS_UNCONFIRMED')
+      ) {
         throw err;
       }
       // Resilient recovery for public sample closet even if an expired/stale Bearer token returned 401/403
@@ -1191,7 +1247,7 @@ async function sendApiRequest<T = Record<string, unknown>>(
 
   // Stateless compute endpoints (/garments/analyze, /shopping/analyze, /shopping-check)
   // never enqueue into mutation_queue; fall back to local vision/similarity compute when offline
-  if (isStatelessCompute) {
+  if (isClosetsWrite || isStatelessCompute) {
     if (path === '/vton/qc-failure-log') {
       if (isBrowserOffline) {
         return coerceApiPayload<T>({ ok: false, logged: false });
@@ -1208,7 +1264,7 @@ async function sendApiRequest<T = Record<string, unknown>>(
         throw err;
       }
     }
-    if (SERVER_ONLY_LOOKUP_PATHS.has(path)) {
+    if (SERVER_ONLY_LOOKUP_PATHS.has(path) || isClosetsWrite) {
       if (isBrowserOffline) {
         throw new ApiError(SERVER_ONLY_LOOKUP_UNAVAILABLE_MESSAGE, {
           status: 0,

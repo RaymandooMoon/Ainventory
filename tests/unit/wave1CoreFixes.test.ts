@@ -83,9 +83,9 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
     assert.match(src, /realClosetKey=\{effectiveRealCloset\}/);
   });
 
-  it('defaults official acquisitions to wishlist and requires live camera or receipt proof for owned closet saves in NewAcquisitionWizard.jsx', () => {
+  it('defaults official acquisitions to closet and requires live camera or receipt proof for owned closet saves in NewAcquisitionWizard.jsx', () => {
     const src = readRepoFile('src/components/NewAcquisitionWizard.jsx');
-    assert.match(src, /defaultSaveTarget\s*=\s*'wishlist'/);
+    assert.match(src, /defaultSaveTarget\s*=\s*'closet'/);
     assert.match(src, /data-official-save-target="wishlist"/);
     assert.match(src, /data-official-save-target="closet"/);
     assert.match(src, /data-official-ownership-proof-panel="true"/);
