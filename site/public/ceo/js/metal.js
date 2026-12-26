@@ -364,5 +364,5 @@ requestAnimationFrame(loop);
 addEventListener('resize',()=>{measure();need=true});new ResizeObserver(()=>{if(G){measure();need=true}}).observe($('main'));document.fonts?.ready.then(()=>{measure();need=true});
 const reveil=()=>{if(NEW&&G)requestAnimationFrame(veils)};for(const e of['beads:pick','beads:side'])addEventListener(e,reveil);$('#bs')?.addEventListener('scroll',reveil,{capture:true,passive:true});
 new MutationObserver(()=>{reveil();if(performance.now()-silkAt>1000)silkLive=false;/* the live silk has stopped */if(!silkLive)still();need=true}).observe(root,{attributes:true,attributeFilter:['data-theme','data-lang']});
-window.__metal={get be(){return be},get stopped(){return dead},frame,sim:()=>({zone,B,hp,hm,rowsDown:tr,homing}),info:()=>({name:be.name,lvl,q,K,G,CH,CT,OY,world:WORLD,quality:{step:qStep,median:qMed,long:qLong}}),set(o){if('lvl'in o)lvl=o.lvl;if('ph'in o)ph=lastY=o.ph;if('run'in o)run=o.run;need=true}};
+window.__metal={get be(){return be},get stopped(){return dead},get running(){return !dead&&!document.hidden},frame,sim:()=>({zone,B,hp,hm,rowsDown:tr,homing}),info:()=>({name:be.name,lvl,q,K,G,CH,CT,OY,world:WORLD,quality:{step:qStep,median:qMed,long:qLong}}),set(o){if('lvl'in o)lvl=o.lvl;if('ph'in o)ph=lastY=o.ph;if('run'in o)run=o.run;need=true}};
 })();

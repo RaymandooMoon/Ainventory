@@ -126,17 +126,85 @@ describe('Resume page at /ceo/', () => {
     assert.equal(shaders.match(/(?:vec3f\(lm\.x\)|lm\.x)\+\(lm\.y-lm\.x\)/g)?.length, 2);
   });
 
-  it('gates the optional ?inv=a 3D phone view and keeps it in sync with the page shaders', () => {
+  it('gates the optional ?inv=a/?inv=b 3D views (PC and phone) and keeps them in sync with the page shaders', () => {
     assert.equal(source.match(/js\/inv-/g)?.length, 1);
     const invLoader = source.match(/<script>[^<]*js\/inv-[^<]*<\/script>/)?.[0] ?? '';
     assert.match(invLoader, /\[\?&\]inv=\(\[ab\]\)/);
     const invIf = invLoader.match(/if\(m&&[\s\S]*?\)\{/)?.[0] ?? '';
-    assert.ok(invIf.includes('!STILL'));
-    assert.ok(invIf.includes('!window.WORLD'));
+    assert.ok(!invIf.includes('!STILL'));
+    assert.ok(!invIf.includes('!window.WORLD'));
     assert.ok(invIf.includes('prefers-reduced-motion:reduce'));
     assert.ok(invIf.includes("getContext('webgl2')"));
     assert.ok(invLoader.indexOf(invIf) < invLoader.indexOf('js/inv-'));
     assert.ok(source.includes('.shots.on3d img{opacity:0}'));
+
+    const bootScript = source.match(/<script>(\/\* Phones and tablets[\s\S]*?)<\/script>/)?.[1] ?? '';
+    const loaderCode = invLoader.replace(/^<script>|<\/script>$/g, '');
+    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+    const route = new Function(
+      'search',
+      'coarse',
+      'reduced',
+      'hasWebgl2',
+      'theme',
+      `const classes=new Set(),preloads=[],scripts=[];
+       const window={BEADS:null};
+       const matchMedia=q=>({matches:(q.includes('coarse')&&coarse)||(q.includes('reduced-motion')&&reduced)});
+       const navigator={platform:coarse?'iPhone':'MacIntel',maxTouchPoints:coarse?5:0};
+       const location={search};
+       const document={
+         documentElement:{dataset:{theme},classList:{add:(...a)=>a.forEach(c=>classes.add(c)),contains:c=>classes.has(c)}},
+         head:{append:el=>el.rel==='preload'?preloads.push(el.href):scripts.push(el.src)},
+         createElement:tag=>tag==='canvas'?{getContext:k=>k==='webgl2'&&hasWebgl2?{}:null}:{}
+       };
+       const addEventListener=(ev,fn)=>{if(ev==='load')fn()};
+       ${bootScript}
+       const STILL=window.STILL;
+       ${loaderCode}
+       return {classes:[...classes].sort(),preloads,scripts,world:window.WORLD,still:STILL};`
+    ) as (search: string, coarse: boolean, reduced: boolean, hasWebgl2: boolean, theme?: string) => {
+      classes: string[];
+      preloads: string[];
+      scripts: string[];
+      world: boolean;
+      still: boolean;
+    };
+
+    assert.deepEqual(route('', false, false, true), { classes: [], preloads: [], scripts: [], world: false, still: false });
+    assert.deepEqual(route('', true, false, true), { classes: [], preloads: [], scripts: [], world: false, still: true });
+    assert.deepEqual(route('?inv=a', false, false, true), { classes: [], preloads: [], scripts: ['js/inv-a.js'], world: false, still: false });
+    assert.deepEqual(route('?inv=b', false, false, true), { classes: ['invb'], preloads: [], scripts: ['js/inv-b.js'], world: false, still: false });
+    assert.deepEqual(route('?inv=a', true, false, true), { classes: ['invm'], preloads: [], scripts: ['js/inv-a-m.js'], world: false, still: true });
+    assert.deepEqual(route('?inv=b', true, false, true, 'dark'), {
+      classes: ['invb', 'invm'],
+      preloads: ['img/b-atlas-d.webp'],
+      scripts: ['js/inv-b-m.js'],
+      world: false,
+      still: true,
+    });
+    assert.deepEqual(route('?inv=b', true, false, true, 'light'), {
+      classes: ['invb', 'invm'],
+      preloads: ['img/b-atlas-l.webp'],
+      scripts: ['js/inv-b-m.js'],
+      world: false,
+      still: true,
+    });
+    assert.deepEqual(route('?3d=1&inv=a', true, false, true), {
+      classes: ['invm', 'world'],
+      preloads: [],
+      scripts: ['js/inv-a-m.js'],
+      world: true,
+      still: false,
+    });
+    assert.deepEqual(route('?3d=1&inv=b', true, false, true, 'light'), {
+      classes: ['invb', 'invm', 'world'],
+      preloads: ['img/b-atlas-l.webp'],
+      scripts: ['js/inv-b-m.js'],
+      world: true,
+      still: false,
+    });
+    assert.deepEqual(route('?inv=b', true, true, true), { classes: [], preloads: [], scripts: [], world: false, still: true });
+    assert.deepEqual(route('?inv=b', true, false, false), { classes: [], preloads: [], scripts: [], world: false, still: true });
 
     const invAPath = path.join(DIR, 'js', 'inv-a.js');
     assert.ok(fs.existsSync(invAPath), 'inv-a.js is missing');
@@ -156,11 +224,41 @@ describe('Resume page at /ceo/', () => {
     assert.doesNotMatch(invB, /\bimport\b|http|\beval\b|texImage2D|img\//);
     assert.equal(envLine(invB), envLine(shaders));
 
+    for (const file of ['inv-a-m.js', 'inv-b-m.js']) {
+      const fullPath = path.join(DIR, 'js', file);
+      assert.ok(fs.existsSync(fullPath), `${file} is missing`);
+      const body = fs.readFileSync(fullPath, 'utf8');
+      assert.ok(Buffer.byteLength(body, 'utf8') < 16 * 1024, `${file} must be under 16 KB`);
+      assert.doesNotMatch(body, /\bimport\b|http|\beval\b/);
+      assert.equal(envLine(body), envLine(shaders));
+      assert.ok(body.includes("touchAction='pan-y'"), `${file} must keep vertical scrolling with pan-y`);
+      assert.ok(body.includes('passive:true'), `${file} must use passive listeners`);
+    }
+    const invBM = fs.readFileSync(path.join(DIR, 'js', 'inv-b-m.js'), 'utf8');
+    assert.ok(!invBM.includes('marginTop'), 'inv-b-m.js must not set inline marginTop');
+    assert.ok(invBM.includes('CW=220,CH=400,N=28,COLS=16'), 'inv-b-m.js must use the 220x400 N=28 atlas');
+    assert.ok(invBM.includes('28*K'), 'inv-b-m.js must fade outer 28 css px');
+
+    for (const atlas of ['b-atlas-d.webp', 'b-atlas-l.webp']) {
+      const atlasPath = path.join(DIR, 'img', atlas);
+      assert.ok(fs.existsSync(atlasPath), `${atlas} is missing`);
+      assert.ok(fs.statSync(atlasPath).size < 250 * 1024, `${atlas} must be under 250 KB`);
+    }
+
+    const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');
+    assert.ok(metal.includes('get running(){return !dead&&!document.hidden}'));
+    const fps = fs.readFileSync(path.join(DIR, 'js', 'fps.js'), 'utf8');
+    assert.ok(fps.includes('(window.__invA||window.__invB)?.stats?.()'));
+
     const css = source.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '';
     assert.ok(css.includes('.invb .st3{align-self:end}'));
+    assert.ok(css.includes('.invb.invm .st3{margin-top:246px}'));
     assert.ok(css.includes('.st3.rail3d h3{position:relative;padding-left:18px}'));
     for (const rule of css.match(/[^}]*\.invb[^{]*\{/g) ?? []) {
       assert.ok(rule.includes('.st3'), `CSS rule with .invb must also include .st3: ${rule}`);
+    }
+    for (const rule of css.match(/[^}]*margin-top\s*:\s*246px[^}]*/g) ?? []) {
+      assert.ok(rule.includes('.invb.invm'), `246px top margin must only apply to .invb.invm: ${rule}`);
     }
     const st3 = source.match(/<ol class="st3">([\s\S]*?)<\/ol>/)?.[1] ?? '';
     assert.deepEqual(
