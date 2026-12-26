@@ -219,6 +219,16 @@ function cleanText(raw, maxLen = 120) {
     .slice(0, maxLen);
 }
 
+/** Prompt block for a tenant whose project files and reports are not on this server. */
+function unlinkedProjectBlock(snapshot, focus) {
+  return [
+    `[실제 프로젝트 라이브 현황: 이 회사에 연결된 프로젝트 자료 없음]`,
+    `- 파일·시크릿·Stitch·CBT는 읽지 못했습니다. 파일 경로나 수치를 만들지 말고, 물으면 확인 전이라고 답하세요. targetRef는 빈 문자열("")로 두세요.`,
+    `- 내 담당 핵심 실무 요약: ${focus?.briefKo || '전사 운영 점검'}`,
+    `- 실시간 운영 큐: 결재 대기 ${snapshot.liveOps?.pendingApprovalsCount ?? 0}건, 명령 큐 ${snapshot.liveOps?.pendingCommandsCount ?? 0}건`,
+  ].join('\n');
+}
+
 export function sanitizeBrainModelId(modelId, fallback = 'gemini-4-hydrogen') {
   const candidate = String(modelId || '').trim();
   return ALLOWED_MODEL_SET.has(candidate) ? candidate : fallback;
@@ -488,7 +498,9 @@ export function createAgentBrainRegistry() {
       .slice(0, 4)
       .map((s) => s.key)
       .join(', ');
-    const projectContextBlock = projectSnapshot
+    const projectContextBlock = projectSnapshot?.linked === false
+      ? unlinkedProjectBlock(projectSnapshot, roleFocus)
+      : projectSnapshot
       ? [
           `[실제 프로젝트 라이브 현황: ${projectSnapshot.project?.name || 'ainventory'} v${projectSnapshot.project?.version || '0.1.0'}]`,
           `- 내 담당 핵심 실무 요약: ${roleFocus?.briefKo || '전사 운영 점검'}`,
@@ -721,7 +733,9 @@ export function createAgentBrainRegistry() {
       .map((a) => `${a.agentName}(${a.action}): ${cleanText(a.meaningKo || '', 70)} [${a.targetRef || a.projectArea || ''}]`)
       .join('\n');
 
-    const projectBlock = projectSnapshot
+    const projectBlock = projectSnapshot?.linked === false
+      ? `\n${unlinkedProjectBlock(projectSnapshot, projectSnapshot.executiveFocus?.[agentId])}`
+      : projectSnapshot
       ? [
           `\n[실제 프로젝트 실시간 데이터: ${projectSnapshot.project?.name || 'ainventory'} v${projectSnapshot.project?.version || '0.1.0'}]`,
           `- 워크스페이스 추적 파일: 총 ${projectSnapshot.workspace?.totalTrackedFiles ?? 0}개 (src ${projectSnapshot.workspace?.fileCounts?.src ?? 0}, server ${projectSnapshot.workspace?.fileCounts?.server ?? 0}, tests ${projectSnapshot.workspace?.fileCounts?.tests ?? 0})`,

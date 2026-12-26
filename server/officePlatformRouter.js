@@ -55,7 +55,8 @@ import {
   planCommandDispatch,
 } from './officeCommandDispatch.js';
 import { createDevBoardService } from './devBoardService.js';
-import { createRealProjectTelemetryService } from './realProjectTelemetryService.js';
+import { AIN_TALK_PRIVATE_SET, isPrivateOfficeItem, toViewerItem } from './officePrivateItems.js';
+import { createRealProjectTelemetryService, createUnlinkedProjectTelemetryService } from './realProjectTelemetryService.js';
 
 const ALLOWED_ACTIONS = new Set([
   'START',
@@ -398,7 +399,6 @@ export function createOfficePlatformRouter(options = {}) {
   const hmacSecret = options.hmacSecret ?? env.OFFICE_PLATFORM_HMAC_SECRET ?? '';
   // Production locks office reads by default (server/officeReadLock.js); tests and local dev stay open.
   const readToken = options.readToken ?? resolveOfficeReadToken(env);
-  const privateReadToken = options.readToken ?? String(env.OFFICE_PLATFORM_READ_TOKEN || '').trim();
   const workerToken = String(options.workerToken ?? env.DEV_HQ_WORKER_TOKEN ?? '').trim();
   const workerChatWaitMs = Math.max(
     400,
@@ -653,7 +653,10 @@ export function createOfficePlatformRouter(options = {}) {
     return fallbackMap[agentId] || { name: agentId, role: 'AI Agent' };
   }
 
+  // The files and the CBT ledger on this server belong to invtry-hq; no other tenant may read them.
   const projectTelemetry = createRealProjectTelemetryService({ workspaceRoot: process.cwd(), db });
+  const unlinkedProjectTelemetry = createUnlinkedProjectTelemetryService();
+  const projectTelemetryFor = (tenantId) => (tenantId === 'invtry-hq' ? projectTelemetry : unlinkedProjectTelemetry);
   const devBoard = createDevBoardService({ env, fetchImpl });
   // Shared secrets → same ticket key on every instance; a random key only when no secret exists (single instance).
   const streamTickets = createOfficeStreamTickets(
@@ -692,6 +695,7 @@ export function createOfficePlatformRouter(options = {}) {
       targetRef: entry.targetRef ? sanitizeText(String(entry.targetRef), 96) : null,
       meaningKo: sanitizeText(String(entry.meaningKo || entry.thought || ''), 140),
       modelId: entry.modelId ? sanitizeText(String(entry.modelId), 48) : null,
+      ...(typeof entry.isPrivate === 'boolean' ? { isPrivate: entry.isPrivate } : {}),
     };
     store.activityLog.unshift(record);
     if (store.activityLog.length > 80) store.activityLog.length = 80;
@@ -1005,26 +1009,35 @@ export function createOfficePlatformRouter(options = {}) {
     }
   }
 
+  /** Open streams whose reader may see private rooms; the others get the view-only form of an item. */
+  const privateStreams = new WeakSet();
+
   function broadcastSse(store, eventName, payload) {
+    const viewerPayload = toViewerItem(payload);
     // Same event to the Durable Object room (all instances, all tabs) when realtime is configured.
-    if (store.tenantId) void officeRealtime.publish(store.tenantId, eventName, payload);
-    const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    if (store.tenantId) void officeRealtime.publish(store.tenantId, eventName, payload, viewerPayload);
+    const frameOf = (item) => `event: ${eventName}\ndata: ${JSON.stringify(item)}\n\n`;
+    const frame = frameOf(payload);
+    const viewerFrame = viewerPayload === null ? null : frameOf(viewerPayload);
     for (const res of store.subscribers) {
+      const own = privateStreams.has(res) ? frame : viewerFrame;
+      if (own === null) continue;
       try {
-        res.write(frame);
+        res.write(own);
       } catch {
         store.subscribers.delete(res);
       }
     }
   }
 
-  function appendAudit(store, actor, action, detail) {
+  function appendAudit(store, actor, action, detail, isPrivate = undefined) {
     const entry = {
       id: `aud_${crypto.randomUUID().slice(0, 10)}`,
       timestampIso: new Date().toISOString(),
       actor: sanitizeText(actor, 64),
       action: sanitizeText(action, 48),
       detail: sanitizeText(detail, 240),
+      ...(typeof isPrivate === 'boolean' ? { isPrivate } : {}),
     };
     store.audit.unshift(entry);
     if (store.audit.length > 120) store.audit.length = 120;
@@ -1165,17 +1178,26 @@ export function createOfficePlatformRouter(options = {}) {
         ''
     ).trim();
     if (!provided) return false;
+    // Read tokens are view-only (the share link carries one), whether derived, set by the operator
+    // or issued per tenant: they never open private rooms. Only write-capable keys below do.
+    if (readToken && constantTimeEquals(provided, readToken)) return false;
     const packRec = await getStoredPackRecord(tenantId);
     const tenantKey = tenantTokens[tenantId] || '';
-    const storedReadHash = packRec?.readTokenHash || '';
     const storedApiKeyHash = packRec?.apiKeyHash || '';
     if (tenantKey && constantTimeEquals(provided, tenantKey)) return true;
-    if (storedReadHash && constantTimeMatchesHash(provided, storedReadHash)) return true;
     if (storedApiKeyHash && constantTimeMatchesHash(provided, storedApiKeyHash)) return true;
-    // The derived production lock token is a view-only share link: it never opens private rooms.
-    if (privateReadToken && constantTimeEquals(provided, privateReadToken)) return true;
     if (apiKey && constantTimeEquals(provided, apiKey)) return true;
     return false;
+  }
+
+  /** May this reader get items that come from private rooms? Always yes on a local office without a read lock. */
+  async function canSeePrivateItems(req, tenantId) {
+    return (!failClosedInProduction && !readToken) || (await isVerifiedPrivateReader(req, tenantId));
+  }
+
+  function itemsFor(list, seesPrivate) {
+    const items = Array.isArray(list) ? list : [];
+    return seesPrivate ? items : items.map(toViewerItem).filter((item) => item !== null);
   }
 
   function authorizeWorker(req, res, tenantId) {
@@ -1315,7 +1337,7 @@ export function createOfficePlatformRouter(options = {}) {
     return { ev, approval };
   }
 
-  async function queueCommand(tenantId, store, { agentId, kind, note, approvalId = null, externalUrl = null }) {
+  async function queueCommand(tenantId, store, { agentId, kind, note, approvalId = null, externalUrl = null, isPrivate = false }) {
     const cmd = {
       id: `cmd_${crypto.randomUUID().slice(0, 10)}`,
       tenantId,
@@ -1331,6 +1353,7 @@ export function createOfficePlatformRouter(options = {}) {
       createdAtIso: new Date().toISOString(),
       ackedAtIso: null,
       ackResult: null,
+      isPrivate,
     };
     store.commands.unshift(cmd);
     if (store.commands.length > 40) store.commands.length = 40;
@@ -1343,7 +1366,7 @@ export function createOfficePlatformRouter(options = {}) {
       waitingCount: pendingCount,
       waitingTruncated: false,
       waitingLabel: pendingCount > 0 ? `Pull 명령 ${pendingCount}건 대기` : null,
-      summary: `연결은 확인 전 · Pull 명령 ${pendingCount}건 대기: ${note.slice(0, 48)}`,
+      summary: `연결은 확인 전 · Pull 명령 ${pendingCount}건 대기${isPrivate ? '' : `: ${note.slice(0, 48)}`}`,
       metric: `명령 큐 ${pendingCount}건`,
     }, !approvalId);
     // Decisions publish only after the approval, command and claim commit together.
@@ -1371,6 +1394,7 @@ export function createOfficePlatformRouter(options = {}) {
         ? body.externalUrl.trim().slice(0, 320)
         : cmd.externalUrl;
     const explicitProps = sanitizeDeskProps(body.deskProps);
+    const isPrivate = isPrivateOfficeItem(cmd);
     const ev = {
       id: `evt_${crypto.randomUUID().slice(0, 10)}`,
       tenantId,
@@ -1383,6 +1407,7 @@ export function createOfficePlatformRouter(options = {}) {
       workIntensity: nextStatus === 'running' ? 94 : 74,
       deskProps: explicitProps || (nextStatus === 'completed' ? { documents: false, notebook: true } : { headphones: true }),
       createdAtIso: cmd.ackedAtIso,
+      isPrivate,
     };
 
     store.events.unshift(ev);
@@ -1396,11 +1421,12 @@ export function createOfficePlatformRouter(options = {}) {
       waitingCount: pendingCount,
       waitingTruncated: false,
       waitingLabel: pendingCount > 0 ? `Pull 명령 ${pendingCount}건 대기` : null,
-      summary: cmd.ackResult,
+      // The connection card has one text for every reader.
+      summary: isPrivate ? `비공개 명령 ${nextStatus}` : cmd.ackResult,
       metric: `명령 큐 ${pendingCount}건`,
-      externalUrl,
+      ...(isPrivate ? {} : { externalUrl }),
     });
-    appendAudit(store, `ai-runtime:${agentId}`, `COMMAND_${nextStatus.toUpperCase()}`, `${cmd.id}: ${cmd.ackResult}`);
+    appendAudit(store, `ai-runtime:${agentId}`, `COMMAND_${nextStatus.toUpperCase()}`, `${cmd.id}: ${cmd.ackResult}`, isPrivate);
     broadcastSse(store, 'command_update', cmd);
     broadcastSse(store, 'office_event', ev);
     await persistTenant(tenantId, store, (await saveCommandProgress(cmd)) ? null : cmd);
@@ -1604,17 +1630,18 @@ export function createOfficePlatformRouter(options = {}) {
     if (!tenantId) return;
     if (!(await authorizeRead(req, res, tenantId))) return;
     const store = await getTenantStore(tenantId, { fresh: true });
+    const seesPrivate = await canSeePrivateItems(req, tenantId);
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
       tenantId,
       roomControls: store.roomControls,
-      events: store.events.slice(0, 25),
-      approvals: store.approvals,
-      commands: store.commands.slice(0, 20),
+      events: itemsFor(store.events, seesPrivate).slice(0, 25),
+      approvals: itemsFor(store.approvals, seesPrivate),
+      commands: itemsFor(store.commands, seesPrivate).slice(0, 20),
       integrations: store.integrations,
-      activityLog: Array.isArray(store.activityLog) ? store.activityLog.slice(0, 60) : [],
-      audit: store.audit.slice(0, 30),
+      activityLog: itemsFor(store.activityLog, seesPrivate).slice(0, 60),
+      audit: itemsFor(store.audit, seesPrivate).slice(0, 30),
       connectedViewers: store.subscribers.size,
       // true when the Durable Object room is set up; the page then moves from SSE to the room.
       realtime: officeRealtime.isConfigured(),
@@ -1662,20 +1689,25 @@ export function createOfficePlatformRouter(options = {}) {
     if (!tenantId) return;
     if (!(await authorizeRead(req, res, tenantId))) return;
     res.set('Cache-Control', 'no-store');
-    res.json({ ok: true, ticket: streamTickets.issue(tenantId), expiresInSeconds: 60 });
+    res.json({ ok: true, ticket: streamTickets.issue(tenantId, { seesPrivate: await canSeePrivateItems(req, tenantId) }), expiresInSeconds: 60 });
   });
 
   router.get('/tenants/:tenantId/stream', async (req, res) => {
     const tenantId = validateTenantParam(req, res);
     if (!tenantId) return;
     const ticket = typeof req.query?.ticket === 'string' ? req.query.ticket : '';
+    let seesPrivate = false;
     if (ticket) {
       const verdict = streamTickets.redeem(ticket, tenantId);
-      if (verdict !== 'OK') {
+      if (verdict !== 'OK' && verdict !== 'OK_PRIVATE') {
         res.status(401).json({ ok: false, error: verdict });
         return;
       }
-    } else if (!(await authorizeRead(req, res, tenantId))) return;
+      seesPrivate = verdict === 'OK_PRIVATE';
+    } else {
+      if (!(await authorizeRead(req, res, tenantId))) return;
+      seesPrivate = await canSeePrivateItems(req, tenantId);
+    }
     const store = await getTenantStore(tenantId);
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -1686,13 +1718,14 @@ export function createOfficePlatformRouter(options = {}) {
     res.write(
       `event: connected\ndata: ${JSON.stringify({
         tenantId,
-        pendingApprovals: store.approvals.filter((a) => a.status === 'pending').length,
-        pendingCommands: store.commands.filter((c) => c.status === 'pending').length,
+        pendingApprovals: itemsFor(store.approvals, seesPrivate).filter((a) => a.status === 'pending').length,
+        pendingCommands: itemsFor(store.commands, seesPrivate).filter((c) => c.status === 'pending').length,
         roomControls: store.roomControls,
         integrations: store.integrations,
       })}\n\n`
     );
 
+    if (seesPrivate) privateStreams.add(res);
     store.subscribers.add(res);
     const heartbeat = setInterval(() => {
       try {
@@ -1716,7 +1749,8 @@ export function createOfficePlatformRouter(options = {}) {
     if (!tenantId) return;
     if (!(await authorizeRead(req, res, tenantId))) return;
     res.set('Cache-Control', 'no-store');
-    const issued = await officeRealtime.issueTicket(tenantId).catch(() => null);
+    const seesPrivate = await canSeePrivateItems(req, tenantId);
+    const issued = await officeRealtime.issueTicket(tenantId, { seesPrivate }).catch(() => null);
     if (!issued) {
       res.json({ ok: true, realtime: false, reason: 'REALTIME_DISABLED', fallback: 'sse' });
       return;
@@ -1797,6 +1831,7 @@ export function createOfficePlatformRouter(options = {}) {
         integrations: { ...store.integrations },
         audit: [...store.audit],
       };
+      const isPrivate = isPrivateOfficeItem(item);
       try {
         queuedCommand = await queueCommand(tenantId, draft, {
           agentId: item.agentId,
@@ -1804,9 +1839,10 @@ export function createOfficePlatformRouter(options = {}) {
           note: `${item.title} — ${item.decisionNote}`,
           approvalId: item.id,
           externalUrl: item.externalUrl ?? null,
+          isPrivate,
         });
 
-        appendAudit(draft, 'human-owner', `APPROVAL_${item.status.toUpperCase()}`, `${item.title} (${item.id})`);
+        appendAudit(draft, 'human-owner', `APPROVAL_${item.status.toUpperCase()}`, `${item.title} (${item.id})`, isPrivate);
         const save = async () => {
           await persistTenant(tenantId, draft, queuedCommand, { decision: true });
           await finalizeApprovalExecutionClaim(approvalId, true);
@@ -1825,7 +1861,15 @@ export function createOfficePlatformRouter(options = {}) {
         return;
       }
 
-      Object.assign(store, draft);
+      // Other requests may have changed the shared store while this one was saving: add to it, don't replace it.
+      store._dbUpdatedAt = draft._dbUpdatedAt;
+      store.events = mergeUniqueByKey(draft.events, store.events, (e) => e?.id, 60);
+      store.approvals = mergeApprovalsPreferSettled(draft.approvals, store.approvals);
+      store.commands = mergeUniqueByKey(draft.commands, store.commands, (c) => c?.id, 40);
+      store.audit = mergeUniqueByKey(draft.audit, store.audit, (a) => a?.id, 120);
+      store.ainTalkMessages = mergeAinTalkMessages(draft.ainTalkMessages, store.ainTalkMessages);
+      store.activityLog = mergeUniqueByKey(draft.activityLog, store.activityLog, (a) => a?.id, 80);
+      store.integrations.antigravity = draft.integrations.antigravity;
       updatedApproval = item;
       if (!callbackTarget && item.callbackUrl) callbackTarget = item.callbackUrl;
       broadcastSse(store, 'integration_update', store.integrations.antigravity);
@@ -1841,6 +1885,7 @@ export function createOfficePlatformRouter(options = {}) {
         externalUrl: item.externalUrl ?? null,
         deskProps: { documents: false },
         createdAtIso: item.decidedAtIso,
+        isPrivate,
       });
     } else {
       const parsedSlash = parseServerSlashDirective(note, agentId);
@@ -2131,6 +2176,7 @@ export function createOfficePlatformRouter(options = {}) {
     }
 
     const nowIso = new Date().toISOString();
+    const isPrivate = isPrivateOfficeItem(item);
     item.executionResult = execResult;
     if (execResult.ok) {
       item.status = 'approved';
@@ -2150,12 +2196,13 @@ export function createOfficePlatformRouter(options = {}) {
         workIntensity: 84,
         deskProps: { documents: false, notebook: true },
         createdAtIso: nowIso,
+        isPrivate,
       };
       store.events.unshift(ev);
       if (store.events.length > 60) store.events.length = 60;
       broadcastSse(store, 'approval_update', item);
       broadcastSse(store, 'office_event', ev);
-      appendAudit(store, 'human-owner', `EXECUTE_${actionType.toUpperCase()}_OK`, item.decisionNote);
+      appendAudit(store, 'human-owner', `EXECUTE_${actionType.toUpperCase()}_OK`, item.decisionNote, isPrivate);
       await persistTenant(tenantId, store);
       res.json({ ok: true, approval: item, execution: execResult });
       return;
@@ -2166,7 +2213,8 @@ export function createOfficePlatformRouter(options = {}) {
       store,
       'human-owner',
       `EXECUTE_${actionType.toUpperCase()}_FAIL`,
-      `${execResult.code || 'ERROR'}: ${execResult.error || '실행 실패'}`
+      `${execResult.code || 'ERROR'}: ${execResult.error || '실행 실패'}`,
+      isPrivate
     );
     broadcastSse(store, 'approval_update', item);
     await persistTenant(tenantId, store);
@@ -2257,10 +2305,11 @@ export function createOfficePlatformRouter(options = {}) {
     if (!tenantId) return;
     if (!(await authorizeRead(req, res, tenantId))) return;
     const store = await getTenantStore(tenantId);
+    const seesPrivate = await canSeePrivateItems(req, tenantId);
     const agentFilter = sanitizeText(String(req.query?.agentId || ''), 64);
     const includeAcked = String(req.query?.includeAcked || '') === 'true';
     const limit = Math.max(1, Math.min(25, Number(req.query?.limit || 10) || 10));
-    const filtered = store.commands
+    const filtered = itemsFor(store.commands, seesPrivate)
       .filter((c) => (includeAcked ? true : c.status === 'pending'))
       .filter((c) => (!agentFilter ? true : c.agentId === agentFilter))
       .slice(0, limit);
@@ -2749,7 +2798,7 @@ export function createOfficePlatformRouter(options = {}) {
     const [store, packRec] = await Promise.all([getTenantStore(tenantId), getStoredPackRecord(tenantId)]);
     const body = req.body || {};
     const geminiClient = getGeminiClient ? getGeminiClient() : null;
-    const projectSnapshot = await projectTelemetry.collectSnapshot({
+    const projectSnapshot = await projectTelemetryFor(tenantId).collectSnapshot({
       integrations: store.integrations,
       approvals: store.approvals,
       commands: store.commands,
@@ -2808,7 +2857,6 @@ export function createOfficePlatformRouter(options = {}) {
 
   // 19. AIN Talk Live Messenger Bridge (Tenant-Scoped, Subscription-OAuth Worker First + Cloud Gemini Fallback)
   const AIN_TALK_ROOMS_SET = new Set(['all-hands', 'product', 'design', 'finance', 'audit', 'ceo-dm']);
-  const AIN_TALK_PRIVATE_SET = new Set(['finance', 'audit', 'ceo-dm']);
   const AIN_TALK_ROOM_RESPONDER = {
     'all-hands': 'exec-ceo',
     product: 'exec-cto',
@@ -3197,7 +3245,7 @@ export function createOfficePlatformRouter(options = {}) {
 
     // Track C: Cloud Run Gemini Fallback (worker offline or cloud model selected)
     const geminiClient = getGeminiClient ? getGeminiClient() : null;
-    const projectSnapshot = await projectTelemetry.collectSnapshot({
+    const projectSnapshot = await projectTelemetryFor(tenantId).collectSnapshot({
       integrations: store.integrations,
       approvals: store.approvals,
       commands: store.commands,
@@ -3267,6 +3315,7 @@ export function createOfficePlatformRouter(options = {}) {
         createdAtIso: new Date(replyMs).toISOString(),
         ackedAtIso: null,
         ackResult: null,
+        isPrivate,
       };
       store.commands.unshift(queuedCmd);
       if (store.commands.length > 40) store.commands.length = 40;
@@ -3294,6 +3343,7 @@ export function createOfficePlatformRouter(options = {}) {
       workIntensity: 88,
       deskProps: { notebook: true, tablet: directive.projectArea === 'stitch' || directive.projectArea === 'cbt' },
       timestampIso: new Date(replyMs).toISOString(),
+      isPrivate,
     };
     store.events.unshift(visualEvent);
     if (store.events.length > 60) store.events.length = 60;
@@ -3317,9 +3367,10 @@ export function createOfficePlatformRouter(options = {}) {
       targetRef: directive.targetRef,
       meaningKo: directive.meaningKo,
       modelId: aiReply.modelId,
+      isPrivate,
     });
 
-    appendAudit(store, `ain-talk:${targetAgentId}`, 'AIN_TALK_REPLY', `[${aiReply.modelId}] ${roomId} · ${directive.moveAction}`);
+    appendAudit(store, `ain-talk:${targetAgentId}`, 'AIN_TALK_REPLY', `[${aiReply.modelId}] ${roomId} · ${directive.moveAction}`, isPrivate);
     await persistTenant(tenantId, store, queuedCmd);
 
     return {
@@ -3457,11 +3508,12 @@ export function createOfficePlatformRouter(options = {}) {
     if (!tenantId) return;
     if (!(await authorizeRead(req, res, tenantId))) return;
     const store = await getTenantStore(tenantId, { fresh: true });
+    const seesPrivate = await canSeePrivateItems(req, tenantId);
     const forceRefresh = String(req.query?.refresh || '') === '1';
-    const snapshot = await projectTelemetry.collectSnapshot({
+    const snapshot = await projectTelemetryFor(tenantId).collectSnapshot({
       integrations: store.integrations,
-      approvals: store.approvals,
-      commands: store.commands,
+      approvals: itemsFor(store.approvals, seesPrivate),
+      commands: itemsFor(store.commands, seesPrivate),
       forceRefresh,
     });
     res.json({
@@ -3469,7 +3521,7 @@ export function createOfficePlatformRouter(options = {}) {
       tenantId,
       snapshot,
       integrations: store.integrations,
-      activityLog: Array.isArray(store.activityLog) ? store.activityLog.slice(0, 60) : [],
+      activityLog: itemsFor(store.activityLog, seesPrivate).slice(0, 60),
     });
   });
 
@@ -3527,10 +3579,10 @@ export function createOfficePlatformRouter(options = {}) {
     if (!tenantId) return;
     if (!(await authorizeRead(req, res, tenantId))) return;
     const relPath = typeof req.query?.path === 'string' ? req.query.path : '';
-    const preview = projectTelemetry.readFilePreview(relPath);
+    const preview = projectTelemetryFor(tenantId).readFilePreview(relPath);
     if (!preview.ok) {
       const status =
-        preview.code === 'FILE_NOT_FOUND'
+        preview.code === 'FILE_NOT_FOUND' || preview.code === 'PROJECT_NOT_LINKED'
           ? 404
           : preview.code === 'SENSITIVE_FILE_BLOCKED' || preview.code === 'PATH_TRAVERSAL_BLOCKED' || preview.code === 'PATH_NOT_ALLOWED'
             ? 403
@@ -3553,6 +3605,7 @@ export function createOfficePlatformRouter(options = {}) {
     const recentJobs = workerCoordinator.isTenantAllowedForWorker(tenantId)
       ? await workerCoordinator.listRecentJobs(tenantId, 10)
       : [];
+    const seesPrivate = await canSeePrivateItems(req, tenantId);
     res.json({
       ok: true,
       tenantId,
@@ -3560,7 +3613,7 @@ export function createOfficePlatformRouter(options = {}) {
       recentJobs: recentJobs.map((j) => ({
         id: j.id,
         kind: j.kind,
-        roomId: j.roomId,
+        roomId: seesPrivate || !AIN_TALK_PRIVATE_SET.has(j.roomId) ? j.roomId : null,
         agentId: j.agentId,
         assignedEngine: j.assignedEngine,
         status: j.status,
@@ -3804,6 +3857,7 @@ export function createOfficePlatformRouter(options = {}) {
         createdAtIso: new Date(nowMs).toISOString(),
         decidedAtIso: null,
         decisionNote: null,
+        isPrivate,
       };
       store.approvals.unshift(approval);
       if (store.approvals.length > 40) store.approvals.length = 40;
