@@ -1,4 +1,4 @@
-/** Fetch wrappers for the account screen. The session cookie says whose account it is; no request names one. */
+/** Fetch wrappers for the account screen. The session cookie decides whose account it is; the id sent along only has to match it. */
 import { HQ_CLIENT_BRAND } from '../hqBrand.ts';
 
 export interface HqAccountCounts {
