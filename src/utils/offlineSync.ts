@@ -3152,17 +3152,20 @@ export async function applyOptimisticLocalMutation(
   const tempId = upperMethod === 'POST' ? nextTempNegativeId() : undefined;
 
   ensureAuthCurrent();
-  if (shouldQueue) {
+  const queueMutation = async (payload: Record<string, unknown>) => {
+    if (!shouldQueue) return;
     await enqueueOfflineMutation({
       path,
       method: upperMethod,
-      body,
+      body: payload,
       tempId,
       mutationId,
       authContext: expectedAuth,
     });
     ensureAuthCurrent();
-  }
+  };
+  const creatingPackingList = path === '/packing-lists' && upperMethod === 'POST';
+  if (!creatingPackingList) await queueMutation(body);
 
   const cachePrefixKey = (subPath: string) => (isDemo ? `demo:${subPath}` : subPath);
 
@@ -3200,6 +3203,9 @@ export async function applyOptimisticLocalMutation(
       id,
       closet_owner: closetOwner,
       name: String(body.name || '신규 등록 의류'),
+      ...(body.garment_details && typeof body.garment_details === 'object'
+        ? { garment_details: body.garment_details }
+        : {}),
       category,
       subcategory,
       fabric: String(body.fabric ?? '').trim(),
@@ -3650,7 +3656,7 @@ export async function applyOptimisticLocalMutation(
   }
 
   // 4. POST /packing-lists (Canonical PackingListItem schema: { key, garment_id, name, category, image_url, qty, checked })
-  if (path === '/packing-lists' && upperMethod === 'POST') {
+  if (creatingPackingList) {
     const id = tempId!;
     const start = String(body.start_date || localToday);
     const end = String(body.end_date || start);
@@ -3659,7 +3665,7 @@ export async function applyOptimisticLocalMutation(
 
     let generatedItems: PackingListItem[] | null = Array.isArray(body.items)
       ? (body.items as PackingListItem[]).map((it, idx) => ({
-          key: String(it.key || `item_${idx}`),
+          key: String(it.key || (it.garment_id ? `g-${it.garment_id}` : `item-${idx}`)),
           garment_id: it.garment_id ?? null,
           name: String(it.name || it.label || '패킹 아이템'),
           label: String(it.label || it.name || '패킹 아이템'),
@@ -3699,6 +3705,8 @@ export async function applyOptimisticLocalMutation(
       ];
     }
 
+    // Later queued ticks must target the same keys the user saw offline.
+    await queueMutation(Array.isArray(body.items) ? body : { ...body, items: generatedItems });
     const newList: PackingListRecord = {
       id,
       closet_owner: owner,
@@ -3728,18 +3736,28 @@ export async function applyOptimisticLocalMutation(
   if (/^\/packing-lists\/-?\d+$/.test(path) && upperMethod === 'PATCH') {
     const listId = Number(path.split('/')[2]);
     const entries = await listCacheEntriesByPrefix('/packing-lists', isDemo);
-    let updatedItems: PackingListItem[] = [];
+    type CachedItem = PackingListItem & { packed?: boolean };
+    let updatedItems: CachedItem[] | undefined;
     for (const row of entries) {
       const prevLists = Array.isArray(row.data?.lists)
         ? (row.data.lists as PackingListRecord[])
         : [];
       const lists = prevLists.map((lst) => {
         if (Number(lst.id) !== listId) return lst;
+        const stored: CachedItem[] = lst.items || [];
+        const index = stored.findIndex((it) => it.key === body.toggleKey);
         const nextItems = Array.isArray(body.items)
-          ? (body.items as PackingListItem[])
-          : (lst.items || []).map((it) =>
-              it.key === body.toggleKey ? { ...it, checked: !it.checked } : it
-            );
+          ? (body.items as CachedItem[]).map((it) => {
+              const prev = stored.find((item) => item.key === it.key &&
+                (it.garment_id === undefined || (item.garment_id ?? null) === it.garment_id));
+              const packed = Boolean(it.packed ?? it.checked ?? prev?.packed ?? prev?.checked);
+              return { ...it, checked: packed, packed };
+            })
+          : stored.map((it, i) => {
+              if (i !== index || (body.checked !== undefined && typeof body.checked !== 'boolean')) return it;
+              const packed = typeof body.checked === 'boolean' ? body.checked : !(it.packed ?? it.checked);
+              return { ...it, checked: packed, packed };
+            });
         updatedItems = nextItems;
         return { ...lst, items: nextItems };
       });

@@ -28,10 +28,18 @@ after(() => {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 });
 
+// A member who may read their closets; the live check reads this from the database.
+const MEMBER_READ_SQL = `
+  CREATE TABLE IF NOT EXISTS role_permissions (role_code TEXT NOT NULL, permission_code TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS user_permission_overrides (user_id INTEGER, permission_code TEXT, effect TEXT);
+  INSERT INTO role_permissions VALUES ('member', 'closet:read_own');
+`;
+
 async function freshDb(name: string) {
   const { db, closeAndFlush } = await createDatabaseAdapter({ dbPath: path.join(tmpRoot, `${name}.db`) });
   closers.push(closeAndFlush);
   await ensureAiQuotaTable(db);
+  await db.exec(MEMBER_READ_SQL);
   return db;
 }
 

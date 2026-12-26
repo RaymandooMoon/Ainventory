@@ -1,3 +1,4 @@
+import { sanitizeCareLabelText } from '../src/shared/careLabelText.js';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import { ThinkingLevel, Type } from '@google/genai';
@@ -459,6 +460,7 @@ export async function analyzeGarmentPhotos({
         '4. Set background_has_clutter_or_body=true if the photo has wood grain/patterned floor, cluttered bed/room, or human feet/hands near the garment so our hybrid cutout pipeline knows to offer AI Studio refinement.',
         '5. If brand and/or product code is visible (luxury or SPA brand like Uniqlo, Zara, COS, Lemaire, Ralph Lauren, Musinsa Standard, Nike, etc.), set has_identifiable_product=true and craft a crisp web_search_query combining brand + style/product code + garment true color (e.g. Black / White / Navy) so official retail search matches the exact colorway.',
         '6. Carefully read all laundry care symbols and care text on any attached CARE LABEL (or infer safely from fabric like wool/cashmere/silk/denim/leather) to populate `care_profile`: wash_method (dry_clean_only | hand_wash | wool_delicate | machine_normal | spot_clean), water_temp_c (0 | 30 | 40 | 60), tumble_dry (allowed | low_heat | no_tumble_flat | no_tumble_hang), bleach (allowed | oxygen_only | no_bleach), iron (allowed | low_cloth | no_iron), color_bleed_risk (high | medium | low), color_group (white_light | dark_vivid | denim_indigo), and needs_laundry_net (boolean). Also populate optional `care_profile.care_label_fields` with the names of the `care_profile` fields READ from a care symbol or care text visible on the label photo (allowed: wash_method, water_temp_c, tumble_dry, bleach, iron). Leave a field out when it is an estimate from the fabric or look; use an empty array [] when no care symbol or care text is readable; never list color_bleed_risk, color_group, or needs_laundry_net.',
+        'If a visible care instruction has no exact option, omit that field and copy the label wording (up to 80 characters) into care_profile.raw_label_text under the same field name. Never approximate or infer a replacement. Examples are 50°C for water_temp_c, do not wash for wash_method, and do not tumble dry without a drying position for tumble_dry. Omit unreadable instructions.',
         `7. Provide natural, concise Korean and English garment names (never filenames). Primary user language: ${lang === 'en' ? 'English' : 'Korean'}.`,
       ].join('\n'),
     },
@@ -580,6 +582,17 @@ export async function analyzeGarmentPhotos({
               needs_laundry_net: {
                 type: Type.BOOLEAN,
                 description: 'True for knitwear, wool, lingerie, lace, or delicate weaves',
+              },
+              raw_label_text: {
+                type: Type.OBJECT,
+                description: 'Exact label words only for unsupported instructions. Omit the matching structured value.',
+                properties: {
+                  wash_method: { type: Type.STRING },
+                  water_temp_c: { type: Type.STRING },
+                  tumble_dry: { type: Type.STRING },
+                  bleach: { type: Type.STRING },
+                  iron: { type: Type.STRING },
+                },
               },
               care_label_fields: {
                 type: Type.ARRAY,
@@ -705,11 +718,7 @@ export async function analyzeGarmentPhotos({
   const careFields = rawCare
     ? {
         ...(ALLOWED_WASH.has(washMethodRaw) ? { washMethod: washMethodRaw } : {}),
-        ...(rawCare.water_temp_c !== null &&
-        rawCare.water_temp_c !== undefined &&
-        rawCare.water_temp_c !== '' &&
-        typeof rawCare.water_temp_c !== 'boolean' &&
-        [0, 30, 40, 60].includes(Number(rawCare.water_temp_c))
+        ...([0, 30, 40, 60, '0', '30', '40', '60'].includes(rawCare.water_temp_c)
           ? { waterTempC: Number(rawCare.water_temp_c) }
           : {}),
         ...(ALLOWED_TUMBLE.has(tumbleDryRaw) ? { tumbleDry: tumbleDryRaw } : {}),
@@ -722,6 +731,10 @@ export async function analyzeGarmentPhotos({
           : {}),
       }
     : {};
+  const rawLabelText = validTags.length && rawCare?.raw_label_text
+    ? sanitizeCareLabelText(rawCare.raw_label_text)
+    : undefined;
+  for (const key of Object.keys(rawLabelText || {})) delete careFields[key];
   const careFieldKeys = Object.keys(careFields);
   /** @type {Record<string, 'label' | 'photo'>} */
   const fieldSources = {};
@@ -732,13 +745,14 @@ export async function analyzeGarmentPhotos({
     if (isLabel) labelFieldCount += 1;
   }
   const sanitizedCareProfile =
-    careFieldKeys.length > 0
+    careFieldKeys.length > 0 || rawLabelText
       ? {
           ...careFields,
+          ...(rawLabelText ? { rawLabelText } : {}),
           source:
             labelFieldCount === careFieldKeys.length
               ? 'care_label_scan'
-              : labelFieldCount === 0
+              : labelFieldCount === 0 && !rawLabelText
                 ? 'inferred'
                 : 'mixed',
           fieldSources,
@@ -801,6 +815,8 @@ export async function analyzeGarmentPhotos({
       ...(rawDetails.heel_height ? { heel_height: String(rawDetails.heel_height).trim() } : {}),
       ...(rawDetails.back_detail ? { back_detail: String(rawDetails.back_detail).trim().slice(0, 120) } : {}),
       ...(sanitizedCareProfile ? { care_profile: sanitizedCareProfile } : {}),
+      // The add form rebuilds care_profile from its editable choices but forwards other details.
+      ...(rawLabelText ? { care_label_text: rawLabelText } : {}),
     },
     background_quality: {
       hasClutterOrBodyPart: Boolean(parsed.background_has_clutter_or_body),

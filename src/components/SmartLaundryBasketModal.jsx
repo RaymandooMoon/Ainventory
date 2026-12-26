@@ -584,7 +584,7 @@ export default function SmartLaundryBasketModal({
                               <div className="text-xs font-semibold truncate">
                                 {localizeGarmentName(garment.name, lang)}
                               </div>
-                              <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate tabular-nums">
+                              <div className="text-[11px] text-neutral-500 dark:text-neutral-400 break-words tabular-nums">
                                 {tokens.join(' · ')}
                               </div>
                               <div className="text-[10.5px] text-neutral-500 dark:text-neutral-400 truncate">

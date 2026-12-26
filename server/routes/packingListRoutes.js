@@ -231,9 +231,10 @@ export function registerPackingListRoutes(router, deps) {
   ) {
     const storedByKey = new Map();
     if (Array.isArray(rawStoredList)) {
-      for (const stored of rawStoredList) {
+      for (const [idx, stored] of rawStoredList.entries()) {
         if (!stored || typeof stored !== 'object' || Array.isArray(stored)) continue;
-        const key = sanitizeSafeToken(stored.key, '', 64);
+        const gid = parsePositiveGarmentId(stored.garment_id);
+        const key = sanitizeSafeToken(stored.key, gid ? `g-${gid}` : `item-${idx}`, 64);
         if (key && !storedByKey.has(key)) {
           storedByKey.set(key, stored);
         }
@@ -295,9 +296,7 @@ export function registerPackingListRoutes(router, deps) {
         );
 
         if (keepsStoredRef) {
-          const isPacked = Boolean(
-            it.packed !== undefined ? it.packed : it.checked !== undefined ? it.checked : false
-          );
+          const isPacked = Boolean(it.packed ?? it.checked ?? stored.packed ?? stored.checked);
           const safeDay =
             Number.isFinite(Number(it.day)) && Number(it.day) >= 1
               ? Math.min(21, Math.round(Number(it.day)))
@@ -764,6 +763,7 @@ export function registerPackingListRoutes(router, deps) {
     '/packing-lists',
     requireStrictUserAuth,
     requirePermission('packing:write'),
+    requirePermission('closet:read_own'),
     createIdempotencyMiddleware(db, 'POST /packing-lists', {
       checkReplayAccess: checkPackingReplayAccess,
     }),
@@ -873,6 +873,7 @@ export function registerPackingListRoutes(router, deps) {
     '/packing-lists/:id',
     requireStrictUserAuth,
     requirePermission('packing:write'),
+    requirePermission('closet:read_own'),
     async (req, res) => {
       if (!enforcePackingWriteRateLimit(req, res)) return;
       const id = parsePositivePackingId(req.params.id, res);
@@ -920,7 +921,7 @@ export function registerPackingListRoutes(router, deps) {
             let shouldUpdateDb = false;
 
             if (Array.isArray(req.body?.items)) {
-              const { hiddenRaw } = await classifyStoredPackingItems(
+              const { visibleRaw, hiddenRaw } = await classifyStoredPackingItems(
                 rawStoredItems,
                 readableGarmentMap,
                 readableUploadClosets,
@@ -929,7 +930,7 @@ export function registerPackingListRoutes(router, deps) {
               );
               const mergeResult = mergePatchedPackingItems(
                 req.body.items,
-                rawStoredItems,
+                visibleRaw,
                 readableGarmentMap,
                 hiddenRaw
               );
@@ -941,24 +942,23 @@ export function registerPackingListRoutes(router, deps) {
             } else if (req.body?.toggleKey) {
               const toggleKey = sanitizeSafeToken(req.body.toggleKey, '', 64);
               if (toggleKey) {
-                const { items: visibleStored } = await filterReadablePackingItems(
+                const { visibleRaw } = await classifyStoredPackingItems(
                   rawStoredItems,
                   readableGarmentMap,
                   readableUploadClosets,
                   uploadCache,
                   txConn
                 );
-                const visibleKeys = new Set(visibleStored.map((it) => it.key));
-                if (visibleKeys.has(toggleKey)) {
-                  let toggled = false;
-                  items = rawStoredItems.map((it) => {
-                    if (!it || typeof it !== 'object' || Array.isArray(it)) return it;
-                    if (sanitizeSafeToken(it.key, '', 64) !== toggleKey) return it;
-                    toggled = true;
-                    const nextChecked = !(it.packed !== undefined ? it.packed : it.checked);
-                    return { ...it, checked: nextChecked, packed: nextChecked };
-                  });
-                  shouldUpdateDb = toggled;
+                const visible = normalizePackingItems(visibleRaw, readableGarmentMap);
+                const target = visibleRaw[visible.findIndex((item) => item.key === toggleKey)];
+                const { checked } = req.body;
+                if (target && (checked === undefined || typeof checked === 'boolean')) {
+                  // Only legacy requests omit the target and flip the stored value.
+                  const packed = checked ?? !(target.packed ?? target.checked);
+                  items = rawStoredItems.map((item) =>
+                    item === target ? { ...item, checked: packed, packed } : item
+                  );
+                  shouldUpdateDb = true;
                 }
               }
             }

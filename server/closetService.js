@@ -12,7 +12,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import { clearNonMemberLifeEventDetails } from './garmentLifeEventService.js';
-import { SITE_DEMO_ROLE_CODE } from './rbac.js';
+import { hasPermission, SITE_DEMO_ROLE_CODE, storedUserHasPermission } from './rbac.js';
 import { getSeoulTodayIso } from '../src/shared/garmentLifePolicy.js';
 import { areUploadsUsableInCloset, releaseDepartedCheckPictures } from './uploadAccess.js';
 
@@ -700,6 +700,9 @@ function getUnconditionalReadableClosets(userRow, resolvedRoleCode = null) {
 export function getClosetReadAccessCheck(userRow, closetKey, resolvedRoleCode = null) {
   const target = String(closetKey || '').trim();
   if (!target) return { allowed: false, requiresMembershipCheck: false };
+  if (target !== 'sample' && Array.isArray(userRow?.permissions) && !hasPermission(userRow, 'closet:read_own')) {
+    return { allowed: false, requiresMembershipCheck: false };
+  }
   if (getUnconditionalReadableClosets(userRow, resolvedRoleCode).has(target)) {
     return { allowed: true, requiresMembershipCheck: false };
   }
@@ -723,6 +726,13 @@ export async function canUserReadCloset(db, userRow, closetKey, resolvedRoleCode
   if (!target) return false;
   const authz = await getAuthorizedClosetsForUser(db, userRow, resolvedRoleCode);
   return authz.allReadable.includes(target);
+}
+
+// Uploads and overview requests can supply a database row without resolved permissions.
+async function canReadMemberClosets(db, userRow) {
+  return Array.isArray(userRow.permissions)
+    ? hasPermission(userRow, 'closet:read_own')
+    : storedUserHasPermission(db, userRow, 'closet:read_own');
 }
 
 /**
@@ -813,11 +823,12 @@ export async function getAuthorizedClosetsForUser(db, userRow, resolvedRoleCode 
     readableSet.add(wishlistKey);
   }
 
+  const canRead = await canReadMemberClosets(db, userRow);
   return {
-    realClosets: Array.from(realSet),
+    realClosets: canRead ? Array.from(realSet) : [],
     sharedClosets: Array.from(sharedSet),
-    wishlistCloset: wishlistKey,
-    allReadable: Array.from(readableSet),
+    wishlistCloset: canRead ? wishlistKey : null,
+    allReadable: canRead ? Array.from(readableSet) : ['sample'],
     allWritable: Array.from(writableSet),
   };
 }
@@ -829,6 +840,9 @@ export async function getAuthorizedClosetsForUser(db, userRow, resolvedRoleCode 
  *  - Pending invitations issued by the user or targeting closets they belong to
  */
 export async function getUserClosetOverview(db, userRow) {
+  if (!(await canReadMemberClosets(db, userRow))) {
+    return { realClosets: [], wishlistCloset: null };
+  }
   await ensureUserPersonalAndWishlistClosets(db, userRow);
   const userId = Number(userRow.id);
   const wishlistKey = buildWishlistClosetKey(userId);

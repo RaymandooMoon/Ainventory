@@ -5,9 +5,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { resolveCachePrefixForMutationPath } from '../../src/utils/offlineSync.ts';
+import { sanitizeCareLabelText } from '../../src/shared/careLabelText.js';
 import {
   CARE_PROFILE_VALUE_KEYS,
   deriveCareProfileSource,
+  formatCareSummaryTokens,
 } from '../../src/utils/garmentCareEngine.ts';
 import { resolveDefaultWeatherFields } from '../../src/components/calendar/calendarHelpers.js';
 import { whitelistCareHistory } from '../../src/shared/resaleListingProof.js';
@@ -443,6 +445,7 @@ it('resets unedited analysis fields and colorHex on front photo retake while kee
       {
         CARE_PROFILE_VALUE_KEYS,
         deriveCareProfileSource,
+        sanitizeCareLabelText,
         careProfileOverrideRef: target.careProfileOverrideRef,
         careFieldOriginsRef: target.careFieldOriginsRef,
         dirty: target.dirtyFieldsRef.current,
@@ -691,6 +694,7 @@ it('stores mixed care profile source with analysis provenance and warns old draf
     runInNewContext(`${modalSrc.slice(seedStart, seedEnd)}\n${modalSrc.slice(cpStart, cpEnd)}`, {
       CARE_PROFILE_VALUE_KEYS,
       deriveCareProfileSource,
+      sanitizeCareLabelText,
       careProfileOverrideRef,
       careFieldOriginsRef,
       dirty: new Set(dirtyKeys),
@@ -957,6 +961,52 @@ it('stores mixed care profile source with analysis provenance and warns old draf
       legacyWarning: true,
     }
   );
+
+  const rawLabelText = { washMethod: 'Wash separately', waterTempC: '50°C' };
+  const scan = runAnalysis(null, [], { rawLabelText, source: 'care_label_scan' });
+  assert.deepEqual(scan, { care: { rawLabelText, source: 'care_label_scan' }, origins: {} });
+  const guessed = runAnalysis(null, [], { washMethod: 'hand_wash' });
+  assert.deepEqual(runAnalysis(guessed.care, [], { rawLabelText }, guessed.origins), scan);
+  const picked = runCareEdit(
+    scan.care,
+    ['careProfile.washMethod'],
+    () => ({ washMethod: 'machine_normal' }),
+    scan.origins
+  );
+  assert.deepEqual(picked.care, { rawLabelText, washMethod: 'machine_normal', source: 'user_edited' });
+  const rechecked = runAnalysis(
+    picked.care,
+    ['careProfile.washMethod'],
+    { rawLabelText, bleach: 'no_bleach', fieldSources: { bleach: 'label' } },
+    picked.origins
+  );
+  assert.deepEqual(rechecked.care, { ...picked.care, bleach: 'no_bleach' });
+
+  const saveStart = modalSrc.indexOf('const resolvedCareProfileForSave =');
+  const saveEnd = modalSrc.indexOf("const res = await apiFetch('/garments'", saveStart);
+  for (const { care, origins } of [scan, picked, rechecked]) {
+    const saved = runInNewContext(
+      `${modalSrc.slice(seedStart, seedEnd)}\n${modalSrc.slice(saveStart, saveEnd)}\nresolvedCareProfileForSave`,
+      {
+        CARE_PROFILE_VALUE_KEYS, deriveCareProfileSource, careProfileOverride: care,
+        careFieldOriginsRef: { current: origins }, dirtyFieldsRef: { current: new Set() },
+        fittedCareLabelUrl: null,
+      }
+    );
+    assert.deepEqual(clone(saved), care);
+    for (const lang of ['ko', 'en']) {
+      const tokens = runInNewContext(
+        `${modalSrc.slice(seedStart, seedEnd)}\nformatFormCareTokens(care, origins, lang)`,
+        { formatCareSummaryTokens, care, origins, lang }
+      );
+      assert.deepEqual(clone(tokens), [
+        ...(care?.source === 'user_edited'
+          ? formatCareSummaryTokens({ washMethod: 'machine_normal' }, lang)
+          : []),
+        ...formatCareSummaryTokens({ rawLabelText }, lang),
+      ]);
+    }
+  }
 
   // 3) Client sanitizeGarmentCareProfile and server sanitizeCareProfileInput preserve mixed + valid analysisSource
   const fallbackProfile = {

@@ -608,6 +608,15 @@ export function resolveAuthorizedClosets(req, requestedCloset, options = {}) {
   }
 
   const userCloset = String(req.user.defaultCloset || '').trim();
+  if (mode === 'read' && (rawReq || userCloset) !== 'sample' && !hasPermission(req.user, 'closet:read_own')) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'PERMISSION_DENIED',
+      requiredPermission: 'closet:read_own',
+      error: '현재 계정의 권한으로는 이 작업을 수행할 수 없습니다.',
+    };
+  }
   const isAdmin = req.user.role === 'admin';
   const isCoupleMember = userCloset === 'husband' || userCloset === 'wife';
   const closetAuth = req.userClosetAuth || null;
@@ -760,6 +769,15 @@ export function resolveAuthorizedClosets(req, requestedCloset, options = {}) {
   };
 }
 
+// Route handlers otherwise reduce a failed closet check to just its message.
+function resolveRouteClosets(req, requestedCloset, options) {
+  const result = resolveAuthorizedClosets(req, requestedCloset, options);
+  if (result.code === 'PERMISSION_DENIED') {
+    throw Object.assign(new Error(result.error), result);
+  }
+  return result;
+}
+
 function canWriteClosetOwner(req, rowClosetOwner) {
   if (!rowClosetOwner) return false;
   return resolveAuthorizedClosets(req, String(rowClosetOwner), { mode: 'write' }).ok;
@@ -790,7 +808,7 @@ async function requireAuth(req, res, next) {
       // If caller explicitly sent X-Demo-Mode: sample while logged in, keep user auth but mark sample header if needed
       req.userRow = session;
       req.user = await formatUserPayload(session);
-      req.userClosetAuth = await getAuthorizedClosetsForUser(db, session, req.user.role);
+      req.userClosetAuth = await getAuthorizedClosetsForUser(db, req.user, req.user.role);
       req.token = token;
       req.isSampleGuest = false;
       req.isSampleDemo = false;
@@ -1839,6 +1857,17 @@ export function createApiRouter(options = {}) {
   // Protected or Guest Sample Demo routes below
   router.use(requireAuth);
 
+  // These operations read personal garments directly, without a closet selector.
+  const requireClosetRead = requirePermission('closet:read_own');
+  // The account export stays open: a member keeps the right to a copy of their own data.
+  router.post(
+    ['/garments/tag-inspect', '/garments/url-ingest', '/garments/screenshot-ingest'],
+    requireClosetRead
+  );
+  router.post(['/ai/closet-chat', '/ai/closet-chat/stream'], (req, res, next) =>
+    String(req.body?.closetKey || '').trim() === 'sample' ? next() : requireClosetRead(req, res, next)
+  );
+
   // Wave 3-6 Modular Billing, Quota, Notification Prefs & Account Export Routes
   registerBillingAndAccountRoutes(router, {
     db,
@@ -1881,7 +1910,7 @@ export function createApiRouter(options = {}) {
     requireStrictUserAuth,
     requirePermission,
     formatUserPayload,
-    resolveAuthorizedClosets,
+    resolveAuthorizedClosets: resolveRouteClosets,
     buildClosetInClause,
   });
 
@@ -1929,7 +1958,7 @@ export function createApiRouter(options = {}) {
     formatUserPayload,
     requireStrictUserAuth,
     requirePermission,
-    resolveAuthorizedClosets,
+    resolveAuthorizedClosets: resolveRouteClosets,
     resolveManifestSlotAndGlb,
     parseGarmentRow,
     onboardingPhotoAnalyzer: options.onboardingPhotoAnalyzer,
@@ -1956,7 +1985,7 @@ export function createApiRouter(options = {}) {
   registerGarmentIngestRoutes(router, {
     requireStrictUserAuth,
     requirePermission,
-    resolveAuthorizedClosets,
+    resolveAuthorizedClosets: resolveRouteClosets,
     SAMPLE_CAPSULE_CATALOG,
     LEGACY_SAMPLE_KEY_ALIASES,
     parseGarmentRow,
@@ -1966,7 +1995,7 @@ export function createApiRouter(options = {}) {
   registerGarmentCrudRoutes(router, {
     requireStrictUserAuth,
     requirePermission,
-    resolveAuthorizedClosets,
+    resolveAuthorizedClosets: resolveRouteClosets,
     buildClosetInClause,
     parseGarmentRow,
     checkRateLimit,
@@ -1988,7 +2017,7 @@ export function createApiRouter(options = {}) {
   registerGarmentLifeRoutes(router, {
     requireStrictUserAuth,
     requirePermission,
-    resolveAuthorizedClosets,
+    resolveAuthorizedClosets: resolveRouteClosets,
     canWriteClosetOwner,
     ...(typeof options.getGarmentLifeToday === 'function'
       ? { getTodayIso: options.getGarmentLifeToday }
@@ -2000,7 +2029,7 @@ export function createApiRouter(options = {}) {
     requirePermission,
     checkRateLimit,
     MAX_SHOPPING_ANALYSES_PER_WINDOW,
-    resolveAuthorizedClosets,
+    resolveAuthorizedClosets: resolveRouteClosets,
     saveDataUrlImage,
     parseGarmentRow,
     buildClosetInClause,
@@ -2008,7 +2037,7 @@ export function createApiRouter(options = {}) {
   });
 
   registerWeatherRoutes(router, {
-    resolveAuthorizedClosets,
+    resolveAuthorizedClosets: resolveRouteClosets,
     parseGarmentRow,
     checkDistributedRateLimit,
     requirePermission,
@@ -2017,7 +2046,7 @@ export function createApiRouter(options = {}) {
   registerOutfitRoutes(router, {
     requireStrictUserAuth,
     requirePermission,
-    resolveAuthorizedClosets,
+    resolveAuthorizedClosets: resolveRouteClosets,
     buildClosetInClause,
     parseGarmentRow,
     safeParseJsonArray,
@@ -2027,7 +2056,7 @@ export function createApiRouter(options = {}) {
   registerCalendarRoutes(router, {
     requireStrictUserAuth,
     requirePermission,
-    resolveAuthorizedClosets,
+    resolveAuthorizedClosets: resolveRouteClosets,
     buildClosetInClause,
     parseGarmentRow,
     safeParseJsonArray,
@@ -2038,7 +2067,7 @@ export function createApiRouter(options = {}) {
     requireStrictUserAuth,
     requirePermission,
     checkRateLimit,
-    resolveAuthorizedClosets,
+    resolveAuthorizedClosets: resolveRouteClosets,
     buildClosetInClause,
     safeParseJsonArray,
     parseGarmentRow,
@@ -2046,7 +2075,7 @@ export function createApiRouter(options = {}) {
   });
 
   registerAnalyticsRoutes(router, {
-    resolveAuthorizedClosets,
+    resolveAuthorizedClosets: resolveRouteClosets,
     buildClosetInClause,
     parseGarmentRow,
     checkRateLimit,
@@ -2060,7 +2089,7 @@ export function createApiRouter(options = {}) {
   registerUserStateAndTelemetryRoutes(router, {
     requireStrictUserAuth,
     requirePermission,
-    resolveAuthorizedClosets,
+    resolveAuthorizedClosets: resolveRouteClosets,
     checkDistributedRateLimit,
     ...(typeof options.getGarmentLifeToday === 'function'
       ? { getTodayIso: options.getGarmentLifeToday }
@@ -2228,6 +2257,15 @@ export function createApiRouter(options = {}) {
       return _next(err);
     }
     const status = Number(err?.status || err?.statusCode) || 500;
+    if (status === 403 && err.code === 'PERMISSION_DENIED') {
+      return res.status(403).json({
+        error: err.message,
+        code: err.code,
+        requiredPermission: err.requiredPermission,
+        role: req.user.role,
+        adminContactEmail: getAdminContactEmail(),
+      });
+    }
     if (status === 400 && (err?.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
       res.status(400).json({ error: '잘못된 JSON 요청 본문입니다.', code: 'INVALID_JSON' });
       return;

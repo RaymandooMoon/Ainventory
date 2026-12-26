@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import db, { storage } from './db.js';
 import { findReadableUploadRow } from './uploadAccess.js';
+import { sanitizeCareLabelText } from '../src/shared/careLabelText.js';
 import { costPerWear } from '../src/shared/costPerWear.js';
 import {
   getStudioSeedImageForGarment,
@@ -266,7 +267,8 @@ function sanitizeCareProfileInput(cp) {
   const normalizedAnalysisSource = String(cp.analysisSource || cp.analysis_source || '').trim();
   return {
     ...(cp.washMethod ? { washMethod: String(cp.washMethod).trim().slice(0, 32) } : {}),
-    ...(Number.isFinite(Number(cp.waterTempC)) ? { waterTempC: Number(cp.waterTempC) } : {}),
+    ...([0, 30, 40, 60, '0', '30', '40', '60'].includes(cp.waterTempC)
+      ? { waterTempC: Number(cp.waterTempC) } : {}),
     ...(cp.tumbleDry ? { tumbleDry: String(cp.tumbleDry).trim().slice(0, 32) } : {}),
     ...(cp.bleach ? { bleach: String(cp.bleach).trim().slice(0, 32) } : {}),
     ...(cp.iron ? { iron: String(cp.iron).trim().slice(0, 32) } : {}),
@@ -303,8 +305,18 @@ export function sanitizeGarmentDetailsInput(raw) {
   ) {
     clean.waist_inch = parsedWaistInch;
   }
-  if (obj.care_profile && typeof obj.care_profile === 'object' && !Array.isArray(obj.care_profile)) {
-    clean.care_profile = sanitizeCareProfileInput(obj.care_profile);
+  const cp = obj.care_profile;
+  const rawLabelText = sanitizeCareLabelText(cp?.rawLabelText ?? obj.care_label_text, cp?.waterTempC);
+  if (cp && typeof cp === 'object' && !Array.isArray(cp)) {
+    clean.care_profile = sanitizeCareProfileInput(cp);
+  }
+  if (rawLabelText) {
+    const profile = clean.care_profile ?? { source: 'care_label_scan' };
+    if (profile.source !== 'user_edited') {
+      for (const field of Object.keys(rawLabelText)) delete profile[field];
+    }
+    if (profile.source === 'inferred') profile.source = 'mixed';
+    clean.care_profile = { ...profile, rawLabelText };
   }
   return clean;
 }

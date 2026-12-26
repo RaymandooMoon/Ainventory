@@ -1,3 +1,4 @@
+import { sanitizeCareLabelText } from '../shared/careLabelText.js';
 import { getLocalTodayIso, isValidIsoCalendarDate } from '../shared/calendarDateRules.js';
 import { localizeApiMessage, tx } from './i18n.ts';
 
@@ -43,14 +44,15 @@ export const CARE_PROFILE_VALUE_KEYS: readonly CareValueKey[] = [
 export type CareMapServiceType = 'dry_clean' | 'laundry' | 'alteration' | 'leather_care';
 
 export interface GarmentCareProfile {
-  washMethod: WashMethod;
-  waterTempC: 0 | 30 | 40 | 60;
+  washMethod?: WashMethod;
+  waterTempC?: 0 | 30 | 40 | 60;
   tumbleDry?: TumbleDryPolicy;
-  bleach: BleachPolicy;
-  iron: IronPolicy;
-  colorBleedRisk: ColorBleedRisk;
-  colorGroup: ColorGroup;
-  needsLaundryNet: boolean;
+  bleach?: BleachPolicy;
+  iron?: IronPolicy;
+  colorBleedRisk?: ColorBleedRisk;
+  colorGroup?: ColorGroup;
+  needsLaundryNet?: boolean;
+  rawLabelText?: ReturnType<typeof sanitizeCareLabelText>;
   source: CareProfileSource;
   analysisSource?: CareProfileAnalysisSource;
   careLabelImageUrl?: string | null;
@@ -78,6 +80,7 @@ export type CareFlagProfileInput =
   | undefined;
 
 export type LaundryBucketKey =
+  | 'check_label'
   | 'dry_clean'
   | 'wool_hand'
   | 'light_normal'
@@ -197,16 +200,11 @@ function inferColorGroupAndBleed(garment: Record<string, any>): {
   return { colorGroup: 'dark_vivid', colorBleedRisk: 'medium' };
 }
 
-function normalizeTemp(raw: unknown, fallback: 0 | 30 | 40 | 60): 0 | 30 | 40 | 60 {
+function normalizeTemp(raw: unknown): GarmentCareProfile['waterTempC'] {
+  if (typeof raw !== 'number' && typeof raw !== 'string') return undefined;
+  if (String(raw).trim() === '') return undefined;
   const n = Number(raw);
-  if (n === 0 || n === 30 || n === 40 || n === 60) return n;
-  if (Number.isFinite(n)) {
-    if (n <= 0) return 0;
-    if (n <= 32) return 30;
-    if (n <= 45) return 40;
-    return 60;
-  }
-  return fallback;
+  return n === 0 || n === 30 || n === 40 || n === 60 ? n : undefined;
 }
 
 const SAFE_CARE_LABEL_DATA_URL_RE =
@@ -249,26 +247,12 @@ export function sanitizeGarmentCareProfile(
   const sourceRaw = String(raw.source || '').trim() as CareProfileSource;
   const analysisSourceRaw = String(raw.analysisSource || raw.analysis_source || '').trim();
 
-  const washMethod = VALID_WASH_METHODS.has(washMethodRaw) ? washMethodRaw : safeFallback.washMethod;
-  const defaultTemp: 0 | 30 | 40 | 60 =
-    washMethod === 'dry_clean_only' || washMethod === 'spot_clean'
-      ? 0
-      : washMethod === 'wool_delicate' || washMethod === 'hand_wash'
-        ? 30
-        : safeFallback.waterTempC;
-
   const sanitizedRawLabelUrl =
     typeof raw.careLabelImageUrl === 'string'
       ? sanitizeCareLabelImageUrl(raw.careLabelImageUrl)
       : typeof raw.care_label_image_url === 'string'
         ? sanitizeCareLabelImageUrl(raw.care_label_image_url)
         : null;
-
-  const tumbleDry: TumbleDryPolicy | undefined = VALID_TUMBLE.has(tumbleRaw)
-    ? tumbleRaw
-    : safeFallback.tumbleDry === 'allowed'
-      ? undefined
-      : safeFallback.tumbleDry;
 
   const source: CareProfileSource =
     sourceRaw === 'care_label_scan' ||
@@ -283,25 +267,45 @@ export function sanitizeGarmentCareProfile(
       ? analysisSourceRaw
       : undefined;
 
-  return {
+  const words = raw.rawLabelText ?? raw.raw_label_text;
+  const temp = raw.waterTempC ?? raw.water_temp_c;
+  const rawLabelText = words || temp != null ? sanitizeCareLabelText(words, temp) : undefined;
+  // A partial scan has no evidence for omitted fields. Keep estimates out of it,
+  // including when the detail sheet saves the resolved profile again.
+  const canInfer = !rawLabelText && !sanitizedRawLabelUrl && source === 'inferred';
+  const defaults: Partial<GarmentCareProfile> = canInfer ? safeFallback : {};
+  const washMethod = VALID_WASH_METHODS.has(washMethodRaw) ? washMethodRaw : defaults.washMethod;
+  const waterTempC = temp != null || !canInfer
+    ? normalizeTemp(temp)
+    : washMethod === 'dry_clean_only' || washMethod === 'spot_clean'
+      ? 0
+      : washMethod === 'wool_delicate' || washMethod === 'hand_wash' ? 30 : defaults.waterTempC;
+  const profile: GarmentCareProfile = {
     washMethod,
-    waterTempC: normalizeTemp(raw.waterTempC ?? raw.water_temp_c, defaultTemp),
-    ...(tumbleDry ? { tumbleDry } : {}),
-    bleach: VALID_BLEACH.has(bleachRaw) ? bleachRaw : safeFallback.bleach,
-    iron: VALID_IRON.has(ironRaw) ? ironRaw : safeFallback.iron,
-    colorBleedRisk: VALID_BLEED.has(bleedRaw) ? bleedRaw : safeFallback.colorBleedRisk,
-    colorGroup: VALID_COLOR_GROUP.has(groupRaw) ? groupRaw : safeFallback.colorGroup,
+    waterTempC,
+    tumbleDry: VALID_TUMBLE.has(tumbleRaw)
+      ? tumbleRaw
+      : defaults.tumbleDry === 'allowed' ? undefined : defaults.tumbleDry,
+    bleach: VALID_BLEACH.has(bleachRaw) ? bleachRaw : defaults.bleach,
+    iron: VALID_IRON.has(ironRaw) ? ironRaw : defaults.iron,
+    colorBleedRisk: VALID_BLEED.has(bleedRaw) ? bleedRaw : defaults.colorBleedRisk,
+    colorGroup: VALID_COLOR_GROUP.has(groupRaw) ? groupRaw : defaults.colorGroup,
     needsLaundryNet:
       typeof raw.needsLaundryNet === 'boolean'
         ? raw.needsLaundryNet
         : typeof raw.needs_laundry_net === 'boolean'
           ? raw.needs_laundry_net
-          : safeFallback.needsLaundryNet,
+          : defaults.needsLaundryNet,
+    ...(rawLabelText ? { rawLabelText } : {}),
     source,
     ...(analysisSource ? { analysisSource } : {}),
     careLabelImageUrl: sanitizedRawLabelUrl ?? safeFallbackLabelUrl,
     note: typeof raw.note === 'string' ? raw.note.trim().slice(0, 180) : safeFallback.note,
   };
+  if (rawLabelText && source !== 'user_edited') {
+    for (const field of Object.keys(rawLabelText) as (keyof typeof rawLabelText)[]) delete profile[field];
+  }
+  return profile;
 }
 
 /**
@@ -457,6 +461,7 @@ export function resolveGarmentCareProfile(
   const stored =
     (details && typeof details === 'object' ? details.care_profile || details.careProfile : null) ||
     garment.care_profile ||
+    (details?.care_label_text && { source: 'care_label_scan' }) ||
     null;
 
   if (!stored || typeof stored !== 'object') {
@@ -466,7 +471,22 @@ export function resolveGarmentCareProfile(
     return labelUrl ? { ...inferred, careLabelImageUrl: labelUrl } : inferred;
   }
 
-  return sanitizeGarmentCareProfile(stored, inferred);
+  return sanitizeGarmentCareProfile(
+    details?.care_label_text && !stored.rawLabelText
+      ? { ...stored, rawLabelText: details.care_label_text }
+      : stored,
+    inferred
+  );
+}
+
+export function selectCareWashMethod(profile: GarmentCareProfile, washMethod: WashMethod): GarmentCareProfile {
+  const noWater = washMethod === 'dry_clean_only' || washMethod === 'spot_clean';
+  return {
+    ...profile,
+    washMethod,
+    waterTempC: noWater ? 0 : profile.waterTempC || undefined,
+    source: 'user_edited',
+  };
 }
 
 export function getWashMethodLabel(method: WashMethod, lang = 'ko'): string {
@@ -594,6 +614,19 @@ export function deriveCareProfileSource(
 
 export function formatCareSummaryTokens(profile: Partial<GarmentCareProfile>, lang = 'ko'): string[] {
   const tokens: string[] = [];
+  if (profile.rawLabelText) {
+    const fields = {
+      washMethod: tx(lang, '세탁 방법', 'Washing'),
+      waterTempC: tx(lang, '물 온도', 'Water temperature'),
+      tumbleDry: tx(lang, '건조기', 'Tumble drying'),
+      bleach: tx(lang, '표백', 'Bleaching'),
+      iron: tx(lang, '다림질', 'Ironing'),
+    };
+    for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
+      const text = profile.rawLabelText[key];
+      if (text) tokens.push(tx(lang, `${fields[key]} 확인 못 함 (라벨 “${text}”)`, `${fields[key]} unknown (label “${text}”)`));
+    }
+  }
   if (profile.washMethod && VALID_WASH_METHODS.has(profile.washMethod)) {
     tokens.push(getWashMethodLabel(profile.washMethod, lang));
   }
@@ -714,6 +747,7 @@ export function sortLaundryBasket(
   }
 
   const bucketMap: Record<LaundryBucketKey, LaundryBucketItem[]> = {
+    check_label: [],
     dry_clean: [],
     wool_hand: [],
     light_normal: [],
@@ -728,7 +762,10 @@ export function sortLaundryBasket(
 
   for (const entry of resolvedItems) {
     const { care } = entry;
-    if (care.washMethod === 'dry_clean_only') {
+    const waterWash = care.washMethod !== 'dry_clean_only' && care.washMethod !== 'spot_clean';
+    if (!care.washMethod || care.rawLabelText || (waterWash && !care.waterTempC)) {
+      bucketMap.check_label.push(entry);
+    } else if (care.washMethod === 'dry_clean_only') {
       bucketMap.dry_clean.push(entry);
     } else if (care.washMethod === 'spot_clean') {
       bucketMap.spot_clean.push(entry);
@@ -742,6 +779,17 @@ export function sortLaundryBasket(
   }
 
   const buckets: LaundryBucket[] = [];
+  const needsCheck = bucketMap.check_label.length > 0;
+  if (needsCheck) {
+    buckets.push({
+      key: 'check_label',
+      titleKo: '세탁 라벨 확인 필요',
+      titleEn: 'Check the care label',
+      settingsKo: '세탁 전에 옷에 붙은 라벨의 관리 방법을 확인하세요.',
+      settingsEn: 'Check the care instructions on the label before washing.',
+      items: bucketMap.check_label,
+    });
+  }
   if (bucketMap.dry_clean.length > 0) {
     buckets.push({
       key: 'dry_clean',
@@ -758,8 +806,8 @@ export function sortLaundryBasket(
       key: 'wool_hand',
       titleKo: '울·니트 / 손세탁 코스',
       titleEn: 'Wool & Delicate Hand Wash',
-      settingsKo: '찬물 30°C 이하 · 중성세제 · 세탁망 · 뉘어서 그늘 건조',
-      settingsEn: 'Cold ≤30°C · Neutral detergent · Mesh bag · Flat shade dry',
+      settingsKo: '찬물 30°C 이하 · 중성세제 · 세탁망',
+      settingsEn: 'Cold ≤30°C · Neutral detergent · Mesh bag',
       items: bucketMap.wool_hand,
       recommendedMapService: 'dry_clean',
     });
@@ -769,8 +817,8 @@ export function sortLaundryBasket(
       key: 'light_normal',
       titleKo: '밝은색 · 화이트 일반 세탁',
       titleEn: 'Whites & Light Colors',
-      settingsKo: '30~40°C 표준 코스 · 산소계 표백 가능',
-      settingsEn: '30–40°C standard cycle · Oxygen bleach safe',
+      settingsKo: '30°C 표준 코스',
+      settingsEn: '30°C standard cycle',
       items: bucketMap.light_normal,
     });
   }
@@ -827,8 +875,8 @@ export function sortLaundryBasket(
       code: 'wool_shrink_risk',
       titleKo: `니트·울 섬세 의류 ${bucketMap.wool_hand.length}벌 수축 주의`,
       titleEn: `${bucketMap.wool_hand.length} wool/knit item(s) need separate cycle`,
-      detailKo: '일반 표준 코스로 함께 돌리면 보풀과 수축이 생깁니다. 울코스(30°C)로 분리 세탁하세요.',
-      detailEn: 'Mixing wool/knits with standard loads causes pilling and shrinkage. Use 30°C wool cycle.',
+      detailKo: '보풀이나 수축을 줄이려면 라벨에 따라 손세탁하거나 울 코스로 따로 세탁하세요.',
+      detailEn: 'To reduce pilling and shrinkage, follow the label for hand washing or a separate wool cycle.',
       affectedGarmentIds: bucketMap.wool_hand.map((e) => Number(e.garment.id)),
     });
   }
@@ -868,8 +916,8 @@ export function sortLaundryBasket(
       code: 'no_tumble_dry',
       titleKo: `건조기 사용 불가 ${noTumbleItems.length}벌 포함`,
       titleEn: `${noTumbleItems.length} item(s) cannot go in the dryer`,
-      detailKo: '탈수 후 건조기에 넣지 말고 그늘에서 뉘어 말리거나 자연 건조하세요.',
-      detailEn: 'Air-dry flat or hang in shade after washing to prevent heat shrinkage.',
+      detailKo: '건조기를 쓰지 말고 라벨에 적힌 방법대로 자연 건조하세요.',
+      detailEn: 'Air-dry as directed on the label. Do not tumble dry.',
       affectedGarmentIds: noTumbleItems.map((e) => Number(e.garment.id)),
     });
   }
@@ -893,7 +941,7 @@ export function sortLaundryBasket(
     });
   }
 
-  const canWashTogether = buckets.length <= 1 && !conflicts.some((c) => c.severity === 'critical');
+  const canWashTogether = !needsCheck && buckets.length <= 1 && !conflicts.some((c) => c.severity === 'critical');
   const headlineKo = canWashTogether
     ? `${list.length}벌 모두 한 코스로 안전하게 함께 세탁할 수 있습니다.`
     : `${list.length}벌 중 분리 세탁이 필요한 항목이 있어 ${buckets.length}개 코스로 자동 분류했습니다.`;
@@ -906,8 +954,8 @@ export function sortLaundryBasket(
     buckets,
     conflicts,
     canWashTogether,
-    headlineKo,
-    headlineEn,
+    headlineKo: needsCheck ? '세탁 방법을 확인해야 하는 옷이 있어요.' : headlineKo,
+    headlineEn: needsCheck ? 'Check the care labels before washing.' : headlineEn,
   };
 }
 

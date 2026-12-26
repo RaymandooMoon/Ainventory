@@ -182,4 +182,41 @@ describe('core fitting API order and error boundaries', () => {
     const quotaAfterConsentErr = (await ctx.request('GET', '/api/auth/quota', { token: bob.token })).body.vton.used;
     assert.equal(quotaAfterConsentErr, quotaBeforeConsentErr);
   });
+
+  it('limits fitting to sample after revocation, even for a shared closet owner', async () => {
+    const member = noConsent;
+    await ctx.grantAiConsent(member.token);
+    const shared = await ctx.request('POST', '/api/closets', {
+      token: member.token, body: { name: 'Shared fitting' },
+    });
+    assert.equal(shared.status, 201);
+    const auth = { token: member.token };
+    const closets = [member.defaultCloset, shared.body.closet.closetKey];
+    const status = (closet: string) => ctx.request('GET', '/api/vton/status?closet=' + closet, auth);
+    for (const closet of closets) assert.equal((await status(closet)).status, 200);
+    await ctx.db.prepare(`INSERT INTO user_permission_overrides (user_id, permission_code, effect)
+      VALUES (?, 'closet:read_own', 'deny')`).run(member.id);
+    const original = synthImpl;
+    try {
+      for (const closet of closets) assert.equal((await status(closet)).status, 403);
+      assert.equal((await status('sample')).status, 200);
+      for (const closet of closets) {
+        const res = await ctx.request('POST', '/api/vton/synthesize', { ...auth, body: { closet } });
+        assert.equal(res.status, 403);
+      }
+      let readable: string[] | undefined;
+      synthImpl = async params => {
+        readable = params.authorizedClosets;
+        return { ok: true, provider: 'flatlay-fallback', geminiUsed: false, compositeImageUrl: null };
+      };
+      const unscoped = await ctx.request('POST', '/api/vton/synthesize', {
+        ...auth, body: { slots: { top: { name: 'Shirt', category: 'top' } } },
+      });
+      assert.equal(unscoped.status, 200);
+      assert.deepEqual(readable, ['sample']);
+    } finally {
+      synthImpl = original;
+      await ctx.db.prepare("DELETE FROM user_permission_overrides WHERE user_id = ? AND permission_code = 'closet:read_own'").run(member.id);
+    }
+  });
 });
