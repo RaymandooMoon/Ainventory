@@ -46,10 +46,17 @@ describe('API: packing list full-list PATCH preserves hidden stored items', () =
   let server: ReturnType<ReturnType<typeof express>['listen']> | null = null;
   const db = dbMod.default;
 
+  let registeredUsers = 0;
   async function registerUser(email: string, displayName: string): Promise<TestUser> {
+    // Each member registers from an address of their own, so the sign-up limit per address stays out.
+    registeredUsers += 1;
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-Forwarded-For': `203.0.113.${registeredUsers}`,
+    };
     const otpRes = await fetch(`${baseUrl}/api/auth/send-verification`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ email }),
     });
     assert.equal(otpRes.status, 200);
@@ -62,7 +69,7 @@ describe('API: packing list full-list PATCH preserves hidden stored items', () =
 
     const regRes = await fetch(`${baseUrl}/api/auth/register-email`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         email,
         code,
@@ -146,6 +153,7 @@ describe('API: packing list full-list PATCH preserves hidden stored items', () =
   before(async () => {
     await dbMod.initDb();
     const app = express();
+    app.set('trust proxy', true);
     app.use(express.json({ limit: '5mb' }));
     app.use('/api', createApiRouter());
     await new Promise<void>((resolve) => {
