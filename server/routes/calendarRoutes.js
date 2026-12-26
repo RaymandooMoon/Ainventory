@@ -417,11 +417,11 @@ export function registerCalendarRoutes(router, deps) {
 
     // Validate item_ids: refuse foreign (403) and own wishlist (400 WISHLIST) garments; drop deleted ids as today.
     resolvedIds = dedupePositiveIntIds(resolvedIds);
+    const allowedRealClosets = Array.from(
+      new Set([targetCloset, ...(req.userClosetAuth?.realClosets || [])])
+    ).filter((c) => !isWishlistClosetKey(c));
     const statusById = new Map();
     if (resolvedIds.length > 0) {
-      const allowedRealClosets = Array.from(
-        new Set([targetCloset, ...(req.userClosetAuth?.realClosets || [])])
-      ).filter((c) => !isWishlistClosetKey(c));
       const ownerById = await loadGarmentOwnersByIds(db, resolvedIds, statusById);
       const garmentCheck = validateAndFilterCalendarGarments(
         req,
@@ -510,12 +510,30 @@ export function registerCalendarRoutes(router, deps) {
               .prepare('SELECT pg_advisory_xact_lock(hashtext(CAST(? AS TEXT)))')
               .get(`calendar_worn_once|${targetCloset}|${cleanDate}`);
           }
-          // Re-read garment status under lock so a concurrent donation cannot slip past the pre-check.
+          // Re-read ownership and status under lock for every date so a concurrent delete, move, or donation cannot slip through.
           let txResolvedIds = resolvedIds;
           let txSkippedInactiveIds = skippedInactiveIds;
-          if (txResolvedIds.length > 0 && cleanDate >= getEarliestLocalToday()) {
+          if (txResolvedIds.length > 0) {
             const txStatusById = new Map();
-            await loadGarmentOwnersByIds(conn, txResolvedIds, txStatusById, { forUpdate: true });
+            const txOwnerById = await loadGarmentOwnersByIds(conn, txResolvedIds, txStatusById, {
+              forUpdate: true,
+            });
+            const txGarmentCheck = validateAndFilterCalendarGarments(
+              req,
+              txOwnerById,
+              allowedRealClosets,
+              txResolvedIds
+            );
+            if (txGarmentCheck.ok === false) {
+              return {
+                validationError: {
+                  status: txGarmentCheck.status,
+                  code: txGarmentCheck.code,
+                  error: txGarmentCheck.error,
+                },
+              };
+            }
+            txResolvedIds = txGarmentCheck.validIds;
             const txInactiveCheck = filterInactiveCalendarGarments(
               txResolvedIds,
               txStatusById,
@@ -537,6 +555,21 @@ export function registerCalendarRoutes(router, deps) {
                 ...txSkippedInactiveIds,
                 ...txInactiveCheck.skippedInactiveIds,
               ]);
+            }
+            const txSelectionCheck = evaluateCalendarEntrySelection({
+              callerSentSelection: sentItemIds.length > 0 || parsedOutfitId.id !== null,
+              hasRemainingSelection: txResolvedIds.length > 0,
+              nextStatus: resolvedStatus,
+              checkEmptyWorn: true,
+            });
+            if (txSelectionCheck.ok === false) {
+              return {
+                validationError: {
+                  status: 400,
+                  error: txSelectionCheck.error,
+                  errorEn: txSelectionCheck.errorEn,
+                },
+              };
             }
           }
           if (onlyIfNoWornLog && resolvedStatus === 'worn') {
@@ -599,12 +632,12 @@ export function registerCalendarRoutes(router, deps) {
     }
 
     if (txOutcome.validationError) {
-      /** @type {{ status: number, code: string, error: string, errorEn: string }} */
+      /** @type {{ status: number, error: string, errorEn?: string, code?: string | null }} */
       const ve = txOutcome.validationError;
       return res.status(ve.status).json({
-        code: ve.code,
         error: ve.error,
-        errorEn: ve.errorEn,
+        ...(ve.code ? { code: ve.code } : {}),
+        ...(ve.errorEn ? { errorEn: ve.errorEn } : {}),
       });
     }
     if (txOutcome.alreadyLogged) {
@@ -817,7 +850,7 @@ export function registerCalendarRoutes(router, deps) {
             const statusById = new Map();
             const ownerById = candidateIds.length
               ? await loadGarmentOwnersByIds(conn, candidateIds, statusById, {
-                  forUpdate: isNextTodayOrLater,
+                  forUpdate: true,
                 })
               : new Map();
             const garmentCheck = validateAndFilterCalendarGarments(
