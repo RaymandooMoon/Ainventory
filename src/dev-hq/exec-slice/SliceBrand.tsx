@@ -9,7 +9,8 @@ interface SliceBrandProps {
 
 /** Name at the top left: the iNVTRY logo, or a customer's initials and name. */
 export function SliceBrand({ tenant, accent, isNoir }: SliceBrandProps) {
-  const isInvtry = tenant.brandName === 'iNVTRY';
+  // A customer pack that calls itself iNVTRY does not get the official logo.
+  const isInvtry = !accent && tenant.brandName === 'iNVTRY';
   const ground = isNoir ? 'dark' : 'light';
   return (
     <>

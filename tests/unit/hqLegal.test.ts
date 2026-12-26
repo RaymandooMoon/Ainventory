@@ -105,8 +105,8 @@ it('names the operator, and leaves only the address, the court and the EU age ru
     return [...new Set([...text.matchAll(/\{\{([^}]*)\}\}/g)].map((m) => m[1]))];
   });
   assert.deepEqual(open, [
-    ['GDPR 적용 국가의 연령 기준 확인 필요', '주소'],
-    ['Check the age threshold for GDPR countries', 'ADDRESS'],
+    ['주소'],
+    ['ADDRESS'],
     ['관할 법원', '주소'],
     ['COURT', 'ADDRESS'],
   ]);

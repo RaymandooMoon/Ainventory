@@ -64,12 +64,13 @@ const RATE_LIMIT_ATOMIC_UPSERT_SQL = `INSERT INTO rate_limit_buckets (bucket_key
  *
  * @param {any} db
  * @param {string} bucketKey
- * @param {{ maxCount: number; windowMs: number; nowMs?: number }} options
+ * @param {{ maxCount: number; windowMs: number; nowMs?: number; onlyIf?: ((txDb: any) => Promise<boolean>) | null }} options
+ *   `onlyIf` runs in the same transaction, before the write; false leaves no bucket behind and answers null.
  */
 export async function consumeDistributedRateLimit(
   db,
   bucketKey,
-  { maxCount = 60, windowMs = 60_000, nowMs = Date.now() } = {}
+  { maxCount = 60, windowMs = 60_000, nowMs = Date.now(), onlyIf = null } = {}
 ) {
   await ensureLazy(db);
   const key = String(bucketKey || '').trim().slice(0, 160);
@@ -82,6 +83,7 @@ export async function consumeDistributedRateLimit(
   const expiresAt = currentMs + safeWindow;
 
   const work = async (txDb) => {
+    if (onlyIf && !(await onlyIf(txDb))) return null;
     await txDb.prepare(RATE_LIMIT_ATOMIC_UPSERT_SQL).run(key, currentMs, expiresAt, safeMax);
     const row = await txDb
       .prepare('SELECT window_start_ms, count, expires_at_ms FROM rate_limit_buckets WHERE bucket_key = ?')

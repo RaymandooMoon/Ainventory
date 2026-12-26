@@ -57,4 +57,53 @@ test.describe('[UPM-HQ-01] Mooncrew accounts and signup gates', () => {
     await expect(page.getByTestId('hq-connect-agent')).toContainText('Mirror');
     expect(officePlatformCalls).toEqual([]);
   });
+
+  test('[UPM-HQ-01] the delete screen fits a phone and never carries a typed word to another account', async ({ page }) => {
+    const summary = (id: string) => ({
+      user: { id, email: `${id}@example.com`, displayName: null, provider: 'google' },
+      counts: { workspaces: 1, agents: 3, workLog: 1234, keys: 1, connectors: 0, otherWorkspaces: 1 },
+      freshSignIn: true,
+    });
+    let shown = 'member-a';
+    const deletes: unknown[] = [];
+    await page.route('**/api/hq/v1/**', async (route) => {
+      const req = route.request();
+      const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+      if (req.url().endsWith('/account/summary')) {
+        if (shown === 'member-b') await new Promise((done) => setTimeout(done, 500));
+        return json(summary(shown));
+      }
+      if (req.url().endsWith('/account') && req.method() === 'DELETE') {
+        deletes.push(req.postDataJSON());
+        if (shown === 'member-b') return json({ ok: true, deletedWorkspaces: 1 });
+        shown = 'member-b';
+        return json({ ok: false, error: 'HQ_ACCOUNT_CHANGED' }, 409);
+      }
+      return json({}, 404);
+    });
+    await page.goto('/hq/?view=account&do=delete&lang=ko');
+    const word = page.getByTestId('hq-account-word');
+    const button = page.getByTestId('hq-account-delete');
+    await expect(page.getByTestId('hq-account-who')).toContainText('member-a@example.com');
+    await expect(page.getByTestId('hq-account-counts')).toContainText('1,234');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await expect(button).toBeDisabled();
+    await word.fill('삭제하기');
+    await expect(button).toBeDisabled();
+    await word.fill('삭제');
+    await button.click();
+    // Until the account is read again there is nothing to type into.
+    await expect(word).toHaveCount(0);
+    await expect(page.getByTestId('hq-account-who')).toContainText('member-b@example.com');
+    await expect(page.getByRole('alert')).toContainText('다른 계정');
+    await expect(word).toHaveValue('');
+    await expect(button).toBeDisabled();
+    await word.fill('삭제');
+    await button.click();
+    await expect(page.getByTestId('hq-account-deleted')).toBeVisible();
+    expect(deletes).toEqual([
+      { confirm: 'DELETE', accountId: 'member-a' },
+      { confirm: 'DELETE', accountId: 'member-b' },
+    ]);
+  });
 });
