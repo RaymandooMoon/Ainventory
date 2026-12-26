@@ -10,7 +10,7 @@ import { HQ_CLIENT_BRAND } from '../hqBrand.ts';
 import { charmDecisionError, decideCharmApproval, loadCharmData } from './charmApi.ts';
 import type { CharmData, CharmDecisionError, CharmLoadState } from './charmApi.ts';
 import { CHARM_COPY, charmBubble, charmStateLabel, charmWatchStateLabel, fillCharmCopy } from './charmCopy.ts';
-import { buildCharmActivity, computeCharmProgress, countPendingApprovals, deriveCharmMood, wrapCharmIndex } from './charmModel.ts';
+import { buildCharmActivity, buildCharmWorkLog, computeCharmProgress, countPendingApprovals, deriveCharmMood, wrapCharmIndex } from './charmModel.ts';
 import type { CharmReaction, CharmSurfaceMode } from './charmModel.ts';
 import { buildCharmPackSummary } from './charmPack.ts';
 import { CharmFigure } from './CharmFigure.tsx';
@@ -93,6 +93,7 @@ function CharmStage({ data, lang, now, onChanged }: { data: CharmData; lang: HqL
   }, [approvalId]);
   const progress = useMemo(() => computeCharmProgress({ agentId: agent.id, audit: data.audit, usage: data.usage, now, lifetime: agent.progress }), [agent.id, agent.progress, data, now]);
   const activity = useMemo(() => buildCharmActivity(data.audit, agent.id), [agent.id, data.audit]);
+  const workLog = useMemo(() => buildCharmWorkLog(data.workLog ?? [], agent.id, 10), [agent.id, data.workLog]);
   const packSummary = useMemo(
     () => buildCharmPackSummary({ appearance: agent.appearance, pose: mood.pose, ownerId: `${data.workspaceId}:${agent.id}` }),
     [agent.appearance, agent.id, data.workspaceId, mood.pose]
@@ -181,7 +182,7 @@ function CharmStage({ data, lang, now, onChanged }: { data: CharmData; lang: HqL
         {mood.pendingApproval ? <CharmApprovalCard approval={mood.pendingApproval} lang={lang} busy={decision.busy} error={decision.error} onDecide={decide} onSnooze={snooze} /> : null}
         <CharmLookCard agent={agent} progress={progress} lang={lang} todayCostUsd={mood.todayCostUsd} costSpike={mood.costSpike} />
       </section>
-      <CharmActivity entries={activity} lang={lang} />
+      <CharmActivity entries={activity} workLog={workLog} lang={lang} />
       <p className="hq-charm-hint">{t.hint}</p>
     </>
   );

@@ -6,6 +6,7 @@
 import express from 'express';
 import { hqSessionCookieName, isHqEnabled } from './hqConfig.js';
 import { appendHqAudit, listHqAudit } from './hqAuditLog.js';
+import { listHqWorkLog } from './hqAgentStatus.js';
 import { deleteHqAccount, exportHqAccount } from './hqAccountService.js';
 import { registerHqAuthRoutes } from './hqAuthRoutes.js';
 import {
@@ -60,6 +61,17 @@ function registerWorkspaceRoutes(router, { db, publish }) {
   router.get('/workspaces/:workspaceId/audit', asyncRoute(async (req, res) => {
     const workspace = await manager(req);
     res.json({ ok: true, entries: await listHqAudit(db, workspace.id, req.query.limit) });
+  }));
+  router.get('/workspaces/:workspaceId/work-log', asyncRoute(async (req, res) => {
+    const workspace = await member(req);
+    res.json({
+      ok: true,
+      entries: await listHqWorkLog(db, workspace.id, {
+        limit: req.query.limit,
+        before: req.query.before,
+        agentId: req.query.agentId,
+      }),
+    });
   }));
 }
 
