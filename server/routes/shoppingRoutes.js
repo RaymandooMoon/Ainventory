@@ -33,7 +33,7 @@ import { analyzeShoppingCandidate } from '../engine.js';
 import { enqueuePendingUploadUrls } from '../pendingStorageDeletionService.js';
 import { awardProgressionXp } from '../progressionService.js';
 import { SITE_DEMO_ROLE_CODE } from '../rbac.js';
-import { areUploadsUsableInCloset, findReadableUploadRow } from '../uploadAccess.js';
+import { findReadableUploadRow } from '../uploadAccess.js';
 
 const CURRENT_MEMBER_SQL = `EXISTS (
   SELECT 1 FROM closet_members cm
@@ -125,12 +125,25 @@ export function registerShoppingRoutes(router, deps) {
     } = req.body || {};
 
     const imageSource = image_data || image_url;
-    const uploadRes = await saveDataUrlImage(
-      imageSource,
-      closetOwner,
-      '/seed/store-navy-sweater.jpg',
-      { persistToDisk: shouldPersistHistory }
-    );
+    // A garment the member can see now, such as one on their own wishlist, can be compared with
+    // another of their closets.
+    const storedPictureUrl =
+      !isSampleGuestMode &&
+      Number(req.user?.id) > 0 &&
+      typeof imageSource === 'string' &&
+      imageSource.trim().startsWith('/uploads/') &&
+      (await findReadableUploadRow(
+        db,
+        [closetOwner, ...(req.userClosetAuth?.allReadable || [])],
+        imageSource.trim()
+      ))
+        ? imageSource.trim()
+        : null;
+    const uploadRes = storedPictureUrl
+      ? { ok: true, url: storedPictureUrl }
+      : await saveDataUrlImage(imageSource, closetOwner, '/seed/store-navy-sweater.jpg', {
+          persistToDisk: shouldPersistHistory,
+        });
     if (!uploadRes.ok) {
       return res.status(uploadRes.status).json({ error: uploadRes.error });
     }
@@ -293,15 +306,17 @@ export function registerShoppingRoutes(router, deps) {
           db,
           buildClosetWriteOptions(req, closetOwner, 'editor'),
           async (conn) => {
-            if (!newlyUploadedUrl && !(await areUploadsUsableInCloset(conn, closetOwner, [savedUrl]))) {
+            const readableNow = [closetOwner, ...(closetAuth?.allReadable || [])];
+            if (storedPictureUrl && !(await findReadableUploadRow(conn, readableNow, storedPictureUrl))) {
               throw createClosetAccessRevokedError('다른 사용자의 업로드 이미지를 참조할 수 없습니다.');
             }
             const insert = await conn
               .prepare(`
                 INSERT INTO shopping_checks (
                   closet_owner, image_url, candidate_name, category, subcategory,
-                  color_name, color_hex, price, verdict, similar_count, max_similarity, decision
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'undecided')
+                  color_name, color_hex, price, verdict, similar_count, max_similarity, decision,
+                  picture_released
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'undecided', ?)
               `)
               .run(
                 closetOwner,
@@ -314,7 +329,9 @@ export function registerShoppingRoutes(router, deps) {
                 cleanPrice,
                 analysis.verdict,
                 analysis.similarCount,
-                analysis.maxSimilarity
+                analysis.maxSimilarity,
+                // Another record owns a stored picture. The check shows it as long as that record does.
+                storedPictureUrl ? 1 : 0
               );
             return insert.lastInsertRowid;
           }
