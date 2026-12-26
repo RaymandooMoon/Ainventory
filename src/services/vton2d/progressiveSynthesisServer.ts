@@ -311,6 +311,12 @@ export function createProgressiveSingleAngleSynthesizer(ctx: ProgressiveSingleAn
 }
 
 /** Single-shot high-res 4x2 sheet path of the progressive orchestrator (one paid call, all angles). */
+function createAskId(): string {
+  const webCrypto = globalThis.crypto;
+  if (typeof webCrypto?.randomUUID === 'function') return webCrypto.randomUUID();
+  return Array.from(webCrypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingleShotSheetContext): Promise<AiVtonSynthesisOutcome> {
   const {
     request,
@@ -360,6 +366,8 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
       headers: reqHeaders,
       signal: sheetController.signal,
       body: JSON.stringify({
+        // Sent again unchanged after a broken connection, so that one ask costs one try.
+        askId: createAskId(),
         mode,
         styleMode,
         viewAngleDeg: 0,

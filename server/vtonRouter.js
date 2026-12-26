@@ -33,6 +33,7 @@ import { getAuthorizedClosetsForUser } from './closetService.js';
 import {
   MAX_VTON_NO_PICTURE_REFUNDS_PER_DAY,
   checkAndConsumeAiQuota,
+  claimRepeatedAiRequest,
   isPreCallVtonRefusalReason,
   refundAiQuotaUnit,
 } from './aiQuotaService.js';
@@ -398,6 +399,17 @@ async function lookupCachedVtonSynthesis(params = {}, { db: targetDb = db } = {}
     bagCarryStyle,
     ...applyCachedQcWarningFields(cachedCombo.qcWarning),
   };
+}
+
+/**
+ * The app names each ask for a picture and keeps the name when it sends the same request again after a broken
+ * connection. The content is part of the id, so a name used for another picture is another try.
+ */
+export function resolveAskRequestId(body) {
+  const askId = typeof body?.askId === 'string' ? body.askId.trim() : '';
+  if (!/^[A-Za-z0-9-]{16,64}$/.test(askId)) return null;
+  const contentHash = crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0, 32);
+  return `ask.${askId}.${contentHash}`;
 }
 
 export function createVtonRouter(options = {}) {
@@ -804,20 +816,34 @@ export function createVtonRouter(options = {}) {
         req.vtonAuth.userRow.id
       );
       const quotaTier = resolveQuotaTierForUser(req.vtonAuth.userRow, effectiveSub.tier);
-      const quotaRequestId = crypto.randomUUID();
-      const quota = await checkAndConsumeAiQuota(targetDb, {
-        userId: quotaUserId,
-        role: req.vtonAuth.roleCode || req.vtonAuth.userRow.role || 'member',
-        subscriptionTier: quotaTier,
-        feature: 'vton_synthesize',
-        units,
-        requestId: quotaRequestId,
-        meta: {
-          turnaroundSheet: is360,
-          turnaroundLayout: req.vtonSynthesisParams?.turnaroundLayout || null,
-          viewAngleDeg: req.vtonSynthesisParams?.viewAngleDeg ?? 0,
-        },
-      });
+      const consumeOneTry = (requestId) =>
+        checkAndConsumeAiQuota(targetDb, {
+          userId: quotaUserId,
+          role: req.vtonAuth.roleCode || req.vtonAuth.userRow.role || 'member',
+          subscriptionTier: quotaTier,
+          feature: 'vton_synthesize',
+          units,
+          requestId,
+          meta: {
+            turnaroundSheet: is360,
+            turnaroundLayout: req.vtonSynthesisParams?.turnaroundLayout || null,
+            viewAngleDeg: req.vtonSynthesisParams?.viewAngleDeg ?? 0,
+          },
+        });
+      let quotaRequestId = resolveAskRequestId(req.body) || crypto.randomUUID();
+      let quota = await consumeOneTry(quotaRequestId);
+      if (
+        quota.idempotentReplay &&
+        !(await claimRepeatedAiRequest(targetDb, {
+          userId: quotaUserId,
+          feature: 'vton_synthesize',
+          requestId: quotaRequestId,
+        }))
+      ) {
+        // The id was already followed once, or is old: this is a try of its own.
+        quotaRequestId = crypto.randomUUID();
+        quota = await consumeOneTry(quotaRequestId);
+      }
       if (!quota.allowed) {
         return res.status(429).json({
           error: 'DAILY_VTON_QUOTA_EXCEEDED',

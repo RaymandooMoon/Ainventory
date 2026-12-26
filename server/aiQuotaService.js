@@ -469,6 +469,33 @@ export async function checkAndConsumeAiQuota(
   return runInTransaction(db, runWork);
 }
 
+/** How long a repeat of the same request may follow on the try that is already paid for. */
+export const REPEATED_REQUEST_WINDOW_MS = 5 * 60 * 1000;
+
+/**
+ * Lets one repeat follow on a try that is already counted: the app sends a request again when the connection broke
+ * and the answer never came. Only the first repeat inside the window gets it, so one id never opens a second free one.
+ *
+ * @param {any} db
+ * @param {{ userId: string | number, feature: string, requestId: string, nowMs?: number }} params
+ * @returns {Promise<boolean>}
+ */
+export async function claimRepeatedAiRequest(db, { userId, feature, requestId, nowMs = Date.now() }) {
+  const cleanId = normalizeRequestId(requestId);
+  if (!cleanId) return false;
+  const result = await db
+    .prepare(
+      `UPDATE ai_quota_reservations SET updated_at = ?
+       WHERE request_key = ? AND status = 'consumed' AND created_at = updated_at AND created_at >= ?`
+    )
+    .run(
+      new Date(nowMs + 1).toISOString(),
+      buildRequestKey(String(userId ?? '').trim(), String(feature || '').trim(), cleanId),
+      new Date(nowMs - REPEATED_REQUEST_WINDOW_MS).toISOString()
+    );
+  return Number(result?.changes || 0) > 0;
+}
+
 function doesRefundRowCountTowardCap(rawMetaJson) {
   if (typeof rawMetaJson !== 'string' || !rawMetaJson.trim()) return true;
   try {
