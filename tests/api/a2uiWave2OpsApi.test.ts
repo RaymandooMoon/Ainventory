@@ -12,6 +12,7 @@ import {
   resolveA2uiValue,
   validateA2uiMessage,
 } from '../../src/a2ui/index.ts';
+import { AIN_TALK_MAX_ATTACHMENT_DATA_URL_CHARS } from '../../src/shared/ainTalkAttachment.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-wave2-api-test-'));
 process.env.AINVENTORY_DB_PATH = path.join(tmpDir, 'wave2.db');
@@ -587,6 +588,87 @@ describe('[UPM-OPS-05] Wave 2 AIN Talk SSE Stream, CISA Tier-1 Masking, CSRF & A
       }
     }
     assert.equal(saw429, true, 'Expected 429 lockout after repeated failed HMAC attempts');
+  });
+
+  it('omits message.attachmentUrl from SSE done events while persisting allowed attachments and capping oversized ones', async () => {
+    const largeApp = express();
+    largeApp.use(express.json({ limit: '2mb' }));
+    const largeRouter = express.Router();
+    registerDevHqRoutes(largeRouter, {
+      db: dbMod.default,
+      env: {
+        NODE_ENV: 'test',
+        CHAIRMAN_EMAIL: 'raymond@ainvtry.com',
+        DEV_HQ_CHAIRMAN_TOKEN: chairmanToken,
+        DEV_HQ_APPROVAL_SIGNING_SECRET: signingSecret,
+      },
+      resolveOptionalSessionUser: async () => null,
+      fetchImpl: (async () => ({ ok: true, status: 204, json: async () => ({}) }) as Response) as typeof fetch,
+    });
+    largeApp.use('/api', largeRouter);
+    const largeServer = http.createServer(largeApp);
+    await new Promise<void>((resolve) => largeServer.listen(0, '127.0.0.1', () => resolve()));
+    try {
+      const addr = largeServer.address();
+      const largeBaseUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
+      const largePng = `data:image/png;base64,${Buffer.alloc(225_000).toString('base64')}`;
+      assert.ok(largePng.length > 256 * 1024 && largePng.length <= AIN_TALK_MAX_ATTACHMENT_DATA_URL_CHARS);
+
+      const streamRes = await fetch(`${largeBaseUrl}/api/dev-hq/ain-talk/stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Chairman-Token': chairmanToken },
+        body: JSON.stringify({
+          roomId: 'design',
+          body: '대용량 이미지 첨부 스트림 확인',
+          attachmentUrl: largePng,
+          attachmentName: 'large-mockup.png',
+          attachmentMime: 'image/png',
+          lang: 'ko',
+        }),
+      });
+      assert.equal(streamRes.status, 200);
+      const frames = parseSseFrames(await streamRes.text());
+      const doneFrame = frames.find((f) => f.event === 'done');
+      assert.ok(doneFrame && doneFrame.data.ok === true);
+      const doneMsg = doneFrame.data.message as {
+        id: number;
+        attachmentUrl?: unknown;
+        attachmentName?: string | null;
+        attachmentMime?: string | null;
+      };
+      assert.equal('attachmentUrl' in doneMsg, false);
+      assert.equal(doneMsg.attachmentName, 'large-mockup.png');
+      assert.equal(doneMsg.attachmentMime, 'image/png');
+
+      const listRes = await fetch(`${largeBaseUrl}/api/dev-hq/ain-talk/messages?roomId=design`, {
+        headers: { 'X-Chairman-Token': chairmanToken },
+      });
+      assert.equal(listRes.status, 200);
+      const listJson = (await listRes.json()) as {
+        messages: Array<{ id: number; attachmentUrl: string | null }>;
+      };
+      const persisted = listJson.messages.find((m) => m.id === doneMsg.id);
+      assert.ok(persisted);
+      assert.equal(persisted.attachmentUrl, largePng);
+
+      const oversizedPng = `data:image/png;base64,${'A'.repeat(AIN_TALK_MAX_ATTACHMENT_DATA_URL_CHARS)}`;
+      const overRes = await fetch(`${largeBaseUrl}/api/dev-hq/ain-talk/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Chairman-Token': chairmanToken },
+        body: JSON.stringify({
+          roomId: 'design',
+          body: '제한 초과 첨부',
+          attachmentUrl: oversizedPng,
+          attachmentName: 'too-big.png',
+          attachmentMime: 'image/png',
+        }),
+      });
+      assert.equal(overRes.status, 201);
+      const overJson = (await overRes.json()) as { message: { attachmentUrl: string | null } };
+      assert.equal(overJson.message.attachmentUrl, null);
+    } finally {
+      await new Promise<void>((resolve) => largeServer.close(() => resolve()));
+    }
   });
 });
 

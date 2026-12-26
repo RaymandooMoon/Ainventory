@@ -145,19 +145,80 @@ async function pruneExpiredKeysBestEffort(db) {
   }
 }
 
-async function replayStoredResponse(res, row, routeKey, requestHash) {
+/**
+ * @typedef {{
+ *   allowed: boolean,
+ *   status?: number,
+ *   body?: Record<string, unknown>,
+ * }} IdempotencyReplayVerdict
+ * @typedef {{
+ *   checkReplayAccess?: (ctx: { req: any, body: any, statusCode: number }) => Promise<IdempotencyReplayVerdict | boolean> | IdempotencyReplayVerdict | boolean,
+ *   allowUncheckedReplayReason?: string,
+ * }} IdempotencyReplayOptions
+ */
+
+/**
+ * Checks whether a stored 2xx response may be replayed to the caller.
+ * Routes must supply `checkReplayAccess` or an explicit `allowUncheckedReplayReason`
+ * explaining why the stored body contains no personal data; otherwise replay fails closed.
+ *
+ * @param {any} req
+ * @param {any} res
+ * @param {any} row
+ * @param {string} routeKey
+ * @param {string} requestHash
+ * @param {IdempotencyReplayOptions} [replayOptions]
+ */
+async function replayStoredResponse(req, res, row, routeKey, requestHash, replayOptions = {}) {
   const mismatch = hasIdempotencyMismatch(row, routeKey, requestHash);
   if (mismatch) {
     return res.status(409).json(mismatch);
   }
+  const statusCode = Number(row.status_code) || 200;
   let parsed = {};
   try {
     parsed = row.response_json ? JSON.parse(String(row.response_json)) : {};
   } catch {
     parsed = { ok: true };
   }
+  const checkReplayAccess =
+    typeof replayOptions?.checkReplayAccess === 'function'
+      ? replayOptions.checkReplayAccess
+      : null;
+  const allowUncheckedReason =
+    typeof replayOptions?.allowUncheckedReplayReason === 'string'
+      ? replayOptions.allowUncheckedReplayReason.trim()
+      : '';
+  if (checkReplayAccess) {
+    const verdict = await checkReplayAccess({ req, body: parsed, statusCode });
+    if (verdict === false) {
+      return res.status(403).json({
+        ok: false,
+        code: 'IDEMPOTENCY_REPLAY_FORBIDDEN',
+        error: '이 항목에 접근할 수 없어요.',
+        errorEn: 'You no longer have access to this resource.',
+      });
+    }
+    if (verdict && typeof verdict === 'object' && verdict.allowed === false) {
+      return res.status(Number(verdict.status) || 403).json(
+        verdict.body || {
+          ok: false,
+          code: 'IDEMPOTENCY_REPLAY_FORBIDDEN',
+          error: '이 항목에 접근할 수 없어요.',
+          errorEn: 'You no longer have access to this resource.',
+        }
+      );
+    }
+  } else if (!allowUncheckedReason) {
+    return res.status(403).json({
+      ok: false,
+      code: 'IDEMPOTENCY_REPLAY_FORBIDDEN',
+      error: '저장된 응답의 접근 권한을 확인할 수 없어요.',
+      errorEn: 'Cannot verify access to the stored response.',
+    });
+  }
   res.setHeader('X-Idempotent-Replay', 'true');
-  return res.status(Number(row.status_code) || 200).json(parsed);
+  return res.status(statusCode).json(parsed);
 }
 
 const STALE_PENDING_RESERVATION_MS = 60_000;
@@ -252,7 +313,7 @@ async function tryReserveMutation(db, userId, mutationId, routeKey, requestHash)
 
 async function acquireOrReplayReservation(
   db,
-  { userId, mutationId, routeKey, requestHash, res, attempt = 0 }
+  { userId, mutationId, routeKey, requestHash, req, res, replayOptions = {}, attempt = 0 }
 ) {
   const reservationToken = await tryReserveMutation(db, userId, mutationId, routeKey, requestHash);
   if (reservationToken) {
@@ -265,7 +326,7 @@ async function acquireOrReplayReservation(
     return { acquired: false };
   }
   if (existing && Number(existing.status_code) > 0) {
-    await replayStoredResponse(res, existing, routeKey, requestHash);
+    await replayStoredResponse(req, res, existing, routeKey, requestHash, replayOptions);
     return { acquired: false };
   }
   if (!existing && attempt < 1) {
@@ -274,7 +335,9 @@ async function acquireOrReplayReservation(
       mutationId,
       routeKey,
       requestHash,
+      req,
       res,
+      replayOptions,
       attempt: attempt + 1,
     });
   }
@@ -306,7 +369,9 @@ async function acquireOrReplayReservation(
         mutationId,
         routeKey,
         requestHash,
+        req,
         res,
+        replayOptions,
         attempt: attempt + 1,
       });
     }
@@ -324,7 +389,10 @@ async function acquireOrReplayReservation(
  * Wraps an Express route handler with per-(user_id, mutation_id) idempotency.
  * `execute()` returns `{ status: number, body: Record<string, unknown> }`.
  */
-export async function runIdempotentMutation(db, { req, res, routeKey, execute }) {
+export async function runIdempotentMutation(
+  db,
+  { req, res, routeKey, execute, checkReplayAccess = undefined, allowUncheckedReplayReason = undefined }
+) {
   const mutationId = extractClientMutationId(req);
   const userId = Number(req?.user?.id || 0);
   if (!mutationId || !Number.isInteger(userId) || userId <= 0) {
@@ -339,7 +407,9 @@ export async function runIdempotentMutation(db, { req, res, routeKey, execute })
     mutationId,
     routeKey,
     requestHash,
+    req,
     res,
+    replayOptions: { checkReplayAccess, allowUncheckedReplayReason },
   });
   if (!claim.acquired) return res;
 
@@ -376,7 +446,12 @@ export async function runIdempotentMutation(db, { req, res, routeKey, execute })
  * Route handlers may persist inside their DB transaction via `persistIdempotentResponseInTx`
  * and mark `req.idempotency.persistedInTx = true` after commit.
  */
-export function createIdempotencyMiddleware(db, routeKeyOrFn) {
+/**
+ * @param {any} db
+ * @param {string | ((req: any) => string)} routeKeyOrFn
+ * @param {IdempotencyReplayOptions} [options]
+ */
+export function createIdempotencyMiddleware(db, routeKeyOrFn, options = {}) {
   return async function idempotencyMiddleware(req, res, next) {
     const mutationId = extractClientMutationId(req);
     const userId = Number(req?.user?.id || 0);
@@ -392,7 +467,9 @@ export function createIdempotencyMiddleware(db, routeKeyOrFn) {
       mutationId,
       routeKey,
       requestHash,
+      req,
       res,
+      replayOptions: options,
     });
     if (!claim.acquired) return undefined;
 

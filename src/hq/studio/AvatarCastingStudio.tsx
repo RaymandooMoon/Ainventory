@@ -96,10 +96,16 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
+  const savingRef = useRef(false);
+  const slotsRef = useRef<CastingSlot[]>(slots);
 
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
+
+  useEffect(() => {
+    slotsRef.current = slots;
+  }, [slots]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -116,7 +122,7 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        onCloseRef.current();
+        if (!savingRef.current) onCloseRef.current();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -166,7 +172,16 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
     return map;
   }, [slots, safeIndex]);
 
+  const handleClose = () => {
+    if (!savingRef.current) onClose();
+  };
+
+  const handleResetExecutives = () => {
+    if (!savingRef.current && onResetExecutives) onResetExecutives();
+  };
+
   const handleAddSlot = () => {
+    if (savingRef.current) return;
     if (!canAddCastingSlot(mode, step, slots.length, MAX_OFFICE_DESK_SLOTS)) return;
     const next = addNextCastingSlot(slots, MAX_OFFICE_DESK_SLOTS);
     setSlots(next);
@@ -175,20 +190,34 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
   };
 
   const handleRemoveDraft = () => {
+    if (savingRef.current) return;
     const next = removeDraftCastingSlot(slots, safeIndex);
     setSlots(next);
     setActiveIndex(Math.max(0, safeIndex - 1));
   };
 
   const handleCommit = async () => {
-    if (saving) return;
+    if (savingRef.current) return;
+    savingRef.current = true;
+    const snapshot = slots;
     setSaving(true);
     setNotice(null);
     try {
-      const committed = await onCommit(slots);
+      const committed = await onCommit(snapshot);
       const created = Array.isArray(committed) ? committed : [];
-      setSlots((prev) => mergeCommittedCastingSlots(prev, created));
-      setHasCommitted(true);
+      const mergedCurrent = mergeCommittedCastingSlots(slotsRef.current, created, snapshot);
+      const stillDirty = hasUncommittedCastingChanges(mergedCurrent);
+      setSlots((prev) => mergeCommittedCastingSlots(prev, created, snapshot));
+      setHasCommitted(!stillDirty);
+      if (stillDirty) {
+        setNotice({
+          text: isKo
+            ? '저장되지 않은 변경 사항이 남아 있어요. 다시 눌러 저장해 주세요.'
+            : 'Some changes were not saved yet. Please try saving again.',
+          isError: true,
+        });
+        return;
+      }
       if (showConnectStepAfterCommit && mode === 'mooncrew') {
         setStep(3);
       } else {
@@ -196,19 +225,22 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
       }
     } catch (err) {
       if (err instanceof CastingCommitError) {
+        const nextPartial = mergePartialCastingSlots(slotsRef.current, err.created, err.updatedCharacterAgentIds);
         setSlots((prev) => mergePartialCastingSlots(prev, err.created, err.updatedCharacterAgentIds));
+        setHasCommitted(!hasUncommittedCastingChanges(nextPartial));
       }
       setNotice({
         text: describeCastingCommitError(err, lang),
         isError: true,
       });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
   const handleSelectStepThree = () => {
-    if (saving) return;
+    if (savingRef.current || saving) return;
     if (!hasCommitted || hasUnsavedChanges) {
       void handleCommit();
       return;
@@ -243,10 +275,10 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
         <nav className="acs-stepper" aria-label={isKo ? '진행 단계' : 'Steps'}>
           {mode === 'mooncrew' ? (
             <>
-              <button type="button" className={step === 1 ? 'acs-step-btn is-active' : 'acs-step-btn'} data-testid="casting-step-1" disabled={saving} onClick={() => setStep(1)}>
+              <button type="button" className={step === 1 ? 'acs-step-btn is-active' : 'acs-step-btn'} data-testid="casting-step-1" disabled={saving} onClick={() => { if (!savingRef.current) setStep(1); }}>
                 {isKo ? '1. 동료 구성' : '1. Roster'}
               </button>
-              <button type="button" className={step === 2 ? 'acs-step-btn is-active' : 'acs-step-btn'} data-testid="casting-step-2" disabled={saving} onClick={() => setStep(2)}>
+              <button type="button" className={step === 2 ? 'acs-step-btn is-active' : 'acs-step-btn'} data-testid="casting-step-2" disabled={saving} onClick={() => { if (!savingRef.current) setStep(2); }}>
                 {isKo ? '2. 아바타 선택' : '2. Avatars'}
               </button>
               {showConnectStepAfterCommit ? (
@@ -270,11 +302,11 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
 
         <div className="acs-topbar-right">
           {mode === 'executive' && onResetExecutives ? (
-            <button type="button" className="acs-close-btn" data-testid="casting-reset-exec" onClick={onResetExecutives}>
+            <button type="button" className="acs-close-btn" data-testid="casting-reset-exec" disabled={saving} onClick={handleResetExecutives}>
               {isKo ? '기본 임원 복원' : 'Reset defaults'}
             </button>
           ) : null}
-          <button type="button" className="acs-close-btn" data-testid="casting-close-btn" onClick={onClose}>
+          <button type="button" className="acs-close-btn" data-testid="casting-close-btn" disabled={saving} onClick={handleClose}>
             {isKo ? '닫기' : 'Close'}
           </button>
         </div>
@@ -287,6 +319,7 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
           activeIndex={safeIndex}
           pose={pose}
           canAddSlots={canAddSlots}
+          disabled={saving}
           onSelectSlot={(idx) => setActiveIndex(idx)}
           onAddSlot={handleAddSlot}
           onChangePose={setPose}
@@ -314,13 +347,14 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
                         type="button"
                         className="acs-pill-btn is-on"
                         data-testid="casting-step1-add-slot"
+                        disabled={saving}
                         onClick={handleAddSlot}
                       >
                         {isKo ? '+ 동료 추가' : '+ Add AI'}
                       </button>
                     ) : null}
                     {activeSlot.agentId === null && slots.length > 1 ? (
-                      <button type="button" className="acs-pill-btn" onClick={handleRemoveDraft}>
+                      <button type="button" className="acs-pill-btn" disabled={saving} onClick={handleRemoveDraft}>
                         {isKo ? '이 자리 빼기' : 'Remove'}
                       </button>
                     ) : null}
@@ -337,9 +371,12 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
                     className="acs-input"
                     type="text"
                     maxLength={40}
-                    disabled={Boolean(activeSlot.agentId)}
+                    disabled={saving || Boolean(activeSlot.agentId)}
                     value={activeSlot.displayName}
-                    onChange={(e) => setSlots((prev) => updateCastingSlot(prev, safeIndex, { displayName: e.target.value }))}
+                    onChange={(e) => {
+                      if (savingRef.current) return;
+                      setSlots((prev) => updateCastingSlot(prev, safeIndex, { displayName: e.target.value }));
+                    }}
                   />
                 </div>
 
@@ -350,9 +387,12 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
                       <button
                         key={tool.id}
                         type="button"
-                        disabled={Boolean(activeSlot.agentId)}
+                        disabled={saving || Boolean(activeSlot.agentId)}
                         className={activeSlot.toolKind === tool.id ? 'acs-tool-card is-selected' : 'acs-tool-card'}
-                        onClick={() => setSlots((prev) => updateCastingSlot(prev, safeIndex, { toolKind: tool.id }))}
+                        onClick={() => {
+                          if (savingRef.current) return;
+                          setSlots((prev) => updateCastingSlot(prev, safeIndex, { toolKind: tool.id }));
+                        }}
                       >
                         <strong>{tool.label}</strong>
                         <span>{isKo ? tool.hintKo : tool.hintEn}</span>
@@ -388,7 +428,11 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
                       data-testid="casting-auto-btn"
                       className={activeSlot.character === null ? 'acs-pill-btn is-on' : 'acs-pill-btn'}
                       aria-pressed={activeSlot.character === null}
-                      onClick={() => setSlots((prev) => updateCastingSlot(prev, safeIndex, { character: null }))}
+                      disabled={saving}
+                      onClick={() => {
+                        if (savingRef.current) return;
+                        setSlots((prev) => updateCastingSlot(prev, safeIndex, { character: null }));
+                      }}
                     >
                       {isKo ? 'AI에게 맡기기' : 'Auto'}
                     </button>
@@ -423,9 +467,13 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
                         type="button"
                         role="radio"
                         aria-checked={selected}
+                        disabled={saving}
                         data-testid={`casting-avatar-${exec.id}`}
                         className={selected ? 'acs-crew-card is-selected' : 'acs-crew-card'}
-                        onClick={() => setSlots((prev) => updateCastingSlot(prev, safeIndex, { character: exec.id }))}
+                        onClick={() => {
+                          if (savingRef.current) return;
+                          setSlots((prev) => updateCastingSlot(prev, safeIndex, { character: exec.id }));
+                        }}
                       >
                         {usedSlot !== undefined ? <span className="acs-used-tag">{usedSlot + 1}번</span> : null}
                         <span className="acs-crew-thumb">
@@ -446,9 +494,13 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
                         type="button"
                         role="radio"
                         aria-checked={selected}
+                        disabled={saving}
                         data-testid={`casting-avatar-${crew.id}`}
                         className={selected ? 'acs-crew-card is-selected' : 'acs-crew-card'}
-                        onClick={() => setSlots((prev) => updateCastingSlot(prev, safeIndex, { character: crew.id }))}
+                        onClick={() => {
+                          if (savingRef.current) return;
+                          setSlots((prev) => updateCastingSlot(prev, safeIndex, { character: crew.id }));
+                        }}
                       >
                         {usedSlot !== undefined ? <span className="acs-used-tag">{usedSlot + 1}번</span> : null}
                         <span className="acs-crew-thumb">
@@ -499,15 +551,15 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
 
           <footer className="acs-footer">
             {step === 2 && mode === 'mooncrew' ? (
-              <button type="button" className="acs-btn-secondary" onClick={() => setStep(1)}>
+              <button type="button" className="acs-btn-secondary" disabled={saving} onClick={() => { if (!savingRef.current) setStep(1); }}>
                 {isKo ? '이전' : 'Back'}
               </button>
             ) : step === 3 ? (
-              <button type="button" className="acs-btn-secondary" data-testid="casting-done-connect-btn" onClick={onClose}>
+              <button type="button" className="acs-btn-secondary" data-testid="casting-done-connect-btn" disabled={saving} onClick={handleClose}>
                 {isKo ? '닫고 연결 키 받기' : 'Done · Get key'}
               </button>
             ) : (
-              <button type="button" className="acs-btn-secondary" onClick={onClose}>
+              <button type="button" className="acs-btn-secondary" disabled={saving} onClick={handleClose}>
                 {isKo ? '취소' : 'Cancel'}
               </button>
             )}

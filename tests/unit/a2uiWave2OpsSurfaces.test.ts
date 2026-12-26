@@ -604,7 +604,7 @@ describe('[UPM-OPS-05] Wave 2 AIN Talk A2UI 1.0 Builders & CISA Tier-1 Masking',
       assert.equal(deltas[deltas.length - 1], '안내 완료');
       assert.equal(a2uiReceived.length, 1);
 
-      // 2) Oversized total SSE stream (> 512 KB) aborts cleanly and cancels reader (M-5)
+      // 2) Oversized total SSE stream (> 650,000-byte shared cap) aborts cleanly and cancels reader (M-5)
       let readerCancelled = false;
       globalThis.fetch = (async () => {
         let emitted = 0;
@@ -638,6 +638,27 @@ describe('[UPM-OPS-05] Wave 2 AIN Talk A2UI 1.0 Builders & CISA Tier-1 Masking',
       assert.equal(overflowRes.ok, false);
       assert.match(String(overflowRes.error || ''), /제한을 초과/);
       assert.equal(readerCancelled, true);
+
+      // 2b) Stream payload between old 256 KB buffer cap and shared 650,000-byte cap succeeds
+      const midPayload = `event: text_delta\ndata: {"delta":"${'a'.repeat(300_000)}"}\n\nevent: done\ndata: {"ok":true,"approvalEmailSent":false}\n\n`;
+      globalThis.fetch = (async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(enc.encode(midPayload));
+              controller.close();
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } }
+        )) as typeof fetch;
+      const midRes = await streamAinTalkMessage({
+        roomId: 'all-hands',
+        body: 'mid-size',
+        requestApprovalEmail: false,
+        lang: 'ko',
+        chairmanToken: 'tok',
+      });
+      assert.equal(midRes.ok, true);
 
       // 3) SSE `error` frame propagates sanitized error
       globalThis.fetch = (async () => {

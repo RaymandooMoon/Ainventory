@@ -1284,11 +1284,24 @@ export async function initDb() {
       worn_date TEXT NOT NULL,
       outfit_id INTEGER DEFAULT NULL,
       item_ids TEXT NOT NULL,
+      counted_wears TEXT DEFAULT NULL,
       weather_summary TEXT DEFAULT '',
       temp_c INTEGER DEFAULT NULL,
       note TEXT DEFAULT '',
       status TEXT NOT NULL DEFAULT 'worn',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS wear_credits (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      garment_id INTEGER DEFAULT NULL,
+      outfit_id INTEGER DEFAULT NULL,
+      worn_date TEXT NOT NULL,
+      credit_count INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      CHECK ((garment_id IS NOT NULL AND outfit_id IS NULL) OR (garment_id IS NULL AND outfit_id IS NOT NULL)),
+      FOREIGN KEY (garment_id) REFERENCES garments(id) ON DELETE CASCADE,
+      FOREIGN KEY (outfit_id) REFERENCES outfits(id) ON DELETE CASCADE
     );
 
     CREATE TABLE IF NOT EXISTS shopping_checks (
@@ -1432,6 +1445,7 @@ export async function initDb() {
     "ALTER TABLE garments ADD COLUMN inventory_grade TEXT NOT NULL DEFAULT 'normal'",
     "ALTER TABLE garments ADD COLUMN custom_rune_note TEXT DEFAULT ''",
     "ALTER TABLE wear_logs ADD COLUMN status TEXT NOT NULL DEFAULT 'worn'",
+    'ALTER TABLE wear_logs ADD COLUMN counted_wears TEXT DEFAULT NULL',
     'ALTER TABLE newsletter_subscribers ADD COLUMN verified_at TEXT DEFAULT NULL',
     'ALTER TABLE newsletter_subscribers ADD COLUMN verification_code_hash TEXT DEFAULT NULL',
     'ALTER TABLE newsletter_subscribers ADD COLUMN verification_token_hash TEXT DEFAULT NULL',
@@ -1453,6 +1467,8 @@ export async function initDb() {
     'CREATE INDEX IF NOT EXISTS idx_garments_closet_owner ON garments (closet_owner)',
     'CREATE INDEX IF NOT EXISTS idx_outfits_closet_owner ON outfits (closet_owner)',
     'CREATE INDEX IF NOT EXISTS idx_wear_logs_closet_date ON wear_logs (closet_owner, worn_date)',
+    'CREATE INDEX IF NOT EXISTS idx_wear_credits_garment ON wear_credits (garment_id)',
+    'CREATE INDEX IF NOT EXISTS idx_wear_credits_outfit ON wear_credits (outfit_id)',
     'CREATE INDEX IF NOT EXISTS idx_shopping_checks_closet_decision ON shopping_checks (closet_owner, decision)',
     'CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions (user_id)',
     'CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions (expires_at)',
