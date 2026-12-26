@@ -64,6 +64,7 @@ function SharedClosetModalContent({
   );
   const [generatedInviteUrl, setGeneratedInviteUrl] = useState('');
   const [generatedMode, setGeneratedMode] = useState<ClosetInviteMode>('invite');
+  const [generatedChannel, setGeneratedChannel] = useState<'email' | 'message' | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [renameOpen, setRenameOpen] = useState(false);
@@ -97,6 +98,7 @@ function SharedClosetModalContent({
       });
       setGeneratedInviteUrl(res.inviteUrl);
       setGeneratedMode(inviteMode);
+      setGeneratedChannel('email');
       setInviteeEmail('');
       onOverviewUpdated(res);
       triggerHaptic('light');
@@ -120,7 +122,7 @@ function SharedClosetModalContent({
   };
 
   const ensureMessageInviteUrl = async (): Promise<string | null> => {
-    if (generatedInviteUrl && generatedMode === inviteMode) {
+    if (generatedInviteUrl && generatedMode === inviteMode && generatedChannel === 'message') {
       return generatedInviteUrl;
     }
     setBusy(true);
@@ -135,6 +137,7 @@ function SharedClosetModalContent({
       });
       setGeneratedInviteUrl(res.inviteUrl);
       setGeneratedMode(inviteMode);
+      setGeneratedChannel('message');
       onOverviewUpdated(res);
       return res.inviteUrl;
     } catch (err) {
@@ -274,7 +277,10 @@ function SharedClosetModalContent({
     closetName:
       inviteMode === 'merge' ? sharedClosetName.trim() || activeCloset.name : activeCloset.name,
     mode: inviteMode,
-    inviteUrl: generatedInviteUrl || 'https://ainvtry.com/app/invite/...',
+    inviteUrl:
+      generatedChannel === 'message' && generatedInviteUrl
+        ? generatedInviteUrl
+        : 'https://ainvtry.com/app/invite/...',
     lang,
   });
 
@@ -377,6 +383,7 @@ function SharedClosetModalContent({
               triggerHaptic('selection');
               setInviteMode('invite');
               setGeneratedInviteUrl('');
+              setGeneratedChannel(null);
             }}
           >
             <div className="sc-mode-card-head">
@@ -404,6 +411,7 @@ function SharedClosetModalContent({
               triggerHaptic('selection');
               setInviteMode('merge');
               setGeneratedInviteUrl('');
+              setGeneratedChannel(null);
             }}
           >
             <div className="sc-mode-card-head">
@@ -519,6 +527,15 @@ function SharedClosetModalContent({
                 {tx(lang, '발급된 초대 링크 (7일간 유효)', 'Active invite link (valid for 7 days)')}
               </span>
               <div className="sc-inline-link-box">{generatedInviteUrl}</div>
+              {generatedChannel === 'email' && (
+                <p className="text-xs opacity-70 m-0">
+                  {tx(
+                    lang,
+                    '초대한 이메일 주소로만 사용할 수 있어요.',
+                    'This link only works for the invited email address.'
+                  )}
+                </p>
+              )}
               <button
                 type="button"
                 className="sc-secondary-pill"

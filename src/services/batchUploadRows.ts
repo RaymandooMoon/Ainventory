@@ -51,6 +51,7 @@ export interface BatchUploadQueueItem {
   status: BatchUploadRowStatus;
   stageText: string;
   name: string;
+  nameEdited?: boolean;
   brand: string;
   category: WardrobeCategoryKey | null;
   subcategory: string;
@@ -181,7 +182,11 @@ export function applyVisionAnalysisResult(
   const category = isObject ? parseVisionCategory(analysis?.category) : null;
   const nameKo = isObject ? cleanText(analysis?.name_ko) : '';
   const nameEn = isObject ? cleanText(analysis?.name_en) : '';
-  const resolvedName = lang === 'en' ? nameEn || nameKo : nameKo || nameEn;
+  const resolvedName = item.nameEdited
+    ? item.name
+    : lang === 'en'
+      ? nameEn || nameKo
+      : nameKo || nameEn;
   const brand = isObject ? cleanText(analysis?.brand) : '';
   const subcategory = isObject ? cleanText(analysis?.subcategory) : '';
   const colorName = isObject ? cleanText(analysis?.color_name) : '';

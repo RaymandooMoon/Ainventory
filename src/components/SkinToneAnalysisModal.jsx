@@ -212,6 +212,7 @@ function ProfileModalContent({
   const errorConfirmBtnRef = useRef(null);
   const photoGuideRegisterBtnRef = useRef(null);
   const analysisSeqRef = useRef(0);
+  const faceHydrationSeqRef = useRef(0);
   const fileReaderRef = useRef(null);
 
   useLayoutEffect(() => {
@@ -417,10 +418,18 @@ function ProfileModalContent({
   useEffect(() => {
     if (!open) return undefined;
     let cancelled = false;
+    const hydrationSeq = faceHydrationSeqRef.current;
     const expectedOwnerId = getCurrentDeviceMemberId();
     loadMemorizedFaceIdentity()
       .then((memory) => {
-        if (cancelled || !memory || getCurrentDeviceMemberId() !== expectedOwnerId) return;
+        if (
+          cancelled ||
+          !memory ||
+          faceHydrationSeqRef.current !== hydrationSeq ||
+          getCurrentDeviceMemberId() !== expectedOwnerId
+        ) {
+          return;
+        }
         setSourceImageUrl((prev) => prev || memory.sourceImageDataUrl);
         setCandidateFaceUrl((prev) => prev || memory.singleFacePortraitDataUrl);
         setLightingMode(memory.lightingMode || 'auto_d65');
@@ -827,6 +836,7 @@ function ProfileModalContent({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    faceHydrationSeqRef.current += 1;
     setErrorMsg('');
 
     if (file.type && !file.type.startsWith('image/')) {
@@ -957,6 +967,7 @@ function ProfileModalContent({
 
   const handleResetFacePhoto = () => {
     triggerHaptic('selection');
+    faceHydrationSeqRef.current += 1;
     analysisSeqRef.current += 1;
     setAnalyzing(false);
     setErrorMsg('');
@@ -1308,13 +1319,13 @@ function ProfileModalContent({
         const partialSummary = unsavedLabels
           ? tx(
               lang,
-              `${savedLabels}은 저장됐지만 ${unsavedLabels}은 저장되지 않아 원래 값으로 되돌렸어요. 다시 시도해 주세요.`,
-              `Saved: ${savedLabels}. Not saved (restored): ${unsavedLabels}. Please try again.`
+              `${savedLabels}은 저장됐지만 ${unsavedLabels}은 계정에 저장하지 못했어요. 다시 시도해 주세요.`,
+              `Saved: ${savedLabels}. Not saved to your account: ${unsavedLabels}. Please try again.`
             )
           : tx(
               lang,
-              `${savedLabels}은 저장됐지만 나머지 설정은 저장하지 못했어요. 다시 시도해 주세요.`,
-              `Saved: ${savedLabels}. The remaining settings could not be saved. Please try again.`
+              `${savedLabels}은 저장됐지만 나머지 설정은 계정에 저장하지 못했어요. 다시 시도해 주세요.`,
+              `Saved: ${savedLabels}. The remaining settings could not be saved to your account. Please try again.`
             );
         setProfileErrorModal({
           title: tx(lang, '일부 설정만 저장됐어요', 'Only Part of Your Settings Was Saved'),

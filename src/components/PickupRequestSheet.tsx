@@ -676,7 +676,7 @@ function PickupRequestSheetSession({
               <span>{tx(lang, '이전', 'Back')}</span>
             </button>
             {step < PICKUP_STEPS.length - 1 ? (
-              <button type="button" className="btn btn-primary" disabled={(step !== 3 && !stepValidation.valid) || submitting} onClick={handleNext}>
+              <button type="button" className="btn btn-primary" disabled={!stepValidation.valid || submitting} onClick={handleNext}>
                 <span>{tx(lang, '다음', 'Next')}</span>
                 <ChevronRight size={16} aria-hidden="true" />
               </button>

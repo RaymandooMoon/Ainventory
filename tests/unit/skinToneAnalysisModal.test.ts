@@ -29,7 +29,7 @@ describe('SkinToneAnalysisModal demo preview, partial save recovery, and sample 
     assert.match(body, /setAvatarSpec\(reconciledSpec, \{ persist: !isSiteDemo \}\);/);
   });
 
-  it('tracks completed save steps, restores only unsaved fields, and reports which parts were saved', () => {
+  it('tracks completed save steps, reconciles avatar spec, and reports unsaved parts without claiming a restore', () => {
     const src = readText('src/components/SkinToneAnalysisModal.jsx');
     const commitStart = src.indexOf('const commitAvatarStudioChanges = async');
     const commitEnd = src.indexOf('const activeSeasonMeta =', commitStart);
@@ -46,7 +46,33 @@ describe('SkinToneAnalysisModal demo preview, partial save recovery, and sample 
     assert.match(body, /일부 설정만 저장됐어요/);
     assert.match(body, /Only Part of Your Settings Was Saved/);
     assert.match(body, /저장됐지만/);
-    assert.match(body, /Not saved \(restored\)/);
+    assert.match(body, /계정에 저장하지 못했어요\. 다시 시도해 주세요\./);
+    assert.match(body, /Not saved to your account:/);
+    assert.doesNotMatch(body, /되돌렸어요/);
+    assert.doesNotMatch(body, /restored/i);
+  });
+
+  it('ignores late memorized face loads after deleting the photo or picking a new file', () => {
+    const src = readText('src/components/SkinToneAnalysisModal.jsx');
+
+    assert.match(src, /const faceHydrationSeqRef = useRef\(0\);/);
+
+    const hydrationStart = src.indexOf('loadMemorizedFaceIdentity()');
+    const hydrationEnd = src.indexOf('setSourceImageUrl((prev) => prev || memory.sourceImageDataUrl);', hydrationStart);
+    assert.ok(hydrationStart > 0 && hydrationEnd > hydrationStart);
+    const hydrationEffect = src.slice(Math.max(0, hydrationStart - 200), hydrationEnd);
+    assert.match(hydrationEffect, /const hydrationSeq = faceHydrationSeqRef\.current;/);
+    assert.match(hydrationEffect, /faceHydrationSeqRef\.current !== hydrationSeq/);
+
+    const fileStart = src.indexOf('const handleFileChange = (e) => {');
+    const fileEnd = src.indexOf('const handleOpenGallery = () => {', fileStart);
+    assert.ok(fileStart > 0 && fileEnd > fileStart);
+    assert.match(src.slice(fileStart, fileEnd), /faceHydrationSeqRef\.current \+= 1;/);
+
+    const resetStart = src.indexOf('const handleResetFacePhoto = () => {');
+    const resetEnd = src.indexOf('const handleOpenFaceCorrection = () => {', resetStart);
+    assert.ok(resetStart > 0 && resetEnd > resetStart);
+    assert.match(src.slice(resetStart, resetEnd), /faceHydrationSeqRef\.current \+= 1;/);
   });
 
   it('labels sample portraits as preview-only without storage and never persists them as the member photo', () => {

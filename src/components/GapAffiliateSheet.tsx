@@ -25,7 +25,7 @@ import {
   type BodyMorphSpec,
 } from '../services/parametricAvatar3D.ts';
 import {
-  translateSubTypeLabel,
+  getLocalizedSubTypeLabel,
   type StoredSkinProfile,
 } from '../services/skinToneAnalyzer.ts';
 import {
@@ -115,7 +115,11 @@ export default function GapAffiliateSheet({
   const skinToneLabel = useMemo(() => {
     if (!skinProfile) return null;
     if (skinProfile.subTypeLabelKo) {
-      return translateSubTypeLabel(skinProfile.subTypeLabelKo, resolvedLang);
+      return getLocalizedSubTypeLabel(
+        skinProfile.subTypeLabelKo,
+        skinProfile.personalColor,
+        resolvedLang
+      );
     }
     if (skinProfile.personalColorLabelKo && resolvedLang === 'ko') {
       return skinProfile.personalColorLabelKo;

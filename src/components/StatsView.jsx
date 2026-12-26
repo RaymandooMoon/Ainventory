@@ -493,14 +493,40 @@ export default function StatsView({
         </div>
 
         {/* 1. Wardrobe Vitality Hero Card + Utilization Gauge Ring (Span 7) */}
-        <WardrobeHeroSummaryCard
-          garments={garments}
-          activeOutfitCount={activeOutfitCount}
-          wearLogCount={wearLogCount}
-          lang={lang}
-          bentoIndex={0}
-          utilizationLoading={utilizationLoading}
-        />
+        {outfitsFailed ? (
+          <div
+            className="stats-span-7"
+            style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)', minWidth: 0 }}
+          >
+            <WardrobeHeroSummaryCard
+              garments={garments}
+              activeOutfitCount={/** @type {any} */ ('–')}
+              wearLogCount={wearLogCount}
+              lang={lang}
+              bentoIndex={0}
+              utilizationLoading={utilizationLoading}
+            />
+            {!utilizationLoading && (
+              <button
+                type="button"
+                className="stats-gap-teaser-strip"
+                style={{ minHeight: 44, justifyContent: 'center' }}
+                onClick={() => onRetryOutfits?.()}
+              >
+                {tx(lang, '코디 수를 불러오지 못했어요 · 다시 시도', 'Could not load outfits · Try again')}
+              </button>
+            )}
+          </div>
+        ) : (
+          <WardrobeHeroSummaryCard
+            garments={garments}
+            activeOutfitCount={activeOutfitCount}
+            wearLogCount={wearLogCount}
+            lang={lang}
+            bentoIndex={0}
+            utilizationLoading={utilizationLoading}
+          />
+        )}
 
         {/* 2. Personal Palette & Body Profile Card (Span 5 — preserves .hig-stats-skin-card contract) */}
         <div

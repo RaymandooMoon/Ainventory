@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import {
   BATCH_CATEGORY_OPTIONS,
@@ -775,4 +777,58 @@ test('closing clears handed-over rows, preserves pending and failed rows, and co
   }
   assert.equal(store.frozen.has('queued'), false);
   assert.equal(store.frozen.has('save_err'), true);
+});
+
+test('applyVisionAnalysisResult preserves a member-typed name across analysis and retry', () => {
+  const edited = {
+    ...createEmptyBatchRow({ id: 'edited-1', fileName: 'coat.jpg', preparingLabel: 'Preparing' }),
+    name: '내 겨울 코트',
+    nameEdited: true,
+  };
+
+  const afterSuccess = applyVisionAnalysisResult(edited, {
+    cutoutUrl: 'data:image/webp;base64,ok',
+    analysis: { category: 'outer', name_ko: '자동 코트', name_en: 'Auto Coat' },
+    lang: 'ko',
+  });
+  assert.equal(afterSuccess.status, 'ready');
+  assert.equal(afterSuccess.name, '내 겨울 코트');
+  assert.equal(afterSuccess.nameEdited, true);
+
+  const afterFailedRetry = applyVisionAnalysisResult(afterSuccess, {
+    cutoutUrl: 'data:image/webp;base64,fail',
+    analysis: null,
+    lang: 'en',
+  });
+  assert.equal(afterFailedRetry.status, 'needs_review');
+  assert.equal(afterFailedRetry.name, '내 겨울 코트');
+  assert.equal(afterFailedRetry.nameEdited, true);
+
+  const clearedByMember = { ...afterSuccess, name: '', nameEdited: true };
+  const afterRetryCleared = applyVisionAnalysisResult(clearedByMember, {
+    cutoutUrl: 'data:image/webp;base64,ok2',
+    analysis: { category: 'outer', name_ko: '다시 찾은 이름', name_en: 'Found Name' },
+    lang: 'en',
+  });
+  assert.equal(afterRetryCleared.name, '');
+  assert.equal(afterRetryCleared.nameEdited, true);
+
+  const automatic = createEmptyBatchRow({
+    id: 'auto-1',
+    fileName: 'knit.jpg',
+    preparingLabel: 'Preparing',
+  });
+  const afterAutoAnalysis = applyVisionAnalysisResult(automatic, {
+    cutoutUrl: 'data:image/webp;base64,knit',
+    analysis: { category: 'top', name_ko: '울 니트', name_en: 'Wool Knit' },
+    lang: 'ko',
+  });
+  assert.equal(afterAutoAnalysis.name, '울 니트');
+
+  const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+  const sheetSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/components/BatchGarmentUploadSheet.tsx'),
+    'utf8'
+  );
+  assert.match(sheetSrc, /name:\s*nextName,\s*nameEdited:\s*true/);
 });

@@ -209,4 +209,33 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
       true
     );
   });
+
+  it('tracks invite link channel so message sharing never reuses an email-only link', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+    const modalSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/SharedClosetModal.tsx'),
+      'utf8'
+    );
+
+    assert.match(modalSrc, /const \[generatedChannel, setGeneratedChannel\] = useState<'email' \| 'message' \| null>\(null\);/);
+    assert.match(modalSrc, /channel:\s*'email'[\s\S]*?setGeneratedChannel\('email'\);/);
+    assert.match(
+      modalSrc,
+      /if \(generatedInviteUrl && generatedMode === inviteMode && generatedChannel === 'message'\)/
+    );
+    assert.match(modalSrc, /channel:\s*'message'[\s\S]*?setGeneratedChannel\('message'\);/);
+    assert.match(
+      modalSrc,
+      /inviteUrl:\s*generatedChannel === 'message' && generatedInviteUrl/
+    );
+
+    const linkCardStart = modalSrc.indexOf('{generatedInviteUrl && (');
+    const linkCardEnd = modalSrc.indexOf('{errorMsg && (', linkCardStart);
+    assert.ok(linkCardStart > 0 && linkCardEnd > linkCardStart);
+    const linkCardBlock = modalSrc.slice(linkCardStart, linkCardEnd);
+    assert.match(linkCardBlock, /generatedChannel === 'email'/);
+    assert.match(linkCardBlock, /초대한 이메일 주소로만 사용할 수 있어요\./);
+    assert.match(linkCardBlock, /This link only works for the invited email address\./);
+    assert.equal(linkCardBlock.includes('inviteeEmail'), false);
+  });
 });

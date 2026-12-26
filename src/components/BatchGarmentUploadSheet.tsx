@@ -422,7 +422,7 @@ export default function BatchGarmentUploadSheet({
         it.status !== 'saved' &&
         it.status !== 'saving' &&
         it.status !== 'queued'
-          ? { ...it, name: nextName }
+          ? { ...it, name: nextName, nameEdited: true }
           : it
       )
     );
@@ -678,19 +678,21 @@ export default function BatchGarmentUploadSheet({
           <span className="batch-upload-status-pill" data-batch-ready-count="true">
             <span className="batch-upload-status-dot" aria-hidden="true" />
             <span>
-              {counts.queuedCount > 0
+              {counts.queuedCount > 0 || counts.savedCount > 0
                 ? tx(
                     lang,
                     [
                       counts.submitCount > 0 ? `준비 ${counts.submitCount}` : '',
-                      `저장 대기 ${counts.queuedCount}`,
+                      counts.savedCount > 0 ? `등록됨 ${counts.savedCount}` : '',
+                      counts.queuedCount > 0 ? `저장 대기 ${counts.queuedCount}` : '',
                       counts.failedSaveCount > 0 ? `실패 ${counts.failedSaveCount}` : '',
                     ]
                       .filter(Boolean)
                       .join(' · '),
                     [
                       counts.submitCount > 0 ? `Ready ${counts.submitCount}` : '',
-                      `Waiting ${counts.queuedCount}`,
+                      counts.savedCount > 0 ? `Saved ${counts.savedCount}` : '',
+                      counts.queuedCount > 0 ? `Waiting ${counts.queuedCount}` : '',
                       counts.failedSaveCount > 0 ? `Failed ${counts.failedSaveCount}` : '',
                     ]
                       .filter(Boolean)

@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 
 describe('PickupRequestSheet step 4 contact validation UX', () => {
-  it('tracks touched state per field on type and blur and lets Next be pressed on step 4', () => {
+  it('tracks touched state per field on type and blur and keeps Next disabled until valid', () => {
     const src = fs.readFileSync(
       path.join(REPO_ROOT, 'src/components/PickupRequestSheet.tsx'),
       'utf8'
@@ -20,6 +20,10 @@ describe('PickupRequestSheet step 4 contact validation UX', () => {
     assert.match(src, /touchedContact\.phone && stepValidation\.errors\.phone/);
     assert.match(src, /touchedContact\.accessNote && stepValidation\.errors\.accessNote/);
     assert.match(src, /if \(step === 3\) markAllContactTouched\(\);/);
-    assert.match(src, /disabled=\{\(step !== 3 && !stepValidation\.valid\) \|\| submitting\}/);
+    assert.match(
+      src,
+      /step < PICKUP_STEPS\.length - 1 \?[\s\S]*?disabled=\{!stepValidation\.valid \|\| submitting\}/
+    );
+    assert.doesNotMatch(src, /step !== 3 && !stepValidation\.valid/);
   });
 });
