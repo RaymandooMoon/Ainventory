@@ -291,8 +291,11 @@ describe('Resume page at /ceo/', () => {
     assert.deepEqual(route('?3d=1', true, false, true), { classes: ['invb', 'invm', 'world'], preloads: ['img/b-atlas-d.webp'], scripts: ['js/inv-a-m.js', 'js/inv-b-m.js'], world: true, still: false, inv: 'ab' });
     const aM = fs.readFileSync(path.join(DIR, 'js', 'inv-a-m.js'), 'utf8');
     const bM = fs.readFileSync(path.join(DIR, 'js', 'inv-b-m.js'), 'utf8');
-    assert.ok(aM.includes('ok&&(frozen||!mine())') && aM.includes('if(bad>=30&&stepped>1)frozen=true'));
-    assert.ok(bM.includes('ok&&(frozen||!mine())') && bM.includes("list.classList.add('frz')") && bM.includes('?220:240'));
+    assert.ok(aM.includes('ok&&(frozen||!mine())') && aM.includes('if(bad>=30&&stepped>1){frozen=true;window.__invB?.kick?.()}'));
+    assert.ok(aM.includes('live:()=>!dead&&vis&&ready&&!frozen,kick') && bM.includes('if(dead||!vis||!ready||frozen)return false'), 'a view that stands still never holds the other one back');
+    const limit = 'w<356||w>=900&&w<1080';
+    assert.ok(bM.includes(limit) && source.includes(limit.replaceAll('w<', 'iw<').replaceAll('w>', 'iw>')), 'the rail has the same width limits at load and on resize');
+    assert.ok(bM.includes('ok&&(frozen||!mine())') && bM.includes("list.classList.add('frz');window.__invA?.kick?.()") && bM.includes('?220:240'));
 
     // eslint-disable-next-line @typescript-eslint/no-implied-eval
     const loaderCase = new Function(

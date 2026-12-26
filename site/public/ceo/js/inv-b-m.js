@@ -91,26 +91,28 @@ const draw=now=>{if(dead||!ready||!cv.width||!cv.height)return false;const W=gl.
  cv.style.visibility='';if(!list.classList.contains('rail3d'))list.classList.add('rail3d');const st=uc<.33?0:uc<.67?1:2;if(st!==stage){stage=st;items.forEach((li,i)=>li.classList.toggle('on',i===st))}return true};
 const iv=[];let slow=0,bad=0,frozen=false;
 /* this file wins over the phones while the middle of its canvas is inside the window */
-const own=()=>{if(dead||!vis)return false;const r=cv.getBoundingClientRect(),m=r.top+r.height/2;return m>0&&m<innerHeight};
+const own=()=>{if(dead||!vis||!ready||frozen)return false;const r=cv.getBoundingClientRect(),m=r.top+r.height/2;return m>0&&m<innerHeight};
 const mine=()=>!window.__invA?.live?.()||own();
 const reset=()=>{iv.length=0;slow=0;prev=0;lastDraw=0};
 const stats=()=>{const s=[...iv].sort((a,b)=>a-b);return{fps:s.length?Math.round(1e3/(iv.reduce((a,b)=>a+b,0)/iv.length)):0,med:s[s.length>>1]||0,worst:s[s.length-1]||0,px:cv.width*cv.height,K,idle,on:!dead&&lastDraw>0&&performance.now()-lastDraw<500}};
-const frame=now=>{raf=0;if(!vis||dead||document.hidden||!ready||!cv.width||!cv.height||ok&&(frozen||!mine())){prev=0;return}const ms=now-last,dt=Math.max(.001,Math.min(.05,ms/1e3||.016));last=now;u=forced??prg();
+const frame=now=>{raf=0;if(!vis||off||dead||document.hidden||!ready||!cv.width||!cv.height||ok&&(frozen||!mine())){prev=0;return}const ms=now-last,dt=Math.max(.001,Math.min(.05,ms/1e3||.016));last=now;u=forced??prg();
  if(uc<0){uc=u;vel=0;dbdt=0;xf=1}const d=u-uc,step=d*(1-Math.exp(-dt/.14));uc+=step;vel=step/dt;
  const dbdu=uc>.36&&uc<.64?6*(uc-.36)/.28*(1-(uc-.36)/.28)/.28:0;dbdt=Math.abs(dbdu*vel);
  const fTgt=1-ss(.35,.90,dbdt);xf+=(fTgt-xf)*(1-Math.exp(-dt/(fTgt<xf?.03:.12)));if(Math.abs(fTgt-xf)<.005)xf=fTgt;
  swv+=(-vel*.8-sw*62.-swv*10.)*dt;sw+=swv*dt;sw=Math.max(-.14,Math.min(.14,sw));
  if(!draw(now)){prev=0;return}const p=prev;prev=now;lastDraw=performance.now();
- if(p&&ok){const dms=now-p;if(dms>0&&dms<250){iv.push(dms);if(iv.length>120)iv.shift();slow=dms>22?slow+1:Math.max(0,slow-1);bad=dms>42?bad+1:Math.max(0,bad-1);if(slow>=30){slow=0;if(K>1.5){K=1.5;size();if(!draw(now)){prev=0;return}}else idle=false}if(bad>=30&&!idle){frozen=true;list.classList.add('frz')}}}   /* under 24 f/s for 30 frames even then: keep the last picture */
+ if(p&&ok){const dms=now-p;if(dms>0&&dms<1000){if(dms<250){iv.push(dms);if(iv.length>120)iv.shift()}slow=dms>22?slow+1:Math.max(0,slow-1);bad=dms>42?bad+1:Math.max(0,bad-1);if(slow>=30){slow=0;if(K>1.5){K=1.5;size();if(!draw(now)){prev=0;return}}else idle=false}if(bad>=30&&!idle){frozen=true;list.classList.add('frz');window.__invA?.kick?.()}}}   /* even then 30 more frames under 24 f/s than over it: keep the last picture */
  if(idle&&!window.__metal?.running||Math.abs(d)>4e-4||Math.abs(fTgt-xf)>.005||Math.abs(sw)>2e-3||Math.abs(swv)>2e-2)raf=requestAnimationFrame(frame);else prev=0};
 const kick=()=>{if(vis&&!raf&&!dead&&!document.hidden){last=performance.now();raf=requestAnimationFrame(frame)}};
 const io=new IntersectionObserver(e=>{vis=e[0].isIntersecting;if(vis){uc=-1;sw=swv=0;prev=0;size();kick()}else{prev=0;if(raf){cancelAnimationFrame(raf);raf=0}}},{rootMargin:'200px 0px'}),ac=new AbortController(),on={signal:ac.signal,passive:true};io.observe(cv);
-addEventListener('scroll',kick,on);addEventListener('resize',()=>{size();kick()},on);document.addEventListener('visibilitychange',()=>{if(document.hidden){prev=0;if(raf){cancelAnimationFrame(raf);raf=0}}else kick()},on);
+addEventListener('scroll',kick,on);/* a turn or a resize into a width without room for the rail (the same limits as the early script in index.html) hides it, and back */
+let off=false;const fit=()=>{const w=innerWidth,no=w<356||w>=900&&w<1080;if(no===off)return;off=no;cv.style.display=no?'none':'';root.classList.toggle('invb',!no);if(no){list.classList.remove('rail3d');ok=false}};
+addEventListener('resize',()=>{fit();size();kick()},on);document.addEventListener('visibilitychange',()=>{if(document.hidden){prev=0;if(raf){cancelAnimationFrame(raf);raf=0}}else kick()},on);
 list.addEventListener('pointerdown',e=>{swv+=(e.clientX<innerWidth/2?1:-1)*1.6;kick()},on);                  /* a tap pushes the hangers; scrolling is never blocked */
 const mo=new MutationObserver(()=>{ready=false;ok=false;prev=0;lastDraw=0;cv.style.visibility='hidden';load()});mo.observe(root,{attributes:true,attributeFilter:['data-theme']});
-const ro=new ResizeObserver(()=>{size();if(!ok&&ready&&vis&&uc>=0&&list.classList.contains('rail3d'))draw(performance.now());kick()});   /* a new size empties the canvas: draw in the same frame */ro.observe(list);
-const stop=()=>{if(dead)return;dead=true;if(raf){cancelAnimationFrame(raf);raf=0}reset();ac.abort();io.disconnect();mo.disconnect();ro.disconnect();cv.remove();list.classList.remove('rail3d');list.style.position=prevPos;list.style.touchAction=prevTA;root.classList.remove('invb','invm');items.forEach(li=>li.classList.remove('on'));free()};
+const ro=new ResizeObserver(()=>{size();if(!ok&&!off&&ready&&vis&&uc>=0&&list.classList.contains('rail3d'))draw(performance.now());kick()});   /* a new size empties the canvas: draw in the same frame */ro.observe(list);
+const stop=()=>{if(dead)return;dead=true;if(raf){cancelAnimationFrame(raf);raf=0}reset();ac.abort();io.disconnect();mo.disconnect();ro.disconnect();cv.remove();list.classList.remove('rail3d');list.style.position=prevPos;list.style.touchAction=prevTA;root.classList.remove('invb','invm');items.forEach(li=>li.classList.remove('on'));free();window.__invA?.kick?.()};
 cv.addEventListener('webglcontextlost',stop,on);matchMedia('(prefers-reduced-motion:reduce)').addEventListener('change',e=>e.matches&&stop(),on);
-window.__invB={own,frozen:()=>frozen,stop,stats,reset,set(x){if(dead)return;forced=x;uc=x;sw=swv=0;dbdt=0;xf=1;vis=false;prev=0;idle=false;size();draw(T0);if(!dead)gl.finish()},info:()=>({K,w:cv.width,h:cv.height,u,uc,ready})};
+window.__invB={own,kick,frozen:()=>frozen,stop,stats,reset,set(x){if(dead)return;forced=x;uc=x;sw=swv=0;dbdt=0;xf=1;vis=false;prev=0;idle=false;size();draw(T0);if(!dead)gl.finish()},info:()=>({K,w:cv.width,h:cv.height,u,uc,ready})};
 (window.requestIdleCallback||setTimeout)(load);
 })();
