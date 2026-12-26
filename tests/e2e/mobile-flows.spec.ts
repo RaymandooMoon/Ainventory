@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 import { CARBON_DOM_CONTRACT } from '../../src/contracts/carbonDesignContract.ts';
 import { grantAiConsentForE2e, loginAsLiveMember, seedMemberEconomyForE2e } from './helpers/liveAuth.ts';
 import { mockOpenMeteo } from './helpers/openMeteoMock.ts';
+import { fixSceneClock, SCENE_TIME_ZONE } from './helpers/sceneClock.ts';
 
 /**
  * Generates a valid 64x64 PNG buffer (navy garment core on #F5F5F7 studio border)
@@ -62,8 +63,11 @@ function createTestGarmentPngBuffer(): Buffer {
   return Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IDAT', idat), chunk('IEND', Buffer.alloc(0))]);
 }
 
+test.use({ timezoneId: SCENE_TIME_ZONE });
+
 test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
   test.beforeEach(async ({ page }) => {
+    await fixSceneClock(page);
     await mockOpenMeteo(page);
   });
 

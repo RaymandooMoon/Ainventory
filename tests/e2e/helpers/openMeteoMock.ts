@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { SCENE_SUNRISE, SCENE_SUNSET, sceneDays } from './sceneClock.ts';
 
 /**
  * CI runners share IPs, and Open-Meteo answers them with 429 often enough to break tests that
@@ -7,13 +8,11 @@ import type { Page } from '@playwright/test';
  */
 /** The app uses a forecast only when its date is today in the place's time zone, so mocks answer with real dates. */
 export function openMeteoDays() {
-  const days = [0, 1, 2].map((offset) =>
-    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date(Date.now() + offset * 86_400_000))
-  );
+  const days = sceneDays();
   return {
     time: days,
-    sunrise: days.map((day) => `${day}T07:30`),
-    sunset: days.map((day) => `${day}T17:15`),
+    sunrise: days.map((day) => `${day}T${SCENE_SUNRISE}`),
+    sunset: days.map((day) => `${day}T${SCENE_SUNSET}`),
   };
 }
 

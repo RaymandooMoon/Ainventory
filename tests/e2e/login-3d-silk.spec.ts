@@ -1,9 +1,13 @@
 import { test, expect } from '@playwright/test';
 import { CARBON_DOM_CONTRACT } from '../../src/contracts/carbonDesignContract.ts';
 import { mockOpenMeteo } from './helpers/openMeteoMock.ts';
+import { fixSceneClock, SCENE_TIME_ZONE } from './helpers/sceneClock.ts';
+
+test.use({ timezoneId: SCENE_TIME_ZONE });
 
 test.describe('Login 3D PBR Silk Backdrop, Responsive Glass UX & Portal Transition', () => {
   test.beforeEach(async ({ page }) => {
+    await fixSceneClock(page);
     await mockOpenMeteo(page);
   });
 
