@@ -509,7 +509,8 @@ describe('[UPM-CLOSET-04] Track 3A — Store Duplicate Check A2UI 1.0 Decision S
       'utf8'
     );
     assert.match(modalSrc, /decisionRes\?\.xpAward\?\.awarded === true/);
-    assert.match(modalSrc, /awardedXp=\{awardedSkipXp\}/);
+    assert.match(modalSrc, /awardedXp=\{visibleAwardedSkipXp\}/);
+    assert.match(modalSrc, /awardedSkipXp\.checkId === result\.checkId/);
   });
 });
 

@@ -3,6 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { analyzeShoppingCandidate } from '../../server/engine.js';
+import {
+  isOfflineQueuedGarmentResponse,
+  isSavedGarmentResponse,
+} from '../../src/services/batchUploadRows.ts';
+import { tx } from '../../src/utils/i18n.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 
@@ -281,5 +286,236 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
       );
       assert.equal(result.compatibleCount, tc.expected, tc.name);
     }
+  });
+
+  it('handles offline-queued, missing-ok, and missing-garment answers and binds skip XP to the sent checkId', async () => {
+    const modalSrc = readRepoFile('src/components/StoreQuickCheckModal.tsx');
+    const skipStart = modalSrc.indexOf('const handleSkipDecision = async');
+    const skipEnd = modalSrc.indexOf('const handleRegisterBought = async', skipStart);
+    const boughtEnd = modalSrc.indexOf('if (!open) return null;', skipEnd);
+    assert.ok(skipStart >= 0 && skipEnd > skipStart && boughtEnd > skipEnd);
+
+    const stripDecisionTs = (src: string) =>
+      src
+        .replace('(): Promise<boolean>', '()')
+        .replace('let nextAwardedXp: number | null = null;', 'let nextAwardedXp = null;')
+        .replace(
+          /\s*as\s*\{\s*ok\?: boolean;\s*offlineQueued\?: boolean;\s*xpAward\?: \{ awarded\?: boolean; xpDelta\?: number \} \| null;\s*\}\s*\|\s*null/,
+          ''
+        )
+        .replace(/apiFetch<\{[\s\S]*?\}>\(/g, 'apiFetch(')
+        .replace(/\(err as Error\)\?\.message/g, 'err?.message');
+
+    const skipFnSrc = stripDecisionTs(modalSrc.slice(skipStart, skipEnd));
+    const boughtFnSrc = stripDecisionTs(modalSrc.slice(skipEnd, boughtEnd));
+
+    assert.match(modalSrc, /const visibleAwardedSkipXp =\s*awardedSkipXp &&\s*result\?\.checkId != null &&\s*awardedSkipXp\.checkId === result\.checkId\s*\? awardedSkipXp\.xp\s*: null;/);
+    assert.match(modalSrc, /awardedXp=\{visibleAwardedSkipXp\}/);
+
+    const createHarness = (opts: {
+      lang?: 'ko' | 'en';
+      checkId?: number | null;
+      apiFetch: (path: string, init: Record<string, unknown>) => Promise<unknown>;
+    }) => {
+      let result: { checkId: number | null; candidate?: { candidate_name?: string } } | null = {
+        checkId: opts.checkId === undefined ? 10 : opts.checkId,
+        candidate: { candidate_name: '네이비 자켓' },
+      };
+      let decisionBusy: 'skip' | 'bought' | null = null;
+      let decisionStatus: { type: string; message: string } | null = null;
+      let awardedSkipXp: { checkId: number; xp: number } | null = null;
+      const toasts: string[] = [];
+      const closetUpdates: unknown[] = [];
+      const apiCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
+      const mountedRef = { current: true };
+      const runIdRef = { current: 1 };
+
+      return {
+        skip: async () => {
+          const fn = new Function(
+            'deps',
+            `const {
+              decisionBusy, result, isMemberAccount, apiFetch, isOfflineQueuedGarmentResponse,
+              mountedRef, runIdRef, lang, tx, localizeApiMessage, triggerHaptic,
+              trackProductEvent, selectedCategory, setDecisionBusy, setDecisionStatus,
+              setAwardedSkipXp, showToast,
+            } = deps;
+            ${skipFnSrc}
+            return handleSkipDecision();`
+          );
+          return fn({
+            decisionBusy,
+            result,
+            isMemberAccount: true,
+            apiFetch: async (path: string, init: Record<string, unknown>) => {
+              apiCalls.push({ path, body: JSON.parse(String(init.body || '{}')) });
+              return opts.apiFetch(path, init);
+            },
+            isOfflineQueuedGarmentResponse,
+            mountedRef,
+            runIdRef,
+            lang: opts.lang ?? 'en',
+            tx,
+            localizeApiMessage: (msg: string | undefined) => msg || '',
+            triggerHaptic: () => {},
+            trackProductEvent: () => {},
+            selectedCategory: 'outer',
+            setDecisionBusy: (v: typeof decisionBusy) => { decisionBusy = v; },
+            setDecisionStatus: (v: typeof decisionStatus) => { decisionStatus = v; },
+            setAwardedSkipXp: (v: typeof awardedSkipXp | ((p: typeof awardedSkipXp) => typeof awardedSkipXp)) => {
+              awardedSkipXp = typeof v === 'function' ? v(awardedSkipXp) : v;
+            },
+            showToast: (m: string) => toasts.push(m),
+          }) as Promise<boolean>;
+        },
+        bought: async () => {
+          const fn = new Function(
+            'deps',
+            `const {
+              decisionBusy, selectedCategory, guardUserPermission, user, priceInput,
+              candidateName, result, colorName, categoryLabel, processedImage, photoPreview,
+              targetRealCloset, subcategory, colorHex, lang, tx, apiFetch,
+              isOfflineQueuedGarmentResponse, isSavedGarmentResponse, isMemberAccount,
+              mountedRef, runIdRef, onClosetUpdated, triggerHaptic, trackProductEvent,
+              localizeApiMessage, setDecisionBusy, setDecisionStatus, showToast,
+            } = deps;
+            ${boughtFnSrc}
+            return handleRegisterBought();`
+          );
+          return fn({
+            decisionBusy,
+            selectedCategory: 'outer',
+            guardUserPermission: () => true,
+            user: { id: 1 },
+            priceInput: '100000',
+            candidateName: '네이비 자켓',
+            result,
+            colorName: '네이비',
+            categoryLabel: () => 'Jacket',
+            processedImage: 'data:image/webp;base64,abc',
+            photoPreview: '',
+            targetRealCloset: 'closet-1',
+            subcategory: 'jacket',
+            colorHex: '#112233',
+            lang: opts.lang ?? 'en',
+            tx,
+            apiFetch: async (path: string, init: Record<string, unknown>) => {
+              apiCalls.push({ path, body: JSON.parse(String(init.body || '{}')) });
+              return opts.apiFetch(path, init);
+            },
+            isOfflineQueuedGarmentResponse,
+            isSavedGarmentResponse,
+            isMemberAccount: true,
+            mountedRef,
+            runIdRef,
+            onClosetUpdated: (g: unknown) => closetUpdates.push(g),
+            triggerHaptic: () => {},
+            trackProductEvent: () => {},
+            localizeApiMessage: (msg: string | undefined) => msg || '',
+            setDecisionBusy: (v: typeof decisionBusy) => { decisionBusy = v; },
+            setDecisionStatus: (v: typeof decisionStatus) => { decisionStatus = v; },
+            showToast: (m: string) => toasts.push(m),
+          }) as Promise<void>;
+        },
+        switchCheck: (nextCheckId: number | null) => {
+          runIdRef.current += 1;
+          result = { checkId: nextCheckId, candidate: { candidate_name: '다른 옷' } };
+        },
+        state: () => ({
+          decisionBusy,
+          decisionStatus,
+          awardedSkipXp,
+          visibleXp:
+            awardedSkipXp && result?.checkId != null && awardedSkipXp.checkId === result.checkId
+              ? awardedSkipXp.xp
+              : null,
+          toasts,
+          closetUpdates,
+          apiCalls,
+        }),
+      };
+    };
+
+    // 1) Skip offline-queued says waiting for connection, not skipped, awards no XP.
+    const skipQueued = createHarness({
+      lang: 'ko',
+      apiFetch: async () => ({ ok: true, offlineQueued: true, xpAward: { awarded: true, xpDelta: 20 } }),
+    });
+    assert.equal(await skipQueued.skip(), false);
+    assert.equal(skipQueued.state().decisionStatus?.type, 'queued');
+    assert.match(skipQueued.state().decisionStatus?.message || '', /연결을 기다리고 있어요/);
+    assert.equal(String(skipQueued.state().decisionStatus?.message).includes('패스로 기록했어요'), false);
+    assert.equal(skipQueued.state().awardedSkipXp, null);
+
+    // 2) Skip without ok: error with retry, awards no XP.
+    for (const badSkip of [null, {}, { ok: false }, { xpAward: { awarded: true, xpDelta: 30 } }]) {
+      const skipBad = createHarness({ lang: 'en', apiFetch: async () => badSkip });
+      assert.equal(await skipBad.skip(), false);
+      assert.equal(skipBad.state().decisionStatus?.type, 'error');
+      assert.match(skipBad.state().decisionStatus?.message || '', /try again/i);
+      assert.equal(skipBad.state().awardedSkipXp, null);
+    }
+
+    // 3) Skip success binds XP to sent checkId and hides it when another check is on screen.
+    const skipOk = createHarness({
+      lang: 'en',
+      checkId: 10,
+      apiFetch: async () => ({ ok: true, xpAward: { awarded: true, xpDelta: 25 } }),
+    });
+    assert.equal(await skipOk.skip(), true);
+    assert.deepEqual(skipOk.state().awardedSkipXp, { checkId: 10, xp: 25 });
+    assert.equal(skipOk.state().visibleXp, 25);
+    skipOk.switchCheck(11);
+    assert.equal(skipOk.state().visibleXp, null);
+
+    // 4) Late skip reply for check 10 after switching to check 11 does not alter screen state.
+    const lateDeferred: { resolve: ((v: unknown) => void) | null } = { resolve: null };
+    const lateSkip = createHarness({
+      lang: 'en',
+      checkId: 10,
+      apiFetch: () => new Promise((resolve) => { lateDeferred.resolve = resolve; }),
+    });
+    const latePromise = lateSkip.skip();
+    lateSkip.switchCheck(11);
+    lateDeferred.resolve?.({ ok: true, xpAward: { awarded: true, xpDelta: 40 } });
+    assert.equal(await latePromise, false);
+    assert.equal(lateSkip.state().awardedSkipXp, null);
+    assert.equal(lateSkip.state().decisionStatus, null);
+
+    // 5) Add to closet offline-queued says waiting for connection, does not add or log bought decision.
+    const addQueued = createHarness({
+      lang: 'en',
+      apiFetch: async () => ({ garment: { id: -1, offlinePending: true }, offlineQueued: true }),
+    });
+    await addQueued.bought();
+    assert.equal(addQueued.state().decisionStatus?.type, 'queued');
+    assert.match(addQueued.state().decisionStatus?.message || '', /waiting for a connection/i);
+    assert.equal(String(addQueued.state().decisionStatus?.message).includes('Added to your closet'), false);
+    assert.equal(addQueued.state().closetUpdates.length, 0);
+    assert.equal(addQueued.state().apiCalls.length, 1);
+
+    // 6) Add to closet without garment or ok: false shows error with retry, does not update closet or log decision.
+    for (const badAdd of [null, {}, { ok: true }, { garment: null }, { garment: { id: 0 } }, { ok: false, garment: { id: 5 } }]) {
+      const addBad = createHarness({ lang: 'ko', apiFetch: async () => badAdd });
+      await addBad.bought();
+      assert.equal(addBad.state().decisionStatus?.type, 'error');
+      assert.match(addBad.state().decisionStatus?.message || '', /다시 시도/);
+      assert.equal(addBad.state().closetUpdates.length, 0);
+      assert.equal(addBad.state().apiCalls.length, 1);
+    }
+
+    // 7) Add to closet success without ok field (real POST /garments response) adds garment and logs bought.
+    const addOk = createHarness({
+      lang: 'ko',
+      checkId: 77,
+      apiFetch: async (reqPath) =>
+        reqPath === '/garments' ? { garment: { id: 42 } } : { ok: true },
+    });
+    await addOk.bought();
+    assert.equal(addOk.state().decisionStatus?.type, 'bought');
+    assert.equal(addOk.state().decisionStatus?.message, '내 옷장에 등록했어요.');
+    assert.equal(addOk.state().closetUpdates.length, 1);
+    assert.equal((addOk.state().closetUpdates[0] as { id: number }).id, 42);
+    assert.deepEqual(addOk.state().apiCalls.map((c) => c.path), ['/garments', '/shopping/decision']);
   });
 });

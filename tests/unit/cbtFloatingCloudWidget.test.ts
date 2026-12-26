@@ -22,6 +22,7 @@ import {
   recordDiagnosticEntry,
   resolveCloudPositionFromRatio,
   scrubSecretText,
+  setDiagnosticsAccountKey,
   shouldIncludeNodeInCapture,
   toCloudPositionRatio,
 } from '../../src/utils/screenCaptureService.ts';
@@ -888,6 +889,50 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
         submitBody.includes('지금은 의견을 보내지 못했어요. 잠시 후 다시 눌러 주세요.') &&
           submitBody.includes("Couldn't send your feedback right now. Please try again.")
       );
+    });
+
+    it('isolates recent error diagnostics per account key and clears them on sign-out, sign-in, and member change', () => {
+      // Errors recorded for member A are cleared when signing out or switching to member B.
+      setDiagnosticsAccountKey('id:1');
+      recordDiagnosticEntry({ kind: 'error', message: 'Member A error' });
+      assert.equal(getRecentDiagnostics('id:1').length, 1);
+      assert.equal(getRecentDiagnostics('id:2').length, 0);
+      assert.equal(getRecentDiagnostics('signed-out').length, 0);
+
+      // Calling with the same account key keeps existing entries.
+      setDiagnosticsAccountKey('id:1');
+      assert.equal(getRecentDiagnostics('id:1').length, 1);
+
+      // Explicit owner tags ensure only lines of the present account key are returned.
+      recordDiagnosticEntry({ kind: 'error', message: 'Late B error', accountKey: 'id:2' });
+      assert.deepEqual(
+        getRecentDiagnostics('id:1').map((e) => e.message),
+        ['Member A error']
+      );
+      assert.deepEqual(
+        getRecentDiagnostics('id:2').map((e) => e.message),
+        ['Late B error']
+      );
+
+      // Signing out empties the ring buffer.
+      setDiagnosticsAccountKey('signed-out');
+      assert.equal(getRecentDiagnostics('id:1').length, 0);
+      assert.equal(getRecentDiagnostics('id:2').length, 0);
+      assert.equal(getRecentDiagnostics('signed-out').length, 0);
+
+      // Signing in after a guest error empties guest errors too.
+      recordDiagnosticEntry({ kind: 'error', message: 'Guest error' });
+      assert.equal(getRecentDiagnostics('signed-out').length, 1);
+      setDiagnosticsAccountKey('id:2');
+      assert.equal(getRecentDiagnostics('signed-out').length, 0);
+      assert.equal(getRecentDiagnostics('id:2').length, 0);
+
+      const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
+      assert.match(widgetSrc, /setDiagnosticsAccountKey\(accountKey\);/);
+      assert.match(widgetSrc, /recentErrors:\s*getRecentDiagnostics\(accountKey\),/);
+      const effectStart = widgetSrc.indexOf('setDiagnosticsAccountKey(accountKey);');
+      const guardStart = widgetSrc.indexOf('if (accountKeyRef.current === accountKey) return;');
+      assert.ok(effectStart > 0 && guardStart > effectStart);
     });
   });
 });

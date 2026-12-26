@@ -25,6 +25,7 @@ import {
   probeQueuedGapWishlistKeys,
   resolveGapQueueSyncOutcome,
   shouldNavigateAfterGapSave,
+  subscribeGapWishlistState,
   syncGapWishlistAccountScope,
 } from '../services/gapWishlistSave.ts';
 import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
@@ -170,6 +171,37 @@ export default function StatsView({
   };
 
   useEffect(() => {
+    const unsubscribeState = subscribeGapWishlistState((update) => {
+      const activeState = getGapWishlistAccountState(accountScopeKey);
+      if (
+        !mountedRef.current ||
+        accountScopeRef.current !== accountScopeKey ||
+        update.scopeKey !== accountScopeKey ||
+        update.memberId !== activeState.memberId ||
+        activeState.epoch !== update.epoch
+      ) {
+        return;
+      }
+      if (update.outcome === 'saved') {
+        setQueuedGapKeys(update.queuedKeys);
+        setSavedGapKeys(update.savedKeys);
+        setGapSaveError((prev) => (prev?.key === update.key ? null : prev));
+      } else if (update.outcome === 'queued') {
+        setQueuedGapKeys(update.queuedKeys);
+        setSavedGapKeys(update.savedKeys);
+        setGapSaveError((prev) => (prev?.key === update.key ? null : prev));
+      } else if (update.outcome === 'failed') {
+        setQueuedGapKeys(update.queuedKeys);
+        setSavedGapKeys(update.savedKeys);
+        setGapSaveError({
+          key: update.key,
+          message: update.error
+            ? formatGapSaveErrorMessage(update.error, langRef.current)
+            : getGapSaveFallbackError(langRef.current),
+        });
+      }
+    });
+
     const runQueuedProbe = () => {
       const accountState = getGapWishlistAccountState(accountScopeKey);
       if (getCurrentDeviceMemberId() !== accountState.memberId) return;
@@ -177,8 +209,6 @@ export default function StatsView({
         (k) => accountState.queuedKeys[k]
       );
       if (queuedKeys.length === 0 || isEffectivelyOffline()) return;
-      const startEpoch = accountEpochRef.current;
-      const startStateEpoch = accountState.epoch;
       void probeQueuedGapWishlistKeys({
         scopeKey: accountScopeKey,
         isOnline: () => !isEffectivelyOffline(),
@@ -188,28 +218,6 @@ export default function StatsView({
             headers: { 'X-Idempotency-Key': attempt.mutationId },
             body: attempt.payloadJson,
           }),
-        onUpdate: ({ key, outcome, error, savedKeys, queuedKeys: nextQueued }) => {
-          if (
-            !mountedRef.current ||
-            accountEpochRef.current !== startEpoch ||
-            getGapWishlistAccountState(accountScopeKey).epoch !== startStateEpoch
-          ) {
-            return;
-          }
-          if (outcome === 'saved') {
-            setQueuedGapKeys(nextQueued);
-            setSavedGapKeys(savedKeys);
-            setGapSaveError((prev) => (prev?.key === key ? null : prev));
-          } else if (outcome === 'failed') {
-            setQueuedGapKeys(nextQueued);
-            setGapSaveError({
-              key,
-              message: error
-                ? formatGapSaveErrorMessage(error, langRef.current)
-                : getGapSaveFallbackError(langRef.current),
-            });
-          }
-        },
       });
     };
 
@@ -227,6 +235,7 @@ export default function StatsView({
       window.addEventListener('online', onOnline);
     }
     return () => {
+      unsubscribeState();
       unsubscribe();
       if (typeof window !== 'undefined') {
         window.removeEventListener('online', onOnline);

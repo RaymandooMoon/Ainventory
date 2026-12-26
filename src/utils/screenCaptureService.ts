@@ -228,15 +228,39 @@ function scrubSourceUrl(rawUrl: string | undefined): string | undefined {
   return cleaned || undefined;
 }
 
-let diagnosticsRing: DiagnosticEntry[] = [];
+const DEFAULT_DIAGNOSTICS_ACCOUNT_KEY = 'signed-out';
+
+interface StoredDiagnosticEntry {
+  readonly accountKey: string;
+  readonly entry: DiagnosticEntry;
+}
+
+let diagnosticsRing: StoredDiagnosticEntry[] = [];
+let currentDiagnosticsAccountKey = DEFAULT_DIAGNOSTICS_ACCOUNT_KEY;
 let diagnosticsInstallCount = 0;
 let attachedErrorHandler: ((event: ErrorEvent) => void) | null = null;
 let attachedRejectionHandler: ((event: PromiseRejectionEvent) => void) | null = null;
 
+function normalizeDiagnosticsAccountKey(raw: string | null | undefined): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  return trimmed || DEFAULT_DIAGNOSTICS_ACCOUNT_KEY;
+}
+
+export function setDiagnosticsAccountKey(accountKey: string | null | undefined): void {
+  const nextKey = normalizeDiagnosticsAccountKey(accountKey);
+  if (nextKey === currentDiagnosticsAccountKey) return;
+  currentDiagnosticsAccountKey = nextKey;
+  diagnosticsRing = [];
+}
+
 export function recordDiagnosticEntry(
-  entry: Omit<DiagnosticEntry, 'timestamp'> & { timestamp?: string }
+  entry: Omit<DiagnosticEntry, 'timestamp'> & { timestamp?: string; accountKey?: string }
 ): void {
   const cleanMessage = scrubSecretText(entry.message || 'Unknown error', 500) || 'Unknown error';
+  const ownerKey =
+    entry.accountKey !== undefined
+      ? normalizeDiagnosticsAccountKey(entry.accountKey)
+      : currentDiagnosticsAccountKey;
   const normalized: DiagnosticEntry = {
     timestamp: entry.timestamp || new Date().toISOString(),
     kind: entry.kind,
@@ -246,15 +270,24 @@ export function recordDiagnosticEntry(
     ...(typeof entry.col === 'number' && Number.isFinite(entry.col) ? { col: entry.col } : {}),
   };
 
-  diagnosticsRing = [...diagnosticsRing, normalized].slice(-MAX_DIAGNOSTICS_ENTRIES);
+  diagnosticsRing = [...diagnosticsRing, { accountKey: ownerKey, entry: normalized }].slice(
+    -MAX_DIAGNOSTICS_ENTRIES
+  );
 }
 
-export function getRecentDiagnostics(): DiagnosticEntry[] {
-  return diagnosticsRing.map((item) => ({ ...item }));
+export function getRecentDiagnostics(accountKey?: string): DiagnosticEntry[] {
+  const targetKey =
+    accountKey !== undefined
+      ? normalizeDiagnosticsAccountKey(accountKey)
+      : currentDiagnosticsAccountKey;
+  return diagnosticsRing
+    .filter((item) => item.accountKey === targetKey)
+    .map((item) => ({ ...item.entry }));
 }
 
 export function clearDiagnosticsForTests(): void {
   diagnosticsRing = [];
+  currentDiagnosticsAccountKey = DEFAULT_DIAGNOSTICS_ACCOUNT_KEY;
 }
 
 /**

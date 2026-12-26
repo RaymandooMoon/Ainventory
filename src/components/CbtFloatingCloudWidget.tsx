@@ -21,6 +21,7 @@ import {
   installDiagnosticsCollector,
   isDragExceeded,
   resolveCloudPositionFromRatio,
+  setDiagnosticsAccountKey,
   toCloudPositionRatio,
 } from '../utils/screenCaptureService.ts';
 import WeatherGlassDecorator from './ui/WeatherGlassDecorator.tsx';
@@ -259,8 +260,11 @@ export default function CbtFloatingCloudWidget({
   const accountKeyRef = useRef<string>(accountKey);
   const accountEpochRef = useRef<number>(0);
 
-  // 계정이 바뀌면(로그아웃 포함) 이전 회원의 초안과 진행 중인 요청을 분리합니다.
+  // 계정이 바뀌면(로그아웃 포함) 이전 회원의 초안, 오류 기록, 진행 중인 요청을 분리합니다.
   useEffect(() => {
+    if (!isEmbedded) {
+      setDiagnosticsAccountKey(accountKey);
+    }
     if (accountKeyRef.current === accountKey) return;
     accountKeyRef.current = accountKey;
     accountEpochRef.current += 1;
@@ -287,7 +291,7 @@ export default function CbtFloatingCloudWidget({
     setSubmitting(false);
     setSubmitted(false);
     setSubmitError(null);
-  }, [accountKey]);
+  }, [accountKey, isEmbedded]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -765,7 +769,7 @@ export default function CbtFloatingCloudWidget({
         lang: isEn ? 'en' : 'ko',
         theme: resolveDocumentTheme(theme),
         captureWarning: captureWarning || undefined,
-        recentErrors: getRecentDiagnostics(),
+        recentErrors: getRecentDiagnostics(accountKey),
       },
     };
 

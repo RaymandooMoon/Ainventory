@@ -47,6 +47,40 @@ function createGapWishlistAccountState(
   };
 }
 
+export interface GapWishlistStateUpdate {
+  scopeKey: string;
+  memberId: string;
+  epoch: number;
+  key: string;
+  outcome: GapWishlistSaveStatus;
+  error?: unknown;
+  savedKeys: Record<string, boolean>;
+  queuedKeys: Record<string, boolean>;
+}
+
+export type GapWishlistStateListener = (update: GapWishlistStateUpdate) => void;
+
+const stateListeners = new Set<GapWishlistStateListener>();
+
+export function subscribeGapWishlistState(
+  listener: GapWishlistStateListener
+): () => void {
+  stateListeners.add(listener);
+  return () => {
+    stateListeners.delete(listener);
+  };
+}
+
+function notifyGapWishlistStateListeners(update: GapWishlistStateUpdate): void {
+  for (const listener of stateListeners) {
+    try {
+      listener(update);
+    } catch {
+      // Keep notifying other mounted views even if one listener fails.
+    }
+  }
+}
+
 let currentAccountState: GapWishlistAccountState = createGapWishlistAccountState('', 0);
 
 /**
@@ -219,11 +253,18 @@ export async function probeQueuedGapWishlistKeys(input: {
         state.queuedKeys = nextQueued;
       }
       results.push({ key, outcome });
-      onUpdate?.({
+      const snapshot = {
         key,
         outcome,
         savedKeys: { ...state.savedKeys },
         queuedKeys: { ...state.queuedKeys },
+      };
+      onUpdate?.(snapshot);
+      notifyGapWishlistStateListeners({
+        scopeKey: state.scopeKey,
+        memberId: state.memberId,
+        epoch: state.epoch,
+        ...snapshot,
       });
     } catch (err) {
       if (
@@ -241,12 +282,19 @@ export async function probeQueuedGapWishlistKeys(input: {
       delete nextQueued[key];
       state.queuedKeys = nextQueued;
       results.push({ key, outcome: 'failed' });
-      onUpdate?.({
+      const snapshot = {
         key,
-        outcome: 'failed',
+        outcome: 'failed' as const,
         error: err,
         savedKeys: { ...state.savedKeys },
         queuedKeys: { ...state.queuedKeys },
+      };
+      onUpdate?.(snapshot);
+      notifyGapWishlistStateListeners({
+        scopeKey: state.scopeKey,
+        memberId: state.memberId,
+        epoch: state.epoch,
+        ...snapshot,
       });
     } finally {
       state.probingKeys.delete(key);

@@ -86,6 +86,7 @@ export default function BatchGarmentUploadSheet({
   const mountedRef = useRef(true);
   const analysisControllers = useRef(new Map<string, AbortController>());
   const queueEpochRef = useRef(0);
+  const memberEpochRef = useRef(0);
   // Closing the sheet stops the analysis but not a running save, so saves count by closet and account.
   const submitEpochRef = useRef(0);
 
@@ -125,55 +126,37 @@ export default function BatchGarmentUploadSheet({
     analysisControllers.current.clear();
     submittingRef.current = false;
     setSubmitting(false);
-    inFlightIdsRef.current.clear();
     if (memberChanged) {
+      memberEpochRef.current += 1;
       savedIdsRef.current.clear();
       queuedIdsRef.current.clear();
+      inFlightIdsRef.current.clear();
       rowAttemptsRef.current.frozen.clear();
       rowAttemptsRef.current.nextAttempt.clear();
+      // Give each member fresh store objects so late callbacks from the old member cannot touch the new store.
+      savedIdsRef.current = new Set<string>();
+      queuedIdsRef.current = new Set<string>();
+      inFlightIdsRef.current = new Set<string>();
+      rowAttemptsRef.current = createBatchRowAttemptStore();
       setItems([]);
-    } else {
-      for (const frozen of rowAttemptsRef.current.frozen.values()) {
-        if (frozen.outcome === 'in_flight') {
-          frozen.outcome = 'unknown';
-        }
-      }
-      setItems((prev) =>
-        prev.some((it) => it.status === 'saving')
-          ? prev.map((it) =>
-              it.status === 'saving'
-                ? {
-                    ...it,
-                    status: 'ready',
-                    stageText: tx(langRef.current, '준비 완료', 'Ready'),
-                    errorMessage: undefined,
-                    failureKind: undefined,
-                  }
-                : it
-            )
-          : prev
-      );
     }
   }, [memberId, activeCloset, wishlistClosetKey]);
 
   useEffect(() => {
     const controllers = analysisControllers.current;
-    const savedIds = savedIdsRef.current;
-    const queuedIds = queuedIdsRef.current;
-    const inFlightIds = inFlightIdsRef.current;
-    const rowAttempts = rowAttemptsRef.current;
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       queueEpochRef.current += 1;
       submitEpochRef.current += 1;
+      memberEpochRef.current += 1;
       for (const controller of controllers.values()) controller.abort();
       controllers.clear();
-      savedIds.clear();
-      queuedIds.clear();
-      inFlightIds.clear();
-      rowAttempts.frozen.clear();
-      rowAttempts.nextAttempt.clear();
+      savedIdsRef.current.clear();
+      queuedIdsRef.current.clear();
+      inFlightIdsRef.current.clear();
+      rowAttemptsRef.current.frozen.clear();
+      rowAttemptsRef.current.nextAttempt.clear();
     };
   }, []);
 
@@ -421,7 +404,7 @@ export default function BatchGarmentUploadSheet({
   };
 
   const handleRemoveItem = (id: string) => {
-    if (submittingRef.current || queuedIdsRef.current.has(id)) return;
+    if (submittingRef.current || queuedIdsRef.current.has(id) || inFlightIdsRef.current.has(id)) return;
     triggerHaptic('selection');
     analysisControllers.current.get(id)?.abort();
     analysisControllers.current.delete(id);
@@ -488,17 +471,17 @@ export default function BatchGarmentUploadSheet({
 
   const handleSubmitBatch = async () => {
     if (submittingRef.current || processingCount > 0) return;
-    const rowsToSubmit = getSubmittableBatchRows(
-      items,
-      savedIdsRef.current,
-      inFlightIdsRef.current,
-      queuedIdsRef.current
-    );
+    const savedIds = savedIdsRef.current;
+    const queuedIds = queuedIdsRef.current;
+    const inFlightIds = inFlightIdsRef.current;
+    const attemptStore = rowAttemptsRef.current;
+    const rowsToSubmit = getSubmittableBatchRows(items, savedIds, inFlightIds, queuedIds);
     if (rowsToSubmit.length === 0) return;
 
     submittingRef.current = true;
     setSubmitting(true);
     const epoch = submitEpochRef.current;
+    const startMemberEpoch = memberEpochRef.current;
     const startMemberId = getCurrentDeviceMemberId();
     const isWish = saveTarget === 'wishlist' && Boolean(wishlistClosetKey);
     const targetOwner = isWish
@@ -518,15 +501,16 @@ export default function BatchGarmentUploadSheet({
       for (const item of rowsToSubmit) {
         if (
           !mountedRef.current ||
+          memberEpochRef.current !== startMemberEpoch ||
           submitEpochRef.current !== epoch ||
           getCurrentDeviceMemberId() !== startMemberId
         ) {
           break;
         }
         if (
-          savedIdsRef.current.has(item.id) ||
-          inFlightIdsRef.current.has(item.id) ||
-          queuedIdsRef.current.has(item.id)
+          savedIds.has(item.id) ||
+          inFlightIds.has(item.id) ||
+          queuedIds.has(item.id)
         ) {
           continue;
         }
@@ -539,7 +523,7 @@ export default function BatchGarmentUploadSheet({
         });
         if (!payload) continue;
 
-        inFlightIdsRef.current.add(item.id);
+        inFlightIds.add(item.id);
         setItems((prev) =>
           prev.map((it) => (it.id === item.id ? { ...it, status: 'saving' } : it))
         );
@@ -549,7 +533,7 @@ export default function BatchGarmentUploadSheet({
             editedPayload: payload,
             targetOwner,
             isWishlist: isWish,
-            store: rowAttemptsRef.current,
+            store: attemptStore,
             send: ({ mutationId, payloadJson }) =>
               apiFetch<{ garment?: GarmentRecord; offlineQueued?: boolean }>('/garments', {
                 method: 'POST',
@@ -557,57 +541,66 @@ export default function BatchGarmentUploadSheet({
                 body: payloadJson,
               }),
           });
-          if (
-            !mountedRef.current ||
-            submitEpochRef.current !== epoch ||
-            getCurrentDeviceMemberId() !== startMemberId
-          ) {
+          const sameMember =
+            mountedRef.current &&
+            memberEpochRef.current === startMemberEpoch &&
+            getCurrentDeviceMemberId() === startMemberId;
+          if (!sameMember) {
             break;
           }
+          const sameClosetSession = submitEpochRef.current === epoch;
           if (result.status === 'saved') {
-            savedIdsRef.current.add(item.id);
-            outcomes.set(item.id, 'saved');
-            if (result.usedFrozenAfterEdit) {
-              usedFrozenAfterEditCount += 1;
-            }
-            if (result.res?.garment) {
-              if (result.savedToWishlist) {
-                createdWishlist.push(result.res.garment);
-              } else {
-                createdCloset.push(result.res.garment);
+            savedIds.add(item.id);
+            if (sameClosetSession) {
+              outcomes.set(item.id, 'saved');
+              if (result.usedFrozenAfterEdit) {
+                usedFrozenAfterEditCount += 1;
+              }
+              if (result.res?.garment) {
+                if (result.savedToWishlist) {
+                  createdWishlist.push(result.res.garment);
+                } else {
+                  createdCloset.push(result.res.garment);
+                }
               }
             }
             setItems((prev) =>
-              prev.map((it) => (it.id === item.id ? markBatchRowSaved(it, lang) : it))
+              prev.map((it) => (it.id === item.id ? markBatchRowSaved(it, langRef.current) : it))
             );
           } else if (result.status === 'queued') {
-            queuedIdsRef.current.add(item.id);
-            outcomes.set(item.id, 'queued');
-            queuedCount += 1;
+            queuedIds.add(item.id);
+            if (sameClosetSession) {
+              outcomes.set(item.id, 'queued');
+              queuedCount += 1;
+            }
             setItems((prev) =>
-              prev.map((it) => (it.id === item.id ? markBatchRowQueued(it, lang) : it))
+              prev.map((it) => (it.id === item.id ? markBatchRowQueued(it, langRef.current) : it))
             );
           } else {
-            failedCount += 1;
-            outcomes.set(item.id, 'error');
+            if (sameClosetSession) {
+              failedCount += 1;
+              outcomes.set(item.id, 'error');
+            }
             const errMsg =
-              localizeApiMessage((result.err as Error)?.message, lang) ||
-              tx(lang, '저장하지 못했어요.', 'Save failed.');
+              localizeApiMessage((result.err as Error)?.message, langRef.current) ||
+              tx(langRef.current, '저장하지 못했어요.', 'Save failed.');
             setItems((prev) =>
               prev.map((it) =>
-                it.id === item.id ? markBatchRowSaveFailed(it, errMsg, lang) : it
+                it.id === item.id ? markBatchRowSaveFailed(it, errMsg, langRef.current) : it
               )
             );
           }
-        } finally {
-          if (submitEpochRef.current === epoch) {
-            inFlightIdsRef.current.delete(item.id);
+          if (!sameClosetSession) {
+            break;
           }
+        } finally {
+          inFlightIds.delete(item.id);
         }
       }
 
       if (
         mountedRef.current &&
+        memberEpochRef.current === startMemberEpoch &&
         submitEpochRef.current === epoch &&
         getCurrentDeviceMemberId() === startMemberId
       ) {
@@ -653,17 +646,20 @@ export default function BatchGarmentUploadSheet({
           queueEpochRef.current += 1;
           for (const controller of analysisControllers.current.values()) controller.abort();
           analysisControllers.current.clear();
-          savedIdsRef.current.clear();
-          queuedIdsRef.current.clear();
-          inFlightIdsRef.current.clear();
-          rowAttemptsRef.current.frozen.clear();
-          rowAttemptsRef.current.nextAttempt.clear();
+          savedIds.clear();
+          queuedIds.clear();
+          inFlightIds.clear();
+          attemptStore.frozen.clear();
+          attemptStore.nextAttempt.clear();
           setItems([]);
           onClose();
         }
       }
     } finally {
-      if (submitEpochRef.current === epoch) {
+      if (
+        memberEpochRef.current === startMemberEpoch &&
+        submitEpochRef.current === epoch
+      ) {
         submittingRef.current = false;
         if (mountedRef.current) setSubmitting(false);
       }

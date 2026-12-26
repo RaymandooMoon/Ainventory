@@ -677,6 +677,10 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
   const editedPayloadJson = JSON.stringify(editedPayload);
   const existing = store.frozen.get(itemId);
 
+  if (existing && existing.outcome === 'in_flight') {
+    return { status: 'error', err: new Error(''), definiteRefusal: false };
+  }
+
   if (existing && existing.outcome === 'unknown') {
     const editedAfterUnknown =
       editedPayloadJson !== existing.payloadJson ||
@@ -689,7 +693,9 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
         payloadJson: existing.payloadJson,
       });
       if (isOfflineQueuedGarmentResponse(res)) {
-        store.frozen.delete(itemId);
+        if (store.frozen.get(itemId) === existing) {
+          store.frozen.delete(itemId);
+        }
         return {
           status: 'queued',
           res,
@@ -703,7 +709,9 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
         existing.outcome = 'unknown';
         return { status: 'error', err: new Error(''), definiteRefusal: false };
       }
-      store.frozen.delete(itemId);
+      if (store.frozen.get(itemId) === existing) {
+        store.frozen.delete(itemId);
+      }
       return {
         status: 'saved',
         res,
@@ -716,8 +724,10 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
         existing.outcome = 'unknown';
         return { status: 'error', err, definiteRefusal: false };
       }
-      store.nextAttempt.set(itemId, existing.attemptNumber + 1);
-      store.frozen.delete(itemId);
+      if (store.frozen.get(itemId) === existing) {
+        store.nextAttempt.set(itemId, existing.attemptNumber + 1);
+        store.frozen.delete(itemId);
+      }
       if (!editedAfterUnknown) {
         return { status: 'error', err, definiteRefusal: true };
       }
@@ -740,7 +750,9 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
   try {
     const res = await send({ mutationId, payloadJson: editedPayloadJson });
     if (isOfflineQueuedGarmentResponse(res)) {
-      store.frozen.delete(itemId);
+      if (store.frozen.get(itemId) === frozen) {
+        store.frozen.delete(itemId);
+      }
       return {
         status: 'queued',
         res,
@@ -753,7 +765,9 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
       frozen.outcome = 'unknown';
       return { status: 'error', err: new Error(''), definiteRefusal: false };
     }
-    store.frozen.delete(itemId);
+    if (store.frozen.get(itemId) === frozen) {
+      store.frozen.delete(itemId);
+    }
     return {
       status: 'saved',
       res,
@@ -763,8 +777,10 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
     };
   } catch (err) {
     if (isDefiniteClientRefusal(err)) {
-      store.nextAttempt.set(itemId, attemptNumber + 1);
-      store.frozen.delete(itemId);
+      if (store.frozen.get(itemId) === frozen) {
+        store.nextAttempt.set(itemId, attemptNumber + 1);
+        store.frozen.delete(itemId);
+      }
       return { status: 'error', err, definiteRefusal: true };
     }
     frozen.outcome = 'unknown';

@@ -17,6 +17,10 @@ import {
   prepareUploadPreview,
   runOnDeviceMlCutout,
 } from '../services/backgroundRemovalService.ts';
+import {
+  isOfflineQueuedGarmentResponse,
+  isSavedGarmentResponse,
+} from '../services/batchUploadRows.ts';
 import { resolveStudioSeedUrl } from '../shared/garmentTaxonomy.js';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
@@ -416,10 +420,13 @@ export default function StoreQuickCheckModal({
   const [adjustOpen, setAdjustOpen] = useState<boolean>(false);
   const [decisionBusy, setDecisionBusy] = useState<'skip' | 'bought' | null>(null);
   const [decisionStatus, setDecisionStatus] = useState<{
-    type: 'skip' | 'bought';
+    type: 'skip' | 'bought' | 'queued' | 'error';
     message: string;
   } | null>(null);
-  const [awardedSkipXp, setAwardedSkipXp] = useState<number | null>(null);
+  const [awardedSkipXp, setAwardedSkipXp] = useState<{
+    checkId: number;
+    xp: number;
+  } | null>(null);
 
   const [historyItems, setHistoryItems] = useState<ShoppingHistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState<boolean>(false);
@@ -718,17 +725,44 @@ export default function StoreQuickCheckModal({
 
   const handleSkipDecision = async (): Promise<boolean> => {
     if (decisionBusy) return false;
+    const sentCheckId = result?.checkId ?? null;
+    const startRunId = runIdRef.current;
     setDecisionBusy('skip');
     try {
       let nextAwardedXp: number | null = null;
-      if (result?.checkId && isMemberAccount) {
+      if (sentCheckId && isMemberAccount) {
         const decisionRes = (await apiFetch('/shopping/decision', {
           method: 'POST',
           body: JSON.stringify({
-            checkId: result.checkId,
+            checkId: sentCheckId,
             decision: 'skip',
           }),
-        })) as { xpAward?: { awarded?: boolean; xpDelta?: number } | null } | null;
+        })) as {
+          ok?: boolean;
+          offlineQueued?: boolean;
+          xpAward?: { awarded?: boolean; xpDelta?: number } | null;
+        } | null;
+        if (!mountedRef.current || runIdRef.current !== startRunId) return false;
+        if (isOfflineQueuedGarmentResponse(decisionRes)) {
+          const msg = tx(
+            lang,
+            '연결을 기다리고 있어요. 인터넷에 연결되면 패스로 기록돼요.',
+            'Waiting for a connection. This will be marked as skipped once you are back online.'
+          );
+          setDecisionStatus({ type: 'queued', message: msg });
+          showToast?.(msg);
+          return false;
+        }
+        if (decisionRes?.ok !== true) {
+          const errMsg = tx(
+            lang,
+            '결정을 저장하지 못했어요. 다시 시도해 주세요.',
+            'Could not record decision. Please try again.'
+          );
+          setDecisionStatus({ type: 'error', message: errMsg });
+          showToast?.(errMsg);
+          return false;
+        }
         const xpDelta = Number(decisionRes?.xpAward?.xpDelta);
         if (
           decisionRes?.xpAward?.awarded === true &&
@@ -738,8 +772,14 @@ export default function StoreQuickCheckModal({
           nextAwardedXp = Math.round(xpDelta);
         }
       }
-      if (!mountedRef.current) return false;
-      setAwardedSkipXp((prev) => nextAwardedXp ?? prev);
+      if (!mountedRef.current || runIdRef.current !== startRunId) return false;
+      if (sentCheckId !== null && nextAwardedXp !== null) {
+        setAwardedSkipXp({ checkId: sentCheckId, xp: nextAwardedXp });
+      } else {
+        setAwardedSkipXp((prev) =>
+          prev && sentCheckId !== null && prev.checkId === sentCheckId ? prev : null
+        );
+      }
       triggerHaptic('medium');
       trackProductEvent('store_check_completed', {
         decision: 'skip',
@@ -754,11 +794,19 @@ export default function StoreQuickCheckModal({
       showToast?.(msg);
       return true;
     } catch (err) {
-      if (!mountedRef.current) return false;
-      showToast?.(
-        localizeApiMessage((err as Error)?.message, lang) ||
-          tx(lang, '결정을 저장하지 못했어요.', 'Could not record decision.')
-      );
+      if (!mountedRef.current || runIdRef.current !== startRunId) return false;
+      const rawErr = localizeApiMessage((err as Error)?.message, lang);
+      const errMsg = rawErr
+        ? /다시\s*시도|try\s*again/i.test(rawErr)
+          ? rawErr
+          : tx(lang, `${rawErr} 다시 시도해 주세요.`, `${rawErr} Please try again.`)
+        : tx(
+            lang,
+            '결정을 저장하지 못했어요. 다시 시도해 주세요.',
+            'Could not record decision. Please try again.'
+          );
+      setDecisionStatus({ type: 'error', message: errMsg });
+      showToast?.(errMsg);
       return false;
     } finally {
       if (mountedRef.current) setDecisionBusy(null);
@@ -773,6 +821,8 @@ export default function StoreQuickCheckModal({
     }
     if (!guardUserPermission(user, 'btn:closet:add')) return;
 
+    const sentCheckId = result?.checkId ?? null;
+    const startRunId = runIdRef.current;
     setDecisionBusy('bought');
     try {
       const parsedPrice = Math.max(0, Number(String(priceInput).replace(/[^0-9]/g, '')) || 0);
@@ -782,7 +832,11 @@ export default function StoreQuickCheckModal({
         [colorName.trim(), categoryLabel(selectedCategory, lang)].filter(Boolean).join(' ');
       const frontImageData = processedImage || photoPreview || result?.candidate?.image_url || '';
 
-      const createRes = await apiFetch<{ garment?: GarmentRecord }>('/garments', {
+      const createRes = await apiFetch<{
+        ok?: boolean;
+        garment?: GarmentRecord;
+        offlineQueued?: boolean;
+      }>('/garments', {
         method: 'POST',
         body: JSON.stringify({
           closet_owner: targetRealCloset,
@@ -800,11 +854,33 @@ export default function StoreQuickCheckModal({
         }),
       });
 
-      if (result?.checkId && isMemberAccount) {
+      if (!mountedRef.current || runIdRef.current !== startRunId) return;
+      if (isOfflineQueuedGarmentResponse(createRes)) {
+        const msg = tx(
+          lang,
+          '연결을 기다리고 있어요. 인터넷에 연결되면 옷장에 등록돼요.',
+          'Waiting for a connection. This item will be added to your closet once you are back online.'
+        );
+        setDecisionStatus({ type: 'queued', message: msg });
+        showToast?.(msg);
+        return;
+      }
+      if (createRes?.ok === false || !isSavedGarmentResponse(createRes)) {
+        const errMsg = tx(
+          lang,
+          '옷장에 등록하지 못했어요. 다시 시도해 주세요.',
+          'Could not save to your closet. Please try again.'
+        );
+        setDecisionStatus({ type: 'error', message: errMsg });
+        showToast?.(errMsg);
+        return;
+      }
+
+      if (sentCheckId && isMemberAccount) {
         await apiFetch('/shopping/decision', {
           method: 'POST',
           body: JSON.stringify({
-            checkId: result.checkId,
+            checkId: sentCheckId,
             decision: 'bought',
           }),
         }).catch(() => {});
@@ -812,17 +888,26 @@ export default function StoreQuickCheckModal({
       trackProductEvent('store_check_completed', { decision: 'bought', category: selectedCategory });
 
       if (!mountedRef.current) return;
+      onClosetUpdated?.(createRes.garment ?? null);
+      if (runIdRef.current !== startRunId) return;
       triggerHaptic('medium');
-      onClosetUpdated?.(createRes?.garment || null);
       const msg = tx(lang, '내 옷장에 등록했어요.', 'Added to your closet.');
       setDecisionStatus({ type: 'bought', message: msg });
       showToast?.(msg);
     } catch (err) {
-      if (!mountedRef.current) return;
-      showToast?.(
-        localizeApiMessage((err as Error)?.message, lang) ||
-          tx(lang, '옷장에 등록하지 못했어요.', 'Could not save to your closet.')
-      );
+      if (!mountedRef.current || runIdRef.current !== startRunId) return;
+      const rawErr = localizeApiMessage((err as Error)?.message, lang);
+      const errMsg = rawErr
+        ? /다시\s*시도|try\s*again/i.test(rawErr)
+          ? rawErr
+          : tx(lang, `${rawErr} 다시 시도해 주세요.`, `${rawErr} Please try again.`)
+        : tx(
+            lang,
+            '옷장에 등록하지 못했어요. 다시 시도해 주세요.',
+            'Could not save to your closet. Please try again.'
+          );
+      setDecisionStatus({ type: 'error', message: errMsg });
+      showToast?.(errMsg);
     } finally {
       if (mountedRef.current) setDecisionBusy(null);
     }
@@ -846,6 +931,12 @@ export default function StoreQuickCheckModal({
     subcategory
   );
   const ownedCountHint = garments.length;
+  const visibleAwardedSkipXp =
+    awardedSkipXp &&
+    result?.checkId != null &&
+    awardedSkipXp.checkId === result.checkId
+      ? awardedSkipXp.xp
+      : null;
 
   const triggerStudioTryWithSelectedPairing = () => {
     if (!onTryInStudio || !selectedCategory) return;
@@ -1193,7 +1284,7 @@ export default function StoreQuickCheckModal({
                       : []
                   }
                   decisionPassed={decisionStatus?.type === 'skip'}
-                  awardedXp={awardedSkipXp}
+                  awardedXp={visibleAwardedSkipXp}
                   garments={garments}
                   lang={lang === 'en' ? 'en' : 'ko'}
                   busy={decisionBusy !== null}
@@ -1211,10 +1302,16 @@ export default function StoreQuickCheckModal({
               {decisionStatus ? (
                 <div
                   className="store-check-confirm-banner"
-                  role="status"
+                  role={decisionStatus.type === 'error' ? 'alert' : 'status'}
                   data-store-check-decision-confirm={decisionStatus.type}
                 >
-                  <Check size={16} aria-hidden="true" />
+                  {decisionStatus.type === 'queued' ? (
+                    <Clock size={16} aria-hidden="true" />
+                  ) : decisionStatus.type === 'error' ? (
+                    <RotateCcw size={16} aria-hidden="true" />
+                  ) : (
+                    <Check size={16} aria-hidden="true" />
+                  )}
                   <span>{decisionStatus.message}</span>
                 </div>
               ) : null}

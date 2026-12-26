@@ -16,7 +16,9 @@ import {
   probeQueuedGapWishlistKeys,
   resolveGapQueueSyncOutcome,
   shouldNavigateAfterGapSave,
+  subscribeGapWishlistState,
   syncGapWishlistAccountScope,
+  type GapWishlistStateUpdate,
 } from '../../src/services/gapWishlistSave.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
@@ -339,5 +341,81 @@ describe('StatsView gap wishlist save reliability', () => {
     assert.ok(
       sheetBlock.indexOf('shouldNavigateAfterGapSave(') < sheetBlock.indexOf('onOpenOutfits?.()')
     );
+  });
+
+  it('notifies all mounted subscribers when a probe settles with saved, waiting, or error after tab reopen', async () => {
+    const prevMember = getCurrentDeviceMemberId();
+    try {
+      setCurrentDeviceMemberId('member-sub');
+      clearGapWishlistAccountState();
+      const state = syncGapWishlistAccountScope('member-sub:wish_sub');
+      for (const gapKey of ['gap-saved', 'gap-wait', 'gap-err']) {
+        getOrCreateGapWishlistAttempt({
+          store: state.attempts,
+          gapKey,
+          scopeKey: 'member-sub:wish_sub',
+          payloadJson: JSON.stringify({ name: gapKey }),
+          createMutationId: () => `mut_${gapKey}`,
+        });
+        state.queuedKeys[gapKey] = true;
+      }
+
+      const oldViewUpdates: GapWishlistStateUpdate[] = [];
+      const reopenedViewUpdates: GapWishlistStateUpdate[] = [];
+      const unsubscribeOld = subscribeGapWishlistState((u) => oldViewUpdates.push(u));
+
+      const deferreds = new Map<string, { resolve: (v: unknown) => void; reject: (e: unknown) => void }>();
+      const probePromise = probeQueuedGapWishlistKeys({
+        scopeKey: 'member-sub:wish_sub',
+        isOnline: () => true,
+        send: (attempt) =>
+          new Promise((resolve, reject) => {
+            deferreds.set(attempt.mutationId, { resolve, reject });
+          }),
+      });
+
+      // Tab closes while probe is in flight, then reopens and subscribes.
+      unsubscribeOld();
+      const unsubscribeReopened = subscribeGapWishlistState((u) => reopenedViewUpdates.push(u));
+
+      deferreds.get('mut_gap-saved')?.resolve({ garment: { id: 101 } });
+      await new Promise((r) => setImmediate(r));
+      deferreds.get('mut_gap-wait')?.resolve({ garment: { id: -2, offlinePending: true }, offlineQueued: true });
+      await new Promise((r) => setImmediate(r));
+      deferreds.get('mut_gap-err')?.reject(Object.assign(new Error('bad request'), { status: 400 }));
+      await probePromise;
+      unsubscribeReopened();
+
+      assert.equal(oldViewUpdates.length, 0);
+      assert.deepEqual(
+        reopenedViewUpdates.map((u) => ({
+          key: u.key,
+          outcome: u.outcome,
+          scopeKey: u.scopeKey,
+          memberId: u.memberId,
+          epoch: u.epoch,
+        })),
+        [
+          { key: 'gap-saved', outcome: 'saved', scopeKey: 'member-sub:wish_sub', memberId: 'member-sub', epoch: state.epoch },
+          { key: 'gap-wait', outcome: 'queued', scopeKey: 'member-sub:wish_sub', memberId: 'member-sub', epoch: state.epoch },
+          { key: 'gap-err', outcome: 'failed', scopeKey: 'member-sub:wish_sub', memberId: 'member-sub', epoch: state.epoch },
+        ]
+      );
+      assert.equal(reopenedViewUpdates[0].savedKeys['gap-saved'], true);
+      assert.equal(reopenedViewUpdates[1].queuedKeys['gap-wait'], true);
+      assert.equal(reopenedViewUpdates[2].queuedKeys['gap-err'], undefined);
+      assert.equal((reopenedViewUpdates[2].error as Error)?.message, 'bad request');
+
+      const src = fs.readFileSync(path.join(REPO_ROOT, 'src/components/StatsView.jsx'), 'utf8');
+      assert.match(src, /subscribeGapWishlistState\(\(update\) => \{/);
+      assert.match(src, /update\.outcome === 'saved'/);
+      assert.match(src, /update\.outcome === 'queued'/);
+      assert.match(src, /update\.outcome === 'failed'/);
+      assert.match(src, /unsubscribeState\(\);/);
+      assert.equal(src.includes('onUpdate:'), false);
+    } finally {
+      setCurrentDeviceMemberId(prevMember);
+      clearGapWishlistAccountState();
+    }
   });
 });
