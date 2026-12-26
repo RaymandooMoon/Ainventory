@@ -170,16 +170,22 @@ export function registerCalendarRoutes(router, deps) {
    * @param {any} conn
    * @param {number[]} ids
    * @param {Map<number, any> | null} [statusById]
+   * @param {{ forUpdate?: boolean }} [options]
    * @returns {Promise<Map<number, string>>}
    */
-  async function loadGarmentOwnersByIds(conn, ids, statusById = null) {
+  async function loadGarmentOwnersByIds(conn, ids, statusById = null, options = {}) {
     const ownerById = new Map();
+    const lockRows = Boolean(options?.forUpdate && conn?.dialect === 'postgres');
+    const orderedIds = lockRows ? [...ids].sort((a, b) => a - b) : ids;
+    const lockClause = lockRows ? ' ORDER BY id FOR UPDATE' : '';
     const chunkSize = 200;
-    for (let i = 0; i < ids.length; i += chunkSize) {
-      const chunk = ids.slice(i, i + chunkSize);
+    for (let i = 0; i < orderedIds.length; i += chunkSize) {
+      const chunk = orderedIds.slice(i, i + chunkSize);
       const placeholders = chunk.map(() => '?').join(', ');
       const rows = await conn
-        .prepare(`SELECT id, closet_owner, status FROM garments WHERE id IN (${placeholders})`)
+        .prepare(
+          `SELECT id, closet_owner, status FROM garments WHERE id IN (${placeholders})${lockClause}`
+        )
         .all(...chunk);
       for (const row of rows) {
         const gid = Number(row.id);
@@ -504,6 +510,35 @@ export function registerCalendarRoutes(router, deps) {
               .prepare('SELECT pg_advisory_xact_lock(hashtext(CAST(? AS TEXT)))')
               .get(`calendar_worn_once|${targetCloset}|${cleanDate}`);
           }
+          // Re-read garment status under lock so a concurrent donation cannot slip past the pre-check.
+          let txResolvedIds = resolvedIds;
+          let txSkippedInactiveIds = skippedInactiveIds;
+          if (txResolvedIds.length > 0 && cleanDate >= getEarliestLocalToday()) {
+            const txStatusById = new Map();
+            await loadGarmentOwnersByIds(conn, txResolvedIds, txStatusById, { forUpdate: true });
+            const txInactiveCheck = filterInactiveCalendarGarments(
+              txResolvedIds,
+              txStatusById,
+              cleanDate
+            );
+            if (txInactiveCheck.ok === false) {
+              return {
+                validationError: {
+                  status: 400,
+                  code: txInactiveCheck.code,
+                  error: txInactiveCheck.error,
+                  errorEn: txInactiveCheck.errorEn,
+                },
+              };
+            }
+            txResolvedIds = txInactiveCheck.validIds;
+            if (txInactiveCheck.skippedInactiveIds.length > 0) {
+              txSkippedInactiveIds = dedupePositiveIntIds([
+                ...txSkippedInactiveIds,
+                ...txInactiveCheck.skippedInactiveIds,
+              ]);
+            }
+          }
           if (onlyIfNoWornLog && resolvedStatus === 'worn') {
             const existingRow = await conn
               .prepare(
@@ -526,7 +561,7 @@ export function registerCalendarRoutes(router, deps) {
               targetCloset,
               cleanDate,
               validOutfitId,
-              JSON.stringify(resolvedIds),
+              JSON.stringify(txResolvedIds),
               String(weather_summary || '').slice(0, 120),
               normalizeOptionalTempC(temp_c),
               String(note || '').trim().slice(0, 500),
@@ -539,7 +574,7 @@ export function registerCalendarRoutes(router, deps) {
               closet_owner: targetCloset,
               worn_date: cleanDate,
               outfit_id: validOutfitId,
-              item_ids: resolvedIds,
+              item_ids: txResolvedIds,
               status: resolvedStatus,
             },
           });
@@ -548,7 +583,12 @@ export function registerCalendarRoutes(router, deps) {
             ? await conn.prepare('SELECT * FROM wear_logs WHERE id = ?').get(insert.lastInsertRowid)
             : null;
 
-          return { alreadyLogged: false, insertedId: insert.lastInsertRowid, insertedRow };
+          return {
+            alreadyLogged: false,
+            insertedId: insert.lastInsertRowid,
+            insertedRow,
+            skippedInactiveIds: txSkippedInactiveIds,
+          };
         }
       );
     } catch (err) {
@@ -558,6 +598,15 @@ export function registerCalendarRoutes(router, deps) {
       throw err;
     }
 
+    if (txOutcome.validationError) {
+      /** @type {{ status: number, code: string, error: string, errorEn: string }} */
+      const ve = txOutcome.validationError;
+      return res.status(ve.status).json({
+        code: ve.code,
+        error: ve.error,
+        errorEn: ve.errorEn,
+      });
+    }
     if (txOutcome.alreadyLogged) {
       const garmentMap = await loadAuthorizedGarmentMap(req, authz);
       return res.status(409).json({
@@ -594,7 +643,9 @@ export function registerCalendarRoutes(router, deps) {
       ok: true,
       id: insertedId,
       status: resolvedStatus,
-      ...(skippedInactiveIds.length > 0 ? { skipped_inactive_ids: skippedInactiveIds } : {}),
+      ...(txOutcome.skippedInactiveIds.length > 0
+        ? { skipped_inactive_ids: txOutcome.skippedInactiveIds }
+        : {}),
       ...(createdLog ? { log: createdLog } : {}),
       xpAward,
     });
@@ -735,11 +786,16 @@ export function registerCalendarRoutes(router, deps) {
             requestedItemIds !== undefined ? requestedItemIds : prevItemIds;
 
           // 고른 옷이나 코디가 지워졌으면 남은 옷이 없는 것으로 봐요. 예정과 착용 모두 같은 검사를 해요.
+          const earliestLocalToday = getEarliestLocalToday();
+          const isNextTodayOrLater = nextDate >= earliestLocalToday;
+          const becameWorn = prevStatus === 'planned' && nextStatus === 'worn';
+          const movedToTodayOrLater = prevDate < earliestLocalToday && isNextTodayOrLater;
+          const checkAllForInactive = isNextTodayOrLater && (becameWorn || movedToTodayOrLater);
           let nextItemIds = rawNextItemIds;
           let hasUsableItems = rawNextItemIds.length > 0 || Boolean(nextOutfitId);
           /** @type {number[]} */
           let skippedInactiveIds = [];
-          if (touchedItems || touchedOutfit || touchedStatus) {
+          if (touchedItems || touchedOutfit || touchedStatus || checkAllForInactive) {
             const canUseOutfitItems =
               Boolean(nextOutfitId) && !sentNonEmptyItemIds && !(touchedItems && !touchedOutfit);
             const outfitRow = !canUseOutfitItems
@@ -760,7 +816,9 @@ export function registerCalendarRoutes(router, deps) {
             ).filter((c) => !isWishlistClosetKey(c));
             const statusById = new Map();
             const ownerById = candidateIds.length
-              ? await loadGarmentOwnersByIds(conn, candidateIds, statusById)
+              ? await loadGarmentOwnersByIds(conn, candidateIds, statusById, {
+                  forUpdate: isNextTodayOrLater,
+                })
               : new Map();
             const garmentCheck = validateAndFilterCalendarGarments(
               req,
@@ -781,7 +839,7 @@ export function registerCalendarRoutes(router, deps) {
               garmentCheck.validIds,
               statusById,
               nextDate,
-              new Set(prevItemIds)
+              checkAllForInactive ? new Set() : new Set(prevItemIds)
             );
             if (inactiveCheck.ok === false) {
               return {
