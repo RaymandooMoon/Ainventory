@@ -161,6 +161,8 @@ jobs:
 
       - name: Run sharded Playwright Chromium E2E
         shell: bash
+        env:
+          START_MEASURE: ${{ contains(github.event.pull_request.labels.*.name, 'first-screen-pictures') && '1' || '' }}
         run: |
           set -euo pipefail
           if [[ -x "/opt/google/chrome/chrome" ]]; then

@@ -6,6 +6,11 @@ import {
 } from '../../three/weatherGlassShaders.ts';
 import { isIosSafariRuntime } from '../../utils/iosSafariCompat.ts';
 import {
+  MAX_GLASS_MASK_RECTS,
+  type PaneMaskRect,
+  collectPaneMaskRects,
+} from '../../utils/weatherParticleLayout.ts';
+import {
   getCurrentWeatherSurfaceState,
   subscribeWeatherSurface,
   type WeatherSurfaceState,
@@ -116,6 +121,7 @@ interface TrackedPaneMeta {
   seedOffset: number;
   radii: [number, number, number, number]; // topRight, bottomRight, topLeft, bottomLeft
   isSitePane: boolean;
+  maskRects: PaneMaskRect[];
 }
 
 /**
@@ -443,6 +449,7 @@ export default function WeatherGlassThreeOverlay() {
           seedOffset: seed,
           radii: readBorderRadii(style),
           isSitePane: Boolean(el.closest('.site-root')),
+          maskRects: collectPaneMaskRects(el),
         });
       }
 
@@ -537,6 +544,7 @@ export default function WeatherGlassThreeOverlay() {
       let drawnCount = 0;
 
       // Pass 1: Fullscreen Background Weather (Popup Backdrop OR Outer /app Background) with clean rounded cutout!
+      uniforms.uMaskCount.value = 0;
       if ((activeBackdropEl && activeBackdropEl.isConnected) || hasAppBackgroundPass) {
         let hasCutout = false;
         if (activeCutoutEl && activeCutoutEl.isConnected) {
@@ -644,6 +652,12 @@ export default function WeatherGlassThreeOverlay() {
         uniforms.uSeedOffset.value = pane.seedOffset;
         uniforms.uIsLight.value = (pane.isSitePane ? cachedSiteLight : cachedAppLight) ? 1 : 0;
         uniforms.uGlassAlpha.value = pane.isSitePane ? cachedSiteAlpha : cachedAppAlpha;
+        const maskCount = Math.min(MAX_GLASS_MASK_RECTS, pane.maskRects.length);
+        uniforms.uMaskCount.value = maskCount;
+        for (let m = 0; m < maskCount; m += 1) {
+          const mr = pane.maskRects[m];
+          uniforms.uMaskRects.value[m].set(mr.left, mr.top, mr.right, mr.bottom);
+        }
 
         renderer.setScissor(clipLeft, glScissorY, scW, scH);
         renderer.setViewport(glViewportX, glViewportY, localW, localH);
@@ -756,6 +770,7 @@ export default function WeatherGlassThreeOverlay() {
     bodyObserver.observe(document.body, {
       childList: true,
       subtree: true,
+      characterData: true,
       attributes: true,
       attributeFilter: [
         'class',
@@ -766,6 +781,7 @@ export default function WeatherGlassThreeOverlay() {
         'aria-modal',
       ],
     });
+    document.fonts?.ready?.then(schedulePaneScan).catch(() => {});
 
     refreshPaneCandidates();
     ensureLoopRunning();

@@ -202,4 +202,133 @@ describe('Wave 6 API: GET /api/account/export & Wave 6 Telemetry Events', () => 
     assert.equal(data.ok, true);
     assert.equal(data.inserted ?? data.accepted, 3);
   });
+
+  it('replaces unreadable packing list upload image_url values with null in exported items and items_json without altering stored rows', async () => {
+    const exporter = await registerUser('wave6.packing.export@example.com', 'Export Owner');
+    const other = await registerUser('wave6.packing.other@example.com', 'Other Member');
+    const ownedPngDataUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const otherPngDataUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0X8AAAAASUVORK5CYII=';
+
+    const createPhotoGarment = async (
+      token: string,
+      closetOwner: string,
+      name: string,
+      imageData: string
+    ) => {
+      const res = await fetch(`${baseUrl}/api/garments`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          closet_owner: closetOwner,
+          name,
+          category: 'outer',
+          subcategory: 'coat',
+          color_name: '차콜',
+          color_hex: '#2F3136',
+          image_data: imageData,
+        }),
+      });
+      assert.equal(res.status, 201);
+      const body = (await res.json()) as { garment: { image_url: string } };
+      assert.match(body.garment.image_url, /^\/uploads\//);
+      return body.garment.image_url;
+    };
+
+    const ownedImageUrl = await createPhotoGarment(
+      exporter.token,
+      exporter.defaultCloset,
+      '내 코트',
+      ownedPngDataUrl
+    );
+    const otherImageUrl = await createPhotoGarment(
+      other.token,
+      other.defaultCloset,
+      '떠난 코트',
+      otherPngDataUrl
+    );
+    assert.notEqual(otherImageUrl, ownedImageUrl);
+    const deletedImageUrl = '/uploads/deleted-garment-photo.png';
+    const queryImageUrl = `${otherImageUrl}?v=1`;
+    const seedImageUrl = '/seed/sample-coat.webp';
+
+    // An unreleased shopping check must not reopen an upload used by a garment in another closet.
+    await dbMod.default
+      .prepare(
+        `INSERT INTO shopping_checks (
+          closet_owner, image_url, candidate_name, category, subcategory,
+          color_name, color_hex, price, verdict, picture_released
+        ) VALUES (?, ?, ?, 'outer', 'coat', '차콜', '#2F3136', 0, 'ok', 0)`
+      )
+      .run(exporter.defaultCloset, otherImageUrl, '떠난 코트');
+
+    const rawItems = [
+      { key: 'owned', name: '내 코트', image_url: ownedImageUrl, checked: false },
+      { key: 'other', name: '떠난 코트', image_url: otherImageUrl, checked: false },
+      { key: 'deleted', name: '삭제된 니트', image_url: deletedImageUrl, checked: true },
+      { key: 'query', name: '쿼리 사진 코트', image_url: queryImageUrl, checked: false },
+      { key: 'seed', name: '샘플 아우터', image_url: seedImageUrl, checked: false },
+    ];
+    const rawItemsJson = JSON.stringify(rawItems);
+    const insertRes = await dbMod.default
+      .prepare(
+        `INSERT INTO packing_lists (closet_owner, title, destination, start_date, end_date, climate, items_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        exporter.defaultCloset,
+        '내보내기 권한 확인',
+        '부산',
+        '2026-12-10',
+        '2026-12-12',
+        'mild',
+        rawItemsJson
+      );
+    const packingListId = Number(insertRes.lastInsertRowid);
+
+    const exportRes = await fetch(`${baseUrl}/api/account/export`, {
+      headers: { Authorization: `Bearer ${exporter.token}` },
+    });
+    assert.equal(exportRes.status, 200);
+    const exportBody = (await exportRes.json()) as {
+      backup: {
+        packingLists: Array<{
+          id: number;
+          items_json: string;
+          items: Array<{ key: string; name: string; image_url: string | null }>;
+        }>;
+      };
+    };
+    const exported = exportBody.backup.packingLists.find((p) => Number(p.id) === packingListId);
+    assert.ok(exported, 'expected seeded packing list in export');
+
+    const expected = [
+      { key: 'owned', name: '내 코트', image_url: ownedImageUrl },
+      { key: 'other', name: '떠난 코트', image_url: null },
+      { key: 'deleted', name: '삭제된 니트', image_url: null },
+      { key: 'query', name: '쿼리 사진 코트', image_url: null },
+      { key: 'seed', name: '샘플 아우터', image_url: seedImageUrl },
+    ];
+
+    const parsedItemsJson = JSON.parse(exported.items_json) as Array<{
+      key: string;
+      name: string;
+      image_url: string | null;
+    }>;
+    for (const list of [exported.items, parsedItemsJson]) {
+      assert.deepEqual(
+        list.map((it) => ({ key: it.key, name: it.name, image_url: it.image_url })),
+        expected
+      );
+    }
+
+    const storedRow = (await dbMod.default
+      .prepare('SELECT items_json FROM packing_lists WHERE id = ?')
+      .get(packingListId)) as { items_json: string } | undefined;
+    assert.equal(storedRow?.items_json, rawItemsJson);
+  });
 });

@@ -192,3 +192,51 @@ test('[UPM-OPS-06] a failed read keeps the old open PRs on the card but out of t
   clock += 3_600_000;
   assert.equal(await total('ko'), '–');
 });
+
+test('[UPM-OPS-06] stale repos are excluded from failing counts and listed in missingRepos', () => {
+  const board = {
+    ok: true,
+    generatedAtIso: new Date(T0).toISOString(),
+    github: {
+      auth: 'token',
+      refreshSeconds: 45,
+      repos: [
+        {
+          id: 'fresh',
+          labelKo: 'iNVTRY',
+          status: 'ok',
+          reason: null,
+          measuredAtIso: new Date(T0).toISOString(),
+          openPrs: [],
+          failures: [{ name: 'CI', where: 'main', url: null, failedAtIso: new Date(T0).toISOString(), retrying: false }],
+        },
+        {
+          id: 'stale',
+          labelKo: '케미',
+          status: 'ok',
+          stale: true,
+          reason: 'RATE_LIMITED',
+          measuredAtIso: new Date(T0 - 60_000).toISOString(),
+          openPrs: [{ number: 1, title: 'old', url: null, draft: false, updatedAtIso: null, checks: { state: 'failed', failed: ['CI'], atIso: null } }],
+          failures: [
+            { name: 'Old CI 1', where: 'main', url: null, failedAtIso: null, retrying: false },
+            { name: 'Old CI 2', where: 'PR #1', url: null, failedAtIso: null, retrying: false },
+          ],
+        },
+      ],
+    },
+    approvals: { measuredAtIso: new Date(T0).toISOString(), count: 0, items: [] },
+  } as unknown as DevBoardDto;
+
+  const partial = boardCounts(board);
+  assert.equal(partial.failing, 1);
+  assert.deepEqual(partial.missingRepos, ['케미']);
+  assert.deepEqual(partial.missingReasons, ['케미: GitHub 호출 한도에 걸려 잠시 뒤 다시 읽어요']);
+
+  const allStale = boardCounts({
+    ...board,
+    github: { ...board.github, repos: [board.github.repos[1]] },
+  });
+  assert.equal(allStale.failing, null);
+  assert.deepEqual(allStale.missingRepos, ['케미']);
+});

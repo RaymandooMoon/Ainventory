@@ -13,6 +13,8 @@ import {
 } from '../../server/onboardingRoutes.js';
 import {
   BODY_ESTIMATE_FIELD_COPY,
+  ONBOARDING_ACCOUNT_CHANGED_COPY,
+  ONBOARDING_GENDER_REQUIRED_COPY,
   applyDeclinedConsentBodyState,
   applyDemographicDefaultBodyFields,
   applyFailedAnalysisBodyState,
@@ -20,14 +22,18 @@ import {
   applyPhotoBodyEstimate,
   applyUnverifiedConsentBodyState,
   applyWithdrawnConsentBodyState,
+  buildOnboardingPhotoHintGender,
   createInitialBodyFieldsState,
   editHeightInput,
   editWeightInput,
+  getInitialOnboardingGender,
   getOnboardingBodyStepSubtitle,
   isAcceptedPhotoBodyEstimate,
   nudgeHeightInput,
   nudgeWeightInput,
   parseOnboardingBodyFields,
+  resolveOnboardingGenderPatch,
+  resolveOnboardingSeasonPatch,
 } from '../../src/components/onboarding/onboardingBodyEstimate.ts';
 import { AI_CONSENT_COPY } from '../../src/components/common/aiConsentCopy.ts';
 
@@ -419,5 +425,125 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
 
     const appUiSrc = fs.readFileSync(path.join(ROOT, 'src/components/common/AppUI.jsx'), 'utf8');
     assert.doesNotMatch(appUiSrc, /Raw face photos are never uploaded|원본 얼굴 사진은 외부 서버로 업로드되지 않습니다|서버로 전송·저장되지 않고/);
+  });
+
+  it('starts without an assumed gender, omits unchosen hints/season, and guards tab switches before saving', () => {
+    assert.equal(getInitialOnboardingGender(null), null);
+    assert.equal(getInitialOnboardingGender(undefined), null);
+    assert.equal(getInitialOnboardingGender(''), null);
+    assert.equal(getInitialOnboardingGender('unspecified'), null);
+    assert.equal(getInitialOnboardingGender('male'), 'male');
+    assert.equal(getInitialOnboardingGender('female'), 'female');
+
+    assert.deepEqual(buildOnboardingPhotoHintGender(null), {});
+    assert.equal('hintGender' in buildOnboardingPhotoHintGender(null), false);
+    assert.deepEqual(buildOnboardingPhotoHintGender('female'), { hintGender: 'female' });
+    assert.deepEqual(buildOnboardingPhotoHintGender('male'), { hintGender: 'male' });
+
+    assert.equal(resolveOnboardingGenderPatch(null, false), null);
+    assert.equal(resolveOnboardingGenderPatch(null, true), null);
+    assert.equal(resolveOnboardingGenderPatch('female', false), null);
+    assert.deepEqual(resolveOnboardingGenderPatch('female', true), {
+      gender: 'female',
+      lockGender: true,
+    });
+
+    assert.deepEqual(resolveOnboardingSeasonPatch(false, 'autumn_warm', '#DFBA9B'), {});
+    assert.equal(
+      'personalColor' in resolveOnboardingSeasonPatch(false, 'autumn_warm', '#DFBA9B'),
+      false
+    );
+    assert.equal(
+      'skinToneHex' in resolveOnboardingSeasonPatch(false, 'autumn_warm', '#DFBA9B'),
+      false
+    );
+    assert.deepEqual(resolveOnboardingSeasonPatch(true, 'summer_cool', '#E6C7BE'), {
+      personalColor: 'summer_cool',
+      skinToneHex: '#E6C7BE',
+    });
+
+    // Unset gender stays null when a photo estimate is rejected or provides no gender.
+    const defaultFields = createInitialBodyFieldsState(null, null, { heightCm: 174, weightKg: 75 });
+    const rejectedNullGender = applyOnboardingPhotoEstimate({
+      estimate: { gender: null, ageGroup: '20s', photoScope: 'face_only' },
+      bodyEstimate: null,
+      prevGender: null,
+      prevAgeGroup: '30s',
+      prevBodyFields: defaultFields,
+      prevBodyFatPct: 17.5,
+      genderLocked: false,
+    });
+    assert.equal(rejectedNullGender.accepted, false);
+    assert.equal(rejectedNullGender.gender, null);
+
+    const acceptedWithoutGender = applyOnboardingPhotoEstimate({
+      estimate: { gender: null, ageGroup: '20s', photoScope: 'full_body' },
+      bodyEstimate: { heightCm: 170, weightKg: 62, confidence: 0.85 },
+      prevGender: null,
+      prevAgeGroup: '30s',
+      prevBodyFields: defaultFields,
+      prevBodyFatPct: 17.5,
+      genderLocked: false,
+    });
+    assert.equal(acceptedWithoutGender.accepted, true);
+    assert.equal(acceptedWithoutGender.gender, null);
+
+    assert.equal(ONBOARDING_GENDER_REQUIRED_COPY.ko, '성별을 골라 주세요');
+    assert.equal(
+      ONBOARDING_ACCOUNT_CHANGED_COPY.ko,
+      '다른 계정으로 바뀌었어요. 새로고침해 주세요.'
+    );
+
+    const wizardSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/onboarding/OnboardingWizardModal.tsx'),
+      'utf8'
+    );
+    assert.match(wizardSrc, /getInitialOnboardingGender\(user\.gender\)/);
+    assert.doesNotMatch(wizardSrc, /user\.gender === 'female' \? 'female' : 'male'/);
+    assert.match(wizardSrc, /buildOnboardingPhotoHintGender\(gender\)/);
+    assert.match(wizardSrc, /resolveOnboardingGenderPatch\(gender, genderConfirmed\)/);
+    assert.match(wizardSrc, /ONBOARDING_GENDER_REQUIRED_COPY/);
+    assert.match(wizardSrc, /data-onboarding-gender-error="true"/);
+    assert.match(wizardSrc, /setGenderConfirmed\(false\)/);
+    assert.match(
+      wizardSrc,
+      /resolveOnboardingSeasonPatch\(seasonChosen, personalColor, skinToneHex\)/
+    );
+    assert.match(wizardSrc, /matchesExpectedDeviceOwner\(expectedOwnerId\)/);
+    assert.match(wizardSrc, /ONBOARDING_ACCOUNT_CHANGED_COPY/);
+  });
+
+  it('keeps sign-up gender optional with no default male and documents starter capsule permission', () => {
+    const loginSrc = fs.readFileSync(path.join(ROOT, 'src/components/LoginView.jsx'), 'utf8');
+    assert.match(loginSrc, /const \[regGender, setRegGender\] = useState\(null\);/);
+    assert.doesNotMatch(loginSrc, /useState\('male'\)/);
+    assert.match(loginSrc, /\.\.\.\(regGender \? \{ gender: regGender \} : \{\}\),/);
+    assert.doesNotMatch(loginSrc, /gender:\s*regGender,/);
+    assert.match(loginSrc, /Gender \(optional\)/);
+
+    const emailSignupSrc = fs.readFileSync(
+      path.join(ROOT, 'server/routes/authEmailSignupRoutes.js'),
+      'utf8'
+    );
+    assert.match(
+      emailSignupSrc,
+      /body\?\.gender === 'female' \? 'female' : body\?\.gender === 'male' \? 'male' : null/
+    );
+    assert.doesNotMatch(emailSignupSrc, /body\?\.gender === 'female' \? 'female' : 'male'/);
+
+    const onboardingSrc = fs.readFileSync(path.join(ROOT, 'server/onboardingRoutes.js'), 'utf8');
+    assert.match(
+      onboardingSrc,
+      /\/auth\/onboarding\/starter-capsule',\s*requireStrictUserAuth,\s*\/\/ Uses closet:write only; btn:closet:sample_import is for the closet sample-import button\.\s*requirePermission\('closet:write'\)/
+    );
+
+    const wizardSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/onboarding/OnboardingWizardModal.tsx'),
+      'utf8'
+    );
+    assert.match(
+      wizardSrc,
+      /const \[genderConfirmed, setGenderConfirmed\] = useState<boolean>\(Boolean\(prefilledGender\)\);/
+    );
   });
 });

@@ -37,6 +37,14 @@ const {
   isAccountDeletionPath,
   markPendingAccountDeletion,
 } = await import('../../src/utils/accountDeletionLink.ts');
+const {
+  ECONOMY_STORAGE_KEY,
+  createInitialEconomyState,
+  getEconomyStorageKeyForOwner,
+  loadStoredEconomyState,
+  normalizeEconomyState,
+  saveStoredEconomyState,
+} = await import('../../src/utils/stageBackgroundCatalog.ts');
 
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>();
@@ -784,6 +792,157 @@ describe('account deletion confirmation', () => {
       }
       setStoredToken(null);
       setSampleDemoMode(false);
+      setCurrentDeviceMemberId(prevMemberId);
+      setOfflineUserScope(prevScope === 'default' ? null : prevScope);
+      if (prevLocalStorage) {
+        Object.defineProperty(globalThis, 'localStorage', prevLocalStorage);
+      } else {
+        delete (globalThis as unknown as Record<string, unknown>).localStorage;
+      }
+      if (prevSessionStorage) {
+        Object.defineProperty(globalThis, 'sessionStorage', prevSessionStorage);
+      } else {
+        delete (globalThis as unknown as Record<string, unknown>).sessionStorage;
+      }
+      if (prevWindow) {
+        Object.defineProperty(globalThis, 'window', prevWindow);
+      } else {
+        delete (globalThis as unknown as Record<string, unknown>).window;
+      }
+    }
+  });
+
+  it('preserves other members per-member local slots while wiping the deleted member and ownerless keys', async () => {
+    const prevMemberId = getCurrentDeviceMemberId();
+    const prevScope = getOfflineUserScope();
+    const prevLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const prevSessionStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+    const prevWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const memLocal = createMemoryStorage();
+    const memSession = createMemoryStorage();
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: memLocal,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      value: memSession,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'window', {
+      value: { sessionStorage: memSession, localStorage: memLocal, location: { hostname: '', search: '' } },
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      const econKeyA = getEconomyStorageKeyForOwner('12');
+      const econKeyB = getEconomyStorageKeyForOwner('99');
+      const econKeyEncoded = getEconomyStorageKeyForOwner('user:99');
+      const econKeyMismatch = 'ainventory_stage_economy_v1:99mismatch';
+
+      setCurrentDeviceMemberId('99');
+      memLocal.setItem('ainventory_device_owner_v1', '99');
+      saveStoredEconomyState(
+        normalizeEconomyState({ ...createInitialEconomyState(), iBalance: 250, version: 1 })
+      );
+
+      setCurrentDeviceMemberId('user:99');
+      memLocal.setItem('ainventory_device_owner_v1', 'user:99');
+      saveStoredEconomyState(
+        normalizeEconomyState({ ...createInitialEconomyState(), iBalance: 140, version: 1 })
+      );
+
+      setCurrentDeviceMemberId('12');
+      memLocal.setItem('ainventory_device_owner_v1', '12');
+      saveStoredEconomyState(
+        normalizeEconomyState({ ...createInitialEconomyState(), iBalance: 80, version: 1 })
+      );
+      memLocal.setItem('ainventory_auth_token', 'tok_delete_12');
+      memLocal.setItem('ainventory_custom_a', 'ownerless');
+      memLocal.setItem('ainventory_lang_v1', 'ko');
+      memLocal.setItem(ECONOMY_STORAGE_KEY, JSON.stringify({ ...createInitialEconomyState(), iBalance: 55 }));
+      memLocal.setItem(
+        getEconomyStorageKeyForOwner('guest'),
+        JSON.stringify({ ...createInitialEconomyState(), ownerId: 'guest', iBalance: 10 })
+      );
+      memLocal.setItem(
+        econKeyMismatch,
+        JSON.stringify({ ...createInitialEconomyState(), ownerId: '12', iBalance: 99 })
+      );
+      memLocal.setItem('ainventory_laundry_basket_v1:12:husband', '{"garmentIds":[1]}');
+      memLocal.setItem('ainventory_laundry_basket_v1:99:husband', '{"garmentIds":[2]}');
+      memLocal.setItem('ainventory_laundry_basket_v1:user%3A99:shared_1', '{"garmentIds":[3]}');
+      memLocal.setItem('ainventory_laundry_basket_v1:guest:husband', '{"garmentIds":[4]}');
+      memLocal.setItem('ainventory_laundry_basket_v1', '{"garmentIds":[5]}');
+      memLocal.setItem('ainventory_closet_ai_history_v1:12', '{"sessions":[]}');
+      memLocal.setItem('ainventory_closet_ai_history_v1:99', '{"sessions":[]}');
+      memLocal.setItem('ainventory_closet_ai_history_v1:guest', '{"sessions":[]}');
+      memLocal.setItem('ainventory_morning_shown_12', '2026-12-26');
+      memLocal.setItem('ainventory_morning_shown_99', '2026-12-26');
+      memLocal.setItem('ainventory_morning_shown_guest', '2026-12-26');
+      memLocal.setItem('ainventory_morning_shown_', '2026-12-26');
+
+      const econBRaw = memLocal.getItem(econKeyB);
+      const econEncodedRaw = memLocal.getItem(econKeyEncoded);
+
+      const res = await purgeAllLocalUserData();
+      assert.deepEqual(res, { finished: true });
+
+      assert.equal(memLocal.getItem(econKeyA), null);
+      assert.equal(memLocal.getItem(ECONOMY_STORAGE_KEY), null);
+      assert.equal(memLocal.getItem(getEconomyStorageKeyForOwner('guest')), null);
+      assert.equal(memLocal.getItem(econKeyMismatch), null);
+      assert.equal(memLocal.getItem(econKeyB), econBRaw);
+      assert.equal(memLocal.getItem(econKeyEncoded), econEncodedRaw);
+
+      assert.equal(memLocal.getItem('ainventory_laundry_basket_v1:12:husband'), null);
+      assert.equal(memLocal.getItem('ainventory_laundry_basket_v1:guest:husband'), null);
+      assert.equal(memLocal.getItem('ainventory_laundry_basket_v1'), null);
+      assert.equal(memLocal.getItem('ainventory_laundry_basket_v1:99:husband'), '{"garmentIds":[2]}');
+      assert.equal(memLocal.getItem('ainventory_laundry_basket_v1:user%3A99:shared_1'), '{"garmentIds":[3]}');
+
+      assert.equal(memLocal.getItem('ainventory_closet_ai_history_v1:12'), null);
+      assert.equal(memLocal.getItem('ainventory_closet_ai_history_v1:guest'), null);
+      assert.equal(memLocal.getItem('ainventory_closet_ai_history_v1:99'), '{"sessions":[]}');
+
+      assert.equal(memLocal.getItem('ainventory_morning_shown_12'), null);
+      assert.equal(memLocal.getItem('ainventory_morning_shown_guest'), null);
+      assert.equal(memLocal.getItem('ainventory_morning_shown_'), null);
+      assert.equal(memLocal.getItem('ainventory_morning_shown_99'), '2026-12-26');
+
+      assert.equal(memLocal.getItem('ainventory_auth_token'), null);
+      assert.equal(memLocal.getItem('ainventory_device_owner_v1'), null);
+      assert.equal(memLocal.getItem('ainventory_custom_a'), null);
+      assert.equal(memLocal.getItem('ainventory_lang_v1'), null);
+
+      setCurrentDeviceMemberId('99');
+      memLocal.setItem('ainventory_device_owner_v1', '99');
+      assert.equal(loadStoredEconomyState().iBalance, 250);
+
+      // Legacy single economy slot tagged with member 99 survives deleting 12, then is removed when deleting 99.
+      const legacyTaggedB = JSON.stringify({
+        ...createInitialEconomyState(),
+        ownerId: '99',
+        iBalance: 333,
+      });
+      memLocal.setItem(ECONOMY_STORAGE_KEY, legacyTaggedB);
+      setCurrentDeviceMemberId('12');
+      memLocal.setItem('ainventory_device_owner_v1', '12');
+      await purgeAllLocalUserData();
+      assert.equal(memLocal.getItem(ECONOMY_STORAGE_KEY), legacyTaggedB);
+
+      setCurrentDeviceMemberId('99');
+      memLocal.setItem('ainventory_device_owner_v1', '99');
+      await purgeAllLocalUserData();
+      assert.equal(memLocal.getItem(ECONOMY_STORAGE_KEY), null);
+      assert.equal(memLocal.getItem(econKeyB), null);
+      assert.equal(memLocal.getItem(econKeyEncoded), econEncodedRaw);
+    } finally {
+      setCurrentDeviceMemberId('guest');
+      memLocal.clear();
+      memSession.clear();
       setCurrentDeviceMemberId(prevMemberId);
       setOfflineUserScope(prevScope === 'default' ? null : prevScope);
       if (prevLocalStorage) {

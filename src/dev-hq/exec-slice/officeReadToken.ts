@@ -42,3 +42,17 @@ export function readOfficeReadToken(win: MinimalWindow | null = currentWindow())
 export function officeReadHeaders(token: string = readOfficeReadToken()): Record<string, string> {
   return token ? { 'x-office-read-token': token } : {};
 }
+
+export function agentBrainsReadRequest(tenantId: string, access = readOfficeReadToken()): [string, RequestInit] {
+  return [
+    `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/agent-brains`,
+    { cache: 'no-store', headers: officeReadHeaders(access) },
+  ];
+}
+
+export function workerStatusReadRequest(tenantId: string, access = readOfficeReadToken()): [string, RequestInit] {
+  return [
+    `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/worker/status`,
+    { cache: 'no-store', headers: officeReadHeaders(access) },
+  ];
+}

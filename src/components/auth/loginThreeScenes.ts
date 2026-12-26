@@ -21,6 +21,21 @@ import {
   type LoginThreeVariantId,
   type LoginThreeVariantMeta,
 } from './loginThreeVariants.ts';
+import {
+  applyClothCameraAspect,
+  applyClothCameraPose,
+  applyClothMeshPose,
+  evalAmbientSilkZ,
+  marbleDrawnWorldRadius,
+  marbleRadiusForAspect,
+  marbleWorldToUvU,
+  marbleWorldToUvV,
+  ndcRayInClothLocal,
+  remapUvUForAspect,
+  solveMarbleClothAnchor,
+  type MarbleClothAnchorOut,
+} from './marbleClothAnchor.ts';
+import { RING_SPEED, simulatedWaveSpeed, type WaveSpeed } from './logoWaveLink.ts';
 
 export {
   DEFAULT_LOGIN_THREE_VARIANT,
@@ -111,6 +126,8 @@ export interface LoginThreeController {
     topInsetWorld?: number;
     leftInsetWorld?: number;
     rightInsetWorld?: number;
+    /** Highest edge the untouched marble may reach, below the text that ends there. */
+    restTopWorld?: number;
   }) => void;
   setExternalMarbleHidden?: (hidden: boolean) => void;
   resetHeroMarble?: () => void;
@@ -118,6 +135,12 @@ export interface LoginThreeController {
   getDiagnostics?: () => LoginThreeDiagnostics;
   requestRender?: () => void;
   triggerPulse: (nx: number, ny: number, strength?: number) => void;
+  /** Draws a wave that a touch on the logo started (0..1 across and up); it is not reported back to the logo. */
+  pulseFromLogo: (u: number, v: number, strength: number) => void;
+  /** One gentle wave from where the marble is. */
+  pulseFromMarble: () => void;
+  /** How fast the drawn wave runs now (it follows the grid and the shape of the screen). */
+  getWaveSpeed: () => WaveSpeed;
   triggerLoginSurge: (nx: number, ny: number) => void;
   resize: (width: number, height: number) => void;
   dispose: () => void;
@@ -299,12 +322,14 @@ const SILK_CLOTH_VERT = /* glsl */ `
   uniform float uAuthBlend;
   uniform float uSurge;
   uniform vec2 uMarbleClothPos;
+  uniform vec2 uMarbleSinkShear;
+  uniform vec2 uMarbleClothShift;
   uniform float uMarbleClothRadius;
   uniform float uMarbleSink;
   uniform vec2 uMarbleVel;
 
   varying vec2 vUv;
-  varying vec2 vScreenUv;
+  varying vec3 vClipXyw;
   varying vec3 vWorldPos;
   varying vec3 vNormalDir;
   varying vec3 vTangentDir;
@@ -364,6 +389,8 @@ const SILK_CLOTH_VERT = /* glsl */ `
       float ambientFlatten =
         1.0 - clamp(coreWell * 0.68 + midWell * 0.40 + wideSag * 0.16, 0.0, 0.82) * min(1.25, press);
       xyShift *= mix(1.0, ambientFlatten, 0.74);
+      // 펴진 만큼은 우물 가운데와 같이 밀려요. 그래야 우물의 넓은 가장자리도 구슬 둘레에 놓여요.
+      xyShift += uMarbleClothShift * (0.74 * (1.0 - ambientFlatten));
       zHeight *= ambientFlatten;
 
       // Subtle outer elastic tension shoulder where stretched fabric gently rebounds outside the hammock
@@ -405,6 +432,8 @@ const SILK_CLOTH_VERT = /* glsl */ `
       xyShift += inwardPull;
 
       float wellDepth = (coreWell * 1.72 + midWell * 1.04 + wideSag * 0.68) * press;
+      // 우물이 구슬을 보는 시선을 따라 내려가야 화면에서 구슬과 같은 자리에 보여요.
+      xyShift += uMarbleSinkShear * wellDepth;
       zHeight += -wellDepth + outerShoulder + radialPleats + motionWave;
       pitDepthOut =
         clamp(coreWell * 0.74 + midWell * 0.52 + wideSag * 0.30, 0.0, 1.28) * min(1.35, press);
@@ -441,7 +470,8 @@ const SILK_CLOTH_VERT = /* glsl */ `
     vWorldPos = worldPosition.xyz;
 
     vec4 clipPos = projectionMatrix * viewMatrix * worldPosition;
-    vScreenUv = (clipPos.xy / max(0.0001, clipPos.w)) * 0.5 + 0.5;
+    // 화면 좌표는 조각 셰이더에서 나눠요. 여기서 나누면 깊은 우물 안에서 보간이 어긋나요.
+    vClipXyw = clipPos.xyw;
     gl_Position = clipPos;
   }
 `;
@@ -482,7 +512,7 @@ const SILK_CLOTH_FRAG = /* glsl */ `
   uniform float uVariantSweep;
 
   varying vec2 vUv;
-  varying vec2 vScreenUv;
+  varying vec3 vClipXyw;
   varying vec3 vWorldPos;
   varying vec3 vNormalDir;
   varying vec3 vTangentDir;
@@ -621,7 +651,7 @@ const SILK_CLOTH_FRAG = /* glsl */ `
 #endif
 
   void main() {
-    vec2 suv = clamp(vScreenUv, 0.002, 0.998);
+    vec2 suv = clamp((vClipXyw.xy / max(0.0001, vClipXyw.z)) * 0.5 + 0.5, 0.002, 0.998);
     vec2 aspectScale = vec2(uAspect, 1.0);
 
     // 1. Sample 2D Wave Equation FBO on HalfFloat GPUs, or analytical concentric ring waves otherwise
@@ -753,12 +783,14 @@ const SILK_CLOTH_FRAG = /* glsl */ `
       float wallAwayFromLight = clamp(dot(mDir, lightDir2D), 0.0, 1.0);
       float pitRimT = (mDist - uMarbleRadius * 1.92) / max(0.026, uMarbleRadius * 1.38);
       float pitRimRing = exp(-(pitRimT * pitRimT)) * mPress;
-      pitRimCatch =
-        pitRimRing * pow(max(0.0001, rimFacingLight), 1.25) * (0.58 + 0.42 * wrapDiff1);
+      // 어두운 화면에서는 빛 받는 쪽만 보여서 오목한 자리가 구슬 옆으로 밀려 보였어요.
+      // 고리를 한 바퀴 희미하게 이어서 구슬을 둘러싼 것으로 보이게 해요. 밝은 화면은 아래 그늘을 같은 식으로 이어요.
+      float rimLit = mix(0.5 * uThemeDark, 1.0, pow(max(0.0001, rimFacingLight), 1.25));
+      pitRimCatch = pitRimRing * rimLit * (0.58 + 0.42 * wrapDiff1);
       float pitWallT = (mDist - uMarbleRadius * 1.68) / max(0.028, uMarbleRadius * 1.48);
       pitShadowWall =
         exp(-(pitWallT * pitWallT)) *
-        pow(max(0.0001, wallAwayFromLight), 1.2) *
+        mix(0.5 * (1.0 - uThemeDark), 1.0, pow(max(0.0001, wallAwayFromLight), 1.2)) *
         mPress;
     }
 
@@ -1115,6 +1147,8 @@ export function createLoginThreeController(
     initialExternalMarbleHidden?: boolean;
     initialMarbleControlMode?: MarbleControlMode;
     onMarbleStep?: (snapshot: MarbleStepSnapshot) => void;
+    /** 천에 실제로 퍼지는 물결이 시작될 때 불러요 (화면 UV, 세기 0~1). 구를 때는 0.26초에 한 번이에요. */
+    onWave?: (u: number, v: number, strength: number) => void;
     onFloorBounce?: () => void;
     onOverlayRender?: (ctx: LoginThreeOverlayRenderContext) => boolean;
     onOverlayResize?: (
@@ -1135,6 +1169,7 @@ export function createLoginThreeController(
     safeMode = false,
     initialMarbleControlMode = 'free',
     onMarbleStep,
+    onWave,
     onFloorBounce,
     onOverlayRender,
     onOverlayResize,
@@ -1356,6 +1391,8 @@ export function createLoginThreeController(
       uMarbleRadius: { value: 0.031 },
       uMarbleOpacity: { value: 1.0 },
       uMarbleClothPos: { value: new THREE.Vector2(0.0, -0.95) },
+      uMarbleSinkShear: { value: new THREE.Vector2(0, 0) },
+      uMarbleClothShift: { value: new THREE.Vector2(0, 0) },
       uMarbleClothRadius: { value: 0.36 },
       uMarbleSink: { value: 1.0 },
       uMarbleVel: { value: new THREE.Vector2(0, 0) },
@@ -1373,8 +1410,7 @@ export function createLoginThreeController(
   });
 
   const clothMesh = new THREE.Mesh(clothGeo, clothMat);
-  clothMesh.position.set(0, 0, -0.6);
-  clothMesh.rotation.set(-0.14, 0.06, 0);
+  applyClothMeshPose(clothMesh);
   clothScene.add(clothMesh);
 
   // --- Pass 3A: Screen Blit Scene ---
@@ -1427,9 +1463,7 @@ export function createLoginThreeController(
   const rollAxis = new THREE.Vector3();
   const stepQuat = new THREE.Quaternion();
   const invClothMat = new THREE.Matrix4();
-  const rayWorldPt = new THREE.Vector3();
   const rayLocalOrigin = new THREE.Vector3();
-  const rayLocalTarget = new THREE.Vector3();
   const rayLocalDir = new THREE.Vector3();
   const clothHitCenter = new THREE.Vector2();
   const clothHitRim = new THREE.Vector2();
@@ -1467,10 +1501,11 @@ export function createLoginThreeController(
   // Glass marble kinematics in aspect-corrected normalized height space:
   // x in [-aspect, +aspect] mapped to UV u = 0.5 + x / (2 * aspect)
   // y in [-1, +1]           mapped to UV v = 0.5 + y / 2
-  const getMarbleRadius = (aspect: number) => (aspect < 0.78 ? 0.029 : 0.031);
+  const getMarbleRadius = marbleRadiusForAspect;
   let marbleR = getMarbleRadius(initialAspect);
   let marbleX = 0.0;
-  let marbleY = -0.28; // Rests gracefully in the open silk zone below the INVTRY logo
+  const REST_Y = -0.28;
+  let marbleY = REST_Y; // Rests gracefully in the open silk zone below the INVTRY logo
   let marbleVx = 0.0;
   let marbleVy = 0.0;
   let marbleOpacity = isExternalMarbleHidden ? 0.0 : 1.0;
@@ -1479,10 +1514,20 @@ export function createLoginThreeController(
   let marbleSinkVel = reducedMotion ? 0.0 : 4.25;
   let lastClothHitX = 0.0;
   let lastClothHitY = -0.95;
+  // 우물 중심과 기울기: 구슬을 보는 시선 위에 놓여요.
+  const clothAnchor: MarbleClothAnchorOut = {
+    x: 0.0,
+    y: -0.95,
+    shearX: 0,
+    shearY: 0,
+    shiftX: 0,
+    shiftY: 0,
+  };
   let playBottomInset = 0.0;
   let playTopInset = 0.0;
   let playLeftInset = 0.0;
   let playRightInset = 0.0;
+  let restTop = 1.0;
 
   // Pointer grab / directional swipe / flick control (free mode) or click-to-move target seek (click mode)
   let marbleControlMode: MarbleControlMode = initialMarbleControlMode;
@@ -1497,6 +1542,11 @@ export function createLoginThreeController(
   let isPointerDown = false;
   let isGrabbingMarble = false;
   let userDrivenMarble = false;
+  // The sphere is drawn about twice as wide as its physics radius.
+  const restY = () => {
+    const pad = marbleR * 2.2;
+    return clamp(Math.min(REST_Y, restTop - marbleR * 2), -1.0 + playBottomInset + pad, 1.0 - playTopInset - pad);
+  };
   let pointerWorldX = 0;
   let pointerWorldY = -0.28;
   let lastPointerWorldX = 0;
@@ -1546,10 +1596,17 @@ export function createLoginThreeController(
   const FBO_FIXED_STEP_SEC = 1 / 60;
   let fboStepAccum = 0;
   let rippleEmitAccum = 0;
-  let pendingBurstU = 0.5;
+  // 0보다 작으면 첫 잔물결이에요. 그릴 때 구슬이 실제로 쉬는 자리를 넣어요. 누른 자리의 물결은 그대로 둬요.
+  let pendingBurstU = -1;
   let pendingBurstV = 0.36;
   let pendingBurstStrength = 0.55; // Gentle welcoming settle ripple on mount
   let pendingBurstRadius = 0.032;
+  // 첫 잔물결이 시작한 시각이에요. 다른 물결이 생기거나 한 번 다시 시작하면 -1로 닫아요.
+  let welcomeBurstElapsed = -1;
+  let welcomeRestartLeft = true;
+  let lastRollWaveElapsed = -1;
+  // 로고에서 시작한 물결은 로고가 이미 그렸으니 다시 알리지 않아요. 물결을 예약하는 곳마다 어디서 왔는지 같이 적어요.
+  let pendingBurstFromLogo = false;
   let queuedMarbleWaveU = 0.5;
   let queuedMarbleWaveV = 0.36;
   let queuedMarbleWaveStrength = 0;
@@ -1574,9 +1631,8 @@ export function createLoginThreeController(
     now: lastNow,
   });
 
-  const worldToUvU = (wx: number): number =>
-    clamp(0.5 + wx / (2 * Math.max(0.25, currentAspect)), 0.01, 0.99);
-  const worldToUvV = (wy: number): number => clamp(0.5 + wy * 0.5, 0.01, 0.99);
+  const worldToUvU = (wx: number): number => marbleWorldToUvU(wx, currentAspect);
+  const worldToUvV = (wy: number): number => marbleWorldToUvV(wy);
 
   const worldToUv = (wx: number, wy: number): [number, number] => [
     worldToUvU(wx),
@@ -1604,10 +1660,7 @@ export function createLoginThreeController(
 
   // Exact ray-plane intersection from screen NDC onto clothMesh local z=0 plane (zero GC)
   const projectNdcToClothLocal = (ndcX: number, ndcY: number, out: THREE.Vector2): boolean => {
-    rayWorldPt.set(ndcX, ndcY, 0.5).unproject(clothCam);
-    rayLocalOrigin.copy(clothCam.position).applyMatrix4(invClothMat);
-    rayLocalTarget.copy(rayWorldPt).applyMatrix4(invClothMat);
-    rayLocalDir.subVectors(rayLocalTarget, rayLocalOrigin);
+    ndcRayInClothLocal(ndcX, ndcY, clothCam, invClothMat, rayLocalOrigin, rayLocalDir);
     if (Math.abs(rayLocalDir.z) < 1e-5) return false;
     const tHit = -rayLocalOrigin.z / rayLocalDir.z;
     if (tHit <= 0) return false;
@@ -1615,20 +1668,16 @@ export function createLoginThreeController(
     return true;
   };
 
-  // Analytical ambient silk fold height matching SILK_CLOTH_VERT (for subtle downhill fabric-valley gravity!)
-  const evalAmbientSilkZ = (px: number, py: number, t: number, energy: number): number => {
-    const curve = Math.sin(py * 0.34 - t * 0.24) * 0.95 + Math.cos(px * 0.28 + t * 0.19) * 0.55;
-    const ph1 = (px * 0.8211 + py * 0.5708) * 0.78 + curve * 0.85 + t * 0.42;
-    const ph2 = (px * -0.4789 + py * 0.8779) * 1.05 - curve * 0.55 - t * 0.34 + 1.2;
-    const ph3 = (px * 0.9403 + py * -0.3402) * 1.48 + curve * 0.40 + t * 0.50 + 2.4;
-    const ph4 = (px * 0.3490 + py * 0.9371) * 2.05 - t * 0.38 + 0.7;
-    return (
-      (Math.sin(ph1) * 0.62 +
-        Math.sin(ph2) * 0.36 +
-        Math.sin(ph3) * 0.18 +
-        Math.sin(ph4) * 0.09) *
-      energy
-    );
+  const startPulse = (u: number, v: number, strength: number, fromLogo = false) => {
+    markPacerActivity(pacer, performance.now(), true);
+    pendingBurstU = clamp(u, 0.02, 0.98);
+    pendingBurstV = clamp(v, 0.02, 0.98);
+    pendingBurstStrength = clamp(strength, 0.22, 1.05);
+    pendingBurstRadius = 0.026;
+    pendingBurstFromLogo = fromLogo;
+    if (reducedMotion) {
+      safeRenderFrame(0.016);
+    }
   };
 
   const resize = (width: number, height: number) => {
@@ -1640,12 +1689,19 @@ export function createLoginThreeController(
     renderer.setSize(width, height, false);
 
     const aspect = width / height;
+    if (Math.abs(aspect - currentAspect) > 1e-6) {
+      // 화면 비율이 바뀌어도 구슬이 지나간 자국과 고리가 구슬과 같은 자리에 남아요.
+      for (let i = 0; i < TRAIL_NODE_COUNT; i += 1) {
+        trailPts[i].x = remapUvUForAspect(trailPts[i].x, currentAspect, aspect);
+      }
+      for (let i = 0; i < ANALYTIC_WAVE_COUNT; i += 1) {
+        analyticWaves[i].x = remapUvUForAspect(analyticWaves[i].x, currentAspect, aspect);
+      }
+    }
     currentAspect = aspect;
     marbleR = getMarbleRadius(aspect);
 
-    clothCam.aspect = aspect;
-    clothCam.fov = aspect < 0.82 ? 48 : 41;
-    clothCam.updateProjectionMatrix();
+    applyClothCameraAspect(clothCam, aspect);
 
     marbleCam.left = -aspect;
     marbleCam.right = aspect;
@@ -1880,6 +1936,7 @@ export function createLoginThreeController(
         pendingBurstV = worldToUvV(marbleY);
         pendingBurstStrength = clamp(bouncedImpact * 0.68, 0.30, 0.98);
         pendingBurstRadius = marbleR * 1.22;
+        pendingBurstFromLogo = false;
         marbleSinkVel += clamp(bouncedImpact * 2.15, 0.65, 2.9);
       }
     }
@@ -1930,6 +1987,16 @@ export function createLoginThreeController(
 
     const marbleU = worldToUvU(marbleX);
     const marbleV = worldToUvV(marbleY);
+    if (pendingBurstStrength > 0.001) {
+      if (pendingBurstU < 0) {
+        pendingBurstU = marbleU;
+        pendingBurstV = marbleV;
+        const drawn = !isExternalMarbleHidden && marbleOpacity > 0.01;
+        welcomeBurstElapsed = welcomeRestartLeft && drawn ? elapsed : -1;
+      } else {
+        welcomeBurstElapsed = -1;
+      }
+    }
 
     // --- Emit Concentric Circular Ripples Around the Rolling Marble ---
     let marbleWaveStrength = 0;
@@ -2006,6 +2073,16 @@ export function createLoginThreeController(
     }
 
     const needsMarblePass = !isExternalMarbleHidden && marbleOpacity > 0.01;
+    if (onWave && needsMarblePass) {
+      if (pendingBurstStrength > 0.001 && !pendingBurstFromLogo) {
+        onWave(pendingBurstU, pendingBurstV, Math.min(1, pendingBurstStrength));
+      }
+      if (marbleWaveStrength >= 0.31 && elapsed - lastRollWaveElapsed >= 0.26) {
+        lastRollWaveElapsed = elapsed;
+        onWave(marbleU, marbleV, marbleWaveStrength * 0.85);
+      }
+    }
+    pendingBurstFromLogo = false;
     const trailActive = needsMarblePass && maxAliveStrength > 0.004;
     clothMat.uniforms.uTrailActive.value = trailActive ? 1.0 : 0.0;
     if (trailActive) {
@@ -2030,6 +2107,7 @@ export function createLoginThreeController(
     } else if (useHalfFloat && simRead && simWrite) {
       clothMat.uniforms.uUseFluidFbo.value = 1.0;
       if (marbleWaveStrength > 0.001) {
+        welcomeBurstElapsed = -1; // 구른 자국이 생긴 뒤에는 물결을 지우지 않아요.
         queuedMarbleWaveU = marbleU;
         queuedMarbleWaveV = marbleV;
         queuedMarbleWaveStrength = Math.max(queuedMarbleWaveStrength, marbleWaveStrength);
@@ -2102,24 +2180,21 @@ export function createLoginThreeController(
         anyAnalyticAlive = true;
       }
       if (marbleWaveStrength >= 0.31) {
+        welcomeBurstElapsed = -1;
         pushAnalyticWave(marbleU, marbleV, marbleWaveStrength * 0.85);
         anyAnalyticAlive = true;
       }
       clothMat.uniforms.uAnalyticActive.value = anyAnalyticAlive ? 1.0 : 0.0;
       pendingBurstStrength = 0;
     }
-
     // --- PASS 2: Render 3D Silk Cloth + Gravitational Depression Bowl ---
     // Camera stays completely steady on phone tilt (no gyro camera wobble!)
-    clothCam.position.x = smoothPtrX * 0.14;
-    clothCam.position.y = smoothPtrY * 0.10;
-    clothCam.position.z = (clothCam.aspect < 0.82 ? 8.2 : 7.3) + currentAuthBlend * 0.5;
-    clothCam.lookAt(0, 0, -0.4);
-    clothCam.updateMatrixWorld();
+    applyClothCameraPose(clothCam, currentAuthBlend, smoothPtrX, smoothPtrY);
     clothMesh.updateMatrixWorld();
 
     // Project exact marble screen position onto the 3D silk cloth plane for pixel-locked 3D vertex depression
     let clothRadius = 0.36;
+    const effectiveSink = needsMarblePass ? marbleSink * marbleOpacity : 0;
     if (needsMarblePass) {
       invClothMat.copy(clothMesh.matrixWorld).invert();
       const marbleNdcX = marbleU * 2.0 - 1.0;
@@ -2127,13 +2202,30 @@ export function createLoginThreeController(
       if (projectNdcToClothLocal(marbleNdcX, marbleNdcY, clothHitCenter)) {
         lastClothHitX = clothHitCenter.x;
         lastClothHitY = clothHitCenter.y;
+        // 평평한 천과 만나는 점이 아니라, 밀리고 가라앉은 천이 화면에서 구슬 자리에 오는 점을 써요.
+        const solved = solveMarbleClothAnchor(
+          rayLocalOrigin.x,
+          rayLocalOrigin.y,
+          rayLocalOrigin.z,
+          rayLocalDir.x,
+          rayLocalDir.y,
+          rayLocalDir.z,
+          elapsed * 0.85,
+          1.0 - currentAuthBlend * 0.26,
+          effectiveSink,
+          clothAnchor
+        );
+        if (!solved) {
+          clothAnchor.x = lastClothHitX;
+          clothAnchor.y = lastClothHitY;
+          clothAnchor.shearX = clothAnchor.shearY = clothAnchor.shiftX = clothAnchor.shiftY = 0;
+        }
         if (projectNdcToClothLocal(marbleNdcX, marbleNdcY + marbleR * 2.0, clothHitRim)) {
           clothRadius = clamp(clothHitCenter.distanceTo(clothHitRim), 0.18, 0.95);
         }
       }
     }
 
-    const effectiveSink = needsMarblePass ? marbleSink * marbleOpacity : 0;
     clothMat.uniforms.uFluidTex.value = simRead ? simRead.texture : safeFallbackTex;
     clothMat.uniforms.uTime.value = elapsed;
     clothMat.uniforms.uThemeDark.value = currentThemeDark;
@@ -2143,7 +2235,15 @@ export function createLoginThreeController(
     (clothMat.uniforms.uPointer.value as THREE.Vector2).set(smoothPtrX, smoothPtrY);
     (clothMat.uniforms.uMarbleUv.value as THREE.Vector2).set(marbleU, marbleV);
     clothMat.uniforms.uMarbleOpacity.value = needsMarblePass ? marbleOpacity : 0;
-    (clothMat.uniforms.uMarbleClothPos.value as THREE.Vector2).set(lastClothHitX, lastClothHitY);
+    (clothMat.uniforms.uMarbleClothPos.value as THREE.Vector2).set(clothAnchor.x, clothAnchor.y);
+    (clothMat.uniforms.uMarbleSinkShear.value as THREE.Vector2).set(
+      clothAnchor.shearX,
+      clothAnchor.shearY
+    );
+    (clothMat.uniforms.uMarbleClothShift.value as THREE.Vector2).set(
+      clothAnchor.shiftX,
+      clothAnchor.shiftY
+    );
     clothMat.uniforms.uMarbleClothRadius.value = clothRadius;
     clothMat.uniforms.uMarbleSink.value = effectiveSink;
     (clothMat.uniforms.uMarbleVel.value as THREE.Vector2).set(marbleVx, marbleVy);
@@ -2172,8 +2272,7 @@ export function createLoginThreeController(
       const marbleAurora = prevVariantVal + (currentVariantVal - prevVariantVal) * waveAtMarble;
 
       // Perspective recession as the heavy marble sinks deeper away from the camera into the silk crater
-      const sinkScale = 1.0 - clamp(marbleSink, 0.0, 1.85) * 0.072;
-      const worldR = marbleR * 2.0 * sinkScale;
+      const worldR = marbleDrawnWorldRadius(marbleR, marbleSink);
       marbleMesh.position.set(marbleX, marbleY, 0);
       marbleMesh.scale.set(worldR, worldR, worldR);
 
@@ -2623,6 +2722,7 @@ export function createLoginThreeController(
         pendingBurstV = v;
         pendingBurstStrength = 0.92;
         pendingBurstRadius = 0.038;
+        pendingBurstFromLogo = false;
         // Gentle sympathetic nudge on the marble when the theme wave starts
         const [btnWx, btnWy] = nxNyToWorld(u * 2 - 1, v * 2 - 1);
         const dx = marbleX - btnWx;
@@ -2695,6 +2795,7 @@ export function createLoginThreeController(
         pendingBurstV = sv;
         pendingBurstStrength = 0.44;
         pendingBurstRadius = marbleR * 1.05;
+        pendingBurstFromLogo = false;
         marbleSinkVel += 0.85;
       }
 
@@ -2807,6 +2908,7 @@ export function createLoginThreeController(
           pendingBurstV = v;
           pendingBurstStrength = 0.78;
           pendingBurstRadius = 0.028;
+          pendingBurstFromLogo = false;
 
           if (reducedMotion && !isExternalMarbleHidden) {
             marbleX = clampedX;
@@ -2858,6 +2960,7 @@ export function createLoginThreeController(
             pendingBurstV = v;
             pendingBurstStrength = 0.72;
             pendingBurstRadius = 0.026;
+            pendingBurstFromLogo = false;
             const dx = pointerDownWorldX - marbleX;
             const dy = pointerDownWorldY - marbleY;
             const dist = Math.hypot(dx, dy);
@@ -2976,10 +3079,16 @@ export function createLoginThreeController(
       pendingBurstV = bv;
       pendingBurstStrength = clamp(impactStrength, 0.35, 1.05);
       pendingBurstRadius = marbleR * 1.38;
+      pendingBurstFromLogo = false;
       marbleSinkVel += clamp(impactStrength * 2.1, 0.75, 2.6);
       fboEnergyTimer = 4.5;
     },
     setPlayBounds(bounds) {
+      const wasResting = !userDrivenMarble && !hasStrikeTarget && !hasClickTarget &&
+        Math.abs(marbleX) < 0.02 && Math.abs(marbleY - restY()) < 0.02;
+      if (typeof bounds.restTopWorld === 'number' && Number.isFinite(bounds.restTopWorld)) {
+        restTop = bounds.restTopWorld;
+      }
       if (typeof bounds.bottomInsetWorld === 'number' && Number.isFinite(bounds.bottomInsetWorld)) {
         playBottomInset = clamp(bounds.bottomInsetWorld, 0, 1.2);
       }
@@ -2993,8 +3102,33 @@ export function createLoginThreeController(
         playRightInset = clamp(bounds.rightInsetWorld, 0, Math.max(0.2, currentAspect * 0.6));
       }
       const pad = marbleR * 2.2;
+      const prevMarbleY = marbleY;
       marbleX = clamp(marbleX, -currentAspect + playLeftInset + pad, currentAspect - playRightInset - pad);
-      marbleY = clamp(marbleY, -1.0 + playBottomInset + pad, 1.0 - playTopInset - pad);
+      marbleY = wasResting
+        ? restY()
+        : clamp(marbleY, -1.0 + playBottomInset + pad, 1.0 - playTopInset - pad);
+      // 첫 잔물결이 퍼지는 중에 쉬던 구슬이 새 자리로 옮겨지면, 옛 자리의 물결을 지우고 새 자리에서 한 번만 다시 시작해요.
+      if (
+        wasResting &&
+        !isDisposed &&
+        !isContextLost &&
+        Math.abs(marbleY - prevMarbleY) > 0.002 &&
+        pendingBurstStrength <= 0.001 && // 기다리는 물결(누른 자리)이 있으면 덮지 않아요
+        welcomeBurstElapsed >= 0 &&
+        elapsed - welcomeBurstElapsed < 4.5
+      ) {
+        clearFluidTarget(simRead);
+        clearFluidTarget(simWrite);
+        for (let i = 0; i < ANALYTIC_WAVE_COUNT; i += 1) analyticWaves[i].w = 0.0;
+        for (let i = 0; i < TRAIL_NODE_COUNT; i += 1) trailPts[i].w = 0.0;
+        pendingBurstU = -1;
+        pendingBurstStrength = 0.55;
+        pendingBurstRadius = 0.032;
+        pendingBurstFromLogo = false;
+        welcomeRestartLeft = false;
+        welcomeBurstElapsed = -1;
+        fboEnergyTimer = Math.max(fboEnergyTimer, 3.2);
+      }
     },
     setExternalMarbleHidden(hidden: boolean) {
       if (isExternalMarbleHidden === hidden) return;
@@ -3014,7 +3148,7 @@ export function createLoginThreeController(
     resetHeroMarble() {
       const pad = marbleR * 2.2;
       marbleX = clamp(0.0, -currentAspect + playLeftInset + pad, currentAspect - playRightInset - pad);
-      marbleY = clamp(-0.28, -1.0 + playBottomInset + pad, 1.0 - playTopInset - pad);
+      marbleY = restY();
       marbleVx = 0.0;
       marbleVy = 0.0;
       hasClickTarget = false;
@@ -3090,16 +3224,24 @@ export function createLoginThreeController(
       }
     },
     triggerPulse(nx: number, ny: number, strength = 0.72) {
+      startPulse(nx * 0.5 + 0.5, ny * 0.5 + 0.5, strength);
+    },
+    pulseFromLogo(u: number, v: number, strength: number) {
+      startPulse(u, v, strength, true);
+    },
+    getWaveSpeed() {
+      return useHalfFloat && simRead && simWrite
+        ? simulatedWaveSpeed(simW, simH, currentAspect)
+        : { across: RING_SPEED, up: RING_SPEED };
+    },
+    pulseFromMarble() {
+      if (pendingBurstStrength > 0.001) return;
       markPacerActivity(pacer, performance.now(), true);
-      const u = clamp(nx * 0.5 + 0.5, 0.02, 0.98);
-      const v = clamp(ny * 0.5 + 0.5, 0.02, 0.98);
-      pendingBurstU = u;
-      pendingBurstV = v;
-      pendingBurstStrength = clamp(strength, 0.22, 1.05);
-      pendingBurstRadius = 0.026;
-      if (reducedMotion) {
-        safeRenderFrame(0.016);
-      }
+      pendingBurstU = worldToUvU(marbleX);
+      pendingBurstV = worldToUvV(marbleY);
+      pendingBurstStrength = 0.55;
+      pendingBurstRadius = 0.032;
+      pendingBurstFromLogo = false;
     },
     triggerLoginSurge(_nx: number, _ny: number) {
       // Calmly fade marble during logo flight without emitting a duplicate pre-flight FBO ripple

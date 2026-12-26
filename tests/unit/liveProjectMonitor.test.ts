@@ -4,7 +4,15 @@ import { DatabaseSync } from 'node:sqlite';
 import { it } from 'node:test';
 import { buildExecutiveProjectFocus, createRealProjectTelemetryService } from '../../server/realProjectTelemetryService.js';
 import {
-  monitorTab, previewRequest, finishPreview, projectStatus, projectMetrics, missionP0Label, projectReadForTenant,
+  monitorTab,
+  previewRequest,
+  finishPreview,
+  projectStatus,
+  projectMetrics,
+  missionP0Label,
+  projectReadForTenant,
+  parseProjectSnapshotResponse,
+  settleProjectRead,
 } from '../../src/dev-hq/exec-slice/liveProjectMonitor.ts';
 
 
@@ -128,4 +136,20 @@ it('HQ-023 waits for the current tenant’s first request before showing retry',
     assert.match(projectStatus(false, read.refreshing, 'en').message, /Loading/);
   }
   assert.equal(projectReadForTenant(failed, 'previous').refreshing, false);
+});
+
+it('rejects mismatched or failed project snapshots and clears stale data to null', () => {
+  const sample = { collectedAtIso: '2026-12-26T00:00:00Z' } as Parameters<typeof settleProjectRead>[1];
+  assert.equal(parseProjectSnapshotResponse('tenant-b', { ok: true, tenantId: 'tenant-a', snapshot: sample! }).matched, false);
+  assert.equal(parseProjectSnapshotResponse('tenant-b', { ok: true, snapshot: sample! }).matched, false);
+  assert.equal(parseProjectSnapshotResponse('tenant-b', { ok: false, tenantId: 'tenant-b', snapshot: sample! }).matched, false);
+  const ok = parseProjectSnapshotResponse('tenant-b', { ok: true, tenantId: 'TENANT-B', snapshot: sample!, activityLog: [] });
+  assert.equal(ok.matched, true);
+  if (ok.matched) {
+    assert.equal(ok.snapshot, sample);
+    assert.deepEqual(ok.activityLog, []);
+  }
+  const cleared = settleProjectRead('tenant-b', null);
+  assert.deepEqual(cleared, { tenantId: 'tenant-b', snapshot: null, refreshing: false });
+  assert.equal(projectStatus(Boolean(cleared.snapshot), cleared.refreshing, 'ko').button, '다시 시도');
 });

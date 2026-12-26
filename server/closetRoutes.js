@@ -129,7 +129,14 @@ export function mountClosetRoutes(router, deps) {
         return res.status(result.status).json({ error: result.error });
       }
       const overview = await getUserClosetOverview(db, req.userRow);
-      res.json({ ok: true, reclaimedCount: result.reclaimedCount, ...overview });
+      res.json({
+        ok: true,
+        reclaimedCount: result.reclaimedCount,
+        movedOthersCount: result.movedOthersCount,
+        keptAsPersonal: Boolean(result.keptAsPersonal),
+        destinationClosetKey: result.destinationClosetKey ?? null,
+        ...overview,
+      });
     }
   );
 

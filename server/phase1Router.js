@@ -25,6 +25,7 @@ import {
 } from './aiProcessingConsent.js';
 import { SITE_DEMO_ROLE_CODE } from './rbac.js';
 import {
+  CAPTURE_CHECK_UNAVAILABLE_CODE,
   getCategoryPriceBenchmarks,
   issueCaptureChallenge,
   verifyAndConsumePossessionProof,
@@ -75,6 +76,48 @@ export function registerPhase1Routes(
     return next();
   };
 
+  // Reserve a capture-verify slot and release it when the check could not run (503/428).
+  const VERIFY_RATE_WINDOW_MS = 10 * 60 * 1000;
+  const VERIFY_RATE_MAX = 25;
+  const MAX_VERIFY_RATE_ENTRIES = 2000;
+  const verifyRateBuckets = new Map();
+  const reserveCaptureVerifySlot = (key) => {
+    const now = Date.now();
+    if (verifyRateBuckets.size > 256) {
+      for (const [k, v] of verifyRateBuckets.entries()) {
+        if (now - v.windowStart > VERIFY_RATE_WINDOW_MS) {
+          verifyRateBuckets.delete(k);
+        }
+      }
+    }
+    while (verifyRateBuckets.size >= MAX_VERIFY_RATE_ENTRIES) {
+      const oldestKey = verifyRateBuckets.keys().next().value;
+      if (oldestKey === undefined) break;
+      verifyRateBuckets.delete(oldestKey);
+    }
+    const existing = verifyRateBuckets.get(key);
+    if (!existing || now - existing.windowStart > VERIFY_RATE_WINDOW_MS) {
+      const fresh = { windowStart: now, count: 1 };
+      verifyRateBuckets.set(key, fresh);
+      return { allowed: true, retryAfterSec: 0, entry: fresh };
+    }
+    if (existing.count >= VERIFY_RATE_MAX) {
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1, Math.ceil((existing.windowStart + VERIFY_RATE_WINDOW_MS - now) / 1000)),
+        entry: null,
+      };
+    }
+    existing.count += 1;
+    return { allowed: true, retryAfterSec: 0, entry: existing };
+  };
+
+  // A check that failed gives the member's try back, but every call that may reach the paid model
+  // counts here, and at most two of a member's calls run at once.
+  const CHECK_CALL_MAX = 40;
+  const CHECK_CALLS_AT_ONCE = 2;
+  const checkCallsInFlight = new Map();
+
   // 1. Issue ephemeral live-camera capture challenge (120s TTL)
   router.post(
     '/capture-proof/sessions',
@@ -109,11 +152,32 @@ export function registerPhase1Routes(
       }
       return next();
     },
-    enforcePhase1RateLimit('capture_verify', 25),
     async (req, res) => {
+      const verifyKey = `phase1:capture_verify:${req.user?.id || req.ip || 'anon'}`;
+      let reservedEntry = null;
+      if (typeof checkRateLimit === 'function') {
+        const slot = reserveCaptureVerifySlot(verifyKey);
+        if (!slot.allowed) {
+          return res.status(429).json({
+            ok: false,
+            code: 'RATE_LIMITED',
+            retryAfterSec: slot.retryAfterSec,
+            error: `요청이 너무 많습니다. ${slot.retryAfterSec}초 후 다시 시도해 주세요.`,
+          });
+        }
+        reservedEntry = slot.entry;
+      }
+      const releaseSlot = () => {
+        if (reservedEntry) {
+          reservedEntry.count = Math.max(0, reservedEntry.count - 1);
+          reservedEntry = null;
+        }
+      };
+
       const { challengeId, frameADataUrl, frameBDataUrl, cameraMeta, motionDelta, motionTelemetry } =
         req.body || {};
       let consentMissingDuringCheck = false;
+      let checkCallsRetryAfterSec = 0;
       const consentedAntiSpoofChecker =
         typeof antiSpoofChecker === 'function'
           ? async (input) => {
@@ -127,37 +191,74 @@ export function registerPhase1Routes(
                   aiSkippedReason: AI_CONSENT_REQUIRED_CODE,
                 };
               }
-              const verdict = await antiSpoofChecker({
-                ...input,
-                db,
-                userId: req.user?.id,
-              });
-              if (verdict?.aiSkippedReason === AI_CONSENT_REQUIRED_CODE) {
-                consentMissingDuringCheck = true;
+              const callKey = `phase1:capture_check_call:${req.user?.id}`;
+              const inFlight = checkCallsInFlight.get(callKey) || 0;
+              const callLimit =
+                inFlight >= CHECK_CALLS_AT_ONCE
+                  ? { allowed: false, retryAfterSec: 5 }
+                  : typeof checkRateLimit === 'function'
+                    ? checkRateLimit(callKey, CHECK_CALL_MAX)
+                    : null;
+              if (callLimit?.allowed === false) {
+                checkCallsRetryAfterSec = Math.max(1, Number(callLimit.retryAfterSec) || 60);
+                return { unavailable: true };
               }
-              return verdict;
+              checkCallsInFlight.set(callKey, inFlight + 1);
+              try {
+                const verdict = await antiSpoofChecker({
+                  ...input,
+                  db,
+                  userId: req.user?.id,
+                });
+                if (verdict?.aiSkippedReason === AI_CONSENT_REQUIRED_CODE) {
+                  consentMissingDuringCheck = true;
+                }
+                return verdict;
+              } finally {
+                const left = (checkCallsInFlight.get(callKey) || 1) - 1;
+                if (left > 0) checkCallsInFlight.set(callKey, left);
+                else checkCallsInFlight.delete(callKey);
+              }
             }
           : null;
-      const outcome = await verifyCaptureProof(db, {
-        userId: req.user.id,
-        challengeId,
-        frameADataUrl,
-        frameBDataUrl,
-        cameraMeta: cameraMeta && typeof cameraMeta === 'object' ? cameraMeta : {},
-        motionDelta: motionDelta ?? null,
-        motionTelemetry: motionTelemetry && typeof motionTelemetry === 'object' ? motionTelemetry : null,
-        antiSpoofChecker: consentedAntiSpoofChecker,
-      });
-      if (consentMissingDuringCheck) {
-        // Revert a challenge marked verified before the swallowed mid-check withdrawal signal.
-        await db
-          .prepare(
-            "UPDATE capture_proof_challenges SET status = 'issued', image_sha256 = NULL, liveness_score = NULL WHERE challenge_id = ? AND user_id = ? AND status = 'verified'"
-          )
-          .run(String(challengeId || '').trim(), req.user.id)
-          .catch(() => {});
+      let outcome;
+      try {
+        outcome = await verifyCaptureProof(db, {
+          userId: req.user.id,
+          challengeId,
+          frameADataUrl,
+          frameBDataUrl,
+          cameraMeta: cameraMeta && typeof cameraMeta === 'object' ? cameraMeta : {},
+          motionDelta: motionDelta ?? null,
+          motionTelemetry: motionTelemetry && typeof motionTelemetry === 'object' ? motionTelemetry : null,
+          antiSpoofChecker: consentedAntiSpoofChecker,
+        });
+      } catch (err) {
+        releaseSlot();
+        throw err;
+      }
+      if (consentMissingDuringCheck || outcome.code === AI_CONSENT_REQUIRED_CODE) {
+        releaseSlot();
         res.setHeader('Cache-Control', 'no-store');
         return res.status(AI_CONSENT_REQUIRED_STATUS).json(buildAiConsentRequiredBody());
+      }
+      if (checkCallsRetryAfterSec > 0) {
+        releaseSlot();
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(429).json({
+          ok: false,
+          code: 'RATE_LIMITED',
+          retryAfterSec: checkCallsRetryAfterSec,
+          error: `요청이 너무 많습니다. ${checkCallsRetryAfterSec}초 후 다시 시도해 주세요.`,
+        });
+      }
+      if (outcome.code === CAPTURE_CHECK_UNAVAILABLE_CODE) {
+        releaseSlot();
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(503).json(outcome);
+      }
+      if (typeof checkRateLimit === 'function') {
+        checkRateLimit(verifyKey, VERIFY_RATE_MAX);
       }
       if (!outcome.ok) {
         return res.status(outcome.status || 422).json(outcome);

@@ -1689,7 +1689,9 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
       guaranteedPrisms: { B: 1, A: 0, S: 0 },
     });
     await page.evaluate((seed) => {
-      const key = 'ainventory_stage_economy_v1';
+      // Members keep their own slot on this device.
+      const owner = window.localStorage.getItem('ainventory_device_owner_v1') || 'guest';
+      const key = `ainventory_stage_economy_v1:${encodeURIComponent(owner)}`;
       const raw = window.localStorage.getItem(key);
       const parsed = raw ? JSON.parse(raw) : {};
       const next = {
@@ -1699,6 +1701,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
         ownedCounts: seed.ownedCounts,
         guaranteedPrisms: seed.guaranteedPrisms,
         version: seed.version,
+        ownerId: owner,
       };
       window.localStorage.setItem(key, JSON.stringify(next));
       window.dispatchEvent(new CustomEvent('ainventory:economy-updated', { detail: next }));
@@ -1768,10 +1771,12 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
 
     const seededStep7 = await seedMemberEconomyForE2e(liveAccount, { iBalance: 180 });
     await page.evaluate((seed) => {
-      const key = 'ainventory_stage_economy_v1';
+      // Members keep their own slot on this device.
+      const owner = window.localStorage.getItem('ainventory_device_owner_v1') || 'guest';
+      const key = `ainventory_stage_economy_v1:${encodeURIComponent(owner)}`;
       const raw = window.localStorage.getItem(key);
       const parsed = raw ? JSON.parse(raw) : {};
-      const next = { ...parsed, iBalance: seed.iBalance, version: seed.version };
+      const next = { ...parsed, iBalance: seed.iBalance, version: seed.version, ownerId: owner };
       window.localStorage.setItem(key, JSON.stringify(next));
       window.dispatchEvent(new CustomEvent('ainventory:economy-updated', { detail: next }));
     }, seededStep7);

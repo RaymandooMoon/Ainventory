@@ -122,7 +122,7 @@ test.describe('Login 3D PBR Silk Backdrop, Responsive Glass UX & Portal Transiti
 
     // Pinned iNVTRY logo sits cleanly below top controls bar with zero overlap
     const topBar = page.locator('header.atelier-topbar');
-    const pinnedLogo = page.locator('.atelier-hero img, .atelier-hero .brand-logo-img').first();
+    const pinnedLogo = page.locator('.atelier-hero [data-brand-logo="true"]');
     await expect(pinnedLogo).toBeVisible();
     const [topBarBox, logoBoxBefore] = await Promise.all([
       topBar.boundingBox(),

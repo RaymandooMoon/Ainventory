@@ -112,8 +112,10 @@ export const SITE_META: SiteMeta = {
 export const SITE_IR_DECK_HREF = '/ir/';
 
 export const BRAND_LOGO_ASSETS = {
-  light: '/assets/brand/invtry-logo-light-v2.webp',
-  dark: '/assets/brand/invtry-logo-dark-v2.webp',
+  light: '/assets/logo3d/v1/logo-light-1120.webp',
+  dark: '/assets/logo3d/v1/logo-dark-1120.webp',
+  smallLight: '/assets/logo3d/v1/small-light-96.webp',
+  smallDark: '/assets/logo3d/v1/small-dark-96.webp',
   nvidiaInceptionBadge: '/assets/brand/nvidia-inception-program-badge.svg',
 } as const;
 
@@ -491,7 +493,8 @@ export interface SiteCopy {
     readonly headline: string;
     readonly tryCta: string;
     readonly irCta: string;
-    readonly overviewCta: string;
+    readonly irPublic: string;
+    readonly irPrivate: string;
     readonly heroTech: string;
     readonly previewAlt: string;
     readonly kicker: string;
@@ -642,9 +645,6 @@ export interface SiteCopy {
     readonly teamTitle: string;
     readonly founderBio: string;
     readonly founderStatus: string;
-    readonly aiTeamTitle: string;
-    readonly aiTeamNote: string;
-    readonly aiTeam: readonly { readonly name: string; readonly line: string }[];
     readonly hiringTitle: string;
     readonly hiringRoles: readonly {
       readonly title: string;
@@ -841,7 +841,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
     hero: {
       headline: 'Put your wardrobe in your phone and try it on before you wear it',
       tryCta: 'Try without signing in',
-      irCta: 'IR Deck',
+      irCta: 'IR',
+      irPublic: 'Public',
+      irPrivate: 'Private',
       previewAlt: 'Outfit preview in the iNVTRY app',
       kicker: 'The CyberTrunk',
       titleLead: 'Welcome to your',
@@ -849,7 +851,6 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       titleTail: '',
       subtitle: 'Buy, wear, care, pass on. Manage the full lifecycle of your clothes.',
       heroTech: 'Built with Gemini on Google Cloud',
-      overviewCta: 'Overview',
       marbleHint: 'Roll the marble or select a stage below.',
       primaryCta: 'Launch Live Studio',
       secondaryCta: 'Contact Founder',
@@ -1354,7 +1355,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
               icon: 'database',
               label: 'DB',
               shortSub: 'SQL',
-              devSpec: 'sql.js WASM SQLite + safe snapshot flush.',
+              devSpec: 'Cloud SQL PostgreSQL + parameterized queries.',
               prodSpec: 'Cloud SQL PostgreSQL HA + connection pooling.',
             },
             {
@@ -1719,7 +1720,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           label: 'LOCAL-FIRST',
           value: 'IndexedDB + SQL',
           title: '05/06 Data · Offline-First Sync',
-          detail: 'IndexedDB optimistic local queue, safe sql.js snapshot flush & 20m TTL weather cache.',
+          detail: 'IndexedDB optimistic local queue, Cloud SQL PostgreSQL & 20m TTL weather cache.',
           normalizedHeight: 0.82,
         },
         {
@@ -1756,7 +1757,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           eyebrow: '03/06 Server',
           metric: 'Express 5 · SQL',
           title: 'Gzip API & Storage',
-          detail: 'Express 5 Gzip JSON API, sql.js WASM SQLite / Cloud SQL PG & IndexedDB sync.',
+          detail: 'Express 5 Gzip JSON API, Cloud SQL PostgreSQL & IndexedDB sync.',
           boundary: 'API/DB',
         },
         {
@@ -2092,16 +2093,8 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       founderRole: 'Founder & CEO',
       teamTitle: 'Founding Team',
       founderBio:
-        'Raymond started Ainvtry in Seoul and has designed and built the product end to end, from the multi-angle try-on client and on-device privacy pipeline to the Google Cloud backend.',
-      founderStatus: 'Solo founder + α (AI team), preparing to incorporate',
-      aiTeamTitle: 'α · AI team',
-      aiTeamNote: 'AI helpers, not human staff.',
-      aiTeam: [
-        { name: 'Oke', line: 'Splits up the work and checks each live page.' },
-        { name: 'Astra', line: 'I edit web and app code, trace bugs, and review another AI’s code.' },
-        { name: 'Jemmin', line: 'I code the snowman scene, review changes, and made the demo video.' },
-        { name: 'Dot', line: 'Reviews code changes and tests deployed interfaces.' },
-      ],
+        'Raymond started Ainvtry in Seoul and designed the whole product and built it with a team of AIs, from the multi-angle try-on client and on-device privacy pipeline to the Google Cloud backend.',
+      founderStatus: 'Solo developer + α (AI team), preparing to incorporate',
       hiringTitle: "We're hiring next",
       hiringRoles: [
         { title: 'AI Vision Lead', focus: 'Multi-angle virtual try-on quality' },
@@ -2154,7 +2147,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       unsubscribeConfirmationSentNotice: 'We received your request. If this address gets our newsletter, a confirmation email is on its way. If it does not arrive within a few minutes, please try again.',
       unsubscribeLinkRequiredNotice: 'For your security, we cannot unsubscribe by email address alone. Please open the unsubscribe link in the newsletter emails you received.',
       unsubscribeInvalidLinkNotice: 'This unsubscribe link is no longer valid. Tap the button below to receive a fresh unsubscribe link.',
-      unsubscribeOldLinkNotice: 'For your security, please request a signed unsubscribe link below. If you are signed in with this address, you can unsubscribe right away.',
+      unsubscribeOldLinkNotice: 'Enter your email and press Unsubscribe at the bottom: we will email you a link to confirm. If you are signed in with this address, it is done right away.',
       sendUnsubscribeLinkCta: 'Send unsubscribe link',
       changeEmailCta: 'Use another email',
       verifyTitle: 'Verify your email address',
@@ -2331,7 +2324,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
     hero: {
       headline: '내 옷장을 폰에 담고, 입기 전에 입어보세요',
       tryCta: '로그인 없이 체험하기',
-      irCta: 'IR 자료',
+      irCta: 'IR',
+      irPublic: '공개',
+      irPrivate: '비공개',
       previewAlt: 'iNVTRY 앱의 코디 미리보기',
       kicker: 'The CyberTrunk',
       titleLead: '어서 오세요, 당신의 인벤토리에',
@@ -2339,7 +2334,6 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       titleTail: '',
       subtitle: '사고, 입고, 관리하고, 떠나보내기까지. 내 옷의 라이프사이클을 관리해요.',
       heroTech: 'Gemini · Google Cloud 기반',
-      overviewCta: '소개 1장',
       marbleHint: '구슬을 굴리거나 하단 스테이지를 선택하세요.',
       primaryCta: '라이브 스튜디오 체험',
       secondaryCta: '창업자 문의',
@@ -2844,7 +2838,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
               icon: 'database',
               label: 'DB',
               shortSub: 'SQL',
-              devSpec: 'sql.js WASM SQLite + 안전한 스냅샷 플러시.',
+              devSpec: 'Cloud SQL PostgreSQL + 파라미터 바인딩 쿼리.',
               prodSpec: 'Cloud SQL PostgreSQL HA + 커넥션 풀링.',
             },
             {
@@ -3209,7 +3203,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           label: 'LOCAL-FIRST',
           value: 'IndexedDB + SQL',
           title: '05/06 데이터 · 오프라인 동기화',
-          detail: 'IndexedDB 낙관적 로컬 큐, sql.js 안전한 스냅샷 플러시 및 20분 TTL 기상 캐시.',
+          detail: 'IndexedDB 낙관적 로컬 큐, Cloud SQL PostgreSQL 및 20분 TTL 기상 캐시.',
           normalizedHeight: 0.82,
         },
         {
@@ -3246,7 +3240,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           eyebrow: '03/06 서버',
           metric: 'Express 5 · SQL',
           title: 'Gzip API · 저장소',
-          detail: 'Express 5 Gzip JSON API, sql.js WASM SQLite / Cloud SQL PG 및 IndexedDB 동기화.',
+          detail: 'Express 5 Gzip JSON API, Cloud SQL PostgreSQL 및 IndexedDB 동기화.',
           boundary: 'API/DB',
         },
         {
@@ -3582,16 +3576,8 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       founderRole: '창업자 · 대표',
       teamTitle: '창업팀',
       founderBio:
-        '서울에서 Ainvtry를 시작해 다각도 가상 피팅 앱부터 기기 내 개인정보 보호 처리, Google Cloud 백엔드까지 제품 전체를 직접 설계하고 개발했습니다.',
-      founderStatus: '1인 창업 + α(AI 팀), 법인 설립 준비 중',
-      aiTeamTitle: 'α · AI 팀',
-      aiTeamNote: '사람이 아닌 AI 도우미예요.',
-      aiTeam: [
-        { name: '오케', line: '할 일을 나누고, 배포된 화면을 직접 확인해요.' },
-        { name: '아스트라', line: '웹과 앱 코드를 고치고 버그를 추적하며 다른 AI의 코드를 검토해요' },
-        { name: '잼민이', line: '눈사람 장면 코딩과 코드 리뷰를 해요. 데모 영상도 만들었어요.' },
-        { name: '닷츠', line: '코드 변경을 검토하고 배포된 화면을 테스트해요.' },
-      ],
+        '서울에서 Ainvtry를 시작해 다각도 가상 피팅 앱부터 기기 내 개인정보 보호 처리, Google Cloud 백엔드까지 제품 전체를 직접 설계하고 AI 팀과 함께 개발했습니다.',
+      founderStatus: '1인 개발 + α(AI 팀), 법인 설립 준비 중',
       hiringTitle: '채용 예정',
       hiringRoles: [
         { title: 'AI 비전 리드', focus: '다각도 가상 피팅 품질 개선' },
@@ -3644,7 +3630,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       unsubscribeConfirmationSentNotice: '요청을 받았어요. 이 주소로 소식을 받고 있다면 확인 메일이 갑니다. 몇 분 안에 오지 않으면 다시 눌러 주세요.',
       unsubscribeLinkRequiredNotice: '보안을 위해 메일 주소만으로는 바로 수신 거부할 수 없어요. 받은 뉴스레터 메일 아래에 있는 수신 거부 링크를 이용해 주세요.',
       unsubscribeInvalidLinkNotice: '이 수신 거부 링크는 더 이상 사용할 수 없어요. 아래 버튼을 눌러 새 확인 메일을 받아 주세요.',
-      unsubscribeOldLinkNotice: '보안을 위해 아래 버튼으로 확인 메일을 받아 수신 거부를 완료해 주세요. 같은 주소로 로그인되어 있다면 바로 처리돼요.',
+      unsubscribeOldLinkNotice: '이메일을 적고 맨 아래 수신 거부를 누르면 확인 메일을 보내 드려요. 같은 주소로 로그인되어 있다면 바로 처리돼요.',
       sendUnsubscribeLinkCta: '수신 거부 확인 메일 보내기',
       changeEmailCta: '다른 이메일로 변경',
       verifyTitle: '이메일 인증을 완료해 주세요',

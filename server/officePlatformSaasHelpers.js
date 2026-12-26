@@ -54,7 +54,7 @@ export function buildPublicStatusPayload({ tenantId, brandName, store, pack }) {
   const recentCutoffMs = nowMs - 30 * 60 * 1000;
   const recentAgentIds = new Set();
   for (const ev of events) {
-    const ts = Date.parse(ev?.createdAtIso || '');
+    const ts = Date.parse(ev?.createdAtIso || ev?.timestampIso || '');
     if (!Number.isNaN(ts) && ts >= recentCutoffMs && ev?.agentId) {
       recentAgentIds.add(String(ev.agentId));
     }
@@ -70,7 +70,7 @@ export function buildPublicStatusPayload({ tenantId, brandName, store, pack }) {
   const isLive = recentAgentIds.size > 0 || healthyConnectors > 0 || connectedViewers > 0;
   const activeAgents = recentAgentIds.size > 0 ? Math.min(totalAgents, recentAgentIds.size) : isLive ? totalAgents : 0;
   const activityCategory = deriveMaskedActivityCategory(events);
-  const updatedAtIso = events[0]?.createdAtIso || new Date().toISOString();
+  const updatedAtIso = events[0]?.createdAtIso || events[0]?.timestampIso || new Date().toISOString();
   const safeTenantId = encodeURIComponent(String(tenantId || 'invtry-hq'));
 
   return {

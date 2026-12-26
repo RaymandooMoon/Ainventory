@@ -510,7 +510,7 @@ describe('UI caller refused-state source contracts', () => {
     const src = readRepo('src/components/camera/LivePossessionCamera.tsx');
     assert.match(src, /clearAiConsentDeclineCooldown\(\)/);
     assert.match(src, /if \(isAiConsentRequiredError\(err\)\) \{/);
-    assert.match(src, /setConsentRequired\(true\);\s*setCameraStatus\('ready'\);/);
+    assert.match(src, /setConsentRequired\(true\);\s*setCheckUnavailable\(false\);\s*setCameraStatus\('ready'\);/);
     assert.match(src, /AI_CONSENT_REFUSED_COPY\.liveCapture/);
     assert.match(src, /data-live-camera-consent-notice=\{consentRequired \? 'true' : undefined\}/);
   });

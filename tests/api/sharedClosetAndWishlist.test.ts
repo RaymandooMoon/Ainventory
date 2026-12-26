@@ -558,4 +558,144 @@ describe('Shared Closet (Invite + Merge) & Private 1-Per-User Wishlist API', () 
     assert.equal(delRes.status, 200);
     assert.deepEqual(await delRes.json(), { ok: true });
   });
+
+  it('hides unreadable garment ids in GET /api/outfits, reports missing_item_count, and keeps stored rows unchanged', async () => {
+    const owner = await registerEmailUser('outfit_read_owner@example.com', '코디주인');
+    const partner = await registerEmailUser('outfit_read_partner@example.com', '코디동료');
+
+    const ownerCoat = await createGarment(owner.token, owner.defaultCloset, '주인 울 코트');
+    const partnerBlouse = await createGarment(partner.token, partner.defaultCloset, '동료 셔츠', {
+      category: 'top',
+      subcategory: 'shirt',
+    });
+    assert.equal(ownerCoat.status, 201);
+    assert.equal(partnerBlouse.status, 201);
+    const ownerCoatId = Number((ownerCoat.body.garment as Record<string, unknown>).id);
+    const partnerBlouseId = Number((partnerBlouse.body.garment as Record<string, unknown>).id);
+
+    const mergeInvRes = await fetch(`${baseUrl}/api/closets/invitations`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${owner.token}`,
+      },
+      body: JSON.stringify({
+        closetKey: owner.defaultCloset,
+        mode: 'merge',
+        channel: 'message',
+        sharedClosetName: '코디 공유 옷장',
+      }),
+    });
+    assert.equal(mergeInvRes.status, 201);
+    const mergeInvBody = (await mergeInvRes.json()) as { inviteUrl: string };
+    const token = mergeInvBody.inviteUrl.split('/invite/')[1];
+
+    const acceptRes = await fetch(
+      `${baseUrl}/api/closets/invitations/${encodeURIComponent(token)}/accept`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${partner.token}`,
+        },
+      }
+    );
+    assert.equal(acceptRes.status, 200);
+    const acceptBody = (await acceptRes.json()) as { closet: { closetKey: string } };
+    const sharedKey = acceptBody.closet.closetKey;
+
+    const ownerPants = await createGarment(owner.token, sharedKey, '공유 슬랙스', {
+      category: 'bottom',
+      subcategory: 'slacks',
+    });
+    assert.equal(ownerPants.status, 201);
+    const ownerPantsId = Number((ownerPants.body.garment as Record<string, unknown>).id);
+
+    const createOutfitRes = await fetch(`${baseUrl}/api/outfits`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${owner.token}`,
+      },
+      body: JSON.stringify({
+        closet_owner: sharedKey,
+        title: '공유 출근 코디',
+        item_ids: [ownerCoatId, partnerBlouseId, ownerPantsId],
+      }),
+    });
+    assert.equal(createOutfitRes.status, 201);
+    const outfitId = Number(((await createOutfitRes.json()) as { id: number }).id);
+
+    const fetchOutfits = async () => {
+      const res = await fetch(
+        `${baseUrl}/api/outfits?closet=${encodeURIComponent(sharedKey)}`,
+        { headers: { Authorization: `Bearer ${owner.token}` } }
+      );
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as {
+        outfits: Array<{
+          id: number;
+          item_ids: number[];
+          items: Array<{ id: number }>;
+          missing_item_count: number;
+        }>;
+      };
+      const found = body.outfits.find((o) => Number(o.id) === outfitId);
+      assert.ok(found, 'expected created outfit in GET /api/outfits');
+      return found;
+    };
+
+    const readStoredIds = async () => {
+      const row = (await dbMod.default
+        .prepare('SELECT item_ids FROM outfits WHERE id = ?')
+        .get(outfitId)) as { item_ids: string } | undefined;
+      assert.ok(row);
+      return JSON.parse(row.item_ids) as number[];
+    };
+
+    const beforeLeave = await fetchOutfits();
+    assert.deepEqual(beforeLeave.item_ids, [ownerCoatId, partnerBlouseId, ownerPantsId]);
+    assert.deepEqual(
+      beforeLeave.items.map((item) => Number(item.id)),
+      [ownerCoatId, partnerBlouseId, ownerPantsId]
+    );
+    assert.equal(beforeLeave.missing_item_count, 0);
+
+    const leaveRes = await fetch(
+      `${baseUrl}/api/closets/${encodeURIComponent(sharedKey)}/leave`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${partner.token}`,
+        },
+        body: JSON.stringify({ reclaimOwnedItems: true }),
+      }
+    );
+    assert.equal(leaveRes.status, 200);
+
+    const afterLeave = await fetchOutfits();
+    assert.deepEqual(afterLeave.item_ids, [ownerCoatId, ownerPantsId]);
+    assert.deepEqual(
+      afterLeave.items.map((item) => Number(item.id)),
+      [ownerCoatId, ownerPantsId]
+    );
+    assert.equal(afterLeave.missing_item_count, 1);
+    assert.deepEqual(await readStoredIds(), [ownerCoatId, partnerBlouseId, ownerPantsId]);
+
+    const delRes = await fetch(`${baseUrl}/api/garments/${ownerPantsId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${owner.token}` },
+    });
+    assert.equal(delRes.status, 200);
+
+    const afterDelete = await fetchOutfits();
+    assert.deepEqual(afterDelete.item_ids, [ownerCoatId]);
+    assert.deepEqual(
+      afterDelete.items.map((item) => Number(item.id)),
+      [ownerCoatId]
+    );
+    assert.equal(afterDelete.missing_item_count, 2);
+    assert.deepEqual(await readStoredIds(), [ownerCoatId, partnerBlouseId, ownerPantsId]);
+  });
 });

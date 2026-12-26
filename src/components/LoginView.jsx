@@ -36,7 +36,8 @@ import { openExternalOAuthUrl, triggerHaptic } from '../utils/nativeBridge.ts';
 import { scheduleAfterFirstPaint, scheduleIdleTask } from '../utils/resourcePriority.ts';
 import AccountEmailConflictModal from './auth/AccountEmailConflictModal.tsx';
 import AuthFieldInput from './auth/AuthFieldInput.tsx';
-import BrandLogo from './auth/BrandLogo.tsx';
+import StartLogo from './auth/StartLogo.tsx';
+import { createLogoWaveLink } from './auth/logoWaveLink.ts';
 import GoogleSignInButton from './auth/GoogleSignInButton.tsx';
 import GoogleSignInFallbackModal from './auth/GoogleSignInFallbackModal.tsx';
 import { normalizeLoginThreeVariant } from './auth/loginThreeVariants.ts';
@@ -174,7 +175,7 @@ export default function LoginView({
   const [regDisplayName, setRegDisplayName] = useState('');
   const [regClosetName] = useState('');
   const [regPassword, setRegPassword] = useState('');
-  const [regGender, setRegGender] = useState('male');
+  const [regGender, setRegGender] = useState(null);
   const [regHeightCm, setRegHeightCm] = useState('176');
   const [regWeightKg, setRegWeightKg] = useState('70');
   const [otpSent, setOtpSent] = useState(false);
@@ -220,6 +221,7 @@ export default function LoginView({
   const cbtInviteCodeRef = useRef(null);
   const shakeTimerRef = useRef(null);
   const brandLogoRef = useRef(null);
+  const [logoWaveLink] = useState(createLogoWaveLink);
   const authRootRef = useRef(null);
   const uiAlphaRef = useRef(0.5);
 
@@ -469,14 +471,17 @@ export default function LoginView({
   };
 
   const handleSelectSignupGender = (nextGender) => {
-    const g = nextGender === 'female' ? 'female' : 'male';
-    setRegGender(g);
-    setRegHeightCm((prev) =>
-      prev === '176' || prev === '164' || !prev ? (g === 'female' ? '164' : '176') : prev
-    );
-    setRegWeightKg((prev) =>
-      prev === '70' || prev === '52' || !prev ? (g === 'female' ? '52' : '70') : prev
-    );
+    const g = nextGender === 'female' ? 'female' : nextGender === 'male' ? 'male' : null;
+    const resolved = regGender === g ? null : g;
+    setRegGender(resolved);
+    if (resolved) {
+      setRegHeightCm((prev) =>
+        prev === '176' || prev === '164' || !prev ? (resolved === 'female' ? '164' : '176') : prev
+      );
+      setRegWeightKg((prev) =>
+        prev === '70' || prev === '52' || !prev ? (resolved === 'female' ? '52' : '70') : prev
+      );
+    }
   };
 
   const executeLogin = async () => {
@@ -1186,7 +1191,7 @@ export default function LoginView({
           displayName: resolvedName,
           closetName:
             regClosetName.trim() || (isEn ? `${resolvedName}'s Closet` : `${resolvedName}의 옷장`),
-          gender: regGender,
+          ...(regGender ? { gender: regGender } : {}),
           heightCm: Number(regHeightCm) || undefined,
           weightKg: Number(regWeightKg) || undefined,
           ...(trimmedInviteCode ? { inviteCode: trimmedInviteCode } : {}),
@@ -1343,6 +1348,7 @@ export default function LoginView({
             paused={portalPhase === 'revealing'}
             motionVariant={loginMotionVariant}
             variantChangeOrigin={variantChangeOrigin}
+            waveLink={logoWaveLink}
           />
         </Suspense>
       )}
@@ -1429,10 +1435,13 @@ export default function LoginView({
           {/* Dual-Theme iNVTRY Logo — Centered in Intro, Glides Upward on Get Started */}
           <div className="atelier-hero">
             <h1 className="sr-only">{tr(lang, 'brandTitle')}</h1>
-            <BrandLogo
+            <StartLogo
               ref={brandLogoRef}
               effectiveTheme={effectiveTheme}
               alt={tr(lang, 'brandTitle')}
+              live={!isPortalExiting && backdropReady}
+              embed={isEmbedMode}
+              waveLink={logoWaveLink}
             />
           </div>
 
@@ -2125,10 +2134,19 @@ export default function LoginView({
                   </div>
                 )}
 
+                <span
+                  style={{
+                    fontSize: '12px',
+                    color: 'var(--atelier-ink-secondary)',
+                    marginBottom: '-6px',
+                  }}
+                >
+                  {isEn ? 'Gender (optional)' : '성별 (선택)'}
+                </span>
                 <div
                   className="atelier-segmented"
                   role="radiogroup"
-                  aria-label={isEn ? 'Select gender' : '성별 선택'}
+                  aria-label={isEn ? 'Select gender (optional)' : '성별 선택 (선택)'}
                 >
                   {[
                     { key: 'male', label: isEn ? 'Male' : '남성' },
