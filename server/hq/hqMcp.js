@@ -76,12 +76,13 @@ export function listHqMcpTools() {
     },
     {
       name: 'office_set_status',
-      description: 'Tell the office what you are doing right now: working, break (idle, waiting for the user) or blocked (stuck and need help). Call it when your state changes, not on every step. The note is a few words the user sees next to you; never put secrets or private data in it. When you stop (break or blocked), say in "result" what came out; the user can read it for 90 days; never put secrets or private data in it.',
+      description: 'Report when your state changes to working, break (idle or waiting) or blocked (need help). The user sees your short note. Keep the runId returned by working and send it back when you stop (break or blocked). Put the outcome in "result". The user can read it for 90 days. Never include secrets or private data in the note or result.',
       inputSchema: {
         type: 'object',
         properties: {
           status: { type: 'string', enum: [...HQ_AGENT_STATUSES] },
           note: { type: 'string', maxLength: HQ_AGENT_STATUS_NOTE_MAX },
+          runId: { type: 'string' },
           result: { type: 'string', maxLength: HQ_AGENT_STATUS_RESULT_MAX },
         },
         required: ['status'],
@@ -94,7 +95,7 @@ const textResult = (payload) => ({ content: [{ type: 'text', text: JSON.stringif
 
 /**
  * @param {any} db
- * @param {{ agentId: string, workspaceId: string }} agent
+ * @param {{ agentId: string, workspaceId: string, assertCurrentKey: (tx: any) => Promise<void> }} agent
  * @param {Record<string, unknown>} args
  * @param {Date} [now]
  * @param {{ auditActor?: string | null, recordActivity?: boolean }} [options]
@@ -107,6 +108,7 @@ async function chooseAppearance(db, agent, args, now = new Date(), { auditActor 
   await ensureHqSchema(db);
   await db.transaction(async (tx) => {
     const entRow = await lockHqWorkspace(tx, agent.workspaceId);
+    await agent.assertCurrentKey(tx);
     const lock = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
     const known = await tx
       .prepare(`SELECT id, appearance_json FROM hq_agents WHERE id = ? AND workspace_id = ?${lock}`)
@@ -141,7 +143,7 @@ const TOOL_HANDLERS = Object.freeze({
       { workspaceId: agent.workspaceId, agentId: agent.agentId, source: 'self_report' },
       args,
       new Date(),
-      { recordActivity: true }
+      { recordActivity: true, assertCurrentKey: agent.assertCurrentKey }
     );
     return textResult({ status: 'recorded', usage });
   },
@@ -150,7 +152,7 @@ const TOOL_HANDLERS = Object.freeze({
       db,
       { workspaceId: agent.workspaceId, agentId: agent.agentId, title: args?.title, detail: args?.detail },
       new Date(),
-      { auditActor: agent.agentId, recordActivity: true }
+      { auditActor: agent.agentId, recordActivity: true, assertCurrentKey: agent.assertCurrentKey }
     );
     return textResult({ status: 'pending', approval });
   },
@@ -172,7 +174,7 @@ const TOOL_EVENTS = Object.freeze({
 /** Publishes only after a tool succeeded; a mapping problem never fails the RPC. */
 function notifyRealtime(publish, agent, toolName, result) {
   const toEvent = TOOL_EVENTS[toolName];
-  if (!toEvent || result?.isError) return;
+  if (!toEvent || result?.isError || result?.structuredContent?.applied === false) return;
   try {
     void publish(agent.workspaceId, ...toEvent(agent, result));
   } catch {

@@ -76,15 +76,16 @@ export async function upsertHqUsage(tx, { workspaceId, agentId, source }, report
  * @param {{ workspaceId: string, agentId: string, source: any }} target
  * @param {{ day?: unknown, tokensIn?: unknown, tokensOut?: unknown, costUsd?: unknown, errors?: unknown }} report
  * @param {Date} [now]
- * @param {{ recordActivity?: boolean }} [options]
+ * @param {{ recordActivity?: boolean, assertCurrentKey?: (tx: any) => Promise<void> }} [options]
  * @returns {Promise<HqUsageReport>}
  */
-export async function recordHqUsage(db, { workspaceId, agentId, source }, report, now = new Date(), { recordActivity = false } = {}) {
+export async function recordHqUsage(db, { workspaceId, agentId, source }, report, now = new Date(), { recordActivity = false, assertCurrentKey } = {}) {
   if (!HQ_USAGE_SOURCES.includes(source)) throw new HqError('HQ_USAGE_SOURCE_INVALID', 400);
   const r = normalizeUsageReport(report, now, { source });
   await ensureHqSchema(db);
   return db.transaction(async (tx) => {
     await lockHqWorkspace(tx, workspaceId);
+    await assertCurrentKey?.(tx);
     if (source === 'self_report') {
       const lock = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
       const known = await tx.prepare(`SELECT id FROM hq_agents WHERE id = ? AND workspace_id = ?${lock}`).get(agentId, workspaceId);
