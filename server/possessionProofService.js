@@ -592,7 +592,13 @@ export async function verifyAndConsumePossessionProof(
   const row = await db
     .prepare('SELECT challenge_id, user_id, status, image_sha256 FROM capture_proof_challenges WHERE challenge_id = ?')
     .get(claims.challengeId);
-  if (!row || Number(row.user_id) !== Number(userId) || row.status !== 'verified') {
+  // The token must belong to the picture this session was verified with, not to another try of it.
+  if (
+    !row ||
+    Number(row.user_id) !== Number(userId) ||
+    row.status !== 'verified' ||
+    !timingSafeEquals(String(row.image_sha256 || ''), String(claims.imageSha256 || ''))
+  ) {
     return { ok: false, status: 409, code: 'POSSESSION_PROOF_REPLAYED', error: '이미 사용된 실물 인증 토큰입니다. 새로 촬영해 주세요.' };
   }
 
@@ -609,9 +615,9 @@ export async function verifyAndConsumePossessionProof(
   const consumedAt = new Date(nowMs).toISOString();
   const updateRes = await db
     .prepare(
-      "UPDATE capture_proof_challenges SET status = 'consumed', consumed_at = ? WHERE challenge_id = ? AND status = 'verified'"
+      "UPDATE capture_proof_challenges SET status = 'consumed', consumed_at = ? WHERE challenge_id = ? AND status = 'verified' AND image_sha256 = ?"
     )
-    .run(consumedAt, claims.challengeId);
+    .run(consumedAt, claims.challengeId, String(claims.imageSha256 || ''));
 
   if (Number(updateRes?.changes ?? 0) === 0) {
     return { ok: false, status: 409, code: 'POSSESSION_PROOF_REPLAYED', error: '이미 사용된 실물 인증 토큰입니다.' };

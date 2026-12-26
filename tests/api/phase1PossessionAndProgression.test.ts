@@ -805,6 +805,67 @@ describe('[UPM-CLOSET-07] [UPM-CLOSET-08] Phase 1 API Integration: Proof of Phys
       assert.equal(attempt25.status, 200);
       const attempt26 = await sendVerify(limitChallenge.challengeId);
       assert.equal(attempt26.status, 429);
+
+      // Failed checks give the try back, yet calls that may reach the paid model stay limited.
+      const caller = await registerUser('decision9-calls@example.com', 'Decision Nine Calls');
+      await grantAiConsent(caller.token);
+      const callerChallenge = await proofMod.issueCaptureChallenge(db, {
+        userId: caller.id,
+        purpose: 'closet_register',
+      });
+      const sendAsCaller = () =>
+        fetch(`${d9BaseUrl}/api/capture-proof/verify`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${caller.token}` },
+          body: JSON.stringify({
+            challengeId: callerChallenge.challengeId,
+            frameADataUrl: LIVE_FRAME_A,
+            frameBDataUrl: LIVE_FRAME_B,
+            cameraMeta: { deviceLabel: 'Rear Camera', liveStream: true },
+            motionDelta: 0.35,
+          }),
+        });
+      let calls = 0;
+      let bothRunning: () => void = () => {};
+      let letGo: () => void = () => {};
+      const running = new Promise<void>((resolve) => {
+        bothRunning = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        letGo = resolve;
+      });
+      activeChecker = async () => {
+        calls += 1;
+        if (calls === 2) bothRunning();
+        await gate;
+        return { unavailable: true };
+      };
+      const firstTwo = [sendAsCaller(), sendAsCaller()];
+      await running;
+      assert.equal((await sendAsCaller()).status, 429);
+      assert.equal(calls, 2);
+      letGo();
+      for (const res of await Promise.all(firstTwo)) assert.equal(res.status, 503);
+      for (let i = calls; i < 40; i += 1) assert.equal((await sendAsCaller()).status, 503);
+      const overLimit = await sendAsCaller();
+      assert.equal(overLimit.status, 429);
+      assert.ok(Number(((await overLimit.json()) as { retryAfterSec?: number }).retryAfterSec) > 0);
+      assert.equal(calls, 40);
+
+      // A token counts only for the picture its session was verified with.
+      const okToken = String(okBody.captureProofToken);
+      await db
+        .prepare('UPDATE capture_proof_challenges SET image_sha256 = ? WHERE challenge_id = ?')
+        .run('0'.repeat(64), sess.challengeId);
+      for (const consume of [false, true]) {
+        const swapped = await proofMod.verifyAndConsumePossessionProof(db, {
+          token: okToken,
+          userId: user.id,
+          consume,
+        });
+        assert.equal(swapped.ok, false);
+        assert.equal(swapped.status, 409);
+      }
     } finally {
       console.warn = origWarn;
       await new Promise<void>((resolve) => d9Server.close(() => resolve()));

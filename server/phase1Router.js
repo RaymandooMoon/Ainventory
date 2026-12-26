@@ -112,6 +112,12 @@ export function registerPhase1Routes(
     return { allowed: true, retryAfterSec: 0, entry: existing };
   };
 
+  // A check that failed gives the member's try back, but every call that may reach the paid model
+  // counts here, and at most two of a member's calls run at once.
+  const CHECK_CALL_MAX = 40;
+  const CHECK_CALLS_AT_ONCE = 2;
+  const checkCallsInFlight = new Map();
+
   // 1. Issue ephemeral live-camera capture challenge (120s TTL)
   router.post(
     '/capture-proof/sessions',
@@ -171,6 +177,7 @@ export function registerPhase1Routes(
       const { challengeId, frameADataUrl, frameBDataUrl, cameraMeta, motionDelta, motionTelemetry } =
         req.body || {};
       let consentMissingDuringCheck = false;
+      let checkCallsRetryAfterSec = 0;
       const consentedAntiSpoofChecker =
         typeof antiSpoofChecker === 'function'
           ? async (input) => {
@@ -184,15 +191,34 @@ export function registerPhase1Routes(
                   aiSkippedReason: AI_CONSENT_REQUIRED_CODE,
                 };
               }
-              const verdict = await antiSpoofChecker({
-                ...input,
-                db,
-                userId: req.user?.id,
-              });
-              if (verdict?.aiSkippedReason === AI_CONSENT_REQUIRED_CODE) {
-                consentMissingDuringCheck = true;
+              const callKey = `phase1:capture_check_call:${req.user?.id}`;
+              const inFlight = checkCallsInFlight.get(callKey) || 0;
+              const callLimit =
+                inFlight >= CHECK_CALLS_AT_ONCE
+                  ? { allowed: false, retryAfterSec: 5 }
+                  : typeof checkRateLimit === 'function'
+                    ? checkRateLimit(callKey, CHECK_CALL_MAX)
+                    : null;
+              if (callLimit?.allowed === false) {
+                checkCallsRetryAfterSec = Math.max(1, Number(callLimit.retryAfterSec) || 60);
+                return { unavailable: true };
               }
-              return verdict;
+              checkCallsInFlight.set(callKey, inFlight + 1);
+              try {
+                const verdict = await antiSpoofChecker({
+                  ...input,
+                  db,
+                  userId: req.user?.id,
+                });
+                if (verdict?.aiSkippedReason === AI_CONSENT_REQUIRED_CODE) {
+                  consentMissingDuringCheck = true;
+                }
+                return verdict;
+              } finally {
+                const left = (checkCallsInFlight.get(callKey) || 1) - 1;
+                if (left > 0) checkCallsInFlight.set(callKey, left);
+                else checkCallsInFlight.delete(callKey);
+              }
             }
           : null;
       let outcome;
@@ -213,15 +239,18 @@ export function registerPhase1Routes(
       }
       if (consentMissingDuringCheck || outcome.code === AI_CONSENT_REQUIRED_CODE) {
         releaseSlot();
-        // Revert a challenge marked verified before the swallowed mid-check withdrawal signal.
-        await db
-          .prepare(
-            "UPDATE capture_proof_challenges SET status = 'issued', image_sha256 = NULL, liveness_score = NULL WHERE challenge_id = ? AND user_id = ? AND status = 'verified'"
-          )
-          .run(String(challengeId || '').trim(), req.user.id)
-          .catch(() => {});
         res.setHeader('Cache-Control', 'no-store');
         return res.status(AI_CONSENT_REQUIRED_STATUS).json(buildAiConsentRequiredBody());
+      }
+      if (checkCallsRetryAfterSec > 0) {
+        releaseSlot();
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(429).json({
+          ok: false,
+          code: 'RATE_LIMITED',
+          retryAfterSec: checkCallsRetryAfterSec,
+          error: `요청이 너무 많습니다. ${checkCallsRetryAfterSec}초 후 다시 시도해 주세요.`,
+        });
       }
       if (outcome.code === CAPTURE_CHECK_UNAVAILABLE_CODE) {
         releaseSlot();
