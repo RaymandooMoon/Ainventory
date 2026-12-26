@@ -29,3 +29,41 @@ it('draws no snowman of its own beside the pictures', () => {
   assert.doesNotMatch(scene, /Snowman \(2D fallback, same character/);
   assert.match(scene, /drawSnowman\(g, manOpacity \* shown\)/);
 });
+
+it('asks again for a picture that failed and lets the other theme stand in', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const asked: string[] = [];
+  let fail = false;
+  class FakeImage {
+    src = '';
+    decode() {
+      asked.push(this.src.split('/').at(-1)!);
+      return fail ? Promise.reject(new Error('offline')) : Promise.resolve();
+    }
+  }
+  const globals = { Image: FakeImage, window: globalThis };
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    t.after(() => Reflect.deleteProperty(globalThis, key));
+  }
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const { createSnowmanStills } = await import('../../src/site/snow/snowmanStills.ts');
+  const stills = createSnowmanStills();
+  let ready = 0;
+  stills.onReady = () => { ready++; };
+  assert.equal(stills.get('dark', 'adult'), null);
+  await settle();
+  const dark = stills.get('dark', 'adult');
+  assert.ok(dark);
+  fail = true;
+  assert.equal(stills.get('light', 'adult'), dark);
+  await settle();
+  assert.equal(stills.get('light', 'adult'), dark);
+  assert.equal(asked.length, 2);
+  fail = false;
+  t.mock.timers.tick(1000);
+  await settle();
+  assert.equal(asked.at(-1), 'snowman-light.webp');
+  assert.notEqual(stills.get('light', 'adult'), dark);
+  assert.equal(ready, 2);
+});

@@ -29,10 +29,7 @@ export default function HeroIrMenu({
   const firstLink = useRef<HTMLAnchorElement>(null);
   const openedAt = useRef(0);
   /** The second half of a double press lands on a choice that just slid under the pointer. */
-  const pick = (event: MouseEvent<HTMLAnchorElement>, openTarget: (href: string) => void) => {
-    if (performance.now() - openedAt.current < 350) event.preventDefault();
-    else runLinkWithMarbleStrike(event, openTarget);
-  };
+  const isDoublePress = (event: MouseEvent) => event.detail > 0 && performance.now() - openedAt.current < 350;
 
   useLayoutEffect(() => {
     if (open) firstLink.current?.focus({ preventScroll: true });
@@ -87,7 +84,10 @@ export default function HeroIrMenu({
               ref={firstLink}
               href={`/overview/?lang=${lang}&theme=${theme}`}
               data-testid="site-hero-overview-link"
-              onClick={(e) => pick(e, (href) => window.location.assign(href))}
+              onClick={(e) => {
+                if (isDoublePress(e)) e.preventDefault();
+                else runLinkWithMarbleStrike(e, (href) => window.location.assign(href));
+              }}
             >
               {hero.irPublic}
             </a>
@@ -97,12 +97,10 @@ export default function HeroIrMenu({
               target="_blank"
               rel="noopener noreferrer"
               data-testid="site-hero-ir-deck"
-              onClick={(e) =>
-                pick(e, (href) => {
-                  // With noopener a successful open can also return null.
-                  window.open(href, '_blank', 'noopener,noreferrer');
-                })
-              }
+              // The link opens its tab itself: after the marble's roll a browser may refuse one.
+              onClick={(e) => {
+                if (isDoublePress(e)) e.preventDefault();
+              }}
             >
               {hero.irPrivate}
             </a>

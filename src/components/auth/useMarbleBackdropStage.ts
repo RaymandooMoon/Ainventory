@@ -1016,6 +1016,7 @@ export function useMarbleBackdropStage(
 
     // Website-only bottom floor rail physical containment (never runs when floorRailSelector is unset)
     let observedFloorEl: HTMLElement | null = null;
+    let observedTextEl: HTMLElement | null = null;
     let resizeObserver: ResizeObserver | null = null;
 
     const syncFloorBounds = () => {
@@ -1043,9 +1044,17 @@ export function useMarbleBackdropStage(
         stageRect.height,
         floorRect.top
       );
-      const restBelow = restBelowSelector
-        ? rootEl?.querySelector<HTMLElement>(restBelowSelector)?.getBoundingClientRect()
-        : undefined;
+      const restBelowEl = restBelowSelector
+        ? rootEl?.querySelector<HTMLElement>(restBelowSelector) ?? null
+        : null;
+      // The whole text block: fonts, a language switch or a wrapped line move its last line.
+      const textEl = restBelowEl?.parentElement?.parentElement ?? null;
+      if (resizeObserver && textEl !== observedTextEl) {
+        if (observedTextEl) resizeObserver.unobserve(observedTextEl);
+        if (textEl) resizeObserver.observe(textEl);
+        observedTextEl = textEl;
+      }
+      const restBelow = restBelowEl?.getBoundingClientRect();
       controller.setPlayBounds?.({
         bottomInsetWorld,
         ...(restBelow?.height

@@ -20,32 +20,38 @@ const URLS: Record<SnowTheme, Record<StillKind, string>> = {
 };
 
 export interface SnowmanStills {
-  /** The picture once it can be drawn; asks for it and answers null until then. */
+  /**
+   * The picture once it can be drawn. Asks for it when it is missing; until it
+   * arrives the one of the other theme stands in, or null.
+   */
   get(theme: SnowTheme, kind: StillKind): HTMLImageElement | null;
   /** Called whenever a picture becomes ready. */
   onReady: (() => void) | null;
 }
 
+/** Waits before asking again for a picture that failed. */
+const RETRY_MS = [1000, 3000, 8000, 20000, 60000];
+
 export function createSnowmanStills(): SnowmanStills {
-  const images = new Map<string, { img: HTMLImageElement; ready: boolean }>();
+  const images = new Map<string, HTMLImageElement | null>();
+  function load(url: string, attempt = 0) {
+    images.set(url, null);
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+    img.decode().then(() => {
+      images.set(url, img);
+      stills.onReady?.();
+    }, () => {
+      if (attempt < RETRY_MS.length) window.setTimeout(() => load(url, attempt + 1), RETRY_MS[attempt]);
+    });
+  }
   const stills: SnowmanStills = {
     onReady: null,
     get(theme, kind) {
       const url = URLS[theme][kind];
-      let entry = images.get(url);
-      if (!entry) {
-        const img = new Image();
-        const added = { img, ready: false };
-        entry = added;
-        images.set(url, added);
-        img.decoding = 'async';
-        img.src = url;
-        img.decode().then(() => {
-          added.ready = true;
-          stills.onReady?.();
-        }, () => { /* A missing picture leaves the place empty until the 3D snowman comes. */ });
-      }
-      return entry.ready ? entry.img : null;
+      if (!images.has(url)) load(url);
+      return images.get(url) ?? images.get(URLS[theme === 'dark' ? 'light' : 'dark'][kind]) ?? null;
     },
   };
   return stills;
