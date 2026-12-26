@@ -50,6 +50,7 @@ import { guardUserPermission } from '../utils/accessControl.ts';
 import {
   formatCareSummaryTokens,
   resolveGarmentCareProfile,
+  selectCareWashMethod,
 } from '../utils/garmentCareEngine.ts';
 import {
   localizeApiMessage,
@@ -2244,7 +2245,7 @@ function ItemDetailContent({
             <div className="text-xs font-medium text-neutral-800 dark:text-neutral-200 tabular-nums">
               {[
                 ...formatCareSummaryTokens(careProfile, lang),
-                ...(!careProfile.tumbleDry
+                ...(!careProfile.tumbleDry && !careProfile.rawLabelText?.tumbleDry
                   ? [tx(lang, '건조기: 확인 안 됨', 'Dryer: Not checked')]
                   : []),
               ].join(' · ') || tx(lang, '세탁 정보 확인 전', 'Care info not set')}
@@ -2261,13 +2262,7 @@ function ItemDetailContent({
                     aria-checked={active}
                     disabled={isCareLocked}
                     onClick={() => {
-                      updateCareProfile((prev) => ({
-                        washMethod: opt.key,
-                        waterTempC:
-                          opt.key === 'dry_clean_only' || opt.key === 'spot_clean'
-                            ? 0
-                            : prev.waterTempC || 30,
-                      }));
+                      updateCareProfile((prev) => selectCareWashMethod(prev, opt.key));
                     }}
                     className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
                       active

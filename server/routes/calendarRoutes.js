@@ -571,6 +571,7 @@ export function registerCalendarRoutes(router, deps) {
     '/calendar',
     requireStrictUserAuth,
     requirePermission('calendar:write'),
+    requirePermission('closet:read_own'),
     createIdempotencyMiddleware(db, 'POST /calendar', {
       checkReplayAccess: checkCalendarCreateReplayAccess,
     }),
@@ -923,6 +924,7 @@ export function registerCalendarRoutes(router, deps) {
     '/calendar/:id',
     requireStrictUserAuth,
     requirePermission('calendar:write'),
+    requirePermission('closet:read_own'),
     async (req, res) => {
     const id = Number(req.params.id);
     const preCheck = await db.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);

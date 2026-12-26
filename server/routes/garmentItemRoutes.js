@@ -135,6 +135,7 @@ export function registerGarmentItemRoutes(router, deps) {
     '/garments/:id',
     requireStrictUserAuth,
     requirePermission('closet:write'),
+    requirePermission('closet:read_own'),
     async (req, res) => {
     const id = parseGarmentId(req.params.id);
     if (!id) return sendInvalidGarmentId(res);
@@ -586,6 +587,7 @@ export function registerGarmentItemRoutes(router, deps) {
     '/garments/:id/wear',
     requireStrictUserAuth,
     requirePermission('closet:write'),
+    requirePermission('closet:read_own'),
     requireValidGarmentId,
     createIdempotencyMiddleware(db, (req) => `POST /garments/${req.params.id}/wear`, {
       checkReplayAccess: checkGarmentWearReplayAccess,

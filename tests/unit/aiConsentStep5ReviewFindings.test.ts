@@ -10,7 +10,7 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-ai-consent-ste
 const TEST_ENC_KEY = crypto.randomBytes(32).toString('hex');
 const TEST_ENV = {
   NODE_ENV: 'development',
-  GEMINI_API_KEY: 'fake-step5-gemini-key',
+  GEMINI_API_KEY: 'YOUR_STEP5_KEY',
   AI_CREDENTIAL_ENCRYPTION_KEY: TEST_ENC_KEY,
 };
 
@@ -54,11 +54,19 @@ after(() => {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 });
 
+// A member who may read their closets; the live check reads this from the database.
+const MEMBER_READ_SQL = `
+  CREATE TABLE IF NOT EXISTS role_permissions (role_code TEXT NOT NULL, permission_code TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS user_permission_overrides (user_id INTEGER, permission_code TEXT, effect TEXT);
+  INSERT INTO role_permissions VALUES ('member', 'closet:read_own');
+`;
+
 async function freshDb(name: string) {
   const { db, closeAndFlush } = await createDatabaseAdapter({
     dbPath: path.join(tmpRoot, `${name}.db`),
   });
   closers.push(closeAndFlush);
+  await db.exec(MEMBER_READ_SQL);
   await db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY,
@@ -251,7 +259,7 @@ describe('STEP 5 — feedback triage scripts respect report.aiProcessingConsent'
     const result = await runTriageBatch({
       fixturePath,
       dryRun: false,
-      geminiApiKey: 'fake-triage-key',
+      geminiApiKey: 'YOUR_TRIAGE_KEY',
       apiBaseUrl: 'https://example.test',
       batchApiToken: 'tok',
       githubToken: '',
@@ -285,7 +293,7 @@ describe('STEP 5 — feedback triage scripts respect report.aiProcessingConsent'
         approvalStatus: 'approved',
         aiProcessingConsent: false,
       },
-      geminiApiKey: 'fake-dev-key',
+      geminiApiKey: 'YOUR_DEV_KEY',
       apiBaseUrl: 'https://example.test',
       batchApiToken: 'tok',
       fetchImpl: fetchImpl as typeof fetch,
@@ -651,7 +659,7 @@ describe('STEP CO6 — per-call live checks, history stripping, OpenRouter isola
 
     const result = await runTriageBatch({
       dryRun: false,
-      geminiApiKey: 'fake-key',
+      geminiApiKey: 'YOUR_KEY',
       apiBaseUrl: 'https://example.test',
       batchApiToken: 'tok',
       githubToken: 'gh-tok',
@@ -672,7 +680,7 @@ describe('STEP CO6 — per-call live checks, history stripping, OpenRouter isola
     let geminiCalls = 0;
     const out = await classifyFeedbackWithGemini(
       { id: 309, message: 'RETRY_TEST_REPORT', route: '/closet' },
-      'fake-key',
+      'YOUR_KEY',
       {
         confirmAiConsent: async () => consent,
         fetchImpl: (async () => {
@@ -728,7 +736,7 @@ describe('STEP CO6 — per-call live checks, history stripping, OpenRouter isola
         approvalStatus: 'approved',
         aiProcessingConsent: true,
       },
-      geminiApiKey: 'fake-dev-key',
+      geminiApiKey: 'YOUR_DEV_KEY',
       apiBaseUrl: 'https://example.test',
       batchApiToken: 'tok',
       fetchImpl: fetchImpl as typeof fetch,
