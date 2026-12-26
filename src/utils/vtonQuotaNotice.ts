@@ -1,0 +1,82 @@
+import { tx } from './i18n.ts';
+
+export interface VtonQuotaNoticeFields {
+  readonly quotaCharged?: unknown;
+  readonly quotaRefunded?: unknown;
+  readonly quotaRefundSkippedReason?: unknown;
+}
+
+export interface VtonQuotaNoticePayload extends VtonQuotaNoticeFields {
+  readonly data?: VtonQuotaNoticeFields | null;
+}
+
+const DAILY_REFUND_LIMIT_EXCEEDED_REASON = 'daily_refund_limit_exceeded';
+
+function extractQuotaNoticeFields(payload: unknown): {
+  quotaRefunded: boolean;
+  quotaRefundSkippedReason: string | null;
+} | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const direct = payload as VtonQuotaNoticePayload;
+  const source =
+    typeof direct.quotaRefunded === 'boolean' || direct.quotaCharged === false
+      ? direct
+      : direct.data &&
+          typeof direct.data === 'object' &&
+          (typeof direct.data.quotaRefunded === 'boolean' ||
+            direct.data.quotaCharged === false)
+        ? direct.data
+        : null;
+  if (!source || source.quotaCharged === false || typeof source.quotaRefunded !== 'boolean') {
+    return null;
+  }
+  const skippedReason =
+    typeof source.quotaRefundSkippedReason === 'string' &&
+    source.quotaRefundSkippedReason.trim()
+      ? source.quotaRefundSkippedReason.trim()
+      : null;
+  return {
+    quotaRefunded: source.quotaRefunded,
+    quotaRefundSkippedReason: skippedReason,
+  };
+}
+
+/**
+ * Picks boolean `quotaRefunded` and optional `quotaRefundSkippedReason` from a
+ * server response or `ApiError`-like object without adding undefined properties.
+ */
+export function extractVtonQuotaFields(
+  payload: unknown
+): { quotaRefunded?: boolean; quotaRefundSkippedReason?: string } {
+  const fields = extractQuotaNoticeFields(payload);
+  if (!fields) return {};
+  return fields.quotaRefundSkippedReason
+    ? {
+        quotaRefunded: fields.quotaRefunded,
+        quotaRefundSkippedReason: fields.quotaRefundSkippedReason,
+      }
+    : { quotaRefunded: fields.quotaRefunded };
+}
+
+/**
+ * Builds a short notice explaining whether a failed fitting try counted against
+ * the member's quota. Returns '' when `quotaRefunded` is absent.
+ */
+export function vtonQuotaNotice(
+  payload: unknown,
+  lang: string | null | undefined = 'ko'
+): string {
+  const fields = extractQuotaNoticeFields(payload);
+  if (!fields) return '';
+  if (fields.quotaRefunded) {
+    return tx(lang, '이번 시도는 횟수에서 빼지 않았어요.', 'This try was not counted.');
+  }
+  if (fields.quotaRefundSkippedReason === DAILY_REFUND_LIMIT_EXCEEDED_REASON) {
+    return tx(
+      lang,
+      '오늘 돌려드릴 수 있는 횟수를 다 써서 이번 시도는 횟수에 포함됐어요.',
+      'The daily limit for returned tries is used up, so this try was counted.'
+    );
+  }
+  return tx(lang, '이번 시도는 횟수에 포함됐어요.', 'This try was counted.');
+}

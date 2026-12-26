@@ -29,6 +29,8 @@ import { pushBackHandler, triggerHaptic } from '../../utils/nativeBridge.ts';
 import GarmentObject25D from '../GarmentObject25D.jsx';
 import { StackedGarmentPreview } from './CalendarLookbookGrid.jsx';
 import {
+  ALL_INACTIVE_OUTFIT_EN,
+  ALL_INACTIVE_OUTFIT_KO,
   buildCalendarDrawerInitialState,
   buildCalendarGarmentMap,
   buildCalendarPickerGarments,
@@ -281,20 +283,30 @@ function SlideOverDrawerSession({
   const handleChooseOutfit = (outfit) => {
     triggerHaptic('selection');
     setSelectedOutfitId(String(outfit.id));
-    const { ownedIds } = splitOutfitWishlistItemIds(outfit, resolvedGarmentMap);
+    const { ownedIds } = splitOutfitWishlistItemIds(outfit, resolvedGarmentMap, {
+      keepInactive: Boolean(activeEntry),
+    });
     setSelectedItemIds(ownedIds);
     setSelectionChanged(true);
     setOutfitChanged(true);
     setIsStudioLookPreselection(false);
   };
 
-  const selectedOutfitWishlistInfo = useMemo(() => {
-    if (!selectedOutfitId) return { ownedCount: 0, wishlistCount: 0 };
+  const selectedOutfitSplitInfo = useMemo(() => {
+    if (!selectedOutfitId) return { ownedCount: 0, wishlistCount: 0, inactiveCount: 0 };
     const matched = outfits.find((o) => String(o.id) === String(selectedOutfitId));
-    if (!matched) return { ownedCount: 0, wishlistCount: 0 };
-    const { ownedIds, wishlistIds } = splitOutfitWishlistItemIds(matched, resolvedGarmentMap);
-    return { ownedCount: ownedIds.length, wishlistCount: wishlistIds.length };
-  }, [outfits, resolvedGarmentMap, selectedOutfitId]);
+    if (!matched) return { ownedCount: 0, wishlistCount: 0, inactiveCount: 0 };
+    const { ownedIds, wishlistIds, inactiveIds } = splitOutfitWishlistItemIds(
+      matched,
+      resolvedGarmentMap,
+      { keepInactive: Boolean(activeEntry) }
+    );
+    return {
+      ownedCount: ownedIds.length,
+      wishlistCount: wishlistIds.length,
+      inactiveCount: inactiveIds.length,
+    };
+  }, [activeEntry, outfits, resolvedGarmentMap, selectedOutfitId]);
 
   const handleToggleGarmentPiece = (garmentId) => {
     triggerHaptic('selection');
@@ -333,6 +345,14 @@ function SlideOverDrawerSession({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (
+      !activeEntry &&
+      selectedOutfitId &&
+      selectedItemIds.length === 0 &&
+      selectedOutfitSplitInfo.inactiveCount > 0
+    ) {
+      return;
+    }
     const chosenPreset = WEATHER_PRESETS.find((w) => w.key === weatherKey);
     const weatherSummary = chosenPreset ? (lang === 'en' ? chosenPreset.en : chosenPreset.ko) : '';
     const parsedTemp =
@@ -500,18 +520,39 @@ function SlideOverDrawerSession({
               {tx(lang, '코디 화면에 입혀 둔 옷이에요', 'From the look shown in Outfits')}
             </span>
           )}
-          {selectedOutfitWishlistInfo.wishlistCount > 0 && (
+          {selectedOutfitSplitInfo.wishlistCount > 0 && (
             <span className="cal-ed-future-hint" data-calendar-wishlist-excluded-hint="true">
-              {selectedOutfitWishlistInfo.ownedCount > 0
+              {selectedOutfitSplitInfo.ownedCount > 0
                 ? tx(
                     lang,
-                    `위시리스트 옷 ${selectedOutfitWishlistInfo.wishlistCount}벌은 캘린더 기록에서 제외했어요.`,
-                    `Excluded ${selectedOutfitWishlistInfo.wishlistCount} wishlist item(s) from the calendar entry.`
+                    `위시리스트 옷 ${selectedOutfitSplitInfo.wishlistCount}벌은 캘린더 기록에서 제외했어요.`,
+                    `Excluded ${selectedOutfitSplitInfo.wishlistCount} wishlist item(s) from the calendar entry.`
                   )
                 : tx(
                     lang,
                     '위시리스트 옷만 있는 코디는 캘린더에 기록할 수 없어요.',
                     "Outfits with only wishlist items can't be logged on your wear calendar."
+                  )}
+            </span>
+          )}
+          {selectedOutfitSplitInfo.inactiveCount > 0 && (
+            <span
+              className="cal-ed-future-hint"
+              role={
+                selectedOutfitSplitInfo.ownedCount === 0 &&
+                selectedOutfitSplitInfo.wishlistCount === 0
+                  ? 'alert'
+                  : undefined
+              }
+              data-calendar-inactive-excluded-hint="true"
+            >
+              {selectedOutfitSplitInfo.ownedCount === 0 &&
+              selectedOutfitSplitInfo.wishlistCount === 0
+                ? tx(lang, ALL_INACTIVE_OUTFIT_KO, ALL_INACTIVE_OUTFIT_EN)
+                : tx(
+                    lang,
+                    `기부하거나 정리한 옷 ${selectedOutfitSplitInfo.inactiveCount}벌은 빼고 저장해요.`,
+                    `${selectedOutfitSplitInfo.inactiveCount} ${selectedOutfitSplitInfo.inactiveCount === 1 ? 'item' : 'items'} you donated, sold or archived will be left out.`
                   )}
             </span>
           )}

@@ -1,7 +1,7 @@
 /**
  * Closet item count. With any filter on, it shows how many match out of the total
  * ("12 / 270 ITEMS") so a filtered grid never reads as the whole wardrobe, and gives
- * screen readers a sentence ("전체 270개 중 12개").
+ * screen readers a sentence ("전체 270벌 중 12벌").
  */
 export interface WardrobeFilterState {
   category: string;
@@ -26,10 +26,10 @@ export function wardrobeCountLabel(
   isEn: boolean
 ): { text: string; spoken: string } {
   if (!isWardrobeFilterActive(filters)) {
-    return { text: `${total} ITEMS`, spoken: isEn ? `${total} items` : `전체 ${total}개` };
+    return { text: `${total} ITEMS`, spoken: isEn ? `${total} items` : `전체 ${total}벌` };
   }
   return {
     text: `${matching} / ${total} ITEMS`,
-    spoken: isEn ? `${matching} of ${total} items` : `전체 ${total}개 중 ${matching}개`,
+    spoken: isEn ? `${matching} of ${total} items` : `전체 ${total}벌 중 ${matching}벌`,
   };
 }
