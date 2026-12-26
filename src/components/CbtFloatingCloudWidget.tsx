@@ -293,7 +293,7 @@ function findCrowdedStagePosition(
   return (
     findSpotBesideEdgeControls(minX, maxX, maxY, bounds, obstacles, MAX_EDGE_STEP_ASIDE_PX) ??
     findSpotBesideEdgeControls(minX, maxX, maxY, bounds, obstacles, bounds.viewportWidth) ??
-    findSpotBesideEdgeControls(minX, maxX, lowestY, wholeScreen, obstacles.filter((o) => o.keepClear), 0)
+    findSpotBesideEdgeControls(minX, maxX, lowestY, wholeScreen, obstacles.filter((o) => o.keepClear), bounds.viewportWidth)
   );
 }
 
