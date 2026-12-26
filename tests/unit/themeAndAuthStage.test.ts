@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import {
-  isSampleDemoRequest,
-  resolveInitialAuthStage,
-  resolveSampleEntryTab,
-} from '../../src/utils/authStage.ts';
+import { isSampleDemoRequest, resolveInitialAuthStage } from '../../src/utils/authStage.ts';
 import { getThemePreference, resolveEffectiveTheme } from '../../src/utils/nativeBridge.ts';
 import {
   computeCircleRevealRadius,
@@ -79,22 +75,6 @@ describe('Default system theme preference, circular ripple origin & Boro intro a
     assert.equal(isSampleDemoRequest('?lang=en&try=sample'), true);
     assert.equal(isSampleDemoRequest('?try=onboarding'), false);
     assert.equal(isSampleDemoRequest(''), false);
-  });
-
-  it('keeps the route tab only when entered via ?try=sample and defaults otherwise to outfits', () => {
-    assert.equal(resolveSampleEntryTab('/stats', true), 'stats');
-    assert.equal(resolveSampleEntryTab('/app/stats', true), 'stats');
-    assert.equal(resolveSampleEntryTab('/closet', true), 'closet');
-    assert.equal(resolveSampleEntryTab('/app/closet', true), 'closet');
-    assert.equal(resolveSampleEntryTab('/calendar', true), 'calendar');
-    assert.equal(resolveSampleEntryTab('/app/calendar', true), 'calendar');
-    assert.equal(resolveSampleEntryTab('/outfits', true), 'outfits');
-    assert.equal(resolveSampleEntryTab('/app/outfits', true), 'outfits');
-    assert.equal(resolveSampleEntryTab('/app/admin', true), 'outfits');
-    assert.equal(resolveSampleEntryTab('/app/unknown', true), 'outfits');
-    assert.equal(resolveSampleEntryTab('/app/stats', false), 'outfits');
-    assert.equal(resolveSampleEntryTab('/stats', false), 'outfits');
-    assert.equal(resolveSampleEntryTab('/app/closet', false), 'outfits');
   });
 
   it('opens LoginView in intro stage by default and respects stage=auth or autostart=1', () => {

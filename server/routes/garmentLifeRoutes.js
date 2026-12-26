@@ -66,6 +66,8 @@ export function registerGarmentLifeRoutes(router, deps) {
       getLastWashedDate: getGarmentLastWashedDate,
     });
     if (snapshot.ok === false) {
+      // A member whose right to read was taken away gets that answer for every number, also a missing one.
+      resolveAuthorizedClosets(req, '', { mode: 'read' });
       return res.status(snapshot.status).json({ error: snapshot.error });
     }
 

@@ -575,12 +575,8 @@ export default function LoginView({
     };
   }, [isEmbedMode]);
 
-  const handleEnterSampleDemo = async (options) => {
+  const handleEnterSampleDemo = async () => {
     if (loading) return;
-    const fromSampleLink = options?.fromSampleLink === true;
-    const samplePath =
-      fromSampleLink && typeof window !== 'undefined' ? window.location.pathname : '/';
-    const sampleLinkOptions = fromSampleLink ? { fromSampleLink: true, samplePath } : undefined;
     setError('');
     setFieldErrors({});
     setLoadingAction('sample');
@@ -609,36 +605,34 @@ export default function LoginView({
       if (data && typeof data === 'object' && data.token && data.user) {
         setStoredToken(String(data.token));
         capturePendingLogoFlight(brandLogoRef.current);
-        onLoginSuccess(data.user, sampleLinkOptions);
+        onLoginSuccess(data.user);
         return;
       }
 
       if (isEmbedMode) {
         setStoredToken(null);
         setSampleDemoMode(true);
-        onLoginSuccess(EMBED_SITE_DEMO_FALLBACK_USER, sampleLinkOptions);
+        onLoginSuccess(EMBED_SITE_DEMO_FALLBACK_USER);
         return;
       }
       capturePendingLogoFlight(brandLogoRef.current);
-      onEnterSampleDemo?.(sampleLinkOptions);
+      onEnterSampleDemo?.();
     } catch {
       if (deadlineId) window.clearTimeout(deadlineId);
       if (isEmbedMode) {
         setStoredToken(null);
         setSampleDemoMode(true);
-        onLoginSuccess(EMBED_SITE_DEMO_FALLBACK_USER, sampleLinkOptions);
+        onLoginSuccess(EMBED_SITE_DEMO_FALLBACK_USER);
         return;
       }
       capturePendingLogoFlight(brandLogoRef.current);
-      onEnterSampleDemo?.(sampleLinkOptions);
+      onEnterSampleDemo?.();
     } finally {
       setLoadingAction(null);
     }
   };
 
-  const enterInitialSampleDemo = useEffectEvent(() =>
-    handleEnterSampleDemo({ fromSampleLink: true })
-  );
+  const enterInitialSampleDemo = useEffectEvent(handleEnterSampleDemo);
   useEffect(() => {
     if (!isSampleDemoRequest(window.location.search)) return undefined;
     const timer = window.setTimeout(() => {
