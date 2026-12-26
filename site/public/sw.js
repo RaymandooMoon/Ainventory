@@ -295,33 +295,125 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
-self.addEventListener('push', (event) => {
-  let payload = {
-    title: 'iNVTRY 오늘의 코디 알림',
-    body: '오늘 날씨에 맞는 추천 코디를 확인해 보세요.',
-    url: '/app#outfits',
-    tag: 'ainventory-push',
-  };
+const PUSH_STATE_CACHE_NAME = 'ainvtry-push-state-v1';
+const PUSH_SIGNED_OUT_CACHE_KEY = '/__ainvtry_push_signed_out__';
+const PUSH_STATE_IDB_NAME = 'ainvtry_push_state_v1';
+const PUSH_STATE_IDB_STORE = 'state';
+const PUSH_STATE_IDB_KEY = 'signed_out';
+
+async function readPushSignedOutFromCache() {
+  if (typeof caches === 'undefined') return 'unavailable';
   try {
-    if (event.data) {
-      const parsed = event.data.json();
-      if (parsed && typeof parsed === 'object') {
-        payload = { ...payload, ...parsed };
-      }
+    const cache = await caches.open(PUSH_STATE_CACHE_NAME);
+    const res = await cache.match(PUSH_SIGNED_OUT_CACHE_KEY);
+    if (!res) return 'clear';
+    try {
+      const data = await res.json();
+      return !data || data.signedOut !== false ? 'marked' : 'clear';
+    } catch {
+      return 'marked';
     }
   } catch {
-    if (event.data) {
-      payload.body = event.data.text();
-    }
+    return 'error';
   }
+}
+
+function readPushSignedOutFromIdb() {
+  if (typeof indexedDB === 'undefined') return Promise.resolve('unavailable');
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(PUSH_STATE_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(PUSH_STATE_IDB_STORE)) {
+          db.createObjectStore(PUSH_STATE_IDB_STORE);
+        }
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        const done = (status) => {
+          try {
+            db.close();
+          } catch {
+            // ignore close error
+          }
+          resolve(status);
+        };
+        try {
+          const tx = db.transaction(PUSH_STATE_IDB_STORE, 'readonly');
+          const getReq = tx.objectStore(PUSH_STATE_IDB_STORE).get(PUSH_STATE_IDB_KEY);
+          getReq.onsuccess = () => {
+            const val = getReq.result;
+            if (!val) {
+              done('clear');
+              return;
+            }
+            done(typeof val !== 'object' || val.signedOut !== false ? 'marked' : 'clear');
+          };
+          getReq.onerror = () => done('error');
+          tx.onabort = () => done('error');
+        } catch {
+          done('error');
+        }
+      };
+      req.onerror = () => resolve('error');
+      req.onblocked = () => resolve('error');
+    } catch {
+      resolve('error');
+    }
+  });
+}
+
+async function isPushSignedOut() {
+  const [cacheStatus, idbStatus] = await Promise.all([
+    readPushSignedOutFromCache(),
+    readPushSignedOutFromIdb(),
+  ]);
+  if (cacheStatus === 'marked' || idbStatus === 'marked') return true;
+  if (cacheStatus === 'error' || idbStatus === 'error') return true;
+  if (cacheStatus === 'unavailable' && idbStatus === 'unavailable') return true;
+  return false;
+}
+
+self.addEventListener('push', (event) => {
   event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      icon: '/icons/icon-192.png',
-      badge: '/icons/icon-192.png',
-      tag: payload.tag || 'ainventory-push',
-      data: { url: payload.url || '/app' },
-    })
+    (async () => {
+      if (await isPushSignedOut()) {
+        // userVisibleOnly 환경에서는 내용 없는 중립 알림만 표시해 이전 회원 정보 노출을 막습니다.
+        return self.registration.showNotification('iNVTRY', {
+          body: '새 알림이 있어요. 로그인해서 확인해 주세요.',
+          icon: '/icons/icon-192.png',
+          badge: '/icons/icon-192.png',
+          tag: 'ainventory-push-signed-out',
+          data: { url: '/app/login' },
+        });
+      }
+      let payload = {
+        title: 'iNVTRY 오늘의 코디 알림',
+        body: '오늘 날씨에 맞는 추천 코디를 확인해 보세요.',
+        url: '/app#outfits',
+        tag: 'ainventory-push',
+      };
+      try {
+        if (event.data) {
+          const parsed = event.data.json();
+          if (parsed && typeof parsed === 'object') {
+            payload = { ...payload, ...parsed };
+          }
+        }
+      } catch {
+        if (event.data) {
+          payload.body = event.data.text();
+        }
+      }
+      return self.registration.showNotification(payload.title, {
+        body: payload.body,
+        icon: '/icons/icon-192.png',
+        badge: '/icons/icon-192.png',
+        tag: payload.tag || 'ainventory-push',
+        data: { url: payload.url || '/app' },
+      });
+    })()
   );
 });
 
