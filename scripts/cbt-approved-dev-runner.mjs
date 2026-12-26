@@ -17,10 +17,13 @@
  *     and `verify:secrets`.
  *  4. Opens a PR on branch `antigravity/cbt-<id>`.
  *  5. If `approvalMode === 'auto_deploy'` and all gates pass, squash-merges PR
- *     to `main` and emits `backend_changed` / `frontend_changed` outputs so the
- *     workflow immediately rolls out live Cloud Run + Cloudflare/Pages deploys.
+ *     to `main` and emits `backend_changed` / `frontend_changed` / `commit_sha`
+ *     outputs so the workflow deploys that commit to Cloud Run / GitHub Pages.
  *  6. Updates backend triage state, comments on the GitHub Issue, and sends a
- *     clean Apple HIG completion/escalation email via Resend.
+ *     clean Apple HIG completion/escalation email via Resend. A merge is reported
+ *     as a merge only.
+ *  7. `--record-deploy` runs after the deploy jobs and is the only step that stores
+ *     `deployed`, when every changed target was deployed.
  */
 
 import { execFileSync } from 'node:child_process';
@@ -28,6 +31,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  buildScrubbedVerificationEnv,
   extractJsonObject,
   findPrivateTextInPatch,
   inferSuspectedFiles,
@@ -38,6 +42,8 @@ import {
 } from './cbt-triage-batch.mjs';
 import { escapeHtml, parseRecipients } from './cbt-daily-digest.mjs';
 import { PRIVATE_TEXT_PUBLIC_REASON, describePrivateText } from './public-text-guard.mjs';
+
+export { buildScrubbedVerificationEnv };
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -632,26 +638,6 @@ async function requestImplementationPatch({
 }
 
 /**
- * Build a strictly scrubbed environment allowlist for verification subprocesses
- * so CI secrets (`GITHUB_TOKEN`, `GEMINI_API_KEY`, `RESEND_API_KEY`, OIDC tokens)
- * are never visible to LLM-modified code during lint/test/build execution.
- * @param {Record<string, string | undefined>} [sourceEnv]
- * @returns {Record<string, string>}
- */
-export function buildScrubbedVerificationEnv(sourceEnv = process.env) {
-  const allowKeys = ['PATH', 'HOME', 'USER', 'LANG', 'LC_ALL', 'TMPDIR', 'TEMP', 'TMP', 'CI', 'TERM', 'NO_COLOR'];
-  /** @type {Record<string, string>} */
-  const clean = { NODE_ENV: 'test' };
-  for (const key of allowKeys) {
-    const val = sourceEnv[key];
-    if (val !== undefined) {
-      clean[key] = val;
-    }
-  }
-  return clean;
-}
-
-/**
  * Extract the exact failing blocks from verbose verification output (especially 500+ test
  * Node TAP streams where `out.slice(-3000)` only shows trailing passing suites).
  * @param {string} rawOutput
@@ -736,6 +722,7 @@ function defaultRunVerificationGate(repoRoot = REPO_ROOT) {
  *   workflowRunUrl?: string | null,
  *   failureReason?: string,
  *   liveUrl?: string,
+ *   deployedTargets?: string,
  * }} params
  */
 export function renderDevOutcomeEmail({
@@ -749,23 +736,36 @@ export function renderDevOutcomeEmail({
   workflowRunUrl = null,
   failureReason = '',
   liveUrl = 'https://ainvtry.com',
+  deployedTargets = '',
 }) {
   const isDeployed = status === 'deployed';
+  const isMerged = status === 'merged';
+  const isDeployUnconfirmed = status === 'deploy_unconfirmed';
   const isPrOpened = status === 'pr_opened';
   const badge = isDeployed
-    ? { label: '개발 · 자동 병합 완료', bg: '#f0fdf4', fg: '#166534', border: '#bbf7d0' }
+    ? { label: '개발 · 배포 완료', bg: '#f0fdf4', fg: '#166534', border: '#bbf7d0' }
+    : isMerged
+      ? { label: '병합 완료 · 배포 확인 전', bg: '#eff6ff', fg: '#1d4ed8', border: '#bfdbfe' }
     : isPrOpened
       ? { label: 'PR 생성 · 검증 통과', bg: '#eff6ff', fg: '#1d4ed8', border: '#bfdbfe' }
       : { label: '수동 검토 필요', bg: '#fef2f2', fg: '#991b1b', border: '#fecaca' };
 
   const subject = isDeployed
     ? `[iNVTRY Antigravity] CBT #${report.id} 개발 및 프로덕션 배포 반영 완료`
+    : isMerged
+      ? `[iNVTRY Antigravity] CBT #${report.id} main 병합 완료 (배포 확인 전)`
+    : isDeployUnconfirmed
+      ? `[iNVTRY Antigravity] CBT #${report.id} 병합됐지만 배포 확인 안 됨 · 수동 확인 필요`
     : isPrOpened
       ? `[iNVTRY Antigravity] CBT #${report.id} 수정 PR 생성 완료 (검증 통과)`
       : `[iNVTRY Antigravity] CBT #${report.id} 자동 개발 보류 · 수동 확인 필요`;
 
   const lead = isDeployed
-    ? `대표님 승인 항목 #${report.id}의 코드 수정과 전체 검증(lint · typecheck · unit test · build)을 마치고 main 병합 및 배포를 시작했습니다.`
+    ? `대표님 승인 항목 #${report.id}의 코드 수정과 전체 검증(lint · typecheck · unit test · build)을 마치고 main에 병합했으며, 배포 성공을 확인했습니다${deployedTargets ? ` (${deployedTargets})` : ''}.`
+    : isMerged
+      ? `대표님 승인 항목 #${report.id}의 코드 수정과 전체 검증(lint · typecheck · unit test · build)을 마치고 main에 병합했습니다. 배포는 아직 확인되지 않았으며, 결과는 메일로 따로 보냅니다.`
+    : isDeployUnconfirmed
+      ? `승인 항목 #${report.id}의 수정은 main에 병합됐지만 배포 성공을 확인하지 못했습니다. 다시 승인하면 개발부터 새로 시작하므로, 실행 로그를 확인한 뒤 배포만 다시 실행해 주세요.`
     : isPrOpened
       ? `대표님 승인 항목 #${report.id}의 수정과 검증을 마치고 리뷰용 PR을 열었습니다.`
       : `승인 항목 #${report.id}을 자동 수정하려 했으나 안전 검증 기준을 통과하지 못해 원본을 그대로 보존했습니다.`;
@@ -808,7 +808,7 @@ export function renderDevOutcomeEmail({
       <td style="padding:20px 24px;">
         <div style="padding:12px 14px;background:#fafafa;border:1px solid #e4e4e7;border-radius:10px;font-size:13px;line-height:1.6;color:#27272a;margin-bottom:14px;">
           ${summaryKo ? `<div><strong>처리 내용</strong> · ${escapeHtml(summaryKo)}</div>` : ''}
-          ${commitSha ? `<div style="margin-top:6px;font-size:12px;color:#52525b;">배포 커밋 · <code>${escapeHtml(String(commitSha).slice(0, 7))}</code> (모드: ${escapeHtml(approvalMode)})</div>` : ''}
+          ${commitSha ? `<div style="margin-top:6px;font-size:12px;color:#52525b;">${isDeployed ? '배포' : '병합'} 커밋 · <code>${escapeHtml(String(commitSha).slice(0, 7))}</code> (모드: ${escapeHtml(approvalMode)})</div>` : ''}
           ${filesHtml}
           ${failureReason ? `<div style="margin-top:6px;color:#991b1b;"><strong>보류 사유</strong> · ${escapeHtml(failureReason)}</div>` : ''}
         </div>
@@ -834,6 +834,23 @@ export function renderDevOutcomeEmail({
     .join('\n');
 
   return { subject, html, text };
+}
+
+async function fetchReport(apiBaseUrl, batchApiToken, reportId, fetchImpl) {
+  const res = await fetchWithTimeout(
+    fetchImpl,
+    `${apiBaseUrl.replace(/\/+$/, '')}/api/admin/cbt-feedback/${reportId}`,
+    {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${batchApiToken}`, Accept: 'application/json' },
+    },
+    12000
+  );
+  if (!res.ok) {
+    throw new Error(`CBT 리포트 #${reportId} 조회 실패 (HTTP ${res.status})`);
+  }
+  const data = await res.json();
+  return data?.report || data;
 }
 
 async function patchBackend(apiBaseUrl, batchApiToken, reportId, payload, dryRun, fetchImpl) {
@@ -970,20 +987,7 @@ export async function runApprovedDevPipeline(options = {}) {
     if (!batchApiToken || !apiBaseUrl) {
       throw new Error('CBT_BATCH_API_TOKEN 또는 CBT_API_BASE_URL이 설정되지 않았습니다.');
     }
-    const res = await fetchWithTimeout(
-      fetchImpl,
-      `${apiBaseUrl.replace(/\/+$/, '')}/api/admin/cbt-feedback/${reportId}`,
-      {
-        method: 'GET',
-        headers: { Authorization: `Bearer ${batchApiToken}`, Accept: 'application/json' },
-      },
-      12000
-    );
-    if (!res.ok) {
-      throw new Error(`CBT 리포트 #${reportId} 조회 실패 (HTTP ${res.status})`);
-    }
-    const data = await res.json();
-    report = data?.report || data;
+    report = await fetchReport(apiBaseUrl, batchApiToken, reportId, fetchImpl);
   }
 
   const rawRequestedMode = String(
@@ -1380,7 +1384,7 @@ export async function runApprovedDevPipeline(options = {}) {
 
     if (issueMatch && prUrl) {
       const commentBody = merged
-        ? `### Antigravity 개발·검증·병합 완료\n- PR: ${prUrl}\n- 커밋: \`${String(commitSha || '').slice(0, 7)}\`\n- 수정 파일: ${changedFiles.map((f) => `\`${f}\``).join(', ')}\n- 자동 프로덕션 배포가 진행됩니다.`
+        ? `### Antigravity 개발·검증·병합 완료\n- PR: ${prUrl}\n- 커밋: \`${String(commitSha || '').slice(0, 7)}\`\n- 수정 파일: ${changedFiles.map((f) => `\`${f}\``).join(', ')}\n- 배포는 아직 확인되지 않았습니다. / The deploy is not confirmed yet.`
         : `### Antigravity 수정 PR 생성 완료\n- PR: ${prUrl}\n- 수정 파일: ${changedFiles.map((f) => `\`${f}\``).join(', ')}`;
       await fetchWithTimeout(
         fetchImpl,
@@ -1410,18 +1414,17 @@ export async function runApprovedDevPipeline(options = {}) {
     return finalizeFailure(`Git/GitHub 처리 중 오류: ${err?.message || err}`);
   }
 
-  const finalStatus = merged ? 'deployed' : 'pr_opened';
+  // A merge is not a deploy: `recordDeployOutcome` stores `deployed` after the deploy jobs.
+  const finalStatus = merged ? 'merged' : 'pr_opened';
   await patchBackend(
     apiBaseUrl,
     batchApiToken,
     report.id,
     {
-      status: finalStatus,
-      approvalStatus: finalStatus,
+      status: merged ? 'in_progress' : 'pr_opened',
+      approvalStatus: merged ? 'running' : 'pr_opened',
       githubPrUrl: prUrl,
       ...(workflowRunUrl ? { workflowRunUrl } : {}),
-      ...(commitSha ? { deployCommitSha: commitSha } : {}),
-      ...(merged ? { deployedAt: new Date().toISOString() } : {}),
     },
     dryRun,
     fetchImpl
@@ -1467,8 +1470,99 @@ export async function runApprovedDevPipeline(options = {}) {
   return out;
 }
 
+const DEPLOY_RESULT_KO = {
+  success: '배포 성공',
+  failure: '배포 실패',
+  cancelled: '배포 취소됨',
+  skipped: '배포가 실행되지 않음',
+};
+
+/**
+ * Store the result of the deploy jobs. Only a success of every changed target counts as deployed;
+ * a failed, cancelled, skipped or unknown result leaves the report for the owner to check.
+ * @param {Record<string, any>} [options]
+ */
+export async function recordDeployOutcome(options = {}) {
+  const env = process.env;
+  const fetchImpl = options.fetchImpl || fetch;
+  const apiBaseUrl = String(options.apiBaseUrl ?? env.CBT_API_BASE_URL ?? 'https://ainvtry.com').trim();
+  const batchApiToken = String(options.batchApiToken ?? env.CBT_BATCH_API_TOKEN ?? '').trim();
+  const reportId = Number(options.reportId ?? env.REPORT_ID);
+  if (!Number.isInteger(reportId) || reportId <= 0) {
+    throw new Error('유효한 CBT 리포트 ID가 필요합니다 (--report-id).');
+  }
+  const commitSha = String(options.commitSha ?? env.COMMIT_SHA ?? '').trim();
+  const frontendChanged = String(options.frontendChanged ?? env.FRONTEND_CHANGED ?? '') === 'true';
+  const targets = [
+    {
+      label: 'API 서버(Cloud Run)',
+      changed: String(options.backendChanged ?? env.BACKEND_CHANGED ?? '') === 'true',
+      result: String(options.backendResult ?? env.BACKEND_RESULT ?? ''),
+    },
+    {
+      label: '웹(GitHub Pages)',
+      changed: frontendChanged,
+      result: String(options.frontendResult ?? env.FRONTEND_RESULT ?? ''),
+    },
+  ].filter((target) => target.changed);
+  const deployed = Boolean(commitSha) && targets.length > 0 && targets.every((t) => t.result === 'success');
+  const status = deployed ? 'deployed' : 'deploy_unconfirmed';
+  const workflowRunUrl = sanitizeHttpUrl(
+    env.GITHUB_SERVER_URL && env.GITHUB_REPOSITORY && env.GITHUB_RUN_ID
+      ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`
+      : ''
+  );
+
+  const recorded = await patchBackend(
+    apiBaseUrl,
+    batchApiToken,
+    reportId,
+    deployed
+      ? {
+          status: 'deployed',
+          approvalStatus: 'deployed',
+          deployCommitSha: commitSha,
+          deployedAt: new Date().toISOString(),
+        }
+      : { status: 'needs_founder', approvalStatus: 'failed' },
+    false,
+    fetchImpl
+  );
+
+  // The report only gives the e-mail its title, so an unreadable report does not stop the e-mail.
+  const report = await fetchReport(apiBaseUrl, batchApiToken, reportId, fetchImpl).catch(() => null);
+  const targetText = targets
+    .map((t) => `${t.label}: ${DEPLOY_RESULT_KO[t.result] || '결과를 알 수 없음'}`)
+    .join(', ');
+  // This run does not deploy the web part of ainvtry.com, so it must not claim it.
+  const webNote = frontendChanged ? ' · ainvtry.com 웹 화면 반영은 이 실행에서 확인하지 않음' : '';
+  const email = renderDevOutcomeEmail({
+    report: { ...report, id: reportId },
+    status,
+    approvalMode: String(options.approvalMode ?? env.APPROVAL_MODE ?? 'auto_deploy'),
+    prUrl: String(options.prUrl ?? env.PR_URL ?? '') || null,
+    commitSha: commitSha || null,
+    workflowRunUrl,
+    failureReason: deployed
+      ? ''
+      : [commitSha ? '' : '병합 커밋 번호 없음', targetText || '배포할 대상 없음'].filter(Boolean).join(', '),
+    deployedTargets: deployed ? `${targetText}${webNote}` : '',
+    ...(frontendChanged ? { liveUrl: String(options.pageUrl ?? env.PAGE_URL ?? '') } : {}),
+  });
+  await sendOutcomeEmail({
+    resendApiKey: String(options.resendApiKey ?? env.RESEND_API_KEY ?? '').trim(),
+    fromEmail: String(options.fromEmail ?? env.RESEND_FROM_EMAIL ?? DEFAULT_FROM_EMAIL).trim(),
+    toEmail: String(options.toEmail ?? env.CBT_FOUNDER_EMAIL ?? env.NOTIFY_TO_EMAIL ?? DEFAULT_FOUNDER_EMAIL).trim(),
+    email,
+    dryRun: false,
+    fetchImpl,
+  });
+  return { ok: deployed && recorded, status, recorded, reportId };
+}
+
 export function parseCliArgs(argv) {
   const parsed = {
+    recordDeploy: false,
     reportId: '',
     approvalMode: '',
     founderNote: '',
@@ -1479,6 +1573,7 @@ export function parseCliArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--dry-run') parsed.dryRun = true;
+    else if (arg === '--record-deploy') parsed.recordDeploy = true;
     else if (arg === '--report-id' && argv[i + 1]) {
       parsed.reportId = argv[i + 1];
       i += 1;
@@ -1501,6 +1596,19 @@ export function parseCliArgs(argv) {
 
 async function main() {
   const args = parseCliArgs(process.argv.slice(2));
+  if (args.recordDeploy) {
+    const record = await recordDeployOutcome({ reportId: args.reportId || undefined });
+    process.stdout.write(`[antigravity-dev] Report #${record.reportId} -> ${record.status} recorded=${record.recorded}\n`);
+    if (!record.ok) {
+      process.stdout.write(
+        record.status === 'deployed'
+          ? '::error::배포했지만 관리자 화면에 기록하지 못했습니다. / Deployed, but the result could not be stored.\n'
+          : '::error::병합됐지만 배포 성공을 확인하지 못했습니다. / Merged, but the deploy was not confirmed.\n'
+      );
+      process.exitCode = 1;
+    }
+    return;
+  }
   const result = await runApprovedDevPipeline({
     reportId: args.reportId || undefined,
     approvalMode: args.approvalMode || undefined,
@@ -1538,8 +1646,9 @@ async function main() {
       // Non-fatal in CI
     }
   }
-  if (!result.ok && !result.dryRun) {
-    process.exitCode = 0; // Keep workflow summary clean while alerting founder via email
+  // A failed development or check is a red run; a report that was never approved is only skipped.
+  if (!result.ok && result.status !== 'skipped_unapproved') {
+    process.exitCode = 1;
   }
 }
 

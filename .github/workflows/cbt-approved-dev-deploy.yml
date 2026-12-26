@@ -15,11 +15,6 @@ on:
         options:
           - 'auto_deploy'
           - 'pr_only'
-      founder_note:
-        description: '사용하지 않음: 실행 입력값은 공개됩니다. 메모는 승인 화면에서 남기세요.'
-        required: false
-        default: ''
-        type: string
       dry_run:
         description: '드라이런 모드 (로컬 패치·검증만 시뮬레이션, 푸시/병합 없음)'
         required: false
@@ -47,6 +42,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'issues' && github.event.label.name == 'antigravity:approved' && github.event.sender.login == github.repository_owner)
     outputs:
+      report_id: ${{ steps.resolve.outputs.report_id }}
       status: ${{ steps.runner.outputs.status }}
       merged: ${{ steps.runner.outputs.merged }}
       backend_changed: ${{ steps.runner.outputs.backend_changed }}
@@ -132,6 +128,7 @@ jobs:
       id-token: write
     if: >-
       needs.antigravity-dev.outputs.merged == 'true' &&
+      needs.antigravity-dev.outputs.commit_sha != '' &&
       needs.antigravity-dev.outputs.backend_changed == 'true' &&
       vars.GCP_PROJECT_ID != '' &&
       vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' &&
@@ -139,10 +136,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Checkout merged main commit
+      - name: Checkout the approved, merged commit
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ needs.antigravity-dev.outputs.commit_sha }}
+          fetch-depth: 0
 
       - name: Authenticate to Google Cloud (Keyless WIF OIDC)
         uses: google-github-actions/auth@v2
@@ -193,6 +191,21 @@ jobs:
             --project="${GCP_PROJECT_ID}" \
             --region="${GCP_REGION}" \
             --format=json > "${SERVICE_JSON_TMP}" || : > "${SERVICE_JSON_TMP}"
+
+          # A later commit may already be live. It holds this change too, so never go back to the older one.
+          LIVE_SHA="$(jq -r 'select(.status.latestReadyRevisionName == .status.latestCreatedRevisionName)
+            | .spec.template.spec.containers[0].image // ""' "${SERVICE_JSON_TMP}" | sed -nE 's/.*:([0-9a-f]{40})$/\1/p')"
+          if [[ -n "${LIVE_SHA}" && "${LIVE_SHA}" != "$(git rev-parse HEAD)" ]]; then
+            git fetch --quiet origin main
+            if ! git cat-file -e "${LIVE_SHA}^{commit}" 2>/dev/null; then
+              echo "::error::The live commit is not in main's history, so nothing was deployed."
+              exit 1
+            fi
+            if git merge-base --is-ancestor HEAD "${LIVE_SHA}"; then
+              echo "A later commit that holds this change is already live. Nothing to deploy."
+              exit 0
+            fi
+          fi
 
           ENABLED_OPTIONAL_SECRETS=()
           while IFS= read -r candidate_secret; do
@@ -249,17 +262,20 @@ jobs:
       id-token: write
     if: >-
       needs.antigravity-dev.outputs.merged == 'true' &&
+      needs.antigravity-dev.outputs.commit_sha != '' &&
       needs.antigravity-dev.outputs.frontend_changed == 'true'
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - name: Checkout merged main commit
+      - name: Checkout the approved, merged commit
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ needs.antigravity-dev.outputs.commit_sha }}
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -288,3 +304,39 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  record-deploy:
+    name: Record Deploy Result
+    needs: [antigravity-dev, deploy-cloud-run, deploy-pages]
+    # Also after a failed or skipped deploy: a merge alone never counts as deployed.
+    if: always() && needs.antigravity-dev.outputs.merged == 'true'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Store the deploy result and tell the owner
+        shell: bash
+        env:
+          REPORT_ID: ${{ needs.antigravity-dev.outputs.report_id }}
+          COMMIT_SHA: ${{ needs.antigravity-dev.outputs.commit_sha }}
+          PR_URL: ${{ needs.antigravity-dev.outputs.pr_url }}
+          BACKEND_CHANGED: ${{ needs.antigravity-dev.outputs.backend_changed }}
+          BACKEND_RESULT: ${{ needs.deploy-cloud-run.result }}
+          FRONTEND_CHANGED: ${{ needs.antigravity-dev.outputs.frontend_changed }}
+          FRONTEND_RESULT: ${{ needs.deploy-pages.result }}
+          PAGE_URL: ${{ needs.deploy-pages.outputs.page_url }}
+          CBT_API_BASE_URL: ${{ secrets.CBT_API_BASE_URL || vars.CBT_API_BASE_URL || 'https://ainvtry.com' }}
+          CBT_BATCH_API_TOKEN: ${{ secrets.CBT_BATCH_API_TOKEN }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
+          CBT_FOUNDER_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL }}
+        run: node scripts/cbt-approved-dev-runner.mjs --record-deploy
