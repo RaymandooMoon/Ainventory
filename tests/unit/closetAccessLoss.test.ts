@@ -715,6 +715,7 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
     const accessLostCalls: string[] = [];
     const overviews: unknown[] = [];
     const sharedCtx = {
+      latestAppliedOverviewSeqRef: { current: 0 },
       useCallback: (fn: unknown) => fn,
       activeUserRef: { current: { id: 7, defaultCloset: 'personal_a', wishlistClosetKey: 'wishlist_u7' } },
       closetsOverviewRef: {
@@ -738,7 +739,6 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
       isEffectivelyOffline: () => false,
       lastVisibilityOverviewAtRef: { current: 0 },
       closetsOverviewSeqRef: { current: 0 },
-      latestAppliedOverviewSeqRef: { current: 0 },
       apiFetch: async () => ({
         realClosets: [{ closetKey: 'personal_a', closetType: 'personal', isDefaultPersonal: true }],
         wishlistCloset: { closetKey: 'wishlist_u7' },
@@ -771,7 +771,9 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
     const repoRoot = path.resolve(import.meta.dirname, '../..');
     const appSrc = fs.readFileSync(path.join(repoRoot, 'src/App.jsx'), 'utf8');
 
-    const loadStart = appSrc.indexOf('    const expectedUserId = user.id;\n    apiFetch(\'/closets\')');
+    const loadStart = appSrc.indexOf(
+      '    const expectedUserId = user.id;\n    const overviewSeq = ++closetsOverviewSeqRef.current;'
+    );
     const loadEnd = appSrc.indexOf('  }, [\n    authReady,\n    isAuthenticatedMember,', loadStart);
     assert.ok(loadStart > 0 && loadEnd > loadStart);
     const loadBlock = appSrc.slice(loadStart, loadEnd);
