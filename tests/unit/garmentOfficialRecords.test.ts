@@ -243,6 +243,12 @@ describe('STEP 2 (2): grounding URL, domain, and tag identifier verification bef
 
     assert.equal(check('https://nottagbrand.com/item/AB-123', 'tagbrand.com').url_grounded, false);
     assert.equal(check('https://tagbrand.com.shop.example/AB-123', 'tagbrand.com').url_grounded, false);
+    // A brand name on somebody else's site, and a name that only starts like the brand.
+    assert.equal(check('https://tagbrand.freehost.io/AB-123', 'freehost.io').url_grounded, false);
+    assert.equal(check('https://tagbrand.freehost.io/AB-123', 'tagbrand.freehost.io').url_grounded, false);
+    assert.equal(check('https://tagbrandsale.com/AB-123', 'tagbrandsale.com').url_grounded, false);
+    assert.equal(check('https://shop.tagbrand.co.kr/AB-123', 'tagbrand.co.kr').confirmed, true);
+    assert.equal(check('https://www.musinsa.com/products/1', 'musinsa.com').confirmed, true);
     assert.equal(check(page, 'TAGBRAND shirt').url_grounded, false);
     assert.equal(check(page, 'com').url_grounded, false);
     // A site name counts only from Google's own redirect address.
