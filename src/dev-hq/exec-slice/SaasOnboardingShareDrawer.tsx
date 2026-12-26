@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
+import { currentPublicStatus, useCopyFeedback } from './drawerFeedback.ts';
 import { OFFICE_SKINS, type OfficeSkinId } from './officeSkins.ts';
 
 export type SaasDrawerTab = 'onboard' | 'share' | 'skins';
 
 interface PublicStatusSnapshot {
+  readonly tenantId: string;
   readonly brandName: string;
   readonly status: 'live' | 'standby';
   readonly activeAgents: number;
@@ -52,8 +54,9 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
   const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null);
   const [sendingSignal, setSendingSignal] = useState(false);
   const [signalNotice, setSignalNotice] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [publicStatus, setPublicStatus] = useState<PublicStatusSnapshot | null>(null);
+  const { copy: copyValue, copiedKey, copyLabel } = useCopyFeedback(tenantId);
+  const [snapshot, setPublicStatus] = useState<PublicStatusSnapshot | null>(null);
+  const publicStatus = currentPublicStatus(tenantId, snapshot);
   const [badgeNonce, setBadgeNonce] = useState<number>(() => Date.now());
 
   useEffect(() => {
@@ -63,6 +66,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
   }, [brandName, tenantId, githubRepo]);
 
   useEffect(() => {
+    setPublicStatus(null);
     if (tab !== 'share') return;
     let cancelled = false;
     void fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/public-status`, {
@@ -70,9 +74,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: PublicStatusSnapshot | null) => {
-        if (!cancelled && data) {
-          setPublicStatus(data);
-        }
+        if (!cancelled) setPublicStatus(currentPublicStatus(tenantId, data));
       })
       .catch(() => {
         // Keep local fallback preview
@@ -112,12 +114,6 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
 
   const readmeBadgeMarkdown = `[![${brandName} AI HQ Live](${badgeUrl})](${publicUrl})`;
   const iframeEmbedSnippet = `<iframe src="${publicUrl}" width="720" height="420" style="border:0;border-radius:12px;" loading="lazy" title="${brandName} Spatial AI HQ"></iframe>`;
-
-  const copyValue = (key: string, text: string) => {
-    void navigator.clipboard?.writeText(text).catch(() => {});
-    setCopiedKey(key);
-    window.setTimeout(() => setCopiedKey(null), 1800);
-  };
 
   const handleApplyWorkspace = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -385,7 +381,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                   cursor: 'pointer',
                 }}
               >
-                {copiedKey === 'mcp' ? '✓ 복사됨' : 'MCP JSON 복사'}
+                {copyLabel('mcp', 'MCP JSON 복사')}
               </button>
             </div>
             <pre
@@ -420,7 +416,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                   cursor: 'pointer',
                 }}
               >
-                {copiedKey === 'curl' ? '✓ 1줄 curl 복사됨' : '1줄 Heartbeat 복사'}
+                {copyLabel('curl', '1줄 Heartbeat 복사')}
               </button>
               <button
                 type="button"
@@ -438,7 +434,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                   cursor: 'pointer',
                 }}
               >
-                {copiedKey === 'webhook' ? '✓ 웹훅 URL 복사됨' : 'GitHub 웹훅 복사'}
+                {copyLabel('webhook', 'GitHub 웹훅 복사')}
               </button>
             </div>
           </div>
@@ -536,7 +532,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                   cursor: 'pointer',
                 }}
               >
-                {copiedKey === 'badge-md' ? '✓ Markdown 복사됨' : 'README 배지 복사'}
+                {copyLabel('badge-md', 'README 배지 복사')}
               </button>
               <button
                 type="button"
@@ -554,7 +550,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                   cursor: 'pointer',
                 }}
               >
-                {copiedKey === 'embed' ? '✓ iframe 복사됨' : 'iframe 임베드 복사'}
+                {copyLabel('embed', 'iframe 임베드 복사')}
               </button>
             </div>
           </div>
@@ -589,7 +585,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
             <div style={{ fontSize: 10.5, lineHeight: 1.45, fontVariantNumeric: 'tabular-nums' }}>
               <div>
                 <strong>공개:</strong> {publicStatus?.brandName || brandName} ·{' '}
-                {publicStatus ? `${publicStatus.activeAgents}/${publicStatus.totalAgents}명 활동` : '확인 전 / Not checked'} ·{' '}
+                {publicStatus ? `${publicStatus.activeAgents}/${publicStatus.totalAgents}명 활동` : '–'} ·{' '}
                 {publicStatus?.activityCategory || '확인 전 / Not checked'}
               </div>
               <div style={{ opacity: 0.68, marginTop: 3 }}>
@@ -613,7 +609,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                   cursor: 'pointer',
                 }}
               >
-                {copiedKey === 'public-url' ? '✓ 공개 링크 복사됨' : '공개 링크 복사'}
+                {copyLabel('public-url', '공개 링크 복사')}
               </button>
               <button
                 type="button"
