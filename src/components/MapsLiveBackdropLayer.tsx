@@ -1,6 +1,9 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { APIProvider, useMapsLibrary } from '@vis.gl/react-google-maps';
-import { fetchGoogleMapsBrowserKey } from '../services/mapsClientService.ts';
+import {
+  fetchGoogleMapsBrowserKey,
+  getGoogleMapsAuthScope,
+} from '../services/mapsClientService.ts';
 import {
   STREET_VIEW_LIVE_ZOOM,
   STREET_VIEW_PORTRAIT_PITCH,
@@ -232,6 +235,7 @@ const MapsLiveBackdropLayer = memo(function MapsLiveBackdropLayer({
   theme = 'light',
   onStatusChange,
 }: MapsLiveBackdropLayerProps) {
+  const authScope = getGoogleMapsAuthScope();
   const [apiKey, setApiKey] = useState<string | null>(null);
   const [domErrorDetected, setDomErrorDetected] = useState(false);
   const [svVisible, setSvVisible] = useState(false);
@@ -247,14 +251,22 @@ const MapsLiveBackdropLayer = memo(function MapsLiveBackdropLayer({
   );
 
   useEffect(() => {
+    if (authScope === 'demo') {
+      setApiKey(null);
+      return undefined;
+    }
     let active = true;
-    fetchGoogleMapsBrowserKey().then((key) => {
-      if (active) setApiKey(key);
-    });
+    fetchGoogleMapsBrowserKey()
+      .then((key) => {
+        if (active) setApiKey(key);
+      })
+      .catch(() => {
+        if (active) setApiKey(null);
+      });
     return () => {
       active = false;
     };
-  }, []);
+  }, [authScope]);
 
   const handleStatus = (status: MapsLiveBackdropStatus) => {
     if (status.authFailed || status.billingError) {

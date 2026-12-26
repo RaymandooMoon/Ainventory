@@ -22,6 +22,8 @@ export const MAX_LIFE_EVENT_COST = 100_000_000;
 const GARMENT_MOVED_CONFLICT_CODE = 'GARMENT_MOVED_CONFLICT';
 const GARMENT_MOVED_CONFLICT_MESSAGE =
   '옷이 다른 옷장으로 옮겨져 저장하지 못했습니다. 다시 시도해 주세요.';
+const LIFE_EVENT_FORBIDDEN_CODE = 'LIFE_EVENT_FORBIDDEN';
+const LIFE_EVENT_FORBIDDEN_MESSAGE = '이 기록은 적은 사람이나 옷장 주인만 지울 수 있어요.';
 
 const DAY_MS = 86_400_000;
 const ISO_DATE_RE = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
@@ -56,6 +58,47 @@ function isMissingTableError(err) {
   const code = String(err?.code || '');
   const msg = String(err?.message || '');
   return code === '42P01' || /no such table/i.test(msg);
+}
+
+function toPositiveUserId(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+/**
+ * Checks whether `closetOwner` is a shared closet and whether `userId` owns it.
+ * Uses a non-locking read so callers holding a garment lock never invert closet lock order.
+ */
+async function getClosetOwnershipContext(conn, closetOwner, userId) {
+  if (!conn || !closetOwner) {
+    return { isSharedCloset: false, isClosetOwner: false };
+  }
+  try {
+    const read = async (tx) => {
+      const c = tx || conn;
+      const row = await c
+        .prepare(
+          `SELECT c.closet_type, cm.role AS member_role
+           FROM closets c
+           LEFT JOIN closet_members cm ON cm.closet_id = c.id AND cm.user_id = ?
+           WHERE c.closet_key = ?`
+        )
+        .get(userId, closetOwner);
+      const isSharedCloset = row?.closet_type === 'shared';
+      const isClosetOwner =
+        isSharedCloset &&
+        userId !== null &&
+        String(row?.member_role || '').trim().toLowerCase() === 'owner';
+      return { isSharedCloset, isClosetOwner };
+    };
+    return typeof conn.transaction === 'function' ? await conn.transaction(read) : await read(conn);
+  } catch (err) {
+    if (isMissingTableError(err)) {
+      return { isSharedCloset: false, isClosetOwner: false };
+    }
+    throw err;
+  }
 }
 
 function stripControlChars(input) {
@@ -154,12 +197,16 @@ export function ensureGarmentLifeEventTable(db) {
 /**
  * Formats a garment_life_events row into a privacy-stripped API/export payload.
  * When `viewerUserId` is provided (including `null` for guests), `note` and
- * `cost` are returned only when the viewer authored the row, along with `mine`.
+ * `cost` are returned only when the viewer authored the row, along with `mine`
+ * and `canDelete`.
  * @param {Record<string, any> | null | undefined} row
- * @param {{ viewerUserId?: number | null }} [options]
+ * @param {{ viewerUserId?: number | null, isSharedCloset?: boolean, isClosetOwner?: boolean }} [options]
  * @returns {GarmentLifeEventPayload | null}
  */
-export function toLifeEventPayload(row, { viewerUserId } = {}) {
+export function toLifeEventPayload(
+  row,
+  { viewerUserId, isSharedCloset = false, isClosetOwner = false } = {}
+) {
   if (!row) return null;
   const base = {
     id: String(row.id),
@@ -176,28 +223,19 @@ export function toLifeEventPayload(row, { viewerUserId } = {}) {
       cost: row.cost === null || row.cost === undefined ? null : Number(row.cost),
     };
   }
-  const viewerId =
-    viewerUserId !== null &&
-    Number.isSafeInteger(Number(viewerUserId)) &&
-    Number(viewerUserId) > 0
-      ? Number(viewerUserId)
-      : null;
-  const authorId =
-    row.created_by_user_id !== null &&
-    row.created_by_user_id !== undefined &&
-    Number.isSafeInteger(Number(row.created_by_user_id)) &&
-    Number(row.created_by_user_id) > 0
-      ? Number(row.created_by_user_id)
-      : null;
+  const viewerId = toPositiveUserId(viewerUserId);
+  const authorId = toPositiveUserId(row.created_by_user_id);
   const mine = viewerId !== null && authorId !== null && authorId === viewerId;
+  const canDelete = !isSharedCloset ? viewerId !== null : isClosetOwner || mine;
   if (!mine) {
-    return /** @type {any} */ ({ ...base, mine: false });
+    return /** @type {any} */ ({ ...base, mine: false, canDelete });
   }
   return /** @type {any} */ ({
     ...base,
     note: typeof row.note === 'string' ? row.note : '',
     cost: row.cost === null || row.cost === undefined ? null : Number(row.cost),
     mine: true,
+    canDelete,
   });
 }
 
@@ -377,6 +415,11 @@ export async function getGarmentLifeSnapshot(
     );
     if (!access.ok) return access;
 
+    const ownership = await getClosetOwnershipContext(
+      conn,
+      currentClosetOwner,
+      toPositiveUserId(viewerUserId)
+    );
     const rows = await conn
       .prepare(
         `SELECT id, garment_id, kind, event_date, method, note, cost, created_by_user_id, created_at
@@ -386,7 +429,7 @@ export async function getGarmentLifeSnapshot(
       )
       .all(gid);
     const events = (rows || [])
-      .map((row) => toLifeEventPayload(row, { viewerUserId }))
+      .map((row) => toLifeEventPayload(row, { viewerUserId, ...ownership }))
       .filter(Boolean);
     const wear =
       typeof getWearSummary === 'function'
@@ -593,6 +636,7 @@ export async function createGarmentLifeEvent(
               note: event.note,
               cost: event.cost,
               mine: true,
+              canDelete: true,
               createdAt,
             }
           : {
@@ -602,6 +646,7 @@ export async function createGarmentLifeEvent(
               eventDate: event.eventDate,
               method: event.method,
               mine: false,
+              canDelete: false,
               createdAt,
             }
       ),
@@ -619,18 +664,19 @@ export async function createGarmentLifeEvent(
 
 /**
  * Deletes one life event scoped strictly to the given garment, verifying
- * current closet access (with FOR UPDATE on PostgreSQL) in the same transaction.
+ * current closet access (with FOR UPDATE on PostgreSQL) and shared-closet
+ * author/owner rights in the same transaction.
  * @param {any} db
  * @param {number} garmentId
  * @param {string} eventId
- * @param {{ checkAccess?: (closetOwner: string) => any, tx?: any, expectedClosetOwner?: string }} [options]
+ * @param {{ checkAccess?: (closetOwner: string) => any, actorUserId?: number | null, tx?: any, expectedClosetOwner?: string }} [options]
  * @returns {Promise<{ ok: true } | { ok: false, status: number, code?: string, error: string }>}
  */
 export async function removeGarmentLifeEvent(
   db,
   garmentId,
   eventId,
-  { checkAccess, tx = undefined, expectedClosetOwner = '' } = {}
+  { checkAccess, actorUserId = null, tx = undefined, expectedClosetOwner = '' } = {}
 ) {
   const gid = Number(garmentId);
   const cleanEventId = typeof eventId === 'string' ? eventId.trim() : '';
@@ -666,6 +712,34 @@ export async function removeGarmentLifeEvent(
       '다른 사용자의 옷장 아이템 기록은 삭제할 수 없습니다.'
     );
     if (!access.ok) return access;
+
+    const actorId = toPositiveUserId(actorUserId);
+    const { isSharedCloset, isClosetOwner } = await getClosetOwnershipContext(
+      conn,
+      currentClosetOwner,
+      actorId
+    );
+    if (isSharedCloset) {
+      const eventRow = await conn
+        .prepare(
+          'SELECT id, created_by_user_id FROM garment_life_events WHERE id = ? AND garment_id = ?'
+        )
+        .get(cleanEventId, gid);
+      if (!eventRow) {
+        return { ok: false, status: 404, error: '세탁·수선 기록을 찾을 수 없습니다.' };
+      }
+      const authorId = toPositiveUserId(eventRow.created_by_user_id);
+      const allowed =
+        isClosetOwner || (actorId !== null && authorId !== null && actorId === authorId);
+      if (!allowed) {
+        return {
+          ok: false,
+          status: 403,
+          code: LIFE_EVENT_FORBIDDEN_CODE,
+          error: LIFE_EVENT_FORBIDDEN_MESSAGE,
+        };
+      }
+    }
 
     const result = cleanExpected
       ? await conn

@@ -11,6 +11,7 @@
  * CBT autonomous runner policy: BLOCKED from autonomous edits (scripts/cbt-approved-dev-runner.mjs).
  */
 
+import db from '../db.js';
 import {
   fetchPlaceBackdropBundle,
   proxyPlacePhotoMedia,
@@ -23,6 +24,23 @@ import {
   searchNearbyCareShops,
   searchPlacesWithLocation,
 } from '../mapsProxyService.js';
+import { SITE_DEMO_ROLE_CODE, getUserRbacContext, hasPermission } from '../rbac.js';
+import { sessionTokenLookupKeys } from '../sessionTokenStore.js';
+
+function getMapsAuthToken(req) {
+  const authHeader = req?.headers?.authorization || '';
+  if (authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  const cookieHeader = req?.headers?.cookie || '';
+  const match = cookieHeader.match(/(?:^|;\s*)ainventory_token=([^;]+)/);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * @param {import('express').Router} router
@@ -34,11 +52,55 @@ export function registerMapsRoutes(router, deps) {
     checkRateLimit,
   } = deps;
 
-  // Read-only Google Maps Platform Server Proxies (accessible in both authenticated & guest demo modes + browser <img> tags)
-  router.get('/maps/config', (_req, res) => {
+  // Browser Maps key is returned only to signed-in non-demo members with maps:proxy permission.
+  router.get('/maps/config', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    const rate = checkRateLimit(`maps:config:${req.ip || 'local'}`, 90);
+    if (!rate.allowed) {
+      return res.status(429).json({
+        error: '지도 설정 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
+        code: 'RATE_LIMITED',
+      });
+    }
+    const isDemoMode = req.headers?.['x-demo-mode'] === 'sample';
+    const token = isDemoMode ? null : getMapsAuthToken(req);
+    if (!token) {
+      return res.json({ configured: false, apiKey: null });
+    }
+    try {
+      const session = await db
+        .prepare(
+          `SELECT s.expires_at, u.id, u.username, u.role
+           FROM sessions s
+           JOIN users u ON u.id = s.user_id
+           WHERE s.token IN (?, ?)`
+        )
+        .get(...sessionTokenLookupKeys(token));
+      if (!session || new Date(session.expires_at) < new Date()) {
+        return res.json({ configured: false, apiKey: null });
+      }
+      if (
+        String(session.username || '').toLowerCase() === 'site_demo' ||
+        session.role === SITE_DEMO_ROLE_CODE
+      ) {
+        return res.json({ configured: false, apiKey: null });
+      }
+      const rbac = await getUserRbacContext(db, session);
+      if (
+        rbac.roleCode === SITE_DEMO_ROLE_CODE ||
+        !hasPermission(rbac.permissions, 'maps:proxy')
+      ) {
+        return res.json({ configured: false, apiKey: null });
+      }
+    } catch (err) {
+      console.error('[RBAC] Permission lookup failed in maps config:', err?.message || err);
+      return res.status(503).json({
+        error: '권한 확인 중 일시적인 오류가 발생했습니다.',
+        code: 'RBAC_UNAVAILABLE',
+      });
+    }
     const apiKey = getServerGoogleMapsApiKey();
-    res.json({
+    return res.json({
       configured: Boolean(apiKey),
       apiKey: apiKey || null,
     });
