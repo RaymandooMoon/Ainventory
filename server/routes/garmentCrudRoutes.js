@@ -169,8 +169,9 @@ export function registerGarmentCrudRoutes(router, deps) {
       params.push(String(category));
     }
     if (q && String(q).trim()) {
-      sql += ' AND (g.name LIKE ? OR g.brand LIKE ? OR g.color_name LIKE ? OR g.notes LIKE ?)';
-      const like = `%${String(q).trim()}%`;
+      sql +=
+        " AND (LOWER(g.name) LIKE ? ESCAPE '\\' OR LOWER(g.brand) LIKE ? ESCAPE '\\' OR LOWER(g.color_name) LIKE ? ESCAPE '\\' OR LOWER(g.notes) LIKE ? ESCAPE '\\')";
+      const like = `%${String(q).trim().toLowerCase().replace(/[\\%_]/g, '\\$&')}%`;
       params.push(like, like, like, like);
     }
     sql += ' ORDER BY g.is_favorite DESC, g.id DESC';
@@ -475,6 +476,7 @@ export function registerGarmentCrudRoutes(router, deps) {
       !targetIsWishlist && normalizedUploadSource === 'batch_existing_photo' ? 'batch_existing_photo' : 'none';
     let savedReceiptUrl = null;
     let receiptVerifiedAt = null;
+    let receiptCheck = null;
     let receiptConsentMissing = false;
     let receiptMeta = {};
     let receiptExtractedStore = '';
@@ -669,12 +671,18 @@ export function registerGarmentCrudRoutes(router, deps) {
         if (rawReceiptData.startsWith('data:') && savedReceiptUrl.startsWith('/uploads/')) {
           newlyUploadedUrls.push(savedReceiptUrl);
         }
+        const receiptVerified =
+          receiptOutcome.meta?.inspectionMode === 'gemini_vision' &&
+          receiptOutcome.meta?.receiptVerified === true;
+        receiptCheck = receiptVerified ? 'checked' : 'not_checked';
+        receiptVerifiedAt = receiptVerified ? new Date().toISOString() : null;
         receiptMeta = receiptOutcome.meta || {};
         receiptConsentMissing = receiptMeta.inspectionMode === 'consent_missing';
-        receiptVerifiedAt = receiptConsentMissing ? null : new Date().toISOString();
         receiptExtractedStore = receiptOutcome.purchaseStore || '';
         receiptExtractedDate = receiptOutcome.purchaseDate || '';
-        ownershipProofMethod = 'receipt';
+        if (receiptVerified) {
+          ownershipProofMethod = 'receipt';
+        }
       }
 
       const finalPurchaseStore =
@@ -905,6 +913,7 @@ export function registerGarmentCrudRoutes(router, deps) {
             garment: { ...parsedCreated, rarity: initialGrade },
             rarity: initialGrade,
             xpAwards: [],
+            ...(receiptCheck ? { receiptCheck } : {}),
             ...(receiptConsentMissing
               ? {
                   inspectionMode: 'consent_missing',
