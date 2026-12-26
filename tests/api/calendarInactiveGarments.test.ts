@@ -25,11 +25,14 @@ const EXPECTED_ERROR_KO =
 const EXPECTED_ERROR_EN =
   'Clothes you donated, sold or archived cannot be logged as a new wear. Choose pieces that are in your closet now.';
 
+interface PreparedLike {
+  get: (...params: unknown[]) => Promise<Record<string, unknown> | undefined>;
+  all: (...params: unknown[]) => Promise<Array<Record<string, unknown>>>;
+  run: (...params: unknown[]) => Promise<{ changes: number; lastInsertRowid: number }>;
+}
+
 interface DbLike {
-  prepare: (sql: string) => {
-    get: (...params: unknown[]) => Promise<Record<string, unknown> | undefined>;
-    run: (...params: unknown[]) => Promise<{ changes: number; lastInsertRowid: number }>;
-  };
+  prepare: (sql: string) => PreparedLike;
 }
 
 interface MemberCtx {
@@ -478,5 +481,118 @@ describe('Calendar inactive garment guards', () => {
     assert.deepEqual(JSON.parse(String(mixedAfter.item_ids)), [activeGarmentId]);
     assert.equal(await getGarmentWearCount(activeGarmentId), activeWearBefore);
     assert.equal(await getGarmentWearCount(lastWeekMixedDonatedId), mixedDonatedWearBefore - 1);
+  });
+
+  it('9) re-validates ownership and existence inside POST /calendar when a garment vanishes or moves before the write lock', async () => {
+    const garmentLookupSql = 'SELECT id, closet_owner, status FROM garments WHERE id IN';
+
+    async function withInterceptedLockedRead<T>(
+      transform: (rows: Array<Record<string, unknown>>) => Array<Record<string, unknown>>,
+      fn: () => Promise<T>
+    ): Promise<{ result: T; lookups: number }> {
+      const origPrepare = db.prepare.bind(db);
+      let lookups = 0;
+      db.prepare = (sql: string): PreparedLike => {
+        const stmt = origPrepare(sql);
+        if (!sql.includes(garmentLookupSql)) return stmt;
+        return {
+          ...stmt,
+          all: async (...params: unknown[]) => {
+            lookups += 1;
+            const rows = await stmt.all(...params);
+            return lookups === 2 ? transform(rows) : rows;
+          },
+        };
+      };
+      try {
+        const result = await fn();
+        return { result, lookups };
+      } finally {
+        db.prepare = origPrepare;
+      }
+    }
+
+    const vanishingId = await createGarment('저장 직전 삭제될 코트');
+    const logsBefore = await countWearLogs();
+
+    const todayVanished = await withInterceptedLockedRead(
+      () => [],
+      () =>
+        api('POST', '/calendar', owner.token, {
+          closet_owner: owner.defaultCloset,
+          worn_date: todayStr,
+          item_ids: [vanishingId],
+          status: 'worn',
+        })
+    );
+    assert.equal(todayVanished.lookups, 2);
+    assert.equal(todayVanished.result.status, 400);
+    assert.equal(await countWearLogs(), logsBefore);
+
+    const pastVanished = await withInterceptedLockedRead(
+      () => [],
+      () =>
+        api('POST', '/calendar', owner.token, {
+          closet_owner: owner.defaultCloset,
+          worn_date: pastDateStr,
+          item_ids: [vanishingId],
+          status: 'worn',
+        })
+    );
+    assert.equal(pastVanished.lookups, 2);
+    assert.equal(pastVanished.result.status, 400);
+    assert.equal(await countWearLogs(), logsBefore);
+
+    const mixedVanished = await withInterceptedLockedRead(
+      (rows) => rows.filter((row) => Number(row.id) !== vanishingId),
+      () =>
+        api('POST', '/calendar', owner.token, {
+          closet_owner: owner.defaultCloset,
+          worn_date: todayStr,
+          item_ids: [activeGarmentId, vanishingId],
+          status: 'worn',
+        })
+    );
+    assert.equal(mixedVanished.lookups, 2);
+    assert.equal(mixedVanished.result.status, 201);
+    const mixedRow = await getWearLogRow(Number(mixedVanished.result.json.id));
+    assert.ok(mixedRow);
+    assert.deepEqual(JSON.parse(String(mixedRow.item_ids)), [activeGarmentId]);
+
+    const logsBeforeMove = await countWearLogs();
+    const movedForeign = await withInterceptedLockedRead(
+      (rows) => rows.map((row) => ({ ...row, closet_owner: 'user_other_moved' })),
+      () =>
+        api('POST', '/calendar', owner.token, {
+          closet_owner: owner.defaultCloset,
+          worn_date: pastDateStr,
+          item_ids: [vanishingId],
+          status: 'worn',
+        })
+    );
+    assert.equal(movedForeign.lookups, 2);
+    assert.equal(movedForeign.result.status, 403);
+    assert.equal(await countWearLogs(), logsBeforeMove);
+
+    const deletedLaterId = await createGarment('기록 후 삭제될 니트');
+    const createdWithLaterDelete = await api('POST', '/calendar', owner.token, {
+      closet_owner: owner.defaultCloset,
+      worn_date: todayStr,
+      item_ids: [deletedLaterId],
+      status: 'worn',
+      note: '삭제 전 메모',
+    });
+    assert.equal(createdWithLaterDelete.status, 201);
+    const existingLogId = Number(createdWithLaterDelete.json.id);
+    await db.prepare('DELETE FROM garments WHERE id = ?').run(deletedLaterId);
+
+    const noteEditRes = await api('PATCH', `/calendar/${existingLogId}`, owner.token, {
+      note: '삭제 후 메모 수정',
+    });
+    assert.equal(noteEditRes.status, 200);
+    const afterNoteEdit = await getWearLogRow(existingLogId);
+    assert.ok(afterNoteEdit);
+    assert.equal(afterNoteEdit.note, '삭제 후 메모 수정');
+    assert.deepEqual(JSON.parse(String(afterNoteEdit.item_ids)), [deletedLaterId]);
   });
 });
