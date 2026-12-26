@@ -85,15 +85,6 @@ export function createNewsletterSupport(deps) {
   }
 
   async function issueNewsletterVerificationChallenge(req, res, { email, lang, source, isResend }) {
-    const existing = await db
-      .prepare(
-        `SELECT id, status, lang, source, consent_at,
-                verification_code_hash, verification_token_hash,
-                verification_expires_at, verification_sent_at, verification_fail_count
-         FROM newsletter_subscribers WHERE email = ?`
-      )
-      .get(email);
-
     const buildPendingResponse = (delivery) => ({
       ok: true,
       status: 'pending_verification',
@@ -108,10 +99,45 @@ export function createNewsletterSupport(deps) {
     const devPreviewAllowed = isDevOtpPreviewAllowed();
     const neutralResendDelivery = () =>
       resendConfigured ? 'email' : devPreviewAllowed ? 'dev_preview' : 'email';
+    const neutralResend = () => res.status(202).json(buildPendingResponse(neutralResendDelivery()));
 
-    // Only owner-initiated pending signups may resend; return the same neutral answer for all other states.
-    if (isResend && (!existing || existing.status !== 'pending')) {
-      return res.status(202).json(buildPendingResponse(neutralResendDelivery()));
+    const refuseSending = () => {
+      const emailRate = checkRateLimit(`newsletter:otp:${email}`, 5);
+      if (!emailRate.allowed) {
+        res.setHeader('Retry-After', String(emailRate.retryAfterSec));
+        return res.status(429).json({
+          ok: false,
+          error: `인증 메일 발송 한도를 초과했습니다. ${emailRate.retryAfterSec}초 후 다시 시도해 주세요.`,
+          code: 'RATE_LIMITED',
+          retryAfterSec: emailRate.retryAfterSec,
+        });
+      }
+
+      if (!resendConfigured && !devPreviewAllowed) {
+        return res.status(503).json({
+          ok: false,
+          error:
+            '이메일 인증 발송 서비스(RESEND_API_KEY)가 아직 설정되지 않았습니다. 관리자에게 문의해 주세요.',
+          code: 'EMAIL_DELIVERY_NOT_CONFIGURED',
+        });
+      }
+      return null;
+    };
+    // A resend answers the same for every address, so the limits come before the address is looked up.
+    if (isResend && refuseSending()) return res;
+
+    const existing = await db
+      .prepare(
+        `SELECT id, status, lang, source, consent_at,
+                verification_code_hash, verification_token_hash,
+                verification_expires_at, verification_sent_at, verification_fail_count
+         FROM newsletter_subscribers WHERE email = ?`
+      )
+      .get(email);
+
+    // Only a sign-up that waits for its code and gave consent may resend; all other states get the same answer.
+    if (isResend && (existing?.status !== 'pending' || !String(existing.consent_at || '').trim())) {
+      return neutralResend();
     }
 
     if (existing && existing.status === 'subscribed') {
@@ -128,6 +154,7 @@ export function createNewsletterSupport(deps) {
     }
 
     const sendCooldownResponse = (sentAtRaw) => {
+      if (isResend) return neutralResend();
       const sentMs = parseSqliteUtcMs(sentAtRaw);
       const elapsedMs = Date.now() - sentMs;
       const retryAfterSec =
@@ -151,25 +178,7 @@ export function createNewsletterSupport(deps) {
       }
     }
 
-    const emailRate = checkRateLimit(`newsletter:otp:${email}`, 5);
-    if (!emailRate.allowed) {
-      res.setHeader('Retry-After', String(emailRate.retryAfterSec));
-      return res.status(429).json({
-        ok: false,
-        error: `인증 메일 발송 한도를 초과했습니다. ${emailRate.retryAfterSec}초 후 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: emailRate.retryAfterSec,
-      });
-    }
-
-    if (!resendConfigured && !devPreviewAllowed) {
-      return res.status(503).json({
-        ok: false,
-        error:
-          '이메일 인증 발송 서비스(RESEND_API_KEY)가 아직 설정되지 않았습니다. 관리자에게 문의해 주세요.',
-        code: 'EMAIL_DELIVERY_NOT_CONFIGURED',
-      });
-    }
+    if (!isResend && refuseSending()) return res;
 
     const code = String(crypto.randomInt(100000, 1000000));
     const token = crypto.randomBytes(24).toString('hex');
@@ -225,9 +234,6 @@ export function createNewsletterSupport(deps) {
         const current = await db
           .prepare('SELECT status, verification_sent_at FROM newsletter_subscribers WHERE email = ?')
           .get(email);
-        if (isResend && (!current || current.status !== 'pending')) {
-          return res.status(202).json(buildPendingResponse(neutralResendDelivery()));
-        }
         if (!isResend && current?.status === 'subscribed') {
           return res.status(200).json({ ok: true, status: 'already_subscribed', email });
         }
@@ -309,12 +315,20 @@ export function createNewsletterSupport(deps) {
       );
     } catch (err) {
       await releaseClaim();
+      if (isResend) {
+        console.error('[Newsletter] Resend mail failed:', err?.message || err);
+        return neutralResend();
+      }
       throw err;
     }
 
     if (!emailResult.sent) {
       if (emailResult.configured) {
         await releaseClaim();
+        if (isResend) {
+          console.error('[Newsletter] Resend mail was not accepted by the mail service');
+          return neutralResend();
+        }
         return res.status(502).json({
           ok: false,
           error: '인증 메일 발송에 실패했습니다. 잠시 후 다시 시도해 주세요.',

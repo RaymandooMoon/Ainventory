@@ -15,6 +15,8 @@ import {
   detectOfficialLockedPatchViolations,
   isGarmentFieldLocked,
 } from '../../src/shared/garmentAcquisition.js';
+import { safeParseJsonObject } from '../garmentMediaHelpers.js';
+import { mergeGarmentDetails } from '../../src/shared/garmentEditPatch.js';
 import { normalizeGarmentStatus } from '../../src/shared/garmentStatus.js';
 import {
   SUBCATEGORIES_BY_CAT,
@@ -80,9 +82,37 @@ function isValidCategorySubcategoryPair(category, subcategory) {
   return list.some((entry) => String(entry.value || '').toLowerCase() === sub);
 }
 
+function changedOrSent(before, clean, sent) {
+  const same = (key) => JSON.stringify(before?.[key]) === JSON.stringify(clean[key]);
+  const keys = Object.keys({ ...before, ...clean }).filter((key) => !same(key));
+  return Object.fromEntries([...new Set([...keys, ...Object.keys(sent || {})])].map((key) => [
+    key, Object.hasOwn(clean, key) ? clean[key] : null,
+  ]));
+}
+
+function mergedDetails(row, input, sanitize) {
+  const current = safeParseJsonObject(row.garment_details_json);
+  const patch = safeParseJsonObject(input);
+  const merged = mergeGarmentDetails(current, patch);
+  if (!sanitize) return merged;
+  // Validate with the full size/care context, but keep untouched catalog fields verbatim.
+  const before = sanitize(current);
+  const clean = sanitize(merged);
+  const changes = changedOrSent(before, clean, patch);
+  // One field can change another: an unsupported temperature becomes label words, also when
+  // the row still holds that old temperature and the words were never stored.
+  if (clean.care_profile && changes.care_profile) {
+    changes.care_profile = changedOrSent(before.care_profile, clean.care_profile, patch.care_profile);
+    if (clean.care_profile.rawLabelText) changes.care_profile.rawLabelText = clean.care_profile.rawLabelText;
+  }
+  return mergeGarmentDetails(current, changes);
+}
+
 function getOfficialLockError(row, body) {
   if (Number(row?.official_locked || 0) !== 1) return null;
-  const violations = detectOfficialLockedPatchViolations(row, body);
+  const violations = detectOfficialLockedPatchViolations(row, body.garment_details === undefined
+    ? body
+    : { ...body, garment_details: mergedDetails(row, body.garment_details) });
   if (violations.length > 0) {
     return {
       error: '공식 정보로 등록된 항목은 수정할 수 없어요. 개인 메모와 구매 정보만 바꿀 수 있어요.',
@@ -320,7 +350,7 @@ export function registerGarmentItemRoutes(router, deps) {
               : fresh.fit_note || '';
           const nextDetailsJson =
             body.garment_details !== undefined
-              ? JSON.stringify(sanitizeGarmentDetailsInput(body.garment_details))
+              ? JSON.stringify(mergedDetails(fresh, body.garment_details, sanitizeGarmentDetailsInput))
               : fresh.garment_details_json || '{}';
           const nextOfficialUrl =
             body.official_source_url !== undefined
