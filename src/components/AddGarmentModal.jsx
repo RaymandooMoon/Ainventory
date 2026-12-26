@@ -137,6 +137,8 @@ function AddGarmentForm({
     new Set(Array.isArray(initialDraft?.dirtyFields) ? initialDraft.dirtyFields : [])
   );
   const cutoutRunIdRef = useRef(0);
+  const webLookupSeqRef = useRef(0);
+  const photoSeqRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -442,6 +444,21 @@ function AddGarmentForm({
     }
   };
 
+  const invalidatePhotoAnalysis = () => {
+    cutoutRunIdRef.current += 1;
+    webLookupSeqRef.current += 1;
+    photoSeqRef.current += 1;
+    setAnalysisStatus('idle');
+    setAnalysisNote('');
+    setCutoutStatusFront((s) =>
+      s === 'processing_studio' && frontCutout ? 'ready_local' : s.startsWith('processing') ? 'idle' : s
+    );
+    setCutoutStatusBack((s) =>
+      s === 'processing_studio' && backCutout ? 'ready_local' : s.startsWith('processing') ? 'idle' : s
+    );
+    setWebLookupStatus((s) => (s === 'searching' ? 'idle' : s));
+  };
+
   const handlePickPhoto = async (slot, event) => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -454,12 +471,14 @@ function AddGarmentForm({
       if (!mountedRef.current) return;
 
       if (slot === 'front') {
+        invalidatePhotoAnalysis();
         setFrontPreview(compressed);
         setFrontCutout(null);
         setCutoutStatusFront('idle');
         setNeedsStudioFront(false);
         setUsingOfficialPhoto(false);
       } else if (slot === 'back') {
+        invalidatePhotoAnalysis();
         setBackPreview(compressed);
         setBackCutout(null);
         setCutoutStatusBack('idle');
@@ -481,13 +500,17 @@ function AddGarmentForm({
   };
 
   const triggerWebLookup = async (params, { openModalOnMatch = false } = {}) => {
+    const seq = ++webLookupSeqRef.current;
+    setWebMatch(null);
+    setOfficialImageCutout(null);
+    setUsingOfficialPhoto(false);
     setWebLookupStatus('searching');
     try {
       const res = await apiFetch('/garments/web-lookup', {
         method: 'POST',
         body: JSON.stringify({ ...params, lang }),
       });
-      if (!mountedRef.current) return null;
+      if (!mountedRef.current || seq !== webLookupSeqRef.current) return null;
       const match = res?.match;
       if (match?.found) {
         setWebMatch(match);
@@ -495,10 +518,12 @@ function AddGarmentForm({
         if (match.official_image_data) {
           keyStudioWhiteCutout(match.official_image_data, { targetSizePx: 640 })
             .then((keyed) => {
-              if (mountedRef.current) setOfficialImageCutout(keyed.cutoutDataUrl);
+              if (!mountedRef.current || seq !== webLookupSeqRef.current) return null;
+              setOfficialImageCutout(keyed.cutoutDataUrl);
             })
             .catch(() => {
-              if (mountedRef.current) setOfficialImageCutout(match.official_image_data);
+              if (!mountedRef.current || seq !== webLookupSeqRef.current) return null;
+              setOfficialImageCutout(match.official_image_data);
             });
         }
         if (openModalOnMatch) {
@@ -520,17 +545,16 @@ function AddGarmentForm({
         return null;
       }
     } catch {
-      if (mountedRef.current) {
-        setWebLookupStatus('not_found');
-        if (openModalOnMatch) {
-          showToast?.(
-            tx(
-              lang,
-              '공식 브랜드 DB 검색 중 오류가 발생했습니다.',
-              'Official brand DB search failed.'
-            )
-          );
-        }
+      if (!mountedRef.current || seq !== webLookupSeqRef.current) return null;
+      setWebLookupStatus('idle');
+      if (openModalOnMatch) {
+        showToast?.(
+          tx(
+            lang,
+            '공식 브랜드 DB 검색 중 오류가 발생했습니다.',
+            'Official brand DB search failed.'
+          )
+        );
       }
       return null;
     }
@@ -708,6 +732,7 @@ function AddGarmentForm({
         const a = /** @type {Record<string, any> | null | undefined} */ (res?.analysis);
         if (!a) {
           setAnalysisStatus('fallback');
+          setAnalysisNote(sanitizeAnalysisErrorMessage('', '', lang));
           return;
         }
 
@@ -871,6 +896,7 @@ function AddGarmentForm({
     const sourceImg = side === 'back' ? backPreview : frontPreview;
     if (!sourceImg || studioBusySide) return;
 
+    const photoSeq = photoSeqRef.current;
     setStudioBusySide(side);
     if (side === 'front') setCutoutStatusFront('processing_studio');
     else setCutoutStatusBack('processing_studio');
@@ -886,7 +912,7 @@ function AddGarmentForm({
           material,
         }),
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || photoSeqRef.current !== photoSeq) return;
       if (!res?.studioImageDataUrl) {
         throw new Error(tx(lang, '보정 이미지를 받지 못했습니다.', 'Missing refined image.'));
       }
@@ -894,7 +920,7 @@ function AddGarmentForm({
         targetSizePx: 640,
         paddingRatio: 0.09,
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || photoSeqRef.current !== photoSeq) return;
 
       if (side === 'front') {
         setFrontCutout(keyed);
@@ -913,7 +939,7 @@ function AddGarmentForm({
         tx(lang, 'AI 스튜디오 배경 제거 보정이 완료되었어요.', 'AI Studio cutout complete.')
       );
     } catch (err) {
-      if (mountedRef.current) {
+      if (mountedRef.current && photoSeqRef.current === photoSeq) {
         if (side === 'front') setCutoutStatusFront(frontCutout ? 'ready_local' : 'needs_studio');
         else setCutoutStatusBack(backCutout ? 'ready_local' : 'needs_studio');
         showToast?.(
@@ -1340,6 +1366,7 @@ function AddGarmentForm({
         lang={lang}
         title={tx(lang, '실물 앞면 라이브 촬영', 'Live Front Capture')}
         onCaptured={(result) => {
+          invalidatePhotoAnalysis();
           setFrontPreview(result.frameADataUrl);
           setCaptureProofToken(result.captureProofToken);
           setFrontCutout(null);
@@ -1482,13 +1509,13 @@ function AddGarmentForm({
                   ? backPreview
                     ? tx(
                         lang,
-                        '앞·뒷면 사진 2장이 모두 준비되었어요. 바로 저장하거나 AI 자동 분석으로 상세 정보를 채워 보세요.',
-                        'Front and back photos are ready. Save now or launch AI Guided Registration to auto-fill specs.'
+                        '앞·뒷면 사진 2장이 모두 준비되었어요. AI 자동 분석으로 상세 정보를 채워 보세요.',
+                        'Front and back photos are ready. Launch AI Guided Registration to auto-fill specs.'
                       )
                     : tx(
                         lang,
-                        '앞면 사진 1장이 준비되어 바로 저장할 수 있어요. 360° 정밀 피팅이 필요하면 뒷면 사진도 추가해 보세요.',
-                        'Your front photo is ready to save right away. Add an optional back photo for sharper 360° fit.'
+                        '앞면 사진 1장이 준비되었어요. 360° 정밀 피팅이 필요하면 뒷면 사진도 추가해 보세요.',
+                        'Your front photo is ready. Add an optional back photo for sharper 360° fit.'
                       )
                   : tx(
                       lang,
@@ -1739,25 +1766,27 @@ function AddGarmentForm({
               {stepperState.canSave && <ArrowRight size={16} />}
             </button>
 
-            <button
-              type="submit"
-              className="hig-capture-save-btn"
-              data-step0-save-btn="true"
-              disabled={!stepperState.canSave || submitting || Boolean(loadingSlot)}
-            >
-              {stepperState.canSave ? <Check size={15} /> : <Lock size={14} />}
-              <span>
-                {submitting
-                  ? tx(lang, '옷장에 저장 중...', 'Saving...')
-                  : stepperState.canSave
-                    ? isWishlistTarget && !backPreview
-                      ? tx(lang, '앞면 사진 1장으로 위시에 담기', 'Save to Wishlist with 1 Photo')
-                      : backPreview
-                        ? tx(lang, '앞·뒷면 사진으로 바로 저장', 'Save Now with Front & Back')
-                        : tx(lang, '앞면 사진 1장으로 바로 저장', 'Save Now with 1 Front Photo')
-                    : tx(lang, '저장 (앞면 사진 1장 필수)', 'Save Locked (1 Front Photo Required)')}
-              </span>
-            </button>
+            {category && (
+              <button
+                type="submit"
+                className="hig-capture-save-btn"
+                data-step0-save-btn="true"
+                disabled={!stepperState.canSave || submitting || Boolean(loadingSlot)}
+              >
+                {stepperState.canSave ? <Check size={15} /> : <Lock size={14} />}
+                <span>
+                  {submitting
+                    ? tx(lang, '옷장에 저장 중...', 'Saving...')
+                    : stepperState.canSave
+                      ? isWishlistTarget && !backPreview
+                        ? tx(lang, '앞면 사진 1장으로 위시에 담기', 'Save to Wishlist with 1 Photo')
+                        : backPreview
+                          ? tx(lang, '앞·뒷면 사진으로 바로 저장', 'Save Now with Front & Back')
+                          : tx(lang, '앞면 사진 1장으로 바로 저장', 'Save Now with 1 Front Photo')
+                      : tx(lang, '저장 (앞면 사진 1장 필수)', 'Save Locked (1 Front Photo Required)')}
+                </span>
+              </button>
+            )}
           </div>
         </div>
       )}

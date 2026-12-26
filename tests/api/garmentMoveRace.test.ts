@@ -88,6 +88,7 @@ const {
 const { createAuthenticitySubmission, submitAdditionalAuthenticityPhotos } = authenticityMod;
 const { getRequiredAnglesForCategory } = partnerRegistryMod;
 const { computeBufferSha256, decodeImageDataUrl, signPossessionProofToken } = possessionMod;
+const { getSeoulTodayIso } = lifeServiceMod;
 
 describe('Garment move races, lock ordering, invitations, upload cleanup, and wishlist promotion', () => {
   let baseUrl = '';
@@ -1034,6 +1035,27 @@ describe('Garment move races, lock ordering, invitations, upload cleanup, and wi
     assert.ok(conflict);
     assert.equal(conflict.status, 409);
     assert.equal(conflict.code, WISHLIST_PROMOTE_CONFLICT_CODE);
+  });
+
+  it('keeps wishlist purchase_date on move and defaults empty purchase_date to Seoul today', async () => {
+    const wishClosetKey = `wishlist_u${owner.id}`;
+    const keptDateGid = await createGarment(wishClosetKey, '위시 구매일 유지', owner.token);
+    await origPrepare('UPDATE garments SET purchase_date = ? WHERE id = ?').run('2026-11', keptDateGid);
+    const keptRes = await promoteWishlistGarmentToCloset(db, owner.row, keptDateGid, {
+      targetClosetKey: owner.defaultCloset,
+    });
+    assert.equal(keptRes.ok, true);
+    const keptRow = await origPrepare('SELECT purchase_date FROM garments WHERE id = ?').get(keptDateGid);
+    assert.equal(keptRow?.purchase_date, '2026-11');
+
+    const emptyDateGid = await createGarment(wishClosetKey, '위시 구매일 기본값', owner.token);
+    await origPrepare('UPDATE garments SET purchase_date = ? WHERE id = ?').run('', emptyDateGid);
+    const emptyRes = await promoteWishlistGarmentToCloset(db, owner.row, emptyDateGid, {
+      targetClosetKey: owner.defaultCloset,
+    });
+    assert.equal(emptyRes.ok, true);
+    const emptyRow = await origPrepare('SELECT purchase_date FROM garments WHERE id = ?').get(emptyDateGid);
+    assert.equal(emptyRow?.purchase_date, getSeoulTodayIso());
   });
 
   it('Point 6: locks closet first for leave and remove, handles cancel/delete races, and serializes last-member departures', async () => {

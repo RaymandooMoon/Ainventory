@@ -75,6 +75,76 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
     }
   });
 
+  it('fails closed without queuing for server-only garment lookups while still queuing garment patches', async () => {
+    const unavailableMsg = '지금은 연결할 수 없어요. 잠시 후 다시 시도해 주세요.';
+    const body = JSON.stringify({ photo: 'data:image/jpeg;base64,test' });
+    const paths = [
+      '/garments/vision-analyze',
+      '/garments/web-lookup',
+      '/garments/studio-cutout',
+      '/garments/tag-inspect',
+      '/garments/url-ingest',
+      '/garments/screenshot-ingest',
+    ];
+
+    for (const path of paths) {
+      globalThis.fetch = (async () =>
+        new Response('<html>Bad Gateway</html>', {
+          status: 503,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        })) as typeof fetch;
+
+      await assert.rejects(
+        () => apiFetch(path, { method: 'POST', body }),
+        (err: unknown) => {
+          assert.ok(err instanceof ApiError);
+          assert.equal(err.message, unavailableMsg);
+          assert.equal(err.status, 503);
+          assert.equal(err.isBackendUnavailable, true);
+          return true;
+        }
+      );
+      assert.equal(await getQueuedMutationCount(), 0);
+
+      globalThis.fetch = (async () => {
+        throw new TypeError('Failed to fetch');
+      }) as typeof fetch;
+
+      await assert.rejects(
+        () => apiFetch(path, { method: 'POST', body }),
+        (err: unknown) => {
+          assert.ok(err instanceof ApiError);
+          assert.equal(err.message, unavailableMsg);
+          assert.equal(err.status, 0);
+          assert.equal(err.isBackendUnavailable, true);
+          return true;
+        }
+      );
+      assert.equal(await getQueuedMutationCount(), 0);
+
+      globalThis.fetch = (async () =>
+        Response.json({ error: 'X' }, { status: 503 })) as typeof fetch;
+
+      await assert.rejects(
+        () => apiFetch(path, { method: 'POST', body }),
+        (err: unknown) => {
+          assert.ok(err instanceof ApiError);
+          assert.equal(err.message, 'X');
+          assert.equal(err.status, 503);
+          return true;
+        }
+      );
+      assert.equal(await getQueuedMutationCount(), 0);
+    }
+
+    globalThis.fetch = (async () => {
+      throw new TypeError('Failed to fetch');
+    }) as typeof fetch;
+
+    await apiFetch('/garments/1', { method: 'PATCH', body: JSON.stringify({ memo: 'a' }) });
+    assert.equal(await getQueuedMutationCount(), 1);
+  });
+
   it('dead-letters permanent 4xx mutations, invalidates optimistic cache, and notifies listeners', async () => {
     await writeCachedResponse('/garments?closet=husband', {
       garments: [{ id: -999, name: 'Optimistic Phantom Coat' }],
