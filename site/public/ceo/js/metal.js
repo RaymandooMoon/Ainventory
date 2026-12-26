@@ -180,9 +180,10 @@ const tame=(i,dt)=>{let tl=0,th=1,hard=false;const x=B.X[i],y=B.Y[i],r=B.R[i]+2,
 const todo=new Uint8Array(N),wait=new Float32Array(N),dest=new Uint8Array(N);
 let zone=-1,hb=0,homing=false,ht=0,tr=0,tt=0,side='a',hold=0,flipped=false,hp=0,hm=1,picked=null,cntOn=false;started=true;
 const grp=SPL.map(()=>0),cntB=CARD==='b'?SPL.map((_,g)=>document.querySelector(`.cnt[data-cnt="${g}"] b`)):[],cntV=SPL.map(()=>-1);
-const setCnt=(g,v)=>{const b=cntB[g];if(!b)return;const n=clamp(v|0,0,SPL[g]);if(cntV[g]!==n){cntV[g]=n;b.textContent=n}};
-const offG=(a,y,vh)=>a.ny-y>vh||a.s[a.n-1][1]+20-y<G.bh;
-const doneOf=g=>{let c=0;for(let i=0;i<N;i++)if(R[i].g===g&&(B.S[i]===KEEP||B.S[i]===DROP&&B.C[i]>.1))c++;return c};
+/* the numbers are written after the frame's reads, all at once */
+let cntDue=false;const setCnt=(g,v)=>{if(!cntB[g])return;const n=clamp(v|0,0,SPL[g]);if(cntV[g]===n)return;cntV[g]=n;if(!cntDue){cntDue=true;queueMicrotask(()=>{cntDue=false;cntB.forEach((b,j)=>{if(b&&b.textContent!==String(cntV[j]))b.textContent=cntV[j]})})}};
+/* a bead counts once its place is the company's own: one still resting on the tray does not */
+const doneOf=g=>{let c=0;const at=G.at[g].s;for(let i=0;i<N;i++){if(R[i].g!==g||B.S[i]!==KEEP&&!(B.S[i]===DROP&&B.C[i]>.1))continue;const p=at[R[i].k];if(Math.abs(B.TX[i]-p[0])<1&&Math.abs(B.TY[i]-p[1])<1)c++}return c};
 const syncCnt=(y,vh)=>{if(!cntOn)return;if(zone>3){for(let g=0;g<SPL.length;g++)setCnt(g,SPL[g]);return}
  if(zone<3){for(let g=0;g<SPL.length;g++)setCnt(g,0);return}
  G.at.forEach((_,g)=>setCnt(g,grp[g]===2?SPL[g]:!grp[g]?0:doneOf(g)))};
@@ -213,7 +214,7 @@ const begin=(i,y,vh)=>{const c=todo[i],top=y+G.bh;todo[i]=0;
  else if(c===5)roll(i,y,0,true)};
 const enter=(z,y,vh)=>{const from=zone;zone=z;todo.fill(0);
  if(z!==2&&picked)window.__pick?.(null);
- if(cntOn){if(z===4)for(let g=0;g<SPL.length;g++)setCnt(g,SPL[g]);else if(z<3||from!==4)G.at.forEach((a,g)=>{if(offG(a,y,vh))setCnt(g,0)})}
+ if(cntOn){if(z===4)for(let g=0;g<SPL.length;g++)setCnt(g,SPL[g]);else if(z<3||from!==4)for(let g=0;g<SPL.length;g++)setCnt(g,0)}
  if(z===0){if(from>0){homing=true;ht=0;for(let i=0;i<N;i++){if(!inView(i,y,vh))spawn(i,G.hx+(rnd(i+800)-.5)*W*.8,y+vh+30+rnd(i+810)*200,G.r);B.S[i]=PULL;B.T[i]=0}}else B.S.fill(HID)}
  else if(z===1){tr=0;tt=9;if(from===0&&!homing){if(G.hy-y+G.hh/2>G.bh)burst();else B.S.fill(HID)}
   else if(from===0);else if(from===2&&G.pb-y>G.bh){tr=D.rows.length;for(let i=0;i<N;i++)later(i,1,(1-i/N)*.9+rnd(i+820)*.2)}else{tr=D.rows.length;settle(1)}homing=false}
@@ -245,7 +246,7 @@ const direct=(dt,y,vh)=>{let ts=1,go=false;
   G.at.forEach((a,g)=>{const low=a.s[a.n-1][1]+20-y,sl=a.ny-y;
    if(!grp[g]&&sl<vh*(g===5?.86:.8)){grp[g]=1;const h=low<G.bh;for(let i=0;i<N;i++)if(R[i].g===g){if(h)put1(i,a.s[R[i].k],g===5?G.cr:G.tr);else later(i,3,(a.n-1-R[i].k)*(wide()?.034:.042)+rnd(i+860)*.03)}}
    else if(grp[g]===1&&(low<G.bh||sl>vh*1.1)){const back=sl>vh;grp[g]=back?0:2;for(let i=0;i<N;i++)if(R[i].g===g){todo[i]=0;if(back)B.S[i]=HID;else put1(i,a.s[R[i].k],g===5?G.cr:G.tr)}if(cntOn)setCnt(g,back?0:SPL[g])}
-   if(cntOn){if(grp[g]===1){const c=doneOf(g);if(c>cntV[g])setCnt(g,c)}else if(!grp[g]&&offG(a,y,vh))setCnt(g,0)}})}
+   if(cntOn){if(grp[g]===1){const c=doneOf(g);if(c>cntV[g])setCnt(g,c)}else if(!grp[g])setCnt(g,0)}})}
  if(zone===4){const f=G.fb;if(hp<5&&f[3]-y<G.bh){hp=5;hm=0;B.S.fill(HID);todo.fill(0)}
   if(G.fy-y<vh*.34)ts=1.8;
   if(hp<5){go=true;B.floor=1e9;B.wl=-1e9;B.wr=1e9;B.hit=hp<3?1:Math.max(0,B.hit-dt*4);let out=true,late=9;
@@ -326,7 +327,7 @@ applyStep(qStep,false);
 const FD=[];let dead=false;
 /* a lost WebGPU goes on in WebGL2; a lost WebGL2 leaves the still pictures */
 const watch=b=>b.lost.then(()=>{if(b!==be)return;let n=null;if(b.name==='webgpu'){fresh();try{n=GL()}catch(e){}}
- if(!n){dead=true;root.classList.remove('live');if(cntOn)for(let g=0;g<SPL.length;g++)setCnt(g,SPL[g]);return}be=n;root.dataset.metal=n.name;FD.forEach((a,i)=>a&&n.field(i,a));silkNew=true;W=0;need=true;watch(n)});
+ if(!n){dead=true;root.classList.remove('live','flow');if(cntOn)for(let g=0;g<SPL.length;g++)setCnt(g,SPL[g]);return}be=n;root.dataset.metal=n.name;FD.forEach((a,i)=>a&&n.field(i,a));silkNew=true;W=0;need=true;watch(n)});
 const load=i=>{if(!okF[i]){be.field(i,FD[i]=i<6?field(F[i].p):dots(PT[i===6?0:5]));okF[i]=true;need=true}};
 load(0);load(6);measure();still();s2.fillStyle=dark()?'#08080b':'#f6f3ec';s2.fillRect(0,0,SW,SH);silkNew=true;
 if(WORLD){const w=root.clientWidth,h=Math.min(G.mh,G.fb[3]-G.m0+8)+pin.offsetHeight+6;if(!/[?&]3d=2/.test(location.search)&&Math.min(maxPx/w,maxPx/h,Math.sqrt(WA/(w*h)))<1.1)return}/* too tall for this device: the still pictures stay */
@@ -345,7 +346,7 @@ const stepQ=(n,raw)=>{
  const go=(p,s)=>{probe=p;applyStep(s);iv.length=0;goodSince=0};
  if(probe){if(med>probe.med*.88&&med>19){if(qStep<QMAX)return go(probe,qStep+1);capped=med;if(med<=90)return go(null,probe.from)}probe=null}
  if(capped&&Math.abs(med-capped)>capped*.25)capped=0;
- if(med>90&&(capped||qStep===QMAX)){dead=true;root.classList.remove('live');if(cntOn)for(let g=0;g<SPL.length;g++)setCnt(g,SPL[g]);return}
+ if(med>90&&(capped||qStep===QMAX)){dead=true;root.classList.remove('live','flow');if(cntOn)for(let g=0;g<SPL.length;g++)setCnt(g,SPL[g]);return}
  if(!capped&&med>19&&qStep<QMAX){if(upAt&&n-upAt<5000)upWait*=3;upAt=0;return go({from:qStep,med},qStep+1)}
  /* a while without a slow frame: one step back up. Each time that fails, the next try waits three times as long. */
  if(med<17.5&&qStep>0){if(!goodSince)goodSince=n;else if(n-goodSince>=upWait){upAt=n;go(null,qStep-1)}}
