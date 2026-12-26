@@ -144,6 +144,9 @@ describe('Shared closets, savings and receipts keep what each member did', () =>
     const mine = await addStarterRow(key, host.id, 'mine-a');
     const theirs = await addStarterRow(key, guest.id, 'theirs-a');
     const unowned = await addStarterRow(key, null, 'unowned-a');
+    // The number on the clear button is what the button removes.
+    const me = await api('GET', '/auth/me', host.token);
+    assert.equal(me.json.user.starterCapsuleCount, 1);
 
     const changed = await api('POST', '/auth/onboarding/starter-capsule', host.token, {
       style: 'business_casual',

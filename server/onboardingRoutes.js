@@ -282,7 +282,7 @@ async function analyzeOnboardingPhotoWithGemini({ mimeType, base64Data, hintGend
 
 // Starter items that the member may remove: their own, and rows from before owners were
 // recorded only while nobody else is in the closet. Takes the user id twice.
-const OWN_STARTER_ROW_SQL = `(owner_user_id = ? OR (owner_user_id IS NULL AND NOT EXISTS (
+export const OWN_STARTER_ROW_SQL = `(owner_user_id = ? OR (owner_user_id IS NULL AND NOT EXISTS (
   SELECT 1 FROM closet_members cm
   JOIN closets c ON c.id = cm.closet_id
   WHERE c.closet_key = garments.closet_owner AND cm.user_id != ?
