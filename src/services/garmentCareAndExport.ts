@@ -1,4 +1,6 @@
 import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
+import { costPerWear } from '../shared/costPerWear.js';
+import { englishGarmentName } from '../utils/i18n.ts';
 
 export type FabricCareKey =
   | 'wool'
@@ -236,11 +238,11 @@ export function buildWardrobeCsvExport(
   for (const g of garments) {
     const price = Math.max(0, Number(g.price) || 0);
     const wears = Math.max(0, Number(g.wear_count) || 0);
-    const cpw = price > 0 ? Math.round(price / Math.max(1, wears)) : 0;
+    const cpw = costPerWear(price, wears);
     const care = resolveFabricCareGuide(g.fabric || g.name, g.category);
     rows.push(
       [
-        g.name || '',
+        (isEn ? englishGarmentName(g) : g.name) || '',
         g.category || '',
         g.subcategory || '',
         g.brand || '',
@@ -248,7 +250,7 @@ export function buildWardrobeCsvExport(
         g.fabric || '',
         price,
         wears,
-        cpw,
+        cpw ?? '',
         g.last_worn_date || '',
         isEn ? care.shortTagEn : care.shortTagKo,
       ]
@@ -295,6 +297,89 @@ export function buildWardrobeJsonBackup(input: {
     garments: Array.isArray(input.garments) ? input.garments : [],
     outfits: Array.isArray(input.outfits) ? input.outfits : [],
     wearLogs: Array.isArray(input.wearLogs) ? input.wearLogs : [],
+  };
+}
+
+export interface JsonBackupMessageResult {
+  message: string;
+  isPartial: boolean;
+}
+
+/**
+ * Picks the backup completion notice based on whether the file is a sample snapshot
+ * or whether the server omitted any records.
+ */
+export function formatJsonBackupSuccessMessage(
+  // oxlint-disable-next-line typescript/no-explicit-any
+  payload: Record<string, any> | null | undefined,
+  options: { isSampleAccount: boolean; lang?: 'ko' | 'en' | string }
+): JsonBackupMessageResult {
+  const isEn = options.lang === 'en';
+  if (options.isSampleAccount) {
+    return {
+      isPartial: true,
+      message: isEn
+        ? 'Saved sample closet items (JSON), excluding outfits, wear logs, packing lists, and archived items.'
+        : '샘플 옷장 목록(JSON)을 저장했어요(코디, 착용 기록, 패킹 리스트, 보관한 옷 제외).',
+    };
+  }
+
+  const summary =
+    payload?.summary && typeof payload.summary === 'object'
+      ? (payload.summary as Record<string, unknown>)
+      : null;
+  const rawNotIncluded = summary?.notIncluded;
+  const notIncludedItems = Array.isArray(rawNotIncluded)
+    ? rawNotIncluded.map((item) => String(item ?? '').trim()).filter(Boolean)
+    : typeof rawNotIncluded === 'string' && rawNotIncluded.trim()
+      ? [rawNotIncluded.trim()]
+      : [];
+
+  const rawUnknownOwner =
+    summary?.unknownOwnerGarmentsNotIncluded ??
+    payload?.unknownOwnerGarmentsNotIncluded;
+  const unknownOwnerLabel = (() => {
+    if (Array.isArray(rawUnknownOwner) && rawUnknownOwner.length > 0) {
+      return isEn
+        ? `${rawUnknownOwner.length} garment${rawUnknownOwner.length === 1 ? '' : 's'} with unknown owner`
+        : `주인 미확인 의류 ${rawUnknownOwner.length}벌`;
+    }
+    if (rawUnknownOwner === true) {
+      return isEn ? 'garments with unknown owner' : '주인 미확인 의류';
+    }
+    if (
+      rawUnknownOwner !== null &&
+      rawUnknownOwner !== undefined &&
+      rawUnknownOwner !== '' &&
+      typeof rawUnknownOwner !== 'boolean' &&
+      !Array.isArray(rawUnknownOwner)
+    ) {
+      const count = Math.floor(Number(rawUnknownOwner));
+      if (Number.isFinite(count) && count > 0) {
+        return isEn
+          ? `${count} garment${count === 1 ? '' : 's'} with unknown owner`
+          : `주인 미확인 의류 ${count}벌`;
+      }
+    }
+    return null;
+  })();
+
+  const missingParts = [...notIncludedItems, ...(unknownOwnerLabel ? [unknownOwnerLabel] : [])];
+  if (missingParts.length > 0) {
+    const listText = missingParts.join(', ');
+    return {
+      isPartial: true,
+      message: isEn
+        ? `Saved wardrobe backup (JSON), excluding ${listText}.`
+        : `옷장 백업(JSON)을 저장했어요(${listText} 제외).`,
+    };
+  }
+
+  return {
+    isPartial: false,
+    message: isEn
+      ? 'Saved full wardrobe backup (JSON)'
+      : '전체 옷장 백업(JSON)을 저장했어요',
   };
 }
 
@@ -371,7 +456,8 @@ export function renderSeasonalLookbookPngDataUrl(options: {
     ctx.fill();
     ctx.fillStyle = '#1D1D1F';
     ctx.font = '700 30px -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.fillText(String(item.name || 'Item').slice(0, 26), 204, y + 52);
+    const itemName = (isEn ? englishGarmentName(item) : item.name) || 'Item';
+    ctx.fillText(String(itemName).slice(0, 26), 204, y + 52);
     ctx.fillStyle = '#636366';
     ctx.font = '500 23px -apple-system, BlinkMacSystemFont, sans-serif';
     const care = resolveFabricCareGuide(item.fabric || item.name, item.category);

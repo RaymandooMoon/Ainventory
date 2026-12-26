@@ -20,13 +20,14 @@ import {
   SEASONAL_STORAGE_CHECKLIST,
   buildWardrobeCsvExport,
   buildWardrobeJsonBackup,
+  formatJsonBackupSuccessMessage,
   loadSeasonalChecklistState,
   renderSeasonalLookbookPngDataUrl,
   resolveFabricCareGuide,
   saveSeasonalChecklistState,
 } from '../services/garmentCareAndExport.ts';
 import { apiFetch } from '../utils/api.ts';
-import { englishGarmentName, tx } from '../utils/i18n.ts';
+import { englishGarmentName, localizeApiMessage, tx } from '../utils/i18n.ts';
 import { emitStatusCapsule, pushBackHandler, triggerHaptic } from '../utils/nativeBridge.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
 import './WardrobeCareArchiveSheet.css';
@@ -81,10 +82,14 @@ export default function WardrobeCareArchiveSheet({
     loadSeasonalChecklistState()
   );
   const [exportingKind, setExportingKind] = useState<'json' | 'csv' | 'lookbook' | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setActiveTab(initialTab);
+    setExportError(null);
+    setExportNotice(null);
   }, [open, initialTab]);
 
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -130,32 +135,62 @@ export default function WardrobeCareArchiveSheet({
   const handleExportJson = async () => {
     if (exportingKind) return;
     setExportingKind('json');
+    setExportError(null);
+    setExportNotice(null);
     triggerHaptic('selection');
     try {
+      const isSampleAccount = !user?.id || Boolean(user?.isSampleDemo);
       // oxlint-disable-next-line typescript/no-explicit-any
       let payload: Record<string, any> | null = null;
-      if (user?.id && !user?.isSampleDemo) {
+      // oxlint-disable-next-line typescript/no-explicit-any
+      let messagePayload: Record<string, any> | null = null;
+      let failureMessage: string | null = null;
+      if (!isSampleAccount) {
         try {
-          const res = await apiFetch<{ ok?: boolean; backup?: Record<string, unknown> }>(
-            '/account/export',
-            { timeoutMs: 10000 }
-          );
-          if (res?.backup) payload = res.backup;
-        } catch {
+          const res = await apiFetch<{
+            ok?: boolean;
+            backup?: Record<string, unknown>;
+            unknownOwnerGarmentsNotIncluded?: unknown;
+            offlineQueued?: boolean;
+          }>('/account/export', { timeoutMs: 10000 });
+          if (res?.backup && !res?.offlineQueued) {
+            payload = res.backup;
+            messagePayload =
+              res.unknownOwnerGarmentsNotIncluded !== undefined &&
+              payload.unknownOwnerGarmentsNotIncluded === undefined
+                ? {
+                    ...payload,
+                    unknownOwnerGarmentsNotIncluded: res.unknownOwnerGarmentsNotIncluded,
+                  }
+                : payload;
+          }
+        } catch (err: unknown) {
           payload = null;
+          const status = Number((err as { status?: number })?.status || 0);
+          const isUnavailable =
+            status === 0 || Boolean((err as { isBackendUnavailable?: boolean })?.isBackendUnavailable);
+          if (!isUnavailable) {
+            const localized = localizeApiMessage((err as { message?: string })?.message, lang);
+            if (localized) failureMessage = localized;
+          }
         }
         if (!payload) {
-          const msg = tx(
-            lang,
-            '전체 백업을 받지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.',
-            "Couldn't get the full backup. Check your connection and try again."
-          );
+          const msg =
+            failureMessage ||
+            tx(
+              lang,
+              '전체 백업을 받지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.',
+              "Couldn't get the full backup. Check your connection and try again."
+            );
+          triggerHaptic('warning');
+          setExportError(msg);
           emitStatusCapsule(msg);
           showToast?.(msg);
           return;
         }
       } else {
         payload = buildWardrobeJsonBackup({ user, garments });
+        messagePayload = payload;
       }
       const dateStamp = new Date().toISOString().slice(0, 10);
       const blob = new Blob([JSON.stringify(payload, null, 2)], {
@@ -163,7 +198,13 @@ export default function WardrobeCareArchiveSheet({
       });
       triggerBrowserDownload(blob, `invtry-wardrobe-backup-${dateStamp}.json`);
       trackProductEvent('wardrobe_data_exported', { format: 'json' });
-      const msg = tx(lang, '전체 옷장 백업(JSON)을 저장했어요', 'Saved full wardrobe backup (JSON)');
+      const { message: msg, isPartial } = formatJsonBackupSuccessMessage(messagePayload, {
+        isSampleAccount,
+        lang,
+      });
+      if (isPartial) {
+        setExportNotice(msg);
+      }
       emitStatusCapsule(msg);
       showToast?.(msg);
     } finally {
@@ -456,6 +497,54 @@ export default function WardrobeCareArchiveSheet({
                 </span>
                 <Download size={16} aria-hidden="true" />
               </button>
+
+              {exportError ? (
+                <div
+                  role="alert"
+                  data-export-error="true"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: '10px 12px',
+                    borderRadius: 12,
+                    background: 'rgba(220, 38, 38, 0.08)',
+                  }}
+                >
+                  <span style={{ fontSize: 12, lineHeight: 1.45, color: '#dc2626', wordBreak: 'keep-all' }}>
+                    {exportError}
+                  </span>
+                  <button
+                    type="button"
+                    data-export-retry-btn="true"
+                    disabled={Boolean(exportingKind)}
+                    onClick={() => void handleExportJson()}
+                    style={{
+                      flexShrink: 0,
+                      padding: '6px 10px',
+                      borderRadius: 8,
+                      border: '1px solid rgba(220, 38, 38, 0.35)',
+                      background: 'transparent',
+                      color: '#dc2626',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {tx(lang, '다시 시도', 'Retry')}
+                  </button>
+                </div>
+              ) : null}
+
+              {exportNotice ? (
+                <p
+                  data-export-notice="true"
+                  style={{ margin: 0, fontSize: 12, lineHeight: 1.45, opacity: 0.85, wordBreak: 'keep-all' }}
+                >
+                  {exportNotice}
+                </p>
+              ) : null}
 
               <button
                 type="button"
