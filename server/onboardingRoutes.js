@@ -20,7 +20,12 @@ import { normalizeHandednessConfig } from './db.js';
 import { getServerGeminiClient } from './geminiClient.js';
 import { AI_CONSENT_REQUIRED_CODE, hasAiProcessingConsent } from './aiProcessingConsent.js';
 import { normalizeBodyShapeKey } from './wardrobeStatsAndGenerator.js';
-import { buildClosetWriteOptions, OWN_STARTER_ROW_SQL, withClosetWrite } from './closetService.js';
+import {
+  buildClosetWriteOptions,
+  createClosetAccessRevokedError,
+  OWN_STARTER_ROW_SQL,
+  withClosetWrite,
+} from './closetService.js';
 import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 
 const MAX_ONBOARDING_PHOTO_DATA_URL_LEN = 3_800_000;
@@ -321,7 +326,11 @@ export function mountOnboardingRoutes(
     return db.transaction(async (tx) => {
       const conn = tx || db;
       const lockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
-      await conn.prepare(`SELECT id FROM users WHERE id = ?${lockClause}`).get(req.user.id);
+      const member = await conn
+        .prepare(`SELECT id FROM users WHERE id = ?${lockClause}`)
+        .get(req.user.id);
+      // The account may have been deleted since the request was let in.
+      if (!member) throw createClosetAccessRevokedError();
       return withClosetWrite(
         db,
         buildClosetWriteOptions(req, closetKey, 'editor', { tx: conn, skipMembershipCheck: false }),
