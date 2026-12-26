@@ -142,7 +142,7 @@ describe('API: GET /api/weather/recommendations — Look 1/2 × 3 Variants Paywa
       'Content-Type': 'application/json',
     };
 
-    const query = `closet=${encodeURIComponent(freeMember.defaultCloset)}&city=seoul&scenario=chilly_autumn&look1_style=street&look2_style=hiphop&tpo_category=cafe_casual`;
+    const query = `closet=${encodeURIComponent(freeMember.defaultCloset)}&city=seoul&scenario=crisp_autumn&look1_style=street&look2_style=hiphop&tpo_category=cafe_casual`;
 
     // 1. Free member -> Option 1 unlocked, Options 2 & 3 server-masked (no items/loadoutBySlot leaked)
     const freeRes = await fetch(`${baseUrl}/api/weather/recommendations?${query}`, {
@@ -171,7 +171,7 @@ describe('API: GET /api/weather/recommendations — Look 1/2 × 3 Variants Paywa
 
     // Free member viewing the `sample` demo closet must STILL stay Free-masked (no accidental bypass)
     const freeSampleRes = await fetch(
-      `${baseUrl}/api/weather/recommendations?closet=sample&city=seoul&scenario=chilly_autumn`,
+      `${baseUrl}/api/weather/recommendations?closet=sample&city=seoul&scenario=crisp_autumn`,
       { headers: authHeaders }
     );
     assert.equal(freeSampleRes.status, 200);
@@ -220,7 +220,7 @@ describe('API: GET /api/weather/recommendations — Look 1/2 × 3 Variants Paywa
       'Content-Type': 'application/json',
     };
 
-    const query = `closet=${encodeURIComponent(freeMember.defaultCloset)}&city=seoul&scenario=chilly_autumn&look1_style=street&look2_style=hiphop`;
+    const query = `closet=${encodeURIComponent(freeMember.defaultCloset)}&city=seoul&scenario=crisp_autumn&look1_style=street&look2_style=hiphop`;
     const beforeRes = await fetch(`${baseUrl}/api/weather/recommendations?${query}`, {
       headers: authHeaders,
     });
