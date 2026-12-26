@@ -53,18 +53,29 @@ export interface ClosetsOverview {
   wishlistCloset: WishlistClosetSummary;
 }
 
-export interface InvitationPreview {
-  valid: boolean;
-  status: 'pending' | 'accepted' | 'revoked' | 'expired';
-  mode: ClosetInviteMode;
-  inviterName: string;
-  closetName: string;
-  inviterItemCount: number;
-  myPersonalItemCount: number;
-  alreadyMember: boolean;
-  isInviterSelf: boolean;
-  expiresAt: string;
-}
+export type InvitationPreview =
+  | {
+      valid: false;
+      status: 'pending' | 'accepted' | 'revoked' | 'expired';
+    }
+  | {
+      valid: true;
+      status: 'pending';
+      emailMismatch: true;
+    }
+  | {
+      valid: true;
+      status: 'pending';
+      emailMismatch?: false;
+      mode: ClosetInviteMode;
+      inviterName: string;
+      closetName: string;
+      inviterItemCount: number;
+      myPersonalItemCount: number;
+      alreadyMember: boolean;
+      isInviterSelf: boolean;
+      expiresAt: string;
+    };
 
 export interface CreateInvitationResponse extends ClosetsOverview {
   ok: boolean;

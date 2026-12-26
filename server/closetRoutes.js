@@ -264,7 +264,9 @@ export function mountClosetRoutes(router, deps) {
 
       const accepted = await acceptClosetInvitation(db, req.params.token, req.userRow);
       if (!accepted.ok) {
-        return res.status(accepted.status).json({ error: accepted.error });
+        return res
+          .status(accepted.status)
+          .json({ error: accepted.error, ...(accepted.code ? { code: accepted.code } : {}) });
       }
 
       const overview = await getUserClosetOverview(db, req.userRow);

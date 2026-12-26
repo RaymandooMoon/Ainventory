@@ -16,7 +16,7 @@ import {
   fetchInvitationPreviewApi,
   savePendingInviteToken,
 } from '../services/closetService.ts';
-import { getConfiguredApiBaseUrl } from '../utils/api.ts';
+import { ApiError, getConfiguredApiBaseUrl } from '../utils/api.ts';
 import {
   buildExternalBrowserUrl,
   buildGoogleOAuthStartUrl,
@@ -108,6 +108,12 @@ export default function InviteLandingOverlay({
     window.location.assign(url);
   };
 
+  const emailMismatchMessage = tx(
+    lang,
+    '초대받은 이메일로 만든 계정으로 로그인하거나, 초대한 분께 새 링크를 요청해 주세요.',
+    'Sign in with the account that uses the invited email, or ask the inviter for a new link.'
+  );
+
   const handleAcceptNow = async () => {
     if (accepting) return;
     setAccepting(true);
@@ -119,10 +125,14 @@ export default function InviteLandingOverlay({
       onAccepted(res);
     } catch (err) {
       triggerHaptic('warning');
-      setAcceptError(
-        localizeApiMessage((err as Error)?.message, lang) ||
-          tx(lang, '초대를 수락하지 못했어요.', 'Could not accept invitation.')
-      );
+      if (err instanceof ApiError && err.data?.code === 'INVITE_EMAIL_MISMATCH') {
+        setAcceptError(emailMismatchMessage);
+      } else {
+        setAcceptError(
+          localizeApiMessage((err as Error)?.message, lang) ||
+            tx(lang, '초대를 수락하지 못했어요.', 'Could not accept invitation.')
+        );
+      }
     } finally {
       setAccepting(false);
     }
@@ -136,7 +146,9 @@ export default function InviteLandingOverlay({
   const cardRef = useRef<HTMLDivElement>(null);
   useModalA11y({ open: true, containerRef: cardRef, onClose: handleClose, closeDisabled: accepting });
 
-  const isMerge = preview?.mode === 'merge';
+  const isMerge = Boolean(
+    preview && preview.valid && preview.emailMismatch !== true && preview.mode === 'merge'
+  );
 
   return (
     <div className="sc-invite-backdrop" role="dialog" aria-modal="true" aria-label={tx(lang, '공유 옷장 초대', 'Shared closet invitation')}>
@@ -170,7 +182,9 @@ export default function InviteLandingOverlay({
                   ? tx(lang, '만료된 초대 링크예요', 'This invitation has expired')
                   : preview?.status === 'accepted'
                     ? tx(lang, '이미 사용된 초대 링크예요', 'This invitation was already used')
-                    : tx(lang, '유효하지 않은 초대 링크예요', 'Invalid invitation link')}
+                    : preview?.status === 'revoked'
+                      ? tx(lang, '취소된 초대 링크예요', 'This invitation was cancelled')
+                      : tx(lang, '유효하지 않은 초대 링크예요', 'Invalid invitation link')}
               </h2>
               <p className="text-xs opacity-70 leading-relaxed">
                 {errorMsg ||
@@ -179,6 +193,21 @@ export default function InviteLandingOverlay({
                     '초대해 준 분께 새 링크를 요청해 주세요.',
                     'Please ask the inviter for a fresh invitation link.'
                   )}
+              </p>
+            </div>
+            <button type="button" className="sc-primary-pill" onClick={handleClose}>
+              {tx(lang, '홈으로 돌아가기', 'Back to app')}
+            </button>
+          </div>
+        ) : preview.emailMismatch === true ? (
+          <div className="flex flex-col items-center text-center gap-4 py-4">
+            <AlertCircle size={28} />
+            <div className="space-y-1">
+              <h2 className="text-base font-semibold">
+                {tx(lang, '다른 이메일로 보낸 초대예요', 'This invitation was sent to another email')}
+              </h2>
+              <p className="text-xs opacity-70 leading-relaxed">
+                {emailMismatchMessage}
               </p>
             </div>
             <button type="button" className="sc-primary-pill" onClick={handleClose}>
