@@ -46,6 +46,12 @@ export function formatMeasurementEntries(
   rawMeasurements?: unknown,
   lang?: string
 ): MeasurementEntry[];
+export function parseLockedFields(rawLockedFields?: unknown): string[] | null;
+export function isGarmentFieldLocked(
+  // oxlint-disable-next-line typescript/no-explicit-any
+  garmentOrRow: Record<string, any> | null | undefined,
+  fieldName: string
+): boolean;
 export function detectOfficialLockedPatchViolations(
   // oxlint-disable-next-line typescript/no-explicit-any
   existingRow?: Record<string, any> | null,

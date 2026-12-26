@@ -11,7 +11,10 @@
  * CBT autonomous runner policy: EDITABLE domain router (scripts/cbt-approved-dev-runner.mjs).
  */
 
-import { detectOfficialLockedPatchViolations } from '../../src/shared/garmentAcquisition.js';
+import {
+  detectOfficialLockedPatchViolations,
+  isGarmentFieldLocked,
+} from '../../src/shared/garmentAcquisition.js';
 import { normalizeGarmentStatus } from '../../src/shared/garmentStatus.js';
 import { inferBagCarrySpec, resolveManifestSlotAndGlb } from '../../src/shared/garmentTaxonomy.js';
 import {
@@ -74,7 +77,11 @@ function getOfficialLockError(row, body) {
       lockedFields: violations,
     };
   }
-  if (typeof body.image_data === 'string' && body.image_data.trim()) {
+  if (
+    typeof body.image_data === 'string' &&
+    body.image_data.trim() &&
+    (isGarmentFieldLocked(row, 'image_data') || isGarmentFieldLocked(row, 'image_url'))
+  ) {
     return {
       error: '공식 정보로 등록된 항목의 이미지는 변경할 수 없어요.',
       code: 'OFFICIAL_LOCKED_FIELD',
@@ -324,21 +331,24 @@ export function registerGarmentItemRoutes(router, deps) {
             nextCutoutSource = trimmedCutoutSource;
           }
 
-          const nextBagSpec = isOfficialLocked
-            ? {
-                isBag: fresh.has_strap !== null || fresh.bag_carry_style !== null,
-                has_strap: Boolean(fresh.has_strap),
-                bag_carry_style: fresh.bag_carry_style || null,
-              }
-            : inferBagCarrySpec({
-                name: nextName,
-                category: nextCategory,
-                subcategory: nextSubcategory,
-                notes: nextNotes,
-                has_strap: body.has_strap !== undefined ? body.has_strap : fresh.has_strap,
-                bag_carry_style:
-                  body.bag_carry_style !== undefined ? body.bag_carry_style : fresh.bag_carry_style,
-              });
+          const nextBagSpec =
+            isOfficialLocked &&
+            (isGarmentFieldLocked(fresh, 'has_strap') ||
+              isGarmentFieldLocked(fresh, 'bag_carry_style'))
+              ? {
+                  isBag: fresh.has_strap !== null || fresh.bag_carry_style !== null,
+                  has_strap: Boolean(fresh.has_strap),
+                  bag_carry_style: fresh.bag_carry_style || null,
+                }
+              : inferBagCarrySpec({
+                  name: nextName,
+                  category: nextCategory,
+                  subcategory: nextSubcategory,
+                  notes: nextNotes,
+                  has_strap: body.has_strap !== undefined ? body.has_strap : fresh.has_strap,
+                  bag_carry_style:
+                    body.bag_carry_style !== undefined ? body.bag_carry_style : fresh.bag_carry_style,
+                });
 
           const updateRes = await conn
             .prepare(`

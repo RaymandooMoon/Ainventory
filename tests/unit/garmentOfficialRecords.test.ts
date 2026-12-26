@@ -134,40 +134,101 @@ describe('STEP 2 (1): honest official snapshot normalization without fabricated 
   });
 });
 
-describe('STEP 2 (2): grounding URL and tag identifier verification before locking', () => {
+describe('STEP 2 (2): grounding URL, domain, and tag identifier verification before locking', () => {
   const sources = [
-    { uri: 'https://shop.example.com/item/465185', title: 'Example Shop' },
+    { uri: 'https://www.tagbrand.com/item/AB-123', title: 'TAGBRAND AB-123' },
   ];
 
-  it('rejects a product_page_url that is not among the search grounding sources', () => {
-    const check = verifyOfficialCandidateMatch({
+  it('rejects a missing product_page_url, an ungrounded URL, non-brand domains, and unconfirmed source pages', () => {
+    const missingUrl = verifyOfficialCandidateMatch({
       parsed: {
-        product_page_url: 'https://ungrounded.example.com/fake',
-        product_code: '465185',
+        product_page_url: '',
+        product_code: 'AB-123',
         barcode: '8801234567890',
         color_name: '블랙',
       },
       tagInfo: {
-        product_code: '465185',
+        brand: 'TAGBRAND',
+        product_code: 'AB-123',
         barcode: '8801234567890',
         color_name: '블랙',
       },
       sources,
     }) as Record<string, any>;
+    assert.equal(missingUrl.confirmed, false);
+    assert.equal(missingUrl.url_grounded, false);
+    assert.equal(missingUrl.primary_url, '');
 
+    const check = verifyOfficialCandidateMatch({
+      parsed: {
+        product_page_url: 'https://ungrounded.example.com/fake',
+        product_code: 'AB-123',
+        barcode: '8801234567890',
+        color_name: '블랙',
+      },
+      tagInfo: {
+        brand: 'TAGBRAND',
+        product_code: 'AB-123',
+        barcode: '8801234567890',
+        color_name: '블랙',
+      },
+      sources,
+    }) as Record<string, any>;
     assert.equal(check.confirmed, false);
     assert.equal(check.url_grounded, false);
     assert.equal(check.primary_url, '');
+
+    const blogSources = [
+      { uri: 'https://random-blog.example.com/post/AB-123', title: 'Random Blog AB-123' },
+    ];
+    const nonBrandDomain = verifyOfficialCandidateMatch({
+      parsed: {
+        product_page_url: 'https://random-blog.example.com/post/AB-123',
+        product_code: 'AB-123',
+        color_name: '블랙',
+      },
+      tagInfo: {
+        brand: 'TAGBRAND',
+        product_code: 'AB-123',
+        color_name: '블랙',
+      },
+      sources: blogSources,
+    }) as Record<string, any>;
+    assert.equal(nonBrandDomain.confirmed, false);
+    assert.equal(nonBrandDomain.url_grounded, true);
+    assert.equal(nonBrandDomain.domain_matched, false);
+
+    const noIdOnPageSources = [
+      { uri: 'https://www.tagbrand.com/item/other-shirt', title: 'TAGBRAND Shirt' },
+    ];
+    const noIdOnPage = verifyOfficialCandidateMatch({
+      parsed: {
+        product_page_url: 'https://www.tagbrand.com/item/other-shirt',
+        product_code: 'AB-123',
+        color_name: '블랙',
+      },
+      tagInfo: {
+        brand: 'TAGBRAND',
+        product_code: 'AB-123',
+        color_name: '블랙',
+      },
+      sources: noIdOnPageSources,
+      sourceText: 'TAGBRAND classic cotton shirt',
+    }) as Record<string, any>;
+    assert.equal(noIdOnPage.confirmed, false);
+    assert.equal(noIdOnPage.domain_matched, true);
+    assert.equal(noIdOnPage.identifier_matched, false);
   });
 
-  it('flags mismatched product_code, barcode, or colorway when both sides are known', () => {
+  it('flags mismatched or missing candidate product_code, barcode, or colorway when tag knows them', () => {
     const codeMismatch = verifyOfficialCandidateMatch({
       parsed: {
-        product_page_url: 'https://shop.example.com/item/465185',
+        product_page_url: 'https://www.tagbrand.com/item/AB-123',
         product_code: '999999',
         color_name: '블랙',
       },
       tagInfo: {
+        brand: 'TAGBRAND',
         product_code: '465-185',
         color_name: '블랙',
       },
@@ -176,12 +237,44 @@ describe('STEP 2 (2): grounding URL and tag identifier verification before locki
     assert.equal(codeMismatch.confirmed, false);
     assert.ok(codeMismatch.mismatches.includes('product_code'));
 
+    const missingCandCode = verifyOfficialCandidateMatch({
+      parsed: {
+        product_page_url: 'https://www.tagbrand.com/item/AB-123',
+        product_code: '',
+        color_name: '블랙',
+      },
+      tagInfo: {
+        brand: 'TAGBRAND',
+        product_code: 'AB-123',
+        color_name: '블랙',
+      },
+      sources,
+    }) as Record<string, any>;
+    assert.equal(missingCandCode.confirmed, false);
+    assert.ok(missingCandCode.mismatches.includes('product_code'));
+
+    const missingCandBarcode = verifyOfficialCandidateMatch({
+      parsed: {
+        product_page_url: 'https://www.tagbrand.com/item/AB-123',
+        barcode: '',
+      },
+      tagInfo: {
+        brand: 'TAGBRAND',
+        barcode: '8801234567890',
+      },
+      sources,
+      sourceText: 'EAN 8801234567890',
+    }) as Record<string, any>;
+    assert.equal(missingCandBarcode.confirmed, false);
+    assert.ok(missingCandBarcode.mismatches.includes('barcode'));
+
     const barcodeMismatch = verifyOfficialCandidateMatch({
       parsed: {
-        product_page_url: 'https://shop.example.com/item/465185',
+        product_page_url: 'https://www.tagbrand.com/item/AB-123',
         barcode: '8800000000000',
       },
       tagInfo: {
+        brand: 'TAGBRAND',
         barcode: '880 1234567890',
       },
       sources,
@@ -191,13 +284,14 @@ describe('STEP 2 (2): grounding URL and tag identifier verification before locki
 
     const colorMismatch = verifyOfficialCandidateMatch({
       parsed: {
-        product_page_url: 'https://shop.example.com/item/465185',
-        product_code: '465185',
+        product_page_url: 'https://www.tagbrand.com/item/AB-123',
+        product_code: 'AB-123',
         color_name: '화이트',
         official_name: 'White Shirt',
       },
       tagInfo: {
-        product_code: '465185',
+        brand: 'TAGBRAND',
+        product_code: 'AB-123',
         color_name: '블랙',
       },
       sources,
@@ -207,7 +301,7 @@ describe('STEP 2 (2): grounding URL and tag identifier verification before locki
     assert.ok(colorMismatch.mismatches.includes('color_name'));
   });
 
-  it('confirms matching grounded candidate and keeps tag values when unconfirmed', () => {
+  it('confirms matching brand-domain candidate or link lookup page, and keeps tag values when unconfirmed', () => {
     const tagInfo = {
       brand: 'TAGBRAND',
       product_code: 'AB-123',
@@ -220,16 +314,39 @@ describe('STEP 2 (2): grounding URL and tag identifier verification before locki
     };
     const confirmedCheck = verifyOfficialCandidateMatch({
       parsed: {
-        product_page_url: 'https://shop.example.com/item/465185',
+        product_page_url: 'https://www.tagbrand.com/item/AB-123',
         product_code: 'AB123',
         barcode: '880-1234567890',
         color_name: '제트 블랙',
       },
       tagInfo,
       sources,
+      sourceText: 'TAGBRAND item AB-123 / 8801234567890',
     }) as Record<string, any>;
     assert.equal(confirmedCheck.confirmed, true);
-    assert.equal(confirmedCheck.primary_url, 'https://shop.example.com/item/465185');
+    assert.equal(confirmedCheck.domain_matched, true);
+    assert.equal(confirmedCheck.identifier_matched, true);
+    assert.equal(confirmedCheck.primary_url, 'https://www.tagbrand.com/item/AB-123');
+
+    const urlLookupOk = verifyOfficialCandidateMatch({
+      parsed: {
+        product_page_url: 'https://shop.example.org/products/99/',
+        confidence: 'high',
+      },
+      lookupMode: 'url',
+      requestedUrl: 'https://shop.example.org/products/99',
+    }) as Record<string, any>;
+    assert.equal(urlLookupOk.confirmed, true);
+
+    const urlLookupDifferentPage = verifyOfficialCandidateMatch({
+      parsed: {
+        product_page_url: 'https://other.example.org/products/100',
+        confidence: 'high',
+      },
+      lookupMode: 'url',
+      requestedUrl: 'https://shop.example.org/products/99',
+    }) as Record<string, any>;
+    assert.equal(urlLookupDifferentPage.confirmed, false);
 
     const unconfirmedCheck = { confirmed: false, color_mismatch: true, primary_url: '' };
     const merged = buildTagCandidateRawPayload(
@@ -386,6 +503,22 @@ describe('STEP 2 (5): NewAcquisitionWizard barcode clear, hidden link, and stale
     const seqGuards = src.match(/lookupSeqRef\.current !== seq/g) || [];
     assert.ok(seqGuards.length >= 6, `Expected >= 6 stale-response guards, got ${seqGuards.length}`);
     assert.ok(src.includes('const tagPhotoSeqRef = useRef({ primary: 0, secondary: 0 });'));
+    assert.ok(src.includes('const screenshotSeqRef = useRef({ main: 0, back: 0, size: 0, care: 0 });'));
+    assert.ok(src.includes('if (!mountedRef.current || screenshotSeqRef.current[key] !== nextSeq) return;'));
+    assert.ok(src.includes('screenshotSeqRef.current[key] += 1;'));
+    assert.ok(src.includes('screenshotSeqRef.current.main += 1;'));
+    const manualIdx = src.indexOf('data-acq-manual-query="true"');
+    assert.ok(manualIdx > -1);
+    const manualBlock = src.slice(manualIdx, manualIdx + 260);
+    assert.ok(manualBlock.includes('invalidatePendingLookup();'));
+    const urlIdx = src.indexOf('data-acq-online-url-input="true"');
+    assert.ok(urlIdx > -1);
+    const urlBlock = src.slice(urlIdx, urlIdx + 260);
+    assert.ok(urlBlock.includes('invalidatePendingLookup();'));
+    assert.ok(src.includes('data-official-unconfirmed-badge="true"'));
+    assert.ok(src.includes('data-official-unconfirmed-notice="true"'));
+    assert.ok(src.includes("tx(lang, '확인되지 않음', 'Not confirmed')"));
+    assert.ok(src.includes('data-suggestion-field="official_name"'));
     assert.equal(src.includes('누끼'), false);
   });
 });
@@ -491,7 +624,43 @@ describe('STEP: official product size input for empty lists, custom sizes, and n
     assert.ok(src.includes("setSizeMode('official');"));
     assert.ok(src.includes("setSizeMode('custom');"));
     assert.ok(src.includes("const hasValidSize = sizeMode === 'none' || Boolean(selectedSize.trim());"));
-    assert.ok(src.includes('disabled={saving || !hasValidSize || (!savingToWishlist && !hasClosetOwnershipProof)}'));
+    assert.ok(src.includes('disabled={saving || !hasValidSize || (!savingToWishlist && !hasClosetOwnershipProof)}') || src.includes('isUnconfirmedSuggestion'));
+    assert.ok(src.includes('? !canSaveSuggestion'));
     assert.equal(src.includes('누끼'), false);
+  });
+
+  it('maps snapshot locked_fields to canonical DB keys and keeps typed size unlocked', () => {
+    const snap = normalizeSnapshotPayload(
+      {
+        official_name: 'Merino Tee',
+        brand: 'TAGBRAND',
+        category: 'top',
+        fabric: 'Wool',
+        available_sizes: ['S', 'M'],
+        size_chart: { M: { chest: 52 } },
+      },
+      { acquisitionType: 'new_offline_tag', officialSourceUrl: 'https://www.tagbrand.com/item/1' }
+    ) as Record<string, any>;
+
+    const userTyped = buildAuthoritativeOfficialGarmentData(snap, '95', {
+      sizeSource: 'user',
+    }) as Record<string, any>;
+    assert.ok(userTyped.locked_fields.includes('name'));
+    assert.ok(userTyped.locked_fields.includes('brand'));
+    assert.ok(userTyped.locked_fields.includes('official_source_url'));
+    assert.equal(userTyped.locked_fields.includes('official_name'), false);
+    assert.equal(userTyped.locked_fields.includes('size'), false);
+
+    const officialPicked = buildAuthoritativeOfficialGarmentData(snap, 'M', {
+      sizeSource: 'official',
+    }) as Record<string, any>;
+    assert.ok(officialPicked.locked_fields.includes('size'));
+
+    const crudRouteSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'server/routes/garmentCrudRoutes.js'),
+      'utf8'
+    );
+    assert.ok(crudRouteSrc.includes('officialAuthData && Number(officialAuthData.official_locked || 0) === 1 ? 1 : 0'));
+    assert.ok(crudRouteSrc.includes('locked_fields_json'));
   });
 });

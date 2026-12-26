@@ -6,6 +6,10 @@ import { after, describe, it } from 'node:test';
 import { isDefiniteClientRefusal } from '../../src/services/batchUploadRows.ts';
 import { COLOR_PALETTE } from '../../src/shared/colorMath.js';
 import { GARMENT_COLOR_SWATCHES } from '../../src/shared/garmentMetadata.js';
+import {
+  detectOfficialLockedPatchViolations,
+  isGarmentFieldLocked,
+} from '../../src/shared/garmentAcquisition.js';
 import { resolveGarmentCareProfile } from '../../src/utils/garmentCareEngine.ts';
 
 const ISOLATED_TEST_DB_PATH = path.join(
@@ -117,7 +121,7 @@ describe('Step 1: a garment keeps what the member entered', () => {
       false,
       'handleSave must not write an unedited inferred care_profile'
     );
-    assert.match(handleSave, /careProfileEdited && storedCareProfile \? \{ care_profile: storedCareProfile \} : \{\}/);
+    assert.match(handleSave, /careProfileEdited && storedCareProfile && !isCareLocked\s*\? \{ care_profile: storedCareProfile \}\s*: \{\}/);
 
     const cottonGuess = resolveGarmentCareProfile({ name: '기본 티셔츠', fabric: 'Cotton' });
     const woolGuess = resolveGarmentCareProfile({ name: '기본 티셔츠', fabric: 'Wool' });
@@ -266,5 +270,59 @@ describe('Step 1: a garment keeps what the member entered', () => {
     const creamPalette = COLOR_PALETTE.find((p) => p.name === '크림');
     assert.equal(blackSwatch?.hex, '#1D1D1F');
     assert.equal(creamPalette?.hex, '#DFD5C4');
+  });
+
+  it('GE4 (3) locks only stored locked_fields and allows filling an empty size on legacy official rows', () => {
+    const partialLockedRow = {
+      official_locked: 1,
+      locked_fields_json: JSON.stringify(['name', 'brand']),
+      name: 'Official Coat',
+      brand: 'BRAND',
+      size: '95',
+      color_name: '블랙',
+    };
+    assert.equal(isGarmentFieldLocked(partialLockedRow, 'name'), true);
+    assert.equal(isGarmentFieldLocked(partialLockedRow, 'size'), false);
+    assert.deepEqual(
+      detectOfficialLockedPatchViolations(partialLockedRow, { size: '100', color_name: '네이비' }),
+      []
+    );
+    assert.deepEqual(
+      detectOfficialLockedPatchViolations(partialLockedRow, { name: 'Changed' }),
+      ['name']
+    );
+
+    const legacyEmptySizeRow = {
+      official_locked: 1,
+      locked_fields_json: null,
+      name: 'Legacy Coat',
+      size: '',
+    };
+    assert.equal(isGarmentFieldLocked(legacyEmptySizeRow, 'size'), false);
+    assert.equal(isGarmentFieldLocked(legacyEmptySizeRow, 'name'), true);
+    assert.deepEqual(
+      detectOfficialLockedPatchViolations(legacyEmptySizeRow, { size: 'M' }),
+      []
+    );
+    assert.deepEqual(
+      detectOfficialLockedPatchViolations({ ...legacyEmptySizeRow, size: 'M' }, { size: 'L' }),
+      ['size']
+    );
+
+    assert.match(itemDetailSrc, /const isFieldLocked = \(field\) => isGarmentFieldLocked\(garment, field\);/);
+    assert.match(itemDetailSrc, /id="detail-size-input"[\s\S]{0,200}disabled=\{isFieldLocked\('size'\)\}/);
+    const handleSave = extractFunctionBlock(itemDetailSrc, 'const handleSave = async (e) =>');
+    assert.match(handleSave, /\.\.\.\(!isSizeLocked \? \{ size: size\.trim\(\) \} : \{\}\)/);
+    assert.match(handleSave, /\.\.\.\(!isNameLocked \? \{ name: resolvedName \} : \{\}\)/);
+  });
+
+  it('GE4 (4) shows queued offline save wording and keeps ItemDetailSheet pending state', () => {
+    const handleSave = extractFunctionBlock(itemDetailSrc, 'const handleSave = async (e) =>');
+    assert.match(handleSave, /if \(isOfflineQueuedGarmentResponse\(res\)\)/);
+    assert.match(handleSave, /setSavePending\(true\);/);
+    assert.match(handleSave, /offlinePending:\s*true/);
+    assert.match(handleSave, /연결을 기다리고 있어요\. 인터넷에 연결되면 변경 내용이 저장돼요\./);
+    assert.match(itemDetailSrc, /const \[savePending, setSavePending\] = useState\(\(\) => Boolean\(garment\.offlinePending\)\);/);
+    assert.match(itemDetailSrc, /data-item-detail-pending="true"/);
   });
 });

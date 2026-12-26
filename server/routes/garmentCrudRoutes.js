@@ -566,7 +566,14 @@ export function registerGarmentCrudRoutes(router, deps) {
     const finalCutoutSource = officialAuthData ? officialAuthData.cutout_source : cutout_source;
     const finalDetailsInput = officialAuthData ? officialAuthData.garment_details : garment_details;
     const finalAcquisitionType = officialAuthData ? officialAuthData.acquisition_type : 'existing';
-    const finalOfficialLocked = officialAuthData ? 1 : 0;
+    const finalOfficialLocked =
+      officialAuthData && Number(officialAuthData.official_locked || 0) === 1 ? 1 : 0;
+    const finalLockedFieldsJson =
+      officialAuthData &&
+      finalOfficialLocked === 1 &&
+      Array.isArray(officialAuthData.locked_fields)
+        ? JSON.stringify(officialAuthData.locked_fields)
+        : null;
     const finalBarcode = officialAuthData ? officialAuthData.barcode : '';
     const finalOfficialMeasurementsJson = officialAuthData
       ? officialAuthData.official_measurements_json
@@ -831,11 +838,11 @@ export function registerGarmentCrudRoutes(router, deps) {
                 thickness, style_mood, purchase_date, purchase_store, product_code,
                 care_tip, fit_note, garment_details_json, official_source_url, cutout_source,
                 owner_user_id, ownership_scope, source_closet_key, wishlist_url, wishlist_priority,
-                acquisition_type, official_locked, barcode, official_measurements_json,
+                acquisition_type, official_locked, barcode, official_measurements_json, locked_fields_json,
                 possession_verified, possession_proof_id, possession_verified_at,
                 ownership_proof_method, receipt_image_url, receipt_verified_at, receipt_meta_json,
                 inventory_grade, custom_rune_note
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `)
             .run(
               targetCloset,
@@ -887,6 +894,7 @@ export function registerGarmentCrudRoutes(router, deps) {
               finalOfficialLocked,
               finalBarcode,
               finalOfficialMeasurementsJson,
+              finalLockedFieldsJson,
               possessionVerified,
               possessionProofId,
               possessionVerifiedAt,

@@ -185,43 +185,183 @@ function normalizeBarcodeForCompare(val) {
   return cleaned.replace(/\D/g, '') || cleaned.toUpperCase();
 }
 
+const KNOWN_OFFICIAL_SHOP_DOMAINS = new Set([
+  'uniqlo.com',
+  'zara.com',
+  'cos.com',
+  'musinsa.com',
+  '29cm.co.kr',
+  'ssense.com',
+  'farfetch.com',
+  'wconcept.co.kr',
+  'ssfshop.com',
+  'thehandsome.com',
+  'lfmall.co.kr',
+  'kolonmall.com',
+  'kream.co.kr',
+  'net-a-porter.com',
+  'mrporter.com',
+  'mytheresa.com',
+  'nordstrom.com',
+  'saksfifthavenue.com',
+  'endclothing.com',
+  'arket.com',
+  'hm.com',
+  'massimodutti.com',
+  'mango.com',
+  'nike.com',
+  'adidas.com',
+  'adidas.co.kr',
+  'newbalance.com',
+  'nbkorea.com',
+  'ralphlauren.com',
+  'ralphlauren.co.kr',
+  'lemaire.fr',
+  'apc-us.com',
+  'acnestudios.com',
+  'muji.com',
+  'mujikorea.net',
+  'patagonia.com',
+  'arcteryx.com',
+  'lululemon.com',
+  'lacoste.com',
+]);
+
+const HOST_NOISE_LABELS = new Set([
+  'www', 'm', 'shop', 'store', 'online', 'global', 'official',
+  'kr', 'en', 'us', 'jp', 'eu', 'fr', 'uk', 'de', 'it', 'co', 'com', 'net', 'org', 'io', 'app',
+]);
+
+const KOREAN_BRAND_HOST_ALIASES = new Map([
+  ['유니클로', 'uniqlo'],
+  ['무신사', 'musinsa'],
+  ['무신사스탠다드', 'musinsa'],
+  ['자라', 'zara'],
+  ['코스', 'cos'],
+  ['나이키', 'nike'],
+  ['아디다스', 'adidas'],
+  ['뉴발란스', 'newbalance'],
+  ['랄프로렌', 'ralphlauren'],
+  ['폴로랄프로렌', 'ralphlauren'],
+  ['르메르', 'lemaire'],
+  ['무인양품', 'muji'],
+  ['파타고니아', 'patagonia'],
+  ['아크테릭스', 'arcteryx'],
+  ['라코스테', 'lacoste'],
+  ['룰루레몬', 'lululemon'],
+]);
+
+function normalizeUrlForExactPageCompare(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    if (u.protocol !== 'https:') return '';
+    const pathname = u.pathname.replace(/\/+$/, '') || '/';
+    return `${u.origin.toLowerCase()}${pathname}`;
+  } catch {
+    return '';
+  }
+}
+
+function isBrandOrShopDomain(urlStr, brandCandidates = []) {
+  let hostname = '';
+  try {
+    const u = new URL(String(urlStr || '').trim());
+    if (u.protocol !== 'https:') return false;
+    hostname = u.hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return false;
+  }
+  if (!hostname) return false;
+  for (const domain of KNOWN_OFFICIAL_SHOP_DOMAINS) {
+    if (hostname === domain || hostname.endsWith(`.${domain}`)) {
+      return true;
+    }
+  }
+  const labels = hostname.split('.').filter((l) => l && !HOST_NOISE_LABELS.has(l));
+  for (const rawBrand of brandCandidates) {
+    const clean = String(rawBrand || '').trim();
+    if (!clean) continue;
+    const compact = clean.toLowerCase().replace(/\s+/g, '');
+    const alias = KOREAN_BRAND_HOST_ALIASES.get(compact) || '';
+    const token = alias || normalizeCodeForCompare(clean).toLowerCase();
+    if (!token || token.length < 2) continue;
+    if (
+      labels.some(
+        (label) =>
+          label === token ||
+          label.replace(/-/g, '') === token ||
+          (token.length >= 4 && label.startsWith(token))
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Verifies that a tag-lookup candidate is grounded in the search sources and does not
- * conflict with the tag's item code, barcode, or color family when both sides know them.
- * @param {{ parsed?: Record<string, any>, tagInfo?: Record<string, any>, sources?: any[] }} params
+ * Verifies that a tag-lookup candidate is grounded in a brand or shop source page that names
+ * the tag's normalized identifier, or that a link-lookup result matches the requested page URL.
+ * @param {{ parsed?: Record<string, any>, tagInfo?: Record<string, any>, sources?: any[], lookupMode?: 'tag' | 'url', requestedUrl?: string, sourceText?: string }} params
  */
-export function verifyOfficialCandidateMatch({ parsed = {}, tagInfo = {}, sources = [] }) {
-  const sourceUris = new Set(
-    (Array.isArray(sources) ? sources : [])
-      .map((s) => String(s?.uri || '').trim())
-      .filter((u) => u.startsWith('https://'))
-  );
+export function verifyOfficialCandidateMatch({
+  parsed = {},
+  tagInfo = {},
+  sources = [],
+  lookupMode = 'tag',
+  requestedUrl = '',
+  sourceText = '',
+}) {
   const rawProductUrl =
     typeof parsed?.product_page_url === 'string' ? parsed.product_page_url.trim() : '';
-  let urlGrounded = false;
-  let primaryUrl = '';
-  if (rawProductUrl) {
-    if (rawProductUrl.startsWith('https://') && sourceUris.has(rawProductUrl)) {
-      urlGrounded = true;
-      primaryUrl = rawProductUrl;
-    }
-  } else if (sourceUris.size > 0) {
-    const firstUri = sourceUris.values().next().value || '';
-    urlGrounded = Boolean(firstUri);
-    primaryUrl = firstUri;
+
+  if (lookupMode === 'url') {
+    const requestedNormalized = normalizeUrlForExactPageCompare(requestedUrl);
+    const candidateNormalized = rawProductUrl
+      ? normalizeUrlForExactPageCompare(rawProductUrl)
+      : requestedNormalized;
+    const urlGrounded = Boolean(
+      requestedNormalized && candidateNormalized && requestedNormalized === candidateNormalized
+    );
+    const confirmed = urlGrounded && parsed?.confidence !== 'low';
+    return {
+      confirmed,
+      url_grounded: urlGrounded,
+      domain_matched: urlGrounded,
+      identifier_matched: urlGrounded,
+      primary_url: urlGrounded ? String(requestedUrl).trim() : '',
+      mismatches: [],
+      color_mismatch: false,
+    };
   }
+
+  const sourceEntries = (Array.isArray(sources) ? sources : [])
+    .map((s) => ({
+      uri: String(s?.uri || '').trim(),
+      title: String(s?.title || '').trim(),
+    }))
+    .filter((s) => s.uri.startsWith('https://'));
+  // Do not fall back to the first search source when the candidate omits product_page_url.
+  const matchedSource =
+    rawProductUrl && rawProductUrl.startsWith('https://')
+      ? sourceEntries.find((s) => s.uri === rawProductUrl) || null
+      : null;
+  const urlGrounded = Boolean(matchedSource);
+  const primaryUrl = matchedSource ? rawProductUrl : '';
+  const brandCandidates = tagInfo?.brand ? [tagInfo.brand] : [parsed?.brand];
+  const domainMatched = urlGrounded ? isBrandOrShopDomain(primaryUrl, brandCandidates) : false;
 
   /** @type {string[]} */
   const mismatches = [];
   const tagCode = normalizeCodeForCompare(tagInfo?.product_code);
   const candCode = normalizeCodeForCompare(parsed?.product_code);
-  if (tagCode && candCode && tagCode !== candCode) {
+  if (tagCode && candCode !== tagCode) {
     mismatches.push('product_code');
   }
 
   const tagBarcode = normalizeBarcodeForCompare(tagInfo?.barcode);
   const candBarcode = normalizeBarcodeForCompare(parsed?.barcode);
-  if (tagBarcode && candBarcode && tagBarcode !== candBarcode) {
+  if (tagBarcode && candBarcode !== tagBarcode) {
     mismatches.push('barcode');
   }
 
@@ -241,9 +381,21 @@ export function verifyOfficialCandidateMatch({ parsed = {}, tagInfo = {}, source
     mismatches.push('color_name');
   }
 
+  const hasTagIdentifier = Boolean(tagCode || tagBarcode);
+  const sourceHaystack = normalizeCodeForCompare(
+    [primaryUrl, matchedSource?.title || '', sourceText || ''].join(' ')
+  );
+  const pageMentionsCode = Boolean(tagCode && sourceHaystack.includes(tagCode));
+  const pageMentionsBarcode = Boolean(tagBarcode && sourceHaystack.includes(tagBarcode));
+  const identifierMatched = hasTagIdentifier && (pageMentionsCode || pageMentionsBarcode);
+
   return {
-    confirmed: urlGrounded && mismatches.length === 0,
+    confirmed: Boolean(
+      urlGrounded && domainMatched && identifierMatched && mismatches.length === 0
+    ),
     url_grounded: urlGrounded,
+    domain_matched: domainMatched,
+    identifier_matched: identifierMatched,
     primary_url: primaryUrl,
     mismatches,
     color_mismatch: colorMismatch,
@@ -1004,8 +1156,37 @@ export async function inspectGarmentTagAndLookup({
     };
   }
 
-  // Step 3: Verify URL grounding and tag identifier compatibility before locking
-  const verification = verifyOfficialCandidateMatch({ parsed, tagInfo, sources });
+  // Step 3: Verify URL grounding, brand/shop domain, and source page identifier before locking
+  const preVerification = verifyOfficialCandidateMatch({ parsed, tagInfo, sources });
+  let extractedImageCandidates = [];
+  let verification = preVerification;
+  if (
+    preVerification.url_grounded &&
+    preVerification.domain_matched &&
+    preVerification.mismatches.length === 0 &&
+    preVerification.primary_url
+  ) {
+    let sourceText = '';
+    const pageFetch = await fetchStorefrontPageSafe(preVerification.primary_url, 2);
+    if (pageFetch.ok && pageFetch.html) {
+      const extracted = extractStructuredProductFromHtml(pageFetch.html, pageFetch.finalUrl);
+      extractedImageCandidates = extracted.imageCandidates;
+      sourceText = [
+        extracted.title,
+        extracted.description,
+        extracted.jsonLd ? JSON.stringify(extracted.jsonLd) : '',
+        extracted.plainText,
+      ]
+        .filter(Boolean)
+        .join(' ');
+    }
+    verification = verifyOfficialCandidateMatch({
+      parsed,
+      tagInfo,
+      sources,
+      sourceText,
+    });
+  }
   const rawForSnapshot = buildTagCandidateRawPayload(parsed, tagInfo, verification);
   const primaryUrl = verification.primary_url;
 
@@ -1037,9 +1218,17 @@ export async function inspectGarmentTagAndLookup({
         ? lang === 'en'
           ? 'The item number or barcode did not match the tag. This result is not confirmed.'
           : '택의 품번이나 바코드와 일치하지 않아 공식 정보로 확정하지 않았어요.'
-        : lang === 'en'
-          ? 'The product link was not verified among the search sources. This result is not confirmed.'
-          : '검색 출처에서 확인되지 않은 상품 주소여서 공식 정보로 확정하지 않았어요.';
+        : !verification.url_grounded
+          ? lang === 'en'
+            ? 'The product link was not verified among the search sources. This result is not confirmed.'
+            : '검색 출처에서 확인되지 않은 상품 주소여서 공식 정보로 확정하지 않았어요.'
+          : !verification.domain_matched
+            ? lang === 'en'
+              ? 'This page is not on the brand or shop domain. This result is not confirmed.'
+              : '브랜드나 공식 판매처 도메인이 아니어서 공식 정보로 확정하지 않았어요.'
+            : lang === 'en'
+              ? 'The source page did not confirm the tag item number or barcode. This result is not confirmed.'
+              : '출처 페이지에서 택의 품번이나 바코드를 확인하지 못해 공식 정보로 확정하지 않았어요.';
 
     return {
       found: true,
@@ -1050,6 +1239,8 @@ export async function inspectGarmentTagAndLookup({
       color_mismatch: verification.color_mismatch,
       mismatch_fields: verification.mismatches,
       url_grounded: verification.url_grounded,
+      domain_matched: verification.domain_matched,
+      identifier_matched: verification.identifier_matched,
       tag_info: tagInfo,
       sources: sources.slice(0, 4),
       official_lookup_token: null,
@@ -1061,15 +1252,8 @@ export async function inspectGarmentTagAndLookup({
   const candidateImageUrls = [
     ...(Array.isArray(parsed.candidate_front_image_urls) ? parsed.candidate_front_image_urls : []),
     ...(Array.isArray(parsed.candidate_back_image_urls) ? parsed.candidate_back_image_urls : []),
+    ...extractedImageCandidates,
   ];
-
-  if (candidateImageUrls.length < 2 && primaryUrl) {
-    const pageFetch = await fetchStorefrontPageSafe(primaryUrl, 2);
-    if (pageFetch.ok && pageFetch.html) {
-      const extracted = extractStructuredProductFromHtml(pageFetch.html, pageFetch.finalUrl);
-      candidateImageUrls.push(...extracted.imageCandidates);
-    }
-  }
 
   const { frontImageData, backImageData } = await resolveFrontAndBackOfficialImages(
     ai,
@@ -1234,6 +1418,39 @@ export async function ingestOnlineProductUrl({ userId, url = '', lang = 'ko' }) 
     };
   }
 
+  const urlVerification = verifyOfficialCandidateMatch({
+    parsed,
+    sources: [{ uri: fetched.finalUrl, title: extracted.siteName || hostName }],
+    lookupMode: 'url',
+    requestedUrl: fetched.finalUrl,
+  });
+
+  if (!urlVerification.confirmed) {
+    const unconfirmedSnapshot = normalizeSnapshotPayload(parsed, {
+      acquisitionType: 'new_online_url',
+      officialLocked: false,
+      purchaseStore: extracted.siteName || hostName,
+      officialSourceUrl: fetched.finalUrl,
+      frontImageData: null,
+      backImageData: null,
+      cutoutSource: '',
+      sources: [{ uri: fetched.finalUrl, title: extracted.siteName || hostName }],
+    });
+    return {
+      status: 'ready',
+      found: true,
+      confirmed: false,
+      unconfirmed: true,
+      official_locked: false,
+      official_lookup_token: null,
+      reason:
+        lang === 'en'
+          ? 'This result could not be confirmed as the page of the link you entered. You can edit it before saving.'
+          : '입력하신 링크의 상품 페이지와 일치 확인이 되지 않았어요. 내용을 수정한 뒤 저장해 주세요.',
+      snapshot: unconfirmedSnapshot,
+    };
+  }
+
   const imagePool = [
     ...(Array.isArray(parsed.candidate_front_image_urls) ? parsed.candidate_front_image_urls : []),
     ...(Array.isArray(parsed.candidate_back_image_urls) ? parsed.candidate_back_image_urls : []),
@@ -1260,6 +1477,7 @@ export async function ingestOnlineProductUrl({ userId, url = '', lang = 'ko' }) 
   return {
     status: 'ready',
     found: true,
+    confirmed: true,
     official_lookup_token: officialLookupToken,
     snapshot,
   };
@@ -1504,12 +1722,67 @@ export function buildAuthoritativeOfficialGarmentData(snapshot, selectedSizeRaw,
     size_chart: snapshot.size_chart || {},
   };
 
-  const baseLockedFields = Array.isArray(snapshot.locked_fields) ? snapshot.locked_fields : [];
-  const lockedFields = isOfficialSize
-    ? baseLockedFields.includes('size')
-      ? baseLockedFields
-      : [...baseLockedFields, 'size']
-    : baseLockedFields.filter((key) => key !== 'size');
+  const hasExplicitLockedList = Array.isArray(snapshot.locked_fields);
+  /** @type {Record<string, string[]>} */
+  const snapshotToDbLockKeys = {
+    official_name: ['name'],
+    brand: ['brand'],
+    product_code: ['product_code'],
+    barcode: ['barcode'],
+    category: ['category'],
+    subcategory: ['subcategory'],
+    color_name: ['color_name'],
+    color_hex: ['color_hex'],
+    fabric: ['fabric'],
+    material_composition: ['material_composition'],
+    fit: ['fit'],
+    texture_feel: ['texture_feel'],
+    thickness: ['thickness'],
+    style_mood: ['style_mood'],
+    formality: ['formality'],
+    seasons: ['seasons'],
+    min_temp: ['min_temp'],
+    max_temp: ['max_temp'],
+    water_resistant: ['water_resistant'],
+    care_tip: ['care_tip'],
+    care_profile: ['care_profile'],
+    available_sizes: ['official_measurements', 'official_measurements_json'],
+    size_chart: ['official_measurements', 'official_measurements_json'],
+  };
+  /** @type {string[] | null} */
+  let lockedFields = null;
+  if (snapshot.official_locked === false) {
+    lockedFields = [];
+  } else if (hasExplicitLockedList) {
+    const mapped = new Set();
+    for (const rawKey of snapshot.locked_fields) {
+      if (typeof rawKey !== 'string') continue;
+      const targets = snapshotToDbLockKeys[rawKey] || [rawKey];
+      for (const target of targets) {
+        if (target !== 'size') mapped.add(target);
+      }
+    }
+    if (isOfficialSize) mapped.add('size');
+    if (snapshot.official_source_url) mapped.add('official_source_url');
+    if (snapshot.front_image_data) {
+      mapped.add('image_url');
+      mapped.add('image_data');
+      mapped.add('original_front_url');
+      mapped.add('original_front_data');
+    }
+    if (snapshot.back_image_data) {
+      mapped.add('back_image_url');
+      mapped.add('back_image_data');
+    }
+    const detailKeys =
+      snapshot.garment_details && typeof snapshot.garment_details === 'object'
+        ? Object.keys(snapshot.garment_details)
+        : [];
+    if (detailKeys.some((k) => k !== 'care_profile')) {
+      mapped.add('garment_details');
+    }
+    lockedFields = [...mapped];
+  }
   const baseMissingFields = Array.isArray(snapshot.missing_fields) ? snapshot.missing_fields : [];
   const missingFields = isOfficialSize
     ? baseMissingFields.filter((key) => key !== 'size')

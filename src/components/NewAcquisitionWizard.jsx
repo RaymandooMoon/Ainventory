@@ -119,6 +119,12 @@ export default function NewAcquisitionWizard({
   const [lookupToken, setLookupToken] = useState(() => initialDraft?.lookupToken ?? '');
   const [snapshot, setSnapshot] = useState(() => initialDraft?.snapshot ?? null);
   const [duplicateCheck, setDuplicateCheck] = useState(() => initialDraft?.duplicateCheck ?? null);
+  const [unconfirmedReason, setUnconfirmedReason] = useState(
+    () => initialDraft?.unconfirmedReason ?? ''
+  );
+  const [suggestionFields, setSuggestionFields] = useState(
+    () => initialDraft?.suggestionFields ?? null
+  );
   const [selectedSize, setSelectedSize] = useState(() => initialDraft?.selectedSize ?? '');
   const [sizeMode, setSizeMode] = useState(() => {
     if (
@@ -183,6 +189,8 @@ export default function NewAcquisitionWizard({
       lookupToken,
       snapshot,
       duplicateCheck,
+      unconfirmedReason,
+      suggestionFields,
       selectedSize,
       sizeMode,
       personalNote,
@@ -205,6 +213,8 @@ export default function NewAcquisitionWizard({
     lookupToken,
     snapshot,
     duplicateCheck,
+    unconfirmedReason,
+    suggestionFields,
     selectedSize,
     sizeMode,
     personalNote,
@@ -221,6 +231,7 @@ export default function NewAcquisitionWizard({
   const mountedRef = useRef(true);
   const lookupSeqRef = useRef(0);
   const tagPhotoSeqRef = useRef({ primary: 0, secondary: 0 });
+  const screenshotSeqRef = useRef({ main: 0, back: 0, size: 0, care: 0 });
   const tagBarcodeBySlotRef = useRef({ primary: '', secondary: '' });
 
   useEffect(() => {
@@ -230,6 +241,10 @@ export default function NewAcquisitionWizard({
       lookupSeqRef.current += 1;
       tagPhotoSeqRef.current.primary += 1;
       tagPhotoSeqRef.current.secondary += 1;
+      screenshotSeqRef.current.main += 1;
+      screenshotSeqRef.current.back += 1;
+      screenshotSeqRef.current.size += 1;
+      screenshotSeqRef.current.care += 1;
     };
   }, []);
 
@@ -257,6 +272,8 @@ export default function NewAcquisitionWizard({
     setLookupToken('');
     setSnapshot(null);
     setDuplicateCheck(null);
+    setUnconfirmedReason('');
+    setSuggestionFields(null);
     setSelectedSize('');
     setSizeMode('official');
     setLiveCaptureProof(null);
@@ -269,6 +286,8 @@ export default function NewAcquisitionWizard({
     setLookupToken(token);
     setSnapshot(snap);
     setDuplicateCheck(dup || null);
+    setUnconfirmedReason('');
+    setSuggestionFields(null);
     const sizes = Array.isArray(snap?.available_sizes) ? snap.available_sizes : [];
     const tagSize = String(snap?.detected_tag_size || '').trim();
     const matchedTagSize =
@@ -286,6 +305,31 @@ export default function NewAcquisitionWizard({
       setSizeMode('official');
       setSelectedSize('');
     }
+    setErrorMsg('');
+  };
+
+  const applyUnconfirmedSuggestion = (snap, dup, reason = '') => {
+    setLookupToken('');
+    setSnapshot(snap);
+    setDuplicateCheck(dup || null);
+    setUnconfirmedReason(reason || '');
+    const sizes = Array.isArray(snap?.available_sizes) ? snap.available_sizes : [];
+    const tagSize = String(snap?.detected_tag_size || '').trim();
+    setSizeMode('custom');
+    setSelectedSize((tagSize || (sizes.length === 1 ? sizes[0] : '')).slice(0, 32));
+    setSuggestionFields({
+      official_name: String(snap?.official_name || ''),
+      brand: String(snap?.brand || ''),
+      category: String(snap?.category || ''),
+      color_name: String(snap?.color_name || ''),
+      fabric: String(snap?.fabric || ''),
+      product_code: String(snap?.product_code || ''),
+      barcode: String(snap?.barcode || ''),
+      material_composition: String(snap?.material_composition || ''),
+      care_tip: String(snap?.care_tip || ''),
+      retail_price_krw:
+        Number(snap?.retail_price_krw) > 0 ? String(Number(snap.retail_price_krw)) : '',
+    });
     setErrorMsg('');
   };
 
@@ -353,9 +397,12 @@ export default function NewAcquisitionWizard({
         }),
       });
       if (!mountedRef.current || lookupSeqRef.current !== seq) return;
-      if (res?.found && res?.official_lookup_token && res?.snapshot) {
+      if (res?.found && res?.official_lookup_token && res?.snapshot && res?.confirmed !== false) {
         applyLookupSuccess(res.official_lookup_token, res.snapshot, res.duplicate_check);
         triggerHaptic('medium');
+      } else if (res?.found && res?.snapshot && res?.confirmed === false) {
+        applyUnconfirmedSuggestion(res.snapshot, res.duplicate_check, String(res.reason || ''));
+        triggerHaptic('selection');
       } else {
         setErrorMsg(
           res?.reason ||
@@ -395,6 +442,7 @@ export default function NewAcquisitionWizard({
       if (navigator.clipboard?.readText) {
         const text = (await navigator.clipboard.readText()).trim();
         if (text) {
+          invalidatePendingLookup();
           setProductUrl(text);
           triggerHaptic('selection');
           return;
@@ -429,9 +477,12 @@ export default function NewAcquisitionWizard({
         body: JSON.stringify({ url: trimmed, lang }),
       });
       if (!mountedRef.current || lookupSeqRef.current !== seq) return;
-      if (res?.status === 'ready' && res?.official_lookup_token && res?.snapshot) {
+      if (res?.status === 'ready' && res?.official_lookup_token && res?.snapshot && res?.confirmed !== false) {
         applyLookupSuccess(res.official_lookup_token, res.snapshot, res.duplicate_check);
         triggerHaptic('medium');
+      } else if (res?.status === 'ready' && res?.snapshot && res?.confirmed === false) {
+        applyUnconfirmedSuggestion(res.snapshot, res.duplicate_check, String(res.reason || ''));
+        triggerHaptic('selection');
       } else if (res?.status === 'requires_capture') {
         setCaptureNotice(
           res.message ||
@@ -474,14 +525,18 @@ export default function NewAcquisitionWizard({
 
   const handleScreenshotFile = async (slotKey, file) => {
     if (!file) return;
+    const key =
+      slotKey === 'back' || slotKey === 'size' || slotKey === 'care' ? slotKey : 'main';
+    const nextSeq = screenshotSeqRef.current[key] + 1;
+    screenshotSeqRef.current[key] = nextSeq;
     invalidatePendingLookup();
     setErrorMsg('');
     try {
       const dataUrl = await compressUploadedImage(file, 1440, 0.86);
-      if (!mountedRef.current) return;
-      setScreenshots((prev) => ({ ...prev, [slotKey]: dataUrl }));
+      if (!mountedRef.current || screenshotSeqRef.current[key] !== nextSeq) return;
+      setScreenshots((prev) => ({ ...prev, [key]: dataUrl }));
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || screenshotSeqRef.current[key] !== nextSeq) return;
       setErrorMsg(err?.message || tx(lang, '캡처 이미지를 불러오지 못했어요.', 'Failed to load screenshot.'));
     }
   };
@@ -516,9 +571,12 @@ export default function NewAcquisitionWizard({
         }),
       });
       if (!mountedRef.current || lookupSeqRef.current !== seq) return;
-      if (res?.found && res?.official_lookup_token && res?.snapshot) {
+      if (res?.found && res?.official_lookup_token && res?.snapshot && res?.confirmed !== false) {
         applyLookupSuccess(res.official_lookup_token, res.snapshot, res.duplicate_check);
         triggerHaptic('medium');
+      } else if (res?.found && res?.snapshot && res?.confirmed === false) {
+        applyUnconfirmedSuggestion(res.snapshot, res.duplicate_check, String(res.reason || ''));
+        triggerHaptic('selection');
       } else {
         setErrorMsg(
           res?.reason ||
@@ -553,16 +611,26 @@ export default function NewAcquisitionWizard({
     }
   };
 
+  const isUnconfirmedSuggestion = Boolean(
+    snapshot && (!lookupToken || snapshot.official_locked === false)
+  );
   const availableSizes = Array.isArray(snapshot?.available_sizes)
     ? snapshot.available_sizes
     : [];
   const hasValidSize = sizeMode === 'none' || Boolean(selectedSize.trim());
+  const suggestionName = String(
+    suggestionFields?.official_name ?? snapshot?.official_name ?? ''
+  );
+  const suggestionCategory = String(suggestionFields?.category ?? snapshot?.category ?? '');
+  const canSaveSuggestion = Boolean(
+    suggestionName.trim() && suggestionCategory.trim() && hasValidSize
+  );
 
   const selectedMeasurements = useMemo(() => {
-    if (!snapshot || sizeMode !== 'official' || !selectedSize) return [];
+    if (!snapshot || isUnconfirmedSuggestion || sizeMode !== 'official' || !selectedSize) return [];
     const metrics = extractSizeMeasurements(snapshot.size_chart || {}, selectedSize);
     return formatMeasurementEntries({ unit: 'cm', selected_size: selectedSize, metrics }, lang);
-  }, [snapshot, sizeMode, selectedSize, lang]);
+  }, [snapshot, isUnconfirmedSuggestion, sizeMode, selectedSize, lang]);
 
   const handleReceiptFile = async (file) => {
     if (!file) return;
@@ -584,7 +652,17 @@ export default function NewAcquisitionWizard({
       : Boolean(receiptImageData);
 
   const handleSaveOfficialItem = async () => {
-    if (!lookupToken || !snapshot) return;
+    if (!snapshot || (!lookupToken && !isUnconfirmedSuggestion)) return;
+    if (isUnconfirmedSuggestion) {
+      if (!suggestionName.trim()) {
+        setErrorMsg(tx(lang, '상품명을 입력해 주세요.', 'Enter a product name.'));
+        return;
+      }
+      if (!suggestionCategory.trim()) {
+        setErrorMsg(tx(lang, '카테고리를 선택해 주세요.', 'Select a category.'));
+        return;
+      }
+    }
     if (!hasValidSize) {
       setErrorMsg(
         availableSizes.length === 0 || sizeMode === 'custom'
@@ -597,7 +675,7 @@ export default function NewAcquisitionWizard({
       );
       return;
     }
-    if (!savingToWishlist && !hasClosetOwnershipProof) {
+    if (!isUnconfirmedSuggestion && !savingToWishlist && !hasClosetOwnershipProof) {
       setErrorMsg(
         proofMode === 'live_camera'
           ? tx(
@@ -623,25 +701,67 @@ export default function NewAcquisitionWizard({
       const resolvedSizeSource =
         sizeMode === 'none'
           ? 'none'
-          : sizeMode === 'custom' || availableSizes.length === 0
+          : isUnconfirmedSuggestion || sizeMode === 'custom' || availableSizes.length === 0
             ? 'user'
             : 'official';
-      const payload = {
-        closet_owner: targetCloset,
-        save_target: savingToWishlist ? 'wishlist' : 'closet',
-        official_lookup_token: lookupToken,
-        size: resolvedSizeSource === 'none' ? '' : selectedSize.trim().slice(0, 32),
-        size_source: resolvedSizeSource,
-        fit_note: personalNote.trim(),
-        memo: personalNote.trim(),
-        notes: personalNote.trim(),
-        ...(savingToWishlist ? { wishlist_priority: 'medium' } : {}),
-      };
-      if (!savingToWishlist && proofMode === 'live_camera' && liveCaptureProof) {
+      const payload = isUnconfirmedSuggestion
+        ? {
+            closet_owner: targetCloset,
+            save_target: savingToWishlist ? 'wishlist' : 'closet',
+            name: suggestionName.trim().slice(0, 120),
+            brand: String(suggestionFields?.brand ?? snapshot.brand ?? '').trim().slice(0, 80),
+            category: suggestionCategory.trim(),
+            subcategory: String(snapshot.subcategory || '').trim(),
+            color_name: String(suggestionFields?.color_name ?? snapshot.color_name ?? '')
+              .trim()
+              .slice(0, 32),
+            color_hex: String(snapshot.color_hex || '').trim(),
+            fabric: String(suggestionFields?.fabric ?? snapshot.fabric ?? '').trim().slice(0, 48),
+            product_code: String(suggestionFields?.product_code ?? snapshot.product_code ?? '')
+              .trim()
+              .slice(0, 64),
+            barcode: String(suggestionFields?.barcode ?? snapshot.barcode ?? '').trim().slice(0, 64),
+            material_composition: String(
+              suggestionFields?.material_composition ?? snapshot.material_composition ?? ''
+            )
+              .trim()
+              .slice(0, 140),
+            care_tip: String(suggestionFields?.care_tip ?? snapshot.care_tip ?? '')
+              .trim()
+              .slice(0, 240),
+            price: Math.max(
+              0,
+              Number(
+                String(suggestionFields?.retail_price_krw ?? snapshot.retail_price_krw ?? '').replace(
+                  /[^0-9]/g,
+                  ''
+                )
+              ) || 0
+            ),
+            size: resolvedSizeSource === 'none' ? '' : selectedSize.trim().slice(0, 32),
+            size_source: resolvedSizeSource,
+            official_source_url: String(snapshot.official_source_url || '').trim(),
+            fit_note: personalNote.trim(),
+            memo: personalNote.trim(),
+            notes: personalNote.trim(),
+            ...(savingToWishlist ? { wishlist_priority: 'medium' } : {}),
+          }
+        : {
+            closet_owner: targetCloset,
+            save_target: savingToWishlist ? 'wishlist' : 'closet',
+            official_lookup_token: lookupToken,
+            size: resolvedSizeSource === 'none' ? '' : selectedSize.trim().slice(0, 32),
+            size_source: resolvedSizeSource,
+            fit_note: personalNote.trim(),
+            memo: personalNote.trim(),
+            notes: personalNote.trim(),
+            ...(savingToWishlist ? { wishlist_priority: 'medium' } : {}),
+          };
+      if (!isUnconfirmedSuggestion && !savingToWishlist && proofMode === 'live_camera' && liveCaptureProof) {
         payload.uploadSource = 'live_camera';
         payload.captureProofToken = liveCaptureProof.captureProofToken;
         payload.original_front_data = liveCaptureProof.frameADataUrl;
-      } else if (!savingToWishlist && proofMode === 'receipt' && receiptImageData) {
+      } else if (!isUnconfirmedSuggestion && !savingToWishlist && proofMode === 'receipt' && receiptImageData) {
         payload.receipt_image_data = receiptImageData;
       }
 
@@ -656,6 +776,14 @@ export default function NewAcquisitionWizard({
             lang,
             '위시리스트에 저장했어요. 구매 후 실물 촬영이나 영수증으로 내 옷장에 옮길 수 있어요.',
             'Saved to your wishlist. Move it to your closet anytime with a live shot or receipt.'
+          )
+        );
+      } else if (isUnconfirmedSuggestion) {
+        showToast?.(
+          tx(
+            lang,
+            '내 옷장에 저장했어요. 직접 수정할 수 있는 항목으로 등록되었어요.',
+            'Saved to your closet as an editable item.'
           )
         );
       } else if (proofMode === 'live_camera') {
@@ -687,13 +815,23 @@ export default function NewAcquisitionWizard({
     }
   };
 
-  // STEP B: Size Selection + Read-Only Official Spec Review + Duplicate Comparison
-  if (snapshot && lookupToken) {
-    const sourceBadge = getAcquisitionBadgeLabel(snapshot.acquisition_type, lang);
+  // STEP B: Size Selection + Official Spec Review (or editable unconfirmed suggestion) + Duplicate Comparison
+  if (snapshot && (lookupToken || isUnconfirmedSuggestion)) {
+    const sourceBadge = isUnconfirmedSuggestion
+      ? tx(lang, '확인되지 않음', 'Not confirmed')
+      : getAcquisitionBadgeLabel(snapshot.acquisition_type, lang);
     const hasDuplicates = Boolean(duplicateCheck && duplicateCheck.similar_count > 0);
+    const updateSuggestionField = (fieldKey, val) => {
+      setSuggestionFields((prev) => ({ ...(prev || {}), [fieldKey]: val }));
+      setErrorMsg('');
+    };
 
     return (
-      <div className="acq-wizard" data-official-review-step="true">
+      <div
+        className="acq-wizard"
+        data-official-review-step="true"
+        data-official-unconfirmed={isUnconfirmedSuggestion ? 'true' : 'false'}
+      >
         <div className="acq-top-nav">
           <button
             type="button"
@@ -704,11 +842,35 @@ export default function NewAcquisitionWizard({
             <ChevronLeft size={15} aria-hidden="true" />
             <span>{isEn ? 'Re-scan / Retry' : '다시 조회'}</span>
           </button>
-          <span className="acq-locked-badge" data-official-locked-badge="true">
-            <Lock size={11} aria-hidden="true" />
-            <span>{isEn ? 'Official info locked' : '공식 정보 잠금'}</span>
-          </span>
+          {isUnconfirmedSuggestion ? (
+            <span className="acq-locked-badge" data-official-unconfirmed-badge="true">
+              <AlertCircle size={11} aria-hidden="true" />
+              <span>{tx(lang, '확인되지 않음', 'Not confirmed')}</span>
+            </span>
+          ) : (
+            <span className="acq-locked-badge" data-official-locked-badge="true">
+              <Lock size={11} aria-hidden="true" />
+              <span>{isEn ? 'Official info locked' : '공식 정보 잠금'}</span>
+            </span>
+          )}
         </div>
+
+        {isUnconfirmedSuggestion && (
+          <div className="acq-notice-box" role="status" data-official-unconfirmed-notice="true">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+              <AlertCircle size={14} aria-hidden="true" />
+              {tx(lang, '확인되지 않은 제안이에요', 'Not confirmed suggestion')}
+            </span>
+            <span>
+              {unconfirmedReason ||
+                tx(
+                  lang,
+                  '공식 출처와 일치 확인이 되지 않아 잠그지 않았어요. 내용을 확인하고 수정한 뒤 저장해 주세요.',
+                  'This result could not be confirmed against an official source and is not locked. Review and edit the fields before saving.'
+                )}
+            </span>
+          </div>
+        )}
 
         {/* Front & Back Official Photos */}
         <div className="acq-photo-pair">
@@ -927,17 +1089,154 @@ export default function NewAcquisitionWizard({
           </div>
         )}
 
-        {/* Read-Only Locked Official Specifications */}
-        <div className="acq-panel" data-official-locked-specs="true">
+        {/* Official Specifications (locked) or Editable Unconfirmed Suggestion */}
+        <div className="acq-panel" data-official-locked-specs={isUnconfirmedSuggestion ? 'false' : 'true'}>
           <div className="acq-mode-row">
             <h4 className="acq-panel-title">
               <ShieldCheck size={15} aria-hidden="true" />
-              <span>{isEn ? 'Auto-filled official specs' : '자동 기입된 공식 정보'}</span>
+              <span>
+                {isUnconfirmedSuggestion
+                  ? tx(lang, '제안 정보 (수정 가능)', 'Suggested details (editable)')
+                  : isEn
+                    ? 'Auto-filled official specs'
+                    : '자동 기입된 공식 정보'}
+              </span>
             </h4>
             <span className="acq-mode-pill">{sourceBadge}</span>
           </div>
 
-          <div className="acq-spec-grid">
+          {isUnconfirmedSuggestion ? (
+            <div className="acq-spec-grid">
+              <label className="acq-spec-cell is-full">
+                <span className="acq-spec-label">{isEn ? 'Product name' : '상품명'}</span>
+                <input
+                  type="text"
+                  className="acq-url-input"
+                  data-suggestion-field="official_name"
+                  maxLength={120}
+                  style={{ flex: 'none', width: '100%', minHeight: 44, height: 44, boxSizing: 'border-box' }}
+                  value={suggestionName}
+                  onChange={(e) => updateSuggestionField('official_name', e.target.value)}
+                />
+              </label>
+              <label className="acq-spec-cell">
+                <span className="acq-spec-label">{isEn ? 'Brand' : '브랜드'}</span>
+                <input
+                  type="text"
+                  className="acq-url-input"
+                  data-suggestion-field="brand"
+                  maxLength={80}
+                  style={{ flex: 'none', width: '100%', minHeight: 44, height: 44, boxSizing: 'border-box' }}
+                  value={String(suggestionFields?.brand ?? snapshot.brand ?? '')}
+                  onChange={(e) => updateSuggestionField('brand', e.target.value)}
+                />
+              </label>
+              <label className="acq-spec-cell">
+                <span className="acq-spec-label">{isEn ? 'Category' : '카테고리'}</span>
+                <select
+                  className="acq-url-input"
+                  data-suggestion-field="category"
+                  style={{ flex: 'none', width: '100%', minHeight: 44, height: 44, boxSizing: 'border-box' }}
+                  value={suggestionCategory}
+                  onChange={(e) => updateSuggestionField('category', e.target.value)}
+                >
+                  <option value="">{tx(lang, '선택해 주세요', 'Select')}</option>
+                  <option value="top">{tx(lang, '상의', 'Top')}</option>
+                  <option value="bottom">{tx(lang, '하의', 'Bottom')}</option>
+                  <option value="outer">{tx(lang, '아우터', 'Outer')}</option>
+                  <option value="shoes">{tx(lang, '신발', 'Shoes')}</option>
+                  <option value="accessory">{tx(lang, '액세서리', 'Accessory')}</option>
+                  <option value="jewelry">{tx(lang, '주얼리', 'Jewelry')}</option>
+                </select>
+              </label>
+              <label className="acq-spec-cell">
+                <span className="acq-spec-label">{isEn ? 'Color' : '색상'}</span>
+                <input
+                  type="text"
+                  className="acq-url-input"
+                  data-suggestion-field="color_name"
+                  maxLength={32}
+                  style={{ flex: 'none', width: '100%', minHeight: 44, height: 44, boxSizing: 'border-box' }}
+                  value={String(suggestionFields?.color_name ?? snapshot.color_name ?? '')}
+                  onChange={(e) => updateSuggestionField('color_name', e.target.value)}
+                />
+              </label>
+              <label className="acq-spec-cell">
+                <span className="acq-spec-label">{isEn ? 'Price (KRW)' : '가격 (원)'}</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  className="acq-url-input tabular-nums"
+                  data-suggestion-field="retail_price_krw"
+                  style={{ flex: 'none', width: '100%', minHeight: 44, height: 44, boxSizing: 'border-box' }}
+                  value={String(suggestionFields?.retail_price_krw ?? '')}
+                  onChange={(e) => updateSuggestionField('retail_price_krw', e.target.value)}
+                />
+              </label>
+              <label className="acq-spec-cell">
+                <span className="acq-spec-label">{isEn ? 'Style code' : '품번'}</span>
+                <input
+                  type="text"
+                  className="acq-url-input tabular-nums"
+                  data-suggestion-field="product_code"
+                  maxLength={64}
+                  style={{ flex: 'none', width: '100%', minHeight: 44, height: 44, boxSizing: 'border-box' }}
+                  value={String(suggestionFields?.product_code ?? snapshot.product_code ?? '')}
+                  onChange={(e) => updateSuggestionField('product_code', e.target.value)}
+                />
+              </label>
+              <label className="acq-spec-cell">
+                <span className="acq-spec-label">{isEn ? 'Barcode' : '바코드'}</span>
+                <input
+                  type="text"
+                  className="acq-url-input tabular-nums"
+                  data-suggestion-field="barcode"
+                  maxLength={64}
+                  style={{ flex: 'none', width: '100%', minHeight: 44, height: 44, boxSizing: 'border-box' }}
+                  value={String(suggestionFields?.barcode ?? snapshot.barcode ?? '')}
+                  onChange={(e) => updateSuggestionField('barcode', e.target.value)}
+                />
+              </label>
+              <label className="acq-spec-cell is-full">
+                <span className="acq-spec-label">{isEn ? 'Material' : '소재'}</span>
+                <input
+                  type="text"
+                  className="acq-url-input"
+                  data-suggestion-field="fabric"
+                  maxLength={48}
+                  style={{ flex: 'none', width: '100%', minHeight: 44, height: 44, boxSizing: 'border-box' }}
+                  value={String(suggestionFields?.fabric ?? snapshot.fabric ?? '')}
+                  onChange={(e) => updateSuggestionField('fabric', e.target.value)}
+                />
+              </label>
+              <label className="acq-spec-cell is-full">
+                <span className="acq-spec-label">{isEn ? 'Composition' : '혼용률'}</span>
+                <input
+                  type="text"
+                  className="acq-url-input"
+                  data-suggestion-field="material_composition"
+                  maxLength={140}
+                  style={{ flex: 'none', width: '100%', minHeight: 44, height: 44, boxSizing: 'border-box' }}
+                  value={String(suggestionFields?.material_composition ?? snapshot.material_composition ?? '')}
+                  onChange={(e) => updateSuggestionField('material_composition', e.target.value)}
+                />
+              </label>
+              <label className="acq-spec-cell is-full">
+                <span className="acq-spec-label">{isEn ? 'Washing & care' : '세탁과 관리'}</span>
+                <input
+                  type="text"
+                  className="acq-url-input"
+                  data-suggestion-field="care_tip"
+                  maxLength={240}
+                  style={{ flex: 'none', width: '100%', minHeight: 44, height: 44, boxSizing: 'border-box' }}
+                  value={String(suggestionFields?.care_tip ?? snapshot.care_tip ?? '')}
+                  onChange={(e) => updateSuggestionField('care_tip', e.target.value)}
+                />
+              </label>
+            </div>
+          ) : (
+            <div className="acq-spec-grid">
             <div className="acq-spec-cell is-full">
               <span className="acq-spec-label">{isEn ? 'Product name' : '상품명'}</span>
               <span className="acq-spec-val">{snapshot.official_name || '-'}</span>
@@ -983,6 +1282,7 @@ export default function NewAcquisitionWizard({
               </span>
             </div>
           </div>
+          )}
 
           {snapshot.official_source_url && (
             <a
@@ -1036,7 +1336,7 @@ export default function NewAcquisitionWizard({
             </button>
           </div>
 
-          {!savingToWishlist && (
+          {!isUnconfirmedSuggestion && !savingToWishlist && (
             <div
               data-official-ownership-proof-panel="true"
               style={{
@@ -1222,7 +1522,12 @@ export default function NewAcquisitionWizard({
           type="button"
           className="acq-primary-btn"
           data-official-save-btn="true"
-          disabled={saving || !hasValidSize || (!savingToWishlist && !hasClosetOwnershipProof)}
+          disabled={
+            saving ||
+            (isUnconfirmedSuggestion
+              ? !canSaveSuggestion
+              : !hasValidSize || (!savingToWishlist && !hasClosetOwnershipProof))
+          }
           onClick={handleSaveOfficialItem}
         >
           {saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
@@ -1465,7 +1770,10 @@ export default function NewAcquisitionWizard({
             className="acq-url-input"
             data-acq-manual-query="true"
             value={manualQuery}
-            onChange={(e) => setManualQuery(e.target.value)}
+            onChange={(e) => {
+              invalidatePendingLookup();
+              setManualQuery(e.target.value);
+            }}
             maxLength={140}
             placeholder={
               isEn
@@ -1511,7 +1819,10 @@ export default function NewAcquisitionWizard({
               className="acq-url-input"
               data-acq-online-url-input="true"
               value={productUrl}
-              onChange={(e) => setProductUrl(e.target.value)}
+              onChange={(e) => {
+                invalidatePendingLookup();
+                setProductUrl(e.target.value);
+              }}
               placeholder="https://..."
               maxLength={500}
             />
@@ -1643,8 +1954,13 @@ export default function NewAcquisitionWizard({
                           aria-label={isEn ? `Remove ${slot.en}` : `${slot.ko} 삭제`}
                           onClick={(e) => {
                             e.stopPropagation();
+                            const key =
+                              slot.key === 'back' || slot.key === 'size' || slot.key === 'care'
+                                ? slot.key
+                                : 'main';
+                            screenshotSeqRef.current[key] += 1;
                             invalidatePendingLookup();
-                            setScreenshots((prev) => ({ ...prev, [slot.key]: null }));
+                            setScreenshots((prev) => ({ ...prev, [key]: null }));
                           }}
                         >
                           <X size={13} />
