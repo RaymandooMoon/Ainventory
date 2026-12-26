@@ -16,17 +16,32 @@ describe('AddGarmentModal registration faults', () => {
     assert.match(modalSrc, /\{category && \(\s*<button[^>]*data-step0-save-btn="true"/);
   });
 
-  it('invalidates photo analysis on front/back pick and live capture, not on tags', () => {
+  it('invalidates photo analysis on front/back/tag/care label pick and live capture', () => {
     const modalSrc = readRepoFile('src/components/AddGarmentModal.jsx');
     const pickBlock = modalSrc.slice(
       modalSrc.indexOf('const handlePickPhoto ='),
       modalSrc.indexOf('const triggerWebLookup =')
     );
-    assert.match(pickBlock, /if \(slot === 'front'\) \{\s*invalidatePhotoAnalysis\(\);/);
-    assert.match(pickBlock, /else if \(slot === 'back'\) \{\s*invalidatePhotoAnalysis\(\);/);
-    assert.doesNotMatch(pickBlock, /else if \(slot === 'tag'\) \{\s*invalidatePhotoAnalysis\(\);/);
-    assert.doesNotMatch(pickBlock, /else if \(slot === 'care_label'\) \{\s*invalidatePhotoAnalysis\(\);/);
-    assert.match(modalSrc, /onCaptured=\{\(result\) => \{\s*invalidatePhotoAnalysis\(\);/);
+    assert.match(
+      pickBlock,
+      /if \(slot === 'front'\) \{\s*invalidatePhotoAnalysis\(\{ replaced: Boolean\(frontPreview\) \}\);/
+    );
+    assert.match(
+      pickBlock,
+      /else if \(slot === 'back'\) \{\s*invalidatePhotoAnalysis\(\{ replaced: Boolean\(backPreview\) \}\);/
+    );
+    assert.match(
+      pickBlock,
+      /else if \(slot === 'tag'\) \{\s*invalidatePhotoAnalysis\(\{ replaced: Boolean\(neckTagPreview\) \}\);/
+    );
+    assert.match(
+      pickBlock,
+      /else if \(slot === 'care_label'\) \{\s*invalidatePhotoAnalysis\(\{ replaced: Boolean\(careLabelPreview\) \}\);/
+    );
+    assert.match(
+      modalSrc,
+      /onCaptured=\{\(result\) => \{\s*invalidatePhotoAnalysis\(\{ replaced: Boolean\(frontPreview\) \}\);/
+    );
   });
 
   it('guards studio refinement and idle preview spinner against stale runs', () => {
@@ -56,15 +71,101 @@ describe('AddGarmentModal registration faults', () => {
     assert.ok(apiIdx > 0);
     const beforeApi = lookupBlock.slice(0, apiIdx);
     assert.match(beforeApi, /const seq = \+\+webLookupSeqRef\.current;/);
+    assert.match(beforeApi, /const photoSeq = photoSeqRef\.current;/);
+    assert.match(
+      beforeApi,
+      /const isStale = \(\) =>\s*!mountedRef\.current \|\| photoSeqRef\.current !== photoSeq \|\| seq !== webLookupSeqRef\.current;/
+    );
     assert.match(beforeApi, /setWebMatch\(null\);/);
     assert.match(beforeApi, /setOfficialImageCutout\(null\);/);
     assert.match(beforeApi, /setUsingOfficialPhoto\(false\);/);
     const afterApi = lookupBlock.slice(apiIdx);
-    assert.equal((afterApi.match(/seq !== webLookupSeqRef\.current\) return null;/g) || []).length, 4);
+    assert.equal((afterApi.match(/if \(isStale\(\)\) return null;/g) || []).length, 4);
     assert.match(
       lookupBlock,
-      /catch \{\s*if \(!mountedRef\.current \|\| seq !== webLookupSeqRef\.current\) return null;\s*setWebLookupStatus\('idle'\);/
+      /catch \{\s*if \(isStale\(\)\) return null;\s*setWebLookupStatus\('idle'\);/
     );
+  });
+
+  it('replacing any photo clears official information and stops late answers', () => {
+    const modalSrc = readRepoFile('src/components/AddGarmentModal.jsx');
+
+    const pickBlock = modalSrc.slice(
+      modalSrc.indexOf('const handlePickPhoto ='),
+      modalSrc.indexOf('const triggerWebLookup =')
+    );
+    assert.match(
+      pickBlock,
+      /if \(slot === 'front'\) \{\s*invalidatePhotoAnalysis\(\{ replaced: Boolean\(frontPreview\) \}\);/
+    );
+    assert.match(
+      pickBlock,
+      /else if \(slot === 'back'\) \{\s*invalidatePhotoAnalysis\(\{ replaced: Boolean\(backPreview\) \}\);/
+    );
+    assert.match(
+      pickBlock,
+      /else if \(slot === 'tag'\) \{\s*invalidatePhotoAnalysis\(\{ replaced: Boolean\(neckTagPreview\) \}\);/
+    );
+    assert.match(
+      pickBlock,
+      /else if \(slot === 'care_label'\) \{\s*invalidatePhotoAnalysis\(\{ replaced: Boolean\(careLabelPreview\) \}\);/
+    );
+
+    assert.match(
+      modalSrc,
+      /onClick=\{\(\) => \{\s*invalidatePhotoAnalysis\(\{ replaced: true \}\);\s*setNeckTagPreview\(null\);\s*\}\}/
+    );
+    assert.match(
+      modalSrc,
+      /onClick=\{\(\) => \{\s*invalidatePhotoAnalysis\(\{ replaced: true \}\);\s*setCareLabelPreview\(null\);\s*\}\}/
+    );
+
+    const clearStart = modalSrc.indexOf('const clearOfficialInfo =');
+    const invalidateStart = modalSrc.indexOf('const invalidatePhotoAnalysis =');
+    assert.ok(clearStart > 0 && invalidateStart > clearStart);
+    const clearBlock = modalSrc.slice(clearStart, invalidateStart);
+    assert.match(clearBlock, /setWebMatch\(null\);/);
+    assert.match(clearBlock, /setOfficialImageCutout\(null\);/);
+    assert.match(clearBlock, /setUsingOfficialPhoto\(false\);/);
+    assert.match(clearBlock, /setWebLookupStatus\('idle'\);/);
+    assert.match(clearBlock, /setSyncModalOpen\(false\);/);
+    assert.match(clearBlock, /setOfficialSourceUrl\(''\);/);
+    assert.match(clearBlock, /setCutoutSource\(\(s\) => \(s === 'official_web' \? 'local_ml' : s\)\);/);
+    assert.match(clearBlock, /for \(const field of official\) dirty\.delete\(field\);/);
+    assert.match(clearBlock, /if \(official\.has\('name'\)\) setName\(''\);/);
+    assert.match(clearBlock, /if \(official\.has\('color'\)\) setColorName\(''\);/);
+    assert.match(clearBlock, /if \(official\.has\('material'\)\) setMaterial\(''\);/);
+    assert.match(clearBlock, /if \(official\.has\('fit'\)\) setFit\('relaxed'\);/);
+    assert.match(clearBlock, /if \(official\.has\('price'\)\) setPrice\(''\);/);
+    assert.match(clearBlock, /if \(official\.has\('purchaseStore'\)\) setPurchaseStore\(''\);/);
+    assert.match(clearBlock, /if \(official\.has\('fitNote'\)\) setFitNote\(''\);/);
+    assert.match(clearBlock, /official\.clear\(\);/);
+    assert.match(clearBlock, /if \(!dirty\.has\('brand'\)\) setBrand\(''\);/);
+    assert.match(clearBlock, /if \(!dirty\.has\('productCode'\)\) setProductCode\(''\);/);
+    assert.match(clearBlock, /if \(!dirty\.has\('size'\)\) setSize\(''\);/);
+    assert.match(clearBlock, /if \(!dirty\.has\('materialComposition'\)\) setMaterialComposition\(''\);/);
+    assert.match(clearBlock, /if \(!dirty\.has\('careTip'\)\) setCareTip\(''\);/);
+    assert.match(clearBlock, /if \(!dirty\.has\('careProfile'\)\) setCareProfileOverride\(null\);/);
+
+    const invalidateBlock = modalSrc.slice(invalidateStart, modalSrc.indexOf('const handlePickPhoto ='));
+    assert.match(
+      invalidateBlock,
+      /const invalidatePhotoAnalysis = \(\{ replaced = false \} = \{\}\) => \{\s*if \(replaced\) clearOfficialInfo\(\);\s*photoSeqRef\.current \+= 1;/
+    );
+
+    const labelStart = modalSrc.indexOf('const handleLabelBrandDbSearch =');
+    const flowStart = modalSrc.indexOf('const startAnalysisAndGuidedFlow =');
+    assert.ok(labelStart > 0 && flowStart > labelStart);
+    const labelBlock = modalSrc.slice(labelStart, flowStart);
+    const photoSeqDeclIdx = labelBlock.indexOf('const photoSeq = photoSeqRef.current;');
+    const visionIdx = labelBlock.indexOf("apiFetch('/garments/vision-analyze'");
+    const guardIdx = labelBlock.indexOf('if (!mountedRef.current || photoSeqRef.current !== photoSeq) return;');
+    const firstSetBrandIdx = labelBlock.indexOf('setBrand(');
+    const lookupCallIdx = labelBlock.indexOf('await triggerWebLookup(');
+    assert.ok(photoSeqDeclIdx > 0 && photoSeqDeclIdx < visionIdx);
+    assert.ok(visionIdx > 0 && guardIdx > visionIdx);
+    assert.ok(firstSetBrandIdx > guardIdx);
+    assert.ok(lookupCallIdx > guardIdx);
   });
 
   it('sets analysis note on empty analysis response and avoids immediate-save stepper text', () => {
@@ -152,9 +253,10 @@ describe('AddGarmentModal registration faults', () => {
     const laundryBlock = detailSrc.slice(laundryBtnStart, careMapBtnStart);
     assert.match(laundryBlock, /onClick=\{async \(\) => \{/);
     assert.match(laundryBlock, /const memberAtSubmit = getCurrentDeviceMemberId\(\);/);
-    assert.match(laundryBlock, /const result = await pushLaundryBasketToServer\(laundryClosetKey, state, apiFetch\);/);
-    assert.match(laundryBlock, /!result\.conflict &&\s*getCurrentDeviceMemberId\(\) === memberAtSubmit &&\s*loadLaundryBasket\(laundryClosetKey\)\.garmentIds\.includes\(Number\(garment\.id\)\) === added/);
-    assert.match(laundryBlock, /toggleLaundryBasketItem\(Number\(garment\.id\), laundryClosetKey\);\s*setInLaundryBasket\(!added\);/);
+    assert.match(laundryBlock, /const previous = loadLaundryBasket\(laundryClosetKey\);\s*const \{ state, added \} = toggleLaundryBasketItem\(/);
+    assert.match(laundryBlock, /pushLaundryBasketToServer\(\s*laundryClosetKey,\s*state,\s*apiFetch,\s*\{ previous \}\s*\)/);
+    assert.match(laundryBlock, /if \(getCurrentDeviceMemberId\(\) === memberAtSubmit\) \{\s*setInLaundryBasket\(\s*loadLaundryBasket\(laundryClosetKey\)\.garmentIds\.includes\(Number\(garment\.id\)\)\s*\);/);
+    assert.equal((laundryBlock.match(/toggleLaundryBasketItem\(/g) || []).length, 1);
     assert.doesNotMatch(laundryBlock, /restoreLaundryBasketState/);
     assert.ok(laundryBlock.includes('다른 기기에서 세탁 바구니가 변경되어 최신 상태로 맞췄습니다. 다시 확인해 주세요.'));
     assert.ok(laundryBlock.includes('Your laundry basket changed on another device and was refreshed. Please try again.'));

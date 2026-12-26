@@ -24,7 +24,6 @@ import {
   markLaundryItemsWashed,
   pushLaundryBasketToServer,
   removeFromLaundryBasket,
-  restoreLaundryBasketState,
   syncLaundryBasketWithServer,
   toggleLaundryBasketItem,
 } from '../services/laundryBasketStore.ts';
@@ -167,9 +166,10 @@ export default function SmartLaundryBasketModal({
         setPickerOpen(true);
         return;
       }
+      const previous = loadLaundryBasket(closetAtStart);
       const { state, addedCount } = addManyToLaundryBasket(validIds, closetAtStart);
       setBasket(state);
-      void pushLaundryBasketToServer(closetAtStart, state, apiFetch);
+      void pushLaundryBasketToServer(closetAtStart, state, apiFetch, { previous });
       triggerHaptic('medium');
       showToast?.(
         addedCount > 0
@@ -242,20 +242,16 @@ export default function SmartLaundryBasketModal({
             apiFetch,
             newCompIds.length > 0
               ? {
+                  previous,
                   dropCompletionIdsOnConflict: newCompIds,
                   handledCompletionIds: newCompIds,
                   isCallerContextActive: isSameContext,
                 }
-              : undefined
+              : { previous }
           );
           const sameContext = isSameContext();
           if (!result.ok) {
-            if (result.conflict) {
-              if (sameContext) setBasket(result.state);
-            } else {
-              const restored = restoreLaundryBasketState(previous, closetAtSubmit, memberAtSubmit);
-              if (sameContext) setBasket(restored);
-            }
+            if (sameContext) setBasket(result.state);
             if (sameContext) {
               showToast?.(
                 result.conflict
@@ -374,9 +370,10 @@ export default function SmartLaundryBasketModal({
               type="button"
               onClick={() => {
                 triggerHaptic('warning');
+                const previous = loadLaundryBasket(activeCloset);
                 const cleared = clearLaundryBasket(activeCloset);
                 setBasket(cleared);
-                void pushLaundryBasketToServer(activeCloset, cleared, apiFetch);
+                void pushLaundryBasketToServer(activeCloset, cleared, apiFetch, { previous });
               }}
               className="min-h-[44px] px-3 py-2 rounded-xl text-xs font-medium text-neutral-500 hover:text-neutral-900 dark:hover:text-white flex items-center gap-1 ml-auto whitespace-nowrap shrink-0"
             >
@@ -405,9 +402,10 @@ export default function SmartLaundryBasketModal({
                     type="button"
                     onClick={() => {
                       triggerHaptic('selection');
+                      const previous = loadLaundryBasket(activeCloset);
                       const { state } = toggleLaundryBasketItem(Number(item.id), activeCloset);
                       setBasket(state);
-                      void pushLaundryBasketToServer(activeCloset, state, apiFetch);
+                      void pushLaundryBasketToServer(activeCloset, state, apiFetch, { previous });
                     }}
                     className={`min-h-[44px] px-2.5 py-1.5 rounded-xl border text-left flex items-center gap-2 transition-colors ${
                       selected
@@ -609,9 +607,10 @@ export default function SmartLaundryBasketModal({
                             aria-label={tx(lang, '바구니에서 제외', 'Remove from basket')}
                             onClick={() => {
                               triggerHaptic('selection');
+                              const previous = loadLaundryBasket(activeCloset);
                               const next = removeFromLaundryBasket(Number(garment.id), activeCloset);
                               setBasket(next);
-                              void pushLaundryBasketToServer(activeCloset, next, apiFetch);
+                              void pushLaundryBasketToServer(activeCloset, next, apiFetch, { previous });
                             }}
                             className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-neutral-400 hover:text-neutral-900 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors shrink-0"
                           >
