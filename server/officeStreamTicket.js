@@ -37,12 +37,13 @@ export function createOfficeStreamTickets(key, { now = () => Date.now() } = {}) 
   }
 
   return {
-    issue(tenantId) {
+    /** `seesPrivate`: the caller may read private rooms, so the stream it opens carries their items too. */
+    issue(tenantId, { seesPrivate = false } = {}) {
       if (!key) return null;
-      const body = b64url(JSON.stringify({ t: tenantId, exp: now() + OFFICE_STREAM_TICKET_TTL_MS, jti: b64url(crypto.randomBytes(16)) }));
+      const body = b64url(JSON.stringify({ t: tenantId, exp: now() + OFFICE_STREAM_TICKET_TTL_MS, jti: b64url(crypto.randomBytes(16)), ...(seesPrivate ? { p: 1 } : {}) }));
       return `${body}.${sign(body)}`;
     },
-    /** @returns {'OK' | 'TICKET_MALFORMED' | 'TICKET_BAD_SIGNATURE' | 'TICKET_EXPIRED' | 'TICKET_WRONG_TENANT' | 'TICKET_REUSED'} */
+    /** @returns {'OK' | 'OK_PRIVATE' | 'TICKET_MALFORMED' | 'TICKET_BAD_SIGNATURE' | 'TICKET_EXPIRED' | 'TICKET_WRONG_TENANT' | 'TICKET_REUSED'} */
     redeem(ticket, tenantId) {
       if (!key || typeof ticket !== 'string' || ticket.length > 512) return 'TICKET_MALFORMED';
       const [body, mac] = ticket.split('.');
@@ -62,7 +63,7 @@ export function createOfficeStreamTickets(key, { now = () => Date.now() } = {}) 
       prune(at);
       if (typeof claims.jti !== 'string' || used.has(claims.jti)) return 'TICKET_REUSED';
       used.set(claims.jti, claims.exp);
-      return 'OK';
+      return claims.p === 1 ? 'OK_PRIVATE' : 'OK';
     },
   };
 }
