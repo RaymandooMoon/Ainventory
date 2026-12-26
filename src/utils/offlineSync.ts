@@ -244,6 +244,33 @@ export function isOfflineAuthContextCurrent(expected: OfflineAuthContext): boole
   return true;
 }
 
+export function isOfflineAuthContextSameMember(expected: OfflineAuthContext): boolean {
+  const expectedMemberId = readStoredDeviceOwnerId(expected.memberId);
+  const currentMemberId = readStoredDeviceOwnerId(getCurrentDeviceMemberId());
+  if (!expectedMemberId || currentMemberId !== expectedMemberId) return false;
+  if (!matchesExpectedDeviceOwner(expectedMemberId)) return false;
+  if (expected.deviceOwnerId !== undefined) {
+    if (readStoredDeviceOwnerFallback() !== expected.deviceOwnerId) return false;
+  }
+  if (isRealDeviceMemberId(expectedMemberId)) {
+    const currentScope = getOfflineUserScope();
+    const currentToken = expected.getAuthTokenFn
+      ? expected.getAuthTokenFn()
+      : readStoredAuthTokenFallback();
+    // Sign-out clears the token or resets a cookie scope to default; a same-member refresh keeps a live session.
+    if (expected.authToken && !currentToken) return false;
+    if (
+      expected.userScope.startsWith('cookie_') &&
+      currentScope !== expected.userScope &&
+      !currentToken
+    ) {
+      return false;
+    }
+    return true;
+  }
+  return isOfflineAuthContextCurrent(expected);
+}
+
 function assertOfflineAuthContextCurrent(expected: OfflineAuthContext): void {
   if (!isOfflineAuthContextCurrent(expected)) {
     throw new Error(AUTH_CONTEXT_CHANGED_MESSAGE);
@@ -346,12 +373,17 @@ function openOfflineDb(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
+export interface WriteCachedResponseOptions {
+  authContext?: OfflineAuthContext;
+  allowSameMemberRefresh?: boolean;
+}
+
 export async function readCachedResponse<T = Record<string, unknown>>(
   key: string
 ): Promise<T | null> {
   const isDemoKey = key.startsWith('demo:');
-  const activeScope = getOfflineUserScope();
   const idb = await openOfflineDb();
+  const activeScope = getOfflineUserScope();
 
   if (!idb) {
     const row = memoryCacheStore.get(key);
@@ -361,7 +393,6 @@ export async function readCachedResponse<T = Record<string, unknown>>(
       !isDemoKey &&
       row.userScope &&
       row.userScope !== 'default' &&
-      activeScope !== 'default' &&
       row.userScope !== activeScope
     ) {
       return null;
@@ -379,11 +410,11 @@ export async function readCachedResponse<T = Record<string, unknown>>(
         return;
       }
       if (key !== DEAD_LETTER_KEY && !isDemoKey) {
+        const liveScope = getOfflineUserScope();
         if (
           row.userScope &&
           row.userScope !== 'default' &&
-          activeScope !== 'default' &&
-          row.userScope !== activeScope
+          row.userScope !== liveScope
         ) {
           finish(null);
           return;
@@ -398,9 +429,21 @@ export async function readCachedResponse<T = Record<string, unknown>>(
 
 export async function writeCachedResponse(
   key: string,
-  data: unknown
+  data: unknown,
+  options?: WriteCachedResponseOptions
 ): Promise<void> {
+  const expectedAuth = options?.authContext;
+  const isWriteAuthCurrent = (): boolean =>
+    !expectedAuth ||
+    (options?.allowSameMemberRefresh
+      ? isOfflineAuthContextSameMember(expectedAuth)
+      : isOfflineAuthContextCurrent(expectedAuth));
+  if (!isWriteAuthCurrent()) return;
+
   const isDemoKey = key.startsWith('demo:');
+  const idb = await openOfflineDb();
+  if (!isWriteAuthCurrent()) return;
+
   const userScope =
     key === DEAD_LETTER_KEY ? 'system' : isDemoKey ? 'demo' : getOfflineUserScope();
   const row: CacheRow = {
@@ -410,7 +453,6 @@ export async function writeCachedResponse(
     updatedAt: Date.now(),
   };
 
-  const idb = await openOfflineDb();
   if (!idb) {
     memoryCacheStore.set(key, row);
     return;
@@ -1399,7 +1441,11 @@ export async function applyOptimisticLocalMutation(
   };
   const writeOptimisticCache = async (key: string, data: unknown): Promise<void> => {
     ensureAuthCurrent();
-    await writeCachedResponse(key, data);
+    await writeCachedResponse(
+      key,
+      data,
+      shouldQueue || authContext ? { authContext: expectedAuth } : undefined
+    );
   };
   ensureAuthCurrent();
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;

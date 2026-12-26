@@ -9,11 +9,19 @@ const {
   ACCOUNT_DELETE_UNCONFIRMED_MESSAGE,
   ApiError,
   apiFetch,
+  getStoredToken,
   setSampleDemoMode,
   setStoredToken,
 } = await import('../../src/utils/api.ts');
+const { getCurrentDeviceMemberId, setCurrentDeviceMemberId } = await import(
+  '../../src/services/deviceOwner.ts'
+);
 const { localizeApiMessage, tx } = await import('../../src/utils/i18n.ts');
-const { purgeAllLocalUserData } = await import('../../src/utils/offlineSync.ts');
+const {
+  captureOfflineAuthContext,
+  isOfflineAuthContextSameMember,
+  purgeAllLocalUserData,
+} = await import('../../src/utils/offlineSync.ts');
 
 const {
   ACCOUNT_DELETE_PENDING_KEY,
@@ -106,6 +114,9 @@ function createDeleteHandlerHarness(
       setDeleting: (v: boolean) => deletingStates.push(v),
       user: { id: 12, isSampleDemo: false },
       apiFetch: apiFetchImpl,
+      captureOfflineAuthContext,
+      getStoredToken,
+      isOfflineAuthContextSameMember,
       ACCOUNT_DELETE_UNCONFIRMED_MESSAGE,
       purgeAllLocalUserData: async () => {
         purged += 1;
@@ -237,5 +248,78 @@ describe('account deletion confirmation', () => {
     assert.deepEqual(okKo.capsules, ['계정이 삭제되었습니다']);
     assert.deepEqual(okKo.haptics, ['heavy']);
     assert.deepEqual(okKo.deletingStates, [true, false]);
+  });
+
+  it('skips local wipe and sign-out when another member signs in before delete finishes', async () => {
+    const prevMemberId = getCurrentDeviceMemberId();
+    const prevLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const prevWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: createMemoryStorage(),
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'window', {
+      value: { sessionStorage: createMemoryStorage(), location: { hostname: '', search: '' } },
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      for (const [lang, expectedMessage] of [
+        ['ko', '이전 계정이 삭제되었습니다'],
+        ['en', 'The earlier account was deleted'],
+      ] as const) {
+        setCurrentDeviceMemberId('12');
+        setStoredToken('tok_member_a_1234567890');
+        let resolveDelete!: (value: { ok: boolean; purged: boolean }) => void;
+        const deletePromise = new Promise<{ ok: boolean; purged: boolean }>((resolve) => {
+          resolveDelete = resolve;
+        });
+        const harness = createDeleteHandlerHarness(lang, () => deletePromise);
+        const run = harness.handler();
+        setCurrentDeviceMemberId('99');
+        setStoredToken('tok_member_b_9876543210');
+        resolveDelete({ ok: true, purged: true });
+        await run;
+        assert.equal(harness.getPurged(), 0);
+        assert.equal(harness.getSignedOut(), 0);
+        assert.deepEqual(harness.capsules, [expectedMessage]);
+        assert.deepEqual(harness.haptics, []);
+        assert.deepEqual(harness.deletingStates, [true, false]);
+      }
+
+      // Same member with refreshed token still completes local wipe and sign-out
+      setCurrentDeviceMemberId('12');
+      setStoredToken('tok_member_a_1234567890');
+      let resolveSameMember!: (value: { ok: boolean; purged: boolean }) => void;
+      const sameMemberPromise = new Promise<{ ok: boolean; purged: boolean }>((resolve) => {
+        resolveSameMember = resolve;
+      });
+      const sameMemberHarness = createDeleteHandlerHarness('ko', () => sameMemberPromise);
+      const sameRun = sameMemberHarness.handler();
+      setStoredToken('tok_member_a_refreshed_999');
+      resolveSameMember({ ok: true, purged: true });
+      await sameRun;
+      assert.equal(sameMemberHarness.getPurged(), 1);
+      assert.equal(sameMemberHarness.getSignedOut(), 1);
+      assert.deepEqual(sameMemberHarness.capsules, ['계정이 삭제되었습니다']);
+      assert.deepEqual(sameMemberHarness.haptics, ['heavy']);
+      assert.deepEqual(sameMemberHarness.deletingStates, [true, false]);
+    } finally {
+      await purgeAllLocalUserData();
+      setStoredToken(null);
+      setCurrentDeviceMemberId(prevMemberId);
+      if (prevLocalStorage) {
+        Object.defineProperty(globalThis, 'localStorage', prevLocalStorage);
+      } else {
+        delete (globalThis as unknown as Record<string, unknown>).localStorage;
+      }
+      if (prevWindow) {
+        Object.defineProperty(globalThis, 'window', prevWindow);
+      } else {
+        delete (globalThis as unknown as Record<string, unknown>).window;
+      }
+    }
   });
 });

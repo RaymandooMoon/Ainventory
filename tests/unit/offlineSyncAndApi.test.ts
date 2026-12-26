@@ -9,11 +9,15 @@ import {
   ApiError,
   apiFetch,
   setCookieSessionActive,
+  setSampleDemoMode,
+  setStoredToken,
 } from '../../src/utils/api.ts';
 import { normalizeBodyShapeKey } from '../../src/utils/bodyAnthropometrics.js';
 import { pushBackHandler } from '../../src/utils/nativeBridge.ts';
 import {
+  AUTH_CONTEXT_CHANGED_MESSAGE,
   applyOptimisticLocalMutation,
+  captureOfflineAuthContext,
   enqueueOfflineMutation,
   flushOfflineQueue,
   getOfflineUserScope,
@@ -505,5 +509,420 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
     assert.equal(statusLog?.temp_c, 18);
     assert.equal(statusLog?.note, '출근 기록');
     assert.equal(statusLog?.offlinePending, true);
+  });
+
+  it('guards in-flight GET/export/write responses across member switches while allowing same-member refresh and /auth/*', async () => {
+    const createMemoryStorage = (): Storage => {
+      const map = new Map<string, string>();
+      return {
+        get length() {
+          return map.size;
+        },
+        clear: () => map.clear(),
+        getItem: (k: string) => (map.has(k) ? (map.get(k) as string) : null),
+        key: (i: number) => Array.from(map.keys())[i] ?? null,
+        removeItem: (k: string) => void map.delete(k),
+        setItem: (k: string, v: string) => void map.set(k, String(v)),
+      };
+    };
+    const createDeferred = <T,>() => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((r) => {
+        resolve = r;
+      });
+      return { promise, resolve };
+    };
+
+    const prevMemberId = getCurrentDeviceMemberId();
+    const prevScope = getOfflineUserScope();
+    const prevLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: createMemoryStorage(),
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      setSampleDemoMode(false);
+
+      // Member A GET arrives after Member B signs in -> rejected and not cached
+      setCurrentDeviceMemberId('7');
+      setStoredToken('tok_member_a_111111111111');
+      const getStarted = createDeferred<void>();
+      const getGate = createDeferred<Response>();
+      globalThis.fetch = (async () => {
+        getStarted.resolve();
+        return getGate.promise;
+      }) as typeof fetch;
+      const pendingGet = apiFetch('/garments?closet=husband');
+      await getStarted.promise;
+      setCurrentDeviceMemberId('8');
+      setStoredToken('tok_member_b_222222222222');
+      getGate.resolve(Response.json({ garments: [{ id: 1, name: 'Member A Coat' }] }));
+      await assert.rejects(
+        () => pendingGet,
+        (err: unknown) =>
+          err instanceof ApiError &&
+          err.status === 0 &&
+          err.message === AUTH_CONTEXT_CHANGED_MESSAGE
+      );
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(await readCachedResponse('/garments?closet=husband'), null);
+
+      // Member A /account/export arrives after Member B signs in -> rejected and never cached
+      setCurrentDeviceMemberId('7');
+      setStoredToken('tok_member_a_111111111111');
+      const exportStarted = createDeferred<void>();
+      const exportGate = createDeferred<Response>();
+      globalThis.fetch = (async () => {
+        exportStarted.resolve();
+        return exportGate.promise;
+      }) as typeof fetch;
+      const pendingExport = apiFetch('/account/export');
+      await exportStarted.promise;
+      setCurrentDeviceMemberId('8');
+      setStoredToken('tok_member_b_222222222222');
+      exportGate.resolve(Response.json({ backup: { pickupRequests: [{ accessNote: 'A' }] } }));
+      await assert.rejects(
+        () => pendingExport,
+        (err: unknown) =>
+          err instanceof ApiError &&
+          err.status === 0 &&
+          err.message === AUTH_CONTEXT_CHANGED_MESSAGE
+      );
+      assert.equal(await readCachedResponse('/account/export'), null);
+
+      // Same member A token refresh does not break an in-flight GET
+      setCurrentDeviceMemberId('7');
+      setStoredToken('tok_member_a_111111111111');
+      const refreshStarted = createDeferred<void>();
+      const refreshGate = createDeferred<Response>();
+      globalThis.fetch = (async () => {
+        refreshStarted.resolve();
+        return refreshGate.promise;
+      }) as typeof fetch;
+      const pendingRefreshGet = apiFetch<{ garments: Array<{ id: number; name: string }> }>(
+        '/garments?closet=husband'
+      );
+      await refreshStarted.promise;
+      setStoredToken('tok_member_a_refreshed_999');
+      refreshGate.resolve(Response.json({ garments: [{ id: 2, name: 'Member A Fresh Coat' }] }));
+      assert.deepEqual(await pendingRefreshGet, {
+        garments: [{ id: 2, name: 'Member A Fresh Coat' }],
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.deepEqual(await readCachedResponse('/garments?closet=husband'), {
+        garments: [{ id: 2, name: 'Member A Fresh Coat' }],
+      });
+
+      // Member A successful write arrives after Member B signs in -> rejected, nothing queued/cached
+      setCurrentDeviceMemberId('7');
+      setStoredToken('tok_member_a_111111111111');
+      const writeStarted = createDeferred<void>();
+      const writeGate = createDeferred<Response>();
+      globalThis.fetch = (async () => {
+        writeStarted.resolve();
+        return writeGate.promise;
+      }) as typeof fetch;
+      const pendingWrite = apiFetch('/garments', {
+        method: 'POST',
+        body: JSON.stringify({ name: 'A Write Coat', closet_owner: 'husband' }),
+      });
+      await writeStarted.promise;
+      setCurrentDeviceMemberId('8');
+      setStoredToken('tok_member_b_222222222222');
+      writeGate.resolve(Response.json({ garment: { id: 10, name: 'A Write Coat' } }));
+      await assert.rejects(
+        () => pendingWrite,
+        (err: unknown) =>
+          err instanceof ApiError &&
+          err.status === 0 &&
+          err.message === AUTH_CONTEXT_CHANGED_MESSAGE
+      );
+      assert.equal(await getQueuedMutationCount(), 0);
+      assert.equal(await readCachedResponse('/garments?closet=husband'), null);
+
+      // /auth/* endpoints stay excluded so sign-in and /auth/me can change auth context
+      setCurrentDeviceMemberId('guest');
+      setStoredToken(null);
+      const authLoginStarted = createDeferred<void>();
+      const authLoginGate = createDeferred<Response>();
+      globalThis.fetch = (async () => {
+        authLoginStarted.resolve();
+        return authLoginGate.promise;
+      }) as typeof fetch;
+      const pendingLogin = apiFetch<{ token: string }>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ username: 'b', password: 'pw' }),
+      });
+      await authLoginStarted.promise;
+      setCurrentDeviceMemberId('8');
+      setStoredToken('tok_member_b_222222222222');
+      authLoginGate.resolve(Response.json({ token: 'tok_member_b_222222222222' }));
+      assert.deepEqual(await pendingLogin, { token: 'tok_member_b_222222222222' });
+
+      const authMeStarted = createDeferred<void>();
+      const authMeGate = createDeferred<Response>();
+      globalThis.fetch = (async () => {
+        authMeStarted.resolve();
+        return authMeGate.promise;
+      }) as typeof fetch;
+      const pendingMe = apiFetch<{ user: { id: number } }>('/auth/me');
+      await authMeStarted.promise;
+      setCurrentDeviceMemberId('7');
+      setStoredToken('tok_member_a_111111111111');
+      authMeGate.resolve(Response.json({ user: { id: 7 } }));
+      assert.deepEqual(await pendingMe, { user: { id: 7 } });
+    } finally {
+      await purgeAllLocalUserData();
+      setStoredToken(null);
+      setSampleDemoMode(false);
+      setCurrentDeviceMemberId(prevMemberId);
+      setOfflineUserScope(prevScope === 'default' ? null : prevScope);
+      if (prevLocalStorage) {
+        Object.defineProperty(globalThis, 'localStorage', prevLocalStorage);
+      } else {
+        delete (globalThis as unknown as Record<string, unknown>).localStorage;
+      }
+    }
+  });
+
+  it('skips stale cache writes during async IndexedDB open and hides scoped rows from default scope', async () => {
+    type FakeStore = {
+      keyPath: string;
+      autoIncrement: boolean;
+      nextId: number;
+      records: Map<unknown, unknown>;
+    };
+    const dbs = new Map<string, { version: number; stores: Map<string, FakeStore> }>();
+    let releaseOpen!: () => void;
+    const openGate = new Promise<void>((resolve) => {
+      releaseOpen = resolve;
+    });
+    let gateUsed = false;
+
+    const getDbState = (name: string) => {
+      let state = dbs.get(name);
+      if (!state) {
+        state = { version: 0, stores: new Map<string, FakeStore>() };
+        dbs.set(name, state);
+      }
+      return state;
+    };
+
+    const makeFakeDb = (state: { version: number; stores: Map<string, FakeStore> }) => ({
+      objectStoreNames: { contains: (name: string) => state.stores.has(name) },
+      createObjectStore: (name: string, opts?: { keyPath?: string; autoIncrement?: boolean }) => {
+        state.stores.set(name, {
+          keyPath: opts?.keyPath || 'key',
+          autoIncrement: Boolean(opts?.autoIncrement),
+          nextId: 1,
+          records: new Map<unknown, unknown>(),
+        });
+        return {
+          createIndex: () => ({}),
+          indexNames: { contains: () => false },
+        };
+      },
+      transaction: (_names: string | string[], _mode?: string) => {
+        let pendingOps = 0;
+        let completeScheduled = false;
+        const tx: {
+          objectStore: (name: string) => Record<string, unknown>;
+          oncomplete: (() => void) | null;
+          onerror: (() => void) | null;
+          onabort: (() => void) | null;
+        } = {
+          objectStore: (name: string) => {
+            const store = state.stores.get(name);
+            if (!store) throw new Error(`Missing object store: ${name}`);
+            const runReq = (fn: () => unknown) => {
+              pendingOps += 1;
+              const req: { result?: unknown; onsuccess: (() => void) | null; onerror: (() => void) | null } = {
+                onsuccess: null,
+                onerror: null,
+              };
+              queueMicrotask(() => {
+                req.result = fn();
+                req.onsuccess?.();
+                pendingOps -= 1;
+                if (pendingOps === 0 && !completeScheduled) {
+                  completeScheduled = true;
+                  queueMicrotask(() => tx.oncomplete?.());
+                }
+              });
+              return req;
+            };
+            return {
+              get: (key: unknown) => runReq(() => store.records.get(key)),
+              getAll: () => runReq(() => Array.from(store.records.values())),
+              put: (val: Record<string, unknown>) =>
+                runReq(() => {
+                  const key = val[store.keyPath];
+                  store.records.set(key, val);
+                  return key;
+                }),
+              add: (val: Record<string, unknown>) =>
+                runReq(() => {
+                  let key = val[store.keyPath];
+                  if (store.autoIncrement && key === undefined) {
+                    key = store.nextId;
+                    store.nextId += 1;
+                    val = { ...val, [store.keyPath]: key };
+                  }
+                  store.records.set(key, val);
+                  return key;
+                }),
+              delete: (key: unknown) =>
+                runReq(() => {
+                  store.records.delete(key);
+                  return undefined;
+                }),
+              clear: () =>
+                runReq(() => {
+                  store.records.clear();
+                  return undefined;
+                }),
+            };
+          },
+          oncomplete: null,
+          onerror: null,
+          onabort: null,
+        };
+        return tx;
+      },
+      close: () => {},
+    });
+
+    const fakeIndexedDb = {
+      open: (name: string, version = 1) => {
+        const req: {
+          result?: ReturnType<typeof makeFakeDb>;
+          onupgradeneeded: (() => void) | null;
+          onsuccess: (() => void) | null;
+          onerror: (() => void) | null;
+          onblocked: (() => void) | null;
+        } = {
+          onupgradeneeded: null,
+          onsuccess: null,
+          onerror: null,
+          onblocked: null,
+        };
+        const finishOpen = () => {
+          const state = getDbState(name);
+          req.result = makeFakeDb(state);
+          if (version > state.version) {
+            state.version = version;
+            req.onupgradeneeded?.();
+          }
+          req.onsuccess?.();
+        };
+        if (!gateUsed && name === 'ainventory_offline_v1') {
+          gateUsed = true;
+          void openGate.then(finishOpen);
+        } else {
+          queueMicrotask(finishOpen);
+        }
+        return req;
+      },
+      deleteDatabase: (name: string) => {
+        dbs.delete(name);
+        const req: { onsuccess: (() => void) | null; onerror: (() => void) | null; onblocked: (() => void) | null } = {
+          onsuccess: null,
+          onerror: null,
+          onblocked: null,
+        };
+        queueMicrotask(() => req.onsuccess?.());
+        return req;
+      },
+    };
+
+    const prevIndexedDb = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+    const prevMemberId = getCurrentDeviceMemberId();
+    const prevScope = getOfflineUserScope();
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: fakeIndexedDb as unknown as IDBFactory,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      setCurrentDeviceMemberId('7');
+      setOfflineUserScope('scope_a');
+      const ctxA = captureOfflineAuthContext();
+      const pendingWrite = writeCachedResponse(
+        '/garments?closet=husband',
+        { garments: [{ id: 1, name: 'Stale A Coat' }] },
+        { authContext: ctxA }
+      );
+      setCurrentDeviceMemberId('8');
+      setOfflineUserScope('scope_b');
+      releaseOpen();
+      await pendingWrite;
+
+      const cacheRecords = dbs.get('ainventory_offline_v1')?.stores.get('kv_cache')?.records;
+      assert.ok(cacheRecords);
+      assert.equal(cacheRecords.size, 0);
+      assert.equal(await readCachedResponse('/garments?closet=husband'), null);
+
+      // Default (logged-out) scope must not read a scoped member row
+      cacheRecords.set('/garments?closet=husband', {
+        key: '/garments?closet=husband',
+        data: { garments: [{ id: 2, name: 'Member A Row' }] },
+        userScope: 'scope_a',
+        updatedAt: Date.now(),
+      });
+      setCurrentDeviceMemberId('guest');
+      setOfflineUserScope(null);
+      assert.equal(await readCachedResponse('/garments?closet=husband'), null);
+    } finally {
+      await purgeAllLocalUserData();
+      setCurrentDeviceMemberId(prevMemberId);
+      setOfflineUserScope(prevScope === 'default' ? null : prevScope);
+      if (prevIndexedDb) {
+        Object.defineProperty(globalThis, 'indexedDB', prevIndexedDb);
+      } else {
+        delete (globalThis as unknown as Record<string, unknown>).indexedDB;
+      }
+    }
+  });
+
+  it('keeps notification preference and push subscribe calls online-only without queuing', async () => {
+    const unavailableMsg = '지금은 연결할 수 없어요. 잠시 후 다시 시도해 주세요.';
+    const cases: Array<{ path: string; method: string; body: string }> = [
+      {
+        path: '/notifications/push/subscribe',
+        method: 'POST',
+        body: JSON.stringify({ endpoint: 'https://push.example/sub', keys: {}, platform: 'web' }),
+      },
+      {
+        path: '/notifications/prefs',
+        method: 'PUT',
+        body: JSON.stringify({ dailyWeatherEnabled: true, sleeperWeeklyEnabled: false }),
+      },
+      {
+        path: '/notifications/prefs?source=settings',
+        method: 'PATCH',
+        body: JSON.stringify({ dailyWeatherEnabled: false }),
+      },
+    ];
+
+    for (const c of cases) {
+      globalThis.fetch = (async () => {
+        throw new TypeError('Failed to fetch');
+      }) as typeof fetch;
+
+      await assert.rejects(
+        () => apiFetch(c.path, { method: c.method, body: c.body }),
+        (err: unknown) => {
+          assert.ok(err instanceof ApiError);
+          assert.equal(err.message, unavailableMsg);
+          assert.equal(err.status, 0);
+          assert.equal(err.isBackendUnavailable, true);
+          return true;
+        }
+      );
+      assert.equal(await getQueuedMutationCount(), 0);
+    }
   });
 });
