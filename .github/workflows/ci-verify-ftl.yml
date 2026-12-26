@@ -38,8 +38,35 @@ permissions:
   contents: read
 
 jobs:
-  web-verify:
-    name: Web Lint, Typecheck, Unit/API Tests & Build
+  # A push whose files were already tested, all of them, by a pull request run of this workflow is not tested again.
+  # scripts/ci-reuse.mjs says when that counts; in every other case, an error included, run_id stays empty.
+  reuse:
+    name: Reuse Checks of the Merged Pull Request
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      run_id: ${{ steps.find.outputs.run_id }}
+      build_id: ${{ steps.find.outputs.build_id }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Look for a pull request run with the same files
+        id: find
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: node scripts/ci-reuse.mjs
+
+  web-build:
+    name: Web Build
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.run_id == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -52,34 +79,18 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Install, lint, typecheck, test, and build
-        shell: bash
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Build the app and the site
         run: |
           set -euo pipefail
-          : > /tmp/web-verify.log
-
-          echo "=== [1/5] npm ci ===" | tee -a /tmp/web-verify.log
-          npm ci 2>&1 | tee -a /tmp/web-verify.log
-
-          echo "=== [2/5] npx oxlint src server tests ===" | tee -a /tmp/web-verify.log
-          npx oxlint src server tests 2>&1 | tee -a /tmp/web-verify.log
-
-          echo "=== [3/5] npx tsc --noEmit + JS type ratchet ===" | tee -a /tmp/web-verify.log
-          npx tsc --noEmit 2>&1 | tee -a /tmp/web-verify.log
-          npm run typecheck:js 2>&1 | tee -a /tmp/web-verify.log
-
-          echo "=== [4/5] npm run build + build:site ===" | tee -a /tmp/web-verify.log
-          npm run build 2>&1 | tee -a /tmp/web-verify.log
+          npm run build
           # /dev-slice, /office-studio and the marketing site are served from dist-site by server/start.js;
           # without it those routes fall back to the wardrobe app and officePlatform E2E cannot pass.
-          npm run build:site 2>&1 | tee -a /tmp/web-verify.log
-
-          echo "=== [5/5] npm run test (unit + API) ===" | tee -a /tmp/web-verify.log
-          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow 2>&1 | tee -a /tmp/web-verify.log
-          npm run test 2>&1 | tee -a /tmp/web-verify.log
+          npm run build:site
 
       - name: Upload web-dist artifact
-        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: web-dist
@@ -88,6 +99,51 @@ jobs:
             dist-site/
           retention-days: 7
           if-no-files-found: error
+
+  # Runs beside the E2E parts. The build is here too: some unit tests read it.
+  web-verify:
+    name: Web Lint, Typecheck & Unit/API Tests
+    needs: web-build
+    if: ${{ !cancelled() && needs.web-build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Download web-dist artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: .
+
+      - name: Install, lint, typecheck and test
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > /tmp/web-verify.log
+          test -f dist/index.html
+          test -f dist-site/index.html
+
+          echo "=== [1/4] npm ci ===" | tee -a /tmp/web-verify.log
+          npm ci 2>&1 | tee -a /tmp/web-verify.log
+
+          echo "=== [2/4] npx oxlint src server tests ===" | tee -a /tmp/web-verify.log
+          npx oxlint src server tests 2>&1 | tee -a /tmp/web-verify.log
+
+          echo "=== [3/4] npx tsc --noEmit + JS type ratchet ===" | tee -a /tmp/web-verify.log
+          npx tsc --noEmit 2>&1 | tee -a /tmp/web-verify.log
+          npm run typecheck:js 2>&1 | tee -a /tmp/web-verify.log
+
+          echo "=== [4/4] npm run test (unit + API) ===" | tee -a /tmp/web-verify.log
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow 2>&1 | tee -a /tmp/web-verify.log
+          npm run test 2>&1 | tee -a /tmp/web-verify.log
 
       - name: Summarize web-verify failure logs
         if: failure()
@@ -124,7 +180,8 @@ jobs:
 
   web-e2e:
     name: Playwright E2E (${{ matrix.project }} shard ${{ matrix.shard }})
-    needs: web-verify
+    needs: web-build
+    if: ${{ !cancelled() && needs.web-build.result == 'success' }}
     runs-on: ubuntu-latest
     # One part takes 5 to 12 minutes; a slow runner took one of two parts past 20 (2026-12-26).
     timeout-minutes: 30
@@ -206,14 +263,64 @@ jobs:
             echo "PIC $(basename "$f") $(base64 -w 0 "$f")"
           done
 
+  # The one green result of a run. It passes when every test job passed, or when all of them were left out because
+  # the same files were tested before. Only then, and only on a pull request, does it write down what was tested.
+  all-checks:
+    name: All Checks Passed
+    needs: [reuse, web-build, web-verify, web-e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every test job, or a reused run
+        shell: bash
+        env:
+          REUSE: ${{ needs.reuse.result }}
+          REUSED_RUN: ${{ needs.reuse.outputs.run_id }}
+          RESULTS: ${{ needs.web-build.result }} ${{ needs.web-verify.result }} ${{ needs.web-e2e.result }}
+        run: |
+          set -euo pipefail
+          echo "reused run: ${REUSED_RUN:-none} (${REUSE}); build, verify, e2e: ${RESULTS}"
+          if [[ "${RESULTS}" == "success success success" && -z "${REUSED_RUN}" ]]; then exit 0; fi
+          if [[ "${RESULTS}" == "skipped skipped skipped" && "${REUSE}" == "success" && "${REUSED_RUN}" =~ ^[0-9]+$ ]]; then exit 0; fi
+          echo "::error::Not every check passed."
+          exit 1
+
+      - name: Checkout repository
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+
+      - name: Write down the tested tree
+        if: github.event_name == 'pull_request'
+        id: tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          echo "tree=${tree}" >> "${GITHUB_OUTPUT}"
+          echo "${tree} ${GITHUB_SHA} run ${GITHUB_RUN_ID}" > /tmp/tested-tree.txt
+
+      - name: Upload the record
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tested-tree-${{ steps.tree.outputs.tree }}
+          path: /tmp/tested-tree.txt
+          retention-days: 7
+          overwrite: true
+
   firebase-test-lab:
     name: Android Unit Tests, Debug APK & Firebase Test Lab Robo
-    needs: web-verify
-    if: github.event_name != 'pull_request'
+    needs: [reuse, web-build, web-verify]
+    # With a reused run the build comes from there; otherwise this run's own checks have to be green first.
+    if: >-
+      ${{ !cancelled() && github.event_name != 'pull_request' &&
+      ((needs.reuse.result == 'success' && needs.reuse.outputs.run_id != '') || needs.web-verify.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
+      actions: read
       id-token: write
     steps:
       - name: Checkout repository
@@ -236,11 +343,34 @@ jobs:
         run: npm ci
 
       - name: Download web-dist artifact
+        if: needs.reuse.outputs.run_id == ''
         uses: actions/download-artifact@v4
         with:
           name: web-dist
           # The artifact holds dist/ and dist-site/ (rooted at the repo), so it restores in place.
           path: .
+
+      # The very build that was checked, by its number, and only its two folders.
+      - name: Download the build of the reused run
+        if: needs.reuse.outputs.run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.reuse.outputs.build_id }}
+          path: /tmp/reused-build
+          run-id: ${{ needs.reuse.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Put the reused build in place
+        if: needs.reuse.outputs.run_id != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          from=/tmp/reused-build
+          if [[ -d "${from}/web-dist" ]]; then from="${from}/web-dist"; fi
+          test -f "${from}/dist/index.html"
+          test -f "${from}/dist-site/index.html"
+          mv "${from}/dist" dist
+          mv "${from}/dist-site" dist-site
 
       - name: Sync Capacitor Android, run JVM unit tests & build debug APK
         shell: bash
@@ -433,8 +563,11 @@ jobs:
   notify-ci-email:
     name: Push CI Result Email Notification
     needs:
+      - reuse
+      - web-build
       - web-verify
       - web-e2e
+      - all-checks
       - firebase-test-lab
     if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
@@ -472,8 +605,9 @@ jobs:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           NOTIFY_TO_EMAIL: ${{ secrets.NOTIFY_TO_EMAIL }}
-          WEB_VERIFY_RESULT: ${{ needs.web-verify.result }}
-          WEB_E2E_RESULT: ${{ needs.web-e2e.result }}
+          # Left out because the same files had passed before counts as passed; a failed build as a failed check.
+          WEB_VERIFY_RESULT: ${{ (needs.reuse.outputs.run_id != '' && needs.all-checks.result) || (needs.web-build.result != 'success' && needs.web-build.result) || needs.web-verify.result }}
+          WEB_E2E_RESULT: ${{ (needs.reuse.outputs.run_id != '' && needs.all-checks.result) || needs.web-e2e.result }}
           ANDROID_VERIFY_RESULT: ${{ needs.firebase-test-lab.result }}
           FAILURE_LOGS_DIR: /tmp/ci-failure-logs
         run: python3 scripts/send-github-push-email.py --mode ci_summary

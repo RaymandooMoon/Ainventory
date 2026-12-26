@@ -27,7 +27,7 @@ export const BOARD_DEPLOY_TARGETS = Object.freeze([
     environment: 'production-workers',
     paths: [
       'src/', 'site/', 'public/', 'worker/', 'index.html', 'vite.site.config.ts', 'wrangler.jsonc',
-      'scripts/sync-site-seo.mjs', 'scripts/verify-deploy-gate.mjs', 'package.json', 'package-lock.json',
+      'scripts/sync-site-seo.mjs', 'scripts/ci-reuse.mjs', 'scripts/verify-deploy-gate.mjs', 'package.json', 'package-lock.json',
       '.github/workflows/deploy-cloudflare-workers.yml',
     ],
   },
@@ -39,7 +39,7 @@ export const BOARD_DEPLOY_TARGETS = Object.freeze([
       'Dockerfile', 'package.json', 'package-lock.json', 'server/', 'src/contracts/', 'src/services/',
       'src/shared/', 'src/utils/', 'scripts/resolve-cloud-run-secrets.mjs',
       'scripts/send-founder-briefing-email.mjs', 'scripts/setup-gcp-scheduler.sh',
-      'scripts/verify-deploy-gate.mjs', 'docs/PRODUCTION_SECRETS_CHECKLIST.json',
+      'scripts/ci-reuse.mjs', 'scripts/verify-deploy-gate.mjs', 'docs/PRODUCTION_SECRETS_CHECKLIST.json',
       'docs/user-process-map.summary.json', '.github/workflows/deploy-cloud-run.yml',
     ],
   },
