@@ -18,6 +18,7 @@ import {
   bridgeLegacyPropsToAvatarSpec,
   resetAvatarSpecMemorySnapshot,
 } from '../../src/services/avatarSpecStore.ts';
+import { resolveKnownStudioGender } from '../../src/components/studio/outfitStudioRecommendations.ts';
 import { normalizeGenderNeutralProfile } from '../../src/services/vton2d/profile.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
@@ -325,5 +326,36 @@ describe('skin profile and body spec gender confirmation rules', () => {
         relPath
       );
     }
+  });
+
+  it('picks clothes with a known gender only, never with an old unconfirmed default', () => {
+    const member = { id: 7, gender: null, isSampleDemo: false };
+    const oldDefault = { gender: 'male' };
+    assert.equal(
+      resolveKnownStudioGender({ user: member, bodySpec: oldDefault, skinProfile: oldDefault }),
+      null
+    );
+    assert.equal(
+      resolveKnownStudioGender({
+        user: member,
+        bodySpec: oldDefault,
+        skinProfile: { gender: 'female', genderConfirmed: true },
+      }),
+      'female'
+    );
+    assert.equal(
+      resolveKnownStudioGender({
+        user: { ...member, gender: 'female' },
+        bodySpec: { gender: 'male', genderConfirmed: true },
+      }),
+      'female'
+    );
+    assert.equal(resolveKnownStudioGender({ user: null, bodySpec: oldDefault }), 'male');
+    assert.equal(resolveKnownStudioGender({ user: null }), null);
+
+    const src = fs.readFileSync(path.join(ROOT, 'src/components/OutfitStudioView.jsx'), 'utf8');
+    assert.match(src, /const effectiveGender = resolveKnownStudioGender\(/);
+    assert.equal(/gender: effectiveGender,\s*(look1_style|presetKey)/.test(src), false);
+    assert.equal(/user\?\.gender \|\| 'male'/.test(src), false);
   });
 });

@@ -108,6 +108,7 @@ import {
   curateStyledRecommendations,
   readStoredLookStyleConfig,
   writeStoredLookStyleConfig,
+  resolveKnownStudioGender,
 } from './studio/outfitStudioRecommendations.ts';
 import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.js';
 
@@ -228,9 +229,9 @@ export default function OutfitStudioView({
       return buildInitialStudioSlots(garments, null, true);
     }
     if (garments.length > 0) {
-      const avatarGender = bridgedAvatar?.spec?.framePreset === 'feminine' ? 'female' : 'male';
+      const knownGender = resolveKnownStudioGender({ user, bodySpec, skinProfile });
       const storedLookStyle = readStoredLookStyleConfig().look1Style;
-      const scopeKey = `${activeCloset || 'sample'}:${avatarGender}:${storedLookStyle}:${getLocalDateKey()}`;
+      const scopeKey = `${activeCloset || 'sample'}:${knownGender || 'unset'}:${storedLookStyle}:${getLocalDateKey()}`;
       const cached = readCachedInitialStudioSlots(scopeKey, garments);
       if (cached) return cached;
     }
@@ -512,12 +513,8 @@ export default function OutfitStudioView({
     };
   }, [activeCloset]);
 
-  const effectiveGender =
-    (user && !user.isSampleDemo
-      ? user.gender
-      : bodySpec?.gender || skinProfile?.gender) === 'female'
-      ? 'female'
-      : 'male';
+  // null until the member chose or the account holds a gender: then no garment is filtered out by a guess.
+  const effectiveGender = resolveKnownStudioGender({ user, bodySpec, skinProfile });
 
   useEffect(() => {
     const evaluatePrompt = () => {
@@ -568,7 +565,7 @@ export default function OutfitStudioView({
     }
   }, [weatherSnapshotScopeKey, rawSlots, activeRecId, manualRainUmbrellaCleared]);
 
-  const initialLookCacheScopeKey = `${activeCloset || 'sample'}:${effectiveGender}:${lookStyleConfig.look1Style}:${localDateKey}`;
+  const initialLookCacheScopeKey = `${activeCloset || 'sample'}:${effectiveGender || 'unset'}:${lookStyleConfig.look1Style}:${localDateKey}`;
 
   // Hydrate demo showcase or today's cached AI Look 1 immediately as soon as garments load;
   // on a cold boot without a cached Look 1, wait cleanly for /weather/recommendations instead of
@@ -619,7 +616,7 @@ export default function OutfitStudioView({
       city: cityKey,
       scenario: scenarioKey,
       day_target: dayTarget,
-      gender: effectiveGender,
+      ...(effectiveGender ? { gender: effectiveGender } : {}),
       look1_style: lookStyleConfig.look1Style,
       look2_style: lookStyleConfig.look2Style,
     });
@@ -1146,13 +1143,18 @@ export default function OutfitStudioView({
         ? 'female'
         : bridgedAvatar?.spec?.framePreset === 'masculine'
           ? 'male'
-          : bodySpec?.gender || skinProfile?.gender || user?.gender || 'male';
-    return raw === 'female' ? 'female' : 'male';
-  }, [bridgedAvatar, bodySpec, skinProfile, user]);
+          : effectiveGender;
+    return raw;
+  }, [bridgedAvatar, effectiveGender]);
+
+  const isUnderwearForMember = useCallback(
+    (garment) => !activeProfileGender || doesUnderwearMatchGender(garment, activeProfileGender),
+    [activeProfileGender]
+  );
 
   const hasGenderMismatchedUnderwear = Boolean(
-    (slots.underwear && !doesUnderwearMatchGender(slots.underwear, activeProfileGender)) ||
-      (slots.underwear_top && !doesUnderwearMatchGender(slots.underwear_top, activeProfileGender))
+    (slots.underwear && !isUnderwearForMember(slots.underwear)) ||
+      (slots.underwear_top && !isUnderwearForMember(slots.underwear_top))
   );
 
   useEffect(() => {
@@ -1160,10 +1162,10 @@ export default function OutfitStudioView({
     const timer = window.setTimeout(() => {
       setSlots((prev) => {
         const dropBottom =
-          Boolean(prev.underwear) && !doesUnderwearMatchGender(prev.underwear, activeProfileGender);
+          Boolean(prev.underwear) && !isUnderwearForMember(prev.underwear);
         const dropTop =
           Boolean(prev.underwear_top) &&
-          !doesUnderwearMatchGender(prev.underwear_top, activeProfileGender);
+          !isUnderwearForMember(prev.underwear_top);
         if (!dropBottom && !dropTop) return prev;
         return {
           ...prev,
@@ -1173,7 +1175,7 @@ export default function OutfitStudioView({
       });
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [hasGenderMismatchedUnderwear, activeProfileGender]);
+  }, [hasGenderMismatchedUnderwear, isUnderwearForMember]);
 
   const rawSlotGarmentCount = useMemo(
     () =>
@@ -1183,13 +1185,13 @@ export default function OutfitStudioView({
         }
         if (
           (activeSlotKey === 'underwear' || activeSlotKey === 'underwear_top') &&
-          !doesUnderwearMatchGender(g, activeProfileGender)
+          !isUnderwearForMember(g)
         ) {
           return false;
         }
         return true;
       }).length,
-    [drawerGarmentPool, activeSlotKey, activeProfileGender]
+    [drawerGarmentPool, activeSlotKey, isUnderwearForMember]
   );
 
   const slotGarments = useMemo(() => {
@@ -1198,7 +1200,7 @@ export default function OutfitStudioView({
     const filtered = drawerGarmentPool.filter((g) => {
       if (!isWearableStudioGarment(g)) return false;
       if (!doesGarmentMatchSubSlot(g, activeSlotKey)) return false;
-      if (isUnderwearTab && !doesUnderwearMatchGender(g, activeProfileGender)) {
+      if (isUnderwearTab && !isUnderwearForMember(g)) {
         return false;
       }
       if (!doesGarmentMatchOccasion(g, occasionFilter)) return false;
@@ -1229,7 +1231,7 @@ export default function OutfitStudioView({
   }, [
     drawerGarmentPool,
     activeSlotKey,
-    activeProfileGender,
+    isUnderwearForMember,
     occasionFilter,
     seasonFilter,
     searchQuery,
@@ -1328,14 +1330,16 @@ export default function OutfitStudioView({
     return evaluateUnderwearOuterInteraction({
       underwear: activeUnderwear,
       outerGarment: outerTarget,
-      gender: activeProfileGender,
+      gender:
+        activeProfileGender ||
+        (doesUnderwearMatchGender(activeUnderwear, 'male') ? 'male' : 'female'),
     });
   }, [slots.underwear, slots.underwear_top, slots.onepiece, slots.bottom, slots.top, activeProfileGender]);
 
   const findPreferredHipHopUnderwear = useCallback(
     (catalog = garments) => {
       const list = (Array.isArray(catalog) ? catalog : []).filter((g) =>
-        doesUnderwearMatchGender(g, activeProfileGender)
+        isUnderwearForMember(g)
       );
       const boxerBriefs = list.find(
         (g) => String(g?.subcategory || '').toLowerCase() === 'boxer_briefs'
@@ -1347,7 +1351,7 @@ export default function OutfitStudioView({
       if (wovenBoxers) return wovenBoxers;
       return list.find((g) => mapGarmentToFittingSlot(g) === 'underwear') || null;
     },
-    [garments, activeProfileGender]
+    [garments, isUnderwearForMember]
   );
 
   const applySaggingPolicyForStyle = useCallback((_styleKey, mappedSlots) => {
@@ -1935,7 +1939,7 @@ export default function OutfitStudioView({
       personalColor: preset.personalColor,
       personalColorLabelKo: seasonInfo.labelKo,
       subTypeLabelKo: preset.subTypeLabelKo,
-      gender: effectiveGender,
+      ...(effectiveGender ? { gender: effectiveGender } : {}),
       presetKey: preset.key,
     });
     patchAvatarSpec({
