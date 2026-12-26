@@ -1,0 +1,481 @@
+// API tests for upload photo reference access after shared-closet departure and wishlist error parity.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { after, before, describe, it } from 'node:test';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-photo-ref-access-test-'));
+process.env.AINVENTORY_DB_PATH = path.join(tmpDir, 'test-photo-ref-access.db');
+process.env.NODE_ENV = 'test';
+delete process.env.ADMIN_INITIAL_PASSWORD;
+delete process.env.SITE_DEMO_PASSWORD;
+delete process.env.GCS_PRIVATE_BUCKET;
+
+const [
+  { default: express },
+  { createApiRouter },
+  { createGcsUploadHandler },
+  { saveDataUrlImage },
+  dbMod,
+] = await Promise.all([
+  import('express'),
+  import('../../server/api.js'),
+  import('../../server/start.js'),
+  import('../../server/garmentMediaHelpers.js'),
+  import('../../server/db.js'),
+]);
+
+interface MemberCtx {
+  id: number;
+  username: string;
+  token: string;
+  defaultCloset: string;
+  wishlistClosetKey: string;
+}
+
+interface GarmentDto {
+  id: number;
+  closet_owner: string;
+  image_url: string;
+  back_image_url?: string | null;
+  original_front_url?: string | null;
+}
+
+interface OutfitDto {
+  id: number;
+  items: Array<{ id: number; image_url?: string }>;
+}
+
+function makePngDataUrl(tag: number): string {
+  const header = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const payload = Buffer.alloc(32, tag & 0xff);
+  return `data:image/png;base64,${Buffer.concat([header, payload]).toString('base64')}`;
+}
+
+describe('Photo reference access and wishlist error parity', () => {
+  let baseUrl = '';
+  let server: ReturnType<ReturnType<typeof express>['listen']> | null = null;
+  let adminToken = '';
+  let memberA!: MemberCtx;
+  let memberB!: MemberCtx;
+  let sharedClosetKey = '';
+  let memberBSharedGarmentId = 0;
+  let departedGarmentId = 0;
+  let departedPhotoUrl = '';
+  let memberARegularId = 0;
+  let memberAWishlistId = 0;
+  const createdUploadFiles = new Set<string>();
+
+  function trackUploadUrl(url: unknown): void {
+    if (typeof url === 'string' && url.startsWith('/uploads/')) {
+      createdUploadFiles.add(path.basename(url));
+    }
+  }
+
+  async function api(
+    method: string,
+    url: string,
+    token?: string,
+    body?: unknown
+  ) {
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const res = await fetch(`${baseUrl}/api${url}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    return { status: res.status, json };
+  }
+
+  async function fetchUpload(uploadUrl: string, token: string): Promise<number> {
+    const res = await fetch(`${baseUrl}${uploadUrl}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    return res.status;
+  }
+
+  async function createMember(username: string): Promise<MemberCtx> {
+    const password = 'PhotoRefUser123!';
+    const created = await api('POST', '/admin/users', adminToken, {
+      username,
+      password,
+      displayName: username,
+      role: 'member',
+    });
+    assert.equal(created.status, 201);
+    const login = await api('POST', '/auth/login', undefined, { username, password });
+    assert.equal(login.status, 200);
+    const user = login.json.user as {
+      id: number;
+      defaultCloset: string;
+      wishlistClosetKey: string;
+    };
+    return {
+      id: Number(user.id),
+      username,
+      token: String(login.json.token || ''),
+      defaultCloset: user.defaultCloset,
+      wishlistClosetKey: user.wishlistClosetKey,
+    };
+  }
+
+  async function createGarment(
+    token: string,
+    closetOwner: string,
+    name: string,
+    extra: Record<string, unknown> = {}
+  ) {
+    const res = await api('POST', '/garments', token, {
+      closet_owner: closetOwner,
+      name,
+      category: 'top',
+      subcategory: 'shirt',
+      color_name: '블랙',
+      color_hex: '#1D1D1F',
+      fabric: 'cotton',
+      ...extra,
+    });
+    if (res.status === 201) {
+      const garment = res.json.garment as GarmentDto;
+      trackUploadUrl(garment.image_url);
+      trackUploadUrl(garment.back_image_url);
+      trackUploadUrl(garment.original_front_url);
+    }
+    return res;
+  }
+
+  before(async () => {
+    const app = express();
+    app.disable('x-powered-by');
+    app.use('/api', createApiRouter());
+    app.use(
+      '/uploads',
+      createGcsUploadHandler({ db: dbMod.default, storage: dbMod.storage })
+    );
+    await new Promise<void>((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        const addr = server?.address() as AddressInfo;
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+    });
+
+    const adminLogin = await api('POST', '/auth/login', undefined, {
+      username: 'admin',
+      password: 'admin',
+    });
+    assert.equal(adminLogin.status, 200);
+    adminToken = String(adminLogin.json.token || '');
+
+    memberA = await createMember('photo_ref_member_a');
+    memberB = await createMember('photo_ref_member_b');
+
+    // Member B creates a shared closet and invites member A.
+    const createShared = await api('POST', '/closets', memberB.token, { name: 'Shared Closet' });
+    assert.equal(createShared.status, 201);
+    const closet = createShared.json.closet as { closetKey: string };
+    sharedClosetKey = closet.closetKey;
+
+    const inviteRes = await api('POST', '/closets/invitations', memberB.token, {
+      closetKey: sharedClosetKey,
+      mode: 'invite',
+      channel: 'link',
+    });
+    assert.equal(inviteRes.status, 201);
+    const rawToken = decodeURIComponent(String(inviteRes.json.invitePath || '').split('/').pop() || '');
+    assert.ok(rawToken.length > 0);
+
+    const acceptRes = await api('POST', `/closets/invitations/${encodeURIComponent(rawToken)}/accept`, memberA.token);
+    assert.equal(acceptRes.status, 200);
+
+    // Member B adds their own garment to the shared closet.
+    const bSharedRes = await createGarment(memberB.token, sharedClosetKey, 'B Shared Shirt');
+    assert.equal(bSharedRes.status, 201);
+    memberBSharedGarmentId = Number((bSharedRes.json.garment as GarmentDto).id);
+
+    // Member A adds a personal garment with a photo uploaded into the shared closet,
+    // so the filename prefix matches sharedClosetKey.
+    const aSharedRes = await createGarment(memberA.token, sharedClosetKey, 'A Departing Shirt', {
+      ownership_scope: 'personal',
+      image_data: makePngDataUrl(11),
+    });
+    assert.equal(aSharedRes.status, 201);
+    const aSharedGarment = aSharedRes.json.garment as GarmentDto;
+    departedGarmentId = Number(aSharedGarment.id);
+    departedPhotoUrl = aSharedGarment.image_url;
+    assert.ok(departedPhotoUrl.startsWith(`/uploads/${sharedClosetKey}-`));
+    assert.equal(await fetchUpload(departedPhotoUrl, memberB.token), 200);
+
+    // Member A leaves and reclaims their personal garment.
+    const leaveRes = await api('POST', `/closets/${sharedClosetKey}/leave`, memberA.token, {
+      reclaimOwnedItems: true,
+    });
+    assert.equal(leaveRes.status, 200);
+    assert.equal(leaveRes.json.reclaimedCount, 1);
+
+    // Member A also creates a regular personal garment and a wishlist garment for parity checks.
+    const aRegularRes = await createGarment(memberA.token, memberA.defaultCloset, 'A Regular Shirt');
+    assert.equal(aRegularRes.status, 201);
+    memberARegularId = Number((aRegularRes.json.garment as GarmentDto).id);
+
+    const aWishRes = await createGarment(memberA.token, memberA.wishlistClosetKey, 'A Wish Shirt');
+    assert.equal(aWishRes.status, 201);
+    memberAWishlistId = Number((aWishRes.json.garment as GarmentDto).id);
+  });
+
+  after(async () => {
+    for (const filename of createdUploadFiles) {
+      await dbMod.storage.deleteUpload(filename).catch(() => {});
+    }
+    if (server) await new Promise<void>((resolve) => server?.close(() => resolve()));
+    if (typeof (dbMod as Record<string, unknown>).closeAndFlushDatabase === 'function') {
+      (dbMod as { closeAndFlushDatabase: () => void }).closeAndFlushDatabase();
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('rejects reusing a departed garment photo URL in garments, outfits, or shopping checks', async () => {
+    // Upload handler no longer serves the departed photo to remaining member B.
+    assert.equal(await fetchUpload(departedPhotoUrl, memberB.token), 404);
+    assert.equal(await fetchUpload(departedPhotoUrl, memberA.token), 200);
+
+    // A picture that no garment elsewhere uses stays usable for its first closet (fresh upload, undo).
+    const fakeUuidUrl = `/uploads/${sharedClosetKey}-12345678-1234-4234-8234-1234567890ab.png`;
+    const helperPrefixCheck = (await saveDataUrlImage(fakeUuidUrl, sharedClosetKey, '')) as {
+      ok: boolean;
+      status?: number;
+      url?: string;
+      error?: string;
+    };
+    assert.equal(helperPrefixCheck.ok, true);
+    const departedCheck = (await saveDataUrlImage(departedPhotoUrl, sharedClosetKey, '')) as {
+      ok: boolean;
+      status?: number;
+    };
+    assert.equal(departedCheck.ok, false);
+    assert.equal(departedCheck.status, 403);
+
+    // Reusing the old address on a new garment (front, back, original) is refused.
+    const frontReuse = await createGarment(memberB.token, sharedClosetKey, 'Reuse Front', {
+      image_url: departedPhotoUrl,
+    });
+    assert.equal(frontReuse.status, 403);
+
+    const backReuse = await createGarment(memberB.token, sharedClosetKey, 'Reuse Back', {
+      back_image_url: departedPhotoUrl,
+    });
+    assert.equal(backReuse.status, 403);
+
+    const origReuse = await createGarment(memberB.token, sharedClosetKey, 'Reuse Original', {
+      original_front_url: departedPhotoUrl,
+    });
+    assert.equal(origReuse.status, 403);
+
+    const personalReuse = await createGarment(memberB.token, memberB.defaultCloset, 'Reuse Personal', {
+      image_url: departedPhotoUrl,
+    });
+    assert.equal(personalReuse.status, 403);
+
+    // Reusing the old address when replacing an existing garment photo is refused.
+    const patchReuse = await api('PATCH', `/garments/${memberBSharedGarmentId}`, memberB.token, {
+      image_data: departedPhotoUrl,
+    });
+    assert.equal(patchReuse.status, 403);
+
+    // Outfits ignore image_url and filter out departed garment IDs.
+    const outfitOnlyDeparted = await api('POST', '/outfits', memberB.token, {
+      closet_owner: sharedClosetKey,
+      title: 'Departed Only',
+      item_ids: [departedGarmentId],
+      image_url: departedPhotoUrl,
+    });
+    assert.equal(outfitOnlyDeparted.status, 400);
+
+    const outfitMixed = await api('POST', '/outfits', memberB.token, {
+      closet_owner: sharedClosetKey,
+      title: 'Mixed Outfit',
+      item_ids: [memberBSharedGarmentId, departedGarmentId],
+      image_url: departedPhotoUrl,
+    });
+    assert.equal(outfitMixed.status, 201);
+    const outfitsRes = await api('GET', `/outfits?closet=${sharedClosetKey}`, memberB.token);
+    assert.equal(outfitsRes.status, 200);
+    const outfits = outfitsRes.json.outfits as OutfitDto[];
+    const createdOutfit = outfits.find((o) => Number(o.id) === Number(outfitMixed.json.id));
+    assert.ok(createdOutfit);
+    assert.deepEqual(
+      createdOutfit.items.map((item) => Number(item.id)),
+      [memberBSharedGarmentId]
+    );
+    assert.equal(JSON.stringify(createdOutfit).includes(departedPhotoUrl), false);
+
+    // Reusing the old address in a shopping check is refused with or without saving history.
+    const checkUrlSaved = await api('POST', '/shopping/analyze', memberB.token, {
+      closet_owner: sharedClosetKey,
+      candidate_name: 'Reuse Check Saved',
+      category: 'top',
+      subcategory: 'shirt',
+      image_url: departedPhotoUrl,
+      save_history: true,
+    });
+    assert.equal(checkUrlSaved.status, 403);
+
+    const checkDataUnsaved = await api('POST', '/shopping/analyze', memberB.token, {
+      closet_owner: sharedClosetKey,
+      candidate_name: 'Reuse Check Unsaved',
+      category: 'top',
+      subcategory: 'shirt',
+      image_data: departedPhotoUrl,
+      save_history: false,
+    });
+    assert.equal(checkDataUnsaved.status, 403);
+
+    // Member B still cannot read the departed photo file.
+    assert.equal(await fetchUpload(departedPhotoUrl, memberB.token), 404);
+  });
+
+  it('keeps normal registration, picture replacement, and shopping checks working with new uploads', async () => {
+    const regRes = await createGarment(memberB.token, sharedClosetKey, 'B Uploaded Shirt', {
+      image_data: makePngDataUrl(21),
+    });
+    assert.equal(regRes.status, 201);
+    const regGarment = regRes.json.garment as GarmentDto;
+    assert.ok(regGarment.image_url.startsWith(`/uploads/${sharedClosetKey}-`));
+    assert.equal(await fetchUpload(regGarment.image_url, memberB.token), 200);
+
+    // Replacing with a fresh data URL works.
+    const replaceRes = await api('PATCH', `/garments/${regGarment.id}`, memberB.token, {
+      image_data: makePngDataUrl(22),
+    });
+    assert.equal(replaceRes.status, 200);
+    const replacedGarment = replaceRes.json.garment as GarmentDto;
+    trackUploadUrl(replacedGarment.image_url);
+    trackUploadUrl(replacedGarment.original_front_url);
+    assert.ok(replacedGarment.image_url.startsWith(`/uploads/${sharedClosetKey}-`));
+    assert.notEqual(replacedGarment.image_url, regGarment.image_url);
+    assert.equal(await fetchUpload(replacedGarment.image_url, memberB.token), 200);
+
+    // Re-referencing the garment's own active upload URL still works.
+    const keepSameRes = await api('PATCH', `/garments/${regGarment.id}`, memberB.token, {
+      image_data: replacedGarment.image_url,
+    });
+    assert.equal(keepSameRes.status, 200);
+    assert.equal((keepSameRes.json.garment as GarmentDto).image_url, replacedGarment.image_url);
+
+    // Shopping check with a fresh photo works and persists an accessible upload URL.
+    const checkRes = await api('POST', '/shopping/analyze', memberB.token, {
+      closet_owner: sharedClosetKey,
+      candidate_name: 'New Check Shirt',
+      category: 'top',
+      subcategory: 'shirt',
+      image_data: makePngDataUrl(23),
+      save_history: true,
+    });
+    assert.equal(checkRes.status, 200);
+    const candidate = checkRes.json.candidate as { image_url: string };
+    trackUploadUrl(candidate.image_url);
+    assert.ok(candidate.image_url.startsWith(`/uploads/${sharedClosetKey}-`));
+    assert.equal(await fetchUpload(candidate.image_url, memberB.token), 200);
+
+    // Re-referencing the saved shopping check photo in the same closet still works.
+    const checkReuseOwn = await api('POST', '/shopping/analyze', memberB.token, {
+      closet_owner: sharedClosetKey,
+      candidate_name: 'Check Own Url',
+      category: 'top',
+      subcategory: 'shirt',
+      image_url: candidate.image_url,
+      save_history: false,
+    });
+    assert.equal(checkReuseOwn.status, 200);
+  });
+
+  it('checks access before wishlist validation in possession verification and authenticity routes', async () => {
+    // Phase 1: verify-possession returns identical 403 FORBIDDEN for another member's wishlist and regular garments.
+    const p1Regular = await api('POST', `/garments/${memberARegularId}/verify-possession`, memberB.token, {});
+    const p1Wishlist = await api('POST', `/garments/${memberAWishlistId}/verify-possession`, memberB.token, {});
+    assert.equal(p1Regular.status, 403);
+    assert.deepEqual(p1Wishlist, p1Regular);
+
+    // Owner still receives the wishlist validation error for their own wishlist garment.
+    const p1OwnWishlist = await api('POST', `/garments/${memberAWishlistId}/verify-possession`, memberA.token, {});
+    assert.equal(p1OwnWishlist.status, 400);
+    assert.equal(p1OwnWishlist.json.code, 'WISHLIST_NOT_VERIFIABLE');
+
+    // Phase 3: authenticity checkout returns identical 403 GARMENT_FORBIDDEN for another member's garments.
+    const checkoutRegular = await api('POST', '/authenticity/checkout', memberB.token, {
+      garmentId: memberARegularId,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+    });
+    const checkoutWishlist = await api('POST', '/authenticity/checkout', memberB.token, {
+      garmentId: memberAWishlistId,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+    });
+    assert.equal(checkoutRegular.status, 403);
+    assert.deepEqual(checkoutWishlist, checkoutRegular);
+
+    const checkoutOwnWishlist = await api('POST', '/authenticity/checkout', memberA.token, {
+      garmentId: memberAWishlistId,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+    });
+    assert.equal(checkoutOwnWishlist.status, 400);
+    assert.equal(checkoutOwnWishlist.json.code, 'WISHLIST_NOT_VERIFIABLE');
+
+    // Phase 3: authenticity submission returns identical 403 GARMENT_FORBIDDEN for another member's garments.
+    const submitRegular = await api('POST', '/authenticity/submissions', memberB.token, {
+      garmentId: memberARegularId,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      capturedAngles: [],
+    });
+    const submitWishlist = await api('POST', '/authenticity/submissions', memberB.token, {
+      garmentId: memberAWishlistId,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      capturedAngles: [],
+    });
+    assert.equal(submitRegular.status, 403);
+    assert.deepEqual(submitWishlist, submitRegular);
+
+    const submitOwnWishlist = await api('POST', '/authenticity/submissions', memberA.token, {
+      garmentId: memberAWishlistId,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      capturedAngles: [],
+    });
+    assert.equal(submitOwnWishlist.status, 400);
+    assert.equal(submitOwnWishlist.json.code, 'WISHLIST_NOT_VERIFIABLE');
+
+    // Phase 3: authenticity inscription returns identical 403 GARMENT_FORBIDDEN for another member's garments.
+    const inscribeRegular = await api(
+      'PATCH',
+      `/authenticity/garments/${memberARegularId}/inscription`,
+      memberB.token,
+      { inscription: 'note' }
+    );
+    const inscribeWishlist = await api(
+      'PATCH',
+      `/authenticity/garments/${memberAWishlistId}/inscription`,
+      memberB.token,
+      { inscription: 'note' }
+    );
+    assert.equal(inscribeRegular.status, 403);
+    assert.deepEqual(inscribeWishlist, inscribeRegular);
+
+    const inscribeOwnWishlist = await api(
+      'PATCH',
+      `/authenticity/garments/${memberAWishlistId}/inscription`,
+      memberA.token,
+      { inscription: 'note' }
+    );
+    assert.equal(inscribeOwnWishlist.status, 400);
+    assert.equal(inscribeOwnWishlist.json.code, 'WISHLIST_NOT_VERIFIABLE');
+  });
+});
