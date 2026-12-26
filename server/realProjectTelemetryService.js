@@ -114,6 +114,22 @@ function scanWorkspaceFiles(rootDir) {
   return { counts, recentFiles };
 }
 
+const SECRETS_CHECKLIST_PATH = 'docs/PRODUCTION_SECRETS_CHECKLIST.json';
+
+/** Does this preview path open the checklist that names every secret? */
+export function isSecretsChecklistPath(rawRelPath) {
+  return path.posix.normalize(String(rawRelPath || '').replace(/\\/g, '/').trim()).replace(/^\/+/, '') === SECRETS_CHECKLIST_PATH;
+}
+
+/** The snapshot for a view-only reader: how many, never which secret or what a tester wrote. */
+function toCountsOnly(base) {
+  return {
+    ...base,
+    secrets: { ...base.secrets, pendingP0Items: [], repository: '', gcpProjectId: '' },
+    cbt: { ...base.cbt, recentOpen: [] },
+  };
+}
+
 function readPackageSummary(rootDir) {
   try {
     const pkgPath = path.join(rootDir, 'package.json');
@@ -339,7 +355,10 @@ export function buildExecutiveProjectFocus({
   const latestServerFile =
     snapshot?.workspace?.recentFiles?.find((f) => f.area === 'server')?.path || 'server/officePlatformRouter.js';
   const p0Secrets = snapshot?.secrets?.pendingP0Items || [];
-  const p0SecretLabel = p0Secrets.length > 0 ? p0Secrets.map((s) => s.key).slice(0, 3).join(', ') : '전부 등록됨';
+  // A counts-only snapshot says how many are missing but not which.
+  const p0Count = p0Secrets.length || snapshot?.secrets?.pendingP0Count || 0;
+  const p0SecretLabel =
+    p0Secrets.length > 0 ? p0Secrets.map((s) => s.key).slice(0, 3).join(', ') : p0Count > 0 ? '항목 이름 비공개' : '전부 등록됨';
   const gh = integrations?.github;
   const cf = integrations?.cloudflare;
   const gcp = integrations?.gcp;
@@ -348,24 +367,24 @@ export function buildExecutiveProjectFocus({
 
   return {
     'exec-ceo': {
-      focusArea: pendingApprovals.length > 0 ? 'approvals' : p0Secrets.length > 0 ? 'secrets' : 'infra',
+      focusArea: pendingApprovals.length > 0 ? 'approvals' : p0Count > 0 ? 'secrets' : 'infra',
       primaryRef:
         pendingApprovals.length > 0
           ? `결재 대기 ${pendingApprovals.length}건`
-          : p0Secrets.length > 0
+          : p0Count > 0
             ? 'docs/PRODUCTION_SECRETS_CHECKLIST.json'
             : 'package.json',
-      briefKo: `출시 준비율 ${snapshot?.secrets?.readinessPct ?? 0}% (P0 미등록 ${p0Secrets.length}건: ${p0SecretLabel}), 결재 대기 ${pendingApprovals.length}건, CBT 오픈 ${cbt?.openCount ?? 0}건, 도메인 ${cf?.metric || '측정 대기'}`,
+      briefKo: `출시 준비율 ${snapshot?.secrets?.readinessPct ?? 0}% (P0 미등록 ${p0Count}건: ${p0SecretLabel}), 결재 대기 ${pendingApprovals.length}건, CBT 오픈 ${cbt?.openCount ?? 0}건, 도메인 ${cf?.metric || '측정 대기'}`,
     },
     'exec-aro': {
-      focusArea: cbt?.openCount > 0 ? 'cbt' : p0Secrets.length > 0 ? 'secrets' : 'stitch',
+      focusArea: cbt?.openCount > 0 ? 'cbt' : p0Count > 0 ? 'secrets' : 'stitch',
       primaryRef:
         cbt?.openCount > 0
           ? `CBT 피드백 ${cbt.openCount}건`
-          : p0Secrets.length > 0
+          : p0Count > 0
             ? 'docs/PRODUCTION_SECRETS_CHECKLIST.json'
             : '.stitch/DESIGN.md',
-      briefKo: `Stitch ${snapshot?.stitch?.screenCount ?? 0}스크린(DESIGN.md ${snapshot?.stitch?.hasDesignMd ? 'OK' : '확인'}), UPM ${snapshot?.upm?.flowCount ?? 0}개 플로우, P0 시크릿 ${p0Secrets.length}건, 가상브라우저 ${browser?.metric || '대기'}, CBT ${cbt?.openCount ?? 0}건`,
+      briefKo: `Stitch ${snapshot?.stitch?.screenCount ?? 0}스크린(DESIGN.md ${snapshot?.stitch?.hasDesignMd ? 'OK' : '확인'}), UPM ${snapshot?.upm?.flowCount ?? 0}개 플로우, P0 시크릿 ${p0Count}건, 가상브라우저 ${browser?.metric || '대기'}, CBT ${cbt?.openCount ?? 0}건`,
     },
     'exec-cto': {
       focusArea: pendingCommands.length > 0 ? 'commands' : gh?.status === 'error' ? 'github' : 'codebase',
@@ -383,6 +402,7 @@ export function createRealProjectTelemetryService({ workspaceRoot = process.cwd(
     integrations = {},
     approvals = [],
     commands = [],
+    countsOnly = false,
     forceRefresh = false,
   } = {}) {
     const now = Date.now();
@@ -410,15 +430,16 @@ export function createRealProjectTelemetryService({ workspaceRoot = process.cwd(
     }
 
     const { pendingApprovals, pendingCommands, liveOps } = summarizeLiveOps(approvals, commands);
+    const base = countsOnly ? toCountsOnly(cachedBase) : cachedBase;
     const executiveFocus = buildExecutiveProjectFocus({
-      snapshot: cachedBase,
+      snapshot: base,
       integrations,
       pendingApprovals,
       pendingCommands,
     });
 
     return {
-      ...cachedBase,
+      ...base,
       liveOps,
       executiveFocus,
     };

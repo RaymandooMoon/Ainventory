@@ -625,6 +625,7 @@ async function probeStitchIntegration({
  *   env?: Record<string, string | undefined>,
  *   tenantId?: string,
  *   githubRepo?: string,
+ *   useServerToken?: boolean,
  *   cloudflareProbeUrl?: string,
  *   browserProbeUrl?: string,
  *   stitchDir?: string,
@@ -640,6 +641,8 @@ export async function runLiveInfrastructureProbe({
   env = process.env,
   tenantId = 'invtry-hq',
   githubRepo = 'RaymandooMoon/Ainventory',
+  // Only for our own repository; any other repository is read without our token (public data only).
+  useServerToken = false,
   cloudflareProbeUrl = 'https://ainvtry.com/',
   browserProbeUrl = '',
   stitchDir = path.resolve(process.cwd(), '.stitch'),
@@ -752,7 +755,7 @@ export async function runLiveInfrastructureProbe({
       }
     : null;
 
-  const ghToken = env.GITHUB_TOKEN || env.GITHUB_ACTIONS_DISPATCH_TOKEN || '';
+  const ghToken = (useServerToken && (env.GITHUB_TOKEN || env.GITHUB_ACTIONS_DISPATCH_TOKEN)) || '';
   const ghHeaders = {
     Accept: 'application/vnd.github+json',
     'User-Agent': 'spatial-ai-hq-probe/3.0',
@@ -1015,6 +1018,7 @@ export async function collectLiveApprovalCandidates({
   env = process.env,
   fetchImpl = null,
   githubRepo = 'RaymandooMoon/Ainventory',
+  useServerToken = false,
   includeCbt = true,
 } = {}) {
   /** @type {Array<Record<string, any>>} */
@@ -1032,7 +1036,7 @@ export async function collectLiveApprovalCandidates({
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 3000);
     try {
-      const ghToken = env.GITHUB_TOKEN || env.GITHUB_ACTIONS_DISPATCH_TOKEN || '';
+      const ghToken = (useServerToken && (env.GITHUB_TOKEN || env.GITHUB_ACTIONS_DISPATCH_TOKEN)) || '';
       const res = await activeFetch(`https://api.github.com/repos/${githubRepo}/pulls?state=open&per_page=8`, {
         headers: {
           Accept: 'application/vnd.github+json',

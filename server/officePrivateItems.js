@@ -1,31 +1,68 @@
 /**
- * What a view-only reader of the office may see of items (events, commands, approvals, activity,
- * audit lines) that come from a private AIN Talk room: neither their text nor their room.
+ * What a view-only reader of the office may see. Items (events, commands, approvals, activity,
+ * audit lines) say in `isPrivate` whether they come from a private AIN Talk room.
  */
 export const AIN_TALK_PRIVATE_SET = new Set(['finance', 'audit', 'ceo-dm']);
 
 /**
- * Does this item carry text from a private room? Items made now say so in `isPrivate`. Older ones do not:
- * whatever AIN Talk made, or a worker job sent for approval, without a mark counts as private.
- * Worker progress lines are written without text for private rooms, so they are not marked.
+ * Only an item marked `isPrivate: false` is public. Items stored before the mark existed have none,
+ * and their text cannot be traced to a room, so they count as private. A private room always wins.
  * @param {any} item
  */
 export function isPrivateOfficeItem(item) {
-  if (!item || typeof item !== 'object') return false;
-  if (typeof item.isPrivate === 'boolean') return item.isPrivate;
-  if ([item.sourceApp, item.source, item.kind].includes('ain-talk') || String(item.actor || '').startsWith('ain-talk:')) return true;
-  if (item.sourceApp === 'oauth-worker' && item.actionType) return true;
-  // The answer to a command that AIN Talk queued (id `cmd_talk_…`).
-  return /\bcmd_talk_/.test(`${item.summary || ''} ${item.detail || ''}`);
+  return item?.isPrivate !== false || AIN_TALK_PRIVATE_SET.has(item.roomId) || AIN_TALK_PRIVATE_SET.has(item.targetZone);
 }
 
 /**
- * The item as a view-only reader gets it: null when it is private, and a private room is never named.
+ * The item as a view-only reader gets it: null when it is private.
  * @template T
  * @param {T} item
  * @returns {T | null}
  */
 export function toViewerItem(item) {
-  if (isPrivateOfficeItem(item)) return null;
-  return AIN_TALK_PRIVATE_SET.has(/** @type {any} */ (item)?.targetZone) ? { ...item, targetZone: 'desk' } : item;
+  return isPrivateOfficeItem(item) ? null : item;
+}
+
+/** A message always names its room, so an unmarked one is judged by the room. @param {any} message */
+export function isPrivateTalkMessage(message) {
+  return !message?.roomId || Boolean(message.isPrivate) || AIN_TALK_PRIVATE_SET.has(message.roomId);
+}
+
+/** Card fields that are states, counts and times. Everything else may hold a command's or a worker's words. */
+const CARD_FACT_KEYS = Object.freeze([
+  'id',
+  'labelKo',
+  'status',
+  'connection',
+  'connectionCheckedAtIso',
+  'ciStatus',
+  'waitingCount',
+  'waitingTruncated',
+  'waitingLabel',
+  'metaFileSource',
+  'metaFileDate',
+  'updatedAtIso',
+]);
+
+const CONNECTION_TEXT = Object.freeze({ ok: '연결됨 / Connected', failed: '연결 실패 / Not connected' });
+
+/**
+ * An integration card as a view-only reader gets it. The text and link of a card stay only when our own
+ * probe measured them (`measuredByProbe`); cards stored before that mark are shown without them.
+ * @param {any} card
+ */
+export function toViewerIntegration(card) {
+  if (card?.measuredByProbe === true) return card;
+  const facts = Object.fromEntries(CARD_FACT_KEYS.filter((key) => card?.[key] !== undefined).map((key) => [key, card[key]]));
+  return {
+    ...facts,
+    summary: CONNECTION_TEXT[card?.connection] || '연결 확인 전 / Not checked',
+    metric: typeof card?.waitingCount === 'number' ? `대기 / Waiting ${card.waitingCount}` : '–',
+    externalUrl: null,
+  };
+}
+
+/** Worker status without the crash message: an error text can repeat the command it ran. @param {any} status */
+export function toViewerWorkerStatus(status) {
+  return status?.lastCrash ? { ...status, lastCrash: { ...status.lastCrash, message: '' } } : status;
 }

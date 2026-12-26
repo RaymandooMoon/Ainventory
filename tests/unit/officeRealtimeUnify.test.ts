@@ -12,16 +12,16 @@ const KEY = 'o'.repeat(40);
 const ON = { HQ_DO_INTERNAL_SIGNING_KEY: KEY, HQ_REALTIME_ORIGIN: 'https://rt.example' };
 
 test('[UPM-HQ-03] office SSE names map to room types; unknown, private or oversized payloads become content-free nudges', () => {
-  assert.deepEqual(toOfficeRealtimeEvent('invtry-hq', 'approval_update', { id: 'a1' }), { roomId: 'office_invtry-hq', type: 'office.approval', data: { id: 'a1' } });
+  assert.deepEqual(toOfficeRealtimeEvent('invtry-hq', 'approval_update', { id: 'a1' }), { roomId: 'officeview2_invtry-hq', type: 'office.approval', data: { id: 'a1' } });
   assert.deepEqual(toOfficeRealtimeEvent('invtry-hq', 'ain_talk_message', { body: 'private room text' }), {
-    roomId: 'office_invtry-hq',
+    roomId: 'officeview2_invtry-hq',
     type: 'office.nudge',
     data: { kind: 'ain_talk_message' },
   });
   const big = toOfficeRealtimeEvent('invtry-hq', 'office_event', { title: 'x'.repeat(5000) });
-  assert.deepEqual(big, { roomId: 'office_invtry-hq', type: 'office.nudge', data: { kind: 'office_event', tooLarge: true } });
+  assert.deepEqual(big, { roomId: 'officeview2_invtry-hq', type: 'office.nudge', data: { kind: 'office_event', tooLarge: true } });
   assert.equal(toOfficeRealtimeEvent('../evil', 'office_event', {}), null);
-  assert.equal(officeRoomId('acme'), 'office_acme');
+  assert.equal(officeRoomId('acme'), 'officeview2_acme');
 });
 
 test('[UPM-HQ-03] the bridge is a no-op when realtime is off and signs viewer tickets for the office room when on', async () => {
@@ -38,14 +38,14 @@ test('[UPM-HQ-03] the bridge is a no-op when realtime is off and signs viewer ti
 
   const on = createOfficeRealtimeBridge({ env: ON, publisher });
   assert.equal(await on.publish('invtry-hq', 'command_update', { id: 'c1' }), true);
-  assert.deepEqual(sent[0], ['office_invtry-hq', 'office.command', { id: 'c1' }]);
+  assert.deepEqual(sent[0], ['officeview2_invtry-hq', 'office.command', { id: 'c1' }]);
   const issued = await on.issueTicket('invtry-hq');
   assert.ok(issued);
   assert.equal(issued.url, 'wss://rt.example/ws');
   assert.equal(issued.protocols[0], 'hq.v1');
   const verdict = await verifyHqRealtimeTicket(KEY, issued.ticket);
   assert.equal(verdict.ok, true);
-  assert.equal(verdict.claims?.workspaceId, 'office_invtry-hq');
+  assert.equal(verdict.claims?.workspaceId, 'officeview2_invtry-hq');
   assert.equal(verdict.claims?.role, 'viewer');
 });
 
@@ -53,7 +53,7 @@ test('[UPM-HQ-03] the worker room accepts an office event and pushes it to a con
   const servers = installFakeRuntime();
   const env: Record<string, unknown> = { HQ_DO_INTERNAL_SIGNING_KEY: KEY, HQ_REALTIME_ALLOWED_ORIGINS: 'https://hq.ainvtry.com,https://ainvtry.com' };
   env.WORKSPACE_ROOM = fakeNamespace(env);
-  const ticket = await signHqRealtimeTicket(KEY, { workspaceId: 'office_invtry-hq', userId: 'office-reader', role: 'viewer' });
+  const ticket = await signHqRealtimeTicket(KEY, { workspaceId: 'officeview2_invtry-hq', userId: 'office-reader', role: 'viewer' });
   const res = await handleRealtimeRequest(
     new Request('https://rt.example/ws', { headers: { upgrade: 'websocket', origin: 'https://ainvtry.com', 'sec-websocket-protocol': `hq.v1, ticket.${ticket}` } }),
     env as any
@@ -63,9 +63,9 @@ test('[UPM-HQ-03] the worker room accepts an office event and pushes it to a con
 
   const body = JSON.stringify({ id: 'evt_1', type: 'office.event', data: { title: 'PR merged' } });
   const timestamp = Date.now();
-  const signature = await signHqRealtimeEvent(KEY, { timestamp, workspaceId: 'office_invtry-hq', body, scope: 'event' });
+  const signature = await signHqRealtimeEvent(KEY, { timestamp, workspaceId: 'officeview2_invtry-hq', body, scope: 'event' });
   const published = await handleRealtimeRequest(
-    new Request('https://rt.example/internal/workspaces/office_invtry-hq/events', {
+    new Request('https://rt.example/internal/workspaces/officeview2_invtry-hq/events', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)), 'x-hq-timestamp': String(timestamp), 'x-hq-signature': signature },
       body,
