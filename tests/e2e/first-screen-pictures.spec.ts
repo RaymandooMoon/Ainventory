@@ -657,6 +657,83 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     }
   });
 
+  test('sample closet outdoor snow, rain and clear at 360 ko dark, 393 ko light, 412 en dark', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
+    test.setTimeout(120_000);
+    const weatherMock = await installWeatherMocks(page, 'sample', 'snow');
+    await installSessionInitScript(page, {
+      state: 'sample',
+      initialLang: 'ko',
+      initialTheme: 'dark',
+    });
+
+    const views: ReadonlyArray<{
+      width: number;
+      height: number;
+      lang: FirstScreenLang;
+      theme: FirstScreenTheme;
+    }> = [
+      { width: 360, height: 740, lang: 'ko', theme: 'dark' },
+      { width: 393, height: 852, lang: 'ko', theme: 'light' },
+      { width: 412, height: 846, lang: 'en', theme: 'dark' },
+    ];
+    let loaded = false;
+    for (const weather of ['snow', 'rain', 'clear'] as const) {
+      weatherMock.setFixture(weather);
+      for (const vp of views) {
+        if (!loaded) {
+          await page.setViewportSize({ width: vp.width, height: vp.height });
+          await page.goto('/outfits?try=sample', { waitUntil: 'domcontentloaded' });
+          loaded = true;
+        } else {
+          await applyReloadPrefs(page, vp.width, vp.height, vp.lang, vp.theme);
+        }
+        await waitForFirstScreenReady(page, {
+          state: 'sample',
+          weather,
+          lang: vp.lang,
+          theme: vp.theme,
+        });
+        const label = `sample-${weather}-${vp.width}-${vp.lang}-${vp.theme}`;
+        await expect(
+          page.locator('#studio-25d-canvas'),
+          `[${label}] sample closet stage must be outdoor`
+        ).toHaveAttribute('data-stage-outdoor', 'true');
+        if (weather === 'snow' || weather === 'rain') {
+          await expect
+            .poll(
+              async () =>
+                page.evaluate((expectedWeather) => {
+                  const threeLayer = document.querySelector(
+                    `[data-testid="studio-three-stage-layer"][data-stage-outdoor="true"][data-weather-mode="${expectedWeather}"] .studio-three-stage-canvas`
+                  );
+                  const fallback2d = document.querySelector(
+                    `canvas[data-weather-foreground-canvas="true"][data-weather-mode="${expectedWeather}"]`
+                  );
+                  return Boolean(threeLayer || fallback2d);
+                }, weather),
+              {
+                timeout: 15_000,
+                message: `[${label}] expected mounted ${weather} weather canvas layer`,
+              }
+            )
+            .toBe(true);
+        }
+        await captureAndVerify(page, {
+          state: 'sample',
+          weather,
+          width: vp.width,
+          height: vp.height,
+          lang: vp.lang,
+          theme: vp.theme,
+          capture: true,
+        });
+      }
+    }
+  });
+
   test('closet and add-clothes sheet control contrast at 393 (ko light & en dark)', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
     test.setTimeout(90_000);
@@ -887,20 +964,22 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     for (const combo of combos) {
       if (!loaded) {
         await page.setViewportSize({ width: 393, height: 852 });
-        await page.goto('/app', { waitUntil: 'domcontentloaded' });
+        await page.goto('/closet', { waitUntil: 'domcontentloaded' });
         loaded = true;
       } else {
         await applyReloadPrefs(page, 393, 852, combo.lang, combo.theme);
       }
 
-      await waitForFirstScreenReady(page, {
-        state: 'finished',
-        weather: 'cold',
-        lang: combo.lang,
-        theme: combo.theme,
-      });
-
-      await page.locator('[data-nav-tab="closet"]').click();
+      await expect
+        .poll(
+          async () =>
+            page.evaluate(() => ({
+              lang: document.documentElement.lang,
+              theme: document.documentElement.dataset.theme,
+            })),
+          { timeout: 10_000 }
+        )
+        .toEqual({ lang: combo.lang, theme: combo.theme });
       await page.locator('.hig-closet-screen').waitFor({ state: 'visible', timeout: 15_000 });
       await page
         .locator('[data-rarity-filter-bar="true"] .inv-rarity-filter-chip')
@@ -945,7 +1024,7 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
         await searchToggle.click();
       }
 
-      await page.locator('#wardrobe-open-add-btn').click();
+      await page.locator('#open-add-garment-btn').click();
       await page.locator('[data-acq-entry-chooser="true"]').waitFor({ state: 'visible', timeout: 10_000 });
       const chooserRes = await collectContrastFailures(
         '[data-acq-entry-chooser="true"]',

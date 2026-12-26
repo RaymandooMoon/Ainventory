@@ -60,34 +60,35 @@ function StoreHeaderControl(props: {
   const bubbleRef = useRef<HTMLButtonElement | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const [blockedByStage, setBlockedByStage] = useState(false);
-  const bubbleVisible = showFreeDrawBubble && !dismissed && !blockedByStage;
+  const blockedByStageRef = useRef(false);
+  const shouldShowBubble = showFreeDrawBubble && !dismissed;
+  const bubbleVisible = shouldShowBubble && !blockedByStage;
 
   useEffect(() => {
-    if (!bubbleVisible || typeof window === 'undefined') return undefined;
-    const dismiss = () => setDismissed(true);
-    const timerId = window.setTimeout(dismiss, 6000);
-    window.addEventListener('pointerdown', dismiss, { once: true, capture: true });
-    return () => {
-      window.clearTimeout(timerId);
-      window.removeEventListener('pointerdown', dismiss, { capture: true });
-    };
-  }, [bubbleVisible]);
+    blockedByStageRef.current = blockedByStage;
+  }, [blockedByStage]);
 
   useLayoutEffect(() => {
-    if (!bubbleVisible || typeof document === 'undefined' || typeof window === 'undefined') {
+    if (!shouldShowBubble || typeof document === 'undefined' || typeof window === 'undefined') {
+      blockedByStageRef.current = false;
+      setBlockedByStage(false);
       return undefined;
     }
+
+    const setBlocked = (next: boolean) => {
+      if (blockedByStageRef.current === next) return;
+      blockedByStageRef.current = next;
+      setBlockedByStage(next);
+    };
+
     const checkOverlap = () => {
-      if (document.querySelector('[data-flatlay-save-bar="true"]')) {
-        setBlockedByStage(true);
-        return;
-      }
       const bubbleEl = bubbleRef.current;
       if (!bubbleEl) return;
       const br = bubbleEl.getBoundingClientRect();
       if (br.width <= 0 || br.height <= 0) return;
+
       const controls = document.querySelectorAll(
-        '#studio-25d-canvas button, #studio-25d-canvas input, #studio-25d-canvas a[href]'
+        '#studio-25d-canvas button, #studio-25d-canvas input, #studio-25d-canvas select, #studio-25d-canvas textarea, #studio-25d-canvas a[href], #studio-25d-canvas [role="button"]'
       );
       for (const el of controls) {
         if (!(el instanceof HTMLElement)) continue;
@@ -97,23 +98,70 @@ function StoreHeaderControl(props: {
         }
         const cr = el.getBoundingClientRect();
         if (cr.width <= 0 || cr.height <= 0) continue;
+        // When hidden, the :has([data-store-free-draw-bubble='true']) gap is inactive; account for it so we can unblock cleanly.
+        const shiftY = blockedByStageRef.current
+          ? el.closest('.studio-stage-top-hud, .studio-top-left-vton-utility-stack, .studio-worn-slots-dock-shell')
+            ? 8
+            : 4
+          : 0;
         if (
           Math.min(br.right, cr.right) - Math.max(br.left, cr.left) > 1 &&
-          Math.min(br.bottom, cr.bottom) - Math.max(br.top, cr.top) > 1
+          Math.min(br.bottom, cr.bottom + shiftY) - Math.max(br.top, cr.top + shiftY) > 1
         ) {
-          setBlockedByStage(true);
+          setBlocked(true);
           return;
         }
       }
+      setBlocked(false);
     };
+
+    let rafId = 0;
+    const scheduleCheck = () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        checkOverlap();
+      });
+    };
+
     checkOverlap();
-    const rafId = window.requestAnimationFrame(checkOverlap);
-    window.addEventListener('resize', checkOverlap, { passive: true });
+    scheduleCheck();
+
+    const stageEl = document.getElementById('studio-25d-canvas');
+    const topBarEl = document.getElementById('hig-top-bar');
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleCheck) : null;
+    if (ro) {
+      if (stageEl) ro.observe(stageEl);
+      if (topBarEl) ro.observe(topBarEl);
+      if (bubbleRef.current) ro.observe(bubbleRef.current);
+    }
+    const mo = typeof MutationObserver === 'function' && stageEl ? new MutationObserver(scheduleCheck) : null;
+    if (mo && stageEl) {
+      mo.observe(stageEl, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: [
+          'class',
+          'style',
+          'data-stage-view',
+          'data-angle-dock-visible',
+          'data-has-status-capsule',
+          'data-has-top-banner',
+          'data-lookbook-overlay',
+        ],
+      });
+    }
+    stageEl?.addEventListener('transitionend', scheduleCheck);
+    window.addEventListener('resize', scheduleCheck, { passive: true });
     return () => {
-      window.cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', checkOverlap);
+      if (rafId) window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      mo?.disconnect();
+      stageEl?.removeEventListener('transitionend', scheduleCheck);
+      window.removeEventListener('resize', scheduleCheck);
     };
-  }, [bubbleVisible]);
+  }, [shouldShowBubble]);
 
   return (
     <div className="store-header-btn-wrap">
@@ -133,13 +181,19 @@ function StoreHeaderControl(props: {
         {freeDailyDrawAvailable && <span className="store-header-dot" aria-hidden="true" />}
       </button>
 
-      {bubbleVisible && (
+      {shouldShowBubble && (
         <button
           ref={bubbleRef}
           type="button"
-          data-store-free-draw-bubble="true"
+          data-store-free-draw-bubble={bubbleVisible ? 'true' : 'false'}
           className="store-free-draw-bubble"
-          onClick={onOpenStore}
+          aria-hidden={bubbleVisible ? undefined : true}
+          tabIndex={bubbleVisible ? undefined : -1}
+          style={bubbleVisible ? undefined : { visibility: 'hidden', pointerEvents: 'none' }}
+          onClick={() => {
+            setDismissed(true);
+            onOpenStore();
+          }}
         >
           <span>{tx(lang, '오늘의 무료 뽑기 상품이 남았어요!', 'Free daily draw left!')}</span>
         </button>
