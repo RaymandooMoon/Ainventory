@@ -1,9 +1,9 @@
 import zlib from 'node:zlib';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { CARBON_DOM_CONTRACT } from '../../src/contracts/carbonDesignContract.ts';
 import { loginAsLiveMember } from './helpers/liveAuth.ts';
 import { openMeteoDays } from './helpers/openMeteoMock.ts';
-import { fixSceneClock, SCENE_TIME_ZONE } from './helpers/sceneClock.ts';
+import { test } from './helpers/sceneClock.ts';
 
 const ALL_WEATHER_SCENARIOS = [
   'live',
@@ -138,11 +138,8 @@ async function swipeWardrobeSheetHandle(page: Page, deltaY: number) {
   );
 }
 
-test.use({ timezoneId: SCENE_TIME_ZONE });
-
 test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline', () => {
   test.beforeEach(async ({ page }) => {
-    await fixSceneClock(page);
     await loginAsLiveMember(page);
   });
 

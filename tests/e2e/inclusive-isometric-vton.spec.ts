@@ -1,11 +1,12 @@
 import zlib from 'node:zlib';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { CARBON_DOM_CONTRACT } from '../../src/contracts/carbonDesignContract.ts';
 import {
   buildWeatherPosePromptDirectives,
   resolveEffectiveWeather,
 } from '../../src/services/weatherPromptBuilder.ts';
 import { loginAsLiveMember } from './helpers/liveAuth.ts';
+import { test } from './helpers/sceneClock.ts';
 
 /**
  * Builds a valid RGBA PNG data URL (`128x128`) divided into 4 distinct solid-color quadrants

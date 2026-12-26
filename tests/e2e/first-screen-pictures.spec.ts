@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test, type Route } from '@playwright/test';
+import { expect, type Route } from '@playwright/test';
 import {
   ICY_PARTICLES,
   ICY_RIMS,
@@ -18,7 +18,7 @@ import {
   runFirstScreenChecks,
   waitForFirstScreenReady,
 } from './helpers/firstScreenChecks.ts';
-import { fixSceneClock, SCENE_TIME_ZONE, type SceneTime } from './helpers/sceneClock.ts';
+import { sceneNowMs, test, type SceneTime } from './helpers/sceneClock.ts';
 
 const SCREENSHOT_DIR = path.join(process.cwd(), 'test-results', 'first-screen');
 const SMALL_SCREENSHOT_DIR = path.join(process.cwd(), 'test-results', 'first-screen-small');
@@ -30,7 +30,7 @@ const COLD_VIEWPORTS: ReadonlyArray<{ width: number; height: number; capture: bo
 ];
 
 // Keep deviceScaleFactor from ios-notch intact; do not override retries.
-test.use({ serviceWorkers: 'block', timezoneId: SCENE_TIME_ZONE });
+test.use({ serviceWorkers: 'block' });
 
 function ensureShotDir(): void {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
@@ -105,10 +105,6 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     firstRunToken = firstRun.token;
     const finished = await createRealMemberForFirstScreen(request, 'finished');
     finishedToken = finished.token;
-  });
-
-  test.beforeEach(async ({ page }) => {
-    await fixSceneClock(page);
   });
 
   test('first-run cold Korean across 360, 393, 412, and 320 (dark & light)', async ({ page }, testInfo) => {
@@ -431,11 +427,11 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
       preserveWeatherCache: true,
     });
     await page.addInitScript(
-      ({ icySurfaces, icyRims, icyVeils, icyParticles }) => {
+      ({ fetchedAt, icySurfaces, icyRims, icyVeils, icyParticles }) => {
         window.localStorage.setItem(
           'ainventory_live_weather_surface_v1',
           JSON.stringify({
-            fetchedAt: Date.now(),
+            fetchedAt,
             input: {
               scenarioKey: 'live',
               isSimulated: false,
@@ -489,6 +485,7 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
         });
       },
       {
+        fetchedAt: sceneNowMs(),
         icySurfaces: [...ICY_SURFACES],
         icyRims: [...ICY_RIMS],
         icyVeils: [...ICY_VEILS],
@@ -1353,36 +1350,39 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
   });
 
   for (const scene of ['sunset', 'night'] as const) {
-    test(`sample closet outdoor rain at 393 on the street at ${scene}`, async ({ page }, testInfo) => {
-      test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
-      await fixSceneClock(page, scene);
-      await installWeatherMocks(page, 'sample', 'rain');
-      await installSessionInitScript(page, {
-        state: 'sample',
-        initialLang: 'ko',
-        initialTheme: 'dark',
-      });
-      await page.setViewportSize({ width: 393, height: 852 });
-      await page.goto('/outfits?try=sample', { waitUntil: 'domcontentloaded' });
-      await waitForFirstScreenReady(page, {
-        state: 'sample',
-        weather: 'rain',
-        lang: 'ko',
-        theme: 'dark',
-      });
-      const label = `sample-rain-${scene}-393-ko-dark`;
-      await waitForStreetCanvas(page, 'rain', label);
-      await expectStageTimeOfDay(page, scene, label);
-      const fullPngBase64 = await captureFullPngOnce(page, label, true);
-      await checkTabLabelContrastInRain(page, fullPngBase64, label);
-      await runFirstScreenChecks(page, {
-        state: 'sample',
-        weather: 'rain',
-        width: 393,
-        height: 852,
-        lang: 'ko',
-        theme: 'dark',
-        label,
+    test.describe(`at ${scene}`, () => {
+      test.use({ scene });
+
+      test(`sample closet outdoor rain at 393 on the street`, async ({ page }, testInfo) => {
+        test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
+        await installWeatherMocks(page, 'sample', 'rain');
+        await installSessionInitScript(page, {
+          state: 'sample',
+          initialLang: 'ko',
+          initialTheme: 'dark',
+        });
+        await page.setViewportSize({ width: 393, height: 852 });
+        await page.goto('/outfits?try=sample', { waitUntil: 'domcontentloaded' });
+        await waitForFirstScreenReady(page, {
+          state: 'sample',
+          weather: 'rain',
+          lang: 'ko',
+          theme: 'dark',
+        });
+        const label = `sample-rain-${scene}-393-ko-dark`;
+        await waitForStreetCanvas(page, 'rain', label);
+        await expectStageTimeOfDay(page, scene, label);
+        const fullPngBase64 = await captureFullPngOnce(page, label, true);
+        await checkTabLabelContrastInRain(page, fullPngBase64, label);
+        await runFirstScreenChecks(page, {
+          state: 'sample',
+          weather: 'rain',
+          width: 393,
+          height: 852,
+          lang: 'ko',
+          theme: 'dark',
+          label,
+        });
       });
     });
   }

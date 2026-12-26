@@ -1,7 +1,7 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { grantAiConsentForE2e } from './helpers/liveAuth.ts';
 import { openMeteoDays } from './helpers/openMeteoMock.ts';
-import { fixSceneClock, SCENE_TIME_ZONE } from './helpers/sceneClock.ts';
+import { test } from './helpers/sceneClock.ts';
 import { pureDomLaunchOptions } from './helpers/processMap.ts';
 
 /**
@@ -14,7 +14,6 @@ import { pureDomLaunchOptions } from './helpers/processMap.ts';
 test.use({
   deviceScaleFactor: 1,
   serviceWorkers: 'block',
-  timezoneId: SCENE_TIME_ZONE,
   launchOptions: pureDomLaunchOptions(),
 });
 
@@ -102,7 +101,6 @@ test.describe('Weather-Reactive Glass Surface & Pro Clean Glass E2E', () => {
   test('[UPM-ACCT-01] renders live sunshower + dust glass on BottomTabBar and gates Clean Glass Mode behind Pro upgrade', async ({
     page,
   }) => {
-    await fixSceneClock(page);
     // Mock Open-Meteo Forecast (Sunshower: rain + daylight direct radiation) & Air Quality (Yellow Dust)
     await page.route('https://api.open-meteo.com/v1/forecast*', async (route) => {
       await route.fulfill({
