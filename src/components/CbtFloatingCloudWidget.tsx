@@ -322,11 +322,12 @@ function isFeedbackSavedResponse(body: unknown): boolean {
   );
 }
 
-function createFeedbackIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `fb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+/** Null without a cryptographic source: such a client sends no key, as older ones do. */
+function createFeedbackIdempotencyKey(): string | null {
+  if (typeof crypto === 'undefined') return null;
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  if (typeof crypto.getRandomValues !== 'function') return null;
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 function resolveApiUrl(path: string): string {
@@ -583,7 +584,7 @@ export default function CbtFloatingCloudWidget({
   const mountedRef = useRef<boolean>(true);
   const accountKeyRef = useRef<string>(accountKey);
   const accountEpochRef = useRef<number>(0);
-  const submitKeyRef = useRef<{ signature: string; key: string } | null>(null);
+  const submitKeyRef = useRef<{ signature: string; key: string | null } | null>(null);
 
   // 계정이 바뀌면(로그아웃 포함) 이전 회원의 초안, 오류 기록, 진행 중인 요청을 분리합니다.
   useEffect(() => {
@@ -1193,6 +1194,9 @@ export default function CbtFloatingCloudWidget({
     if (!trimmedMessage) return;
 
     const epoch = accountEpochRef.current;
+    // What is sent now is final: a capture that is still running no longer changes the draft or its key.
+    captureSeqRef.current += 1;
+    setIsCapturing(false);
     setSubmitting(true);
     setSubmitError(null);
 
@@ -1221,7 +1225,7 @@ export default function CbtFloatingCloudWidget({
     }
 
     const payload = {
-      idempotencyKey: submitKeyRef.current.key,
+      idempotencyKey: submitKeyRef.current.key ?? undefined,
       category,
       message: trimmedMessage,
       screenshotDataUrl: effectiveScreenshot,
