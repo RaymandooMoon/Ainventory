@@ -57,15 +57,20 @@ jobs:
           BASE_URL="${CBT_API_BASE_URL%/}"
           if [ -n "${CBT_BATCH_API_TOKEN}" ] && [ "${DRY_RUN}" != "true" ]; then
             BODY="{\"force\":${FORCE_SEND}}"
+            CURL_EXIT=0
             HTTP_CODE=$(curl -sS -o /tmp/cloudrun-hourly.json -w "%{http_code}" \
               -X POST "${BASE_URL}/api/ops/dev-hq-hourly-report" \
               -H "Content-Type: application/json" \
               -H "X-Ops-Token: ${CBT_BATCH_API_TOKEN}" \
-              -d "${BODY}" || echo "000")
-            echo "[hourly-ceo-report] Cloud Run idempotency endpoint HTTP ${HTTP_CODE}"
-            if [ "${HTTP_CODE}" = "200" ]; then
-              jq -c '{ok, status, emailSent, skipReason}' /tmp/cloudrun-hourly.json || true
-              exit 0
+              -d "${BODY}") || CURL_EXIT=$?
+            echo "[hourly-ceo-report] Cloud Run idempotency endpoint HTTP ${HTTP_CODE} (curl ${CURL_EXIT})"
+            # Exit 0: sent now or earlier this hour. Exit 3: the server never tried, so the direct script may send.
+            # Anything else: it failed, or a lost answer may hide a sent e-mail, so it is not sent again.
+            CHECK=0
+            node scripts/send-dev-hq-hourly-report.mjs --check-response "${HTTP_CODE}" "${CURL_EXIT}" \
+              /tmp/cloudrun-hourly.json || CHECK=$?
+            if [ "${CHECK}" != "3" ]; then
+              exit "${CHECK}"
             fi
           fi
           ARGS=()
