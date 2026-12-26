@@ -72,6 +72,7 @@ export interface AddGarmentExistingDraft {
   readonly materialComposition?: string;
   readonly careTip?: string;
   readonly careProfileOverride?: Record<string, unknown> | null;
+  readonly legacyCareRetakeWarning?: boolean;
   readonly officialSourceUrl?: string;
 }
 
