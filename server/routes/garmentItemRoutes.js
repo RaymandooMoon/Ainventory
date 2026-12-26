@@ -15,6 +15,7 @@ import { detectOfficialLockedPatchViolations } from '../../src/shared/garmentAcq
 import { normalizeGarmentStatus } from '../../src/shared/garmentStatus.js';
 import { inferBagCarrySpec, resolveManifestSlotAndGlb } from '../../src/shared/garmentTaxonomy.js';
 import {
+  createClosetAccessRevokedError,
   createGarmentMovedRetryError,
   isClosetAccessRevokedError,
   isGarmentWriteConflictError,
@@ -27,6 +28,7 @@ import { enqueuePendingUploadUrls } from '../pendingStorageDeletionService.js';
 import db from '../db.js';
 import { deleteGarmentLifeEventsForGarment } from '../garmentLifeEventService.js';
 import { createIdempotencyMiddleware } from '../idempotencyStore.js';
+import { areUploadsUsableInCloset } from '../uploadAccess.js';
 
 /**
  * @param {import('express').Router} router
@@ -266,6 +268,13 @@ export function registerGarmentItemRoutes(router, deps) {
         req,
         id,
         async (conn, _fresh, closetOwner) => {
+          if (
+            !newlyUploadedUrl &&
+            nextImageUrl !== existing.image_url &&
+            !(await areUploadsUsableInCloset(conn, closetOwner, [nextImageUrl]))
+          ) {
+            throw createClosetAccessRevokedError('다른 사용자의 업로드 이미지를 참조할 수 없습니다.');
+          }
           const updateRes = await conn
             .prepare(`
               UPDATE garments
