@@ -581,7 +581,7 @@ export function boardCounts(board: DevBoardDto): BoardCounts {
   const prRepos = readable.filter(r => !r.stale && Array.isArray(r.openPrs));
   const partial = prRepos.length !== board.github.repos.length || prRepos.some(r => r.openPrsTruncated);
   const total = prRepos.reduce((n, r) => n + (r.openPrs?.length ?? 0), 0);
-  const withChecks = readable.filter((r) => !r.failuresReason);
+  const withChecks = readable.filter((r) => !r.stale && !r.failuresReason);
   return {
     working: claude.status === 'ok' ? claude.tasks.filter((t) => t.state === 'working').length : null,
     needsYou:

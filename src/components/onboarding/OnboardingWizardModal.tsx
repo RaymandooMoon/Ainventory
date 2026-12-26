@@ -33,7 +33,10 @@ import {
   syncAiConsentFromUser,
 } from '../../services/aiConsentGate.ts';
 import { refreshAiProcessingConsent } from '../../services/aiConsentService.ts';
-import { getCurrentDeviceMemberId } from '../../services/deviceOwner.ts';
+import {
+  getCurrentDeviceMemberId,
+  matchesExpectedDeviceOwner,
+} from '../../services/deviceOwner.ts';
 import { saveMemorizedFaceIdentity } from '../../services/faceMemoryStore.ts';
 import { findClosestMstFromHex, getMstSwatch } from '../../services/monkSkinTone.ts';
 import {
@@ -72,6 +75,8 @@ import InBodyMatrixChart from './InBodyMatrixChart.tsx';
 import OnboardingLiveStage from './OnboardingLiveStage.tsx';
 import {
   BODY_ESTIMATE_FIELD_COPY,
+  ONBOARDING_ACCOUNT_CHANGED_COPY,
+  ONBOARDING_GENDER_REQUIRED_COPY,
   type OnboardingBodyFieldsState,
   applyDeclinedConsentBodyState,
   applyDemographicDefaultBodyFields,
@@ -80,13 +85,17 @@ import {
   applyPhotoBodyEstimate,
   applyUnverifiedConsentBodyState,
   applyWithdrawnConsentBodyState,
+  buildOnboardingPhotoHintGender,
   createInitialBodyFieldsState,
   editHeightInput,
   editWeightInput,
+  getInitialOnboardingGender,
   getOnboardingBodyStepSubtitle,
   nudgeHeightInput,
   nudgeWeightInput,
   parseOnboardingBodyFields,
+  resolveOnboardingGenderPatch,
+  resolveOnboardingSeasonPatch,
 } from './onboardingBodyEstimate.ts';
 import StarterStylePickerModal from './StarterStylePickerModal.tsx';
 import './onboardingAtelier.css';
@@ -170,13 +179,21 @@ export default function OnboardingWizardModal({
   onCompleted,
 }: OnboardingWizardModalProps) {
   const genderLocked = Boolean(user.genderLocked);
-  const prefilledGender: 'male' | 'female' = user.gender === 'female' ? 'female' : 'male';
+  const prefilledGender = getInitialOnboardingGender(user.gender);
   const initialAgeGroup = normalizeOnboardingAgeGroup(user.ageGroup, user.age) || '30s';
-  const demographicDefaults = getDefaultBodyStatsForDemographic(prefilledGender, initialAgeGroup);
-  const defaultBodyFat = getDefaultBodyFatPctForDemographic(prefilledGender, initialAgeGroup);
+  const demographicDefaults = getDefaultBodyStatsForDemographic(
+    prefilledGender ?? 'male',
+    initialAgeGroup
+  );
+  const defaultBodyFat = getDefaultBodyFatPctForDemographic(
+    prefilledGender ?? 'male',
+    initialAgeGroup
+  );
 
   const [step, setStep] = useState<OnboardingStepKey>(initialStep);
-  const [gender, setGender] = useState<'male' | 'female'>(prefilledGender);
+  const [gender, setGender] = useState<'male' | 'female' | null>(prefilledGender);
+  const [genderConfirmed, setGenderConfirmed] = useState<boolean>(Boolean(prefilledGender));
+  const displayGender: 'male' | 'female' = gender ?? 'male';
   const [ageGroup, setAgeGroup] = useState<string>(initialAgeGroup);
   const [bodyFields, setBodyFields] = useState<OnboardingBodyFieldsState>(() =>
     createInitialBodyFieldsState(user.heightCm, user.weightKg, demographicDefaults)
@@ -191,17 +208,23 @@ export default function OnboardingWizardModal({
     [bodyFields]
   );
   const currentDemographicDefaults = useMemo(
-    () => getDefaultBodyStatsForDemographic(gender, ageGroup),
-    [gender, ageGroup]
+    () => getDefaultBodyStatsForDemographic(displayGender, ageGroup),
+    [displayGender, ageGroup]
   );
   const effectiveHeightCm = parsedHeightCm ?? currentDemographicDefaults.heightCm;
   const effectiveWeightKg = parsedWeightKg ?? currentDemographicDefaults.weightKg;
 
+  const hasInitialSeason = Boolean(
+    (typeof user.personalColor === 'string' && user.personalColor.trim()) ||
+      (typeof user.skinToneHex === 'string' && user.skinToneHex.trim())
+  );
   const initialSeason = normalizeSeasonKey(user.personalColor || 'autumn_warm');
   const [personalColor, setPersonalColor] = useState<PersonalColorSeasonKey>(initialSeason);
   const [skinToneHex, setSkinToneHex] = useState<string>(
     user.skinToneHex || SEASON_QUICK_CARDS.find((c) => c.key === initialSeason)?.hex || '#DFBA9B'
   );
+  const [seasonChosen, setSeasonChosen] = useState<boolean>(false);
+  const hasSeasonSelection = seasonChosen || hasInitialSeason;
   const [facePhotoUrl, setFacePhotoUrl] = useState<string | null>(null);
   const [photoAnalyzed, setPhotoAnalyzed] = useState<boolean>(
     user.onboarding?.steps?.photo_capture === 'photo' || user.onboarding?.steps?.skin_face === 'photo'
@@ -225,9 +248,11 @@ export default function OnboardingWizardModal({
   const [closetChoice, setClosetChoice] = useState<'capsule' | 'upload' | 'empty'>('capsule');
   const [saving, setSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
+  const [genderError, setGenderError] = useState<string>('');
   const [motionVariant, setMotionVariant] = useState<LoginThreeVariantId>('luxury');
   const [navOpacity, setNavOpacity] = useState<number>(() => getStoredNavOpacity());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const genderMaleBtnRef = useRef<HTMLButtonElement | null>(null);
   const heightInputRef = useRef<HTMLInputElement | null>(null);
   const weightInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -249,13 +274,13 @@ export default function OnboardingWizardModal({
   const inbody = useMemo(
     () =>
       classifyInBodyType({
-        gender,
+        gender: displayGender,
         heightCm: effectiveHeightCm,
         weightKg: effectiveWeightKg,
         bodyFatPct,
         ageGroup,
       }),
-    [gender, effectiveHeightCm, effectiveWeightKg, bodyFatPct, ageGroup]
+    [displayGender, effectiveHeightCm, effectiveWeightKg, bodyFatPct, ageGroup]
   );
 
   const starterStyleMeta = useMemo(() => getStarterStyleMeta(starterStyle), [starterStyle]);
@@ -263,13 +288,13 @@ export default function OnboardingWizardModal({
   const starterProfile = useMemo(
     () => ({
       personalColor,
-      gender,
+      gender: displayGender,
       ageGroup,
       heightCm: effectiveHeightCm,
       weightKg: effectiveWeightKg,
       bodyShape: inbody.canonicalBodyShape,
     }),
-    [personalColor, gender, ageGroup, effectiveHeightCm, effectiveWeightKg, inbody.canonicalBodyShape]
+    [personalColor, displayGender, ageGroup, effectiveHeightCm, effectiveWeightKg, inbody.canonicalBodyShape]
   );
 
   const starterCapsulePreview = useMemo(
@@ -297,10 +322,22 @@ export default function OnboardingWizardModal({
   const isEn = lang === 'en';
   const effectiveTheme = theme === 'light' ? 'light' : 'dark';
 
+  const showAccountChanged = () => {
+    setErrorMsg(tx(lang, ONBOARDING_ACCOUNT_CHANGED_COPY.ko, ONBOARDING_ACCOUNT_CHANGED_COPY.en));
+  };
+
+  const checkMemberUnchanged = (expectedOwnerId: string): boolean => {
+    if (matchesExpectedDeviceOwner(expectedOwnerId)) return true;
+    showAccountChanged();
+    return false;
+  };
+
   const handleSelectGender = (nextGender: 'male' | 'female') => {
-    if (genderLocked || nextGender === gender) return;
+    if (genderLocked || (nextGender === gender && genderConfirmed)) return;
     triggerHaptic('selection');
+    setGenderError('');
     setGender(nextGender);
+    setGenderConfirmed(true);
     const defaults = getDefaultBodyStatsForDemographic(nextGender, ageGroup);
     setBodyFields((prev) => applyDemographicDefaultBodyFields(prev, defaults));
     if (bodyFields.source === 'default') {
@@ -311,10 +348,10 @@ export default function OnboardingWizardModal({
   const handleSelectAgeGroup = (nextAgeGroup: string) => {
     triggerHaptic('selection');
     setAgeGroup(nextAgeGroup);
-    const defaults = getDefaultBodyStatsForDemographic(gender, nextAgeGroup);
+    const defaults = getDefaultBodyStatsForDemographic(displayGender, nextAgeGroup);
     setBodyFields((prev) => applyDemographicDefaultBodyFields(prev, defaults));
     if (bodyFields.source === 'default') {
-      setBodyFatPct(getDefaultBodyFatPctForDemographic(gender, nextAgeGroup));
+      setBodyFatPct(getDefaultBodyFatPctForDemographic(displayGender, nextAgeGroup));
     }
   };
 
@@ -345,7 +382,7 @@ export default function OnboardingWizardModal({
   };
 
   const handleSelectInBodyCell = (cellId: string) => {
-    const target = getRepresentativeMetricsForInBodyCell(cellId, gender, effectiveHeightCm);
+    const target = getRepresentativeMetricsForInBodyCell(cellId, displayGender, effectiveHeightCm);
     setErrorMsg('');
     setBodyFields((prev) => ({
       ...prev,
@@ -362,11 +399,12 @@ export default function OnboardingWizardModal({
 
     // 사진 분석 시작 시점의 회원 ID를 고정해 전환 후 저장·전송을 막는다.
     const expectedOwnerId = getCurrentDeviceMemberId();
+    if (!checkMemberUnchanged(expectedOwnerId)) return;
 
     // Always check the live consent state before uploading any photo so consent
     // withdrawn on another tab or device stops the upload before bytes leave.
     const liveConsent = await refreshAiProcessingConsent(user);
-    if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+    if (!checkMemberUnchanged(expectedOwnerId)) return;
     if (
       liveConsent.user &&
       (liveConsent.user.aiProcessingConsentAt ?? null) !== (user.aiProcessingConsentAt ?? null)
@@ -377,7 +415,7 @@ export default function OnboardingWizardModal({
     // A new photo is a fresh tap: ask again even right after an earlier "not now".
     clearAiConsentDeclineCooldown();
     const aiAllowed = liveConsent.verified ? await ensureAiProcessingConsent() : false;
-    if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+    if (!checkMemberUnchanged(expectedOwnerId)) return;
     if (!liveConsent.verified) {
       setAiSkipReason('unverified');
       setAiEstimate(null);
@@ -399,7 +437,7 @@ export default function OnboardingWizardModal({
     setErrorMsg('');
     try {
       const resizedUrl = await readImageFileResized(file, 920);
-      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+      if (!checkMemberUnchanged(expectedOwnerId)) return;
 
       // Run on-device MediaPipe skin-tone analysis & ephemeral server AI body pre-analysis in parallel.
       // Without AI-processing consent the photo never leaves the device.
@@ -408,18 +446,19 @@ export default function OnboardingWizardModal({
         aiAllowed
           ? analyzeOnboardingPhoto({
               imageDataUrl: resizedUrl,
-              hintGender: gender,
+              ...buildOnboardingPhotoHintGender(gender),
               hintAgeGroup: ageGroup,
             })
           : Promise.resolve(null),
       ]);
-      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+      if (!checkMemberUnchanged(expectedOwnerId)) return;
 
       const skinSucceeded = skinOutcome.status === 'fulfilled' && Boolean(skinOutcome.value);
       const aiSucceeded = aiOutcome.status === 'fulfilled' && Boolean(aiOutcome.value);
       let nextSeason = personalColor;
       let nextHex = skinToneHex;
       let portraitUrl = resizedUrl;
+      let gotPhotoSkinResult = false;
       let analysisErrorMsg = '';
 
       if (skinOutcome.status === 'fulfilled' && skinOutcome.value) {
@@ -450,10 +489,12 @@ export default function OnboardingWizardModal({
           },
           { expectedOwnerId }
         ).catch(() => {});
-        if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+        if (!checkMemberUnchanged(expectedOwnerId)) return;
 
         setPersonalColor(nextSeason);
         setSkinToneHex(nextHex);
+        setSeasonChosen(true);
+        gotPhotoSkinResult = true;
       }
 
       let moveToManualStep = !aiAllowed;
@@ -481,6 +522,8 @@ export default function OnboardingWizardModal({
           setAiEstimate(applied.aiEstimate);
           if (applied.gender !== gender) {
             setGender(applied.gender);
+            // Photo guesses never lock gender until the member taps to confirm.
+            setGenderConfirmed(false);
           }
           if (applied.ageGroup !== ageGroup) {
             setAgeGroup(applied.ageGroup);
@@ -515,8 +558,8 @@ export default function OnboardingWizardModal({
       }
 
       if (moveToManualStep) {
-        if (skinSucceeded) {
-          // AI body estimation did not run: keep on-device skin tone locally and move to manual entry.
+        // AI body estimation did not run: keep on-device skin tone locally and move to manual entry.
+        if (gotPhotoSkinResult) {
           const mst = findClosestMstFromHex(nextHex);
           const swatch = getMstSwatch(mst.level, mst.undertone);
           const nextSeasonMeta = SEASON_BEST_SWATCHES[nextSeason] || SEASON_BEST_SWATCHES.autumn_warm;
@@ -525,7 +568,6 @@ export default function OnboardingWizardModal({
               skinToneHex: nextHex,
               personalColor: nextSeason,
               personalColorLabelKo: nextSeasonMeta.labelKo,
-              gender,
               mstLevel: mst.level,
               mstUndertone: mst.undertone,
               mstCode: swatch.code,
@@ -533,7 +575,11 @@ export default function OnboardingWizardModal({
             },
             { expectedOwnerId }
           );
-          if (!savedSkin || getCurrentDeviceMemberId() !== expectedOwnerId) return;
+          if (!savedSkin) {
+            showAccountChanged();
+            return;
+          }
+          if (!checkMemberUnchanged(expectedOwnerId)) return;
           patchAvatarSpec({
             appearance: {
               skinToneHex: nextHex,
@@ -547,7 +593,7 @@ export default function OnboardingWizardModal({
         setStep('identity_body');
       }
     } catch (err) {
-      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+      if (!checkMemberUnchanged(expectedOwnerId)) return;
       const raw = err instanceof Error ? err.message : '';
       setErrorMsg(localizeApiMessage(raw, lang) || analysisFallbackMsg);
     } finally {
@@ -559,11 +605,13 @@ export default function OnboardingWizardModal({
     triggerHaptic('selection');
     setPersonalColor(card.key);
     setSkinToneHex(card.hex);
+    setSeasonChosen(true);
   };
 
   const handleDefer = async () => {
     if (saving) return;
     const expectedOwnerId = getCurrentDeviceMemberId();
+    if (!checkMemberUnchanged(expectedOwnerId)) return;
     triggerHaptic('selection');
     setSaving(true);
     try {
@@ -571,13 +619,13 @@ export default function OnboardingWizardModal({
         status: 'deferred',
         currentStep: step,
       });
-      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+      if (!checkMemberUnchanged(expectedOwnerId)) return;
       if (res?.user) {
         onUserUpdated(res.user);
       }
       onDeferred(res?.user);
     } catch {
-      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+      if (!checkMemberUnchanged(expectedOwnerId)) return;
       onDeferred();
     } finally {
       setSaving(false);
@@ -588,49 +636,62 @@ export default function OnboardingWizardModal({
     if (saving || stepIndex <= 0) return;
     triggerHaptic('selection');
     setErrorMsg('');
+    setGenderError('');
     setStep(ONBOARDING_STEP_KEYS[stepIndex - 1] as OnboardingStepKey);
   };
 
   const handleContinue = async () => {
     if (saving || analyzingPhoto) return;
     const expectedOwnerId = getCurrentDeviceMemberId();
+    if (!checkMemberUnchanged(expectedOwnerId)) return;
     setErrorMsg('');
+    setGenderError('');
     setSaving(true);
     try {
       if (step === 'photo_capture') {
         const res = await saveOnboardingProgress({
           status: 'in_progress',
           currentStep: 'identity_body',
-          personalColor,
-          skinToneHex,
+          ...resolveOnboardingSeasonPatch(seasonChosen, personalColor, skinToneHex),
           stepsPatch: { photo_capture: photoAnalyzed ? 'photo' : 'manual' },
         });
-        if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
-        const mst = findClosestMstFromHex(skinToneHex);
-        const swatch = getMstSwatch(mst.level, mst.undertone);
-        const savedSkin = saveStoredSkinProfile(
-          {
-            skinToneHex,
-            personalColor,
-            personalColorLabelKo: seasonMeta.labelKo,
-            gender,
-            mstLevel: mst.level,
-            mstUndertone: mst.undertone,
-            mstCode: swatch.code,
-            ...(facePhotoUrl ? { portraitDataUrl: facePhotoUrl } : {}),
-          },
-          { expectedOwnerId }
-        );
-        if (!savedSkin || getCurrentDeviceMemberId() !== expectedOwnerId) return;
-        patchAvatarSpec({
-          appearance: {
-            skinToneHex,
-            personalColor,
-            mstLevel: mst.level,
-            mstUndertone: mst.undertone,
-            ...(facePhotoUrl ? { facePhotoUrl } : {}),
-          },
-        });
+        if (!checkMemberUnchanged(expectedOwnerId)) return;
+        if (seasonChosen) {
+          const mst = findClosestMstFromHex(skinToneHex);
+          const swatch = getMstSwatch(mst.level, mst.undertone);
+          const savedSkin = saveStoredSkinProfile(
+            {
+              skinToneHex,
+              personalColor,
+              personalColorLabelKo: seasonMeta.labelKo,
+              mstLevel: mst.level,
+              mstUndertone: mst.undertone,
+              mstCode: swatch.code,
+              ...(facePhotoUrl ? { portraitDataUrl: facePhotoUrl } : {}),
+            },
+            { expectedOwnerId }
+          );
+          if (!savedSkin) {
+            showAccountChanged();
+            return;
+          }
+          if (!checkMemberUnchanged(expectedOwnerId)) return;
+          patchAvatarSpec({
+            appearance: {
+              skinToneHex,
+              personalColor,
+              mstLevel: mst.level,
+              mstUndertone: mst.undertone,
+              ...(facePhotoUrl ? { facePhotoUrl: facePhotoUrl } : {}),
+            },
+          });
+        } else if (facePhotoUrl) {
+          patchAvatarSpec({
+            appearance: {
+              facePhotoUrl,
+            },
+          });
+        }
         if (res?.user) onUserUpdated(res.user);
         triggerHaptic('selection');
         setStep('identity_body');
@@ -638,6 +699,15 @@ export default function OnboardingWizardModal({
       }
 
       if (step === 'identity_body') {
+        const genderPatch = resolveOnboardingGenderPatch(gender, genderConfirmed);
+        if (!genderPatch) {
+          setGenderError(
+            tx(lang, ONBOARDING_GENDER_REQUIRED_COPY.ko, ONBOARDING_GENDER_REQUIRED_COPY.en)
+          );
+          genderMaleBtnRef.current?.focus();
+          genderMaleBtnRef.current?.scrollIntoView?.({ block: 'nearest' });
+          return;
+        }
         const parsed = parseOnboardingBodyFields(bodyFields);
         if (parsed.heightCm === null || parsed.weightKg === null) {
           setErrorMsg(
@@ -654,10 +724,11 @@ export default function OnboardingWizardModal({
           }
           return;
         }
+        const confirmedGender = genderPatch.gender;
         const confirmedHeightCm = parsed.heightCm;
         const confirmedWeightKg = parsed.weightKg;
         const confirmedInbody = classifyInBodyType({
-          gender,
+          gender: confirmedGender,
           heightCm: confirmedHeightCm,
           weightKg: confirmedWeightKg,
           bodyFatPct,
@@ -666,21 +737,33 @@ export default function OnboardingWizardModal({
         const res = await saveOnboardingProgress({
           status: 'in_progress',
           currentStep: 'closet_seed',
-          gender,
-          lockGender: true,
+          ...genderPatch,
           ageGroup,
           heightCm: confirmedHeightCm,
           weightKg: confirmedWeightKg,
           bodyFatPct,
           inbodyType: confirmedInbody.key,
           bodyShape: confirmedInbody.canonicalBodyShape,
-          personalColor,
-          skinToneHex,
+          ...resolveOnboardingSeasonPatch(seasonChosen, personalColor, skinToneHex),
           stepsPatch: { photo_capture: photoAnalyzed ? 'photo' : 'manual', identity_body: true },
         });
-        if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+        if (!checkMemberUnchanged(expectedOwnerId)) return;
+        const savedConfirmedSkin = saveStoredSkinProfile(
+          {
+            gender: confirmedGender,
+            genderConfirmed: true,
+            ...resolveOnboardingSeasonPatch(seasonChosen, personalColor, skinToneHex),
+            ...(seasonChosen ? { personalColorLabelKo: seasonMeta.labelKo } : {}),
+          },
+          { expectedOwnerId }
+        );
+        if (!savedConfirmedSkin) {
+          showAccountChanged();
+          return;
+        }
         saveStoredBodySpec({
-          gender,
+          gender: confirmedGender,
+          genderConfirmed: true,
           heightCm: confirmedHeightCm,
           weightKg: confirmedWeightKg,
           bodyFatPct,
@@ -691,7 +774,7 @@ export default function OnboardingWizardModal({
           hipScale: confirmedInbody.morphScales.hipScale,
         });
         patchAvatarSpec({
-          framePreset: gender === 'female' ? 'feminine' : 'masculine',
+          framePreset: confirmedGender === 'female' ? 'feminine' : 'masculine',
           archetypePreset: confirmedInbody.archetypePreset as AvatarArchetypePreset,
           anthropometrics: {
             heightCm: confirmedHeightCm,
@@ -723,7 +806,7 @@ export default function OnboardingWizardModal({
             ...starterProfile,
             style: starterStyle,
           });
-          if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+          if (!checkMemberUnchanged(expectedOwnerId)) return;
           if (res?.user) onUserUpdated(res.user);
           onClosetSeeded?.();
         } else {
@@ -732,7 +815,7 @@ export default function OnboardingWizardModal({
             currentStep: 'first_tryon',
             stepsPatch: { closet_seed: closetChoice },
           });
-          if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+          if (!checkMemberUnchanged(expectedOwnerId)) return;
           if (res?.user) onUserUpdated(res.user);
         }
         triggerHaptic('selection');
@@ -748,7 +831,7 @@ export default function OnboardingWizardModal({
         ...(closetChoice === 'capsule' ? { starter_style: starterStyle } : {}),
         first_tryon: true,
       });
-      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+      if (!checkMemberUnchanged(expectedOwnerId)) return;
       if (res?.user) onUserUpdated(res.user);
       trackProductEvent('onboarding_complete', {
         closetChoice,
@@ -760,7 +843,7 @@ export default function OnboardingWizardModal({
         nextAction: closetChoice === 'upload' ? 'open_add_garment' : 'open_outfits',
       });
     } catch (err) {
-      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+      if (!checkMemberUnchanged(expectedOwnerId)) return;
       const raw = err instanceof Error ? err.message : '';
       setErrorMsg(
         localizeApiMessage(raw, lang) ||
@@ -784,6 +867,10 @@ export default function OnboardingWizardModal({
 
     if (saving) return;
     const expectedOwnerId = getCurrentDeviceMemberId();
+    if (!checkMemberUnchanged(expectedOwnerId)) {
+      setStylePickerMode('closed');
+      return;
+    }
     setErrorMsg('');
     setSaving(true);
     try {
@@ -791,14 +878,20 @@ export default function OnboardingWizardModal({
         ...starterProfile,
         style: pickedStyle,
       });
-      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+      if (!checkMemberUnchanged(expectedOwnerId)) {
+        setStylePickerMode('closed');
+        return;
+      }
       if (res?.user) onUserUpdated(res.user);
       onClosetSeeded?.();
       setStylePickerMode('closed');
       triggerHaptic('selection');
       setStep('first_tryon');
     } catch (err) {
-      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+      if (!checkMemberUnchanged(expectedOwnerId)) {
+        setStylePickerMode('closed');
+        return;
+      }
       const raw = err instanceof Error ? err.message : '';
       setErrorMsg(
         localizeApiMessage(raw, lang) ||
@@ -850,8 +943,8 @@ export default function OnboardingWizardModal({
         ? tx(lang, '내 옷 사진 1장 등록', 'Upload My Own Garment')
         : tx(lang, '빈 옷장으로 시작', 'Empty Closet');
 
-  const bfMin = gender === 'female' ? 12 : 5;
-  const bfMax = gender === 'female' ? 40 : 34;
+  const bfMin = displayGender === 'female' ? 12 : 5;
+  const bfMax = displayGender === 'female' ? 40 : 34;
   const bodyStepSubtitle = getOnboardingBodyStepSubtitle(bodyFields.source);
   const metricNote =
     bodyFields.source === 'photo_estimate'
@@ -1036,7 +1129,11 @@ export default function OnboardingWizardModal({
                 </div>
                 <div className="ob-ai-chip-row">
                   <span className="ob-meta-chip">
-                    {gender === 'female' ? tx(lang, '여성', 'Female') : tx(lang, '남성', 'Male')}
+                    {gender === 'female'
+                      ? tx(lang, '여성', 'Female')
+                      : gender === 'male'
+                        ? tx(lang, '남성', 'Male')
+                        : tx(lang, '성별 미선택', 'Gender not set')}
                   </span>
                   <span className="ob-meta-chip">{ageGroupLabel}</span>
                   {bodyFields.source === 'photo_estimate' &&
@@ -1093,24 +1190,26 @@ export default function OnboardingWizardModal({
               </div>
             )}
 
-            <div className="ob-palette-bar">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span className="ob-swatch-dot" style={{ background: skinToneHex }} />
-                <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                  {isEn ? seasonMeta.labelEn : seasonMeta.labelKo}
-                </span>
+            {hasSeasonSelection && (
+              <div className="ob-palette-bar">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className="ob-swatch-dot" style={{ background: skinToneHex }} />
+                  <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                    {isEn ? seasonMeta.labelEn : seasonMeta.labelKo}
+                  </span>
+                </div>
+                <div className="ob-swatch-row" aria-label={tx(lang, '추천 컬러 팔레트', 'Recommended palette')}>
+                  {seasonMeta.colors.slice(0, 5).map((swatch) => (
+                    <span
+                      key={swatch.hex}
+                      className="ob-swatch-dot"
+                      style={{ background: swatch.hex }}
+                      title={isEn ? swatch.nameEn : swatch.name}
+                    />
+                  ))}
+                </div>
               </div>
-              <div className="ob-swatch-row" aria-label={tx(lang, '추천 컬러 팔레트', 'Recommended palette')}>
-                {seasonMeta.colors.slice(0, 5).map((swatch) => (
-                  <span
-                    key={swatch.hex}
-                    className="ob-swatch-dot"
-                    style={{ background: swatch.hex }}
-                    title={isEn ? swatch.nameEn : swatch.name}
-                  />
-                ))}
-              </div>
-            </div>
+            )}
 
             {!photoAnalyzed && (
               <div className="ob-section">
@@ -1123,8 +1222,8 @@ export default function OnboardingWizardModal({
                       key={card.key}
                       type="button"
                       data-onboarding-season={card.key}
-                      aria-pressed={personalColor === card.key}
-                      className={`ob-season-btn ${personalColor === card.key ? 'is-selected' : ''}`}
+                      aria-pressed={hasSeasonSelection && personalColor === card.key}
+                      className={`ob-season-btn ${hasSeasonSelection && personalColor === card.key ? 'is-selected' : ''}`}
                       onClick={() => handleSelectQuickSeason(card)}
                     >
                       <span className="ob-swatch-dot" style={{ background: card.hex }} />
@@ -1161,12 +1260,17 @@ export default function OnboardingWizardModal({
                   />
                 ) : (
                   <div className="ob-avatar-monogram" style={{ background: skinToneHex }}>
-                    {gender === 'female' ? 'F' : 'M'}
+                    {gender === 'female' ? 'F' : gender === 'male' ? 'M' : '–'}
                   </div>
                 )}
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: '0.82rem', fontWeight: 650 }}>
-                    {isEn ? seasonMeta.labelEn : seasonMeta.labelKo} · {isEn ? inbody.labelEn : inbody.labelKo}
+                    {hasSeasonSelection
+                      ? isEn
+                        ? seasonMeta.labelEn
+                        : seasonMeta.labelKo
+                      : tx(lang, '톤 미선택', 'Tone not set')}{' '}
+                    · {isEn ? inbody.labelEn : inbody.labelKo}
                   </div>
                   <div className="ob-micro-hint">
                     {tx(
@@ -1190,14 +1294,21 @@ export default function OnboardingWizardModal({
                   </span>
                 ) : (
                   <span className="ob-micro-hint">
-                    {aiEstimate
-                      ? tx(lang, '사진에서 자동 감지 · 확정 후 변경 불가', 'Detected from photo · Permanent')
-                      : tx(lang, '확정 후 변경 불가', 'Permanent once confirmed')}
+                    {aiEstimate && !genderConfirmed
+                      ? tx(
+                          lang,
+                          '사진에서 자동 감지 · 탭해서 확정해 주세요',
+                          'Detected from photo · Tap to confirm'
+                        )
+                      : aiEstimate
+                        ? tx(lang, '사진에서 자동 감지 · 확정 후 변경 불가', 'Detected from photo · Permanent')
+                        : tx(lang, '확정 후 변경 불가', 'Permanent once confirmed')}
                   </span>
                 )}
               </div>
               <div className="ob-segmented" role="radiogroup" aria-label={tx(lang, '성별', 'Gender')}>
                 <button
+                  ref={genderMaleBtnRef}
                   type="button"
                   role="radio"
                   aria-checked={gender === 'male'}
@@ -1220,6 +1331,11 @@ export default function OnboardingWizardModal({
                   {tx(lang, '여성', 'Female')}
                 </button>
               </div>
+              {genderError && (
+                <p className="ob-error-note" role="alert" data-onboarding-gender-error="true">
+                  {genderError}
+                </p>
+              )}
             </div>
 
             {/* Age Group */}
@@ -1248,7 +1364,7 @@ export default function OnboardingWizardModal({
 
             {/* Interactive InBody 2D Matrix Chart */}
             <InBodyMatrixChart
-              gender={gender}
+              gender={displayGender}
               heightCm={effectiveHeightCm}
               weightKg={effectiveWeightKg}
               bodyFatPct={bodyFatPct}
@@ -1553,15 +1669,25 @@ export default function OnboardingWizardModal({
                     className="ob-avatar-monogram"
                     style={{ width: 54, height: 54, background: skinToneHex }}
                   >
-                    {gender === 'female' ? 'F' : 'M'}
+                    {gender === 'female' ? 'F' : gender === 'male' ? 'M' : '–'}
                   </div>
                 )}
                 <div>
                   <div style={{ fontSize: '0.92rem', fontWeight: 680 }}>
-                    {isEn ? inbody.labelEn : inbody.labelKo} · {isEn ? seasonMeta.labelEn : seasonMeta.labelKo}
+                    {isEn ? inbody.labelEn : inbody.labelKo} ·{' '}
+                    {hasSeasonSelection
+                      ? isEn
+                        ? seasonMeta.labelEn
+                        : seasonMeta.labelKo
+                      : tx(lang, '톤 미선택', 'Tone not set')}
                   </div>
                   <div className="ob-micro-hint" style={{ marginTop: 3 }}>
-                    {gender === 'female' ? tx(lang, '여성', 'Female') : tx(lang, '남성', 'Male')} · {ageGroupLabel} · BMI {inbody.bmi.toFixed(1)} · {tx(lang, '체지방', 'BF')} {inbody.bodyFatPct.toFixed(1)}%
+                    {gender === 'female'
+                      ? tx(lang, '여성', 'Female')
+                      : gender === 'male'
+                        ? tx(lang, '남성', 'Male')
+                        : tx(lang, '성별 미선택', 'Gender not set')}{' '}
+                    · {ageGroupLabel} · BMI {inbody.bmi.toFixed(1)} · {tx(lang, '체지방', 'BF')} {inbody.bodyFatPct.toFixed(1)}%
                   </div>
                 </div>
               </div>
@@ -1641,11 +1767,17 @@ export default function OnboardingWizardModal({
                 ))}
               </div>
               <div className="ob-micro-hint" style={{ textAlign: 'center' }}>
-                {tx(
-                  lang,
-                  `체형(${effectiveHeightCm}cm · ${effectiveWeightKg}kg)과 ${seasonMeta.labelKo}을 반영해 스튜디오에서 바로 피팅됩니다.`,
-                  `Synced to your ${effectiveHeightCm}cm · ${effectiveWeightKg}kg build and ${seasonMeta.labelEn} palette in Studio.`
-                )}
+                {hasSeasonSelection
+                  ? tx(
+                      lang,
+                      `체형(${effectiveHeightCm}cm · ${effectiveWeightKg}kg)과 ${seasonMeta.labelKo}을 반영해 스튜디오에서 바로 피팅됩니다.`,
+                      `Synced to your ${effectiveHeightCm}cm · ${effectiveWeightKg}kg build and ${seasonMeta.labelEn} palette in Studio.`
+                    )
+                  : tx(
+                      lang,
+                      `체형(${effectiveHeightCm}cm · ${effectiveWeightKg}kg)을 반영해 스튜디오에서 바로 피팅됩니다.`,
+                      `Synced to your ${effectiveHeightCm}cm · ${effectiveWeightKg}kg build in Studio.`
+                    )}
               </div>
             </div>
 
@@ -1659,8 +1791,14 @@ export default function OnboardingWizardModal({
               <div className="ob-summary-row">
                 <span className="ob-micro-hint">{tx(lang, '피부톤 · 퍼스널컬러', 'Skin & Personal Color')}</span>
                 <span style={{ fontWeight: 620, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <span className="ob-swatch-dot" style={{ width: 13, height: 13, background: skinToneHex }} />
-                  <span>{isEn ? seasonMeta.labelEn : seasonMeta.labelKo}</span>
+                  {hasSeasonSelection ? (
+                    <>
+                      <span className="ob-swatch-dot" style={{ width: 13, height: 13, background: skinToneHex }} />
+                      <span>{isEn ? seasonMeta.labelEn : seasonMeta.labelKo}</span>
+                    </>
+                  ) : (
+                    <span>{tx(lang, '미선택', 'Not set')}</span>
+                  )}
                 </span>
               </div>
               <div className="ob-summary-row">
@@ -1702,13 +1840,19 @@ export default function OnboardingWizardModal({
         pieces={starterCapsulePreview}
         showCapsule={stepIndex >= 2 && closetChoice === 'capsule'}
         skinToneHex={skinToneHex}
-        seasonLabel={isEn ? seasonMeta.labelEn : seasonMeta.labelKo}
+        seasonLabel={
+          hasSeasonSelection
+            ? isEn
+              ? seasonMeta.labelEn
+              : seasonMeta.labelKo
+            : tx(lang, '톤 미선택', 'Tone not set')
+        }
         bodyLabel={
           parsedHeightCm !== null && parsedWeightKg !== null
             ? `${parsedHeightCm}cm · ${parsedWeightKg}kg`
             : tx(lang, '키 · 몸무게 입력 대기', 'Enter height & weight')
         }
-        gender={gender}
+        gender={displayGender}
         bmi={inbody.bmi}
       />
       {sheetNode}
@@ -1721,7 +1865,7 @@ export default function OnboardingWizardModal({
         key={`style-picker-${stylePickerMode}-${starterStyle}`}
         selectedStyle={starterStyle}
         personalColor={personalColor}
-        gender={gender}
+        gender={displayGender}
         ageGroup={ageGroup}
         heightCm={effectiveHeightCm}
         weightKg={effectiveWeightKg}

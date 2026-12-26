@@ -21,6 +21,7 @@ import {
 } from './execSliceStageOverlaysView.tsx';
 import { renderActorInspector } from './execSliceActorInspectorView.tsx';
 import { renderDrawers, renderBottomDock } from './execSliceDrawersView.tsx';
+import { describeOfficeCanvasAriaLabel, resolvePublicRoomCounts } from './execSandboxGuard.ts';
 import { DevLiveBoardStrip } from './DevLiveBoard.tsx';
 
 export const ExecSuiteSlicePage: React.FC = () => {
@@ -56,7 +57,25 @@ export const ExecSuiteSlicePage: React.FC = () => {
     missionStripCollapsed,
     setMissionStripCollapsed,
     toggleRightDrawer,
+    activeRoomId,
+    execCount,
+    boardroomCount,
+    snapshot,
   } = view;
+  const publicRooms = resolvePublicRoomCounts({
+    mooncrewMode,
+    mooncrewReady: mooncrew.office?.kind === 'ready',
+    snapshotRoomCounts: snapshot?.roomCounts ?? null,
+    fallbackExecCount: execCount,
+    fallbackBoardroomCount: boardroomCount,
+  });
+  const canvasAriaLabel = describeOfficeCanvasAriaLabel({
+    brandName: pack.tenant.brandName,
+    activeRoomId,
+    mooncrewMode,
+    execCount: publicRooms.execCount,
+    boardroomCount: publicRooms.boardroomCount,
+  });
   return (
     <div
       className="exec-slice-root"
@@ -80,6 +99,8 @@ export const ExecSuiteSlicePage: React.FC = () => {
       <main style={{ flex: 1, position: 'relative', minHeight: 0, width: '100%' }}>
         <canvas
           ref={canvasRef}
+          role="img"
+          aria-label={canvasAriaLabel}
           style={{
             width: '100%',
             height: '100%',
@@ -124,7 +145,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
       </main>
 
       {/* Bottom Dock: Global /goal Command Bar + Clean Operations Strip + Expandable Sandbox */}
-      {renderBottomDock(view)}
+      {renderBottomDock(view, showsDevBoard ? devBoard : null)}
 
       {mooncrewMode && !hudHidden ? (
         <MooncrewOfficePanel

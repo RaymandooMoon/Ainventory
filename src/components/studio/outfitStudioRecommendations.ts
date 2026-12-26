@@ -541,6 +541,32 @@ function resolveCuratedLook(params: {
   return preserved || buildLocalFallbackLook({ ...params, preset });
 }
 
+type StudioGenderSource = { readonly gender?: unknown; readonly genderConfirmed?: unknown };
+
+/**
+ * The gender used to pick clothes. A signed-in member's account comes first, then a value the
+ * member confirmed on this device. An unconfirmed old default is not used; null means "not known".
+ */
+export function resolveKnownStudioGender(input: {
+  readonly user?: ({ readonly isSampleDemo?: boolean } & StudioGenderSource) | null;
+  readonly bodySpec?: StudioGenderSource | null;
+  readonly skinProfile?: StudioGenderSource | null;
+}): 'female' | 'male' | null {
+  const { user, bodySpec, skinProfile } = input;
+  const isMember = Boolean(user && !user.isSampleDemo);
+  const candidates = isMember
+    ? [
+        user?.gender,
+        skinProfile?.genderConfirmed ? skinProfile.gender : null,
+        bodySpec?.genderConfirmed ? bodySpec.gender : null,
+      ]
+    : [bodySpec?.gender, skinProfile?.gender];
+  for (const value of candidates) {
+    if (value === 'female' || value === 'male') return value;
+  }
+  return null;
+}
+
 function resolveWearableGarmentPool(
   garments: readonly StudioGarmentLike[] | null | undefined,
   gender: string | null | undefined

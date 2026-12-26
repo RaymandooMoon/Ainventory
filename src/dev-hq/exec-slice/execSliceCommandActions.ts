@@ -1,7 +1,7 @@
 import React from 'react';
 import '../devHq.css';
 import './execSuiteSlice.css';
-import { type OfficePackManifest } from '../../office-platform/officePackSchema.ts';
+import { applyQuickWorkspacePack } from './saasOnboardingHelpers.ts';
 import { type PendingApprovalItem } from './ApprovalCommandInboxDrawer.tsx';
 import { type QueuedCommandItem } from './OfficeIntegrationsDrawer.tsx';
 import { parseExecSlashCommand } from './slashCommandParser.ts';
@@ -174,35 +174,16 @@ export function createSliceCommandActions(
     }
   };
 
-  // SaaS Stage 1: Self-Serve Quick Workspace Apply (Updates brand, tenantId, GitHub repo immediately)
-  const handleQuickWorkspaceApply = async (next: { tenantId: string; brandName: string; githubRepo: string }) => {
-    const nextPack: OfficePackManifest = {
-      ...pack,
-      packId: `${next.tenantId}-pack-v1`,
-      tenant: {
-        ...pack.tenant,
-        tenantId: next.tenantId,
-        brandName: next.brandName,
-        githubRepo: next.githubRepo,
+  // SaaS Stage 1: Self-Serve Quick Workspace Apply (switches pack only after server publish succeeds)
+  const handleQuickWorkspaceApply = (next: { tenantId: string; brandName: string; githubRepo: string }) =>
+    applyQuickWorkspacePack({
+      pack,
+      next,
+      onApplied: (nextPack) => {
+        setPack(nextPack);
+        setActivePackKey('custom');
       },
-    };
-    setPack(nextPack);
-    setActivePackKey('custom');
-    try {
-      const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(next.tenantId)}/pack`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pack: nextPack }),
-      });
-      if (res.ok) {
-        return { ok: true, message: `${next.brandName} (${next.tenantId}) 라이브 워크스페이스 발행 완료` };
-      }
-      return { ok: true, message: `${next.brandName} 프리뷰 적용됨 (서버 발행은 API 키 설정 후 저장)` };
-    } catch {
-      return { ok: true, message: `${next.brandName} 로컬 프리뷰 워크스페이스 적용 완료` };
-    }
-  };
+    });
 
   // SaaS Stage 1: Instant 30-Second Connection Test Signal
   const handleSendOnboardingTestSignal = async () => {
