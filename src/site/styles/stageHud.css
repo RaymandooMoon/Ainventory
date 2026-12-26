@@ -2018,13 +2018,6 @@ html[data-ios-safari='true'] .site-live-app-iframe.is-ready {
   color: var(--ink-secondary);
 }
 
-.hud-ai-tag {
-  padding: 1px 5px;
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--r-pill);
-  font-size: 0.68rem;
-}
-
 .hud-founder-hiring {
   display: flex;
   flex-direction: column;
@@ -2060,15 +2053,6 @@ html[data-ios-safari='true'] .site-live-app-iframe.is-ready {
 .hud-founder-hiring li strong {
   font-weight: 620;
   color: var(--ink-primary);
-}
-
-.hud-arch-ai-team {
-  grid-column: 1 / -1;
-  padding-bottom: 12px;
-}
-
-.hud-arch-ai-team > :is(h3, p) {
-  margin: 0;
 }
 
 .hud-inception-card {
