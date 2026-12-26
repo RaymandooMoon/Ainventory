@@ -20,6 +20,8 @@ import {
   buildClosetWriteOptions,
   getAuthorizedClosetsForUser,
   isClosetAccessRevokedError,
+  isSharedClosetKey,
+  isWishlistClosetKey,
   withClosetWrite,
 } from '../closetService.js';
 import db from '../db.js';
@@ -32,6 +34,8 @@ const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const SAFE_PACKING_IMAGE_RE =
   /^\/(?:uploads|seed|assets)\/[A-Za-z0-9_./-]{1,220}\.(?:jpg|jpeg|png|webp|avif)$/i;
 const MAX_PACKING_WRITES_PER_WINDOW = 60;
+const MAX_PACKING_ITEMS = 60;
+const READABLE_CLOSET_ROLES = new Set(['viewer', 'editor', 'owner']);
 
 function hasControlCharacter(input) {
   for (let i = 0; i < input.length; i += 1) {
@@ -130,7 +134,6 @@ export function registerPackingListRoutes(router, deps) {
     if (!Array.isArray(rawList)) return [];
     return rawList
       .filter((it) => Boolean(it && typeof it === 'object'))
-      .slice(0, 60)
       .map((it, idx) => {
         const isPacked = Boolean(
           it.packed !== undefined ? it.packed : it.checked !== undefined ? it.checked : false
@@ -220,10 +223,10 @@ export function registerPackingListRoutes(router, deps) {
       if (key) hiddenKeys.add(key);
     }
     const matchedStoredItems = new Set();
+    let addedCount = 0;
 
     const merged = rawIncomingList
       .filter((it) => Boolean(it && typeof it === 'object' && !Array.isArray(it)))
-      .slice(0, 60)
       .map((it, idx) => {
         const incomingGid = parsePositiveGarmentId(it.garment_id);
         const rawIncomingKey = sanitizeSafeToken(it.key, '', 64);
@@ -241,6 +244,9 @@ export function registerPackingListRoutes(router, deps) {
           (rawIncomingKey || parsePositiveGarmentId(candidateStored.garment_id) === incomingGid)
             ? candidateStored
             : undefined;
+        if (!stored || matchedStoredItems.has(stored)) {
+          addedCount += 1;
+        }
         if (stored) {
           matchedStoredItems.add(stored);
         }
@@ -325,7 +331,92 @@ export function registerPackingListRoutes(router, deps) {
         merged.push(hidden);
       }
     }
-    return merged;
+    return {
+      items: merged,
+      limitExceeded: addedCount > 0 && merged.length > MAX_PACKING_ITEMS,
+    };
+  }
+
+  function isLegacyCoupleClosetAllowed(closetKey, userRole, defaultCloset) {
+    return (
+      (closetKey === 'husband' || closetKey === 'wife') &&
+      (userRole === 'admin' || defaultCloset === 'husband' || defaultCloset === 'wife')
+    );
+  }
+
+  /**
+   * Resolves and locks readable closet memberships inside the write transaction.
+   * Uses the same `FOR SHARE OF cm` row lock as `withClosetWrite` in fixed ascending
+   * `closet_key` order so a concurrent withdrawal cannot race the read-back map.
+   */
+  async function loadLockedReadableClosetKeys(conn, req, primaryCloset) {
+    const baseKey = String(primaryCloset || '').trim();
+    const user = req.user;
+    if (!user) return baseKey ? [baseKey] : [];
+    const uid = Number(user.id || 0);
+    const userRole = String(user.role || 'member').trim();
+    const defaultCloset = String(user.defaultCloset || user.default_closet || '').trim();
+    const freshAuth = await getAuthorizedClosetsForUser(conn, user, userRole);
+    const otherClosets = Array.from(
+      new Set((freshAuth?.realClosets || []).map((k) => String(k || '').trim()))
+    )
+      .filter((key) => key && key !== 'sample' && key !== baseKey)
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+    const memberLockClause = conn?.dialect === 'postgres' ? ' FOR SHARE OF cm' : '';
+    const allowed = baseKey ? [baseKey] : [];
+
+    for (const closetKey of otherClosets) {
+      if (isWishlistClosetKey(closetKey)) continue;
+      if (Number.isInteger(uid) && uid > 0) {
+        const memberRow = await conn
+          .prepare(
+            `SELECT cm.closet_id, cm.user_id, cm.role, c.closet_type, c.created_by_user_id
+             FROM closet_members cm
+             JOIN closets c ON c.id = cm.closet_id
+             WHERE c.closet_key = ? AND cm.user_id = ?${memberLockClause}`
+          )
+          .get(closetKey, uid);
+        if (memberRow) {
+          if (memberRow.closet_type === 'wishlist') continue;
+          const isPersonalOwner =
+            memberRow.closet_type === 'personal' &&
+            Number(memberRow.created_by_user_id) === uid;
+          const roleToken = String(memberRow.role || '').trim().toLowerCase();
+          if (isPersonalOwner || READABLE_CLOSET_ROLES.has(roleToken)) {
+            allowed.push(closetKey);
+          }
+          continue;
+        }
+      }
+
+      const closetRow = await conn
+        .prepare('SELECT id, closet_type, created_by_user_id FROM closets WHERE closet_key = ?')
+        .get(closetKey);
+      if (closetRow) {
+        if (closetRow.closet_type === 'shared' || closetRow.closet_type === 'wishlist') {
+          continue;
+        }
+        if (
+          (closetRow.closet_type === 'personal' &&
+            Number(closetRow.created_by_user_id) === uid) ||
+          isLegacyCoupleClosetAllowed(closetKey, userRole, defaultCloset)
+        ) {
+          allowed.push(closetKey);
+        }
+        continue;
+      }
+
+      if (
+        !isSharedClosetKey(closetKey) &&
+        (closetKey === defaultCloset ||
+          isLegacyCoupleClosetAllowed(closetKey, userRole, defaultCloset))
+      ) {
+        allowed.push(closetKey);
+      }
+    }
+
+    return allowed;
   }
 
   async function loadClosetContextForPacking(closetOwner) {
@@ -530,6 +621,19 @@ export function registerPackingListRoutes(router, deps) {
         stripControlChars(String(destination || '도쿄')).trim().slice(0, 80) || '도쿄';
       const ctx = await loadClosetContextForPacking(targetCloset);
 
+      if (Array.isArray(items)) {
+        const incomingCount = items.filter(
+          (it) => Boolean(it && typeof it === 'object' && !Array.isArray(it))
+        ).length;
+        if (incomingCount > MAX_PACKING_ITEMS) {
+          return res.status(400).json({
+            error: `패킹 목록에는 최대 ${MAX_PACKING_ITEMS}개까지 담을 수 있어요.`,
+            code: 'PACKING_LIST_LIMIT_EXCEEDED',
+            maxItems: MAX_PACKING_ITEMS,
+          });
+        }
+      }
+
       let finalItems = Array.isArray(items)
         ? normalizePackingItems(items, ctx.ownedMap)
         : null;
@@ -608,7 +712,10 @@ export function registerPackingListRoutes(router, deps) {
           db,
           buildClosetWriteOptions(req, existing.closet_owner, 'editor'),
           async (conn) => {
-            const fresh = await conn.prepare('SELECT * FROM packing_lists WHERE id = ?').get(id);
+            const packingLockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+            const fresh = await conn
+              .prepare(`SELECT * FROM packing_lists WHERE id = ?${packingLockClause}`)
+              .get(id);
             if (!fresh) return { notFound: true };
             if (fresh.closet_owner !== existing.closet_owner) {
               await withClosetWrite(
@@ -617,15 +724,16 @@ export function registerPackingListRoutes(router, deps) {
                 () => {}
               );
             }
-            const freshClosetAuth =
-              req.user && typeof getAuthorizedClosetsForUser === 'function'
-                ? await getAuthorizedClosetsForUser(conn, req.user, req.user.role)
-                : req.userClosetAuth;
+            const lockedClosetKeys = await loadLockedReadableClosetKeys(
+              conn,
+              req,
+              fresh.closet_owner
+            );
             const { readableGarmentMap, readableUploadClosets } = await loadReadableGarmentAccess(
               req,
-              [fresh.closet_owner],
+              lockedClosetKeys,
               conn,
-              freshClosetAuth
+              { realClosets: [] }
             );
             const uploadCache = new Map();
             const rawStoredItems = safeParseJsonArray(fresh.items_json, []);
@@ -640,12 +748,16 @@ export function registerPackingListRoutes(router, deps) {
                 uploadCache,
                 conn
               );
-              items = mergePatchedPackingItems(
+              const mergeResult = mergePatchedPackingItems(
                 req.body.items,
                 rawStoredItems,
                 readableGarmentMap,
                 hiddenRaw
               );
+              if (mergeResult.limitExceeded) {
+                return { limitExceeded: true };
+              }
+              items = mergeResult.items;
               shouldUpdateDb = true;
             } else if (req.body?.toggleKey) {
               const toggleKey = sanitizeSafeToken(req.body.toggleKey, '', 64);
@@ -704,6 +816,13 @@ export function registerPackingListRoutes(router, deps) {
       }
       if (patchOutcome.notFound) {
         return res.status(404).json({ error: '패킹 리스트를 찾을 수 없습니다.' });
+      }
+      if (patchOutcome.limitExceeded) {
+        return res.status(400).json({
+          error: `패킹 목록에는 볼 수 없는 항목을 포함해 최대 ${MAX_PACKING_ITEMS}개까지 담을 수 있어요.`,
+          code: 'PACKING_LIST_LIMIT_EXCEEDED',
+          maxItems: MAX_PACKING_ITEMS,
+        });
       }
 
       const { visibleItems, missingItemCount } = patchOutcome;
