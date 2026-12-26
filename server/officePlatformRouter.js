@@ -405,6 +405,8 @@ export function createOfficePlatformRouter(options = {}) {
     400,
     Math.min(30_000, Number(options.workerChatWaitMs ?? env.DEV_HQ_WORKER_CHAT_WAIT_MS ?? 22_000) || 22_000)
   );
+  /** How often an open stream with private rooms checks that its reader may still see them. */
+  const privateRecheckMs = Number(options.privateRecheckMs) || 60_000;
   const tenantTokens = parseTenantTokensMap(options.tenantTokens ?? env.OFFICE_PLATFORM_TENANT_TOKENS ?? '');
   const githubWebhookSecret = options.githubWebhookSecret ?? env.GITHUB_WEBHOOK_SECRET ?? '';
   const cloudflareWebhookSecret = options.cloudflareWebhookSecret ?? env.CLOUDFLARE_WEBHOOK_SECRET ?? '';
@@ -482,20 +484,26 @@ export function createOfficePlatformRouter(options = {}) {
     await schemaReadyPromise;
   }
 
-  /** @type {Set<string>} */
-  const inFlightApprovalClaims = new Set();
+  /** Approval id -> the ownership value of the claim this instance holds. @type {Map<string, string>} */
+  const inFlightApprovalClaims = new Map();
 
   /** 'deciding' 표시는 외부 실행이 없으므로, 처리 도중 서버가 꺼져 2분 넘게 남은 것은 다시 잡을 수 있습니다. */
   const STALE_DECISION_CLAIM_MS = 2 * 60 * 1000;
+  /** An 'executing' claim this old belongs to a stopped server. Its outcome is unknown, so it is never run again. */
+  const STALE_EXECUTION_CLAIM_MS = 10 * 60 * 1000;
 
   /**
+   * Returns the ownership value of the claim, or null when someone else holds it.
    * @param {string} tenantId
    * @param {string} approvalId
    * @param {'executing' | 'deciding'} [claimStatus]
+   * @param {{ closesUnknownExecution?: boolean }} [options] A rejection may close an approval whose execution was cut off.
    */
-  async function acquireApprovalExecutionClaim(tenantId, approvalId, claimStatus = 'executing') {
-    if (inFlightApprovalClaims.has(approvalId)) return false;
-    inFlightApprovalClaims.add(approvalId);
+  async function acquireApprovalExecutionClaim(tenantId, approvalId, claimStatus = 'executing', { closesUnknownExecution = false } = {}) {
+    if (inFlightApprovalClaims.has(approvalId)) return null;
+    // Starts with the time, so that ages still compare as text.
+    const owner = `${new Date().toISOString()}#${crypto.randomUUID()}`;
+    inFlightApprovalClaims.set(approvalId, owner);
     if (db && typeof db.prepare === 'function') {
       try {
         await ensureDbSchema();
@@ -504,23 +512,23 @@ export function createOfficePlatformRouter(options = {}) {
             `INSERT OR IGNORE INTO office_platform_approval_claims (approval_id, tenant_id, status, claimed_at)
              VALUES (?, ?, ?, ?)`
           )
-          .run(approvalId, tenantId, claimStatus, new Date().toISOString());
+          .run(approvalId, tenantId, claimStatus, owner);
         if (Number(res?.changes || 0) !== 1) {
           // 'executing'은 외부에서 이미 실행됐을 수 있어 자동으로 다시 잡지 않습니다.
-          const retaken = await db
-            .prepare(
-              `UPDATE office_platform_approval_claims SET status = ?, claimed_at = ?
-               WHERE approval_id = ? AND status = 'deciding' AND claimed_at < ?`
-            )
-            .run(
-              claimStatus,
-              new Date().toISOString(),
-              approvalId,
-              new Date(Date.now() - STALE_DECISION_CLAIM_MS).toISOString()
-            );
+          const retake = (heldStatus, ageMs) =>
+            db
+              .prepare(
+                `UPDATE office_platform_approval_claims SET status = ?, claimed_at = ?
+                 WHERE approval_id = ? AND status = ? AND claimed_at < ?`
+              )
+              .run(claimStatus, owner, approvalId, heldStatus, new Date(Date.now() - ageMs).toISOString());
+          let retaken = await retake('deciding', STALE_DECISION_CLAIM_MS);
+          if (Number(retaken?.changes || 0) !== 1 && closesUnknownExecution) {
+            retaken = await retake('executing', STALE_EXECUTION_CLAIM_MS);
+          }
           if (Number(retaken?.changes || 0) !== 1) {
             inFlightApprovalClaims.delete(approvalId);
-            return false;
+            return null;
           }
         }
       } catch (err) {
@@ -528,25 +536,35 @@ export function createOfficePlatformRouter(options = {}) {
         throw err;
       }
     }
-    return true;
+    return owner;
   }
 
-  async function finalizeApprovalExecutionClaim(approvalId, succeeded) {
+  /** Settles or releases a claim, but only while `owner` still holds it. */
+  async function finalizeApprovalExecutionClaim(approvalId, succeeded, owner) {
     try {
       if (db && typeof db.prepare === 'function') {
         await ensureDbSchema();
         if (succeeded) {
           const result = await db
-            .prepare(`UPDATE office_platform_approval_claims SET status = 'executed' WHERE approval_id = ?`)
-            .run(approvalId);
+            .prepare(`UPDATE office_platform_approval_claims SET status = 'executed' WHERE approval_id = ? AND claimed_at = ?`)
+            .run(approvalId, owner);
           if (Number(result?.changes) !== 1) throw new Error('APPROVAL_CLAIM_NOT_SAVED');
         } else {
-          await db.prepare('DELETE FROM office_platform_approval_claims WHERE approval_id = ?').run(approvalId);
+          await db.prepare('DELETE FROM office_platform_approval_claims WHERE approval_id = ? AND claimed_at = ?').run(approvalId, owner);
         }
       }
     } finally {
-      inFlightApprovalClaims.delete(approvalId);
+      if (inFlightApprovalClaims.get(approvalId) === owner) inFlightApprovalClaims.delete(approvalId);
     }
+  }
+
+  /** True when an execution of this approval was cut off and nobody knows whether it went through. */
+  async function executionOutcomeUnknown(approvalId) {
+    if (inFlightApprovalClaims.has(approvalId) || !db || typeof db.prepare !== 'function') return false;
+    const row = await db
+      .prepare('SELECT status, claimed_at FROM office_platform_approval_claims WHERE approval_id = ?')
+      .get(approvalId);
+    return row?.status === 'executing' && String(row.claimed_at) < new Date(Date.now() - STALE_EXECUTION_CLAIM_MS).toISOString();
   }
 
   async function getStoredPackRecord(tenantId) {
@@ -750,9 +768,33 @@ export function createOfficePlatformRouter(options = {}) {
         map.set(id, item);
       }
     }
-    return [...map.values()]
+    return dropRepeatedRequests([...map.values()])
       .sort((a, b) => String(b?.createdAtIso || '').localeCompare(String(a?.createdAtIso || '')))
       .slice(0, 40);
+  }
+
+  /** Which outside item a request is about. Requests made by the worker used to carry `pr:N` without the repository. */
+  function requestKeyOf(approval) {
+    const old = /^pr:(\d+)$/.exec(String(approval?.externalKey || ''));
+    return old && approval.meta?.repo ? `gh-pr:${approval.meta.repo}#${old[1]}` : approval?.externalKey || null;
+  }
+
+  /** Two instances can ask for the same PR commit at once: a settled request wins, then the oldest one. */
+  function dropRepeatedRequests(approvals) {
+    const keyOf = (a) => (a.externalKey && a.meta?.headSha ? `${requestKeyOf(a)}@${a.meta.headSha}` : null);
+    const kept = new Map();
+    const isBetter = (a, b) => {
+      if ((a.status === 'pending') !== (b.status === 'pending')) return b.status === 'pending';
+      return `${a.createdAtIso}|${a.id}` < `${b.createdAtIso}|${b.id}`;
+    };
+    for (const a of approvals) {
+      const key = keyOf(a);
+      if (key && (!kept.has(key) || isBetter(a, kept.get(key)))) kept.set(key, a);
+    }
+    return approvals.filter((a) => {
+      const key = keyOf(a);
+      return !key || a.status !== 'pending' || kept.get(key) === a;
+    });
   }
 
   function mergeAinTalkMessages(localList, remoteList) {
@@ -871,6 +913,7 @@ export function createOfficePlatformRouter(options = {}) {
     return store;
   }
 
+  /** Resolves to false when the state or the command could not be saved. A decision throws instead. */
   async function persistTenant(tenantId, store, changedCommand = null, { decision = false } = {}) {
     const buildStateObj = (src) => ({
       events: (src.events || []).slice(0, 60),
@@ -889,7 +932,9 @@ export function createOfficePlatformRouter(options = {}) {
         await ensureDbSchema();
         // H5: Optimistic compare-and-swap with concurrent state merge so multi-instance Cloud Run never overwrites replies/approvals
         let persisted = false;
-        for (let attempt = 0; attempt < 3 && !persisted; attempt += 1) {
+        for (let attempt = 0; attempt < 6 && !persisted; attempt += 1) {
+          // Inside a decision's transaction a wait would only hold the lock longer.
+          if (attempt > 1 && !decision) await new Promise((resolve) => setTimeout(resolve, 10 * attempt + Math.random() * 20));
           const stamp = `${new Date().toISOString()}#${crypto.randomUUID().slice(0, 6)}`;
           const existing = await db
             .prepare('SELECT state_json, updated_at FROM office_platform_tenants WHERE tenant_id = ?')
@@ -935,11 +980,8 @@ export function createOfficePlatformRouter(options = {}) {
         }
         if (!persisted) {
           if (decision) throw new Error('APPROVAL_STATE_CONFLICT');
-          const fallbackStamp = `${new Date().toISOString()}#${crypto.randomUUID().slice(0, 6)}`;
-          await db
-            .prepare('UPDATE office_platform_tenants SET state_json = ?, updated_at = ? WHERE tenant_id = ?')
-            .run(JSON.stringify(buildStateObj(store)), fallbackStamp, tenantId);
-          store._dbUpdatedAt = fallbackStamp;
+          // Writing anyway would put this copy over a decision saved by another instance. The next save merges it.
+          console.warn(`[office-platform] ${tenantId}: state not saved after repeated conflicts`);
         }
 
         if (changedCommand) {
@@ -977,11 +1019,12 @@ export function createOfficePlatformRouter(options = {}) {
             if (decision && Number(inserted?.changes) !== 1) throw new Error('APPROVAL_COMMAND_NOT_SAVED');
           }
         }
+        return persisted || Boolean(changedCommand);
       } catch (err) {
         if (decision) throw err;
-        // non-fatal DB persistence warning
+        console.warn(`[office-platform] ${tenantId}: save failed: ${err instanceof Error ? err.message : String(err)}`);
+        return false;
       }
-      return;
     }
 
     if (dataDir) {
@@ -991,22 +1034,31 @@ export function createOfficePlatformRouter(options = {}) {
         fs.writeFileSync(file, JSON.stringify(buildStateObj(store)));
       } catch (err) {
         if (decision) throw err;
-        // non-fatal disk persistence warning
+        console.warn(`[office-platform] ${tenantId}: save failed: ${err instanceof Error ? err.message : String(err)}`);
+        return false;
       }
     }
+    return true;
   }
 
-  /** Writes only what a worker or agent reported on a command. False when there is no saved row to update. */
+  /**
+   * Saves what a worker or agent reported on a command. A finished command stays as it was reported first.
+   * 'saved', 'finished' (someone else already reported the end), 'no-row' (no database, or not saved there) or 'failed'.
+   */
   async function saveCommandProgress(cmd) {
-    if (!db || typeof db.prepare !== 'function') return false;
+    if (!db || typeof db.prepare !== 'function') return 'no-row';
     try {
       await ensureDbSchema();
       const res = await db
-        .prepare('UPDATE office_platform_commands SET status = ?, acked_at = ?, ack_result = ? WHERE id = ?')
+        .prepare(
+          `UPDATE office_platform_commands SET status = ?, acked_at = ?, ack_result = ?
+           WHERE id = ? AND status NOT IN ('completed', 'failed')`
+        )
         .run(cmd.status, cmd.ackedAtIso, cmd.ackResult, cmd.id);
-      return Number(res?.changes || 0) === 1;
+      if (Number(res?.changes || 0) === 1) return 'saved';
+      return (await db.prepare('SELECT id FROM office_platform_commands WHERE id = ?').get(cmd.id)) ? 'finished' : 'no-row';
     } catch {
-      return false;
+      return 'failed';
     }
   }
 
@@ -1420,8 +1472,11 @@ export function createOfficePlatformRouter(options = {}) {
     }, !approvalId);
     // Decisions publish only after the approval, command and claim commit together.
     if (approvalId) return cmd;
+    if (!(await persistTenant(tenantId, store, cmd))) {
+      store.commands = store.commands.filter((c) => c.id !== cmd.id);
+      return null;
+    }
     broadcastSse(store, 'command_update', cmd);
-    await persistTenant(tenantId, store, cmd);
     return cmd;
   }
 
@@ -1430,12 +1485,23 @@ export function createOfficePlatformRouter(options = {}) {
     const cmd = store.commands.find((c) => c.id === commandId);
     if (!cmd) return { error: 'Command not found', statusCode: 404 };
 
+    if (cmd.status === 'completed' || cmd.status === 'failed') return { command: cmd, event: null };
     const nextStatus = ['running', 'completed', 'failed'].includes(String(body.status || '').toLowerCase())
       ? String(body.status).toLowerCase()
       : 'completed';
-    cmd.status = nextStatus;
-    cmd.ackedAtIso = new Date().toISOString();
-    cmd.ackResult = sanitizeText(body.summary || body.result || `명령 ${nextStatus}`, 220);
+    const progress = {
+      status: nextStatus,
+      ackedAtIso: new Date().toISOString(),
+      ackResult: sanitizeText(body.summary || body.result || `명령 ${nextStatus}`, 220),
+    };
+    const saved = await saveCommandProgress({ ...cmd, ...progress });
+    if (saved === 'failed') return { error: 'COMMAND_PROGRESS_NOT_SAVED', statusCode: 503 };
+    if (saved === 'finished') {
+      // Another worker reported the end first: answer with that result and leave it as it is.
+      const latest = await getTenantStore(tenantId, { fresh: true });
+      return { command: latest.commands.find((c) => c.id === commandId) || cmd, event: null };
+    }
+    Object.assign(cmd, progress);
 
     const agentId = sanitizeText(body.agentId || cmd.agentId, 64);
     const externalUrl =
@@ -1477,7 +1543,7 @@ export function createOfficePlatformRouter(options = {}) {
     appendAudit(store, `ai-runtime:${agentId}`, `COMMAND_${nextStatus.toUpperCase()}`, `${cmd.id}: ${cmd.ackResult}`, isPrivate);
     broadcastSse(store, 'command_update', cmd);
     broadcastSse(store, 'office_event', ev);
-    await persistTenant(tenantId, store, (await saveCommandProgress(cmd)) ? null : cmd);
+    await persistTenant(tenantId, store, saved === 'saved' ? null : cmd);
     return { command: cmd, event: ev };
   }
 
@@ -1544,9 +1610,10 @@ export function createOfficePlatformRouter(options = {}) {
     const profile = brainRegistry.getProfiles(tenantId)[job.agentId];
     const agentName = profile?.nickname || resolveAgentMeta(packRec?.pack, job.agentId).name;
     const next = buildCommandAckFromJob(job, phase, { agentName, hostLabel });
-    cmd.status = next.status;
-    cmd.ackResult = sanitizeText(next.ackResult, 220);
-    cmd.ackedAtIso = new Date().toISOString();
+    const progress = { status: next.status, ackResult: sanitizeText(next.ackResult, 220), ackedAtIso: new Date().toISOString() };
+    const saved = await saveCommandProgress({ ...cmd, ...progress });
+    if (saved === 'failed' || saved === 'finished') return null;
+    Object.assign(cmd, progress);
     const pendingCount = store.commands.filter((c) => c.status === 'pending').length;
     updateIntegration(store, {
       id: 'antigravity',
@@ -1561,7 +1628,7 @@ export function createOfficePlatformRouter(options = {}) {
       ...(isPrivateOfficeItem(cmd) ? { externalUrl: null } : {}),
     });
     broadcastSse(store, 'command_update', cmd);
-    await persistTenant(tenantId, store, (await saveCommandProgress(cmd)) ? null : cmd);
+    await persistTenant(tenantId, store, saved === 'saved' ? null : cmd);
     return cmd;
   }
 
@@ -1779,6 +1846,21 @@ export function createOfficePlatformRouter(options = {}) {
 
     if (seesPrivate) privateStreams.add(res);
     store.subscribers.add(res);
+    // A page can stay open for days. When its sign-in or key no longer opens private rooms, the stream ends
+    // and the page opens a new one with what it may read now. A key sent for a ticket is not on this request,
+    // so such a stream ends after an hour and asks again.
+    const signedIn = seesPrivate && (await canSeePrivateItems(req, tenantId));
+    const openedAt = Date.now();
+    const recheck = !seesPrivate ? null : setInterval(async () => {
+      const keep = signedIn
+        ? await canSeePrivateItems(req, tenantId).catch(() => true)
+        : Date.now() - openedAt < 60 * 60 * 1000;
+      if (keep) return;
+      clearInterval(recheck);
+      privateStreams.delete(res);
+      store.subscribers.delete(res);
+      res.end();
+    }, privateRecheckMs);
     const heartbeat = setInterval(() => {
       try {
         res.write(`: heartbeat ${Date.now()}\n\n`);
@@ -1790,6 +1872,7 @@ export function createOfficePlatformRouter(options = {}) {
 
     req.on('close', () => {
       clearInterval(heartbeat);
+      clearInterval(recheck);
       store.subscribers.delete(res);
     });
   });
@@ -1864,7 +1947,10 @@ export function createOfficePlatformRouter(options = {}) {
         refuse('APPROVAL_ALREADY_DECIDED');
         return;
       }
-      if (!(await acquireApprovalExecutionClaim(tenantId, approvalId, 'deciding'))) {
+      const owner = await acquireApprovalExecutionClaim(tenantId, approvalId, 'deciding', {
+        closesUnknownExecution: kind === 'reject',
+      });
+      if (!owner) {
         refuse('APPROVAL_IN_PROGRESS');
         return;
       }
@@ -1897,13 +1983,13 @@ export function createOfficePlatformRouter(options = {}) {
         appendAudit(draft, 'human-owner', `APPROVAL_${item.status.toUpperCase()}`, `${item.title} (${item.id})`, isPrivate);
         const save = async () => {
           await persistTenant(tenantId, draft, queuedCommand, { decision: true });
-          await finalizeApprovalExecutionClaim(approvalId, true);
+          await finalizeApprovalExecutionClaim(approvalId, true, owner);
         };
         if (typeof db?.transaction === 'function') await db.transaction(save);
         else await save();
       } catch {
         // If even the release fails, the 'deciding' claim can be retaken after STALE_DECISION_CLAIM_MS.
-        await finalizeApprovalExecutionClaim(approvalId, false).catch(() => {});
+        await finalizeApprovalExecutionClaim(approvalId, false, owner).catch(() => {});
         res.status(503).json({
           ok: false,
           code: 'APPROVAL_SAVE_FAILED',
@@ -1917,7 +2003,8 @@ export function createOfficePlatformRouter(options = {}) {
       store._dbUpdatedAt = draft._dbUpdatedAt;
       store.events = mergeUniqueByKey(draft.events, store.events, (e) => e?.id, 60);
       store.approvals = mergeApprovalsPreferSettled(draft.approvals, store.approvals);
-      store.commands = mergeUniqueByKey(draft.commands, store.commands, (c) => c?.id, 40);
+      // Newest first: at the limit the oldest command drops out, not the one just queued.
+      store.commands = [queuedCommand, ...store.commands.filter((c) => c.id !== queuedCommand.id)].slice(0, 40);
       store.audit = mergeUniqueByKey(draft.audit, store.audit, (a) => a?.id, 120);
       store.ainTalkMessages = mergeAinTalkMessages(draft.ainTalkMessages, store.ainTalkMessages);
       store.activityLog = mergeUniqueByKey(draft.activityLog, store.activityLog, (a) => a?.id, 80);
@@ -1953,6 +2040,15 @@ export function createOfficePlatformRouter(options = {}) {
             : null,
         isPrivate: false,
       });
+      if (!queuedCommand) {
+        res.status(503).json({
+          ok: false,
+          code: 'COMMAND_NOT_SAVED',
+          error: '지시를 저장하지 못했어요. 잠시 뒤 다시 보내 주세요.',
+          errorEn: 'Could not save the command. Please send it again later.',
+        });
+        return;
+      }
       const ev = {
         id: `evt_${crypto.randomUUID().slice(0, 10)}`,
         tenantId,
@@ -2196,8 +2292,19 @@ export function createOfficePlatformRouter(options = {}) {
     }
 
     // Atomic cross-instance claim before async external execution to prevent concurrent double-execution
-    const claimedExec = await acquireApprovalExecutionClaim(tenantId, approvalId);
-    if (!claimedExec) {
+    const execOwner = await acquireApprovalExecutionClaim(tenantId, approvalId);
+    if (!execOwner) {
+      if (await executionOutcomeUnknown(approvalId)) {
+        res.status(409).json({
+          ok: false,
+          code: 'EXECUTION_OUTCOME_UNKNOWN',
+          error: '지난 실행이 중간에 끊겨 결과를 알 수 없어요. 원래 페이지에서 결과를 확인한 뒤 이 결재를 반려로 닫아 주세요.',
+          errorEn: 'The last run was cut off and its result is unknown. Check the original page, then close this request by rejecting it.',
+          manualUrl: item.externalUrl || null,
+          approval: item,
+        });
+        return;
+      }
       res.status(409).json({
         ok: false,
         code: 'EXECUTION_IN_PROGRESS',
@@ -2230,7 +2337,7 @@ export function createOfficePlatformRouter(options = {}) {
       item.executionStatus = 'failed';
       execResult = { ok: false, code: 'EXECUTION_UNEXPECTED_ERROR', error: String(err?.message || 'Execution failed') };
     } finally {
-      await finalizeApprovalExecutionClaim(approvalId, Boolean(execResult?.ok)).catch(() => {});
+      await finalizeApprovalExecutionClaim(approvalId, Boolean(execResult?.ok), execOwner).catch(() => {});
     }
 
     const nowIso = new Date().toISOString();
@@ -2261,8 +2368,15 @@ export function createOfficePlatformRouter(options = {}) {
       broadcastSse(store, 'approval_update', item);
       broadcastSse(store, 'office_event', ev);
       appendAudit(store, 'human-owner', `EXECUTE_${actionType.toUpperCase()}_OK`, item.decisionNote, isPrivate);
-      await persistTenant(tenantId, store);
-      res.json({ ok: true, approval: item, execution: execResult });
+      const saved = await persistTenant(tenantId, store);
+      res.json({
+        ok: true,
+        saved,
+        approval: item,
+        execution: saved
+          ? execResult
+          : { ...execResult, summary: `${execResult.summary || '실행 완료'} · 결재 기록은 저장하지 못해 목록에 다시 대기로 보일 수 있어요.` },
+      });
       return;
     }
 
@@ -2292,7 +2406,6 @@ export function createOfficePlatformRouter(options = {}) {
     if (!tenantId) return;
     if (!(await authorizeWrite(req, res, tenantId))) return;
 
-    const store = await getTenantStore(tenantId);
     const packRec = await getStoredPackRecord(tenantId);
     const reqRepo = typeof req.body?.githubRepo === 'string' ? req.body.githubRepo.trim() : '';
     const resolvedRepo =
@@ -2310,18 +2423,18 @@ export function createOfficePlatformRouter(options = {}) {
       includeCbt,
     });
 
-    const existingKeys = new Set(store.approvals.map((a) => a.externalKey).filter(Boolean));
+    // Read after the sources: another instance may have synced while they were being fetched.
+    const store = await getTenantStore(tenantId, { fresh: true });
+    const before = store.approvals.map((a) => ({ ...a }));
     const added = [];
+    const closed = [];
     for (const c of candidates) {
-      let outdated = null;
-      if (c.externalKey && existingKeys.has(c.externalKey)) {
+      const priors = c.externalKey ? store.approvals.filter((a) => requestKeyOf(a) === c.externalKey) : [];
+      if (priors.length > 0) {
         // A PR approval holds for one commit: when the head moved (or was never recorded), close it and ask again.
-        const prior = store.approvals.find((a) => a.externalKey === c.externalKey);
         const headSha = c.meta?.headSha;
-        const priorSha = prior?.meta?.headSha;
-        if (!headSha || !prior || prior.executionStatus === 'executed') continue;
-        if (priorSha ? priorSha === headSha : prior.status === 'rejected') continue;
-        outdated = prior;
+        if (!headSha || priors.some((a) => a.executionStatus === 'executed' || a.meta?.headSha === headSha)) continue;
+        if (priors.every((a) => !a.meta?.headSha && a.status === 'rejected')) continue;
       }
       const nowIso = new Date().toISOString();
       const item = {
@@ -2346,24 +2459,41 @@ export function createOfficePlatformRouter(options = {}) {
         isPrivate: true,
       };
       store.approvals.unshift(item);
-      existingKeys.add(c.externalKey);
       added.push(item);
-      broadcastSse(store, 'approval_update', item);
-      // The claim keeps a decision or merge already under way on the old approval untouched.
-      if (outdated?.status === 'pending' && (await acquireApprovalExecutionClaim(tenantId, outdated.id, 'deciding'))) {
-        outdated.status = 'rejected';
-        outdated.decidedAtIso = nowIso;
-        outdated.decisionNote =
+      for (const prior of priors) {
+        if (prior.status !== 'pending') continue;
+        // The claim keeps a decision or merge already under way on the old approval untouched.
+        const owner = await acquireApprovalExecutionClaim(tenantId, prior.id, 'deciding');
+        if (!owner) continue;
+        prior.status = 'rejected';
+        prior.decidedAtIso = nowIso;
+        prior.decisionNote =
           '검토한 커밋이 PR의 지금 커밋과 같은지 확인되지 않아 닫았습니다. 새 결재에서 다시 검토해 주세요. / Closed: the reviewed commit is not confirmed as the current PR head. Please review the new approval.';
-        await finalizeApprovalExecutionClaim(outdated.id, true).catch(() => {});
-        broadcastSse(store, 'approval_update', outdated);
+        closed.push({ prior, owner });
       }
     }
 
     if (store.approvals.length > 40) store.approvals.length = 40;
     if (added.length > 0) {
       appendAudit(store, 'live-sync', 'SYNC_APPROVALS', `실데이터 결재 항목 ${added.length}건 동기화 (${resolvedRepo || tenantId})`, true);
-      await persistTenant(tenantId, store);
+      const saved = await persistTenant(tenantId, store);
+      // Settle the claims only once the closing is saved: a stop in between leaves nothing pending behind a settled claim.
+      for (const { prior, owner } of closed) {
+        await finalizeApprovalExecutionClaim(prior.id, saved, owner).catch(() => {});
+      }
+      if (!saved) {
+        store.approvals = before;
+        res.status(503).json({
+          ok: false,
+          code: 'APPROVALS_NOT_SAVED',
+          error: '읽은 결재를 저장하지 못했어요. 잠시 뒤 다시 동기화해 주세요.',
+          errorEn: 'Could not save the approval requests. Please sync again later.',
+        });
+        return;
+      }
+      // Closed cards first, so that a full list does not drop a card that still waits.
+      for (const { prior } of closed) broadcastSse(store, 'approval_update', prior);
+      for (const item of added.filter((a) => store.approvals.includes(a))) broadcastSse(store, 'approval_update', item);
     }
 
     res.json({
@@ -2479,7 +2609,7 @@ export function createOfficePlatformRouter(options = {}) {
             content: [
               {
                 type: 'text',
-                text: JSON.stringify({ ok: true, tool: toolName, command: acked.command, eventId: acked.event.id }),
+                text: JSON.stringify({ ok: true, tool: toolName, command: acked.command, eventId: acked.event?.id ?? null }),
               },
             ],
           },
@@ -3064,7 +3194,15 @@ export function createOfficePlatformRouter(options = {}) {
     const actorMeta = resolveAgentMeta(packRec?.pack, targetAgentId);
 
     // The worker reports into a freshly loaded store, so the question must be saved before a job exists.
-    if (workerAllowed && isChairmanOperator) await persistTenant(tenantId, store);
+    if (workerAllowed && isChairmanOperator && !(await persistTenant(tenantId, store))) {
+      store.ainTalkMessages = store.ainTalkMessages.filter((m) => m !== chairmanMessage);
+      return {
+        ok: false,
+        status: 503,
+        code: 'MESSAGE_NOT_SAVED',
+        error: '메시지를 저장하지 못했어요. 잠시 뒤 다시 보내 주세요.',
+      };
+    }
 
     // Track A: Real Dev / Push pipeline via Subscription OAuth Worker (Chairman-only)
     if (intent.kind === 'dev' && workerAllowed && isChairmanOperator) {
@@ -3635,7 +3773,9 @@ export function createOfficePlatformRouter(options = {}) {
       getTenantStore(tenantId, { fresh: true }),
     ]);
     // Open PRs are already on the board from GitHub itself; the inbox keeps its own copies after a merge.
-    const pending = store.approvals.filter((a) => a.status === 'pending' && !String(a.externalKey || '').startsWith('gh-pr:'));
+    const pending = store.approvals.filter(
+      (a) => a.status === 'pending' && !(a.sourceApp === 'github' && String(a.externalKey || '').startsWith('gh-pr:'))
+    );
     res.json({
       ok: true,
       generatedAtIso: new Date().toISOString(),
@@ -3918,7 +4058,7 @@ export function createOfficePlatformRouter(options = {}) {
         agentId: replyAgentId,
         sourceApp: 'oauth-worker',
         actionType: reqApr.actionType === 'github_merge' ? 'github_merge' : 'standard',
-        externalKey: reqApr.pullNumber ? `pr:${Number(reqApr.pullNumber)}` : null,
+        externalKey: reqApr.pullNumber ? `gh-pr:${pinnedRepo}#${Number(reqApr.pullNumber)}` : null,
         meta: {
           repo: pinnedRepo,
           pullNumber: Number(reqApr.pullNumber || 0) || undefined,

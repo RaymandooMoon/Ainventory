@@ -16,6 +16,8 @@ const event = { preventDefault() {} } as React.FormEvent;
 
 function setup(t: TestContext, direct: boolean, draft = 'draft', locale = 'ko') {
   const state = { draft, commands: [{ id: 'current' }], sending: false, notice: null as Notice | null, effects: 0 };
+  const refresh = t.mock.fn();
+  const probe = t.mock.fn(() => { state.effects++; });
   const gen = { current: 0 };
   const timers: Array<() => void> = [];
   Object.assign(globalThis, { window: { setTimeout: (fn: () => void) => timers.push(fn) } });
@@ -34,12 +36,12 @@ function setup(t: TestContext, direct: boolean, draft = 'draft', locale = 'ko') 
     },
     setCommandSending: (value: boolean) => { state.sending = value; },
     setCommandFeedback: notify, setGlobalCommandNotice: notify,
-    setLatestHeadline: effect, handleRunLiveProbe: effect,
+    setLatestHeadline: effect, handleRunLiveProbe: probe, rehydrateStateRef: { current: refresh },
     ctrlRef: { current: { triggerRelayBriefing: effect, handlePlatformBridgeEvent: effect } },
   } as unknown as State);
   const submit = () => direct ? actions.handleSendDirectCommand(event) : actions.handleSendGlobalSlashCommand(event);
   const quick = () => direct ? actions.sendDirectiveText(draft) : actions.handleSendGlobalSlashCommand(undefined, '/status');
-  return { state, gen, fetch, submit, quick, timers };
+  return { state, gen, fetch, submit, quick, timers, refresh, probe };
 }
 
 for (const direct of [true, false]) {
@@ -66,22 +68,26 @@ for (const direct of [true, false]) {
     });
   }
 
-  test(`${kind} refused or unreachable orders are shown as not sent and move nothing`, async t => {
+  test(`${kind} refused or unreachable orders report the outcome and move nothing`, async t => {
+    const unreachable = async () => { throw new Error('unreachable'); };
     const failures = [
-      async () => { throw new Error('unreachable'); },
+      unreachable,
       async () => new Response(null, { status: 401 }),
       async () => Response.json({ ok: false }),
     ];
     for (const [locale, notSent, kept] of [['ko', '보내지 못했어요.', ' 적은 내용은 그대로 있어요.'], ['en', 'Not sent.', ' Your text is still here.']]) {
       for (const failure of failures) {
-        const { state, fetch, submit, quick } = setup(t, direct, 'draft', locale);
+        const { state, fetch, submit, quick, refresh } = setup(t, direct, 'draft', locale);
+        const unknown = locale === 'en' ? 'Could not confirm it was sent. Please check the list.' : '보냈는지 확인하지 못했어요. 목록을 확인해 주세요.';
         fetch.mock.mockImplementation(failure);
         await submit();
-        assert.deepEqual(state.notice, { failed: true, text: notSent + kept });
+        assert.deepEqual(state.notice, { failed: true, text: failure === unreachable ? unknown : notSent + kept });
         assert.equal(state.effects, 0);
         assert.equal(state.draft, 'draft');
         await quick();
-        assert.deepEqual(state.notice, { failed: true, text: notSent });
+        assert.deepEqual(state.notice, { failed: true, text: failure === unreachable ? unknown : notSent });
+        assert.equal(refresh.mock.callCount(), failure === unreachable ? 2 : 0);
+        assert.equal(state.effects, 0);
         assert.deepEqual(state.commands, [{ id: 'current' }]);
       }
     }
@@ -123,3 +129,71 @@ for (const direct of [true, false]) {
     assert.equal(state.draft, draft);
   });
 }
+
+test('status probes only after acceptance in the same tenant', async t => {
+  const { quick, fetch, probe, gen } = setup(t, false);
+  fetch.mock.mockImplementationOnce(async () => new Response(null, { status: 403 }));
+  await quick();
+  fetch.mock.mockImplementationOnce(async () => Response.json({ ok: false }));
+  await quick();
+  const accepted = quick();
+  const beforeAcceptance = probe.mock.callCount();
+  await accepted;
+  assert.equal(beforeAcceptance, 0);
+  assert.equal(probe.mock.callCount(), 1);
+  const late = quick();
+  gen.current++;
+  await late;
+  assert.equal(probe.mock.callCount(), 1);
+});
+
+test('direct command reports the returned dispatch mode in both languages', async t => {
+  for (const [locale, worker, queued] of [
+    ['ko', '연결된 작업자에게 전달했어요.', '대기열에 넣었어요.'],
+    ['en', 'Sent to the connected worker.', 'Added to the queue.'],
+  ]) {
+    const { state, fetch, submit } = setup(t, true, 'draft', locale);
+    for (const dispatchMode of ['oauth-worker', 'mcp-pull', undefined]) {
+      fetch.mock.mockImplementation(async () => Response.json({ command: { id: 'sent', dispatchMode } }));
+      await submit();
+      assert.equal(state.notice?.text, dispatchMode === 'oauth-worker' ? worker : queued);
+    }
+  }
+});
+
+test('a timeout keeps the direct draft and checks the list once', async t => {
+  const { fetch, state, refresh, submit } = setup(t, true);
+  fetch.mock.mockImplementation(async () => { throw new DOMException('timeout', 'TimeoutError'); });
+  await submit();
+  assert.equal(state.notice?.text, '보냈는지 확인하지 못했어요. 목록을 확인해 주세요.');
+  assert.equal(state.draft, 'draft');
+  assert.equal(refresh.mock.callCount(), 1);
+});
+
+test('quick prefixes replace only an initial command word and preserve the subject', async () => {
+  const { prefixSlashCommand } = await import('../../src/dev-hq/exec-slice/slashCommandParser.ts');
+  for (const prefix of ['/goal', '/meeting', '/deploy']) {
+    assert.equal(prefixSlashCommand('', prefix), prefix + ' ');
+    assert.equal(prefixSlashCommand('작성 중 ', prefix), prefix + ' 작성 중 ');
+    assert.equal(prefixSlashCommand(' /MEETING 작성 중', prefix), prefix + ' 작성 중');
+    assert.equal(prefixSlashCommand('/deploy', prefix), prefix + ' ');
+    assert.equal(prefixSlashCommand('/goalkeeper', prefix), prefix + ' /goalkeeper');
+    assert.equal(prefixSlashCommand('/goal check /deploy', prefix), prefix + ' check /deploy');
+  }
+});
+
+test('AinTalk keeps reused IDs distinct in the room and all-hands, merging only repeats', async () => {
+  const talk = await import('../../src/dev-hq/ainTalkTypes.ts');
+  const first = { id: 7, roomId: 'product', senderId: 'a', createdAtMs: 1, createdAt: 't1', bodyEn: 'one' } as const;
+  const messages = [first, { ...first, senderId: 'b' }, { ...first, createdAt: 't2' },
+    { ...first, createdAt: undefined }, { ...first, createdAt: undefined, createdAtMs: 2 }, first] as unknown as import('../../src/dev-hq/ainTalkTypes.ts').AinTalkServerMessage[];
+  const rooms = talk.buildAinTalkMessagesByRoom({ serverMessages: messages, simDialogues: [], chairmanAuthenticated: false, locale: 'en' });
+  for (const room of [rooms.product, rooms['all-hands']]) {
+    const shown = room.filter(m => m.bodyEn === 'one');
+    assert.equal(shown.length, 5);
+    assert.equal(new Set(shown.map(m => m.key)).size, 5);
+  }
+  const merged = talk.mergeAinTalkMessages(messages, [{ ...messages[0], bodyEn: 'updated' }]);
+  assert.equal(merged.length, 5);
+  assert.equal(merged[0].bodyEn, 'updated');
+});

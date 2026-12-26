@@ -279,6 +279,15 @@ export async function executeApprovedAction({
           manualUrl: `https://github.com/${repo}/pull/${pullNumber}`,
         };
       }
+      if (json?.merged !== true) {
+        return {
+          ok: false,
+          code: 'GITHUB_MERGE_NOT_CONFIRMED',
+          error: 'GitHub가 머지를 마쳤다고 답하지 않았습니다. PR 페이지에서 결과를 확인해 주세요.',
+          errorEn: 'GitHub did not confirm the merge. Please check the result on the PR page.',
+          manualUrl: `https://github.com/${repo}/pull/${pullNumber}`,
+        };
+      }
       return {
         ok: true,
         actionType: 'github_merge',

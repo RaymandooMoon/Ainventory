@@ -3,7 +3,7 @@ import './execSuiteSlice.css';
 import { ApprovalCommandInboxDrawer } from './ApprovalCommandInboxDrawer.tsx';
 import { OfficeIntegrationsDrawer } from './OfficeIntegrationsDrawer.tsx';
 import { SaasOnboardingShareDrawer } from './SaasOnboardingShareDrawer.tsx';
-import { SLASH_COMMAND_SUGGESTIONS } from './slashCommandParser.ts';
+import { prefixSlashCommand, SLASH_COMMAND_SUGGESTIONS } from './slashCommandParser.ts';
 import { LiveProjectMonitorDrawer } from './LiveProjectMonitorDrawer.tsx';
 import { SourceMark } from './SourcedCount.tsx';
 import {
@@ -211,7 +211,7 @@ export function renderBottomDock(
                     if (item.command === '/status') {
                       void handleSendGlobalSlashCommand(undefined, '/status');
                     } else {
-                      setGlobalCommandInput(item.template);
+                      setGlobalCommandInput(current => prefixSlashCommand(current, item.command));
                     }
                   }}
                   style={{

@@ -19,7 +19,7 @@ export function applyApprovalUpdate(prev: PendingApprovalItem[], item: PendingAp
 
 export const COMMAND_LIMIT = 240;
 
-/** An order the server refused or never answered. The box keeps its text; a shortcut has none. */
+/** An order the server refused. The box keeps its text; a shortcut has none. */
 function notSentNotice(locale: string, fromInput: boolean): CommandNotice {
   const text = locale === 'en'
     ? `Not sent.${fromInput ? ' Your text is still here.' : ''}`
@@ -56,11 +56,21 @@ export function createSliceCommandActions(
     handleRunLiveProbe,
     selectedLive,
   } = s;
+  const unconfirmedNotice = (): CommandNotice => {
+    rehydrateStateRef.current?.();
+    return {
+      failed: true,
+      text: s.locale === 'en'
+        ? 'Could not confirm it was sent. Please check the list.'
+        : '보냈는지 확인하지 못했어요. 목록을 확인해 주세요.',
+    };
+  };
   const sendDirectiveText = async (rawNote: string, fromInput = false) => {
     const note = rawNote.trim();
     if (!note || !selectedLive || commandSending || rawNote.length > COMMAND_LIMIT) return;
     const gen = tenantGenerationRef.current;
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
+    let answered = false;
     setCommandSending(true);
     setCommandFeedback(null);
     try {
@@ -74,16 +84,22 @@ export function createSliceCommandActions(
           note,
         }),
       });
+      answered = true;
       if (!res.ok) throw new Error('offline');
       const { ok, command } = (await res.json()) as { ok?: boolean; command?: QueuedCommandItem };
       if (gen !== tenantGenerationRef.current) return;
       if (ok === false || !command?.id) throw new Error('Command not accepted');
       setCommands((prev) => [command, ...prev.filter((c) => c.id !== command.id)].slice(0, 20));
       if (fromInput) setCommandInput((current) => current === rawNote ? '' : current);
-      setCommandFeedback({ text: 'Pull 큐 적재 + Gemini 1차 브리핑 생성 중...' });
+      const en = s.locale === 'en';
+      setCommandFeedback({
+        text: command.dispatchMode === 'oauth-worker'
+          ? (en ? 'Sent to the connected worker.' : '연결된 작업자에게 전달했어요.')
+          : (en ? 'Added to the queue.' : '대기열에 넣었어요.'),
+      });
     } catch {
       if (gen !== tenantGenerationRef.current) return;
-      setCommandFeedback(notSentNotice(s.locale, fromInput));
+      setCommandFeedback(answered ? notSentNotice(s.locale, fromInput) : unconfirmedNotice());
     } finally {
       if (gen === tenantGenerationRef.current) {
         setCommandSending(false);
@@ -109,12 +125,9 @@ export function createSliceCommandActions(
 
     const parsed = parseExecSlashCommand(raw, selectedLive?.id || 'exec-ceo');
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
+    let answered = false;
     setCommandSending(true);
     setGlobalCommandNotice(null);
-
-    if (parsed.kind === 'status') {
-      void handleRunLiveProbe();
-    }
 
     try {
       const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/commands`, {
@@ -127,11 +140,13 @@ export function createSliceCommandActions(
           note: raw,
         }),
       });
+      answered = true;
       if (!res.ok) throw new Error('offline');
       const { ok, command } = (await res.json()) as { ok?: boolean; command?: QueuedCommandItem };
       if (gen !== tenantGenerationRef.current) return;
       if (ok === false || !command?.id) throw new Error('Command not accepted');
       setCommands((prev) => [command, ...prev.filter((c) => c.id !== command.id)].slice(0, 20));
+      if (parsed.kind === 'status') void handleRunLiveProbe();
       setLatestHeadline(parsed.relayHeadline);
       if (parsed.triggersBoardroom && parsed.kind === 'meeting') {
         ctrlRef.current?.triggerAppEvent('boardroom-council');
@@ -148,7 +163,7 @@ export function createSliceCommandActions(
       });
     } catch {
       if (gen !== tenantGenerationRef.current) return;
-      setGlobalCommandNotice(notSentNotice(s.locale, explicitText === undefined));
+      setGlobalCommandNotice(answered ? notSentNotice(s.locale, explicitText === undefined) : unconfirmedNotice());
     } finally {
       if (gen === tenantGenerationRef.current) {
         setCommandSending(false);

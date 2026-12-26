@@ -27,6 +27,7 @@ import {
   buildAinTalkMessagesByRoom,
   countUnreadMessages,
   formatUnreadBadge,
+  mergeAinTalkMessages,
   readInitialLastReadMap,
   type AinTalkRoomId,
   type AinTalkRoomMeta,
@@ -301,16 +302,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
           if (outcome.message) appended.push(outcome.message);
           if (outcome.reply) appended.push(outcome.reply);
           if (appended.length > 0) {
-            setServerMessages((prev) => {
-              const byId = new Map<number, AinTalkServerMessage>();
-              for (const item of prev) {
-                byId.set(item.id, item);
-              }
-              for (const item of appended) {
-                byId.set(item.id, item);
-              }
-              return Array.from(byId.values());
-            });
+            setServerMessages((prev) => mergeAinTalkMessages(prev, appended));
           }
           onChairmanMessageSent?.(activeRoomId, cleanText || `[첨부] ${activeAttachment?.name || ''}`);
         }

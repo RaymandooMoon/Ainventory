@@ -18,7 +18,7 @@ async function startOffice(extra: Record<string, unknown> = {}) {
   const calls: Array<{ url: string; method: string; body: string }> = [];
   const fetchImpl = (async (url: string, init?: RequestInit) => {
     calls.push({ url: String(url), method: String(init?.method || 'GET'), body: String(init?.body || '') });
-    if (String(url).includes('/merge')) return new Response(JSON.stringify({ sha: 'd'.repeat(40) }), { status: 200 });
+    if (String(url).includes('/merge')) return new Response(JSON.stringify({ merged: true, sha: 'd'.repeat(40) }), { status: 200 });
     return new Response('', { status: 204 });
   }) as typeof fetch;
   const app = express();
@@ -125,7 +125,7 @@ function githubWithOnePr(head: { sha?: string }) {
       const { sha } = JSON.parse(String(init?.body)) as { sha?: string };
       if (sha !== undefined && sha !== head.sha) return new Response(JSON.stringify({ message: 'Head branch was modified.' }), { status: 409 });
       mergedShas.push(head.sha);
-      return new Response(JSON.stringify({ sha: 'd'.repeat(40) }), { status: 200 });
+      return new Response(JSON.stringify({ merged: true, sha: 'd'.repeat(40) }), { status: 200 });
     }
     return new Response(JSON.stringify([{ number: 7, title: 'Fix', head: { ref: 'fix', sha: head.sha }, base: { ref: 'main' } }]), { status: 200 });
   }) as typeof fetch;
