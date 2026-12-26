@@ -1019,6 +1019,11 @@ export async function collectLiveApprovalCandidates({
 } = {}) {
   /** @type {Array<Record<string, any>>} */
   const candidates = [];
+  // A null count means the source could not be read. Sources this company does not have are omitted.
+  /** @type {{github?: number | null, cbt?: number | null}} */
+  const sources = {};
+  if (githubRepo) sources.github = null;
+  if (includeCbt) sources.cbt = null;
 
   const isTestEnv = env.NODE_ENV === 'test' || Boolean(env.VITEST) || env.OFFICE_PLATFORM_DISABLE_LIVE_PROBE === '1';
   const activeFetch = fetchImpl || (!isTestEnv ? fetch : null);
@@ -1058,16 +1063,18 @@ export async function collectLiveApprovalCandidates({
               },
             });
           }
+          sources.github = candidates.length;
         }
       }
     } catch {
-      // non-fatal GitHub PR sync failure
+      // Keep the unread count and continue with feedback.
     } finally {
       clearTimeout(timer);
     }
   }
 
   if (includeCbt && db && typeof db.prepare === 'function') {
+    const before = candidates.length;
     try {
       const rows = await db
         .prepare(
@@ -1099,11 +1106,12 @@ export async function collectLiveApprovalCandidates({
             },
           });
         }
+        sources.cbt = candidates.length - before;
       }
     } catch {
       // CBT table may not exist in isolated test databases
     }
   }
 
-  return candidates;
+  return { candidates, sources };
 }
