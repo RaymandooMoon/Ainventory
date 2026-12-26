@@ -1,3 +1,4 @@
+import type { SnowmanStills } from './snowmanStills.ts';
 export type SnowLevel = 0 | 1 | 2 | 3;
 export type SnowTheme = 'light' | 'dark';
 export type SnowCapKind = 'pill' | 'circle' | 'logo' | 'dock';
@@ -20,6 +21,8 @@ export interface SnowSceneOptions {
   theme: SnowTheme;
   level: SnowLevel;
   showFlakes: boolean;
+  /** Pictures of the snowman for the 2D renderer; without them it draws none. */
+  stills?: SnowmanStills | null;
   onFirstFrame?: () => void;
 }
 

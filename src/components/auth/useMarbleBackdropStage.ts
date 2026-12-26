@@ -111,6 +111,8 @@ export interface UseMarbleBackdropStageOptions {
   readonly listenDocumentScroll?: boolean;
   /** Optional website-only bottom floor rail selector for physical marble containment. */
   readonly floorRailSelector?: string;
+  /** Text the marble rests clear of until someone moves it. */
+  readonly restBelowSelector?: string;
   /** Optional single-canvas Pass 4 3D stage overlay callbacks (website-only; unused on Login). */
   readonly onOverlayRender?: (ctx: LoginThreeOverlayRenderContext) => boolean;
   readonly onOverlayResize?: (
@@ -144,6 +146,8 @@ export interface UseMarbleBackdropStageResult {
   readonly webglBootReason: string | null;
 }
 
+/** Clear space between the resting marble and the text above it. */
+const REST_GAP_PX = 32;
 const WEBGL_SAFE_MODE_SESSION_KEY = 'ainvtry_webgl_safe_mode';
 
 function readInitialWebglSafeMode(): boolean {
@@ -209,6 +213,7 @@ export function useMarbleBackdropStage(
     cooldownResetKey,
     cooldownResetMs = 680,
     floorRailSelector,
+    restBelowSelector,
     externalMarbleHidden,
     disableHeroMarbleInput = false,
     marbleControlMode = 'free',
@@ -1011,6 +1016,7 @@ export function useMarbleBackdropStage(
 
     // Website-only bottom floor rail physical containment (never runs when floorRailSelector is unset)
     let observedFloorEl: HTMLElement | null = null;
+    let observedTextEl: HTMLElement | null = null;
     let resizeObserver: ResizeObserver | null = null;
 
     const syncFloorBounds = () => {
@@ -1038,7 +1044,23 @@ export function useMarbleBackdropStage(
         stageRect.height,
         floorRect.top
       );
-      controller.setPlayBounds?.({ bottomInsetWorld });
+      const restBelowEl = restBelowSelector
+        ? rootEl?.querySelector<HTMLElement>(restBelowSelector) ?? null
+        : null;
+      // The whole text block: fonts, a language switch or a wrapped line move its last line.
+      const textEl = restBelowEl?.parentElement?.parentElement ?? null;
+      if (resizeObserver && textEl !== observedTextEl) {
+        if (observedTextEl) resizeObserver.unobserve(observedTextEl);
+        if (textEl) resizeObserver.observe(textEl);
+        observedTextEl = textEl;
+      }
+      const restBelow = restBelowEl?.getBoundingClientRect();
+      controller.setPlayBounds?.({
+        bottomInsetWorld,
+        ...(restBelow?.height
+          ? { restTopWorld: 1 - (2 * (restBelow.bottom + REST_GAP_PX - stageRect.top)) / stageRect.height }
+          : {}),
+      });
     };
 
     let lastNormX = 0;
@@ -1716,7 +1738,7 @@ export function useMarbleBackdropStage(
       cleanupRuntime?.();
       cleanupRuntime = null;
     };
-  }, [floorRailSelector, safeMode, canvasKey]);
+  }, [floorRailSelector, restBelowSelector, safeMode, canvasKey]);
 
   return { stageRef, canvasRef, canvasKey, webglFallback, webglBootReason };
 }

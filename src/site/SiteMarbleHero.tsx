@@ -745,6 +745,7 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
     shouldDispatchClick: shouldSiteDispatchClick,
     getHitParams: getSiteHitParams,
     floorRailSelector: SITE_FLOOR_RAIL_SELECTOR,
+    restBelowSelector: '.site-hero-inception-label',
     externalMarbleHidden: hideMarbleForCleanCapture,
     disableHeroMarbleInput: activeStage !== 'hero' || hideMarbleForCleanCapture,
     marbleControlMode,
