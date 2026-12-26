@@ -223,7 +223,7 @@ describe('P0 #2 — server/start.js GCS Upload Serving Contract (Raw Binary Buff
       CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT, default_closet TEXT);
       CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id INTEGER, expires_at TEXT);
       CREATE TABLE garments (id INTEGER PRIMARY KEY AUTOINCREMENT, closet_owner TEXT, image_url TEXT, back_image_url TEXT, original_front_url TEXT);
-      CREATE TABLE shopping_checks (id INTEGER PRIMARY KEY AUTOINCREMENT, closet_owner TEXT, image_url TEXT);
+      CREATE TABLE shopping_checks (id INTEGER PRIMARY KEY AUTOINCREMENT, closet_owner TEXT, image_url TEXT, picture_released INTEGER NOT NULL DEFAULT 0);
     `);
 
     const futureIso = new Date(Date.now() + 3600_000).toISOString();

@@ -470,6 +470,9 @@ export function mountClosetRoutes(router, deps) {
             purchaseDate: resolvedPurchaseDate,
             purchaseStore: resolvedPurchaseStore,
             ownershipProof,
+            storedPhotoUrls: [ownershipProof?.originalFrontUrl, ownershipProof?.receiptUrl].filter(
+              (url) => url && !newlyUploadedUrls.includes(url)
+            ),
           }
         );
       } catch (err) {
