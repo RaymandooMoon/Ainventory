@@ -325,8 +325,9 @@ void main(){
 const root=document.documentElement,list=document.querySelector('#invtry .st3');if(!list||!invLive())return;
 const colW0=list.getBoundingClientRect().width;if(colW0>0&&colW0<420){root.classList.remove('invb');return}
 const items=[...list.children],cv=document.createElement('canvas');cv.setAttribute('aria-hidden','true');
-const gl=cv.getContext('webgl2',{alpha:true,premultipliedAlpha:true,antialias:false,powerPreference:'low-power'});if(!gl)return;
-let P;try{P=invProgram(gl,FS)}catch(e){console.warn('inv-b',e);return}
+const gl=cv.getContext('webgl2',{alpha:true,premultipliedAlpha:true,antialias:false,powerPreference:'low-power'});if(!gl){root.classList.remove('invb');return}
+const free=()=>gl.getExtension('WEBGL_lose_context')?.loseContext();
+let P;try{P=invProgram(gl,FS)}catch{free();root.classList.remove('invb');return}
 const U=n=>gl.getUniformLocation(P,n),HCSS=320;                 /* scene height in css px; leaves clean space below the line above */
 Object.assign(cv.style,{position:'absolute',pointerEvents:'none',left:'-24px',bottom:'100%',height:HCSS+'px',width:'calc(100% + 48px)',marginBottom:'8px'});
 list.style.position='relative';list.append(cv);list.classList.add('rail3d');
@@ -364,7 +365,7 @@ const mo=new MutationObserver(kick);mo.observe(root,{attributes:true,attributeFi
 const onMq=e=>{if(e.matches)stop()};
 const stop=()=>{if(dead)return;dead=true;if(raf){cancelAnimationFrame(raf);raf=0}io.disconnect();mo.disconnect();
  removeEventListener('scroll',kick);removeEventListener('resize',onResize);mq.removeEventListener('change',onMq);
- list.classList.remove('rail3d');items.forEach(li=>li.classList.remove('on'));cv.remove();root.classList.remove('invb')};
+ list.classList.remove('rail3d');items.forEach(li=>li.classList.remove('on'));cv.remove();free();root.classList.remove('invb')};
 addEventListener('scroll',kick,{passive:true});addEventListener('resize',onResize);
 cv.addEventListener('webglcontextlost',stop);mq.addEventListener('change',onMq);
 window.__invB={stop,set(x){forced=x;uc=x;sw=swv=0;size();draw()},info:()=>({K,w:cv.width,h:cv.height,u,uc})};

@@ -60,7 +60,8 @@ const root=document.documentElement,box=document.querySelector('#invtry .shots')
 const figs=[...box.querySelectorAll('figure')];if(figs.length!==2)return;
 const cv=document.createElement('canvas');cv.setAttribute('aria-hidden','true');
 const gl=cv.getContext('webgl2',{alpha:true,premultipliedAlpha:true,antialias:false,powerPreference:'low-power'});if(!gl)return;
-let P;try{P=invProgram(gl,FS)}catch{return}
+const free=()=>gl.getExtension('WEBGL_lose_context')?.loseContext();
+let P;try{P=invProgram(gl,FS)}catch{free();return}
 const U=n=>gl.getUniformLocation(P,n),PAD=56;                 /* css px the canvas reaches past the pictures, room for the turn */
 Object.assign(cv.style,{position:'absolute',pointerEvents:'none',zIndex:1,left:-PAD+'px',top:-PAD+'px'});
 box.style.position='relative';box.append(cv);
@@ -86,19 +87,20 @@ const rot=(y,x)=>{const cy=Math.cos(y),sy=Math.sin(y),cx=Math.cos(x),sx=Math.sin
 const draw=()=>{if(!ready||!geo||dead)return;gl.viewport(0,0,cv.width,cv.height);gl.useProgram(P);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
  gl.uniform2fv(U('C'),geo.c.flat());gl.uniform2f(U('RES'),cv.width,cv.height);gl.uniform1f(U('SC'),geo.sc);gl.uniform1f(U('PD'),PAD*K);gl.uniform1f(U('DK'),root.dataset.theme==='light'?0:1);
  gl.uniformMatrix3fv(U('R'),false,[...rot(...cur[0]),...rot(...cur[1])]);gl.uniform1i(U('S0'),0);gl.uniform1i(U('S1'),1);gl.drawArrays(gl.TRIANGLES,0,3);
- if(!box.classList.contains('on3d'))box.classList.add('on3d')};
+ if(!box.classList.contains('on3d')){cv.style.visibility='';box.classList.add('on3d')}};
 const frame=now=>{raf=0;if(!vis||dead)return;const dt=Math.min(.05,(now-last)/1e3||.016);last=now;aim();let move=0;
  for(let k=0;k<2;k++)for(let j=0;j<2;j++){const a=first?1:1-Math.exp(-dt/(k?.17:.11));const d=tgt[k][j]-cur[k][j];cur[k][j]+=d*a;move=Math.max(move,Math.abs(d))}
  first=false;draw();if(move>3e-4)raf=requestAnimationFrame(frame)};         /* settles, then no more frames */
 const kick=()=>{if(vis&&!raf&&!dead){last=performance.now();raf=requestAnimationFrame(frame)}};
-new IntersectionObserver(e=>{vis=e[0].isIntersecting;if(vis){first=true;size();kick()}},{rootMargin:'120px 0px'}).observe(box);
-addEventListener('scroll',kick,{passive:true});addEventListener('resize',()=>{size();kick()});
-addEventListener('pointermove',e=>{if(!vis||!geo||e.pointerType==='touch')return;const b=box.getBoundingClientRect();ptr[0]=Math.max(-1,Math.min(1,(e.clientX-b.left-b.width/2)/(b.width*.9)));ptr[1]=Math.max(-1,Math.min(1,(e.clientY-b.top-b.height/2)/(b.height*.9)));kick()},{passive:true});
-new MutationObserver(()=>{ready=false;load()}).observe(root,{attributes:true,attributeFilter:['data-theme','data-lang']});
-new ResizeObserver(()=>{size();kick()}).observe(box);
+const io=new IntersectionObserver(e=>{vis=e[0].isIntersecting;if(vis){first=true;size();kick()}},{rootMargin:'120px 0px'}),ac=new AbortController(),on={signal:ac.signal,passive:true};io.observe(box);
+addEventListener('scroll',kick,on);addEventListener('resize',()=>{size();kick()},on);
+addEventListener('pointermove',e=>{if(!vis||!geo||e.pointerType==='touch')return;const b=box.getBoundingClientRect();ptr[0]=Math.max(-1,Math.min(1,(e.clientX-b.left-b.width/2)/(b.width*.9)));ptr[1]=Math.max(-1,Math.min(1,(e.clientY-b.top-b.height/2)/(b.height*.9)));kick()},on);
+/* a new mode or language: the page's own pictures show until the new textures are drawn, and stay if one can't be read */
+const mo=new MutationObserver(()=>{ready=false;box.classList.remove('on3d');cv.style.visibility='hidden';load()});mo.observe(root,{attributes:true,attributeFilter:['data-theme','data-lang']});
+const ro=new ResizeObserver(()=>{size();kick()});ro.observe(box);
 document.fonts?.ready.then(()=>{if(!dead){size();kick()}});
-const stop=()=>{dead=true;if(raf){cancelAnimationFrame(raf);raf=0}box.classList.remove('on3d');cv.remove()};
-cv.addEventListener('webglcontextlost',stop);matchMedia('(prefers-reduced-motion:reduce)').addEventListener('change',e=>e.matches&&stop());
+const stop=()=>{if(dead)return;dead=true;if(raf){cancelAnimationFrame(raf);raf=0}ac.abort();io.disconnect();mo.disconnect();ro.disconnect();box.classList.remove('on3d');cv.remove();free()};
+cv.addEventListener('webglcontextlost',stop,on);matchMedia('(prefers-reduced-motion:reduce)').addEventListener('change',e=>e.matches&&stop(),on);
 window.__invA={draw,stop,set(y0,x0,y1,x1){cur[0]=[y0*D,x0*D];cur[1]=[y1*D,x1*D];vis=false;draw()},info:()=>({K,w:cv.width,h:cv.height,cur})};
 load();
 })();
