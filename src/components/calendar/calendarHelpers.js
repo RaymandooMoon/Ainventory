@@ -278,6 +278,8 @@ export function getCalendarMonthRangeByKey(monthKey) {
   return getVisibleCalendarRange(firstDay, 'month');
 }
 
+export const CALENDAR_RANGE_MAX_PAGES = 5;
+
 /**
  * @param {{
  *   browserOnly?: boolean,
@@ -303,7 +305,102 @@ export function shouldFetchOlderCalendarRange({
   if (!oldestDate || !isValidIsoCalendarDate(oldestDate)) return false;
   if (!rangeFrom || !isValidIsoCalendarDate(rangeFrom)) return false;
   if (loadedMonthKeys && loadedMonthKeys.has(monthKey)) return false;
-  return rangeFrom < oldestDate;
+  // The 120-row cut can split a single day, so include equality on the first visible day.
+  return rangeFrom <= oldestDate;
+}
+
+/**
+ * Fetches one calendar date range across at most `maxPages` pages, stepping `to`
+ * backward to each page's `oldestDate` while `truncated` stays true.
+ * @param {{
+ *   fetchPage: (params: { from: string, to: string }) => Promise<Record<string, any> | null | undefined>,
+ *   from: string,
+ *   to: string,
+ *   expectedCloset?: string,
+ *   maxPages?: number,
+ * }} params
+ * @returns {Promise<{
+ *   ok: boolean,
+ *   logs: Array<Record<string, any>>,
+ *   truncated: boolean,
+ *   fromOfflineCache: boolean,
+ *   markLoaded: boolean,
+ *   pagesFetched: number,
+ * }>}
+ */
+export async function fetchCalendarRangePages({
+  fetchPage,
+  from,
+  to,
+  expectedCloset = '',
+  maxPages = CALENDAR_RANGE_MAX_PAGES,
+}) {
+  const safeMaxPages = Math.max(1, Number(maxPages) || CALENDAR_RANGE_MAX_PAGES);
+  const startFrom = String(from || '').slice(0, 10);
+  let nextTo = String(to || '').slice(0, 10);
+  /** @type {Array<Record<string, any>>} */
+  let merged = [];
+  const seenIds = new Set();
+  let stillTruncated = false;
+  let anyFromOfflineCache = false;
+  let pagesFetched = 0;
+
+  for (let page = 0; page < safeMaxPages; page += 1) {
+    if (!startFrom || !nextTo || startFrom > nextTo) break;
+    const res = await fetchPage({ from: startFrom, to: nextTo });
+    pagesFetched += 1;
+    const rawRows = Array.isArray(res?.logs) ? res.logs : [];
+    const filteredRows = filterCalendarLogsForCloset(rawRows, expectedCloset);
+    if (rawRows.length > 0 && filteredRows.length === 0) {
+      return {
+        ok: false,
+        logs: [],
+        truncated: false,
+        fromOfflineCache: false,
+        markLoaded: false,
+        pagesFetched,
+      };
+    }
+
+    const fromOffline = Boolean(res && res._fromOfflineCache);
+    if (fromOffline) anyFromOfflineCache = true;
+
+    let addedNewId = false;
+    for (const row of filteredRows) {
+      if (row.id === null || row.id === undefined || row.id === '') continue;
+      const key = String(row.id);
+      if (!seenIds.has(key)) {
+        seenIds.add(key);
+        addedNewId = true;
+      }
+    }
+    merged = mergeCalendarLogsById(merged, filteredRows);
+
+    const pageTruncated = res?.truncated === true;
+    stillTruncated = pageTruncated;
+    if (!pageTruncated || fromOffline || !addedNewId) break;
+
+    const oldestDate =
+      typeof res?.oldestDate === 'string' ? res.oldestDate.trim().slice(0, 10) : '';
+    if (
+      !oldestDate ||
+      !isValidIsoCalendarDate(oldestDate) ||
+      oldestDate < startFrom ||
+      oldestDate > nextTo
+    ) {
+      break;
+    }
+    nextTo = oldestDate;
+  }
+
+  return {
+    ok: true,
+    logs: merged,
+    truncated: stillTruncated,
+    fromOfflineCache: anyFromOfflineCache,
+    markLoaded: !stillTruncated && !anyFromOfflineCache,
+    pagesFetched,
+  };
 }
 
 /**
@@ -354,14 +451,16 @@ export function mergeCalendarLogsById(existingLogs = [], incomingLogs = []) {
 }
 
 /**
- * Combines the refreshed newest-120 base response with refreshed open older months,
- * keeping prior rows only for older months whose refresh failed (minus any deleted id).
+ * Merges a reload's base and asked-range responses into the current logs list.
+ * Rows inside fully refreshed ranges are replaced; rows in months loaded while the
+ * reload ran (or in failed/truncated/offline ranges) stay unless deleted.
  * @param {{
  *   baseLogs?: Array<Record<string, any>>,
- *   rangeResults?: Array<{ ok?: boolean, from?: string, to?: string, logs?: Array<Record<string, any>> }>,
+ *   rangeResults?: Array<{ ok?: boolean, from?: string, to?: string, logs?: Array<Record<string, any>>, truncated?: boolean, fromOfflineCache?: boolean }>,
  *   previousLogs?: Array<Record<string, any>>,
  *   deletedLogId?: number | string | null,
  *   expectedCloset?: string,
+ *   baseCoversFrom?: string | null,
  * }} [params]
  * @returns {Array<Record<string, any>>}
  */
@@ -371,12 +470,13 @@ export function mergeReloadedCalendarLogs({
   previousLogs = [],
   deletedLogId = null,
   expectedCloset = '',
+  baseCoversFrom = null,
 } = {}) {
   const deletedKey =
     deletedLogId !== null && deletedLogId !== undefined && deletedLogId !== ''
       ? String(deletedLogId)
       : null;
-  let merged = filterCalendarLogsForCloset(baseLogs, expectedCloset).filter(
+  let fresh = filterCalendarLogsForCloset(baseLogs, expectedCloset).filter(
     (entry) => deletedKey === null || String(entry.id) !== deletedKey
   );
   const safeRanges = Array.isArray(rangeResults) ? rangeResults : [];
@@ -385,27 +485,33 @@ export function mergeReloadedCalendarLogs({
     const freshRows = filterCalendarLogsForCloset(result.logs, expectedCloset).filter(
       (entry) => deletedKey === null || String(entry.id) !== deletedKey
     );
-    merged = mergeCalendarLogsById(merged, freshRows);
+    fresh = mergeCalendarLogsById(fresh, freshRows);
   }
-  const succeededIds = new Set(
-    merged
+  const freshIds = new Set(
+    fresh
       .filter((entry) => entry && entry.id !== null && entry.id !== undefined && entry.id !== '')
       .map((entry) => String(entry.id))
   );
-  const failedRanges = safeRanges.filter(
-    (result) => result && !result.ok && result.from && result.to
+  const replacedRanges = safeRanges.filter(
+    (result) =>
+      result &&
+      result.ok &&
+      !result.truncated &&
+      !result.fromOfflineCache &&
+      result.from &&
+      result.to
   );
-  if (failedRanges.length > 0) {
-    const retained = filterCalendarLogsForCloset(previousLogs, expectedCloset).filter((entry) => {
-      if (entry.id === null || entry.id === undefined || entry.id === '') return false;
-      const key = String(entry.id);
-      if (key === deletedKey || succeededIds.has(key)) return false;
-      const d = String(entry.worn_date || '').slice(0, 10);
-      return Boolean(d) && failedRanges.some((r) => d >= r.from && d <= r.to);
-    });
-    return mergeCalendarLogsById(merged, retained);
-  }
-  return mergeCalendarLogsById([], merged);
+  const retained = filterCalendarLogsForCloset(previousLogs, expectedCloset).filter((entry) => {
+    if (entry.id === null || entry.id === undefined || entry.id === '') return false;
+    const key = String(entry.id);
+    if (key === deletedKey || freshIds.has(key)) return false;
+    const d = String(entry.worn_date || '').slice(0, 10);
+    if (d && replacedRanges.some((r) => d >= r.from && d <= r.to)) return false;
+    // The newest list is complete from this date on: a row it lacks was deleted elsewhere.
+    if (baseCoversFrom !== null && d >= baseCoversFrom) return false;
+    return true;
+  });
+  return mergeCalendarLogsById(fresh, retained);
 }
 
 export function localizeWeatherText(rawSummary, lang = 'ko') {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import {
+  fetchCalendarRangePages,
   filterCalendarLogsForCloset,
   getCalendarMonthRangeByKey,
   getVisibleCalendarRange,
@@ -113,6 +114,17 @@ describe('calendar range helpers', () => {
         rangeFrom: '2026-08-01',
         monthKey: '2026-08',
       }),
+      true
+    );
+    assert.equal(
+      shouldFetchOlderCalendarRange({
+        browserOnly: false,
+        loading: false,
+        truncated: true,
+        oldestDate: '2026-08-01',
+        rangeFrom: '2026-08-02',
+        monthKey: '2026-08',
+      }),
       false
     );
     assert.equal(
@@ -218,6 +230,176 @@ describe('calendar range helpers', () => {
       ]
     );
   });
+
+  it('pages through 1001 rows by stepping to to oldestDate and marks the month loaded', async () => {
+    const requested: Array<{ from: string; to: string }> = [];
+    const makeRows = (ids: number[], dateForId: (id: number) => string) =>
+      ids.map((id) => ({ id, closet_owner: 'closet_a', worn_date: dateForId(id) }));
+
+    const result = await fetchCalendarRangePages({
+      from: '2026-06-01',
+      to: '2026-06-30',
+      expectedCloset: 'closet_a',
+      fetchPage: async ({ from, to }) => {
+        requested.push({ from, to });
+        if (requested.length === 1) {
+          const ids = Array.from({ length: 500 }, (_, i) => 1001 - i);
+          return {
+            logs: makeRows(ids, (id) => (id >= 550 ? '2026-06-25' : '2026-06-20')),
+            truncated: true,
+            oldestDate: '2026-06-20',
+          };
+        }
+        if (requested.length === 2) {
+          const ids = Array.from({ length: 500 }, (_, i) => 550 - i);
+          return {
+            logs: makeRows(ids, (id) => (id >= 100 ? '2026-06-20' : '2026-06-10')),
+            truncated: true,
+            oldestDate: '2026-06-10',
+          };
+        }
+        const ids = Array.from({ length: 100 }, (_, i) => 100 - i);
+        return {
+          logs: makeRows(ids, (id) => (id > 1 ? '2026-06-10' : '2026-06-01')),
+          truncated: false,
+          oldestDate: '2026-06-01',
+        };
+      },
+    });
+
+    assert.deepEqual(requested, [
+      { from: '2026-06-01', to: '2026-06-30' },
+      { from: '2026-06-01', to: '2026-06-20' },
+      { from: '2026-06-01', to: '2026-06-10' },
+    ]);
+    assert.equal(result.ok, true);
+    assert.equal(result.logs.length, 1001);
+    assert.equal(result.truncated, false);
+    assert.equal(result.fromOfflineCache, false);
+    assert.equal(result.markLoaded, true);
+    assert.equal(result.pagesFetched, 3);
+  });
+
+  it('stops paging when a page adds no new ids or hits the 5-page cap', async () => {
+    const stuckResult = await fetchCalendarRangePages({
+      from: '2026-06-01',
+      to: '2026-06-30',
+      expectedCloset: 'closet_a',
+      fetchPage: async () => ({
+        logs: Array.from({ length: 500 }, (_, i) => ({
+          id: 500 - i,
+          closet_owner: 'closet_a',
+          worn_date: '2026-06-15',
+        })),
+        truncated: true,
+        oldestDate: '2026-06-15',
+      }),
+    });
+    assert.equal(stuckResult.ok, true);
+    assert.equal(stuckResult.logs.length, 500);
+    assert.equal(stuckResult.pagesFetched, 2);
+    assert.equal(stuckResult.truncated, true);
+    assert.equal(stuckResult.markLoaded, false);
+
+    let call = 0;
+    const cappedResult = await fetchCalendarRangePages({
+      from: '2026-06-01',
+      to: '2026-06-30',
+      expectedCloset: 'closet_a',
+      fetchPage: async () => {
+        call += 1;
+        return {
+          logs: [{ id: 1000 - call, closet_owner: 'closet_a', worn_date: `2026-06-${String(20 - call).padStart(2, '0')}` }],
+          truncated: true,
+          oldestDate: `2026-06-${String(20 - call).padStart(2, '0')}`,
+        };
+      },
+    });
+    assert.equal(cappedResult.ok, true);
+    assert.equal(cappedResult.pagesFetched, 5);
+    assert.equal(cappedResult.truncated, true);
+    assert.equal(cappedResult.markLoaded, false);
+  });
+
+  it('preserves a month loaded while a reload was running and replaces only asked ranges', () => {
+    const merged = mergeReloadedCalendarLogs({
+      baseLogs: [
+        { id: 100, closet_owner: 'closet_a', worn_date: '2026-09-01', note: 'base' },
+      ],
+      rangeResults: [
+        {
+          ok: true,
+          from: '2026-05-31',
+          to: '2026-07-04',
+          truncated: false,
+          fromOfflineCache: false,
+          logs: [{ id: 21, closet_owner: 'closet_a', worn_date: '2026-06-15', note: 'fresh-june' }],
+        },
+        {
+          ok: true,
+          from: '2026-03-29',
+          to: '2026-05-02',
+          truncated: true,
+          fromOfflineCache: false,
+          logs: [{ id: 41, closet_owner: 'closet_a', worn_date: '2026-04-20', note: 'partial-april' }],
+        },
+      ],
+      previousLogs: [
+        { id: 20, closet_owner: 'closet_a', worn_date: '2026-06-10', note: 'removed-in-june' },
+        { id: 30, closet_owner: 'closet_a', worn_date: '2026-05-12', note: 'loaded-meanwhile' },
+        { id: 31, closet_owner: 'closet_a', worn_date: '2026-05-14', note: 'deleted-during-reload' },
+        { id: 40, closet_owner: 'closet_a', worn_date: '2026-04-10', note: 'keep-from-truncated-april' },
+      ],
+      deletedLogId: 31,
+      expectedCloset: 'closet_a',
+    });
+
+    assert.deepEqual(
+      merged.map((r) => ({ id: r.id, note: r.note })),
+      [
+        { id: 100, note: 'base' },
+        { id: 21, note: 'fresh-june' },
+        { id: 30, note: 'loaded-meanwhile' },
+        { id: 41, note: 'partial-april' },
+        { id: 40, note: 'keep-from-truncated-april' },
+      ]
+    );
+  });
+
+  it('does not mark a month as loaded when the range comes from the offline cache', async () => {
+    const offlineComplete = await fetchCalendarRangePages({
+      from: '2026-06-01',
+      to: '2026-06-30',
+      expectedCloset: 'closet_a',
+      fetchPage: async () => ({
+        logs: [{ id: 1, closet_owner: 'closet_a', worn_date: '2026-06-05' }],
+        truncated: false,
+        oldestDate: '2026-06-05',
+        _fromOfflineCache: true,
+      }),
+    });
+    assert.equal(offlineComplete.ok, true);
+    assert.equal(offlineComplete.logs.length, 1);
+    assert.equal(offlineComplete.fromOfflineCache, true);
+    assert.equal(offlineComplete.markLoaded, false);
+    assert.equal(offlineComplete.pagesFetched, 1);
+
+    const offlineTruncated = await fetchCalendarRangePages({
+      from: '2026-06-01',
+      to: '2026-06-30',
+      expectedCloset: 'closet_a',
+      fetchPage: async () => ({
+        logs: [{ id: 2, closet_owner: 'closet_a', worn_date: '2026-06-15' }],
+        truncated: true,
+        oldestDate: '2026-06-15',
+        _fromOfflineCache: true,
+      }),
+    });
+    assert.equal(offlineTruncated.ok, true);
+    assert.equal(offlineTruncated.fromOfflineCache, true);
+    assert.equal(offlineTruncated.markLoaded, false);
+    assert.equal(offlineTruncated.pagesFetched, 1);
+  });
 });
 
 describe('offline cache closet access rules for calendar range keys', () => {
@@ -264,4 +446,21 @@ describe('offline cache closet access rules for calendar range keys', () => {
     await purgeDeniedClosetOfflineCache('shared_b');
     assert.equal(await readCachedResponse(keyB), null);
   });
+});
+
+it('a row the newest list lacks is gone after a reload, older and unknown days stay', () => {
+  const row = (id: number, worn_date: string) => ({ id, worn_date, closet_owner: 'c1' });
+  const previousLogs = [row(1, '2026-12-20'), row(2, '2026-12-10'), row(3, '2026-11-02')];
+  const ids = (baseCoversFrom: string | null) =>
+    mergeReloadedCalendarLogs({
+      baseLogs: [row(9, '2026-12-25')],
+      previousLogs,
+      expectedCloset: 'c1',
+      baseCoversFrom,
+    })
+      .map((entry: Record<string, any>) => Number(entry.id))
+      .sort((x: number, y: number) => x - y);
+  assert.deepEqual(ids('2026-12-11'), [2, 3, 9]);
+  assert.deepEqual(ids(''), [9]);
+  assert.deepEqual(ids(null), [1, 2, 3, 9]);
 });

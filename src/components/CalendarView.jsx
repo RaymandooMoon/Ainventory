@@ -57,7 +57,7 @@ import {
   ALL_INACTIVE_OUTFIT_EN,
   ALL_INACTIVE_OUTFIT_KO,
   buildCalendarGarmentMap,
-  filterCalendarLogsForCloset,
+  fetchCalendarRangePages,
   formatIsoDateLocal,
   getCalendarMonthRangeByKey,
   getVisibleCalendarRange,
@@ -151,6 +151,9 @@ export default function CalendarView({
   const [rangeError, setRangeError] = useState(
     /** @type {{ scopeKey: string, monthKey: string } | null} */ (null)
   );
+  const [rangeTruncated, setRangeTruncated] = useState(
+    /** @type {{ scopeKey: string, monthKey: string } | null} */ (null)
+  );
   const [rangeRetryNonce, setRangeRetryNonce] = useState(0);
   // 저장 창이 열려 있으면 알림 캡슐이 창 뒤에 가려집니다. 실패는 창 안에 적습니다.
   const [drawerError, setDrawerError] = useState('');
@@ -170,6 +173,7 @@ export default function CalendarView({
   const [economyState, setEconomyState] = useState(() => loadStoredEconomyState());
 
   const reloadSeqRef = useRef(0);
+  const scopeEpochRef = useRef(0);
   const activeScopeKeyRef = useRef('');
   const logsScopeKeyRef = useRef('');
   const logsRef = useRef(/** @type {any[]} */ ([]));
@@ -393,11 +397,13 @@ export default function CalendarView({
   useEffect(() => {
     activeScopeKeyRef.current = calendarScopeKey;
     if (logsScopeKeyRef.current !== calendarScopeKey) {
+      scopeEpochRef.current += 1;
       logsScopeKeyRef.current = calendarScopeKey;
       logsRef.current = [];
       setLogs([]);
       setRangeLoading(null);
       setRangeError(null);
+      setRangeTruncated(null);
       inFlightRangesRef.current.clear();
     }
   }, [calendarScopeKey]);
@@ -415,8 +421,6 @@ export default function CalendarView({
             .map((key) => getCalendarMonthRangeByKey(key))
             .filter(Boolean)
         : [];
-      const prevLogsForScope =
-        logsScopeKeyRef.current === scopeKey ? logsRef.current : [];
 
       const [calRes, outRes, weatherRes, rangeResults] = await Promise.all([
         browserOnlyCalendar
@@ -433,34 +437,28 @@ export default function CalendarView({
         openRanges.length > 0
           ? Promise.all(
               openRanges.map((range) =>
-                apiFetch(`/calendar?closet=${q}&from=${range.from}&to=${range.to}`)
-                  .then((res) => {
-                    const rawRows = Array.isArray(res?.logs) ? res.logs : [];
-                    const filteredRows = filterCalendarLogsForCloset(rawRows, targetCloset);
-                    // Drop responses that belong entirely to another closet.
-                    if (rawRows.length > 0 && filteredRows.length === 0) {
-                      return {
-                        monthKey: range.monthKey,
-                        from: range.from,
-                        to: range.to,
-                        ok: false,
-                        logs: [],
-                      };
-                    }
-                    return {
-                      monthKey: range.monthKey,
-                      from: range.from,
-                      to: range.to,
-                      ok: true,
-                      logs: filteredRows,
-                    };
-                  })
+                fetchCalendarRangePages({
+                  fetchPage: ({ from, to }) =>
+                    apiFetch(`/calendar?closet=${q}&from=${from}&to=${to}`),
+                  from: range.from,
+                  to: range.to,
+                  expectedCloset: targetCloset,
+                })
+                  .then((result) => ({
+                    monthKey: range.monthKey,
+                    from: range.from,
+                    to: range.to,
+                    ...result,
+                  }))
                   .catch(() => ({
                     monthKey: range.monthKey,
                     from: range.from,
                     to: range.to,
                     ok: false,
                     logs: [],
+                    truncated: false,
+                    fromOfflineCache: false,
+                    markLoaded: false,
                   }))
               )
             )
@@ -468,15 +466,6 @@ export default function CalendarView({
       ]);
 
       const rawBaseLogs = Array.isArray(calRes?.logs) ? calRes.logs : [];
-      const nextLogs = browserOnlyCalendar
-        ? rawBaseLogs
-        : mergeReloadedCalendarLogs({
-            baseLogs: rawBaseLogs,
-            rangeResults,
-            previousLogs: prevLogsForScope,
-            deletedLogId,
-            expectedCloset: targetCloset,
-          });
       const nextTruncated = !browserOnlyCalendar && calRes?.truncated === true;
       const nextOldestDate =
         !browserOnlyCalendar && typeof calRes?.oldestDate === 'string' && calRes.oldestDate
@@ -485,9 +474,21 @@ export default function CalendarView({
       const isBaseFromOfflineCache = Boolean(
         calRes && '_fromOfflineCache' in calRes && calRes._fromOfflineCache
       );
+      // The 120 limit can cut inside its oldest day, so the list is complete only from the day after.
+      const baseCoversFrom = isBaseFromOfflineCache
+        ? null
+        : nextTruncated
+          ? nextOldestDate
+            ? shiftIsoDate(nextOldestDate, 1)
+            : null
+          : '';
       return {
         scopeKey,
-        nextLogs,
+        targetCloset,
+        deletedLogId,
+        rawBaseLogs,
+        rangeResults,
+        baseCoversFrom,
         nextTruncated,
         nextOldestDate,
         shouldClearLoadedMonths:
@@ -501,39 +502,78 @@ export default function CalendarView({
     [activeCloset, browserOnlyCalendar, calendarScopeKey]
   );
 
+  const commitReloadedCalendar = useCallback(
+    (payload) => {
+      const {
+        scopeKey,
+        targetCloset,
+        deletedLogId,
+        rawBaseLogs,
+        rangeResults,
+        baseCoversFrom,
+        nextTruncated,
+        nextOldestDate,
+        shouldClearLoadedMonths,
+        nextOutfits,
+        nextOutfitsCheckedCloset,
+      } = payload;
+      const currentLoaded = loadedMonthsByScopeRef.current.get(scopeKey);
+      let truncatedMonthKey = '';
+      if (!browserOnlyCalendar && currentLoaded) {
+        for (const result of rangeResults) {
+          if (result.ok && result.truncated && !result.fromOfflineCache) {
+            currentLoaded.delete(result.monthKey);
+            truncatedMonthKey = result.monthKey;
+          }
+        }
+      }
+      if (shouldClearLoadedMonths) {
+        loadedMonthsByScopeRef.current.delete(scopeKey);
+      }
+      if (truncatedMonthKey) {
+        setRangeTruncated({ scopeKey, monthKey: truncatedMonthKey });
+      }
+      // Merge against the live list so months that finished loading during the reload stay intact.
+      const prevLogsForScope =
+        logsScopeKeyRef.current === scopeKey ? logsRef.current : [];
+      const nextLogs = browserOnlyCalendar
+        ? rawBaseLogs
+        : mergeReloadedCalendarLogs({
+            baseLogs: rawBaseLogs,
+            rangeResults,
+            previousLogs: prevLogsForScope,
+            deletedLogId,
+            expectedCloset: targetCloset,
+            baseCoversFrom,
+          });
+      logsScopeKeyRef.current = scopeKey;
+      logsRef.current = nextLogs;
+      setLogs(nextLogs);
+      setBaseMeta({ scopeKey, truncated: nextTruncated, oldestDate: nextOldestDate });
+      setOutfits(nextOutfits);
+      setOutfitsCheckedCloset(nextOutfitsCheckedCloset);
+      return nextLogs;
+    },
+    [browserOnlyCalendar]
+  );
+
   const reloadCalendar = useCallback(
     async ({ deletedLogId = null } = {}) => {
       const seq = ++reloadSeqRef.current;
-      inFlightRangesRef.current.clear();
-      setRangeLoading(null);
       try {
-        const {
-          scopeKey,
-          nextLogs,
-          nextTruncated,
-          nextOldestDate,
-          shouldClearLoadedMonths,
-          nextOutfits,
-          nextOutfitsCheckedCloset,
-          nextWeather,
-        } = await fetchCalendarData({ deletedLogId });
-        if (seq === reloadSeqRef.current && activeScopeKeyRef.current === scopeKey) {
-          if (shouldClearLoadedMonths) {
-            loadedMonthsByScopeRef.current.delete(scopeKey);
-          }
-          logsScopeKeyRef.current = scopeKey;
-          logsRef.current = nextLogs;
-          setLogs(nextLogs);
-          setBaseMeta({ scopeKey, truncated: nextTruncated, oldestDate: nextOldestDate });
-          setOutfits(nextOutfits);
-          setOutfitsCheckedCloset(nextOutfitsCheckedCloset);
-          const usableWeather = isUsableLiveWeather(nextWeather) ? nextWeather : null;
+        const payload = await fetchCalendarData({ deletedLogId });
+        if (seq === reloadSeqRef.current && activeScopeKeyRef.current === payload.scopeKey) {
+          const nextLogs = commitReloadedCalendar(payload);
+          const usableWeather = isUsableLiveWeather(payload.nextWeather)
+            ? payload.nextWeather
+            : null;
           setLiveWeather(usableWeather);
           if (usableWeather) {
             syncLiveWeatherSurface(usableWeather);
           }
+          return nextLogs;
         }
-        return nextLogs;
+        return [];
       } catch (err) {
         if (seq === reloadSeqRef.current) {
           showToast?.(
@@ -548,44 +588,25 @@ export default function CalendarView({
         }
       }
     },
-    [fetchCalendarData, lang, showToast]
+    [commitReloadedCalendar, fetchCalendarData, lang, showToast]
   );
 
   useEffect(() => {
     let cancelled = false;
     activeScopeKeyRef.current = calendarScopeKey;
     const seq = ++reloadSeqRef.current;
-    inFlightRangesRef.current.clear();
-    setRangeLoading(null);
     (async () => {
       try {
-        const {
-          scopeKey,
-          nextLogs,
-          nextTruncated,
-          nextOldestDate,
-          shouldClearLoadedMonths,
-          nextOutfits,
-          nextOutfitsCheckedCloset,
-          nextWeather,
-        } = await fetchCalendarData();
+        const payload = await fetchCalendarData();
         if (
           cancelled ||
           seq !== reloadSeqRef.current ||
-          activeScopeKeyRef.current !== scopeKey
+          activeScopeKeyRef.current !== payload.scopeKey
         ) {
           return;
         }
-        if (shouldClearLoadedMonths) {
-          loadedMonthsByScopeRef.current.delete(scopeKey);
-        }
-        logsScopeKeyRef.current = scopeKey;
-        logsRef.current = nextLogs;
-        setLogs(nextLogs);
-        setBaseMeta({ scopeKey, truncated: nextTruncated, oldestDate: nextOldestDate });
-        setOutfits(nextOutfits);
-        setOutfitsCheckedCloset(nextOutfitsCheckedCloset);
-        setLiveWeather(isUsableLiveWeather(nextWeather) ? nextWeather : null);
+        commitReloadedCalendar(payload);
+        setLiveWeather(isUsableLiveWeather(payload.nextWeather) ? payload.nextWeather : null);
       } catch (err) {
         if (!cancelled && seq === reloadSeqRef.current) {
           showToast?.(
@@ -602,7 +623,7 @@ export default function CalendarView({
     return () => {
       cancelled = true;
     };
-  }, [fetchCalendarData, calendarScopeKey, refreshKey, lang, showToast]);
+  }, [commitReloadedCalendar, fetchCalendarData, calendarScopeKey, refreshKey, lang, showToast]);
 
   useEffect(() => {
     if (browserOnlyCalendar || loading) return;
@@ -610,9 +631,12 @@ export default function CalendarView({
     const targetCloset = activeCloset || 'sample';
     if (baseMeta.scopeKey !== scopeKey) return;
     if (
-      rangeError &&
-      rangeError.scopeKey === scopeKey &&
-      rangeError.monthKey === visibleRange.monthKey
+      (rangeError &&
+        rangeError.scopeKey === scopeKey &&
+        rangeError.monthKey === visibleRange.monthKey) ||
+      (rangeTruncated &&
+        rangeTruncated.scopeKey === scopeKey &&
+        rangeTruncated.monthKey === visibleRange.monthKey)
     ) {
       return;
     }
@@ -633,7 +657,7 @@ export default function CalendarView({
     const inFlightKey = `${scopeKey}:${visibleRange.monthKey}`;
     if (inFlightRangesRef.current.has(inFlightKey)) return;
 
-    const reqReloadSeq = reloadSeqRef.current;
+    const reqScopeEpoch = scopeEpochRef.current;
     const reqSeq = ++rangeSeqRef.current;
     const reqMonthKey = visibleRange.monthKey;
     const reqFrom = visibleRange.from;
@@ -642,33 +666,49 @@ export default function CalendarView({
     setRangeError((prev) =>
       prev && prev.scopeKey === scopeKey && prev.monthKey === reqMonthKey ? null : prev
     );
+    setRangeTruncated((prev) =>
+      prev && prev.scopeKey === scopeKey && prev.monthKey === reqMonthKey ? null : prev
+    );
     setRangeLoading({ scopeKey, monthKey: reqMonthKey });
 
     const q = encodeURIComponent(targetCloset);
-    apiFetch(`/calendar?closet=${q}&from=${reqFrom}&to=${reqTo}`)
-      .then((res) => {
-        if (activeScopeKeyRef.current !== scopeKey || reloadSeqRef.current !== reqReloadSeq) {
+    fetchCalendarRangePages({
+      fetchPage: ({ from, to }) => apiFetch(`/calendar?closet=${q}&from=${from}&to=${to}`),
+      from: reqFrom,
+      to: reqTo,
+      expectedCloset: targetCloset,
+    })
+      .then((result) => {
+        if (
+          activeScopeKeyRef.current !== scopeKey ||
+          scopeEpochRef.current !== reqScopeEpoch
+        ) {
           return;
         }
-        const rawRows = Array.isArray(res?.logs) ? res.logs : [];
-        const filtered = filterCalendarLogsForCloset(rawRows, targetCloset);
-        if (rawRows.length > 0 && filtered.length === 0) {
+        if (!result.ok) {
           setRangeError({ scopeKey, monthKey: reqMonthKey });
           return;
         }
-        const merged = mergeCalendarLogsById(logsRef.current, filtered);
+        const merged = mergeCalendarLogsById(logsRef.current, result.logs);
         logsScopeKeyRef.current = scopeKey;
         logsRef.current = merged;
         setLogs(merged);
-        let nextLoaded = loadedMonthsByScopeRef.current.get(scopeKey);
-        if (!nextLoaded) {
-          nextLoaded = new Set();
-          loadedMonthsByScopeRef.current.set(scopeKey, nextLoaded);
+        if (result.markLoaded) {
+          let nextLoaded = loadedMonthsByScopeRef.current.get(scopeKey);
+          if (!nextLoaded) {
+            nextLoaded = new Set();
+            loadedMonthsByScopeRef.current.set(scopeKey, nextLoaded);
+          }
+          nextLoaded.add(reqMonthKey);
+        } else if (result.truncated && !result.fromOfflineCache) {
+          setRangeTruncated({ scopeKey, monthKey: reqMonthKey });
         }
-        nextLoaded.add(reqMonthKey);
       })
       .catch(() => {
-        if (activeScopeKeyRef.current !== scopeKey || reloadSeqRef.current !== reqReloadSeq) {
+        if (
+          activeScopeKeyRef.current !== scopeKey ||
+          scopeEpochRef.current !== reqScopeEpoch
+        ) {
           return;
         }
         setRangeError({ scopeKey, monthKey: reqMonthKey });
@@ -677,7 +717,10 @@ export default function CalendarView({
         if (inFlightRangesRef.current.get(inFlightKey) === reqSeq) {
           inFlightRangesRef.current.delete(inFlightKey);
         }
-        if (activeScopeKeyRef.current === scopeKey && reloadSeqRef.current === reqReloadSeq) {
+        if (
+          activeScopeKeyRef.current === scopeKey &&
+          scopeEpochRef.current === reqScopeEpoch
+        ) {
           setRangeLoading((prev) =>
             prev && prev.scopeKey === scopeKey && prev.monthKey === reqMonthKey ? null : prev
           );
@@ -693,6 +736,7 @@ export default function CalendarView({
     visibleRange.from,
     visibleRange.to,
     rangeError,
+    rangeTruncated,
     rangeRetryNonce,
   ]);
 
@@ -1399,6 +1443,23 @@ export default function CalendarView({
                   {tx(lang, '다시 시도', 'Try again')}
                 </button>
               </div>
+            )}
+          {!browserOnlyCalendar &&
+            rangeTruncated &&
+            rangeTruncated.scopeKey === calendarScopeKey &&
+            rangeTruncated.monthKey === visibleRange.monthKey && (
+              <p
+                className="cal-ed-future-hint"
+                role="status"
+                data-calendar-range-truncated="true"
+                style={{ marginBottom: 8 }}
+              >
+                {tx(
+                  lang,
+                  '이 달의 기록이 많아 일부만 보여요',
+                  'This month has too many records to show them all'
+                )}
+              </p>
             )}
           <CalendarLookbookGrid
             logs={logs}
