@@ -81,6 +81,7 @@ import {
 import OfficialInfoSyncModal from './OfficialInfoSyncModal.jsx';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
 import { AI_CONSENT_REFUSED_COPY } from './common/aiConsentCopy.ts';
+import { sanitizeCareLabelText } from '../shared/careLabelText.js';
 import { buildGarmentRegistrationStepperState } from '../utils/garmentRegistrationStepper.ts';
 import {
   CARE_PROFILE_VALUE_KEYS,
@@ -224,6 +225,28 @@ function seedCareOriginsFromProfile(profile, dirtySet, existingOrigins = {}) {
     }
   }
   return seeded;
+}
+
+function deriveFormCareSource(careProfileOverride, origins) {
+  const derived = deriveCareProfileSource(careProfileOverride, origins);
+  const words = careProfileOverride.rawLabelText;
+  if (!words) return derived;
+  // The server keeps a choice alongside the same field's label words only for user edits.
+  if (Object.keys(words).some((key) => origins[key] === 'hand')) return { source: 'user_edited' };
+  if (derived?.source === 'inferred') return { source: 'mixed' };
+  return derived ?? { source: 'care_label_scan' };
+}
+
+function formatFormCareTokens(profile, origins, lang) {
+  if (!profile.rawLabelText) return formatCareSummaryTokens(profile, lang);
+  const choices = {};
+  const rest = { ...profile };
+  for (const key of Object.keys(profile.rawLabelText)) {
+    if (origins[key] !== 'hand') continue;
+    choices[key] = profile[key];
+    delete rest[key];
+  }
+  return [...formatCareSummaryTokens(choices, lang), ...formatCareSummaryTokens(rest, lang)];
 }
 
 function AddGarmentForm({
@@ -576,7 +599,7 @@ function AddGarmentForm({
     delete base.analysisSource;
     /** @type {Record<string, any>} */
     const next = { ...base, ...patch };
-    const derived = deriveCareProfileSource(next, nextOrigins);
+    const derived = deriveFormCareSource(next, nextOrigins);
     const nextCare = derived
       ? {
           ...next,
@@ -1153,7 +1176,9 @@ function AddGarmentForm({
         if (!dirty.has('careTip') && a.care_tip) setCareTip(a.care_tip);
         if (!dirty.has('careProfile') && a.care_profile && typeof a.care_profile === 'object') {
           const rawCp = a.care_profile;
+          const rawLabelText = sanitizeCareLabelText(rawCp.rawLabelText);
           const nextCare = {
+            ...(rawLabelText ? { rawLabelText } : {}),
             ...(['dry_clean_only', 'hand_wash', 'wool_delicate', 'machine_normal', 'spot_clean'].includes(
               rawCp.washMethod
             )
@@ -1207,19 +1232,25 @@ function AddGarmentForm({
                 careFieldOriginsRef.current
               );
               for (const key of Object.keys(incomingCare)) {
+                if (key === 'rawLabelText') continue;
                 const fieldSource = rawFieldSources ? rawFieldSources[key] : undefined;
                 /* An answer without per-field evidence (an older server) counts as an estimate. */
                 nextOrigins[key] = fieldSource === 'label' ? 'label' : 'photo';
               }
+              const merged = { ...prevObj, ...incomingCare };
+              for (const key of Object.keys(merged.rawLabelText || {})) {
+                if (nextOrigins[key] === 'hand') continue;
+                delete merged[key];
+                delete nextOrigins[key];
+              }
               careFieldOriginsRef.current = nextOrigins;
               setCareFieldOrigins(nextOrigins);
-              const merged = { ...prevObj, ...incomingCare };
               if (dirty.has('careProfile.source')) {
                 careProfileOverrideRef.current = merged;
                 setCareProfileOverride(merged);
               } else {
                 delete merged.analysisSource;
-                const derived = deriveCareProfileSource(merged, nextOrigins);
+                const derived = deriveFormCareSource(merged, nextOrigins);
                 const nextCare = derived
                   ? {
                       ...merged,
@@ -1620,7 +1651,7 @@ function AddGarmentForm({
           dirtyFieldsRef.current,
           careFieldOriginsRef.current
         );
-        const derived = deriveCareProfileSource(careProfileOverride, origins);
+        const derived = deriveFormCareSource(careProfileOverride, origins);
         /** @type {Record<string, any>} */
         const rest = { ...careProfileOverride };
         delete rest.analysisSource;
@@ -3247,7 +3278,7 @@ function AddGarmentForm({
                     </div>
                     <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5 leading-snug">
                       {careProfileOverride
-                        ? formatCareSummaryTokens(careProfileOverride, lang).join(' · ') ||
+                        ? formatFormCareTokens(careProfileOverride, careFieldOrigins, lang).join(' · ') ||
                           tx(lang, '세탁 정보 확인 전', 'Care info not set')
                         : tx(lang, '세탁 정보 확인 전', 'Care info not set')}
                     </p>
