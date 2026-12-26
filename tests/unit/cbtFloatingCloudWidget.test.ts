@@ -925,6 +925,15 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       assert.ok((submitBody.match(/mountedRef\.current && accountEpochRef\.current === epoch/g) ?? []).length >= 2);
     });
 
+    it('a capture that ends after sending changes neither the draft nor its key', () => {
+      const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
+      const submitStart = widgetSrc.indexOf('const handleSubmit = async');
+      const submitBody = widgetSrc.slice(submitStart, widgetSrc.indexOf('if (isEmbedded) {', submitStart));
+      const cancelAt = submitBody.indexOf('captureSeqRef.current += 1;');
+      assert.ok(cancelAt > 0 && cancelAt < submitBody.indexOf('const draftSignature'));
+      assert.equal(widgetSrc.includes('Math.random().toString(36).slice(2, 12)'), false);
+    });
+
     it('counts feedback as sent only when JSON matches POST /cbt/feedback success fields', () => {
       const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
       const apiSrc = readText('server/api.js');
@@ -933,7 +942,7 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       const routeEnd = apiSrc.indexOf("router.get('/admin/cbt-feedback/batch'", routeStart);
       assert.ok(routeStart >= 0 && routeEnd > routeStart);
       const routeBody = apiSrc.slice(routeStart, routeEnd);
-      assert.match(routeBody, /res\.status\(201\)\.json\(\{\s*ok:\s*true,\s*id:\s*result\.id,\s*notifiedImmediately:\s*result\.notifiedImmediately,\s*attachmentCount:\s*result\.attachmentCount \?\? 0,\s*\}\);/);
+      assert.match(routeBody, /res\.status\(result\.duplicate \? 200 : 201\)\.json\(\{\s*ok:\s*true,\s*id:\s*result\.id,\s*notifiedImmediately:\s*result\.notifiedImmediately,\s*attachmentCount:\s*result\.attachmentCount \?\? 0,/);
 
       assert.match(widgetSrc, /function isFeedbackSavedResponse\(body: unknown\): boolean/);
       assert.match(widgetSrc, /data\.ok === true/);
