@@ -7,9 +7,12 @@
  *
  * Flow:
  *   1. Fetches the approved directive from `GET /api/dev-hq/ain-talk/agent-inbox?status=all`
- *   2. Ensures a tracking GitHub Issue (`ain-talk-approved`) exists with full context
+ *   2. Ensures a tracking GitHub Issue (`ain-talk-approved`) exists
  *   3. Runs repository health check (`npm run verify:quick`)
  *   4. Posts live execution status back into Chairman's AIN Talk room & emails Chairman
+ *
+ * The repository is public: issues and this log carry only the directive number and
+ * mode. The room, the directive text and the note go only to the AIN Talk reply.
  */
 
 import { execFileSync } from 'node:child_process';
@@ -41,10 +44,16 @@ if (!Number.isInteger(directiveId) || directiveId <= 0) {
   process.exit(1);
 }
 
-const inboxRaw = execFileSync('node', ['scripts/ain-talk-bridge.mjs', 'inbox', '--all'], {
-  encoding: 'utf8',
-});
-const inboxData = JSON.parse(inboxRaw || '{}');
+let inboxData = {};
+try {
+  inboxData = JSON.parse(
+    execFileSync('node', ['scripts/ain-talk-bridge.mjs', 'inbox', '--all'], { encoding: 'utf8' }) || '{}'
+  );
+} catch {
+  // The error object can hold the captured inbox, so it is never printed.
+  console.error('Could not read the AIN Talk inbox.');
+  process.exit(1);
+}
 const directive = (inboxData.directives || []).find((d) => Number(d.id) === directiveId);
 
 if (!directive) {
@@ -52,7 +61,7 @@ if (!directive) {
   process.exit(1);
 }
 
-console.log(`Processing approved AIN Talk directive #${directiveId} (${directive.roomId}) [mode=${approvalMode}]`);
+console.log(`Processing approved AIN Talk directive #${directiveId} [mode=${approvalMode}]`);
 
 // Sync/create labeled GitHub Issue for full audit trail
 try {
@@ -69,15 +78,11 @@ try {
   const existing = JSON.parse(existingRaw || '[]');
   const marker = `[AIN-Talk #${directiveId}]`;
   if (!existing.some((i) => String(i.title || '').includes(marker))) {
-    const title = `${marker} [승인됨] (${directive.roomId}) ${String(directive.bodyKo || '').slice(0, 68)}`;
+    const title = `${marker} [승인됨 / Approved]`;
     const body = [
       `## 의장님 이메일 승인 완료 — AIN Talk 지시 #${directiveId}`,
-      `- **대화방**: \`${directive.roomId}\``,
       `- **실행 모드**: \`${approvalMode}\``,
-      ...(chairmanNote ? [`- **추가 지시사항**: ${chairmanNote}`] : []),
-      '',
-      '### 원문 지시',
-      directive.bodyKo,
+      '- 지시 내용은 공개하지 않습니다. AIN Talk에서 지시 번호로 확인하세요. / The directive text is not public. Look it up in AIN Talk by its number.',
       '',
       '---',
       '_Triggered via 1-click HMAC-signed approval email (`ain-talk-approved-dev-deploy.yml`)._',
@@ -107,35 +112,38 @@ const summaryKo = [
   `기준 브랜치 검증(verify:quick): ${verifyPassed ? 'PASS (자가 보고)' : '실패'} (${headSha})`,
 ].join('\n');
 
-execFileSync(
-  'node',
-  [
-    'scripts/ain-talk-bridge.mjs',
-    'reply',
-    '--room',
-    directive.roomId || 'ceo-dm',
-    '--outcome',
-    outcome,
-    '--directive-ids',
-    String(directiveId),
-    '--commit',
-    headSha,
-    '--sender-id',
-    'exec-ceo',
-    '--sender-name',
-    'Anchor',
-    '--sender-role',
-    'CEO',
-    '--body-ko',
-    summaryKo,
-    '--email',
-    '--email-subject',
-    verifyPassed
-      ? `AIN Talk 승인 지시 #${directiveId} 검증 통과 (자가 보고)`
-      : `AIN Talk 승인 지시 #${directiveId} 검증 실패`,
-  ],
-  { stdio: 'inherit' }
-);
+const replyArgs = [
+  'scripts/ain-talk-bridge.mjs',
+  'reply',
+  '--room',
+  directive.roomId || 'ceo-dm',
+  '--outcome',
+  outcome,
+  '--directive-ids',
+  String(directiveId),
+  '--commit',
+  headSha,
+  '--sender-id',
+  'exec-ceo',
+  '--sender-name',
+  'Anchor',
+  '--sender-role',
+  'CEO',
+  '--body-ko',
+  summaryKo,
+  '--email',
+  '--email-subject',
+  verifyPassed
+    ? `AIN Talk 승인 지시 #${directiveId} 검증 통과 (자가 보고)`
+    : `AIN Talk 승인 지시 #${directiveId} 검증 실패`,
+];
+try {
+  execFileSync('node', replyArgs, { stdio: 'inherit' });
+} catch (err) {
+  // The error message repeats the whole command line, private reply text included.
+  console.error(`AIN Talk reply failed (exit ${err?.status ?? 'unknown'}).`);
+  process.exit(1);
+}
 
 if (!verifyPassed) {
   process.exit(1);
