@@ -43,12 +43,12 @@ import {
   type CastingSlot,
 } from '../../hq/studio/avatarCastingModel.ts';
 import {
-  AgentBrainModelOption,
-  AgentBrainProfileState,
+  type AgentBrainModelOption,
+  type AgentBrainProfileState,
   DEFAULT_BRAIN_MODELS,
   DEFAULT_BRAIN_PROFILES,
   STUDIO_PREVIEW_STORAGE_KEY,
-  WorkerStatusState,
+  type WorkerStatusState,
   createTenantDefaultIntegrations,
 } from './execSliceShared.ts';
 
@@ -395,6 +395,16 @@ export function useSliceCoreState() {
       setLastBrainBanner('');
     }
   }, []);
+
+  const prevChairmanAuthedRef = useRef<boolean>(chairmanAuthenticated);
+  useEffect(() => {
+    const signedOut = prevChairmanAuthedRef.current && !chairmanAuthenticated;
+    prevChairmanAuthedRef.current = chairmanAuthenticated;
+    if (signedOut) {
+      tenantGenerationRef.current += 1;
+      resetThinkingState(true);
+    }
+  }, [chairmanAuthenticated, resetThinkingState]);
 
   const triggerAgentBrainThink = useCallback(async (agentId: string) => {
     if (thinkingLockRef.current) return;

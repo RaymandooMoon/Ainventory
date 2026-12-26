@@ -38,6 +38,61 @@ export function initialOledTelemetryForTenant(opts: {
   };
 }
 
+export interface PackResetScopeInput {
+  readonly packId?: string;
+  readonly workspaceId?: string;
+  readonly tenant?: {
+    readonly tenantId?: string;
+    readonly workspaceId?: string;
+  };
+}
+
+/**
+ * Derives the scene reset boundary for a pack: `tenantId`, plus `workspaceId`
+ * when present (or `packId` for Mooncrew packs, which encode workspaceId as
+ * `mooncrew-<workspaceId>` under shared `tenantId: 'mooncrew'`).
+ */
+export function resolvePackResetScope(
+  pack: PackResetScopeInput | null | undefined,
+): string {
+  if (!pack) return '';
+  const tenantId = String(pack.tenant?.tenantId || '');
+  const explicitWorkspaceId =
+    typeof pack.workspaceId === 'string' && pack.workspaceId.trim()
+      ? pack.workspaceId.trim()
+      : typeof pack.tenant?.workspaceId === 'string' && pack.tenant.workspaceId.trim()
+        ? pack.tenant.workspaceId.trim()
+        : '';
+  if (explicitWorkspaceId) {
+    return `${tenantId}\0${explicitWorkspaceId}`;
+  }
+  if (tenantId === 'mooncrew') {
+    return `${tenantId}\0${String(pack.packId || '')}`;
+  }
+  return tenantId;
+}
+
+/**
+ * True when tenant, workspaceId, or access scope changed and prior logs,
+ * timers, and per-actor state must be cleared.
+ */
+export function shouldResetSceneScope(
+  prevPack: PackResetScopeInput | null | undefined,
+  nextPack: PackResetScopeInput,
+  prevAccessScope?: string,
+  nextAccessScope?: string,
+): boolean {
+  if (
+    prevAccessScope !== undefined &&
+    nextAccessScope !== undefined &&
+    prevAccessScope !== nextAccessScope
+  ) {
+    return true;
+  }
+  if (!prevPack) return false;
+  return resolvePackResetScope(prevPack) !== resolvePackResetScope(nextPack);
+}
+
 export function resetTenantSceneState(deps: {
   readonly actorExternalUrlByExec: Map<string, string | null>;
   readonly actorSourceAppByExec: Map<string, string | null>;

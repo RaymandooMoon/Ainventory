@@ -158,8 +158,8 @@ export function startExecController(
       pushLog('시스템', st.autonomousRoamEnabled ? '자율 생활 AI 활성 (일상 루틴 포함)' : '실업무 전용 모드 (랜덤 산책 정지)');
       options.onSnapshot?.(buildSnapshot());
     },
-    applyOfficePack(nextPack) {
-      applyPackInternal(nextPack);
+    applyOfficePack(nextPack, accessScope) {
+      applyPackInternal(nextPack, accessScope);
     },
     setOledTelemetry(nextTelemetry) {
       st.oledTelemetry = nextTelemetry;

@@ -40,6 +40,8 @@ import {
   initialOledTelemetryForTenant,
   reconcilePackAgents,
   resetTenantSceneState,
+  resolvePackResetScope,
+  shouldResetSceneScope,
 } from './execSuitePackReconcile.ts';
 import {
   buildSuiteWalkmaskGrid,
@@ -451,6 +453,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
   };
   st.lastSnapshotTs = 0;
   st.lastAppliedPackSignature = '';
+  st.lastAppliedAccessScope = undefined;
   st.statusChips = {};
 
   function swapImgIfChanged(target: HTMLImageElement, nextUrl?: string): HTMLImageElement {
@@ -466,24 +469,31 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
     return key;
   }
 
-  function applyPackInternal(nextPack: OfficePackManifest) {
+  function applyPackInternal(nextPack: OfficePackManifest, accessScope?: string) {
+    const effectiveAccessScope = accessScope ?? st.lastAppliedAccessScope;
+    const scopeChanged = shouldResetSceneScope(
+      st.activePack,
+      nextPack,
+      st.lastAppliedAccessScope,
+      effectiveAccessScope,
+    );
     const sig = [
       nextPack.packId,
       nextPack.updatedAtIso,
-      nextPack.tenant.tenantId,
+      resolvePackResetScope(nextPack),
       nextPack.tenant.brandName,
       nextPack.tenant.customWallLogoText || '',
       nextPack.agents
         .map((a) => `${a.id}:${a.roomId || ''}:${a.spriteKey}:${a.portraitSrc}:${a.name}:${a.nickname}:${a.roleBadge || ''}:${a.slotType || ''}:${a.seatUV.u.toFixed(3)}`)
         .join(','),
     ].join('|');
-    if (sig === st.lastAppliedPackSignature) {
+    st.lastAppliedAccessScope = effectiveAccessScope;
+    if (sig === st.lastAppliedPackSignature && !scopeChanged) {
       return;
     }
     st.lastAppliedPackSignature = sig;
 
-    const tenantChanged = nextPack.tenant.tenantId !== st.activePack?.tenant.tenantId;
-    if (tenantChanged) {
+    if (scopeChanged) {
       resetTenantSceneState({
         actorExternalUrlByExec,
         actorSourceAppByExec,
@@ -493,6 +503,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
         propAlphasByExec,
       });
       st.statusChips = {};
+      st.thinkingAgentId = null;
       st.oledTelemetry = initialOledTelemetryForTenant(nextPack.tenant);
     }
 
@@ -540,11 +551,11 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
       }
     }
 
-    // 2. Dynamically reconcile 1..6 agents (fresh state on tenant change; preserve live state on same-tenant updates)
+    // 2. Dynamically reconcile 1..6 agents (fresh state on scope change; preserve live state on same-scope updates)
     const nextAgents = reconcilePackAgents({
       agents,
       nextPack,
-      tenantChanged,
+      tenantChanged: scopeChanged,
       actorSourceAppByExec,
       toValidSpriteKey,
     });
@@ -553,11 +564,11 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
     agents.length = 0;
     agents.push(...nextAgents);
 
-    if (tenantChanged || (st.selectedId && !agents.some((a) => a.bp.id === st.selectedId))) {
+    if (scopeChanged || (st.selectedId && !agents.some((a) => a.bp.id === st.selectedId))) {
       st.selectedId = null;
       options.onSelectActor?.(null);
     }
-    if (tenantChanged || (st.followActorId && !agents.some((a) => a.bp.id === st.followActorId))) {
+    if (scopeChanged || (st.followActorId && !agents.some((a) => a.bp.id === st.followActorId))) {
       st.followActorId = null;
     }
 

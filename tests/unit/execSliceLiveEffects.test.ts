@@ -288,3 +288,347 @@ test('onClickSpatialZone reads latest publicViewMode and mooncrewMode for oled-w
   assert.equal(values.setSpatialToast, undefined);
   assert.equal(scheduledToasts, 1);
 });
+
+test('brain models/profiles reset per company and access change, replace instead of merge, and ignore stale responses', async t => {
+  const rehydrateStateRef = { current: null };
+  const tenantGenerationRef = { current: 0 };
+  const refs: { current: unknown }[] = [];
+  let index = 0;
+  const effects = new Map<number, { deps: unknown[]; cleanup?: () => void }>();
+  const intervals = new Map<number, () => void>();
+  let nextTimerId = 1;
+  const liveHooks = {
+    useRef(current: unknown) { return refs[index++] ??= { current }; },
+    useCallback(fn: Function, deps: unknown[]) {
+      const slot = index++;
+      if (!effects.has(slot) || deps.some((v, i) => v !== effects.get(slot)?.deps[i])) {
+        effects.set(slot, { deps });
+        refs[slot] = { current: fn };
+      }
+      return refs[slot].current;
+    },
+    useEffect(run: () => (() => void) | undefined, deps: unknown[]) {
+      const isBrainRead =
+        deps.length === 3 &&
+        typeof deps[0] === 'string' &&
+        typeof deps[1] === 'boolean' &&
+        typeof deps[2] === 'boolean';
+      if (!isBrainRead && !deps.includes(rehydrateStateRef)) return;
+      const slot = index++;
+      const prev = effects.get(slot);
+      if (prev && deps.every((v, i) => v === prev.deps[i])) return;
+      prev?.cleanup?.();
+      effects.set(slot, { deps, cleanup: run() });
+    },
+  };
+  class Source {
+    close() {}
+    addEventListener() {}
+  }
+  Object.assign(globalThis, {
+    liveHooks,
+    EventSource: Source,
+    window: {
+      location: { search: '' },
+      setInterval(fn: () => void, ms: number) {
+        const id = nextTimerId++;
+        if (ms === 30_000) intervals.set(id, fn);
+        return id;
+      },
+      clearInterval(id: number) { intervals.delete(id); },
+      setTimeout() {},
+      clearTimeout() {},
+    },
+  });
+  t.after(() => {
+    effects.forEach(e => e.cleanup?.());
+    for (const key of ['liveHooks', 'EventSource', 'window']) Reflect.deleteProperty(globalThis, key);
+  });
+  const { useSliceLiveEffects } = await import('../../src/dev-hq/exec-slice/execSliceLiveEffects.ts');
+  const brainReads: Array<{ url: string; signal?: AbortSignal | null; resolve: (r: Response) => void }> = [];
+  const workerReads: Array<{ url: string; signal?: AbortSignal | null; resolve: (r: Response) => void }> = [];
+  t.mock.method(globalThis, 'fetch', (url: string, init?: RequestInit) => {
+    return new Promise<Response>(resolve => {
+      if (url.endsWith('/agent-brains')) brainReads.push({ url, signal: init?.signal, resolve });
+      else if (url.endsWith('/worker/status')) workerReads.push({ url, signal: init?.signal, resolve });
+    });
+  });
+
+  const tenant = { tenantId: 'company-a', brandName: 'A', githubRepo: '', probeUrl: '' };
+  const values: Record<string, unknown> = {};
+  const resetThinkingCalls: boolean[] = [];
+  const state = new Proxy<Record<string, unknown>>({
+    pack: { tenant },
+    ctrlRef: { current: null },
+    liveOpsTasks: { activeTasks: [], recentCompletedTasks: [], loadError: false, lastCheckedIso: null },
+    rehydrateStateRef,
+    tenantGenerationRef,
+    mooncrewMode: false,
+    publicViewMode: false,
+    resetThinkingState(clear = false) { resetThinkingCalls.push(Boolean(clear)); },
+  }, {
+    get(obj, prop: string) {
+      if (prop.startsWith('set')) return (v: unknown) => { values[prop] = typeof v === 'function' ? v(values[prop]) : v; };
+      return obj[prop];
+    },
+  });
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  function Page(tenantId: string, signedIn: boolean) {
+    index = 0;
+    tenant.tenantId = tenantId;
+    state.chairmanAuthenticated = signedIn;
+    useSliceLiveEffects(state as unknown as Parameters<typeof useSliceLiveEffects>[0]);
+  }
+
+  Page('company-a', true);
+  assert.equal(brainReads.length, 1);
+  assert.deepEqual(values.setBrainModels, []);
+  assert.deepEqual(values.setAgentBrainProfiles, {});
+  assert.equal(values.setWorkerStatus, null);
+  brainReads[0].resolve(Response.json({
+    ok: true,
+    models: [{ id: 'model-a', label: 'Model A' }],
+    profiles: {
+      'exec-ceo': { agentId: 'exec-ceo', modelId: 'model-a', autonomyEnabled: true },
+      'exec-aro': { agentId: 'exec-aro', modelId: 'model-a-aro', autonomyEnabled: false },
+    },
+    workerStatus: { online: true, hostLabel: 'worker-a', workerId: null, mode: 'auto', activeJobId: null, autoMergeEnabled: false, engines: {}, lastHeartbeatIso: null },
+  }));
+  await flush();
+  assert.deepEqual(values.setBrainModels, [{ id: 'model-a', label: 'Model A' }]);
+  assert.deepEqual(Object.keys(values.setAgentBrainProfiles as Record<string, unknown>).sort(), ['exec-aro', 'exec-ceo']);
+  assert.equal((values.setWorkerStatus as unknown as { hostLabel: string }).hostLabel, 'worker-a');
+
+  // Fire a worker-status poll for company A that stays in flight across the switch.
+  for (const fn of intervals.values()) fn();
+  assert.equal(workerReads.length, 1);
+
+  // Switch to company B: A is cleared and aborted; B replaces rather than merges.
+  Page('company-b', true);
+  assert.equal(brainReads[0].signal?.aborted, true);
+  assert.equal(workerReads[0].signal?.aborted, true);
+  assert.deepEqual(values.setBrainModels, []);
+  assert.deepEqual(values.setAgentBrainProfiles, {});
+  assert.equal(values.setWorkerStatus, null);
+  assert.equal(resetThinkingCalls.at(-1), true);
+  assert.equal(brainReads.length, 2);
+
+  workerReads[0].resolve(Response.json({
+    ok: true,
+    workerStatus: { online: true, hostLabel: 'late-worker-a', workerId: null, mode: 'auto', activeJobId: null, autoMergeEnabled: false, engines: {}, lastHeartbeatIso: null },
+  }));
+  await flush();
+  assert.equal(values.setWorkerStatus, null);
+
+  brainReads[1].resolve(Response.json({
+    ok: true,
+    models: [{ id: 'model-b', label: 'Model B' }],
+    profiles: { 'exec-ceo': { agentId: 'exec-ceo', modelId: 'model-b', autonomyEnabled: true } },
+  }));
+  await flush();
+  assert.deepEqual(values.setBrainModels, [{ id: 'model-b', label: 'Model B' }]);
+  assert.deepEqual(values.setAgentBrainProfiles, {
+    'exec-ceo': { agentId: 'exec-ceo', modelId: 'model-b', autonomyEnabled: true },
+  });
+  assert.equal(values.setWorkerStatus, null);
+
+  // Failed read for company C leaves empty state instead of company B's models/profiles.
+  Page('company-c', true);
+  assert.deepEqual(values.setBrainModels, []);
+  assert.deepEqual(values.setAgentBrainProfiles, {});
+  brainReads[2].resolve(new Response(null, { status: 500 }));
+  await flush();
+  assert.deepEqual(values.setBrainModels, []);
+  assert.deepEqual(values.setAgentBrainProfiles, {});
+  assert.equal(values.setWorkerStatus, null);
+
+  // Sign out of the same company: clears thinking banner/errors, resets brain state, aborts late answers.
+  Page('company-c', false);
+  assert.equal(resetThinkingCalls.at(-1), true);
+  assert.deepEqual(values.setBrainModels, []);
+  assert.deepEqual(values.setAgentBrainProfiles, {});
+  assert.equal(values.setWorkerStatus, null);
+  const signedOutRead = brainReads[3];
+  Page('company-c', true);
+  assert.equal(signedOutRead.signal?.aborted, true);
+  signedOutRead.resolve(Response.json({
+    ok: true,
+    models: [{ id: 'late-model', label: 'Late' }],
+    profiles: { 'exec-ceo': { agentId: 'exec-ceo', modelId: 'late-model', autonomyEnabled: true } },
+  }));
+  await flush();
+  assert.deepEqual(values.setBrainModels, []);
+  assert.deepEqual(values.setAgentBrainProfiles, {});
+});
+
+test('/api/dev-hq/state fills only our own board and is cleared on scope change', async t => {
+  const brainAutoDisabledRef = { current: false };
+  const refs: { current: unknown }[] = [];
+  let index = 0;
+  const effects = new Map<number, { deps: unknown[]; cleanup?: () => void }>();
+  const intervals = new Map<number, () => void>();
+  let nextTimerId = 1;
+  const liveHooks = {
+    useRef(current: unknown) { return refs[index++] ??= { current }; },
+    useCallback(fn: Function, deps: unknown[]) {
+      const slot = index++;
+      if (!effects.has(slot) || deps.some((v, i) => v !== effects.get(slot)?.deps[i])) {
+        effects.set(slot, { deps });
+        refs[slot] = { current: fn };
+      }
+      return refs[slot].current;
+    },
+    useEffect(run: () => (() => void) | undefined, deps: unknown[]) {
+      const isTrackA = deps.includes(brainAutoDisabledRef);
+      const isApplyPack = deps.length === 2 && deps[0] === pack && typeof deps[1] === 'string';
+      if (!isTrackA && !isApplyPack) return;
+      const slot = index++;
+      const prev = effects.get(slot);
+      if (prev && deps.every((v, i) => v === prev.deps[i])) return;
+      prev?.cleanup?.();
+      effects.set(slot, { deps, cleanup: run() });
+    },
+  };
+  Object.assign(globalThis, {
+    liveHooks,
+    window: {
+      location: { search: '' },
+      setInterval(fn: () => void, ms: number) {
+        const id = nextTimerId++;
+        if (ms === 15_000) intervals.set(id, fn);
+        return id;
+      },
+      clearInterval(id: number) { intervals.delete(id); },
+      setTimeout() {},
+      clearTimeout() {},
+    },
+  });
+  t.after(() => {
+    effects.forEach(e => e.cleanup?.());
+    for (const key of ['liveHooks', 'window']) Reflect.deleteProperty(globalThis, key);
+  });
+  const { useSliceLiveEffects } = await import('../../src/dev-hq/exec-slice/execSliceLiveEffects.ts');
+  const stateReads: Array<{ signal?: AbortSignal | null; resolve: (r: Response) => void }> = [];
+  t.mock.method(globalThis, 'fetch', (url: string, init?: RequestInit) => {
+    if (url === '/api/dev-hq/state') {
+      return new Promise<Response>(resolve => stateReads.push({ signal: init?.signal, resolve }));
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  });
+
+  const values: Record<string, unknown> = {};
+  const setters: Record<string, (v: unknown) => void> = {};
+  const makeSetter = (key: string) =>
+    (setters[key] ??= (v: unknown) => { values[key] = typeof v === 'function' ? v(values[key]) : v; });
+  const bridgeEvents: unknown[] = [];
+  const chipClears: unknown[] = [];
+  const appliedScopes: Array<string | undefined> = [];
+  const ctrl = {
+    handlePlatformBridgeEvent(ev: unknown) { bridgeEvents.push(ev); },
+    setActorStatusChips(chips: Readonly<Record<string, unknown>>) { chipClears.push(chips); },
+    applyOfficePack(_pack: unknown, scope?: string) { appliedScopes.push(scope); },
+  };
+  const emptyOps = { activeTasks: [], recentCompletedTasks: [], loadError: false, lastCheckedIso: null };
+  const tenant = { tenantId: 'acme-ai-studio', brandName: 'ACME', githubRepo: '', probeUrl: '' };
+  const pack = { tenant };
+  const state = new Proxy<Record<string, unknown>>({
+    pack,
+    ctrlRef: { current: ctrl },
+    liveOpsTasks: emptyOps,
+    rehydrateStateRef: { current: null },
+    tenantGenerationRef: { current: 0 },
+    brainAutoDisabledRef,
+    resetThinkingState() {},
+  }, {
+    get(obj, prop: string) {
+      if (prop.startsWith('set')) return makeSetter(prop);
+      return obj[prop];
+    },
+  });
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  function Page(opts: { tenantId: string; publicViewMode: boolean; mooncrewMode: boolean; signedIn: boolean }) {
+    index = 0;
+    tenant.tenantId = opts.tenantId;
+    state.publicViewMode = opts.publicViewMode;
+    state.mooncrewMode = opts.mooncrewMode;
+    state.chairmanAuthenticated = opts.signedIn;
+    useSliceLiveEffects(state as unknown as Parameters<typeof useSliceLiveEffects>[0]);
+  }
+
+  // Another company learns who is signed in, and applies nothing of our own board.
+  Page({ tenantId: 'acme-ai-studio', publicViewMode: false, mooncrewMode: false, signedIn: true });
+  assert.equal(stateReads.length, 1);
+  stateReads[0].resolve(Response.json({
+    chairmanAuthenticated: true,
+    liveOperations: { activeTasks: [{ id: 't-x' }], activeSessions: [{ actorId: 'exec-cto', taskKo: '작업' }] },
+  }));
+  await flush();
+  assert.equal(values.setChairmanAuthenticated, true);
+  Page({ tenantId: 'invtry-hq', publicViewMode: true, mooncrewMode: false, signedIn: true });
+  Page({ tenantId: 'invtry-hq', publicViewMode: false, mooncrewMode: true, signedIn: true });
+  stateReads.length = 0;
+  assert.equal(bridgeEvents.length, 0);
+  assert.equal(values.setChairmanAuthenticated, false);
+  assert.deepEqual(values.setLiveOpsTasks, emptyOps);
+  assert.deepEqual(values.setLiveTelemetryChips, {});
+  assert.deepEqual(appliedScopes, ['acme-ai-studio:operator', 'invtry-hq:public', 'mooncrew']);
+
+  // Own board, not signed in: what the server leaves in for visitors is shown.
+  Page({ tenantId: 'invtry-hq', publicViewMode: false, mooncrewMode: false, signedIn: false });
+  assert.equal(stateReads.length, 1);
+  assert.equal(appliedScopes.at(-1), 'invtry-hq:viewer');
+  stateReads[0].resolve(Response.json({
+    chairmanAuthenticated: false,
+    liveOperations: { activeTasks: [], recentCompletedTasks: [], activeSessions: [], polledAt: '2026-12-26T00:00:00Z' },
+  }));
+  await flush();
+  assert.equal(values.setChairmanAuthenticated, false);
+  assert.equal(bridgeEvents.length, 0);
+  assert.equal((values.setLiveOpsTasks as unknown as { lastCheckedIso: string }).lastCheckedIso, '2026-12-26T00:00:00Z');
+
+  // Next poll discovers signed-in operator on invtry-hq and applies internal sessions/events.
+  for (const fn of intervals.values()) fn();
+  assert.equal(stateReads.length, 2);
+  stateReads[1].resolve(Response.json({
+    chairmanAuthenticated: true,
+    liveOperations: {
+      activeTasks: [{
+        id: 't-op',
+        source: 'AGENT_TASK',
+        status: 'ACTIVE',
+        outcome: null,
+        evidence: 'self_reported',
+        actorIds: ['exec-ceo'],
+        titleKo: '운영 작업',
+        titleEn: 'Ops',
+        timestamp: '2026-12-26T00:00:00Z',
+      }],
+      recentCompletedTasks: [],
+      activeSessions: [{ actorId: 'exec-cto', taskKo: '작업 중' }],
+      polledAt: '2026-12-26T00:00:00Z',
+    },
+  }));
+  await flush();
+  assert.equal(values.setChairmanAuthenticated, true);
+  assert.equal((values.setLiveOpsTasks as { activeTasks: unknown[] }).activeTasks.length, 1);
+  assert.ok((values.setLiveTelemetryChips as Record<string, unknown>)['exec-cto']);
+  assert.equal(bridgeEvents.length, 1);
+
+  // Queue another poll, then enter public mode: request is aborted, applied state is cleared, late response ignored.
+  for (const fn of intervals.values()) fn();
+  const lateRead = stateReads[2];
+  Page({ tenantId: 'invtry-hq', publicViewMode: true, mooncrewMode: false, signedIn: true });
+  assert.equal(lateRead.signal?.aborted, true);
+  assert.deepEqual(values.setLiveOpsTasks, emptyOps);
+  assert.deepEqual(values.setLiveTelemetryChips, {});
+  assert.deepEqual(chipClears.at(-1), {});
+  assert.equal(appliedScopes.at(-1), 'invtry-hq:public');
+  lateRead.resolve(Response.json({
+    chairmanAuthenticated: true,
+    liveOperations: { activeSessions: [{ actorId: 'exec-ceo', taskKo: 'late' }] },
+  }));
+  await flush();
+  assert.equal(bridgeEvents.length, 1);
+  assert.deepEqual(values.setLiveOpsTasks, emptyOps);
+  assert.deepEqual(values.setLiveTelemetryChips, {});
+});

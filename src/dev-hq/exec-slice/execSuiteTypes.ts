@@ -149,7 +149,7 @@ export interface ExecSuiteController {
   setSoundEnabled: (enabled: boolean) => void;
   setAutoDirector: (enabled: boolean) => void;
   setAutonomousRoam: (enabled: boolean) => void;
-  applyOfficePack: (pack: OfficePackManifest) => void;
+  applyOfficePack: (pack: OfficePackManifest, accessScope?: string) => void;
   setOledTelemetry: (telemetry: OledWarRoomTelemetry) => void;
   playSoundCue: (cue: OfficeSoundCue) => void;
   triggerRelayBriefing: (headline: string, sourceApp?: string, sourceKind?: HqAgentSourceKind) => void;
@@ -220,6 +220,7 @@ export interface ExecSceneMutableState {
   hasSyncedInitialLayoutZoom: boolean;
   lastSnapshotTs: number;
   lastAppliedPackSignature: string;
+  lastAppliedAccessScope?: string;
   /** Per-actor status pill above the name tag (white-label tenants such as Mooncrew); empty = silent stage. */
   boardOffice?: BoardOffice | null;
   boardSpeech?: BoardSpeech;

@@ -14,7 +14,7 @@ import { startLiveWeatherSync } from './liveWeatherSync.ts';
 import { type DeskPropId, type ExecId } from './execSuiteSceneData.ts';
 import { mountExecSuiteSlice, type PlatformBridgeVisualEvent } from './execSuiteRenderer.ts';
 import type { HqAgentSourceKind } from '../../shared/hqAgentEvent.ts';
-import type { DevHqLiveOperationsDto, DevHqLocale } from '../devHqTypes.ts';
+import type { DevHqLiveOperationsDto, DevHqLiveTaskDto, DevHqLocale } from '../devHqTypes.ts';
 import {
   buildExecutiveStatusChips,
   createLatestPollGuard,
@@ -43,6 +43,18 @@ import {
 } from './sourcedCount.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 
+const EMPTY_LIVE_OPS_TASKS: {
+  readonly activeTasks: readonly DevHqLiveTaskDto[];
+  readonly recentCompletedTasks: readonly DevHqLiveTaskDto[];
+  readonly loadError: boolean;
+  readonly lastCheckedIso: string | null;
+} = {
+  activeTasks: [],
+  recentCompletedTasks: [],
+  loadError: false,
+  lastCheckedIso: null,
+};
+
 /** Renderer mount, live bridge, probes and project-snapshot effects. */
 export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
   const {
@@ -62,6 +74,8 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
 
   const probeSeqRef = useRef<number>(0);
   const snapshotSeqRef = useRef<number>(0);
+  const brainReadGenRef = useRef<number>(0);
+  const appliedDevStateRef = useRef<boolean>(false);
   const prevChairmanAuthedRef = useRef(chairmanAuthenticated);
   const previousTenant = useRef(pack.tenant.tenantId || 'invtry-hq');
   const mooncrewModeRef = useRef(mooncrewMode);
@@ -145,18 +159,34 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     ctrlRef.current?.setBoardOffice(boardOffice, devBoard.speech, devBoard.copy.more);
   }, [ctrlRef, boardOffice, devBoard.speech, devBoard.copy.more, triggerAgentBrainThink]);
 
-  // Fetch per-agent LLM Brain profiles + subscription OAuth worker status when tenant changes
+  // Fetch per-agent LLM Brain profiles + subscription OAuth worker status per company and access scope
   useEffect(() => {
+    const gen = ++brainReadGenRef.current;
+    const controller = new AbortController();
+    let cancelled = false;
+    const isCurrent = () =>
+      !cancelled && !controller.signal.aborted && gen === brainReadGenRef.current;
+    setBrainModels([]);
+    setAgentBrainProfiles({});
+    setWorkerStatus(null);
     if (mooncrewMode) {
-      setWorkerStatus(null);
-      return undefined;
+      return () => {
+        cancelled = true;
+        brainReadGenRef.current += 1;
+        controller.abort();
+      };
     }
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
-    let cancelled = false;
-    setWorkerStatus(null);
-    const loadBrainsAndWorker = () =>
-      void fetch(...agentBrainsReadRequest(tenantId))
-        .then((r) => (r.ok ? r.json() : null))
+    const loadBrainsAndWorker = () => {
+      const [brainsUrl, brainsInit] = agentBrainsReadRequest(tenantId);
+      void fetch(brainsUrl, { ...brainsInit, signal: controller.signal })
+        .then((r) => {
+          if (!isCurrent()) {
+            void r.body?.cancel();
+            return null;
+          }
+          return r.ok ? r.json() : null;
+        })
         .then(
           (
             data: {
@@ -166,47 +196,69 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
               workerStatus?: WorkerStatusState;
             } | null
           ) => {
-            if (cancelled || !data?.ok) return;
-            if (Array.isArray(data.models) && data.models.length > 0) {
-              setBrainModels(data.models);
-            }
-            if (data.profiles && typeof data.profiles === 'object') {
-              setAgentBrainProfiles((prev) => ({ ...prev, ...data.profiles }));
-            }
-            if (data.workerStatus && typeof data.workerStatus === 'object') {
-              setWorkerStatus(data.workerStatus);
-            }
+            if (!isCurrent() || !data?.ok) return;
+            setBrainModels(Array.isArray(data.models) ? data.models : []);
+            setAgentBrainProfiles(
+              data.profiles && typeof data.profiles === 'object' && !Array.isArray(data.profiles)
+                ? { ...data.profiles }
+                : {}
+            );
+            setWorkerStatus(
+              data.workerStatus && typeof data.workerStatus === 'object'
+                ? data.workerStatus
+                : null
+            );
           }
         )
         .catch(() => {});
+    };
     loadBrainsAndWorker();
     const timer = window.setInterval(() => {
-      if (cancelled) return;
-      void fetch(...workerStatusReadRequest(tenantId))
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data: { ok?: boolean; workerStatus?: WorkerStatusState } | null) => {
-          if (!cancelled && data?.ok && data.workerStatus) {
-            setWorkerStatus(data.workerStatus);
+      if (!isCurrent()) return;
+      const [workerUrl, workerInit] = workerStatusReadRequest(tenantId);
+      void fetch(workerUrl, { ...workerInit, signal: controller.signal })
+        .then((r) => {
+          if (!isCurrent()) {
+            void r.body?.cancel();
+            return null;
           }
+          return r.ok ? r.json() : null;
+        })
+        .then((data: { ok?: boolean; workerStatus?: WorkerStatusState } | null) => {
+          if (!isCurrent() || !data?.ok || !data.workerStatus) return;
+          setWorkerStatus(data.workerStatus);
         })
         .catch(() => {});
     }, 30_000);
     return () => {
       cancelled = true;
+      brainReadGenRef.current += 1;
+      controller.abort();
       window.clearInterval(timer);
     };
-  }, [pack.tenant.tenantId, mooncrewMode]);
+  }, [pack.tenant.tenantId, mooncrewMode, chairmanAuthenticated]);
 
-  // Track A: Sync real Chairman session + live agent-pulse telemetry sessions onto `/dev` executives
+  // Track A: every company but Mooncrew learns from here whether an operator is signed in;
+  // the board's tasks and telemetry are applied only on our own company's board
   useEffect(() => {
     if (mooncrewMode) {
       setChairmanAuthenticated(false);
-      return undefined;
     }
+    const clearAppliedDevState = () => {
+      setLiveOpsTasks(EMPTY_LIVE_OPS_TASKS);
+      setLiveTelemetryChips({});
+      if (appliedDevStateRef.current) {
+        appliedDevStateRef.current = false;
+        ctrlRef.current?.setActorStatusChips({});
+      }
+    };
+    if (!showsDevBoard) clearAppliedDevState();
+    if (mooncrewMode) return undefined;
     let cancelled = false;
     const pollGuard = createLatestPollGuard();
     let lastCheckedIso: string | null = null;
     const applyStaleState = (checkedIso: string | null) => {
+      if (!showsDevBoard) return;
       setLiveOpsTasks((prev) => ({
         ...prev,
         loadError: true,
@@ -222,7 +274,10 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           cache: 'no-store',
           signal: token.controller.signal,
         });
-        if (cancelled || !pollGuard.isCurrent(token)) return;
+        if (cancelled || !pollGuard.isCurrent(token)) {
+          void res.body?.cancel();
+          return;
+        }
         if (!res.ok) {
           applyStaleState(lastCheckedIso);
           return;
@@ -234,9 +289,9 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         if (cancelled || !pollGuard.isCurrent(token)) return;
         const authed = Boolean(data?.chairmanAuthenticated);
         setChairmanAuthenticated(authed);
-        if (authed) {
-          brainAutoDisabledRef.current = false;
-        }
+        if (authed) brainAutoDisabledRef.current = false;
+        // The server already leaves out what a visitor who is not signed in may not see
+        if (!showsDevBoard) return;
         const activeTasks = Array.isArray(data?.liveOperations?.activeTasks)
           ? data.liveOperations.activeTasks
           : [];
@@ -249,6 +304,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
             ? polledAt
             : new Date().toISOString();
         lastCheckedIso = checkedIso;
+        appliedDevStateRef.current = true;
         setLiveOpsTasks({ activeTasks, recentCompletedTasks, loadError: false, lastCheckedIso: checkedIso });
         const taskChips = mapActiveLiveTasksToTelemetryChips(activeTasks, locale);
         const mapped = mapLiveTelemetrySessionsToExecUpdates(data?.liveOperations?.activeSessions);
@@ -274,8 +330,9 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       cancelled = true;
       pollGuard.cancel();
       window.clearInterval(timer);
+      clearAppliedDevState();
     };
-  }, [mooncrewMode, locale, setChairmanAuthenticated, setLiveTelemetryChips, setLiveOpsTasks, brainAutoDisabledRef]);
+  }, [mooncrewMode, showsDevBoard, locale, setChairmanAuthenticated, setLiveTelemetryChips, setLiveOpsTasks, brainAutoDisabledRef]);
 
   // Track C: Display overhead status chips on `/dev` executives (thinking > live pulse > approvals > activity)
   useEffect(() => {
@@ -354,9 +411,12 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
   }, [hudHidden, publicViewMode, mooncrewMode, selected]);
 
   // Bind any dynamically loaded or switched `OfficePackManifest` 100% into the live canvas engine!
+  const sceneAccessScope = mooncrewMode
+    ? 'mooncrew'
+    : `${pack.tenant.tenantId || 'invtry-hq'}:${publicViewMode ? 'public' : chairmanAuthenticated ? 'operator' : 'viewer'}`;
   useEffect(() => {
-    ctrlRef.current?.applyOfficePack(pack);
-  }, [pack]);
+    ctrlRef.current?.applyOfficePack(pack, sceneAccessScope);
+  }, [pack, sceneAccessScope]);
 
   useEffect(() => {
     ctrlRef.current?.setSolarHour(solarHour);
@@ -524,13 +584,14 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
 
     // Reset tenant-scoped telemetry immediately on tenant switch so external tenants never inherit iNVTRY metrics
     const switched = previousTenant.current !== tenantId;
+    const signedOut = prevChairmanAuthedRef.current && !chairmanAuthenticated;
     if (switched) {
       previousTenant.current = tenantId;
       s.setCommandInput('');
       s.setGlobalCommandInput('');
     }
-    resetThinkingState(switched);
-    if (switched || (prevChairmanAuthedRef.current && !chairmanAuthenticated)) {
+    resetThinkingState(switched || signedOut);
+    if (switched || signedOut) {
       setLatestHeadline('연동 상태를 읽는 중');
       s.setSyncNotice(null);
       setProjectRead(null);
