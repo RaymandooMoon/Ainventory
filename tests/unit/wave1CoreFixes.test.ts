@@ -189,7 +189,8 @@ it('skips removed photos during preparation and aborts only the removed request'
       queueEpochRef: { current: 0 }, useCallback: (fn: unknown) => fn, lang: 'en', items: [],
       submitting: false, PROCESSING_CONCURRENCY: 2, MAX_BATCH_UPLOAD_ITEMS: 10,
       triggerHaptic() {}, setItems() {}, tx() {}, prepareUploadPreview: () => 'preview',
-      runCutoutWithTimeout: () => 'cutout',
+      CUTOUT_DEADLINE_MS: 9500,
+      runOnDeviceMlCutoutWithDeadline: async () => ({ cutoutDataUrl: 'cutout' }),
       apiFetch: (_path: string, { signal }: RequestInit) => {
         requests.push(signal!);
         return new Promise((resolve) => signal!.addEventListener('abort', resolve));
@@ -281,6 +282,7 @@ it('resets unedited analysis fields and colorHex on front photo retake while kee
         dirtyFieldsRef,
         officialFieldsRef,
         photoSeqRef,
+        cutoutAbortRef: { current: null },
         frontCutout: null,
         backCutout: null,
         setWebMatch: set('webMatch'),
@@ -1212,6 +1214,7 @@ it('stores mixed care profile source with analysis provenance and warns old draf
         dirtyFieldsRef: { current: new Set(dirtyKeys) },
         officialFieldsRef: { current: new Set() },
         photoSeqRef: { current: 0 },
+        cutoutAbortRef: { current: null },
         frontCutout: null,
         backCutout: null,
         setLegacyCareRetakeWarning: (next: boolean) => {

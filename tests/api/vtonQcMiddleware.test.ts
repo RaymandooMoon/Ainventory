@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,11 +17,15 @@ const [
   { createVtonRouter },
   { encodeRgbaToPngDataUrl, QC_FRONT_ONLY_NOTIFICATION_POPUP },
   dbMod,
+  { assignUserRole },
+  { hashSessionToken },
 ] = await Promise.all([
   import('express'),
   import('../../server/vtonRouter.js'),
   import('../../server/vtonQcMiddleware.js'),
   import('../../server/db.js'),
+  import('../../server/rbac.js'),
+  import('../../server/sessionTokenStore.js'),
 ]);
 
 const BACKDROP_RGB: [number, number, number] = [216, 207, 196]; // #D8CFC4 warm studio stone
@@ -340,6 +345,51 @@ describe('Server-Side VTON QC Middleware (3x Retry, Failure Logging & Positive-O
     assert.equal(parsedLog.frontOnlyDegraded, true);
     assert.equal(parsedLog.comboHash, 'combo_qc_test_01');
     assert.ok(Array.isArray(parsedLog.reasons) && parsedLog.reasons.length > 0);
+  });
+
+  it('says on a front-only answer that the try was counted for a member and not for a sample visitor', async () => {
+    const db = dbMod.default;
+    await dbMod.initDb();
+    const nowIso = new Date().toISOString();
+    const inserted = await db
+      .prepare(
+        `INSERT INTO users (username, email, password_hash, display_name, role, default_closet, verified_at, ai_processing_consent_at)
+         VALUES ('front_only', 'front_only@example.test', 'not-used-in-test', 'front_only', 'member', 'personal_front_only', ?, ?)`
+      )
+      .run(nowIso, nowIso);
+    const userId = Number(inserted.lastInsertRowid);
+    await assignUserRole(db, userId, 'member');
+    const token = crypto.randomBytes(24).toString('hex');
+    await db
+      .prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)')
+      .run(hashSessionToken(token), userId, new Date(Date.now() + 86_400_000).toISOString());
+
+    for (const [headers, counted] of [
+      [{ Authorization: `Bearer ${token}` }, true],
+      [{ 'X-Demo-Mode': 'sample' }, false],
+    ] as Array<[Record<string, string>, boolean]>) {
+      scenario = 'all_fail_rescue';
+      observedCalls = [];
+      invalidatedCacheKeys = [];
+      const res = await fetch(`${baseUrl}/api/vton/synthesize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({
+          turnaroundSheet: true,
+          viewAngleDeg: 135,
+          slots: { outer: { id: 1, category: 'outer', name: '카멜 코트', color_hex: '#B08048' } },
+        }),
+      });
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as Record<string, unknown>;
+      assert.equal(body.frontOnlyDegraded, true);
+      assert.equal(body.quotaCharged, counted);
+      assert.equal(body.quotaRefunded, false);
+    }
+    const usage = (await db
+      .prepare("SELECT status FROM ai_usage_logs WHERE user_id = ? AND feature = 'vton_synthesize'")
+      .all(String(userId))) as Array<{ status: string }>;
+    assert.deepEqual(usage.map((row) => row.status), ['ok']);
   });
 
   it('persists client-reported 3x QC failure telemetry via POST /api/vton/qc-failure-log while rejecting unauthenticated and malformed payloads', async () => {

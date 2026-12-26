@@ -114,6 +114,7 @@ import {
   syncDocumentLang,
   tx,
 } from './utils/i18n.ts';
+import { vtonQuotaNotice } from './utils/vtonQuotaNotice.ts';
 import {
   applyThemePreference,
   emitStatusCapsule,
@@ -1213,13 +1214,12 @@ export default function App() {
         } else if (finalJob.status === 'failed') {
           triggerHaptic('warning');
           emitStatusCapsule(
-            finalJob.quotaRefunded
-              ? tx(
-                  lang,
-                  '피팅 생성에 실패해 AI 횟수를 자동 환불했어요',
-                  'Try-on failed — AI credit automatically refunded'
-                )
-              : tx(lang, '피팅 생성을 완료하지 못했어요', 'Could not finish the AI try-on')
+            [
+              tx(lang, '피팅 생성을 완료하지 못했어요.', 'Could not finish the AI try-on.'),
+              vtonQuotaNotice(finalJob, lang),
+            ]
+              .filter(Boolean)
+              .join(' ')
           );
         }
       })
@@ -1500,19 +1500,30 @@ export default function App() {
     [appBasePath, isAuthenticatedMember, isEmbedMode, showToast]
   );
 
-  // 앱이 다시 전면으로 올라올 때 60초 간격으로 옷장 목록을 확인해 권한 해제를 반영합니다.
+  // 앱이 다시 전면으로 올라올 때, 그리고 공유 옷장이 열려 있는 동안 1분마다 권한 해제를 확인합니다.
   useEffect(() => {
     if (!authReady || !isAuthenticatedMember || typeof document === 'undefined') {
       return undefined;
     }
     let cancelled = false;
     const expectedUserId = user?.id;
-    const onVisibilityChange = () => {
+    const isSharedClosetOnScreen = () => {
+      const activeKey = activeRealClosetKeyRef.current;
+      const defaultKey = String(activeUserRef.current?.defaultCloset || '').trim();
+      const meta = closetsOverviewRef.current.realClosets.find((c) => c.closetKey === activeKey);
+      return Boolean(
+        activeKey &&
+          activeKey !== 'sample' &&
+          activeKey !== defaultKey &&
+          !meta?.isDefaultPersonal &&
+          (!meta || meta.closetType === 'shared')
+      );
+    };
+    /** @param {{ onlyIfLost?: boolean }} [options] */
+    const checkClosetAccess = ({ onlyIfLost = false } = {}) => {
       if (document.visibilityState !== 'visible') return;
       if (isEffectivelyOffline()) return;
-      const now = Date.now();
-      if (now - lastVisibilityOverviewAtRef.current < 60_000) return;
-      lastVisibilityOverviewAtRef.current = now;
+      lastVisibilityOverviewAtRef.current = Date.now();
 
       const expectedGeneration = closetAccessGeneration.get();
       apiFetch('/closets')
@@ -1532,18 +1543,9 @@ export default function App() {
               return;
             }
             const currentActiveKey = activeRealClosetKeyRef.current;
-            const currentDefaultKey = String(activeUserRef.current?.defaultCloset || '').trim();
-            const prevMeta = closetsOverviewRef.current.realClosets.find(
-              (c) => c.closetKey === currentActiveKey
-            );
             const stillMember = res.realClosets.some((c) => c.closetKey === currentActiveKey);
-            const isActiveShared = Boolean(
-              currentActiveKey &&
-                currentActiveKey !== 'sample' &&
-                currentActiveKey !== currentDefaultKey &&
-                !prevMeta?.isDefaultPersonal &&
-                (!prevMeta || prevMeta.closetType === 'shared')
-            );
+            const isActiveShared = isSharedClosetOnScreen();
+            if (onlyIfLost && (stillMember || !isActiveShared)) return;
             const nextOverview = await purgeLostClosetsFromOverview(
               res,
               isActiveShared && !stillMember ? [currentActiveKey] : [],
@@ -1561,9 +1563,16 @@ export default function App() {
           // 네트워크 오류나 5xx, 401에서는 기존 오프라인 옷장과 캐시를 유지합니다.
         });
     };
+    const onVisibilityChange = () => {
+      if (Date.now() - lastVisibilityOverviewAtRef.current >= 60_000) checkClosetAccess();
+    };
+    const timer = window.setInterval(() => {
+      if (isSharedClosetOnScreen()) checkClosetAccess({ onlyIfLost: true });
+    }, 60_000);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [

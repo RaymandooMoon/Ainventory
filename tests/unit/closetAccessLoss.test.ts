@@ -713,11 +713,12 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
     assert.ok(helperStart > 0 && helperEnd > helperStart);
     const helperCode = `${appSrc.slice(helperStart, helperEnd)}\npurgeLostClosetsFromOverview`;
 
-    const visStart = appSrc.indexOf("    const onVisibilityChange = () => {");
-    const visMarker = "\n    document.addEventListener('visibilitychange', onVisibilityChange);";
+    const visStart = appSrc.indexOf("    const isSharedClosetOnScreen = () => {");
+    const visMarker = "\n    const timer = window.setInterval(() => {";
     const visEnd = appSrc.indexOf(visMarker, visStart);
     assert.ok(visStart > 0 && visEnd > visStart);
-    const visCode = `${appSrc.slice(visStart, visEnd)}\nonVisibilityChange`;
+    const visBlock = appSrc.slice(visStart, visEnd);
+    const visCode = `${visBlock}\nonVisibilityChange`;
 
     const purgeCalls: Array<{ valid: string[]; known: string[]; expectedGeneration?: number }> = [];
     const accessLostCalls: string[] = [];
@@ -783,6 +784,36 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
         expectedGeneration: 4,
       },
     ]);
+
+    // While a shared closet is open, the same check runs each minute and acts only on a loss.
+    const onScreen = (activeKey: string, answerKeys: string[]) => {
+      const lost: string[] = [];
+      let listsSet = 0;
+      const checkClosetAccess = vm.runInNewContext(`${visBlock}\ncheckClosetAccess`, {
+        ...sharedCtx,
+        document: { visibilityState: 'visible' },
+        isEffectivelyOffline: () => false,
+        lastVisibilityOverviewAtRef: { current: 0 },
+        apiFetch: async () => ({
+          realClosets: answerKeys.map((closetKey) => ({ closetKey, closetType: 'shared' })),
+        }),
+        cancelled: false,
+        expectedUserId: 7,
+        activeRealClosetKeyRef: { current: activeKey },
+        purgeLostClosetsFromOverview,
+        handleSharedClosetAccessLost: (k: string) => lost.push(k),
+        setClosetsOverview: () => {
+          listsSet += 1;
+        },
+      }) as (options: { onlyIfLost: boolean }) => void;
+      checkClosetAccess({ onlyIfLost: true });
+      return new Promise<{ lost: string[]; listsSet: number }>((resolve) => {
+        setTimeout(() => resolve({ lost, listsSet }), 10);
+      });
+    };
+    assert.deepEqual(await onScreen('shared_bg', ['personal_a']), { lost: ['shared_bg'], listsSet: 0 });
+    assert.deepEqual(await onScreen('shared_bg', ['personal_a', 'shared_bg']), { lost: [], listsSet: 0 });
+    assert.match(appSrc, /if \(isSharedClosetOnScreen\(\)\) checkClosetAccess\(\{ onlyIfLost: true \}\);\s*\}, 60_000\);/);
   });
 
   it('runs the full lost-closet purge on initial overview fetch and on active 403/404 recovery', () => {

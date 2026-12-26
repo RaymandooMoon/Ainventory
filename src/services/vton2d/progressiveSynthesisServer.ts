@@ -5,7 +5,7 @@
 import { AI_CONSENT_DECLINED_REASON, AI_CONSENT_REQUIRED_CODE } from '../aiConsentGate.ts';
 import { normalizeTopTuckMode } from '../../shared/topTuckMode.js';
 import { apiFetch, isStaticStandaloneWithoutApi } from '../../utils/api.ts';
-import { extractVtonQuotaFields } from '../../utils/vtonQuotaNotice.ts';
+import { extractVtonQuotaFields, vtonQuotaFieldsOfFailure } from '../../utils/vtonQuotaNotice.ts';
 import { ensureTransparentCutout, removeModelBackgroundToPng } from '../cutoutService.ts';
 import { getCurrentDeviceMemberId } from '../deviceOwner.ts';
 import { logVtonQcFailure, type MasterAnchorLandmarks } from '../vtonQualityControl.ts';
@@ -105,6 +105,7 @@ export function createProgressiveSingleAngleSynthesizer(ctx: ProgressiveSingleAn
     effectiveBagHandedness: 'right' | 'left' | null;
     quotaRefunded?: boolean;
     quotaRefundSkippedReason?: string | null;
+    quotaUnknown?: true;
   }> => {
     const angleController = new AbortController();
     const onParentAbort = () => angleController.abort();
@@ -299,7 +300,7 @@ export function createProgressiveSingleAngleSynthesizer(ctx: ProgressiveSingleAn
         latencyMs: 0,
         reason: mapVtonRequestErrorReason(err, isParentAbort, angleController.signal.aborted),
         effectiveBagHandedness: null,
-        ...extractVtonQuotaFields(err),
+        ...(isParentAbort ? {} : vtonQuotaFieldsOfFailure(err)),
       };
     } finally {
       clearTimeout(timeoutId);
@@ -617,8 +618,8 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
             notificationPopup: json?.notificationPopup ?? {
               code: 'QC_FRONT_ONLY_FALLBACK',
               durationMs: 3000,
-              messageKo: '일시적인 통신 오류로 정면 모습만 표시됩니다.',
-              messageEn: 'Due to a temporary connection issue, only the front view is shown.',
+              messageKo: '다른 각도를 만들지 못해 정면 모습만 보여드려요.',
+              messageEn: 'The other angles could not be made, so only the front view is shown.',
             },
             qcAttempts: Number(json?.qcAttempts) || 3,
             ...extractVtonQuotaFields(json),
@@ -655,7 +656,7 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
           sheetController.signal.aborted
         )
       ),
-      ...extractVtonQuotaFields(err),
+      ...(request.signal?.aborted ? {} : vtonQuotaFieldsOfFailure(err)),
     };
   } finally {
     clearTimeout(sheetTimeoutId);

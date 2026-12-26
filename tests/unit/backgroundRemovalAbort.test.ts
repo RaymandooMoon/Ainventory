@@ -7,6 +7,7 @@ import {
   OnDeviceMlCutoutProvider,
   isAbortedCutoutAsset,
   runOnDeviceMlCutout,
+  runOnDeviceMlCutoutWithDeadline,
   type BackgroundRemovalProvider,
   type ProcessedGarmentAsset,
 } from '../../src/services/backgroundRemovalService.ts';
@@ -375,13 +376,43 @@ describe('Background removal abort and serialization', () => {
     assert.deepEqual(next, { aborted: false, value: 'ok' });
   });
 
+  it('ends the work itself at the deadline and when the caller closes, not only the wait', async () => {
+    const run = (signals: AbortSignal[]) =>
+      ((_source: unknown, options?: { signal?: AbortSignal }) => {
+        signals.push(options!.signal!);
+        return new Promise((resolve) => {
+          options!.signal!.addEventListener('abort', () => resolve({ aborted: true, cutoutDataUrl: '' }));
+        });
+      }) as unknown as typeof runOnDeviceMlCutout;
+
+    const late: AbortSignal[] = [];
+    assert.equal(await runOnDeviceMlCutoutWithDeadline('photo', {}, 5, undefined, run(late)), null);
+    assert.equal(late[0].aborted, true);
+
+    const closed: AbortSignal[] = [];
+    const sheet = new AbortController();
+    const pending = runOnDeviceMlCutoutWithDeadline('photo', {}, 60_000, sheet.signal, run(closed));
+    sheet.abort('closed');
+    assert.equal(await pending, null);
+    assert.equal(closed[0].aborted, true);
+    assert.equal(await runOnDeviceMlCutoutWithDeadline('photo', {}, 5, sheet.signal, run(closed)), null);
+    assert.equal(closed.length, 1);
+  });
+
+  it('stops the add-clothes photo work on close, on a new photo and on a new run', () => {
+    const src = fs.readFileSync(path.join(REPO_ROOT, 'src/components/AddGarmentModal.jsx'), 'utf8');
+    for (const reason of ['closed', 'photo-changed', 'new-run']) {
+      assert.ok(src.includes(`cutoutAbortRef.current?.abort('${reason}')`), reason);
+    }
+    assert.equal(src.split('signal: cutoutController.signal').length - 1, 2);
+  });
+
   it('wires StoreQuickCheckModal to abort on timeout, close, unmount, reset, and newer photo', () => {
     const modalSrc = fs.readFileSync(
       path.join(REPO_ROOT, 'src/components/StoreQuickCheckModal.tsx'),
       'utf8'
     );
-    assert.match(modalSrc, /controller\.abort\('timeout'\)/);
-    assert.match(modalSrc, /signal:\s*controller\.signal/);
+    assert.match(modalSrc, /runOnDeviceMlCutoutWithDeadline\([\s\S]*?3500,\s*cutoutController\.signal/);
     assert.match(modalSrc, /if \(!open\)\s*\{[\s\S]*?abortActiveCutout\('modal_closed'\)/);
     assert.match(modalSrc, /cutoutAbortRef\.current\?\.abort\('unmount'\)/);
     assert.match(modalSrc, /abortActiveCutout\('reset'\)/);

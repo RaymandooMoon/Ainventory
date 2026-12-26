@@ -280,6 +280,14 @@ async function analyzeOnboardingPhotoWithGemini({ mimeType, base64Data, hintGend
   return extractJsonObject(text);
 }
 
+// Starter items that the member may remove: their own, and rows from before owners were
+// recorded only while nobody else is in the closet. Takes the user id twice.
+const OWN_STARTER_ROW_SQL = `(owner_user_id = ? OR (owner_user_id IS NULL AND NOT EXISTS (
+  SELECT 1 FROM closet_members cm
+  JOIN closets c ON c.id = cm.closet_id
+  WHERE c.closet_key = garments.closet_owner AND cm.user_id != ?
+)))`;
+
 /**
  * @param {any} router
  * @param {{
@@ -833,13 +841,16 @@ export function mountOnboardingRoutes(
         let replacedCount = 0;
         if (staleStarterRows.length > 0) {
           const deleteByIdStmt = db.prepare(
-            'DELETE FROM garments WHERE id = ? AND closet_owner = ? AND notes LIKE ?'
+            `DELETE FROM garments
+             WHERE id = ? AND closet_owner = ? AND notes LIKE ? AND ${OWN_STARTER_ROW_SQL}`
           );
           for (const stale of staleStarterRows) {
             const info = await deleteByIdStmt.run(
               stale.id,
               closetOwner,
-              `${STARTER_CAPSULE_NOTE_TAG}%`
+              `${STARTER_CAPSULE_NOTE_TAG}%`,
+              Number(req.user.id),
+              Number(req.user.id)
             );
             replacedCount += Number(info?.changes || 0);
             existingUrls.delete(String(stale.image_url || ''));
@@ -926,8 +937,16 @@ export function mountOnboardingRoutes(
 
       const { removedCount, updatedUser } = await db.transaction(async () => {
         const info = await db
-          .prepare('DELETE FROM garments WHERE closet_owner = ? AND notes LIKE ?')
-          .run(closetOwner, `${STARTER_CAPSULE_NOTE_TAG}%`);
+          .prepare(
+            `DELETE FROM garments
+             WHERE closet_owner = ? AND notes LIKE ? AND ${OWN_STARTER_ROW_SQL}`
+          )
+          .run(
+            closetOwner,
+            `${STARTER_CAPSULE_NOTE_TAG}%`,
+            Number(req.user.id),
+            Number(req.user.id)
+          );
         const userAfter = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
         return { removedCount: Number(info?.changes || 0), updatedUser: userAfter };
       });

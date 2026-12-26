@@ -268,7 +268,9 @@ export default function GapAffiliateSheet({
         <div className="gap-sheet-drag-handle" aria-hidden="true" />
         <header className="gap-sheet-header">
           <div style={{ minWidth: 0 }}>
-            <span className="editorial-kicker">WARDROBE GAP BRIEF</span>
+            <span className="editorial-kicker">
+              {tx(lang, '빈틈 추천', 'WARDROBE GAP BRIEF')}
+            </span>
             <h2 className="gap-sheet-title editorial-headline">
               {tx(lang, '옷장 빈틈 채우기', 'Fill Wardrobe Gaps')}
             </h2>

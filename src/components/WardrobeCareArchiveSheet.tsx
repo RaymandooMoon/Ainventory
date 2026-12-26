@@ -152,8 +152,10 @@ export default function WardrobeCareArchiveSheet({
             backup?: Record<string, unknown>;
             unknownOwnerGarmentsNotIncluded?: unknown;
             offlineQueued?: boolean;
+            _fromOfflineCache?: boolean;
           }>('/account/export', { timeoutMs: 10000 });
-          if (res?.backup && !res?.offlineQueued) {
+          // An answer kept from an earlier export is not a backup of today.
+          if (res?.backup && !res.offlineQueued && !res._fromOfflineCache) {
             const summaryObj =
               res.backup.summary && typeof res.backup.summary === 'object'
                 ? (res.backup.summary as Record<string, unknown>)

@@ -1461,7 +1461,29 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
 
       const movedGarmentIds = [];
       if (freshInv.mode === 'merge') {
-        const mergingIntoExistingShared = lockedCloset.closet_type === 'shared';
+        // A default closet that nobody else is in any more is a personal closet, whatever its type says.
+        let mergingIntoExistingShared = lockedCloset.closet_type === 'shared';
+        if (
+          mergingIntoExistingShared &&
+          String(freshInv.inviter_default_closet || '').trim() === lockedCloset.closet_key
+        ) {
+          const otherMembers = await conn
+            .prepare(
+              `SELECT COUNT(*) AS cnt
+               FROM closet_members cm
+               JOIN users u ON u.id = cm.user_id
+               WHERE cm.closet_id = ? AND cm.user_id != ?`
+            )
+            .get(lockedCloset.id, freshInviterId);
+          if (Number(otherMembers?.cnt || 0) === 0) {
+            mergingIntoExistingShared = false;
+            await conn
+              .prepare(
+                "UPDATE closets SET closet_type = 'personal', updated_at = datetime('now') WHERE id = ?"
+              )
+              .run(lockedCloset.id);
+          }
+        }
         if (mergingIntoExistingShared) {
           // Target is already a shared closet: join it and merge acceptor's personal garments in
           finalClosetId = Number(lockedCloset.id);
@@ -1722,8 +1744,49 @@ async function promoteOldestRemainingOwnerInTx(conn, closetId, excludeUserId = n
 }
 
 /**
+ * Turns a shared closet back into a personal one when its only remaining member has it as
+ * their default closet. Dedicated `shared_<id>` closets stay shared.
+ *
+ * @param {any} conn
+ * @param {{ id: number | string; closet_key: string }} closet
+ * @param {number | null} [excludeUserId] member who is leaving but still has a row
+ */
+async function restoreSoloDefaultClosetInTx(conn, closet, excludeUserId = null) {
+  const closetKey = String(closet.closet_key || '').trim();
+  const remainingMember = await conn
+    .prepare(
+      `SELECT cm.user_id, u.default_closet
+       FROM closet_members cm
+       JOIN users u ON u.id = cm.user_id
+       WHERE cm.closet_id = ? AND cm.user_id != ?
+       LIMIT 1`
+    )
+    .get(closet.id, excludeUserId ?? 0);
+  if (!remainingMember || String(remainingMember.default_closet || '').trim() !== closetKey) {
+    return;
+  }
+  await conn
+    .prepare(
+      "UPDATE closets SET closet_type = 'personal', updated_at = datetime('now') WHERE id = ?"
+    )
+    .run(closet.id);
+  const stayingRows = await conn
+    .prepare('SELECT id FROM garments WHERE closet_owner = ?')
+    .all(closetKey);
+  const stayingIds = stayingRows
+    .map((r) => Number(r.id))
+    .filter((n) => Number.isSafeInteger(n) && n > 0);
+  if (stayingIds.length > 0) {
+    await clearNonMemberLifeEventDetails(conn, stayingIds, closetKey, {
+      allowedAuthorIds: [Number(remainingMember.user_id)],
+    });
+  }
+}
+
+/**
  * Handles shared closets a departing account belongs to without deleting rows:
- * promotes the oldest remaining existing user when no owner remains, and returns
+ * promotes the oldest remaining existing user when no owner remains, turns a default
+ * closet with one member left back into a personal one, and returns
  * keys of emptied shared closets eligible for purge.
  * Call inside the account deletion transaction before deleting `closet_members`.
  *
@@ -1769,6 +1832,8 @@ export async function settleSharedClosetsForDeletedMember(
   const emptiedClosetKeys = [];
   /** @type {Array<{ closetKey: string; newOwnerUserId: number }>} */
   const transferred = [];
+  /** @type {Array<{ id: number; closet_key: string }>} */
+  const soloClosets = [];
 
   for (const candidate of candidateClosets || []) {
     if (prelockedSet !== null && !prelockedSet.has(Number(candidate.id))) {
@@ -1805,6 +1870,7 @@ export async function settleSharedClosetsForDeletedMember(
       if (newOwnerUserId !== null) {
         transferred.push({ closetKey, newOwnerUserId });
       }
+      if (remainingCount === 1) soloClosets.push({ id: Number(closet.id), closet_key: closetKey });
       continue;
     }
 
@@ -1823,6 +1889,11 @@ export async function settleSharedClosetsForDeletedMember(
     if (!otherDefaultUser) {
       emptiedClosetKeys.push(closetKey);
     }
+  }
+
+  // After every member lock above, because this one writes garment records.
+  for (const solo of soloClosets) {
+    await restoreSoloDefaultClosetInTx(conn, solo, uid);
   }
 
   return { emptiedClosetKeys, transferred };
@@ -2387,36 +2458,7 @@ export async function leaveSharedCloset(db, userRow, closetKey, { reclaimOwnedIt
 
         // 마지막 게스트가 스스로 나가 호스트 혼자 남으면 기본 옷장을 개인 옷장으로 되돌린다.
         if (remainingCount === 1 && !keptAsPersonal) {
-          const remainingMember = await conn
-            .prepare(
-              `SELECT cm.user_id, u.default_closet
-               FROM closet_members cm
-               JOIN users u ON u.id = cm.user_id
-               WHERE cm.closet_id = ?
-               LIMIT 1`
-            )
-            .get(sourceCloset.id);
-          if (
-            remainingMember &&
-            String(remainingMember.default_closet || '').trim() === cleanKey
-          ) {
-            await conn
-              .prepare(
-                "UPDATE closets SET closet_type = 'personal', updated_at = datetime('now') WHERE id = ?"
-              )
-              .run(sourceCloset.id);
-            const stayingRows = await conn
-              .prepare('SELECT id FROM garments WHERE closet_owner = ?')
-              .all(cleanKey);
-            const stayingIds = stayingRows
-              .map((r) => Number(r.id))
-              .filter((n) => Number.isSafeInteger(n) && n > 0);
-            if (stayingIds.length > 0) {
-              await clearNonMemberLifeEventDetails(conn, stayingIds, cleanKey, {
-                allowedAuthorIds: [Number(remainingMember.user_id)],
-              });
-            }
-          }
+          await restoreSoloDefaultClosetInTx(conn, sourceCloset);
         }
         return {
           ok: true,
@@ -2590,14 +2632,14 @@ export async function promoteWishlistGarmentToCloset(
   const possessionProofId = ownershipProof?.proofId || garment.possession_proof_id || null;
   const possessionVerifiedAt = ownershipProof?.verifiedAt || garment.possession_verified_at || null;
   const receiptImageUrl = ownershipProof?.receiptUrl || garment.receipt_image_url || null;
-  const receiptVerifiedAt =
-    proofMethod === 'receipt'
-      ? ownershipProof?.verifiedAt || new Date().toISOString()
-      : garment.receipt_verified_at || null;
-  const receiptMetaJson =
-    proofMethod === 'receipt'
-      ? JSON.stringify(ownershipProof?.receiptMeta || {})
-      : garment.receipt_meta_json || '{}';
+  // A receipt that came with this move but was not checked is kept without a verified time.
+  const hasNewReceipt = Boolean(ownershipProof?.receiptMeta);
+  const receiptVerifiedAt = hasNewReceipt
+    ? (proofMethod === 'receipt' && ownershipProof?.verifiedAt) || null
+    : garment.receipt_verified_at || null;
+  const receiptMetaJson = hasNewReceipt
+    ? JSON.stringify(ownershipProof.receiptMeta)
+    : garment.receipt_meta_json || '{}';
   const nextOriginalFrontUrl =
     ownershipProof?.originalFrontUrl || garment.original_front_url || null;
   const nextInventoryGrade = ownershipProof?.inventoryGrade || garment.inventory_grade || 'normal';

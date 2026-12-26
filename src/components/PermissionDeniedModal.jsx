@@ -164,6 +164,7 @@ export default function PermissionDeniedModal({
                 data-permission-denied-close="true"
                 onClick={onClose}
                 className="btn btn-secondary btn-sm"
+                style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
               >
                 {tx(lang, '닫기', 'Close')}
               </button>

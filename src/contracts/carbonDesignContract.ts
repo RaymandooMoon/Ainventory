@@ -62,13 +62,14 @@ export const WARDROBE_PILL_FILTERS: readonly WardrobePillOption[] = [
 export const WARDROBE_CATEGORY_OPTIONS: ReadonlyArray<{
   key: WardrobeCategoryKey;
   label: 'Tops' | 'Bottoms' | 'Outerwear' | 'Shoes' | 'Accessories';
+  labelKo: string;
   defaultSubcategory: string;
 }> = [
-  { key: 'top', label: 'Tops', defaultSubcategory: 'knit' },
-  { key: 'bottom', label: 'Bottoms', defaultSubcategory: 'slacks' },
-  { key: 'outer', label: 'Outerwear', defaultSubcategory: 'coat' },
-  { key: 'shoes', label: 'Shoes', defaultSubcategory: 'sneakers' },
-  { key: 'accessory', label: 'Accessories', defaultSubcategory: 'bag' },
+  { key: 'top', label: 'Tops', labelKo: '상의', defaultSubcategory: 'knit' },
+  { key: 'bottom', label: 'Bottoms', labelKo: '하의', defaultSubcategory: 'slacks' },
+  { key: 'outer', label: 'Outerwear', labelKo: '아우터', defaultSubcategory: 'coat' },
+  { key: 'shoes', label: 'Shoes', labelKo: '신발', defaultSubcategory: 'sneakers' },
+  { key: 'accessory', label: 'Accessories', labelKo: '액세서리', defaultSubcategory: 'bag' },
 ] as const;
 
 export function normalizeWardrobeCategoryKey(rawCategory?: string | null): WardrobeCategoryKey {

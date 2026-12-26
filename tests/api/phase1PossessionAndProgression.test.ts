@@ -433,7 +433,7 @@ describe('[UPM-CLOSET-07] [UPM-CLOSET-08] Phase 1 API Integration: Proof of Phys
     assert.equal(lowBalanceRespec.status, 402);
   });
 
-  it('[UPM-CLOSET-07] rejects unauthenticated (401), cross-user (403), missing-garmentId (400), and unknown garment (404) verify-possession requests', async () => {
+  it('[UPM-CLOSET-07] rejects unauthenticated (401), cross-user (404), missing-garmentId (400), and unknown garment (404) verify-possession requests', async () => {
     const owner = await registerUser('owner-sec@example.com', 'Owner Sec');
     const intruder = await registerUser('intruder-sec@example.com', 'Intruder Sec');
 
@@ -461,7 +461,7 @@ describe('[UPM-CLOSET-07] [UPM-CLOSET-08] Phase 1 API Integration: Proof of Phys
     });
     assert.equal(unauthRes.status, 401);
 
-    // 403 cross-user unauthorized write
+    // 404 cross-user: the same answer as for a number that doesn't exist
     const crossRes = await fetch(`${baseUrl}/api/garments/${created.garment.id}/verify-possession`, {
       method: 'POST',
       headers: {
@@ -470,7 +470,7 @@ describe('[UPM-CLOSET-07] [UPM-CLOSET-08] Phase 1 API Integration: Proof of Phys
       },
       body: JSON.stringify({ captureProofToken: 'pop1.invalid.sig' }),
     });
-    assert.equal(crossRes.status, 403);
+    assert.equal(crossRes.status, 404);
 
     // 404 unknown garment
     const notFoundRes = await fetch(`${baseUrl}/api/garments/999999/verify-possession`, {
@@ -482,6 +482,7 @@ describe('[UPM-CLOSET-07] [UPM-CLOSET-08] Phase 1 API Integration: Proof of Phys
       body: JSON.stringify({ captureProofToken: 'pop1.invalid.sig' }),
     });
     assert.equal(notFoundRes.status, 404);
+    assert.deepEqual(await crossRes.json(), await notFoundRes.json());
 
     // 400 missing garmentId on possession_verify session
     const missingIdSess = await fetch(`${baseUrl}/api/capture-proof/sessions`, {

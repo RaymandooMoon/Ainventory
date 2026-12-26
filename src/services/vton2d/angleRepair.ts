@@ -4,7 +4,7 @@
  */
 import { normalizeTopTuckMode } from '../../shared/topTuckMode.js';
 import { apiFetch } from '../../utils/api.ts';
-import { extractVtonQuotaFields } from '../../utils/vtonQuotaNotice.ts';
+import { extractVtonQuotaFields, vtonQuotaFieldsOfFailure } from '../../utils/vtonQuotaNotice.ts';
 import { ensureTransparentCutout, removeModelBackgroundToPng } from '../cutoutService.ts';
 import { getCurrentDeviceMemberId } from '../deviceOwner.ts';
 import { fetchServerProfileConfig, getCachedServerHandedness } from '../profileConfigService.ts';
@@ -56,6 +56,7 @@ export async function repairSingleVtonAngle(
   reason: string | null;
   quotaRefunded?: boolean;
   quotaRefundSkippedReason?: string | null;
+  quotaUnknown?: true;
 }> {
   // 단일 각도 교정 시작 시점의 회원 ID를 고정한다.
   const expectedOwnerId = getCurrentDeviceMemberId();
@@ -302,7 +303,7 @@ export async function repairSingleVtonAngle(
       imageUrl: null,
       model: null,
       reason: err instanceof Error ? err.message : 'repair_failed',
-      ...extractVtonQuotaFields(err),
+      ...(request.signal?.aborted ? {} : vtonQuotaFieldsOfFailure(err)),
     };
   } finally {
     clearTimeout(timeoutId);
