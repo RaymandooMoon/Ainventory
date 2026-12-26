@@ -34,6 +34,10 @@ export const BODY_ESTIMATE_FIELD_COPY = {
     ko: '동의 상태를 확인하지 못해 사진은 보내지 않았어요. 키와 몸무게를 직접 입력해 주세요.',
     en: "Couldn't verify consent, so your photo wasn't sent. Please type in your height and weight.",
   },
+  failed: {
+    ko: '사진 분석을 끝내지 못했어요. 다시 시도하거나 키와 몸무게를 직접 입력해 주세요.',
+    en: "The photo analysis didn't finish. Try again, or type in your height and weight.",
+  },
 } as const;
 
 export type BodyFieldsSource =
@@ -43,6 +47,8 @@ export type BodyFieldsSource =
   | 'photo_unavailable'
   | 'consent_declined'
   | 'consent_withdrawn'
+  | 'consent_unverified'
+  | 'analysis_failed'
   | 'manual';
 
 export interface OnboardingBodyFieldsState {
@@ -246,8 +252,9 @@ export function applyDeclinedConsentBodyState(
   };
 }
 
-export function applyWithdrawnConsentBodyState(
-  prev: OnboardingBodyFieldsState
+function preserveUserBodyOrSource(
+  prev: OnboardingBodyFieldsState,
+  source: BodyFieldsSource
 ): OnboardingBodyFieldsState {
   if (
     (prev.source === 'saved' || prev.source === 'manual') &&
@@ -258,8 +265,26 @@ export function applyWithdrawnConsentBodyState(
   return {
     heightInput: '',
     weightInput: '',
-    source: 'consent_withdrawn',
+    source,
   };
+}
+
+export function applyWithdrawnConsentBodyState(
+  prev: OnboardingBodyFieldsState
+): OnboardingBodyFieldsState {
+  return preserveUserBodyOrSource(prev, 'consent_withdrawn');
+}
+
+export function applyUnverifiedConsentBodyState(
+  prev: OnboardingBodyFieldsState
+): OnboardingBodyFieldsState {
+  return preserveUserBodyOrSource(prev, 'consent_unverified');
+}
+
+export function applyFailedAnalysisBodyState(
+  prev: OnboardingBodyFieldsState
+): OnboardingBodyFieldsState {
+  return preserveUserBodyOrSource(prev, 'analysis_failed');
 }
 
 export function getOnboardingBodyStepSubtitle(
@@ -286,6 +311,10 @@ export function getOnboardingBodyStepSubtitle(
         ko: 'AI 처리 동의가 철회되어 키와 몸무게는 추정하지 않았어요. 아래에 직접 입력해 주세요.',
         en: 'AI processing consent was withdrawn, so height and weight were not estimated. Please type them in below.',
       };
+    case 'consent_unverified':
+      return BODY_ESTIMATE_FIELD_COPY.unverified;
+    case 'analysis_failed':
+      return BODY_ESTIMATE_FIELD_COPY.failed;
     case 'saved':
       return {
         ko: '저장해 둔 키와 몸무게를 불러왔어요. 인바디 차트를 탭하거나 숫자를 직접 고쳐 주세요.',

@@ -740,7 +740,7 @@ export default function App() {
       setLiveWeatherSurface(nextWeather);
     });
     const unsubSync = subscribeOfflineSync((state) => {
-      if (state.flushed && state.flushed > 0) {
+      if ((state.flushed && state.flushed > 0) || (state.deadLettered && state.deadLettered > 0)) {
         setRefreshKey((k) => k + 1);
       }
     });

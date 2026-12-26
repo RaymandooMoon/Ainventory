@@ -144,8 +144,17 @@ export default function WardrobeCareArchiveSheet({
         } catch {
           payload = null;
         }
-      }
-      if (!payload) {
+        if (!payload) {
+          const msg = tx(
+            lang,
+            '전체 백업을 받지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.',
+            "Couldn't get the full backup. Check your connection and try again."
+          );
+          emitStatusCapsule(msg);
+          showToast?.(msg);
+          return;
+        }
+      } else {
         payload = buildWardrobeJsonBackup({ user, garments });
       }
       const dateStamp = new Date().toISOString().slice(0, 10);
