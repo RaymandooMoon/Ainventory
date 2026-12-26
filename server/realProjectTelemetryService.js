@@ -244,19 +244,20 @@ async function readCbtLedgerSummary(db) {
   try {
     const rows = await db
       .prepare(
-        `SELECT id, category, severity, message, route, status, created_at
+        `SELECT id, category, severity, message, route, status, created_at,
+                COUNT(*) OVER () AS open_count,
+                COUNT(CASE WHEN LOWER(severity) LIKE '%p0%' THEN 1 END) OVER () AS p0_count
          FROM cbt_feedback_reports
-         WHERE status IN ('new', 'triaged', 'needs_founder')
+         WHERE status NOT IN ('deployed', 'resolved', 'dismissed', 'closed', 'wontfix')
          ORDER BY created_at DESC
          LIMIT 6`
       )
       .all();
     const list = Array.isArray(rows) ? rows : [];
-    const p0Count = list.filter((r) => String(r?.severity || '').toLowerCase().includes('p0')).length;
     return {
       available: true,
-      openCount: list.length,
-      p0Count,
+      openCount: list.length ? Number(list[0].open_count) : 0,
+      p0Count: list.length ? Number(list[0].p0_count) : 0,
       recentOpen: list.slice(0, 4).map((r) => ({
         id: Number(r?.id) || 0,
         severity: cleanStr(r?.severity || 'normal', 24),
@@ -338,43 +339,48 @@ export function buildExecutiveProjectFocus({
   const latestFile = snapshot?.workspace?.recentFiles?.[0]?.path || 'src/dev-hq/exec-slice/ExecSuiteSlicePage.tsx';
   const latestServerFile =
     snapshot?.workspace?.recentFiles?.find((f) => f.area === 'server')?.path || 'server/officePlatformRouter.js';
-  const p0Secrets = snapshot?.secrets?.pendingP0Items || [];
-  const p0SecretLabel = p0Secrets.length > 0 ? p0Secrets.map((s) => s.key).slice(0, 3).join(', ') : '전부 등록됨';
+  const secrets = snapshot?.secrets?.available === false ? null : snapshot?.secrets;
+  const p0Count = secrets?.pendingP0Count;
+  const p0Total = p0Count == null ? '–' : `${p0Count}건`;
+  const p0SecretLabel = p0Count === 0 ? '전부 등록됨' : secrets?.pendingP0Items?.slice(0, 3).map((s) => s.key).join(', ');
+  const readiness = secrets?.readinessPct == null ? '–' : `${secrets.readinessPct}%`;
+  const openCount = snapshot?.cbt?.available === false ? null : snapshot?.cbt?.openCount;
+  const cbtTotal = openCount == null ? '–' : `${openCount}건`;
   const gh = integrations?.github;
   const cf = integrations?.cloudflare;
   const gcp = integrations?.gcp;
   const browser = integrations?.['gemini-browser'];
-  const cbt = snapshot?.cbt;
 
   return {
     'exec-ceo': {
-      focusArea: pendingApprovals.length > 0 ? 'approvals' : p0Secrets.length > 0 ? 'secrets' : 'infra',
+      focusArea: pendingApprovals.length > 0 ? 'approvals' : p0Count > 0 ? 'secrets' : 'infra',
       primaryRef:
         pendingApprovals.length > 0
           ? `결재 대기 ${pendingApprovals.length}건`
-          : p0Secrets.length > 0
+          : p0Count > 0
             ? 'docs/PRODUCTION_SECRETS_CHECKLIST.json'
             : 'package.json',
-      briefKo: `출시 준비율 ${snapshot?.secrets?.readinessPct ?? 0}% (P0 미등록 ${p0Secrets.length}건: ${p0SecretLabel}), 결재 대기 ${pendingApprovals.length}건, CBT 오픈 ${cbt?.openCount ?? 0}건, 도메인 ${cf?.metric || '측정 대기'}`,
+      briefKo: `출시 준비율 ${readiness} (P0 미등록 ${p0Total}${p0SecretLabel ? `: ${p0SecretLabel}` : ''}), 결재 대기 ${pendingApprovals.length}건, CBT 오픈 ${cbtTotal}, 도메인 ${cf?.metric || '측정 대기'}`,
     },
     'exec-aro': {
-      focusArea: cbt?.openCount > 0 ? 'cbt' : p0Secrets.length > 0 ? 'secrets' : 'stitch',
+      focusArea: openCount > 0 ? 'cbt' : p0Count > 0 ? 'secrets' : 'stitch',
       primaryRef:
-        cbt?.openCount > 0
-          ? `CBT 피드백 ${cbt.openCount}건`
-          : p0Secrets.length > 0
+        openCount > 0
+          ? `CBT 피드백 ${cbtTotal}`
+          : p0Count > 0
             ? 'docs/PRODUCTION_SECRETS_CHECKLIST.json'
             : '.stitch/DESIGN.md',
-      briefKo: `Stitch ${snapshot?.stitch?.screenCount ?? 0}스크린(DESIGN.md ${snapshot?.stitch?.hasDesignMd ? 'OK' : '확인'}), UPM ${snapshot?.upm?.flowCount ?? 0}개 플로우, P0 시크릿 ${p0Secrets.length}건, 가상브라우저 ${browser?.metric || '대기'}, CBT ${cbt?.openCount ?? 0}건`,
+      briefKo: `Stitch ${snapshot?.stitch?.screenCount ?? 0}스크린(DESIGN.md ${snapshot?.stitch?.hasDesignMd ? 'OK' : '확인'}), UPM ${snapshot?.upm?.flowCount ?? 0}개 플로우, P0 시크릿 ${p0Total}, 가상브라우저 ${browser?.metric || '대기'}, CBT ${cbtTotal}`,
     },
     'exec-cto': {
       focusArea: pendingCommands.length > 0 ? 'commands' : gh?.status === 'error' ? 'github' : 'codebase',
       primaryRef: pendingCommands.length > 0 ? `명령 큐 ${pendingCommands.length}건` : latestServerFile || latestFile,
-      briefKo: `최근 수정 파일 ${latestFile} 외 ${Math.max(0, (snapshot?.workspace?.recentFiles?.length || 1) - 1)}건, GitHub ${gh?.metric || '대기'}, GCP ${gcp?.metric || '정상'}, Cloudflare ${cf?.metric || '대기'}, 로컬 에이전트 명령 큐 ${pendingCommands.length}건`,
+      briefKo: `최근 수정 파일 ${latestFile} 외 ${Math.max(0, (snapshot?.workspace?.recentFiles?.length || 1) - 1)}건, GitHub ${gh?.metric || '대기'}, GCP ${gcp?.metric || '대기'}, Cloudflare ${cf?.metric || '대기'}, 로컬 에이전트 명령 큐 ${pendingCommands.length}건`,
     },
   };
 }
 
+/** @param {{ workspaceRoot?: string, db?: { prepare(sql: string): { all(): unknown } } | null }} [options] */
 export function createRealProjectTelemetryService({ workspaceRoot = process.cwd(), db = null } = {}) {
   let cachedAtMs = 0;
   let cachedBase = null;

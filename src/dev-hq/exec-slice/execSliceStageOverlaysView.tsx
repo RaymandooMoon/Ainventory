@@ -4,6 +4,7 @@ import './devLiveBoard.css';
 import { SourceShapeSvg } from '../../hq/AgentSymbols.tsx';
 import { RecentEndedList, SourceKey } from './DevLiveBoard.tsx';
 import { formatLastCheckedLabel } from './execLiveTelemetryBridge.ts';
+import { missionP0Label } from './liveProjectMonitor.ts';
 import { countRealPending, isCheckedOkIntegration } from './sourcedCount.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
@@ -102,7 +103,7 @@ export function renderMissionStrip(
                 <span style={{ width: 6.5, height: 6.5, borderRadius: '50%', background: gcpOk ? '#4ADE80' : '#71717A' }} />
                 <span>
                   실 프로젝트 동작 모니터
-                  {projectSnapshot ? ` · P0 ${projectSnapshot.secrets.pendingP0Count}건` : ''}
+                  {projectSnapshot ? ` · ${missionP0Label(projectSnapshot.secrets, locale)}` : ''}
                   {!gcpOk ? (locale === 'en' ? ' · Not checked' : ' · 확인 전') : ''}
                 </span>
                 <span style={{ opacity: 0.6, fontSize: 10 }}>{missionStripCollapsed ? '▾' : '▴'}</span>

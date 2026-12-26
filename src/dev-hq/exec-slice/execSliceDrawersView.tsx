@@ -50,6 +50,7 @@ export function renderDrawers(
         {/* Live Real-Project & Executive Movement Monitor Drawer */}
         {!hudHidden && !publicViewMode && rightDrawer === 'monitor' && snapshot && (
           <LiveProjectMonitorDrawer
+            locale={v.locale}
             isNoir={isNoir}
             tenantId={pack.tenant.tenantId || 'invtry-hq'}
             brandName={pack.tenant.brandName}
