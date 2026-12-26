@@ -13,6 +13,7 @@ import {
   resolveReadCount,
 } from './sourcedCount.ts';
 import type { DevLiveBoardState } from './useDevLiveBoard.ts';
+import { hasBoardControlledActors } from './execSandboxGuard.ts';
 import { WEATHER_OPTIONS, WEATHER_LEVEL_OPTIONS, TIME_PRESETS, APP_EVENTS, weatherHasLevels } from './execSliceShared.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
@@ -167,8 +168,10 @@ export function renderDrawers(
 /** Bottom dock: command bar, operations strip and sandbox controls. */
 export function renderBottomDock(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
+  devBoard?: DevLiveBoardState | null,
 ) {
   const { ctrlRef, pack, solarHour, setSolarHour, weather, setWeather, weatherLevel, setWeatherLevel, showWalkmask, setShowWalkmask, hudHidden, integrationsRead, publicViewMode, sandboxMode, setSandboxMode, snapshot, bridgeConnected, officeStateRead, latestHeadline, commandSending, globalCommandInput, setGlobalCommandInput, globalCommandNotice, brainThinkingAgentId, lastBrainBanner, approvals, activeSkin, toggleRightDrawer, handleSendGlobalSlashCommand, handleTriggerLiveMcpApproval, isNoir, boardroomCount, integrationChecks, waitingWorkText, pendingCommandCount, boardCopy } = v;
+  const boardLocksActors = hasBoardControlledActors(devBoard?.activity.office);
   const realPendingCount = countRealPending(approvals);
   const approvalCountView = resolveReadCount(officeStateRead, realPendingCount);
   const commandCountView = resolveReadCount(officeStateRead, pendingCommandCount);
@@ -279,7 +282,16 @@ export function renderBottomDock(
             {globalCommandNotice && (
               <span
                 data-testid="slice-slash-notice"
-                style={{ fontSize: 10.5, fontWeight: 700, color: globalCommandNotice.failed ? '#FBBF24' : '#4ADE80', whiteSpace: 'nowrap' }}
+                style={{
+                  flexBasis: '100%',
+                  width: '100%',
+                  minWidth: 0,
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  lineHeight: 1.35,
+                  color: globalCommandNotice.failed ? '#FBBF24' : '#4ADE80',
+                  overflowWrap: 'anywhere',
+                }}
               >
                 {globalCommandNotice.text}
               </span>
@@ -587,6 +599,8 @@ export function renderBottomDock(
                   key={ev.kind}
                   type="button"
                   data-testid={`slice-event-${ev.kind}`}
+                  disabled={boardLocksActors}
+                  title={boardLocksActors ? '현황판이 임원을 움직이는 중이라 사용할 수 없어요.' : undefined}
                   onClick={() => ctrlRef.current?.triggerAppEvent(ev.kind)}
                   style={{
                     padding: '4.5px 10.5px',
@@ -604,7 +618,8 @@ export function renderBottomDock(
                     color: ev.highlight ? '#0E0F12' : 'inherit',
                     fontSize: 11,
                     fontWeight: ev.highlight ? 700 : 600,
-                    cursor: 'pointer',
+                    opacity: boardLocksActors ? 0.45 : 1,
+                    cursor: boardLocksActors ? 'not-allowed' : 'pointer',
                   }}
                 >
                   {ev.label}
@@ -614,6 +629,8 @@ export function renderBottomDock(
                 <button
                   type="button"
                   data-testid="slice-event-recall-exec-suite"
+                  disabled={boardLocksActors}
+                  title={boardLocksActors ? '현황판이 임원을 움직이는 중이라 사용할 수 없어요.' : undefined}
                   onClick={() => ctrlRef.current?.triggerAppEvent('recall-exec-suite')}
                   style={{
                     padding: '4.5px 10.5px',
@@ -623,7 +640,8 @@ export function renderBottomDock(
                     color: isNoir ? '#7DD3FC' : '#0369A1',
                     fontSize: 11,
                     fontWeight: 700,
-                    cursor: 'pointer',
+                    opacity: boardLocksActors ? 0.45 : 1,
+                    cursor: boardLocksActors ? 'not-allowed' : 'pointer',
                   }}
                 >
                   임원실 전원 복귀
@@ -646,6 +664,14 @@ export function renderBottomDock(
               >
                 외부 MCP 승인 요청 테스트
               </button>
+              {boardLocksActors && (
+                <span
+                  data-testid="slice-sandbox-board-notice"
+                  style={{ width: '100%', textAlign: 'center', fontSize: 10.5, opacity: 0.78 }}
+                >
+                  현황판이 임원을 움직이는 중이라 이동 · 집중 연출 버튼이 꺼져 있어요.
+                </span>
+              )}
             </div>
           </div>
         )}

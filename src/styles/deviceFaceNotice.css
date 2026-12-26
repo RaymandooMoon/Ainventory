@@ -78,7 +78,7 @@
 .dfp-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
@@ -129,6 +129,23 @@
 
 [data-theme='light'] .dfp-dismiss-btn {
   border-color: rgba(29, 29, 31, 0.14);
+}
+
+/* 44px touch area around the smaller drawn buttons. */
+.dfp-cta-btn,
+.dfp-dismiss-btn {
+  position: relative;
+}
+
+.dfp-cta-btn::after,
+.dfp-dismiss-btn::after {
+  content: '';
+  position: absolute;
+  inset: -5px 0;
+}
+
+.dfp-dismiss-btn::after {
+  inset: -6px;
 }
 
 .dfp-dismiss-btn:hover {
@@ -190,5 +207,23 @@
 
   .dfp-actions {
     justify-content: flex-end;
+  }
+}
+
+/* Short phones: title and buttons on one row, so the stage keeps room for the clothes. */
+@media (max-width: 560px) and (max-height: 780px) {
+  .dfp-banner {
+    flex-direction: row;
+    align-items: center;
+    padding: 8px 12px;
+  }
+
+  .dfp-banner-left {
+    align-items: center;
+  }
+
+  .dfp-icon-badge,
+  .dfp-desc {
+    display: none;
   }
 }

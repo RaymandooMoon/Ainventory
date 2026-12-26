@@ -17,10 +17,11 @@ process.env.KR_AUTH_PARTNER_ENABLED = '1';
 const KR_WEBHOOK_SECRET = ['phase3', 'kr', 'partner', 'webhook', 'hmac', '2026'].join('-');
 process.env.KR_AUTH_PARTNER_WEBHOOK_SECRET = KR_WEBHOOK_SECRET;
 
-const [{ default: express }, { createApiRouter }, dbMod] = await Promise.all([
+const [{ default: express }, { createApiRouter }, dbMod, antiSpoofMod] = await Promise.all([
   import('express'),
   import('../../server/api.js'),
   import('../../server/db.js'),
+  import('../../server/possessionAntiSpoofService.js'),
 ]);
 
 const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
@@ -163,7 +164,23 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
 
   before(async () => {
     const app = express();
-    app.use('/api', createApiRouter());
+    app.use(
+      '/api',
+      createApiRouter({
+        antiSpoofChecker: async (input: {
+          divergence?: number;
+          motionDelta?: number | null;
+          motionTelemetry?: Record<string, unknown> | null;
+          expectedMotionCode?: string;
+        }) =>
+          antiSpoofMod.evaluateLiveMotionHeuristics({
+            divergence: input.divergence,
+            motionDelta: input.motionDelta,
+            motionTelemetry: input.motionTelemetry,
+            expectedMotionCode: input.expectedMotionCode,
+          }),
+      })
+    );
     await new Promise<void>((resolve) => {
       server = app.listen(0, '127.0.0.1', () => resolve());
     });
@@ -2874,6 +2891,284 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
     } finally {
       if (prevLgKey === undefined) delete process.env.LEGITGRAILS_API_KEY;
       else process.env.LEGITGRAILS_API_KEY = prevLgKey;
+    }
+  });
+
+  it('Decision 10: books cross-month Pro credit refunds in the refund month (same helper as summary), refunds once, and allows remaining above plan allowance', async () => {
+    const [authServiceMod, aiCredMod, proofMod, { assignUserRole }, { ensureUserPersonalAndWishlistClosets }] =
+      await Promise.all([
+        import('../../server/authenticity/authenticityService.js'),
+        import('../../server/aiCredentialService.js'),
+        import('../../server/possessionProofService.js'),
+        import('../../server/rbac.js'),
+        import('../../server/closetService.js'),
+      ]);
+
+    const seedProUser = async (slug: string, email: string): Promise<TestUser> => {
+      const nowSeedIso = new Date().toISOString();
+      const ins = await db
+        .prepare(
+          `INSERT INTO users (
+            username, email, password_hash, display_name, role, default_closet,
+            closet_name, verification_token, verification_code, verified_at, verification_hash,
+            gender, height_cm, weight_kg, body_shape, profile_completed, auth_provider,
+            verify_last_sent_at, verify_send_count, verify_fail_count
+          ) VALUES (?, ?, ?, ?, 'member', ?, ?, NULL, NULL, ?, ?, 'male', 175, 68, 'standard_balanced', 1, 'email', ?, 1, 0)`
+        )
+        .run(
+          slug,
+          email,
+          dbMod.hashPassword('Password123!'),
+          slug,
+          `closet_${slug}`,
+          `${slug}의 옷장`,
+          nowSeedIso,
+          dbMod.computeVerificationHash(slug, email, nowSeedIso),
+          nowSeedIso
+        );
+      const id = Number(ins.lastInsertRowid);
+      await db.prepare("UPDATE users SET subscription_tier = 'premium' WHERE id = ?").run(id);
+      await assignUserRole(db, id, 'member');
+      const row = await db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+      await ensureUserPersonalAndWishlistClosets(db, row);
+      return { id, token: '', email, defaultCloset: `closet_${slug}` };
+    };
+
+    const mintProofAt = async (
+      userObj: TestUser,
+      garmentId: number,
+      angleKey: string,
+      nowMs: number,
+      tag: string
+    ) => {
+      const ch = await proofMod.issueCaptureChallenge(db, {
+        userId: userObj.id,
+        purpose: 'authenticity_check',
+        garmentId,
+        nowMs,
+      });
+      assert.equal(ch.ok, true);
+      const frameA =
+        'data:image/jpeg;base64,' +
+        Buffer.concat([JPEG_MAGIC, Buffer.from(`D10-A-${tag}-${angleKey}-` + 'A'.repeat(240))]).toString('base64');
+      const frameB =
+        'data:image/jpeg;base64,' +
+        Buffer.concat([JPEG_MAGIC, Buffer.from(`D10-B-${tag}-${angleKey}-` + 'B'.repeat(240))]).toString('base64');
+      const ver = await proofMod.verifyCaptureProof(db, {
+        userId: userObj.id,
+        challengeId: String(ch.challengeId),
+        frameADataUrl: frameA,
+        frameBDataUrl: frameB,
+        cameraMeta: { deviceLabel: 'Back Triple Camera', liveStream: true },
+        antiSpoofChecker: async () => ({ isSpoof: false, reason: null, signals: [] }),
+        nowMs,
+      });
+      assert.equal(ver.ok, true);
+      return {
+        angleKey,
+        imageDataUrl: frameA,
+        possessionProofToken: ver.captureProofToken,
+      };
+    };
+
+    const decKstEndMs = Date.parse('2026-12-31T23:59:59+09:00'); // 2026-12-31T14:59:59Z
+    const janKstStartMs = Date.parse('2027-01-01T00:00:00+09:00'); // 2026-12-31T15:00:00Z
+    const janUtcStartMs = Date.parse('2027-01-01T00:00:00Z'); // 2027-01-01T09:00:00+09:00
+    const angleKeys = ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'];
+
+    // 1. Verdict refund across month change books +1 into refund month (2027-01), giving remaining=2 on a 1/month plan.
+    const uVerdict = await seedProUser('d10_verdict', 'd10-verdict@example.com');
+    const g1 = await seedGarment(uVerdict, { name: 'D10 Bag 1', brand: 'Prada', category: 'bag' });
+    const angles1 = await Promise.all(angleKeys.map((k) => mintProofAt(uVerdict, g1, k, decKstEndMs, 'v1')));
+    const sub1 = await authServiceMod.createAuthenticitySubmission(db, {
+      user: { id: uVerdict.id, role: 'member', subscriptionTier: 'premium' },
+      authorizedClosets: [uVerdict.defaultCloset],
+      garmentId: g1,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      useProCredit: true,
+      capturedAngles: angles1,
+      nowMs: decKstEndMs,
+    });
+    assert.equal(sub1.ok, true);
+    assert.equal(sub1.proCreditsRemaining, 0);
+
+    const verdictRes = await authServiceMod.applyAuthenticityVerdict(db, {
+      submissionId: sub1.submission.id,
+      verdict: 'inconclusive',
+      nowMs: janUtcStartMs,
+    });
+    assert.equal(verdictRes.ok, true);
+
+    // Repeat verdict never creates a second refund.
+    const replayVerdict = await authServiceMod.applyAuthenticityVerdict(db, {
+      submissionId: sub1.submission.id,
+      verdict: 'cancelled',
+      nowMs: janUtcStartMs,
+    });
+    assert.equal(replayVerdict.alreadyFinalized, true);
+
+    const refundRow1 = (await db
+      .prepare('SELECT period_ym, delta, reason FROM authenticity_credit_ledger WHERE submission_id = ? AND delta > 0')
+      .get(sub1.submission.id)) as { period_ym: string; delta: number; reason: string };
+    assert.equal(refundRow1.period_ym, aiCredMod.getCurrentPeriodYm(janUtcStartMs));
+    assert.equal(refundRow1.period_ym, '2027-01');
+    assert.equal(Number(refundRow1.delta), 1);
+
+    const sumDec = await authServiceMod.getMonthlyAuthCreditSummary(db, {
+      userId: uVerdict.id,
+      subscriptionTier: 'premium',
+      nowMs: decKstEndMs,
+    });
+    assert.equal(sumDec.periodYm, '2026-12');
+    assert.equal(sumDec.used, 1);
+    assert.equal(sumDec.remaining, 0);
+
+    const sumJan = await authServiceMod.getMonthlyAuthCreditSummary(db, {
+      userId: uVerdict.id,
+      subscriptionTier: 'premium',
+      nowMs: janUtcStartMs,
+    });
+    assert.equal(sumJan.periodYm, '2027-01');
+    assert.equal(sumJan.totalAllowance, 1);
+    assert.equal(sumJan.used, 0);
+    assert.equal(sumJan.remaining, 2);
+
+    // Both credits in 2027-01 are usable (2 -> 1 -> 0) and a 3rd fails with 402.
+    const g2 = await seedGarment(uVerdict, { name: 'D10 Bag 2', brand: 'Prada', category: 'bag' });
+    const g3 = await seedGarment(uVerdict, { name: 'D10 Bag 3', brand: 'Prada', category: 'bag' });
+    const g4 = await seedGarment(uVerdict, { name: 'D10 Bag 4', brand: 'Prada', category: 'bag' });
+    const sub2 = await authServiceMod.createAuthenticitySubmission(db, {
+      user: { id: uVerdict.id, role: 'member', subscriptionTier: 'premium' },
+      authorizedClosets: [uVerdict.defaultCloset],
+      garmentId: g2,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      useProCredit: true,
+      capturedAngles: await Promise.all(angleKeys.map((k) => mintProofAt(uVerdict, g2, k, janUtcStartMs, 'v2'))),
+      nowMs: janUtcStartMs,
+    });
+    assert.equal(sub2.ok, true);
+    assert.equal(sub2.proCreditsRemaining, 1);
+    const sub3 = await authServiceMod.createAuthenticitySubmission(db, {
+      user: { id: uVerdict.id, role: 'member', subscriptionTier: 'premium' },
+      authorizedClosets: [uVerdict.defaultCloset],
+      garmentId: g3,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      useProCredit: true,
+      capturedAngles: await Promise.all(angleKeys.map((k) => mintProofAt(uVerdict, g3, k, janUtcStartMs, 'v3'))),
+      nowMs: janUtcStartMs,
+    });
+    assert.equal(sub3.ok, true);
+    assert.equal(sub3.proCreditsRemaining, 0);
+    const sub4 = await authServiceMod.createAuthenticitySubmission(db, {
+      user: { id: uVerdict.id, role: 'member', subscriptionTier: 'premium' },
+      authorizedClosets: [uVerdict.defaultCloset],
+      garmentId: g4,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      useProCredit: true,
+      capturedAngles: await Promise.all(angleKeys.map((k) => mintProofAt(uVerdict, g4, k, janUtcStartMs, 'v4'))),
+      nowMs: janUtcStartMs,
+    });
+    assert.equal(sub4.ok, false);
+    assert.equal(sub4.status, 402);
+    assert.equal(sub4.code, 'PRO_AUTH_CREDIT_UNAVAILABLE');
+
+    // 2. KST midnight boundary (2027-01-01T00:00:00+09:00 = 2026-12-31T15:00:00Z) follows the summary's month helper.
+    const uKst = await seedProUser('d10_kst', 'd10-kst@example.com');
+    const gKst = await seedGarment(uKst, { name: 'D10 KST Bag', brand: 'Celine', category: 'bag' });
+    const subKst = await authServiceMod.createAuthenticitySubmission(db, {
+      user: { id: uKst.id, role: 'member', subscriptionTier: 'premium' },
+      authorizedClosets: [uKst.defaultCloset],
+      garmentId: gKst,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      useProCredit: true,
+      capturedAngles: await Promise.all(angleKeys.map((k) => mintProofAt(uKst, gKst, k, decKstEndMs, 'kst'))),
+      nowMs: decKstEndMs,
+    });
+    assert.equal(subKst.ok, true);
+    const cancelKst = await authServiceMod.applyAuthenticityVerdict(db, {
+      submissionId: subKst.submission.id,
+      verdict: 'cancelled',
+      nowMs: janKstStartMs,
+    });
+    assert.equal(cancelKst.ok, true);
+    const refundKst = (await db
+      .prepare('SELECT period_ym, delta FROM authenticity_credit_ledger WHERE submission_id = ? AND delta > 0')
+      .get(subKst.submission.id)) as { period_ym: string; delta: number };
+    const summaryAtKstMidnight = await authServiceMod.getMonthlyAuthCreditSummary(db, {
+      userId: uKst.id,
+      subscriptionTier: 'premium',
+      nowMs: janKstStartMs,
+    });
+    assert.equal(refundKst.period_ym, summaryAtKstMidnight.periodYm);
+    assert.equal(refundKst.period_ym, aiCredMod.getCurrentPeriodYm(janKstStartMs));
+    assert.equal(Number(refundKst.delta), 1);
+
+    // 3. Dispatch refund across month rollover books +1 into the month it is rolled back.
+    const uDisp = await seedProUser('d10_dispatch', 'd10-dispatch@example.com');
+    const gDisp = await seedGarment(uDisp, { name: 'D10 Dispatch Bag', brand: 'Gucci', category: 'bag' });
+    const decLastSecMs = Date.parse('2026-12-31T23:59:59Z');
+    const origDateNow = Date.now;
+    const prevLgKeyD10 = process.env.LEGITGRAILS_API_KEY;
+    let fakeNow = decLastSecMs;
+    Date.now = () => fakeNow;
+    process.env.LEGITGRAILS_API_KEY = ['test', 'live', 'lg', 'key', 'd10'].join('-');
+    try {
+      const dispAngles = await Promise.all(
+        angleKeys.map((k) => mintProofAt(uDisp, gDisp, k, decLastSecMs, 'disp'))
+      );
+      const dispOutcome = await authServiceMod.createAuthenticitySubmission(db, {
+        user: { id: uDisp.id, role: 'member', subscriptionTier: 'premium' },
+        authorizedClosets: [uDisp.defaultCloset],
+        garmentId: gDisp,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'standard',
+        useProCredit: true,
+        capturedAngles: dispAngles,
+        nowMs: decLastSecMs,
+        fetchImpl: async () => {
+          fakeNow = janUtcStartMs;
+          return new Response('rejected', { status: 422 });
+        },
+      });
+      assert.equal(dispOutcome.ok, false);
+      const dispRefund = (await db
+        .prepare(
+          "SELECT period_ym, delta, reason FROM authenticity_credit_ledger WHERE user_id = ? AND reason = 'partner_dispatch_refund'"
+        )
+        .get(uDisp.id)) as { period_ym: string; delta: number; reason: string };
+      assert.equal(dispRefund.period_ym, '2027-01');
+      assert.equal(Number(dispRefund.delta), 1);
+
+      const dispSumDec = await authServiceMod.getMonthlyAuthCreditSummary(db, {
+        userId: uDisp.id,
+        subscriptionTier: 'premium',
+        nowMs: decLastSecMs,
+      });
+      assert.equal(dispSumDec.remaining, 0);
+      const dispSumJan = await authServiceMod.getMonthlyAuthCreditSummary(db, {
+        userId: uDisp.id,
+        subscriptionTier: 'premium',
+        nowMs: janUtcStartMs,
+      });
+      assert.equal(dispSumJan.remaining, 2);
+      assert.equal(dispSumJan.totalAllowance, 1);
+
+      await assert.rejects(() =>
+        db
+          .prepare(
+            "INSERT INTO authenticity_credit_ledger (user_id, period_ym, delta, reason, submission_id, created_at) VALUES (?, '2027-01', 1, 'verdict_inconclusive_refund', ?, datetime('now'))"
+          )
+          .run(uVerdict.id, sub1.submission.id)
+      );
+    } finally {
+      Date.now = origDateNow;
+      if (prevLgKeyD10 === undefined) delete process.env.LEGITGRAILS_API_KEY;
+      else process.env.LEGITGRAILS_API_KEY = prevLgKeyD10;
     }
   });
 });

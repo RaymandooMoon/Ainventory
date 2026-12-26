@@ -10,9 +10,17 @@ import {
   type CaptureMotionTelemetry,
   type CaptureProofPurpose,
   createCaptureProofSession,
+  isCaptureChallengeExpiredError,
+  isCaptureCheckUnavailableError,
+  isCaptureSessionValid,
   verifyCaptureProofBurst,
 } from '../../services/possessionCaptureService';
-import { AI_CONSENT_REFUSED_COPY } from '../common/aiConsentCopy.ts';
+import { tx } from '../../utils/i18n.ts';
+import {
+  AI_CONSENT_REFUSED_COPY,
+  CAPTURE_CHECK_UNAVAILABLE_CODE,
+  CAPTURE_CHECK_UNAVAILABLE_COPY,
+} from '../common/aiConsentCopy.ts';
 
 export interface LivePossessionCaptureResult {
   frameADataUrl: string;
@@ -60,6 +68,21 @@ const TELEMETRY_SAMPLE_SIZE = 64;
 interface CapturedFrameSnapshot {
   dataUrl: string;
   lumaSample: Float32Array | null;
+}
+
+interface PendingCapturePayload {
+  challengeId: string;
+  frameADataUrl: string;
+  frameBDataUrl: string;
+  cameraMeta: {
+    deviceLabel: string;
+    facingMode?: string;
+    width?: number;
+    height?: number;
+    liveStream: boolean;
+  };
+  motionDelta: number;
+  motionTelemetry: CaptureMotionTelemetry;
 }
 
 function captureVideoFrameSnapshot(video: HTMLVideoElement): CapturedFrameSnapshot {
@@ -185,10 +208,13 @@ export default function LivePossessionCamera({
   const sessionGenRef = useRef(0);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [challengeId, setChallengeId] = useState('');
+  const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(null);
   const [motionCode, setMotionCode] = useState('tilt_left');
   const [cameraStatus, setCameraStatus] = useState<'idle' | 'ready' | 'capturing' | 'verifying' | 'error'>('idle');
   const [errorMsg, setErrorMsg] = useState('');
   const [consentRequired, setConsentRequired] = useState(false);
+  const [checkUnavailable, setCheckUnavailable] = useState(false);
+  const [pendingCapture, setPendingCapture] = useState<PendingCapturePayload | null>(null);
 
   const stopCamera = useCallback(() => {
     sessionGenRef.current += 1;
@@ -205,6 +231,9 @@ export default function LivePossessionCamera({
 
   const closeCamera = useCallback(() => {
     stopCamera();
+    setPendingCapture(null);
+    setCheckUnavailable(false);
+    setSessionExpiresAt(null);
     onClose();
   }, [stopCamera, onClose]);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -223,6 +252,9 @@ export default function LivePossessionCamera({
     const gen = sessionGenRef.current;
     setErrorMsg('');
     setConsentRequired(false);
+    setCheckUnavailable(false);
+    setPendingCapture(null);
+    setSessionExpiresAt(null);
     setCameraStatus('idle');
 
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -264,6 +296,10 @@ export default function LivePossessionCamera({
 
       streamRef.current = stream;
       setChallengeId(session.challengeId);
+      setSessionExpiresAt(
+        session.expiresAt ||
+          (session.ttlSec > 0 ? new Date(Date.now() + session.ttlSec * 1000).toISOString() : null)
+      );
       setMotionCode(session.motionPromptCode || 'tilt_left');
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
@@ -299,6 +335,109 @@ export default function LivePossessionCamera({
     };
   }, [open, startSessionAndCamera, stopCamera]);
 
+  const submitPendingCapture = useCallback(
+    async (payload: PendingCapturePayload, gen: number) => {
+      setCameraStatus('verifying');
+      setErrorMsg('');
+      setConsentRequired(false);
+      setCheckUnavailable(false);
+      try {
+        const verified = await verifyCaptureProofBurst(payload);
+
+        if (sessionGenRef.current !== gen) return;
+        if (!verified?.ok || !verified.captureProofToken) {
+          if (verified?.code === CAPTURE_CHECK_UNAVAILABLE_CODE) {
+            setPendingCapture(payload);
+            setCheckUnavailable(true);
+            setCameraStatus('error');
+            setErrorMsg(
+              tx(lang, CAPTURE_CHECK_UNAVAILABLE_COPY.ko, CAPTURE_CHECK_UNAVAILABLE_COPY.en)
+            );
+            return;
+          }
+          if (
+            verified?.code === 'CHALLENGE_EXPIRED' ||
+            verified?.code === 'CHALLENGE_NOT_FOUND' ||
+            verified?.code === 'CHALLENGE_ALREADY_USED'
+          ) {
+            await startSessionAndCamera();
+            return;
+          }
+          setPendingCapture(null);
+          setCameraStatus('error');
+          setErrorMsg(
+            verified?.error ||
+              (isEn
+                ? 'Live verification failed. Move the garment slightly and retake.'
+                : '실물 촬영 확인에 실패했습니다. 옷을 살짝 움직여 다시 촬영해 주세요.')
+          );
+          return;
+        }
+
+        setPendingCapture(null);
+        setCheckUnavailable(false);
+        setSessionExpiresAt(null);
+        stopCamera();
+        onCaptured({
+          frameADataUrl: payload.frameADataUrl,
+          frameBDataUrl: payload.frameBDataUrl,
+          captureProofToken: verified.captureProofToken,
+          challengeId: verified.challengeId,
+          livenessScore: verified.livenessScore,
+        });
+      } catch (err) {
+        if (sessionGenRef.current !== gen) return;
+        if (isAiConsentRequiredError(err)) {
+          setPendingCapture(payload);
+          setConsentRequired(true);
+          setCheckUnavailable(false);
+          setCameraStatus('ready');
+          setErrorMsg(
+            tx(lang, AI_CONSENT_REFUSED_COPY.liveCapture.ko, AI_CONSENT_REFUSED_COPY.liveCapture.en)
+          );
+          return;
+        }
+        if (isCaptureCheckUnavailableError(err)) {
+          setPendingCapture(payload);
+          setCheckUnavailable(true);
+          setConsentRequired(false);
+          setCameraStatus('error');
+          setErrorMsg(
+            tx(lang, CAPTURE_CHECK_UNAVAILABLE_COPY.ko, CAPTURE_CHECK_UNAVAILABLE_COPY.en)
+          );
+          return;
+        }
+        if (isCaptureChallengeExpiredError(err)) {
+          await startSessionAndCamera();
+          return;
+        }
+        setPendingCapture(null);
+        setCheckUnavailable(false);
+        setConsentRequired(false);
+        setCameraStatus('error');
+        setErrorMsg(
+          err instanceof Error && err.message
+            ? err.message
+            : isEn
+              ? 'Could not verify live capture. Please try again.'
+              : '실물 촬영 확인 중 오류가 발생했습니다. 다시 시도해 주세요.'
+        );
+      }
+    },
+    [isEn, lang, onCaptured, startSessionAndCamera, stopCamera]
+  );
+
+  const handleRetry = () => {
+    clearAiConsentDeclineCooldown();
+    if (pendingCapture && (checkUnavailable || consentRequired)) {
+      if (isCaptureSessionValid(sessionExpiresAt)) {
+        void submitPendingCapture(pendingCapture, sessionGenRef.current);
+        return;
+      }
+    }
+    void startSessionAndCamera();
+  };
+
   const handleCapture = async () => {
     const gen = sessionGenRef.current;
     const video = videoRef.current;
@@ -309,6 +448,7 @@ export default function LivePossessionCamera({
     setCameraStatus('capturing');
     setErrorMsg('');
     setConsentRequired(false);
+    setCheckUnavailable(false);
 
     let firstOrientation: { beta: number; gamma: number } | null = null;
     let maxGyroDelta = 0;
@@ -350,9 +490,7 @@ export default function LivePossessionCamera({
 
       const track = stream.getVideoTracks()[0];
       const settings = track?.getSettings?.() || {};
-      setCameraStatus('verifying');
-
-      const verified = await verifyCaptureProofBurst({
+      const payload: PendingCapturePayload = {
         challengeId,
         frameADataUrl: snapA.dataUrl,
         frameBDataUrl: snapB.dataUrl,
@@ -365,40 +503,12 @@ export default function LivePossessionCamera({
         },
         motionDelta,
         motionTelemetry: telemetry,
-      });
-
-      if (sessionGenRef.current !== gen) return;
-      if (!verified?.ok || !verified.captureProofToken) {
-        setCameraStatus('error');
-        setErrorMsg(
-          verified?.error ||
-            (isEn
-              ? 'Live verification failed. Move the garment slightly and retake.'
-              : '실물 촬영 확인에 실패했습니다. 옷을 살짝 움직여 다시 촬영해 주세요.')
-        );
-        return;
-      }
-
-      stopCamera();
-      onCaptured({
-        frameADataUrl: snapA.dataUrl,
-        frameBDataUrl: snapB.dataUrl,
-        captureProofToken: verified.captureProofToken,
-        challengeId: verified.challengeId,
-        livenessScore: verified.livenessScore,
-      });
+      };
+      await submitPendingCapture(payload, gen);
     } catch (err) {
       if (sessionGenRef.current !== gen) return;
-      if (isAiConsentRequiredError(err)) {
-        setConsentRequired(true);
-        setCameraStatus('ready');
-        setErrorMsg(
-          isEn
-            ? AI_CONSENT_REFUSED_COPY.liveCapture.en
-            : AI_CONSENT_REFUSED_COPY.liveCapture.ko
-        );
-        return;
-      }
+      setPendingCapture(null);
+      setCheckUnavailable(false);
       setConsentRequired(false);
       setCameraStatus('error');
       setErrorMsg(
@@ -419,17 +529,19 @@ export default function LivePossessionCamera({
 
   const promptCopy = MOTION_PROMPT_LABELS[motionCode] || MOTION_PROMPT_LABELS.tilt_left;
   const statusBanner =
-    cameraStatus === 'capturing'
-      ? isEn
-        ? 'Hold steady and tilt slightly...'
-        : '살짝 기울이며 두 번째 프레임을 담고 있어요...'
-      : cameraStatus === 'verifying'
+    pendingCapture && checkUnavailable
+      ? tx(lang, '찍은 사진을 화면에 남겨 두었어요', 'Your photos stay on screen')
+      : cameraStatus === 'capturing'
         ? isEn
-          ? 'Checking live capture proof...'
-          : '실물 촬영을 확인하고 있어요...'
-        : isEn
-          ? promptCopy.en
-          : promptCopy.ko;
+          ? 'Hold steady and tilt slightly...'
+          : '살짝 기울이며 두 번째 프레임을 담고 있어요...'
+        : cameraStatus === 'verifying'
+          ? isEn
+            ? 'Checking live capture proof...'
+            : '실물 촬영을 확인하고 있어요...'
+          : isEn
+            ? promptCopy.en
+            : promptCopy.ko;
 
   return (
     <div
@@ -498,12 +610,39 @@ export default function LivePossessionCamera({
           muted
           autoPlay
         />
+        {pendingCapture && checkUnavailable && (
+          <div
+            data-live-camera-pending-frames="true"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background: 'rgba(0, 0, 0, 0.72)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 10,
+              padding: 20,
+            }}
+          >
+            <img
+              src={pendingCapture.frameADataUrl}
+              alt={tx(lang, '촬영 사진 1', 'Captured photo 1')}
+              style={{ width: '44%', maxHeight: '62%', objectFit: 'cover', borderRadius: 12 }}
+            />
+            <img
+              src={pendingCapture.frameBDataUrl}
+              alt={tx(lang, '촬영 사진 2', 'Captured photo 2')}
+              style={{ width: '44%', maxHeight: '62%', objectFit: 'cover', borderRadius: 12 }}
+            />
+          </div>
+        )}
         <div className="live-cam-frame-guide" aria-hidden="true" />
         <div className="live-cam-prompt-pill">{statusBanner}</div>
         {errorMsg && (
           <div
             role={consentRequired ? 'status' : 'alert'}
             data-live-camera-consent-notice={consentRequired ? 'true' : undefined}
+            data-live-camera-unavailable-notice={checkUnavailable ? 'true' : undefined}
             style={{
               position: 'absolute',
               bottom: 20,
@@ -511,8 +650,14 @@ export default function LivePossessionCamera({
               right: 20,
               padding: '12px 14px',
               borderRadius: 14,
-              background: consentRequired ? 'rgba(28, 28, 30, 0.92)' : 'rgba(180, 35, 24, 0.92)',
-              border: consentRequired ? '1px solid rgba(255, 255, 255, 0.22)' : 'none',
+              background:
+                consentRequired || checkUnavailable
+                  ? 'rgba(28, 28, 30, 0.92)'
+                  : 'rgba(180, 35, 24, 0.92)',
+              border:
+                consentRequired || checkUnavailable
+                  ? '1px solid rgba(255, 255, 255, 0.22)'
+                  : 'none',
               color: '#ffffff',
               fontSize: '0.8125rem',
               display: 'flex',
@@ -524,10 +669,8 @@ export default function LivePossessionCamera({
             <span>{errorMsg}</span>
             <button
               type="button"
-              onClick={() => {
-                clearAiConsentDeclineCooldown();
-                void startSessionAndCamera();
-              }}
+              data-live-camera-retry="true"
+              onClick={handleRetry}
               style={{
                 flexShrink: 0,
                 padding: '6px 10px',
@@ -541,12 +684,8 @@ export default function LivePossessionCamera({
               }}
             >
               {consentRequired
-                ? isEn
-                  ? 'Verify again'
-                  : '다시 확인'
-                : isEn
-                  ? 'Retry'
-                  : '다시 시도'}
+                ? tx(lang, '다시 확인', 'Verify again')
+                : tx(lang, '다시 시도', 'Retry')}
             </button>
           </div>
         )}

@@ -628,15 +628,16 @@ describe('Photo reference access and wishlist error parity', () => {
       await dbMod.default
         .prepare(
           `INSERT INTO capture_proof_challenges
-             (challenge_id, user_id, purpose, garment_id, nonce, motion_prompt_code, status, expires_at)
-           VALUES (?, ?, 'possession_verify', ?, 'n', 'm', 'verified', '2099-01-01T00:00:00.000Z')`
+             (challenge_id, user_id, purpose, garment_id, nonce, motion_prompt_code, status, image_sha256, expires_at)
+           VALUES (?, ?, 'possession_verify', ?, 'n', 'm', 'verified', ?, '2099-01-01T00:00:00.000Z')`
         )
-        .run(challengeId, memberB.id, wishId);
+        .run(challengeId, memberB.id, wishId, 'a'.repeat(64));
       const token = signPossessionProofToken({
         challengeId,
         userId: memberB.id,
         purpose: 'possession_verify',
         garmentId: wishId,
+        imageSha256: 'a'.repeat(64),
       });
       const db = dbMod.default as unknown as { prepare: (sql: string) => { all: (...a: unknown[]) => unknown } };
       const originalPrepare = db.prepare;

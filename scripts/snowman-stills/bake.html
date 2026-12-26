@@ -1,0 +1,62 @@
+<!doctype html><meta charset="utf-8"><style>body{margin:0;background:transparent}#stage{position:fixed;inset:0}canvas{position:absolute;inset:0;width:100%;height:100%}button{position:absolute;left:560px;top:620px;width:200px;height:48px}</style>
+<div id="stage"><canvas id="flat"></canvas><canvas id="gpu"></canvas><button>4</button></div>
+<script type="module">
+// Draws the live 3D snowman, standing still, one part at a time. Run bake.mjs.
+import * as THREE from '/src/site/snow/snowThree.ts';
+import { createSnowScene } from '/src/site/snow/snowScene.js';
+let before = null, arms = null;
+class Renderer extends THREE.WebGLRenderer { constructor(o) { super(o); const draw = this.render.bind(this); this.render = (s, c) => { if (c.isOrthographicCamera && s.isScene) before?.(s); draw(s, c); }; } }
+const $ = q => document.querySelector(q), stage = $('#stage'), gpu = $('#gpu'), btn = $('button');
+const gl = gpu.getContext('webgl2', { alpha: true, antialias: true, preserveDrawingBuffer: true });
+const ctrl = createSnowScene({ onFailure: r => { window.failed = r; }, canvas: $('#flat'), stage, getCapElements: () => [], getDockButtons: () => [btn, btn, btn, btn], showFlakes: false, level: 3 });
+ctrl.start(); ctrl.stop();
+await ctrl.prepare3d({ ...THREE, WebGLRenderer: Renderer }, gl, new AbortController().signal);
+const UNIT = 1.6, W = 84, TOP = 106;
+/** One cell: 84 x 106 units of the snowman, feet in the middle of the bottom edge. */
+window.still = (theme, growth, part) => {
+  ctrl.setTheme(theme); ctrl.start();
+  if (!window.swapped) { ctrl.swap(); window.swapped = true; }
+  const { man, state } = ctrl.debug;
+  before = scene => {
+    const root = scene.children.find(o => o.isGroup), pivot = root.children.find(o => o.isGroup);
+    for (const o of scene.children) if (o !== root && !o.isLight && !o.target && o.type !== 'Object3D') o.visible = false;
+    root.children.filter(o => o !== pivot).forEach(o => { o.visible = false; });
+    // The arms are the two groups 15.5 units left and right of a grown snowman.
+    arms ??= pivot.children.filter(o => o.isGroup && Math.abs(Math.abs(o.position.x) - 15.5) < .01);
+    if (arms.length !== 2) throw new Error('bake an adult first');
+    for (const o of pivot.children) {
+      const side = arms.includes(o) ? (o.position.x < 0 ? 'left' : 'right') : 'body';
+      o.traverse(m => { m.layers.set(part === 'all' || side === part ? 0 : 7); });
+    }
+  };
+  state.el = -1 / 60; Object.assign(man, { growth, targetGrowth: growth, waveTimer: 0, armLift: 0, armLiftVel: 0 });
+  ctrl.debug.advance(1 / 60);
+  const d = gpu.width / innerWidth, c = document.createElement('canvas');
+  c.width = Math.round(W * UNIT * d); c.height = Math.round(TOP * UNIT * d);
+  c.getContext('2d').drawImage(gpu, Math.round((man.x - W / 2 * UNIT) * d), Math.round((-man.y - TOP * UNIT) * d), c.width, c.height, 0, 0, c.width, c.height);
+  ctrl.stop();
+  return { url: c.toDataURL('image/png'), w: c.width, h: c.height, x: man.x, y: man.y, scale: man.scale, blink: man.blink, failed: window.failed };
+};
+/** One row of cells as a WebP, with the width and height the snowman takes in each. */
+window.sheet = async (theme, cells) => {
+  window.still(theme, 3, 'all'); // The arms are found on an adult.
+  const sizes = [], c = document.createElement('canvas'), ctx = c.getContext('2d', { willReadFrequently: true });
+  const images = [];
+  for (const [growth, part] of cells) {
+    const img = new Image(); img.src = window.still(theme, growth, part).url; await img.decode(); images.push(img);
+  }
+  const w = images[0].width, h = images[0].height;
+  c.width = w * images.length; c.height = h;
+  images.forEach((img, i) => {
+    ctx.drawImage(img, i * w, 0);
+    const { data } = ctx.getImageData(i * w, 0, w, h);
+    let left = w, right = 0, top = h;
+    for (let k = 0; k < w * h; k++) if (data[k * 4 + 3] > 40) {
+      left = Math.min(left, k % w); right = Math.max(right, k % w + 1); top = Math.min(top, Math.floor(k / w));
+    }
+    sizes.push([cells[i][0], right - left, h - top]);
+  });
+  return { url: c.toDataURL('image/webp', .9), sizes };
+};
+window.ready = true;
+</script>

@@ -4,6 +4,7 @@
  */
 import React, { useState } from 'react';
 import { charmDecisionError, decideCharmApproval } from '../../hq/charm/charmApi.ts';
+import { MOONCREW_PANEL_APPROVAL_LIMIT, mooncrewHiddenApprovalsCount } from './mooncrewOfficeBridge.ts';
 import type { MooncrewOfficeLoad } from './useMooncrewOfficeSource.ts';
 import { MooncrewCharacterPicker } from './MooncrewCharacterPicker.tsx';
 import './mooncrewOffice.css';
@@ -57,6 +58,7 @@ export function MooncrewOfficePanel({ office, live, onChanged, onOpenCastingStud
   }
 
   const names = new Map(office.agents.map((a) => [a.id, a.displayName]));
+  const hiddenApprovals = mooncrewHiddenApprovalsCount(office.approvals.length);
   const decide = async (approvalId: string, decision: 'approved' | 'rejected') => {
     setBusyId(approvalId);
     setNotice(null);
@@ -101,18 +103,26 @@ export function MooncrewOfficePanel({ office, live, onChanged, onOpenCastingStud
           ) : office.approvals.length === 0 ? (
             <p className="mc-office-text">지금은 기다리는 요청이 없어요.</p>
           ) : (
-            <ul className="mc-office-list">
-              {office.approvals.slice(0, 5).map((ap) => (
-                <li key={ap.id} className="mc-office-item" data-testid="mooncrew-approval">
-                  <span className="mc-office-who">{names.get(ap.agentId) ?? 'AI'}</span>
-                  <span className="mc-office-title">{ap.title}</span>
-                  <span className="mc-office-actions">
-                    <button type="button" className="mc-office-btn" disabled={busyId === ap.id} onClick={() => void decide(ap.id, 'approved')}>승인</button>
-                    <button type="button" className="mc-office-btn is-ghost" disabled={busyId === ap.id} onClick={() => void decide(ap.id, 'rejected')}>거절</button>
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <>
+              <ul className="mc-office-list">
+                {office.approvals.slice(0, MOONCREW_PANEL_APPROVAL_LIMIT).map((ap) => (
+                  <li key={ap.id} className="mc-office-item" data-testid="mooncrew-approval">
+                    <span className="mc-office-who">{names.get(ap.agentId) ?? 'AI'}</span>
+                    <span className="mc-office-title">{ap.title}</span>
+                    <span className="mc-office-actions">
+                      <button type="button" className="mc-office-btn" disabled={busyId === ap.id} onClick={() => void decide(ap.id, 'approved')}>승인</button>
+                      <button type="button" className="mc-office-btn is-ghost" disabled={busyId === ap.id} onClick={() => void decide(ap.id, 'rejected')}>거절</button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {hiddenApprovals > 0 ? (
+                <p className="mc-office-text" data-testid="mooncrew-approvals-more" style={{ marginTop: 8, marginBottom: 0 }}>
+                  외 {hiddenApprovals}건이 더 있어요.{' '}
+                  <a className="mc-office-link" href="/hq/">나머지 요청 보기</a>
+                </p>
+              ) : null}
+            </>
           )}
           {notice ? <p className="mc-office-notice" role="status">{notice}</p> : null}
           {office.agents.length > 0 ? (

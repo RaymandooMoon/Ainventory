@@ -1,6 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { currentPublicStatus, useCopyFeedback } from './drawerFeedback.ts';
 import { OFFICE_SKINS, type OfficeSkinId } from './officeSkins.ts';
+import {
+  WORKSPACE_PAIR_GRID_STYLE,
+  WORKSPACE_PAIR_INPUT_STYLE,
+  WORKSPACE_PAIR_LABEL_STYLE,
+  onboardingNoticeColor,
+  shouldRefreshBadgeNonce,
+  type OnboardingNotice,
+} from './saasOnboardingHelpers.ts';
 
 export type SaasDrawerTab = 'onboard' | 'share' | 'skins';
 
@@ -51,9 +59,9 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
   const [draftTenant, setDraftTenant] = useState(tenantId);
   const [draftRepo, setDraftRepo] = useState(githubRepo);
   const [applyingWorkspace, setApplyingWorkspace] = useState(false);
-  const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null);
+  const [workspaceNotice, setWorkspaceNotice] = useState<OnboardingNotice | null>(null);
   const [sendingSignal, setSendingSignal] = useState(false);
-  const [signalNotice, setSignalNotice] = useState<string | null>(null);
+  const [signalNotice, setSignalNotice] = useState<OnboardingNotice | null>(null);
   const { copy: copyValue, copiedKey, copyLabel } = useCopyFeedback(tenantId);
   const [snapshot, setPublicStatus] = useState<PublicStatusSnapshot | null>(null);
   const publicStatus = currentPublicStatus(tenantId, snapshot);
@@ -122,15 +130,15 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
     const cleanRepo = draftRepo.trim();
 
     if (!TENANT_SLUG_RE.test(cleanTenant)) {
-      setWorkspaceNotice('워크스페이스 ID는 영문 소문자·숫자·하이픈(2~48자)만 가능합니다.');
+      setWorkspaceNotice({ ok: false, text: '워크스페이스 ID는 영문 소문자·숫자·하이픈(2~48자)만 가능해요.' });
       return;
     }
     if (!cleanBrand) {
-      setWorkspaceNotice('브랜드/프로젝트 이름을 입력해 주세요.');
+      setWorkspaceNotice({ ok: false, text: '브랜드/프로젝트 이름을 입력해 주세요.' });
       return;
     }
     if (cleanRepo && !REPO_SLUG_RE.test(cleanRepo)) {
-      setWorkspaceNotice('GitHub 저장소는 owner/repo 형식이어야 합니다.');
+      setWorkspaceNotice({ ok: false, text: 'GitHub 저장소는 owner/repo 형식이어야 해요.' });
       return;
     }
 
@@ -142,8 +150,8 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
       githubRepo: cleanRepo || `${cleanTenant}/workspace`,
     });
     setApplyingWorkspace(false);
-    setWorkspaceNotice(result.message);
-    if (result.ok) {
+    setWorkspaceNotice({ ok: result.ok, text: result.message });
+    if (shouldRefreshBadgeNonce(result.ok)) {
       setBadgeNonce(Date.now());
     }
   };
@@ -153,12 +161,15 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
     setSignalNotice(null);
     const result = await onSendTestSignal();
     setSendingSignal(false);
-    setSignalNotice(
-      result.ok
+    setSignalNotice({
+      ok: result.ok,
+      text: result.ok
         ? `✓ ${result.message}${result.latencyMs ? ` (${result.latencyMs}ms)` : ''}`
-        : result.message
-    );
-    setBadgeNonce(Date.now());
+        : result.message,
+    });
+    if (shouldRefreshBadgeNonce(result.ok)) {
+      setBadgeNonce(Date.now());
+    }
   };
 
   const cardBg = isNoir ? 'rgba(255,255,255,0.045)' : 'rgba(24,24,27,0.04)';
@@ -274,8 +285,8 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
             }}
           >
             <div style={{ fontSize: 11, fontWeight: 700 }}>① 내 프로젝트 워크스페이스 지정</div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10 }}>
+            <div style={WORKSPACE_PAIR_GRID_STYLE}>
+              <label style={WORKSPACE_PAIR_LABEL_STYLE}>
                 <span style={{ opacity: 0.7 }}>브랜드명</span>
                 <input
                   type="text"
@@ -283,17 +294,14 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                   onChange={(e) => setDraftBrand(e.target.value)}
                   placeholder="예: MyStudio"
                   style={{
-                    padding: '6px 8px',
-                    borderRadius: 7,
+                    ...WORKSPACE_PAIR_INPUT_STYLE,
                     border: subtleBorder,
                     background: isNoir ? 'rgba(0,0,0,0.35)' : '#FFFFFF',
                     color: 'inherit',
-                    fontSize: 11,
-                    outline: 'none',
                   }}
                 />
               </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10 }}>
+              <label style={WORKSPACE_PAIR_LABEL_STYLE}>
                 <span style={{ opacity: 0.7 }}>테넌트 ID</span>
                 <input
                   type="text"
@@ -301,13 +309,10 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                   onChange={(e) => setDraftTenant(e.target.value)}
                   placeholder="my-studio-hq"
                   style={{
-                    padding: '6px 8px',
-                    borderRadius: 7,
+                    ...WORKSPACE_PAIR_INPUT_STYLE,
                     border: subtleBorder,
                     background: isNoir ? 'rgba(0,0,0,0.35)' : '#FFFFFF',
                     color: 'inherit',
-                    fontSize: 11,
-                    outline: 'none',
                   }}
                 />
               </label>
@@ -348,7 +353,12 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
               {applyingWorkspace ? '워크스페이스 반영 중...' : '내 프로젝트에 즉시 적용'}
             </button>
             {workspaceNotice && (
-              <div style={{ fontSize: 10.5, color: '#4ADE80', fontWeight: 600 }}>{workspaceNotice}</div>
+              <div
+                role={workspaceNotice.ok ? 'status' : 'alert'}
+                style={{ fontSize: 10.5, color: onboardingNoticeColor(workspaceNotice.ok, isNoir), fontWeight: 600 }}
+              >
+                {workspaceNotice.text}
+              </div>
             )}
           </form>
 
@@ -474,8 +484,12 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
               {sendingSignal ? '신호 발송 중...' : '● 테스트 신호 쏘기 (실시간 확인)'}
             </button>
             {signalNotice && (
-              <div data-testid="saas-test-signal-result" style={{ fontSize: 10.5, fontWeight: 700, color: '#4ADE80' }}>
-                {signalNotice}
+              <div
+                data-testid="saas-test-signal-result"
+                role={signalNotice.ok ? 'status' : 'alert'}
+                style={{ fontSize: 10.5, fontWeight: 700, color: onboardingNoticeColor(signalNotice.ok, isNoir) }}
+              >
+                {signalNotice.text}
               </div>
             )}
           </div>

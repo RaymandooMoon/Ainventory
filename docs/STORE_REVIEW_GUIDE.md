@@ -25,7 +25,7 @@
 - When running inside a native mobile shell:
   - Direct external web checkout buttons (Toss Payments / PortOne web links) are **hidden**.
   - Users and reviewers see a store-compliant Pro subscription status notice (`data-pro-native-iap-guard="true"`) alongside the free CBT unlock option until native StoreKit 2 / Google Play Billing SKUs are approved and enabled.
-- On the standard web application (`https://ainvtry.com/app`), Toss Payments v2 & PortOne v2 checkout flows remain available with full Korean E-Commerce Act 7-day withdrawal disclosure.
+- On the standard web application (`https://ainvtry.com/app`), Toss Payments v2 & PortOne v2 checkout flows remain available as one-time payments for one period (30 days monthly or 365 days yearly), with no automatic renewal; the plan ends when the period ends, and refund requests are handled by email at `raymond@ainvtry.com` under applicable law.
 
 ---
 
