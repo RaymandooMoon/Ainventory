@@ -617,6 +617,20 @@ describe('[UPM-OPS-03] GCP Cloud Scheduler Ops Briefing & Watchdog API (server/o
       assert.equal(secondBody.status, 'already_sent');
       assert.equal(secondBody.emailSent, false);
       assert.equal(sentEmails.length, 1);
+
+      // Two calls at the same moment: one sends, the other never says that it was sent by itself.
+      currentNow = new Date('2026-12-08T06:00:00Z');
+      const pair = await Promise.all([0, 1].map(async () => {
+        const res = await fetch(`${baseUrl}/api/ops/dev-hq-hourly-report`, {
+          method: 'POST',
+          headers: { 'X-Ops-Token': opsToken, 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        return ((await res.json()) as any).status as string;
+      }));
+      assert.equal(sentEmails.length, 2);
+      assert.equal(pair.filter((status) => status === 'sent').length, 1);
+      assert.ok(pair.some((status) => status === 'sending' || status === 'already_sent'), pair.join());
       assert.deepEqual(unexpectedExternalUrls, []);
     } finally {
       globalThis.fetch = origGlobalFetch;

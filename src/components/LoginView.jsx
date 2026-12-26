@@ -957,8 +957,8 @@ export default function LoginView({
       }
       setResetInfoMessage(
         isEn
-          ? 'We sent a 6-digit code to your email. Check your inbox.'
-          : '입력한 이메일로 6자리 코드를 보냈어요. 메일함을 확인해 주세요.'
+          ? 'If this email has an account, a 6-digit code will arrive. If it does not come in a few minutes, check spam or request it again.'
+          : '가입된 이메일이면 6자리 코드가 도착해요. 몇 분이 지나도 없으면 스팸함을 확인하거나 다시 요청해 주세요.'
       );
       triggerHaptic('light');
       setTimeout(() => {
@@ -989,10 +989,10 @@ export default function LoginView({
         ? 'Please enter the 6-digit reset code.'
         : '6자리 재설정 코드를 입력해 주세요.';
     }
-    if (resetNewPassword.length < 4) {
+    if (resetNewPassword.length < 6) {
       nextErrors.resetNewPassword = isEn
-        ? 'New password must be at least 4 characters.'
-        : '새 비밀번호는 4자 이상 입력해 주세요.';
+        ? 'New password must be at least 6 characters.'
+        : '새 비밀번호는 6자 이상 입력해 주세요.';
     }
 
     if (Object.keys(nextErrors).length > 0) {
@@ -1151,10 +1151,10 @@ export default function LoginView({
         : 'CBT 초대 코드를 입력해 주세요.';
     }
 
-    if (regPassword.length < 4) {
+    if (regPassword.length < 6) {
       nextErrors.regPassword = isEn
-        ? 'Password must be at least 4 characters.'
-        : '비밀번호는 최소 4자 이상 입력해 주세요.';
+        ? 'Password must be at least 6 characters.'
+        : '비밀번호는 최소 6자 이상 입력해 주세요.';
     }
 
     if (Object.keys(nextErrors).length > 0) {
@@ -1918,7 +1918,7 @@ export default function LoginView({
                       }}
                       lang={lang}
                       errorText={fieldErrors.resetNewPassword}
-                      placeholder={isEn ? 'New password (4+ chars)' : '새 비밀번호 (4자 이상)'}
+                      placeholder={isEn ? 'New password (6+ chars)' : '새 비밀번호 (6자 이상)'}
                       aria-label={isEn ? 'New password' : '새 비밀번호'}
                       autoComplete="new-password"
                       disabled={loading}
@@ -2001,7 +2001,7 @@ export default function LoginView({
                   </li>
                   <li
                     className={`atelier-signup-step ${
-                      regPassword.length >= 4
+                      regPassword.length >= 6
                         ? 'is-done'
                         : otpVerified
                           ? 'is-current'
@@ -2205,7 +2205,7 @@ export default function LoginView({
                   }}
                   lang={lang}
                   errorText={fieldErrors.regPassword}
-                  placeholder={isEn ? 'Password (4+ chars)' : '비밀번호 (4자 이상)'}
+                  placeholder={isEn ? 'Password (6+ chars)' : '비밀번호 (6자 이상)'}
                   aria-label={isEn ? 'Password' : '비밀번호'}
                   autoComplete="new-password"
                   disabled={loading}
