@@ -56,6 +56,8 @@ export const ChairmanCommandModal: React.FC<ChairmanCommandModalProps> = ({
   }, [open, onClose]);
 
   if (!open) return null;
+  const registered = chairmanLedger?.secretsReadiness.registeredTotal ?? '–';
+  const pending = chairmanLedger?.secretsReadiness.pendingTotal ?? '–';
   const isKo = locale === 'ko';
 
   const handleTokenSubmit = async (e: React.FormEvent) => {
@@ -202,8 +204,8 @@ export const ChairmanCommandModal: React.FC<ChairmanCommandModalProps> = ({
                   </span>
                   <strong className="devhq-kpi-val">
                     {isKo
-                      ? `${chairmanLedger.secretsReadiness.registeredTotal}건 등록 / ${chairmanLedger.secretsReadiness.pendingTotal}건 대기`
-                      : `${chairmanLedger.secretsReadiness.registeredTotal} Reg / ${chairmanLedger.secretsReadiness.pendingTotal} Pend`}
+                      ? `등록 ${registered} / 대기 ${pending}`
+                      : `Registered ${registered} / Pending ${pending}`}
                   </strong>
                 </div>
                 {chairmanLedger.geminiSpend && (

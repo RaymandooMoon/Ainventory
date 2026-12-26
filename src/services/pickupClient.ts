@@ -85,16 +85,18 @@ export async function submitPickupRequestApi(input: {
   addressLine: string;
   phone: string;
   accessNote: string | null;
-}, signal?: AbortSignal): Promise<PickupRequestRecord> {
+}, signal?: AbortSignal, idempotencyKey?: string): Promise<PickupRequestRecord> {
   await apiFetch('/pickup/consent', {
     method: 'POST',
     signal,
     body: JSON.stringify({ granted: true }),
   });
   signal?.throwIfAborted();
+  const cleanKey = typeof idempotencyKey === 'string' ? idempotencyKey.trim() : '';
   const res = await apiFetch<{ request?: Record<string, unknown> }>('/pickup/requests', {
     method: 'POST',
     signal,
+    ...(cleanKey ? { headers: { 'X-Idempotency-Key': cleanKey } } : {}),
     body: JSON.stringify({
       garmentIds: input.garmentIds,
       service: input.service,
@@ -106,7 +108,7 @@ export async function submitPickupRequestApi(input: {
       status: 'submitted',
     }),
   });
-  if (!res?.request) {
+  if (!res?.request || !String(res.request.id || '').trim()) {
     throw new Error('Missing pickup request response');
   }
   return toPickupRequestRecord(res.request);

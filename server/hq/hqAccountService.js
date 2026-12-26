@@ -24,8 +24,8 @@ const WORKSPACE_CHILD_TABLES = Object.freeze([
 ]);
 
 async function ownedWorkspaceIds(db, userId) {
-  const rows = await db.prepare('SELECT id FROM hq_workspaces WHERE owner_user_id = ?').all(userId);
-  return rows.map((r) => String(r.id));
+  const rows = await db.prepare('SELECT id FROM hq_workspaces WHERE owner_user_id = ? ORDER BY id ASC').all(userId);
+  return rows.map((r) => String(r.id)).sort();
 }
 
 async function exportWorkspace(db, workspaceId) {
@@ -73,9 +73,21 @@ export async function exportHqAccount(db, userId, now = new Date()) {
 
 export async function deleteHqAccount(db, userId, env = process.env) {
   await ensureHqSchema(db);
-  const ids = await ownedWorkspaceIds(db, userId);
-  await db.transaction(async (tx) => {
-    for (const id of ids) {
+  const { ids, revokedWorkspaceIds } = await db.transaction(async (tx) => {
+    if (tx.dialect === 'postgres') {
+      await tx.prepare('SELECT id FROM hq_users WHERE id = ? FOR UPDATE').get(userId);
+    }
+    const ownedIds = await ownedWorkspaceIds(tx, userId);
+    if (tx.dialect === 'postgres') {
+      // Lock owned entitlements in ascending workspace_id order before deleting any child row
+      // so workspace writes serialize after the user row lock without deadlocks or orphans.
+      for (const id of ownedIds) {
+        await tx.prepare('SELECT workspace_id FROM hq_entitlements WHERE workspace_id = ? FOR UPDATE').get(id);
+      }
+    }
+    const memberRows = await tx.prepare('SELECT workspace_id FROM hq_members WHERE user_id = ?').all(userId);
+    const memberIds = [...new Set([...ownedIds, ...memberRows.map((r) => String(r.workspace_id))])];
+    for (const id of ownedIds) {
       for (const table of WORKSPACE_CHILD_TABLES) {
         await tx.prepare(`DELETE FROM ${table} WHERE workspace_id = ?`).run(id);
       }
@@ -84,9 +96,10 @@ export async function deleteHqAccount(db, userId, env = process.env) {
     await tx.prepare('DELETE FROM hq_members WHERE user_id = ?').run(userId);
     await tx.prepare('DELETE FROM hq_sessions WHERE user_id = ?').run(userId);
     await tx.prepare('DELETE FROM hq_users WHERE id = ?').run(userId);
+    return { ids: ownedIds, revokedWorkspaceIds: memberIds };
   });
   const salt = String(env.HQ_AUDIT_HASH_SALT || 'hq-audit');
   const userHash = crypto.createHash('sha256').update(`${salt}:${userId}`).digest('hex').slice(0, 16);
   await appendHqAudit(db, { actor: 'system', action: 'account.deleted', meta: { userHash, workspaces: ids.length } });
-  return { deletedWorkspaces: ids.length };
+  return { deletedWorkspaces: ids.length, revokedWorkspaceIds };
 }

@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDefaultInvtryOfficePack } from '../../src/office-platform/defaultInvtryPack.ts';
 import { validateOfficePackManifest } from '../../src/office-platform/officePackSchema.ts';
+import { CastingCommitError, commitMooncrewLineup } from '../../src/hq/studio/avatarCastingApi.ts';
 import {
   CREW_CATALOG_ITEMS,
   MAX_OFFICE_DESK_SLOTS,
@@ -10,10 +11,13 @@ import {
   applyExecutiveCastingToPack,
   buildInitialExecutiveSlots,
   buildInitialMooncrewSlots,
+  canAddCastingSlot,
   computeCastingDiff,
   describeCastingCommitError,
   hasUncommittedCastingChanges,
   mergeCommittedCastingSlots,
+  mergePartialCastingSlots,
+  nextTrappedFocusIndex,
   removeDraftCastingSlot,
   resolveCastingSpriteUrl,
   updateCastingSlot,
@@ -140,5 +144,96 @@ describe('AvatarCastingStudio — 3-slot lineup model & persistence rules', () =
     assert.match(describeCastingCommitError(new Error('HQ_CHARACTER_429'), 'ko'), /잠시|다시/);
     assert.match(describeCastingCommitError(new Error('HQ_AGENT_CREATE_401'), 'en'), /session|sign in/i);
     assert.match(describeCastingCommitError(new Error('NETWORK'), 'en'), /try again/i);
+  });
+
+  it('preserves created agent IDs after a partial save failure so retry does not create duplicates', async () => {
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+    const calls: string[] = [];
+    let failCharacterPut = true;
+    const fetchCreateThenFailChar: typeof fetch = async (input, init) => {
+      const method = init?.method ?? 'GET';
+      const url = String(input);
+      calls.push(`${method} ${url}`);
+      if (method === 'POST' && url.endsWith('/agents')) {
+        return json({ ok: true, agent: { id: 'agt_created_1', displayName: 'Claude', toolKind: 'claude' } }, 201);
+      }
+      if (method === 'PUT' && url.endsWith('/agents/agt_created_1/character')) {
+        if (failCharacterPut) {
+          failCharacterPut = false;
+          return json({ ok: false, error: 'boom' }, 500);
+        }
+        return json({ ok: true, agentId: 'agt_created_1', character: 'pulse' });
+      }
+      return json({}, 404);
+    };
+
+    const slots = addNextCastingSlot(buildInitialMooncrewSlots([]));
+    let partialErr: unknown = null;
+    try {
+      await commitMooncrewLineup('ws1', slots.slice(0, 1), fetchCreateThenFailChar);
+    } catch (err) {
+      partialErr = err;
+    }
+    assert.ok(partialErr instanceof CastingCommitError);
+    assert.equal(partialErr.message, 'HQ_CHARACTER_500');
+    assert.equal(partialErr.created.length, 1);
+    assert.equal(partialErr.created[0].id, 'agt_created_1');
+    assert.equal(partialErr.created[0].characterSaved, false);
+
+    const merged = mergePartialCastingSlots(slots, partialErr.created, partialErr.updatedCharacterAgentIds);
+    assert.equal(merged[0].agentId, 'agt_created_1');
+    assert.equal(merged[0].initialCharacter, null);
+    assert.equal(merged[0].character, 'pulse');
+    assert.equal(merged[1].agentId, null);
+
+    const retryDiff = computeCastingDiff(merged);
+    assert.deepEqual(retryDiff.toCreate.map((s) => s.slotIndex), [1]);
+    assert.deepEqual(retryDiff.toUpdateCharacter, [{ agentId: 'agt_created_1', character: 'pulse' }]);
+
+    calls.length = 0;
+    const retryCreated = await commitMooncrewLineup('ws1', merged.slice(0, 1), fetchCreateThenFailChar);
+    assert.equal(retryCreated.length, 0);
+    assert.deepEqual(calls, ['PUT /api/hq/v1/workspaces/ws1/agents/agt_created_1/character']);
+
+    // Existing slot update that succeeds before a second failure is recorded in updatedCharacterAgentIds.
+    const existing = buildInitialMooncrewSlots([
+      { id: 'a0', displayName: 'Claude', toolKind: 'claude', character: 'pulse' },
+      { id: 'a1', displayName: 'Cursor', toolKind: 'cursor', character: 'prism' },
+    ]);
+    const edited = updateCastingSlot(updateCastingSlot(existing, 0, { character: 'bridge' }), 1, { character: 'voxel' });
+    const fetchSecondPutFail: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (init?.method === 'PUT' && url.endsWith('/agents/a0/character')) return json({ ok: true });
+      return json({ ok: false }, 500);
+    };
+    let existingErr: unknown = null;
+    try {
+      await commitMooncrewLineup('ws1', edited, fetchSecondPutFail);
+    } catch (err) {
+      existingErr = err;
+    }
+    assert.ok(existingErr instanceof CastingCommitError);
+    assert.deepEqual(existingErr.updatedCharacterAgentIds, ['a0']);
+    const afterExisting = mergePartialCastingSlots(edited, existingErr.created, existingErr.updatedCharacterAgentIds);
+    assert.equal(afterExisting[0].initialCharacter, 'bridge');
+    assert.equal(afterExisting[1].initialCharacter, 'prism');
+  });
+
+  it('disallows adding desks on step 3 and wraps trapped modal focus indices at both ends', () => {
+    assert.equal(canAddCastingSlot('mooncrew', 1, 1), true);
+    assert.equal(canAddCastingSlot('mooncrew', 2, 2), true);
+    assert.equal(canAddCastingSlot('mooncrew', 3, 1), false);
+    assert.equal(canAddCastingSlot('mooncrew', 1, 3), false);
+    assert.equal(canAddCastingSlot('executive', 2, 1), false);
+
+    assert.equal(nextTrappedFocusIndex(-1, 0, false), -1);
+    assert.equal(nextTrappedFocusIndex(0, 4, true), 3);
+    assert.equal(nextTrappedFocusIndex(-1, 4, true), 3);
+    assert.equal(nextTrappedFocusIndex(3, 4, false), 0);
+    assert.equal(nextTrappedFocusIndex(-1, 4, false), 0);
+    assert.equal(nextTrappedFocusIndex(1, 4, false), 2);
+    assert.equal(nextTrappedFocusIndex(2, 4, true), 1);
   });
 });
