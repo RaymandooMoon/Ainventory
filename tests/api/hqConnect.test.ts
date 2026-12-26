@@ -2,8 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { setHqAgentCharacter } from '../../server/hq/hqAgentCharacter.js';
 import { issueHqAgentToken } from '../../server/hq/hqAgentTokens.js';
-import { createHqApproval } from '../../server/hq/hqApprovals.js';
+import { createHqApproval, decideHqApproval } from '../../server/hq/hqApprovals.js';
+import { deleteHqConnector, saveHqConnector } from '../../server/hq/hqConnectors.js';
 import { setAgentAppearance } from '../../server/hq/hqWorkspaceService.js';
 import { HQ_TEST_ENV, hqClient, mcpClient, startHqServer, toolCall } from './hqTestHarness.ts';
 import type { Json } from './hqTestHarness.ts';
@@ -18,8 +20,10 @@ function makePgMock(handlers: {
   beforeOp?: (sql: string, args: unknown[]) => Promise<void>;
 }) {
   const sqls: string[] = [];
+  const ops: Array<{ sql: string; args: unknown[]; txId: number | null }> = [];
   const locks = new Map<string, Promise<void>>();
-  const makeClient = (unlockers: Map<string, () => void>) => ({
+  let nextTxId = 0;
+  const makeClient = (unlockers: Map<string, () => void>, txId: number | null) => ({
     dialect: 'postgres',
     async exec() {},
     prepare(sql: string) {
@@ -42,16 +46,19 @@ function makePgMock(handlers: {
       return {
         async get(...args: unknown[]) {
           sqls.push(sql);
+          ops.push({ sql, args, txId });
           await lockIfNeeded(args);
           if (handlers.beforeOp) await handlers.beforeOp(sql, args);
           return handlers.get(sql, args);
         },
-        async all() {
+        async all(...args: unknown[]) {
           sqls.push(sql);
+          ops.push({ sql, args, txId });
           return [];
         },
         async run(...args: unknown[]) {
           sqls.push(sql);
+          ops.push({ sql, args, txId });
           if (handlers.beforeOp) await handlers.beforeOp(sql, args);
           return handlers.run(sql, args);
         },
@@ -62,18 +69,19 @@ function makePgMock(handlers: {
     dialect: 'postgres',
     async exec() {},
     prepare(sql: string) {
-      return makeClient(new Map()).prepare(sql);
+      return makeClient(new Map(), null).prepare(sql);
     },
     async transaction<T>(fn: (tx: ReturnType<typeof makeClient>) => Promise<T>): Promise<T> {
+      const txId = ++nextTxId;
       const unlockers = new Map<string, () => void>();
       try {
-        return await fn(makeClient(unlockers));
+        return await fn(makeClient(unlockers, txId));
       } finally {
         for (const unlock of unlockers.values()) unlock();
       }
     },
   };
-  return { db, sqls };
+  return { db, sqls, ops };
 }
 
 const LOOK = { body: 'skin-2', outfit: 'hoodie', hair: 'curly', accessory: 'headphones' };
@@ -458,6 +466,8 @@ test('[UPM-HQ-02] appearance accept locks entitlements on PostgreSQL so two agen
   assert.equal(remainingProposals.length, 1);
   assert.equal(pg.sqls.some((s) => s.includes('FROM hq_entitlements') && /FOR UPDATE/i.test(s)), true);
   assert.equal(pg.sqls.some((s) => s.includes('FROM hq_agents') && /FOR UPDATE/i.test(s)), true);
+  const firstLock = pg.sqls.find((s) => /\bFOR UPDATE\b/i.test(s)) ?? '';
+  assert.match(firstLock, /FROM hq_entitlements\b/);
 });
 
 test('[UPM-HQ-02] agent token issue locks the agent row on PostgreSQL so only one key stays valid', async () => {
@@ -466,7 +476,11 @@ test('[UPM-HQ-02] agent token issue locks the agent row on PostgreSQL so only on
     beforeOp: async (sql) => {
       if (sql.startsWith('DELETE FROM hq_agent_tokens')) await yieldTick();
     },
-    get: (sql, args) => (sql.includes('FROM hq_agents') && args[0] === 'agt_1' && args[1] === 'ws_1' ? { id: 'agt_1' } : undefined),
+    get: (sql, args) => {
+      if (sql.includes('FROM hq_entitlements')) return args[0] === 'ws_1' ? { workspace_id: 'ws_1' } : undefined;
+      if (sql.includes('FROM hq_agents')) return args[0] === 'agt_1' && args[1] === 'ws_1' ? { id: 'agt_1' } : undefined;
+      return undefined;
+    },
     run: (sql, args) => {
       if (sql.startsWith('DELETE FROM hq_agent_tokens')) {
         for (const [hash, row] of tokens) {
@@ -485,6 +499,8 @@ test('[UPM-HQ-02] agent token issue locks the agent row on PostgreSQL so only on
   assert.equal(tokens.size, 1);
   const stored = tokens.keys().next().value;
   assert.ok(stored === sha256(t1) || stored === sha256(t2));
+  const firstLock = pg.sqls.find((s) => /\bFOR UPDATE\b/i.test(s)) ?? '';
+  assert.match(firstLock, /FROM hq_entitlements\b/);
   assert.equal(pg.sqls.some((s) => s.includes('FROM hq_agents') && /FOR UPDATE/i.test(s)), true);
 
   await assert.rejects(
@@ -534,6 +550,7 @@ test('[UPM-HQ-02] concurrent approval requests cannot exceed 20 pending per agen
       if (sql.includes('SELECT COUNT(*)')) await yieldTick();
     },
     get: (sql, args) => {
+      if (sql.includes('FROM hq_entitlements')) return args[0] === 'ws_1' ? { workspace_id: 'ws_1' } : undefined;
       if (sql.includes('FROM hq_agents')) return args[0] === 'agt_1' && args[1] === 'ws_1' ? { id: 'agt_1' } : undefined;
       if (sql.includes('SELECT COUNT(*)')) {
         return { n: [...approvals.values()].filter((r) => r.workspace_id === args[0] && r.agent_id === args[1] && r.status === 'pending').length };
@@ -572,7 +589,166 @@ test('[UPM-HQ-02] concurrent approval requests cannot exceed 20 pending per agen
   assert.equal(err.code, 'HQ_APPROVAL_QUEUE_FULL');
   assert.equal(err.status, 429);
   assert.equal(approvals.size, 20);
+  const firstLock = pg.sqls.find((s) => /\bFOR UPDATE\b/i.test(s)) ?? '';
+  assert.match(firstLock, /FROM hq_entitlements\b/);
   assert.equal(pg.sqls.some((s) => s.includes('FROM hq_agents') && /FOR UPDATE/i.test(s)), true);
+});
+
+test('[UPM-HQ-02] workspace writes lock entitlements first on PostgreSQL, refuse missing workspaces, and audit in the same transaction', async () => {
+  const now = new Date('2026-12-26T00:00:00.000Z');
+  let hasEntitlement = true;
+  const ent: Json = {
+    workspace_id: 'ws_1',
+    plan: 'beta_free',
+    max_agents: 6,
+    appearance_change: 0,
+    appearance_rechoose_remaining: 1,
+    gemini_brief_daily: 5,
+    retention_days: 7,
+  };
+  const agent: Json = {
+    id: 'agt_1',
+    workspace_id: 'ws_1',
+    display_name: 'Claude',
+    tool_kind: 'claude',
+    appearance_json: null,
+    appearance_reason: null,
+    appearance_proposal_json: JSON.stringify(LOOK),
+    appearance_proposal_reason: 'First',
+    created_at: now.toISOString(),
+  };
+  const approvals = new Map<string, Json>();
+  const connectors = new Map<string, Json>();
+  const audits: Array<{ action: string; actor: string; workspaceId: string }> = [];
+  const pg = makePgMock({
+    get: (sql, args) => {
+      if (sql.includes('FROM hq_entitlements')) return hasEntitlement && args[0] === 'ws_1' ? { ...ent } : undefined;
+      if (sql.includes('FROM hq_agents')) return args[0] === 'agt_1' && args[1] === 'ws_1' ? { ...agent } : undefined;
+      if (sql.includes('SELECT COUNT(*)')) {
+        return { n: [...approvals.values()].filter((r) => r.workspace_id === args[0] && r.agent_id === args[1] && r.status === 'pending').length };
+      }
+      if (sql.includes('FROM hq_approvals WHERE id = ?')) {
+        const row = approvals.get(String(args[0]));
+        return row && (!sql.includes('workspace_id = ?') || row.workspace_id === args[1]) ? { ...row } : undefined;
+      }
+      if (sql.includes('FROM hq_connector_credentials WHERE id = ?')) {
+        const row = connectors.get(String(args[0]));
+        return row ? { ...row } : undefined;
+      }
+      return undefined;
+    },
+    run: (sql, args) => {
+      if (sql.startsWith('UPDATE hq_agents')) {
+        agent.appearance_json = args[0];
+        agent.appearance_reason = args[1];
+        agent.appearance_proposal_json = null;
+        agent.appearance_proposal_reason = null;
+      } else if (sql.startsWith('INSERT INTO hq_approvals')) {
+        approvals.set(String(args[0]), {
+          id: args[0],
+          workspace_id: args[1],
+          agent_id: args[2],
+          title: args[3],
+          detail: args[4],
+          status: 'pending',
+          decision_note: null,
+          created_at: args[5],
+          decided_at: null,
+        });
+      } else if (sql.startsWith('UPDATE hq_approvals')) {
+        const row = approvals.get(String(args[4]));
+        if (!row || row.workspace_id !== args[5] || row.status !== 'pending') return { changes: 0 };
+        row.status = args[0];
+        row.decided_by = args[1];
+        row.decision_note = args[2];
+        row.decided_at = args[3];
+      } else if (sql.startsWith('INSERT INTO hq_connector_credentials')) {
+        connectors.set(String(args[0]), {
+          id: args[0],
+          workspace_id: args[1],
+          provider: args[2],
+          ciphertext: args[3],
+          masked_prefix: args[4],
+          created_at: args[5],
+          last_polled_at: null,
+        });
+      } else if (sql.startsWith('DELETE FROM hq_connector_credentials WHERE id = ?')) {
+        return { changes: connectors.delete(String(args[0])) ? 1 : 0 };
+      } else if (sql.startsWith('INSERT INTO hq_audit_log')) {
+        audits.push({ workspaceId: String(args[1]), actor: String(args[2]), action: String(args[3]) });
+      }
+      return { changes: 1 };
+    },
+  });
+
+  const checkWriteTx = (startIdx: number, writePrefix: string, expectedAction?: string, expectAgentLock = false) => {
+    const slice = pg.ops.slice(startIdx);
+    const lockOps = slice.filter((op) => /\bFOR UPDATE\b/i.test(op.sql));
+    assert.ok(lockOps.length > 0, `expected a FOR UPDATE lock for ${writePrefix}`);
+    assert.match(lockOps[0].sql, /FROM hq_entitlements\b/);
+    assert.notEqual(lockOps[0].txId, null);
+    if (expectAgentLock) {
+      assert.ok(lockOps.length >= 2, `expected agent lock after entitlement lock for ${writePrefix}`);
+      assert.match(lockOps[1].sql, /FROM hq_agents\b/);
+      assert.equal(lockOps[1].txId, lockOps[0].txId);
+    }
+    const writeOp = slice.find((op) => op.sql.startsWith(writePrefix));
+    assert.ok(writeOp, `expected ${writePrefix}`);
+    assert.equal(writeOp.txId, lockOps[0].txId);
+    if (expectedAction) {
+      const auditOp = slice.find((op) => op.sql.startsWith('INSERT INTO hq_audit_log') && op.args[3] === expectedAction);
+      assert.ok(auditOp, `expected audit ${expectedAction}`);
+      assert.equal(auditOp.txId, writeOp.txId);
+      assert.equal(auditOp.args[2], 'usr_1');
+    }
+  };
+
+  let start = pg.ops.length;
+  await issueHqAgentToken(pg.db, 'ws_1', 'agt_1', now, { auditActor: 'usr_1' });
+  checkWriteTx(start, 'INSERT INTO hq_agent_tokens', 'agent.token.issue', true);
+
+  start = pg.ops.length;
+  await setAgentAppearance(pg.db, 'ws_1', 'agt_1', undefined, { auditActor: 'usr_1' });
+  checkWriteTx(start, 'UPDATE hq_agents', 'appearance.accept', true);
+
+  start = pg.ops.length;
+  const approval = await createHqApproval(pg.db, { workspaceId: 'ws_1', agentId: 'agt_1', title: 'Deploy', detail: 'Green' }, now);
+  checkWriteTx(start, 'INSERT INTO hq_approvals', undefined, true);
+
+  start = pg.ops.length;
+  await decideHqApproval(pg.db, 'ws_1', approval.id, { decision: 'approved', note: 'Go', actor: 'usr_1', auditActor: 'usr_1' }, now);
+  checkWriteTx(start, 'UPDATE hq_approvals', 'approval.approved');
+
+  start = pg.ops.length;
+  await setHqAgentCharacter(pg.db, 'ws_1', 'agt_1', 'pulse', now, { auditActor: 'usr_1' });
+  checkWriteTx(start, 'INSERT INTO hq_agent_character', 'agent.character', true);
+
+  const fakeKey = ['sk', 'admin', 'B'.repeat(30)].join('-');
+  const encEnv: Record<string, string | undefined> = { HQ_CREDENTIAL_ENC_KEY: 'a'.repeat(64) };
+  start = pg.ops.length;
+  const connector = await saveHqConnector(pg.db, 'ws_1', { provider: 'openai', adminKey: fakeKey }, encEnv, now, { auditActor: 'usr_1' });
+  checkWriteTx(start, 'INSERT INTO hq_connector_credentials', 'connector.save');
+
+  start = pg.ops.length;
+  await deleteHqConnector(pg.db, 'ws_1', connector.id, { auditActor: 'usr_1' });
+  checkWriteTx(start, 'DELETE FROM hq_connector_credentials', 'connector.delete');
+
+  assert.deepEqual(
+    audits.map((a) => a.action),
+    ['agent.token.issue', 'appearance.accept', 'approval.approved', 'agent.character', 'connector.save', 'connector.delete']
+  );
+
+  hasEntitlement = false;
+  const beforeMissing = pg.ops.length;
+  const isWsNotFound = (err: { code?: string; status?: number }) => err.code === 'HQ_WORKSPACE_NOT_FOUND' && err.status === 404;
+  await assert.rejects(issueHqAgentToken(pg.db, 'ws_1', 'agt_1', now, { auditActor: 'usr_1' }), isWsNotFound);
+  await assert.rejects(setAgentAppearance(pg.db, 'ws_1', 'agt_1', undefined, { auditActor: 'usr_1' }), isWsNotFound);
+  await assert.rejects(createHqApproval(pg.db, { workspaceId: 'ws_1', agentId: 'agt_1', title: 'Deploy', detail: 'Green' }, now), isWsNotFound);
+  await assert.rejects(decideHqApproval(pg.db, 'ws_1', approval.id, { decision: 'approved', note: 'Go', actor: 'usr_1', auditActor: 'usr_1' }, now), isWsNotFound);
+  await assert.rejects(setHqAgentCharacter(pg.db, 'ws_1', 'agt_1', 'pulse', now, { auditActor: 'usr_1' }), isWsNotFound);
+  await assert.rejects(saveHqConnector(pg.db, 'ws_1', { provider: 'openai', adminKey: fakeKey }, encEnv, now, { auditActor: 'usr_1' }), isWsNotFound);
+  await assert.rejects(deleteHqConnector(pg.db, 'ws_1', 'con_missing', { auditActor: 'usr_1' }), isWsNotFound);
+  assert.equal(pg.ops.slice(beforeMissing).some((op) => /^(INSERT|UPDATE|DELETE)\b/.test(op.sql)), false);
 });
 
 test('[UPM-HQ-02] pending approvals list covers workspace capacity while keeping the history limit at 100', async () => {

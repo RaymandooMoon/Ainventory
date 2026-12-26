@@ -24,8 +24,8 @@ const WORKSPACE_CHILD_TABLES = Object.freeze([
 ]);
 
 async function ownedWorkspaceIds(db, userId) {
-  const rows = await db.prepare('SELECT id FROM hq_workspaces WHERE owner_user_id = ?').all(userId);
-  return rows.map((r) => String(r.id));
+  const rows = await db.prepare('SELECT id FROM hq_workspaces WHERE owner_user_id = ? ORDER BY id ASC').all(userId);
+  return rows.map((r) => String(r.id)).sort();
 }
 
 async function exportWorkspace(db, workspaceId) {
@@ -78,6 +78,13 @@ export async function deleteHqAccount(db, userId, env = process.env) {
       await tx.prepare('SELECT id FROM hq_users WHERE id = ? FOR UPDATE').get(userId);
     }
     const ownedIds = await ownedWorkspaceIds(tx, userId);
+    if (tx.dialect === 'postgres') {
+      // Lock owned entitlements in ascending workspace_id order before deleting any child row
+      // so workspace writes serialize after the user row lock without deadlocks or orphans.
+      for (const id of ownedIds) {
+        await tx.prepare('SELECT workspace_id FROM hq_entitlements WHERE workspace_id = ? FOR UPDATE').get(id);
+      }
+    }
     const memberRows = await tx.prepare('SELECT workspace_id FROM hq_members WHERE user_id = ?').all(userId);
     const memberIds = [...new Set([...ownedIds, ...memberRows.map((r) => String(r.workspace_id))])];
     for (const id of ownedIds) {

@@ -7,7 +7,7 @@
 import crypto from 'node:crypto';
 import { clean } from './hqApprovals.js';
 import { ensureHqSchema } from './hqSchema.js';
-import { HqError } from './hqWorkspaceService.js';
+import { HqError, lockHqWorkspace } from './hqWorkspaceService.js';
 
 export const HQ_AGENT_STATUSES = Object.freeze(['working', 'break', 'blocked']);
 export const HQ_AGENT_STATUS_NOTE_MAX = 80;
@@ -38,6 +38,7 @@ export async function setHqAgentStatus(db, agent, input, now = new Date()) {
   await ensureHqSchema(db);
   let updatedAt = now.toISOString();
   await db.transaction(async (tx) => {
+    await lockHqWorkspace(tx, agent.workspaceId);
     // Lock the agent row on Postgres so parallel calls cannot both see no open run.
     // No row means that the account was deleted after the token check: write nothing.
     const lock = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';

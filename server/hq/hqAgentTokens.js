@@ -4,8 +4,9 @@
  * Issuing a new token for an agent revokes the previous one.
  */
 import crypto from 'node:crypto';
+import { appendHqAudit } from './hqAuditLog.js';
 import { ensureHqSchema } from './hqSchema.js';
-import { HqError } from './hqWorkspaceService.js';
+import { HqError, lockHqWorkspace } from './hqWorkspaceService.js';
 
 export const HQ_AGENT_TOKEN_PREFIX = 'hqa_';
 const TOKEN_RE = /^hqa_[A-Za-z0-9_-]{43}$/;
@@ -14,10 +15,18 @@ function hashToken(raw) {
   return crypto.createHash('sha256').update(String(raw), 'utf8').digest('hex');
 }
 
-export async function issueHqAgentToken(db, workspaceId, agentId, now = new Date()) {
+/**
+ * @param {any} db
+ * @param {string} workspaceId
+ * @param {string} agentId
+ * @param {Date} [now]
+ * @param {{ auditActor?: string | null }} [options]
+ */
+export async function issueHqAgentToken(db, workspaceId, agentId, now = new Date(), { auditActor = null } = {}) {
   await ensureHqSchema(db);
   const rawToken = `${HQ_AGENT_TOKEN_PREFIX}${crypto.randomBytes(32).toString('base64url')}`;
   await db.transaction(async (tx) => {
+    await lockHqWorkspace(tx, workspaceId);
     // Lock the agent row on Postgres so parallel issues serialize and only the last key stays valid.
     const lock = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
     const known = await tx.prepare(`SELECT id FROM hq_agents WHERE id = ? AND workspace_id = ?${lock}`).get(agentId, workspaceId);
@@ -26,6 +35,14 @@ export async function issueHqAgentToken(db, workspaceId, agentId, now = new Date
     await tx
       .prepare('INSERT INTO hq_agent_tokens (token_hash, agent_id, workspace_id, created_at) VALUES (?, ?, ?, ?)')
       .run(hashToken(rawToken), agentId, workspaceId, now.toISOString());
+    if (auditActor) {
+      await appendHqAudit(
+        tx,
+        { workspaceId, actor: auditActor, action: 'agent.token.issue', meta: { agentId } },
+        now,
+        { ensureSchema: false }
+      );
+    }
   });
   return rawToken;
 }

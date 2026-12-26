@@ -71,6 +71,7 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
   const [copiedSnippet, setCopiedSnippet] = useState<SnippetMark | null>(null);
   const [openedSnippet, setOpenedSnippet] = useState<SnippetMark | null>(null);
   const [copyFailedSnippet, setCopyFailedSnippet] = useState<SnippetMark | null>(null);
+  const [copyingSnippet, setCopyingSnippet] = useState(false);
   const [issuingKey, setIssuingKey] = useState(false);
   const [refreshError, setRefreshError] = useState(false);
   const [keyError, setKeyError] = useState(false);
@@ -83,6 +84,7 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
   const keyRequestSeqRef = useRef(0);
   const keyInFlightRef = useRef(false);
   const keyInFlightIdRef = useRef(0);
+  const copyingCountRef = useRef(0);
   const activeAgentIdRef = useRef<string | null>(null);
   const activeKeyRef = useRef<IssuedKey | null>(null);
 
@@ -223,7 +225,15 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
       typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function'
         ? (text: string) => navigator.clipboard.writeText(text)
         : null;
-    const outcome = await runSnippetAction(used, writeClipboard);
+    copyingCountRef.current += 1;
+    setCopyingSnippet(true);
+    let outcome: Awaited<ReturnType<typeof runSnippetAction>>;
+    try {
+      outcome = await runSnippetAction(used, writeClipboard);
+    } finally {
+      copyingCountRef.current -= 1;
+      if (copyingCountRef.current === 0 && mountedRef.current) setCopyingSnippet(false);
+    }
     if (
       !mountedRef.current ||
       keyRequestSeqRef.current !== requestSeq ||
@@ -296,9 +306,11 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
                 type="button"
                 role="tab"
                 aria-selected={active}
+                disabled={copyingSnippet}
                 className={active ? 'hq-connect-agent-tab is-active' : 'hq-connect-agent-tab'}
                 data-testid={`hq-connect-agent-tab-${item.id}`}
                 onClick={() => {
+                  if (copyingCountRef.current > 0) return;
                   keyRequestSeqRef.current += 1;
                   activeAgentIdRef.current = item.id;
                   activeKeyRef.current = null;

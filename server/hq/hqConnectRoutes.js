@@ -5,7 +5,6 @@
  */
 import { createHash } from 'node:crypto';
 import { HQ_BRAND } from './hqConfig.js';
-import { appendHqAudit } from './hqAuditLog.js';
 import { issueHqAgentToken } from './hqAgentTokens.js';
 import { decideHqApproval, listHqApprovals } from './hqApprovals.js';
 import { deleteHqConnector, listHqConnectors, saveHqConnector } from './hqConnectors.js';
@@ -53,15 +52,13 @@ function registerAgentRoutes(router, { db, publish }) {
   router.post('/workspaces/:workspaceId/agents/:agentId/token', asyncRoute(async (req, res) => {
     const ws = await loadWorkspace(db, req, { manage: true });
     const agent = await findAgent(db, ws.id, req.params.agentId);
-    const token = await issueHqAgentToken(db, ws.id, agent.id);
-    await appendHqAudit(db, { workspaceId: ws.id, actor: req.hqUser.id, action: 'agent.token.issue', meta: { agentId: agent.id } });
+    const token = await issueHqAgentToken(db, ws.id, agent.id, undefined, { auditActor: req.hqUser.id });
     res.set('Cache-Control', 'no-store');
     res.status(201).json({ ok: true, token, mcpPath: `${HQ_BRAND.apiBase}/mcp`, serverName: HQ_BRAND.mcpServerName });
   }));
   router.post('/workspaces/:workspaceId/agents/:agentId/appearance/accept', asyncRoute(async (req, res) => {
     const ws = await loadWorkspace(db, req, { manage: true });
-    const result = await setAgentAppearance(db, ws.id, req.params.agentId);
-    await appendHqAudit(db, { workspaceId: ws.id, actor: req.hqUser.id, action: 'appearance.accept', meta: { agentId: result.agent.id, reason: result.verdict.reason } });
+    const result = await setAgentAppearance(db, ws.id, req.params.agentId, undefined, { auditActor: req.hqUser.id });
     void publish(ws.id, 'appearance.accepted', { agentId: result.agent.id });
     res.json({ ok: true, agent: result.agent, verdict: result.verdict });
   }));
@@ -70,8 +67,7 @@ function registerAgentRoutes(router, { db, publish }) {
     const ws = await loadWorkspace(db, req, { manage: true });
     const agent = await findAgent(db, ws.id, req.params.agentId);
     const requested = req.body?.character === null ? null : String(req.body?.character ?? '');
-    const character = await setHqAgentCharacter(db, ws.id, agent.id, requested);
-    await appendHqAudit(db, { workspaceId: ws.id, actor: req.hqUser.id, action: 'agent.character', meta: { agentId: agent.id, character } });
+    const character = await setHqAgentCharacter(db, ws.id, agent.id, requested, undefined, { auditActor: req.hqUser.id });
     void publish(ws.id, 'appearance.accepted', { agentId: agent.id });
     res.json({ ok: true, agentId: agent.id, character });
   }));
@@ -86,8 +82,12 @@ function registerApprovalRoutes(router, { db, publish }) {
   router.post('/workspaces/:workspaceId/approvals/:approvalId/decision', asyncRoute(async (req, res) => {
     const ws = await loadWorkspace(db, req, { manage: true });
     const body = req.body || {};
-    const approval = await decideHqApproval(db, ws.id, req.params.approvalId, { decision: body.decision, note: body.note, actor: req.hqUser.id });
-    await appendHqAudit(db, { workspaceId: ws.id, actor: req.hqUser.id, action: `approval.${approval.status}`, meta: { approvalId: approval.id } });
+    const approval = await decideHqApproval(db, ws.id, req.params.approvalId, {
+      decision: body.decision,
+      note: body.note,
+      actor: req.hqUser.id,
+      auditActor: req.hqUser.id,
+    });
     void publish(ws.id, 'approval.decided', { approvalId: approval.id, status: approval.status });
     res.json({ ok: true, approval });
   }));
@@ -104,14 +104,12 @@ function registerConnectorRoutes(router, { db, env }) {
   }));
   router.post('/workspaces/:workspaceId/connectors', asyncRoute(async (req, res) => {
     const ws = await loadWorkspace(db, req, { manage: true });
-    const connector = await saveHqConnector(db, ws.id, { provider: req.body?.provider, adminKey: req.body?.adminKey }, env);
-    await appendHqAudit(db, { workspaceId: ws.id, actor: req.hqUser.id, action: 'connector.save', meta: { provider: connector.provider } });
+    const connector = await saveHqConnector(db, ws.id, { provider: req.body?.provider, adminKey: req.body?.adminKey }, env, undefined, { auditActor: req.hqUser.id });
     res.status(201).json({ ok: true, connector });
   }));
   router.delete('/workspaces/:workspaceId/connectors/:connectorId', asyncRoute(async (req, res) => {
     const ws = await loadWorkspace(db, req, { manage: true });
-    await deleteHqConnector(db, ws.id, req.params.connectorId);
-    await appendHqAudit(db, { workspaceId: ws.id, actor: req.hqUser.id, action: 'connector.delete', meta: { connectorId: req.params.connectorId } });
+    await deleteHqConnector(db, ws.id, req.params.connectorId, { auditActor: req.hqUser.id });
     res.json({ ok: true });
   }));
 }

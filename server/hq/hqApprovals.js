@@ -4,9 +4,10 @@
  * environment. Our server never executes anything for HQ workspaces.
  */
 import crypto from 'node:crypto';
+import { appendHqAudit } from './hqAuditLog.js';
 import { ensureHqSchema } from './hqSchema.js';
 import { HQ_BETA_DEFAULTS } from './hqEntitlements.js';
-import { HqError } from './hqWorkspaceService.js';
+import { HqError, lockHqWorkspace } from './hqWorkspaceService.js';
 
 export const HQ_APPROVAL_DECISIONS = Object.freeze(['approved', 'rejected']);
 const MAX_PENDING_PER_AGENT = 20;
@@ -46,6 +47,7 @@ export async function createHqApproval(db, { workspaceId, agentId, title, detail
   const cleanDetail = clean(detail, 2000);
   const at = now.toISOString();
   return db.transaction(async (tx) => {
+    await lockHqWorkspace(tx, workspaceId);
     const lock = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
     const known = await tx.prepare(`SELECT id FROM hq_agents WHERE id = ? AND workspace_id = ?${lock}`).get(agentId, workspaceId);
     if (!known) throw new HqError('HQ_AGENT_NOT_FOUND', 404);
@@ -96,16 +98,36 @@ export async function listDecidedApprovalsForAgent(db, agent, limit = 10) {
   return rows.map(toApproval);
 }
 
-export async function decideHqApproval(db, workspaceId, approvalId, { decision, note, actor }, now = new Date()) {
+/**
+ * @param {any} db
+ * @param {string} workspaceId
+ * @param {string} approvalId
+ * @param {{ decision: unknown, note?: unknown, actor: string, auditActor?: string | null }} input
+ * @param {Date} [now]
+ */
+export async function decideHqApproval(db, workspaceId, approvalId, { decision, note, actor, auditActor = null }, now = new Date()) {
   if (!HQ_APPROVAL_DECISIONS.includes(decision)) throw new HqError('HQ_APPROVAL_DECISION_INVALID', 400);
   await ensureHqSchema(db);
-  const res = await db
-    .prepare(
-      "UPDATE hq_approvals SET status = ?, decided_by = ?, decision_note = ?, decided_at = ? WHERE id = ? AND workspace_id = ? AND status = 'pending'"
-    )
-    .run(decision, actor, clean(note, 500) || null, now.toISOString(), String(approvalId || ''), workspaceId);
-  const row = await db.prepare('SELECT * FROM hq_approvals WHERE id = ? AND workspace_id = ?').get(String(approvalId || ''), workspaceId);
-  if (!row) throw new HqError('HQ_APPROVAL_NOT_FOUND', 404);
-  if (Number(res.changes) === 0) throw new HqError('HQ_APPROVAL_ALREADY_DECIDED', 409);
-  return toApproval(row);
+  const id = String(approvalId || '');
+  return db.transaction(async (tx) => {
+    await lockHqWorkspace(tx, workspaceId);
+    const res = await tx
+      .prepare(
+        "UPDATE hq_approvals SET status = ?, decided_by = ?, decision_note = ?, decided_at = ? WHERE id = ? AND workspace_id = ? AND status = 'pending'"
+      )
+      .run(decision, actor, clean(note, 500) || null, now.toISOString(), id, workspaceId);
+    const row = await tx.prepare('SELECT * FROM hq_approvals WHERE id = ? AND workspace_id = ?').get(id, workspaceId);
+    if (!row) throw new HqError('HQ_APPROVAL_NOT_FOUND', 404);
+    if (Number(res.changes) === 0) throw new HqError('HQ_APPROVAL_ALREADY_DECIDED', 409);
+    const approval = toApproval(row);
+    if (auditActor) {
+      await appendHqAudit(
+        tx,
+        { workspaceId, actor: auditActor, action: `approval.${approval.status}`, meta: { approvalId: approval.id } },
+        now,
+        { ensureSchema: false }
+      );
+    }
+    return approval;
+  });
 }
