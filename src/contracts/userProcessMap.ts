@@ -1397,7 +1397,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     id: 'UPM-ACCT-01',
     domain: 'account',
     priority: 'P0',
-    titleKo: 'iNVTRY Pro 구독 결제/해지 · 7일 청약철회 · 네이티브 IAP 3.1.1 가드',
+    titleKo: 'iNVTRY Pro 기간 결제/해지 · 자동 갱신 없음 및 환불 안내 · 네이티브 IAP 3.1.1 가드',
     titleEn: 'iNVTRY Pro Subscription Checkout, Refund Disclosure & Native IAP Guard',
     actor: 'member',
     entry: {
@@ -1407,11 +1407,11 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
     steps: [
       'ProSubscriptionModal(Stitch UI-5 A) 오픈 -> 실시간 VTON/Vision 잔여 할당량([data-pro-usage-meter="true"]) 조회',
-      '웹: Toss v2 / PortOne v2 결제 + 7일 청약철회 고지 / 네이티브 앱: 외부 결제 숨김 + CBT 무료 체험 오픈',
+      '웹: Toss v2 / PortOne v2 단건 기간 결제(월간 30일, 연간 365일, 자동 갱신 없음, 기간 종료 시 종료, 법령에 따라 raymond@ainvtry.com 환불 요청 안내) / 네이티브 앱: 외부 결제 숨김 + CBT 무료 체험 오픈',
       'POST /api/billing/checkout -> confirm -> cancel 생명주기',
     ],
     exit: {
-      outcomeKo: '할당량·7일 청약철회 고지 노출 및 체크아웃 호출 응답 상태 메시지 표시',
+      outcomeKo: '할당량·단건 결제(자동 갱신 없음) 및 법령 기준 메일 환불 안내 노출, 체크아웃 호출 응답 상태 메시지 표시',
       selector: '[data-pro-status-message="true"]',
       apiEndpoints: ['GET /api/billing/status', 'POST /api/billing/checkout', 'POST /api/billing/confirm', 'POST /api/billing/cancel'],
       telemetryEvent: 'pro_checkout_started',

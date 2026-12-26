@@ -218,8 +218,8 @@ export const SKILL_TREE_NODES = Object.freeze([
     phaseStatus: 'live',
     nameKo: '세트 공명',
     nameEn: 'Set Resonance',
-    descKo: '같은 브랜드 외에 같은 무드의 정품 옷 3벌 이상도 세트 등급으로 묶여요.',
-    descEn: 'Extends Set grade to 3 or more authenticated pieces sharing the same mood.',
+    descKo: '브랜드가 있는 정품 옷이 같은 무드의 정품 옷 3벌 이상과 함께 있으면, 더 높은 등급(Unique, Crafted)이 아닐 때 세트 등급으로 묶여요.',
+    descEn: 'When an authenticated piece with a brand matches 3 or more authenticated pieces in the same mood, it gets the Set grade unless a higher grade (Unique or Crafted) applies.',
   }),
   Object.freeze({
     id: 'archivist_master_appraiser',
@@ -244,8 +244,8 @@ export const SKILL_TREE_NODES = Object.freeze([
     phaseStatus: 'live',
     nameKo: '룬워드 각인',
     nameEn: 'Runeword Forging',
-    descKo: '정품, 공식 실측, 오래 입은 조건을 모두 채운 옷을 Crafted 등급으로 올리고 직접 적은 각인을 남길 수 있어요.',
-    descEn: 'Unlocks Crafted tier for authenticated, officially measured, long-worn pieces and lets you save a custom inscription.',
+    descKo: '정품 인증, 공식 실측, 20회 이상 착용 또는 365일 이상 보유 조건을 모두 채운 옷이 Crafted 등급으로 올라가요. 각인은 정품 인증과 이 스킬만 있으면 남길 수 있어요.',
+    descEn: 'Promotes a piece to Crafted when it is authenticated, officially measured, and worn 20 times or owned for 365 days. Saving a custom inscription requires only authentication and this skill.',
   }),
 
   // Branch 3: Economist
@@ -272,8 +272,8 @@ export const SKILL_TREE_NODES = Object.freeze([
     phaseStatus: 'live',
     nameKo: '충동구매 방패',
     nameEn: 'Impulse Shield',
-    descKo: '중복 구매를 줄인 기록을 나타내는 배지예요. 추가 보너스는 없어요.',
-    descEn: 'A badge for mindful shopping habits. It grants no bonus.',
+    descKo: '이코노미스트 2단계 배지예요. 추가 보너스는 없어요.',
+    descEn: 'A badge for Economist tier 2. It grants no bonus.',
   }),
   Object.freeze({
     id: 'economist_fabric_alchemist',

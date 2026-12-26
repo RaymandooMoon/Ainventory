@@ -252,6 +252,8 @@ describe('[UPM-CLOSET-08] Atelier Mastery Level-Up & 3-Branch Skill Tree Engine'
       'signature 360°',
       '프리셋 슬롯',
       'outfit presets',
+      '중복 구매',
+      'duplicate',
     ];
     for (const node of SKILL_TREE_NODES) {
       const combined = `${node.descKo}\n${node.descEn}`;
@@ -286,10 +288,19 @@ describe('[UPM-CLOSET-08] Atelier Mastery Level-Up & 3-Branch Skill Tree Engine'
     assert.match(byId.curator_ai_synergy.descEn, /\+20/);
     assert.match(byId.archivist_tactile_proof.descKo, /25%/);
     assert.match(byId.archivist_tactile_proof.descEn, /25%/);
+    assert.match(byId.archivist_set_resonance.descKo, /브랜드.*3벌.*더 높은 등급/);
+    assert.match(byId.archivist_set_resonance.descEn, /with a brand.*3 or more.*same mood.*higher grade/i);
     assert.match(byId.archivist_master_appraiser.descKo, /20%/);
     assert.match(byId.archivist_master_appraiser.descEn, /20%/);
-    assert.match(byId.archivist_runeword_forging.descKo, /Crafted/);
-    assert.match(byId.archivist_runeword_forging.descEn, /Crafted/);
+    assert.match(byId.archivist_runeword_forging.descKo, /공식 실측.*20회.*365일.*Crafted.*정품 인증과 이 스킬만/);
+    assert.match(
+      byId.archivist_runeword_forging.descEn,
+      /officially measured.*20 times.*365 days.*only authentication and this skill/i
+    );
+    assert.match(byId.economist_impulse_shield.descKo, /배지/);
+    assert.match(byId.economist_impulse_shield.descEn, /badge/i);
+    assert.doesNotMatch(byId.economist_impulse_shield.descKo, /중복/);
+    assert.doesNotMatch(byId.economist_impulse_shield.descEn, /duplicate|avoid/i);
   });
 });
 

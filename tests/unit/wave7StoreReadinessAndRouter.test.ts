@@ -127,6 +127,14 @@ describe('Wave 7: Native Store Branding, IAP Guideline 3.1.1 Guard, Bundle Prelo
     assert.ok(guide.includes('GET /api/account/export'));
     assert.ok(guide.includes('apple-app-site-association'));
     assert.ok(guide.includes('assetlinks.json'));
+    assert.equal(guide.includes('7-day withdrawal'), false);
+    assert.ok(guide.includes('no automatic renewal'));
+    assert.ok(guide.includes('raymond@ainvtry.com'));
+
+    const upm = fs.readFileSync(path.join(ROOT, 'src/contracts/userProcessMap.ts'), 'utf8');
+    assert.equal(upm.includes('7일 청약철회'), false);
+    assert.ok(upm.includes('자동 갱신 없음'));
+    assert.ok(upm.includes('raymond@ainvtry.com'));
 
     const e2eSpec = fs.readFileSync(
       path.join(ROOT, 'tests/e2e/wave-commercial-flows.spec.ts'),
