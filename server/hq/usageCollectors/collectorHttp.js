@@ -26,7 +26,11 @@ export async function fetchCollectorPages(fetchImpl, baseUrl, headers, label, pa
     const body = await fetchCollectorJson(fetchImpl, url, headers, label);
     rows.push(...parsePage(body));
     const nextPage = typeof body?.next_page === 'string' && body.next_page ? body.next_page : '';
-    if (!body?.has_more || !nextPage) return rows;
+    if (!body?.has_more) return rows;
+    if (!nextPage) {
+      // More rows exist but cannot be asked for: a part must not be stored as the whole day.
+      throw Object.assign(new Error(`${label}: more pages announced without a page token`), { code: 'COLLECTOR_PAGINATION_INCOMPLETE' });
+    }
     if (seenPages.has(nextPage)) {
       throw Object.assign(new Error(`${label}: pagination repeated a page token`), { code: 'COLLECTOR_PAGINATION_LOOP' });
     }

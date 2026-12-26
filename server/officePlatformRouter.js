@@ -1212,7 +1212,8 @@ export function createOfficePlatformRouter(options = {}) {
     express.json({
       limit: '256kb',
       verify: (req, _res, buf) => {
-        req.rawBody = buf.toString('utf8');
+        // The exact bytes: a signature covers them, not a decoded copy.
+        req.rawBody = buf;
       },
     })
   );

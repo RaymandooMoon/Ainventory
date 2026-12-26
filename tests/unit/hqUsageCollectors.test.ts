@@ -266,3 +266,62 @@ test('[UPM-HQ-02] collector failures persist lastError until success, allow >50M
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('[UPM-HQ-02] a slow older collection never overwrites a newer result, neither its figures nor its error', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hq-col-late-'));
+  const handle = await createDatabaseAdapter({ dbPath: path.join(dir, 'd.db') });
+  const db = handle.db;
+  const env = { HQ_CREDENTIAL_ENC_KEY: 'd'.repeat(64) };
+  const older = new Date(Date.UTC(2026, 11, 10, 6, 0));
+  const newer = new Date(Date.UTC(2026, 11, 10, 6, 15));
+  const newest = new Date(Date.UTC(2026, 11, 10, 6, 30));
+  const logger = { error: () => {} } as unknown as Console;
+  const pass = (now: Date, collect: () => Promise<unknown[]>) =>
+    runHqUsageCollection(db, { env, now, logger, collectors: { openai: collect } as never });
+  const row = (tokensIn: number) => [{ day: '2026-12-10', tokensIn, tokensOut: 1, costUsd: 1, errors: 0 }];
+  const denied = async () => {
+    throw Object.assign(new Error('denied'), { code: 'COLLECTOR_AUTH_REJECTED' });
+  };
+  try {
+    await seedWorkspaces(db);
+    await saveHqConnector(db, 'ws_a', { provider: 'openai', adminKey: `sk-admin-${'X'.repeat(30)}` }, env, older);
+
+    // The older pass starts first and answers last.
+    let answerOlder: (rows: unknown[]) => void = () => {};
+    const olderPass = pass(older, () => new Promise((resolve) => { answerOlder = resolve; }));
+    assert.equal((await pass(newer, async () => row(200))).rows, 1);
+    answerOlder(row(100));
+    const late = await olderPass;
+    assert.deepEqual([late.rows, late.failures.length], [0, 0]);
+    assert.equal((await listHqUsage(db, 'ws_a', 7, newer))[0].tokensIn, 200);
+    assert.equal((await listHqConnectors(db, 'ws_a'))[0].lastPolledAt, newer.toISOString());
+
+    // A late older failure does not mark a connector that has worked since.
+    assert.equal((await pass(older, denied)).failures.length, 0);
+    assert.equal((await listHqConnectors(db, 'ws_a'))[0].lastError, null);
+
+    // A late older success does not clear a newer failure.
+    assert.equal((await pass(newest, denied)).failures.length, 1);
+    assert.equal((await pass(newer, async () => row(300))).rows, 0);
+    const [connector] = await listHqConnectors(db, 'ws_a');
+    assert.equal(connector.lastError, 'COLLECTOR_AUTH_REJECTED');
+    assert.equal(connector.lastErrorAt, newest.toISOString());
+    assert.equal((await listHqUsage(db, 'ws_a', 7, newest))[0].tokensIn, 200);
+  } finally {
+    handle.closeAndFlush?.();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('[UPM-HQ-02] "more pages" without a page token fails instead of storing a part as the whole', async () => {
+  const now = new Date(Date.UTC(2026, 11, 10, 6));
+  await assert.rejects(
+    collectOpenAiUsage({
+      adminKey: 'k-openai',
+      days: 2,
+      now,
+      fetchImpl: (async () => json({ data: [{ start_time: DAY1, results: [] }], has_more: true, next_page: null })) as never,
+    }),
+    (err: { code?: string }) => err.code === 'COLLECTOR_PAGINATION_INCOMPLETE'
+  );
+});

@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import express from 'express';
 import { createDatabaseAdapter } from '../../server/dbAdapter.js';
+import { runLiveInfrastructureProbe } from '../../server/officePlatformAdapters.js';
 import { createOfficePlatformRouter } from '../../server/officePlatformRouter.js';
 
 function startBridgeServer(routerOptions: Record<string, unknown>): Promise<{ server: http.Server; baseUrl: string }> {
@@ -168,4 +169,45 @@ test('[UPM-OPS-06] live-probe preserves online OAuth worker status across mounts
     closeAndFlush();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('[UPM-OPS-06] reading the bridge again and again does not keep a silent bridge active past 10 minutes', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 26, 9, 0) });
+  const heardAtIso = new Date().toISOString();
+  let card: Record<string, unknown> = {
+    id: 'antigravity',
+    status: 'active',
+    connection: 'ok',
+    connectionCheckedAtIso: heardAtIso,
+    updatedAtIso: heardAtIso,
+    summary: '연결됨',
+    metric: 'OAuth LIVE',
+  };
+  const read = async () => {
+    const updates = await runLiveInfrastructureProbe({
+      env: { OFFICE_PLATFORM_DISABLE_LIVE_PROBE: '1' },
+      tenantId: 'other-hq',
+      githubRepo: 'other/repo',
+      existingIntegrations: { antigravity: card },
+    });
+    card = { ...card, ...updates.antigravity };
+  };
+
+  for (let minute = 3; minute <= 9; minute += 3) {
+    t.mock.timers.tick(3 * 60_000);
+    await read();
+    assert.equal(card.status, 'active', `${minute} minutes after the last sign of life`);
+    assert.equal(card.connectionCheckedAtIso, heardAtIso, 'a read is no new evidence');
+    assert.equal(card.updatedAtIso, new Date().toISOString());
+  }
+  t.mock.timers.tick(2 * 60_000);
+  await read();
+  assert.equal(card.status, 'unknown');
+  assert.equal(card.connection, 'unknown');
+  assert.equal(card.connectionCheckedAtIso, null);
+
+  // An active card without any evidence time is not believed either.
+  card = { ...card, status: 'active', connection: 'ok', connectionCheckedAtIso: null, updatedAtIso: new Date().toISOString() };
+  await read();
+  assert.equal(card.status, 'unknown');
 });

@@ -120,3 +120,23 @@ test('[UPM-OPS-06] createApiRouter preserves rawBody for x-hub-signature-256 and
   });
   assert.equal(evBad.status, 401);
 });
+
+test('[UPM-OPS-06] a signature covers the exact bytes sent, also when they are not valid UTF-8', async () => {
+  const evRaw = Buffer.concat([
+    Buffer.from('{"agentId":"exec-cto","action":"WORKING","title":"Signed '),
+    Buffer.from([0xff, 0xfe]),
+    Buffer.from('"}'),
+  ]);
+  const send = (signedBytes: Buffer) =>
+    fetch(`${baseUrl}/tenants/invtry-hq/events`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-office-api-key': apiKey,
+        'x-office-signature': `sha256=${crypto.createHmac('sha256', hmacSecret).update(signedBytes).digest('hex')}`,
+      },
+      body: evRaw,
+    });
+  assert.equal((await send(evRaw)).status, 202);
+  assert.equal((await send(Buffer.from(evRaw.toString('utf8')))).status, 401);
+});

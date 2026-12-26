@@ -1095,7 +1095,7 @@ export function createApiRouter(options = {}) {
           throw Object.assign(new Error('Partner API payload too large'), { status: 413 });
         }
         if (OFFICE_PLATFORM_PATH_RE.test(reqPath)) {
-          (/** @type {{ rawBody?: string }} */ (req)).rawBody = buf.toString('utf8');
+          (/** @type {{ rawBody?: Buffer }} */ (req)).rawBody = buf;
         }
         if (AUTH_WEBHOOK_PATH_RE.test(reqPath) || PORTONE_WEBHOOK_PATH_RE.test(reqPath)) {
           if (buf.length > MAX_AUTH_WEBHOOK_BYTES) {

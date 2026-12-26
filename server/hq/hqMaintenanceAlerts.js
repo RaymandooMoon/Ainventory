@@ -7,7 +7,9 @@
  * recovery mail. Mail goes through the same Resend path as the ops watchdog
  * (RESEND_API_KEY); without a key the alert is only logged, never thrown.
  * Alerts carry the task name and an error code, never row contents.
+ * A pass claims the row before it sends, so overlapping passes send one mail.
  */
+import crypto from 'node:crypto';
 import { deliverResendEmail, renderCriticalAlertEmail } from '../../scripts/send-founder-briefing-email.mjs';
 import { ensureHqSchema } from './hqSchema.js';
 import { resolveOpsAlertRecipient } from '../opsAlertRecipient.js';
@@ -32,19 +34,46 @@ export function decideMaintenanceAlert(state, result, now) {
   return null;
 }
 
-async function saveState(db, task, { failingSince, lastError, lastAlertAt, lastOkAt }, nowIso) {
+/** Longer than one mail attempt with its fallback sender (12 s each) and the writes around it. */
+export const HQ_MAINTENANCE_CLAIM_MS = 60 * 1000;
+
+/**
+ * Takes the task's row for one pass, so that reading the state, sending the mail and storing the
+ * result happen once. Refused while another pass holds it, and to a pass older than the stored
+ * result. A pass that died gives the row up when its claim runs out.
+ * @returns {Promise<string | null>} the claim token
+ */
+async function claimTask(db, task, startedIso, nowMs) {
   await db
+    .prepare('INSERT INTO hq_maintenance_state (task, updated_at) VALUES (?, ?) ON CONFLICT (task) DO NOTHING')
+    .run(task, new Date(0).toISOString());
+  const token = crypto.randomUUID();
+  const claimed = await db
     .prepare(
-      `INSERT INTO hq_maintenance_state (task, failing_since, last_error, last_alert_at, last_ok_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT (task) DO UPDATE SET
-         failing_since = excluded.failing_since,
-         last_error = excluded.last_error,
-         last_alert_at = excluded.last_alert_at,
-         last_ok_at = excluded.last_ok_at,
-         updated_at = excluded.updated_at`
+      `UPDATE hq_maintenance_state SET claim_token = ?, claim_expires_at_ms = ?
+       WHERE task = ? AND updated_at <= ? AND (claim_token IS NULL OR claim_expires_at_ms <= ?)`
     )
-    .run(task, failingSince, lastError, lastAlertAt, lastOkAt, nowIso);
+    .run(token, nowMs + HQ_MAINTENANCE_CLAIM_MS, task, startedIso, nowMs);
+  return Number(claimed?.changes || 0) === 1 ? token : null;
+}
+
+/** Stores the result and gives the row back; false when the claim ran out and another pass took it. */
+async function saveState(db, task, token, { failingSince, lastError, lastAlertAt, lastOkAt }, startedIso) {
+  const saved = await db
+    .prepare(
+      `UPDATE hq_maintenance_state
+       SET failing_since = ?, last_error = ?, last_alert_at = ?, last_ok_at = ?, updated_at = ?,
+           claim_token = NULL, claim_expires_at_ms = NULL
+       WHERE task = ? AND claim_token = ?`
+    )
+    .run(failingSince, lastError, lastAlertAt, lastOkAt, startedIso, task, token);
+  return Number(saved?.changes || 0) === 1;
+}
+
+async function releaseClaim(db, task, token) {
+  await db
+    .prepare('UPDATE hq_maintenance_state SET claim_token = NULL, claim_expires_at_ms = NULL WHERE task = ? AND claim_token = ?')
+    .run(task, token);
 }
 
 function renderMail(kind, task, result, state, now, env) {
@@ -73,58 +102,81 @@ function renderMail(kind, task, result, state, now, env) {
 }
 
 /**
+ * One claimed task: decide, send, store.
+ * @returns {Promise<{ task: string, sent: 'alert' | 'reminder' | 'recovery', delivered: boolean } | null>}
+ */
+async function recordClaimedTask(db, task, result, token, { env, now, fetchImpl, deliver, logger }) {
+  const nowIso = now.toISOString();
+  const state = await db.prepare('SELECT * FROM hq_maintenance_state WHERE task = ?').get(task);
+  const kind = decideMaintenanceAlert(state, result, now);
+  let delivered = false;
+  let skippedMissingKey = false;
+  if (kind) {
+    if (kind !== 'recovery') logger.error('[hq-maintenance] task failed', task, String(result.error || 'TASK_FAILED'));
+    const mail = renderMail(kind, task, result, state, now, env);
+    const outcome = await deliver({
+      ...mail,
+      toEmail: resolveOpsAlertRecipient(env),
+      fromEmail: env.OPS_BRIEFING_FROM_EMAIL || env.RESEND_FROM_EMAIL || '',
+      resendApiKey: env.RESEND_API_KEY || '',
+      fetchImpl,
+    }).catch(() => ({ sent: false, skipped: false, skipReason: '' }));
+    delivered = Boolean(outcome?.sent);
+    skippedMissingKey = Boolean(outcome?.skipped && outcome?.skipReason === 'missing_resend_api_key');
+  }
+  const nextLastAlertAt = kind && delivered ? nowIso : state?.last_alert_at ?? null;
+  const keepFailingForRecoveryRetry = result.ok && kind === 'recovery' && !delivered && !skippedMissingKey;
+  const saved = await saveState(
+    db,
+    task,
+    token,
+    result.ok
+      ? {
+          failingSince: keepFailingForRecoveryRetry ? state?.failing_since ?? null : null,
+          lastError: null,
+          lastAlertAt: nextLastAlertAt,
+          lastOkAt: nowIso,
+        }
+      : {
+          failingSince: state?.failing_since || nowIso,
+          lastError: String(result.error || 'TASK_FAILED'),
+          lastAlertAt: nextLastAlertAt,
+          lastOkAt: state?.last_ok_at ?? null,
+        },
+    nowIso
+  );
+  if (!saved) logger.error('[hq-maintenance] claim ran out before the result was stored', task);
+  return kind ? { task, sent: kind, delivered } : null;
+}
+
+/**
  * Records each task's outcome and sends what decideMaintenanceAlert asks for.
+ * A task another pass is recording, or has recorded with a later start, is left as it is.
  * Never throws: an alerting problem must not hide the task result.
  * @param {any} db
  * @param {Record<string, { ok: boolean, error?: string, [key: string]: unknown } | undefined>} results
- * @param {{ env?: Record<string, string | undefined>, now?: Date, fetchImpl?: typeof fetch, deliver?: (mail: any) => Promise<{ sent?: boolean, skipped?: boolean, skipReason?: string }>, logger?: { error: (...args: unknown[]) => void } }} [options]
+ * @param {{ env?: Record<string, string | undefined>, now?: Date, clock?: () => number, fetchImpl?: typeof fetch, deliver?: (mail: any) => Promise<{ sent?: boolean, skipped?: boolean, skipReason?: string }>, logger?: { error: (...args: unknown[]) => void } }} [options]
+ *   `now` is when the pass started and orders the results; `clock` is the time right now, for the claim.
  * @returns {Promise<Array<{ task: string, sent: 'alert' | 'reminder' | 'recovery', delivered: boolean }>>}
  */
-export async function recordMaintenanceOutcome(db, results, { env = process.env, now = new Date(), fetchImpl = fetch, deliver = deliverResendEmail, logger = console } = {}) {
+export async function recordMaintenanceOutcome(db, results, { env = process.env, now = new Date(), clock = Date.now, fetchImpl = fetch, deliver = deliverResendEmail, logger = console } = {}) {
   const sent = [];
   try {
     await ensureHqSchema(db);
-    const nowIso = now.toISOString();
     for (const [task, result] of Object.entries(results)) {
       if (!result) continue;
-      const state = await db.prepare('SELECT * FROM hq_maintenance_state WHERE task = ?').get(task);
-      const kind = decideMaintenanceAlert(state, result, now);
-      let delivered = false;
-      let skippedMissingKey = false;
-      if (kind) {
-        if (kind !== 'recovery') logger.error('[hq-maintenance] task failed', task, String(result.error || 'TASK_FAILED'));
-        const mail = renderMail(kind, task, result, state, now, env);
-        const outcome = await deliver({
-          ...mail,
-          toEmail: resolveOpsAlertRecipient(env),
-          fromEmail: env.OPS_BRIEFING_FROM_EMAIL || env.RESEND_FROM_EMAIL || '',
-          resendApiKey: env.RESEND_API_KEY || '',
-          fetchImpl,
-        }).catch(() => ({ sent: false, skipped: false, skipReason: '' }));
-        delivered = Boolean(outcome?.sent);
-        skippedMissingKey = Boolean(outcome?.skipped && outcome?.skipReason === 'missing_resend_api_key');
-        sent.push({ task, sent: kind, delivered });
+      const token = await claimTask(db, task, now.toISOString(), clock());
+      if (!token) {
+        if (!result.ok) logger.error('[hq-maintenance] task failed, state left to another pass', task, String(result.error || 'TASK_FAILED'));
+        continue;
       }
-      const nextLastAlertAt = kind && delivered ? nowIso : state?.last_alert_at ?? null;
-      const keepFailingForRecoveryRetry = result.ok && kind === 'recovery' && !delivered && !skippedMissingKey;
-      await saveState(
-        db,
-        task,
-        result.ok
-          ? {
-              failingSince: keepFailingForRecoveryRetry ? state?.failing_since ?? null : null,
-              lastError: null,
-              lastAlertAt: nextLastAlertAt,
-              lastOkAt: nowIso,
-            }
-          : {
-              failingSince: state?.failing_since || nowIso,
-              lastError: String(result.error || 'TASK_FAILED'),
-              lastAlertAt: nextLastAlertAt,
-              lastOkAt: state?.last_ok_at ?? null,
-            },
-        nowIso
-      );
+      try {
+        const alert = await recordClaimedTask(db, task, result, token, { env, now, fetchImpl, deliver, logger });
+        if (alert) sent.push(alert);
+      } catch (err) {
+        await releaseClaim(db, task, token);
+        throw err;
+      }
     }
   } catch (err) {
     logger.error('[hq-maintenance] alert bookkeeping failed', err instanceof Error ? err.name : 'unknown');

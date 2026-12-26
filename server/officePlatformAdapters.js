@@ -615,6 +615,14 @@ async function probeStitchIntegration({
   };
 }
 
+const BRIDGE_EVIDENCE_TTL_MS = 10 * 60_000;
+
+/** @param {unknown} iso @param {number} ttlMs */
+function isWithinLastMs(iso, ttlMs) {
+  const atMs = Date.parse(String(iso || ''));
+  return Number.isFinite(atMs) && Math.abs(Date.now() - atMs) < ttlMs;
+}
+
 /**
  * Executes a fast, non-blocking 6/6 live probe across GCP, Antigravity, Google Stitch,
  * Gemini Virtual Browser (plain HTTP GET reachability check), GitHub PR/CI, and Cloudflare Edge.
@@ -663,19 +671,19 @@ export async function runLiveInfrastructureProbe({
   const hostLabel = formatHostLabel(cloudflareProbeUrl, 'ainvtry.com');
 
   const prevAntigravity = existingIntegrations?.antigravity;
+  // updatedAtIso moves on every read; only connectionCheckedAtIso says when the bridge was last heard.
   const prevAntigravityRecent =
     workerStatus == null &&
     prevAntigravity?.status === 'active' &&
     prevAntigravity?.connection === 'ok' &&
-    prevAntigravity?.updatedAtIso &&
-    Date.now() - Date.parse(prevAntigravity.updatedAtIso) < 10 * 60_000;
+    isWithinLastMs(prevAntigravity?.connectionCheckedAtIso, BRIDGE_EVIDENCE_TTL_MS);
   const antigravityUpdate = workerStatus?.online
     ? {
         id: 'antigravity',
         labelKo: '에이전트 작업 브리지',
         status: 'active',
         connection: 'ok',
-        connectionCheckedAtIso: workerStatus.lastHeartbeatIso || nowIso,
+        connectionCheckedAtIso: workerStatus.lastHeartbeatIso || null,
         waitingCount: pendingCommands,
         waitingTruncated: false,
         waitingLabel: pendingCommands > 0 ? `Pull 명령 ${pendingCommands}건 대기` : null,
