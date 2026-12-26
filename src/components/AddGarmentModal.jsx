@@ -467,7 +467,10 @@ function AddGarmentForm({
     const dirty = dirtyFieldsRef.current;
     for (const field of official) dirty.delete(field);
     if (official.has('name')) setName('');
-    if (official.has('color')) setColorName('');
+    if (official.has('color')) {
+      setColorName('');
+      setColorHex('');
+    }
     if (official.has('material')) setMaterial('');
     if (official.has('fit')) setFit('relaxed');
     if (official.has('price')) setPrice('');
@@ -479,11 +482,51 @@ function AddGarmentForm({
     if (!dirty.has('size')) setSize('');
     if (!dirty.has('materialComposition')) setMaterialComposition('');
     if (!dirty.has('careTip')) setCareTip('');
-    if (!dirty.has('careProfile')) setCareProfileOverride(null);
+    if (!dirty.has('careProfile')) {
+      setCareProfileOverride((prev) => {
+        if (!prev || typeof prev !== 'object') return null;
+        const kept = Object.fromEntries(
+          Object.entries(prev).filter(([key]) => dirty.has(`careProfile.${key}`))
+        );
+        return Object.keys(kept).length > 0 ? kept : null;
+      });
+    }
   };
 
   const invalidatePhotoAnalysis = ({ replaced = false } = {}) => {
-    if (replaced) clearOfficialInfo();
+    if (replaced) {
+      clearOfficialInfo();
+      const dirty = dirtyFieldsRef.current;
+      if (!dirty.has('category')) setCategory('');
+      if (!dirty.has('subcategory')) setSubcategory('');
+      if (!dirty.has('name')) setName('');
+      if (!dirty.has('color')) {
+        setColorName('');
+        setColorHex('');
+      }
+      if (!dirty.has('material')) setMaterial('');
+      if (!dirty.has('textureFeel')) setTextureFeel('soft');
+      if (!dirty.has('fit')) setFit('relaxed');
+      if (!dirty.has('seasons')) setSeasons([]);
+      if (!dirty.has('thickness')) setThickness('medium');
+      if (!dirty.has('waterResistant')) setWaterResistant(false);
+      if (!dirty.has('styleMood')) setStyleMood('minimal');
+      if (!dirty.has('formality') && !dirty.has('styleMood')) setFormality('smart');
+      if (!dirty.has('garmentDetails')) {
+        setGarmentDetails((prev) => {
+          if (!prev || typeof prev !== 'object') return {};
+          const keepSizeKeys = dirty.has('size');
+          return Object.fromEntries(
+            Object.entries(prev).filter(
+              ([key]) =>
+                dirty.has(`garmentDetails.${key}`) ||
+                (keepSizeKeys && (key === 'size_system' || key === 'waist_inch'))
+            )
+          );
+        });
+      }
+      if (!dirty.has('fitNote')) setFitNote('');
+    }
     photoSeqRef.current += 1;
     setAnalysisStatus('idle');
     setAnalysisNote('');
@@ -828,8 +871,21 @@ function AddGarmentForm({
         if (!dirty.has('waterResistant')) setWaterResistant(Boolean(a.water_resistant));
         if (!dirty.has('styleMood') && a.style_mood) setStyleMood(a.style_mood);
         if (!dirty.has('formality') && a.formality) setFormality(a.formality);
-        if (!dirty.has('garmentDetails') && a.garment_details) {
-          setGarmentDetails(a.garment_details);
+        if (!dirty.has('garmentDetails') && a.garment_details && typeof a.garment_details === 'object' && !Array.isArray(a.garment_details)) {
+          const keepSizeKeys = dirty.has('size');
+          const nextDetails = Object.fromEntries(
+            Object.entries(a.garment_details).filter(
+              ([key]) =>
+                !dirty.has(`garmentDetails.${key}`) &&
+                !(keepSizeKeys && (key === 'size_system' || key === 'waist_inch'))
+            )
+          );
+          if (Object.keys(nextDetails).length > 0) {
+            setGarmentDetails((prev) => ({
+              ...(prev && typeof prev === 'object' ? prev : {}),
+              ...nextDetails,
+            }));
+          }
         }
         if (!dirty.has('fitNote') && a.suggested_fit_note) {
           setFitNote(a.suggested_fit_note);
@@ -876,10 +932,18 @@ function AddGarmentForm({
               : {}),
           };
           if (Object.keys(nextCare).length > 0) {
-            setCareProfileOverride({
-              ...nextCare,
-              source: rawCp.source === 'care_label_scan' ? 'care_label_scan' : 'inferred',
-            });
+            const incomingCare = Object.fromEntries(
+              Object.entries(nextCare).filter(([key]) => !dirty.has(`careProfile.${key}`))
+            );
+            if (Object.keys(incomingCare).length > 0) {
+              setCareProfileOverride((prev) => ({
+                ...(prev && typeof prev === 'object' ? prev : {}),
+                ...incomingCare,
+                ...(!dirty.has('careProfile.source')
+                  ? { source: rawCp.source === 'care_label_scan' ? 'care_label_scan' : 'inferred' }
+                  : {}),
+              }));
+            }
           }
         }
 
@@ -1157,16 +1221,18 @@ function AddGarmentForm({
   };
 
   const updateDetailField = (key, value) => {
-    markDirty('garmentDetails');
+    markDirty(`garmentDetails.${key}`);
+    const waistOpt =
+      key === 'waist_type' ? WAIST_TYPE_OPTIONS.find((o) => o.key === value) : null;
+    if (waistOpt) {
+      markDirty('garmentDetails.belt_compatible');
+    }
     if (analysisStatus === 'fallback') {
       setAnalysisNote('');
     }
     setGarmentDetails((prev) => {
       const next = { ...prev, [key]: value };
-      if (key === 'waist_type') {
-        const opt = WAIST_TYPE_OPTIONS.find((o) => o.key === value);
-        if (opt) next.belt_compatible = opt.defaultBelt;
-      }
+      if (waistOpt) next.belt_compatible = waistOpt.defaultBelt;
       return next;
     });
     if (key === 'waist_type' && !dirtyFieldsRef.current.has('name')) {
@@ -2826,7 +2892,18 @@ function AddGarmentForm({
                           key={opt.key}
                           type="button"
                           onClick={() => {
-                            markDirty('careProfile');
+                            const updatesWaterTemp =
+                              opt.key === 'dry_clean_only' ||
+                              opt.key === 'spot_clean' ||
+                              opt.key === 'wool_delicate' ||
+                              opt.key === 'hand_wash';
+                            const updatesTumbleDry =
+                              opt.key === 'dry_clean_only' ||
+                              opt.key === 'wool_delicate' ||
+                              opt.key === 'hand_wash';
+                            markDirty('careProfile.washMethod');
+                            if (updatesWaterTemp) markDirty('careProfile.waterTempC');
+                            if (updatesTumbleDry) markDirty('careProfile.tumbleDry');
                             triggerHaptic('selection');
                             setCareProfileOverride({
                               ...(careProfileOverride || {}),
@@ -2836,11 +2913,7 @@ function AddGarmentForm({
                                 : opt.key === 'wool_delicate' || opt.key === 'hand_wash'
                                   ? { waterTempC: 30 }
                                   : {}),
-                              ...(opt.key === 'dry_clean_only' ||
-                              opt.key === 'wool_delicate' ||
-                              opt.key === 'hand_wash'
-                                ? { tumbleDry: 'no_tumble_flat' }
-                                : {}),
+                              ...(updatesTumbleDry ? { tumbleDry: 'no_tumble_flat' } : {}),
                               source: 'user_edited',
                             });
                           }}
@@ -2863,7 +2936,7 @@ function AddGarmentForm({
                     data-care-toggle="tumbleDry"
                     data-care-state={getCareFieldState(careProfileOverride, 'tumbleDry')}
                     onClick={() => {
-                      markDirty('careProfile');
+                      markDirty('careProfile.tumbleDry');
                       triggerHaptic('selection');
                       setCareProfileOverride({
                         ...(careProfileOverride || {}),
@@ -2885,7 +2958,7 @@ function AddGarmentForm({
                     data-care-toggle="needsLaundryNet"
                     data-care-state={getCareFieldState(careProfileOverride, 'needsLaundryNet')}
                     onClick={() => {
-                      markDirty('careProfile');
+                      markDirty('careProfile.needsLaundryNet');
                       triggerHaptic('selection');
                       setCareProfileOverride({
                         ...(careProfileOverride || {}),
@@ -2907,7 +2980,7 @@ function AddGarmentForm({
                     data-care-toggle="colorBleedRisk"
                     data-care-state={getCareFieldState(careProfileOverride, 'colorBleedRisk')}
                     onClick={() => {
-                      markDirty('careProfile');
+                      markDirty('careProfile.colorBleedRisk');
                       triggerHaptic('selection');
                       setCareProfileOverride({
                         ...(careProfileOverride || {}),
