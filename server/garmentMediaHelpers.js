@@ -186,8 +186,22 @@ async function resolveOwnedUploadUrl(trimmed, ownerPrefix, safeOwner) {
     suffixAfterPrefix && UPLOAD_UUID_SUFFIX_RE.test(suffixAfterPrefix)
   );
   const rawOwner = String(ownerPrefix || '');
+  // A file name keeps its first closet's prefix after the garment moves out, so the prefix alone
+  // only counts while no garment in another closet uses the picture (fresh upload, undo of a delete).
+  const usedInAnotherCloset =
+    hasStrictOwnerUuidPrefix &&
+    Boolean(
+      await db
+        .prepare(
+          `SELECT 1 FROM garments
+           WHERE closet_owner <> ?
+             AND (image_url = ? OR back_image_url = ? OR original_front_url = ? OR receipt_image_url = ?)
+           LIMIT 1`
+        )
+        .get(rawOwner, normalizedPath, normalizedPath, normalizedPath, normalizedPath)
+    );
   const referencedByOwner =
-    hasStrictOwnerUuidPrefix ||
+    (hasStrictOwnerUuidPrefix && !usedInAnotherCloset) ||
     Boolean(
       await db
         .prepare(
