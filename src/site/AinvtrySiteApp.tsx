@@ -288,6 +288,20 @@ function clampUiAlpha(value: number): number {
   return Math.max(MIN_UI_ALPHA, Math.min(MAX_UI_ALPHA, value));
 }
 
+/** The bar shows the small drawing (firmer lines at 28 to 50 px), the IR cover the full one. */
+function brandMarkSource(ground: 'dark' | 'light', size: 'nav' | 'hero') {
+  const full = BRAND_LOGO_ASSETS[ground];
+  if (size === 'hero') {
+    return { src: full, srcSet: `${full.replace('-1120.', '-560.')} 560w, ${full} 1120w`, sizes: '310px' };
+  }
+  const small = ground === 'dark' ? BRAND_LOGO_ASSETS.smallDark : BRAND_LOGO_ASSETS.smallLight;
+  return {
+    src: small,
+    srcSet: `${small.replace('-96.', '-48.')} 136w, ${small} 273w, ${small.replace('-96.', '-144.')} 409w`,
+    sizes: '108px',
+  };
+}
+
 function SiteBrandMark({
   theme,
   size = 'hero',
@@ -299,7 +313,7 @@ function SiteBrandMark({
   return (
     <span className={`site-logo-frame site-logo-frame--${size}`} data-logo-theme={theme}>
       <img
-        src={BRAND_LOGO_ASSETS.light}
+        {...brandMarkSource('light', size)}
         alt={isDark ? '' : 'iNVTRY — Ainvtry'}
         aria-hidden={isDark}
         width={1120}
@@ -310,7 +324,7 @@ function SiteBrandMark({
         className={`site-logo-img ${!isDark ? 'is-visible' : ''}`}
       />
       <img
-        src={BRAND_LOGO_ASSETS.dark}
+        {...brandMarkSource('dark', size)}
         alt={isDark ? 'iNVTRY — Ainvtry' : ''}
         aria-hidden={!isDark}
         width={1120}
