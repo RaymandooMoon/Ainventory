@@ -451,7 +451,7 @@ describe('core garment registration flows', () => {
       }
       for (const route of [
         'garments', 'garments?closet=' + shared, 'garments?closet=' + member.wishlistClosetKey,
-        'garments/' + created.body.garment.id + '/life', 'outfits', 'calendar', 'calendar/ics',
+        'garments/' + created.body.garment.id + '/life', 'garments/99999999/life', 'outfits', 'calendar', 'calendar/ics',
         'packing-lists', 'analytics', 'weather/recommendations?scenario=crisp_autumn',
         'laundry-basket', 'shopping/history', 'uploads/signed-url/photo.png',
       ]) {
