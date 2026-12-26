@@ -21,6 +21,7 @@ import {
 } from '../cbtGateService.js';
 import { sendPasswordResetEmail } from '../mailer.js';
 import { SITE_DEMO_ROLE_CODE } from '../rbac.js';
+import { revokeAllMcpOAuthForUser } from '../mcpRemoteServer.js';
 
 async function checkResetCooldownAndMailer(cleanEmail) {
   if (
@@ -140,8 +141,9 @@ async function handlePasswordResetRequest(req, res, deps) {
 }
 
 async function confirmPasswordResetTx(cleanEmail, code, nextPassword) {
-  return db.transaction(async () => {
-    const tokenResult = await verifyAndConsumePasswordResetToken(db, {
+  return db.transaction(async (tx) => {
+    const conn = tx || db;
+    const tokenResult = await verifyAndConsumePasswordResetToken(conn, {
       email: cleanEmail,
       code,
     });
@@ -159,7 +161,7 @@ async function confirmPasswordResetTx(cleanEmail, code, nextPassword) {
       };
     }
 
-    const user = await db
+    const user = await conn
       .prepare('SELECT id, username, email, role FROM users WHERE lower(email) = ?')
       .get(cleanEmail);
     if (!user || user.role === SITE_DEMO_ROLE_CODE || user.username === 'site_demo') {
@@ -171,9 +173,10 @@ async function confirmPasswordResetTx(cleanEmail, code, nextPassword) {
     }
 
     const nextHash = hashPassword(nextPassword);
-    await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextHash, user.id);
-    await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
-    return { ok: true, user };
+    await conn.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextHash, user.id);
+    await conn.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+    const mcpRevoked = await revokeAllMcpOAuthForUser(conn, user.id);
+    return { ok: true, user, mcpAppsRevoked: Boolean(mcpRevoked?.hadConnectedApps) };
   });
 }
 
@@ -233,10 +236,14 @@ async function handlePasswordResetConfirm(req, res, deps) {
   rateBuckets.delete(
     `login:${req.ip || 'local'}:${String(outcome.user.username || '').toLowerCase()}`
   );
+  const mcpAppsRevoked = Boolean(outcome.mcpAppsRevoked);
   return res.json({
     ok: true,
     sessionsRevoked: true,
-    message: '비밀번호가 재설정되었습니다. 새 비밀번호로 다시 로그인해 주세요.',
+    mcpAppsRevoked,
+    message: mcpAppsRevoked
+      ? '비밀번호를 재설정했어요. 다른 기기는 로그아웃되었고, 연결한 외부 AI 앱도 다시 연결해야 해요. 새 비밀번호로 다시 로그인해 주세요.'
+      : '비밀번호를 재설정했어요. 다른 기기는 로그아웃되었어요. 새 비밀번호로 다시 로그인해 주세요.',
   });
 }
 

@@ -1,4 +1,9 @@
-import { getConfiguredApiBaseUrl } from '../utils/api.ts';
+import {
+  getConfiguredApiBaseUrl,
+  getStoredToken,
+  isCookieSessionActive,
+  isSampleDemoMode,
+} from '../utils/api.ts';
 import type { CareMapServiceType } from '../utils/garmentCareEngine.ts';
 import {
   PLACE_PHOTO_PROXY_MAX_HEIGHT,
@@ -44,6 +49,22 @@ export interface NearbyCareShop {
 }
 
 let cachedBrowserMapsKey: string | null | undefined;
+let cachedBrowserMapsKeyScope: string | null = null;
+let inflightBrowserMapsKey: { scope: string; promise: Promise<string | null> } | null = null;
+
+export function getGoogleMapsAuthScope(): string {
+  if (isSampleDemoMode()) return 'demo';
+  const token = getStoredToken();
+  if (token) return `bearer:${token}`;
+  if (isCookieSessionActive()) return 'cookie';
+  return 'visitor';
+}
+
+export function resetGoogleMapsBrowserKeyCache(): void {
+  cachedBrowserMapsKey = undefined;
+  cachedBrowserMapsKeyScope = null;
+  inflightBrowserMapsKey = null;
+}
 
 export function notifyGmpQuotaExceeded(): void {
   if (typeof window !== 'undefined') {
@@ -79,24 +100,54 @@ export function createPlacesSessionToken(): string {
 }
 
 export async function fetchGoogleMapsBrowserKey(): Promise<string | null> {
-  const envKey = String(import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
+  const envKey = String(import.meta.env?.VITE_GOOGLE_MAPS_API_KEY || '').trim();
   if (envKey) return envKey;
-  if (cachedBrowserMapsKey !== undefined) return cachedBrowserMapsKey;
 
-  try {
-    const res = await fetch(resolveApiUrl('/maps/config'));
-    if (!res.ok) {
-      cachedBrowserMapsKey = null;
+  const scope = getGoogleMapsAuthScope();
+  if (cachedBrowserMapsKeyScope === scope && cachedBrowserMapsKey !== undefined) {
+    return cachedBrowserMapsKey;
+  }
+  if (inflightBrowserMapsKey && inflightBrowserMapsKey.scope === scope) {
+    return inflightBrowserMapsKey.promise;
+  }
+
+  const headers: Record<string, string> = {};
+  if (scope === 'demo') {
+    headers['X-Demo-Mode'] = 'sample';
+  } else if (scope.startsWith('bearer:')) {
+    headers.Authorization = `Bearer ${scope.slice('bearer:'.length)}`;
+  }
+
+  const requestPromise = (async (): Promise<string | null> => {
+    try {
+      const res = await fetch(resolveApiUrl('/maps/config'), {
+        credentials: 'same-origin',
+        headers,
+      });
+      if (!res.ok) {
+        return null;
+      }
+      const data = await res.json();
+      const key =
+        data?.configured !== false && typeof data?.apiKey === 'string' && data.apiKey.trim()
+          ? data.apiKey.trim()
+          : null;
+      // Scope check guards against caching a stale response across sign-in/sign-out.
+      if (getGoogleMapsAuthScope() === scope) {
+        cachedBrowserMapsKey = key;
+        cachedBrowserMapsKeyScope = scope;
+      }
+      return key;
+    } catch {
       return null;
     }
-    const data = await res.json();
-    cachedBrowserMapsKey =
-      typeof data?.apiKey === 'string' && data.apiKey.trim() ? data.apiKey.trim() : null;
-    return cachedBrowserMapsKey ?? null;
-  } catch {
-    cachedBrowserMapsKey = null;
-    return null;
-  }
+  })();
+
+  inflightBrowserMapsKey = { scope, promise: requestPromise };
+  void requestPromise.then(() => {
+    if (inflightBrowserMapsKey?.promise === requestPromise) inflightBrowserMapsKey = null;
+  });
+  return requestPromise;
 }
 
 export async function autocompleteDestinationPlaces({

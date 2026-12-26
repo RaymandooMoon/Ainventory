@@ -31,6 +31,11 @@ import {
   computePlaceBackdropOptics,
 } from '../../src/utils/placeBackdropOptics.ts';
 import {
+  fetchGoogleMapsBrowserKey,
+  getGoogleMapsAuthScope,
+  resetGoogleMapsBrowserKeyCache,
+} from '../../src/services/mapsClientService.ts';
+import {
   applyCustomSpotToBackdropData,
   buildVerifiedDestinationTpoPlace,
   collectBackdropPreloadUrls,
@@ -794,5 +799,98 @@ test('formatPlaceBackdropLoadError and OutfitStudioView wiring keep place backdr
       new RegExp(`\\b${deadSymbol}\\b`),
       `expected dead symbol ${deadSymbol} to be removed from OutfitStudioView.jsx`
     );
+  }
+});
+
+test('fetchGoogleMapsBrowserKey scopes key cache by auth state, reloads on sign-in, and skips caching errors', async () => {
+  const prevFetch = globalThis.fetch;
+  const prevLocalStorageDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const store = new Map<string, string>();
+  const mockLocalStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, String(v));
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+    clear: () => store.clear(),
+  };
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: mockLocalStorage,
+    configurable: true,
+    writable: true,
+  });
+
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  let nextStatus = 200;
+  let nextBody: Record<string, unknown> = { configured: false, apiKey: null };
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), init });
+    return new Response(JSON.stringify(nextBody), {
+      status: nextStatus,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    resetGoogleMapsBrowserKeyCache();
+
+    // 1. Visitor receives null without Authorization header
+    assert.equal(getGoogleMapsAuthScope(), 'visitor');
+    assert.equal(await fetchGoogleMapsBrowserKey(), null);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].init?.credentials, 'same-origin');
+    const visitorHeaders = (calls[0].init?.headers || {}) as Record<string, string>;
+    assert.equal(visitorHeaders.Authorization, undefined);
+
+    // 2. Sign-in invalidates visitor scope immediately and sends Bearer token
+    store.set('ainventory_auth_token', 'member-tok-1');
+    nextStatus = 200;
+    nextBody = { configured: true, apiKey: 'test-member-maps-key' };
+    assert.equal(getGoogleMapsAuthScope(), 'bearer:member-tok-1');
+    assert.equal(await fetchGoogleMapsBrowserKey(), 'test-member-maps-key');
+    assert.equal(calls.length, 2);
+    const memberHeaders = (calls[1].init?.headers || {}) as Record<string, string>;
+    assert.equal(memberHeaders.Authorization, 'Bearer member-tok-1');
+
+    // 3. Cached for the same signed-in scope
+    assert.equal(await fetchGoogleMapsBrowserKey(), 'test-member-maps-key');
+    assert.equal(calls.length, 2);
+
+    // 4. Sign-out drops the member key immediately
+    store.delete('ainventory_auth_token');
+    nextBody = { configured: false, apiKey: null };
+    assert.equal(getGoogleMapsAuthScope(), 'visitor');
+    assert.equal(await fetchGoogleMapsBrowserKey(), null);
+    assert.equal(calls.length, 3);
+
+    // 5. Demo mode sends X-Demo-Mode: sample
+    store.set('ainventory_sample_demo_mode', '1');
+    assert.equal(getGoogleMapsAuthScope(), 'demo');
+    assert.equal(await fetchGoogleMapsBrowserKey(), null);
+    const demoHeaders = (calls[3].init?.headers || {}) as Record<string, string>;
+    assert.equal(demoHeaders['X-Demo-Mode'], 'sample');
+
+    // 6. Non-OK responses are not cached as null
+    store.delete('ainventory_sample_demo_mode');
+    store.set('ainventory_auth_token', 'member-tok-retry');
+    nextStatus = 500;
+    nextBody = { error: 'temporary' };
+    assert.equal(await fetchGoogleMapsBrowserKey(), null);
+    assert.equal(calls.length, 5);
+    nextStatus = 200;
+    nextBody = { configured: true, apiKey: 'recovered-key' };
+    assert.equal(await fetchGoogleMapsBrowserKey(), 'recovered-key');
+    assert.equal(calls.length, 6);
+  } finally {
+    resetGoogleMapsBrowserKeyCache();
+    globalThis.fetch = prevFetch;
+    if (prevLocalStorageDesc) {
+      Object.defineProperty(globalThis, 'localStorage', prevLocalStorageDesc);
+    } else {
+      delete (globalThis as { localStorage?: unknown }).localStorage;
+    }
   }
 });
