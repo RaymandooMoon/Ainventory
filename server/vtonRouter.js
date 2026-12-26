@@ -777,7 +777,21 @@ export function createVtonRouter(options = {}) {
     vtonJsonParser,
     prepareVtonSynthesisParams,
     enforceVtonDailyQuota,
-    vtonQualityControlMiddleware,
+    // 클라이언트 연결 종료 등으로 QC 미들웨어가 next() 없이 반환되면 차감한 횟수를 한도 안에서 환불한다.
+    async (req, res, next) => {
+      let handedOver = false;
+      try {
+        await vtonQualityControlMiddleware(req, res, (err) => {
+          handedOver = true;
+          return next(err);
+        });
+      } catch (err) {
+        return next(err);
+      }
+      if (!handedOver && !res.writableEnded) {
+        await refundConsumedVtonQuota(req, 'vton_client_disconnected');
+      }
+    },
     async (req, res) => {
       const result = res.locals.vtonResult || {};
       // 이미지가 없는 flatlay-fallback 응답이면 일일 환불 한도 안에서 한 번만 돌려준다.

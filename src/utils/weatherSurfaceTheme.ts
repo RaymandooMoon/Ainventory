@@ -876,7 +876,18 @@ export function syncLiveWeatherSurface(
 
   const prevCity = String(lastLiveWeatherInput?.cityKey || 'seoul').trim().toLowerCase();
   const nextCity = String(rawWeather.cityKey || prevCity || 'seoul').trim().toLowerCase();
-  const sameCity = prevCity === nextCity;
+  const prevLat = toFiniteNumber(lastLiveWeatherInput?.latitude);
+  const prevLon = toFiniteNumber(lastLiveWeatherInput?.longitude);
+  const nextLat = toFiniteNumber(rawWeather.latitude);
+  const nextLon = toFiniteNumber(rawWeather.longitude);
+  // Every GPS or searched place shares cityKey 'gps', so compare coordinates when both are present.
+  const sameCity =
+    prevCity === nextCity &&
+    (prevLat === undefined ||
+      prevLon === undefined ||
+      nextLat === undefined ||
+      nextLon === undefined ||
+      (Math.abs(prevLat - nextLat) < 0.1 && Math.abs(prevLon - nextLon) < 0.1));
   const hasFreshDirectLive =
     !options.force &&
     Boolean(lastLiveWeatherInput) &&

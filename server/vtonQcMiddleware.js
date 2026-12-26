@@ -1596,6 +1596,32 @@ export function createVtonQcMiddleware({
             };
             return next();
           }
+          // 크기조차 읽을 수 없는 깨진 그림은 통과시키지 않고 캐시에서도 지운다.
+          if (parsedFast && !fastDims) {
+            if (typeof invalidateCache === 'function' && result.cacheKey) {
+              try {
+                invalidateCache(result.cacheKey);
+              } catch {
+                // ignore cache invalidation error
+              }
+            }
+            res.locals.vtonResult = {
+              ...result,
+              provider: 'flatlay-fallback',
+              geminiUsed: false,
+              compositeImageUrl: null,
+              baseModelImageUrl: null,
+              ...(result.panelImages !== undefined ? { panelImages: null } : {}),
+              qcStatus: 'sheet_unreadable',
+              qcPassed: false,
+              qcAttempts: 1,
+              qcReasons: ['invalid_image_payload'],
+              failedAngles: [],
+              frontOnlyDegraded: false,
+              fallbackReason: 'sheet_unreadable',
+            };
+            return next();
+          }
         }
 
         const report = validateSynthesizedVtonPayload(result);

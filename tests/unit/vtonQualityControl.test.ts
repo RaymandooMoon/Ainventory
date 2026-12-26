@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   clearVtonQcLogs,
@@ -741,5 +744,76 @@ describe('VTON Quality Control, Anatomy, Aura Tiers, GPS District Formatting & R
     assert.equal(holeReport.ok, false);
     assert.ok(holeReport.failedAngles.includes(135));
     assert.ok(holeReport.reasons.includes('135:garment_cutout_hole'));
+  });
+
+  it('invalidates cache and falls back when a single-shot 4x2 sheet PNG data URL has unreadable header bytes', async () => {
+    const prevDbPath = process.env.AINVENTORY_DB_PATH;
+    const tempDir = prevDbPath
+      ? null
+      : fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-vton-qc-'));
+    if (tempDir) {
+      process.env.AINVENTORY_DB_PATH = path.join(tempDir, 'test.db');
+    }
+    try {
+      const { createVtonQcMiddleware } = await import('../../server/vtonQcMiddleware.js');
+      const invalidatedKeys: string[] = [];
+      const middleware = createVtonQcMiddleware({
+        synthesizeLook: async () => ({
+          geminiUsed: true,
+          provider: 'gemini-vton',
+          cacheKey: 'sheet-cache-key-unreadable',
+          compositeImageUrl: `data:image/png;base64,${Buffer.alloc(20, 0xab).toString('base64')}`,
+          baseModelImageUrl: 'data:image/png;base64,base',
+          panelImages: { '0': 'data:image/png;base64,panel0' },
+          handedness: 'right',
+        }),
+        invalidateCache: (cacheKey: string) => {
+          invalidatedKeys.push(cacheKey);
+        },
+        maxAttempts: 1,
+      });
+
+      const req = {
+        vtonSynthesisParams: {
+          turnaroundSheet: true,
+          turnaroundLayout: 'turnaround_4x2',
+          viewAngleDeg: 0,
+          handedness: 'right',
+        },
+      };
+      const res: { locals: Record<string, any> } = { locals: {} };
+      let nextErr: unknown = undefined;
+      let nextCalls = 0;
+
+      await middleware(req, res, (err: unknown) => {
+        nextCalls += 1;
+        nextErr = err;
+      });
+
+      assert.equal(nextCalls, 1);
+      assert.equal(nextErr, undefined);
+      assert.deepEqual(invalidatedKeys, ['sheet-cache-key-unreadable']);
+      assert.equal(res.locals.vtonResult.provider, 'flatlay-fallback');
+      assert.equal(res.locals.vtonResult.geminiUsed, false);
+      assert.equal(res.locals.vtonResult.compositeImageUrl, null);
+      assert.equal(res.locals.vtonResult.baseModelImageUrl, null);
+      assert.equal(res.locals.vtonResult.panelImages, null);
+      assert.equal(res.locals.vtonResult.qcStatus, 'sheet_unreadable');
+      assert.equal(res.locals.vtonResult.qcPassed, false);
+      assert.equal(res.locals.vtonResult.qcAttempts, 1);
+      assert.deepEqual(res.locals.vtonResult.qcReasons, ['invalid_image_payload']);
+      assert.deepEqual(res.locals.vtonResult.failedAngles, []);
+      assert.equal(res.locals.vtonResult.frontOnlyDegraded, false);
+      assert.equal(res.locals.vtonResult.fallbackReason, 'sheet_unreadable');
+    } finally {
+      if (tempDir) {
+        if (prevDbPath === undefined) {
+          delete process.env.AINVENTORY_DB_PATH;
+        } else {
+          process.env.AINVENTORY_DB_PATH = prevDbPath;
+        }
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    }
   });
 });
