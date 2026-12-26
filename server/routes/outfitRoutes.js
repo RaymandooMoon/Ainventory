@@ -174,7 +174,11 @@ export function registerOutfitRoutes(router, deps) {
     requireStrictUserAuth,
     requirePermission('outfit:write'),
     async (req, res) => {
-    const id = Number(req.params.id);
+    const rawId = String(req.params.id ?? '');
+    const id = /^\d+$/.test(rawId) ? Number(rawId) : NaN;
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return res.status(400).json({ error: '올바른 코디 ID가 아니에요.' });
+    }
     const existing = await db.prepare('SELECT * FROM outfits WHERE id = ?').get(id);
     if (!existing) return res.status(404).json({ error: '코디를 찾을 수 없습니다.' });
     if (!canWriteClosetOwner(req, existing.closet_owner)) {
