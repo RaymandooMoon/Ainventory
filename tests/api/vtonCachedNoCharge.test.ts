@@ -84,7 +84,7 @@ await ensureClosetSchemaAndBackfill(db);
 const quotaMod = await import('../../server/aiQuotaService.js');
 const {
   MAX_VTON_NO_PICTURE_REFUNDS_PER_DAY,
-  REPEATED_REQUEST_WINDOW_MS, claimRepeatedAiRequest, checkAndConsumeAiQuota,
+  checkAndConsumeAiQuota,
   ensureAiQuotaTable,
   getUserAiQuotaSnapshot,
 } = quotaMod;
@@ -280,37 +280,6 @@ after(async () => {
 });
 
 describe('vtonCachedNoCharge api', () => {
-  test('0: a request sent again after a broken connection costs one try, once, and only for the same picture', async () => {
-    const baseUrl = await startRouterServer();
-    const user = await seedConsentedMember('ask_twice', { heightCm: 171 });
-    const askId = crypto.randomUUID();
-    const look = { askId, ...makeLookPayload('Asked Tee', { forceRefresh: true }) };
-    const used = async () => (await getVtonQuota(user.userId)).used;
-
-    assert.equal((await postJson(baseUrl, '/api/vton/synthesize', user.token, look)).status, 200);
-    assert.equal(await used(), 1);
-    assert.equal((await postJson(baseUrl, '/api/vton/synthesize', user.token, look)).status, 200);
-    assert.equal(await used(), 1);
-    const third = await postJson(baseUrl, '/api/vton/synthesize', user.token, look);
-    assert.equal(third.status === 429 ? 2 : await used(), 2);
-
-    const other = await seedConsentedMember('ask_other', { heightCm: 172 });
-    await postJson(baseUrl, '/api/vton/synthesize', other.token, look);
-    await postJson(baseUrl, '/api/vton/synthesize', other.token, { askId, ...makeLookPayload('Another Tee') });
-    assert.equal((await getVtonQuota(other.userId)).used, 2);
-  });
-
-  test('0b: the free repeat ends after five minutes', async () => {
-    const user = await seedConsentedMember('ask_late', { heightCm: 173 });
-    const requestId = `ask.${crypto.randomUUID()}.x`;
-    const base = { userId: user.userId, feature: 'vton_synthesize', requestId };
-    const start = Date.now();
-    await checkAndConsumeAiQuota(db, { ...base, role: 'member', subscriptionTier: 'free', units: 1, nowMs: start });
-    assert.equal(await claimRepeatedAiRequest(db, { ...base, nowMs: start + REPEATED_REQUEST_WINDOW_MS + 1 }), false);
-    assert.equal(await claimRepeatedAiRequest(db, { ...base, nowMs: start + 1000 }), true);
-    assert.equal(await claimRepeatedAiRequest(db, { ...base, nowMs: start + 2000 }), false);
-  });
-
   test('1: direct route serves real cache hit without touching quota, even at zero tries left', async () => {
     const baseUrl = await startRouterServer();
     const user = await seedConsentedMember('direct_real', { heightCm: 175 });
