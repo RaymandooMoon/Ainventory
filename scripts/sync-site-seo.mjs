@@ -463,7 +463,7 @@ export function renderSitePrerenderSummaryBlock(snapshot) {
     '        <footer aria-labelledby="prerender-company">',
     '          <h2 id="prerender-company">Company and Contact</h2>',
     '          <p>',
-    `            Founded by ${escapeHtml(snapshot.meta.founderName)} in ${escapeHtml(snapshot.meta.location)}.`,
+    `            Created by ${escapeHtml(snapshot.meta.founderName)} in ${escapeHtml(snapshot.meta.location)}.`,
     `            Contact: <a href="mailto:${escapeHtml(snapshot.meta.contactEmail)}" style="color:#ffffff;">${escapeHtml(snapshot.meta.contactEmail)}</a>`,
     '          </p>',
     '        </footer>',
