@@ -39,6 +39,9 @@ import {
   applyDemoStageBackgroundEquip,
   applyDemoStageLightingPatch,
   computeShowFreeDrawBubble,
+  didStageBackgroundEquipChange,
+  executeMemberEconomyTx,
+  formatEconomyTxErrorMessage,
   formatStageEquippedToast,
   isMemberEconomySyncEligible,
   resolveInitialStudioEconomyState,
@@ -688,5 +691,374 @@ describe('useStudioStageEconomy hook helpers & OutfitStudioView wiring (Step 5-1
     assert.doesNotMatch(studioSrc, /from\s*'\.\.\/services\/economyCloudSync\.ts'/);
     assert.match(studioSrc, /isEquippedStageOutdoor/);
     assert.match(studioSrc, /<LazyStoreModalHost/);
+  });
+});
+
+describe('Draw results wait for server confirmation', () => {
+  function createMemoryEconomyEnv(initialState: ReturnType<typeof createInitialEconomyState>) {
+    let stored = normalizeEconomyState(initialState);
+    let reactState = stored;
+    const toasts: string[] = [];
+    const latestVersionRef = { current: stored.version ?? 0 };
+    const queueEpochRef = { current: 1 };
+    const saves: Array<ReturnType<typeof createInitialEconomyState>> = [];
+    return {
+      getStored: () => stored,
+      getReactState: () => reactState,
+      getToasts: () => toasts,
+      getSaves: () => saves,
+      latestVersionRef,
+      queueEpochRef,
+      depsBase: {
+        loadState: () => stored,
+        saveState: (next: ReturnType<typeof createInitialEconomyState>) => {
+          stored = normalizeEconomyState(next);
+          saves.push(stored);
+          return stored;
+        },
+        setEconomyState: (updater: unknown) => {
+          reactState =
+            typeof updater === 'function'
+              ? (updater as (prev: typeof reactState) => typeof reactState)(reactState)
+              : (updater as typeof reactState);
+        },
+        latestVersionRef,
+        queueEpochRef,
+        enqueuedEpoch: 1,
+        showToast: (msg: string) => {
+          toasts.push(msg);
+        },
+      },
+    };
+  }
+
+  it('accepted: waits for server response before updating state and adopts authoritative state on 200', async () => {
+    const initial = normalizeEconomyState({
+      ...createInitialEconomyState(),
+      iBalance: 20,
+      version: 3,
+      lastFreeDrawDate: '2026-12-26',
+    });
+    const roll = rollBackgroundGacha(initial, '2026-12-26', () => 0.25);
+    assert.equal(roll.ok, true);
+    const env = createMemoryEconomyEnv(initial);
+    let resolveServer!: (val: {
+      ok: boolean;
+      state: {
+        iBalance: number;
+        attendanceDates: string[];
+        ownedBackgroundIds: string[];
+        ownedCounts: Record<string, number>;
+        guaranteedPrisms: { B: number; A: number; S: number };
+        freeDrawDate: string | null;
+        version: number;
+        synced: boolean;
+      };
+    }) => void;
+
+    const txPromise = executeMemberEconomyTx(
+      roll.nextState,
+      { txType: 'gacha_draw', usedFreeDraw: false, eventDate: '2026-12-26' },
+      {
+        ...env.depsBase,
+        lang: 'ko',
+        requestTx: () =>
+          new Promise((resolve) => {
+            resolveServer = resolve;
+          }),
+      }
+    );
+
+    assert.equal(env.getSaves().length, 0);
+    assert.equal(env.getStored().iBalance, 20);
+    assert.equal(env.getReactState().iBalance, 20);
+
+    resolveServer({
+      ok: true,
+      state: {
+        iBalance: 10,
+        attendanceDates: [],
+        ownedBackgroundIds: roll.nextState.unlockedIds,
+        ownedCounts: roll.nextState.ownedCounts,
+        guaranteedPrisms: roll.nextState.guaranteedPrisms,
+        freeDrawDate: '2026-12-26',
+        version: 4,
+        synced: true,
+      },
+    });
+
+    const result = await txPromise;
+    assert.equal(result.ok, true);
+    assert.equal(result.txStatus, 'accepted');
+    assert.equal(result.state.iBalance, 10);
+    assert.equal(result.state.version, 4);
+    assert.equal(env.latestVersionRef.current, 4);
+    assert.equal(env.getReactState().iBalance, 10);
+    assert.equal(env.getToasts().length, 0);
+  });
+
+  it('refused: reverts to server state on 409 conflict and says nothing was used in both languages', async () => {
+    const initial = normalizeEconomyState({
+      ...createInitialEconomyState(),
+      iBalance: 10,
+      version: 2,
+      lastFreeDrawDate: '2026-12-26',
+    });
+    const roll = rollBackgroundGacha(initial, '2026-12-26', () => 0.01);
+    assert.equal(roll.ok, true);
+
+    for (const lang of ['ko', 'en'] as const) {
+      const env = createMemoryEconomyEnv(initial);
+      const serverState = {
+        iBalance: 0,
+        attendanceDates: [],
+        ownedBackgroundIds: [DEFAULT_STAGE_BACKGROUND_ID],
+        ownedCounts: { [DEFAULT_STAGE_BACKGROUND_ID]: 1 },
+        guaranteedPrisms: { B: 0, A: 0, S: 0 },
+        freeDrawDate: '2026-12-26',
+        version: 5,
+        synced: true,
+      };
+      const result = await executeMemberEconomyTx(
+        roll.nextState,
+        { txType: 'gacha_draw', usedFreeDraw: false, eventDate: '2026-12-26' },
+        {
+          ...env.depsBase,
+          lang,
+          requestTx: async () => {
+            const err = new Error('conflict') as Error & {
+              status: number;
+              data: { code: string; state: typeof serverState };
+            };
+            err.status = 409;
+            err.data = { code: 'ECONOMY_STALE_VERSION', state: serverState };
+            throw err;
+          },
+        }
+      );
+
+      assert.equal(result.ok, false);
+      assert.equal(result.txStatus, 'refused');
+      assert.equal(result.errorCode, 'ECONOMY_STALE_VERSION');
+      assert.equal(result.state.iBalance, 0);
+      assert.equal(result.state.version, 5);
+      assert.equal(result.state.unlockedIds.includes(roll.background.id), false);
+      assert.equal(env.latestVersionRef.current, 5);
+      assert.equal(env.queueEpochRef.current, 2);
+      assert.equal(env.getReactState().iBalance, 0);
+      assert.equal(result.errorMessage, formatEconomyTxErrorMessage('refused', lang));
+      assert.equal(env.getToasts()[0], result.errorMessage);
+      if (lang === 'ko') {
+        assert.match(result.errorMessage ?? '', /아무것도 쓰지 않았어요/);
+      } else {
+        assert.match(result.errorMessage ?? '', /nothing was used/i);
+      }
+    }
+  });
+
+  it('refused: rolls back to previous state on non-409 server refusal or ok:false response', async () => {
+    const initial = normalizeEconomyState({
+      ...createInitialEconomyState(),
+      iBalance: 30,
+      version: 2,
+      guaranteedPrisms: { B: 1, A: 0, S: 0 },
+    });
+    const prismRoll = consumeGuaranteedPrism(initial, 'B', () => 0.2);
+    assert.equal(prismRoll.ok, true);
+
+    const env500 = createMemoryEconomyEnv(initial);
+    const res500 = await executeMemberEconomyTx(
+      prismRoll.nextState,
+      { txType: 'prism_draw', prismTier: 'B' },
+      {
+        ...env500.depsBase,
+        lang: 'ko',
+        requestTx: async () => {
+          const err = new Error('server error') as Error & { status: number };
+          err.status = 500;
+          throw err;
+        },
+      }
+    );
+    assert.equal(res500.ok, false);
+    assert.equal(res500.txStatus, 'refused');
+    assert.equal(res500.state.guaranteedPrisms.B, 1);
+    assert.equal(res500.state.iBalance, 30);
+
+    const envOkFalse = createMemoryEconomyEnv(initial);
+    const resOkFalse = await executeMemberEconomyTx(
+      prismRoll.nextState,
+      { txType: 'prism_draw', prismTier: 'B' },
+      {
+        ...envOkFalse.depsBase,
+        lang: 'en',
+        requestTx: async () => ({ ok: false, code: 'INSUFFICIENT_PRISM' }),
+      }
+    );
+    assert.equal(resOkFalse.ok, false);
+    assert.equal(resOkFalse.txStatus, 'refused');
+    assert.equal(resOkFalse.errorCode, 'INSUFFICIENT_PRISM');
+    assert.equal(resOkFalse.state.guaranteedPrisms.B, 1);
+    assert.match(resOkFalse.errorMessage ?? '', /nothing was used/i);
+  });
+
+  it('no answer: bumps queue epoch, keeps prior state, and says the result could not be confirmed', async () => {
+    const initial = normalizeEconomyState({
+      ...createInitialEconomyState(),
+      iBalance: 90,
+      version: 7,
+      lastFreeDrawDate: '2026-12-26',
+    });
+    const multiRoll = rollBackgroundGachaMulti(initial, STORE_MULTI_DRAW_COUNT, () => 0.25);
+    assert.equal(multiRoll.ok, true);
+
+    const unreachableErrors: unknown[] = [
+      new TypeError('Failed to fetch'),
+      Object.assign(new Error('offline'), { status: 0, isBackendUnavailable: true }),
+      Object.assign(new Error('timeout'), { status: 0, isTimeout: true }),
+      Object.assign(new Error('gateway'), { status: 503, isBackendUnavailable: true }),
+    ];
+
+    for (const [idx, err] of unreachableErrors.entries()) {
+      const lang = idx % 2 === 0 ? 'ko' : 'en';
+      const env = createMemoryEconomyEnv(initial);
+      const res = await executeMemberEconomyTx(
+        multiRoll.nextState,
+        { txType: 'gacha_multi_draw', drawCount: 10 },
+        {
+          ...env.depsBase,
+          lang,
+          requestTx: async () => {
+            throw err;
+          },
+        }
+      );
+
+      assert.equal(res.ok, false);
+      assert.equal(res.txStatus, 'unreachable');
+      assert.equal(res.state.iBalance, 90);
+      assert.equal(env.queueEpochRef.current, 2);
+      assert.equal(env.getReactState().iBalance, 90);
+      assert.equal(res.errorMessage, formatEconomyTxErrorMessage('unreachable', lang));
+      if (lang === 'ko') {
+        assert.match(res.errorMessage ?? '', /확인하지 못했어요/);
+        assert.doesNotMatch(res.errorMessage ?? '', /아무것도 쓰지 않았어요/);
+      } else {
+        assert.match(res.errorMessage ?? '', /could not reach the server to confirm/i);
+        assert.doesNotMatch(res.errorMessage ?? '', /nothing was used/i);
+      }
+    }
+
+    const cancelledEnv = createMemoryEconomyEnv(initial);
+    cancelledEnv.queueEpochRef.current = 9;
+    let called = false;
+    const cancelledRes = await executeMemberEconomyTx(
+      multiRoll.nextState,
+      { txType: 'gacha_multi_draw', drawCount: 10 },
+      {
+        ...cancelledEnv.depsBase,
+        lang: 'ko',
+        requestTx: async () => {
+          called = true;
+          return { ok: true };
+        },
+      }
+    );
+    assert.equal(called, false);
+    assert.equal(cancelledRes.ok, false);
+    assert.equal(cancelledRes.errorCode, 'ECONOMY_QUEUE_CANCELLED');
+  });
+
+  it('sample account keeps local flow and applied toast only fires when equipped background changed', () => {
+    const sampleUser = { id: 0, isSampleDemo: true };
+    assert.equal(isMemberEconomySyncEligible(sampleUser, false), false);
+    assert.equal(isMemberEconomySyncEligible({ id: 7, isSampleDemo: false }, true), false);
+
+    const demoInitial = resolveInitialStudioEconomyState(true, createInitialEconomyState());
+    const localDraw = rollBackgroundGacha(demoInitial, '2026-12-26', () => 0.25);
+    assert.equal(localDraw.ok, true);
+    const localMapped = toStoreSingleDrawResult(localDraw);
+    assert.equal(localMapped.drawnItem.id, localDraw.background.id);
+
+    const refusedEquip = applyDemoStageBackgroundEquip(demoInitial, 's_grand_paris_atelier');
+    assert.equal(
+      didStageBackgroundEquipChange(demoInitial, refusedEquip, 's_grand_paris_atelier'),
+      false
+    );
+    assert.equal(
+      didStageBackgroundEquipChange(demoInitial, demoInitial, demoInitial.equippedBackgroundId),
+      false
+    );
+    const realEquip = applyDemoStageBackgroundEquip(demoInitial, 'c_atelier_plaster');
+    assert.equal(
+      didStageBackgroundEquipChange(demoInitial, realEquip, 'c_atelier_plaster'),
+      true
+    );
+
+    const storeSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/components/StoreModal.jsx'),
+      'utf8'
+    );
+    const hookSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/components/studio/useStudioStageEconomy.ts'),
+      'utf8'
+    );
+    assert.match(storeSrc, /typeof maybeResult\.then !== 'function'/);
+    assert.match(storeSrc, /drawInFlightRef\.current/);
+    assert.match(storeSrc, /aria-busy=/);
+    assert.match(storeSrc, /data-store-error="true"/);
+    assert.match(storeSrc, /role="alert"/);
+    assert.match(storeSrc, /확인 중\.\.\./);
+    assert.match(storeSrc, /Confirming\.\.\./);
+    assert.match(hookSrc, /if \(!isMemberEconomyAccount\)/);
+    assert.match(hookSrc, /commitMemberEconomyTx/);
+    assert.match(hookSrc, /txInFlightRef\.current/);
+    assert.match(hookSrc, /didStageBackgroundEquipChange\(prev, next, bgId\)/);
+  });
+
+  it('documents that S and S+ both craft an S prism in all three StoreModal copy spots', () => {
+    assert.equal(resolveSynthesisPrismTier('S'), 'S');
+    assert.equal(resolveSynthesisPrismTier('S+'), 'S');
+
+    const storeSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/components/StoreModal.jsx'),
+      'utf8'
+    );
+    const storeCodeOnly = storeSrc
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '');
+    const koMatches = storeCodeOnly.match(/상위 기본 등급[^'\n`]*\(S, S\+는 S 프리즘\)/g) ?? [];
+    const enMatches = storeCodeOnly.match(/higher base-tier[^'\n`]*\(S and S\+ give an S prism\)/g) ?? [];
+    const koTotal = storeCodeOnly.match(/상위 기본 등급/g) ?? [];
+    const enTotal = storeCodeOnly.match(/higher base-tier/g) ?? [];
+
+    assert.equal(koTotal.length, 3);
+    assert.equal(enTotal.length, 3);
+    assert.equal(koMatches.length, 3);
+    assert.equal(enMatches.length, 3);
+  });
+
+  it('shows 10/10 and crafted prism instead of 0 owned in GachaPortalFallback2D when a prism is made', () => {
+    const fallbackSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/components/gacha/GachaPortalFallback2D.tsx'),
+      'utf8'
+    );
+    assert.match(fallbackSrc, /\bSYNTHESIS_STACK_REQUIRED\b/);
+    assert.match(fallbackSrc, /function formatFallbackOutcomeMeta\(/);
+    assert.match(fallbackSrc, /if \(entry\.craftedPrismTier !== null\)/);
+    assert.match(
+      fallbackSrc,
+      /\$\{SYNTHESIS_STACK_REQUIRED\}\/\$\{SYNTHESIS_STACK_REQUIRED\} · \$\{entry\.craftedPrismTier\}등급 프리즘 생성/
+    );
+    assert.match(
+      fallbackSrc,
+      /\$\{SYNTHESIS_STACK_REQUIRED\}\/\$\{SYNTHESIS_STACK_REQUIRED\} · \$\{entry\.craftedPrismTier\}-Tier Prism Crafted/
+    );
+    assert.match(fallbackSrc, /\{bg\.tier\} · \{formatFallbackOutcomeMeta\(outcome, lang\)\}/);
+    assert.match(fallbackSrc, /\{formatFallbackOutcomeMeta\(item, lang, true\)\}/);
+
+    const craftedIdx = fallbackSrc.indexOf('if (entry.craftedPrismTier !== null)');
+    const newIdx = fallbackSrc.indexOf('if (entry.isNewUnlock)');
+    assert.ok(craftedIdx > -1 && newIdx > craftedIdx);
   });
 });
