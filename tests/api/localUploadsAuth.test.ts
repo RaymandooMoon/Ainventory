@@ -14,13 +14,15 @@ process.env.NODE_ENV = 'test';
 delete process.env.GCS_PRIVATE_BUCKET;
 delete process.env.GCS_SCRATCH_BUCKET;
 
-const [{ default: express }, dbMod, closetMod, sessionTokenMod, startMod] = await Promise.all([
-  import('express'),
-  import('../../server/db.js'),
-  import('../../server/closetService.js'),
-  import('../../server/sessionTokenStore.js'),
-  import('../../server/start.js'),
-]);
+const [{ default: express }, dbMod, closetMod, sessionTokenMod, storageAdapterMod, startMod] =
+  await Promise.all([
+    import('express'),
+    import('../../server/db.js'),
+    import('../../server/closetService.js'),
+    import('../../server/sessionTokenStore.js'),
+    import('../../server/storageAdapter.js'),
+    import('../../server/start.js'),
+  ]);
 
 const TINY_WEBP_BYTES = Buffer.from(
   'UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=',
@@ -34,6 +36,12 @@ const sampleFile = `test-local-auth-${runTag}-sample.webp`;
 const unreferencedFile = `test-local-auth-${runTag}-orphan.webp`;
 const symlinkFile = `test-local-auth-${runTag}-link.webp`;
 const outsideSecretPath = path.join(tmpDir, 'outside-secret.webp');
+const adapterUploadsDir = path.join(tmpDir, 'adapter-uploads');
+const adapterNormalFile = `test-adapter-${runTag}-normal.webp`;
+const adapterSymlinkFile = `test-adapter-${runTag}-link.webp`;
+const adapterMissingFile = `test-adapter-${runTag}-missing.webp`;
+const adapterOutsideSecretPath = path.join(tmpDir, 'adapter-outside-secret.webp');
+const OUTSIDE_SECRET_BYTES = Buffer.concat([TINY_WEBP_BYTES, Buffer.from('outside-secret')]);
 
 function rawGet(
   port: number,
@@ -68,6 +76,9 @@ describe('Local mode /uploads authentication and traversal protection', () => {
   let fallbackBaseUrl = '';
   let gcsNoReaderServer: http.Server | null = null;
   let gcsNoReaderBaseUrl = '';
+  let realAdapterServer: http.Server | null = null;
+  let realAdapterBaseUrl = '';
+  let realAdapter: ReturnType<typeof storageAdapterMod.createStorageAdapter> | null = null;
 
   const ownerToken = `tok_owner_${runTag}`;
   const otherToken = `tok_other_${runTag}`;
@@ -131,6 +142,18 @@ describe('Local mode /uploads authentication and traversal protection', () => {
          VALUES (?, ?, 'Check Shirt', 'top', 'shirt', '블랙', '#111111', 50000, 'skip', 'undecided')`
       )
       .run(ownerCloset, `/uploads/${checkFile}`);
+    await db
+      .prepare(
+        `INSERT INTO garments (closet_owner, name, category, subcategory, color_name, color_hex, image_url, status)
+         VALUES (?, 'Adapter Normal', 'top', 'shirt', '화이트', '#FFFFFF', ?, 'active')`
+      )
+      .run(ownerCloset, `/uploads/${adapterNormalFile}`);
+    await db
+      .prepare(
+        `INSERT INTO garments (closet_owner, name, category, subcategory, color_name, color_hex, image_url, status)
+         VALUES (?, 'Adapter Symlink', 'top', 'shirt', '블랙', '#111111', ?, 'active')`
+      )
+      .run(ownerCloset, `/uploads/${adapterSymlinkFile}`);
 
     fs.mkdirSync(dbMod.UPLOADS_DIR, { recursive: true });
     await dbMod.storage.putUpload(ownerFile, TINY_WEBP_BYTES, 'image/webp');
@@ -139,6 +162,16 @@ describe('Local mode /uploads authentication and traversal protection', () => {
     await dbMod.storage.putUpload(unreferencedFile, TINY_WEBP_BYTES, 'image/webp');
     fs.writeFileSync(outsideSecretPath, TINY_WEBP_BYTES);
     fs.symlinkSync(outsideSecretPath, path.join(dbMod.UPLOADS_DIR, symlinkFile));
+
+    realAdapter = storageAdapterMod.createStorageAdapter({
+      uploadsDir: adapterUploadsDir,
+      privateBucket: '',
+      scratchBucket: '',
+    });
+    assert.equal(realAdapter.mode, 'local');
+    await realAdapter.putUpload(adapterNormalFile, TINY_WEBP_BYTES, 'image/webp');
+    fs.writeFileSync(adapterOutsideSecretPath, OUTSIDE_SECRET_BYTES);
+    fs.symlinkSync(adapterOutsideSecretPath, path.join(adapterUploadsDir, adapterSymlinkFile));
 
     await new Promise<void>((resolve) => {
       const server = startMod.app.listen(0, '127.0.0.1', () => {
@@ -189,10 +222,27 @@ describe('Local mode /uploads authentication and traversal protection', () => {
       });
       gcsNoReaderServer = server;
     });
+
+    const realAdapterApp = express();
+    realAdapterApp.use(
+      '/uploads',
+      startMod.createGcsUploadHandler({
+        db,
+        storage: realAdapter,
+        getAuthorizedClosets: closetMod.getAuthorizedClosetsForUser,
+      })
+    );
+    await new Promise<void>((resolve) => {
+      const server = realAdapterApp.listen(0, '127.0.0.1', () => {
+        realAdapterBaseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        resolve();
+      });
+      realAdapterServer = server;
+    });
   });
 
   after(async () => {
-    for (const server of [appServer, fallbackServer, gcsNoReaderServer]) {
+    for (const server of [appServer, fallbackServer, gcsNoReaderServer, realAdapterServer]) {
       if (server) {
         await new Promise<void>((resolve) => server.close(() => resolve()));
       }
@@ -235,6 +285,11 @@ describe('Local mode /uploads authentication and traversal protection', () => {
       headers: { Cookie: `ainventory_token=${ownerToken}` },
     });
     assert.equal(orphanRes.status, 404);
+
+    const appSymlinkRes = await fetch(`${appBaseUrl}/uploads/${symlinkFile}`, {
+      headers: { Cookie: `ainventory_token=${ownerToken}` },
+    });
+    assert.equal(appSymlinkRes.status, 404);
 
     const ownerCookieRes = await fetch(`${appBaseUrl}/uploads/${ownerFile}`, {
       headers: { Cookie: `ainventory_token=${ownerToken}` },
@@ -327,5 +382,25 @@ describe('Local mode /uploads authentication and traversal protection', () => {
       headers: { Cookie: `ainventory_token=${ownerToken}` },
     });
     assert.equal(gcsRes.status, 500);
+  });
+
+  it('blocks symlinks and serves regular files through the real local storage adapter', async () => {
+    assert.ok(realAdapter);
+    assert.equal(await realAdapter.readUploadBuffer(adapterSymlinkFile), null);
+    assert.equal(await realAdapter.readUploadBuffer(adapterMissingFile), null);
+
+    const normalRes = await fetch(`${realAdapterBaseUrl}/uploads/${adapterNormalFile}`, {
+      headers: { Cookie: `ainventory_token=${ownerToken}` },
+    });
+    assert.equal(normalRes.status, 200);
+    assert.equal(normalRes.headers.get('content-type'), 'image/webp');
+    assert.equal(normalRes.headers.get('cache-control'), 'private, max-age=300');
+    assert.deepEqual(Buffer.from(await normalRes.arrayBuffer()), TINY_WEBP_BYTES);
+
+    const symlinkRes = await fetch(`${realAdapterBaseUrl}/uploads/${adapterSymlinkFile}`, {
+      headers: { Cookie: `ainventory_token=${ownerToken}` },
+    });
+    assert.equal(symlinkRes.status, 404);
+    assert.equal((await symlinkRes.text()).includes('outside-secret'), false);
   });
 });
