@@ -242,7 +242,7 @@ describe('core garment registration flows', () => {
       { name: 'nested path blocked', url: '/uploads/sub/file.png', owner: alice.defaultCloset, ok: false, status: 400 },
       { name: 'bad ext svg', url: '/uploads/file.svg', owner: alice.defaultCloset, ok: false, status: 400 },
       { name: 'jpeg ext rejected', url: '/uploads/file.jpeg', owner: alice.defaultCloset, ok: false, status: 400 },
-      { name: 'own UUID prefix', url: ownUuid, owner: alice.defaultCloset, ok: true },
+      { name: 'own UUID prefix without a record', url: ownUuid, owner: alice.defaultCloset, ok: false, status: 403 },
       { name: 'other UUID prefix', url: bobUuid, owner: alice.defaultCloset, ok: false, status: 403 },
       { name: 'own garments receipt ref', url: '/uploads/receipt-owned-a.png', owner: alice.defaultCloset, ok: true },
       { name: 'other garments receipt ref', url: '/uploads/receipt-owned-a.png', owner: bob.defaultCloset, ok: false, status: 403 },
