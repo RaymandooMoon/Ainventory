@@ -84,10 +84,7 @@ describe('Homepage fixes (Points 4, 5, 7, 12, 13, 15)', () => {
     assert.ok(!overviewHtml.includes('stageHud.css'), 'overview must stay standalone from stageHud.css');
     assert.ok(!overviewHtml.includes('hud-node-pill'), 'overview must not reuse stageHud classes');
 
-    const lightSelectors = Array.from(
-      stageHudCss.matchAll(/([^{}]*\[data-site-theme='light'\][^{},]*)/g),
-      (m) => m[1].trim()
-    );
+    const lightSelectors = stageHudCss.match(/\[data-site-theme='light'\]/g) ?? [];
     assert.equal(lightSelectors.length, 16, 'Expected all 16 light-mode selectors (15 rule blocks, including .hud-cf-step-card)');
 
     const interactiveStates: ReadonlyArray<readonly [string, string]> = [
