@@ -2,6 +2,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { saveServerHandednessConfig } from '../../src/services/profileConfigService.ts';
+import {
+  apiFetch,
+  setCookieSessionActive,
+  setSampleDemoMode,
+  setStoredToken,
+} from '../../src/utils/api.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 
@@ -93,5 +100,207 @@ describe('SkinToneAnalysisModal demo preview, partial save recovery, and sample 
     assert.match(src, /Using a sample picture and nothing is stored/);
     assert.match(src, /샘플 미리보기 · 저장 안 됨/);
     assert.match(src, /Sample Preview · Not Stored/);
+  });
+
+  it('refuses offline and standalone fallback replies for signed-in profile writes while keeping sample and signed-out flows', async () => {
+    const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const prevFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+    const store = new Map<string, string>();
+    const memoryStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, String(v));
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      clear: () => {
+        store.clear();
+      },
+      key: (i: number) => Array.from(store.keys())[i] ?? null,
+      get length() {
+        return store.size;
+      },
+    };
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: memoryStorage,
+      configurable: true,
+      writable: true,
+    });
+    const setOnline = (onLine: boolean) => {
+      Object.defineProperty(globalThis, 'navigator', {
+        value: { onLine },
+        configurable: true,
+        writable: true,
+      });
+    };
+
+    try {
+      // Signed-in bearer session: offline and unreachable backend must reject.
+      setStoredToken('member-token-123');
+      setOnline(false);
+      Object.defineProperty(globalThis, 'fetch', {
+        value: async () => {
+          throw new TypeError('network down');
+        },
+        configurable: true,
+        writable: true,
+      });
+      await assert.rejects(() =>
+        apiFetch('/auth/profile', {
+          method: 'POST',
+          body: JSON.stringify({ personal_color: 'spring_warm', skin_tone_hex: '#F4D5BD' }),
+        })
+      );
+      await assert.rejects(() => saveServerHandednessConfig('left'));
+
+      setOnline(true);
+      await assert.rejects(() =>
+        apiFetch('/auth/profile', {
+          method: 'POST',
+          body: JSON.stringify({ personal_color: 'spring_warm', skin_tone_hex: '#F4D5BD' }),
+        })
+      );
+      await assert.rejects(() => saveServerHandednessConfig('left'));
+
+      // Signed-in cookie session (no bearer token) must also reject fallback.
+      setStoredToken(null);
+      setCookieSessionActive(true, 42);
+      await assert.rejects(() =>
+        apiFetch('/auth/profile', {
+          method: 'POST',
+          body: JSON.stringify({ height_cm: 180, weight_kg: 72 }),
+        })
+      );
+      await assert.rejects(() =>
+        apiFetch('/profile/config', {
+          method: 'PUT',
+          body: JSON.stringify({ handedness: 'left' }),
+        })
+      );
+
+      // Real 200 JSON server reply succeeds for signed-in member.
+      Object.defineProperty(globalThis, 'fetch', {
+        value: async (input: string | URL | Request) => {
+          const url = String(input);
+          const payload = url.endsWith('/profile/config')
+            ? { ok: true, config: { handedness: 'left', userId: 42, hasStoredRecord: true } }
+            : { ok: true, user: { id: 42, personalColor: 'spring_warm' } };
+          return new Response(JSON.stringify(payload), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        },
+        configurable: true,
+        writable: true,
+      });
+      const liveProfile = await apiFetch<{ user?: { id?: number } }>('/auth/profile', {
+        method: 'POST',
+        body: JSON.stringify({ personal_color: 'spring_warm', skin_tone_hex: '#F4D5BD' }),
+      });
+      assert.equal(liveProfile.user?.id, 42);
+      const liveCfg = await saveServerHandednessConfig('left');
+      assert.equal(liveCfg.handedness, 'left');
+
+      // Signed-out and sample flows keep using the local fallback when backend is unreachable.
+      setCookieSessionActive(false);
+      setSampleDemoMode(false);
+      Object.defineProperty(globalThis, 'fetch', {
+        value: async () => {
+          throw new TypeError('network down');
+        },
+        configurable: true,
+        writable: true,
+      });
+      const signedOutProfile = await apiFetch<{ ok?: boolean; user?: Record<string, unknown> }>(
+        '/auth/profile',
+        {
+          method: 'POST',
+          body: JSON.stringify({ personal_color: 'summer_cool', skin_tone_hex: '#EAC9C8' }),
+        }
+      );
+      assert.equal(signedOutProfile.ok, true);
+      const signedOutCfg = await apiFetch<{ ok?: boolean; config?: { handedness?: string } }>(
+        '/profile/config',
+        {
+          method: 'PUT',
+          body: JSON.stringify({ handedness: 'left' }),
+        }
+      );
+      assert.equal(signedOutCfg.config?.handedness, 'left');
+
+      setSampleDemoMode(true);
+      const sampleProfile = await apiFetch<{ ok?: boolean }>('/auth/profile', {
+        method: 'POST',
+        body: JSON.stringify({ personal_color: 'winter_cool', skin_tone_hex: '#D8B6B4' }),
+      });
+      assert.equal(sampleProfile.ok, true);
+    } finally {
+      setSampleDemoMode(false);
+      setCookieSessionActive(false);
+      setStoredToken(null);
+      if (prevStorage) {
+        Object.defineProperty(globalThis, 'localStorage', prevStorage);
+      } else {
+        Reflect.deleteProperty(globalThis, 'localStorage');
+      }
+      if (prevNavigator) {
+        Object.defineProperty(globalThis, 'navigator', prevNavigator);
+      } else {
+        Reflect.deleteProperty(globalThis, 'navigator');
+      }
+      if (prevFetch) {
+        Object.defineProperty(globalThis, 'fetch', prevFetch);
+      } else {
+        Reflect.deleteProperty(globalThis, 'fetch');
+      }
+    }
+  });
+
+  it('waits for server confirmation before mutating App profile state and guards late saves by save id', () => {
+    const appSrc = readText('src/App.jsx');
+
+    const skinStart = appSrc.indexOf('const handleApplySkinProfile = useCallback(');
+    const bodyStart = appSrc.indexOf('const handleUpdateBodySpec = useCallback(', skinStart);
+    const bodyEnd = appSrc.indexOf('const isAdminAccount =', bodyStart);
+    assert.ok(skinStart > 0 && bodyStart > skinStart && bodyEnd > bodyStart);
+
+    const skinBlock = appSrc.slice(skinStart, bodyStart);
+    const bodyBlock = appSrc.slice(bodyStart, bodyEnd);
+
+    for (const block of [skinBlock, bodyBlock]) {
+      const fetchIdx = block.indexOf("await apiFetch('/auth/profile'");
+      assert.ok(fetchIdx > 0);
+      assert.ok(fetchIdx < block.indexOf('saveStoredSkinProfile('));
+      assert.ok(fetchIdx < block.indexOf('saveStoredBodySpec('));
+      assert.ok(fetchIdx < block.indexOf('setSkinProfile('));
+      assert.ok(fetchIdx < block.indexOf('setBodySpec('));
+      assert.ok(fetchIdx < block.indexOf('setUser('));
+      assert.match(block, /profileRes\.offlineQueued/);
+      assert.match(block, /profileRes\._fromOfflineCache/);
+      assert.match(block, /!profileRes\.user/);
+      assert.match(block, /const isCurrentSave =/);
+      assert.ok(block.indexOf('!isCurrentSave()', fetchIdx) > fetchIdx);
+    }
+
+    const modalSrc = readText('src/components/SkinToneAnalysisModal.jsx');
+    assert.match(modalSrc, /let nextProfileSaveId = 0;/);
+    assert.match(modalSrc, /const activeSaveIdRef = useRef\(0\);/);
+    assert.match(modalSrc, /if \(!open\) activeSaveIdRef\.current = 0;/);
+    assert.match(modalSrc, /const saveId = \+\+nextProfileSaveId;/);
+    assert.match(modalSrc, /const isCurrentSave = \(\) => activeSaveIdRef\.current === saveId;/);
+    assert.match(modalSrc, /if \(!isCurrentSave\(\) \|\| getCurrentDeviceMemberId\(\) !== expectedOwnerId\) return;/);
+    assert.match(modalSrc, /PROFILE_HANDEDNESS_CACHE_STORAGE/);
+    assert.match(modalSrc, /setDraftStylePref\(submittedStylePref\);/);
+
+    const catchStart = modalSrc.indexOf('} catch (err) {', modalSrc.indexOf('const commitAvatarStudioChanges = async'));
+    const finallyStart = modalSrc.indexOf('} finally {', catchStart);
+    assert.ok(catchStart > 0 && finallyStart > catchStart);
+    const catchBlock = modalSrc.slice(catchStart, finallyStart);
+    assert.match(catchBlock, /if \(!isCurrentSave\(\) \|\| getCurrentDeviceMemberId\(\) !== expectedOwnerId\) return;/);
+    assert.equal(catchBlock.includes('setDraftSpec('), false);
+    assert.equal(catchBlock.includes('setHeightInputText('), false);
+    assert.equal(catchBlock.includes('onClose'), false);
   });
 });

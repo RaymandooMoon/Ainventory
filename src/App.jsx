@@ -27,6 +27,7 @@ import {
   deriveBodySpecFromUser,
   getDefaultBodySpec,
   getStoredBodySpec,
+  sanitizeBodySpec,
   saveStoredBodySpec,
 } from './services/parametricAvatar3D.ts';
 import { fetchServerProfileConfig } from './services/profileConfigService.ts';
@@ -1605,7 +1606,9 @@ export default function App() {
   const handleApplySkinProfile = useCallback(
     async (nextProfile, options = {}) => {
       const expectedOwnerId = options?.expectedOwnerId ?? getCurrentDeviceMemberId();
-      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+      const isCurrentSave =
+        typeof options?.isCurrentSave === 'function' ? options.isCurrentSave : () => true;
+      if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
 
       const lockedUserGender =
         user?.genderLocked && (user.gender === 'female' || user.gender === 'male')
@@ -1626,6 +1629,76 @@ export default function App() {
             ? 'female'
             : 'male');
 
+      const isSignedMember = Boolean(user && !user.isSampleDemo);
+      const canWriteAccountProfile =
+        isSignedMember &&
+        hasUserPermission(user, 'btn:profile:edit') &&
+        hasUserPermission(user, 'profile:write');
+
+      if (isSignedMember && !canWriteAccountProfile && !isSiteDemoUser(user)) {
+        guardUserPermission(user, 'btn:profile:edit');
+        if (options?.throwOnError) {
+          throw new Error(
+            tx(
+              lang,
+              '현재 계정의 권한으로는 이 작업을 수행할 수 없습니다.',
+              'Your account does not have permission to perform this action.'
+            )
+          );
+        }
+        return;
+      }
+
+      const candidateSkin = resolveSkinProfile(
+        { ...nextProfile, gender: resolvedGender },
+        skinProfile || DEFAULT_SKIN_PROFILE
+      );
+
+      let serverUser = null;
+      if (canWriteAccountProfile) {
+        try {
+          /** @type {{ user?: typeof user, offlineQueued?: boolean, _fromOfflineCache?: boolean }} */
+          const profileRes = await apiFetch('/auth/profile', {
+            method: 'POST',
+            body: JSON.stringify({
+              personal_color: candidateSkin.personalColor,
+              skin_tone_hex: candidateSkin.skinToneHex,
+              gender: resolvedGender,
+              handedness: getAvatarSpecSnapshot().spec.dominantHand,
+            }),
+          });
+          if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
+          if (
+            !profileRes ||
+            profileRes.offlineQueued ||
+            profileRes._fromOfflineCache ||
+            !profileRes.user
+          ) {
+            throw new Error(
+              tx(
+                lang,
+                '계정에 저장하지 못했어요. 다시 시도해 주세요.',
+                'Could not save to your account. Please try again.'
+              )
+            );
+          }
+          serverUser = profileRes.user;
+        } catch (err) {
+          if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
+          if (options?.throwOnError) throw err;
+          showToast(
+            localizeApiMessage(err instanceof Error ? err.message : '', lang) ||
+              tx(
+                lang,
+                '계정에 저장하지 못했어요. 다시 시도해 주세요.',
+                'Could not save to your account. Please try again.'
+              )
+          );
+          return;
+        }
+      }
+
+      if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
       const saved = saveStoredSkinProfile(
         {
           ...nextProfile,
@@ -1636,59 +1709,29 @@ export default function App() {
       if (!saved) return;
       setSkinProfile(saved);
 
-      setBodySpec((prev) => {
-        if (prev.gender === resolvedGender) return prev;
+      if (bodySpec && bodySpec.gender !== resolvedGender) {
         const def = getDefaultBodySpec(resolvedGender);
-        return saveStoredBodySpec({
-          ...prev,
+        const nextBody = saveStoredBodySpec({
+          ...bodySpec,
           gender: resolvedGender,
-          heightCm: prev.heightCm || def.heightCm,
-          weightKg: prev.weightKg || def.weightKg,
+          heightCm: bodySpec.heightCm || def.heightCm,
+          weightKg: bodySpec.weightKg || def.weightKg,
         });
-      });
-
-      setUser((prev) =>
-        prev
-          ? {
-              ...prev,
-              skinToneHex: saved.skinToneHex,
-              personalColor: saved.personalColor,
-              personalColorLabelKo: saved.personalColorLabelKo,
-              gender: resolvedGender,
-            }
-          : prev
-      );
-
-      if (user && !user.isSampleDemo) {
-        if (!hasUserPermission(user, 'btn:profile:edit') || !hasUserPermission(user, 'profile:write')) {
-          if (!isSiteDemoUser(user)) {
-            guardUserPermission(user, 'btn:profile:edit');
-            return;
-          }
-        } else {
-          try {
-            /** @type {{ user?: typeof user }} */
-            const profileRes = await apiFetch('/auth/profile', {
-              method: 'POST',
-              body: JSON.stringify({
-                personal_color: saved.personalColor,
-                skin_tone_hex: saved.skinToneHex,
-                gender: resolvedGender,
-                handedness: getAvatarSpecSnapshot().spec.dominantHand,
-              }),
-            });
-            if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
-            if (profileRes?.user) {
-              setUser((prev) => (prev ? { ...prev, ...profileRes.user } : profileRes.user));
-            }
-          } catch (err) {
-            if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
-            if (options?.throwOnError) throw err;
-          }
-        }
+        setBodySpec(nextBody);
       }
 
-      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+      setUser((prev) => {
+        if (!prev) return serverUser || prev;
+        return {
+          ...prev,
+          skinToneHex: saved.skinToneHex,
+          personalColor: saved.personalColor,
+          personalColorLabelKo: saved.personalColorLabelKo,
+          gender: resolvedGender,
+          ...(serverUser || {}),
+        };
+      });
+
       showToast(
         isSiteDemoUser(user)
           ? tx(lang, '피부톤 미리보기 적용됨 (데모 전용)', 'Skin tone preview applied (Demo)')
@@ -1701,7 +1744,9 @@ export default function App() {
   const handleUpdateBodySpec = useCallback(
     async (nextSpec, options = {}) => {
       const expectedOwnerId = options?.expectedOwnerId ?? getCurrentDeviceMemberId();
-      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+      const isCurrentSave =
+        typeof options?.isCurrentSave === 'function' ? options.isCurrentSave : () => true;
+      if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
 
       const lockedUserGender =
         user?.genderLocked && (user.gender === 'female' || user.gender === 'male')
@@ -1722,6 +1767,77 @@ export default function App() {
             ? 'female'
             : 'male');
 
+      const isSignedMember = Boolean(user && !user.isSampleDemo);
+      const canWriteAccountProfile =
+        isSignedMember &&
+        hasUserPermission(user, 'btn:profile:edit') &&
+        hasUserPermission(user, 'profile:write');
+
+      if (isSignedMember && !canWriteAccountProfile && !isSiteDemoUser(user)) {
+        guardUserPermission(user, 'btn:profile:edit');
+        if (options?.throwOnError) {
+          throw new Error(
+            tx(
+              lang,
+              '현재 계정의 권한으로는 이 작업을 수행할 수 없습니다.',
+              'Your account does not have permission to perform this action.'
+            )
+          );
+        }
+        return;
+      }
+
+      const candidateBody = sanitizeBodySpec({
+        ...nextSpec,
+        gender: resolvedGender,
+      });
+
+      let serverUser = null;
+      if (canWriteAccountProfile) {
+        try {
+          /** @type {{ user?: typeof user, offlineQueued?: boolean, _fromOfflineCache?: boolean }} */
+          const profileRes = await apiFetch('/auth/profile', {
+            method: 'POST',
+            body: JSON.stringify({
+              gender: resolvedGender,
+              height_cm: candidateBody.heightCm,
+              weight_kg: candidateBody.weightKg,
+              body_shape: candidateBody.bodyShape,
+              handedness: getAvatarSpecSnapshot().spec.dominantHand,
+            }),
+          });
+          if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
+          if (
+            !profileRes ||
+            profileRes.offlineQueued ||
+            profileRes._fromOfflineCache ||
+            !profileRes.user
+          ) {
+            throw new Error(
+              tx(
+                lang,
+                '계정에 저장하지 못했어요. 다시 시도해 주세요.',
+                'Could not save to your account. Please try again.'
+              )
+            );
+          }
+          serverUser = profileRes.user;
+        } catch (err) {
+          if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
+          if (options?.throwOnError) throw err;
+          showToast(
+            localizeApiMessage(err instanceof Error ? err.message : '', lang) ||
+              tx(
+                lang,
+                '계정에 저장하지 못했어요. 다시 시도해 주세요.',
+                'Could not save to your account. Please try again.'
+              )
+          );
+          return;
+        }
+      }
+
+      if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
       const savedBody = saveStoredBodySpec(
         {
           ...nextSpec,
@@ -1731,54 +1847,26 @@ export default function App() {
       );
       setBodySpec(savedBody);
 
-      setSkinProfile((prev) => {
-        if (prev?.gender === resolvedGender) return prev;
-        return saveStoredSkinProfile({ ...prev, gender: resolvedGender }, { expectedOwnerId }) ?? prev;
-      });
-
-      setUser((prev) =>
-        prev
-          ? {
-              ...prev,
-              gender: resolvedGender,
-              heightCm: savedBody.heightCm,
-              weightKg: savedBody.weightKg,
-              bodyShape: savedBody.bodyShape,
-            }
-          : prev
-      );
-
-      if (user && !user.isSampleDemo) {
-        if (!hasUserPermission(user, 'btn:profile:edit') || !hasUserPermission(user, 'profile:write')) {
-          if (!isSiteDemoUser(user)) {
-            guardUserPermission(user, 'btn:profile:edit');
-            return;
-          }
-        } else {
-          try {
-            /** @type {{ user?: typeof user }} */
-            const profileRes = await apiFetch('/auth/profile', {
-              method: 'POST',
-              body: JSON.stringify({
-                gender: resolvedGender,
-                height_cm: savedBody.heightCm,
-                weight_kg: savedBody.weightKg,
-                body_shape: savedBody.bodyShape,
-                handedness: getAvatarSpecSnapshot().spec.dominantHand,
-              }),
-            });
-            if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
-            if (profileRes?.user) {
-              setUser((prev) => (prev ? { ...prev, ...profileRes.user } : profileRes.user));
-            }
-          } catch (err) {
-            if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
-            if (options?.throwOnError) throw err;
-          }
-        }
+      if (skinProfile && skinProfile.gender !== resolvedGender) {
+        const nextSkin = saveStoredSkinProfile(
+          { ...skinProfile, gender: resolvedGender },
+          { expectedOwnerId }
+        );
+        if (nextSkin) setSkinProfile(nextSkin);
       }
 
-      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+      setUser((prev) => {
+        if (!prev) return serverUser || prev;
+        return {
+          ...prev,
+          gender: resolvedGender,
+          heightCm: savedBody.heightCm,
+          weightKg: savedBody.weightKg,
+          bodyShape: savedBody.bodyShape,
+          ...(serverUser || {}),
+        };
+      });
+
       showToast(
         isSiteDemoUser(user)
           ? tx(lang, '체형 미리보기 적용됨 (데모 전용)', 'Body profile preview applied (Demo)')
@@ -3766,7 +3854,9 @@ export default function App() {
       {masterySheetOpen && progression && (
         <Suspense fallback={null}>
           <AtelierMasterySheet
+            key={String(user?.id ?? 'guest')}
             open={masterySheetOpen}
+            userId={user?.id}
             progression={progression}
             lang={lang}
             onProgressionChange={(nextProg) => setProgression(nextProg)}

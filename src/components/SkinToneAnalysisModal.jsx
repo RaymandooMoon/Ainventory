@@ -42,7 +42,10 @@ import {
   validateHeightCmInput,
 } from '../services/avatarSpecStore.ts';
 import { findClosestMstFromHex, getMstSwatch } from '../services/monkSkinTone.ts';
-import { saveServerHandednessConfig } from '../services/profileConfigService.ts';
+import {
+  PROFILE_HANDEDNESS_CACHE_STORAGE,
+  saveServerHandednessConfig,
+} from '../services/profileConfigService.ts';
 import {
   LIGHTING_CALIBRATION_MODES,
   SEASON_BEST_SWATCHES,
@@ -190,6 +193,8 @@ function useResolvedProfileTheme(themeProp) {
   return resolveProfileTheme(themeProp);
 }
 
+let nextProfileSaveId = 0;
+
 function ProfileModalContent({
   open,
   initialTab = 'skin',
@@ -213,6 +218,7 @@ function ProfileModalContent({
   const photoGuideRegisterBtnRef = useRef(null);
   const analysisSeqRef = useRef(0);
   const faceHydrationSeqRef = useRef(0);
+  const activeSaveIdRef = useRef(0);
   const fileReaderRef = useRef(null);
 
   useLayoutEffect(() => {
@@ -225,8 +231,13 @@ function ProfileModalContent({
     }
   }, [open, resolvedTheme]);
 
+  useEffect(() => {
+    if (!open) activeSaveIdRef.current = 0;
+  }, [open]);
+
   useEffect(
     () => () => {
+      activeSaveIdRef.current = 0;
       fileReaderRef.current?.abort?.();
       fileReaderRef.current = null;
       void disposeMediaPipeLandmarker();
@@ -1124,7 +1135,7 @@ function ProfileModalContent({
       isSignedAccount && !isSiteDemoUser(user) &&
       (!guardUserPermission(user, 'btn:profile:edit') || !guardUserPermission(user, 'profile:write'))
     ) return;
-    if (savingProfile) return;
+    if (savingProfile || activeSaveIdRef.current !== 0) return;
 
     const heightCheck = validateHeightCmInput(heightInputText, lang);
     if (!heightCheck.valid) {
@@ -1183,8 +1194,22 @@ function ProfileModalContent({
       bodySpec?.hipScale !== legacyBody.hipScale;
 
     const expectedOwnerId = getCurrentDeviceMemberId();
+    const saveId = ++nextProfileSaveId;
+    activeSaveIdRef.current = saveId;
+    const isCurrentSave = () => activeSaveIdRef.current === saveId;
+    // A save that the server accepted still counts after the sheet was closed, unless a newer one started.
+    const isNewestSave = () => nextProfileSaveId === saveId;
     const prevAvatarSpec = getAvatarSpecSnapshot().spec;
     const prevStylePref = getStoredVtonStylePreference();
+    const submittedStylePref = draftStylePref;
+    let prevCachedHandedness = null;
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        prevCachedHandedness = window.localStorage.getItem(PROFILE_HANDEDNESS_CACHE_STORAGE);
+      } catch {
+        prevCachedHandedness = null;
+      }
+    }
     const saveSteps = [];
     if (!isSiteDemo) {
       saveSteps.push({
@@ -1198,7 +1223,11 @@ function ProfileModalContent({
           key: 'skin',
           run: () =>
             Promise.resolve(
-              onApplySkinProfile(skinPayload, { throwOnError: true, expectedOwnerId })
+              onApplySkinProfile(skinPayload, {
+                throwOnError: true,
+                expectedOwnerId,
+                isCurrentSave: isNewestSave,
+              })
             ),
         });
       }
@@ -1207,7 +1236,11 @@ function ProfileModalContent({
           key: 'body',
           run: () =>
             Promise.resolve(
-              onApplyBodySpec(legacyBody, { throwOnError: true, expectedOwnerId })
+              onApplyBodySpec(legacyBody, {
+                throwOnError: true,
+                expectedOwnerId,
+                isCurrentSave: isNewestSave,
+              })
             ),
         });
       }
@@ -1217,7 +1250,11 @@ function ProfileModalContent({
           key: 'body',
           run: () =>
             Promise.resolve(
-              onApplyBodySpec(legacyBody, { throwOnError: true, expectedOwnerId })
+              onApplyBodySpec(legacyBody, {
+                throwOnError: true,
+                expectedOwnerId,
+                isCurrentSave: isNewestSave,
+              })
             ),
         });
       }
@@ -1226,7 +1263,11 @@ function ProfileModalContent({
           key: 'skin',
           run: () =>
             Promise.resolve(
-              onApplySkinProfile(skinPayload, { throwOnError: true, expectedOwnerId })
+              onApplySkinProfile(skinPayload, {
+                throwOnError: true,
+                expectedOwnerId,
+                isCurrentSave: isNewestSave,
+              })
             ),
         });
       }
@@ -1247,17 +1288,18 @@ function ProfileModalContent({
       // Execute profile persistence steps sequentially so `PUT /api/profile/config` and
       // `POST /api/auth/profile` never race on the same user row or overwrite concurrent fields.
       for (const step of saveSteps) {
-        // 저장 도중 회원이 바뀌었으면 남은 서버 전송과 저장을 중단한다.
-        if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+        // 저장 도중 회원이 바뀌었거나 시트가 다시 열렸으면 남은 서버 전송과 저장을 중단한다.
+        if (!isCurrentSave() || getCurrentDeviceMemberId() !== expectedOwnerId) return;
         await step.run();
-        if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+        if (!isCurrentSave() || getCurrentDeviceMemberId() !== expectedOwnerId) return;
         savedStepKeys.push(step.key);
       }
 
+      if (!isCurrentSave() || getCurrentDeviceMemberId() !== expectedOwnerId) return;
       triggerHaptic('medium');
       onClose?.();
     } catch (err) {
-      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+      if (!isCurrentSave() || getCurrentDeviceMemberId() !== expectedOwnerId) return;
       const savedSet = new Set(savedStepKeys);
       const reconciledSpec = sanitizeAvatarSpec({
         ...prevAvatarSpec,
@@ -1294,9 +1336,17 @@ function ProfileModalContent({
       });
       try {
         setAvatarSpec(reconciledSpec, { persist: !isSiteDemo });
+        if (!savedSet.has('handedness') && typeof window !== 'undefined' && window.localStorage) {
+          if (prevCachedHandedness === null) {
+            window.localStorage.removeItem(PROFILE_HANDEDNESS_CACHE_STORAGE);
+          } else {
+            window.localStorage.setItem(PROFILE_HANDEDNESS_CACHE_STORAGE, prevCachedHandedness);
+          }
+        }
         if (!savedSet.has('skin')) {
           setStoredVtonStylePreference(prevStylePref);
         }
+        setDraftStylePref(submittedStylePref);
       } catch {
         // Ignore rollback storage errors
       }
@@ -1308,7 +1358,15 @@ function ProfileModalContent({
         return '';
       };
       const rawMessage = err instanceof Error ? err.message : '';
-      const localized = rawMessage ? localizeApiMessage(rawMessage, lang) : '';
+      const localized = rawMessage
+        ? err && typeof err === 'object' && 'isBackendUnavailable' in err && err.isBackendUnavailable
+          ? tx(
+              lang,
+              '인터넷에 연결된 뒤에 계정에 저장할 수 있어요.',
+              'You need to be online to save to your account.'
+            )
+          : localizeApiMessage(rawMessage, lang)
+        : '';
       if (savedStepKeys.length > 0) {
         const savedLabels = savedStepKeys.map(getSaveStepLabel).filter(Boolean).join(', ');
         const unsavedLabels = saveSteps
@@ -1346,7 +1404,10 @@ function ProfileModalContent({
         });
       }
     } finally {
-      setSavingProfile(false);
+      if (isCurrentSave()) {
+        activeSaveIdRef.current = 0;
+        setSavingProfile(false);
+      }
     }
   };
 
