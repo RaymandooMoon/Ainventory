@@ -1,3 +1,5 @@
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
 import { expect, test } from '@playwright/test';
 
 /**
@@ -75,4 +77,29 @@ test('cold signed-out start at phone speed', async ({ browser }, testInfo) => {
   );
   console.log(`START ${testInfo.project.name} ${JSON.stringify({ median, runs })}`);
   expect(runs).toHaveLength(4);
+});
+
+test('small pictures of the start screen', async ({ page }, testInfo) => {
+  test.skip(process.env.START_MEASURE !== '1', 'Set START_MEASURE=1 to take the pictures');
+  test.skip(testInfo.project.name !== 'ios-notch', 'One set of pictures is enough');
+  test.setTimeout(240_000);
+  const dir = path.join(process.cwd(), 'test-results', 'first-screen-small');
+  await mkdir(dir, { recursive: true });
+  const shot = async (name: string, clip?: { x: number; y: number; width: number; height: number }) =>
+    page.screenshot({ path: path.join(dir, `${name}.jpg`), type: 'jpeg', quality: 60, scale: 'css', clip });
+
+  for (const theme of ['light', 'dark'] as const) {
+    await page.addInitScript((next) => window.localStorage.setItem('ainventory_theme_pref', next), theme);
+    for (const [width, height] of [
+      [360, 740],
+      [390, 844],
+      [412, 846],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto('/app', { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('#intro-get-started-btn')).toBeVisible({ timeout: 30_000 });
+      await page.waitForTimeout(1500);
+      await shot(`start-${width}-${theme}`);
+    }
+  }
 });
