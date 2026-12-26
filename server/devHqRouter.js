@@ -628,7 +628,7 @@ async function collectRealCompanyOperations({
 
 const REQUIRED_HQ_COLUMNS = Object.freeze([
   Object.freeze(['dev_hq_chairman_commands', Object.freeze(['email_status'])]),
-  Object.freeze(['dev_hq_ain_talk_directive_runs', Object.freeze(['evidence'])]),
+  Object.freeze(['dev_hq_ain_talk_directive_runs', Object.freeze(['evidence', 'chairman_note'])]),
   Object.freeze([
     'dev_hq_ain_talk_messages',
     Object.freeze(['attachment_url', 'attachment_name', 'attachment_mime', 'a2ui_messages_json']),
@@ -710,6 +710,7 @@ export async function ensureDevHqTables(db) {
       summary_ko TEXT NOT NULL DEFAULT '',
       commit_sha TEXT NOT NULL DEFAULT '',
       evidence TEXT NOT NULL DEFAULT '',
+      chairman_note TEXT NOT NULL DEFAULT '',
       processed_at_ms BIGINT NOT NULL,
       processed_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -723,13 +724,15 @@ export async function ensureDevHqTables(db) {
       // Column may already exist; checked below before marking schema ready
     }
   }
-  try {
-    await db.exec("ALTER TABLE dev_hq_ain_talk_directive_runs ADD COLUMN IF NOT EXISTS evidence TEXT NOT NULL DEFAULT ''");
-  } catch {
+  for (const col of ['evidence', 'chairman_note']) {
     try {
-      await db.exec("ALTER TABLE dev_hq_ain_talk_directive_runs ADD COLUMN evidence TEXT NOT NULL DEFAULT ''");
+      await db.exec(`ALTER TABLE dev_hq_ain_talk_directive_runs ADD COLUMN IF NOT EXISTS ${col} TEXT NOT NULL DEFAULT ''`);
     } catch {
-      // Column may already exist; checked below before marking schema ready
+      try {
+        await db.exec(`ALTER TABLE dev_hq_ain_talk_directive_runs ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+      } catch {
+        // Column may already exist; checked below before marking schema ready
+      }
     }
   }
   for (const col of [
@@ -2352,25 +2355,34 @@ export function registerDevHqRoutes(
     }
 
     const statusFilter = String(req.query?.status || 'pending').trim().toLowerCase();
+    // One directive by number: the lists stop at the oldest 100.
+    const onlyId = Number(req.query?.id || 0);
     let rows = [];
     try {
       const sql =
+        Number.isInteger(onlyId) && onlyId > 0
+          ? `SELECT m.id, m.room_id, m.sender_id, m.sender_name, m.recipient_id, m.body_ko, m.body_en, m.is_private, m.created_at_ms, m.created_at,
+                    r.status AS run_status, r.commit_sha, r.evidence, r.chairman_note, r.processed_at_ms
+             FROM dev_hq_ain_talk_messages m
+             LEFT JOIN dev_hq_ain_talk_directive_runs r ON r.message_id = m.id
+             WHERE m.sender_kind = 'chairman' AND m.id = ?`
+          :
         statusFilter === 'all'
           ? `SELECT m.id, m.room_id, m.sender_id, m.sender_name, m.recipient_id, m.body_ko, m.body_en, m.is_private, m.created_at_ms, m.created_at,
-                    r.status AS run_status, r.commit_sha, r.evidence, r.processed_at_ms
+                    r.status AS run_status, r.commit_sha, r.evidence, r.chairman_note, r.processed_at_ms
              FROM dev_hq_ain_talk_messages m
              LEFT JOIN dev_hq_ain_talk_directive_runs r ON r.message_id = m.id
              WHERE m.sender_kind = 'chairman'
              ORDER BY m.created_at_ms ASC, m.id ASC
              LIMIT 100`
           : `SELECT m.id, m.room_id, m.sender_id, m.sender_name, m.recipient_id, m.body_ko, m.body_en, m.is_private, m.created_at_ms, m.created_at,
-                    r.status AS run_status, r.commit_sha, r.evidence, r.processed_at_ms
+                    r.status AS run_status, r.commit_sha, r.evidence, r.chairman_note, r.processed_at_ms
              FROM dev_hq_ain_talk_messages m
              LEFT JOIN dev_hq_ain_talk_directive_runs r ON r.message_id = m.id
              WHERE m.sender_kind = 'chairman' AND r.message_id IS NULL
              ORDER BY m.created_at_ms ASC, m.id ASC
              LIMIT 100`;
-      rows = await db.prepare(sql).all();
+      rows = await (Number.isInteger(onlyId) && onlyId > 0 ? db.prepare(sql).all(onlyId) : db.prepare(sql).all());
     } catch {
       return res.status(503).json({
         ok: false,
@@ -2394,6 +2406,7 @@ export function registerDevHqRoutes(
         status: r.run_status || 'pending',
         commitSha: r.commit_sha || '',
         evidence: r.evidence || '',
+        chairmanNote: r.chairman_note || '',
       })),
     });
   });
@@ -2999,33 +3012,34 @@ export function registerDevHqRoutes(
     if (forceRetry) {
       await db
         .prepare(
-          `INSERT INTO dev_hq_ain_talk_directive_runs (message_id, status, summary_ko, commit_sha, processed_at_ms)
-           VALUES (?, 'dispatching', ?, '', ?)
+          `INSERT INTO dev_hq_ain_talk_directive_runs (message_id, status, summary_ko, commit_sha, chairman_note, processed_at_ms)
+           VALUES (?, 'dispatching', ?, '', ?, ?)
            ON CONFLICT(message_id) DO UPDATE SET
              status = 'dispatching',
              summary_ko = excluded.summary_ko,
+             chairman_note = excluded.chairman_note,
              processed_at_ms = excluded.processed_at_ms`
         )
-        .run(directiveId, `의장님 ${sourceLabelKo} 승인 실행 중 (${approvalMode})`, nowMs);
+        .run(directiveId, `의장님 ${sourceLabelKo} 승인 실행 중 (${approvalMode})`, chairmanNote, nowMs);
       claimed = true;
     } else {
       const insertClaim = await db
         .prepare(
-          `INSERT INTO dev_hq_ain_talk_directive_runs (message_id, status, summary_ko, commit_sha, processed_at_ms)
-           VALUES (?, 'dispatching', ?, '', ?)
+          `INSERT INTO dev_hq_ain_talk_directive_runs (message_id, status, summary_ko, commit_sha, chairman_note, processed_at_ms)
+           VALUES (?, 'dispatching', ?, '', ?, ?)
            ON CONFLICT(message_id) DO NOTHING`
         )
-        .run(directiveId, `의장님 ${sourceLabelKo} 승인 실행 중 (${approvalMode})`, nowMs);
+        .run(directiveId, `의장님 ${sourceLabelKo} 승인 실행 중 (${approvalMode})`, chairmanNote, nowMs);
       if (Number(insertClaim?.changes || 0) > 0) {
         claimed = true;
       } else {
         const retryClaim = await db
           .prepare(
             `UPDATE dev_hq_ain_talk_directive_runs
-             SET status = 'dispatching', summary_ko = ?, processed_at_ms = ?
+             SET status = 'dispatching', summary_ko = ?, chairman_note = ?, processed_at_ms = ?
              WHERE message_id = ? AND status IN ('failed', 'approved_pending_token')`
           )
-          .run(`의장님 ${sourceLabelKo} 재시도 실행 중 (${approvalMode})`, nowMs, directiveId);
+          .run(`의장님 ${sourceLabelKo} 재시도 실행 중 (${approvalMode})`, chairmanNote, nowMs, directiveId);
         claimed = Number(retryClaim?.changes || 0) > 0;
       }
     }
@@ -3074,10 +3088,10 @@ export function registerDevHqRoutes(
             },
             body: JSON.stringify({
               ref: 'main',
+              // Runs of a public repository show their inputs. The runner reads the note from the agent inbox.
               inputs: {
                 directive_id: String(directiveId),
                 approval_mode: approvalMode,
-                chairman_note: chairmanNote,
               },
             }),
           }

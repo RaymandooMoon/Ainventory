@@ -1347,7 +1347,7 @@ async function main() {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   main().catch((error) => {
-    process.stderr.write(`[cbt-digest] ERROR: ${error?.message || String(error)}\n`);
+    process.stderr.write(`[cbt-digest] ERROR: ${error?.code || /\bHTTP \d{3}\b/.exec(String(error?.message))?.[0] || error?.name || 'UNKNOWN'}\n`);
     process.exit(1);
   });
 }

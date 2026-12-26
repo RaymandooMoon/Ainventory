@@ -316,7 +316,7 @@ describe('Resale listing purchase proof & care history', () => {
       },
       { lang: 'en' }
     );
-    assert.deepEqual([...withWashEvent.care.lines], ['Dry cleaned 2 times, last 2025-11 · Last cleaned: 2026-04']);
+    assert.deepEqual([...withWashEvent.care.lines], ['2 dry cleanings, 1 wash · Last cleaned: 2026-04']);
   });
 
   it('uses scanned care label instructions instead of historical cleaning method', () => {
@@ -471,5 +471,115 @@ describe('Resale listing purchase proof & care history', () => {
     const modalSrc = fs.readFileSync(path.join(ROOT, 'src/components/ResaleListingKitModal.tsx'), 'utf8');
     assert.ok(modalSrc.includes('formatResaleFabricLabel(targetGarment.fabric, lang)'));
     assert.ok(modalSrc.includes('formatResaleColorLabel(targetGarment.color_name, lang)'));
+  });
+
+  it('loads garment life events, guards stale replies, shows export warning, and displays wear record badge in modal', () => {
+    const modalSrc = fs.readFileSync(path.join(ROOT, 'src/components/ResaleListingKitModal.tsx'), 'utf8');
+    assert.ok(modalSrc.includes('isValidGarmentLifeResponse'));
+    assert.ok(modalSrc.includes('apiFetch<unknown>(`/garments/${targetGarmentId}/life`)'));
+    assert.ok(modalSrc.includes('careEvents: activeLifeProof?.careEvents ?? null'));
+    assert.ok(modalSrc.includes('repairs: activeLifeProof?.repairs ?? null'));
+    assert.ok(modalSrc.includes('lifeRequestSeqRef'));
+    assert.ok(modalSrc.includes('lifeProofState.garmentId === targetGarmentId'));
+    assert.ok(modalSrc.includes('data-resale-life-error="true"'));
+    assert.ok(modalSrc.includes('관리 기록을 불러오지 못해 마지막 세탁만 넣었어요.'));
+    assert.ok(modalSrc.includes('Care records could not be loaded, so only the last wash is included.'));
+    assert.ok(modalSrc.includes('data-resale-export-warning="true"'));
+    assert.ok(modalSrc.includes('저장하거나 공유한 그림은 나중에 회수할 수 없어요. 그림에 공식 치수와 가격이 들어 있는지 확인해 주세요.'));
+    assert.ok(modalSrc.includes('A picture you save or share cannot be taken back. Check whether it shows the official size chart and price.'));
+    assert.ok(modalSrc.includes("gridColumn: '1 / -1'"));
+    assert.ok(modalSrc.includes('computeConditionGrade(targetGarment?.wear_count)'));
+    assert.equal(modalSrc.includes('condition.code'), false);
+    assert.ok(modalSrc.includes('tx(lang, condition.ko, condition.en)'));
+    assert.ok(modalSrc.includes('formatWearCountHeader(targetGarment.wear_count)'));
+  });
+
+  it('formats mapped garment life events and avoids claiming zero repairs when loading failed', () => {
+    const garment: ResaleGarmentInput = { id: 801, name: '울 재킷', brand: 'COS' };
+    const loadedKo = buildResaleListingProof(garment, {
+      lang: 'ko',
+      lastWashedDate: '2026-10-05',
+      careEvents: [
+        { type: 'dry_clean', date: '2026-10-01' },
+        { type: 'dry_clean', date: '2026-11-01' },
+      ],
+      repairs: [{ date: '2026-10-15' }],
+    });
+    assert.deepEqual([...loadedKo.care.lines], [
+      '드라이클리닝 2회, 마지막 2026-11',
+      '수선 1회 (마지막 2026-10)',
+    ]);
+
+    const handWashEn = buildResaleListingProof(garment, {
+      lang: 'en',
+      careEvents: [{ type: 'hand_wash', date: '2026-09-12' }],
+      repairs: [],
+    });
+    assert.deepEqual([...handWashEn.care.lines], [
+      'Hand washed 1 time, last 2026-09',
+      'No repairs recorded',
+    ]);
+
+    const failedKo = buildResaleListingProof(garment, {
+      lang: 'ko',
+      lastWashedDate: '2026-10-05',
+      careEvents: null,
+      repairs: null,
+    });
+    assert.deepEqual([...failedKo.care.lines], ['최근 세탁: 2026-10']);
+    assert.equal(failedKo.care.lines.join(' ').includes('수선'), false);
+
+    const failedEn = buildResaleListingProof(garment, {
+      lang: 'en',
+      lastWashedDate: '2026-10-05',
+      careEvents: null,
+      repairs: null,
+    });
+    assert.deepEqual([...failedEn.care.lines], ['Last cleaned: 2026-10']);
+    assert.equal(failedEn.care.lines.join(' ').toLowerCase().includes('repair'), false);
+  });
+
+  it('lists every recorded washing method with its count alongside last wash date and repairs', () => {
+    const garment: ResaleGarmentInput = { id: 802, name: '울 코트', brand: 'COS' };
+    const multiEvents = [
+      { type: 'dry_clean', date: '2026-09-10' },
+      { type: 'dry_clean', date: '2026-11-02' },
+      { type: 'hand_wash', date: '2026-10-15' },
+    ];
+    const repairs = [{ date: '2026-10-20' }];
+
+    const koBundle = buildResaleListingProof(garment, {
+      lang: 'ko',
+      careEvents: multiEvents,
+      repairs,
+    });
+    assert.deepEqual([...koBundle.care.lines], [
+      '드라이클리닝 2회, 손세탁 1회 · 최근 세탁: 2026-11',
+      '수선 1회 (마지막 2026-10)',
+    ]);
+
+    const enBundle = buildResaleListingProof(garment, {
+      lang: 'en',
+      careEvents: multiEvents,
+      repairs,
+    });
+    assert.deepEqual([...enBundle.care.lines], [
+      '2 dry cleanings, 1 hand wash · Last cleaned: 2026-11',
+      '1 repair (last 2026-10)',
+    ]);
+
+    const undatedKo = buildResaleListingProof(garment, {
+      lang: 'ko',
+      careEvents: [{ type: 'dry_clean' }, { type: 'hand_wash' }],
+    });
+    assert.deepEqual([...undatedKo.care.lines], ['드라이클리닝 1회, 손세탁 1회']);
+    assert.equal(undatedKo.care.lines.join(' ').includes('수선'), false);
+
+    const undatedEn = buildResaleListingProof(garment, {
+      lang: 'en',
+      careEvents: [{ type: 'dry_clean' }, { type: 'hand_wash' }],
+    });
+    assert.deepEqual([...undatedEn.care.lines], ['1 dry cleaning, 1 hand wash']);
+    assert.equal(undatedEn.care.lines.join(' ').toLowerCase().includes('repair'), false);
   });
 });

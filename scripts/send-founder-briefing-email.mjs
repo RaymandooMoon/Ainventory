@@ -1295,6 +1295,7 @@ export async function executeFounderBriefing({
   };
 }
 
+// The Actions log is public: print counts and fixed states, never a subject, a title or an address.
 async function main() {
   const args = parseCliArgs(process.argv.slice(2));
   const env = process.env;
@@ -1387,12 +1388,12 @@ async function main() {
     });
 
     if (outcome.dryRun) {
-      console.log(`[founder-critical-alert] DRY-RUN Subject: ${outcome.subject}`);
+      console.log(`[founder-critical-alert] DRY-RUN kind=${args.alertKind}`);
     } else if (outcome.skipped) {
       console.log(`[founder-critical-alert] Skipped (${outcome.skipReason})`);
     } else {
       console.log(
-        `[founder-critical-alert] Sent "${outcome.subject}" to ${outcome.recipients.join(', ')} (from: ${outcome.usedFrom})`
+        `[founder-critical-alert] Sent kind=${args.alertKind} recipients=${outcome.recipients.length}`
       );
     }
     return;
@@ -1414,20 +1415,21 @@ async function main() {
 
   if (outcome.dryRun) {
     console.log(
-      `[founder-briefing] DRY-RUN slot=${slot} Subject: ${outcome.subject} | Recipients: ${outcome.recipients.join(', ')}`
+      `[founder-briefing] DRY-RUN slot=${slot} recipients=${outcome.recipients.length}`
     );
   } else if (outcome.skipped) {
-    console.log(`[founder-briefing] Skipped (${outcome.skipReason}) | Subject: ${outcome.subject}`);
+    console.log(`[founder-briefing] Skipped slot=${slot} (${outcome.skipReason})`);
   } else {
     console.log(
-      `[founder-briefing] Sent slot=${slot} "${outcome.subject}" to ${outcome.recipients.join(', ')} (from: ${outcome.usedFrom})`
+      `[founder-briefing] Sent slot=${slot} recipients=${outcome.recipients.length}`
     );
   }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   main().catch((err) => {
-    console.error('[founder-briefing] Fatal error:', err?.message || err);
+    // The mail service can repeat an address in its error text.
+    console.error('[founder-briefing] Fatal error:', err?.code || /\bHTTP \d{3}\b/.exec(String(err?.message))?.[0] || err?.name || 'UNKNOWN');
     process.exitCode = 1;
   });
 }

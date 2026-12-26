@@ -176,7 +176,7 @@ describe('devHqRouter honest replies (C4/C5)', () => {
             return [{ name: 'email_status' }];
           }
           if (cleanSql.startsWith('PRAGMA table_info(dev_hq_ain_talk_directive_runs)')) {
-            return [{ name: 'evidence' }];
+            return [{ name: 'evidence' }, { name: 'chairman_note' }];
           }
           if (cleanSql.startsWith('PRAGMA table_info(dev_hq_ain_talk_messages)')) {
             return [
@@ -1035,7 +1035,7 @@ describe('devHqRouter honest replies (C4/C5)', () => {
             const cols = sql.includes('dev_hq_chairman_commands')
               ? ['email_status']
               : sql.includes('dev_hq_ain_talk_directive_runs')
-                ? ['evidence']
+                ? ['evidence', 'chairman_note']
                 : sql.includes('dev_hq_ain_talk_messages')
                   ? ['attachment_url', 'attachment_name', 'attachment_mime', 'a2ui_messages_json']
                   : [];
