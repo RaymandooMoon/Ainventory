@@ -133,7 +133,7 @@ describe('AddGarmentModal registration faults', () => {
     assert.match(clearBlock, /setCutoutSource\(\(s\) => \(s === 'official_web' \? 'local_ml' : s\)\);/);
     assert.match(clearBlock, /for \(const field of official\) dirty\.delete\(field\);/);
     assert.match(clearBlock, /if \(official\.has\('name'\)\) setName\(''\);/);
-    assert.match(clearBlock, /if \(official\.has\('color'\)\) setColorName\(''\);/);
+    assert.match(clearBlock, /if \(official\.has\('color'\)\) \{\s*setColorName\(''\);\s*setColorHex\(''\);\s*\}/);
     assert.match(clearBlock, /if \(official\.has\('material'\)\) setMaterial\(''\);/);
     assert.match(clearBlock, /if \(official\.has\('fit'\)\) setFit\('relaxed'\);/);
     assert.match(clearBlock, /if \(official\.has\('price'\)\) setPrice\(''\);/);
