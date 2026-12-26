@@ -96,7 +96,7 @@ section>.wrap{max-width:1208px;width:calc(100% - 48px);padding:72px 56px;backgro
 .sb h3{font-size:27px}.role{color:var(--gold);font-weight:620;margin-top:2px}.sb>p:not(.role){color:var(--ink2);margin-top:8px;max-width:37em;text-wrap:pretty}
 .nw{text-decoration:none;white-space:nowrap}.ok{display:flex;align-items:center;gap:7px;font-size:14px;color:var(--gold);font-weight:620;margin-top:8px}svg{width:17px;height:15px;flex:none;overflow:visible}svg path{fill:none;stroke:var(--gold);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
 .stop.cur{padding-bottom:36px}.cur .sb{background:var(--gs);border:1px solid var(--gl);border-radius:20px;padding:26px 30px 28px;margin-top:-22px}.cur .sb h3{font-size:36px;letter-spacing:-.035em}.cur .role{font-size:21px}.cur .sb>p:not(.role){color:var(--ink);font-size:18px}.cur .when{color:var(--gold)}
-.pre{margin:12px 0 0 244px;border-top:1px solid var(--hl);padding-top:22px;font-size:15.5px;color:var(--ink2);display:grid;grid-template-columns:156px 1fr;row-gap:7px}.pre dt{font-weight:660;color:var(--mut);grid-column:1}.pre dd{grid-column:2;display:flex;justify-content:space-between;gap:16px}.pre i{color:var(--mut);white-space:nowrap}
+.pre{margin:12px 0 0 244px;border-top:1px solid var(--hl);padding-top:22px;font-size:15.5px;color:var(--ink2);display:grid;grid-template-columns:172px 1fr;row-gap:7px}.pre dt{font-weight:660;color:var(--mut);grid-column:1}.pre dd{grid-column:2;display:flex;justify-content:space-between;gap:16px}.pre i{color:var(--mut);white-space:nowrap}
 /* the strip on the statement: the same beads, by asset and then by equity */
 .both h2,.both .ld,.fs h3,.per{width:fit-content;background:var(--bg2);box-shadow:0 0 0 5px var(--bg2)}.fs h3,.per{margin-left:auto;margin-right:auto}.nts,.unit{background:var(--bg2);box-shadow:0 0 0 5px var(--bg2)}
 .tray{max-width:760px;margin:26px auto 30px;text-align:center}.eq{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px 12px;font-size:16px}.eq i{font-weight:700;color:var(--mut)}
@@ -158,13 +158,12 @@ h1{font-size:clamp(17px,5.35vw,38px)}html[data-lang=en] h1{font-size:clamp(16px,
 .cb .stack ol::before,.cb .stack ol::after{background:light-dark(#f6f3ec,#08080b);opacity:var(--v0);transition:opacity .3s linear}
 @media(max-width:899px){.cb .pre::before,.cb.live .pre::before{inset:74px -8px -10px;background:light-dark(#f6f3ec,#08080b)}}
 .cb.flow .one::before,.cb.flow .pre::before,.cb.flow .stack ol::before,.cb.flow .stack ol::after{opacity:var(--v1)}
-/* ?card=b: bead count per company */
-.cnt{display:none}
-.cb .cnt{display:block;margin-top:2px;font-size:14.5px;font-weight:450;line-height:1.2;color:var(--ink2);white-space:nowrap}
-.cb .cnt b{display:inline-block;width:2.1ch;text-align:right;font-size:26px;line-height:1.05;font-weight:780;font-variant-numeric:tabular-nums;color:var(--gold)}
-.cb .pre .cnt{position:absolute;right:calc(100% + 72px);top:22px;width:172px;margin-top:0;text-align:right}.cb .pre .cnt b{font-size:22px}
-@media(max-width:899px){.cb .sl{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.cb .cnt{margin-top:0;font-size:14px}.cb .cnt b,.cb .pre .cnt b{font-size:21px}.cb .pre .cnt{position:static;width:auto;margin-top:2px;text-align:left}}
-@media(max-width:419px){.cb .when{font-size:15px}}
+/* bead count per company, on every screen */
+.cnt{display:block;margin-top:2px;font-size:14.5px;font-weight:450;line-height:1.2;color:var(--ink2);white-space:nowrap}
+.cnt b{display:inline-block;width:2.1ch;text-align:right;font-size:26px;line-height:1.05;font-weight:780;font-variant-numeric:tabular-nums;color:var(--gold)}
+.pre .cnt{display:inline-block;margin:0 0 0 8px;line-height:1}.pre .cnt b{width:auto;font-size:20px;line-height:1}
+@media(max-width:899px){.sl{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.cnt{margin-top:0;font-size:14px}.cnt b,.pre .cnt b{width:2.1ch;font-size:21px;line-height:1.05}.pre .cnt{display:block;margin:2px 0 0}}
+@media(max-width:419px){.when{font-size:15px}}
 .invb .st3{align-self:end;margin-top:190px}
 @media(max-width:899px){.invb .st3{margin-top:246px}}
 .st3.rail3d.frz li.on h3::before{display:none}

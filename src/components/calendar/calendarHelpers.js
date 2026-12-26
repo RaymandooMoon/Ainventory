@@ -310,6 +310,42 @@ export function resolveEntryItems(entry, outfits, garmentMap) {
   return [];
 }
 
+/**
+ * Returns positive garment IDs saved in `entry.item_ids` that cannot be opened
+ * from `garmentMap` or embedded item lists (e.g. from a left shared closet or deleted).
+ *
+ * @param {Record<string, any> | null | undefined} entry
+ * @param {Array<Record<string, any>>} [outfits]
+ * @param {Map<number, any> | null} [garmentMap]
+ * @returns {number[]}
+ */
+export function resolveUnreadableEntryItemIds(entry, outfits = [], garmentMap = null) {
+  if (!entry || !Array.isArray(entry.item_ids) || entry.item_ids.length === 0) return [];
+  const matchedOutfit = (Array.isArray(outfits) ? outfits : []).find(
+    (o) => Number(o.id) === Number(entry.outfit_id)
+  );
+  const embeddedById = new Map(
+    [
+      ...(Array.isArray(entry.items) ? entry.items : []),
+      ...(Array.isArray(matchedOutfit?.items) ? matchedOutfit.items : []),
+    ]
+      .filter(Boolean)
+      .map((item) => [Number(item.id), item])
+  );
+  const resolvedMap = garmentMap instanceof Map ? garmentMap : new Map();
+  const seen = new Set();
+  const unreadable = [];
+  for (const rawId of entry.item_ids) {
+    const id = Number(rawId);
+    if (!Number.isSafeInteger(id) || id <= 0 || seen.has(id)) continue;
+    seen.add(id);
+    if (!resolvedMap.has(id) && !embeddedById.has(id)) {
+      unreadable.push(id);
+    }
+  }
+  return unreadable;
+}
+
 export function resolveEntryTitle(entry, outfits, lang = 'ko') {
   if (!entry) return '';
   const matchedOutfit = outfits.find((o) => Number(o.id) === Number(entry.outfit_id));
@@ -573,6 +609,7 @@ export function resolveNewCalendarEntrySelection({
  *   noteInput: string,
  *   selectedOutfitId: string,
  *   selectedItemIds: number[],
+ *   unreadableItemIds: number[],
  *   pickerTab: 'outfits' | 'pieces',
  *   fromStudioLook: boolean,
  * }}
@@ -608,6 +645,7 @@ export function buildCalendarDrawerInitialState({
   if (targetEntry) {
     const outId = targetEntry.outfit_id ? String(targetEntry.outfit_id) : '';
     const resolvedItems = resolveEntryItems(targetEntry, safeOutfits, resolvedMap);
+    const unreadableItemIds = resolveUnreadableEntryItemIds(targetEntry, safeOutfits, resolvedMap);
     return {
       activeEntryKey: String(targetEntry.id),
       status: targetEntry.status === 'planned' ? 'planned' : 'worn',
@@ -621,6 +659,7 @@ export function buildCalendarDrawerInitialState({
       noteInput: localizeCalendarNote(targetEntry.note || '', lang),
       selectedOutfitId: outId,
       selectedItemIds: resolvedItems.map((g) => Number(g.id)),
+      unreadableItemIds,
       pickerTab: outId || safeOutfits.length > 0 ? 'outfits' : 'pieces',
       fromStudioLook: false,
     };
@@ -645,6 +684,7 @@ export function buildCalendarDrawerInitialState({
     noteInput: '',
     selectedOutfitId: selection.selectedOutfitId,
     selectedItemIds: selection.selectedItemIds,
+    unreadableItemIds: [],
     pickerTab: selection.pickerTab,
     fromStudioLook: selection.fromStudioLook,
   };

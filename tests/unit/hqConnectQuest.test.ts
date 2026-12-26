@@ -1,6 +1,7 @@
 // [UPM-HQ-02] Quest-style /connect: pick a tool, paste once, the AI says hi
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   CONNECT_REPORT_FRESH_MS,
   agentHasCheckedIn,
@@ -82,5 +83,13 @@ describe('quest copy', () => {
     for (const key of ['beta', 'onTheWay', 'questTitle', 'stepPick', 'stepPaste', 'stepHello', 'helloHint', 'helloDone', 'toolSoon'] as const) {
       assert.ok(HQ_COPY.en[key] && HQ_COPY.ko[key], key);
     }
+  });
+
+  it('wraps agent card text and status pill cleanly on narrow screens without stretching the avatar', () => {
+    const css = readFileSync('src/hq/connect/connect.css', 'utf8');
+    assert.match(css, /\.hq-connect-agent\s*\{[^}]*flex-wrap:\s*wrap/);
+    assert.match(css, /\.hq-connect-agent > div:not\(\.hq-connect-avatar\)\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere/);
+    const mobile = css.slice(css.indexOf('@media (max-width:480px)'));
+    assert.match(mobile, /\.hq-connect-pill\s*\{[^}]*margin-left:\s*0;[^}]*white-space:\s*normal/);
   });
 });

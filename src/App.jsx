@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, Calendar, Layers, LayoutGrid, ShieldCheck } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 import { CARBON_DOM_CONTRACT } from './contracts/carbonDesignContract.ts';
 import { SampleImportSheet, StatusCapsule } from './components/common/AppUI.jsx';
 import PermissionDeniedModal from './components/PermissionDeniedModal.jsx';
@@ -7,6 +7,7 @@ import AiConsentPromptHost from './components/common/AiConsentModal.tsx';
 import { syncAiConsentFromUser } from './services/aiConsentGate.ts';
 import AppErrorBoundary from './components/AppErrorBoundary.tsx';
 import { BottomTabBar } from './components/ui/BottomTabBar.tsx';
+import { getDefaultAppTabs } from './components/ui/navigationTabs.ts';
 import {
   guardUserPermission,
   notifyPermissionDenied,
@@ -255,13 +256,6 @@ const DEFAULT_LOCAL_USER = {
   handedness: 'right',
   dominantHand: 'right',
 };
-
-const FLOATING_TABS = [
-  { key: 'outfits', label: 'Outfits', path: '/', Icon: Layers },
-  { key: 'closet', label: 'Closet', path: '/closet', Icon: LayoutGrid },
-  { key: 'calendar', label: 'Calendar', path: '/calendar', Icon: Calendar },
-  { key: 'stats', label: 'Stats', path: '/stats', Icon: BarChart3 },
-];
 
 function parseAppLocation() {
   if (typeof window === 'undefined') {
@@ -2075,10 +2069,12 @@ export default function App() {
 
   const isAdminAccount = hasUserPermission(user, 'admin:manage_roles');
 
+  const appTabs = useMemo(() => getDefaultAppTabs(lang), [lang]);
+
   const visibleTabs = useMemo(() => {
-    if (!isAdminAccount) return FLOATING_TABS;
+    if (!isAdminAccount) return appTabs;
     return [
-      ...FLOATING_TABS,
+      ...appTabs,
       {
         key: 'admin',
         label: lang === 'en' ? 'Admin' : '관리',
@@ -2086,15 +2082,15 @@ export default function App() {
         Icon: ShieldCheck,
       },
     ];
-  }, [isAdminAccount, lang]);
+  }, [appTabs, isAdminAccount, lang]);
 
   const navigateTab = useCallback(
     (tabKey) => {
       const target =
         visibleTabs.find((t) => t.key === tabKey) ||
         (tabKey === 'admin'
-          ? { key: 'admin', label: 'Admin', path: '/admin', Icon: ShieldCheck }
-          : FLOATING_TABS[0]);
+          ? { key: 'admin', label: lang === 'en' ? 'Admin' : '관리', path: '/admin', Icon: ShieldCheck }
+          : appTabs[0]);
       const requiredPerm = resolveMenuPermissionCode(target.key);
       if (requiredPerm && !guardUserPermission(user, requiredPerm)) {
         return;
@@ -2125,7 +2121,7 @@ export default function App() {
         );
       }
     },
-    [appBasePath, isEmbedMode, user, visibleTabs]
+    [appBasePath, appTabs, isEmbedMode, lang, user, visibleTabs]
   );
 
   const isStatsScreenShown = Boolean(
@@ -2316,10 +2312,10 @@ export default function App() {
         username: user?.username,
       });
       const fallback =
-        FLOATING_TABS.find((t) => {
+        appTabs.find((t) => {
           const p = resolveMenuPermissionCode(t.key);
           return !p || hasUserPermission(user, p);
-        }) || FLOATING_TABS[0];
+        }) || appTabs[0];
       if (fallback.key !== activeTab) {
         setActiveTab(fallback.key);
         if (!isEmbedMode && typeof window !== 'undefined') {
@@ -2327,7 +2323,7 @@ export default function App() {
         }
       }
     }
-  }, [activeTab, appBasePath, authReady, isEmbedMode, showAuthScreen, user]);
+  }, [activeTab, appBasePath, appTabs, authReady, isEmbedMode, showAuthScreen, user]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -2393,10 +2389,10 @@ export default function App() {
       typeof window !== 'undefined' &&
       stripAppBasePath(window.location.pathname, appBasePath).startsWith('/item/')
     ) {
-      const fallbackTab = FLOATING_TABS.find((t) => t.key === activeTab) || FLOATING_TABS[0];
+      const fallbackTab = appTabs.find((t) => t.key === activeTab) || appTabs[0];
       window.history.pushState({}, '', toAppPath(fallbackTab.path, appBasePath));
     }
-  }, [activeTab, appBasePath, isEmbedMode]);
+  }, [activeTab, appBasePath, appTabs, isEmbedMode]);
 
   const handleTryInOutfits = useCallback(
     (garment) => {

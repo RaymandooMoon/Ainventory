@@ -9,6 +9,7 @@ import {
   hasLightningWeather,
   isDisasterWeather,
   isRainLikeWeather,
+  resolveAppGlassPreset,
   resolveWeatherGlassPreset,
 } from '../../src/utils/weatherSimulationEngine.ts';
 import {
@@ -100,6 +101,12 @@ test('dry_lightning has zero rain while thunderstorm, sleet, sunshower, mud_rain
     }),
     'thunderstorm'
   );
+  assert.equal(resolveAppGlassPreset('sleet'), 'cloudy');
+  assert.equal(resolveAppGlassPreset('snow'), 'cloudy');
+  assert.equal(resolveAppGlassPreset('coldwave'), 'cloudy');
+  assert.equal(resolveAppGlassPreset('rain'), 'rain');
+  assert.match(sleet.descKo, /흐림/);
+  assert.match(sleet.descEn, /overcast/i);
 });
 
 test('outdoor weather optics differentiate sunshower, mud_rain, sleet, dry_lightning, typhoon, and earthquake', () => {

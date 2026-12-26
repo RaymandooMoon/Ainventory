@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import type { HqLang } from '../hqCopy.ts';
 import { CHARM_COPY, charmActivityLabel, charmStateLabel, charmWatchStateLabel, fillCharmCopy } from './charmCopy.ts';
 import type { CharmAgent, CharmDecisionError } from './charmApi.ts';
-import { charmWorkLines, charmWorkTime, outfitTone } from './charmModel.ts';
+import { charmActivityTime, charmWorkLines, charmWorkTime, outfitTone } from './charmModel.ts';
 import type { CharmApproval, CharmAuditEntry, CharmMood, CharmProgress, CharmState, CharmSurfaceMode, CharmWorkLogEntry } from './charmModel.ts';
 import type { CharmPackSummary } from './charmPack.ts';
 import { PixelAvatar } from '../avatar/PixelAvatar.tsx';
@@ -216,6 +216,7 @@ export function CharmApprovalCard({
   error,
   onDecide,
   onSnooze,
+  onRefresh,
 }: {
   approval: CharmApproval;
   lang: HqLang;
@@ -223,6 +224,7 @@ export function CharmApprovalCard({
   error: CharmDecisionError | null;
   onDecide: (decision: 'approved' | 'rejected') => void;
   onSnooze: () => void;
+  onRefresh?: () => void;
 }) {
   const t = CHARM_COPY[lang];
   const errorText = error === 'role' ? t.decideRole : error === 'already-decided' ? t.decideDone : error ? t.decideFailed : null;
@@ -236,6 +238,11 @@ export function CharmApprovalCard({
       </div>
       <button type="button" className="hq-charm-link" disabled={busy} data-testid="hq-charm-decline" onClick={() => onDecide('rejected')}>{t.decline}</button>
       {errorText ? <p className="hq-charm-error" role="alert">{errorText}</p> : null}
+      {onRefresh && (error === 'already-decided' || error === 'other') ? (
+        <button type="button" className="hq-charm-link" disabled={busy} data-testid="hq-charm-approval-refresh" onClick={onRefresh}>
+          {t.refresh}
+        </button>
+      ) : null}
       <Fidget label={t.fidget} />
     </div>
   );
@@ -287,31 +294,66 @@ export function CharmLookCard({
             : `${fillCharmCopy(t.tasksLeft, { n: progress.tasksToNextLook })} · ${fillCharmCopy(t.percentLabel, { n: progress.progressPct })}`}
         </span>
       </div>
-      <div className="hq-charm-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.progressPct}>
+      <div
+        className="hq-charm-bar"
+        role="progressbar"
+        aria-label={fillCharmCopy(t.progressBarLabel, { level: progress.level })}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={progress.progressPct}
+      >
         <i style={{ width: `${progress.progressPct}%` }} />
       </div>
     </div>
   );
 }
 
-export function CharmActivity({ entries, workLog = [], lang }: { entries: CharmAuditEntry[]; workLog?: CharmWorkLogEntry[]; lang: HqLang }) {
+export function CharmActivity({
+  entries,
+  auditForbidden = false,
+  workLog = [],
+  workLogError = false,
+  onRetry,
+  lang,
+}: {
+  entries: CharmAuditEntry[];
+  auditForbidden?: boolean;
+  workLog?: CharmWorkLogEntry[];
+  workLogError?: boolean;
+  onRetry?: () => void;
+  lang: HqLang;
+}) {
   const t = CHARM_COPY[lang];
-  const time = (iso: string) => new Date(iso).toLocaleTimeString(lang === 'ko' ? 'ko-KR' : 'en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
   return (
     <section className="hq-charm-card" data-testid="hq-charm-activity">
       <h2>{t.activity}</h2>
-      {entries.length === 0 ? <p className="hq-charm-muted">{t.activityEmpty}</p> : null}
-      <ol className="hq-charm-activity">
-        {entries.map((entry) => (
-          <li key={entry.id}>
-            <time dateTime={entry.at}>{time(entry.at)}</time>
-            {charmActivityLabel(lang, entry.action)}
-          </li>
-        ))}
-      </ol>
+      {auditForbidden ? (
+        <p className="hq-charm-muted" data-testid="hq-charm-activity-forbidden">{t.activityForbidden}</p>
+      ) : (
+        <>
+          {entries.length === 0 ? <p className="hq-charm-muted">{t.activityEmpty}</p> : null}
+          <ol className="hq-charm-activity">
+            {entries.map((entry) => (
+              <li key={entry.id}>
+                <time dateTime={entry.at}>{charmActivityTime(entry.at, lang)}</time>
+                {charmActivityLabel(lang, entry.action)}
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
       <h2 style={{ marginTop: 16 }}>{t.pastWork}</h2>
       <p className="hq-charm-muted">{t.pastWorkNotice}</p>
-      {workLog.length === 0 ? (
+      {workLogError ? (
+        <div>
+          <p className="hq-charm-muted" style={{ marginTop: 4 }} data-testid="hq-charm-work-log-error">{t.pastWorkLoadFailed}</p>
+          {onRetry ? (
+            <button type="button" className="hq-charm-pill-btn" style={{ marginTop: 8, marginLeft: 0 }} onClick={onRetry}>
+              {t.retry}
+            </button>
+          ) : null}
+        </div>
+      ) : workLog.length === 0 ? (
         <p className="hq-charm-muted" style={{ marginTop: 4 }}>{t.pastWorkEmpty}</p>
       ) : (
         <ol className="hq-charm-activity" data-testid="hq-charm-work-log">

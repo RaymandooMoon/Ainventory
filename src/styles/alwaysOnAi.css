@@ -922,6 +922,25 @@
   font-size: 12.5px;
 }
 
+.ai-hub-select:focus-visible {
+  border-color: var(--ai-hairline-strong);
+  outline: 2px solid var(--ai-ink);
+  outline-offset: 2px;
+}
+
+.ai-hub-select:disabled {
+  background: var(--ai-card-bg);
+  color: var(--ai-ink-muted);
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.ai-hub-select option,
+.ai-hub-select optgroup {
+  background: var(--ai-sheet-bg);
+  color: var(--ai-ink);
+}
+
 .ai-hub-progress-track {
   width: 100%;
   height: 5px;

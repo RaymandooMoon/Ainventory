@@ -1,6 +1,7 @@
 // [UPM-HQ-06][UPM-OPS-06] Phase 0 Avatar Casting Studio (up to 3 desk slots + existing 3 pre-selected)
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createDefaultInvtryOfficePack } from '../../src/office-platform/defaultInvtryPack.ts';
 import { validateOfficePackManifest } from '../../src/office-platform/officePackSchema.ts';
 import { CastingCommitError, commitMooncrewLineup } from '../../src/hq/studio/avatarCastingApi.ts';
@@ -235,5 +236,43 @@ describe('AvatarCastingStudio — 3-slot lineup model & persistence rules', () =
     assert.equal(nextTrappedFocusIndex(-1, 4, false), 0);
     assert.equal(nextTrappedFocusIndex(1, 4, false), 2);
     assert.equal(nextTrappedFocusIndex(2, 4, true), 1);
+  });
+
+  it('uses the committed snapshot so slots added or edited during save stay uncommitted', () => {
+    const existing = buildInitialMooncrewSlots([
+      { id: 'a1', displayName: 'Claude', toolKind: 'claude', character: 'pulse' },
+    ]);
+    const snapshot = addNextCastingSlot(updateCastingSlot(existing, 0, { character: 'bridge' }));
+    const editedWhileSaving = addNextCastingSlot(
+      updateCastingSlot(updateCastingSlot(snapshot, 0, { character: 'prism' }), 1, { character: 'canvas' })
+    );
+    const merged = mergeCommittedCastingSlots(
+      editedWhileSaving,
+      [{ id: 'agt_2', displayName: 'Cursor', toolKind: 'cursor', character: 'voxel', slotIndex: 1 }],
+      snapshot
+    );
+    assert.equal(merged[0].initialCharacter, 'bridge');
+    assert.equal(merged[0].character, 'prism');
+    assert.equal(merged[1].agentId, 'agt_2');
+    assert.equal(merged[1].initialCharacter, snapshot[1].character);
+    assert.equal(merged[1].character, 'canvas');
+    assert.equal(merged[2].agentId, null);
+    assert.equal(hasUncommittedCastingChanges(merged), true);
+  });
+
+  it('guards studio controls while saving and reflows the mobile topbar onto two rows', () => {
+    const studio = readFileSync('src/hq/studio/AvatarCastingStudio.tsx', 'utf8');
+    const stage = readFileSync('src/hq/studio/AvatarCastingStage.tsx', 'utf8');
+    const css = readFileSync('src/hq/studio/avatarCastingStudio.css', 'utf8');
+    assert.match(studio, /if \(!savingRef\.current\) onCloseRef\.current\(\)/);
+    assert.match(studio, /mergeCommittedCastingSlots\(prev, created, snapshot\)/);
+    assert.match(studio, /if \(stillDirty\)/);
+    assert.match(studio, /disabled=\{saving\}/);
+    assert.match(stage, /disabled=\{disabled\}/);
+    const mobile = css.slice(css.indexOf('@media (max-width: 900px)'));
+    assert.match(mobile, /grid-template-rows:\s*auto auto/);
+    assert.match(mobile, /min-height:\s*56px/);
+    assert.match(mobile, /overflow-x:\s*auto/);
+    assert.match(mobile, /white-space:\s*nowrap/);
   });
 });

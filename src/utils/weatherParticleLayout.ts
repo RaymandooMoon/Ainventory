@@ -1,4 +1,7 @@
-import type { WeatherSurfaceState } from './weatherSurfaceTheme.ts';
+import {
+  resolveWeatherGlassSurface,
+  type WeatherSurfaceState,
+} from './weatherSurfaceTheme.ts';
 
 export interface ParticleSeed {
   readonly x: number;
@@ -89,13 +92,14 @@ export function selectWeatherParticleLayout(
   inGlassRainSeeds: readonly ParticleSeed[];
   windowDrops: readonly WindowDropSeed[];
 } {
-  if (state.disabled) {
+  const glassState = resolveWeatherGlassSurface(state);
+  if (glassState.disabled) {
     return { aboveSeeds: [], inGlassRainSeeds: [], windowDrops: [] };
   }
-  const aboveCount = hideParticles ? 0 : getAboveBarParticleCount(state, compact);
-  const inGlassRainCount = getInGlassRainCount(state, compact);
+  const aboveCount = hideParticles ? 0 : getAboveBarParticleCount(glassState, compact);
+  const inGlassRainCount = getInGlassRainCount(glassState, compact);
   const dropCount =
-    inGlassRainCount === 0 ? 0 : compact ? 4 : state.severity === 'heavy' ? 6 : 5;
+    inGlassRainCount === 0 ? 0 : compact ? 4 : glassState.severity === 'heavy' ? 6 : 5;
   return {
     aboveSeeds: WEATHER_PARTICLE_SEEDS.slice(0, aboveCount),
     inGlassRainSeeds: WEATHER_PARTICLE_SEEDS.slice(0, inGlassRainCount),
