@@ -15,8 +15,9 @@
  *      skipped one doesn't count.
  *   5. Its build (artifact `web-dist`) can still be downloaded, because the Android job needs it. The job takes it by
  *      its number, which can't be given to another build.
- *   6. The commit is the only new one and changes nothing that decides how things are tested (CHECK_FILES). Otherwise
- *      a workflow that tests less on pull requests could also silence the push that would have shown it.
+ *   6. The commit is the merge of one pull request of this repository, that run tested the pull request's last commit,
+ *      and nothing in it decides how things are tested (CHECK_FILES). Otherwise a workflow that tests less on pull
+ *      requests could also silence the push that would have shown it.
  * Anything else, a missing answer and an API error included, means: no reuse, test everything.
  */
 import fs from 'node:fs';
@@ -54,8 +55,15 @@ export const TEST_STEPS = Object.freeze({
 /** Files and folders that decide what is tested and how. A commit that touches one is always tested in full. */
 export const CHECK_FILES = Object.freeze([
   '.github/',
+  '.oxlintrc.json',
   'package.json',
+  'package-lock.json',
   'playwright.config.ts',
+  'tsconfig.json',
+  'tsconfig.checkjs.json',
+  'vite.config.ts',
+  'vite.site.config.ts',
+  'scripts/check-js-types.mjs',
   'scripts/ci-reuse.mjs',
   'scripts/verify-deploy-gate.mjs',
   'scripts/deploy-recovery.mjs',
@@ -80,7 +88,11 @@ export function inspectRequiredCiJobs(runJobs = []) {
   for (const requiredName of REQUIRED_CI_JOBS) {
     const job = byName.get(requiredName);
     if (!job) {
-      missingOrFailed.push({ name: requiredName, status: 'missing', conclusion: 'missing' });
+      missingOrFailed.push({
+        name: requiredName,
+        status: 'missing',
+        conclusion: 'missing',
+      });
     } else if (String(job.conclusion || '').toLowerCase() !== 'success') {
       missingOrFailed.push({
         name: requiredName,
@@ -115,7 +127,9 @@ export function claimsReuse(runJobs = []) {
   const jobs = Array.isArray(runJobs) ? runJobs : [];
   const all = (kind, conclusion) => {
     const found = jobs.filter((job) => String(job?.name || '').startsWith(kind));
-    return found.length > 0 && found.every((job) => String(job.conclusion || '').toLowerCase() === conclusion);
+    return (
+      found.length > 0 && found.every((job) => String(job.conclusion || '').toLowerCase() === conclusion)
+    );
   };
   return (
     all(REUSE_JOB_NAME, 'success') &&
@@ -148,22 +162,56 @@ const sameRepo = (a, b) => Boolean(a) && Boolean(b) && String(a).toLowerCase() =
  * @returns {Promise<{ runId: string, reason: string, tree?: string, buildId?: string }>} runId '' = test everything
  */
 export async function findReusableRun({ repo, sha, token, before = '', fetchImpl = fetch }) {
-  const none = (reason, tree) => ({ runId: '', reason, ...(tree ? { tree } : {}) });
+  const none = (reason, tree) => ({
+    runId: '',
+    reason,
+    ...(tree ? { tree } : {}),
+  });
   if (!token || !repo || !SHA_RE.test(String(sha || ''))) return none('MISSING_INPUT');
   try {
-    const commit = await getJson(`/repos/${repo}/commits/${sha}?per_page=300`, token, fetchImpl);
+    const commit = await getJson(`/repos/${repo}/commits/${sha}`, token, fetchImpl);
     const tree = String(commit?.commit?.tree?.sha || '');
     if (!SHA_RE.test(tree)) return none('UNKNOWN_TREE');
     const parent = String(commit?.parents?.[0]?.sha || '');
     if (commit?.parents?.length !== 1 || !SHA_RE.test(parent) || (before && before !== parent)) {
       return none('NOT_ONE_NEW_COMMIT', tree);
     }
-    // A longer list of files comes in parts, so its end isn't known here.
-    if (!Array.isArray(commit.files) || commit.files.length === 0 || commit.files.length >= 300) {
+    // Read from the merged pull request, so that the deploy gate can check the same thing without knowing the push.
+    const pulls = await getJson(`/repos/${repo}/commits/${sha}/pulls?per_page=100`, token, fetchImpl);
+    const number = (Array.isArray(pulls) ? pulls : []).filter(
+      (pull) => pull?.merged_at && pull.merge_commit_sha === sha
+    )[0]?.number;
+    if (!number) return none('NOT_A_MERGED_PULL_REQUEST', tree);
+    const pull = await getJson(`/repos/${repo}/pulls/${number}`, token, fetchImpl);
+    const pullHead = String(pull?.head?.sha || '');
+    if (
+      pull?.merged !== true ||
+      pull.merge_commit_sha !== sha ||
+      !SHA_RE.test(pullHead) ||
+      !sameRepo(pull.head?.repo?.full_name, repo)
+    ) {
+      return none('NOT_A_MERGED_PULL_REQUEST', tree);
+    }
+    // More than a page of files, or two lists that don't agree, means that not every changed file is known here.
+    const files = await getJson(`/repos/${repo}/pulls/${number}/files?per_page=100`, token, fetchImpl);
+    const count = Number(pull.changed_files);
+    if (
+      !(count > 0 && count < 100) ||
+      !Array.isArray(files) ||
+      files.length !== count ||
+      !Array.isArray(commit.files) ||
+      commit.files.length !== count
+    ) {
       return none('UNKNOWN_FILES', tree);
     }
-    const names = commit.files.flatMap((file) => [file?.filename, file?.previous_filename].filter(Boolean));
-    if (names.some((name) => CHECK_FILES.some((guard) => name === guard || (guard.endsWith('/') && name.startsWith(guard))))) {
+    const names = [...files, ...commit.files].flatMap((file) =>
+      [file?.filename, file?.previous_filename].filter(Boolean)
+    );
+    if (
+      names.some((name) =>
+        CHECK_FILES.some((guard) => name === guard || (guard.endsWith('/') && name.startsWith(guard)))
+      )
+    ) {
       return none('CHECKS_CHANGED', tree);
     }
 
@@ -173,7 +221,8 @@ export async function findReusableRun({ repo, sha, token, before = '', fetchImpl
       fetchImpl
     );
     const records = (Array.isArray(listed?.artifacts) ? listed.artifacts : []).filter(
-      (artifact) => artifact?.name === testedTreeArtifactName(tree) && !artifact.expired && artifact.workflow_run?.id
+      (artifact) =>
+        artifact?.name === testedTreeArtifactName(tree) && !artifact.expired && artifact.workflow_run?.id
     );
     if (records.length === 0) return none('NO_RECORD', tree);
 
@@ -188,8 +237,11 @@ export async function findReusableRun({ repo, sha, token, before = '', fetchImpl
         run?.conclusion !== 'success' ||
         !sameRepo(run?.repository?.full_name, repo) ||
         !sameRepo(run?.head_repository?.full_name, repo) ||
-        !SHA_RE.test(String(run?.head_sha || '')) ||
-        !records.some((artifact) => String(artifact.workflow_run.id) === runId && artifact.workflow_run.head_sha === run.head_sha)
+        run?.head_sha !== pullHead ||
+        !records.some(
+          (artifact) =>
+            String(artifact.workflow_run.id) === runId && artifact.workflow_run.head_sha === run.head_sha
+        )
       ) {
         continue;
       }
@@ -215,7 +267,12 @@ export async function findReusableRun({ repo, sha, token, before = '', fetchImpl
         reason = 'BUILD_MISSING';
         continue;
       }
-      return { runId, reason: 'SAME_TREE_TESTED', tree, buildId: String(usable[0].id) };
+      return {
+        runId,
+        reason: 'SAME_TREE_TESTED',
+        tree,
+        buildId: String(usable[0].id),
+      };
     }
     return none(reason, tree);
   } catch (err) {
@@ -231,11 +288,17 @@ async function main() {
     token: String(process.env.GITHUB_TOKEN || '').trim(),
     before: String(process.env.PUSH_BEFORE || ''),
   });
-  if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `run_id=${found.runId}\nbuild_id=${found.buildId || ''}\n`, 'utf8');
+  if (process.env.GITHUB_OUTPUT)
+    fs.appendFileSync(
+      process.env.GITHUB_OUTPUT,
+      `run_id=${found.runId}\nbuild_id=${found.buildId || ''}\n`,
+      'utf8'
+    );
   const text = found.runId
     ? `Same files as pull request run ${found.runId} (https://github.com/${repo}/actions/runs/${found.runId}), which passed every check. Nothing is tested twice.`
     : `No reusable run (${found.reason}). Everything is tested.`;
-  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`, 'utf8');
+  if (process.env.GITHUB_STEP_SUMMARY)
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`, 'utf8');
   console.log(text);
 }
 
