@@ -1343,6 +1343,11 @@ export function createApiRouter(options = {}) {
     }
 
     const body = req.body || {};
+    const headerIdempotencyKey =
+      typeof req.headers?.['x-idempotency-key'] === 'string' &&
+      req.headers['x-idempotency-key'].trim()
+        ? req.headers['x-idempotency-key']
+        : null;
     const result = await createFeedbackReport(
       db,
       storage,
@@ -1355,6 +1360,7 @@ export function createApiRouter(options = {}) {
           body.user_display_name ||
           body.displayName ||
           null,
+        idempotency_key: headerIdempotencyKey ?? body.idempotencyKey ?? body.idempotency_key ?? null,
         category: body.category,
         severity: body.severity,
         message: body.message,
@@ -1380,9 +1386,13 @@ export function createApiRouter(options = {}) {
       });
     }
 
+    if (result.duplicate) {
+      res.setHeader('X-Idempotent-Replay', 'true');
+    }
+
     // Non-blocking instant trigger: sends improvement plan + 1-click approval email within ~30s
     // while keeping the 08:00 KST daily health/retention summary duplicate-free via digest_sent_at.
-    if (result.id > 0) {
+    if (result.id > 0 && !result.duplicate) {
       Promise.resolve()
         .then(() => dispatchCbtInstantTriageWorkflow({ reportId: result.id }))
         .then((outcome) => {
@@ -1404,11 +1414,12 @@ export function createApiRouter(options = {}) {
         });
     }
 
-    return res.status(201).json({
+    return res.status(result.duplicate ? 200 : 201).json({
       ok: true,
       id: result.id,
       notifiedImmediately: result.notifiedImmediately,
       attachmentCount: result.attachmentCount ?? 0,
+      ...(result.duplicate ? { duplicate: true } : {}),
     });
   });
 

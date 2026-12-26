@@ -164,6 +164,18 @@
       flex: 1 1 320px;
     }
 
+    .cloth-logo {
+      display: block;
+      width: 176px;
+      height: auto;
+      margin: 0 0 14px;
+    }
+
+    :root[data-theme="dark"] .cloth-logo--light,
+    :root:not([data-theme="dark"]) .cloth-logo--dark {
+      display: none;
+    }
+
     .eyebrow {
       display: inline-flex;
       align-items: center;
@@ -555,6 +567,8 @@
   <div class="page">
     <header class="topbar">
       <div class="brand-block">
+        <img class="cloth-logo cloth-logo--light" src="/assets/logo3d/v1/logo-light-560.webp" alt="" width="560" height="197" />
+        <img class="cloth-logo cloth-logo--dark" src="/assets/logo3d/v1/logo-dark-560.webp" alt="" width="560" height="197" />
         <p class="eyebrow">
           <span class="eyebrow-dot" aria-hidden="true"></span>
           <span data-lang="en">Company overview</span>

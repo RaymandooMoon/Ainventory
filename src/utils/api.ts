@@ -1283,6 +1283,12 @@ async function sendApiRequest<T = Record<string, unknown>>(
 
   // Write / Auth / Profile Config / Economy Ledger operations (POST / PUT / PATCH / DELETE)
   const isEconomyEndpoint = path === '/user/economy' || path.startsWith('/user/economy/');
+  const normalizedWritePath = normalizeRequestPathname(path);
+  const isSignedInProfileWrite =
+    !sampleDemo &&
+    options.headers?.['X-Demo-Mode'] !== 'sample' &&
+    Boolean(getStoredToken() || isCookieSessionActive()) &&
+    (normalizedWritePath === '/auth/profile' || normalizedWritePath === '/profile/config');
   if (isAiEndpoint && isBrowserOffline) {
     throw new ApiError('오프라인 상태에서는 AI 요청을 보낼 수 없습니다.', {
       status: 0,
@@ -1291,6 +1297,12 @@ async function sendApiRequest<T = Record<string, unknown>>(
   }
   if (isEconomyEndpoint && isBrowserOffline) {
     throw new ApiError('오프라인 상태에서는 경제 거래를 처리할 수 없습니다.', {
+      status: 0,
+      isBackendUnavailable: true,
+    });
+  }
+  if (isSignedInProfileWrite && isBrowserOffline) {
+    throw new ApiError('인터넷에 연결된 뒤에 계정에 저장할 수 있어요.', {
       status: 0,
       isBackendUnavailable: true,
     });
@@ -1318,6 +1330,7 @@ async function sendApiRequest<T = Record<string, unknown>>(
     !isProfileConfigEndpoint &&
     !isAiEndpoint &&
     !isEconomyEndpoint &&
+    !isSignedInProfileWrite &&
     isBrowserOffline
   ) {
     if (!isOfflineAuthContextCurrent(requestAuthContext)) {
@@ -1334,8 +1347,9 @@ async function sendApiRequest<T = Record<string, unknown>>(
       )
     );
   }
+  const isMemberWritePath = MEMBER_WRITE_PATH.test(normalizeRequestPathname(path));
   const assertMemberWriteCurrent = (): void => {
-    if (!MEMBER_WRITE_PATH.test(normalizeRequestPathname(path))) return;
+    if (!isMemberWritePath) return;
     if (!isGetAuthContextCurrent()) {
       throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
     }
@@ -1359,12 +1373,20 @@ async function sendApiRequest<T = Record<string, unknown>>(
       });
     }
     assertMemberWriteCurrent();
-    if (!isAuthEndpoint && !isOfflineAuthContextCurrent(requestAuthContext)) {
+    if (
+      !isAuthEndpoint &&
+      !(isMemberWritePath
+        ? isGetAuthContextCurrent()
+        : isOfflineAuthContextCurrent(requestAuthContext))
+    ) {
       throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
     }
     return coerceApiPayload<T>(data);
   } catch (err) {
-    if (isAuthContextChangedError(err) || isAiEndpoint || isEconomyEndpoint) {
+    if (isSignedInProfileWrite && !isGetAuthContextCurrent()) {
+      throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+    }
+    if (isAuthContextChangedError(err) || isAiEndpoint || isEconomyEndpoint || isSignedInProfileWrite) {
       throw err;
     }
     if (isNetworkOrBackendUnavailable(err)) {

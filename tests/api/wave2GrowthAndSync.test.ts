@@ -923,4 +923,85 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
     assert.deepEqual(itemsPatchBody.items.map((it) => it.key), [`g-${ownGarment.id}`]);
     assert.equal(JSON.stringify(itemsPatchBody).includes('숨겨진 코트'), false);
   });
+
+  it('validates packing list dates on POST /api/packing-lists with Korean messages and error codes', async () => {
+    const traveler = await registerUser('wave2-dates@example.com', 'DateTester');
+
+    const invalidCases: Array<{ start_date: unknown; end_date: unknown }> = [
+      { start_date: '2026-02-30', end_date: '2026-03-02' },
+      { start_date: 'not-a-date', end_date: '2026-12-12' },
+      { start_date: '', end_date: '2026-12-12' },
+      { start_date: null, end_date: '2026-12-12' },
+      { start_date: 20261210, end_date: 20261212 },
+      { start_date: '2026-12-10T00:00:00Z', end_date: '2026-12-12' },
+      { start_date: '2026-12-10', end_date: '2026-13-01' },
+      { start_date: '2026-12-10', end_date: '2026-02-29' },
+    ];
+
+    for (const dates of invalidCases) {
+      const res = await fetch(`${baseUrl}/api/packing-lists`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${traveler.token}` },
+        body: JSON.stringify({
+          closet_owner: traveler.defaultCloset,
+          destination: '제주',
+          ...dates,
+        }),
+      });
+      assert.equal(res.status, 400);
+      const body = (await res.json()) as { error?: string; code?: string };
+      assert.equal(body.code, 'INVALID_DATE');
+      assert.equal(body.error, '올바른 날짜를 입력해 주세요.');
+    }
+
+    const reversedRes = await fetch(`${baseUrl}/api/packing-lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${traveler.token}` },
+      body: JSON.stringify({
+        closet_owner: traveler.defaultCloset,
+        destination: '오사카',
+        start_date: '2026-12-12',
+        end_date: '2026-12-10',
+      }),
+    });
+    assert.equal(reversedRes.status, 400);
+    const reversedBody = (await reversedRes.json()) as { error?: string; code?: string };
+    assert.equal(reversedBody.code, 'INVALID_DATE_RANGE');
+    assert.equal(reversedBody.error, '종료일은 시작일과 같거나 그 이후여야 해요.');
+
+    const rejectedCount = (await db
+      .prepare('SELECT COUNT(*) AS cnt FROM packing_lists WHERE closet_owner = ?')
+      .get(traveler.defaultCloset)) as { cnt: number };
+    assert.equal(Number(rejectedCount.cnt), 0);
+
+    const sameDayRes = await fetch(`${baseUrl}/api/packing-lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${traveler.token}` },
+      body: JSON.stringify({
+        closet_owner: traveler.defaultCloset,
+        destination: '서울',
+        start_date: '2026-12-10',
+        end_date: '2026-12-10',
+      }),
+    });
+    assert.equal(sameDayRes.status, 201);
+    const sameDayBody = (await sameDayRes.json()) as { list: { start_date: string; end_date: string } };
+    assert.equal(sameDayBody.list.start_date, '2026-12-10');
+    assert.equal(sameDayBody.list.end_date, '2026-12-10');
+
+    const leapYearRes = await fetch(`${baseUrl}/api/packing-lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${traveler.token}` },
+      body: JSON.stringify({
+        closet_owner: traveler.defaultCloset,
+        destination: '파리',
+        start_date: '2028-02-29',
+        end_date: '2028-03-01',
+      }),
+    });
+    assert.equal(leapYearRes.status, 201);
+    const leapYearBody = (await leapYearRes.json()) as { list: { start_date: string; end_date: string } };
+    assert.equal(leapYearBody.list.start_date, '2028-02-29');
+    assert.equal(leapYearBody.list.end_date, '2028-03-01');
+  });
 });
