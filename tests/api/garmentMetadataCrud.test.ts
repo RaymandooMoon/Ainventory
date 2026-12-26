@@ -156,11 +156,16 @@ describe('Garment Extended Metadata API CRUD, Multi-Image Persistence & Belt Exc
     await dbMod.default.prepare('UPDATE garments SET garment_details_json = ? WHERE id = ?')
       .run(JSON.stringify({ ...patchedPayload.garment.garment_details as object, seam_profile: 'band_waist' }), id);
     await patchDetails({ rise: 'high', care_profile: { washMethod: 'hand_wash', waterTempC: 30 } });
-    const edited = await patchDetails({ belt_compatible: true, length_profile: null, care_profile: { waterTempC: 20 } });
+    const edited = await patchDetails({ belt_compatible: true, length_profile: null, care_profile: { waterTempC: 40 } });
     assert.equal(edited.fit, 'relaxed');
     assert.deepEqual(edited.garment_details, {
       waist_type: 'elastic', belt_compatible: true, rise: 'high', seam_profile: 'band_waist',
-      care_profile: { washMethod: 'hand_wash', waterTempC: 20 },
+      care_profile: { washMethod: 'hand_wash', waterTempC: 40 },
+    });
+    // A value without a field of its own turns into label words and takes the old value with it.
+    const unsupported = await patchDetails({ care_profile: { waterTempC: 50 } });
+    assert.deepEqual(unsupported.garment_details.care_profile, {
+      washMethod: 'hand_wash', rawLabelText: { waterTempC: '50°C' },
     });
 
     const delRes = await fetch(`${baseUrl}/api/garments/${id}`, {

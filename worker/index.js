@@ -1193,6 +1193,7 @@ async function handleNewsletterSubscribeOrResend(request, env, _ctx, fetchImpl, 
         } catch {
           // Cleanup is best effort. Preserve the delivery error.
         }
+        if (isResend) return pendingResponse('d1');
         return buildJsonResponse(
           { ok: false, error: '인증 메일 발송에 실패했습니다. 잠시 후 다시 시도해 주세요.', code: 'EMAIL_SEND_FAILED' },
           502,
@@ -1260,6 +1261,7 @@ async function handleNewsletterSubscribeOrResend(request, env, _ctx, fetchImpl, 
         } catch {
           // Cleanup is best effort. Preserve the delivery error.
         }
+        if (isResend) return pendingResponse('kv');
         return buildJsonResponse(
           { ok: false, error: '인증 메일 발송에 실패했습니다. 잠시 후 다시 시도해 주세요.', code: 'EMAIL_SEND_FAILED' },
           502,
@@ -1324,6 +1326,7 @@ async function handleNewsletterSubscribeOrResend(request, env, _ctx, fetchImpl, 
     const verifyUrl = `${siteOrigin}/?nl_verify=${encodeURIComponent(linkToken)}&email=${encodeURIComponent(email)}`;
     const mail = await sendEdgeVerificationEmail({ email, lang, code, verifyUrl }, env, fetchImpl);
     if (!mail.sent) {
+      if (isResend) return pendingResponse('edge_hmac', body.challengeToken);
       return buildJsonResponse(
         { ok: false, error: '인증 메일 발송에 실패했습니다. 잠시 후 다시 시도해 주세요.', code: 'EMAIL_SEND_FAILED' },
         502,

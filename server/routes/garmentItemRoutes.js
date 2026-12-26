@@ -82,20 +82,26 @@ function isValidCategorySubcategoryPair(category, subcategory) {
   return list.some((entry) => String(entry.value || '').toLowerCase() === sub);
 }
 
+function changedOrSent(before, clean, sent) {
+  const same = (key) => JSON.stringify(before?.[key]) === JSON.stringify(clean[key]);
+  const keys = Object.keys({ ...before, ...clean }).filter((key) => !same(key));
+  return Object.fromEntries([...new Set([...keys, ...Object.keys(sent || {})])].map((key) => [
+    key, Object.hasOwn(clean, key) ? clean[key] : null,
+  ]));
+}
+
 function mergedDetails(row, input, sanitize) {
   const current = safeParseJsonObject(row.garment_details_json);
   const patch = safeParseJsonObject(input);
   const merged = mergeGarmentDetails(current, patch);
   if (!sanitize) return merged;
   // Validate with the full size/care context, but keep untouched catalog fields verbatim.
+  const before = sanitize(current);
   const clean = sanitize(merged);
-  const keys = Object.keys(patch);
-  if ('size_system' in patch) keys.push('waist_inch');
-  const changes = Object.fromEntries(keys.map((key) => [key, Object.hasOwn(clean, key) ? clean[key] : null]));
-  if (clean.care_profile && patch.care_profile) {
-    changes.care_profile = Object.fromEntries(Object.keys(patch.care_profile).map((key) => [
-      key, Object.hasOwn(clean.care_profile, key) ? clean.care_profile[key] : null,
-    ]));
+  const changes = changedOrSent(before, clean, patch);
+  // One field can change another: an unsupported temperature becomes label words.
+  if (clean.care_profile && changes.care_profile) {
+    changes.care_profile = changedOrSent(before.care_profile, clean.care_profile, patch.care_profile);
   }
   return mergeGarmentDetails(current, changes);
 }

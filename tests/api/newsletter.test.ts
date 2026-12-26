@@ -138,16 +138,16 @@ describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () =
     assert.match(String(subBody.devPreviewCode || ''), /^\d{6}$/);
     assert.ok((subBody.devVerifyToken || '').length >= 32);
 
-    // Immediate resend hits 60s cooldown
+    // An immediate resend is held back by the cooldown, and the answer does not say so.
     const cooldownRes = await fetch(`${baseUrl}/api/newsletter/resend`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: 'reader@ainvtry.com' }),
     });
-    assert.equal(cooldownRes.status, 429);
-    const cooldownBody = (await cooldownRes.json()) as { code: string; retryAfterSec: number };
-    assert.equal(cooldownBody.code, 'RESEND_COOLDOWN');
-    assert.ok(cooldownBody.retryAfterSec >= 1);
+    assert.equal(cooldownRes.status, 202);
+    const cooldownBody = (await cooldownRes.json()) as { status: string; devPreviewCode?: string };
+    assert.equal(cooldownBody.status, 'pending_verification');
+    assert.equal(cooldownBody.devPreviewCode, undefined);
 
     // Wrong 6-digit code is rejected with remainingAttempts
     const wrongCode = subBody.devPreviewCode === '000000' ? '111111' : '000000';
@@ -520,8 +520,9 @@ describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () =
     const isolatedApp = express();
     isolatedApp.use(express.json());
     const isolatedRouter = express.Router();
+    let mailLimitReached = false;
     registerNewsletterRoutes(isolatedRouter, {
-      checkRateLimit: () => ({ allowed: true, remaining: 99, retryAfterSec: 0 }),
+      checkRateLimit: (key: string) => ({ allowed: !(mailLimitReached && key.startsWith('newsletter:otp:')), remaining: 99, retryAfterSec: 30 }),
       MAX_NEWSLETTER_SUBSCRIBES_PER_WINDOW: 30,
       peekRateLimitBlocked: () => ({ blocked: false, retryAfterSec: 0 }),
       timingSafeStringEquals: (a: string, b: string) => {
@@ -652,6 +653,23 @@ describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () =
     assert.equal(pendingResend.status, 202);
     assert.deepEqual(stripEmail(pendingResend.body), stripEmail(neverRes.body));
     assert.equal(calls.filter((c) => c.url.includes('api.resend.com')).length, 2);
+    // Inside the cooldown, and for an old pending row without consent: same answer, no mail.
+    const cooling = await postJson('/api/newsletter/resend', { email: unsubEmail });
+    assert.equal(cooling.status, 202);
+    assert.deepEqual(stripEmail(cooling.body), stripEmail(neverRes.body));
+    await dbMod.default
+      .prepare("UPDATE newsletter_subscribers SET verification_sent_at = NULL, consent_at = '' WHERE email = ?")
+      .run(unsubEmail);
+    const noConsent = await postJson('/api/newsletter/resend', { email: unsubEmail });
+    assert.equal(noConsent.status, 202);
+    assert.deepEqual(stripEmail(noConsent.body), stripEmail(neverRes.body));
+    assert.equal(calls.filter((c) => c.url.includes('api.resend.com')).length, 2);
+    // The mail limit comes before the lookup: every address is refused alike.
+    mailLimitReached = true;
+    const refused = [];
+    for (const email of [neverEmail, subscribedEmail, unsubEmail]) refused.push(await postJson('/api/newsletter/resend', { email }));
+    assert.deepEqual(refused.map((r) => [r.status, r.body.code]), Array(3).fill([429, 'RATE_LIMITED']));
+    mailLimitReached = false;
 
     // 2. Unsigned unsubscribe only sends a neutral confirmation response without mutating or firing webhooks
     const unsignedRepeat = await postJson('/api/newsletter/unsubscribe', { email: repeatUnsubEmail });
@@ -862,7 +880,8 @@ describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () =
       postJson('/api/newsletter/resend', { email: parallelPendingEmail }),
       postJson('/api/newsletter/resend', { email: parallelPendingEmail }),
     ]);
-    assert.deepEqual([resendA.status, resendB.status].sort((a, b) => a - b), [202, 429]);
+    assert.deepEqual([resendA.status, resendB.status], [202, 202]);
+    assert.deepEqual(resendA.body, resendB.body);
     const pendingMails = sentMails.filter((m) => m.to === parallelPendingEmail);
     assert.equal(pendingMails.length, 1);
     // An unsubscribe that lands while the code is being checked wins: the address stays unsubscribed.
