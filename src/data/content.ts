@@ -112,8 +112,10 @@ export const SITE_META: SiteMeta = {
 export const SITE_IR_DECK_HREF = '/ir/';
 
 export const BRAND_LOGO_ASSETS = {
-  light: '/assets/brand/invtry-logo-light-v2.webp',
-  dark: '/assets/brand/invtry-logo-dark-v2.webp',
+  light: '/assets/logo3d/v1/logo-light-1120.webp',
+  dark: '/assets/logo3d/v1/logo-dark-1120.webp',
+  smallLight: '/assets/logo3d/v1/small-light-96.webp',
+  smallDark: '/assets/logo3d/v1/small-dark-96.webp',
   nvidiaInceptionBadge: '/assets/brand/nvidia-inception-program-badge.svg',
 } as const;
 
@@ -1356,7 +1358,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
               icon: 'database',
               label: 'DB',
               shortSub: 'SQL',
-              devSpec: 'sql.js WASM SQLite + safe snapshot flush.',
+              devSpec: 'Cloud SQL PostgreSQL + parameterized queries.',
               prodSpec: 'Cloud SQL PostgreSQL HA + connection pooling.',
             },
             {
@@ -1721,7 +1723,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           label: 'LOCAL-FIRST',
           value: 'IndexedDB + SQL',
           title: '05/06 Data · Offline-First Sync',
-          detail: 'IndexedDB optimistic local queue, safe sql.js snapshot flush & 20m TTL weather cache.',
+          detail: 'IndexedDB optimistic local queue, Cloud SQL PostgreSQL & 20m TTL weather cache.',
           normalizedHeight: 0.82,
         },
         {
@@ -1758,7 +1760,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           eyebrow: '03/06 Server',
           metric: 'Express 5 · SQL',
           title: 'Gzip API & Storage',
-          detail: 'Express 5 Gzip JSON API, sql.js WASM SQLite / Cloud SQL PG & IndexedDB sync.',
+          detail: 'Express 5 Gzip JSON API, Cloud SQL PostgreSQL & IndexedDB sync.',
           boundary: 'API/DB',
         },
         {
@@ -2094,8 +2096,8 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       founderRole: 'Founder & CEO',
       teamTitle: 'Founding Team',
       founderBio:
-        'Raymond started Ainvtry in Seoul and has designed and built the product end to end, from the multi-angle try-on client and on-device privacy pipeline to the Google Cloud backend.',
-      founderStatus: 'Solo founder + α (AI team), preparing to incorporate',
+        'Raymond started Ainvtry in Seoul and designed the whole product and built it with a team of AIs, from the multi-angle try-on client and on-device privacy pipeline to the Google Cloud backend.',
+      founderStatus: 'Solo developer + α (AI team), preparing to incorporate',
       aiTeamTitle: 'α · AI team',
       aiTeamNote: 'AI helpers, not human staff.',
       aiTeam: [
@@ -2847,7 +2849,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
               icon: 'database',
               label: 'DB',
               shortSub: 'SQL',
-              devSpec: 'sql.js WASM SQLite + 안전한 스냅샷 플러시.',
+              devSpec: 'Cloud SQL PostgreSQL + 파라미터 바인딩 쿼리.',
               prodSpec: 'Cloud SQL PostgreSQL HA + 커넥션 풀링.',
             },
             {
@@ -3212,7 +3214,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           label: 'LOCAL-FIRST',
           value: 'IndexedDB + SQL',
           title: '05/06 데이터 · 오프라인 동기화',
-          detail: 'IndexedDB 낙관적 로컬 큐, sql.js 안전한 스냅샷 플러시 및 20분 TTL 기상 캐시.',
+          detail: 'IndexedDB 낙관적 로컬 큐, Cloud SQL PostgreSQL 및 20분 TTL 기상 캐시.',
           normalizedHeight: 0.82,
         },
         {
@@ -3249,7 +3251,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           eyebrow: '03/06 서버',
           metric: 'Express 5 · SQL',
           title: 'Gzip API · 저장소',
-          detail: 'Express 5 Gzip JSON API, sql.js WASM SQLite / Cloud SQL PG 및 IndexedDB 동기화.',
+          detail: 'Express 5 Gzip JSON API, Cloud SQL PostgreSQL 및 IndexedDB 동기화.',
           boundary: 'API/DB',
         },
         {
@@ -3585,8 +3587,8 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       founderRole: '창업자 · 대표',
       teamTitle: '창업팀',
       founderBio:
-        '서울에서 Ainvtry를 시작해 다각도 가상 피팅 앱부터 기기 내 개인정보 보호 처리, Google Cloud 백엔드까지 제품 전체를 직접 설계하고 개발했습니다.',
-      founderStatus: '1인 창업 + α(AI 팀), 법인 설립 준비 중',
+        '서울에서 Ainvtry를 시작해 다각도 가상 피팅 앱부터 기기 내 개인정보 보호 처리, Google Cloud 백엔드까지 제품 전체를 직접 설계하고 AI 팀과 함께 개발했습니다.',
+      founderStatus: '1인 개발 + α(AI 팀), 법인 설립 준비 중',
       aiTeamTitle: 'α · AI 팀',
       aiTeamNote: '사람이 아닌 AI 도우미예요.',
       aiTeam: [
