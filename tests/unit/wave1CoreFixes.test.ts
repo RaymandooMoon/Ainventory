@@ -398,6 +398,222 @@ it('resets unedited analysis fields and colorHex on front photo retake while kee
   assert.equal(noReplace.state.category, 'bottom');
   assert.equal(noReplace.state.colorHex, '#4E5E3A');
 
+  const clone = <T,>(val: T): T => JSON.parse(JSON.stringify(val)) as T;
+  const gdStart = src.indexOf("if (!dirty.has('garmentDetails') && a.garment_details");
+  const gdEnd = src.indexOf("if (!dirty.has('fitNote')", gdStart);
+  const cpStart = src.indexOf("if (!dirty.has('careProfile') && a.care_profile");
+  const cpEnd = src.indexOf('if (a.background_quality?.hasClutterOrBodyPart)', cpStart);
+  assert.ok(gdStart > 0 && gdEnd > gdStart, 'Expected garmentDetails analysis block');
+  assert.ok(cpStart > 0 && cpEnd > cpStart, 'Expected careProfile analysis block');
+  const applyAnalysisComposites = (
+    target: ReturnType<typeof createState>,
+    analysis: Record<string, unknown>
+  ) => {
+    const set = (key: string) => (next: unknown) => {
+      target.state[key] =
+        typeof next === 'function' ? (next as (prev: unknown) => unknown)(target.state[key]) : next;
+    };
+    runInNewContext(`${src.slice(gdStart, gdEnd)}\n${src.slice(cpStart, cpEnd)}`, {
+      dirty: target.dirtyFieldsRef.current,
+      a: analysis,
+      setGarmentDetails: set('garmentDetails'),
+      setCareProfileOverride: set('careProfileOverride'),
+    });
+  };
+
+  const perKey = createState({
+    garmentDetails: {
+      waist_type: 'elastic',
+      belt_compatible: false,
+      rise: 'high',
+      length_profile: 'ankle',
+    },
+    careProfileOverride: {
+      washMethod: 'dry_clean_only',
+      waterTempC: 0,
+      tumbleDry: 'no_tumble_flat',
+      bleach: 'no_bleach',
+      iron: 'low_cloth',
+      colorBleedRisk: 'high',
+      colorGroup: 'dark_vivid',
+      needsLaundryNet: true,
+      source: 'user_edited',
+    },
+  });
+  perKey.dirtyFieldsRef.current.add('careProfile.needsLaundryNet');
+  perKey.dirtyFieldsRef.current.add('garmentDetails.rise');
+  perKey.invalidatePhotoAnalysis({ replaced: true });
+  assert.deepEqual(clone(perKey.state.careProfileOverride), { needsLaundryNet: true });
+  assert.deepEqual(clone(perKey.state.garmentDetails), { rise: 'high' });
+
+  applyAnalysisComposites(perKey, {
+    garment_details: {
+      waist_type: 'zip_fly',
+      belt_compatible: true,
+      rise: 'low',
+      length_profile: 'full',
+    },
+    care_profile: {
+      washMethod: 'machine_normal',
+      waterTempC: 40,
+      tumbleDry: 'allowed',
+      bleach: 'oxygen_only',
+      iron: 'allowed',
+      colorBleedRisk: 'low',
+      colorGroup: 'white_light',
+      needsLaundryNet: false,
+      source: 'care_label_scan',
+    },
+  });
+  assert.deepEqual(clone(perKey.state.careProfileOverride), {
+    needsLaundryNet: true,
+    washMethod: 'machine_normal',
+    waterTempC: 40,
+    tumbleDry: 'allowed',
+    bleach: 'oxygen_only',
+    iron: 'allowed',
+    colorBleedRisk: 'low',
+    colorGroup: 'white_light',
+    source: 'care_label_scan',
+  });
+  assert.deepEqual(clone(perKey.state.garmentDetails), {
+    rise: 'high',
+    waist_type: 'zip_fly',
+    belt_compatible: true,
+    length_profile: 'full',
+  });
+
+  const onlyEditedIncoming = createState({
+    careProfileOverride: { needsLaundryNet: true },
+  });
+  onlyEditedIncoming.dirtyFieldsRef.current.add('careProfile.needsLaundryNet');
+  applyAnalysisComposites(onlyEditedIncoming, {
+    care_profile: { needsLaundryNet: false, source: 'inferred' },
+  });
+  assert.deepEqual(clone(onlyEditedIncoming.state.careProfileOverride), { needsLaundryNet: true });
+
+  const missingEditedKey = createState({
+    garmentDetails: { waist_type: 'elastic' },
+    careProfileOverride: { washMethod: 'hand_wash', source: 'inferred' },
+  });
+  missingEditedKey.dirtyFieldsRef.current.add('careProfile.needsLaundryNet');
+  missingEditedKey.dirtyFieldsRef.current.add('garmentDetails.rise');
+  missingEditedKey.invalidatePhotoAnalysis({ replaced: true });
+  assert.equal(missingEditedKey.state.careProfileOverride, null);
+  assert.deepEqual(clone(missingEditedKey.state.garmentDetails), {});
+
+  const legacyDraft = createState({
+    garmentDetails: { waist_type: 'elastic', belt_compatible: false },
+    careProfileOverride: { washMethod: 'hand_wash', needsLaundryNet: true, source: 'user_edited' },
+  });
+  legacyDraft.dirtyFieldsRef.current.add('careProfile');
+  legacyDraft.dirtyFieldsRef.current.add('garmentDetails');
+  legacyDraft.invalidatePhotoAnalysis({ replaced: true });
+  assert.deepEqual(clone(legacyDraft.state.careProfileOverride), {
+    washMethod: 'hand_wash',
+    needsLaundryNet: true,
+    source: 'user_edited',
+  });
+  assert.deepEqual(clone(legacyDraft.state.garmentDetails), {
+    waist_type: 'elastic',
+    belt_compatible: false,
+  });
+  applyAnalysisComposites(legacyDraft, {
+    garment_details: { waist_type: 'zip_fly', rise: 'low' },
+    care_profile: { washMethod: 'machine_normal', waterTempC: 40 },
+  });
+  assert.deepEqual(clone(legacyDraft.state.careProfileOverride), {
+    washMethod: 'hand_wash',
+    needsLaundryNet: true,
+    source: 'user_edited',
+  });
+  assert.deepEqual(clone(legacyDraft.state.garmentDetails), {
+    waist_type: 'elastic',
+    belt_compatible: false,
+  });
+
+  const sizeAndDetail = createState({
+    garmentDetails: {
+      waist_type: 'elastic',
+      belt_compatible: false,
+      rise: 'high',
+      size_system: 'inch',
+      waist_inch: 32,
+    },
+  });
+  sizeAndDetail.dirtyFieldsRef.current.add('size');
+  sizeAndDetail.dirtyFieldsRef.current.add('garmentDetails.rise');
+  sizeAndDetail.invalidatePhotoAnalysis({ replaced: true });
+  assert.deepEqual(clone(sizeAndDetail.state.garmentDetails), {
+    rise: 'high',
+    size_system: 'inch',
+    waist_inch: 32,
+  });
+  applyAnalysisComposites(sizeAndDetail, {
+    garment_details: {
+      waist_type: 'zip_fly',
+      belt_compatible: true,
+      rise: 'low',
+      size_system: 'kr',
+      waist_inch: 30,
+    },
+  });
+  assert.deepEqual(clone(sizeAndDetail.state.garmentDetails), {
+    rise: 'high',
+    size_system: 'inch',
+    waist_inch: 32,
+    waist_type: 'zip_fly',
+    belt_compatible: true,
+  });
+
+  const detailStart = src.indexOf('const updateDetailField = (key, value) => {');
+  const detailEnd = src.indexOf('const handleSubmit = async (', detailStart);
+  assert.ok(detailStart > 0 && detailEnd > detailStart, 'Expected updateDetailField block');
+  const detailDirty = new Set<string>();
+  let detailState: Record<string, unknown> = {};
+  const { updateDetailField } = runInNewContext(
+    `${src.slice(detailStart, detailEnd)}\n;({ updateDetailField })`,
+    {
+      markDirty: (field: string) => {
+        detailDirty.add(field);
+      },
+      WAIST_TYPE_OPTIONS: [{ key: 'elastic', defaultBelt: false }],
+      analysisStatus: 'ready',
+      setAnalysisNote: () => {},
+      setGarmentDetails: (next: unknown) => {
+        detailState =
+          typeof next === 'function'
+            ? (next as (prev: Record<string, unknown>) => Record<string, unknown>)(detailState)
+            : (next as Record<string, unknown>);
+      },
+      dirtyFieldsRef: { current: detailDirty },
+      setName: () => {},
+      syncGarmentNameWithWaistType: (name: string) => name,
+      lang: 'en',
+    }
+  ) as { updateDetailField: (key: string, value: unknown) => void };
+  updateDetailField('rise', 'mid');
+  assert.deepEqual(Array.from(detailDirty), ['garmentDetails.rise']);
+  updateDetailField('waist_type', 'elastic');
+  assert.deepEqual(Array.from(detailDirty), [
+    'garmentDetails.rise',
+    'garmentDetails.waist_type',
+    'garmentDetails.belt_compatible',
+  ]);
+  assert.deepEqual(clone(detailState), {
+    rise: 'mid',
+    waist_type: 'elastic',
+    belt_compatible: false,
+  });
+
+  assert.doesNotMatch(src, /markDirty\('careProfile'\)/);
+  assert.doesNotMatch(src, /markDirty\('garmentDetails'\)/);
+  assert.match(src, /markDirty\('careProfile\.washMethod'\)/);
+  assert.match(src, /markDirty\('careProfile\.waterTempC'\)/);
+  assert.match(src, /markDirty\('careProfile\.tumbleDry'\)/);
+  assert.match(src, /markDirty\('careProfile\.needsLaundryNet'\)/);
+  assert.match(src, /markDirty\('careProfile\.colorBleedRisk'\)/);
+
   assert.match(
     src,
     /\{category && \(\s*<button\s+type="submit"\s+className="hig-capture-save-btn"\s+data-step0-save-btn="true"/
