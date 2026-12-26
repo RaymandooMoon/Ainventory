@@ -74,9 +74,16 @@ export function vtonQuotaFieldsOfFailure(
     name?: string;
     isTimeout?: boolean;
     isBackendUnavailable?: boolean;
+    data?: unknown;
   } | null;
-  if (e?.isBackendUnavailable) return {};
-  const cutOff = Boolean(e?.isTimeout) || e?.name === 'AbortError' || e?.status === 0;
+  // A gateway answers 502 to 504 in place of the server; the server itself always sends JSON.
+  const gatewayAnswer = Number(e?.status) >= 502 && Number(e?.status) <= 504 && !e?.data;
+  const cutOff =
+    Boolean(e?.isTimeout) ||
+    e?.name === 'AbortError' ||
+    e?.name === 'TypeError' ||
+    gatewayAnswer ||
+    (e?.status === 0 && !e.isBackendUnavailable);
   return cutOff ? { quotaUnknown: true } : {};
 }
 

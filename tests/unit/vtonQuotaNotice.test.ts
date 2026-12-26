@@ -17,7 +17,9 @@ describe('vtonQuotaFieldsOfFailure', () => {
   it('says that nobody knows only when the answer never came', () => {
     const timeout = Object.assign(new Error('timeout'), { isTimeout: true });
     const cut = Object.assign(new Error('aborted'), { name: 'AbortError' });
-    for (const err of [timeout, cut]) {
+    const broken = new TypeError('Failed to fetch');
+    const gateway = Object.assign(new Error('gateway'), { status: 502, isBackendUnavailable: true });
+    for (const err of [timeout, cut, broken, gateway]) {
       const fields = vtonQuotaFieldsOfFailure(err);
       assert.deepEqual(fields, { quotaUnknown: true });
       assert.match(vtonQuotaNotice(fields, 'ko'), /알 수 없어요/);
@@ -25,7 +27,11 @@ describe('vtonQuotaFieldsOfFailure', () => {
     }
     const answered = Object.assign(new Error('failed'), { status: 502, data: { quotaRefunded: true } });
     assert.deepEqual(vtonQuotaFieldsOfFailure(answered), { quotaRefunded: true });
-    assert.deepEqual(vtonQuotaFieldsOfFailure(Object.assign(new Error('x'), { status: 400 })), {});
+    const notSent = { status: 0, isBackendUnavailable: true };
+    const closed = { status: 503, isBackendUnavailable: true, data: { error: 'closed' } };
+    for (const fields of [notSent, closed, { status: 400 }]) {
+      assert.deepEqual(vtonQuotaFieldsOfFailure(Object.assign(new Error('x'), fields)), {});
+    }
   });
 });
 

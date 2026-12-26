@@ -22,7 +22,7 @@ import {
   STARTER_CAPSULE_NOTE_TAG,
   computeOnboardingSummary,
 } from '../src/shared/onboardingStarterCapsule.js';
-import { mountOnboardingRoutes, OWN_STARTER_ROW_SQL } from './onboardingRoutes.js';
+import { mountOnboardingRoutes } from './onboardingRoutes.js';
 import {
   getConsentedUserIdSet,
   mountAiConsentRoutes,
@@ -34,6 +34,7 @@ import {
   ensureUserPersonalAndWishlistClosets,
   getAuthorizedClosetsForUser,
   isWishlistClosetKey,
+  OWN_STARTER_ROW_SQL,
 } from './closetService.js';
 import {
   SITE_DEMO_ROLE_CODE,

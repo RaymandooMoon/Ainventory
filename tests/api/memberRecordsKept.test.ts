@@ -243,6 +243,29 @@ describe('Shared closets, savings and receipts keep what each member did', () =>
     assert.deepEqual(oldMembers.map((m) => Number(m.user_id)), [host.id]);
   });
 
+  it('accepting a merge leaves the clothes of others in the accepting member shared closet', async () => {
+    const host = await addMember('Merge Host C');
+    const guest = await addMember('Merge Guest C');
+    const third = await addMember('Merge Third C');
+    await invite(guest, third, guest.defaultCloset);
+    const own = await addStarterRow(guest.defaultCloset, guest.id, 'own-c');
+    const others = await addStarterRow(guest.defaultCloset, third.id, 'third-c');
+
+    const inv = await api('POST', '/closets/invitations', host.token, {
+      closetKey: host.defaultCloset,
+      mode: 'merge',
+      channel: 'link',
+    });
+    const inviteToken = String(inv.json.inviteUrl).split('/invite/')[1];
+    const preview = await api('GET', `/closets/invitations/${inviteToken}`, guest.token);
+    assert.equal(preview.json.invitation.myPersonalItemCount, 1);
+    const accepted = await api('POST', `/closets/invitations/${inviteToken}/accept`, guest.token, {});
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.json.mergedCount, 1);
+    assert.equal(await closetOf(own), accepted.json.closet.closetKey);
+    assert.equal(await closetOf(others), guest.defaultCloset);
+  });
+
   it('merge still joins a living shared default closet and a dedicated shared closet with one member', async () => {
     const host = await addMember('Living Host');
     const first = await addMember('Living First');

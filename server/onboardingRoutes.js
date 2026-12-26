@@ -20,6 +20,7 @@ import { normalizeHandednessConfig } from './db.js';
 import { getServerGeminiClient } from './geminiClient.js';
 import { AI_CONSENT_REQUIRED_CODE, hasAiProcessingConsent } from './aiProcessingConsent.js';
 import { normalizeBodyShapeKey } from './wardrobeStatsAndGenerator.js';
+import { buildClosetWriteOptions, OWN_STARTER_ROW_SQL, withClosetWrite } from './closetService.js';
 import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 
 const MAX_ONBOARDING_PHOTO_DATA_URL_LEN = 3_800_000;
@@ -279,14 +280,6 @@ async function analyzeOnboardingPhotoWithGemini({ mimeType, base64Data, hintGend
       : response?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
   return extractJsonObject(text);
 }
-
-// Starter items that the member may remove: their own, and rows from before owners were
-// recorded only while nobody else is in the closet. Takes the user id twice.
-export const OWN_STARTER_ROW_SQL = `(owner_user_id = ? OR (owner_user_id IS NULL AND NOT EXISTS (
-  SELECT 1 FROM closet_members cm
-  JOIN closets c ON c.id = cm.closet_id
-  WHERE c.closet_key = garments.closet_owner AND cm.user_id != ?
-)))`;
 
 /**
  * @param {any} router
@@ -784,7 +777,7 @@ export function mountOnboardingRoutes(
       const closetOwner = authz.primaryCloset;
       const body = req.body && typeof req.body === 'object' ? req.body : {};
 
-      const result = await db.transaction(async () => {
+      const result = await withClosetWrite(db, buildClosetWriteOptions(req, closetOwner), async () => {
         const userRow = (await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id)) || {};
         const prevSteps = parseOnboardingStepsJson(userRow.onboarding_steps_json);
         const personalColor = String(
@@ -935,7 +928,7 @@ export function mountOnboardingRoutes(
       }
       const closetOwner = authz.primaryCloset;
 
-      const { removedCount, updatedUser } = await db.transaction(async () => {
+      const { removedCount, updatedUser } = await withClosetWrite(db, buildClosetWriteOptions(req, closetOwner), async () => {
         const info = await db
           .prepare(
             `DELETE FROM garments

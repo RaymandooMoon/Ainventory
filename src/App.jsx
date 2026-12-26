@@ -1533,18 +1533,15 @@ export default function App() {
             if (cancelled || activeUserRef.current?.id !== expectedUserId) return;
             if (isEffectivelyOffline()) return;
             if (!closetAccessGeneration.isSame(expectedGeneration)) return;
-            // 오프라인 대체 응답이나 빈 목록으로는 캐시를 지우지 않습니다.
-            if (
-              !res ||
-              res._fromOfflineCache ||
-              !Array.isArray(res.realClosets) ||
-              res.realClosets.length === 0
-            ) {
-              return;
-            }
+            if (!res || res._fromOfflineCache || !Array.isArray(res.realClosets)) return;
             const currentActiveKey = activeRealClosetKeyRef.current;
             const stillMember = res.realClosets.some((c) => c.closetKey === currentActiveKey);
             const isActiveShared = isSharedClosetOnScreen();
+            // 서버가 빈 목록을 주면 옷장 조회 권한이 꺼진 것입니다. 열린 공유 옷장만 닫고 캐시는 두어요.
+            if (res.realClosets.length === 0) {
+              if (isActiveShared) handleSharedClosetAccessLost(currentActiveKey);
+              return;
+            }
             if (onlyIfLost && (stillMember || !isActiveShared)) return;
             const nextOverview = await purgeLostClosetsFromOverview(
               res,

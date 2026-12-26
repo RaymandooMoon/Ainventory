@@ -141,6 +141,21 @@ export function isOwnedPersonalCloset(user, userClosetAuth, closetKey) {
   return false;
 }
 
+const NOBODY_ELSE_IN_CLOSET_SQL = `NOT EXISTS (
+  SELECT 1 FROM closet_members cm
+  JOIN closets c ON c.id = cm.closet_id
+  WHERE c.closet_key = garments.closet_owner AND cm.user_id != ?
+)`;
+
+/**
+ * Starter items that a member may clear: their own, and rows from before owners were recorded
+ * only while nobody else is in the closet. Takes the user id twice, like MERGE_ROW_SQL.
+ */
+export const OWN_STARTER_ROW_SQL = `(owner_user_id = ? OR (owner_user_id IS NULL AND ${NOBODY_ELSE_IN_CLOSET_SQL}))`;
+
+/** What an invite merge takes along: everything when alone, otherwise only the member's own. */
+const MERGE_ROW_SQL = `(owner_user_id = ? OR ${NOBODY_ELSE_IN_CLOSET_SQL})`;
+
 /**
  * @param {any} req
  * @param {string | null | undefined} closetKey
@@ -1285,8 +1300,8 @@ export async function getInvitationPreviewByToken(db, rawToken, currentUserRow =
 
     if (currentUserRow.default_closet && currentUserRow.default_closet !== 'sample') {
       const myCount = await db
-        .prepare('SELECT COUNT(*) AS cnt FROM garments WHERE closet_owner = ?')
-        .get(currentUserRow.default_closet);
+        .prepare(`SELECT COUNT(*) AS cnt FROM garments WHERE closet_owner = ? AND ${MERGE_ROW_SQL}`)
+        .get(currentUserRow.default_closet, uid, uid);
       myPersonalItemCount = Number(myCount?.cnt || 0);
     }
   }
@@ -1382,14 +1397,17 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
     txResult = await db.transaction(async (tx) => {
       const conn = tx || db;
       // Canonical lock order: closets -> closet_invitations -> closet_members -> garments.
+      // A merge also takes clothes out of the acceptor's own closet, so both closets are locked.
       const closetLockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
-      const lockedCloset = await conn
+      const lockedClosets = await conn
         .prepare(
           `SELECT id, closet_key, closet_type, name
            FROM closets
-           WHERE id = ?${closetLockClause}`
+           WHERE id = ? OR (? = 'merge' AND closet_key = ?)
+           ORDER BY id${closetLockClause}`
         )
-        .get(inv.closet_id);
+        .all(inv.closet_id, inv.mode, acceptorPersonalKey);
+      const lockedCloset = lockedClosets.find((c) => Number(c.id) === Number(inv.closet_id));
       if (!lockedCloset) {
         return { notFound: true };
       }
@@ -1534,7 +1552,8 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
           mergedInviterCount = Number(moveInviter.changes || 0);
         }
 
-        // Move acceptor's personal real garments into the shared closet (never touch wishlist_u*)
+        // Move acceptor's personal real garments into the shared closet (never touch wishlist_u*).
+        // Clothes of others who share that closet stay where their owners put them.
         if (
           acceptorPersonalKey &&
           acceptorPersonalKey !== 'sample' &&
@@ -1542,8 +1561,8 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
           acceptorPersonalKey !== finalClosetKey
         ) {
           const acceptorGarmentRows = await conn
-            .prepare('SELECT id FROM garments WHERE closet_owner = ?')
-            .all(acceptorPersonalKey);
+            .prepare(`SELECT id FROM garments WHERE closet_owner = ? AND ${MERGE_ROW_SQL}`)
+            .all(acceptorPersonalKey, acceptorId, acceptorId);
           for (const r of acceptorGarmentRows) movedGarmentIds.push(Number(r.id));
           const moveAcceptor = await conn
             .prepare(
@@ -1551,9 +1570,9 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
                SET owner_user_id = COALESCE(owner_user_id, ?),
                    source_closet_key = COALESCE(source_closet_key, closet_owner),
                    closet_owner = ?
-               WHERE closet_owner = ?`
+               WHERE closet_owner = ? AND ${MERGE_ROW_SQL}`
             )
-            .run(acceptorId, finalClosetKey, acceptorPersonalKey);
+            .run(acceptorId, finalClosetKey, acceptorPersonalKey, acceptorId, acceptorId);
           mergedAcceptorCount = Number(moveAcceptor.changes || 0);
         }
 

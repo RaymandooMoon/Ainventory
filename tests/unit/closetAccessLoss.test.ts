@@ -813,6 +813,8 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
     };
     assert.deepEqual(await onScreen('shared_bg', ['personal_a']), { lost: ['shared_bg'], listsSet: 0 });
     assert.deepEqual(await onScreen('shared_bg', ['personal_a', 'shared_bg']), { lost: [], listsSet: 0 });
+    // An empty list from the server means that reading closets was switched off for this account.
+    assert.deepEqual(await onScreen('shared_bg', []), { lost: ['shared_bg'], listsSet: 0 });
     assert.match(appSrc, /if \(isSharedClosetOnScreen\(\)\) checkClosetAccess\(\{ onlyIfLost: true \}\);\s*\}, 60_000\);/);
   });
 
