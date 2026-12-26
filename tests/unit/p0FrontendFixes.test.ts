@@ -255,21 +255,21 @@ describe('P0 Frontend Stability, Privacy, PWA, CORS & Spec Hygiene', () => {
     assert.equal(evilRes.headers.get('access-control-allow-origin'), null);
   });
 
-  it('ships valid monochrome 192/512/180 PNG PWA icons, manifest entries, apple-touch-icon, safe SW registration, and /app offline shell caching', async () => {
+  it('ships valid 192/512/180 PNG PWA icons with a maskable pair, manifest entries, apple-touch-icon, safe SW registration, and /app offline shell caching', async () => {
     assert.deepEqual(
       {
-        pub192: readPngDimensions('public/icons/icon-192.png'),
-        pub512: readPngDimensions('public/icons/icon-512.png'),
-        site192: readPngDimensions('site/public/icons/icon-192.png'),
-        site512: readPngDimensions('site/public/icons/icon-512.png'),
-        apple180: readPngDimensions('site/public/icons/apple-touch-icon-180.png'),
+        pub192: readPngDimensions('public/icons/iv-192.png'),
+        pub512: readPngDimensions('public/icons/iv-512.png'),
+        site192: readPngDimensions('site/public/icons/iv-192.png'),
+        site512: readPngDimensions('site/public/icons/iv-512.png'),
+        apple180: readPngDimensions('site/public/icons/iv-180.png'),
       },
       {
-        pub192: { width: 192, height: 192, bytes: fs.statSync(path.join(REPO_ROOT, 'public/icons/icon-192.png')).size },
-        pub512: { width: 512, height: 512, bytes: fs.statSync(path.join(REPO_ROOT, 'public/icons/icon-512.png')).size },
-        site192: { width: 192, height: 192, bytes: fs.statSync(path.join(REPO_ROOT, 'site/public/icons/icon-192.png')).size },
-        site512: { width: 512, height: 512, bytes: fs.statSync(path.join(REPO_ROOT, 'site/public/icons/icon-512.png')).size },
-        apple180: { width: 180, height: 180, bytes: fs.statSync(path.join(REPO_ROOT, 'site/public/icons/apple-touch-icon-180.png')).size },
+        pub192: { width: 192, height: 192, bytes: fs.statSync(path.join(REPO_ROOT, 'public/icons/iv-192.png')).size },
+        pub512: { width: 512, height: 512, bytes: fs.statSync(path.join(REPO_ROOT, 'public/icons/iv-512.png')).size },
+        site192: { width: 192, height: 192, bytes: fs.statSync(path.join(REPO_ROOT, 'site/public/icons/iv-192.png')).size },
+        site512: { width: 512, height: 512, bytes: fs.statSync(path.join(REPO_ROOT, 'site/public/icons/iv-512.png')).size },
+        apple180: { width: 180, height: 180, bytes: fs.statSync(path.join(REPO_ROOT, 'site/public/icons/iv-180.png')).size },
       }
     );
 
@@ -277,18 +277,37 @@ describe('P0 Frontend Stability, Privacy, PWA, CORS & Spec Hygiene', () => {
       icons: Array<{ src: string; sizes: string; type: string; purpose?: string }>;
     };
     assert.ok(
-      manifest.icons.some((i) => i.src === '/icons/icon-192.png' && i.sizes === '192x192' && i.type === 'image/png'),
+      manifest.icons.some((i) => i.src === '/icons/iv-192.png' && i.sizes === '192x192' && i.type === 'image/png'),
       'Manifest must declare 192x192 PNG icon'
     );
     assert.ok(
-      manifest.icons.some((i) => i.src === '/icons/icon-512.png' && i.sizes === '512x512' && i.type === 'image/png'),
+      manifest.icons.some((i) => i.src === '/icons/iv-512.png' && i.sizes === '512x512' && i.type === 'image/png'),
       'Manifest must declare 512x512 PNG icon'
     );
+
+    // Every icon that a manifest or a page names is a file, and a round crop cuts nothing off the maskable ones.
+    for (const [file, folder] of [
+      ['public/manifest.webmanifest', 'public'],
+      ['site/public/app-manifest.webmanifest', 'site/public'],
+    ]) {
+      const icons = (JSON.parse(readText(file)) as { icons: Array<{ src: string; purpose: string }> }).icons;
+      assert.deepEqual(icons.map((i) => i.purpose).sort(), ['any', 'any', 'maskable', 'maskable'], file);
+      for (const icon of icons) {
+        assert.equal(icon.src.includes('maskable'), icon.purpose === 'maskable', icon.src);
+        assert.ok(fs.existsSync(path.join(REPO_ROOT, folder, icon.src.replace(/^\.?\//, ''))), icon.src);
+      }
+    }
+    for (const page of ['site/index.html', 'site/app/index.html', 'site/public/overview/index.html', 'site/public/privacy/index.html', 'site/public/ceo/index.html', 'site/public/ir/index.html']) {
+      const html = readText(page);
+      assert.match(html, /\/icons\/tab-v\.svg/, page);
+      assert.doesNotMatch(html, /["']\/icon\.svg|invtry-logo-dark\.png/, page);
+    }
+    assert.match(readText('site/public/icons/tab-v.svg'), /prefers-color-scheme:dark/);
 
     const appHtml = readText('site/app/index.html');
     assert.match(
       appHtml,
-      /<link\s+rel="apple-touch-icon"[^>]*href="\/icons\/apple-touch-icon-180\.png"/
+      /<link\s+rel="apple-touch-icon"[^>]*href="\/icons\/iv-180\.png"/
     );
 
     const mainSrc = readText('src/app/main.tsx');

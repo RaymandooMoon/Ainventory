@@ -36,6 +36,7 @@ import {
   type MarbleClothAnchorOut,
 } from './marbleClothAnchor.ts';
 import { RING_SPEED, simulatedWaveSpeed, type WaveSpeed } from './logoWaveLink.ts';
+import { MARBLE_HOLLOW_LIGHT_GLSL } from './marbleClothLight.ts';
 
 export {
   DEFAULT_LOGIN_THREE_VARIANT,
@@ -546,6 +547,7 @@ const SILK_CLOTH_FRAG = /* glsl */ `
     return (2.0 + invR) * pow(sin2h, invR * 0.5) / 6.2831853;
   }
 
+${MARBLE_HOLLOW_LIGHT_GLSL}
   // Fast C-infinity Gaussian segment-distance wake behind the rolling marble
   // Avoids expensive per-iteration erfApprox unrolling on Windows ANGLE/D3D11 FXC compilers
   void evalMarbleWake(vec2 suv, vec2 aspectScale, out float coreH, out float haloH, out vec2 grad) {
@@ -773,24 +775,22 @@ const SILK_CLOTH_FRAG = /* glsl */ `
     float sheen1 = charlieSheen(0.36, ndh1) * (0.14 + 0.42 * ndl1) * pow(fresnelRimBase, 1.55);
     float sheen2 = charlieSheen(0.42, ndh2) * (0.10 + 0.30 * ndl2) * pow(fresnelRimBase, 1.65);
 
-    // Sculptural concave bowl dipole: dark shadowed upper-left inner wall vs luminous lower-right inner bowl catchlight
+    // 오목한 자리의 빛과 그늘이에요. 구슬을 사이에 두고 마주 보는 두 점이 같은 세기라서 밝은 자리가 구슬 둘레에 놓여요.
     float pitRimCatch = 0.0;
     float pitShadowWall = 0.0;
     if (uMarbleOpacity > 0.01) {
       vec2 lightDir2D = normalize(L1.xy);
       vec2 mDir = mDelta / mDist;
-      float rimFacingLight = clamp(dot(mDir, -lightDir2D), 0.0, 1.0);
-      float wallAwayFromLight = clamp(dot(mDir, lightDir2D), 0.0, 1.0);
+      float alongLight = dot(mDir, lightDir2D);
       float pitRimT = (mDist - uMarbleRadius * 1.92) / max(0.026, uMarbleRadius * 1.38);
       float pitRimRing = exp(-(pitRimT * pitRimT)) * mPress;
-      // 어두운 화면에서는 빛 받는 쪽만 보여서 오목한 자리가 구슬 옆으로 밀려 보였어요.
-      // 고리를 한 바퀴 희미하게 이어서 구슬을 둘러싼 것으로 보이게 해요. 밝은 화면은 아래 그늘을 같은 식으로 이어요.
-      float rimLit = mix(0.5 * uThemeDark, 1.0, pow(max(0.0001, rimFacingLight), 1.25));
-      pitRimCatch = pitRimRing * rimLit * (0.58 + 0.42 * wrapDiff1);
+      // 빛 반대쪽에만 빛을 넣으면 밝은 자리가 구슬 오른쪽 아래로 밀려 보여요 (marbleClothLight.ts).
+      // 천의 기울기(wrapDiff1)도 곱하지 않아요. 한쪽만 밝아지는 까닭이었어요.
+      pitRimCatch = pitRimRing * marbleRimLight(alongLight, uThemeDark);
       float pitWallT = (mDist - uMarbleRadius * 1.68) / max(0.028, uMarbleRadius * 1.48);
       pitShadowWall =
         exp(-(pitWallT * pitWallT)) *
-        mix(0.5 * (1.0 - uThemeDark), 1.0, pow(max(0.0001, wallAwayFromLight), 1.2)) *
+        marbleWallShade(alongLight, uThemeDark) *
         mPress;
     }
 
@@ -912,23 +912,19 @@ const SILK_CLOTH_FRAG = /* glsl */ `
       float wideBowlAO = exp(-mDist2 / (mR2 * 11.5)) * min(1.5, mPress);
       col *= 1.0 - wideBowlAO * mix(0.20, 0.28, uThemeDark);
 
-      // 2. Sculptural shadowed upper-left inner crater slope facing away from key light
+      // 2. Shaded inner crater slope, the same on opposite sides of the marble
       col *= 1.0 - clamp(pitShadowWall, 0.0, 1.4) * mix(0.17, 0.26, uThemeDark);
 
-      // 3. Deep under-marble cradle shadow slightly offset away from upper-left key light
-      vec2 shadowOffset = vec2(0.0075, -0.0095);
-      float dShadow = length(mDelta - shadowOffset);
-      float shadowMask = exp(-(dShadow * dShadow) / (mR2 * 1.48)) * min(1.5, mPress);
+      // 3. Deep under-marble cradle shadow, straight under the marble
+      float shadowMask = exp(-mDist2 / (mR2 * 1.48)) * min(1.5, mPress);
       col *= 1.0 - shadowMask * mix(0.48, 0.64, uThemeDark);
 
       // 4. Tight deeply-compressed contact crease directly hugging the marble's sunken base
       float contactCrease = exp(-mDist2 / (mR2 * 0.84)) * min(1.5, mPress);
       col *= 1.0 - contactCrease * mix(0.30, 0.42, uThemeDark);
 
-      // 5. Focused glass lens caustic glow projected down-right onto the curved lower inner wall of the silk pocket
-      vec2 causticOffset = vec2(0.015, -0.017);
-      float dCaustic = length(mDelta - causticOffset);
-      float causticCore = exp(-(dCaustic * dCaustic) / (mR2 * 0.78)) * uMarbleOpacity;
+      // 5. Focused glass lens caustic glow in the silk pocket, straight under the marble (it used to sit down-right)
+      float causticCore = exp(-mDist2 / (mR2 * 0.78)) * uMarbleOpacity;
       vec3 luxCaustic = mix(vec3(1.0, 0.95, 0.84), vec3(0.96, 0.82, 0.58), uThemeDark);
       vec3 aurCaustic = mix(vec3(0.68, 0.88, 1.0), vec3(0.66, 0.88, 1.0), uThemeDark);
       aurCaustic = mix(aurCaustic, vec3(0.96, 0.66, 0.90), smoothstep(-0.02, 0.03, mDelta.x - mDelta.y));

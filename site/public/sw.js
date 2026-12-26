@@ -382,8 +382,8 @@ self.addEventListener('push', (event) => {
         // userVisibleOnly 환경에서는 내용 없는 중립 알림만 표시해 이전 회원 정보 노출을 막습니다.
         return self.registration.showNotification('iNVTRY', {
           body: '새 알림이 있어요. 로그인해서 확인해 주세요.',
-          icon: '/icons/icon-192.png',
-          badge: '/icons/icon-192.png',
+          icon: '/icons/iv-192.png',
+          badge: '/icons/badge-v-96.png',
           tag: 'ainventory-push-signed-out',
           data: { url: '/app/login' },
         });
@@ -408,8 +408,8 @@ self.addEventListener('push', (event) => {
       }
       return self.registration.showNotification(payload.title, {
         body: payload.body,
-        icon: '/icons/icon-192.png',
-        badge: '/icons/icon-192.png',
+        icon: '/icons/iv-192.png',
+        badge: '/icons/badge-v-96.png',
         tag: payload.tag || 'ainventory-push',
         data: { url: payload.url || '/app' },
       });
