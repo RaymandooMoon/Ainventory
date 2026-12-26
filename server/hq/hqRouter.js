@@ -4,10 +4,10 @@
  * table is created, so production is untouched until the flag flips.
  */
 import express from 'express';
-import { hqSessionCookieName, isHqEnabled } from './hqConfig.js';
+import { HQ_FRESH_SIGNIN_MS, hqSessionCookieName, isHqEnabled } from './hqConfig.js';
 import { listHqAudit } from './hqAuditLog.js';
 import { listHqWorkLog } from './hqAgentStatus.js';
-import { deleteHqAccount, exportHqAccount } from './hqAccountService.js';
+import { deleteHqAccount, exportHqAccount, summarizeHqAccount } from './hqAccountService.js';
 import { registerHqAuthRoutes } from './hqAuthRoutes.js';
 import {
   asyncRoute,
@@ -16,6 +16,7 @@ import {
   loadWorkspace,
   rateLimitHqByIp,
   rateLimitHqWrites,
+  readCookie,
   requireCsrfHeader,
   requireHqUser,
 } from './hqHttp.js';
@@ -23,6 +24,7 @@ import { registerHqConnectRoutes } from './hqConnectRoutes.js';
 import { registerHqMaintenanceRoutes } from './hqMaintenance.js';
 import { createHqMcpHandler } from './hqMcp.js';
 import { createHqRealtimePublisher, registerHqRealtimeRoutes } from './hqRealtime.js';
+import { isHqSessionFresh } from './hqUserStore.js';
 import {
   createAgent,
   createWorkspace,
@@ -74,17 +76,26 @@ function registerWorkspaceRoutes(router, { db, publish }) {
 }
 
 function registerAccountRoutes(router, { db, env, publish }) {
+  const signedInJustNow = (req) => isHqSessionFresh(db, readCookie(req, hqSessionCookieName(env)), HQ_FRESH_SIGNIN_MS);
+  router.get('/account/summary', asyncRoute(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ ok: true, user: req.hqUser, counts: await summarizeHqAccount(db, req.hqUser.id), freshSignIn: await signedInJustNow(req) });
+  }));
   router.get('/account/export', asyncRoute(async (req, res) => {
     const data = await exportHqAccount(db, req.hqUser.id);
+    res.set('Cache-Control', 'no-store');
     res.set('Content-Disposition', 'attachment; filename="hq-account-export.json"');
     res.json(data);
   }));
+  // Always the account of this session: the request names nobody. The typed word and a new sign-in are both checked here.
   router.delete('/account', asyncRoute(async (req, res) => {
+    if (req.body?.confirm !== 'DELETE') return res.status(400).json({ ok: false, error: 'HQ_CONFIRM_REQUIRED' });
+    if (!(await signedInJustNow(req))) return res.status(403).json({ ok: false, error: 'HQ_FRESH_SIGNIN_REQUIRED' });
     const { deletedWorkspaces, revokedWorkspaceIds } = await deleteHqAccount(db, req.hqUser.id, env);
     // Close the user's live sockets in every workspace they could see.
     for (const workspaceId of revokedWorkspaceIds) void publish.revokeUser(workspaceId, req.hqUser.id);
     res.clearCookie(hqSessionCookieName(env), cookieOptions(env));
-    res.json({ ok: true, deletedWorkspaces });
+    return res.json({ ok: true, deletedWorkspaces });
   }));
 }
 

@@ -300,7 +300,7 @@ test('[UPM-HQ-02] work log is exported, deleted with the account, and kept 90 da
       .filter((id) => id.startsWith('wrk_closed_') || id.startsWith('wrk_open_'));
     assert.deepEqual(keptIds, ['wrk_closed_89', 'wrk_open_89']);
 
-    assert.equal((await call('DELETE', '/account')).status, 200);
+    assert.equal((await call('DELETE', '/account', { confirm: 'DELETE' })).status, 200);
     const afterDelete = await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_agent_work_log WHERE workspace_id = ?').get(wsId);
     assert.equal(Number(afterDelete.n), 0);
   } finally {

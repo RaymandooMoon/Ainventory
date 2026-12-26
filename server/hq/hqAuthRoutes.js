@@ -20,11 +20,12 @@ import { appendHqAudit } from './hqAuditLog.js';
 import { asyncRoute, cookieOptions, hqClientIpKey, readCookie, resolveHqClientIp } from './hqHttp.js';
 import { buildHqAuthorizationUrl, createHqOAuthStart, exchangeHqOAuthProfile, resolveHqOAuthClient } from './hqOAuthProviders.js';
 import { resolveHqRealtimeConfig } from './hqRealtime.js';
-import { HQ_PROVIDERS, createHqSession, hqSessionTag, hqUserExists, refreshHqUser, revokeHqSession, upsertHqUser } from './hqUserStore.js';
+import { HQ_PROVIDERS, createHqSession, findHqUserId, hqSessionTag, hqUserExists, refreshHqUser, resolveHqSession, revokeHqSession, upsertHqUser } from './hqUserStore.js';
 import { ensureDefaultWorkspace, listWorkspacesForUser } from './hqWorkspaceService.js';
 
 const STATE_TTL_MS = 10 * 60 * 1000;
 const LOGIN_DONE_PATH = '/hq/';
+const DELETE_SCREEN_PATH = '/hq/?view=account&do=delete';
 
 function definedOnly(obj) {
   return Object.fromEntries(Object.entries(obj || {}).filter(([, v]) => v !== undefined));
@@ -126,8 +127,8 @@ function confirmAgeHandler(env) {
   };
 }
 
-function startHandler(env) {
-  return (req, res) => {
+function startHandler(db, env) {
+  return asyncRoute(async (req, res) => {
     const provider = String(req.params.provider);
     const client = resolveHqOAuthClient(provider, env);
     const secret = stateSecret(env);
@@ -135,12 +136,14 @@ function startHandler(env) {
     const answered = readAgeCookie(req, env);
     const age14 = answered?.confirmed === true && answered.provider === provider;
     res.clearCookie(HQ_AGE_COOKIE, cookieOptions(env));
+    // Signing in again before a deletion is tied to the account that asked; nobody signed in means an ordinary sign-in.
+    const deletes = req.query.next === 'delete' ? (await resolveHqSession(db, readCookie(req, hqSessionCookieName(env))))?.id : undefined;
     const start = createHqOAuthStart();
     const redirectUri = redirectUriFor(req, env, provider);
-    const cookie = signOAuthStateCookie({ provider, state: start.state, nonce: start.nonce, codeVerifier: start.codeVerifier, age14, exp: Date.now() + STATE_TTL_MS }, secret);
+    const cookie = signOAuthStateCookie({ provider, state: start.state, nonce: start.nonce, codeVerifier: start.codeVerifier, age14, deletes, exp: Date.now() + STATE_TTL_MS }, secret);
     res.cookie(HQ_OAUTH_STATE_COOKIE, cookie, cookieOptions(env, STATE_TTL_MS));
     return res.redirect(302, buildHqAuthorizationUrl(provider, { clientId: client.clientId, redirectUri, ...start }));
-  };
+  });
 }
 
 function callbackHandler(db, env, deps) {
@@ -150,7 +153,7 @@ function callbackHandler(db, env, deps) {
     const saved = verifyOAuthStateCookie(readCookie(req, HQ_OAUTH_STATE_COOKIE), stateSecret(env));
     res.clearCookie(HQ_OAUTH_STATE_COOKIE, cookieOptions(env));
     if (String(req.query.error || '') === 'access_denied') {
-      return res.redirect(302, `${LOGIN_DONE_PATH}?auth_error=cancelled`);
+      return res.redirect(302, saved?.deletes ? `${DELETE_SCREEN_PATH}&auth_error=cancelled` : `${LOGIN_DONE_PATH}?auth_error=cancelled`);
     }
     const code = String(req.query.code || '');
     if (!client || !saved || saved.provider !== provider || saved.state !== String(req.query.state || '') || !code) {
@@ -164,6 +167,10 @@ function callbackHandler(db, env, deps) {
     } catch {
       return res.redirect(302, `${LOGIN_DONE_PATH}?auth_error=failed`);
     }
+    // Another identity picked on the way to a deletion neither signs in nor signs up.
+    if (saved.deletes && (await findHqUserId(db, profile.provider, profile.subject)) !== saved.deletes) {
+      return res.redirect(302, `${DELETE_SCREEN_PATH}&auth_error=other_account`);
+    }
     const gate = await checkSignup(db, env, profile);
     if (gate.decision !== 'allow') return res.redirect(302, `${LOGIN_DONE_PATH}?signup=${gate.decision}`);
     // A new member answers the age question once; until then no account or workspace is made.
@@ -173,7 +180,7 @@ function callbackHandler(db, env, deps) {
     const login = await completeLogin(db, env, res, profile, { risk: gate.risk, ageConfirmed, requireAge });
     // The account was deleted between the check and the sign-in, so this is a new sign-up after all.
     if (!login) return askAge(res, env, provider);
-    return res.redirect(302, LOGIN_DONE_PATH);
+    return res.redirect(302, saved.deletes ? DELETE_SCREEN_PATH : LOGIN_DONE_PATH);
   });
 }
 
@@ -201,7 +208,7 @@ export function registerHqAuthRoutes(router, { db, env, fetchImpl, verifyIdToken
   const providerGuard = (req, res, next) =>
     HQ_PROVIDERS.includes(String(req.params.provider)) ? next() : res.status(404).json({ ok: false, error: 'HQ_NOT_FOUND' });
   router.use('/auth', rateLimitAuth(db, env));
-  router.get('/auth/:provider/start', providerGuard, startHandler(env));
+  router.get('/auth/:provider/start', providerGuard, startHandler(db, env));
   router.get('/auth/:provider/callback', providerGuard, callbackHandler(db, env, { fetchImpl, verifyIdToken }));
   router.post('/auth/age', confirmAgeHandler(env));
   router.post('/auth/mock', mockLoginHandler(db, env));

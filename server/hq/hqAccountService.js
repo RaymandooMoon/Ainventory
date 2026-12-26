@@ -28,7 +28,10 @@ async function ownedWorkspaceIds(db, userId) {
   return rows.map((r) => String(r.id)).sort();
 }
 
-async function exportWorkspace(db, workspaceId) {
+/** Other people in a workspace are not the exporting member's data: their ids become one neutral word. */
+const maskOthers = (value, userId) => (String(value ?? '').startsWith('usr_') && String(value) !== userId ? 'other-member' : value);
+
+async function exportWorkspace(db, workspaceId, userId) {
   const [workspace, agents, entitlements, usage, audit] = await Promise.all([
     db.prepare('SELECT id, name, template_id, plan, region, created_at FROM hq_workspaces WHERE id = ?').get(workspaceId),
     db.prepare('SELECT id, display_name, tool_kind, appearance_json, appearance_reason, created_at FROM hq_agents WHERE workspace_id = ?').all(workspaceId),
@@ -56,7 +59,31 @@ async function exportWorkspace(db, workspaceId) {
       .all(workspaceId),
     db.prepare('SELECT user_id, role, created_at FROM hq_members WHERE workspace_id = ?').all(workspaceId),
   ]);
-  return { workspace, agents, agentStatus, agentCharacters, agentProgress, agentWorkLog, approvals, members, entitlements, usage, audit, connectors };
+  return {
+    workspace, agents, agentStatus, agentCharacters, agentProgress, agentWorkLog, approvals, entitlements, usage, connectors,
+    members: members.map((m) => ({ ...m, user_id: maskOthers(m.user_id, userId) })),
+    audit: audit.map((a) => ({ ...a, actor: maskOthers(a.actor, userId) })),
+  };
+}
+
+const countRows = async (db, table, ids, extra = '') => {
+  if (!ids.length) return 0;
+  const row = await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE workspace_id IN (${ids.map(() => '?').join(', ')})${extra}`).get(...ids);
+  return Number(row?.n || 0);
+};
+
+/** What the account screen shows before a deletion: counted from the same workspaces deleteHqAccount removes. */
+export async function summarizeHqAccount(db, userId) {
+  await ensureHqSchema(db);
+  const ids = await ownedWorkspaceIds(db, userId);
+  const [agents, workLog, keys, connectors, memberships] = await Promise.all([
+    countRows(db, 'hq_agents', ids),
+    countRows(db, 'hq_agent_work_log', ids),
+    countRows(db, 'hq_agent_tokens', ids),
+    countRows(db, 'hq_connector_credentials', ids),
+    db.prepare('SELECT COUNT(*) AS n FROM hq_members m JOIN hq_workspaces w ON w.id = m.workspace_id WHERE m.user_id = ? AND w.owner_user_id <> ?').get(userId, userId),
+  ]);
+  return { workspaces: ids.length, agents, workLog, keys, connectors, otherWorkspaces: Number(memberships?.n || 0) };
 }
 
 export async function exportHqAccount(db, userId, now = new Date()) {
@@ -66,7 +93,7 @@ export async function exportHqAccount(db, userId, now = new Date()) {
   const ids = await ownedWorkspaceIds(db, userId);
   const workspaces = [];
   for (const id of ids) {
-    workspaces.push(await exportWorkspace(db, id));
+    workspaces.push(await exportWorkspace(db, id, userId));
   }
   return { format: 'hq-account-export/v1', exportedAt: now.toISOString(), user: { ...toPublicUser(user), ageConfirmedAt: user.age_confirmed_at ?? null }, workspaces };
 }
@@ -98,6 +125,8 @@ export async function deleteHqAccount(db, userId, env = process.env) {
     await tx.prepare('DELETE FROM hq_users WHERE id = ?').run(userId);
     return { ids: ownedIds, revokedWorkspaceIds: memberIds };
   });
+  // The per-member write counter carries the account id, so it goes too (the table exists once a request was counted).
+  await db.prepare('DELETE FROM rate_limit_buckets WHERE bucket_key = ?').run(`hq:write:${userId}`).catch(() => undefined);
   const salt = String(env.HQ_AUDIT_HASH_SALT || 'hq-audit');
   const userHash = crypto.createHash('sha256').update(`${salt}:${userId}`).digest('hex').slice(0, 16);
   await appendHqAudit(db, { actor: 'system', action: 'account.deleted', meta: { userHash, workspaces: ids.length } });

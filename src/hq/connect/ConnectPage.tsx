@@ -412,7 +412,8 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
           onClose={() => setInitialCastingSlots(null)}
         />
       ) : null}
-      <nav className="hq-connect-legal" aria-label={`${t.privacy} · ${t.terms}`}>
+      <nav className="hq-connect-legal" aria-label={state?.kind === 'ready' ? `${t.account} · ${t.privacy} · ${t.terms}` : `${t.privacy} · ${t.terms}`}>
+        {state?.kind === 'ready' ? <a href={`/hq/?view=account&lang=${lang}`} data-testid="hq-connect-account">{t.account}</a> : null}
         <a href={`/hq/?view=privacy&lang=${lang}`} data-testid="hq-connect-privacy">{t.privacy}</a>
         <a href={`/hq/?view=terms&lang=${lang}`}>{t.terms}</a>
       </nav>

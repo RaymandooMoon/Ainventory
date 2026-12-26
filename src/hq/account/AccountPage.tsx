@@ -1,0 +1,173 @@
+/** Account screen: download my data, and delete the account on a screen of its own (terms section 8, policy section 5). */
+import { useCallback, useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import type { HqLang } from '../hqCopy.ts';
+import { ACCOUNT_COPY, isDeleteWord } from './accountCopy.ts';
+import type { AccountCopy } from './accountCopy.ts';
+import { ACCOUNT_EXPORT_URL, deleteHqAccount, loadHqAccount, signInAgainUrl } from './hqAccountApi.ts';
+import type { HqAccountState } from './hqAccountApi.ts';
+import '../connect/connect.css';
+import './account.css';
+
+type ReadyAccount = Extract<HqAccountState, { kind: 'ready' }>;
+
+function Who({ account, t }: { account: ReadyAccount; t: AccountCopy }) {
+  const label = account.email ?? account.name ?? '';
+  return (
+    <div className="hq-account-who" data-testid="hq-account-who">
+      <span className="hq-connect-avatar" aria-hidden="true">{label.slice(0, 1).toUpperCase()}</span>
+      <div>
+        <strong>{label}</strong>
+        <small>{t.signedInWith}: {account.provider === 'github' ? 'GitHub' : 'Google'}</small>
+      </div>
+    </div>
+  );
+}
+
+function AccountList({ lang, t }: { lang: HqLang; t: AccountCopy }) {
+  return (
+    <nav className="hq-account-rows" aria-label={t.title}>
+      <a className="hq-account-row" href={ACCOUNT_EXPORT_URL} download="hq-account-export.json" data-testid="hq-account-download">
+        <strong>{t.download}</strong>
+        <small>{t.downloadNote}</small>
+      </a>
+      <a className="hq-account-row" href={`/hq/?view=account&do=delete&lang=${lang}`} data-testid="hq-account-delete-row">
+        <strong>{t.deleteRow}</strong>
+        <small>{t.deleteRowNote}</small>
+      </a>
+    </nav>
+  );
+}
+
+function DeleteScreen({ account, lang, t, notice, onDeleted, onStale }: {
+  account: ReadyAccount;
+  lang: HqLang;
+  t: AccountCopy;
+  notice: string | null;
+  onDeleted: () => void;
+  onStale: () => void;
+}) {
+  const [typed, setTyped] = useState('');
+  const [phase, setPhase] = useState<'idle' | 'deleting' | 'failed'>('idle');
+  const { counts } = account;
+  const ready = isDeleteWord(typed, lang) && phase !== 'deleting';
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!ready) return;
+    setPhase('deleting');
+    const outcome = await deleteHqAccount();
+    if (outcome === 'deleted') return onDeleted();
+    setPhase(outcome === 'failed' ? 'failed' : 'idle');
+    // A timed-out answer may still have deleted the account: read the state again instead of guessing.
+    onStale();
+  };
+
+  return (
+    <>
+      <section className="hq-quest hq-account-card">
+        <h2>{t.goes}</h2>
+        <dl className="hq-account-counts" data-testid="hq-account-counts">
+          {([['workspaces', t.office], ['agents', t.ai], ['workLog', t.work]] as const).map(([key, label]) => (
+            <div key={key}><dt>{label}</dt><dd>{counts[key].toLocaleString(lang)}</dd></div>
+          ))}
+        </dl>
+        <p>{t.goesNote}</p>
+      </section>
+      <section className="hq-quest hq-account-card">
+        <h2>{t.stays}</h2>
+        <ul>
+          {counts.otherWorkspaces > 0 ? <li>{t.staysOther}</li> : null}
+          <li>{t.staysRecord}</li>
+          <li>{t.staysIp}</li>
+        </ul>
+      </section>
+      <a className="hq-connect-btn" href={ACCOUNT_EXPORT_URL} download="hq-account-export.json" data-testid="hq-account-download-first">{t.downloadFirst}</a>
+      <div className="hq-account-confirm">
+        {notice ? <p role="status">{notice}</p> : null}
+        {account.freshSignIn ? (
+          <form onSubmit={(event) => void submit(event)}>
+            <label htmlFor="hq-account-word">{t.typeLabel}</label>
+            <input id="hq-account-word" type="text" value={typed} autoComplete="off" autoCapitalize="off" spellCheck={false} onChange={(event) => setTyped(event.target.value)} data-testid="hq-account-word" />
+            <button type="submit" className="hq-connect-btn hq-account-danger" disabled={!ready} data-testid="hq-account-delete">
+              {phase === 'deleting' ? t.deleting : t.deleteButton}
+            </button>
+            {phase === 'failed' ? <p role="alert">{t.failed}</p> : null}
+          </form>
+        ) : (
+          <>
+            <p>{t.signInAgain}</p>
+            <a className="hq-connect-btn is-ghost" href={signInAgainUrl(account.provider)} data-testid="hq-account-sign-in-again">{t.signInAgainButton}</a>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+export function AccountPage({ lang, search }: { lang: HqLang; search: string }) {
+  const t = ACCOUNT_COPY[lang];
+  const params = new URLSearchParams(search);
+  const deleting = params.get('do') === 'delete';
+  const error = params.get('auth_error');
+  const [account, setAccount] = useState<HqAccountState | null>(null);
+  const [deleted, setDeleted] = useState(false);
+
+  const load = useCallback(async () => setAccount(await loadHqAccount()), []);
+  useEffect(() => {
+    let alive = true;
+    void loadHqAccount().then((next) => {
+      if (alive) setAccount(next);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  if (deleted) {
+    return (
+      <main className="hq-connect hq-account" lang={lang} data-testid="hq-account-deleted">
+        <h1>{t.doneTitle}</h1>
+        <p role="status">{t.done}</p>
+        <a className="hq-connect-btn" href={`/hq/?lang=${lang}`}>{t.doneBack}</a>
+      </main>
+    );
+  }
+
+  return (
+    <main className="hq-connect hq-account" lang={lang} data-testid="hq-account-page">
+      <header className="hq-account-top">
+        <h1>{deleting ? t.deleteTitle : t.title}</h1>
+        <a href={deleting ? `/hq/?view=account&lang=${lang}` : `/hq/?lang=${lang}`}>{deleting ? t.deleteBack : t.back}</a>
+      </header>
+      {account === null ? <p role="status">{t.loading}</p> : null}
+      {account?.kind === 'signed-out' ? (
+        <>
+          <p role="status">{t.signedOut}</p>
+          <a className="hq-connect-btn" href={`/hq/?lang=${lang}`}>{t.signIn}</a>
+        </>
+      ) : null}
+      {account?.kind === 'error' ? (
+        <>
+          <p role="alert">{t.loadFailed}</p>
+          <button type="button" className="hq-connect-btn" onClick={() => void load()}>{t.retry}</button>
+        </>
+      ) : null}
+      {account?.kind === 'ready' ? (
+        <>
+          <Who account={account} t={t} />
+          {deleting ? (
+            <DeleteScreen
+              account={account}
+              lang={lang}
+              t={t}
+              notice={error === 'other_account' ? t.otherAccount : error === 'cancelled' ? t.cancelled : null}
+              onDeleted={() => setDeleted(true)}
+              onStale={() => void load()}
+            />
+          ) : <AccountList lang={lang} t={t} />}
+        </>
+      ) : null}
+    </main>
+  );
+}

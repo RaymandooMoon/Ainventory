@@ -143,7 +143,7 @@ test('[UPM-HQ-03] deleting an account revokes its live sockets in every workspac
     const call = hqClient(hq.base);
     const login = await call('POST', '/auth/mock', { subject: 'leaver' });
     const wsId = login.json.workspace.id;
-    assert.equal((await call('DELETE', '/account')).status, 200);
+    assert.equal((await call('DELETE', '/account', { confirm: 'DELETE' })).status, 200);
     await new Promise((r) => setTimeout(r, 20));
     const revoke = calls.find((c) => c.url.endsWith('/revoke'));
     assert.equal(revoke?.url, `https://rt.example/internal/workspaces/${wsId}/revoke`);

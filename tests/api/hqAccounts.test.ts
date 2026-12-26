@@ -177,7 +177,7 @@ test('[UPM-HQ-01] account export contains own data; delete hard-removes it and e
     assert.deepEqual(exported.json.workspaces[0].approvals, []);
     assert.match(String(exported.headers.get('content-disposition')), /attachment/);
 
-    const del = await c.call('DELETE', '/account');
+    const del = await c.call('DELETE', '/account', { confirm: 'DELETE' });
     assert.equal(del.status, 200);
     assert.equal(del.json.deletedWorkspaces, 1);
     assert.equal((await c.call('GET', '/me')).status, 401);
@@ -398,7 +398,7 @@ test('[UPM-HQ-01] concurrent workspace creation and account deletion leave no wo
     await c.call('POST', '/auth/mock', { subject: 'race-leaver' });
     const [created, del] = await Promise.all([
       c.call('POST', '/workspaces', { name: 'Race' }),
-      c.call('DELETE', '/account'),
+      c.call('DELETE', '/account', { confirm: 'DELETE' }),
     ]);
     assert.equal(del.status, 200);
     assert.equal('revokedWorkspaceIds' in del.json, false);
