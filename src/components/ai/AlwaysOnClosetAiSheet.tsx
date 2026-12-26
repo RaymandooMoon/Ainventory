@@ -75,7 +75,10 @@ function buildStoredMessageMeta(record: ClosetAiMessageRecord, lang: 'ko' | 'en'
     const shortModel = (record.modelUsed || 'openrouter/auto').split('/').pop() || 'auto';
     return [`OpenRouter · ${shortModel}`, timePart].filter(Boolean).join(' · ');
   }
-  const base = tx(lang, '기본 AI', 'Managed AI');
+  const base =
+    record.providerUsed === 'managed_atelier_stylist' || record.answeredBy === 'rules'
+      ? tx(lang, 'AI가 답하지 못해 간단한 옷장 규칙으로 답했어요', 'AI could not answer, so this uses simple closet rules')
+      : tx(lang, '기본 AI', 'Managed AI');
   return [base, timePart].filter(Boolean).join(' · ');
 }
 
@@ -386,14 +389,15 @@ export default function AlwaysOnClosetAiSheet({
           }
         );
 
+        const isRuleAnswer = res.answeredBy === 'rules' || res.providerUsed === 'managed_atelier_stylist';
         const metaLabel =
           res.providerUsed === 'openrouter_pkce'
             ? `OpenRouter · ${res.modelUsed} · ${tx(lang, '크레딧 차감 없음', '0 credits')}`
-            : tx(
-                lang,
-                `기본 AI · 잔여 ${res.creditsRemaining ?? 0}/${res.creditsTotal ?? 0}`,
-                `Managed AI · ${res.creditsRemaining ?? 0}/${res.creditsTotal ?? 0} left`
-              );
+            : isRuleAnswer
+              ? res.creditsCharged === 0
+                ? tx(lang, 'AI가 답하지 못해 간단한 옷장 규칙으로 답했어요 · 크레딧 차감 없음', 'AI could not answer, so this uses simple closet rules · 0 credits used')
+                : tx(lang, `AI가 답하지 못해 간단한 옷장 규칙으로 답했어요 · 잔여 ${res.creditsRemaining ?? 0}/${res.creditsTotal ?? 0}`, `AI could not answer, so this uses simple closet rules · ${res.creditsRemaining ?? 0}/${res.creditsTotal ?? 0} left`)
+              : tx(lang, `기본 AI · 잔여 ${res.creditsRemaining ?? 0}/${res.creditsTotal ?? 0}`, `Managed AI · ${res.creditsRemaining ?? 0}/${res.creditsTotal ?? 0} left`);
 
         const resolvedSessionId = res.sessionId || activeSessionId || `local_${Date.now()}`;
         const resolvedUpdatedAt = res.updatedAt || new Date().toISOString();
@@ -438,6 +442,7 @@ export default function AlwaysOnClosetAiSheet({
           content: m.content,
           suggestedGarmentIds: m.suggestedGarmentIds || [],
           a2uiMessages: m.a2uiMessages || [],
+          ...(m.id === assistantMsg.id ? { answeredBy: res.answeredBy, providerUsed: res.providerUsed, modelUsed: res.modelUsed, creditsCharged: res.creditsCharged } : {}),
           metaLabel: m.metaLabel,
           createdAt: m.createdAt || resolvedUpdatedAt,
         }));

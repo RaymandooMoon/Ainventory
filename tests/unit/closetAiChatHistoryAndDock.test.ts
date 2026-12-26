@@ -4,9 +4,11 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import {
+  buildClosetContextDigest,
   deriveClosetAiSessionTitle,
   normalizeClosetAiSessionId,
 } from '../../server/closetAiChatService.js';
+import { logAiWearToday } from '../../src/services/alwaysOnAiService.ts';
 import {
   buildClosetAiHistoryStorageKey,
   clearCachedClosetAiHistory,
@@ -193,5 +195,77 @@ describe('[UPM-AI-01] Closet AI Chat History Store & Bottom Dock AI Trigger', ()
     const cleaned = formatClosetAiBubbleText(brokenLegacy, garmentMap, 'ko');
     assert.ok(cleaned.includes('다시 질문해 주시면'));
     assert.equal(cleaned.includes('[#1132]'), false);
+  });
+
+  it('excludes donated, sold, and archived garments from buildClosetContextDigest', () => {
+    const digest = buildClosetContextDigest([
+      { id: 1, name: '활성 코트', category: 'outer', status: 'active' },
+      { id: 2, name: '기본 상태 셔츠', category: 'top' },
+      { id: 3, name: '빈 상태 니트', category: 'top', status: '' },
+      { id: 4, name: '위시 팬츠', category: 'bottom', status: 'wishlist' },
+      { id: 5, name: '기부한 코트', category: 'outer', status: 'donated' },
+      { id: 6, name: '판매한 자켓', category: 'outer', status: ' Sold ' },
+      { id: 7, name: '보관한 바지', category: 'bottom', status: 'ARCHIVED' },
+    ]);
+    assert.equal(digest.totalItems, 4);
+    assert.deepEqual(
+      digest.items.map((item) => item.id),
+      [1, 2, 3, 4]
+    );
+  });
+
+  it('uses local calendar date instead of UTC date in logAiWearToday', async () => {
+    const RealDate = globalThis.Date;
+    const origFetch = globalThis.fetch;
+    let capturedBody = '';
+
+    const PatchedDate = new Proxy(RealDate, {
+      construct(target, args, newTarget) {
+        if (args.length === 0) {
+          const d = Reflect.construct(target, ['2026-12-25T23:30:00.000Z'], newTarget) as Date;
+          Object.defineProperties(d, {
+            getFullYear: { value: () => 2026 },
+            getMonth: { value: () => 11 },
+            getDate: { value: () => 26 },
+            toISOString: { value: () => '2026-12-25T23:30:00.000Z' },
+          });
+          return d;
+        }
+        return Reflect.construct(target, args, newTarget);
+      },
+    });
+
+    globalThis.Date = PatchedDate;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedBody = String(init?.body || '');
+      return new Response(JSON.stringify({ ok: true, id: 77 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    try {
+      await logAiWearToday({ closetOwner: 'user_42', itemIds: [12] });
+    } finally {
+      globalThis.Date = RealDate;
+      globalThis.fetch = origFetch;
+    }
+
+    const payload = JSON.parse(capturedBody) as { worn_date?: string };
+    assert.equal(payload.worn_date, '2026-12-26');
+  });
+
+  it('labels rule-based answers clearly in both languages and keeps provider metadata in AlwaysOnClosetAiSheet', () => {
+    const sheetSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/ai/AlwaysOnClosetAiSheet.tsx'),
+      'utf8'
+    );
+    assert.ok(sheetSrc.includes("res.answeredBy === 'rules'"));
+    assert.ok(sheetSrc.includes("record.providerUsed === 'managed_atelier_stylist'"));
+    assert.ok(sheetSrc.includes('AI가 답하지 못해 간단한 옷장 규칙으로 답했어요'));
+    assert.ok(sheetSrc.includes('AI could not answer, so this uses simple closet rules'));
+    assert.ok(sheetSrc.includes('answeredBy: res.answeredBy'));
+    assert.ok(sheetSrc.includes('providerUsed: res.providerUsed'));
+    assert.ok(sheetSrc.split('\n').length < 800);
   });
 });

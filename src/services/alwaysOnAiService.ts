@@ -3,6 +3,7 @@ import {
   validateA2uiMessage,
   type A2uiMessage,
 } from '../a2ui/index.ts';
+import { getLocalTodayIso } from '../shared/calendarDateRules.js';
 import {
   ApiError,
   apiFetch,
@@ -83,6 +84,7 @@ export interface ClosetAiMessageRecord {
   content: string;
   suggestedGarmentIds: number[];
   a2uiMessages?: A2uiMessage[];
+  answeredBy?: 'ai' | 'rules';
   providerUsed?: string;
   modelUsed?: string;
   creditsCharged?: number;
@@ -93,6 +95,7 @@ export interface ClosetAiMessageRecord {
 export interface ClosetChatResponse {
   ok: boolean;
   reply: string;
+  answeredBy?: 'ai' | 'rules';
   providerUsed: 'openrouter_pkce' | 'managed_gemini' | 'managed_atelier_stylist';
   modelUsed: string;
   creditsCharged: number;
@@ -456,7 +459,7 @@ export async function logAiWearToday(params: {
   tempC?: number | null;
   note?: string;
 }): Promise<{ id?: number; ok?: boolean }> {
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getLocalTodayIso(new Date());
   return apiFetch('/calendar', {
     method: 'POST',
     body: JSON.stringify({
