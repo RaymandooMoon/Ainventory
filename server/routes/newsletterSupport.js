@@ -92,7 +92,6 @@ export function createNewsletterSupport(deps) {
       expiresInSec: Math.floor(NEWSLETTER_OTP_TTL_MS / 1000),
       cooldownSec: Math.floor(NEWSLETTER_RESEND_COOLDOWN_MS / 1000),
       delivery,
-      resent: Boolean(isResend),
     });
 
     const resendConfigured = Boolean(String(process.env.RESEND_API_KEY || '').trim());

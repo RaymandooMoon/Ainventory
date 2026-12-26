@@ -51,6 +51,7 @@ describe('parseLegalMarkdown', () => {
       assert.equal(blocks[0].kind, 'h1', name);
       assert.match(JSON.stringify(blocks), /Mooncrew/, name);
       assert.doesNotMatch(JSON.stringify(blocks), /\{\{|\]\(/, name);
+      assert.doesNotMatch(JSON.stringify(blocks), /결정 D\d|decision D\d/i, `${name} shows an internal code`);
     }
   });
 
