@@ -3,7 +3,7 @@
 const el=document.createElement('pre');el.style.cssText='position:fixed;left:8px;bottom:calc(8px + env(safe-area-inset-bottom));z-index:99;margin:0;padding:10px 12px;border-radius:12px;background:#000d;color:#fff;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;max-width:calc(100vw - 40px)';document.body.append(el);
 let a=[],m=0,js=0,silk=0,t0=performance.now(),last=0,be=null,dr=0;/* dr: the metal drew since the last frame, however many canvases it has */
 const reset=()=>{a=[];m=js=silk=0;t0=performance.now();last=0};el.addEventListener('click',reset);
-const hook=()=>{const M=window.__metal;if(!M||M.be===be)return;be=M.be;const d=be.draw;be.draw=function(...x){const t=performance.now(),r=d.apply(this,x);js+=performance.now()-t;dr=1;return r}};
+const hook=()=>{const M=window.__metal;if(!M||M.be===be)return;be=M.be;if(!be)return;const d=be.draw;be.draw=function(...x){const t=performance.now(),r=d.apply(this,x);js+=performance.now()-t;dr=1;return r}};
 const s0=window.__onSilk;window.__onSilk=c=>{silk++;s0?.(c)};
 const tick=n=>{requestAnimationFrame(tick);if(document.hidden){last=0;return}if(last){a.push(n-last);if(a.length>900)a.shift()}last=n;m+=dr;dr=0;hook()};requestAnimationFrame(tick);
 setInterval(()=>{if(a.length<5)return;const s=[...a].sort((x,y)=>x-y),sec=(performance.now()-t0)/1000,at=p=>s[Math.min(s.length-1,Math.floor(s.length*p))],i=window.__metal?.info?.()||{},q=window.__quality||{},cv=document.querySelector('#cv');
