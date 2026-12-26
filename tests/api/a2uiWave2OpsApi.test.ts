@@ -364,7 +364,9 @@ describe('[UPM-OPS-05] Wave 2 AIN Talk SSE Stream, CISA Tier-1 Masking, CSRF & A
     );
     const runSection = workflowYaml.split('run: |')[1] || '';
     assert.equal(runSection.includes('${{ inputs.'), false, 'Workflow bash run block must not interpolate ${{ inputs.* }}');
-    assert.ok(workflowYaml.includes('CHAIRMAN_NOTE: ${{ inputs.chairman_note }}'));
+    // The public Actions log prints step env values, so the note comes from the event file.
+    assert.equal(workflowYaml.includes('${{ inputs.chairman_note'), false);
+    assert.ok(runSection.includes('.inputs.chairman_note // ""\' "$GITHUB_EVENT_PATH"'));
 
     const seqRepeat = await fetch(`${baseUrl}/api/dev-hq/ain-talk/directives/${doneMsg.id}/approve`, {
       method: 'POST',

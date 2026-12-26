@@ -103,7 +103,6 @@ jobs:
           REPORT_ID: ${{ steps.resolve.outputs.report_id }}
           APPROVAL_MODE: ${{ github.event_name == 'issues' && 'pr_only' || inputs.approval_mode || 'pr_only' }}
           ALLOW_ISSUE_LABEL_APPROVAL: ${{ github.event_name == 'issues' && 'true' || 'false' }}
-          FOUNDER_NOTE: ${{ inputs.founder_note || '' }}
           DRY_RUN: ${{ inputs.dry_run || false }}
           CBT_API_BASE_URL: ${{ secrets.CBT_API_BASE_URL || vars.CBT_API_BASE_URL || 'https://ainvtry.com' }}
           CBT_BATCH_API_TOKEN: ${{ secrets.CBT_BATCH_API_TOKEN }}
@@ -116,6 +115,8 @@ jobs:
           CBT_FOUNDER_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || vars.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL || vars.NOTIFY_TO_EMAIL }}
         run: |
           set -euo pipefail
+          # Step env values are printed in the public log, so the note is read from the event file.
+          FOUNDER_NOTE="$(jq -r '.inputs.founder_note // ""' "$GITHUB_EVENT_PATH")"
           ARGS=(--report-id "${REPORT_ID}" --mode "${APPROVAL_MODE}" --out /tmp/antigravity-dev-outcome.json)
           if [ -n "${FOUNDER_NOTE}" ]; then
             ARGS+=(--founder-note "${FOUNDER_NOTE}")

@@ -56,8 +56,9 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           DIRECTIVE_ID: ${{ inputs.directive_id }}
           APPROVAL_MODE: ${{ inputs.approval_mode }}
-          CHAIRMAN_NOTE: ${{ inputs.chairman_note }}
         run: |
+          # Step env values are printed in the public log, so the note is read from the event file.
+          CHAIRMAN_NOTE="$(jq -r '.inputs.chairman_note // ""' "$GITHUB_EVENT_PATH")"
           ARGS=(--directive-id "$DIRECTIVE_ID" --approval-mode "$APPROVAL_MODE")
           if [ -n "$CHAIRMAN_NOTE" ]; then
             ARGS+=(--chairman-note "$CHAIRMAN_NOTE")
