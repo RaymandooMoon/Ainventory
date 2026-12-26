@@ -163,7 +163,7 @@ export async function collectSiteSeoSnapshot(repoRoot = REPO_ROOT) {
   const siteUrl = `https://${SITE_META.domain}/`;
   const appUrl = `https://${SITE_META.domain}/app`;
   // Link previews and structured data keep the PNG: some preview bots do not read WebP.
-  const logoUrl = `https://${SITE_META.domain}/assets/brand/invtry-logo-dark.png`;
+  const logoUrl = `https://${SITE_META.domain}/icons/iv-512.png`;
 
   const memberships = [];
   if (en.inception?.cardTitle && badgeExists) {

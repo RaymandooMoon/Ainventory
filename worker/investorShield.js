@@ -641,6 +641,8 @@ export function renderInvestorGateHtml({ lang = 'ko', theme = 'dark', configured
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noai, noimageai" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/tab-v-32.png" />
+  <link rel="icon" type="image/svg+xml" href="/icons/tab-v.svg" />
   <title>${title}</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; }
