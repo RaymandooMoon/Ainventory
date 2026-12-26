@@ -3507,7 +3507,8 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
     };
     const paid = await create('paid_order', 'submitted');
     const credit = await create('pro_monthly_credit', 'in_review');
-    const photos = await create('pro_monthly_credit', 'additional_photos_needed');
+    // The member has 1 monthly credit; use a paid order for the photo-wait case so stopping `credit` restores it.
+    const photos = await create('paid_order', 'additional_photos_needed');
     const review = '/admin/authenticity/review';
     assert.equal((await paymentApi(user, review)).status, 403);
     const list = async () => {
@@ -3581,5 +3582,198 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
     assert.equal((await db.prepare('SELECT authenticity_submission_id FROM garments WHERE id = ?').get(paid.gid)).authenticity_submission_id, nextId);
     const noScore = await service.applyAuthenticityVerdict(db, { submissionId: nextId, verdict: 'authentic' });
     assert.equal(noScore.submission.verdictConfidence, null);
+  });
+
+  it('[UPM-AUTHGUARD-01] starts safely on legacy SQLite and Postgres DBs with duplicate open checks and orders without deleting rows', async () => {
+    const [{ createDatabaseAdapter, createPostgresAdapterFromPool }, service] = await Promise.all([
+      import('../../server/dbAdapter.js'),
+      import('../../server/authenticity/authenticityService.js'),
+    ]);
+    const legacyDbPath = path.join(tmpDir, 'legacy-duplicates.db');
+    const { db: legacyDb, closeAndFlush } = await createDatabaseAdapter({
+      dbPath: legacyDbPath,
+      forceSqlJs: true,
+    });
+    try {
+      await legacyDb.exec(`
+        CREATE TABLE users (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          username TEXT NOT NULL UNIQUE,
+          default_closet TEXT DEFAULT 'closet_legacy',
+          subscription_tier TEXT NOT NULL DEFAULT 'free',
+          role TEXT NOT NULL DEFAULT 'member'
+        );
+        CREATE TABLE closets (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          closet_key TEXT UNIQUE NOT NULL,
+          closet_type TEXT NOT NULL DEFAULT 'personal',
+          name TEXT NOT NULL,
+          created_by_user_id INTEGER DEFAULT NULL
+        );
+        CREATE TABLE closet_members (
+          closet_id INTEGER NOT NULL,
+          user_id INTEGER NOT NULL,
+          role TEXT NOT NULL DEFAULT 'editor',
+          PRIMARY KEY (closet_id, user_id)
+        );
+        CREATE TABLE garments (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          closet_owner TEXT NOT NULL,
+          name TEXT NOT NULL DEFAULT 'Legacy Bag',
+          category TEXT NOT NULL DEFAULT 'bag',
+          subcategory TEXT NOT NULL DEFAULT 'bag',
+          authenticity_status TEXT DEFAULT 'unverified',
+          authenticity_partner TEXT DEFAULT NULL,
+          authenticity_submission_id INTEGER DEFAULT NULL
+        );
+        CREATE TABLE authenticity_submissions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          submission_uid TEXT NOT NULL UNIQUE,
+          user_id INTEGER NOT NULL,
+          garment_id INTEGER NOT NULL,
+          closet_owner TEXT NOT NULL,
+          partner_id TEXT NOT NULL,
+          partner_mode TEXT NOT NULL DEFAULT 'sandbox',
+          partner_order_id TEXT DEFAULT NULL,
+          turnaround_tier TEXT NOT NULL DEFAULT 'standard',
+          payment_method TEXT NOT NULL DEFAULT 'sandbox_preview',
+          charged_krw INTEGER NOT NULL DEFAULT 0,
+          discount_krw INTEGER NOT NULL DEFAULT 0,
+          period_ym TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'submitted',
+          verdict_confidence INTEGER DEFAULT NULL,
+          verdict_notes TEXT DEFAULT NULL,
+          certificate_code TEXT DEFAULT NULL,
+          certificate_sha256 TEXT DEFAULT NULL,
+          captured_angles_json TEXT NOT NULL DEFAULT '[]',
+          possession_proof_ids_json TEXT NOT NULL DEFAULT '[]',
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          completed_at TEXT DEFAULT NULL,
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE TABLE authenticity_payment_orders (
+          order_id TEXT PRIMARY KEY,
+          user_id INTEGER NOT NULL,
+          garment_id INTEGER NOT NULL,
+          partner_id TEXT NOT NULL,
+          turnaround_tier TEXT NOT NULL DEFAULT 'standard',
+          amount_krw INTEGER NOT NULL DEFAULT 0,
+          discount_krw INTEGER NOT NULL DEFAULT 0,
+          perk_applied TEXT DEFAULT NULL,
+          provider TEXT NOT NULL DEFAULT 'toss_portone',
+          status TEXT NOT NULL DEFAULT 'pending',
+          payment_key TEXT DEFAULT NULL,
+          provider_payment_id TEXT DEFAULT NULL,
+          submission_id INTEGER DEFAULT NULL,
+          expires_at TEXT NOT NULL,
+          paid_at TEXT DEFAULT NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+      `);
+      const userRes = await legacyDb
+        .prepare("INSERT INTO users (username, default_closet, subscription_tier, role) VALUES ('legacy_u', 'closet_legacy', 'premium', 'member')")
+        .run();
+      const userId = Number(userRes.lastInsertRowid);
+      const closetRes = await legacyDb
+        .prepare("INSERT INTO closets (closet_key, closet_type, name, created_by_user_id) VALUES ('closet_legacy', 'personal', 'Legacy', ?)")
+        .run(userId);
+      await legacyDb
+        .prepare("INSERT INTO closet_members (closet_id, user_id, role) VALUES (?, ?, 'owner')")
+        .run(Number(closetRes.lastInsertRowid), userId);
+      const garmentRes = await legacyDb
+        .prepare("INSERT INTO garments (closet_owner) VALUES ('closet_legacy')")
+        .run();
+      const garmentId = Number(garmentRes.lastInsertRowid);
+      const nowIso = new Date().toISOString();
+      await legacyDb
+        .prepare(
+          `INSERT INTO authenticity_submissions (submission_uid, user_id, garment_id, closet_owner, partner_id, period_ym, status, created_at, updated_at)
+           VALUES ('legacy_sub_1', ?, ?, 'closet_legacy', 'legitgrails', '2026-12', 'submitted', ?, ?),
+                  ('legacy_sub_2', ?, ?, 'closet_legacy', 'legitgrails', '2026-12', 'in_review', ?, ?)`
+        )
+        .run(userId, garmentId, nowIso, nowIso, userId, garmentId, nowIso, nowIso);
+      await legacyDb
+        .prepare(
+          `INSERT INTO authenticity_payment_orders (order_id, user_id, garment_id, partner_id, amount_krw, status, expires_at, created_at)
+           VALUES ('legacy_ord_1', ?, ?, 'legitgrails', 19000, 'confirming', ?, ?),
+                  ('legacy_ord_2', ?, ?, 'legitgrails', 19000, 'confirming', ?, ?)`
+        )
+        .run(userId, garmentId, nowIso, nowIso, userId, garmentId, nowIso, nowIso);
+
+      await service.ensureAuthenticityTables(legacyDb);
+      await service.ensureAuthenticityTables(legacyDb);
+
+      const subCount = await legacyDb
+        .prepare('SELECT COUNT(*) AS cnt FROM authenticity_submissions WHERE garment_id = ?')
+        .get(garmentId);
+      const ordCount = await legacyDb
+        .prepare('SELECT COUNT(*) AS cnt FROM authenticity_payment_orders WHERE garment_id = ?')
+        .get(garmentId);
+      assert.equal(Number(subCount?.cnt), 2);
+      assert.equal(Number(ordCount?.cnt), 2);
+
+      const uniqueIdx = await legacyDb
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_auth_submissions_active_garment'")
+        .get();
+      assert.equal(uniqueIdx, undefined);
+
+      // Writes still enforce one open check / one open payment order per garment without the unique index.
+      const blockedBySub = await service.createAuthenticityCheckoutOrder(legacyDb, {
+        user: { id: userId, role: 'member', defaultCloset: 'closet_legacy' },
+        authorizedClosets: ['closet_legacy'],
+        garmentId,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'standard',
+        amountKrw: 19000,
+        capturedAngles: [],
+      });
+      assert.equal(blockedBySub.ok, false);
+      assert.equal(blockedBySub.status, 409);
+      assert.equal(blockedBySub.code, 'SUBMISSION_IN_PROGRESS');
+
+      await legacyDb
+        .prepare("UPDATE authenticity_submissions SET status = 'cancelled' WHERE garment_id = ?")
+        .run(garmentId);
+      const blockedByOrder = await service.createAuthenticityCheckoutOrder(legacyDb, {
+        user: { id: userId, role: 'member', defaultCloset: 'closet_legacy' },
+        authorizedClosets: ['closet_legacy'],
+        garmentId,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'standard',
+        amountKrw: 19000,
+        capturedAngles: [],
+      });
+      assert.equal(blockedByOrder.ok, false);
+      assert.equal(blockedByOrder.status, 409);
+      assert.equal(blockedByOrder.code, 'PAYMENT_IN_PROGRESS');
+
+      const review = await service.listAuthenticityReview(legacyDb);
+      assert.ok(
+        ['legacy_ord_1', 'legacy_ord_2'].every((id) =>
+          review.some((r) => r.number === id && r.status === 'payment_review')
+        )
+      );
+    } finally {
+      closeAndFlush();
+    }
+
+    const pgQueries: string[] = [];
+    const { db: fakePgDb } = createPostgresAdapterFromPool({
+      async query(sql: string) {
+        pgQueries.push(sql);
+        if (/HAVING\s+COUNT\(\*\)\s*>\s*1/i.test(sql)) {
+          return { rows: [{ dup: 1 }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+    });
+    await service.ensureAuthenticityTables(fakePgDb);
+    assert.ok(pgQueries.some((q) => /HAVING\s+COUNT\(\*\)\s*>\s*1/i.test(q)));
+    assert.ok(
+      !pgQueries.some((q) =>
+        /CREATE\s+UNIQUE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+idx_auth_submissions_active_garment/i.test(q)
+      )
+    );
+    assert.ok(!pgQueries.some((q) => /^\s*DELETE\b/i.test(q)));
   });
 });

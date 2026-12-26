@@ -487,12 +487,23 @@ export async function ensureAuthenticityTables(db) {
       ON authenticity_submissions (partner_id, partner_order_id)
   `);
 
-  // Enforce at most 1 active submission per garment at the DB level
-  await db.exec(`
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_submissions_active_garment
-      ON authenticity_submissions (garment_id)
-      WHERE status IN ('submitted', 'in_review', 'additional_photos_needed')
-  `);
+  // Legacy databases may already hold duplicate open checks for one garment; keep them and enforce uniqueness in writes.
+  const dupActiveSubmission = await db
+    .prepare(
+      `SELECT 1 AS dup FROM authenticity_submissions
+       WHERE status IN ('submitted', 'in_review', 'additional_photos_needed')
+       GROUP BY garment_id
+       HAVING COUNT(*) > 1
+       LIMIT 1`
+    )
+    .get();
+  if (!dupActiveSubmission) {
+    await db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_submissions_active_garment
+        ON authenticity_submissions (garment_id)
+        WHERE status IN ('submitted', 'in_review', 'additional_photos_needed')
+    `);
+  }
 
   await db.exec(`
     CREATE TABLE IF NOT EXISTS authenticity_payment_orders (
@@ -2077,7 +2088,7 @@ export async function stopWaitingForAuthenticity(db, { userId, submissionId, now
  *   externalOrderId?: string | null;
  *   externalReferenceId?: string | null;
  *   verdict: string;
- *   confidence?: number | null;
+ *   confidence?: number | string | null;
  *   notes?: string;
  *   certificateCode?: string | null;
  *   requestedAngles?: string[];
@@ -2600,6 +2611,21 @@ export async function syncAuthenticitySubmissionStatus(
     return { ok: true, unchanged: true, submission };
   }
 
+  /**
+   * @type {{
+   *   ok: boolean;
+   *   mode?: string;
+   *   unchanged?: boolean;
+   *   status?: number;
+   *   code?: string;
+   *   error?: string;
+   *   verdict?: string;
+   *   confidence?: number | string | null;
+   *   notes?: string;
+   *   certificateCode?: string | null;
+   *   requestedAngles?: string[];
+   * }}
+   */
   const poll = await adapter.fetchOrderStatus({
     externalOrderId: submission.partnerOrderId,
     fetchImpl,

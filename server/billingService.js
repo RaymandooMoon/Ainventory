@@ -625,9 +625,7 @@ export async function confirmCheckoutPayment(
           )
           .get(providerPaymentId, cleanOrderId);
         if (reusedInTx) {
-          const dupErr = new Error('REUSED_PAYMENT_ID');
-          dupErr.code = 'REUSED_PAYMENT_ID';
-          throw dupErr;
+          throw Object.assign(new Error('REUSED_PAYMENT_ID'), { code: 'REUSED_PAYMENT_ID' });
         }
       }
 
@@ -659,9 +657,7 @@ export async function confirmCheckoutPayment(
         )
         .run(providerPaymentId || null, nowIso, periodEndIso, nowIso, subRow.id);
       if (Number(subUpd?.changes || 0) === 0) {
-        const doneErr = new Error('ALREADY_PROCESSED');
-        doneErr.code = 'ALREADY_PROCESSED';
-        throw doneErr;
+        throw Object.assign(new Error('ALREADY_PROCESSED'), { code: 'ALREADY_PROCESSED' });
       }
 
       if (userRowExists) {
