@@ -11,6 +11,7 @@ import {
   resolveFreshStatusNote,
   shouldShowNewHireLabel,
 } from '../../src/hq/connect/connectQuest.ts';
+import { scheduleReportExpiry, startConnectPolling } from '../../src/hq/connect/connectPolling.ts';
 import { HQ_COPY } from '../../src/hq/hqCopy.ts';
 
 describe('buildConnectQuest', () => {
@@ -33,6 +34,22 @@ describe('buildConnectQuest', () => {
 });
 
 describe('agentHasCheckedIn', () => {
+  it('waits for the current key even when a prior report, look and active day exist', () => {
+    const old = {
+      reportedStatus: { status: 'working', note: 'Previous', updatedAt: new Date().toISOString() },
+      appearanceProposal: { appearance: {} },
+      progress: { lastActiveDay: '2026-12-17' },
+    };
+    const rotated = { ...old, checkedInWithCurrentKey: false };
+    assert.equal(agentHasCheckedIn(old), true, 'older summaries still count');
+    assert.equal(agentHasCheckedIn(rotated), false);
+    assert.equal(resolveAgentStatus(rotated), 'waiting');
+    assert.equal(resolveFreshStatusNote(rotated), null);
+    const input = { tool: 'cursor' as const, pasted: true, agent: rotated };
+    assert.deepEqual(buildConnectQuest(input).steps, ['done', 'done', 'current']);
+    assert.equal(buildConnectQuest({ ...input, agent: { checkedInWithCurrentKey: true } }).doneCount, 3);
+  });
+
   it('counts a status, a proposed look or any active day', () => {
     assert.equal(agentHasCheckedIn(null), false);
     assert.equal(agentHasCheckedIn({ reportedStatus: null, progress: { lastActiveDay: null } }), false);
@@ -91,5 +108,52 @@ describe('quest copy', () => {
     assert.match(css, /\.hq-connect-agent > div:not\(\.hq-connect-avatar\)\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere/);
     const mobile = css.slice(css.indexOf('@media (max-width:480px)'));
     assert.match(mobile, /\.hq-connect-pill\s*\{[^}]*margin-left:\s*0;[^}]*white-space:\s*normal/);
+  });
+});
+
+describe('Connect refresh timers', () => {
+  it('polls while visible, slows after hello and immediately refreshes on return', (t) => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    const page = Object.assign(new EventTarget(), { hidden: false });
+    let reads = 0;
+    const reload = () => { reads += 1; };
+    const stopWaiting = startConnectPolling(page, true, reload);
+    t.mock.timers.tick(10_000);
+    assert.equal(reads, 1);
+    stopWaiting();
+    const stop = startConnectPolling(page, false, reload);
+    t.mock.timers.tick(29_999);
+    assert.equal(reads, 1);
+    t.mock.timers.tick(1);
+    assert.equal(reads, 2);
+    page.hidden = true;
+    page.dispatchEvent(new Event('visibilitychange'));
+    t.mock.timers.tick(60_000);
+    assert.equal(reads, 2);
+    page.hidden = false;
+    page.dispatchEvent(new Event('visibilitychange'));
+    assert.equal(reads, 3);
+    t.mock.timers.tick(30_000);
+    assert.equal(reads, 4);
+    stop();
+    page.dispatchEvent(new Event('visibilitychange'));
+    t.mock.timers.tick(30_000);
+    assert.equal(reads, 4);
+  });
+
+  it('expires the badge and note without a successful poll and cancels superseded timers', (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+    const updatedAt = new Date(Date.now() - CONNECT_REPORT_FRESH_MS + 100).toISOString();
+    const agent = { reportedStatus: { status: 'working', note: 'Build', updatedAt } };
+    const states: unknown[] = [];
+    const render = () => states.push([resolveAgentStatus(agent), resolveFreshStatusNote(agent)]);
+    render();
+    const cancel = scheduleReportExpiry(updatedAt, render);
+    cancel?.();
+    scheduleReportExpiry(updatedAt, render);
+    t.mock.timers.tick(100);
+    assert.deepEqual(states, [['working', 'Build']]);
+    t.mock.timers.tick(1);
+    assert.deepEqual(states, [['working', 'Build'], ['offline', null]]);
   });
 });
