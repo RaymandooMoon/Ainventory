@@ -1015,9 +1015,17 @@ describe('CBT Auth Mailer, DB-Backed OTP/Reset, Invite Gate, Admin Fixes & CBT F
       const cols = (await legacyHandle.db
         .prepare('PRAGMA table_info(cbt_feedback_reports)')
         .all()) as Array<{ name: string }>;
+      assert.ok(cols.some((c) => c.name === 'user_id'));
+      assert.ok(cols.some((c) => c.name === 'idempotency_key'));
       assert.ok(cols.some((c) => c.name === 'attachment_keys_json'));
       assert.ok(cols.some((c) => c.name === 'triage_plan_json'));
       assert.ok(cols.some((c) => c.name === 'approval_status'));
+      const indexes = (await legacyHandle.db
+        .prepare('PRAGMA index_list(cbt_feedback_reports)')
+        .all()) as Array<{ name: string; unique: number }>;
+      assert.ok(
+        indexes.some((i) => i.name === 'idx_cbt_feedback_user_idempotency' && Number(i.unique) === 1)
+      );
     } finally {
       await legacyHandle.db.close();
     }
@@ -1356,6 +1364,301 @@ describe('CBT Auth Mailer, DB-Backed OTP/Reset, Invite Gate, Admin Fixes & CBT F
     } finally {
       if (prevBatch === undefined) delete process.env.CBT_BATCH_API_TOKEN;
       else process.env.CBT_BATCH_API_TOKEN = prevBatch;
+      if (prevResend === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = prevResend;
+    }
+  });
+
+  it('deduplicates CBT feedback retries and concurrent submissions per member key without duplicate email or dispatch', async () => {
+    const prevInstantFlag = process.env.CBT_INSTANT_TRIAGE_ON_SUBMIT;
+    const prevDispatchToken = process.env.GITHUB_ACTIONS_DISPATCH_TOKEN;
+    const prevResend = process.env.RESEND_API_KEY;
+    const originalFetch = globalThis.fetch;
+    const dispatchedReportIds: string[] = [];
+
+    const createMemberToken = async (username: string, displayName: string) => {
+      const createRes = await fetch(`${baseUrl}/api/admin/users`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          username,
+          password: 'MemberPassword123!',
+          displayName,
+          role: 'member',
+        }),
+      });
+      assert.equal(createRes.status, 201);
+      const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password: 'MemberPassword123!' }),
+      });
+      assert.equal(loginRes.status, 200);
+      const loginBody = (await loginRes.json()) as { token: string };
+      return loginBody.token;
+    };
+
+    const TINY_PNG_DATA_URL =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+    process.env.CBT_INSTANT_TRIAGE_ON_SUBMIT = 'force';
+    process.env.GITHUB_ACTIONS_DISPATCH_TOKEN = ['mock', 'gh', 'dispatch', 'tok'].join('_');
+    process.env.RESEND_API_KEY = ['unit', 'resend', 'idem', '05'].join('_');
+    capturedEmails.length = 0;
+
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const urlStr =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      if (urlStr.startsWith('https://api.github.com/')) {
+        const parsed = JSON.parse(String(init?.body || '{}')) as { inputs?: { report_id?: string } };
+        dispatchedReportIds.push(String(parsed.inputs?.report_id || ''));
+        return new Response(null, { status: 204 });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const memberAToken = await createMemberToken('idem_member_a', 'Idem A');
+      const memberBToken = await createMemberToken('idem_member_b', 'Idem B');
+
+      // 1. Same key twice by the same member: returns first row's real state, 1 row, 1 mail, 1 dispatch
+      const retryKey = '11111111-1111-4111-8111-111111111111';
+      const firstRes = await fetch(`${baseUrl}/api/cbt/feedback`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberAToken}`,
+        },
+        body: JSON.stringify({
+          idempotencyKey: retryKey,
+          category: 'crash',
+          message: '중복 전송 방지 테스트(첫 번째)',
+          attachments: [TINY_PNG_DATA_URL],
+        }),
+      });
+      assert.equal(firstRes.status, 201);
+      const firstBody = (await firstRes.json()) as {
+        ok: boolean;
+        id: number;
+        notifiedImmediately: boolean;
+        attachmentCount: number;
+        duplicate?: boolean;
+      };
+      assert.equal(firstBody.ok, true);
+      assert.equal(firstBody.notifiedImmediately, true);
+      assert.equal(firstBody.attachmentCount, 1);
+      assert.equal(firstBody.duplicate, undefined);
+
+      const repeatRes = await fetch(`${baseUrl}/api/cbt/feedback`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberAToken}`,
+        },
+        body: JSON.stringify({
+          idempotencyKey: retryKey,
+          category: 'other',
+          severity: 'normal',
+          message: '중복 전송 방지 테스트(재시도)',
+          attachments: [],
+        }),
+      });
+      assert.equal(repeatRes.status, 200);
+      assert.equal(repeatRes.headers.get('x-idempotent-replay'), 'true');
+      const repeatBody = (await repeatRes.json()) as {
+        ok: boolean;
+        id: number;
+        notifiedImmediately: boolean;
+        attachmentCount: number;
+        duplicate?: boolean;
+      };
+      assert.equal(repeatBody.ok, true);
+      assert.equal(repeatBody.id, firstBody.id);
+      assert.equal(repeatBody.notifiedImmediately, true);
+      assert.equal(repeatBody.attachmentCount, 1);
+      assert.equal(repeatBody.duplicate, true);
+
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      const retryCountRow = (await dbMod.default
+        .prepare('SELECT COUNT(*) AS cnt FROM cbt_feedback_reports WHERE idempotency_key = ?')
+        .get(retryKey)) as { cnt: number };
+      assert.equal(Number(retryCountRow.cnt), 1);
+      assert.equal(
+        capturedEmails.filter((m) => m.body.subject.includes(`[iNVTRY CBT P0] #${firstBody.id}`)).length,
+        1
+      );
+      assert.deepEqual(
+        dispatchedReportIds.filter((id) => id === String(firstBody.id)),
+        [String(firstBody.id)]
+      );
+
+      // 2. Other member with the exact same key creates a separate row
+      const otherMemberRes = await fetch(`${baseUrl}/api/cbt/feedback`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberBToken}`,
+        },
+        body: JSON.stringify({
+          idempotencyKey: retryKey,
+          category: 'bug',
+          message: '다른 회원의 같은 키 요청',
+        }),
+      });
+      assert.equal(otherMemberRes.status, 201);
+      const otherMemberBody = (await otherMemberRes.json()) as { id: number; duplicate?: boolean };
+      assert.notEqual(otherMemberBody.id, firstBody.id);
+      assert.equal(otherMemberBody.duplicate, undefined);
+      const sharedKeyCountRow = (await dbMod.default
+        .prepare('SELECT COUNT(*) AS cnt FROM cbt_feedback_reports WHERE idempotency_key = ?')
+        .get(retryKey)) as { cnt: number };
+      assert.equal(Number(sharedKeyCountRow.cnt), 2);
+
+      // 3. Two simultaneous requests with the same key and member produce exactly one row, one mail, one dispatch
+      const raceKey = '22222222-2222-4222-8222-222222222222';
+      const [raceA, raceB] = await Promise.all([
+        fetch(`${baseUrl}/api/cbt/feedback`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${memberAToken}`,
+          },
+          body: JSON.stringify({
+            idempotencyKey: raceKey,
+            category: 'crash',
+            message: '동시 요청 테스트',
+            attachments: [TINY_PNG_DATA_URL],
+          }),
+        }),
+        fetch(`${baseUrl}/api/cbt/feedback`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${memberAToken}`,
+          },
+          body: JSON.stringify({
+            idempotencyKey: raceKey,
+            category: 'crash',
+            message: '동시 요청 테스트',
+            attachments: [TINY_PNG_DATA_URL],
+          }),
+        }),
+      ]);
+      assert.deepEqual([raceA.status, raceB.status].sort((a, b) => a - b), [200, 201]);
+      const raceBodyA = (await raceA.json()) as {
+        id: number;
+        notifiedImmediately: boolean;
+        attachmentCount: number;
+      };
+      const raceBodyB = (await raceB.json()) as {
+        id: number;
+        notifiedImmediately: boolean;
+        attachmentCount: number;
+      };
+      assert.equal(raceBodyA.id, raceBodyB.id);
+      assert.equal(raceBodyA.notifiedImmediately, true);
+      assert.equal(raceBodyB.notifiedImmediately, true);
+      assert.equal(raceBodyA.attachmentCount, 1);
+      assert.equal(raceBodyB.attachmentCount, 1);
+
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      const raceCountRow = (await dbMod.default
+        .prepare('SELECT COUNT(*) AS cnt FROM cbt_feedback_reports WHERE idempotency_key = ?')
+        .get(raceKey)) as { cnt: number };
+      assert.equal(Number(raceCountRow.cnt), 1);
+      assert.equal(
+        capturedEmails.filter((m) => m.body.subject.includes(`[iNVTRY CBT P0] #${raceBodyA.id}`)).length,
+        1
+      );
+      assert.deepEqual(
+        dispatchedReportIds.filter((id) => id === String(raceBodyA.id)),
+        [String(raceBodyA.id)]
+      );
+
+      // 4. Old client without a key keeps creating rows normally
+      const noKeyMsg = '키 없는 구버전 클라이언트 테스트';
+      const noKey1 = await fetch(`${baseUrl}/api/cbt/feedback`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberAToken}`,
+        },
+        body: JSON.stringify({ category: 'bug', message: noKeyMsg }),
+      });
+      const noKey2 = await fetch(`${baseUrl}/api/cbt/feedback`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberAToken}`,
+        },
+        body: JSON.stringify({ category: 'bug', message: noKeyMsg }),
+      });
+      assert.equal(noKey1.status, 201);
+      assert.equal(noKey2.status, 201);
+      const noKeyBody1 = (await noKey1.json()) as { id: number };
+      const noKeyBody2 = (await noKey2.json()) as { id: number };
+      assert.notEqual(noKeyBody1.id, noKeyBody2.id);
+
+      // 5. Guest retry with same key deduplicates cleanly
+      const guestKey = '33333333-3333-4333-8333-333333333333';
+      const guest1 = await fetch(`${baseUrl}/api/cbt/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          idempotencyKey: guestKey,
+          category: 'bug',
+          message: '비로그인 재시도 테스트',
+        }),
+      });
+      const guest2 = await fetch(`${baseUrl}/api/cbt/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          idempotencyKey: guestKey,
+          category: 'bug',
+          message: '비로그인 재시도 테스트',
+        }),
+      });
+      assert.equal(guest1.status, 201);
+      assert.equal(guest2.status, 200);
+      assert.equal(guest2.headers.get('x-idempotent-replay'), 'true');
+      const guestBody1 = (await guest1.json()) as { id: number };
+      const guestBody2 = (await guest2.json()) as { id: number; duplicate?: boolean };
+      assert.equal(guestBody2.id, guestBody1.id);
+      assert.equal(guestBody2.duplicate, true);
+
+      // 6. Invalid key formats return 400 INVALID_IDEMPOTENCY_KEY
+      for (const badKey of ['bad key\nvalue', 12345]) {
+        const badRes = await fetch(`${baseUrl}/api/cbt/feedback`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${memberBToken}`,
+          },
+          body: JSON.stringify({
+            idempotencyKey: badKey,
+            category: 'bug',
+            message: '잘못된 키 테스트',
+          }),
+        });
+        assert.equal(badRes.status, 400);
+        assert.equal(((await badRes.json()) as { code?: string }).code, 'INVALID_IDEMPOTENCY_KEY');
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (prevInstantFlag === undefined) delete process.env.CBT_INSTANT_TRIAGE_ON_SUBMIT;
+      else process.env.CBT_INSTANT_TRIAGE_ON_SUBMIT = prevInstantFlag;
+      if (prevDispatchToken === undefined) delete process.env.GITHUB_ACTIONS_DISPATCH_TOKEN;
+      else process.env.GITHUB_ACTIONS_DISPATCH_TOKEN = prevDispatchToken;
       if (prevResend === undefined) delete process.env.RESEND_API_KEY;
       else process.env.RESEND_API_KEY = prevResend;
     }

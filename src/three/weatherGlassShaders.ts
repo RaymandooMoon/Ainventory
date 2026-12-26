@@ -50,6 +50,8 @@ export interface WeatherGlassShaderUniforms {
   uFreezeDepth: { value: number };
   uCutoutRect: { value: THREE.Vector4 }; // left, top, right, bottom (px) — zeroed when disabled
   uCutoutRadii: { value: THREE.Vector4 }; // topRight, bottomRight, topLeft, bottomLeft (px)
+  uMaskCount: { value: number };
+  uMaskRects: { value: THREE.Vector4[] };
 }
 
 const WEATHER_GLASS_VERT = `
@@ -83,6 +85,8 @@ const WEATHER_GLASS_FRAG = `
   uniform float uFreezeDepth;
   uniform vec4 uCutoutRect;
   uniform vec4 uCutoutRadii;
+  uniform float uMaskCount;
+  uniform vec4 uMaskRects[16];
 
   float hash12(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -502,14 +506,26 @@ const WEATHER_GLASS_FRAG = `
     vec4 clampedRadii = min(uRadii, vec4(maxR));
     float sdf = sdRoundedBox4(centered, halfSize, clampedRadii);
     float clipMask = 1.0 - smoothstep(-0.75, 0.75, sdf);
+    vec2 rawPx = vec2(vUv.x * uSize.x, (1.0 - vUv.y) * uSize.y);
     if (uCutoutRect.z > uCutoutRect.x + 1.0 && uCutoutRect.w > uCutoutRect.y + 1.0) {
-      vec2 rawPx = vec2(vUv.x * uSize.x, (1.0 - vUv.y) * uSize.y);
       vec2 cutCenter = (uCutoutRect.xy + uCutoutRect.zw) * 0.5;
       vec2 cutHalf = (uCutoutRect.zw - uCutoutRect.xy) * 0.5;
       vec2 cutRel = vec2(rawPx.x - cutCenter.x, cutCenter.y - rawPx.y);
       float cutMaxR = min(cutHalf.x, cutHalf.y);
       float cutSdf = sdRoundedBox4(cutRel, cutHalf, min(uCutoutRadii, vec4(cutMaxR)));
       clipMask *= smoothstep(-0.75, 1.25, cutSdf);
+    }
+    if (uMaskCount > 0.5) {
+      for (int i = 0; i < 16; i++) {
+        if (float(i) >= uMaskCount - 0.5) break;
+        vec4 mr = uMaskRects[i];
+        vec2 mCenter = (mr.xy + mr.zw) * 0.5;
+        vec2 mHalf = (mr.zw - mr.xy) * 0.5;
+        if (mHalf.x > 0.0 && mHalf.y > 0.0) {
+          float mSdf = sdRoundedBox4(rawPx - mCenter, mHalf, vec4(min(4.0, min(mHalf.x, mHalf.y))));
+          clipMask *= smoothstep(-0.5, 1.0, mSdf);
+        }
+      }
     }
     if (clipMask < 0.005) discard;
 
@@ -829,6 +845,10 @@ export function createWeatherGlassShaderMaterial(): {
     uFreezeDepth: { value: 0.85 },
     uCutoutRect: { value: new THREE.Vector4(0, 0, 0, 0) },
     uCutoutRadii: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uMaskCount: { value: 0 },
+    uMaskRects: {
+      value: Array.from({ length: 16 }, () => new THREE.Vector4(0, 0, 0, 0)),
+    },
   };
 
   const material = new THREE.ShaderMaterial({
