@@ -1235,4 +1235,53 @@ describe('fittingFaults api', () => {
     );
     assert.equal(postCallTracker.wasCalled(), true, 'withdrawal after first fetch keeps flag true');
   });
+
+  test('8: a closed connection gives the daily try back within the same refund cap', async () => {
+    const user = await seedConsentedMember('disconnect');
+    let markStarted = () => {};
+    let release = () => {};
+    let calls = 0;
+    const baseUrl = await startRouterServer({
+      maxQcAttempts: 1,
+      synthesizeVtonLookImpl: async () => {
+        calls += 1;
+        markStarted();
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return { ok: true, provider: 'gemini-vton', geminiUsed: true, compositeImageUrl: TINY_PNG_DATA_URL };
+      },
+    });
+
+    const abortOnce = async () => {
+      const started = new Promise<void>((resolve) => {
+        markStarted = resolve;
+      });
+      const controller = new AbortController();
+      const pending = fetch(`${baseUrl}/api/vton/synthesize`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ turnaroundSheet: true, turnaroundLayout: 'turnaround_4x2' }),
+        signal: controller.signal,
+      });
+      await started;
+      controller.abort();
+      await assert.rejects(pending);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    };
+
+    for (let i = 1; i <= MAX_VTON_NO_PICTURE_REFUNDS_PER_DAY; i += 1) {
+      await abortOnce();
+      const quota = await getVtonQuota(user.userId);
+      assert.equal(quota.used, 0, `disconnect ${i} used`);
+      assert.equal(quota.refunded, i, `disconnect ${i} refunded`);
+    }
+    await abortOnce();
+    const capped = await getVtonQuota(user.userId);
+    assert.equal(calls, MAX_VTON_NO_PICTURE_REFUNDS_PER_DAY + 1);
+    assert.equal(capped.used, 1, 'past the cap the try stays used');
+    assert.equal(capped.refunded, MAX_VTON_NO_PICTURE_REFUNDS_PER_DAY);
+  });
 });

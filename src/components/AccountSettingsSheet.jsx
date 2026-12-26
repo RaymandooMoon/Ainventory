@@ -28,6 +28,7 @@ import {
   apiFetch,
   flushPendingOfflineSync,
   getConfiguredApiBaseUrl,
+  getStoredToken,
   hasUserPermission,
   isLiveAppEmbedSession,
   isSiteDemoUser,
@@ -51,7 +52,12 @@ import {
   shouldShowNotificationSettings,
   triggerHaptic,
 } from '../utils/nativeBridge.ts';
-import { getOfflineQueueCount, purgeAllLocalUserData } from '../utils/offlineSync.ts';
+import {
+  captureOfflineAuthContext,
+  getOfflineQueueCount,
+  isOfflineAuthContextSameMember,
+  purgeAllLocalUserData,
+} from '../utils/offlineSync.ts';
 import {
   DEFAULT_NAV_OPACITY,
   ECONOMY_STATE_EVENT,
@@ -704,6 +710,7 @@ function AccountSettingsContent({
   };
 
   const handleImmediatePermanentDelete = async () => {
+    const deleteAuthContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
     setDeleting(true);
     try {
       if (!user?.isSampleDemo) {
@@ -712,16 +719,32 @@ function AccountSettingsContent({
           body: JSON.stringify({ confirmPermanentDelete: true }),
         });
         if (res?.ok !== true || res?.purged !== true) {
+          if (!isOfflineAuthContextSameMember(deleteAuthContext)) return;
           triggerHaptic('warning');
           emitStatusCapsule(localizeApiMessage(ACCOUNT_DELETE_UNCONFIRMED_MESSAGE, lang));
           return;
         }
+        if (!isOfflineAuthContextSameMember(deleteAuthContext)) {
+          emitStatusCapsule(
+            tx(lang, '이전 계정이 삭제되었습니다', 'The earlier account was deleted')
+          );
+          return;
+        }
       }
-      await purgeAllLocalUserData();
+      const { finished } = await purgeAllLocalUserData({
+        isTarget: () => isOfflineAuthContextSameMember(deleteAuthContext),
+      });
+      if (!finished) {
+        emitStatusCapsule(
+          tx(lang, '이전 계정이 삭제되었습니다', 'The earlier account was deleted')
+        );
+        return;
+      }
       triggerHaptic('heavy');
       emitStatusCapsule(tx(lang, '계정이 삭제되었습니다', 'Account deleted'));
       onAccountDeleted?.();
     } catch (err) {
+      if (!isOfflineAuthContextSameMember(deleteAuthContext)) return;
       emitStatusCapsule(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '계정 삭제 오류', 'Failed to delete account')

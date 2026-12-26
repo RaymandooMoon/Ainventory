@@ -368,6 +368,7 @@ async function collectRealCompanyOperations({
   fetchImpl,
   isChairman,
   knownRosterIds = KNOWN_ROSTER_IDS,
+  cbtStats,
 }) {
   const nowMs = Date.now();
   const ACTIVE_WINDOW_MS = 15 * 60 * 1000; // 15 minutes real work window
@@ -580,27 +581,21 @@ async function collectRealCompanyOperations({
       // ignore if table not ready
     }
 
-    // 3. Real Open P0 CBT Feedback Reports
-    try {
-      const cbtStats = await getCbtDailyHealthStats(db, {});
-      const p0Open = Number(cbtStats?.p0OpenCount ?? cbtStats?.criticalOpen ?? 0);
-      if (p0Open > 0) {
-        activeTasks.push({
-          id: `cbt-p0-${p0Open}`,
-          source: 'CBT_FEEDBACK',
-          status: 'ACTIVE',
-          outcome: null,
-          // self_reported: counts user-submitted feedback reports from the DB rather than runtime probes.
-          evidence: 'self_reported',
-          actorIds: ['dept-cto-client', 'dept-cto-qc'],
-          collaboratorId: 'exec-cto',
-          titleKo: `긴급 제보(P0) ${p0Open}건 분석 및 대응 중`,
-          titleEn: `Triaging ${p0Open} open P0 feedback report(s)`,
-          timestamp: new Date().toISOString(),
-        });
-      }
-    } catch {
-      // ignore
+    const p0Open = cbtStats?.p0OpenCount;
+    if (isChairman && p0Open > 0) {
+      activeTasks.push({
+        id: `cbt-p0-${p0Open}`,
+        source: 'CBT_FEEDBACK',
+        status: 'ACTIVE',
+        outcome: null,
+        // self_reported: counts user-submitted feedback reports from the DB rather than runtime probes.
+        evidence: 'self_reported',
+        actorIds: ['dept-cto-client', 'dept-cto-qc'],
+        collaboratorId: 'exec-cto',
+        titleKo: `미해결 긴급 제보(P0) ${p0Open}건`,
+        titleEn: `Open P0 feedback reports: ${p0Open}`,
+        timestamp: new Date().toISOString(),
+      });
     }
   }
 
@@ -633,7 +628,7 @@ async function collectRealCompanyOperations({
 
 const REQUIRED_HQ_COLUMNS = Object.freeze([
   Object.freeze(['dev_hq_chairman_commands', Object.freeze(['email_status'])]),
-  Object.freeze(['dev_hq_ain_talk_directive_runs', Object.freeze(['evidence'])]),
+  Object.freeze(['dev_hq_ain_talk_directive_runs', Object.freeze(['evidence', 'chairman_note'])]),
   Object.freeze([
     'dev_hq_ain_talk_messages',
     Object.freeze(['attachment_url', 'attachment_name', 'attachment_mime', 'a2ui_messages_json']),
@@ -715,6 +710,7 @@ export async function ensureDevHqTables(db) {
       summary_ko TEXT NOT NULL DEFAULT '',
       commit_sha TEXT NOT NULL DEFAULT '',
       evidence TEXT NOT NULL DEFAULT '',
+      chairman_note TEXT NOT NULL DEFAULT '',
       processed_at_ms BIGINT NOT NULL,
       processed_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -728,13 +724,15 @@ export async function ensureDevHqTables(db) {
       // Column may already exist; checked below before marking schema ready
     }
   }
-  try {
-    await db.exec("ALTER TABLE dev_hq_ain_talk_directive_runs ADD COLUMN IF NOT EXISTS evidence TEXT NOT NULL DEFAULT ''");
-  } catch {
+  for (const col of ['evidence', 'chairman_note']) {
     try {
-      await db.exec("ALTER TABLE dev_hq_ain_talk_directive_runs ADD COLUMN evidence TEXT NOT NULL DEFAULT ''");
+      await db.exec(`ALTER TABLE dev_hq_ain_talk_directive_runs ADD COLUMN IF NOT EXISTS ${col} TEXT NOT NULL DEFAULT ''`);
     } catch {
-      // Column may already exist; checked below before marking schema ready
+      try {
+        await db.exec(`ALTER TABLE dev_hq_ain_talk_directive_runs ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+      } catch {
+        // Column may already exist; checked below before marking schema ready
+      }
     }
   }
   for (const col of [
@@ -1029,7 +1027,15 @@ export function registerDevHqRoutes(
     const knownRosterIds = buildKnownRosterIds(roster);
     const basePublic = projectTier1PublicState({ charter, roster });
     const access = await resolveDevHqAccessTier(req, { db, env, resolveOptionalSessionUser });
+    let cbtStats = null;
+    try {
+      cbtStats = await getCbtDailyHealthStats(db, {});
+    } catch {
+      cbtStats = null;
+    }
+
     const liveOperations = await collectRealCompanyOperations({
+      cbtStats,
       db,
       env,
       fetchImpl,
@@ -1042,13 +1048,6 @@ export function registerDevHqRoutes(
         ...basePublic,
         liveOperations,
       });
-    }
-
-    let cbtStats = null;
-    try {
-      cbtStats = await getCbtDailyHealthStats(db, {});
-    } catch {
-      cbtStats = null;
     }
 
     let recentCommands = [];
@@ -1102,8 +1101,8 @@ export function registerDevHqRoutes(
         cbtFeedbackSummary: cbtStats
           ? {
               status: 'ok',
-              totalOpen: Number(cbtStats.openCount ?? cbtStats.totalOpen ?? 0),
-              p0Open: Number(cbtStats.p0OpenCount ?? cbtStats.criticalOpen ?? 0),
+              totalOpen: cbtStats.totalOpen,
+              p0Open: cbtStats.p0OpenCount,
             }
           : {
               status: 'not_checked',
@@ -2356,25 +2355,34 @@ export function registerDevHqRoutes(
     }
 
     const statusFilter = String(req.query?.status || 'pending').trim().toLowerCase();
+    // One directive by number: the lists stop at the oldest 100.
+    const onlyId = Number(req.query?.id || 0);
     let rows = [];
     try {
       const sql =
+        Number.isInteger(onlyId) && onlyId > 0
+          ? `SELECT m.id, m.room_id, m.sender_id, m.sender_name, m.recipient_id, m.body_ko, m.body_en, m.is_private, m.created_at_ms, m.created_at,
+                    r.status AS run_status, r.commit_sha, r.evidence, r.chairman_note, r.processed_at_ms
+             FROM dev_hq_ain_talk_messages m
+             LEFT JOIN dev_hq_ain_talk_directive_runs r ON r.message_id = m.id
+             WHERE m.sender_kind = 'chairman' AND m.id = ?`
+          :
         statusFilter === 'all'
           ? `SELECT m.id, m.room_id, m.sender_id, m.sender_name, m.recipient_id, m.body_ko, m.body_en, m.is_private, m.created_at_ms, m.created_at,
-                    r.status AS run_status, r.commit_sha, r.evidence, r.processed_at_ms
+                    r.status AS run_status, r.commit_sha, r.evidence, r.chairman_note, r.processed_at_ms
              FROM dev_hq_ain_talk_messages m
              LEFT JOIN dev_hq_ain_talk_directive_runs r ON r.message_id = m.id
              WHERE m.sender_kind = 'chairman'
              ORDER BY m.created_at_ms ASC, m.id ASC
              LIMIT 100`
           : `SELECT m.id, m.room_id, m.sender_id, m.sender_name, m.recipient_id, m.body_ko, m.body_en, m.is_private, m.created_at_ms, m.created_at,
-                    r.status AS run_status, r.commit_sha, r.evidence, r.processed_at_ms
+                    r.status AS run_status, r.commit_sha, r.evidence, r.chairman_note, r.processed_at_ms
              FROM dev_hq_ain_talk_messages m
              LEFT JOIN dev_hq_ain_talk_directive_runs r ON r.message_id = m.id
              WHERE m.sender_kind = 'chairman' AND r.message_id IS NULL
              ORDER BY m.created_at_ms ASC, m.id ASC
              LIMIT 100`;
-      rows = await db.prepare(sql).all();
+      rows = await (Number.isInteger(onlyId) && onlyId > 0 ? db.prepare(sql).all(onlyId) : db.prepare(sql).all());
     } catch {
       return res.status(503).json({
         ok: false,
@@ -2398,6 +2406,7 @@ export function registerDevHqRoutes(
         status: r.run_status || 'pending',
         commitSha: r.commit_sha || '',
         evidence: r.evidence || '',
+        chairmanNote: r.chairman_note || '',
       })),
     });
   });
@@ -2875,6 +2884,37 @@ export function registerDevHqRoutes(
       </body></html>`);
   });
 
+  function approvalResultHtml(status, directiveId, duplicate) {
+    let title = '실행 상태 확인 불가 / Dispatch status unknown';
+    let color = '#52525b';
+    if (status === 'failed') {
+      title = '실행 요청 실패 / Dispatch failed';
+      color = '#b91c1c';
+    } else if (status === 'approved_pending_token') {
+      title = '토큰 대기 중 / Waiting for a dispatch token';
+      color = '#92400e';
+    } else if (status === 'approved_dispatched') {
+      title = '승인 처리 완료 · 실행 요청 전송 / Approved · Dispatch request sent';
+      color = '#16a34a';
+    } else if (status === 'dispatching') {
+      title = '실행 요청 전송 중 / Sending dispatch request';
+    } else if (status === 'completed') {
+      title = '실행 완료 / Run completed';
+      color = '#16a34a';
+    }
+    const note = duplicate
+      ? '추가 실행 요청을 보내지 않았습니다. / No new request was sent.'
+      : '승인을 기록했습니다. / Approval recorded.';
+    return `<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${title}</title></head>
+        <body style="margin:0;padding:24px;background:#f5f5f7;font-family:-apple-system,BlinkMacSystemFont,'Pretendard',sans-serif;color:#1d1d1f;">
+          <main style="max-width:520px;margin:32px auto;background:#ffffff;border-radius:20px;border:1px solid #e5e5ea;padding:24px;">
+            <h1 style="margin:0 0 10px;font-size:20px;color:${color};">${title}</h1>
+            <p style="margin:0 0 14px;font-size:14px;line-height:1.6;">#${directiveId} · ${note}</p>
+            <a href="https://ainvtry.com/dev-office" style="display:inline-block;padding:10px 18px;border-radius:9999px;background:#18181b;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;">사옥으로 돌아가기 / Back to HQ</a>
+          </main>
+        </body></html>`;
+  }
+
   // POST execution endpoint: verifies HMAC token or Chairman auth, enforces CSRF/rate-limit, claims row atomically, and dispatches GitHub Actions
   router.post('/dev-hq/ain-talk/directives/:id/approve', approvalFormParser, async (req, res) => {
     applyStrictDevHqApprovalHeaders(res);
@@ -2972,33 +3012,34 @@ export function registerDevHqRoutes(
     if (forceRetry) {
       await db
         .prepare(
-          `INSERT INTO dev_hq_ain_talk_directive_runs (message_id, status, summary_ko, commit_sha, processed_at_ms)
-           VALUES (?, 'dispatching', ?, '', ?)
+          `INSERT INTO dev_hq_ain_talk_directive_runs (message_id, status, summary_ko, commit_sha, chairman_note, processed_at_ms)
+           VALUES (?, 'dispatching', ?, '', ?, ?)
            ON CONFLICT(message_id) DO UPDATE SET
              status = 'dispatching',
              summary_ko = excluded.summary_ko,
+             chairman_note = excluded.chairman_note,
              processed_at_ms = excluded.processed_at_ms`
         )
-        .run(directiveId, `의장님 ${sourceLabelKo} 승인 실행 중 (${approvalMode})`, nowMs);
+        .run(directiveId, `의장님 ${sourceLabelKo} 승인 실행 중 (${approvalMode})`, chairmanNote, nowMs);
       claimed = true;
     } else {
       const insertClaim = await db
         .prepare(
-          `INSERT INTO dev_hq_ain_talk_directive_runs (message_id, status, summary_ko, commit_sha, processed_at_ms)
-           VALUES (?, 'dispatching', ?, '', ?)
+          `INSERT INTO dev_hq_ain_talk_directive_runs (message_id, status, summary_ko, commit_sha, chairman_note, processed_at_ms)
+           VALUES (?, 'dispatching', ?, '', ?, ?)
            ON CONFLICT(message_id) DO NOTHING`
         )
-        .run(directiveId, `의장님 ${sourceLabelKo} 승인 실행 중 (${approvalMode})`, nowMs);
+        .run(directiveId, `의장님 ${sourceLabelKo} 승인 실행 중 (${approvalMode})`, chairmanNote, nowMs);
       if (Number(insertClaim?.changes || 0) > 0) {
         claimed = true;
       } else {
         const retryClaim = await db
           .prepare(
             `UPDATE dev_hq_ain_talk_directive_runs
-             SET status = 'dispatching', summary_ko = ?, processed_at_ms = ?
+             SET status = 'dispatching', summary_ko = ?, chairman_note = ?, processed_at_ms = ?
              WHERE message_id = ? AND status IN ('failed', 'approved_pending_token')`
           )
-          .run(`의장님 ${sourceLabelKo} 재시도 실행 중 (${approvalMode})`, nowMs, directiveId);
+          .run(`의장님 ${sourceLabelKo} 재시도 실행 중 (${approvalMode})`, chairmanNote, nowMs, directiveId);
         claimed = Number(retryClaim?.changes || 0) > 0;
       }
     }
@@ -3011,21 +3052,14 @@ export function registerDevHqRoutes(
         return res
           .status(200)
           .type('html')
-          .send(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>이미 승인됨</title></head>
-          <body style="margin:0;padding:24px;background:#f5f5f7;font-family:-apple-system,BlinkMacSystemFont,'Pretendard',sans-serif;color:#1d1d1f;">
-            <main style="max-width:520px;margin:32px auto;background:#ffffff;border-radius:20px;border:1px solid #e5e5ea;padding:24px;">
-              <h1 style="margin:0 0 10px;font-size:20px;">이미 승인된 지시입니다 (#${directiveId})</h1>
-              <p style="margin:0 0 14px;font-size:14px;line-height:1.6;">중복 실행을 방지하기 위해 추가 워크플로우를 실행하지 않았습니다.</p>
-              <a href="https://ainvtry.com/dev-office" style="display:inline-block;padding:10px 18px;border-radius:9999px;background:#18181b;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;">사옥(/dev-office)으로 돌아가기</a>
-            </main>
-          </body></html>`);
+          .send(approvalResultHtml(existingRun?.status, directiveId, true));
       }
       return res.status(200).json({
         ok: true,
         directiveId,
         approvalMode,
         alreadyApproved: true,
-        status: existingRun?.status || 'approved_dispatched',
+        status: existingRun?.status || 'unknown',
         workflowDispatched: false,
         dispatchReason: 'ALREADY_APPROVED',
       });
@@ -3054,10 +3088,10 @@ export function registerDevHqRoutes(
             },
             body: JSON.stringify({
               ref: 'main',
+              // Runs of a public repository show their inputs. The runner reads the note from the agent inbox.
               inputs: {
                 directive_id: String(directiveId),
                 approval_mode: approvalMode,
-                chairman_note: chairmanNote,
               },
             }),
           }
@@ -3093,14 +3127,15 @@ export function registerDevHqRoutes(
       .run(finalRunStatus, summaryText, nowMs, directiveId);
 
     const statusKo = workflowDispatched
-      ? `의장님 ${sourceLabelKo} 승인 확인(#${directiveId} · ${approvalMode}) — 자율 개발 파이프라인을 시작했습니다.`
+      ? `의장님 ${sourceLabelKo} 승인 확인(#${directiveId} · ${approvalMode}) — 실행 요청을 보냈습니다.`
       : dispatchReason === 'MISSING_GITHUB_DISPATCH_TOKEN'
-        ? `의장님 ${sourceLabelKo} 승인을 기록했습니다(#${directiveId} · ${approvalMode}) — 자동 호출 토큰 연결 후 실행됩니다.`
+        ? `의장님 ${sourceLabelKo} 승인을 기록했습니다(#${directiveId} · ${approvalMode}) — 실행 요청에 필요한 토큰을 기다리고 있습니다.`
         : `의장님 ${sourceLabelKo} 승인 후 자동 호출에 실패했습니다(#${directiveId} · ${dispatchReason}) — 재시도할 수 있습니다.`;
+    const sourceLabelEn = sourceLabelKo === '이메일' ? 'email' : 'AIN Talk';
     const statusEn = workflowDispatched
-      ? `Chairman approval confirmed via ${sourceLabelKo} (#${directiveId} · ${approvalMode}) — autonomous pipeline started.`
+      ? `Chairman approval confirmed via ${sourceLabelEn} (#${directiveId} · ${approvalMode}) — dispatch request sent.`
       : dispatchReason === 'MISSING_GITHUB_DISPATCH_TOKEN'
-        ? `Chairman approval saved via ${sourceLabelKo} (#${directiveId} · ${approvalMode}) — awaiting dispatch token.`
+        ? `Chairman approval saved via ${sourceLabelEn} (#${directiveId} · ${approvalMode}) — awaiting dispatch token.`
         : `Dispatch failed after Chairman approval (#${directiveId} · ${dispatchReason}) — retry available.`;
 
     // Always persist approval confirmation privately (is_private = 1) so directive IDs/modes never leak to Tier-1 (H-1)
@@ -3116,14 +3151,7 @@ export function registerDevHqRoutes(
       return res
         .status(200)
         .type('html')
-        .send(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>승인 완료</title></head>
-        <body style="margin:0;padding:24px;background:#f5f5f7;font-family:-apple-system,BlinkMacSystemFont,'Pretendard',sans-serif;color:#1d1d1f;">
-          <main style="max-width:520px;margin:32px auto;background:#ffffff;border-radius:20px;border:1px solid #e5e5ea;padding:24px;">
-            <h1 style="margin:0 0 10px;font-size:20px;color:#16a34a;">✓ 승인 처리 완료</h1>
-            <p style="margin:0 0 14px;font-size:14px;line-height:1.6;">${escapeHtmlSafe(statusKo)}</p>
-            <a href="https://ainvtry.com/dev-office" style="display:inline-block;padding:10px 18px;border-radius:9999px;background:#18181b;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;">사옥(/dev-office)으로 돌아가기</a>
-          </main>
-        </body></html>`);
+        .send(approvalResultHtml(finalRunStatus, directiveId, false));
     }
 
     return res.status(200).json({

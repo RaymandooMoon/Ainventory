@@ -13,6 +13,7 @@ import { createVtonRouter } from './vtonRouter.js';
 import { sweepExpiredVtonJobResults } from './vtonJobService.js';
 import { sweepPendingStorageDeletions } from './pendingStorageDeletionService.js';
 import { sessionTokenLookupKeys } from './sessionTokenStore.js';
+import { findReadableUploadRow, releaseDepartedCheckPictures } from './uploadAccess.js';
 import { missingAppleRevocationSettings } from './appleTokenRevocation.js';
 import { sweepExpiredRetainedPaymentOrders } from './authenticity/paymentOrderRetention.js';
 import { sweepPickupRequestRetention } from './pickupService.js';
@@ -157,11 +158,52 @@ function inferImageContentType(filename) {
   return 'application/octet-stream';
 }
 
+function createLocalUploadReader(uploadsDir = UPLOADS_DIR) {
+  const root = path.resolve(uploadsDir);
+  return async function readLocalUploadBuffer(filename) {
+    const clean = String(filename || '');
+    if (
+      !/^[a-zA-Z0-9._-]{4,160}$/.test(clean) ||
+      clean.includes('..') ||
+      path.basename(clean) !== clean
+    ) {
+      return null;
+    }
+    const full = path.resolve(root, clean);
+    if (!full.startsWith(`${root}${path.sep}`)) {
+      return null;
+    }
+    try {
+      const stat = await fs.promises.lstat(full);
+      if (!stat.isFile()) return null;
+      const [realRoot, realFull] = await Promise.all([
+        fs.promises.realpath(root),
+        fs.promises.realpath(full),
+      ]);
+      if (!realFull.startsWith(`${realRoot}${path.sep}`)) {
+        return null;
+      }
+      return {
+        buffer: await fs.promises.readFile(realFull),
+        contentType: inferImageContentType(clean),
+      };
+    } catch (err) {
+      if (err?.code === 'ENOENT') return null;
+      throw err;
+    }
+  };
+}
+
 export function createGcsUploadHandler({
   db: targetDb = db,
   storage: targetStorage = storage,
   getAuthorizedClosets = getAuthorizedClosetsForUser,
 } = {}) {
+  // Reuse the storage reader when present; fall back to UPLOADS_DIR only outside GCS mode.
+  const readUploadBuffer =
+    targetStorage?.mode === 'gcs' || typeof targetStorage?.readUploadBuffer === 'function'
+      ? (filename) => targetStorage.readUploadBuffer(filename)
+      : createLocalUploadReader(UPLOADS_DIR);
   return async function gcsUploadHandler(req, res, next) {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.status(405).end();
@@ -197,44 +239,14 @@ export function createGcsUploadHandler({
         return;
       }
       const uploadUrl = `/uploads/${filename}`;
-      const placeholders = allowedClosets.map(() => '?').join(', ');
-      let ownedGarment = null;
-      try {
-        ownedGarment = await targetDb
-          .prepare(
-            `SELECT id FROM garments
-             WHERE closet_owner IN (${placeholders})
-               AND (image_url = ? OR back_image_url = ? OR original_front_url = ? OR receipt_image_url = ?)
-             LIMIT 1`
-          )
-          .get(...allowedClosets, uploadUrl, uploadUrl, uploadUrl, uploadUrl);
-      } catch (err) {
-        if (!/receipt_image_url/i.test(String(err?.message || ''))) throw err;
-        ownedGarment = await targetDb
-          .prepare(
-            `SELECT id FROM garments
-             WHERE closet_owner IN (${placeholders})
-               AND (image_url = ? OR back_image_url = ? OR original_front_url = ?)
-             LIMIT 1`
-          )
-          .get(...allowedClosets, uploadUrl, uploadUrl, uploadUrl);
-      }
-      const ownedCheck = ownedGarment
-        ? ownedGarment
-        : await targetDb
-            .prepare(
-              `SELECT id FROM shopping_checks
-               WHERE closet_owner IN (${placeholders}) AND image_url = ?
-               LIMIT 1`
-            )
-            .get(...allowedClosets, uploadUrl);
+      const readableRow = await findReadableUploadRow(targetDb, allowedClosets, uploadUrl);
 
-      if (!ownedCheck) {
+      if (!readableRow) {
         res.status(404).type('text/plain').send('Not Found');
         return;
       }
 
-      const fileObj = await targetStorage.readUploadBuffer(filename);
+      const fileObj = await readUploadBuffer(filename);
       if (!fileObj || !fileObj.buffer) {
         res.status(404).type('text/plain').send('Not Found');
         return;
@@ -268,9 +280,7 @@ app.use(
     res.setHeader('X-Content-Type-Options', 'nosniff');
     next();
   },
-  storage.mode === 'gcs'
-    ? createGcsUploadHandler({ db, storage, getAuthorizedClosets: getAuthorizedClosetsForUser })
-    : express.static(UPLOADS_DIR, { fallthrough: false })
+  createGcsUploadHandler({ db, storage, getAuthorizedClosets: getAuthorizedClosetsForUser })
 );
 
 const siteDistDir = path.join(ROOT_DIR, 'dist-site');
@@ -442,6 +452,16 @@ if (isDirectEntrypoint()) {
     }
   }, SESSION_SWEEP_INTERVAL_MS);
   sessionSweepTimer.unref();
+
+  // Shopping checks saved before a garment left a shared closet can still point at its picture.
+  // Departures release them now, so this only finds older ones.
+  releaseDepartedCheckPictures(db)
+    .then((count) => {
+      if (count > 0) console.log(`[Server] Released departed garment pictures from ${count} shopping checks`);
+    })
+    .catch((err) => {
+      console.warn('[Server] Departed picture release warning:', err?.message || err);
+    });
 
   // Temporary onboarding demo accounts go 24 hours after they were made, even with no new
   // visitor (each demo login also sweeps). Hourly, so none outlives 25 hours while running.

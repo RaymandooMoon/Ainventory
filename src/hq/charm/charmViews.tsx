@@ -4,8 +4,8 @@ import type { ReactNode } from 'react';
 import type { HqLang } from '../hqCopy.ts';
 import { CHARM_COPY, charmActivityLabel, charmStateLabel, charmWatchStateLabel, fillCharmCopy } from './charmCopy.ts';
 import type { CharmAgent, CharmDecisionError } from './charmApi.ts';
-import { outfitTone } from './charmModel.ts';
-import type { CharmApproval, CharmAuditEntry, CharmMood, CharmProgress, CharmState, CharmSurfaceMode } from './charmModel.ts';
+import { charmWorkLines, charmWorkTime, outfitTone } from './charmModel.ts';
+import type { CharmApproval, CharmAuditEntry, CharmMood, CharmProgress, CharmState, CharmSurfaceMode, CharmWorkLogEntry } from './charmModel.ts';
 import type { CharmPackSummary } from './charmPack.ts';
 import { PixelAvatar } from '../avatar/PixelAvatar.tsx';
 import { CharmFigure } from './CharmFigure.tsx';
@@ -294,7 +294,7 @@ export function CharmLookCard({
   );
 }
 
-export function CharmActivity({ entries, lang }: { entries: CharmAuditEntry[]; lang: HqLang }) {
+export function CharmActivity({ entries, workLog = [], lang }: { entries: CharmAuditEntry[]; workLog?: CharmWorkLogEntry[]; lang: HqLang }) {
   const t = CHARM_COPY[lang];
   const time = (iso: string) => new Date(iso).toLocaleTimeString(lang === 'ko' ? 'ko-KR' : 'en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
   return (
@@ -309,6 +309,27 @@ export function CharmActivity({ entries, lang }: { entries: CharmAuditEntry[]; l
           </li>
         ))}
       </ol>
+      <h2 style={{ marginTop: 16 }}>{t.pastWork}</h2>
+      <p className="hq-charm-muted">{t.pastWorkNotice}</p>
+      {workLog.length === 0 ? (
+        <p className="hq-charm-muted" style={{ marginTop: 4 }}>{t.pastWorkEmpty}</p>
+      ) : (
+        <ol className="hq-charm-activity" data-testid="hq-charm-work-log">
+          {workLog.slice(0, 10).map((entry) => {
+            const lines = charmWorkLines(entry, lang);
+            return (
+              <li key={entry.id} style={{ gridTemplateColumns: '1fr', gap: 4 }}>
+                <time dateTime={entry.startedAt}>{charmWorkTime(entry, lang)}</time>
+                <div>
+                  <div>{lines.note}</div>
+                  {lines.status ? <div className="hq-charm-muted">{lines.status}</div> : null}
+                  {lines.result ? <div className="hq-charm-muted">{lines.result}</div> : null}
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
     </section>
   );
 }

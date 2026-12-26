@@ -876,7 +876,18 @@ export function syncLiveWeatherSurface(
 
   const prevCity = String(lastLiveWeatherInput?.cityKey || 'seoul').trim().toLowerCase();
   const nextCity = String(rawWeather.cityKey || prevCity || 'seoul').trim().toLowerCase();
-  const sameCity = prevCity === nextCity;
+  const prevLat = toFiniteNumber(lastLiveWeatherInput?.latitude);
+  const prevLon = toFiniteNumber(lastLiveWeatherInput?.longitude);
+  const nextLat = toFiniteNumber(rawWeather.latitude);
+  const nextLon = toFiniteNumber(rawWeather.longitude);
+  // Every GPS or searched place shares cityKey 'gps', so compare coordinates when both are present.
+  const sameCity =
+    prevCity === nextCity &&
+    (prevLat === undefined ||
+      prevLon === undefined ||
+      nextLat === undefined ||
+      nextLon === undefined ||
+      (Math.abs(prevLat - nextLat) < 0.1 && Math.abs(prevLon - nextLon) < 0.1));
   const hasFreshDirectLive =
     !options.force &&
     Boolean(lastLiveWeatherInput) &&
@@ -1093,18 +1104,9 @@ export function simulateDisasterWeatherSurface(
   );
 }
 
-/**
- * Previews a Weather Dynamic Island scenario dropdown selection (`rainy_cool`, `winter_cold`,
- * `snowy_winter`, `windy_gale`, `summer_heatwave`, etc.) on the global & island weather glass
- * without overwriting the persisted real-time weather cache. Passing `'live'` restores live weather.
- */
-export function previewScenarioWeatherSurface(scenarioKey: string): WeatherSurfaceState {
-  const key = String(scenarioKey || 'live').trim().toLowerCase();
-  if (!key || key === 'live') {
-    return simulateDisasterWeatherSurface(null);
-  }
-  const cityName = currentState.cityName ?? DEFAULT_SEOUL_COORDS.cityName;
-  const scenarioInputs: Record<string, LiveWeatherSurfaceInput> = {
+function scenarioInputs(cityName: string) {
+  return {
+    clear_night: { weatherCode: 0, isDay: false, cityName },
     crisp_autumn: {
       weatherCode: 0,
       isDay: true,
@@ -1287,14 +1289,30 @@ export function previewScenarioWeatherSurface(scenarioKey: string): WeatherSurfa
       condition: '노을·골든아워',
       cityName,
     },
-  };
-  const input = scenarioInputs[key];
-  if (!input) {
-    return currentState;
+  } satisfies Record<string, LiveWeatherSurfaceInput>;
+}
+
+export type WeatherScenarioKey = keyof ReturnType<typeof scenarioInputs>;
+
+/** Resolve a local preview without publishing it to live weather subscribers. */
+export function resolveScenarioWeatherSurface(key: WeatherScenarioKey): WeatherSurfaceState {
+  const inputs = scenarioInputs(currentState.cityName ?? DEFAULT_SEOUL_COORDS.cityName);
+  if (!Object.hasOwn(inputs, key)) return currentState;
+  return classifyWeatherSurface(inputs[key], { disabled: isWeatherGlassDisabled() });
+}
+
+/**
+ * Previews a Weather Dynamic Island scenario dropdown selection (`rainy_cool`, `winter_cold`,
+ * `snowy_winter`, `windy_gale`, `summer_heatwave`, etc.) on the global & island weather glass
+ * without overwriting the persisted real-time weather cache. Passing `'live'` restores live weather.
+ */
+export function previewScenarioWeatherSurface(scenarioKey: string): WeatherSurfaceState {
+  const key = String(scenarioKey || 'live').trim().toLowerCase() as WeatherScenarioKey | 'live' | '';
+  if (!key || key === 'live') {
+    return simulateDisasterWeatherSurface(null);
   }
-  return applyWeatherSurfaceDom(
-    classifyWeatherSurface(input, { disabled: isWeatherGlassDisabled() })
-  );
+  const next = resolveScenarioWeatherSurface(key);
+  return next === currentState ? currentState : applyWeatherSurfaceDom(next);
 }
 
 /**

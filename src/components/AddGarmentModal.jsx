@@ -75,6 +75,8 @@ import OfficialInfoSyncModal from './OfficialInfoSyncModal.jsx';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
 import { buildGarmentRegistrationStepperState } from '../utils/garmentRegistrationStepper.ts';
 import {
+  CARE_PROFILE_VALUE_KEYS,
+  deriveCareProfileSource,
   formatCareSummaryTokens,
   getCareFieldLabel,
   getCareFieldState,
@@ -112,6 +114,47 @@ const JEWELRY_SUBTYPE_OPTIONS = [
   { key: 'ring', ko: '반지 · 링', en: 'Ring' },
   { key: 'brooch', ko: '브로치 · 코사지', en: 'Brooch' },
 ];
+
+/**
+ * @param {Record<string, any> | null | undefined} profile
+ * @param {Set<string> | null | undefined} dirtySet
+ * @param {Record<string, any> | null | undefined} [existingOrigins]
+ * @returns {Record<string, 'label' | 'photo' | 'hand'>}
+ */
+function seedCareOriginsFromProfile(profile, dirtySet, existingOrigins = {}) {
+  /** @type {Record<string, 'label' | 'photo' | 'hand'>} */
+  const seeded = {};
+  if (existingOrigins && typeof existingOrigins === 'object') {
+    for (const key of CARE_PROFILE_VALUE_KEYS) {
+      const origin = existingOrigins[key];
+      if (origin === 'label' || origin === 'photo' || origin === 'hand') {
+        seeded[key] = origin;
+      }
+    }
+  }
+  if (!profile || typeof profile !== 'object') return seeded;
+  const isLegacyWholeDirty = Boolean(dirtySet?.has('careProfile'));
+  for (const key of CARE_PROFILE_VALUE_KEYS) {
+    const val = profile[key];
+    if (seeded[key] || val === undefined || val === null || val === '') continue;
+    if (isLegacyWholeDirty || dirtySet?.has(`careProfile.${key}`)) {
+      seeded[key] = 'hand';
+    } else if (
+      profile.source === 'care_label_scan' ||
+      (profile.source === 'mixed' && profile.analysisSource === 'care_label_scan')
+    ) {
+      seeded[key] = 'label';
+    } else if (profile.source === 'user_edited') {
+      seeded[key] = 'hand';
+    } else if (
+      profile.source === 'inferred' ||
+      (profile.source === 'mixed' && profile.analysisSource === 'inferred')
+    ) {
+      seeded[key] = 'photo';
+    }
+  }
+  return seeded;
+}
 
 function AddGarmentForm({
   activeCloset,
@@ -276,6 +319,24 @@ function AddGarmentForm({
   const [careProfileOverride, setCareProfileOverride] = useState(
     () => initialDraft?.careProfileOverride ?? null
   );
+  const [careFieldOrigins, setCareFieldOrigins] = useState(() =>
+    seedCareOriginsFromProfile(
+      initialDraft?.careProfileOverride,
+      new Set(Array.isArray(initialDraft?.dirtyFields) ? initialDraft.dirtyFields : []),
+      initialDraft?.careFieldOrigins
+    )
+  );
+  const careProfileOverrideRef = useRef(careProfileOverride);
+  const careFieldOriginsRef = useRef(careFieldOrigins);
+  useEffect(() => {
+    careProfileOverrideRef.current = careProfileOverride;
+  }, [careProfileOverride]);
+  useEffect(() => {
+    careFieldOriginsRef.current = careFieldOrigins;
+  }, [careFieldOrigins]);
+  const [legacyCareRetakeWarning, setLegacyCareRetakeWarning] = useState(() =>
+    Boolean(initialDraft?.legacyCareRetakeWarning)
+  );
   const [officialSourceUrl, setOfficialSourceUrl] = useState(
     () => initialDraft?.officialSourceUrl ?? ''
   );
@@ -341,6 +402,8 @@ function AddGarmentForm({
       materialComposition,
       careTip,
       careProfileOverride,
+      careFieldOrigins,
+      legacyCareRetakeWarning,
       officialSourceUrl,
     });
   }, [
@@ -395,6 +458,8 @@ function AddGarmentForm({
     materialComposition,
     careTip,
     careProfileOverride,
+    careFieldOrigins,
+    legacyCareRetakeWarning,
     officialSourceUrl,
   ]);
 
@@ -407,6 +472,42 @@ function AddGarmentForm({
   const markOfficial = (field) => {
     dirtyFieldsRef.current.add(field);
     officialFieldsRef.current.add(field);
+  };
+
+  const applyMemberCareEdit = (buildPatch) => {
+    const prev = careProfileOverrideRef.current;
+    /** @type {Record<string, any>} */
+    const base = prev && typeof prev === 'object' ? { ...prev } : {};
+    const patch = buildPatch(base);
+    const nextOrigins = seedCareOriginsFromProfile(
+      base,
+      dirtyFieldsRef.current,
+      careFieldOriginsRef.current
+    );
+    for (const key of CARE_PROFILE_VALUE_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(patch, key)) {
+        if (patch[key] === undefined || patch[key] === null || patch[key] === '') {
+          delete nextOrigins[key];
+        } else {
+          nextOrigins[key] = 'hand';
+        }
+      }
+    }
+    careFieldOriginsRef.current = nextOrigins;
+    setCareFieldOrigins(nextOrigins);
+    delete base.analysisSource;
+    /** @type {Record<string, any>} */
+    const next = { ...base, ...patch };
+    const derived = deriveCareProfileSource(next, nextOrigins);
+    const nextCare = derived
+      ? {
+          ...next,
+          source: derived.source,
+          ...(derived.analysisSource ? { analysisSource: derived.analysisSource } : {}),
+        }
+      : { ...next, source: 'user_edited' };
+    careProfileOverrideRef.current = nextCare;
+    setCareProfileOverride(nextCare);
   };
 
   const categoryOptions = [
@@ -483,13 +584,44 @@ function AddGarmentForm({
     if (!dirty.has('materialComposition')) setMaterialComposition('');
     if (!dirty.has('careTip')) setCareTip('');
     if (!dirty.has('careProfile')) {
-      setCareProfileOverride((prev) => {
-        if (!prev || typeof prev !== 'object') return null;
+      const prevCare = careProfileOverrideRef.current;
+      if (!prevCare || typeof prevCare !== 'object') {
+        careProfileOverrideRef.current = null;
+        careFieldOriginsRef.current = {};
+        setCareProfileOverride(null);
+        setCareFieldOrigins({});
+      } else {
+        /** @type {Record<string, any>} */
         const kept = Object.fromEntries(
-          Object.entries(prev).filter(([key]) => dirty.has(`careProfile.${key}`))
+          Object.entries(prevCare).filter(([key]) => dirty.has(`careProfile.${key}`))
         );
-        return Object.keys(kept).length > 0 ? kept : null;
-      });
+        /** @type {Record<string, 'label' | 'photo' | 'hand'>} */
+        const keptOrigins = {};
+        for (const key of CARE_PROFILE_VALUE_KEYS) {
+          if (
+            dirty.has(`careProfile.${key}`) &&
+            kept[key] !== undefined &&
+            kept[key] !== null &&
+            kept[key] !== ''
+          ) {
+            keptOrigins[key] = 'hand';
+          }
+        }
+        careFieldOriginsRef.current = keptOrigins;
+        setCareFieldOrigins(keptOrigins);
+        const hasKeptValue = Object.keys(keptOrigins).length > 0;
+        if (!hasKeptValue && Object.keys(kept).length === 0) {
+          careProfileOverrideRef.current = null;
+          setCareProfileOverride(null);
+        } else {
+          const nextCare =
+            hasKeptValue && !dirty.has('careProfile.source')
+              ? { ...kept, source: 'user_edited' }
+              : kept;
+          careProfileOverrideRef.current = nextCare;
+          setCareProfileOverride(nextCare);
+        }
+      }
     }
   };
 
@@ -497,6 +629,9 @@ function AddGarmentForm({
     if (replaced) {
       clearOfficialInfo();
       const dirty = dirtyFieldsRef.current;
+      if (dirty.has('careProfile') || dirty.has('garmentDetails')) {
+        setLegacyCareRetakeWarning(true);
+      }
       if (!dirty.has('category')) setCategory('');
       if (!dirty.has('subcategory')) setSubcategory('');
       if (!dirty.has('name')) setName('');
@@ -936,13 +1071,46 @@ function AddGarmentForm({
               Object.entries(nextCare).filter(([key]) => !dirty.has(`careProfile.${key}`))
             );
             if (Object.keys(incomingCare).length > 0) {
-              setCareProfileOverride((prev) => ({
-                ...(prev && typeof prev === 'object' ? prev : {}),
-                ...incomingCare,
-                ...(!dirty.has('careProfile.source')
-                  ? { source: rawCp.source === 'care_label_scan' ? 'care_label_scan' : 'inferred' }
-                  : {}),
-              }));
+              /** @type {Record<string, any>} */
+              const prevObj =
+                careProfileOverrideRef.current && typeof careProfileOverrideRef.current === 'object'
+                  ? careProfileOverrideRef.current
+                  : {};
+              const rawFieldSources =
+                rawCp.fieldSources &&
+                typeof rawCp.fieldSources === 'object' &&
+                !Array.isArray(rawCp.fieldSources)
+                  ? rawCp.fieldSources
+                  : null;
+              const nextOrigins = seedCareOriginsFromProfile(
+                prevObj,
+                dirty,
+                careFieldOriginsRef.current
+              );
+              for (const key of Object.keys(incomingCare)) {
+                const fieldSource = rawFieldSources ? rawFieldSources[key] : undefined;
+                /* An answer without per-field evidence (an older server) counts as an estimate. */
+                nextOrigins[key] = fieldSource === 'label' ? 'label' : 'photo';
+              }
+              careFieldOriginsRef.current = nextOrigins;
+              setCareFieldOrigins(nextOrigins);
+              const merged = { ...prevObj, ...incomingCare };
+              if (dirty.has('careProfile.source')) {
+                careProfileOverrideRef.current = merged;
+                setCareProfileOverride(merged);
+              } else {
+                delete merged.analysisSource;
+                const derived = deriveCareProfileSource(merged, nextOrigins);
+                const nextCare = derived
+                  ? {
+                      ...merged,
+                      source: derived.source,
+                      ...(derived.analysisSource ? { analysisSource: derived.analysisSource } : {}),
+                    }
+                  : merged;
+                careProfileOverrideRef.current = nextCare;
+                setCareProfileOverride(nextCare);
+              }
             }
           }
         }
@@ -1287,6 +1455,29 @@ function AddGarmentForm({
         ? frontCutout?.cutoutDataUrl || frontPreview
         : null;
 
+      const resolvedCareProfileForSave = (() => {
+        if (!careProfileOverride || typeof careProfileOverride !== 'object') return null;
+        const origins = seedCareOriginsFromProfile(
+          careProfileOverride,
+          dirtyFieldsRef.current,
+          careFieldOriginsRef.current
+        );
+        const derived = deriveCareProfileSource(careProfileOverride, origins);
+        /** @type {Record<string, any>} */
+        const rest = { ...careProfileOverride };
+        delete rest.analysisSource;
+        return {
+          ...rest,
+          ...(derived
+            ? {
+                source: derived.source,
+                ...(derived.analysisSource ? { analysisSource: derived.analysisSource } : {}),
+              }
+            : {}),
+          ...(careLabelPreview ? { careLabelImageUrl: careLabelPreview } : {}),
+        };
+      })();
+
       const res = await apiFetch('/garments', {
         method: 'POST',
         body: JSON.stringify({
@@ -1318,13 +1509,8 @@ function AddGarmentForm({
           notes: fitNote.trim(),
           garment_details: {
             ...(garmentDetails && typeof garmentDetails === 'object' ? garmentDetails : {}),
-            ...(careProfileOverride
-              ? {
-                  care_profile: {
-                    ...careProfileOverride,
-                    ...(careLabelPreview ? { careLabelImageUrl: careLabelPreview } : {}),
-                  },
-                }
+            ...(resolvedCareProfileForSave
+              ? { care_profile: resolvedCareProfileForSave }
               : careLabelPreview
                 ? { care_label_image_url: careLabelPreview }
                 : {}),
@@ -1361,6 +1547,7 @@ function AddGarmentForm({
         category,
         target: 'closet',
       });
+      setLegacyCareRetakeWarning(false);
       onRegistered?.(res?.garment, false, res?.xpAwards || null);
       onClose?.();
     } catch (err) {
@@ -2848,6 +3035,35 @@ function AddGarmentForm({
                 />
               </div>
 
+              {legacyCareRetakeWarning && (
+                <div
+                  className="acq-notice-box"
+                  role="status"
+                  aria-live="polite"
+                  data-legacy-care-retake-warning="true"
+                >
+                  <span>
+                    {tx(
+                      lang,
+                      '이전 사진의 세탁 정보가 남아 있을 수 있어요. 확인해 주세요.',
+                      'Care info from the earlier photo may remain. Please check it.'
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    className="acq-secondary-btn"
+                    style={{ marginTop: 4 }}
+                    data-legacy-care-retake-confirm="true"
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      setLegacyCareRetakeWarning(false);
+                    }}
+                  >
+                    {tx(lang, '확인했어요', 'Checked')}
+                  </button>
+                </div>
+              )}
+
               {/* Structured Smart Laundry Care Profile */}
               <div
                 className="rounded-xl border border-black/10 dark:border-white/12 bg-black/[0.02] dark:bg-white/[0.03] p-3.5 space-y-3"
@@ -2905,8 +3121,7 @@ function AddGarmentForm({
                             if (updatesWaterTemp) markDirty('careProfile.waterTempC');
                             if (updatesTumbleDry) markDirty('careProfile.tumbleDry');
                             triggerHaptic('selection');
-                            setCareProfileOverride({
-                              ...(careProfileOverride || {}),
+                            applyMemberCareEdit(() => ({
                               washMethod: opt.key,
                               ...(opt.key === 'dry_clean_only' || opt.key === 'spot_clean'
                                 ? { waterTempC: 0 }
@@ -2914,8 +3129,7 @@ function AddGarmentForm({
                                   ? { waterTempC: 30 }
                                   : {}),
                               ...(updatesTumbleDry ? { tumbleDry: 'no_tumble_flat' } : {}),
-                              source: 'user_edited',
-                            });
+                            }));
                           }}
                           className={`min-h-[38px] px-2.5 rounded-lg text-[11px] font-medium border transition-colors ${
                             active
@@ -2938,11 +3152,9 @@ function AddGarmentForm({
                     onClick={() => {
                       markDirty('careProfile.tumbleDry');
                       triggerHaptic('selection');
-                      setCareProfileOverride({
-                        ...(careProfileOverride || {}),
-                        tumbleDry: getNextTumbleDryPolicy(careProfileOverride?.tumbleDry),
-                        source: 'user_edited',
-                      });
+                      applyMemberCareEdit((base) => ({
+                        tumbleDry: getNextTumbleDryPolicy(base.tumbleDry),
+                      }));
                     }}
                     className={`min-h-[36px] px-3 rounded-lg text-[11px] font-medium border transition-colors ${
                       getCareFieldState(careProfileOverride, 'tumbleDry') === 'no_tumble'
@@ -2960,11 +3172,9 @@ function AddGarmentForm({
                     onClick={() => {
                       markDirty('careProfile.needsLaundryNet');
                       triggerHaptic('selection');
-                      setCareProfileOverride({
-                        ...(careProfileOverride || {}),
-                        needsLaundryNet: careProfileOverride?.needsLaundryNet !== true,
-                        source: 'user_edited',
-                      });
+                      applyMemberCareEdit((base) => ({
+                        needsLaundryNet: base.needsLaundryNet !== true,
+                      }));
                     }}
                     className={`min-h-[36px] px-3 rounded-lg text-[11px] font-medium border transition-colors ${
                       getCareFieldState(careProfileOverride, 'needsLaundryNet') === 'needed'
@@ -2982,12 +3192,9 @@ function AddGarmentForm({
                     onClick={() => {
                       markDirty('careProfile.colorBleedRisk');
                       triggerHaptic('selection');
-                      setCareProfileOverride({
-                        ...(careProfileOverride || {}),
-                        colorBleedRisk:
-                          careProfileOverride?.colorBleedRisk === 'high' ? 'low' : 'high',
-                        source: 'user_edited',
-                      });
+                      applyMemberCareEdit((base) => ({
+                        colorBleedRisk: base.colorBleedRisk === 'high' ? 'low' : 'high',
+                      }));
                     }}
                     className={`min-h-[36px] px-3 rounded-lg text-[11px] font-medium border transition-colors ${
                       getCareFieldState(careProfileOverride, 'colorBleedRisk') === 'high'

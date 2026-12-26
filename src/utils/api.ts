@@ -19,6 +19,7 @@ import {
   getQueuedMutationCount,
   hasQueuedMutationAffectingPath,
   isOfflineAuthContextCurrent,
+  isOfflineAuthContextSameMember,
   isOnlineOnlyCalendarRequest,
   readCachedResponse,
   setOfflineUserScope,
@@ -669,6 +670,15 @@ function isNetworkOrBackendUnavailable(err: unknown): boolean {
   return !candidate.status || Boolean(candidate.isBackendUnavailable);
 }
 
+function isAuthContextChangedError(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    err.status === 0 &&
+    !err.isBackendUnavailable &&
+    err.message === AUTH_CONTEXT_CHANGED_MESSAGE
+  );
+}
+
 function coerceApiPayload<T>(payload: Record<string, unknown>): T {
   return payload as T;
 }
@@ -725,7 +735,31 @@ export async function apiFetch<T = Record<string, unknown>>(
   options: ApiRequestOptions = {}
 ): Promise<T> {
   const method = String(options.method || 'GET').toUpperCase();
+  const normalizedApiPath = path.startsWith('/') ? path : `/${path}`;
+  const isAuthEndpoint = normalizedApiPath.startsWith('/auth/');
+  const sampleDemo = isSampleDemoMode();
   const requestAuthContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
+  const isGetAuthContextCurrent = (): boolean =>
+    isOfflineAuthContextSameMember(requestAuthContext) && isSampleDemoMode() === sampleDemo;
+  const getCacheWriteOptions = {
+    authContext: requestAuthContext,
+    allowSameMemberRefresh: true,
+  };
+  const assertRequestAuthCurrent = (): void => {
+    if (isAuthEndpoint) return;
+    // A token refresh of the same member is fine: a fitting can outlast one token.
+    if (!isGetAuthContextCurrent()) {
+      throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+    }
+  };
+  const fetchForSameMember = async (
+    targetPath: string,
+    fetchOptions: ApiRequestOptions = {}
+  ): Promise<Record<string, unknown>> => {
+    const data = await rawNetworkFetch(targetPath, fetchOptions);
+    assertRequestAuthCurrent();
+    return data;
+  };
   if (isOnlineOnlyCalendarRequest(path, method, options.body)) {
     if (isEffectivelyOffline()) {
       throw new ApiError(ONLINE_ONLY_CALENDAR_OFFLINE_MESSAGE, {
@@ -749,8 +783,11 @@ export async function apiFetch<T = Record<string, unknown>>(
         }
       : options;
     try {
-      return coerceApiPayload<T>(await rawNetworkFetch(path, conditionalOptions));
+      return coerceApiPayload<T>(await fetchForSameMember(path, conditionalOptions));
     } catch (err) {
+      if (isAuthContextChangedError(err)) {
+        throw err;
+      }
       if (isNetworkOrBackendUnavailable(err)) {
         const candidateStatus =
           err && typeof err === 'object' && typeof (err as { status?: unknown }).status === 'number'
@@ -769,7 +806,15 @@ export async function apiFetch<T = Record<string, unknown>>(
   }
   // Exports can contain decrypted pickup details even when pickup is disabled.
   if (/^\/?account\/export\/?(?:[?#]|$)/i.test(path)) {
-    return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+    const data = await rawNetworkFetch(path, options);
+    const authCurrent =
+      method === 'GET'
+        ? isGetAuthContextCurrent()
+        : isOfflineAuthContextCurrent(requestAuthContext);
+    if (!authCurrent) {
+      throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+    }
+    return coerceApiPayload<T>(data);
   }
   const isPickupEndpoint = path === '/pickup' || path.startsWith('/pickup/');
   if (isPickupEndpoint) {
@@ -779,9 +824,8 @@ export async function apiFetch<T = Record<string, unknown>>(
         isBackendUnavailable: true,
       });
     }
-    return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+    return coerceApiPayload<T>(await fetchForSameMember(path, options));
   }
-  const normalizedApiPath = path.startsWith('/') ? path : `/${path}`;
   const isGarmentLifeEndpoint = /^\/garments\/[^/?#]+\/life(?:[/?#]|$)/i.test(normalizedApiPath);
   if (isGarmentLifeEndpoint) {
     if (isEffectivelyOffline()) {
@@ -790,7 +834,7 @@ export async function apiFetch<T = Record<string, unknown>>(
         isBackendUnavailable: true,
       });
     }
-    return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+    return coerceApiPayload<T>(await fetchForSameMember(path, options));
   }
   if (isServerOnlyNoQueueWrite(path, method)) {
     if (isEffectivelyOffline()) {
@@ -800,9 +844,9 @@ export async function apiFetch<T = Record<string, unknown>>(
       });
     }
     try {
-      return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+      return coerceApiPayload<T>(await fetchForSameMember(path, options));
     } catch (err) {
-      if (options.signal?.aborted) {
+      if (isAuthContextChangedError(err) || options.signal?.aborted) {
         throw err;
       }
       if (isNetworkOrBackendUnavailable(err)) {
@@ -821,8 +865,6 @@ export async function apiFetch<T = Record<string, unknown>>(
       throw err;
     }
   }
-  const sampleDemo = isSampleDemoMode();
-  const isAuthEndpoint = path.startsWith('/auth/');
   const isProfileConfigEndpoint = path.startsWith('/profile/config');
   const isAiEndpoint = path.startsWith('/ai/');
   const isStatelessCompute =
@@ -895,11 +937,6 @@ export async function apiFetch<T = Record<string, unknown>>(
   const isBrowserOffline = isEffectivelyOffline();
 
   if (method === 'GET') {
-    const assertAuthContextCurrent = () => {
-      if (!isOfflineAuthContextCurrent(requestAuthContext)) {
-        throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
-      }
-    };
     const isLiveStatusEndpoint =
       path === '/vton/status' || path.startsWith('/vton/status?') || path === '/build-info';
     const isLiveWeatherEndpoint =
@@ -912,14 +949,19 @@ export async function apiFetch<T = Record<string, unknown>>(
     const isSampleGarmentsRequest = path === '/garments?closet=sample';
     if (sampleDemo && isSampleDemoMutated() && !isProfileConfigEndpoint && !skipStaleIdbCache) {
       const mutatedCached = await readCachedResponse<Record<string, unknown>>(cacheKey);
+      if (!isGetAuthContextCurrent()) {
+        throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+      }
       if (mutatedCached) {
         if (isSampleGarmentsRequest && Array.isArray(mutatedCached.garments)) {
           const rawList = mutatedCached.garments as GarmentRecord[];
           const mergedList = await mergeMissingCyberDemoGarments(rawList);
+          if (!isGetAuthContextCurrent()) {
+            throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+          }
           if (mergedList !== rawList) {
             const healedPayload = { ...mutatedCached, garments: mergedList };
-            assertAuthContextCurrent();
-            writeCachedResponse(cacheKey, healedPayload).catch(() => {});
+            writeCachedResponse(cacheKey, healedPayload, getCacheWriteOptions).catch(() => {});
             return coerceApiPayload<T>(healedPayload);
           }
         }
@@ -941,14 +983,19 @@ export async function apiFetch<T = Record<string, unknown>>(
     if (isBrowserOffline) {
       if (!skipStaleIdbCache) {
         const cached = await readCachedResponse<Record<string, unknown>>(cacheKey);
+        if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
+          throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+        }
         if (cached) {
           if (isSampleGarmentsRequest && Array.isArray(cached.garments)) {
             const rawList = cached.garments as GarmentRecord[];
             const mergedList = await mergeMissingCyberDemoGarments(rawList);
+            if (!isGetAuthContextCurrent()) {
+              throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+            }
             if (mergedList !== rawList) {
               const healedPayload = { ...cached, garments: mergedList };
-              assertAuthContextCurrent();
-              writeCachedResponse(cacheKey, healedPayload).catch(() => {});
+              writeCachedResponse(cacheKey, healedPayload, getCacheWriteOptions).catch(() => {});
               return coerceApiPayload<T>({ ...healedPayload, _fromOfflineCache: true });
             }
           }
@@ -956,9 +1003,11 @@ export async function apiFetch<T = Record<string, unknown>>(
         }
       }
       const localData = await runStandaloneFallback(path, options);
+      if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
+        throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+      }
       if (!skipStaleIdbCache) {
-        assertAuthContextCurrent();
-        await writeCachedResponse(cacheKey, localData).catch(() => {});
+        await writeCachedResponse(cacheKey, localData, getCacheWriteOptions).catch(() => {});
       }
       return coerceApiPayload<T>({ ...localData, _fromOfflineCache: true });
     }
@@ -968,6 +1017,9 @@ export async function apiFetch<T = Record<string, unknown>>(
       let remainingQueuedAfterFlush = 0;
       if (!sampleDemo && !isLiveAppEmbedSession() && (getStoredToken() || isCookieSessionActive())) {
         await waitForOfflineSyncSettled();
+        if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
+          throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+        }
         const queuedCount = await getQueuedMutationCount().catch(() => 0);
         if (queuedCount > 0) {
           if (Date.now() < nextGetFlushAt) {
@@ -975,6 +1027,9 @@ export async function apiFetch<T = Record<string, unknown>>(
           } else {
             await flushPendingOfflineSync().catch(() => 0);
             await waitForOfflineSyncSettled();
+            if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
+              throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+            }
             remainingQueuedAfterFlush = await getQueuedMutationCount().catch(() => 0);
             if (remainingQueuedAfterFlush > 0) {
               getFlushFailures += 1;
@@ -984,11 +1039,20 @@ export async function apiFetch<T = Record<string, unknown>>(
             }
           }
         }
+        if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
+          throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+        }
       }
       let data = await rawNetworkFetch(path, options);
+      if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
+        throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+      }
       if (isSampleGarmentsRequest && Array.isArray(data?.garments) && data.garments.length > 0) {
         const rawList = data.garments as GarmentRecord[];
         const mergedList = await mergeMissingCyberDemoGarments(rawList);
+        if (!isGetAuthContextCurrent()) {
+          throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+        }
         if (mergedList !== rawList) {
           data = { ...data, garments: mergedList };
         }
@@ -1001,19 +1065,27 @@ export async function apiFetch<T = Record<string, unknown>>(
         !skipStaleIdbCache &&
         remainingQueuedAfterFlush > 0 &&
         (await hasQueuedMutationAffectingPath(path).catch(() => true));
+      if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
+        throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+      }
       if (shouldPreservePendingCache) {
         const pendingCached = await readCachedResponse<Record<string, unknown>>(cacheKey);
+        if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
+          throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+        }
         if (pendingCached) {
           return coerceApiPayload<T>({ ...pendingCached, _fromOfflineCache: true });
         }
       }
       if (!skipStaleIdbCache && !shouldPreservePendingCache) {
-        assertAuthContextCurrent();
-        writeCachedResponse(cacheKey, data).catch(() => {});
+        if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
+          throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+        }
+        writeCachedResponse(cacheKey, data, getCacheWriteOptions).catch(() => {});
       }
       return coerceApiPayload<T>(data);
     } catch (err) {
-      if (err instanceof ApiError && err.message === AUTH_CONTEXT_CHANGED_MESSAGE) {
+      if (isAuthContextChangedError(err)) {
         throw err;
       }
       // Resilient recovery for public sample closet even if an expired/stale Bearer token returned 401/403
@@ -1029,7 +1101,9 @@ export async function apiFetch<T = Record<string, unknown>>(
             if (mergedList !== rawList) {
               sampleRetry = { ...sampleRetry, garments: mergedList };
             }
-            assertAuthContextCurrent();
+            if (!isGetAuthContextCurrent()) {
+              throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+            }
             sampleGarmentsPrefetchCache = {
               garments: mergedList,
               fetchedAt: Date.now(),
@@ -1053,12 +1127,17 @@ export async function apiFetch<T = Record<string, unknown>>(
       if (isNetworkOrBackendUnavailable(err)) {
         if (!skipStaleIdbCache) {
           const cached = await readCachedResponse<Record<string, unknown>>(cacheKey);
+          if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
+            throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+          }
           if (cached) return coerceApiPayload<T>({ ...cached, _fromOfflineCache: true });
         }
         const localData = await runStandaloneFallback(path, options);
+        if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
+          throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+        }
         if (!skipStaleIdbCache) {
-          assertAuthContextCurrent();
-          await writeCachedResponse(cacheKey, localData).catch(() => {});
+          await writeCachedResponse(cacheKey, localData, getCacheWriteOptions).catch(() => {});
         }
         return coerceApiPayload<T>({ ...localData, _fromOfflineCache: true });
       }
@@ -1074,8 +1153,11 @@ export async function apiFetch<T = Record<string, unknown>>(
         return coerceApiPayload<T>({ ok: false, logged: false });
       }
       try {
-        return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+        return coerceApiPayload<T>(await fetchForSameMember(path, options));
       } catch (err) {
+        if (isAuthContextChangedError(err)) {
+          throw err;
+        }
         if (isNetworkOrBackendUnavailable(err)) {
           return coerceApiPayload<T>({ ok: false, logged: false });
         }
@@ -1090,9 +1172,9 @@ export async function apiFetch<T = Record<string, unknown>>(
         });
       }
       try {
-        return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+        return coerceApiPayload<T>(await fetchForSameMember(path, options));
       } catch (err) {
-        if (options.signal?.aborted) {
+        if (isAuthContextChangedError(err) || options.signal?.aborted) {
           throw err;
         }
         if (
@@ -1108,31 +1190,48 @@ export async function apiFetch<T = Record<string, unknown>>(
       }
     }
     if (isBrowserOffline) {
-      return coerceApiPayload<T>(await runStandaloneFallback(path, options));
+      assertRequestAuthCurrent();
+      const localData = await runStandaloneFallback(path, options);
+      assertRequestAuthCurrent();
+      return coerceApiPayload<T>(localData);
     }
     try {
-      return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+      return coerceApiPayload<T>(await fetchForSameMember(path, options));
     } catch (err) {
+      if (isAuthContextChangedError(err)) {
+        throw err;
+      }
       if (
         path === '/vton/synthesize' &&
         isNetworkOrBackendUnavailable(err) &&
         !isEffectivelyOffline() &&
         !options.signal?.aborted
       ) {
+        assertRequestAuthCurrent();
         await new Promise((resolve) => setTimeout(resolve, 1500));
+        assertRequestAuthCurrent();
         if (!options.signal?.aborted) {
           try {
-            return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+            return coerceApiPayload<T>(await fetchForSameMember(path, options));
           } catch (retryErr) {
+            if (isAuthContextChangedError(retryErr)) {
+              throw retryErr;
+            }
             if (isNetworkOrBackendUnavailable(retryErr)) {
-              return coerceApiPayload<T>(await runStandaloneFallback(path, options));
+              assertRequestAuthCurrent();
+              const fallbackData = await runStandaloneFallback(path, options);
+              assertRequestAuthCurrent();
+              return coerceApiPayload<T>(fallbackData);
             }
             throw retryErr;
           }
         }
       }
       if (isNetworkOrBackendUnavailable(err)) {
-        return coerceApiPayload<T>(await runStandaloneFallback(path, options));
+        assertRequestAuthCurrent();
+        const fallbackData = await runStandaloneFallback(path, options);
+        assertRequestAuthCurrent();
+        return coerceApiPayload<T>(fallbackData);
       }
       throw err;
     }
@@ -1207,9 +1306,12 @@ export async function apiFetch<T = Record<string, unknown>>(
         ...(data && typeof data === 'object' ? { data } : {}),
       });
     }
+    if (!isAuthEndpoint && !isOfflineAuthContextCurrent(requestAuthContext)) {
+      throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+    }
     return coerceApiPayload<T>(data);
   } catch (err) {
-    if (isAiEndpoint || isEconomyEndpoint) {
+    if (isAuthContextChangedError(err) || isAiEndpoint || isEconomyEndpoint) {
       throw err;
     }
     if (isNetworkOrBackendUnavailable(err)) {
@@ -1244,9 +1346,11 @@ export async function apiFetch<T = Record<string, unknown>>(
           }
           const first = res.garments[0] as GarmentRecord | undefined;
           const targetCloset = first?.closet_owner || 'sample';
-          await writeCachedResponse(`/garments?closet=${encodeURIComponent(targetCloset)}`, {
-            garments: res.garments,
-          }).catch(() => {});
+          await writeCachedResponse(
+            `/garments?closet=${encodeURIComponent(targetCloset)}`,
+            { garments: res.garments },
+            { authContext: requestAuthContext }
+          ).catch(() => {});
         }
         return coerceApiPayload<T>(res);
       }

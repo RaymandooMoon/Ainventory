@@ -16,7 +16,7 @@ on:
           - 'auto_deploy'
           - 'pr_only'
       founder_note:
-        description: '대표님 추가 지시사항 (선택)'
+        description: '사용하지 않음: 실행 입력값은 공개됩니다. 메모는 승인 화면에서 남기세요.'
         required: false
         default: ''
         type: string
@@ -59,10 +59,11 @@ jobs:
         shell: bash
         env:
           INPUT_REPORT_ID: ${{ inputs.report_id || '' }}
-          ISSUE_TITLE: ${{ github.event.issue.title || '' }}
         run: |
           set -euo pipefail
           REPORT_ID="${INPUT_REPORT_ID}"
+          # Step env values are printed in the public log, so the title is read from the event file.
+          ISSUE_TITLE="$(jq -r '.issue.title // ""' "$GITHUB_EVENT_PATH")"
           if [ -z "${REPORT_ID}" ] && [ -n "${ISSUE_TITLE}" ]; then
             REPORT_ID="$(printf '%s' "${ISSUE_TITLE}" | sed -nE 's/.*\[CBT #([0-9]+)\].*/\1/p' | head -n 1)"
           fi
@@ -103,23 +104,21 @@ jobs:
           REPORT_ID: ${{ steps.resolve.outputs.report_id }}
           APPROVAL_MODE: ${{ github.event_name == 'issues' && 'pr_only' || inputs.approval_mode || 'pr_only' }}
           ALLOW_ISSUE_LABEL_APPROVAL: ${{ github.event_name == 'issues' && 'true' || 'false' }}
-          FOUNDER_NOTE: ${{ inputs.founder_note || '' }}
           DRY_RUN: ${{ inputs.dry_run || false }}
           CBT_API_BASE_URL: ${{ secrets.CBT_API_BASE_URL || vars.CBT_API_BASE_URL || 'https://ainvtry.com' }}
           CBT_BATCH_API_TOKEN: ${{ secrets.CBT_BATCH_API_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.VITE_GEMINI_API_KEY }}
+          # Names that automatic patches must never hold, separated by ';'.
+          PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
           GEMINI_DEV_MODEL: ${{ vars.GEMINI_DEV_MODEL || 'gemini-4-hydrogen' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL || vars.RESEND_FROM_EMAIL }}
-          CBT_FOUNDER_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || vars.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL || vars.NOTIFY_TO_EMAIL }}
+          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
+          CBT_FOUNDER_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL }}
         run: |
           set -euo pipefail
           ARGS=(--report-id "${REPORT_ID}" --mode "${APPROVAL_MODE}" --out /tmp/antigravity-dev-outcome.json)
-          if [ -n "${FOUNDER_NOTE}" ]; then
-            ARGS+=(--founder-note "${FOUNDER_NOTE}")
-          fi
           if [ "${DRY_RUN}" = "true" ]; then
             ARGS+=(--dry-run)
           fi

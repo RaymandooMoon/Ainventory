@@ -29,6 +29,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   extractJsonObject,
+  findPrivateTextInPatch,
   inferSuspectedFiles,
   normalizeImprovementPlan,
   sanitizeHttpUrl,
@@ -36,6 +37,7 @@ import {
   sanitizeSuspectedFiles,
 } from './cbt-triage-batch.mjs';
 import { escapeHtml, parseRecipients } from './cbt-daily-digest.mjs';
+import { PRIVATE_TEXT_PUBLIC_REASON, describePrivateText } from './public-text-guard.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -582,12 +584,12 @@ async function requestImplementationPatch({
     '1. 제공된 <target_files> 목록의 파일만 수정하세요.',
     '2. find 문자열은 대상 파일 원문에 정확히 1회만 등장하는 연속 블록이어야 합니다.',
     '3. TypeScript strict 모드와 oxlint 규칙을 반드시 지키고, UI 문구는 자연스러운 한국어·영어 쌍(tx/i18n)을 유지하세요.',
-    '4. Apple HIG 무채색 미니멀 디자인 토큰을 유지하고, 과장된 표현이나 console.log를 남기지 마세요.',
+    '4. Apple HIG 무채색 미니멀 디자인 토큰을 유지하고, 과장된 표현이나 console.log를 남기지 마세요. 저장소는 공개이므로 제보자의 이름이나 문장, 대표님 메모를 코드·주석에 옮기지 마세요.',
     canRequestMoreFiles
       ? '5. 다른 파일을 추가로 읽어야 정확한 원인을 파악하고 수정할 수 있다면 canImplement: false와 함께 requestMoreFiles: ["src/..."] 배열(최대 4개, <repo_index>에 있는 경로만)을 반환하세요. 즉시 해당 파일 원문을 추가로 제공해 드립니다.'
       : '5. 제공된 파일만으로 안전하게 해결할 수 없다면 canImplement: false와 reasonKo를 반환하세요.',
     '6. 반드시 아래 JSON 스키마만 출력하세요:',
-    '{"canImplement":true|false,"reasonKo":"string","requestMoreFiles":["src/..."],"summaryKo":"string","commitMessage":"fix(cbt): ...","edits":[{"file":"src/...","find":"...","replace":"..."}]}',
+    '{"canImplement":true|false,"reasonKo":"string","requestMoreFiles":["src/..."],"summaryKo":"string","edits":[{"file":"src/...","find":"...","replace":"..."}]}',
     '',
     `현재 시도: ${attempt}/${MAX_SELF_HEAL_ATTEMPTS}`,
     ...(previousError
@@ -922,7 +924,8 @@ function writeGithubOutput(outputs) {
  *   merged: boolean,
  *   prUrl: string | null,
  *   commitSha: string | null,
- *   failureReason?: string
+ *   failureReason?: string,
+ *   publicReason?: string
  * }>}
  */
 export async function runApprovedDevPipeline(options = {}) {
@@ -1009,6 +1012,7 @@ export async function runApprovedDevPipeline(options = {}) {
       prUrl: null,
       commitSha: null,
       failureReason: `백엔드 승인 상태가 'approved'가 아닙니다 (현재: ${backendApprovalStatus || 'none'}).`,
+      publicReason: '백엔드 승인 상태가 approved가 아닙니다. / The report is not approved.',
     };
     writeGithubOutput({
       status: out.status,
@@ -1043,7 +1047,9 @@ export async function runApprovedDevPipeline(options = {}) {
     fetchImpl
   );
 
-  const finalizeFailure = async (failureReason) => {
+  // `failureReason` can quote the report or the model, so it goes to the owner's e-mail only.
+  // `publicReason` is what the public Actions log may show.
+  const finalizeFailure = async (failureReason, publicReason = '') => {
     await patchBackend(
       apiBaseUrl,
       batchApiToken,
@@ -1076,6 +1082,7 @@ export async function runApprovedDevPipeline(options = {}) {
       prUrl: null,
       commitSha: null,
       failureReason,
+      publicReason,
     };
     writeGithubOutput({
       status: out.status,
@@ -1092,7 +1099,8 @@ export async function runApprovedDevPipeline(options = {}) {
   };
 
   if (!geminiApiKey) {
-    return finalizeFailure('GEMINI_API_KEY (또는 VITE_GEMINI_API_KEY)가 설정되지 않았습니다.');
+    const reason = 'GEMINI_API_KEY (또는 VITE_GEMINI_API_KEY)가 설정되지 않았습니다.';
+    return finalizeFailure(reason, reason);
   }
 
   // 2. Discover & load target files
@@ -1212,11 +1220,8 @@ export async function runApprovedDevPipeline(options = {}) {
   }
 
   const { backendChanged, frontendChanged } = detectDeployTargets(changedFiles);
-  const commitMessage =
-    String(winningPatch.commitMessage || `fix(cbt): resolve feedback #${report.id}`)
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 100) || `fix(cbt): resolve feedback #${report.id}`;
+  // Public commit and PR title: never the model's wording, it can quote the tester.
+  const commitMessage = `fix(cbt): resolve feedback #${report.id}`;
   const summaryKo = String(winningPatch.summaryKo || plan?.proposedFixKo || '').trim();
 
   if (dryRun) {
@@ -1244,7 +1249,8 @@ export async function runApprovedDevPipeline(options = {}) {
 
   if (!githubToken || !githubRepository) {
     rollbackOriginals(winningOriginals, repoRoot);
-    return finalizeFailure('GITHUB_TOKEN 또는 GITHUB_REPOSITORY 컨텍스트가 없습니다.');
+    const reason = 'GITHUB_TOKEN 또는 GITHUB_REPOSITORY 컨텍스트가 없습니다.';
+    return finalizeFailure(reason, reason);
   }
 
   // 4. Branch, commit, push, PR, and optional auto-merge
@@ -1263,11 +1269,22 @@ export async function runApprovedDevPipeline(options = {}) {
   let commitSha = null;
 
   try {
+    const startRef = git(['rev-parse', '--abbrev-ref', 'HEAD']);
+    // A blocked commit must not wait in this checkout for a later push.
+    const dropBranch = () => {
+      git(['checkout', startRef]);
+      git(['branch', '-D', branchName]);
+    };
     git(['checkout', '-B', branchName]);
     git(['config', 'user.name', 'Antigravity Bot']);
     git(['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com']);
     git(['add', '--', ...changedFiles]);
     git(['commit', '-m', commitMessage]);
+    const privateKinds = await findPrivateTextInPatch({ report, note: founderNote, repoRoot });
+    if (privateKinds.length > 0) {
+      dropBranch();
+      return finalizeFailure(describePrivateText(privateKinds), PRIVATE_TEXT_PUBLIC_REASON);
+    }
     git(['push', '--force', 'origin', branchName]);
 
     const issueMatch = String(report.github_issue_url || report.githubIssueUrl || '').match(/\/issues\/(\d+)/);
@@ -1277,8 +1294,7 @@ export async function runApprovedDevPipeline(options = {}) {
       '',
       issueRef,
       '',
-      `- **요약**: ${summaryKo || report.triageSummary || report.triage_summary || '-'}`,
-      founderNote ? `- **대표님 추가 지시**: ${founderNote}` : '',
+      `- 제보 내용, 요약, 추가 지시는 공개하지 않습니다. 관리자 화면에서 #${report.id}을(를) 확인하세요. / The report, summary and note are not public. Open #${report.id} in the admin screen.`,
       `- **수정 파일**: ${changedFiles.map((f) => `\`${f}\``).join(', ')}`,
       '- **통과한 검증 게이트**: `lint`, `typecheck`, `test:unit`, `build`, `verify:secrets`',
       `- **실행 모드**: \`${approvalMode}\``,
@@ -1310,7 +1326,8 @@ export async function runApprovedDevPipeline(options = {}) {
       15000
     );
     if (!prRes.ok) {
-      return finalizeFailure(`GitHub PR 생성 실패 (HTTP ${prRes.status})`);
+      const reason = `GitHub PR 생성 실패 (HTTP ${prRes.status})`;
+      return finalizeFailure(reason, reason);
     }
     const prData = await prRes.json();
     prUrl = sanitizeHttpUrl(prData?.html_url);
@@ -1338,6 +1355,12 @@ export async function runApprovedDevPipeline(options = {}) {
         try {
           git(['fetch', 'origin', 'main']);
           git(['rebase', 'origin/main']);
+          // The rebased commit is a new one, so it is checked again before it is pushed.
+          const kinds = await findPrivateTextInPatch({ report, note: founderNote, range: 'origin/main..HEAD', repoRoot });
+          if (kinds.length > 0) {
+            dropBranch();
+            return finalizeFailure(describePrivateText(kinds), PRIVATE_TEXT_PUBLIC_REASON);
+          }
           git(['push', '--force', 'origin', branchName]);
           mergeRes = await attemptSquashMerge();
         } catch {
@@ -1486,11 +1509,14 @@ async function main() {
     outPath: args.outPath || undefined,
     dryRun: args.dryRun,
   });
+  const publicReason = result.failureReason
+    ? result.publicReason || '자세한 사유는 결과 이메일에 있습니다. / The reason is in the outcome e-mail.'
+    : '';
   process.stdout.write(
-    `[antigravity-dev] Report #${result.reportId} -> status=${result.status} merged=${result.merged} files=${result.changedFiles.length}${result.failureReason ? ` reason=${result.failureReason}` : ''}\n`
+    `[antigravity-dev] Report #${result.reportId} -> status=${result.status} merged=${result.merged} files=${result.changedFiles.length}${publicReason ? ` reason=${publicReason}` : ''}\n`
   );
-  if (!result.ok && result.failureReason) {
-    process.stdout.write(`::warning::Antigravity dev skipped deploy for CBT #${result.reportId}: ${result.failureReason}\n`);
+  if (!result.ok && publicReason) {
+    process.stdout.write(`::warning::Antigravity dev skipped deploy for CBT #${result.reportId}: ${publicReason}\n`);
   }
   const summaryPath = String(process.env.GITHUB_STEP_SUMMARY || '').trim();
   if (summaryPath) {
@@ -1503,7 +1529,7 @@ async function main() {
         `- **Changed files (${result.changedFiles.length}):** ${result.changedFiles.length > 0 ? result.changedFiles.map((f) => `\`${f}\``).join(', ') : '없음'}`,
         result.prUrl ? `- **PR:** ${result.prUrl}` : '',
         result.commitSha ? `- **Commit:** \`${String(result.commitSha).slice(0, 7)}\`` : '',
-        result.failureReason ? `- **Hold/Failure Reason:** ${result.failureReason}` : '',
+        publicReason ? `- **Hold/Failure Reason:** ${publicReason}` : '',
       ]
         .filter(Boolean)
         .join('\n');

@@ -34,13 +34,13 @@ const CLEAN_MAP = Object.freeze({
 const CLEAN_PRIORITY = ['dry_clean', 'specialty_care', 'hand_wash', 'wool_delicate', 'wash'];
 const REPAIR_TYPES = new Set(['repair', 'repairs', 'alteration', 'alterations', 'tailor', 'tailoring', 'mend', 'mending', '수선']);
 
-/** @type {Readonly<Record<string, { ko: string; enPast: string; enLast: string; koLbl: string; enLbl: string }>>} */
+/** @type {Readonly<Record<string, { ko: string; enPast: string; enLast: string; enSg: string; enPl: string; koLbl: string; enLbl: string }>>} */
 const CLEAN_LABELS = Object.freeze({
-  dry_clean: { ko: '드라이클리닝', enPast: 'Dry cleaned', enLast: 'Last dry cleaned', koLbl: '드라이클리닝 전용', enLbl: 'Dry clean only' },
-  hand_wash: { ko: '손세탁', enPast: 'Hand washed', enLast: 'Last hand washed', koLbl: '단독 손세탁', enLbl: 'Hand wash' },
-  wool_delicate: { ko: '울·니트 세탁', enPast: 'Delicate washed', enLast: 'Last delicate washed', koLbl: '울·니트 코스', enLbl: 'Wool / delicate' },
-  specialty_care: { ko: '전문 케어', enPast: 'Specialty care', enLast: 'Last specialty care', koLbl: '전문 케어', enLbl: 'Specialty care' },
-  wash: { ko: '세탁', enPast: 'Cleaned', enLast: 'Last cleaned', koLbl: '일반 물세탁', enLbl: 'Machine wash' },
+  dry_clean: { ko: '드라이클리닝', enPast: 'Dry cleaned', enLast: 'Last dry cleaned', enSg: 'dry cleaning', enPl: 'dry cleanings', koLbl: '드라이클리닝 전용', enLbl: 'Dry clean only' },
+  hand_wash: { ko: '손세탁', enPast: 'Hand washed', enLast: 'Last hand washed', enSg: 'hand wash', enPl: 'hand washes', koLbl: '단독 손세탁', enLbl: 'Hand wash' },
+  wool_delicate: { ko: '울·니트 세탁', enPast: 'Delicate washed', enLast: 'Last delicate washed', enSg: 'delicate wash', enPl: 'delicate washes', koLbl: '울·니트 코스', enLbl: 'Wool / delicate' },
+  specialty_care: { ko: '전문 케어', enPast: 'Specialty care', enLast: 'Last specialty care', enSg: 'specialty care session', enPl: 'specialty care sessions', koLbl: '전문 케어', enLbl: 'Specialty care' },
+  wash: { ko: '세탁', enPast: 'Cleaned', enLast: 'Last cleaned', enSg: 'wash', enPl: 'washes', koLbl: '일반 물세탁', enLbl: 'Machine wash' },
 });
 
 /** @param {unknown} raw @returns {Record<string, any> | null} */
@@ -243,8 +243,12 @@ function readCareProfile(g) {
   const det = asObj(g.garment_details) || asObj(g.garment_details_json);
   const p = asObj(det?.care_profile) || asObj(det?.careProfile) || asObj(g.care_profile);
   const labelWashMethod = normCleanMethod(p?.washMethod ?? p?.wash_method);
+  const analysisSource = String(p?.analysisSource ?? p?.analysis_source ?? '').trim();
   const careLabelScanned = Boolean(
-    p && (p.source === 'care_label_scan' || String(p.careLabelImageUrl || p.care_label_image_url || '').trim())
+    p &&
+      (p.source === 'care_label_scan' ||
+        (p.source === 'mixed' && analysisSource === 'care_label_scan') ||
+        String(p.careLabelImageUrl || p.care_label_image_url || '').trim())
   );
   return { careLabelMethod: careLabelScanned ? labelWashMethod : null, careLabelScanned };
 }
@@ -319,14 +323,14 @@ function readCareEvents(rawEvents, rawRepairs) {
     lastRepairMonth = latestYm(lastRepairMonth, rep.date ?? rep.performed_at ?? rep.performedAt ?? rep.month);
   }
 
-  const primary =
-    Object.values(buckets).sort((a, b) =>
-      b.count - a.count ||
-      (b.lastMonth || '').localeCompare(a.lastMonth || '') ||
-      CLEAN_PRIORITY.indexOf(a.method) - CLEAN_PRIORITY.indexOf(b.method)
-    )[0] || null;
-  const latestMonth = latestYm(...Object.values(buckets).map((b) => b.lastMonth));
-  return { primary, latestMonth, repairCount, lastRepairMonth, hasRepairsArr };
+  const methods = Object.values(buckets).sort((a, b) =>
+    b.count - a.count ||
+    (b.lastMonth || '').localeCompare(a.lastMonth || '') ||
+    CLEAN_PRIORITY.indexOf(a.method) - CLEAN_PRIORITY.indexOf(b.method)
+  );
+  const primary = methods[0] || null;
+  const latestMonth = latestYm(...methods.map((b) => b.lastMonth));
+  return { primary, methods, latestMonth, repairCount, lastRepairMonth, hasRepairsArr };
 }
 
 /** @param {unknown} garment @param {Record<string, any>} [options={}] */
@@ -383,8 +387,15 @@ export function whitelistCareHistory(garment, options = {}) {
     g.has_repairs === true
   );
 
+  const cleaningMethods = Object.freeze(
+    evs.methods.map((entry) =>
+      Object.freeze({ method: entry.method, count: entry.count, lastMonth: entry.lastMonth })
+    )
+  );
+
   return Object.freeze({
     hasData, wearCount, lastWornMonth, cleaningMethod, cleaningCount, methodLastCleanedMonth, lastCleanedMonth,
+    cleaningMethods,
     careLabelScanned: prof.careLabelScanned, careLabelMethod: prof.careLabelMethod,
     repairCount, repairStatus, lastRepairMonth: evs.lastRepairMonth,
   });
@@ -396,7 +407,32 @@ export function formatCareHistoryLines(care, lang = 'ko') {
   const isEn = lang === 'en';
   /** @type {string[]} */
   const cleanParts = [];
-  if (care.cleaningCount > 0 || care.lastCleanedMonth) {
+  const recordedMethods = Array.isArray(care.cleaningMethods)
+    ? care.cleaningMethods.filter(
+        (entry) =>
+          entry &&
+          entry.count > 0 &&
+          Object.prototype.hasOwnProperty.call(CLEAN_LABELS, entry.method)
+      )
+    : [];
+  if (recordedMethods.length > 1) {
+    const methodSummary = recordedMethods
+      .map((entry) => {
+        const label = CLEAN_LABELS[entry.method];
+        return isEn
+          ? `${entry.count} ${entry.count === 1 ? label.enSg : label.enPl}`
+          : `${label.ko} ${entry.count}회`;
+      })
+      .join(', ');
+    cleanParts.push(methodSummary);
+    if (care.lastCleanedMonth) {
+      cleanParts.push(
+        isEn
+          ? `${CLEAN_LABELS.wash.enLast}: ${care.lastCleanedMonth}`
+          : `최근 ${CLEAN_LABELS.wash.ko}: ${care.lastCleanedMonth}`
+      );
+    }
+  } else if (care.cleaningCount > 0 || care.lastCleanedMonth) {
     const isSpecific =
       Boolean(care.cleaningMethod) &&
       care.cleaningMethod !== 'wash' &&
@@ -497,6 +533,7 @@ export function buildResaleListingProof(garment, options = {}) {
       cleaningCount: care.cleaningCount,
       methodLastCleanedMonth: care.methodLastCleanedMonth,
       lastCleanedMonth: care.lastCleanedMonth,
+      cleaningMethods: care.cleaningMethods,
       careLabelScanned: care.careLabelScanned,
       careLabelMethod: care.careLabelMethod,
       repairCount: care.repairCount,

@@ -27,6 +27,7 @@ import {
   getCurrentDeviceMemberId,
   matchesExpectedDeviceOwner,
   readStoredDeviceOwnerId,
+  setCurrentDeviceMemberId,
 } from '../services/deviceOwner.ts';
 import { emitStatusCapsule } from './nativeBridge.ts';
 
@@ -244,6 +245,33 @@ export function isOfflineAuthContextCurrent(expected: OfflineAuthContext): boole
   return true;
 }
 
+export function isOfflineAuthContextSameMember(expected: OfflineAuthContext): boolean {
+  const expectedMemberId = readStoredDeviceOwnerId(expected.memberId);
+  const currentMemberId = readStoredDeviceOwnerId(getCurrentDeviceMemberId());
+  if (!expectedMemberId || currentMemberId !== expectedMemberId) return false;
+  if (!matchesExpectedDeviceOwner(expectedMemberId)) return false;
+  if (expected.deviceOwnerId !== undefined) {
+    if (readStoredDeviceOwnerFallback() !== expected.deviceOwnerId) return false;
+  }
+  if (isRealDeviceMemberId(expectedMemberId)) {
+    const currentScope = getOfflineUserScope();
+    const currentToken = expected.getAuthTokenFn
+      ? expected.getAuthTokenFn()
+      : readStoredAuthTokenFallback();
+    // Sign-out clears the token or resets a cookie scope to default; a same-member refresh keeps a live session.
+    if (expected.authToken && !currentToken) return false;
+    if (
+      expected.userScope.startsWith('cookie_') &&
+      currentScope !== expected.userScope &&
+      !currentToken
+    ) {
+      return false;
+    }
+    return true;
+  }
+  return isOfflineAuthContextCurrent(expected);
+}
+
 function assertOfflineAuthContextCurrent(expected: OfflineAuthContext): void {
   if (!isOfflineAuthContextCurrent(expected)) {
     throw new Error(AUTH_CONTEXT_CHANGED_MESSAGE);
@@ -346,12 +374,17 @@ function openOfflineDb(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
+export interface WriteCachedResponseOptions {
+  authContext?: OfflineAuthContext;
+  allowSameMemberRefresh?: boolean;
+}
+
 export async function readCachedResponse<T = Record<string, unknown>>(
   key: string
 ): Promise<T | null> {
   const isDemoKey = key.startsWith('demo:');
-  const activeScope = getOfflineUserScope();
   const idb = await openOfflineDb();
+  const activeScope = getOfflineUserScope();
 
   if (!idb) {
     const row = memoryCacheStore.get(key);
@@ -361,7 +394,6 @@ export async function readCachedResponse<T = Record<string, unknown>>(
       !isDemoKey &&
       row.userScope &&
       row.userScope !== 'default' &&
-      activeScope !== 'default' &&
       row.userScope !== activeScope
     ) {
       return null;
@@ -379,11 +411,11 @@ export async function readCachedResponse<T = Record<string, unknown>>(
         return;
       }
       if (key !== DEAD_LETTER_KEY && !isDemoKey) {
+        const liveScope = getOfflineUserScope();
         if (
           row.userScope &&
           row.userScope !== 'default' &&
-          activeScope !== 'default' &&
-          row.userScope !== activeScope
+          row.userScope !== liveScope
         ) {
           finish(null);
           return;
@@ -398,9 +430,21 @@ export async function readCachedResponse<T = Record<string, unknown>>(
 
 export async function writeCachedResponse(
   key: string,
-  data: unknown
+  data: unknown,
+  options?: WriteCachedResponseOptions
 ): Promise<void> {
+  const expectedAuth = options?.authContext;
+  const isWriteAuthCurrent = (): boolean =>
+    !expectedAuth ||
+    (options?.allowSameMemberRefresh
+      ? isOfflineAuthContextSameMember(expectedAuth)
+      : isOfflineAuthContextCurrent(expectedAuth));
+  if (!isWriteAuthCurrent()) return;
+
   const isDemoKey = key.startsWith('demo:');
+  const idb = await openOfflineDb();
+  if (!isWriteAuthCurrent()) return;
+
   const userScope =
     key === DEAD_LETTER_KEY ? 'system' : isDemoKey ? 'demo' : getOfflineUserScope();
   const row: CacheRow = {
@@ -410,7 +454,6 @@ export async function writeCachedResponse(
     updatedAt: Date.now(),
   };
 
-  const idb = await openOfflineDb();
   if (!idb) {
     memoryCacheStore.set(key, row);
     return;
@@ -1399,7 +1442,11 @@ export async function applyOptimisticLocalMutation(
   };
   const writeOptimisticCache = async (key: string, data: unknown): Promise<void> => {
     ensureAuthCurrent();
-    await writeCachedResponse(key, data);
+    await writeCachedResponse(
+      key,
+      data,
+      shouldQueue || authContext ? { authContext: expectedAuth } : undefined
+    );
   };
   ensureAuthCurrent();
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
@@ -1986,12 +2033,33 @@ export async function applyOptimisticLocalMutation(
   return { ok: true, offlineQueued: shouldQueue };
 }
 
+export interface PurgeAllLocalUserDataOptions {
+  isTarget?: () => boolean;
+}
+
 /**
  * Requirement 10.a: Immediate, complete local data purge upon account deletion.
- * Explicitly clears both object stores BEFORE closing & deleting the database so even if
- * `deleteDatabase` is temporarily blocked by another open handle, zero user data remains.
+ * Loads the media helper first, checks `isTarget` before mutating state, clears synchronous
+ * session/memory/storage state in one uninterrupted stretch, then awaits media and IndexedDB
+ * cleanup only while no new member has signed in since that signed-out snapshot.
  */
-export async function purgeAllLocalUserData(): Promise<void> {
+export async function purgeAllLocalUserData(
+  options?: PurgeAllLocalUserDataOptions
+): Promise<{ finished: boolean }> {
+  // (i) Load the dynamic import before touching any state.
+  let deviceMemberData: typeof import('../services/deviceMemberData.ts') | null = null;
+  try {
+    deviceMemberData = await import('../services/deviceMemberData.ts');
+  } catch {
+    // 기기 미디어 정리 모듈 로드 실패로 나머지 로컬 삭제가 중단되지 않게 한다.
+  }
+
+  // (ii) Abort untouched when the caller says the target account is no longer active.
+  if (options?.isTarget && !options.isTarget()) {
+    return { finished: false };
+  }
+
+  // (iii) Synchronous stretch (no await): detach from the deleted member and wipe memory/storage.
   purgeGeneration += 1;
   authGeneration += 1;
   memoryUserScope = 'default';
@@ -1999,8 +2067,54 @@ export async function purgeAllLocalUserData(): Promise<void> {
   memoryQueueStore.clear();
   memoryQueueAutoId = 1;
   activeFlushPromise = null;
+  setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('ainventory')) keysToRemove.push(k);
+      }
+      keysToRemove.forEach((k) => localStorage.removeItem(k));
+    }
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.clear();
+    }
+  } catch {
+    // ignore storage clear error
+  }
+
+  // (iv) Snapshot signed-out state so late async steps never wipe a newly signed-in member.
+  // If another member signs in before the async cleanups complete, we return { finished: false }
+  // and may leave uncompleted media stores (face memory, garment drafts, cached VTON slices)
+  // or ainventory_offline_v1 rows on the device (still isolated by userScope/memberId).
+  const signedOutPurgeGen = purgeGeneration;
+  const signedOutContext = captureOfflineAuthContext();
+  const isStillSignedOut = (): boolean =>
+    purgeGeneration === signedOutPurgeGen &&
+    isOfflineAuthContextCurrent(signedOutContext);
+
+  if (!isStillSignedOut()) {
+    return { finished: false };
+  }
+
+  if (deviceMemberData) {
+    try {
+      await deviceMemberData.purgeDeviceMemberMedia();
+    } catch {
+      // 기기 미디어 정리 오류로 나머지 로컬 삭제가 중단되지 않게 한다.
+    }
+  }
+
+  if (!isStillSignedOut()) {
+    return { finished: false };
+  }
+
   try {
     const idb = await openOfflineDb();
+    if (!isStillSignedOut()) {
+      return { finished: false };
+    }
     if (idb) {
       await new Promise<void>((resolve) => {
         try {
@@ -2014,6 +2128,9 @@ export async function purgeAllLocalUserData(): Promise<void> {
           resolve();
         }
       });
+      if (!isStillSignedOut()) {
+        return { finished: false };
+      }
       idb.close();
     }
     dbPromise = null;
@@ -2031,40 +2148,18 @@ export async function purgeAllLocalUserData(): Promise<void> {
       });
     }
   } catch {
-    dbPromise = null;
-    idbUnavailableForSession = false;
+    if (isStillSignedOut()) {
+      dbPromise = null;
+      idbUnavailableForSession = false;
+    }
   }
 
-  try {
-    // 순환 참조를 피하기 위해 동적 임포트로 기기 회원 미디어를 먼저 비운다.
-    const {
-      GUEST_DEVICE_OWNER_ID,
-      purgeDeviceMemberMedia,
-      setCurrentDeviceMemberId,
-    } = await import('../services/deviceMemberData.ts');
-    setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
-    await purgeDeviceMemberMedia();
-  } catch {
-    // 기기 미디어 정리 오류로 나머지 로컬 삭제가 중단되지 않게 한다.
-  }
-
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const keysToRemove: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && k.startsWith('ainventory')) keysToRemove.push(k);
-      }
-      keysToRemove.forEach((k) => localStorage.removeItem(k));
-    }
-    if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.clear();
-    }
-  } catch {
-    // ignore storage clear error
+  if (!isStillSignedOut()) {
+    return { finished: false };
   }
 
   notifySyncListeners({ isOnline: true, queuedCount: 0, flushed: 0 });
+  return { finished: true };
 }
 
 export const getOfflineQueueCount = getQueuedMutationCount;

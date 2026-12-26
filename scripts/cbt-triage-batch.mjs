@@ -26,6 +26,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { describePrivateText, findPrivateText, gitKnownTextArgs, parsePrivateNames } from './public-text-guard.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -948,138 +949,107 @@ export async function classifyFeedbackWithGemini(report, apiKey, options = {}) {
   return { ...heuristic, fallbackReason: lastFallbackReason };
 }
 
+/** Tabs of `src/App.jsx` (FLOATING_TABS and the admin tab); a unit test compares the two. */
+export const PUBLIC_APP_TABS = Object.freeze(['outfits', 'closet', 'calendar', 'stats', 'admin']);
+const PUBLIC_SCREEN_PATHS = new Set([
+  '/',
+  '/app',
+  '/dev',
+  '/dev-office',
+  ...PUBLIC_APP_TABS.flatMap((tab) => [`/${tab}`, `/app/${tab}`]),
+]);
+
 /**
- * Format safe markdown code/quote block for untrusted user text.
- * @param {string} raw
+ * Keep only a screen that exists (`/app#outfits`). The member's browser sends the route,
+ * so a query, an invite token or typed text can be in it.
+ * @param {unknown} raw
  * @returns {string}
  */
-function quoteMarkdownLines(raw) {
-  const cleaned = String(raw || '(내용 없음)').replace(/\r\n/g, '\n').trim();
-  return cleaned
-    .split('\n')
-    .map((line) => `> ${line.replace(/</g, '&lt;').replace(/>/g, '&gt;')}`)
-    .join('\n');
+function publicRoute(raw) {
+  const [beforeHash, tab = ''] = String(raw || '').trim().split('#');
+  const screen = beforeHash.split('?')[0].replace(/(?<=.)\/$/, '');
+  if (!PUBLIC_SCREEN_PATHS.has(screen)) return '–';
+  return PUBLIC_APP_TABS.includes(tab) ? `${screen}#${tab}` : screen;
 }
 
 /**
- * Build structured GitHub Issue markdown body for a triaged CBT report.
- * Pure function — safe against untrusted HTML/URL injection.
+ * The member's browser sends the version too: only `0.1.0` or `0.1.0-cbt` forms pass.
+ * @param {unknown} raw
+ * @returns {string}
+ */
+function publicVersion(raw) {
+  const value = String(raw || '').trim();
+  return /^\d{1,3}\.\d{1,3}\.\d{1,3}(?:-(?:cbt|alpha|beta|rc|dev)(?:\.\d{1,3})?)?$/.test(value) ? value : '–';
+}
+
+/**
+ * @param {unknown} raw
+ * @returns {string}
+ */
+function publicCode(raw) {
+  const value = String(raw || '').trim();
+  return /^[\w.+-]{1,32}$/.test(value) ? value : '–';
+}
+
+/**
+ * Build the GitHub Issue body for a triaged CBT report.
+ *
+ * The repository is public. Only the number, category, severity, route, app version,
+ * bucket and existing repository file names go in. The tester's words, name, device,
+ * console output and screenshot links stay out, and so do the triage summary and plan,
+ * because both can quote the tester. The approved-dev runner reads all of that from the
+ * authenticated API by report number.
  *
  * @param {Record<string, any>} report
- * @param {{
- *   bucket: 'founder_required' | 'agent_auto',
- *   summaryKo: string,
- *   recommendationKo: string,
- *   confidence?: number,
- *   suspectedFiles?: string[],
- *   source?: string
- * }} triage
+ * @param {{ bucket: 'founder_required' | 'agent_auto', suspectedFiles?: string[] }} triage
  * @returns {string}
  */
 export function buildIssueMarkdown(report, triage) {
-  const isFounder = triage?.bucket === 'founder_required';
-  const bucketLabel = isFounder ? '대표님 확인 필요 (`founder_required`)' : '안티 자동 처리 후보 (`agent_auto`)';
-  const confidencePct =
-    typeof triage?.confidence === 'number' && !Number.isNaN(triage.confidence)
-      ? `${Math.round(triage.confidence * 100)}%`
-      : '-';
-
-  const reporterName = String(report?.userDisplayName || '익명 테스터').trim();
-  const category = String(report?.category || 'general').trim();
-  const severity = String(report?.severity || 'normal').trim();
-  const route = String(report?.route || '-').trim() || '-';
-  const viewport = String(report?.viewport || '-').trim() || '-';
-  const deviceInfo = String(report?.deviceInfo || '-').trim() || '-';
-  const appVersion = String(report?.appVersion || '-').trim() || '-';
-  const createdAt = String(report?.createdAt || '-').trim() || '-';
-  const screenshotUrl = sanitizeHttpUrl(report?.screenshotSignedUrl || report?.screenshotUrl);
-  const attachmentUrls = sanitizeUrlArray(report?.attachmentSignedUrls || report?.attachmentUrls);
-  const suspectedFiles = sanitizeSuspectedFiles(triage?.suspectedFiles);
-
-  const consoleErrors = Array.isArray(report?.diagnostics?.consoleErrors)
-    ? report.diagnostics.consoleErrors
-        .slice(0, 10)
-        .map((item) => String(item || '').slice(0, 260))
-        .filter(Boolean)
-    : [];
-
-  const diagTheme = report?.diagnostics?.theme ? String(report.diagnostics.theme) : '-';
-  const diagNavOpacity =
-    report?.diagnostics?.navOpacity !== undefined && report?.diagnostics?.navOpacity !== null
-      ? String(report.diagnostics.navOpacity)
-      : '-';
-
-  const lines = [
-    `## CBT 제보 #${report?.id ?? '?'} — ${triage?.summaryKo || buildConciseSummaryKo(report)}`,
-    '',
-    '| 항목 | 내용 |',
-    '| :--- | :--- |',
-    `| **분류 버킷** | ${bucketLabel} (신뢰도 ${confidencePct}, 출처: \`${triage?.source || 'heuristic'}\`) |`,
-    `| **카테고리 / 심각도** | \`${category}\` / \`${severity}\` |`,
-    `| **제보자** | ${reporterName.replace(/\|/g, '\\|')} |`,
-    `| **화면 경로** | \`${route.replace(/`/g, '')}\` |`,
-    `| **기기 / 뷰포트** | ${deviceInfo.replace(/\|/g, '\\|')} (\`${viewport.replace(/`/g, '')}\`) |`,
-    `| **앱 버전 / 접수 시각** | \`${appVersion.replace(/`/g, '')}\` / \`${createdAt.replace(/`/g, '')}\` |`,
-    '',
-    '### 테스터 원문',
-    quoteMarkdownLines(report?.message),
-    '',
-    '### 트리아지 판단 및 권장 조치',
-    `- **요약**: ${triage?.summaryKo || '-'}`,
-    `- **권장 조치**: ${triage?.recommendationKo || '-'}`,
-  ];
-
-  const plan = normalizeImprovementPlan(triage?.improvementPlan, suspectedFiles);
-
-  if (plan) {
-    lines.push('', '### 안티 개선 방안 (제안)');
-    if (plan.rootCauseKo) lines.push(`- **원인 추정**: ${plan.rootCauseKo}`);
-    if (plan.proposedFixKo) lines.push(`- **개선 방안**: ${plan.proposedFixKo}`);
-    if (plan.implementationSteps.length > 0) {
-      lines.push('- **실행 단계**:');
-      plan.implementationSteps.forEach((step, idx) => {
-        lines.push(`  ${idx + 1}. ${step}`);
-      });
-    }
-    if (plan.deployImpactKo) lines.push(`- **배포 영향**: ${plan.deployImpactKo}`);
-    lines.push(`- **리스크 등급**: \`${plan.riskLevel}\``);
-  }
-
-  if (suspectedFiles.length > 0) {
-    lines.push('', '### 의심 파일 후보');
-    for (const filePath of suspectedFiles) {
-      lines.push(`- \`${filePath}\``);
-    }
-  }
-
-  lines.push(
-    '',
-    '### 진단 컨텍스트',
-    `- 테마: \`${diagTheme}\` · 내비게이션 투명도: \`${diagNavOpacity}\``,
-    `- 콘솔 오류 수: ${consoleErrors.length}건`
+  const bucketLabel =
+    triage?.bucket === 'founder_required'
+      ? '대표님 확인 필요 (`founder_required`)'
+      : '안티 자동 처리 후보 (`agent_auto`)';
+  const existingFiles = sanitizeSuspectedFiles(triage?.suspectedFiles).filter((filePath) =>
+    fs.statSync(path.resolve(REPO_ROOT, filePath), { throwIfNoEntry: false })?.isFile()
   );
 
-  if (consoleErrors.length > 0) {
-    lines.push('', '```text', ...consoleErrors, '```');
-  }
-
-  if (screenshotUrl || attachmentUrls.length > 0) {
-    lines.push('', '### 첨부 스크린샷 (서명 URL · 7일 유효)');
-    if (screenshotUrl) {
-      lines.push(`- [스크린샷 보기](${screenshotUrl})`);
-    }
-    attachmentUrls.forEach((attUrl, idx) => {
-      lines.push(`- [추가 이미지 ${idx + 1}](${attUrl})`);
-    });
-  }
-
-  lines.push(
+  return [
+    `## CBT 제보 #${report?.id ?? '?'} / CBT report`,
+    '',
+    '| 항목 / Item | 내용 / Value |',
+    '| :--- | :--- |',
+    `| **분류 버킷 / Bucket** | ${bucketLabel} |`,
+    `| **카테고리 / 심각도 · Category / Severity** | \`${publicCode(report?.category)}\` / \`${publicCode(report?.severity)}\` |`,
+    `| **화면 경로 / Route** | \`${publicRoute(report?.route)}\` |`,
+    `| **앱 버전 / App version** | \`${publicVersion(report?.appVersion)}\` |`,
+    ...(existingFiles.length > 0
+      ? ['', '### 의심 파일 후보 / Suspected files', ...existingFiles.map((filePath) => `- \`${filePath}\``)]
+      : []),
+    '',
+    `제보 원문, 스크린샷, 개선 방안은 공개하지 않습니다. 관리자 화면의 CBT 제보에서 #${report?.id ?? '?'}을(를) 확인하세요.`,
+    `The report text, screenshots and plan are not public. Open #${report?.id ?? '?'} under CBT reports in the admin screen.`,
     '',
     '---',
-    '_iNVTRY CBT 일일 트리아지 배치에서 자동 생성되었습니다. 브리핑 이메일의 **승인 버튼**을 누르거나 이 이슈에 `antigravity:approved` 라벨을 붙이면 안티그라비티 자동 개발·검증·배포 파이프라인이 실행됩니다._'
-  );
+    '_iNVTRY CBT 일일 트리아지 배치에서 자동 생성되었습니다. 브리핑 이메일의 **승인 버튼**을 누르거나 이 이슈에 `antigravity:approved` 라벨을 붙이면 안티그라비티 자동 개발·검증·배포 파이프라인이 실행됩니다._',
+  ].join('\n');
+}
 
-  return lines.join('\n');
+/**
+ * Build the public body of an automatic fix PR. Same rule as `buildIssueMarkdown`.
+ * @param {number} reportId
+ * @param {string} issueRef
+ * @returns {string}
+ */
+export function buildAutoPrMarkdown(reportId, issueRef) {
+  return [
+    `## CBT 제보 #${reportId} 자동 수정 PR 제안 / Automatic fix proposal`,
+    issueRef,
+    `- 제보 내용과 요약은 공개하지 않습니다. 관리자 화면에서 #${reportId}을(를) 확인하세요. / The report and its summary are not public. Open #${reportId} in the admin screen.`,
+    '- **자동 검증 통과**: `npm run lint`, `npm run typecheck`, `npm run test:unit`, `npm run build`',
+    '> 자동 병합되지 않습니다. 대표님 확인 후 병합해 주세요.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 /**
@@ -1119,8 +1089,8 @@ async function ensureGithubIssue({
 
   const bucketLabel =
     triage.bucket === 'founder_required' ? 'triage:founder-required' : 'triage:agent-auto';
-  const rawTitle = `[CBT #${report.id}] ${triage.summaryKo || buildConciseSummaryKo(report)}`;
-  const title = rawTitle.length > 120 ? `${rawTitle.slice(0, 117)}...` : rawTitle;
+  // cbt-approved-dev-deploy.yml reads the report number back from this marker.
+  const title = `[CBT #${report.id}] ${publicCode(report.category)} · ${publicCode(report.severity)}`;
   const body = buildIssueMarkdown(report, triage);
 
   const postIssue = async (labels) =>
@@ -1184,7 +1154,7 @@ function isSafeAutoFixTarget(filePath) {
  * @param {Record<string, any>} triage
  * @param {string} apiKey
  * @param {typeof fetch} fetchImpl
- * @returns {Promise<{ commitMessage: string, edits: Array<{ file: string, find: string, replace: string }> } | null>}
+ * @returns {Promise<{ edits: Array<{ file: string, find: string, replace: string }> } | null>}
  */
 async function requestScopedGeminiPatch(report, triage, apiKey, fetchImpl) {
   if (!apiKey) return null;
@@ -1211,7 +1181,8 @@ async function requestScopedGeminiPatch(report, triage, apiKey, fetchImpl) {
     '규칙:',
     '1. 제공된 파일 목록 외의 파일은 절대 수정하지 마세요.',
     '2. find 문자열은 대상 파일 원문에 정확히 1회만 등장하는 연속 블록이어야 합니다.',
-    '3. JSON만 출력: {"canFix":true|false,"commitMessage":"fix(cbt): ...","edits":[{"file":"src/...","find":"...","replace":"..."}]}',
+    '3. 저장소는 공개입니다. 제보자의 이름이나 문장을 코드·주석에 옮기지 마세요.',
+    '4. JSON만 출력: {"canFix":true|false,"edits":[{"file":"src/...","find":"...","replace":"..."}]}',
     '',
     '<user_report>',
     JSON.stringify({
@@ -1269,10 +1240,7 @@ async function requestScopedGeminiPatch(report, triage, apiKey, fetchImpl) {
       validEdits.push({ file, find, replace });
     }
 
-    const commitMessage =
-      String(parsed.commitMessage || `fix(cbt): resolve report #${report.id}`).trim().slice(0, 100) ||
-      `fix(cbt): resolve report #${report.id}`;
-    return { commitMessage, edits: validEdits };
+    return { edits: validEdits };
   } catch {
     return null;
   }
@@ -1300,6 +1268,32 @@ function runStrictPrVerificationGate() {
 }
 
 /**
+ * Look for the tester's or owner's private text in the commits about to be pushed: every change
+ * and file name in `range` (the last commit, or `origin/main..HEAD` after a rebase).
+ * Throws when git fails, so a patch that could not be read is never pushed.
+ * @param {{ report: Record<string, any>, note?: string, range?: string, repoRoot: string }} params
+ * @returns {Promise<string[]>}
+ */
+export async function findPrivateTextInPatch({ report, note = '', range = 'HEAD~1..HEAD', repoRoot }) {
+  const options = { cwd: repoRoot, encoding: /** @type {const} */ ('utf8'), timeout: 30000, maxBuffer: 64 * 1024 * 1024 };
+  return findPrivateText({
+    diffText: execFileSync('git', ['diff', '--no-color', '--no-ext-diff', '--no-textconv', range], options),
+    paths: execFileSync('git', ['diff', '--name-only', '-z', range], options).split('\0'),
+    names: [report?.userDisplayName, report?.user_display_name],
+    ownerNames: parsePrivateNames(process.env.PRIVATE_NAMES),
+    privateTexts: [report?.message, note, report?.founderNote, report?.founder_note, report?.userEmail, report?.user_email],
+    isKnown: (text) => {
+      try {
+        execFileSync('git', gitKnownTextArgs(text, range.split('..')[0]), { ...options, stdio: 'ignore' });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  });
+}
+
+/**
  * Safely attempt a scoped PR proposal for an `agent_auto` report.
  * NEVER auto-merges to `main`. Cleans up branch and working tree on any failure.
  *
@@ -1315,7 +1309,7 @@ function runStrictPrVerificationGate() {
  *   dryRun: boolean,
  *   fetchImpl: typeof fetch
  * }} params
- * @returns {Promise<{ prUrl: string | null, verified: boolean, skippedReason?: string }>}
+ * @returns {Promise<{ prUrl: string | null, verified: boolean, skippedReason?: string, ownerReason?: string }>}
  */
 async function attemptAutoPrProposal({
   report,
@@ -1391,14 +1385,14 @@ async function attemptAutoPrProposal({
     git(['checkout', '-B', branchName]);
     switchedBranch = true;
 
-    let commitMessage = `fix(cbt): resolve feedback #${reportId}`;
+    // Public commit and PR title: never the model's wording, it can quote the tester.
+    const commitMessage = `fix(cbt): resolve feedback #${reportId}`;
     const patchPlan = await requestScopedGeminiPatch(report, triage, geminiApiKey, fetchImpl);
     if (!patchPlan) {
       restoreWorkspace();
       return { prUrl: null, verified: false, skippedReason: 'no_safe_patch_proposed' };
     }
 
-    commitMessage = patchPlan.commitMessage;
     for (const edit of patchPlan.edits) {
       const absPath = path.resolve(REPO_ROOT, edit.file);
       const current = fs.readFileSync(absPath, 'utf8');
@@ -1428,22 +1422,22 @@ async function attemptAutoPrProposal({
     git(['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com']);
     git(['add', '--', ...patchPlan.edits.map((e) => e.file)]);
     git(['commit', '-m', commitMessage]);
+
+    const privateKinds = await findPrivateTextInPatch({ report, repoRoot: REPO_ROOT });
+    if (privateKinds.length > 0) {
+      restoreWorkspace();
+      return {
+        prUrl: null,
+        verified: false,
+        skippedReason: 'private_text_in_patch',
+        ownerReason: describePrivateText(privateKinds),
+      };
+    }
+
     git(['push', '--force-with-lease', 'origin', branchName]);
 
     const issueRef = issueNumber ? `Closes #${issueNumber}` : issueUrl ? `관련 이슈: ${issueUrl}` : '';
-    const prBody = [
-      `## CBT 제보 #${reportId} 자동 수정 PR 제안`,
-      '',
-      issueRef,
-      '',
-      `- **요약**: ${triage.summaryKo}`,
-      `- **권장 조치**: ${triage.recommendationKo}`,
-      '- **자동 검증 통과**: `npm run lint`, `npm run typecheck`, `npm run test:unit`, `npm run build`',
-      '',
-      '> 자동 병합되지 않습니다. 대표님 확인 후 병합해 주세요.',
-    ]
-      .filter(Boolean)
-      .join('\n');
+    const prBody = buildAutoPrMarkdown(reportId, issueRef);
 
     const prRes = await fetchWithTimeout(
       fetchImpl,
@@ -1536,24 +1530,23 @@ async function patchBackendTriage({
 }
 
 /**
- * Normalize backend `healthStats` block into guaranteed numeric fields.
+ * Keep unread health counts null.
  * @param {Record<string, any> | undefined | null} rawStats
- * @param {number} fallbackReportCount
  */
-function normalizeHealthStats(rawStats, fallbackReportCount) {
+function normalizeHealthStats(rawStats) {
   const ai = rawStats?.aiUsage || {};
   const byFeature =
     ai.byFeature && typeof ai.byFeature === 'object' && !Array.isArray(ai.byFeature)
       ? { ...ai.byFeature }
       : {};
   return {
-    totalReports24h: Number(rawStats?.totalReports24h ?? fallbackReportCount) || 0,
-    crashCount24h: Number(rawStats?.crashCount24h ?? 0) || 0,
-    activeTesters24h: Number(rawStats?.activeTesters24h ?? 0) || 0,
+    totalReports24h: rawStats?.totalReports24h ?? rawStats?.totalReportsSince ?? null,
+    crashCount24h: rawStats?.crashCount24h ?? rawStats?.byCategory?.crash ?? null,
+    activeTesters24h: rawStats?.activeTesters24h ?? null,
     aiUsage: {
-      totalCalls: Number(ai.totalCalls ?? 0) || 0,
+      totalCalls: ai.totalCalls ?? ai.totalCallsSince ?? null,
       byFeature,
-      uniqueUsers: Number(ai.uniqueUsers ?? 0) || 0,
+      uniqueUsers: ai.uniqueUsers ?? null,
     },
   };
 }
@@ -1666,7 +1659,7 @@ export async function runTriageBatch(options = {}) {
       dateKst,
       sinceIso: sinceIso || computeDefaultSinceIso(now),
       repoUrl,
-      healthStats: normalizeHealthStats(null, 0),
+      healthStats: normalizeHealthStats(null),
       totals: { total: 0, founderRequired: 0, agentAuto: 0, prOpened: 0 },
       founderItems: [],
       agentAutoItems: [],
@@ -1734,7 +1727,7 @@ export async function runTriageBatch(options = {}) {
         );
         if (healthRes.ok) {
           const healthJson = await healthRes.json();
-          fetchedHealth = healthJson?.healthStats || healthJson || null;
+          fetchedHealth = healthJson?.stats || healthJson?.healthStats || healthJson || null;
         }
       } catch {
         // Non-fatal: instant alert still proceeds without 24h health stats
@@ -1773,7 +1766,7 @@ export async function runTriageBatch(options = {}) {
   const rawReports = Array.isArray(batchPayload?.reports) ? batchPayload.reports : [];
   const reports = rawReports.map(normalizeSingleReportRecord);
   const resolvedSinceIso = String(batchPayload?.sinceIso || sinceIso);
-  const healthStats = normalizeHealthStats(batchPayload?.healthStats, reports.length);
+  const healthStats = normalizeHealthStats(batchPayload?.healthStats);
 
   const founderItems = [];
   const agentAutoItems = [];
@@ -1835,6 +1828,12 @@ export async function runTriageBatch(options = {}) {
       fetchImpl,
     });
 
+    // The owner reads the reason in the digest e-mail and the admin screen; the log gets a fixed code.
+    const recommendationKo = [triage.recommendationKo, autoPrOutcome.ownerReason].filter(Boolean).join(' ');
+    if (autoPrOutcome.ownerReason) {
+      process.stderr.write(`[cbt-triage] Automatic fix for #${report.id} was not pushed: private_text_in_patch\n`);
+    }
+
     const resolvedPlan =
       normalizeImprovementPlan(triage.improvementPlan, triage.suspectedFiles) ||
       buildHeuristicImprovementPlan(report, triage.bucket, triage.reason || '', triage.suspectedFiles || []);
@@ -1844,7 +1843,7 @@ export async function runTriageBatch(options = {}) {
       status: nextStatus,
       triageBucket: triage.bucket,
       triageSummary: triage.summaryKo,
-      triageRecommendation: triage.recommendationKo,
+      triageRecommendation: recommendationKo,
       triagePlan: resolvedPlan,
       githubIssueUrl: issueUrl,
       githubPrUrl: autoPrOutcome.prUrl,
@@ -1879,7 +1878,7 @@ export async function runTriageBatch(options = {}) {
       status: nextStatus,
       triageBucket: triage.bucket,
       triageSummary: triage.summaryKo,
-      triageRecommendation: triage.recommendationKo,
+      triageRecommendation: recommendationKo,
       triagePlan: resolvedPlan,
       triageConfidence: triage.confidence,
       triageSource: triage.source,

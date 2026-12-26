@@ -2051,9 +2051,15 @@ function ItemDetailContent({
                 ? tx(lang, '공식 세탁 정보 잠금', 'Locked official care')
                 : careProfile.source === 'care_label_scan'
                   ? tx(lang, '세탁탭 분석 반영', 'From care label')
-                  : careProfile.source === 'user_edited'
-                    ? tx(lang, '직접 설정됨', 'Custom')
-                    : tx(lang, '소재 자동 추정', 'Auto-inferred')}
+                  : careProfile.source === 'mixed'
+                    ? careProfile.analysisSource === 'care_label_scan'
+                      ? tx(lang, '직접 고른 값과 세탁 라벨 분석', 'Your choices and care label')
+                      : careProfile.analysisSource === 'inferred'
+                        ? tx(lang, '직접 고른 값과 사진 추정', 'Your choices and photo estimate')
+                        : tx(lang, '여러 방법으로 얻은 값', 'From several sources')
+                    : careProfile.source === 'user_edited'
+                      ? tx(lang, '직접 설정됨', 'Custom')
+                      : tx(lang, '소재 자동 추정', 'Auto-inferred')}
             </span>
           </div>
 

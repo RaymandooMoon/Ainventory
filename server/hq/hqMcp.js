@@ -11,7 +11,7 @@ import { appendHqAudit } from './hqAuditLog.js';
 import { recordHqAgentActivity } from './hqAgentProgress.js';
 import { readBearerToken, resolveHqAgentToken } from './hqAgentTokens.js';
 import { clean, createHqApproval, getHqApprovalForAgent, listDecidedApprovalsForAgent } from './hqApprovals.js';
-import { HQ_AGENT_STATUSES, HQ_AGENT_STATUS_NOTE_MAX, setHqAgentStatus } from './hqAgentStatus.js';
+import { HQ_AGENT_STATUSES, HQ_AGENT_STATUS_NOTE_MAX, HQ_AGENT_STATUS_RESULT_MAX, setHqAgentStatus } from './hqAgentStatus.js';
 import { recordHqUsage } from './hqUsage.js';
 import { hqClientIpKey, resolveHqClientIp } from './hqHttp.js';
 import { HqError } from './hqWorkspaceService.js';
@@ -74,10 +74,14 @@ export function listHqMcpTools() {
     },
     {
       name: 'office_set_status',
-      description: 'Tell the office what you are doing right now: working, break (idle, waiting for the user) or blocked (stuck and need help). Call it when your state changes, not on every step. The note is a few words the user sees next to you; never put secrets or private data in it.',
+      description: 'Tell the office what you are doing right now: working, break (idle, waiting for the user) or blocked (stuck and need help). Call it when your state changes, not on every step. The note is a few words the user sees next to you; never put secrets or private data in it. When you stop (break or blocked), say in "result" what came out; the user can read it for 90 days; never put secrets or private data in it.',
       inputSchema: {
         type: 'object',
-        properties: { status: { type: 'string', enum: [...HQ_AGENT_STATUSES] }, note: { type: 'string', maxLength: HQ_AGENT_STATUS_NOTE_MAX } },
+        properties: {
+          status: { type: 'string', enum: [...HQ_AGENT_STATUSES] },
+          note: { type: 'string', maxLength: HQ_AGENT_STATUS_NOTE_MAX },
+          result: { type: 'string', maxLength: HQ_AGENT_STATUS_RESULT_MAX },
+        },
         required: ['status'],
       },
     },

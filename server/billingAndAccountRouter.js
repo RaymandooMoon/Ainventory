@@ -25,6 +25,7 @@ import {
 } from './pushNotificationService.js';
 import { getUserAiQuotaSnapshot } from './aiQuotaService.js';
 import { isChildProfilesEnabled, listChildProfiles } from './childProfileService.js';
+import { isWishlistClosetKey } from './closetService.js';
 import { listGarmentLifeEventsForClosets } from './garmentLifeEventService.js';
 import { getPickupDataForAccountExport, isPickupRequestsEnabled } from './pickupService.js';
 import {
@@ -189,19 +190,49 @@ export function registerBillingAndAccountRoutes(
       return res.status(404).json({ ok: false, error: '사용자를 찾을 수 없습니다.' });
     }
     const wishlistKey = buildWishlistClosetKey(userId);
+    const defaultCloset = userRow.default_closet ? String(userRow.default_closet).trim() : '';
     const ownedClosets = Array.from(
-      new Set([userRow.default_closet, wishlistKey].filter(Boolean))
+      new Set([defaultCloset, wishlistKey].filter(Boolean))
     );
-    let garments = [];
+    const sharedClosetRows = await db
+      .prepare(
+        `SELECT c.closet_key
+         FROM closet_members cm
+         JOIN closets c ON c.id = cm.closet_id
+         WHERE cm.user_id = ? AND c.closet_type = 'shared'`
+      )
+      .all(userId);
+    const sharedClosets = Array.from(
+      new Set(
+        (sharedClosetRows || [])
+          .map((r) => String(r.closet_key || '').trim())
+          .filter((key) => key && key !== 'sample' && !isWishlistClosetKey(key))
+      )
+    );
+    const isDefaultClosetShared = Boolean(defaultCloset && sharedClosets.includes(defaultCloset));
+    const extraSharedClosets = sharedClosets.filter((key) => !ownedClosets.includes(key));
+
+    let ownedGarmentRows = [];
     let outfits = [];
     let wearLogs = [];
     let packingLists = [];
     if (ownedClosets.length > 0) {
       const inSpec = buildClosetInClause(ownedClosets, 'closet_owner');
+      // When default_closet itself is shared, keep existing rows there but drop other users' garments.
+      const garmentQuery = isDefaultClosetShared
+        ? db
+            .prepare(
+              `SELECT * FROM garments
+               WHERE ${inSpec.clause}
+                 AND (closet_owner != ? OR owner_user_id IS NULL OR owner_user_id = ?)
+               ORDER BY id DESC`
+            )
+            .all(...inSpec.params, defaultCloset, userId)
+        : db
+            .prepare(`SELECT * FROM garments WHERE ${inSpec.clause} ORDER BY id DESC`)
+            .all(...inSpec.params);
       const [gRows, oRows, wRows, pRows] = await Promise.all([
-        db
-          .prepare(`SELECT * FROM garments WHERE ${inSpec.clause} ORDER BY id DESC`)
-          .all(...inSpec.params),
+        garmentQuery,
         db
           .prepare(`SELECT * FROM outfits WHERE ${inSpec.clause} ORDER BY id DESC`)
           .all(...inSpec.params),
@@ -212,10 +243,7 @@ export function registerBillingAndAccountRoutes(
           .prepare(`SELECT * FROM packing_lists WHERE ${inSpec.clause} ORDER BY id DESC`)
           .all(...inSpec.params),
       ]);
-      garments = gRows.map((g) => ({
-        ...g,
-        seasons: safeParseJsonArray(g.seasons, []),
-      }));
+      ownedGarmentRows = gRows;
       outfits = oRows.map((o) => ({
         ...o,
         item_ids: safeParseJsonArray(o.item_ids, []),
@@ -229,6 +257,76 @@ export function registerBillingAndAccountRoutes(
         items: safeParseJsonArray(p.items_json, []),
       }));
     }
+    let sharedGarmentRows = [];
+    let unknownOwnerGarmentsNotIncluded = 0;
+    if (extraSharedClosets.length > 0) {
+      const excludeOwned =
+        ownedClosets.length > 0
+          ? `AND g.closet_owner NOT IN (${ownedClosets.map(() => '?').join(', ')})`
+          : '';
+      // Join closet_members inside each read so removal after the closet list query cannot leak.
+      const [rawSharedGarmentRows, unknownOwnerRows] = await Promise.all([
+        db
+          .prepare(
+            `SELECT g.*
+             FROM garments g
+             JOIN closets c ON c.closet_key = g.closet_owner
+             JOIN closet_members cm ON cm.closet_id = c.id
+             WHERE cm.user_id = ?
+               AND c.closet_type = 'shared'
+               AND g.closet_owner != 'sample'
+               AND g.owner_user_id = ?
+               ${excludeOwned}
+             ORDER BY g.id DESC`
+          )
+          .all(userId, userId, ...ownedClosets),
+        db
+          .prepare(
+            `SELECT g.closet_owner, COUNT(*) AS cnt
+             FROM garments g
+             JOIN closets c ON c.closet_key = g.closet_owner
+             JOIN closet_members cm ON cm.closet_id = c.id
+             WHERE cm.user_id = ?
+               AND c.closet_type = 'shared'
+               AND g.closet_owner != 'sample'
+               AND g.owner_user_id IS NULL
+               ${excludeOwned}
+             GROUP BY g.closet_owner`
+          )
+          .all(userId, ...ownedClosets),
+      ]);
+      sharedGarmentRows = (rawSharedGarmentRows || []).filter(
+        (g) => !isWishlistClosetKey(String(g.closet_owner || '').trim())
+      );
+      unknownOwnerGarmentsNotIncluded = (unknownOwnerRows || []).reduce(
+        (sum, row) =>
+          sum +
+          (isWishlistClosetKey(String(row.closet_owner || '').trim()) ? 0 : Number(row.cnt || 0)),
+        0
+      );
+    }
+    const garments = [...ownedGarmentRows, ...sharedGarmentRows]
+      .sort((a, b) => Number(b.id) - Number(a.id))
+      .map((g) => ({
+        ...g,
+        seasons: safeParseJsonArray(g.seasons, []),
+      }));
+    const sharedClosetGarmentCount =
+      sharedGarmentRows.length +
+      (isDefaultClosetShared
+        ? ownedGarmentRows.filter(
+            (g) => String(g.closet_owner || '').trim() === defaultCloset
+          ).length
+        : 0);
+    // outfits, wear_logs, and packing_lists lack an author column, so extra shared closets omit them.
+    const notIncluded =
+      extraSharedClosets.length > 0
+        ? ['sharedClosetOutfits', 'sharedClosetWearLogs', 'sharedClosetPackingLists']
+        : [];
+    // Default shared closets keep unattributed tables so the member's own rows are not dropped.
+    const mayIncludeOtherMembers = isDefaultClosetShared
+      ? ['outfits', 'wearLogs', 'packingLists']
+      : [];
     const [garmentLifeEvents, notificationPrefs, effectiveSub, childProfiles, pickupData] =
       await Promise.all([
         listGarmentLifeEventsForClosets(db, ownedClosets, { authorUserId: userId }),
@@ -263,9 +361,15 @@ export function registerBillingAndAccountRoutes(
         user: safeUser,
         summary: {
           garmentCount: garments.length,
+          sharedClosetGarmentCount,
           outfitCount: outfits.length,
           wearLogCount: wearLogs.length,
           packingListCount: packingLists.length,
+          ...(notIncluded.length > 0 ? { notIncluded } : {}),
+          ...(unknownOwnerGarmentsNotIncluded > 0
+            ? { unknownOwnerGarmentsNotIncluded }
+            : {}),
+          ...(mayIncludeOtherMembers.length > 0 ? { mayIncludeOtherMembers } : {}),
         },
         garments,
         outfits,

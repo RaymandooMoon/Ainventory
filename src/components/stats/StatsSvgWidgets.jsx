@@ -1,11 +1,15 @@
 import { useMemo, useState } from 'react';
 import { Sparkles } from 'lucide-react';
-import { normalizeWardrobeCategoryKey } from '../../contracts/carbonDesignContract.ts';
 import { hasUnresolvedWearCounts } from '../../services/demoCalendarStore.ts';
 import { formatKRW } from '../../utils/api.ts';
 import { tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import { aggregateColorSpectrumSwatches } from '../../utils/statsColorSpectrum.ts';
+import {
+  SEASON_DEFS,
+  countWardrobeByCategory,
+  countWardrobeBySeason,
+} from '../../utils/wardrobeComposition.ts';
 import { computeWardrobeUtilization } from '../../utils/wardrobeUtilization.ts';
 
 const TONE_VARS = [
@@ -21,14 +25,7 @@ const CATEGORY_DEFS = [
   { key: 'bottom', ko: '하의', en: 'Bottoms', guidePct: 24 },
   { key: 'outer', ko: '아우터', en: 'Outerwear', guidePct: 20 },
   { key: 'shoes', ko: '슈즈', en: 'Shoes', guidePct: 12 },
-  { key: 'accessory', ko: '액세서리', en: 'Accessories', guidePct: 10 },
-];
-
-const SEASON_DEFS = [
-  { key: 'spring', ko: '봄', en: 'Spring', matchRe: /봄|spring/i, guidePct: 28 },
-  { key: 'summer', ko: '여름', en: 'Summer', matchRe: /여름|summer/i, guidePct: 22 },
-  { key: 'autumn', ko: '가을', en: 'Autumn', matchRe: /가을|autumn|fall/i, guidePct: 30 },
-  { key: 'winter', ko: '겨울', en: 'Winter', matchRe: /겨울|winter/i, guidePct: 20 },
+  { key: 'accessory', ko: '액세서리·주얼리', en: 'Accessories & jewelry', guidePct: 10 },
 ];
 
 export function WardrobeHeroSummaryCard({
@@ -69,6 +66,7 @@ export function WardrobeHeroSummaryCard({
       totalWears,
       utilizationPct,
       avgCpw,
+      pricedWornCount: pricedWithWears.length,
       avgWearPerItem,
     };
   }, [garments]);
@@ -244,7 +242,13 @@ export function WardrobeHeroSummaryCard({
               {wearCountsUnresolved
                 ? tx(lang, '착용 기록 확인 전', 'Wear logs not checked yet')
                 : metrics.avgCpw > 0
-                  ? tx(lang, '1회 착용 기준 효율', 'Active CPW efficiency')
+                  ? tx(
+                      lang,
+                      `가격과 착용 기록이 있는 ${metrics.pricedWornCount}벌의 평균`,
+                      metrics.pricedWornCount === 1
+                        ? 'Average of 1 priced, worn piece'
+                        : `Average of ${metrics.pricedWornCount} priced, worn pieces`
+                    )
                   : tx(lang, '착용 기록 시 자동 산출', 'Unlocks on wear log')}
             </span>
           </div>
@@ -262,57 +266,30 @@ export function InteractiveCompositionWidget({
   const [dimension, setDimension] = useState('category');
   const [hoveredKey, setHoveredKey] = useState(null);
 
+  const seasonSummary = useMemo(() => countWardrobeBySeason(garments), [garments]);
+
   const series = useMemo(() => {
     if (dimension === 'category') {
-      const counts = { top: 0, bottom: 0, outer: 0, shoes: 0, accessory: 0 };
-      for (const g of garments) {
-        const key = normalizeWardrobeCategoryKey(g.category);
-        counts[key] = (counts[key] || 0) + 1;
-      }
-      const total = garments.length;
-      return CATEGORY_DEFS.map((def, idx) => {
-        const count = counts[def.key] || 0;
-        const pct = total > 0 ? Math.round((count / total) * 100) : 0;
-        return {
-          key: def.key,
-          label: lang === 'en' ? def.en : def.ko,
-          count,
-          pct,
-          guidePct: def.guidePct,
-          tone: TONE_VARS[idx % TONE_VARS.length],
-        };
-      });
-    }
-
-    const counts = { spring: 0, summer: 0, autumn: 0, winter: 0 };
-    for (const g of garments) {
-      const rawSeasons = Array.isArray(g.seasons) ? g.seasons : [];
-      if (rawSeasons.length === 0) {
-        counts.spring += 1;
-        counts.autumn += 1;
-        continue;
-      }
-      const joined = rawSeasons.join(' ');
-      for (const sDef of SEASON_DEFS) {
-        if (sDef.matchRe.test(joined)) {
-          counts[sDef.key] += 1;
-        }
-      }
-    }
-    const sumMentions = Object.values(counts).reduce((a, b) => a + b, 0);
-    return SEASON_DEFS.map((def, idx) => {
-      const count = counts[def.key] || 0;
-      const pct = sumMentions > 0 ? Math.round((count / sumMentions) * 100) : 0;
-      return {
+      const { counts, shares } = countWardrobeByCategory(garments);
+      return CATEGORY_DEFS.map((def, idx) => ({
         key: def.key,
-        label: lang === 'en' ? def.en : def.ko,
-        count,
-        pct,
+        label: tx(lang, def.ko, def.en),
+        count: counts[def.key] || 0,
+        pct: shares[def.key] || 0,
         guidePct: def.guidePct,
         tone: TONE_VARS[idx % TONE_VARS.length],
-      };
-    });
-  }, [dimension, garments, lang]);
+      }));
+    }
+
+    return SEASON_DEFS.map((def, idx) => ({
+      key: def.key,
+      label: tx(lang, def.ko, def.en),
+      count: seasonSummary.counts[def.key] || 0,
+      pct: seasonSummary.shares[def.key] || 0,
+      guidePct: def.guidePct,
+      tone: TONE_VARS[idx % TONE_VARS.length],
+    }));
+  }, [dimension, garments, lang, seasonSummary]);
 
   const totalUnits = useMemo(
     () => series.reduce((sum, item) => sum + item.count, 0),
@@ -485,6 +462,8 @@ export function InteractiveCompositionWidget({
                 key={row.key}
                 type="button"
                 className={`stats-comp-row ${isHovered ? 'is-hovered' : ''}`}
+                // Override narrow mobile grid track so longer category labels wrap cleanly at 360px.
+                style={{ gridTemplateColumns: '10px 92px minmax(0, 1fr) 68px' }}
                 onMouseEnter={() => setHoveredKey(row.key)}
                 onMouseLeave={() => setHoveredKey(null)}
                 onFocus={() => setHoveredKey(row.key)}
@@ -499,7 +478,19 @@ export function InteractiveCompositionWidget({
                   style={{ background: row.tone }}
                   aria-hidden="true"
                 />
-                <span className="stats-comp-name">{row.label}</span>
+                <span
+                  className="stats-comp-name"
+                  style={{
+                    minWidth: 0,
+                    whiteSpace: 'normal',
+                    overflow: 'visible',
+                    textOverflow: 'clip',
+                    overflowWrap: 'break-word',
+                    lineHeight: 1.25,
+                  }}
+                >
+                  {row.label}
+                </span>
                 <div className="stats-comp-track">
                   <div
                     className="stats-comp-fill"
@@ -520,6 +511,34 @@ export function InteractiveCompositionWidget({
           })}
         </div>
       </div>
+
+      {dimension === 'category' ? (
+        <p className="stats-kpi-note" style={{ lineHeight: 1.45 }}>
+          {tx(
+            lang,
+            '원피스는 상의에, 양말·속옷·장갑처럼 따로 없는 분류는 액세서리에 함께 세요.',
+            'Dresses count as tops. Socks, underwear, gloves and anything without its own group count as accessories.'
+          )}
+        </p>
+      ) : (
+        <p className="stats-kpi-note" style={{ lineHeight: 1.45 }}>
+          {tx(
+            lang,
+            `한 벌이 여러 계절에 들어갈 수 있어요. 비율은 계절 표시 ${seasonSummary.mentions}개 기준이에요.${
+              seasonSummary.unknown > 0 ? ` 계절이 없는 옷 ${seasonSummary.unknown}벌은 뺐어요.` : ''
+            }`,
+            `One piece can count for several seasons. Shares are based on ${seasonSummary.mentions} season ${
+              seasonSummary.mentions === 1 ? 'tag' : 'tags'
+            }.${
+              seasonSummary.unknown > 0
+                ? seasonSummary.unknown === 1
+                  ? ' 1 piece without a season is left out.'
+                  : ` ${seasonSummary.unknown} pieces without a season are left out.`
+                : ''
+            }`
+          )}
+        </p>
+      )}
     </article>
   );
 }

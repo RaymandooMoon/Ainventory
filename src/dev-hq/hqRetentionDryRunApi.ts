@@ -16,6 +16,7 @@ export interface HqRetentionDryRun {
     usageRows: number;
     approvalRows: number;
     systemAuditRows: number;
+    workLogRows: number;
     sessionRows: number;
   };
   categories: HqRetentionCategory[];
@@ -26,6 +27,7 @@ const BUCKET_LABELS: Record<string, { ko: string; en: string }> = {
   usageRows: { ko: '사용량(일별)', en: 'Daily usage' },
   approvalRows: { ko: '승인 요청', en: 'Approvals' },
   systemAuditRows: { ko: '시스템 감사 기록', en: 'System audit' },
+  workLogRows: { ko: '지난 일 기록', en: 'Work log' },
   sessionRows: { ko: '만료된 세션', en: 'Expired sessions' },
 };
 
@@ -72,6 +74,7 @@ export async function fetchHqRetentionDryRun(
           usageRows: Number(json.buckets?.usageRows || 0),
           approvalRows: Number(json.buckets?.approvalRows || 0),
           systemAuditRows: Number(json.buckets?.systemAuditRows || 0),
+          workLogRows: Number(json.buckets?.workLogRows || 0),
           sessionRows: Number(json.buckets?.sessionRows || 0),
         },
         categories: json.categories,

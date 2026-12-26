@@ -42,6 +42,7 @@ async function countAllTables() {
     hq_audit_log: await count('hq_audit_log'),
     hq_usage_daily: await count('hq_usage_daily'),
     hq_approvals: await count('hq_approvals'),
+    hq_agent_work_log: await count('hq_agent_work_log'),
     hq_sessions: await count('hq_sessions'),
   };
 }
@@ -177,6 +178,7 @@ test('[UPM-HQ-01] chairman session gets dry-run counts, cutoffs, and no-store he
       usageRows: 1,
       approvalRows: 1,
       systemAuditRows: 1,
+      workLogRows: 0,
       sessionRows: 1,
     });
     assert.equal(body.totalRows, 5);
