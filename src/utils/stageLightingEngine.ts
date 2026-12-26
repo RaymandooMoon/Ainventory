@@ -1,3 +1,4 @@
+import { createPlaceFormatter, getOffsetMinutesAtInstant } from '../shared/hourlyForecast.js';
 import {
   DEFAULT_LIGHTING_INTENSITY,
   DEFAULT_LIGHTING_PRESET,
@@ -64,6 +65,7 @@ export interface WeatherOpticalInput {
   directRadiation?: number;
   diffuseRadiation?: number;
   shortwaveRadiationSum?: number;
+  timezone?: string | null;
   sunrise?: string | null;
   sunset?: string | null;
   latitude?: number;
@@ -226,21 +228,29 @@ function hexToRgbTriplet(hex: number): string {
   return `${r}, ${g}, ${b}`;
 }
 
-function parseIsoTimeInLocalFrame(iso: string | null | undefined, refDate: Date): number | null {
-  if (!iso || typeof iso !== 'string') return null;
-  const trimmed = iso.trim();
-  const hmMatch = /T(\d{2}):(\d{2})/.exec(trimmed);
-  if (hmMatch) {
-    const hh = Number(hmMatch[1]);
-    const mm = Number(hmMatch[2]);
-    if (Number.isFinite(hh) && Number.isFinite(mm)) {
-      const d = new Date(refDate.getTime());
-      d.setHours(hh, mm, 0, 0);
-      return d.getTime();
-    }
+const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000;
+
+function solarEventMs(
+  iso: string | null | undefined,
+  dayStart: number,
+  offsetAt: (ms: number) => number,
+  acceptWallClock: boolean
+): number | null {
+  if (typeof iso !== 'string') return null;
+  const text = iso.trim();
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)) {
+    const instant = Date.parse(text);
+    if (!Number.isFinite(instant)) return null;
+    const wallTime = instant + offsetAt(instant);
+    return wallTime >= dayStart && wallTime < dayStart + DAY_MS ? instant : null;
   }
-  const parsed = Date.parse(trimmed);
-  return Number.isFinite(parsed) ? parsed : null;
+  if (!acceptWallClock || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(text)) return null;
+  const wallTime = Date.parse(text + 'Z');
+  if (!Number.isFinite(wallTime) || wallTime < dayStart || wallTime >= dayStart + DAY_MS) return null;
+  // The offset at the event can differ from the offset at midnight.
+  const estimate = wallTime - offsetAt(wallTime);
+  return wallTime - offsetAt(estimate);
 }
 
 /**
@@ -251,6 +261,7 @@ export function computeSolarEphemeris(params: {
   timestampMs?: number;
   latitude?: number;
   longitude?: number;
+  timezone?: string | null;
   sunriseIso?: string | null;
   sunsetIso?: string | null;
 } = {}): SolarEphemerisState {
@@ -273,15 +284,23 @@ export function computeSolarEphemeris(params: {
     180
   );
 
-  const d = new Date(timestampMs);
-  const startOfYear = new Date(d.getFullYear(), 0, 0);
-  const dayOfYear = clamp(
-    Math.floor((d.getTime() - startOfYear.getTime()) / 86_400_000),
-    1,
-    366
+  const formatter = createPlaceFormatter(
+    typeof params.timezone === 'string' ? params.timezone.trim() : ''
   );
-
-  const gamma = ((2 * Math.PI) / 365) * (dayOfYear - 1 + (d.getHours() - 12) / 24);
+  const hasLongitude = Number.isFinite(params.longitude);
+  const useDevice = !formatter && !hasLongitude;
+  // Shift onto a UTC calendar to read the place date without device DST or 23/25-hour days.
+  const offsetAt = (ms: number) => {
+    if (useDevice) return -new Date(ms).getTimezoneOffset() * MINUTE_MS;
+    const minute = Math.floor(ms / MINUTE_MS) * MINUTE_MS;
+    const offset = formatter && getOffsetMinutesAtInstant(minute, formatter);
+    return (offset ?? Math.round(lon / 15) * 60) * MINUTE_MS;
+  };
+  const offsetMs = offsetAt(timestampMs);
+  const d = new Date(timestampMs + offsetMs);
+  const dayStart = Math.floor(d.getTime() / DAY_MS) * DAY_MS;
+  const dayOfYear = (dayStart - Date.UTC(d.getUTCFullYear(), 0, 0)) / DAY_MS;
+  const gamma = ((2 * Math.PI) / 365) * (dayOfYear - 1 + (d.getUTCHours() - 12) / 24);
   // Solar declination in radians (Spencer / NOAA approximation, ±23.44°)
   const declRad =
     0.006918 -
@@ -294,7 +313,7 @@ export function computeSolarEphemeris(params: {
   const declinationDeg = declRad * RAD2DEG;
   const seasonIndex = clamp(declinationDeg / 23.44, -1, 1);
 
-  const month = d.getMonth() + 1;
+  const month = d.getUTCMonth() + 1;
   const seasonLabel: SolarEphemerisState['seasonLabel'] =
     month >= 3 && month <= 5
       ? 'spring'
@@ -313,12 +332,17 @@ export function computeSolarEphemeris(params: {
       0.014615 * Math.cos(2 * gamma) -
       0.040849 * Math.sin(2 * gamma));
 
-  // Estimate timezone offset from local Date (e.g. KST getTimezoneOffset() === -540 -> +9h -> 135° meridian)
-  const tzOffsetHours = -d.getTimezoneOffset() / 60;
-  const standardMeridianDeg = Math.abs(lon - tzOffsetHours * 15) <= 30 ? tzOffsetHours * 15 : Math.round(lon / 15) * 15;
-  const localMinutes = d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
-  const trueSolarMinutes = localMinutes + eqTimeMin + 4 * (lon - standardMeridianDeg);
-  const hourAngleDeg = trueSolarMinutes / 4 - 180;
+  // UTC solar noon is 12:00 minus four minutes per degree east and the equation of time.
+  // Use the noon nearest the place's midday, including across the international date line.
+  const zoneMeridian = offsetMs / MINUTE_MS / 4;
+  const meridian = useDevice && Math.abs(lon - zoneMeridian) > 30
+    ? Math.round(lon / 15) * 15
+    : zoneMeridian;
+  const longitude = hasLongitude || useDevice ? lon : meridian;
+  const longitudeDelta = ((longitude - meridian + 540) % 360) - 180;
+  const solarNoonMin = 720 - 4 * longitudeDelta - eqTimeMin;
+  const localMinutes = (d.getTime() - dayStart) / MINUTE_MS;
+  const hourAngleDeg = (localMinutes - solarNoonMin) / 4;
   const hourAngleRad = hourAngleDeg * DEG2RAD;
   const latRad = lat * DEG2RAD;
 
@@ -338,7 +362,7 @@ export function computeSolarEphemeris(params: {
     1
   );
   const baseAzDeg = Math.acos(cosAz) * RAD2DEG;
-  const azimuthDeg = hourAngleDeg > 0 ? (360 - baseAzDeg) % 360 : baseAzDeg;
+  const azimuthDeg = Math.sin(hourAngleRad) > 0 ? (360 - baseAzDeg) % 360 : baseAzDeg;
 
   // Astronomical sunrise / sunset fallback (zenith 90.833° with atmospheric refraction)
   const cosZenith = Math.cos(90.833 * DEG2RAD);
@@ -349,16 +373,14 @@ export function computeSolarEphemeris(params: {
     1
   );
   const haSunriseDeg = Math.acos(cosHaSunrise) * RAD2DEG;
-  const solarNoonMin = 720 - 4 * (lon - standardMeridianDeg) - eqTimeMin;
-  const astroSunriseMin = clamp(solarNoonMin - haSunriseDeg * 4, 180, 600);
-  const astroSunsetMin = clamp(solarNoonMin + haSunriseDeg * 4, 960, 1320);
-
-  const dayMidnight = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
-  const fallbackSunriseMs = dayMidnight + astroSunriseMin * 60_000;
-  const fallbackSunsetMs = dayMidnight + astroSunsetMin * 60_000;
-
-  const sunriseMs = parseIsoTimeInLocalFrame(params.sunriseIso, d) ?? fallbackSunriseMs;
-  const sunsetMs = parseIsoTimeInLocalFrame(params.sunsetIso, d) ?? fallbackSunsetMs;
+  const midnightMs = dayStart - offsetMs;
+  const sunriseMin = solarNoonMin - haSunriseDeg * 4;
+  const sunsetMin = solarNoonMin + haSunriseDeg * 4;
+  const acceptWallClock = Boolean(formatter) || useDevice;
+  const sunriseMs = solarEventMs(params.sunriseIso, dayStart, offsetAt, acceptWallClock)
+    ?? midnightMs + (useDevice ? clamp(sunriseMin, 180, 600) : sunriseMin) * MINUTE_MS;
+  const sunsetMs = solarEventMs(params.sunsetIso, dayStart, offsetAt, acceptWallClock)
+    ?? midnightMs + (useDevice ? clamp(sunsetMin, 960, 1320) : sunsetMin) * MINUTE_MS;
 
   const isPostSunset = timestampMs >= sunsetMs || timestampMs < sunriseMs;
 
@@ -661,6 +683,7 @@ export function resolveStageLightingFrame(params: {
     timestampMs: params.timestampMs,
     latitude: params.weather?.latitude,
     longitude: params.weather?.longitude,
+    timezone: params.weather?.timezone,
     sunriseIso: params.weather?.sunrise,
     sunsetIso: params.weather?.sunset,
   });

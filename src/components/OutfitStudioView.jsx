@@ -29,13 +29,14 @@ import {
   evaluateUnderwearOuterInteraction,
   isSaggingEligibleBottom,
 } from '../shared/underwearStylingEngine.js';
-import { CITY_COORDS, apiFetch, isDemoVtonAccount, isSiteDemoUser } from '../utils/api.ts';
+import { apiFetch, isDemoVtonAccount, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { lazyWithChunkRetry } from '../utils/lazyWithChunkRetry.ts';
 import { fetchDirectOpenMeteoWeather, hasPlaceDayPassed } from '../utils/liveWeatherClient.ts';
 import {
   getCurrentWeatherSurfaceState,
   previewScenarioWeatherSurface,
+  resolveStudioWeatherSurface,
   subscribeWeatherSurface,
   syncLiveWeatherSurface,
 } from '../utils/weatherSurfaceTheme.ts';
@@ -90,7 +91,9 @@ import {
   resolveEffectiveStudioWeather,
   resolveGarmentDisplayName,
   resolveStudioCityDisplayLabel,
+  resolveStudioWeatherPlace,
   weatherForDressing,
+  withStudioPlaceTimezone,
 } from './studio/outfitStudioFormatters.ts';
 import {
   buildInitialStudioSlots,
@@ -305,6 +308,7 @@ export default function OutfitStudioView({
   const [dayTarget, setDayTarget] = useState('today');
   const [gpsCoords] = useState(null);
   const [selectedPlace, setSelectedPlace] = useState(() => getStoredSelectedPlace());
+  const [lastZonedPlace, setLastZonedPlace] = useState(null);
   const [localDateKey, setLocalDateKey] = useState(() => getLocalDateKey());
   const [placeDayCount, setPlaceDayCount] = useState(0);
   const weatherForDayCheckRef = useRef(null);
@@ -331,6 +335,11 @@ export default function OutfitStudioView({
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
+
+  const weatherPlace = useMemo(
+    () => resolveStudioWeatherPlace({ cityKey, selectedPlace, gpsCoords }),
+    [cityKey, selectedPlace, gpsCoords]
+  );
 
   const currentWeatherRequestKey = useMemo(
     () =>
@@ -659,33 +668,11 @@ export default function OutfitStudioView({
           rawData.weather.isSimulated === true ||
           !hasUsableLiveTemp(rawData.weather);
         if (scenarioKey === 'live' && rawLiveUnavailable) {
-          const fallbackCity =
-            CITY_COORDS.find((c) => c.key === cityKey) ||
-            CITY_COORDS.find((c) => c.key === 'seoul') ||
-            CITY_COORDS[0];
-          const rescueLat =
-            selectedPlace && Number.isFinite(selectedPlace.lat)
-              ? Number(selectedPlace.lat)
-              : cityKey === 'gps' && gpsCoords && Number.isFinite(Number(gpsCoords.lat))
-                ? Number(gpsCoords.lat)
-                : Number(rawData?.weather?.latitude ?? fallbackCity?.lat ?? 37.5665);
-          const rescueLon =
-            selectedPlace && Number.isFinite(selectedPlace.lng)
-              ? Number(selectedPlace.lng)
-              : cityKey === 'gps' && gpsCoords && Number.isFinite(Number(gpsCoords.lon))
-                ? Number(gpsCoords.lon)
-                : Number(rawData?.weather?.longitude ?? fallbackCity?.lon ?? 126.978);
-          const rescueName =
-            selectedPlace?.name ||
-            (cityKey === 'gps' && gpsCoords?.label) ||
-            rawData?.weather?.cityName ||
-            fallbackCity?.name ||
-            '서울';
           const rescuedWeather = await fetchDirectOpenMeteoWeather({
             cityKey,
-            cityName: rescueName,
-            lat: rescueLat,
-            lon: rescueLon,
+            cityName: weatherPlace.cityName,
+            lat: weatherPlace.latitude,
+            lon: weatherPlace.longitude,
             dayTarget,
           });
           if (cancelled) return;
@@ -723,14 +710,8 @@ export default function OutfitStudioView({
             ...(data || {}),
             weather: {
               ...(rawW.cityKey ? { cityKey: rawW.cityKey } : { cityKey }),
-              cityName:
-                rawW.cityName ||
-                selectedPlace?.name ||
-                (cityKey === 'gps' && gpsCoords?.label) ||
-                '서울',
+              ...withStudioPlaceTimezone(weatherPlace, rawW),
               ...(rawW.date ? { date: rawW.date } : {}),
-              ...(rawW.latitude !== undefined ? { latitude: rawW.latitude } : {}),
-              ...(rawW.longitude !== undefined ? { longitude: rawW.longitude } : {}),
               ...(rawW.quotaFallbackTriggered ? { quotaFallbackTriggered: true } : {}),
               scenarioKey: 'live',
               dayTarget,
@@ -769,11 +750,15 @@ export default function OutfitStudioView({
           };
         }
         setWeatherPayload(data);
+        if (scenarioKey === 'live' && data?.weather?.timezone) {
+          setLastZonedPlace(withStudioPlaceTimezone(weatherPlace, data.weather));
+        }
         const effectiveW = resolveEffectiveStudioWeather(
           data?.weather,
           scenarioKey,
           dayTarget,
-          currentWeatherRequestKey
+          currentWeatherRequestKey,
+          weatherPlace
         );
         if (scenarioKey === 'live' && dayTarget === 'today' && effectiveW.reading === 'live') {
           syncLiveWeatherSurface(effectiveW);
@@ -883,10 +868,7 @@ export default function OutfitStudioView({
           setWeatherPayload({
             weather: {
               cityKey,
-              cityName:
-                selectedPlace?.name ||
-                (cityKey === 'gps' && gpsCoords?.label) ||
-                '서울',
+              ...(scenarioKey === 'live' ? weatherPlace : { cityName: weatherPlace.cityName }),
               scenarioKey,
               dayTarget,
               requestKey: currentWeatherRequestKey,
@@ -920,6 +902,7 @@ export default function OutfitStudioView({
     scenarioKey,
     dayTarget,
     currentWeatherRequestKey,
+    weatherPlace,
     gpsCoords,
     selectedPlace,
     skinProfile,
@@ -939,9 +922,10 @@ export default function OutfitStudioView({
         weatherPayload?.weather,
         scenarioKey,
         dayTarget,
-        currentWeatherRequestKey
+        currentWeatherRequestKey,
+        withStudioPlaceTimezone(weatherPlace, lastZonedPlace)
       ),
-    [weatherPayload, scenarioKey, dayTarget, currentWeatherRequestKey]
+    [weatherPayload, scenarioKey, dayTarget, currentWeatherRequestKey, weatherPlace, lastZonedPlace]
   );
   // The first outfit and every later look switch must be dressed with the same temperature,
   // or going back to L1 gives other clothes and its AI picture is lost.
@@ -2892,7 +2876,11 @@ export default function OutfitStudioView({
         <StudioWeatherIslandContent
           lang={lang}
           weather={weather}
-          weatherSurfaceState={weatherSurfaceState}
+          weatherSurfaceState={
+            weatherPopupOpen && weather.reading === 'live'
+              ? resolveStudioWeatherSurface(weather, weatherSurfaceState, Date.now())
+              : weatherSurfaceState
+          }
           dayTarget={dayTarget}
           scenarioKey={scenarioKey}
           isRainyWeatherActive={isRainyWeatherActive}

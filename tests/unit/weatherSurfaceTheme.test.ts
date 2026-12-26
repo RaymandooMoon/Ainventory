@@ -13,6 +13,7 @@ import {
   SITE_WEATHER_SESSION_KEY,
   WEATHER_SURFACE_CACHE_KEY,
   applyWeatherSurfaceDom,
+  bootstrapLiveWeatherSurface,
   canDisableWeatherGlass,
   classifyWeatherSurface,
   describeWeatherSurfaceReason,
@@ -21,6 +22,7 @@ import {
   getCurrentWeatherSurfaceState,
   getWeatherGlassScope,
   previewScenarioWeatherSurface,
+  resolveStudioWeatherSurface,
   resolveWeatherGlassSurface,
   setWeatherGlassDisabled,
   setWeatherGlassScope,
@@ -33,6 +35,48 @@ import { resolveAppGlassPreset } from '../../src/utils/weatherSimulationEngine.t
 const ROOT = process.cwd();
 
 describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Surface Engine', () => {
+  it('uses the current sun for live weather even when the saved day flag disagrees', () => {
+    const paris = { latitude: 48.8566, longitude: 2.3522, timezone: 'Europe/Paris' };
+    const nowMs = Date.parse('2026-03-29T12:00:00Z');
+    const rain = classifyWeatherSurface({ ...paris, nowMs, weatherCode: 63, isDay: false });
+    assert.equal(rain.timePhase, 'day');
+    assert.equal(rain.surface, 'rain');
+    assert.equal(rain.particles, 'rain-streaks');
+    const night = classifyWeatherSurface({ ...paris, nowMs: Date.parse('2026-03-29T21:00Z'), isDay: true });
+    assert.equal(night.surface, 'clear_night');
+    assert.equal(night.timePhase, 'night');
+    const preview = classifyWeatherSurface({ ...paris, nowMs, scenarioKey: 'clear_night', isDay: false });
+    assert.equal(preview.surface, 'clear_night');
+  });
+
+  it('rechecks the clock when restoring cached weather across sunrise', async (t) => {
+    const now = Date.parse('2026-03-29T05:40Z');
+    const fetchedAt = now - 10 * 60_000;
+    const input = {
+      latitude: 48.8566, longitude: 2.3522, timezone: 'Europe/Paris',
+      sunrise: '2026-03-29T07:36', nowMs: fetchedAt, isDay: false, weatherCode: 0,
+    };
+    t.mock.method(Date, 'now', () => now);
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        localStorage: { getItem: (key: string) =>
+          key === WEATHER_SURFACE_CACHE_KEY ? JSON.stringify({ fetchedAt, input }) : null },
+        dispatchEvent: () => true,
+      },
+    });
+    try {
+      const restored = await bootstrapLiveWeatherSurface();
+      assert.equal(restored.surface, 'clear_day');
+      assert.equal(restored.updatedAt, now);
+      assert.equal(previewScenarioWeatherSurface('live').timePhase, 'day');
+    } finally {
+      if (previous) Object.defineProperty(globalThis, 'window', previous);
+      else Reflect.deleteProperty(globalThis, 'window');
+    }
+  });
+
   it('detects Sunshower (rain + daylight direct sunlight / partial clouds) with rainbow caustic accent', () => {
     const state = classifyWeatherSurface({
       weatherCode: 80,
@@ -848,6 +892,28 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
     assert.equal(placeB.dustOverlay, 'none');
     assert.equal(placeB.pm10, null);
     assert.equal(placeB.dustUgM3, null);
+  });
+
+  it('shares weather effects only for the current place and time, never for unread weather', (t) => {
+    const now = Date.parse('2026-03-29T12:00Z');
+    t.mock.method(Date, 'now', () => now);
+    const paris = {
+      latitude: 48.8566, longitude: 2.3522, timezone: 'Europe/Paris',
+      cityKey: 'gps', scenarioKey: 'live', reading: 'live', weatherCode: 0, date: '2026-03-29',
+    };
+    const rain = syncLiveWeatherSurface({ ...paris, weatherCode: 63 }, { force: true, fetchedAt: now });
+    assert.equal(resolveStudioWeatherSurface(paris, rain, now)?.particles, 'rain-streaks');
+    const other = { ...paris, latitude: 37.5665, longitude: 126.978, timezone: 'Asia/Seoul' };
+    assert.equal(resolveStudioWeatherSurface(other, rain, now)?.surface, 'clear_night');
+    assert.equal(resolveStudioWeatherSurface(paris, rain, now + 16 * 60_000)?.surface, 'clear_day');
+    assert.equal(resolveStudioWeatherSurface({ ...paris, dayTarget: 'tomorrow' }, rain, now)?.surface, 'clear_day');
+    assert.equal(resolveStudioWeatherSurface({ ...paris, date: '2026-03-30' }, rain, now)?.surface, 'clear_day');
+    for (const reading of ['pending', 'unavailable']) {
+      assert.equal(resolveStudioWeatherSurface({ ...paris, reading }, rain, now), null);
+    }
+    assert.equal(resolveStudioWeatherSurface({ scenarioKey: 'rainy_cool' }, rain, now), rain);
+    assert.equal(syncLiveWeatherSurface(paris).surface, 'rain');
+    assert.equal(syncLiveWeatherSurface({ ...paris, longitude: 2.41 }).surface, 'clear_day');
   });
 
   it('keeps app scope quiet for icy weather while site scope keeps snow, frost, and sleet glass', () => {
