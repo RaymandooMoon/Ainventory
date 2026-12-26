@@ -24,6 +24,7 @@ import {
   signPossessionProofToken,
   verifyPossessionProofToken,
 } from '../../server/possessionProofService.js';
+import { ensureRbacSchemaAndSeeds } from '../../server/rbac.js';
 import {
   isInvestorSessionPayloadValid,
   resetInvestorShieldForTests,
@@ -67,6 +68,7 @@ describe('Security hardening — MCP OAuth 2.1 (PKCE, scopes, redirect_uri)', ()
       .prepare('INSERT INTO closets (id, closet_key, closet_type, created_by_user_id) VALUES (1, ?, ?, 1)')
       .run('closet_mcp_test', 'personal');
     await db.prepare('INSERT INTO closet_members (closet_id, user_id, role) VALUES (1, 1, ?)').run('owner');
+    await ensureRbacSchemaAndSeeds(db);
   });
 
   after(async () => {
