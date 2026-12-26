@@ -281,8 +281,8 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       assert.equal(copy.hero.titleLead, isKo ? '어서 오세요, 당신의 인벤토리에' : 'Welcome to your');
       assert.equal(copy.hero.secondaryCta, isKo ? '창업자 문의' : 'Contact Founder');
       assert.ok(
-        copy.legal.updatedAt.includes(isKo ? '2026년 12월 22일' : 'December 22, 2026'),
-        `[${lang}] Privacy Policy effective date must match Dec 22, 2026`
+        copy.legal.updatedAt.includes(isKo ? '2027년 1월 25일' : 'January 25, 2027'),
+        `[${lang}] Privacy Policy effective date must match Jan 25, 2027`
       );
       assert.ok(serialized.includes('Raymond Moon'), `[${lang}] Must credit Raymond Moon`);
       assert.ok(serialized.includes('raymond@ainvtry.com'), `[${lang}] Must include raymond@ainvtry.com`);
@@ -588,11 +588,11 @@ describe('ainvtry.com official site content & icon-first architecture contract',
     const siteRoot = path.resolve(import.meta.dirname, '../../site');
     const docsIrPath = path.resolve(import.meta.dirname, '../../docs/ir-deck/index.html');
 
-    // Stage 1: robots.txt blocks major AI bots & sensitive routes; sitemap.xml removed
+    // Stage 1: robots.txt blocks AI bots & private routes; Googlebot gets /assets/; sitemap.xml exists
     assert.equal(
       fs.existsSync(path.join(publicDir, 'sitemap.xml')),
-      false,
-      'Public sitemap.xml must be removed so AI scrapers cannot enumerate hidden routes'
+      true,
+      'Public sitemap.xml must exist for Google Search'
     );
 
     const robots = fs.readFileSync(path.join(publicDir, 'robots.txt'), 'utf8');
@@ -601,7 +601,10 @@ describe('ainvtry.com official site content & icon-first architecture contract',
     }
     assert.ok(robots.includes('Disallow: /ir/'), 'robots.txt must disallow /ir/');
     assert.ok(robots.includes('Disallow: /assets/'), 'robots.txt must disallow /assets/');
-    assert.ok(!/Sitemap:/i.test(robots), 'robots.txt must not publish a Sitemap URL');
+    assert.ok(
+      robots.includes('Sitemap: https://ainvtry.com/sitemap.xml'),
+      'robots.txt must publish the public sitemap URL'
+    );
 
     const headersRaw = fs.readFileSync(path.join(publicDir, '_headers'), 'utf8');
     assert.ok(headersRaw.includes('X-Robots-Tag: noai, noimageai'));
@@ -652,6 +655,90 @@ describe('ainvtry.com official site content & icon-first architecture contract',
         `[${lang}] Public businessModel.marginValue must defer target margin to authenticated Investor Brief`
       );
     }
+  });
+
+  it('lists only the five public pages in sitemap.xml and enforces robots.txt rules per agent', () => {
+    const publicDir = path.resolve(import.meta.dirname, '../../site/public');
+    const siteRoot = path.resolve(import.meta.dirname, '../../site');
+    const sitemap = fs.readFileSync(path.join(publicDir, 'sitemap.xml'), 'utf8');
+    const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1].trim());
+    const expectedPages = [
+      'https://ainvtry.com/',
+      'https://ainvtry.com/overview/',
+      'https://ainvtry.com/support/',
+      'https://ainvtry.com/privacy/',
+      'https://ainvtry.com/account-deletion/',
+    ];
+    assert.deepEqual(locs, expectedPages);
+    assert.ok(!/<lastmod>/i.test(sitemap), 'sitemap.xml must not include <lastmod>');
+    for (const priv of ['/ceo', '/ir', '/app', '/dev', '/hq', '/minigame']) {
+      assert.ok(
+        locs.every((loc) => !new URL(loc).pathname.startsWith(priv)),
+        `sitemap.xml must not list private path ${priv}`
+      );
+    }
+    for (const loc of locs) {
+      const rel = new URL(loc).pathname.replace(/^\/+|\/+$/g, '');
+      const candidates = rel
+        ? [path.join(publicDir, rel, 'index.html'), path.join(siteRoot, rel, 'index.html')]
+        : [path.join(siteRoot, 'index.html')];
+      const pagePath = candidates.find((p) => fs.existsSync(p));
+      assert.ok(pagePath, `Listed sitemap page must exist in site/: ${loc}`);
+      const pageHtml = fs.readFileSync(pagePath, 'utf8');
+      const robotsMetas = pageHtml.match(/<meta\b[^>]*\bname=["'](?:robots|googlebot)["'][^>]*>/gi) ?? [];
+      for (const tag of robotsMetas) {
+        assert.doesNotMatch(tag, /\bnoindex\b/i, `Listed sitemap page must not have noindex: ${loc}`);
+      }
+    }
+
+    const robots = fs.readFileSync(path.join(publicDir, 'robots.txt'), 'utf8');
+    const groups: Array<{ agents: string[]; rules: Array<{ allow: boolean; pattern: string }> }> = [];
+    let current: { agents: string[]; rules: Array<{ allow: boolean; pattern: string }> } | null = null;
+    for (const rawLine of robots.split(/\r?\n/)) {
+      const line = rawLine.replace(/#.*$/, '').trim();
+      if (!line) continue;
+      const sep = line.indexOf(':');
+      if (sep <= 0) continue;
+      const key = line.slice(0, sep).trim().toLowerCase();
+      const value = line.slice(sep + 1).trim();
+      if (key === 'user-agent') {
+        if (!current || current.rules.length > 0) {
+          current = { agents: [], rules: [] };
+          groups.push(current);
+        }
+        current.agents.push(value.toLowerCase());
+      } else if (current && (key === 'allow' || key === 'disallow') && value) {
+        current.rules.push({ allow: key === 'allow', pattern: value });
+      }
+    }
+    const isAllowed = (agent: string, targetPath: string): boolean => {
+      const name = agent.toLowerCase();
+      const matched = groups.filter((g) => g.agents.includes(name));
+      const active = matched.length > 0 ? matched : groups.filter((g) => g.agents.includes('*'));
+      let best = { len: -1, allow: true };
+      for (const group of active) {
+        for (const rule of group.rules) {
+          const anchored = rule.pattern.endsWith('$');
+          const body = anchored ? rule.pattern.slice(0, -1) : rule.pattern;
+          const hit = anchored ? targetPath === body : targetPath.startsWith(body);
+          if (!hit) continue;
+          if (rule.pattern.length > best.len || (rule.pattern.length === best.len && rule.allow)) {
+            best = { len: rule.pattern.length, allow: rule.allow };
+          }
+        }
+      }
+      return best.allow;
+    };
+
+    assert.equal(isAllowed('Googlebot', '/assets/x.js'), true);
+    assert.equal(isAllowed('Googlebot', '/ir/'), false);
+    assert.equal(isAllowed('Googlebot', '/app'), false);
+    assert.equal(isAllowed('Googlebot', '/dev'), false);
+    assert.equal(isAllowed('Googlebot', '/api/'), false);
+    assert.equal(isAllowed('*', '/assets/'), false);
+    assert.equal(isAllowed('Google-Extended', '/'), false);
+    assert.equal(isAllowed('Google-Extended', '/assets/x.js'), false);
+    assert.equal(isAllowed('Google-Extended', '/sitemap.xml'), false);
   });
 
   it('tells the truth about face photos: skin tone on device, body estimate and try-on only with consent', () => {

@@ -64,6 +64,19 @@ Disallow: /
 User-agent: FirecrawlAgent
 Disallow: /
 
+# Google Search - Allow Build Assets for Rendering; Block Private Routes
+User-agent: Googlebot
+Disallow: /ir
+Disallow: /ir/
+Disallow: /app
+Disallow: /app/
+Disallow: /app.html
+Disallow: /dev
+Disallow: /dev/
+Disallow: /api/
+Allow: /assets/
+Allow: /
+
 # General Crawlers - Block Private IR Data Room, App Shell, API & Build Assets
 User-agent: *
 Disallow: /ir
@@ -76,3 +89,5 @@ Disallow: /dev
 Disallow: /dev/
 Disallow: /api/
 Allow: /
+
+Sitemap: https://ainvtry.com/sitemap.xml

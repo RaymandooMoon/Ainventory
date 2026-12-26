@@ -69,7 +69,7 @@ domain: ainvtry.com
 ### Medium Priority (P1)
 - [ ] **IR Deck (`/ir/`) Discoverability:** Design and validate a restrained topbar/footer/hero secondary entry point for investors & partners so `/ir/` is no longer buried exclusively at the bottom of `About -> Model`.
 - [ ] **Component Modularization & Accessibility (`react-components` / `react-vite-dashboard`):** Split the 975-line `src/site/AinvtrySiteApp.tsx` into focused components (`SiteTopBar`, `SiteHeroStage`, `SiteBottomDock`, `SiteBottomBar`) and custom hooks (`useStageWheelNavigation`, `useGlassAlphaDrag`); add full keyboard Tab focus trap to `src/site/SiteStageAnalytics.tsx` (matching `SiteNewsletterModal.tsx`).
-- [ ] **Stage Deep-Linking & SEO:** Sync `activeStage` with URL query/hash (`?stage=studio|architecture|specs|about`) + browser history, and expand `site/public/sitemap.xml` to include `/ir/`.
+- [ ] **Stage Deep-Linking & SEO:** Sync `activeStage` with URL query/hash (`?stage=studio|architecture|specs|about`) + browser history (keep `site/public/sitemap.xml` limited to public indexable pages; never list `/ir/`).
 
 ### Low Priority (P2)
 - [ ] **Remotion Walkthrough Video (`remotion` skill):** Create an isolated `video/` Remotion project combining approved Stitch screens and `site/public/assets/previews/` (16 real EN/KO Dark/Light captures) to render a 30–45s showcase video for Hero/IR/Product Hunt.

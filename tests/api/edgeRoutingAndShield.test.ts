@@ -86,6 +86,7 @@ describe('Edge routing, proxies, CORS & investor shield', () => {
     assert.equal(wranglerCfg.assets?.not_found_handling, 'none');
     assert.ok(wranglerCfg.assets?.run_worker_first?.includes('/assets/*'));
     assert.ok(wranglerCfg.assets?.run_worker_first?.includes('!/assets/parallax/*'));
+    assert.ok(wranglerCfg.assets?.run_worker_first?.includes('/sitemap.xml'));
     assert.equal(wranglerCfg.assets?.run_worker_first?.includes('!/assets/aistudio/*'), false);
   });
 
@@ -227,7 +228,7 @@ describe('Edge routing, proxies, CORS & investor shield', () => {
     }
   });
 
-  it('blocks AI scrapers, bundle scraping, /sitemap.xml, and fails closed on IR gate', async () => {
+  it('blocks AI scrapers, serves /sitemap.xml (404 /sitemap_index.xml), lets Googlebot fetch bundles, and fails closed on IR gate', async () => {
     for (const ua of [
       'GPTBot/1.2',
       'ChatGPT-User/1.0',
@@ -285,25 +286,52 @@ describe('Edge routing, proxies, CORS & investor shield', () => {
     }
 
     const sitemap = await w.fetch(h.getReq(`${h.ORIGIN}/sitemap.xml`, { 'User-Agent': h.BROWSER_UA }), { ASSETS: assets });
-    assert.equal(sitemap.status, 404);
-    assert.match(sitemap.headers.get('x-robots-tag') || '', /noindex/);
+    assert.equal(sitemap.status, 200);
+    assert.match(sitemap.headers.get('content-type') || '', /xml/i);
+    assert.match(sitemap.headers.get('x-robots-tag') || '', /noai/i);
+    assert.doesNotMatch(sitemap.headers.get('x-robots-tag') || '', /noindex/i);
+    assert.match(sitemap.headers.get('vary') || '', /User-Agent/i);
+    for (const botUa of ['GPTBot/1.2', 'Google-Extended', 'curl/8.5.0']) {
+      assert.equal((await w.fetch(h.getReq(`${h.ORIGIN}/sitemap.xml`, { 'User-Agent': botUa }), { ASSETS: assets })).status, 403, botUa);
+    }
+    const sitemapIndex = await w.fetch(h.getReq(`${h.ORIGIN}/sitemap_index.xml`, { 'User-Agent': h.BROWSER_UA }), { ASSETS: assets });
+    assert.equal(sitemapIndex.status, 404);
+    assert.match(sitemapIndex.headers.get('x-robots-tag') || '', /noindex/);
 
     const bundleAssets = h.createFakeAssets();
+    const googlebotUa = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
+    const inspectionUa = 'Mozilla/5.0 (compatible; Google-InspectionTool/1.0)';
     for (const [hdrs, ok, status] of [
       [{ 'User-Agent': h.BROWSER_UA }, false, 403],
       [{ 'User-Agent': h.BROWSER_UA, 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Dest': 'script' }, true, 200],
       [{ 'User-Agent': h.BROWSER_UA, Referer: `${h.ORIGIN}/` }, true, 200],
+      [{ 'User-Agent': googlebotUa }, true, 200],
+      [{ 'User-Agent': inspectionUa }, true, 200],
+      [{ 'User-Agent': 'GoogleOther' }, false, 403],
+      [{ 'User-Agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; GoogleOther)', 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Dest': 'script' }, false, 403],
+      [{ 'User-Agent': 'Google-Extended' }, false, 403],
+      [{ 'User-Agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; Google-Extended)' }, false, 403],
+      [{ 'User-Agent': 'GPTBot/1.2' }, false, 403],
+      [{ 'User-Agent': 'curl/8.5.0' }, false, 403],
     ] as Array<[Record<string, string>, boolean, number]>) {
       const req = h.getReq(`${h.ORIGIN}/assets/main-deadbeef.js`, hdrs);
-      assert.equal(wMod.isAuthorizedBrowserBundleFetch(req), ok);
+      assert.equal(wMod.isAuthorizedBrowserBundleFetch(req), ok, hdrs['User-Agent']);
+      const seenBefore = bundleAssets.seenPaths.length;
       const res = await w.fetch(req, { ASSETS: bundleAssets });
-      assert.equal(res.status, status);
-      if (status === 403) assert.equal(bundleAssets.seenPaths.length, 0);
-      if (hdrs['Sec-Fetch-Dest'] === 'script') {
+      assert.equal(res.status, status, hdrs['User-Agent']);
+      if (status === 403) assert.equal(bundleAssets.seenPaths.length, seenBefore, hdrs['User-Agent']);
+      if (hdrs['Sec-Fetch-Dest'] === 'script' && status === 200) {
         assert.match(res.headers.get('x-robots-tag') || '', /noindex.*noai/);
         assert.match(res.headers.get('vary') || '', /Sec-Fetch-Dest/);
       }
     }
+    const irAssetsCountBefore = bundleAssets.seenPaths.length;
+    const googlebotIr = await w.fetch(
+      h.getReq(`${h.ORIGIN}/ir/`, { 'User-Agent': googlebotUa }),
+      { ASSETS: bundleAssets, IR_ACCESS_PASSCODE: passcode }
+    );
+    assert.equal(googlebotIr.status, 401);
+    assert.equal(bundleAssets.seenPaths.length, irAssetsCountBefore);
 
     const irAssets = h.createFakeAssets();
     const uncfgIr = await w.fetch(h.getReq(`${h.ORIGIN}/ir/?lang=en&theme=light`, HTML_HDR), { ASSETS: irAssets });
