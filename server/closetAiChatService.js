@@ -43,6 +43,12 @@ import {
 import { buildClosetA2uiMessages, sanitizeA2uiStreamError } from './a2uiClosetBuilder.js';
 import { getCategoryPriceBenchmarks } from './possessionProofService.js';
 import { getProgressionSnapshot } from './progressionService.js';
+import {
+  AI_CONSENT_REQUIRED_CODE,
+  AI_CONSENT_REQUIRED_STATUS,
+  buildAiConsentRequiredBody,
+  hasLiveAiProcessingConsent,
+} from './aiProcessingConsent.js';
 import { getServerGeminiApiKey } from './geminiClient.js';
 import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 
@@ -505,9 +511,20 @@ function resolveManagedGeminiApiKey(env) {
   );
 }
 
+function buildClosetChatConsentRefusal() {
+  return {
+    ...buildAiConsentRequiredBody(),
+    status: AI_CONSENT_REQUIRED_STATUS,
+  };
+}
+
 async function runManagedGeminiRoute(db, ctx, debit) {
   const { env, creditUid } = ctx;
   const { state, refundOnce } = createManagedCreditRefunder(db, { userId: creditUid, debit });
+  if (!(await hasLiveAiProcessingConsent(db, ctx.uid))) {
+    await refundOnce('ai_consent_withdrawn', { reason: AI_CONSENT_REQUIRED_CODE });
+    return buildClosetChatConsentRefusal();
+  }
   const geminiKey = resolveManagedGeminiApiKey(env);
   let fallbackReason = 'managed_model_not_configured';
   if (geminiKey && env.NODE_ENV !== 'test') {
@@ -515,6 +532,10 @@ async function runManagedGeminiRoute(db, ctx, debit) {
     let lastStatus = 0;
     try {
       for (let i = 0; i < candidateModels.length; i += 1) {
+        if (!(await hasLiveAiProcessingConsent(db, ctx.uid))) {
+          await refundOnce('ai_consent_withdrawn', { reason: AI_CONSENT_REQUIRED_CODE });
+          return buildClosetChatConsentRefusal();
+        }
         const modelName = candidateModels[i];
         const isRetry = i > 0;
         const out = await callManagedGemini({
@@ -681,6 +702,10 @@ export async function runAlwaysOnClosetChat(
   if (openRouterCred?.apiKey) {
     outcome = await runOpenRouterRoute({ ...ctx, cred: openRouterCred });
   } else {
+    // Check live consent before debiting managed credits or persisting a session row.
+    if (!(await hasLiveAiProcessingConsent(db, uid))) {
+      return buildClosetChatConsentRefusal();
+    }
     // Route 2: Managed AI Credits (Pro 200/mo + Skill Bonus / Free 10/mo starter)
     const debit = await consumeManagedAiCredit(db, {
       userId: creditUid,
@@ -767,6 +792,7 @@ export async function streamAlwaysOnClosetChat(db, opts, emit) {
         status: outcome?.status || 400,
         code: outcome?.code || 'CLOSET_CHAT_FAILED',
         error: outcome?.error || sanitizeA2uiStreamError(null, safeLang),
+        ...(outcome?.message ? { message: outcome.message } : {}),
       });
       return outcome;
     }

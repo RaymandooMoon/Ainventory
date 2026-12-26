@@ -38,6 +38,10 @@ import {
   normalizeDraftScopeKey,
   saveGarmentDraft,
 } from '../services/garmentDraftStore.ts';
+import {
+  clearAiConsentDeclineCooldown,
+  isAiConsentRequiredError,
+} from '../services/aiConsentGate.ts';
 import { apiFetch } from '../utils/api.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
@@ -73,6 +77,7 @@ import {
 } from './GarmentRegistrationBanner.jsx';
 import OfficialInfoSyncModal from './OfficialInfoSyncModal.jsx';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
+import { AI_CONSENT_REFUSED_COPY } from './common/aiConsentCopy.ts';
 import { buildGarmentRegistrationStepperState } from '../utils/garmentRegistrationStepper.ts';
 import {
   formatCareSummaryTokens,
@@ -519,7 +524,22 @@ function AddGarmentForm({
         }
         return null;
       }
-    } catch {
+    } catch (err) {
+      if (isAiConsentRequiredError(err)) {
+        if (mountedRef.current) {
+          setWebLookupStatus('idle');
+          if (openModalOnMatch) {
+            setAnalysisNote(
+              tx(
+                lang,
+                AI_CONSENT_REFUSED_COPY.garmentManual.ko,
+                AI_CONSENT_REFUSED_COPY.garmentManual.en
+              )
+            );
+          }
+        }
+        return null;
+      }
       if (mountedRef.current) {
         setWebLookupStatus('not_found');
         if (openModalOnMatch) {
@@ -550,6 +570,7 @@ function AddGarmentForm({
     }
 
     setLabelSearchBusy(true);
+    clearAiConsentDeclineCooldown();
     triggerHaptic('selection');
     try {
       let lookupPayload = {
@@ -599,6 +620,30 @@ function AddGarmentForm({
 
       await triggerWebLookup(lookupPayload, { openModalOnMatch: true });
     } catch (err) {
+      if (isAiConsentRequiredError(err)) {
+        if (mountedRef.current) {
+          if (frontPreview) {
+            setAnalysisStatus((prev) => (prev === 'ready' ? prev : 'fallback'));
+            setAnalysisNote(
+              tx(
+                lang,
+                AI_CONSENT_REFUSED_COPY.garmentManual.ko,
+                AI_CONSENT_REFUSED_COPY.garmentManual.en
+              )
+            );
+            setStep(1);
+          } else {
+            showToast?.(
+              tx(
+                lang,
+                AI_CONSENT_REFUSED_COPY.garmentLabelNoFront.ko,
+                AI_CONSENT_REFUSED_COPY.garmentLabelNoFront.en
+              )
+            );
+          }
+        }
+        return;
+      }
       if (mountedRef.current) {
         showToast?.(
           localizeApiMessage(err?.message, lang) ||
@@ -630,6 +675,7 @@ function AddGarmentForm({
       return;
     }
 
+    clearAiConsentDeclineCooldown();
     triggerHaptic('medium');
     setStep(1);
     setActivePreviewSide('front');
@@ -856,6 +902,16 @@ function AddGarmentForm({
       } catch (err) {
         if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
         setAnalysisStatus('fallback');
+        if (isAiConsentRequiredError(err)) {
+          setAnalysisNote(
+            tx(
+              lang,
+              AI_CONSENT_REFUSED_COPY.garmentManual.ko,
+              AI_CONSENT_REFUSED_COPY.garmentManual.en
+            )
+          );
+          return;
+        }
         setAnalysisNote(
           sanitizeAnalysisErrorMessage(
             err?.message,
@@ -871,6 +927,7 @@ function AddGarmentForm({
     const sourceImg = side === 'back' ? backPreview : frontPreview;
     if (!sourceImg || studioBusySide) return;
 
+    clearAiConsentDeclineCooldown();
     setStudioBusySide(side);
     if (side === 'front') setCutoutStatusFront('processing_studio');
     else setCutoutStatusBack('processing_studio');
@@ -913,6 +970,20 @@ function AddGarmentForm({
         tx(lang, 'AI 스튜디오 배경 제거 보정이 완료되었어요.', 'AI Studio cutout complete.')
       );
     } catch (err) {
+      if (isAiConsentRequiredError(err)) {
+        if (mountedRef.current) {
+          if (side === 'front') setCutoutStatusFront(frontCutout ? 'ready_local' : 'idle');
+          else setCutoutStatusBack(backCutout ? 'ready_local' : 'idle');
+          setAnalysisNote(
+            tx(
+              lang,
+              AI_CONSENT_REFUSED_COPY.studioCutout.ko,
+              AI_CONSENT_REFUSED_COPY.studioCutout.en
+            )
+          );
+        }
+        return;
+      }
       if (mountedRef.current) {
         if (side === 'front') setCutoutStatusFront(frontCutout ? 'ready_local' : 'needs_studio');
         else setCutoutStatusBack(backCutout ? 'ready_local' : 'needs_studio');
@@ -1836,7 +1907,7 @@ function AddGarmentForm({
             </div>
           ) : analysisNote ? (
             <div className="hig-ai-status-line is-ready">
-              <Sparkles size={13} />
+              {analysisStatus === 'ready' && <Sparkles size={13} />}
               <span>{analysisNote}</span>
             </div>
           ) : null}
@@ -2458,7 +2529,8 @@ function AddGarmentForm({
                   <button
                     type="button"
                     className="hig-web-manual-search-btn"
-                    onClick={() =>
+                    onClick={() => {
+                      clearAiConsentDeclineCooldown();
                       triggerWebLookup(
                         {
                           brand: brand.trim(),
@@ -2469,8 +2541,8 @@ function AddGarmentForm({
                           material,
                         },
                         { openModalOnMatch: true }
-                      )
-                    }
+                      );
+                    }}
                   >
                     <Globe size={14} />
                     <span>

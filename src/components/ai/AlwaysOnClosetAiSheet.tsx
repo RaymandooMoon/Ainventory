@@ -22,8 +22,10 @@ import {
   upsertCachedSessionMessages,
   type CachedClosetAiHistoryState,
 } from '../../services/closetAiHistoryStore.ts';
+import { clearAiConsentDeclineCooldown, isAiConsentRequiredError } from '../../services/aiConsentGate.ts';
 import { tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
+import ClosetAiConsentNotice, { getClosetAiConsentNotice } from './ClosetAiConsentNotice.tsx';
 import { executeClosetAiA2uiAction } from './closetAiA2uiActions.ts';
 import ClosetAiHistoryPanel from './ClosetAiHistoryPanel.tsx';
 import ClosetAiMessageStream, {
@@ -137,6 +139,7 @@ export default function AlwaysOnClosetAiSheet({
   const [streamingStatus, setStreamingStatus] = useState<string | null>(null);
   const [streamingA2uiMessages, setStreamingA2uiMessages] = useState<A2uiMessage[]>([]);
   const [exhaustedError, setExhaustedError] = useState<string | null>(null);
+  const [consentNotice, setConsentNotice] = useState<string | null>(null);
 
   const streamEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -190,6 +193,7 @@ export default function AlwaysOnClosetAiSheet({
       const epoch = ++requestEpochRef.current;
       setSending(false); setStreamingStatus(null); setStreamingA2uiMessages([]);
       setHistoryError(null);
+      setConsentNotice(null);
       setActiveSessionId(sessionId);
 
       const cachedMsgs = cacheRef.current.messagesBySession[sessionId];
@@ -334,6 +338,7 @@ export default function AlwaysOnClosetAiSheet({
       if (!text || sending || sessionLoading) return;
 
       triggerHaptic('selection');
+      clearAiConsentDeclineCooldown();
       abortActiveStream();
       const abortCtrl = new AbortController();
       activeAbortRef.current = abortCtrl;
@@ -342,6 +347,7 @@ export default function AlwaysOnClosetAiSheet({
       setViewMode('chat');
       setDockMode((prev) => (prev === 'minimized' ? 'compact' : prev));
       setExhaustedError(null);
+      setConsentNotice(null);
       setHistoryError(null);
       setStreamingStatus(null);
       setStreamingA2uiMessages([]);
@@ -484,6 +490,7 @@ export default function AlwaysOnClosetAiSheet({
           name?: string;
         };
         if (errorObj?.name === 'AbortError') return;
+        if (isAiConsentRequiredError(err)) { setMessages(cleanPriorMessages); setDraft(text); setConsentNotice(getClosetAiConsentNotice(lang)); return; }
         const errorCode = errorObj?.code || errorObj?.data?.code;
         if (errorCode === 'AI_CREDITS_EXHAUSTED' || errorObj?.status === 402) {
           setMessages(cleanPriorMessages);
@@ -609,6 +616,7 @@ export default function AlwaysOnClosetAiSheet({
     setActiveSessionId(null);
     setMessages([]);
     setExhaustedError(null);
+    setConsentNotice(null);
     setHistoryError(null);
     syncCacheState({ ...cacheRef.current, activeSessionId: null });
     setTimeout(() => inputRef.current?.focus(), 30);
@@ -664,7 +672,9 @@ export default function AlwaysOnClosetAiSheet({
     >
       <div className={`ai-dock-card is-${dockMode}`}>
         {isMinimized ? (
-          <ClosetAiMinibar
+          <>
+            <ClosetAiConsentNotice message={consentNotice} compact />
+            <ClosetAiMinibar
             draft={draft}
             sending={sending}
             sessionLoading={sessionLoading}
@@ -682,6 +692,7 @@ export default function AlwaysOnClosetAiSheet({
             }}
             onExpandCompact={() => setDockMode('compact')}
           />
+          </>
         ) : (
           <>
             <ClosetAiHeader
@@ -747,6 +758,7 @@ export default function AlwaysOnClosetAiSheet({
                   onCloseAfterSelect={handleClose}
                 />
 
+                <ClosetAiConsentNotice message={consentNotice} />
                 <ClosetAiComposerDock
                   lang={lang}
                   draft={draft}

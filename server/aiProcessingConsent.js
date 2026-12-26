@@ -38,10 +38,14 @@ export async function hasLiveAiProcessingConsent(db, userId) {
   if (userId === null || userId === undefined) return false;
   if (typeof userId === 'number' && !Number.isFinite(userId)) return false;
   if (typeof userId === 'string' && !userId.trim()) return false;
-  const row = await db
-    .prepare('SELECT ai_processing_consent_at FROM users WHERE id = ?')
-    .get(userId);
-  return hasAiProcessingConsent(row);
+  try {
+    const row = await db
+      .prepare('SELECT ai_processing_consent_at FROM users WHERE id = ?')
+      .get(userId);
+    return hasAiProcessingConsent(row);
+  } catch {
+    return false;
+  }
 }
 
 // AI 처리 동의가 없거나 철회되었을 때 쓰는 오류다.

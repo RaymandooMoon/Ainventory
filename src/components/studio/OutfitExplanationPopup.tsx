@@ -46,6 +46,7 @@ export interface OutfitExplanationData {
   styleLabelEn: string;
   title: string;
   isCustomEdited: boolean;
+  aiSkippedReason?: string | null;
   overallSummaryKo: string;
   overallSummaryEn: string;
   highlights: OutfitExplanationHighlight[];
@@ -168,6 +169,7 @@ export default function OutfitExplanationPopup({
         className="outfit-explain-dialog"
         data-outfit-explanation-popup="true"
         data-custom-edited={data.isCustomEdited ? 'true' : 'false'}
+        data-ai-skipped-reason={data.aiSkippedReason || undefined}
         role="dialog"
         aria-modal="true"
         aria-label={isEn ? 'Outfit Styling Notes' : '코디 선정 이유'}
@@ -233,7 +235,9 @@ export default function OutfitExplanationPopup({
         <div className="outfit-explain-scroll-body">
           <section className="outfit-explain-section" aria-label={isEn ? 'Why this look' : '전체 코디 이유'}>
             <div className="outfit-explain-section-head">
-              <Sparkles size={13} strokeWidth={2.1} aria-hidden="true" />
+              {!data.aiSkippedReason && (
+                <Sparkles size={13} strokeWidth={2.1} aria-hidden="true" />
+              )}
               <span>{isEn ? 'Why this look works today' : '전체 코디를 이렇게 고른 이유'}</span>
             </div>
 

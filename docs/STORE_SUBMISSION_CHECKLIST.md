@@ -70,15 +70,15 @@
 | Email Address | Yes | Yes | No | App Functionality | 로그인·OTP·초대·뉴스레터(Resend 발송) |
 | Name | Yes | Yes | No | App Functionality | 이름·사용자명 |
 | User ID | Yes | Yes | No | App Functionality, Analytics | 내부 ID, Google/Apple OAuth ID |
-| Photos or Videos | Yes | Yes | No | App Functionality | 의류/영수증(GCS·Gemini), 온보딩 체형추정 사진(미저장·Gemini), 온디바이스 MediaPipe 피부톤 분석 후 기기 저장 얼굴 사진(서버·Gemini/Vertex 피팅 전송), 피팅 결과(GCS 24h), 소유 증빙(해시·라이브니스 점수·선택적 Gemini 위변조 검사), 피드백 스크린샷 |
+| Photos or Videos | Yes | Yes | No | App Functionality | 의류/영수증(GCS, 동의 시 Gemini), 온보딩 체형추정 사진(미저장, 동의 시 Gemini), 온디바이스 MediaPipe 피부톤 분석 후 기기 저장 얼굴 사진(동의 시 서버·Gemini/Vertex 피팅 전송), 피팅 결과(GCS 24h), 소유 증빙(해시·라이브니스 점수·동의 시 Gemini 위변조 검사), 피드백 스크린샷 |
 | Coarse Location | Yes | No | No | App Functionality | 주변 세탁소·수선소 검색 시 서버 경유 Google Maps Places 전송(미저장). 날씨는 사용자 선택 도시 좌표로 Open-Meteo 직접 호출 |
 | Purchase History | Yes | Yes | No | App Functionality | 웹 Toss/PortOne 구독·결제 이력, AI 크레딧 원장, 진품감정 결제 주문(카드 정보 서버 미접촉) |
 | Product Interaction | Yes | Yes (로그인 시 `user_id` 저장) | No | Analytics | 자체 `product_events` 23종(PII 키 제거, 계정 삭제 시 삭제됨) |
-| Other User Content | Yes | Yes | No | App Functionality | 옷장·코디·기록, Closet AI 채팅(Gemini 또는 사용자 OpenRouter), 암호화된 사용자 OpenRouter 키, MCP OAuth 토큰, **신체 치수·체지방률**(키·몸무게·가슴·허리·엉덩이·머리 둘레, `users` 저장, 동의 후 Gemini 피팅 프롬프트 전송) |
+| Other User Content | Yes | Yes | No | App Functionality | 옷장·코디·기록(오늘의 코디 제안·옷장 질문 대화는 동의 시에만 옷장 목록·장소 이름·날씨·퍼스널 컬러·체형 분류를 Gemini로 전송; 사용자 OpenRouter 연결 시 OpenRouter로 전송), 암호화된 사용자 OpenRouter 키, MCP OAuth 토큰, **신체 치수·체지방률**(키·몸무게·가슴·허리·엉덩이·머리 둘레, `users` 저장, 동의 후 Gemini 피팅 프롬프트 전송) |
 | Customer Support | Yes | Yes | No | App Functionality | CBT 피드백(메시지·스크린샷·기기/진단 정보, Resend 알림) |
 | Health / Fitness | No | — | — | — | 신체 치수는 건강 정보로 보지 않고 Other User Content로 신고(결정 10) |
 
-- [x] **Guideline 5.1.2(i)**: 얼굴/전신 사진·신체 치수를 Google Gemini로 보내기 전 1회 동의 화면(결정 9) — 반영. 서버도 동의 없으면 차단
+- [x] **Guideline 5.1.2(i)**: 모든 Google Gemini 전송 기능(온보딩 추정, 실사 피팅, 옷 등록·인식, 오늘의 코디 제안, 옷장 질문 대화, 실물·구매 확인) 실행 전 1회 동의 화면 — 반영. 서버도 실시간 동의가 없으면 차단(옷 직접 입력, 기기 내 배경 제거, 규칙 기반 코디, 플랫레이 룩북만 유지; 계정 설정에서 철회 가능)
 
 ### 3-4. Export Compliance · Sign in with Apple · IAP (3.1.1)
 - [x] **Export Compliance**: 표준 HTTPS만 사용 → `Info.plist`에 `ITSAppUsesNonExemptEncryption = false` (결정 14). 비밀번호는 복호화할 수 없는 일방향 해시(scrypt) 유지
@@ -97,7 +97,7 @@ How to sign in (no invite code or password needed):
 "Explore with Sample Closet" opens a read-only sample closet instead; account deletion is not available there.
 
 AI features and consent:
-Body estimates and realistic virtual try-on send the user's photos and body measurements to Google Gemini. The app asks for consent once before the first such request. Garment photo analysis and Closet AI chat also use Google Gemini.
+All Google Gemini features send data only after the user agrees once in the app (the server checks the saved consent when each feature starts): onboarding estimate (uploaded photo including face and gender/age-group hints), realistic try-on (face photo, body and profile details, and garment photos), garment recognition (clothing photos, product links, neck and care tags, and screenshots), daily outfit advice (closet list, place name, weather, personal color, and body-shape category), closet chat (question, conversation history, closet list, and weather), and item verification (live capture photos and receipt photos). Without consent, users can still type in clothes by hand, remove backgrounds on-device, get rule-based looks from weather and their closet, and use the flat-lay lookbook; photo recognition, closet chat, realistic try-on, and live item verification do not work, and receipt photos are saved without being checked or marked verified. Consent can be withdrawn anytime in Account Settings.
 
 Account deletion:
 Tap the "Account Settings" (person) icon at the top -> scroll to "Permanent Account & Data Deletion" -> delete -> confirm.
@@ -138,11 +138,11 @@ Privacy Policy: https://ainvtry.com/privacy/ · Support: https://ainvtry.com/sup
 | Name | Yes | No | No | `확인 필요` | App functionality | 이름·사용자명 |
 | Email address | Yes | Yes (Resend 이메일 발송 — 예외 확인) | No | Required (이메일 로그인/초대 시) | App functionality, Account management | OTP·비밀번호 재설정·초대·뉴스레터 |
 | User IDs | Yes | No | No | Required | App functionality, Account management, Analytics | 내부 ID, Google/Apple OAuth |
-| Other personal info (연령·성별·피부톤) | Yes | Yes (Google Gemini — 예외 확인) | No | Optional | App functionality | `users` 저장, 동의 후 피팅 프롬프트 전송 |
-| Photos and videos | Yes | Yes (Gemini/Vertex AI; 진품감정 실모드 시 LegitGrails 또는 국내 제휴 감정소) | 온보딩 추정 사진: Yes<br>의류·영수증: No<br>피팅 결과: 24h 임시 | Optional | App functionality | GCS 비공개/임시 버킷, 기기 저장 얼굴 사진(MediaPipe 피부톤 분석 후 피팅 전송), 소유 증빙(해시·라이브니스 점수·선택적 Gemini 검사) |
+| Other personal info (연령·성별·피부톤) | Yes | Yes (Google Gemini — 예외 확인) | No | Optional | App functionality | `users` 저장, 동의 후 피팅·코디 제안(퍼스널 컬러·체형 분류) 전송 |
+| Photos and videos | Yes | Yes (Gemini/Vertex AI; 진품감정 실모드 시 LegitGrails 또는 국내 제휴 감정소) | 온보딩 추정 사진: Yes<br>의류·영수증: No<br>피팅 결과: 24h 임시 | Optional | App functionality | GCS 비공개/임시 버킷, 기기 저장 얼굴 사진(MediaPipe 피부톤 분석 후 동의 시 피팅 전송), 의류·영수증·택·캡처(동의 시 인식/확인 전송), 소유 증빙(해시·라이브니스 점수·동의 시 Gemini 검사) |
 | Approximate location | Yes | Yes (서버 경유 Google Maps Places — 예외 확인) | Yes (미저장) | Optional | App functionality | 주변 세탁소·수선소 검색 전용. 날씨는 선택 도시 좌표로 Open-Meteo 호출 |
 | Purchase history | Yes | No (웹 Toss/PortOne 결제, 카드 미수집) | No | Optional | App functionality, Account management | 구독·결제 이력, AI 크레딧 원장 |
-| Other user-generated content | Yes | Yes (Closet AI 채팅 → Gemini 또는 사용자 OpenRouter, 신체 치수 → 동의 후 Gemini) | No | Optional | App functionality | 옷장·코디·채팅 내역, 암호화 OpenRouter 키, MCP OAuth 토큰, 신체 치수·체지방률 |
+| Other user-generated content | Yes | Yes (Closet AI 채팅·오늘의 코디 제안 → 동의 후 Gemini 또는 사용자 OpenRouter, 신체 치수·상품 링크 → 동의 후 Gemini) | No | Optional | App functionality | 옷장·코디·채팅 내역, 암호화 OpenRouter 키, MCP OAuth 토큰, 신체 치수·체지방률 |
 | App interactions | Yes | No (제3자 분석/광고 SDK 없음) | No | Required | Analytics | 자체 `product_events` 23종 (PII 키 제거) |
 | Diagnostics / Device info | Yes | Yes (CBT 피드백 Resend 알림 — 예외 확인) | No (IP는 레이트 리밋 일시 사용) | Optional | App functionality | CBT 피드백 제보 시 수집 |
 
@@ -256,7 +256,7 @@ Privacy Policy: https://ainvtry.com/privacy/ · Support: https://ainvtry.com/sup
 | --- | --- | --- | --- |
 | 7 (1) | 개인정보처리방침·지원 URL·연락처 | `ainvtry.com`에 공개 페이지, 연락처는 대표 메일 하나(`raymond@ainvtry.com`) | **반영**: `/privacy/`, `/support/`, 계정 삭제 페이지 연결. 법률 검토 안 받음 |
 | 8 (2) | Sign in with Apple 토큰 철회 | 탈퇴 시 자동 철회 (심사 필수) | **반영**: 로그인 때 Apple 인증 코드를 갱신 토큰으로 바꿔 암호화 보관(`user_identities.refresh_token_enc`), 탈퇴 때 `/auth/revoke` 호출(`server/appleTokenRevocation.js`). `APPLE_TEAM_ID`·`APPLE_KEY_ID`·`APPLE_PRIVATE_KEY` 입력 전에는 이 단계만 건너뜀(입력은 대표님) |
-| 9 (3) | Gemini 전송 동의 | 첫 실사 피팅 전에 한 번 동의 화면 | **반영**: 사진이 Gemini로 처음 가는 순간(온보딩 체형 추정 또는 첫 AI 피팅) 1회 동의 모달, 서버도 동의 없으면 Gemini 호출 차단(`AI_CONSENT_REQUIRED`), 계정 설정에서 철회 |
+| 9 (3) | Gemini 전송 동의 | 첫 실사 피팅 전에 한 번 동의 화면 | **반영**: 6개 Google Gemini 전송 경로(온보딩 추정, 실사 피팅, 옷 등록·인식, 오늘의 코디 제안, 옷장 질문 대화, 실물·구매 확인) 전체에 1회 동의 모달 및 실시간 서버 차단(`AI_CONSENT_REQUIRED`) 적용, 계정 설정에서 철회 |
 | 10 (4) | 신체 치수 분류 | 건강 정보가 아닌 "기타 사용자 콘텐츠" | **반영**: `PrivacyInfo.xcprivacy` `OtherUserContent`, §3-3·§4-2 표 |
 | 11 (5) | 알림 | 웹 알림만 두고 네이티브 알림 토글 숨김 | **반영**: iOS·Android 앱 안에서는 알림 카드 숨김, 웹은 그대로 |
 | 12 (6) | iPad | 이번엔 미지원 | **반영**: `TARGETED_DEVICE_FAMILY = 1`, `~ipad` 방향 키 제거 |
