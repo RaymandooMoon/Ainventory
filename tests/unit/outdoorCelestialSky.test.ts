@@ -319,9 +319,29 @@ describe('Outdoor Celestial Sky System & Weather Glass Stage HUD Parity', () => 
   });
 });
 
+it('uses the live solar windows even with another city’s night or a stale sunset', () => {
+  const timestampMs = Date.parse('2026-03-29T13:00:00Z');
+  const paris = { latitude: 48.8566, longitude: 2.3522, timezone: 'Europe/Paris' };
+  const solar = computeSolarEphemeris({ ...paris, timestampMs });
+  const night = classifyWeatherSurface({
+    latitude: 37.5665, longitude: 126.978, timezone: 'Asia/Seoul', nowMs: timestampMs,
+  });
+  const dusk = classifyWeatherSurface({ ...paris, nowMs: solar.sunsetMs });
+  assert.equal(night.surface, 'clear_night');
+  assert.equal(dusk.surface, 'golden_hour');
+  for (const weatherSurface of [night, dusk]) {
+    assert.equal(resolveOutdoorSkyPhase({ solar, weatherSurface }), 'day');
+    assert.equal(resolveOutdoorSkyPhase({ solar, weatherSurface, clockNowMs: solar.sunriseMs }), 'sunrise');
+    assert.equal(resolveOutdoorSkyPhase({ solar, weatherSurface, clockNowMs: solar.sunsetMs }), 'sunset');
+    assert.equal(resolveOutdoorSkyPhase({ solar, weatherSurface, clockNowMs: solar.sunsetMs + 3600000 }), 'night');
+  }
+  assert.equal(resolveOutdoorSkyPhase({ solar, weatherSurface: night, scenarioKey: 'clear_night' }), 'night');
+  assert.equal(resolveOutdoorSkyPhase({ solar, weatherSurface: night, explicitTodOverride: 'sunset' }), 'sunset');
+});
+
 it('keeps stage lighting, weather glass and sky on the same place day across device zones', () => {
   const seoul = { latitude: 37.5665, longitude: 126.978, timezone: 'Asia/Seoul' };
-  const cached = { sunrise: '2026-12-26T07:46', sunset: '2026-12-26T17:20' };
+  const current = { sunrise: '2026-12-27T07:46', sunset: '2026-12-27T17:20' };
   function observe(deviceZone: string) {
     process.env.TZ = deviceZone;
     function stage(now: string, weather: WeatherOpticalInput) {
@@ -333,10 +353,12 @@ it('keeps stage lighting, weather glass and sky on the same place day across dev
     }
     const dusk = '2026-12-27T08:20:00Z';
     return {
-      wall: stage(dusk, { ...seoul, ...cached }),
+      wall: stage(dusk, { ...seoul, ...current }),
       instant: stage(dusk, { ...seoul, sunrise: '2026-12-26T22:46:00Z', sunset: '2026-12-27T08:20:00Z' }),
-      night: stage('2026-12-26T15:10:00Z', { ...seoul, ...cached }),
-      offset: stage(dusk, { ...seoul, sunrise: '2026-12-26T07:46:00+09:00', sunset: '2026-12-27T09:20:15+01:00' }),
+      night: stage('2026-12-26T15:10:00Z', { ...seoul, ...current }),
+      offset: stage(dusk, { ...seoul, sunrise: '2026-12-27T07:46:00+09:00', sunset: '2026-12-27T09:20:15+01:00' }),
+      stale: stage(dusk, { ...seoul, sunrise: '2026-12-26T07:46', sunset: '2026-12-26T17:20' }),
+      computed: stage(dusk, seoul),
       coordinates: stage(dusk, { ...seoul, timezone: undefined, sunrise: '2026-12-27T01:00', sunset: '2026-12-27T23:00' }),
       paris: stage('2026-07-12T19:50:00Z', {
         latitude: 48.86, longitude: 2.35, timezone: 'Europe/Paris',
@@ -353,6 +375,7 @@ it('keeps stage lighting, weather glass and sky on the same place day across dev
     const result = observe('Asia/Seoul');
     assert.deepEqual(observe('America/New_York'), result);
     assert.deepEqual(result.wall, result.instant);
+    assert.deepEqual(result.stale, result.computed);
     assert.equal(result.wall.solar.sunriseMs, Date.parse('2026-12-26T22:46:00Z'));
     assert.equal(result.wall.solar.twilightBlend, 0.5);
     assert.equal(result.wall.phase, 'sunset');

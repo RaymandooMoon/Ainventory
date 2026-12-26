@@ -221,13 +221,31 @@ test('user lighting preset and brightness slider override colors and scale inten
   assert.equal(muted0.beamVisible, false);
 });
 
-test('uses the offset at sunrise when the clocks change after local midnight', () => {
-  const solar = computeSolarEphemeris({
+test('on the Paris spring clock change, use only events from the current Paris date', () => {
+  const paris = {
     timestampMs: Date.parse('2026-03-29T00:30:00+01:00'),
     latitude: 48.86, longitude: 2.35, timezone: 'Europe/Paris',
+  };
+  const today = computeSolarEphemeris(paris);
+  const stale = computeSolarEphemeris({
+    ...paris,
     sunriseIso: '2026-03-28T06:36:00+01:00',
     sunsetIso: '2026-03-28T20:15',
   });
-  assert.equal(solar.sunriseMs, Date.parse('2026-03-29T04:36:00Z'));
-  assert.equal(solar.sunsetMs, Date.parse('2026-03-29T18:15:00Z'));
+  assert.deepEqual(stale, today);
+  assert.ok(Math.abs(today.sunriseMs - Date.parse('2026-03-29T05:36:00Z')) < 10 * 60_000);
+  const current = computeSolarEphemeris({
+    ...paris,
+    sunriseIso: '2026-03-29T07:36',
+    sunsetIso: '2026-03-29T20:15:00+02:00',
+  });
+  assert.equal(current.sunriseMs, Date.parse('2026-03-29T05:36:00Z'));
+  assert.equal(current.sunsetMs, Date.parse('2026-03-29T18:15:00Z'));
+  const mixed = computeSolarEphemeris({
+    ...paris,
+    sunriseIso: '2026-03-29T07:36',
+    sunsetIso: '2026-03-29T22:15:00Z', // Already March 30 in Paris.
+  });
+  assert.equal(mixed.sunriseMs, current.sunriseMs);
+  assert.equal(mixed.sunsetMs, today.sunsetMs);
 });

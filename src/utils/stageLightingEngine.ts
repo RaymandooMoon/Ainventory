@@ -239,21 +239,18 @@ function solarEventMs(
 ): number | null {
   if (typeof iso !== 'string') return null;
   const text = iso.trim();
-  let wallTime: number;
   if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)) {
     const instant = Date.parse(text);
     if (!Number.isFinite(instant)) return null;
-    wallTime = instant + offsetAt(instant);
-    if (wallTime >= dayStart && wallTime < dayStart + DAY_MS) return instant;
-  } else {
-    if (!acceptWallClock || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(text)) return null;
-    wallTime = Date.parse(text + 'Z');
-    if (!Number.isFinite(wallTime)) return null;
+    const wallTime = instant + offsetAt(instant);
+    return wallTime >= dayStart && wallTime < dayStart + DAY_MS ? instant : null;
   }
-  // Reuse the place's clock reading from a cached day. The offset can change before dawn.
-  const today = dayStart + (wallTime % DAY_MS);
-  const estimate = today - offsetAt(today);
-  return today - offsetAt(estimate);
+  if (!acceptWallClock || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(text)) return null;
+  const wallTime = Date.parse(text + 'Z');
+  if (!Number.isFinite(wallTime) || wallTime < dayStart || wallTime >= dayStart + DAY_MS) return null;
+  // The offset at the event can differ from the offset at midnight.
+  const estimate = wallTime - offsetAt(wallTime);
+  return wallTime - offsetAt(estimate);
 }
 
 /**

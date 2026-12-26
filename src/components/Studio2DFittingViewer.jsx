@@ -129,6 +129,7 @@ import {
 } from '../utils/tomorrowPromptPolicy.ts';
 import {
   getCurrentWeatherSurfaceState,
+  resolveStudioWeatherSurface,
   subscribeWeatherSurface,
 } from '../utils/weatherSurfaceTheme.ts';
 import {
@@ -4263,10 +4264,14 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     isShowingPinnedHistory && !effectiveCompareActive && !historyOpen
   );
 
-  const [weatherSurface, setWeatherSurface] = useState(() => getCurrentWeatherSurfaceState());
+  const [sharedSurface, setWeatherSurface] = useState(() => getCurrentWeatherSurfaceState());
   useEffect(() => subscribeWeatherSurface(setWeatherSurface), []);
 
   const clockNowMs = clockNow instanceof Date ? clockNow.getTime() : Date.now();
+  const weatherSurface = useMemo(
+    () => resolveStudioWeatherSurface(weather, sharedSurface, clockNowMs),
+    [weather, sharedSurface, clockNowMs]
+  );
   // A missing weather reading can still carry a location for astronomical lighting.
   const solarPlace = useMemo(
     () => ({ latitude: weather?.latitude, longitude: weather?.longitude, timezone: weather?.timezone }),
