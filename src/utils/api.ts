@@ -1377,6 +1377,9 @@ async function sendApiRequest<T = Record<string, unknown>>(
     }
     return coerceApiPayload<T>(data);
   } catch (err) {
+    if (isSignedInProfileWrite && !isOfflineAuthContextCurrent(requestAuthContext)) {
+      throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+    }
     if (isAuthContextChangedError(err) || isAiEndpoint || isEconomyEndpoint || isSignedInProfileWrite) {
       throw err;
     }

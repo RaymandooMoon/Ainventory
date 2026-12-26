@@ -102,7 +102,7 @@ describe('SkinToneAnalysisModal demo preview, partial save recovery, and sample 
     assert.match(src, /Sample Preview · Not Stored/);
   });
 
-  it('refuses offline and standalone fallback replies for signed-in profile writes while keeping sample and signed-out flows', async () => {
+  it('refuses offline and standalone fallback replies for profile writes; without an account a profile save asks to sign in', async () => {
     const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
     const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
     const prevFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
@@ -203,7 +203,7 @@ describe('SkinToneAnalysisModal demo preview, partial save recovery, and sample 
       const liveCfg = await saveServerHandednessConfig('left');
       assert.equal(liveCfg.handedness, 'left');
 
-      // Signed-out and sample flows keep using the local fallback when backend is unreachable.
+      // Signed out: device settings stay on the device, a profile save asks to sign in.
       setCookieSessionActive(false);
       setSampleDemoMode(false);
       Object.defineProperty(globalThis, 'fetch', {
@@ -213,14 +213,15 @@ describe('SkinToneAnalysisModal demo preview, partial save recovery, and sample 
         configurable: true,
         writable: true,
       });
-      const signedOutProfile = await apiFetch<{ ok?: boolean; user?: Record<string, unknown> }>(
-        '/auth/profile',
-        {
-          method: 'POST',
-          body: JSON.stringify({ personal_color: 'summer_cool', skin_tone_hex: '#EAC9C8' }),
-        }
+      await assert.rejects(
+        () =>
+          apiFetch('/auth/profile', {
+            method: 'POST',
+            body: JSON.stringify({ personal_color: 'summer_cool', skin_tone_hex: '#EAC9C8' }),
+          }),
+        (err: unknown) => (err as { status?: number }).status === 401,
+        'Nobody is signed in, so there is no profile to save to'
       );
-      assert.equal(signedOutProfile.ok, true);
       const signedOutCfg = await apiFetch<{ ok?: boolean; config?: { handedness?: string } }>(
         '/profile/config',
         {
@@ -231,11 +232,15 @@ describe('SkinToneAnalysisModal demo preview, partial save recovery, and sample 
       assert.equal(signedOutCfg.config?.handedness, 'left');
 
       setSampleDemoMode(true);
-      const sampleProfile = await apiFetch<{ ok?: boolean }>('/auth/profile', {
-        method: 'POST',
-        body: JSON.stringify({ personal_color: 'winter_cool', skin_tone_hex: '#D8B6B4' }),
-      });
-      assert.equal(sampleProfile.ok, true);
+      await assert.rejects(
+        () =>
+          apiFetch('/auth/profile', {
+            method: 'POST',
+            body: JSON.stringify({ personal_color: 'winter_cool', skin_tone_hex: '#D8B6B4' }),
+          }),
+        (err: unknown) => (err as { status?: number }).status === 401,
+        'The sample closet has no account to save a profile to'
+      );
     } finally {
       setSampleDemoMode(false);
       setCookieSessionActive(false);
