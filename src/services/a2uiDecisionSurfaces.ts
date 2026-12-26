@@ -172,6 +172,7 @@ export interface StoreDecisionSurfaceParams {
   readonly selectedPairingLabel?: string;
   readonly selectedPairingGarmentIds?: ReadonlyArray<number>;
   readonly passed?: boolean;
+  readonly awardedXp?: number | null;
   readonly lang: 'ko' | 'en';
 }
 
@@ -185,6 +186,14 @@ export function buildStoreQuickCheckA2uiMessages(
   const maxSim = Math.max(0, Math.min(100, safeInt(params.maxSimilarity, 0)));
   const similarCount = Math.max(0, safeInt(params.similarCount, 0));
   const price = Math.max(0, safeInt(params.price, 0));
+  const rawAwardedXp = Number(params.awardedXp);
+  const awardedXp =
+    params.awardedXp !== null &&
+    params.awardedXp !== undefined &&
+    Number.isFinite(rawAwardedXp) &&
+    rawAwardedXp > 0
+      ? Math.round(rawAwardedXp)
+      : null;
   const cpw10 =
     params.estimatedCpw10Wears !== null && params.estimatedCpw10Wears !== undefined
       ? Math.max(0, safeInt(params.estimatedCpw10Wears, 0))
@@ -384,10 +393,14 @@ export function buildStoreQuickCheckA2uiMessages(
                   label: isEn ? 'Save by Skipping' : '패스 시 절약',
                   value: price > 0 ? formatKrw(price, params.lang) : isEn ? 'Avoid dup' : '중복 방지',
                 },
-            {
-              label: isEn ? 'Skip Bonus' : '절약 보너스',
-              value: '+35 XP',
-            },
+            ...(awardedXp !== null
+              ? [
+                  {
+                    label: isEn ? 'Skip Bonus' : '절약 보너스',
+                    value: `+${awardedXp} XP`,
+                  },
+                ]
+              : []),
           ],
           partnerInsight,
           checklistTitle: isEn ? 'Decision Checklist' : '결제 전 체크 제안',

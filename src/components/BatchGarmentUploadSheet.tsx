@@ -123,15 +123,36 @@ export default function BatchGarmentUploadSheet({
     submitEpochRef.current += 1;
     for (const controller of analysisControllers.current.values()) controller.abort();
     analysisControllers.current.clear();
+    submittingRef.current = false;
+    setSubmitting(false);
+    inFlightIdsRef.current.clear();
     if (memberChanged) {
-      submittingRef.current = false;
-      setSubmitting(false);
       savedIdsRef.current.clear();
       queuedIdsRef.current.clear();
-      inFlightIdsRef.current.clear();
       rowAttemptsRef.current.frozen.clear();
       rowAttemptsRef.current.nextAttempt.clear();
       setItems([]);
+    } else {
+      for (const frozen of rowAttemptsRef.current.frozen.values()) {
+        if (frozen.outcome === 'in_flight') {
+          frozen.outcome = 'unknown';
+        }
+      }
+      setItems((prev) =>
+        prev.some((it) => it.status === 'saving')
+          ? prev.map((it) =>
+              it.status === 'saving'
+                ? {
+                    ...it,
+                    status: 'ready',
+                    stageText: tx(langRef.current, '준비 완료', 'Ready'),
+                    errorMessage: undefined,
+                    failureKind: undefined,
+                  }
+                : it
+            )
+          : prev
+      );
     }
   }, [memberId, activeCloset, wishlistClosetKey]);
 
@@ -579,7 +600,9 @@ export default function BatchGarmentUploadSheet({
             );
           }
         } finally {
-          inFlightIdsRef.current.delete(item.id);
+          if (submitEpochRef.current === epoch) {
+            inFlightIdsRef.current.delete(item.id);
+          }
         }
       }
 

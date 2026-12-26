@@ -50,6 +50,8 @@ interface SharedClosetModalContentProps {
 }
 
 let nextSharedClosetSheetInstance = 0;
+const overviewIssuedSeqByMember = new Map<string, number>();
+const overviewAppliedSeqByMember = new Map<string, number>();
 
 function SharedClosetModalContent({
   onClose,
@@ -91,10 +93,20 @@ function SharedClosetModalContent({
   const beginRequest = () => {
     const memberId = getCurrentDeviceMemberId();
     const sheetInstance = sheetInstanceRef.current;
+    const overviewSeq = (overviewIssuedSeqByMember.get(memberId) ?? 0) + 1;
+    overviewIssuedSeqByMember.set(memberId, overviewSeq);
     const isSameMember = () => getCurrentDeviceMemberId() === memberId;
     const isCurrentSheet = () =>
       mountedRef.current && isSameMember() && sheetInstanceRef.current === sheetInstance;
-    return { isSameMember, isCurrentSheet };
+    const applyOverview = (overview: ClosetsOverview, switchToClosetKey?: string) => {
+      if (!isSameMember()) return false;
+      const appliedSeq = overviewAppliedSeqByMember.get(memberId) ?? 0;
+      if (overviewSeq <= appliedSeq) return false;
+      overviewAppliedSeqByMember.set(memberId, overviewSeq);
+      onOverviewUpdated(overview, isCurrentSheet() ? switchToClosetKey : undefined);
+      return true;
+    };
+    return { isSameMember, isCurrentSheet, applyOverview };
   };
 
   const isShared = activeCloset.closetType === 'shared';
@@ -157,7 +169,7 @@ function SharedClosetModalContent({
         }
         return;
       }
-      onOverviewUpdated(res);
+      req.applyOverview(res);
       if (!req.isCurrentSheet()) return;
       setGeneratedInviteUrl(inviteUrl);
       setGeneratedMode(inviteMode);
@@ -217,7 +229,7 @@ function SharedClosetModalContent({
         }
         return null;
       }
-      onOverviewUpdated(res);
+      req.applyOverview(res);
       if (!req.isCurrentSheet()) return null;
       setGeneratedInviteUrl(inviteUrl);
       setGeneratedMode(inviteMode);
@@ -287,7 +299,7 @@ function SharedClosetModalContent({
     try {
       const overview = await revokeClosetInvitationApi(invitationId);
       if (!req.isSameMember()) return;
-      onOverviewUpdated(overview);
+      req.applyOverview(overview);
       if (!req.isCurrentSheet()) return;
       showToast?.(tx(lang, '대기 중인 초대를 취소했어요.', 'Pending invitation cancelled.'));
     } catch (err) {
@@ -309,7 +321,7 @@ function SharedClosetModalContent({
     try {
       const overview = await renameClosetApi(activeCloset.closetKey, renameValue.trim());
       if (!req.isSameMember()) return;
-      onOverviewUpdated(overview);
+      req.applyOverview(overview);
       if (!req.isCurrentSheet()) return;
       setRenameOpen(false);
       showToast?.(tx(lang, '옷장 이름을 바꿨어요.', 'Closet renamed.'));
@@ -332,7 +344,7 @@ function SharedClosetModalContent({
       const res = await leaveSharedClosetApi(activeCloset.closetKey, true);
       if (!req.isSameMember()) return;
       const nextPersonal = res.realClosets.find((c) => c.isDefaultPersonal)?.closetKey;
-      onOverviewUpdated(res, nextPersonal);
+      req.applyOverview(res, nextPersonal);
       if (!req.isCurrentSheet()) return;
       showToast?.(
         res.reclaimedCount > 0
@@ -366,7 +378,7 @@ function SharedClosetModalContent({
     try {
       const res = await removeClosetMemberApi(activeCloset.closetKey, memberUserId);
       if (!req.isSameMember()) return;
-      onOverviewUpdated(res);
+      req.applyOverview(res);
       if (!req.isCurrentSheet()) return;
       showToast?.(
         tx(lang, `${memberName}님과의 공유를 해제했어요.`, `Removed ${memberName} from this closet.`)

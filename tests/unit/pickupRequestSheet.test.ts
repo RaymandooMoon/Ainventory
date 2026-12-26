@@ -28,28 +28,52 @@ describe('PickupRequestSheet step 4 contact validation UX', () => {
     assert.doesNotMatch(src, /step !== 3 && !stepValidation\.valid/);
   });
 
-  it('keeps one pending idempotency key per member in module memory across close/reopen until confirmed', () => {
+  it('keeps one pending idempotency key per member in module memory using a digest instead of raw address and phone', async () => {
     const src = fs.readFileSync(
       path.join(REPO_ROOT, 'src/components/PickupRequestSheet.tsx'),
       'utf8'
     );
 
-    const mapDeclIdx = src.indexOf('const pendingPickupSubmitKeys = new Map<string, { fingerprint: string; key: string }>();');
+    const mapDeclIdx = src.indexOf('const pendingPickupSubmitKeys = new Map<string, { digest: string; key: string }>();');
     const sessionDeclIdx = src.indexOf('function PickupRequestSheetSession(');
     assert.ok(mapDeclIdx > 0 && sessionDeclIdx > mapDeclIdx, 'pending key map must live at module scope');
+    assert.equal(src.includes('fingerprint'), false);
+    assert.match(src, /async function digestPickupPayload\(payload: object\): Promise<string>/);
+    assert.match(src, /globalThis\.crypto\?\.subtle\?\.digest/);
+    assert.match(src, /crypto\.subtle\.digest\('SHA-256', encoded\)/);
     assert.match(src, /const accountKey = getPickupAccountKey\(user\);/);
-    assert.match(src, /const fingerprint = JSON\.stringify\(payload\);/);
+    assert.match(src, /const digest = await digestPickupPayload\(payload\);/);
     assert.match(src, /const pending = pendingPickupSubmitKeys\.get\(accountKey\);/);
     assert.match(
       src,
-      /pending\?\.fingerprint === fingerprint \? pending\.key : generateClientMutationId\(\)/
+      /pending\?\.digest === digest \? pending\.key : generateClientMutationId\(\)/
     );
-    assert.match(src, /pendingPickupSubmitKeys\.set\(accountKey, \{ fingerprint, key: idempotencyKey \}\);/);
+    assert.match(src, /pendingPickupSubmitKeys\.set\(accountKey, \{ digest, key: idempotencyKey \}\);/);
     assert.match(src, /submitPickupRequestApi\(payload, controller\.signal, idempotencyKey\)/);
     assert.match(
       src,
       /if \(pendingPickupSubmitKeys\.get\(accountKey\)\?\.key === idempotencyKey\) \{\s*pendingPickupSubmitKeys\.delete\(accountKey\);\s*\}/
     );
+
+    const fnStart = src.indexOf('async function digestPickupPayload');
+    const fnEnd = src.indexOf('\nfunction PickupRequestSheetSession(', fnStart);
+    assert.ok(fnStart >= 0 && fnEnd > fnStart);
+    const jsFn = src
+      .slice(fnStart, fnEnd)
+      .replace('(payload: object): Promise<string>', '(payload)');
+    const digestPickupPayload = new Function(`${jsFn}; return digestPickupPayload;`)() as (
+      payload: object
+    ) => Promise<string>;
+    const secretAddress = '서울특별시 비밀로 123';
+    const secretPhone = '010-9876-5432';
+    const d1 = await digestPickupPayload({ addressLine: secretAddress, phone: secretPhone });
+    const d2 = await digestPickupPayload({ addressLine: secretAddress, phone: secretPhone });
+    const d3 = await digestPickupPayload({ addressLine: '다른 주소 456', phone: secretPhone });
+    assert.equal(d1, d2);
+    assert.notEqual(d1, d3);
+    assert.equal(d1.includes(secretAddress), false);
+    assert.equal(d1.includes(secretPhone), false);
+    assert.match(d1, /^[0-9a-f]{64}$/);
 
     const catchStart = src.indexOf('} catch (err) {', src.indexOf('submitPickupRequestApi('));
     const finallyStart = src.indexOf('} finally {', catchStart);

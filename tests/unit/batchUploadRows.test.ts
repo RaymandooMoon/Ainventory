@@ -890,19 +890,38 @@ test('BatchGarmentUploadSheet includes device member in scope, resets state on m
   const effectBody = sheetSrc.slice(effectStart, effectEnd);
 
   assert.match(effectBody, /submitEpochRef\.current \+= 1;/);
+  assert.match(effectBody, /submittingRef\.current = false;/);
+  assert.match(effectBody, /setSubmitting\(false\);/);
+  assert.match(effectBody, /inFlightIdsRef\.current\.clear\(\);/);
+  assert.ok(
+    effectBody.indexOf('submittingRef.current = false;') < effectBody.indexOf('if (memberChanged) {'),
+    'submittingRef must reset on closet-only scope changes too'
+  );
+  assert.ok(
+    effectBody.indexOf('inFlightIdsRef.current.clear();') < effectBody.indexOf('if (memberChanged) {'),
+    'inFlightIdsRef must reset on closet-only scope changes too'
+  );
   assert.match(effectBody, /if \(memberChanged\) \{/);
-  const memberResetBody = effectBody.slice(effectBody.indexOf('if (memberChanged) {'));
-  assert.match(memberResetBody, /submittingRef\.current = false;/);
-  assert.match(memberResetBody, /setSubmitting\(false\);/);
+  const memberResetBody = effectBody.slice(
+    effectBody.indexOf('if (memberChanged) {'),
+    effectBody.indexOf('} else {')
+  );
   assert.match(memberResetBody, /savedIdsRef\.current\.clear\(\);/);
   assert.match(memberResetBody, /queuedIdsRef\.current\.clear\(\);/);
-  assert.match(memberResetBody, /inFlightIdsRef\.current\.clear\(\);/);
   assert.match(memberResetBody, /rowAttemptsRef\.current\.frozen\.clear\(\);/);
   assert.match(memberResetBody, /rowAttemptsRef\.current\.nextAttempt\.clear\(\);/);
   assert.match(memberResetBody, /setItems\(\[\]\);/);
-  // Closet-only changes sit before `if (memberChanged)` and must not clear rows.
-  const closetOnlyPart = effectBody.slice(0, effectBody.indexOf('if (memberChanged) {'));
+  // Closet-only changes keep rows, mark in-flight frozen attempts unknown, and restore saving rows to ready.
+  const closetOnlyPart = effectBody.slice(effectBody.indexOf('} else {'));
   assert.equal(closetOnlyPart.includes('setItems([])'), false);
+  assert.match(closetOnlyPart, /if \(frozen\.outcome === 'in_flight'\) \{\s*frozen\.outcome = 'unknown';\s*\}/);
+  assert.match(closetOnlyPart, /it\.status === 'saving'/);
+  assert.match(closetOnlyPart, /status:\s*'ready'/);
+  // Old row finally must not clear a newer save's in-flight id.
+  assert.match(
+    sheetSrc,
+    /finally\s*\{\s*if \(submitEpochRef\.current === epoch\) \{\s*inFlightIdsRef\.current\.delete\(item\.id\);/
+  );
 });
 
 test('BatchGarmentUploadSheet worker continues to next photo when a single row is aborted', () => {

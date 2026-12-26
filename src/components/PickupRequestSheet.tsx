@@ -67,7 +67,24 @@ function resolveGarmentThumb(item: PickupGarmentOption): string {
   return withPublicBaseUrl(raw);
 }
 
-const pendingPickupSubmitKeys = new Map<string, { fingerprint: string; key: string }>();
+const pendingPickupSubmitKeys = new Map<string, { digest: string; key: string }>();
+
+async function digestPickupPayload(payload: object): Promise<string> {
+  const encoded = new TextEncoder().encode(JSON.stringify(payload));
+  if (globalThis.crypto?.subtle?.digest) {
+    const hashBuffer = await globalThis.crypto.subtle.digest('SHA-256', encoded);
+    return Array.from(new Uint8Array(hashBuffer), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (const byte of encoded) {
+    h1 ^= byte;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= byte + 0x9e;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `fnv_${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
 
 function PickupRequestSheetSession({
   onClose,
@@ -283,11 +300,12 @@ function PickupRequestSheetSession({
         phone: normalizedPhone,
         accessNote: cleanNote || null,
       };
-      const fingerprint = JSON.stringify(payload);
+      const digest = await digestPickupPayload(payload);
+      if (controller.signal.aborted) return;
       const pending = pendingPickupSubmitKeys.get(accountKey);
       const idempotencyKey =
-        pending?.fingerprint === fingerprint ? pending.key : generateClientMutationId();
-      pendingPickupSubmitKeys.set(accountKey, { fingerprint, key: idempotencyKey });
+        pending?.digest === digest ? pending.key : generateClientMutationId();
+      pendingPickupSubmitKeys.set(accountKey, { digest, key: idempotencyKey });
       const created = await submitPickupRequestApi(payload, controller.signal, idempotencyKey);
       if (pendingPickupSubmitKeys.get(accountKey)?.key === idempotencyKey) {
         pendingPickupSubmitKeys.delete(accountKey);

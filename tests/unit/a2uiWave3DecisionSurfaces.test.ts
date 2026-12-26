@@ -398,6 +398,118 @@ describe('[UPM-CLOSET-04] Track 3A — Store Duplicate Check A2UI 1.0 Decision S
     assert.equal((buySurface.dataModel.verdict as Record<string, unknown>).tone, 'buy');
     assert.equal((buySurface.dataModel.verdict as Record<string, unknown>).passed, true);
     assert.equal(buySurface.componentsById['partner_note'], undefined);
+    assert.equal(
+      JSON.stringify(buySurface.dataModel.metrics).includes('XP'),
+      false,
+      'Client surface must omit XP bonus when server has not awarded XP'
+    );
+  });
+
+  it('shows XP bonus only when awarded by the server for this check and strips unverified XP from serverMessages', () => {
+    for (const invalidXp of [undefined, null, 0, -15, Number.NaN]) {
+      for (const lang of ['ko', 'en'] as const) {
+        const msgs = buildStoreQuickCheckA2uiMessages({
+          checkId: 50,
+          candidateName: 'Charcoal Knit',
+          category: 'top',
+          subcategory: 'knit',
+          colorName: 'Charcoal',
+          colorHex: '#333333',
+          price: 89000,
+          verdict: 'skip',
+          similarCount: 1,
+          maxSimilarity: 82,
+          similarItems: [],
+          awardedXp: invalidXp,
+          lang,
+        });
+        const store = assertValidResolvedA2ui(msgs);
+        const surface = Object.values(store.surfaces)[0];
+        const metricsJson = JSON.stringify(surface.dataModel.metrics);
+        assert.equal(metricsJson.includes('XP'), false);
+        assert.equal(metricsJson.includes('절약 보너스'), false);
+        assert.equal(metricsJson.includes('Skip Bonus'), false);
+      }
+    }
+
+    const awardedKo = buildStoreQuickCheckA2uiMessages({
+      checkId: 51,
+      candidateName: '차콜 니트',
+      category: 'top',
+      subcategory: 'knit',
+      colorName: '차콜',
+      colorHex: '#333333',
+      price: 89000,
+      verdict: 'skip',
+      similarCount: 1,
+      maxSimilarity: 82,
+      similarItems: [],
+      passed: true,
+      awardedXp: 25,
+      lang: 'ko',
+    });
+    const koStore = assertValidResolvedA2ui(awardedKo);
+    const koMetrics = Object.values(koStore.surfaces)[0].dataModel.metrics as Array<{
+      label: string;
+      value: string;
+    }>;
+    assert.deepEqual(koMetrics[2], { label: '절약 보너스', value: '+25 XP' });
+
+    const accordionSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/components/shopping/StoreQuickCheckA2uiAccordion.tsx'),
+      'utf8'
+    );
+    const surfacesSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/services/a2uiDecisionSurfaces.ts'),
+      'utf8'
+    );
+    assert.equal(accordionSrc.includes('+35 XP'), false);
+    assert.equal(surfacesSrc.includes('+35 XP'), false);
+    assert.match(accordionSrc, /verifiedAwardedXp !== null \? \(\s*<div className="editorial-stat-cell" data-store-check-xp-cell="true">/);
+
+    const fnStart = accordionSrc.indexOf('function normalizeAwardedXp(');
+    const fnEnd = accordionSrc.indexOf('export default function StoreQuickCheckA2uiAccordion(', fnStart);
+    assert.ok(fnStart >= 0 && fnEnd > fnStart);
+    const jsHelpers = accordionSrc
+      .slice(fnStart, fnEnd)
+      .replace('(value: number | null | undefined): number | null {', '(value) {')
+      .replace('(entry: unknown): boolean {', '(entry) {')
+      .replace('const rec = entry as Record<string, unknown>;', 'const rec = entry;')
+      .replace(
+        /\(\s*messages:\s*ReadonlyArray<A2uiAgentToRendererMessage>\s*\):\s*A2uiAgentToRendererMessage\[\]\s*\{/,
+        '(messages) {'
+      );
+    const { normalizeAwardedXp, stripUnverifiedXpMetrics } = new Function(
+      `${jsHelpers}; return { normalizeAwardedXp, stripUnverifiedXpMetrics };`
+    )() as {
+      normalizeAwardedXp: (v: number | null | undefined) => number | null;
+      stripUnverifiedXpMetrics: (msgs: unknown[]) => unknown[];
+    };
+
+    assert.equal(normalizeAwardedXp(null), null);
+    assert.equal(normalizeAwardedXp(0), null);
+    assert.equal(normalizeAwardedXp(-5), null);
+    assert.equal(normalizeAwardedXp(35), 35);
+
+    const serverSkipWithHardcodedXp = buildShoppingDecisionA2uiSurface({
+      checkId: 52,
+      candidate: { candidate_name: '차콜 니트', category: 'top', price: 89000 },
+      analysis: { verdict: 'skip', similarCount: 1, maxSimilarity: 85, similarItems: [], pairingOutfits: [] },
+      lang: 'ko',
+    });
+    const stripped = stripUnverifiedXpMetrics(serverSkipWithHardcodedXp);
+    const strippedJson = JSON.stringify(stripped);
+    assert.equal(strippedJson.includes('XP'), false);
+    assert.equal(strippedJson.includes('절약 보너스'), false);
+    assert.equal(strippedJson.includes('패스 보너스'), false);
+    assert.ok(strippedJson.includes('₩89,000'), 'Must keep non-XP metrics intact');
+
+    const modalSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/components/StoreQuickCheckModal.tsx'),
+      'utf8'
+    );
+    assert.match(modalSrc, /decisionRes\?\.xpAward\?\.awarded === true/);
+    assert.match(modalSrc, /awardedXp=\{awardedSkipXp\}/);
   });
 });
 

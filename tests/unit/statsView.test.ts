@@ -3,6 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
+  getCurrentDeviceMemberId,
+  setCurrentDeviceMemberId,
+} from '../../src/services/deviceOwner.ts';
+import {
   classifyGapWishlistSaveResponse,
   clearGapWishlistAccountState,
   createGapWishlistAttemptStore,
@@ -89,7 +93,7 @@ describe('StatsView gap wishlist save reliability', () => {
     );
     assert.equal(
       resolveGapQueueSyncOutcome({ isOnline: true, queuedCount: 0, flushed: 0 }, ['gap-1']),
-      'none'
+      'verify'
     );
     assert.equal(
       resolveGapQueueSyncOutcome({ isOnline: true, queuedCount: 1, flushed: 1 }, ['gap-1']),
@@ -267,7 +271,42 @@ describe('StatsView gap wishlist save reliability', () => {
     assert.match(src, /body: attempt\.payloadJson/);
     assert.match(src, /syncGapWishlistAccountScope\(accountScopeKey\)/);
     assert.match(src, /getGapWishlistAccountState\(accountScopeKey\)/);
-    clearGapWishlistAccountState();
+    assert.match(src, /runQueuedProbe\(\);/);
+    assert.match(src, /window\.addEventListener\('online', onOnline\);/);
+    assert.match(src, /window\.removeEventListener\('online', onOnline\);/);
+    assert.match(src, /getCurrentDeviceMemberId\(\) !== accountState\.memberId/);
+
+    // Member mismatch before a probe must send nothing.
+    const prevMember = getCurrentDeviceMemberId();
+    try {
+      setCurrentDeviceMemberId('member-a');
+      clearGapWishlistAccountState();
+      const memberState = syncGapWishlistAccountScope('member-a:wish_a');
+      getOrCreateGapWishlistAttempt({
+        store: memberState.attempts,
+        gapKey: 'gap-owned',
+        scopeKey: 'member-a:wish_a',
+        payloadJson: '{}',
+        createMutationId: () => 'mut_gap_owned',
+      });
+      memberState.queuedKeys = { 'gap-owned': true };
+      setCurrentDeviceMemberId('member-b');
+      let leakedCalls = 0;
+      const skipped = await probeQueuedGapWishlistKeys({
+        scopeKey: 'member-a:wish_a',
+        isOnline: () => true,
+        send: async () => {
+          leakedCalls += 1;
+          return { garment: { id: 7 } };
+        },
+      });
+      assert.deepEqual(skipped, []);
+      assert.equal(leakedCalls, 0);
+      assert.deepEqual(memberState.queuedKeys, { 'gap-owned': true });
+    } finally {
+      setCurrentDeviceMemberId(prevMember);
+      clearGapWishlistAccountState();
+    }
   });
 
   it('navigates to Studio after save only while the same sheet is open in the same account', () => {

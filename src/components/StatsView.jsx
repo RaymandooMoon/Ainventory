@@ -16,6 +16,7 @@ import {
   hasDemoOutfitOnlyWearLogs,
   hasUnresolvedWearCounts,
 } from '../services/demoCalendarStore.ts';
+import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import {
   classifyGapWishlistSaveResponse,
   getGapWishlistAccountState,
@@ -169,12 +170,13 @@ export default function StatsView({
   };
 
   useEffect(() => {
-    return subscribeOfflineSync((state) => {
+    const runQueuedProbe = () => {
       const accountState = getGapWishlistAccountState(accountScopeKey);
+      if (getCurrentDeviceMemberId() !== accountState.memberId) return;
       const queuedKeys = Object.keys(accountState.queuedKeys).filter(
         (k) => accountState.queuedKeys[k]
       );
-      if (resolveGapQueueSyncOutcome(state, queuedKeys) !== 'verify') return;
+      if (queuedKeys.length === 0 || isEffectivelyOffline()) return;
       const startEpoch = accountEpochRef.current;
       const startStateEpoch = accountState.epoch;
       void probeQueuedGapWishlistKeys({
@@ -209,7 +211,27 @@ export default function StatsView({
           }
         },
       });
+    };
+
+    runQueuedProbe();
+    const unsubscribe = subscribeOfflineSync((state) => {
+      const accountState = getGapWishlistAccountState(accountScopeKey);
+      const queuedKeys = Object.keys(accountState.queuedKeys).filter(
+        (k) => accountState.queuedKeys[k]
+      );
+      if (resolveGapQueueSyncOutcome(state, queuedKeys) !== 'verify') return;
+      runQueuedProbe();
     });
+    const onOnline = () => runQueuedProbe();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', onOnline);
+    }
+    return () => {
+      unsubscribe();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', onOnline);
+      }
+    };
   }, [accountScopeKey]);
 
   const closetOwner = activeCloset || closetGarments[0]?.closet_owner || 'sample';

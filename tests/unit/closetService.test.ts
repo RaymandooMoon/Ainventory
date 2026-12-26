@@ -537,8 +537,15 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
 
     assert.match(modalSrc, /import \{ getCurrentDeviceMemberId \} from '\.\.\/services\/deviceOwner\.ts';/);
     assert.match(modalSrc, /let nextSharedClosetSheetInstance = 0;/);
+    assert.match(modalSrc, /const overviewIssuedSeqByMember = new Map<string, number>\(\);/);
+    assert.match(modalSrc, /const overviewAppliedSeqByMember = new Map<string, number>\(\);/);
     assert.match(modalSrc, /const memberId = getCurrentDeviceMemberId\(\);/);
     assert.match(modalSrc, /const sheetInstance = sheetInstanceRef\.current;/);
+    assert.match(modalSrc, /if \(overviewSeq <= appliedSeq\) return false;/);
+    assert.match(
+      modalSrc,
+      /onOverviewUpdated\(overview, isCurrentSheet\(\) \? switchToClosetKey : undefined\);/
+    );
     assert.match(modalSrc, /key=\{`\$\{getCurrentDeviceMemberId\(\)\}:\$\{user\?\.id \?\? ''\}:/);
 
     for (const [startMarker, endMarker, expectsClose] of [
@@ -555,14 +562,15 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
       const block = modalSrc.slice(start, end);
       assert.match(block, /const req = beginRequest\(\);/, startMarker);
       assert.ok(
-        block.indexOf('if (!req.isSameMember()) return') < block.indexOf('onOverviewUpdated('),
+        block.indexOf('if (!req.isSameMember()) return') < block.indexOf('req.applyOverview('),
         `${startMarker} must ignore late replies after member change`
       );
       assert.ok(
-        block.indexOf('onOverviewUpdated(') < block.indexOf('if (!req.isCurrentSheet()) return'),
+        block.indexOf('req.applyOverview(') < block.indexOf('if (!req.isCurrentSheet()) return'),
         `${startMarker} must still update parent overview if only the sheet closed`
       );
       if (expectsClose) {
+        assert.match(block, /req\.applyOverview\(res, nextPersonal\);/);
         assert.ok(
           block.indexOf('if (!req.isCurrentSheet()) return;') < block.indexOf('onClose();'),
           `${startMarker} must not close a newer sheet`

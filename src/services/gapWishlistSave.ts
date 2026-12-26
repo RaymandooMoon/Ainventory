@@ -4,6 +4,7 @@ import {
   isOfflineQueuedGarmentResponse,
   isSavedGarmentResponse,
 } from './batchUploadRows.ts';
+import { getCurrentDeviceMemberId } from './deviceOwner.ts';
 
 export type GapWishlistSaveStatus = 'saved' | 'queued' | 'failed';
 
@@ -18,6 +19,7 @@ export interface GapWishlistAttempt {
 
 export interface GapWishlistAccountState {
   scopeKey: string;
+  memberId: string;
   epoch: number;
   attempts: Map<string, GapWishlistAttempt>;
   queuedKeys: Record<string, boolean>;
@@ -31,10 +33,12 @@ export function createGapWishlistAttemptStore(): Map<string, GapWishlistAttempt>
 
 function createGapWishlistAccountState(
   scopeKey: string,
-  epoch: number
+  epoch: number,
+  memberId: string = getCurrentDeviceMemberId()
 ): GapWishlistAccountState {
   return {
     scopeKey,
+    memberId,
     epoch,
     attempts: createGapWishlistAttemptStore(),
     queuedKeys: {},
@@ -48,22 +52,35 @@ let currentAccountState: GapWishlistAccountState = createGapWishlistAccountState
 /**
  * Returns the active in-memory state for the given account scope without clearing it.
  */
-export function getGapWishlistAccountState(scopeKey: string): GapWishlistAccountState {
-  if (currentAccountState.scopeKey === scopeKey) {
+export function getGapWishlistAccountState(
+  scopeKey: string,
+  memberId: string = getCurrentDeviceMemberId()
+): GapWishlistAccountState {
+  if (
+    currentAccountState.scopeKey === scopeKey &&
+    currentAccountState.memberId === memberId
+  ) {
     return currentAccountState;
   }
-  return createGapWishlistAccountState(scopeKey, -1);
+  return createGapWishlistAccountState(scopeKey, -1, memberId);
 }
 
 /**
  * Keeps attempts, queued keys, and saved keys in memory across Stats tab remounts
  * for the same account, and clears them immediately when the account changes.
  */
-export function syncGapWishlistAccountScope(scopeKey: string): GapWishlistAccountState {
-  if (currentAccountState.scopeKey !== scopeKey) {
+export function syncGapWishlistAccountScope(
+  scopeKey: string,
+  memberId: string = getCurrentDeviceMemberId()
+): GapWishlistAccountState {
+  if (
+    currentAccountState.scopeKey !== scopeKey ||
+    currentAccountState.memberId !== memberId
+  ) {
     currentAccountState = createGapWishlistAccountState(
       scopeKey,
-      currentAccountState.epoch + 1
+      currentAccountState.epoch + 1,
+      memberId
     );
   }
   return currentAccountState;
@@ -130,17 +147,14 @@ export function resolveGapQueueSyncOutcome(
   queuedKeys: readonly string[]
 ): GapQueueSyncOutcome {
   if (!state || !state.isOnline || queuedKeys.length === 0) return 'none';
-  const flushed = Number(state.flushed) || 0;
-  const deadLettered = Number(state.deadLettered) || 0;
-  if (flushed <= 0 && deadLettered <= 0) return 'none';
   if (Number(state.queuedCount) > 0) return 'pending';
   return 'verify';
 }
 
 /**
  * Probes each waiting gap wishlist key with its saved idempotency key and payload.
- * Runs only while online, never probes the same key concurrently, and stops cleanly
- * if the account scope changes mid-loop.
+ * Runs only while online, never probes the same key concurrently, checks the active
+ * device member before every probe, and stops cleanly if the account changes mid-loop.
  */
 export async function probeQueuedGapWishlistKeys(input: {
   scopeKey: string;
@@ -155,13 +169,25 @@ export async function probeQueuedGapWishlistKeys(input: {
   }) => void;
 }): Promise<Array<{ key: string; outcome: GapWishlistSaveStatus }>> {
   const { scopeKey, isOnline, send, onUpdate } = input;
-  if (currentAccountState.scopeKey !== scopeKey) return [];
+  const activeMemberId = getCurrentDeviceMemberId();
+  if (
+    currentAccountState.scopeKey !== scopeKey ||
+    currentAccountState.memberId !== activeMemberId
+  ) {
+    return [];
+  }
   const state = currentAccountState;
   const keys = Object.keys(state.queuedKeys).filter((k) => state.queuedKeys[k]);
   const results: Array<{ key: string; outcome: GapWishlistSaveStatus }> = [];
 
   for (const key of keys) {
-    if (!isOnline() || currentAccountState !== state) break;
+    if (
+      !isOnline() ||
+      currentAccountState !== state ||
+      getCurrentDeviceMemberId() !== state.memberId
+    ) {
+      break;
+    }
     if (!state.queuedKeys[key] || state.savedKeys[key] || state.probingKeys.has(key)) {
       continue;
     }
@@ -171,7 +197,12 @@ export async function probeQueuedGapWishlistKeys(input: {
     state.probingKeys.add(key);
     try {
       const res = await send(attempt);
-      if (currentAccountState !== state) break;
+      if (
+        currentAccountState !== state ||
+        getCurrentDeviceMemberId() !== state.memberId
+      ) {
+        break;
+      }
       const outcome = classifyGapWishlistSaveResponse(res);
       if (outcome === 'saved') {
         state.attempts.delete(key);
@@ -195,7 +226,12 @@ export async function probeQueuedGapWishlistKeys(input: {
         queuedKeys: { ...state.queuedKeys },
       });
     } catch (err) {
-      if (currentAccountState !== state) break;
+      if (
+        currentAccountState !== state ||
+        getCurrentDeviceMemberId() !== state.memberId
+      ) {
+        break;
+      }
       if (isDefiniteClientRefusal(err)) {
         state.attempts.delete(key);
       } else {

@@ -390,8 +390,47 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       assert.ok(widgetSrc.includes('기타'));
       assert.ok(widgetSrc.includes('불편하거나 어색한 점을 편하게 적어 주세요.'));
       assert.ok(widgetSrc.includes("Tell us what felt off or what you'd like improved."));
-      assert.ok(widgetSrc.includes('현재 화면과 기기 정보가 함께 전달돼요.'));
-      assert.ok(widgetSrc.includes('Current screen and device info are included automatically.'));
+      assert.ok(
+        widgetSrc.includes(
+          '계정 이메일·이름, 현재 경로, 화면 캡처, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 함께 전달돼요.'
+        )
+      );
+      assert.ok(
+        widgetSrc.includes(
+          'Your account email and name, current route, screen capture, viewport, device info, app version, and up to 20 recent error lines are sent.'
+        )
+      );
+      assert.ok(
+        widgetSrc.includes(
+          '계정 이메일·이름, 현재 경로, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 전달돼요. 화면 캡처는 위 스위치를 켤 때만 담겨요.'
+        )
+      );
+      assert.ok(
+        widgetSrc.includes(
+          'Your account email and name, current route, viewport, device info, app version, and up to 20 recent error lines are sent. Screen capture is added only when the switch above is on.'
+        )
+      );
+      assert.ok(
+        widgetSrc.includes(
+          '로그인하지 않은 상태라 이메일과 이름은 보내지 않아요. 현재 경로, 화면 캡처, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 함께 전달돼요.'
+        )
+      );
+      assert.ok(
+        widgetSrc.includes(
+          'Without signing in, your email and name are not sent. Current route, screen capture, viewport, device info, app version, and up to 20 recent error lines are sent.'
+        )
+      );
+      assert.ok(
+        widgetSrc.includes(
+          '로그인하지 않은 상태라 이메일과 이름은 보내지 않아요. 현재 경로, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 전달돼요. 화면 캡처는 위 스위치를 켤 때만 담겨요.'
+        )
+      );
+      assert.ok(
+        widgetSrc.includes(
+          'Without signing in, your email and name are not sent. Current route, viewport, device info, app version, and up to 20 recent error lines are sent. Screen capture is added only when the switch above is on.'
+        )
+      );
+      assert.ok(widgetSrc.includes('accountKey !== SIGNED_OUT_ACCOUNT_KEY'));
       assert.ok(widgetSrc.includes('의견을 잘 받았어요. 꼼꼼히 확인해 볼게요.'));
       assert.ok(widgetSrc.includes("Got it. We'll take a close look."));
 

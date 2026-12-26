@@ -419,6 +419,7 @@ export default function StoreQuickCheckModal({
     type: 'skip' | 'bought';
     message: string;
   } | null>(null);
+  const [awardedSkipXp, setAwardedSkipXp] = useState<number | null>(null);
 
   const [historyItems, setHistoryItems] = useState<ShoppingHistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState<boolean>(false);
@@ -484,6 +485,7 @@ export default function StoreQuickCheckModal({
     setErrorText('');
     setAdjustOpen(false);
     setDecisionStatus(null);
+    setAwardedSkipXp(null);
     setAnalyzing(false);
     setSelectedCategory(null);
     setSubcategory('');
@@ -523,6 +525,7 @@ export default function StoreQuickCheckModal({
       setResult(res);
       setSelectedPairingIdx(0);
       setDecisionStatus(null);
+      setAwardedSkipXp(null);
       setAdjustOpen(false);
       triggerHaptic('medium');
     },
@@ -538,6 +541,7 @@ export default function StoreQuickCheckModal({
     setErrorText('');
     setResult(null);
     setDecisionStatus(null);
+    setAwardedSkipXp(null);
     setViewTab('check');
     setAnalyzing(true);
     setAnalyzeStatusText(tx(lang, '사진을 정리하고 있어요...', 'Preparing your photo...'));
@@ -716,16 +720,26 @@ export default function StoreQuickCheckModal({
     if (decisionBusy) return false;
     setDecisionBusy('skip');
     try {
+      let nextAwardedXp: number | null = null;
       if (result?.checkId && isMemberAccount) {
-        await apiFetch('/shopping/decision', {
+        const decisionRes = (await apiFetch('/shopping/decision', {
           method: 'POST',
           body: JSON.stringify({
             checkId: result.checkId,
             decision: 'skip',
           }),
-        });
+        })) as { xpAward?: { awarded?: boolean; xpDelta?: number } | null } | null;
+        const xpDelta = Number(decisionRes?.xpAward?.xpDelta);
+        if (
+          decisionRes?.xpAward?.awarded === true &&
+          Number.isFinite(xpDelta) &&
+          xpDelta > 0
+        ) {
+          nextAwardedXp = Math.round(xpDelta);
+        }
       }
       if (!mountedRef.current) return false;
+      setAwardedSkipXp((prev) => nextAwardedXp ?? prev);
       triggerHaptic('medium');
       trackProductEvent('store_check_completed', {
         decision: 'skip',
@@ -1179,6 +1193,7 @@ export default function StoreQuickCheckModal({
                       : []
                   }
                   decisionPassed={decisionStatus?.type === 'skip'}
+                  awardedXp={awardedSkipXp}
                   garments={garments}
                   lang={lang === 'en' ? 'en' : 'ko'}
                   busy={decisionBusy !== null}

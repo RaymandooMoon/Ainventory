@@ -1175,13 +1175,21 @@ export default function CbtFloatingCloudWidget({
                     aria-hidden="true"
                   />
                   <span>
-                    {includeScreenshot
-                      ? isEn
-                        ? 'Current screen and device info are included automatically.'
-                        : '현재 화면과 기기 정보가 함께 전달돼요.'
-                      : isEn
-                        ? 'Route and device info are included; turn on the switch above to add a screen capture.'
-                        : '현재 경로와 기기 정보가 전달돼요. 화면 캡처는 위 스위치를 켤 때만 담겨요.'}
+                    {accountKey !== SIGNED_OUT_ACCOUNT_KEY
+                      ? includeScreenshot
+                        ? isEn
+                          ? 'Your account email and name, current route, screen capture, viewport, device info, app version, and up to 20 recent error lines are sent.'
+                          : '계정 이메일·이름, 현재 경로, 화면 캡처, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 함께 전달돼요.'
+                        : isEn
+                          ? 'Your account email and name, current route, viewport, device info, app version, and up to 20 recent error lines are sent. Screen capture is added only when the switch above is on.'
+                          : '계정 이메일·이름, 현재 경로, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 전달돼요. 화면 캡처는 위 스위치를 켤 때만 담겨요.'
+                      : includeScreenshot
+                        ? isEn
+                          ? 'Without signing in, your email and name are not sent. Current route, screen capture, viewport, device info, app version, and up to 20 recent error lines are sent.'
+                          : '로그인하지 않은 상태라 이메일과 이름은 보내지 않아요. 현재 경로, 화면 캡처, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 함께 전달돼요.'
+                        : isEn
+                          ? 'Without signing in, your email and name are not sent. Current route, viewport, device info, app version, and up to 20 recent error lines are sent. Screen capture is added only when the switch above is on.'
+                          : '로그인하지 않은 상태라 이메일과 이름은 보내지 않아요. 현재 경로, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 전달돼요. 화면 캡처는 위 스위치를 켤 때만 담겨요.'}
                   </span>
                 </div>
 
