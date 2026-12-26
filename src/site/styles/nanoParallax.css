@@ -590,6 +590,7 @@ html[data-site-theme='light'] .nbp-readout-title {
 /* Architecture Privacy Card Mode Bar (2D Wipe vs. 3D Layer View) */
 .hud-privacy-mode-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -604,7 +605,9 @@ html[data-site-theme='light'] .nbp-readout-title {
 
 .hud-privacy-mode-tabs {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  max-width: 100%;
   gap: 2px;
   padding: 2px;
   border-radius: var(--r-sm);
@@ -625,6 +628,7 @@ html[data-site-theme='light'] .nbp-readout-title {
   font-family: inherit;
   font-size: 0.64rem;
   font-weight: 620;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background-color 0.16s var(--site-ease),

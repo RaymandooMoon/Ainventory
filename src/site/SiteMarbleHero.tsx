@@ -17,6 +17,7 @@ import {
   type MarbleInputDiagnostics,
   type MarbleStrikeController,
 } from '../components/auth/useMarbleBackdropStage.ts';
+import type { LogoWaveLink } from '../components/auth/logoWaveLink.ts';
 import {
   AinvtryStageDirector,
   DomDockColliderSync,
@@ -89,6 +90,8 @@ export interface SiteMarbleHeroProps {
   readonly onGyroRequesterReady?: (
     requester: (() => Promise<MarbleGyroStatus>) | null
   ) => void;
+  /** Carries the waves of this scene to the moving logo in the headline, and its touches back. */
+  readonly waveLink?: LogoWaveLink;
 }
 
 interface LightingTargets {
@@ -249,6 +252,7 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
   onGyroRequesterReady,
   onFallbackChange,
   onFirstFrame,
+  waveLink,
 }: SiteMarbleHeroProps) {
   const isDark = theme === 'dark';
   const mood: MoodMode = motionVariant;
@@ -738,7 +742,7 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
     pushPaddingPx: 4,
     maxPushRadiusMultiple: 2.4,
     wheelImpulseScale: 0.45,
-    ignorePointerDownSelector: 'button, a, input, textarea, select',
+    ignorePointerDownSelector: 'button, a, input, textarea, select, .l3d.is-live',
     ignoreHoverOverSelector: 'button, a, input',
     manualTargetSelector: SITE_MARBLE_TARGET_SELECTOR,
     isEventExcluded: isMarbleExcludedElement,
@@ -751,6 +755,8 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
     marbleControlMode,
     deferBootUntilPaint: false,
     onFirstFrame,
+    waveLink,
+    onWave: (u, v, strength) => waveLink?.onWave?.(u, v, strength),
     onOverlayRender: handleOverlayRender,
     onOverlayResize: handleOverlayResize,
     onOverlayDispose: handleOverlayDispose,

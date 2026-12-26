@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from 'lucide-react';
 import type { ActiveStageId, StageInteractionState } from '../three/ainvtryStageDirector.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
@@ -29,6 +29,7 @@ export interface SiteStageHudProps {
   readonly onSelectPrivacyShield: (id: SitePrivacyShield['id']) => void;
   readonly onUpdateInteraction: (patch: Partial<StageInteractionState>) => void;
   readonly onOpenLiveStudio?: () => void;
+  readonly motionBanner?: ReactNode;
 }
 
 interface SubtabOption<T extends string> {
@@ -118,6 +119,7 @@ function SiteStageHudPanel({
   onSelectPrivacyShield,
   onUpdateInteraction,
   onOpenLiveStudio,
+  motionBanner,
 }: SiteStageHudProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const subtabsRef = useRef<HTMLDivElement | null>(null);
@@ -517,6 +519,7 @@ function SiteStageHudPanel({
         role="tabpanel"
         aria-labelledby={`${stageHeader.prefix}-${stageHeader.current}`}
       >
+        {motionBanner}
         {activeStage === 'architecture' && (
           <ArchitectureStageHud
             copy={copy}

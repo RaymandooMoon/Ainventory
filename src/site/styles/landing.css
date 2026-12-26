@@ -51,6 +51,77 @@
   white-space: nowrap;
 }
 
+/* The big moving logo of the first screen: a line of its own, under the English title and above the Korean one.
+   On a low screen it gives way, so that the badge stays clear of the marble; --site-hero-logo-rest is the height
+   that everything else takes. Keep HERO_LOGO_SIZES in SiteHeroLogo.tsx in step with the largest width. */
+.site-landing-title[data-logo] {
+  --site-hero-logo-rest: 638px;
+  --site-hero-logo-width: clamp(
+    130px,
+    (100svh - var(--site-hero-logo-rest)) * 2.84,
+    min(70vw, 480px)
+  );
+}
+
+.site-hero-logo-line {
+  display: flex;
+  justify-content: center;
+}
+
+.site-landing-title[data-logo='below'] .site-hero-logo-line {
+  margin-top: 0.5em;
+}
+
+.site-landing-title[data-logo='above'] .site-hero-logo-line {
+  margin-bottom: 0.5em;
+}
+
+.site-landing-title .site-hero-logo {
+  flex: none;
+  width: var(--site-hero-logo-width);
+  pointer-events: auto;
+}
+
+/* The picture of the other ground, until it has arrived. */
+.site-hero-logo .l3d-still[data-waiting] {
+  visibility: hidden;
+}
+
+.site-landing .site-landing-title[data-logo='below'] + .site-hero-subtitle {
+  margin-top: 28px;
+}
+
+@media (width >= 1024px) and (height < 820px) {
+  .site-landing-title[data-logo] {
+    --site-hero-logo-rest: 580px;
+    font-size: 40px;
+  }
+
+  .site-landing .site-hero-eyebrow:has(+ .site-landing-title[data-logo]) {
+    display: none;
+  }
+
+  .site-landing .site-landing-title[data-logo] + .site-hero-subtitle {
+    margin-top: 14px;
+  }
+}
+
+@media (width < 1024px) {
+  .site-landing-title[data-logo] {
+    --site-hero-logo-rest: 553px;
+  }
+}
+
+@media (width < 1024px) and (height < 620px) {
+  .site-landing-title[data-logo] {
+    --site-hero-logo-rest: 526px;
+  }
+
+  .site-landing .site-hero-eyebrow:has(+ .site-landing-title[data-logo]) {
+    display: none;
+  }
+}
+
 .site-landing .site-landing-title + .site-hero-subtitle {
   margin-top: 20px;
 }
