@@ -26,7 +26,7 @@ export const HQ_REALTIME_EVENT_TYPES = Object.freeze([
   'approval.created',
   'approval.decided',
   'usage.updated',
-  // /dev office (office-platform tenants), room id `office_<tenantId>`; see server/officeRealtimeBridge.js
+  // /dev office (office-platform tenants), rooms `officeview2_<tenantId>` and `officeprivate_<tenantId>`; see server/officeRealtimeBridge.js
   'office.event',
   'office.approval',
   'office.command',

@@ -36,6 +36,7 @@ export const COMMAND_PAYLOAD_KEYS = Object.freeze([
   'workerOnlineAtDispatch',
   'workerHostLabel',
   'roomId',
+  'isPrivate',
 ]);
 
 export function buildCommandPayload(cmd) {
