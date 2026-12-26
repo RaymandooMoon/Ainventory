@@ -214,7 +214,10 @@ export function registerGarmentItemRoutes(router, deps) {
               : nextCategory !== fresh.category
                 ? DEFAULT_SUB_MAP[nextCategory] || fresh.subcategory
                 : fresh.subcategory;
-          if (subcategoryLocked && nextSubcategory !== fresh.subcategory) {
+          if (
+            subcategoryLocked &&
+            (nextSubcategory !== fresh.subcategory || nextCategory !== fresh.category)
+          ) {
             // Derived subcategory change must keep the locked value when valid, else refuse.
             if (isValidCategorySubcategoryPair(nextCategory, fresh.subcategory)) {
               nextSubcategory = fresh.subcategory;

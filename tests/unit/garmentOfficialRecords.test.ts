@@ -404,6 +404,21 @@ describe('STEP 2 (2): grounding URL, domain, and tag identifier verification bef
     }) as Record<string, any>;
     assert.equal(urlLookupDifferentPage.confirmed, false);
 
+    const urlLookupLabelledCode = (code: string) =>
+      verifyOfficialCandidateMatch({
+        parsed: { official_name: 'Relaxed Oxford Shirt', product_code: code, confidence: 'high' },
+        sources: [{ uri: 'https://shop.example.org/products/99', title: 'shop' }],
+        lookupMode: 'url',
+        requestedUrl: 'https://shop.example.org/products/99',
+        pageData: {
+          readable: true,
+          title: 'Relaxed Oxford Shirt',
+          mainProductText: 'Relaxed Oxford Shirt SKU: RX-90001 in white',
+        },
+      }) as Record<string, any>;
+    assert.equal(urlLookupLabelledCode('RX-90001').confirmed, true);
+    assert.equal(urlLookupLabelledCode('RX-90002').confirmed, false);
+
     const unconfirmedCheck = { confirmed: false, color_mismatch: true, primary_url: '' };
     const merged = buildTagCandidateRawPayload(
       {

@@ -307,5 +307,16 @@ describe('GE4 PATCH enforcement with per-field locked_fields_json', () => {
     };
     assert.equal(invalidJson.code, 'OFFICIAL_LOCKED_FIELD');
     assert.deepEqual(invalidJson.lockedFields, ['subcategory']);
+
+    // Sending the locked subcategory along does not make the pair valid.
+    const echoedPatch = await fetch(`${baseUrl}/garments/${coatId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${userToken}`,
+      },
+      body: JSON.stringify({ category: 'bottom', subcategory: 'coat' }),
+    });
+    assert.equal(echoedPatch.status, 403);
   });
 });

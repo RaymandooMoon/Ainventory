@@ -513,12 +513,11 @@ export function verifyOfficialCandidateMatch({
       (codeEligible && pageIds.has(candCode)) ||
         (barcodeEligible && pageIds.has(candBarcode))
     );
+    // Any code the page itself states counts, from its product data or beside a code label.
     const codeConflicts = Boolean(
-      (codeEligible && jsonLdIds.size > 0 && !jsonLdIds.has(candCode) && !labeledIds.has(candCode)) ||
-        (barcodeEligible &&
-          jsonLdIds.size > 0 &&
-          !jsonLdIds.has(candBarcode) &&
-          !labeledIds.has(candBarcode))
+      pageIds.size > 0 &&
+        ((codeEligible && !pageIds.has(candCode)) ||
+          (barcodeEligible && !pageIds.has(candBarcode) && !codeAgrees))
     );
     const candName = String(parsed?.official_name || parsed?.name || '').trim();
     const pageTitle = String(pageData?.title || '').trim();
