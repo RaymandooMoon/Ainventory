@@ -1422,6 +1422,7 @@ export async function initDb() {
     "ALTER TABLE garments ADD COLUMN ownership_proof_method TEXT NOT NULL DEFAULT 'none'",
     'ALTER TABLE garments ADD COLUMN receipt_image_url TEXT DEFAULT NULL',
     'ALTER TABLE shopping_checks ADD COLUMN picture_released INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE shopping_checks ADD COLUMN was_bought INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE garments ADD COLUMN receipt_verified_at TEXT DEFAULT NULL',
     "ALTER TABLE garments ADD COLUMN receipt_meta_json TEXT DEFAULT '{}'",
     "ALTER TABLE garments ADD COLUMN authenticity_status TEXT NOT NULL DEFAULT 'unverified'",

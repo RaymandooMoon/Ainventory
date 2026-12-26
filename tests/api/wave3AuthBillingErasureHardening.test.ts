@@ -1,5 +1,6 @@
 // UPM-AUTH-01 UPM-AUTH-02 UPM-AUTH-03 UPM-CLOSET-05 UPM-ACCT-01 UPM-ACCT-04 — Wave 3 API TDD regression tests: B1/B3/B4 billing, A1 OTP concurrency, A2 resend masking, A3 login/CBT, Media/Telemetry/Laundry, PIPA erasure, Google race
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -201,6 +202,71 @@ describe('API: Wave 3 Hardening (Billing B1-B4, Auth A1-A3, Signed URL, Telemetr
       body: JSON.stringify({ orderId: order2, paymentKey: `shared_pay_${order1}` }),
     });
     assert.equal(reuseConfirm.status, 400);
+  });
+
+  it('verifies PortOne webhook route HMAC over raw request bytes with spacing, rejects changed bytes, and fails closed without raw body', async () => {
+    const prevSecret = process.env.PORTONE_WEBHOOK_SECRET;
+    const secret = 'whsec_route_raw_test_secret';
+    const sign = (body: string) => crypto.createHmac('sha256', secret).update(body, 'utf8').digest('hex');
+    process.env.PORTONE_WEBHOOK_SECRET = secret;
+    try {
+      const rawWithSpaces = '  {\n  "type" :  "Transaction.Logged" ,\n  "eventId" : "evt_raw_spaces_01"\n}  ';
+      const okRes = await fetch(`${baseUrl}/api/billing/webhook/portone`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'webhook-signature': sign(rawWithSpaces),
+        },
+        body: rawWithSpaces,
+      });
+      assert.equal(okRes.status, 200);
+
+      const rawReserializedTest = '  {  "type" : "Transaction.Logged", "eventId" : "evt_raw_reserialized_01"  }  ';
+      const reserializedRes = await fetch(`${baseUrl}/api/billing/webhook/portone`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'webhook-signature': sign(JSON.stringify(JSON.parse(rawReserializedTest))),
+        },
+        body: rawReserializedTest,
+      });
+      assert.equal(reserializedRes.status, 401);
+
+      const rawOriginal = '  {\n  "type" :  "Transaction.Logged" ,\n  "eventId" : "evt_raw_tampered_01"\n}  ';
+      const rawChanged = rawOriginal.replace('01', '02');
+      const changedRes = await fetch(`${baseUrl}/api/billing/webhook/portone`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'webhook-signature': sign(rawOriginal),
+        },
+        body: rawChanged,
+      });
+      assert.equal(changedRes.status, 401);
+
+      // Non-JSON content type skips express.json verify so req.rawBody is missing.
+      const missingRawRes = await fetch(`${baseUrl}/api/billing/webhook/portone`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'text/plain',
+          'webhook-signature': sign('{}'),
+        },
+        body: '{}',
+      });
+      assert.equal(missingRawRes.status, 401);
+
+      const emptyBodyRes = await fetch(`${baseUrl}/api/billing/webhook/portone`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'webhook-signature': sign(''),
+        },
+      });
+      assert.equal(emptyBodyRes.status, 401);
+    } finally {
+      if (prevSecret === undefined) delete process.env.PORTONE_WEBHOOK_SECRET;
+      else process.env.PORTONE_WEBHOOK_SECRET = prevSecret;
+    }
   });
 
   it('bounds parallel OTP attempts atomically (A1) and masks email on username resend (A2)', async () => {
