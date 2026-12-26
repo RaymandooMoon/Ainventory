@@ -35,13 +35,17 @@ export async function setHqAgentStatus(db, agent, input, now = new Date()) {
   if (!HQ_AGENT_STATUSES.includes(status)) throw new HqError('HQ_STATUS_INVALID', 400);
   const note = cleanText(input?.note, HQ_AGENT_STATUS_NOTE_MAX);
   const result = cleanText(input?.result, HQ_AGENT_STATUS_RESULT_MAX);
-  const updatedAt = now.toISOString();
   await ensureHqSchema(db);
+  let updatedAt = now.toISOString();
   await db.transaction(async (tx) => {
     // Lock the agent row on Postgres so parallel calls cannot both see no open run.
-    if (tx.dialect === 'postgres') {
-      await tx.prepare('SELECT id FROM hq_agents WHERE id = ? AND workspace_id = ? FOR UPDATE').get(agent.agentId, agent.workspaceId);
-    }
+    // No row means that the account was deleted after the token check: write nothing.
+    const lock = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
+    const known = await tx.prepare(`SELECT id FROM hq_agents WHERE id = ? AND workspace_id = ?${lock}`).get(agent.agentId, agent.workspaceId);
+    if (!known) throw new HqError('HQ_AGENT_NOT_FOUND', 404);
+    // Calls can get the lock in another order than they arrived: time never goes back for one agent.
+    const last = await tx.prepare('SELECT updated_at FROM hq_agent_status WHERE agent_id = ? AND workspace_id = ?').get(agent.agentId, agent.workspaceId);
+    if (last && String(last.updated_at) > updatedAt) updatedAt = String(last.updated_at);
     const statusRes = await tx
       .prepare(
         `INSERT INTO hq_agent_status (agent_id, workspace_id, status, note, updated_at)

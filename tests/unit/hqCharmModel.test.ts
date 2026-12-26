@@ -272,8 +272,8 @@ describe('charmWorkTime and charmWorkLines', () => {
 
   it('formats open runs without an end time in Asia/Seoul for both languages', () => {
     const entry = workEntry({ endedAt: null, endStatus: null, result: null });
-    assert.equal(charmWorkTime(entry, 'ko', 'Asia/Seoul'), '12월 26일 09:10 ~ 진행 중');
-    assert.equal(charmWorkTime(entry, 'en', 'Asia/Seoul'), 'Dec 26, 09:10, in progress');
+    assert.equal(charmWorkTime(entry, 'ko', 'Asia/Seoul'), '12월 26일 09:10 ~ 끝 보고 전');
+    assert.equal(charmWorkTime(entry, 'en', 'Asia/Seoul'), 'Dec 26, 09:10, no end reported yet');
   });
 
   it('includes the end date when a run ends on another day in Asia/Seoul', () => {

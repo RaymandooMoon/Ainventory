@@ -1,6 +1,7 @@
 // [UPM-HQ-02] office_set_status: an AI tells the office what it is doing (decision D9)
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { setHqAgentStatus } from '../../server/hq/hqAgentStatus.js';
 import { purgeExpiredHqData } from '../../server/hq/hqRetention.js';
 import { hqClient, mcpClient, startHqServer, toolCall } from './hqTestHarness.ts';
 import type { Json } from './hqTestHarness.ts';
@@ -302,6 +303,25 @@ test('[UPM-HQ-02] work log is exported, deleted with the account, and kept 90 da
     assert.equal((await call('DELETE', '/account')).status, 200);
     const afterDelete = await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_agent_work_log WHERE workspace_id = ?').get(wsId);
     assert.equal(Number(afterDelete.n), 0);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-02] a late report after the account is gone writes nothing, and time never goes back', async () => {
+  const hq = await startHqServer();
+  try {
+    const { wsId, agent } = await setupAgent(hq.base);
+    const who = { agentId: agent.id, workspaceId: wsId };
+    await setHqAgentStatus(hq.db, who, { status: 'working', note: 'A' }, new Date('2026-12-01T10:00:05.000Z'));
+    await setHqAgentStatus(hq.db, who, { status: 'working', note: 'B' }, new Date('2026-12-01T10:00:01.000Z'));
+    const rows = (await hq.db.prepare('SELECT note, started_at, ended_at FROM hq_agent_work_log WHERE agent_id = ? ORDER BY note').all(agent.id)) as Json[];
+    assert.equal(rows[0].ended_at, '2026-12-01T10:00:05.000Z');
+    assert.equal(rows[1].started_at, '2026-12-01T10:00:05.000Z');
+    for (const table of ['hq_agent_work_log', 'hq_agent_status', 'hq_agents']) await hq.db.prepare(`DELETE FROM ${table} WHERE workspace_id = ?`).run(wsId);
+    await assert.rejects(setHqAgentStatus(hq.db, who, { status: 'working', note: 'C' }), (e: Error & { code?: string }) => e.code === 'HQ_AGENT_NOT_FOUND');
+    const left = (await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_agent_work_log WHERE workspace_id = ?').get(wsId)) as Json;
+    assert.equal(Number(left.n), 0);
   } finally {
     await hq.close();
   }
