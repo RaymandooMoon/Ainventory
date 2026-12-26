@@ -1284,12 +1284,21 @@ export async function initDb() {
       worn_date TEXT NOT NULL,
       outfit_id INTEGER DEFAULT NULL,
       item_ids TEXT NOT NULL,
-      counted_item_ids TEXT DEFAULT NULL,
-      counted_outfit_id INTEGER DEFAULT NULL,
+      counted_wears TEXT DEFAULT NULL,
       weather_summary TEXT DEFAULT '',
       temp_c INTEGER DEFAULT NULL,
       note TEXT DEFAULT '',
       status TEXT NOT NULL DEFAULT 'worn',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS wear_credits (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      closet_owner TEXT NOT NULL,
+      target_kind TEXT NOT NULL,
+      target_id INTEGER NOT NULL,
+      worn_date TEXT NOT NULL,
+      credit_count INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -1434,8 +1443,7 @@ export async function initDb() {
     "ALTER TABLE garments ADD COLUMN inventory_grade TEXT NOT NULL DEFAULT 'normal'",
     "ALTER TABLE garments ADD COLUMN custom_rune_note TEXT DEFAULT ''",
     "ALTER TABLE wear_logs ADD COLUMN status TEXT NOT NULL DEFAULT 'worn'",
-    'ALTER TABLE wear_logs ADD COLUMN counted_item_ids TEXT DEFAULT NULL',
-    'ALTER TABLE wear_logs ADD COLUMN counted_outfit_id INTEGER DEFAULT NULL',
+    'ALTER TABLE wear_logs ADD COLUMN counted_wears TEXT DEFAULT NULL',
     'ALTER TABLE newsletter_subscribers ADD COLUMN verified_at TEXT DEFAULT NULL',
     'ALTER TABLE newsletter_subscribers ADD COLUMN verification_code_hash TEXT DEFAULT NULL',
     'ALTER TABLE newsletter_subscribers ADD COLUMN verification_token_hash TEXT DEFAULT NULL',
@@ -1457,6 +1465,8 @@ export async function initDb() {
     'CREATE INDEX IF NOT EXISTS idx_garments_closet_owner ON garments (closet_owner)',
     'CREATE INDEX IF NOT EXISTS idx_outfits_closet_owner ON outfits (closet_owner)',
     'CREATE INDEX IF NOT EXISTS idx_wear_logs_closet_date ON wear_logs (closet_owner, worn_date)',
+    'CREATE INDEX IF NOT EXISTS idx_wear_credits_target ON wear_credits (target_kind, target_id)',
+    'CREATE INDEX IF NOT EXISTS idx_wear_credits_closet ON wear_credits (closet_owner)',
     'CREATE INDEX IF NOT EXISTS idx_shopping_checks_closet_decision ON shopping_checks (closet_owner, decision)',
     'CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions (user_id)',
     'CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions (expires_at)',
@@ -1782,6 +1792,7 @@ export async function seedIfEmpty(forceReset = false) {
       await db.exec(`
         DELETE FROM shopping_checks WHERE closet_owner IN ('husband', 'wife', 'sample');
         DELETE FROM wear_logs WHERE closet_owner IN ('husband', 'wife', 'sample');
+        DELETE FROM wear_credits WHERE closet_owner IN ('husband', 'wife', 'sample');
         DELETE FROM outfits WHERE closet_owner IN ('husband', 'wife', 'sample');
         DELETE FROM packing_lists WHERE closet_owner IN ('husband', 'wife', 'sample');
         DELETE FROM garments WHERE closet_owner IN ('husband', 'wife', 'sample');

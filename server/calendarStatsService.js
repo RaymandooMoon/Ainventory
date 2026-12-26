@@ -66,13 +66,108 @@ export function reconcileLastWornDate({
 }
 
 function hasCountedSnapshot(row) {
-  return Boolean(row && row.counted_item_ids !== null && row.counted_item_ids !== undefined);
+  return Boolean(row && row.counted_wears !== null && row.counted_wears !== undefined);
 }
 
 function parsePositiveOutfitId(raw) {
   if (raw === null || raw === undefined || raw === '') return null;
   const n = Number(raw);
   return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+function normalizeIsoDate(raw) {
+  if (raw === null || raw === undefined) return '';
+  const dt = String(raw).trim().slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(dt) ? dt : '';
+}
+
+/**
+ * Parses `wear_logs.counted_wears` JSON entries (`{"g": id, "d": "YYYY-MM-DD"}`
+ * or `{"o": id, "d": "YYYY-MM-DD"}`).
+ *
+ * @param {any} raw
+ * @returns {Array<{ kind: 'g' | 'o', id: number, date: string }>}
+ */
+export function parseCountedWears(raw) {
+  let list = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    try {
+      list = JSON.parse(trimmed);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  /** @type {Array<{ kind: 'g' | 'o', id: number, date: string }>} */
+  const out = [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue;
+    const date = normalizeIsoDate(entry.d);
+    if (!date) continue;
+    const gId = Number(entry.g);
+    if (Number.isSafeInteger(gId) && gId > 0) {
+      out.push({ kind: 'g', id: gId, date });
+      continue;
+    }
+    const oId = Number(entry.o);
+    if (Number.isSafeInteger(oId) && oId > 0) {
+      out.push({ kind: 'o', id: oId, date });
+    }
+  }
+  return out;
+}
+
+function sortCredits(credits) {
+  return [...credits].sort((a, b) => {
+    if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
+    if (a.id !== b.id) return a.id - b.id;
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    return 0;
+  });
+}
+
+function serializeCountedWears(credits) {
+  return JSON.stringify(
+    sortCredits(credits).map((c) => (c.kind === 'g' ? { g: c.id, d: c.date } : { o: c.id, d: c.date }))
+  );
+}
+
+function maxCreditDate(credits) {
+  let max = null;
+  for (const c of credits) {
+    if (c.date && (!max || c.date > max)) max = c.date;
+  }
+  return max;
+}
+
+function haveDifferentDates(prevCredits, desiredCredits) {
+  if (prevCredits.length === 0 || desiredCredits.length === 0) return false;
+  return desiredCredits.some((dc) => !prevCredits.some((pc) => pc.date === dc.date));
+}
+
+async function insertWearCredits(db, credits) {
+  if (!Array.isArray(credits) || credits.length === 0) return;
+  /** @type {Map<string, { closetOwner: string, kind: 'g' | 'o', id: number, date: string, count: number }>} */
+  const grouped = new Map();
+  for (const c of credits) {
+    const closetOwner = String(c.closetOwner || '').trim();
+    const date = normalizeIsoDate(c.date);
+    if (!closetOwner || !date || !Number.isSafeInteger(c.id) || c.id <= 0) continue;
+    const key = `${closetOwner}::${c.kind}::${c.id}::${date}`;
+    const existing = grouped.get(key);
+    if (existing) existing.count += 1;
+    else grouped.set(key, { closetOwner, kind: c.kind, id: c.id, date, count: 1 });
+  }
+  if (grouped.size === 0) return;
+  const stmt = db.prepare(
+    `INSERT INTO wear_credits (closet_owner, target_kind, target_id, worn_date, credit_count)
+     VALUES (?, ?, ?, ?, ?)`
+  );
+  for (const row of grouped.values()) {
+    await stmt.run(row.closetOwner, row.kind, row.id, row.date, row.count);
+  }
 }
 
 async function loadEntityOwners(db, table, ids) {
@@ -130,38 +225,56 @@ async function canEntryClosetWriteTarget(db, entryCloset, targetCloset, cache) {
   return allowed;
 }
 
-async function resolveCountedIdsForLogRow(db, row, garmentOwnerMap, outfitOwnerMap, writeCache) {
-  if (!row) {
-    return { itemIds: [], outfitId: null };
-  }
+async function resolveCountedWearsForLogRow(db, row, garmentOwnerMap, outfitOwnerMap, writeCache) {
+  if (!row) return [];
   if (hasCountedSnapshot(row)) {
-    return {
-      itemIds: parseLogItemIds(row.counted_item_ids),
-      outfitId: parsePositiveOutfitId(row.counted_outfit_id),
-    };
+    return parseCountedWears(row.counted_wears);
   }
-  if (row.status !== 'worn') {
-    return { itemIds: [], outfitId: null };
-  }
-  // Legacy rows (counted_item_ids IS NULL) count only when the entry closet owner may write the target closet.
-  const rawItems = parseLogItemIds(row.item_ids);
-  /** @type {number[]} */
-  const itemIds = [];
-  for (const gid of rawItems) {
+  if (row.status !== 'worn') return [];
+  const dt = normalizeIsoDate(row.worn_date);
+  if (!dt) return [];
+  // Legacy rows (counted_wears IS NULL) count only when the entry closet owner may write the target closet.
+  /** @type {Array<{ kind: 'g' | 'o', id: number, date: string }>} */
+  const credits = [];
+  for (const gid of parseLogItemIds(row.item_ids)) {
     const owner = garmentOwnerMap.get(gid);
     if (owner && (await canEntryClosetWriteTarget(db, row.closet_owner, owner, writeCache))) {
-      itemIds.push(gid);
+      credits.push({ kind: 'g', id: gid, date: dt });
     }
   }
   const rawOid = parsePositiveOutfitId(row.outfit_id);
-  let outfitId = null;
   if (rawOid) {
     const owner = outfitOwnerMap.get(rawOid);
     if (owner && (await canEntryClosetWriteTarget(db, row.closet_owner, owner, writeCache))) {
-      outfitId = rawOid;
+      credits.push({ kind: 'o', id: rawOid, date: dt });
     }
   }
-  return { itemIds, outfitId };
+  return credits;
+}
+
+async function addWearCreditsToScanMaps(db, targetKind, targetIds, countMap, maxMap) {
+  const cleanIds = dedupePositiveIntIds(Array.from(targetIds));
+  const chunkSize = 200;
+  for (let i = 0; i < cleanIds.length; i += chunkSize) {
+    const chunk = cleanIds.slice(i, i + chunkSize);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const rows = await db
+      .prepare(
+        `SELECT target_id, worn_date, credit_count
+         FROM wear_credits
+         WHERE target_kind = ? AND target_id IN (${placeholders})`
+      )
+      .all(targetKind, ...chunk);
+    for (const row of rows) {
+      const id = Number(row.target_id);
+      const cnt = Math.max(0, Number(row.credit_count || 0));
+      const dt = normalizeIsoDate(row.worn_date);
+      if (!Number.isSafeInteger(id) || id <= 0 || cnt <= 0 || !dt) continue;
+      countMap.set(id, (countMap.get(id) || 0) + cnt);
+      const prev = maxMap.get(id);
+      if (!prev || dt > prev) maxMap.set(id, dt);
+    }
+  }
 }
 
 async function scanRemainingWornLogs(
@@ -182,30 +295,30 @@ async function scanRemainingWornLogs(
 
   const rows = await db
     .prepare(
-      `SELECT closet_owner, worn_date, outfit_id, item_ids, counted_item_ids, counted_outfit_id
+      `SELECT closet_owner, worn_date, outfit_id, item_ids, counted_wears
        FROM wear_logs
-       WHERE status = 'worn'`
+       WHERE (counted_wears IS NOT NULL AND counted_wears != '[]')
+          OR (counted_wears IS NULL AND status = 'worn')`
     )
     .all();
 
   for (const row of rows) {
-    const dt = row.worn_date ? String(row.worn_date).slice(0, 10) : '';
-    if (!dt) continue;
     if (hasCountedSnapshot(row)) {
-      const oid = parsePositiveOutfitId(row.counted_outfit_id);
-      if (oid && targetOutfitIds.has(oid)) {
-        countByOutfit.set(oid, (countByOutfit.get(oid) || 0) + 1);
-        const prev = maxByOutfit.get(oid);
-        if (!prev || dt > prev) maxByOutfit.set(oid, dt);
-      }
-      for (const gid of parseLogItemIds(row.counted_item_ids)) {
-        if (!targetGarmentIds.has(gid)) continue;
-        countByGarment.set(gid, (countByGarment.get(gid) || 0) + 1);
-        const prev = maxByGarment.get(gid);
-        if (!prev || dt > prev) maxByGarment.set(gid, dt);
+      for (const credit of parseCountedWears(row.counted_wears)) {
+        if (credit.kind === 'o' && targetOutfitIds.has(credit.id)) {
+          countByOutfit.set(credit.id, (countByOutfit.get(credit.id) || 0) + 1);
+          const prev = maxByOutfit.get(credit.id);
+          if (!prev || credit.date > prev) maxByOutfit.set(credit.id, credit.date);
+        } else if (credit.kind === 'g' && targetGarmentIds.has(credit.id)) {
+          countByGarment.set(credit.id, (countByGarment.get(credit.id) || 0) + 1);
+          const prev = maxByGarment.get(credit.id);
+          if (!prev || credit.date > prev) maxByGarment.set(credit.id, credit.date);
+        }
       }
       continue;
     }
+    const dt = normalizeIsoDate(row.worn_date);
+    if (!dt) continue;
     const oid = parsePositiveOutfitId(row.outfit_id);
     if (oid && targetOutfitIds.has(oid)) {
       const outfitOwner = outfitOwnerMap.get(oid);
@@ -225,6 +338,9 @@ async function scanRemainingWornLogs(
       }
     }
   }
+
+  await addWearCreditsToScanMaps(db, 'g', targetGarmentIds, countByGarment, maxByGarment);
+  await addWearCreditsToScanMaps(db, 'o', targetOutfitIds, countByOutfit, maxByOutfit);
   return { maxByGarment, countByGarment, maxByOutfit, countByOutfit };
 }
 
@@ -233,13 +349,12 @@ async function applyAtomicTableWearStats(
   {
     table,
     deltas,
-    prevSet,
-    prevDate,
+    prevDateMap,
     maxMap,
     countMap,
     allowedClosets = null,
-    prevChangedDate = false,
-    skippedIds = null,
+    changedDateSet = null,
+    skippedOwners = null,
   }
 ) {
   const sortedIds = Array.from(deltas.keys()).sort((a, b) => a - b);
@@ -272,8 +387,8 @@ async function applyAtomicTableWearStats(
       if (!ownerRow) continue;
       verifiedOwner = String(ownerRow.closet_owner || '');
       if (!allowedClosets.has(verifiedOwner)) {
-        if (skippedIds && (delta !== 0 || (prevSet.has(entityId) && prevChangedDate))) {
-          skippedIds.push(entityId);
+        if (skippedOwners && (delta !== 0 || changedDateSet?.has(entityId))) {
+          skippedOwners.set(entityId, verifiedOwner);
         }
         continue;
       }
@@ -284,9 +399,9 @@ async function applyAtomicTableWearStats(
           ? await deltaStmt.run(delta, delta, entityId, verifiedOwner)
           : await deltaStmt.run(delta, delta, entityId);
       if (verifiedOwner !== null && Number(updRes?.changes || 0) === 0) {
-        if (skippedIds) {
+        if (skippedOwners) {
           const stillExists = await ownerStmt.get(entityId);
-          if (stillExists) skippedIds.push(entityId);
+          if (stillExists) skippedOwners.set(entityId, String(stillExists.closet_owner || ''));
         }
         continue;
       }
@@ -301,7 +416,7 @@ async function applyAtomicTableWearStats(
       newWearCount: Number(row.wear_count || 0),
       maxLogDate: maxMap.get(entityId) || null,
       remainingLogCount: countMap.get(entityId) || 0,
-      prevContributedDate: prevSet.has(entityId) ? prevDate : null,
+      prevContributedDate: prevDateMap.get(entityId) || null,
     });
     if (nextLastWorn !== (row.last_worn_date ?? null)) {
       if (verifiedOwner !== null) {
@@ -314,9 +429,9 @@ async function applyAtomicTableWearStats(
 }
 
 /**
- * Counts distinct `worn_date` entries and total dated worn log rows for a
- * single garment. Filters `wear_logs` in SQL by `item_ids LIKE` or matching
- * `outfit_id`, then checks exact membership in code with `parseLogItemIds`.
+ * Counts distinct credited dates and total credited wears for a single garment
+ * from `wear_logs.counted_wears` (regardless of current status), legacy NULL rows,
+ * and preserved `wear_credits`.
  *
  * @param {any} db
  * @param {number} garmentId
@@ -340,16 +455,13 @@ export async function getGarmentWearSummary(db, garmentId) {
   const idPattern = `%${gid}%`;
   const rows = await db
     .prepare(
-      `SELECT closet_owner, worn_date, outfit_id, item_ids, counted_item_ids, counted_outfit_id
+      `SELECT closet_owner, worn_date, outfit_id, item_ids, counted_wears
        FROM wear_logs
-       WHERE status = 'worn'
-         AND (
-           (counted_item_ids IS NOT NULL AND counted_item_ids LIKE ?)
-           OR (counted_item_ids IS NULL AND (
-             item_ids LIKE ?
-             OR outfit_id IN (SELECT id FROM outfits WHERE item_ids LIKE ?)
-           ))
-         )`
+       WHERE (counted_wears IS NOT NULL AND counted_wears != '[]' AND counted_wears LIKE ?)
+          OR (counted_wears IS NULL AND status = 'worn' AND (
+            item_ids LIKE ?
+            OR outfit_id IN (SELECT id FROM outfits WHERE item_ids LIKE ?)
+          ))`
     )
     .all(idPattern, idPattern, idPattern);
 
@@ -360,15 +472,17 @@ export async function getGarmentWearSummary(db, garmentId) {
   const outfitFallbackRows = [];
 
   for (const row of rows) {
-    const dt = row.worn_date ? String(row.worn_date).slice(0, 10) : '';
-    if (!dt) continue;
     if (hasCountedSnapshot(row)) {
-      if (parseLogItemIds(row.counted_item_ids).includes(gid)) {
-        wornDates.add(dt);
-        logs += 1;
+      for (const credit of parseCountedWears(row.counted_wears)) {
+        if (credit.kind === 'g' && credit.id === gid) {
+          wornDates.add(credit.date);
+          logs += 1;
+        }
       }
       continue;
     }
+    const dt = normalizeIsoDate(row.worn_date);
+    if (!dt) continue;
     if (!(await canEntryClosetWriteTarget(db, row.closet_owner, garmentOwner, writeCache))) {
       continue;
     }
@@ -384,6 +498,22 @@ export async function getGarmentWearSummary(db, garmentId) {
     if (Number.isSafeInteger(oid) && oid > 0) {
       emptyItemOutfitIds.add(oid);
       outfitFallbackRows.push({ dt, oid });
+    }
+  }
+
+  const creditRows = await db
+    .prepare(
+      `SELECT worn_date, credit_count
+       FROM wear_credits
+       WHERE target_kind = 'g' AND target_id = ?`
+    )
+    .all(gid);
+  for (const row of creditRows) {
+    const cnt = Math.max(0, Number(row.credit_count || 0));
+    const dt = normalizeIsoDate(row.worn_date);
+    if (cnt > 0 && dt) {
+      wornDates.add(dt);
+      logs += cnt;
     }
   }
 
@@ -424,10 +554,79 @@ export async function getGarmentWearSummary(db, garmentId) {
 }
 
 /**
- * Reconciles garment & outfit `wear_count` and `last_worn_date` INSIDE an active
- * `db.transaction` right after the `wear_logs` INSERT/UPDATE/DELETE statement.
- * When `allowedClosets` is provided, only rows currently inside those verified
- * writable closets are updated, and skipped ids are returned.
+ * Moves active wear credits on purged `wear_logs` whose target garment or outfit
+ * belongs to a surviving closet into `wear_credits` without any member identifier.
+ * Credits targeting closets inside `closetsToPurge` are dropped with the account.
+ *
+ * @param {any} db
+ * @param {string[]} closetsToPurge
+ * @returns {Promise<number>}
+ */
+export async function preserveWearCreditsBeforePurge(db, closetsToPurge) {
+  const purgeList = Array.from(
+    new Set((closetsToPurge || []).map((c) => String(c || '').trim()).filter(Boolean))
+  );
+  if (purgeList.length === 0) return 0;
+  const purgeSet = new Set(purgeList);
+  const placeholders = purgeList.map(() => '?').join(', ');
+  const rows = await db
+    .prepare(
+      `SELECT closet_owner, worn_date, outfit_id, item_ids, counted_wears, status
+       FROM wear_logs
+       WHERE closet_owner IN (${placeholders})
+         AND (
+           (counted_wears IS NOT NULL AND counted_wears != '[]')
+           OR (counted_wears IS NULL AND status = 'worn')
+         )`
+    )
+    .all(...purgeList);
+  if (!rows || rows.length === 0) return 0;
+
+  const garmentIds = dedupePositiveIntIds(
+    rows.flatMap((row) => [
+      ...parseLogItemIds(row.item_ids),
+      ...parseCountedWears(row.counted_wears)
+        .filter((c) => c.kind === 'g')
+        .map((c) => c.id),
+    ])
+  );
+  const outfitIds = dedupePositiveIntIds(
+    rows.flatMap((row) => [
+      row.outfit_id,
+      ...parseCountedWears(row.counted_wears)
+        .filter((c) => c.kind === 'o')
+        .map((c) => c.id),
+    ])
+  );
+  const garmentOwnerMap = await loadEntityOwners(db, 'garments', garmentIds);
+  const outfitOwnerMap = await loadEntityOwners(db, 'outfits', outfitIds);
+  const writeCache = new Map();
+
+  /** @type {Array<{ closetOwner: string, kind: 'g' | 'o', id: number, date: string }>} */
+  const creditsToKeep = [];
+  for (const row of rows) {
+    const credits = await resolveCountedWearsForLogRow(
+      db,
+      row,
+      garmentOwnerMap,
+      outfitOwnerMap,
+      writeCache
+    );
+    for (const c of credits) {
+      const owner = c.kind === 'g' ? garmentOwnerMap.get(c.id) : outfitOwnerMap.get(c.id);
+      if (!owner || purgeSet.has(owner)) continue;
+      creditsToKeep.push({ closetOwner: owner, kind: c.kind, id: c.id, date: c.date });
+    }
+  }
+  await insertWearCredits(db, creditsToKeep);
+  return creditsToKeep.length;
+}
+
+/**
+ * Reconciles garment & outfit `wear_count`, `last_worn_date`, and `wear_logs.counted_wears`
+ * INSIDE an active `db.transaction` right after the `wear_logs` INSERT/UPDATE/DELETE.
+ * When deleting an entry whose credits cannot be taken back now, those credits are
+ * moved into `wear_credits` without any member identifier before scanning last-worn dates.
  *
  * @param {any} db
  * @param {{
@@ -441,8 +640,7 @@ export async function getGarmentWearSummary(db, garmentId) {
  *   skippedGarmentIds: number[],
  *   skippedOutfitIds: number[],
  *   wearCountSkipped: boolean,
- *   countedItemIds: number[],
- *   countedOutfitId: number | null,
+ *   countedWears: Array<{ g?: number, o?: number, d: string }>,
  * }>}
  */
 export async function reconcileCalendarMutationStatsInTx(
@@ -452,100 +650,135 @@ export async function reconcileCalendarMutationStatsInTx(
   const writeCache = new Map();
   const prevWorn = Boolean(prevLog && prevLog.status === 'worn');
   const nextWorn = Boolean(nextLog && nextLog.status === 'worn');
-  const prevDate = prevWorn && prevLog.worn_date ? String(prevLog.worn_date).slice(0, 10) : null;
-  const nextDate = nextWorn && nextLog.worn_date ? String(nextLog.worn_date).slice(0, 10) : null;
-  const prevChangedDate = Boolean(prevWorn && nextWorn && prevDate !== nextDate);
+  const nextDate = nextWorn ? normalizeIsoDate(nextLog?.worn_date) : '';
   const becameWorn = Boolean(!prevWorn && nextWorn);
 
+  const prevStoredCredits = parseCountedWears(prevLog?.counted_wears);
   const allGarmentIds = dedupePositiveIntIds([
     ...parseLogItemIds(prevLog?.item_ids),
-    ...parseLogItemIds(prevLog?.counted_item_ids),
+    ...prevStoredCredits.filter((c) => c.kind === 'g').map((c) => c.id),
     ...parseLogItemIds(nextLog?.item_ids),
   ]);
   const allOutfitIds = dedupePositiveIntIds([
     prevLog?.outfit_id,
-    prevLog?.counted_outfit_id,
+    ...prevStoredCredits.filter((c) => c.kind === 'o').map((c) => c.id),
     nextLog?.outfit_id,
   ]);
   const garmentOwnerMap = await loadEntityOwners(db, 'garments', allGarmentIds);
   const outfitOwnerMap = await loadEntityOwners(db, 'outfits', allOutfitIds);
 
-  const prevCounted = await resolveCountedIdsForLogRow(
+  const prevCredits = await resolveCountedWearsForLogRow(
     db,
     prevLog,
     garmentOwnerMap,
     outfitOwnerMap,
     writeCache
   );
-  const desiredNextItems = nextWorn ? parseLogItemIds(nextLog?.item_ids) : [];
-  const desiredNextOutfitId = nextWorn ? parsePositiveOutfitId(nextLog?.outfit_id) : null;
+  /** @type {Array<{ kind: 'g' | 'o', id: number, date: string }>} */
+  const desiredCredits = [];
+  if (nextWorn && nextDate) {
+    for (const gid of parseLogItemIds(nextLog?.item_ids)) {
+      desiredCredits.push({ kind: 'g', id: gid, date: nextDate });
+    }
+    const nextOid = parsePositiveOutfitId(nextLog?.outfit_id);
+    if (nextOid) desiredCredits.push({ kind: 'o', id: nextOid, date: nextDate });
+  }
 
   const isOwnerWritable = (owner) =>
     Boolean(owner) && (allowedClosets === null || allowedClosets.has(owner));
 
-  const prevGarmentSet = new Set(prevCounted.itemIds);
-  const desiredGarmentSet = new Set(desiredNextItems);
-  /** @type {Set<number>} */
-  const appliedGarmentSet = new Set();
-  /** @type {Map<number, number>} */
-  const garmentDeltas = new Map();
-  /** @type {number[]} */
-  const skippedGarmentIds = [];
-
-  for (const gid of new Set([...prevGarmentSet, ...desiredGarmentSet])) {
-    const owner = garmentOwnerMap.get(gid);
-    const inPrev = prevGarmentSet.has(gid);
-    const inNext = desiredGarmentSet.has(gid);
-    const rawDelta = (inNext ? 1 : 0) - (inPrev ? 1 : 0);
-    if (!owner) continue;
-    if (isOwnerWritable(owner)) {
-      if (inNext) appliedGarmentSet.add(gid);
-      garmentDeltas.set(gid, rawDelta);
-    } else {
-      // Keep previously counted ids when the caller cannot write now so a later edit/delete stays balanced.
-      if (inPrev) appliedGarmentSet.add(gid);
-      if (rawDelta !== 0 || (inPrev && (prevChangedDate || becameWorn))) {
-        skippedGarmentIds.push(gid);
-      }
-    }
+  /** @type {Map<string, Array<{ kind: 'g' | 'o', id: number, date: string }>>} */
+  const prevByEntity = new Map();
+  for (const c of prevCredits) {
+    const key = `${c.kind}:${c.id}`;
+    const list = prevByEntity.get(key) || [];
+    list.push(c);
+    prevByEntity.set(key, list);
+  }
+  /** @type {Map<string, Array<{ kind: 'g' | 'o', id: number, date: string }>>} */
+  const desiredByEntity = new Map();
+  for (const c of desiredCredits) {
+    const key = `${c.kind}:${c.id}`;
+    const list = desiredByEntity.get(key) || [];
+    list.push(c);
+    desiredByEntity.set(key, list);
   }
 
-  const prevOutfitSet = new Set(prevCounted.outfitId ? [prevCounted.outfitId] : []);
-  const desiredOutfitSet = new Set(desiredNextOutfitId ? [desiredNextOutfitId] : []);
-  /** @type {number | null} */
-  let appliedCountedOutfitId = null;
+  /** @type {Array<{ kind: 'g' | 'o', id: number, date: string }>} */
+  const appliedCredits = [];
+  /** @type {Array<{ closetOwner: string, kind: 'g' | 'o', id: number, date: string }>} */
+  const frozenCreditsToInsert = [];
+  /** @type {Map<number, number>} */
+  const garmentDeltas = new Map();
   /** @type {Map<number, number>} */
   const outfitDeltas = new Map();
+  /** @type {Map<number, string>} */
+  const garmentPrevDateMap = new Map();
+  /** @type {Map<number, string>} */
+  const outfitPrevDateMap = new Map();
+  /** @type {Set<number>} */
+  const garmentChangedDateSet = new Set();
+  /** @type {Set<number>} */
+  const outfitChangedDateSet = new Set();
+  /** @type {number[]} */
+  const skippedGarmentIds = [];
   /** @type {number[]} */
   const skippedOutfitIds = [];
 
-  for (const oid of new Set([...prevOutfitSet, ...desiredOutfitSet])) {
-    const owner = outfitOwnerMap.get(oid);
-    const inPrev = prevOutfitSet.has(oid);
-    const inNext = desiredOutfitSet.has(oid);
-    const rawDelta = (inNext ? 1 : 0) - (inPrev ? 1 : 0);
+  for (const key of new Set([...prevByEntity.keys(), ...desiredByEntity.keys()])) {
+    const sepIdx = key.indexOf(':');
+    const kind = /** @type {'g' | 'o'} */ (key.slice(0, sepIdx));
+    const id = Number(key.slice(sepIdx + 1));
+    const owner = kind === 'g' ? garmentOwnerMap.get(id) : outfitOwnerMap.get(id);
     if (!owner) continue;
+    const prevForEntity = prevByEntity.get(key) || [];
+    const desiredForEntity = desiredByEntity.get(key) || [];
+
     if (isOwnerWritable(owner)) {
-      if (inNext) appliedCountedOutfitId = oid;
-      outfitDeltas.set(oid, rawDelta);
+      const delta = desiredForEntity.length - prevForEntity.length;
+      appliedCredits.push(...desiredForEntity);
+      const prevMaxDate = maxCreditDate(prevForEntity);
+      const changedDate = haveDifferentDates(prevForEntity, desiredForEntity);
+      if (kind === 'g') {
+        garmentDeltas.set(id, delta);
+        if (prevMaxDate) garmentPrevDateMap.set(id, prevMaxDate);
+        if (changedDate) garmentChangedDateSet.add(id);
+      } else {
+        outfitDeltas.set(id, delta);
+        if (prevMaxDate) outfitPrevDateMap.set(id, prevMaxDate);
+        if (changedDate) outfitChangedDateSet.add(id);
+      }
     } else {
-      if (inPrev && !appliedCountedOutfitId) appliedCountedOutfitId = oid;
-      if (rawDelta !== 0 || (inPrev && (prevChangedDate || becameWorn))) {
-        skippedOutfitIds.push(oid);
+      // Freeze previously credited entries (with their original dates) when the caller cannot write now.
+      appliedCredits.push(...prevForEntity);
+      if (!nextLog && prevForEntity.length > 0) {
+        for (const c of prevForEntity) {
+          frozenCreditsToInsert.push({ closetOwner: owner, kind, id, date: c.date });
+        }
+      }
+      const changed =
+        desiredForEntity.length !== prevForEntity.length ||
+        haveDifferentDates(prevForEntity, desiredForEntity) ||
+        (prevForEntity.length > 0 && becameWorn);
+      if (changed) {
+        if (kind === 'g') skippedGarmentIds.push(id);
+        else skippedOutfitIds.push(id);
       }
     }
   }
 
-  let countedItemIds = Array.from(appliedGarmentSet).sort((a, b) => a - b);
   const numericLogId = logId !== null && logId !== undefined ? Number(logId) : null;
   const shouldPersistCounted = Boolean(
     nextLog && numericLogId && Number.isSafeInteger(numericLogId) && numericLogId > 0 && !skipCountedPersist
   );
   if (shouldPersistCounted) {
-    // Write the counted list before scanning worn logs so last-worn reconciliation sees this row's real status.
+    // Write credits before scanning so last-worn reconciliation sees this row's real credits.
     await db
-      .prepare('UPDATE wear_logs SET counted_item_ids = ?, counted_outfit_id = ? WHERE id = ?')
-      .run(JSON.stringify(countedItemIds), appliedCountedOutfitId, numericLogId);
+      .prepare('UPDATE wear_logs SET counted_wears = ? WHERE id = ?')
+      .run(serializeCountedWears(appliedCredits), numericLogId);
+  } else if (!nextLog && frozenCreditsToInsert.length > 0) {
+    // Persist preserved credits before scanning so last-worn reconciliation keeps them.
+    await insertWearCredits(db, frozenCreditsToInsert);
   }
 
   if (garmentDeltas.size > 0 || outfitDeltas.size > 0) {
@@ -557,48 +790,58 @@ export async function reconcileCalendarMutationStatsInTx(
       outfitOwnerMap,
       writeCache
     );
-    /** @type {number[]} */
-    const lateSkippedGarments = [];
-    /** @type {number[]} */
-    const lateSkippedOutfits = [];
+    /** @type {Map<number, string>} */
+    const lateSkippedGarments = new Map();
+    /** @type {Map<number, string>} */
+    const lateSkippedOutfits = new Map();
     await applyAtomicTableWearStats(db, {
       table: 'garments',
       deltas: garmentDeltas,
-      prevSet: prevGarmentSet,
-      prevDate,
+      prevDateMap: garmentPrevDateMap,
       maxMap: scan.maxByGarment,
       countMap: scan.countByGarment,
       allowedClosets,
-      prevChangedDate,
-      skippedIds: lateSkippedGarments,
+      changedDateSet: garmentChangedDateSet,
+      skippedOwners: lateSkippedGarments,
     });
     await applyAtomicTableWearStats(db, {
       table: 'outfits',
       deltas: outfitDeltas,
-      prevSet: prevOutfitSet,
-      prevDate,
+      prevDateMap: outfitPrevDateMap,
       maxMap: scan.maxByOutfit,
       countMap: scan.countByOutfit,
       allowedClosets,
-      prevChangedDate,
-      skippedIds: lateSkippedOutfits,
+      changedDateSet: outfitChangedDateSet,
+      skippedOwners: lateSkippedOutfits,
     });
-    if (lateSkippedGarments.length > 0 || lateSkippedOutfits.length > 0) {
-      for (const gid of lateSkippedGarments) {
-        if (!skippedGarmentIds.includes(gid)) skippedGarmentIds.push(gid);
-        if (prevGarmentSet.has(gid)) appliedGarmentSet.add(gid);
-        else appliedGarmentSet.delete(gid);
-      }
-      for (const oid of lateSkippedOutfits) {
-        if (!skippedOutfitIds.includes(oid)) skippedOutfitIds.push(oid);
-        if (prevOutfitSet.has(oid)) appliedCountedOutfitId = oid;
-        else if (appliedCountedOutfitId === oid) appliedCountedOutfitId = null;
-      }
-      countedItemIds = Array.from(appliedGarmentSet).sort((a, b) => a - b);
+    if (lateSkippedGarments.size > 0 || lateSkippedOutfits.size > 0) {
+      /** @type {Array<{ closetOwner: string, kind: 'g' | 'o', id: number, date: string }>} */
+      const lateFrozenForDelete = [];
+      const revertLate = (kind, skippedMap, skippedList) => {
+        for (const [id, currentOwner] of skippedMap.entries()) {
+          if (!skippedList.includes(id)) skippedList.push(id);
+          for (let i = appliedCredits.length - 1; i >= 0; i -= 1) {
+            if (appliedCredits[i].kind === kind && appliedCredits[i].id === id) {
+              appliedCredits.splice(i, 1);
+            }
+          }
+          const prevForEntity = prevByEntity.get(`${kind}:${id}`) || [];
+          appliedCredits.push(...prevForEntity);
+          if (!nextLog && currentOwner && prevForEntity.length > 0) {
+            for (const c of prevForEntity) {
+              lateFrozenForDelete.push({ closetOwner: currentOwner, kind, id, date: c.date });
+            }
+          }
+        }
+      };
+      revertLate('g', lateSkippedGarments, skippedGarmentIds);
+      revertLate('o', lateSkippedOutfits, skippedOutfitIds);
       if (shouldPersistCounted) {
         await db
-          .prepare('UPDATE wear_logs SET counted_item_ids = ?, counted_outfit_id = ? WHERE id = ?')
-          .run(JSON.stringify(countedItemIds), appliedCountedOutfitId, numericLogId);
+          .prepare('UPDATE wear_logs SET counted_wears = ? WHERE id = ?')
+          .run(serializeCountedWears(appliedCredits), numericLogId);
+      } else if (!nextLog && lateFrozenForDelete.length > 0) {
+        await insertWearCredits(db, lateFrozenForDelete);
       }
     }
   }
@@ -607,7 +850,8 @@ export async function reconcileCalendarMutationStatsInTx(
     skippedGarmentIds,
     skippedOutfitIds,
     wearCountSkipped: skippedGarmentIds.length > 0 || skippedOutfitIds.length > 0,
-    countedItemIds,
-    countedOutfitId: appliedCountedOutfitId,
+    countedWears: sortCredits(appliedCredits).map((c) =>
+      c.kind === 'g' ? { g: c.id, d: c.date } : { o: c.id, d: c.date }
+    ),
   };
 }

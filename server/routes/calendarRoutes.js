@@ -24,6 +24,7 @@ import {
 import { isActiveClosetGarment } from '../../src/shared/garmentStatus.js';
 import {
   dedupePositiveIntIds,
+  parseCountedWears,
   reconcileCalendarMutationStatsInTx,
 } from '../calendarStatsService.js';
 import {
@@ -425,7 +426,7 @@ export function registerCalendarRoutes(router, deps) {
    * before garment rows are locked or wear stats are updated.
    * @param {any} conn
    * @param {any} req
-   * @param {Array<{ item_ids?: any, outfit_id?: any, counted_item_ids?: any, counted_outfit_id?: any } | null | undefined>} logs
+   * @param {Array<{ item_ids?: any, outfit_id?: any, counted_wears?: any } | null | undefined>} logs
    * @returns {Promise<Set<string>>}
    */
   async function resolveWritableClosetsForStats(conn, req, logs) {
@@ -434,7 +435,9 @@ export function registerCalendarRoutes(router, deps) {
         log
           ? [
               ...safeParseJsonArray(log.item_ids, []),
-              ...safeParseJsonArray(log.counted_item_ids, []),
+              ...parseCountedWears(log.counted_wears)
+                .filter((c) => c.kind === 'g')
+                .map((c) => c.id),
             ]
           : []
       )
@@ -444,7 +447,9 @@ export function registerCalendarRoutes(router, deps) {
         log
           ? [
               log.outfit_id ? Number(log.outfit_id) : 0,
-              log.counted_outfit_id ? Number(log.counted_outfit_id) : 0,
+              ...parseCountedWears(log.counted_wears)
+                .filter((c) => c.kind === 'o')
+                .map((c) => c.id),
             ]
           : []
       )

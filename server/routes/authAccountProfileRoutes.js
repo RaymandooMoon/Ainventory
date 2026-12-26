@@ -42,6 +42,7 @@ import {
 } from '../onboardingDemoAccount.js';
 import { sessionTokenLookupKeys } from '../sessionTokenStore.js';
 import { ensureChildProfilesTable } from '../childProfileService.js';
+import { preserveWearCreditsBeforePurge } from '../calendarStatsService.js';
 import { deleteGarmentLifeEventsForClosets } from '../garmentLifeEventService.js';
 import {
   collectUserVtonCacheKeys,
@@ -55,7 +56,7 @@ import {
 } from '../pendingStorageDeletionService.js';
 import { resolveVtonCacheOwnerPrefix } from '../vtonService.js';
 
-const CLOSET_PURGE_TABLES = ['garments', 'outfits', 'wear_logs', 'shopping_checks', 'packing_lists'];
+const CLOSET_PURGE_TABLES = ['garments', 'outfits', 'wear_logs', 'wear_credits', 'shopping_checks', 'packing_lists'];
 
 const PIPA_OPTIONAL_USER_TABLES = [
   'capture_proof_challenges',
@@ -351,6 +352,7 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
     const uploadUrlsToCleanup = await collectClosetUploadUrls(closetsToPurge);
 
     await deleteGarmentLifeEventsForClosets(db, closetsToPurge);
+    await preserveWearCreditsBeforePurge(db, closetsToPurge);
     for (const purgeKey of closetsToPurge) {
       for (const table of CLOSET_PURGE_TABLES) {
         await db.prepare(`DELETE FROM ${table} WHERE closet_owner = ?`).run(purgeKey);

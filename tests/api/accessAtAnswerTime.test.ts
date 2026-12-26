@@ -450,10 +450,9 @@ describe('Access checked when the answer is given', () => {
     assert.equal(viewerPost.status, 201);
     assert.equal(viewerPost.json.wearCountSkipped, true);
     const viewerLogRow = (await db
-      .prepare('SELECT counted_item_ids, counted_outfit_id FROM wear_logs WHERE id = ?')
-      .get(viewerPost.json.id)) as { counted_item_ids: string | null; counted_outfit_id: number | null };
-    assert.equal(viewerLogRow.counted_item_ids, '[]');
-    assert.equal(viewerLogRow.counted_outfit_id, null);
+      .prepare('SELECT counted_wears FROM wear_logs WHERE id = ?')
+      .get(viewerPost.json.id)) as { counted_wears: string | null };
+    assert.equal(viewerLogRow.counted_wears, '[]');
     const gAfterViewerPost = await readGarment(statsGarmentId);
     assert.equal(Number(gAfterViewerPost.wear_count), 1);
     assert.equal(gAfterViewerPost.last_worn_date, '2026-12-01');
@@ -480,8 +479,8 @@ describe('Access checked when the answer is given', () => {
     // Legacy NULL row in member's closet counts only while member can write the target closet
     const legacyIns = await db
       .prepare(
-        `INSERT INTO wear_logs (closet_owner, worn_date, outfit_id, item_ids, status, counted_item_ids, counted_outfit_id)
-         VALUES (?, ?, NULL, ?, 'worn', NULL, NULL)`
+        `INSERT INTO wear_logs (closet_owner, worn_date, outfit_id, item_ids, status, counted_wears)
+         VALUES (?, ?, NULL, ?, 'worn', NULL)`
       )
       .run(member.defaultCloset, '2026-12-03', JSON.stringify([statsGarmentId]));
     const lifeLegacyAsViewer = await api('GET', `/garments/${statsGarmentId}/life`, owner.token);
@@ -500,7 +499,7 @@ describe('Access checked when the answer is given', () => {
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 1);
     await setSharedRole(member.id, sharedClosetKey, 'viewer');
 
-    // Mixed entry: own garment increments and is recorded in counted_item_ids; read-only shared garment is excluded
+    // Mixed entry: own garment increments and is recorded in counted_wears; read-only shared garment is excluded
     const mBefore = await readGarment(memberOwnGarmentId);
     const mixedPost = await api('POST', '/calendar', member.token, {
       closet_owner: member.defaultCloset,
@@ -511,9 +510,11 @@ describe('Access checked when the answer is given', () => {
     assert.equal(mixedPost.status, 201);
     assert.equal(mixedPost.json.wearCountSkipped, true);
     const mixedLogRow = (await db
-      .prepare('SELECT counted_item_ids FROM wear_logs WHERE id = ?')
-      .get(mixedPost.json.id)) as { counted_item_ids: string | null };
-    assert.deepEqual(JSON.parse(String(mixedLogRow.counted_item_ids || '[]')), [memberOwnGarmentId]);
+      .prepare('SELECT counted_wears FROM wear_logs WHERE id = ?')
+      .get(mixedPost.json.id)) as { counted_wears: string | null };
+    assert.deepEqual(JSON.parse(String(mixedLogRow.counted_wears || '[]')), [
+      { g: memberOwnGarmentId, d: '2026-12-19' },
+    ]);
     assert.equal(Number((await readGarment(memberOwnGarmentId)).wear_count), Number(mBefore.wear_count) + 1);
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 1);
 
@@ -558,20 +559,34 @@ describe('Access checked when the answer is given', () => {
     assert.equal(patchStatus.status, 200);
     assert.equal(patchStatus.json.wearCountSkipped, true);
     const editorPost1AfterViewerStatus = (await db
-      .prepare('SELECT counted_item_ids FROM wear_logs WHERE id = ?')
-      .get(editorPost1.json.id)) as { counted_item_ids: string | null };
+      .prepare('SELECT counted_wears FROM wear_logs WHERE id = ?')
+      .get(editorPost1.json.id)) as { counted_wears: string | null };
     assert.deepEqual(
-      JSON.parse(String(editorPost1AfterViewerStatus.counted_item_ids || '[]')),
-      [statsGarmentId]
+      JSON.parse(String(editorPost1AfterViewerStatus.counted_wears || '[]')),
+      [{ g: statsGarmentId, d: '2026-12-18' }]
     );
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 3);
     assert.equal((await readGarment(statsGarmentId)).last_worn_date, '2026-12-18');
+    // Summary still reads frozen credit even though entry status was changed to planned
+    const lifeAfterStatusChange = await api('GET', `/garments/${statsGarmentId}/life`, owner.token);
+    assert.equal((lifeAfterStatusChange.json.wear as { days: number; logs: number; lastDate: string | null }).days, 2);
+    assert.equal((lifeAfterStatusChange.json.wear as { days: number; logs: number; lastDate: string | null }).logs, 2);
+    assert.equal((lifeAfterStatusChange.json.wear as { days: number; logs: number; lastDate: string | null }).lastDate, '2026-12-18');
 
     const patchDate = await api('PATCH', `/calendar/${editorPost2.json.id}`, member.token, {
       worn_date: '2026-12-10',
     });
     assert.equal(patchDate.status, 200);
     assert.equal(patchDate.json.wearCountSkipped, true);
+    const editorPost2AfterViewerDate = (await db
+      .prepare('SELECT counted_wears FROM wear_logs WHERE id = ?')
+      .get(editorPost2.json.id)) as { counted_wears: string | null };
+    assert.deepEqual(
+      JSON.parse(String(editorPost2AfterViewerDate.counted_wears || '[]')),
+      [{ g: statsGarmentId, d: '2026-12-17' }]
+    );
+    const lifeAfterDateChange = await api('GET', `/garments/${statsGarmentId}/life`, owner.token);
+    assert.equal((lifeAfterDateChange.json.wear as { firstDate: string | null }).firstDate, '2026-12-17');
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 3);
     assert.equal((await readGarment(statsGarmentId)).last_worn_date, '2026-12-18');
 
@@ -579,12 +594,40 @@ describe('Access checked when the answer is given', () => {
     assert.equal(delAsViewer.status, 200);
     assert.equal(delAsViewer.json.wearCountSkipped, true);
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 3);
+    assert.equal(await db.prepare('SELECT id FROM wear_logs WHERE id = ?').get(editorPost2.json.id), undefined);
+    const frozenAfterViewerDel = (await db
+      .prepare(
+        `SELECT * FROM wear_credits WHERE target_kind = 'g' AND target_id = ? AND worn_date = '2026-12-17'`
+      )
+      .all(statsGarmentId)) as Array<{
+      closet_owner: string;
+      target_kind: string;
+      target_id: number;
+      worn_date: string;
+      credit_count: number;
+    }>;
+    assert.equal(frozenAfterViewerDel.length, 1);
+    assert.equal(frozenAfterViewerDel[0].closet_owner, sharedClosetKey);
+    assert.equal(Number(frozenAfterViewerDel[0].credit_count), 1);
+    assert.deepEqual(
+      Object.keys(frozenAfterViewerDel[0]).sort(),
+      ['closet_owner', 'created_at', 'credit_count', 'id', 'target_id', 'target_kind', 'worn_date']
+    );
+    const lifeAfterViewerDel = await api('GET', `/garments/${statsGarmentId}/life`, owner.token);
+    assert.equal((lifeAfterViewerDel.json.wear as { days: number; logs: number; firstDate: string | null }).days, 2);
+    assert.equal((lifeAfterViewerDel.json.wear as { days: number; logs: number; firstDate: string | null }).firstDate, '2026-12-17');
 
     // Forced order: once re-promoted to editor, deleting the entry switched to planned while viewer reconciles its kept count (-1)
     await setSharedRole(member.id, sharedClosetKey, 'editor');
     const delEditorPost1AsEditor = await api('DELETE', `/calendar/${editorPost1.json.id}`, member.token);
     assert.equal(delEditorPost1AsEditor.status, 200);
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 2);
+    // Remaining summary reflects only the preserved 2026-12-17 credit in wear_credits
+    const lifeAfterDelEditorPost1 = await api('GET', `/garments/${statsGarmentId}/life`, owner.token);
+    assert.equal((lifeAfterDelEditorPost1.json.wear as { days: number; logs: number; firstDate: string | null; lastDate: string | null }).days, 1);
+    assert.equal((lifeAfterDelEditorPost1.json.wear as { days: number; logs: number; firstDate: string | null; lastDate: string | null }).logs, 1);
+    assert.equal((lifeAfterDelEditorPost1.json.wear as { days: number; logs: number; firstDate: string | null; lastDate: string | null }).firstDate, '2026-12-17');
+    assert.equal((lifeAfterDelEditorPost1.json.wear as { days: number; logs: number; firstDate: string | null; lastDate: string | null }).lastDate, '2026-12-17');
     const sharedOutfit = await api('POST', '/outfits', member.token, {
       closet_owner: sharedClosetKey,
       title: '통계 보호 코디',
@@ -643,6 +686,13 @@ describe('Access checked when the answer is given', () => {
     });
     assert.equal(patchDateAfterLeave.status, 200);
     assert.equal(patchDateAfterLeave.json.wearCountSkipped, true);
+    const swapAfterDateRow = (await db
+      .prepare('SELECT counted_wears FROM wear_logs WHERE id = ?')
+      .get(entryToSwap.json.id)) as { counted_wears: string | null };
+    assert.deepEqual(
+      JSON.parse(String(swapAfterDateRow.counted_wears || '[]')),
+      [{ g: statsGarmentId, d: '2026-12-14' }]
+    );
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 5);
 
     const patchStatusAfterLeave = await api('PATCH', `/calendar/${entryToSwap.json.id}`, member.token, {
@@ -700,8 +750,16 @@ describe('Access checked when the answer is given', () => {
 
     const delOutfitOnlyAfterLeave = await api('DELETE', `/calendar/${entryOutfitOnly.json.id}`, member.token);
     assert.equal(delOutfitOnlyAfterLeave.status, 200);
-    // Decrement was skipped when switched to planned after leaving, so counted_outfit_id is still preserved and skipped on delete
+    // Decrement was skipped when switched to planned after leaving, so frozen outfit credit moves to wear_credits
     assert.equal(delOutfitOnlyAfterLeave.json.wearCountSkipped, true);
+    const frozenOutfitCredit = (await db
+      .prepare(
+        `SELECT closet_owner, credit_count FROM wear_credits WHERE target_kind = 'o' AND target_id = ? AND worn_date = '2026-12-13'`
+      )
+      .get(sharedOutfitId)) as { closet_owner: string; credit_count: number } | undefined;
+    assert.ok(frozenOutfitCredit);
+    assert.equal(frozenOutfitCredit.closet_owner, sharedClosetKey);
+    assert.equal(Number(frozenOutfitCredit.credit_count), 1);
     assert.equal(Number(((await db.prepare('SELECT wear_count FROM outfits WHERE id = ?').get(sharedOutfitId)) as { wear_count: number }).wear_count), 2);
 
     const delAfterLeave = await api('DELETE', `/calendar/${entryToDelete.json.id}`, member.token);
@@ -719,6 +777,245 @@ describe('Access checked when the answer is given', () => {
     assert.equal(swapAfterLeave.status, 200);
     assert.equal(swapAfterLeave.json.wearCountSkipped, true);
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 5);
+  });
+
+  it('keeps frozen and writable outfit credits apart without double counting and handles account deletion and normal flow', async () => {
+    const readGarment = async (id: number) =>
+      (await db.prepare('SELECT wear_count, last_worn_date FROM garments WHERE id = ?').get(id)) as {
+        wear_count: number;
+        last_worn_date: string | null;
+      };
+    const readOutfit = async (id: number) =>
+      (await db.prepare('SELECT wear_count, last_worn_date FROM outfits WHERE id = ?').get(id)) as {
+        wear_count: number;
+        last_worn_date: string | null;
+      };
+    const readCounted = async (id: unknown) => {
+      const row = (await db
+        .prepare('SELECT counted_wears FROM wear_logs WHERE id = ?')
+        .get(id)) as { counted_wears: string | null };
+      return JSON.parse(String(row.counted_wears || '[]')) as Array<{
+        g?: number;
+        o?: number;
+        d: string;
+      }>;
+    };
+
+    // 1. Outfit A (out of reach) -> B (writable) -> A (re-joined as editor): no double counting
+    const gACreated = await api('POST', '/garments', owner.token, {
+      closet_owner: sharedClosetKey,
+      name: 'AC5 공유 자켓',
+      category: 'outer',
+      subcategory: 'jacket',
+      color_name: '차콜',
+      color_hex: '#3A3A3C',
+    });
+    assert.equal(gACreated.status, 201);
+    const gAId = Number((gACreated.json.garment as { id: number }).id);
+    const oACreated = await api('POST', '/outfits', owner.token, {
+      closet_owner: sharedClosetKey,
+      title: 'AC5 코디 A',
+      item_ids: [gAId],
+    });
+    assert.equal(oACreated.status, 201);
+    const outfitAId = Number(oACreated.json.id);
+
+    const tempMember = await createMember('ac5_member', 'ac5_member@example.com');
+    await joinSharedCloset(owner, tempMember, sharedClosetKey);
+    await setSharedRole(tempMember.id, sharedClosetKey, 'editor');
+
+    const gBCreated = await api('POST', '/garments', tempMember.token, {
+      closet_owner: tempMember.defaultCloset,
+      name: 'AC5 개인 셔츠',
+      category: 'top',
+      subcategory: 'shirt',
+      color_name: '화이트',
+      color_hex: '#F2F1EC',
+    });
+    assert.equal(gBCreated.status, 201);
+    const gBId = Number((gBCreated.json.garment as { id: number }).id);
+    const oBCreated = await api('POST', '/outfits', tempMember.token, {
+      closet_owner: tempMember.defaultCloset,
+      title: 'AC5 코디 B',
+      item_ids: [gBId],
+    });
+    assert.equal(oBCreated.status, 201);
+    const outfitBId = Number(oBCreated.json.id);
+
+    const swapEntry = await api('POST', '/calendar', tempMember.token, {
+      closet_owner: tempMember.defaultCloset,
+      worn_date: '2026-12-14',
+      status: 'worn',
+      outfit_id: outfitAId,
+      item_ids: [],
+    });
+    assert.equal(swapEntry.status, 201);
+    assert.equal(Number((await readGarment(gAId)).wear_count), 1);
+    assert.equal(Number((await readOutfit(outfitAId)).wear_count), 1);
+    assert.deepEqual(await readCounted(swapEntry.json.id), [
+      { g: gAId, d: '2026-12-14' },
+      { o: outfitAId, d: '2026-12-14' },
+    ]);
+
+    const leaveRes = await api('POST', `/closets/${sharedClosetKey}/leave`, tempMember.token, {
+      reclaimOwnedItems: false,
+    });
+    assert.equal(leaveRes.status, 200);
+
+    // Switch A (out of reach) -> B (writable) with a new date: keeps frozen A (2026-12-14) and adds B (2026-12-16)
+    const switchToB = await api('PATCH', `/calendar/${swapEntry.json.id}`, tempMember.token, {
+      outfit_id: outfitBId,
+      item_ids: [gBId],
+      worn_date: '2026-12-16',
+    });
+    assert.equal(switchToB.status, 200);
+    assert.equal(switchToB.json.wearCountSkipped, true);
+    assert.equal(Number((await readGarment(gAId)).wear_count), 1);
+    assert.equal(Number((await readOutfit(outfitAId)).wear_count), 1);
+    assert.equal(Number((await readGarment(gBId)).wear_count), 1);
+    assert.equal(Number((await readOutfit(outfitBId)).wear_count), 1);
+    assert.deepEqual(await readCounted(swapEntry.json.id), [
+      { g: gAId, d: '2026-12-14' },
+      { g: gBId, d: '2026-12-16' },
+      { o: outfitAId, d: '2026-12-14' },
+      { o: outfitBId, d: '2026-12-16' },
+    ]);
+
+    // Re-join as editor and switch back to A: A must not be counted again, B returns to 0
+    await joinSharedCloset(owner, tempMember, sharedClosetKey);
+    await setSharedRole(tempMember.id, sharedClosetKey, 'editor');
+    const switchBackToA = await api('PATCH', `/calendar/${swapEntry.json.id}`, tempMember.token, {
+      outfit_id: outfitAId,
+      item_ids: [gAId],
+    });
+    assert.equal(switchBackToA.status, 200);
+    assert.equal(Boolean(switchBackToA.json.wearCountSkipped), false);
+    assert.equal(Number((await readGarment(gAId)).wear_count), 1);
+    assert.equal(Number((await readOutfit(outfitAId)).wear_count), 1);
+    assert.equal(Number((await readGarment(gBId)).wear_count), 0);
+    assert.equal(Number((await readOutfit(outfitBId)).wear_count), 0);
+    assert.deepEqual(await readCounted(swapEntry.json.id), [
+      { g: gAId, d: '2026-12-16' },
+      { o: outfitAId, d: '2026-12-16' },
+    ]);
+
+    // 2. Account deletion removes personal closet credits and leaves surviving closet credits with no member id
+    await db
+      .prepare(
+        `INSERT INTO wear_credits (closet_owner, target_kind, target_id, worn_date, credit_count)
+         VALUES (?, 'g', ?, '2026-12-10', 1)`
+      )
+      .run(tempMember.defaultCloset, gBId);
+    const delAccount = await api('DELETE', '/auth/account', tempMember.token, {
+      confirmPermanentDelete: true,
+    });
+    assert.equal(delAccount.status, 200);
+
+    const personalCreditsAfterDel = (await db
+      .prepare('SELECT COUNT(*) AS cnt FROM wear_credits WHERE closet_owner = ?')
+      .get(tempMember.defaultCloset)) as { cnt: number };
+    assert.equal(Number(personalCreditsAfterDel.cnt), 0);
+
+    const keptOwnerCredits = (await db
+      .prepare(
+        `SELECT * FROM wear_credits WHERE closet_owner = ? AND target_id IN (?, ?) AND worn_date = '2026-12-16'`
+      )
+      .all(sharedClosetKey, gAId, outfitAId)) as Array<{
+      closet_owner: string;
+      target_kind: string;
+      target_id: number;
+      worn_date: string;
+      credit_count: number;
+    }>;
+    assert.equal(keptOwnerCredits.length, 2);
+    for (const row of keptOwnerCredits) {
+      assert.equal(row.closet_owner, sharedClosetKey);
+      assert.equal(Number(row.credit_count), 1);
+      assert.deepEqual(
+        Object.keys(row).sort(),
+        ['closet_owner', 'created_at', 'credit_count', 'id', 'target_id', 'target_kind', 'worn_date']
+      );
+    }
+    const lifeAfterMemberDel = await api('GET', `/garments/${gAId}/life`, owner.token);
+    assert.equal((lifeAfterMemberDel.json.wear as { days: number; lastDate: string | null }).days, 1);
+    assert.equal((lifeAfterMemberDel.json.wear as { days: number; lastDate: string | null }).lastDate, '2026-12-16');
+
+    // 3. New member normal flow unchanged (create -> edit date -> planned -> worn -> delete)
+    const normalMember = await createMember('ac5_normal', 'ac5_normal@example.com');
+    const gNCreated = await api('POST', '/garments', normalMember.token, {
+      closet_owner: normalMember.defaultCloset,
+      name: 'AC5 기본 니트',
+      category: 'top',
+      subcategory: 'knit',
+      color_name: '베이지',
+      color_hex: '#D8CFC4',
+    });
+    assert.equal(gNCreated.status, 201);
+    const gNId = Number((gNCreated.json.garment as { id: number }).id);
+    const oNCreated = await api('POST', '/outfits', normalMember.token, {
+      closet_owner: normalMember.defaultCloset,
+      title: 'AC5 기본 코디',
+      item_ids: [gNId],
+    });
+    assert.equal(oNCreated.status, 201);
+    const oNId = Number(oNCreated.json.id);
+
+    const nCreate = await api('POST', '/calendar', normalMember.token, {
+      closet_owner: normalMember.defaultCloset,
+      worn_date: '2026-12-12',
+      status: 'worn',
+      outfit_id: oNId,
+      item_ids: [gNId],
+    });
+    assert.equal(nCreate.status, 201);
+    assert.equal(Boolean(nCreate.json.wearCountSkipped), false);
+    assert.equal(Number((await readGarment(gNId)).wear_count), 1);
+    assert.equal((await readGarment(gNId)).last_worn_date, '2026-12-12');
+    assert.equal(Number((await readOutfit(oNId)).wear_count), 1);
+    assert.deepEqual(await readCounted(nCreate.json.id), [
+      { g: gNId, d: '2026-12-12' },
+      { o: oNId, d: '2026-12-12' },
+    ]);
+
+    const nMove = await api('PATCH', `/calendar/${nCreate.json.id}`, normalMember.token, {
+      worn_date: '2026-12-15',
+    });
+    assert.equal(nMove.status, 200);
+    assert.equal(Number((await readGarment(gNId)).wear_count), 1);
+    assert.equal((await readGarment(gNId)).last_worn_date, '2026-12-15');
+    assert.equal(Number((await readOutfit(oNId)).wear_count), 1);
+    assert.deepEqual(await readCounted(nCreate.json.id), [
+      { g: gNId, d: '2026-12-15' },
+      { o: oNId, d: '2026-12-15' },
+    ]);
+
+    const nPlanned = await api('PATCH', `/calendar/${nCreate.json.id}`, normalMember.token, {
+      status: 'planned',
+    });
+    assert.equal(nPlanned.status, 200);
+    assert.equal(Number((await readGarment(gNId)).wear_count), 0);
+    assert.equal((await readGarment(gNId)).last_worn_date, null);
+    assert.equal(Number((await readOutfit(oNId)).wear_count), 0);
+    assert.deepEqual(await readCounted(nCreate.json.id), []);
+
+    const nWornAgain = await api('PATCH', `/calendar/${nCreate.json.id}`, normalMember.token, {
+      status: 'worn',
+    });
+    assert.equal(nWornAgain.status, 200);
+    assert.equal(Number((await readGarment(gNId)).wear_count), 1);
+    assert.equal((await readGarment(gNId)).last_worn_date, '2026-12-15');
+    assert.equal(Number((await readOutfit(oNId)).wear_count), 1);
+
+    const nDel = await api('DELETE', `/calendar/${nCreate.json.id}`, normalMember.token);
+    assert.equal(nDel.status, 200);
+    assert.equal(Boolean(nDel.json.wearCountSkipped), false);
+    assert.equal(Number((await readGarment(gNId)).wear_count), 0);
+    assert.equal((await readGarment(gNId)).last_worn_date, null);
+    assert.equal(Number((await readOutfit(oNId)).wear_count), 0);
+    const nCredits = (await db
+      .prepare('SELECT COUNT(*) AS cnt FROM wear_credits WHERE closet_owner = ?')
+      .get(normalMember.defaultCloset)) as { cnt: number };
+    assert.equal(Number(nCredits.cnt), 0);
   });
 
   it('requires a signed link or matching signed-in member to unsubscribe and sends neutral responses otherwise', async (t) => {
