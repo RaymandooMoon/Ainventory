@@ -101,7 +101,7 @@ function StoreHeaderControl(props: {
         // When hidden, the :has([data-store-free-draw-bubble='true']) gap is inactive; account for it so we can unblock cleanly.
         const shiftY = blockedByStageRef.current
           ? el.closest('.studio-stage-top-hud, .studio-top-left-vton-utility-stack, .studio-worn-slots-dock-shell')
-            ? 8
+            ? 12
             : 4
           : 0;
         if (

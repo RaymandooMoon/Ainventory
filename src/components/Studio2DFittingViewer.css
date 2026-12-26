@@ -8865,16 +8865,16 @@ html[data-vibrancy-fallback='solid']
 }
 
 .hig-outfits-screen:has([data-store-free-draw-bubble='true']) .studio-stage-top-hud {
-  top: 14px;
+  top: 18px;
 }
 
 @media (max-width: 1060px) {
   .hig-outfits-screen:has([data-store-free-draw-bubble='true']) .studio-top-left-vton-utility-stack {
-    top: 57px;
+    top: 61px;
   }
 
   .hig-outfits-screen:has([data-store-free-draw-bubble='true']) .studio-worn-slots-dock-shell {
-    top: 58px;
+    top: 62px;
   }
 }
 
