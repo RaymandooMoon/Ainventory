@@ -383,7 +383,10 @@
     width: auto;
     transform: none;
     margin: 0 max(18px, calc(env(safe-area-inset-right, 0px) + 16px))
-      calc(max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) + 78px)
+      var(
+        --first-guide-inline-bottom-pad,
+        calc(max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) + 84px)
+      )
       max(18px, calc(env(safe-area-inset-left, 0px) + 16px));
   }
 }

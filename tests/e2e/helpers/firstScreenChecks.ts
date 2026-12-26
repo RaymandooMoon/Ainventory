@@ -504,7 +504,7 @@ export async function runFirstScreenChecks(
   const fixture = WEATHER_FIXTURES[options.weather];
 
   const issues = await page.evaluate(
-    ({
+    async ({
       state,
       weather,
       lang,
@@ -518,6 +518,12 @@ export async function runFirstScreenChecks(
       const errors: string[] = [];
       const vw = window.innerWidth;
       const vh = window.innerHeight;
+      const shellEl = document.querySelector<HTMLElement>('.hig-native-shell');
+      const isInlineFlow = shellEl?.getAttribute('data-first-guide-flow') === 'inline';
+      const nextFrame = () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => resolve());
+        });
 
       const isShown = (el: Element | null): el is HTMLElement => {
         if (!(el instanceof HTMLElement)) return false;
@@ -546,39 +552,72 @@ export async function runFirstScreenChecks(
         }
       }
 
-      // 3a. Fully inside window & no pair overlaps
-      for (const entry of visibleBoxes) {
-        const { rect, name } = entry;
-        if (rect.left < -1 || rect.top < -1 || rect.right > vw + 1 || rect.bottom > vh + 1) {
-          errors.push(
-            `[a:bounds] ${name} outside viewport ${vw}x${vh}: (${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.right)},${Math.round(rect.bottom)})`
-          );
-        }
-      }
+      const inlineScrollNames = new Set(['guideBar', 'setupBar', 'stageAddBtn']);
 
-      for (let i = 0; i < visibleBoxes.length; i += 1) {
-        for (let j = i + 1; j < visibleBoxes.length; j += 1) {
-          const a = visibleBoxes[i];
-          const b = visibleBoxes[j];
-          const overlapW = Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left);
-          const overlapH = Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
-          if (overlapW > 1 && overlapH > 1) {
+      // 3a. Fully inside window & no pair overlaps
+      if (!isInlineFlow) {
+        for (const entry of visibleBoxes) {
+          const { rect, name } = entry;
+          if (rect.left < -1 || rect.top < -1 || rect.right > vw + 1 || rect.bottom > vh + 1) {
             errors.push(
-              `[a:overlap] ${a.name} overlaps ${b.name} by ${overlapW.toFixed(1)}x${overlapH.toFixed(1)}px`
+              `[a:bounds] ${name} outside viewport ${vw}x${vh}: (${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.right)},${Math.round(rect.bottom)})`
             );
           }
         }
+
+        for (let i = 0; i < visibleBoxes.length; i += 1) {
+          for (let j = i + 1; j < visibleBoxes.length; j += 1) {
+            const a = visibleBoxes[i];
+            const b = visibleBoxes[j];
+            const overlapW = Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left);
+            const overlapH = Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
+            if (overlapW > 1 && overlapH > 1) {
+              errors.push(
+                `[a:overlap] ${a.name} overlaps ${b.name} by ${overlapW.toFixed(1)}x${overlapH.toFixed(1)}px`
+              );
+            }
+          }
+        }
+      } else {
+        const fixedDockEntries = visibleBoxes.filter((x) => x.name === 'tabBar' || x.name === 'aiBtn');
+        for (const entry of visibleBoxes) {
+          if (inlineScrollNames.has(entry.name)) {
+            entry.el.scrollIntoView({ block: 'center', inline: 'nearest' });
+            await nextFrame();
+          }
+          const rect = entry.el.getBoundingClientRect();
+          if (rect.left < -1 || rect.top < -1 || rect.right > vw + 1 || rect.bottom > vh + 1) {
+            errors.push(
+              `[a:bounds] ${entry.name} outside viewport ${vw}x${vh} after scroll: (${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.right)},${Math.round(rect.bottom)})`
+            );
+          }
+          if (inlineScrollNames.has(entry.name)) {
+            for (const dock of fixedDockEntries) {
+              const dr = dock.el.getBoundingClientRect();
+              const overlapW = Math.min(rect.right, dr.right) - Math.max(rect.left, dr.left);
+              const overlapH = Math.min(rect.bottom, dr.bottom) - Math.max(rect.top, dr.top);
+              if (overlapW > 1 && overlapH > 1) {
+                errors.push(
+                  `[a:overlap] ${entry.name} overlaps ${dock.name} after scroll by ${overlapW.toFixed(1)}x${overlapH.toFixed(1)}px`
+                );
+              }
+            }
+          }
+        }
+        window.scrollTo(0, 0);
+        await nextFrame();
       }
 
       // 3a. Guide bar edges align with stage card within 2px and centered
       const guideBar = visibleBoxes.find((x) => x.name === 'guideBar');
       const stageCardEl = document.querySelector('#studio-25d-canvas');
       if (guideBar && isShown(stageCardEl)) {
+        const guideRect = guideBar.el.getBoundingClientRect();
         const stageRect = stageCardEl.getBoundingClientRect();
-        const leftDiff = Math.abs(guideBar.rect.left - stageRect.left);
-        const rightDiff = Math.abs(guideBar.rect.right - stageRect.right);
+        const leftDiff = Math.abs(guideRect.left - stageRect.left);
+        const rightDiff = Math.abs(guideRect.right - stageRect.right);
         const centerDiff = Math.abs(
-          (guideBar.rect.left + guideBar.rect.right) / 2 - (stageRect.left + stageRect.right) / 2
+          (guideRect.left + guideRect.right) / 2 - (stageRect.left + stageRect.right) / 2
         );
         if (leftDiff > 2) {
           errors.push(`[a:guide-edge] guideBar left differs from stage by ${leftDiff.toFixed(1)}px`);
@@ -606,28 +645,33 @@ export async function runFirstScreenChecks(
         return Boolean(hit && (hit === target || target.contains(hit)));
       };
 
-      const touchButtons: Array<{ label: string; el: HTMLElement }> = [];
-      const addBtns = (selector: string, labelPrefix: string) => {
+      const touchButtons: Array<{ label: string; el: HTMLElement; scrollOnInline: boolean }> = [];
+      const addBtns = (selector: string, labelPrefix: string, scrollOnInline: boolean) => {
         const nodes = document.querySelectorAll(selector);
         nodes.forEach((node, idx) => {
           if (isShown(node)) {
             touchButtons.push({
               label: nodes.length > 1 ? `${labelPrefix}[${idx}]` : labelPrefix,
               el: node,
+              scrollOnInline,
             });
           }
         });
       };
-      addBtns('[data-testid="first-guide-cta-btn"]', 'guideCta');
-      addBtns('[data-testid="first-guide-skip-btn"]', 'guideClose');
-      addBtns('#onboarding-resume-banner-btn', 'setupContinue');
-      addBtns('#floating-glass-tabbar [data-nav-tab]', 'tabBtn');
-      addBtns('#floating-ai-chat-btn', 'aiBtn');
-      addBtns('[data-atelier-weather-capsule="true"]', 'weatherChip');
-      addBtns('[data-testid="cbt-cloud-fab"]', 'feedbackBtn');
-      addBtns('[data-studio-add-garment-btn="true"]', 'stageAddBtn');
+      addBtns('[data-testid="first-guide-cta-btn"]', 'guideCta', true);
+      addBtns('[data-testid="first-guide-skip-btn"]', 'guideClose', true);
+      addBtns('#onboarding-resume-banner-btn', 'setupContinue', true);
+      addBtns('#floating-glass-tabbar [data-nav-tab]', 'tabBtn', false);
+      addBtns('#floating-ai-chat-btn', 'aiBtn', false);
+      addBtns('[data-atelier-weather-capsule="true"]', 'weatherChip', true);
+      addBtns('[data-testid="cbt-cloud-fab"]', 'feedbackBtn', false);
+      addBtns('[data-studio-add-garment-btn="true"]', 'stageAddBtn', true);
 
-      for (const { label, el } of touchButtons) {
+      for (const { label, el, scrollOnInline } of touchButtons) {
+        if (isInlineFlow && scrollOnInline) {
+          el.scrollIntoView({ block: 'center', inline: 'nearest' });
+          await nextFrame();
+        }
         const rect = el.getBoundingClientRect();
         const cx = rect.left + rect.width / 2;
         const cy = rect.top + rect.height / 2;
@@ -648,6 +692,174 @@ export async function runFirstScreenChecks(
           if (!probesOk) {
             errors.push(
               `[b:target-size] ${label} is ${rect.width.toFixed(1)}x${rect.height.toFixed(1)}px (< 44x44 and ::after hit area unconfirmed)`
+            );
+          }
+        }
+      }
+      if (isInlineFlow) {
+        window.scrollTo(0, 0);
+        await nextFrame();
+      }
+
+      // FS5(b). Feedback button must not overlap any visible stage control or bar.
+      const feedbackEntry = visibleBoxes.find((x) => x.name === 'feedbackBtn');
+      if (feedbackEntry) {
+        const fr = feedbackEntry.el.getBoundingClientRect();
+        const stageObstacles = document.querySelectorAll(
+          [
+            '#studio-25d-canvas button',
+            '#studio-25d-canvas [role="button"]',
+            '#studio-25d-canvas a[href]',
+            '#studio-25d-canvas input',
+            '.studio-angle-scroll-dock:not(.is-hidden)',
+            '[data-studio-status-capsule="true"]',
+            '.editorial-flatlay-header',
+            '.studio-worn-slots-dock-shell',
+          ].join(',')
+        );
+        for (const obs of stageObstacles) {
+          if (!isShown(obs) || obs === feedbackEntry.el || feedbackEntry.el.contains(obs)) continue;
+          const or = obs.getBoundingClientRect();
+          const overlapW = Math.min(fr.right, or.right) - Math.max(fr.left, or.left);
+          const overlapH = Math.min(fr.bottom, or.bottom) - Math.max(fr.top, or.top);
+          if (overlapW > 1 && overlapH > 1) {
+            const desc =
+              obs.getAttribute('data-testid') ||
+              obs.getAttribute('aria-label') ||
+              obs.className?.toString().trim().split(/\s+/)[0] ||
+              obs.tagName.toLowerCase();
+            errors.push(
+              `[fs5:b:feedback-overlap] feedbackBtn overlaps stage control/bar "${desc}" by ${overlapW.toFixed(1)}x${overlapH.toFixed(1)}px`
+            );
+          }
+        }
+      }
+
+      // FS5(c). Weather chip slider cue icon must have >= 3:1 contrast against the chip background.
+      const parseRgba = (raw: string): [number, number, number, number] | null => {
+        const m = raw.match(/rgba?\(([^)]+)\)/i);
+        if (!m) return null;
+        const parts = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+        if (parts.length < 3 || parts.slice(0, 3).some((n) => !Number.isFinite(n))) return null;
+        return [parts[0], parts[1], parts[2], parts.length >= 4 && Number.isFinite(parts[3]) ? parts[3] : 1];
+      };
+      const compositeOver = (
+        fg: [number, number, number, number],
+        bg: [number, number, number]
+      ): [number, number, number] => [
+        fg[0] * fg[3] + bg[0] * (1 - fg[3]),
+        fg[1] * fg[3] + bg[1] * (1 - fg[3]),
+        fg[2] * fg[3] + bg[2] * (1 - fg[3]),
+      ];
+      const luminance = (rgb: [number, number, number]): number => {
+        const toLinear = (c: number) => {
+          const s = c / 255;
+          return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * toLinear(rgb[0]) + 0.7152 * toLinear(rgb[1]) + 0.0722 * toLinear(rgb[2]);
+      };
+      const chipEl = document.querySelector('[data-atelier-weather-capsule="true"]');
+      const cueEl = document.querySelector('.atelier-weather-capsule-action-cue');
+      if (isShown(chipEl) && isShown(cueEl)) {
+        const pageBgParsed = parseRgba(window.getComputedStyle(document.body).backgroundColor);
+        const pageBg: [number, number, number] =
+          pageBgParsed && pageBgParsed[3] > 0.5
+            ? [pageBgParsed[0], pageBgParsed[1], pageBgParsed[2]]
+            : document.documentElement.dataset.theme === 'dark'
+              ? [18, 18, 20]
+              : [255, 255, 255];
+        const chipBgRaw = parseRgba(window.getComputedStyle(chipEl).backgroundColor) ?? [16, 16, 18, 0.9];
+        const chipBg = compositeOver(chipBgRaw, pageBg);
+        const cueBgRaw = parseRgba(window.getComputedStyle(cueEl).backgroundColor) ?? [0, 0, 0, 0];
+        const effectiveBg = compositeOver(cueBgRaw, chipBg);
+        const svgEl = cueEl.querySelector('svg');
+        const iconColorRaw = parseRgba(
+          window.getComputedStyle(svgEl ?? cueEl).color
+        ) ?? [255, 255, 255, 1];
+        const effectiveFg = compositeOver(iconColorRaw, effectiveBg);
+        const l1 = luminance(effectiveFg);
+        const l2 = luminance(effectiveBg);
+        const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        if (ratio < 3.0) {
+          errors.push(
+            `[fs5:c:chip-cue-contrast] weather chip icon contrast ${ratio.toFixed(2)}:1 (< 3:1)`
+          );
+        }
+      }
+
+      // FS5(d). Weather chip and look switcher must not overlap, keep >= 6px gap, and keep switcher uncut.
+      const switcherEl = document.querySelector('[data-stage-look-switcher="true"]');
+      if (isShown(chipEl) && isShown(switcherEl)) {
+        const cr = chipEl.getBoundingClientRect();
+        const sr = switcherEl.getBoundingClientRect();
+        const horizOverlap = Math.min(cr.right, sr.right) - Math.max(cr.left, sr.left);
+        const vertOverlap = Math.min(cr.bottom, sr.bottom) - Math.max(cr.top, sr.top);
+        if (horizOverlap > 0.5 && vertOverlap > 0.5) {
+          errors.push(
+            `[fs5:d:chip-switcher-overlap] weather chip overlaps look switcher by ${horizOverlap.toFixed(1)}px`
+          );
+        } else {
+          const gap = Math.max(sr.left - cr.right, cr.left - sr.right);
+          if (gap < 5.5) {
+            errors.push(`[fs5:d:chip-switcher-gap] gap ${gap.toFixed(1)}px (< 6px)`);
+          }
+        }
+        if (switcherEl.scrollWidth > switcherEl.clientWidth + 1) {
+          errors.push(
+            `[fs5:d:switcher-cut] look switcher scrollWidth ${switcherEl.scrollWidth} > clientWidth ${switcherEl.clientWidth}`
+          );
+        }
+      }
+
+      // FS5(e). At most one hint visible at once, and hints must not overlap any visible control.
+      const hintSelectors = ['.atelier-weather-capsule-hint', '[data-store-free-draw-bubble="true"]'];
+      const visibleHints: HTMLElement[] = [];
+      for (const sel of hintSelectors) {
+        document.querySelectorAll(sel).forEach((node) => {
+          if (isShown(node)) visibleHints.push(node);
+        });
+      }
+      if (visibleHints.length > 1) {
+        errors.push(`[fs5:e:two-hints] ${visibleHints.length} hints visible at the same time`);
+      }
+      const allControls = document.querySelectorAll(
+        'button, a[href], input, select, textarea, [role="button"]'
+      );
+      for (const hint of visibleHints) {
+        const hr = hint.getBoundingClientRect();
+        for (const ctrl of allControls) {
+          if (!isShown(ctrl) || ctrl === hint || hint.contains(ctrl)) continue;
+          const cr = ctrl.getBoundingClientRect();
+          const overlapW = Math.min(hr.right, cr.right) - Math.max(hr.left, cr.left);
+          const overlapH = Math.min(hr.bottom, cr.bottom) - Math.max(hr.top, cr.top);
+          if (overlapW > 1 && overlapH > 1) {
+            const desc =
+              ctrl.getAttribute('data-testid') ||
+              ctrl.getAttribute('aria-label') ||
+              ctrl.className?.toString().trim().split(/\s+/)[0] ||
+              ctrl.tagName.toLowerCase();
+            errors.push(
+              `[fs5:e:hint-overlap] hint "${hint.className}" overlaps control "${desc}" by ${overlapW.toFixed(1)}x${overlapH.toFixed(1)}px`
+            );
+          }
+        }
+      }
+
+      // FS5(f). Outfit name field placeholder must fit inside its inner width.
+      const nameInput = document.querySelector('.editorial-flatlay-save-input');
+      if (nameInput instanceof HTMLInputElement && isShown(nameInput) && nameInput.placeholder) {
+        const cs = window.getComputedStyle(nameInput);
+        const padL = Number.parseFloat(cs.paddingLeft || '0');
+        const padR = Number.parseFloat(cs.paddingRight || '0');
+        const availW = nameInput.clientWidth - padL - padR;
+        const measureCanvas = document.createElement('canvas');
+        const ctx = measureCanvas.getContext('2d');
+        if (ctx) {
+          ctx.font = cs.font || `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+          const textW = ctx.measureText(nameInput.placeholder).width;
+          if (textW > availW + 1) {
+            errors.push(
+              `[fs5:f:placeholder-cut] placeholder "${nameInput.placeholder}" (${textW.toFixed(1)}px) exceeds input inner width (${availW.toFixed(1)}px)`
             );
           }
         }

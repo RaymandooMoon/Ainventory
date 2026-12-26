@@ -67,6 +67,193 @@ const DEFAULT_PHONE_GUIDE_STRIP_H = 96;
 const APP_VERSION = String(import.meta.env?.VITE_APP_VERSION || '0.1.0-cbt').slice(0, 64);
 
 let legacyPositionCleared = false;
+
+interface ObstacleRect {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly pad: number;
+}
+
+const STAGE_BOTTOM_BAR_SELECTOR = [
+  '.studio-angle-scroll-dock:not(.is-hidden)',
+  '[data-studio-status-capsule="true"]',
+].join(',');
+
+const STAGE_CONTROL_OBSTACLE_SELECTOR = [
+  '.studio-bottom-left-hud-stack button',
+  '.studio-stage-inline-pill-stack button',
+  '.studio-top-left-vton-utility-stack button',
+  '.studio-top-left-vton-utility-stack a',
+  '.studio-worn-slots-dock-shell',
+  '[data-studio-add-garment-btn="true"]',
+  '[data-atelier-weather-capsule="true"]',
+  '[data-stage-look-switcher="true"]',
+  '.editorial-flatlay-header',
+  '#floating-ai-chat-btn',
+  '#floating-glass-tabbar',
+  '[data-testid="onboarding-resume-banner"]',
+].join(',');
+
+function readPersistedRatioState(): { ratio: CloudPositionRatio; userChosen: boolean } {
+  if (typeof localStorage === 'undefined') {
+    return { ratio: { ...DEFAULT_CLOUD_POS_RATIO }, userChosen: false };
+  }
+  if (!legacyPositionCleared) {
+    legacyPositionCleared = true;
+    migrateLegacyCloudPositionStorage(localStorage);
+  }
+  try {
+    const raw = localStorage.getItem(CLOUD_POSITION_STORAGE_KEY);
+    if (!raw) return { ratio: { ...DEFAULT_CLOUD_POS_RATIO }, userChosen: false };
+    const parsed = JSON.parse(raw) as Partial<CloudPositionRatio> | null;
+    if (
+      parsed &&
+      typeof parsed.xRatio === 'number' &&
+      Number.isFinite(parsed.xRatio) &&
+      typeof parsed.yRatio === 'number' &&
+      Number.isFinite(parsed.yRatio)
+    ) {
+      const snapped = snapCloudRatioToEdge(parsed);
+      if (snapped.xRatio !== parsed.xRatio) {
+        persistRatio(snapped);
+      }
+      return { ratio: snapped, userChosen: true };
+    }
+  } catch {
+    // Ignore malformed or blocked storage reads
+  }
+  return { ratio: { ...DEFAULT_CLOUD_POS_RATIO }, userChosen: false };
+}
+
+function collectVisibleCloudObstacles(viewportHeight: number): ObstacleRect[] {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return [];
+  const results: ObstacleRect[] = [];
+  const pushIfVisible = (el: Element, pad: number) => {
+    if (!(el instanceof HTMLElement)) return;
+    if (el.getAttribute('data-testid') === 'cbt-cloud-fab') return;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden') return;
+    if (Number.parseFloat(style.opacity || '1') <= 0.02) return;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
+    if (r.bottom <= 0 || r.top >= viewportHeight) return;
+    results.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, pad });
+  };
+
+  document.querySelectorAll(STAGE_BOTTOM_BAR_SELECTOR).forEach((el) => pushIfVisible(el, 8));
+  document.querySelectorAll(STAGE_CONTROL_OBSTACLE_SELECTOR).forEach((el) => pushIfVisible(el, 4));
+  const fixedGuide = document.querySelector('[data-testid="first-guide-bar"]');
+  if (fixedGuide instanceof HTMLElement && window.getComputedStyle(fixedGuide).position === 'fixed') {
+    pushIfVisible(fixedGuide, 8);
+  }
+  return results;
+}
+
+function overlapsCloudObstacle(
+  x: number,
+  y: number,
+  bounds: ClampCloudBounds,
+  obstacles: readonly ObstacleRect[]
+): boolean {
+  const bw = bounds.buttonWidth;
+  const bh = bounds.buttonHeight;
+  for (const obs of obstacles) {
+    if (
+      x + bw > obs.left - 4 &&
+      x < obs.right + 4 &&
+      y + bh > obs.top - obs.pad &&
+      y < obs.bottom + obs.pad
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findLowestFreeYOnEdge(
+  edgeX: number,
+  startY: number,
+  bounds: ClampCloudBounds,
+  obstacles: readonly ObstacleRect[]
+): number | null {
+  const minY = bounds.marginTop ?? DEFAULT_CLOUD_MARGINS.top;
+  const maxY = Math.max(
+    minY,
+    bounds.viewportHeight - (bounds.marginBottom ?? DEFAULT_CLOUD_MARGINS.bottom) - bounds.buttonHeight
+  );
+  let y = Math.min(startY, maxY);
+  const bw = bounds.buttonWidth;
+  const bh = bounds.buttonHeight;
+  for (let iter = 0; iter < obstacles.length + 2; iter += 1) {
+    let blockerTop: number | null = null;
+    for (const obs of obstacles) {
+      if (
+        edgeX + bw > obs.left - 4 &&
+        edgeX < obs.right + 4 &&
+        y + bh > obs.top - obs.pad &&
+        y < obs.bottom + obs.pad
+      ) {
+        const candidateTop = obs.top - obs.pad;
+        if (blockerTop === null || candidateTop < blockerTop) {
+          blockerTop = candidateTop;
+        }
+      }
+    }
+    if (blockerTop === null) {
+      return y >= minY ? Math.round(y) : null;
+    }
+    y = Math.floor(blockerTop - bh);
+    if (y < minY) return null;
+  }
+  return null;
+}
+
+function resolveObstacleSafeCloudPosition(
+  ratio: CloudPositionRatio,
+  userChosen: boolean,
+  bounds: ClampCloudBounds
+): CloudPosition {
+  const desired = resolveCloudPositionFromRatio(ratio, bounds);
+  const obstacles = collectVisibleCloudObstacles(bounds.viewportHeight);
+  if (obstacles.length === 0) return desired;
+
+  const minX = bounds.marginLeft ?? DEFAULT_CLOUD_MARGINS.left;
+  const maxX = Math.max(
+    minX,
+    bounds.viewportWidth - bounds.buttonWidth - (bounds.marginRight ?? DEFAULT_CLOUD_MARGINS.right)
+  );
+  const minY = bounds.marginTop ?? DEFAULT_CLOUD_MARGINS.top;
+  const maxY = Math.max(
+    minY,
+    bounds.viewportHeight - (bounds.marginBottom ?? DEFAULT_CLOUD_MARGINS.bottom) - bounds.buttonHeight
+  );
+
+  if (userChosen) {
+    if (!overlapsCloudObstacle(desired.x, desired.y, bounds, obstacles)) {
+      return desired;
+    }
+    const primaryEdge = desired.x - minX <= maxX - desired.x ? minX : maxX;
+    const altEdge = primaryEdge === minX ? maxX : minX;
+    const primaryY = findLowestFreeYOnEdge(primaryEdge, desired.y, bounds, obstacles);
+    if (primaryY !== null) return { x: Math.round(primaryEdge), y: primaryY };
+    const altY = findLowestFreeYOnEdge(altEdge, desired.y, bounds, obstacles);
+    if (altY !== null) return { x: Math.round(altEdge), y: altY };
+    return desired;
+  }
+
+  const leftY = findLowestFreeYOnEdge(minX, maxY, bounds, obstacles);
+  const rightY = findLowestFreeYOnEdge(maxX, maxY, bounds, obstacles);
+  if (leftY !== null && rightY !== null) {
+    return rightY > leftY
+      ? { x: Math.round(maxX), y: rightY }
+      : { x: Math.round(minX), y: leftY };
+  }
+  if (leftY !== null) return { x: Math.round(minX), y: leftY };
+  if (rightY !== null) return { x: Math.round(maxX), y: rightY };
+  return desired;
+}
 const SIGNED_OUT_ACCOUNT_KEY = 'signed-out';
 
 function resolveAccountKey(user: CbtFloatingCloudWidgetProps['user']): string {
@@ -102,37 +289,6 @@ function isFeedbackSavedResponse(body: unknown): boolean {
 function resolveApiUrl(path: string): string {
   const base = String(getConfiguredApiBaseUrl() || '/api').replace(/\/+$/, '');
   return `${base}${path.startsWith('/') ? path : `/${path}`}`;
-}
-
-function readPersistedRatio(): CloudPositionRatio {
-  if (typeof localStorage === 'undefined') {
-    return { ...DEFAULT_CLOUD_POS_RATIO };
-  }
-  if (!legacyPositionCleared) {
-    legacyPositionCleared = true;
-    migrateLegacyCloudPositionStorage(localStorage);
-  }
-  try {
-    const raw = localStorage.getItem(CLOUD_POSITION_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_CLOUD_POS_RATIO };
-    const parsed = JSON.parse(raw) as Partial<CloudPositionRatio> | null;
-    if (
-      parsed &&
-      typeof parsed.xRatio === 'number' &&
-      Number.isFinite(parsed.xRatio) &&
-      typeof parsed.yRatio === 'number' &&
-      Number.isFinite(parsed.yRatio)
-    ) {
-      const snapped = snapCloudRatioToEdge(parsed);
-      if (snapped.xRatio !== parsed.xRatio) {
-        persistRatio(snapped);
-      }
-      return snapped;
-    }
-  } catch {
-    // Ignore malformed or blocked storage reads
-  }
-  return { ...DEFAULT_CLOUD_POS_RATIO };
 }
 
 function persistRatio(ratio: CloudPositionRatio): void {
@@ -250,8 +406,16 @@ export default function CbtFloatingCloudWidget({
   const accountKey = resolveAccountKey(user);
 
   const [isEmbedded] = useState<boolean>(() => isLiveAppEmbedSession());
+  const initialPersistedRef = useRef<{ ratio: CloudPositionRatio; userChosen: boolean } | null>(null);
+  if (initialPersistedRef.current === null) {
+    initialPersistedRef.current = readPersistedRatioState();
+  }
   const [position, setPosition] = useState<CloudPosition>(() =>
-    resolveCloudPositionFromRatio(readPersistedRatio(), getViewportBounds(null, marginTop))
+    resolveObstacleSafeCloudPosition(
+      initialPersistedRef.current!.ratio,
+      initialPersistedRef.current!.userChosen,
+      getViewportBounds(null, marginTop)
+    )
   );
   const [isDragging, setIsDragging] = useState(false);
   const [isSettling, setIsSettling] = useState(false);
@@ -281,7 +445,8 @@ export default function CbtFloatingCloudWidget({
   const isOpenRef = useRef<boolean>(false);
   const wasOpenRef = useRef<boolean>(false);
   const openedFromFabRef = useRef<boolean>(false);
-  const ratioRef = useRef<CloudPositionRatio>(readPersistedRatio());
+  const ratioRef = useRef<CloudPositionRatio>(initialPersistedRef.current!.ratio);
+  const userChosenRef = useRef<boolean>(initialPersistedRef.current!.userChosen);
   const posRef = useRef<CloudPosition>(position);
   const dragSessionRef = useRef<DragSession | null>(null);
   const suppressClickUntilRef = useRef<number>(0);
@@ -359,28 +524,57 @@ export default function CbtFloatingCloudWidget({
     return installDiagnosticsCollector();
   }, [isEmbedded]);
 
-  // Re-clamp floating cloud after mount, on viewport resize, and when the mobile guide bar toggles.
+  // Re-clamp floating cloud after mount, on viewport resize, and when stage bars or the guide bar change.
   useEffect(() => {
     if (isEmbedded) return undefined;
 
+    let scheduledRaf = 0;
     const syncPositionToViewport = () => {
-      const next = resolveCloudPositionFromRatio(ratioRef.current, getViewportBounds(fabRef.current, marginTop));
-      posRef.current = next;
-      setPosition(next);
+      if (dragSessionRef.current?.exceeded) return;
+      const next = resolveObstacleSafeCloudPosition(
+        ratioRef.current,
+        userChosenRef.current,
+        getViewportBounds(fabRef.current, marginTop)
+      );
+      if (
+        Math.abs(next.x - posRef.current.x) >= 1 ||
+        Math.abs(next.y - posRef.current.y) >= 1
+      ) {
+        posRef.current = next;
+        setPosition(next);
+      }
     };
 
-    const rafId = window.requestAnimationFrame(syncPositionToViewport);
-    window.addEventListener('resize', syncPositionToViewport, { passive: true });
-    window.addEventListener('orientationchange', syncPositionToViewport);
+    const scheduleSync = () => {
+      if (scheduledRaf) return;
+      scheduledRaf = window.requestAnimationFrame(() => {
+        scheduledRaf = 0;
+        syncPositionToViewport();
+      });
+    };
+
+    scheduleSync();
+    window.addEventListener('resize', scheduleSync, { passive: true });
+    window.addEventListener('orientationchange', scheduleSync);
 
     let shellObserver: MutationObserver | null = null;
     let bodyObserver: MutationObserver | null = null;
     const attachShellObserver = (shell: HTMLElement) => {
       shellObserver?.disconnect();
-      shellObserver = new MutationObserver(syncPositionToViewport);
+      shellObserver = new MutationObserver(scheduleSync);
       shellObserver.observe(shell, {
+        childList: true,
+        subtree: true,
         attributes: true,
-        attributeFilter: ['data-first-guide-visible', 'data-first-guide-flow', 'style'],
+        attributeFilter: [
+          'data-first-guide-visible',
+          'data-first-guide-flow',
+          'data-angle-dock-visible',
+          'data-stage-view',
+          'data-equipped-count',
+          'class',
+          'style',
+        ],
       });
     };
 
@@ -395,7 +589,7 @@ export default function CbtFloatingCloudWidget({
             bodyObserver?.disconnect();
             bodyObserver = null;
             attachShellObserver(shell);
-            syncPositionToViewport();
+            scheduleSync();
           }
         });
         bodyObserver.observe(document.body, { childList: true });
@@ -403,9 +597,9 @@ export default function CbtFloatingCloudWidget({
     }
 
     return () => {
-      window.cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', syncPositionToViewport);
-      window.removeEventListener('orientationchange', syncPositionToViewport);
+      if (scheduledRaf) window.cancelAnimationFrame(scheduledRaf);
+      window.removeEventListener('resize', scheduleSync);
+      window.removeEventListener('orientationchange', scheduleSync);
       shellObserver?.disconnect();
       bodyObserver?.disconnect();
     };
@@ -826,6 +1020,7 @@ export default function CbtFloatingCloudWidget({
       setPosition(snapped);
       const nextRatio = snapCloudRatioToEdge(toCloudPositionRatio(snapped, bounds));
       ratioRef.current = nextRatio;
+      userChosenRef.current = true;
       persistRatio(nextRatio);
 
       setIsDragging(false);
@@ -998,6 +1193,7 @@ export default function CbtFloatingCloudWidget({
           <button
             ref={fabRef}
             type="button"
+            draggable={false}
             className={`cbt-cloud-fab${isDragging ? ' is-dragging' : ''}${isSettling ? ' is-settling' : ''}`}
             data-testid="cbt-cloud-fab"
             data-feedback-capture-ignore="true"
@@ -1007,6 +1203,7 @@ export default function CbtFloatingCloudWidget({
                 : '의견 보내기 (드래그해서 옮길 수 있어요)'
             }
             title={isEn ? 'Send feedback' : '의견 보내기'}
+            onContextMenu={(event) => event.preventDefault()}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={finishDragSession}

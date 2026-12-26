@@ -3124,6 +3124,31 @@
   }
 }
 
+@media (max-width: 429px) {
+  .editorial-flatlay-save-input {
+    padding: 0 24px 0 8px;
+  }
+
+  .editorial-flatlay-worn-label {
+    display: none;
+  }
+
+  .editorial-flatlay-save-submit {
+    padding: 0 9px;
+  }
+}
+
+@media (max-width: 359px) {
+  .editorial-flatlay-save-label {
+    display: none;
+  }
+
+  .editorial-flatlay-save-submit {
+    min-width: 32px;
+    padding: 0 8px;
+  }
+}
+
 .editorial-flatlay-mst-dot {
   width: 8px;
   height: 8px;
@@ -4495,8 +4520,25 @@ html[data-vibrancy-fallback='solid']
   letter-spacing: -0.015em;
   line-height: 1;
   color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
   white-space: nowrap;
+  flex: 0 1 auto;
+}
+
+.atelier-weather-capsule-place {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.atelier-weather-capsule-deg {
   flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .atelier-weather-capsule-status {
@@ -7005,13 +7047,22 @@ html[data-vibrancy-fallback='solid']
     top: 10px;
     left: 7px;
     right: 7px;
-    gap: 4px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+
+  .studio-2d-vton-viewer .atelier-stage-brand-cluster {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    justify-content: center;
   }
 
   .studio-hud-left-slot,
   .studio-vton-hud-right {
     height: 30px;
     gap: 3px;
+    flex-shrink: 0;
   }
 
   .studio-2d-vton-viewer [data-stage-bg-picker-btn='true'],

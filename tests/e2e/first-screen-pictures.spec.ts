@@ -656,4 +656,323 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
       });
     }
   });
+
+  test('closet and add-clothes sheet control contrast at 393 (ko light & en dark)', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
+    test.setTimeout(90_000);
+    await installWeatherMocks(page, 'finished', 'cold');
+    await installSessionInitScript(page, {
+      state: 'finished',
+      token: finishedToken,
+      initialLang: 'ko',
+      initialTheme: 'light',
+    });
+
+    async function collectContrastFailures(
+      scopeSelector: string,
+      controlSelector: string,
+      contextLabel: string
+    ): Promise<{ checked: number; failures: string[] }> {
+      return page.evaluate(
+        ({ scope, selector, ctx }) => {
+          type Rgba = { r: number; g: number; b: number; a: number };
+
+          function clamp01(n: number): number {
+            return Math.min(1, Math.max(0, n));
+          }
+
+          function parseColor(raw: string): Rgba | null {
+            const val = raw.trim().toLowerCase();
+            if (!val || val === 'transparent') return { r: 0, g: 0, b: 0, a: 0 };
+            const rgbMatch = val.match(
+              /^rgba?\(\s*([0-9.]+)[,\s]+([0-9.]+)[,\s]+([0-9.]+)(?:\s*[,/]\s*([0-9.]+%?))?\s*\)$/
+            );
+            if (rgbMatch) {
+              const aRaw = rgbMatch[4];
+              const a = aRaw
+                ? aRaw.endsWith('%')
+                  ? clamp01(Number.parseFloat(aRaw) / 100)
+                  : clamp01(Number.parseFloat(aRaw))
+                : 1;
+              return {
+                r: Number.parseFloat(rgbMatch[1]),
+                g: Number.parseFloat(rgbMatch[2]),
+                b: Number.parseFloat(rgbMatch[3]),
+                a,
+              };
+            }
+            const srgbMatch = val.match(
+              /^color\(srgb\s+([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)(?:\s*\/\s*([0-9.]+%?))?\)$/
+            );
+            if (srgbMatch) {
+              const aRaw = srgbMatch[4];
+              const a = aRaw
+                ? aRaw.endsWith('%')
+                  ? clamp01(Number.parseFloat(aRaw) / 100)
+                  : clamp01(Number.parseFloat(aRaw))
+                : 1;
+              return {
+                r: clamp01(Number.parseFloat(srgbMatch[1])) * 255,
+                g: clamp01(Number.parseFloat(srgbMatch[2])) * 255,
+                b: clamp01(Number.parseFloat(srgbMatch[3])) * 255,
+                a,
+              };
+            }
+            return null;
+          }
+
+          function blend(src: Rgba, dst: Rgba): Rgba {
+            const a = src.a + dst.a * (1 - src.a);
+            if (a <= 0) return { r: 0, g: 0, b: 0, a: 0 };
+            return {
+              r: (src.r * src.a + dst.r * dst.a * (1 - src.a)) / a,
+              g: (src.g * src.a + dst.g * dst.a * (1 - src.a)) / a,
+              b: (src.b * src.a + dst.b * dst.a * (1 - src.a)) / a,
+              a,
+            };
+          }
+
+          function channelToLinear(c: number): number {
+            const v = c / 255;
+            return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+          }
+
+          function luminance(c: Rgba): number {
+            return (
+              0.2126 * channelToLinear(c.r) +
+              0.7152 * channelToLinear(c.g) +
+              0.0722 * channelToLinear(c.b)
+            );
+          }
+
+          function contrastRatio(fg: Rgba, bg: Rgba): number {
+            const l1 = luminance(fg);
+            const l2 = luminance(bg);
+            const hi = Math.max(l1, l2);
+            const lo = Math.min(l1, l2);
+            return (hi + 0.05) / (lo + 0.05);
+          }
+
+          function isElementVisible(el: HTMLElement): boolean {
+            if (el.closest('[hidden]')) return false;
+            const cs = window.getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+            if (Number.parseFloat(cs.opacity || '1') <= 0.01) return false;
+            const r = el.getBoundingClientRect();
+            if (r.width <= 1 || r.height <= 1) return false;
+            return true;
+          }
+
+          function effectiveBackground(startEl: HTMLElement | null): Rgba {
+            const theme = document.documentElement.getAttribute('data-theme');
+            const fallback: Rgba =
+              theme === 'dark' ? { r: 0, g: 0, b: 0, a: 1 } : { r: 255, g: 255, b: 255, a: 1 };
+            const layers: Rgba[] = [];
+            let cur: HTMLElement | null = startEl;
+            while (cur) {
+              const bg = parseColor(window.getComputedStyle(cur).backgroundColor);
+              if (bg && bg.a > 0) {
+                layers.push(bg);
+                if (bg.a >= 0.99) break;
+              }
+              cur = cur.parentElement;
+            }
+            let out = fallback;
+            for (let i = layers.length - 1; i >= 0; i -= 1) {
+              out = blend(layers[i], out);
+            }
+            return out;
+          }
+
+          function describeElement(el: HTMLElement): string {
+            const tag = el.tagName.toLowerCase();
+            const id = el.id ? `#${el.id}` : '';
+            const cls =
+              typeof el.className === 'string' && el.className.trim()
+                ? `.${el.className.trim().split(/\s+/).slice(0, 2).join('.')}`
+                : '';
+            const rawText = (el.textContent || el.getAttribute('aria-label') || '').trim().slice(0, 28);
+            return `${tag}${id}${cls}${rawText ? `("${rawText}")` : ''}`;
+          }
+
+          const root = document.querySelector<HTMLElement>(scope);
+          if (!root) {
+            return { checked: 0, failures: [`[${ctx}] Missing container ${scope}`] };
+          }
+          const nodes = Array.from(root.querySelectorAll<HTMLElement>(selector));
+          const seen = new Set<HTMLElement>();
+          const failures: string[] = [];
+          let checked = 0;
+
+          for (const el of nodes) {
+            if (seen.has(el)) continue;
+            seen.add(el);
+            if (!isElementVisible(el)) continue;
+            if (el.tagName === 'INPUT') {
+              const type = (el.getAttribute('type') || 'text').toLowerCase();
+              if (type === 'file' || type === 'hidden' || type === 'checkbox' || type === 'radio') {
+                continue;
+              }
+            }
+            const isFormControl =
+              el.tagName === 'SELECT' || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA';
+            const hasText = Boolean((el.textContent || '').trim()) || isFormControl;
+            if (!hasText) continue;
+
+            const cs = window.getComputedStyle(el);
+            const fillRaw = cs.getPropertyValue('-webkit-text-fill-color');
+            const fgRaw =
+              fillRaw && fillRaw !== 'inherit' && fillRaw !== 'initial' ? fillRaw : cs.color;
+            const fg = parseColor(fgRaw);
+            if (!fg) continue;
+
+            const bg = effectiveBackground(el);
+            const parentBg = effectiveBackground(el.parentElement);
+            let opacity = 1;
+            let cur: HTMLElement | null = el;
+            while (cur) {
+              const op = Number.parseFloat(window.getComputedStyle(cur).opacity || '1');
+              if (Number.isFinite(op)) opacity *= op;
+              cur = cur.parentElement;
+            }
+            const fgOnBg = blend(fg, bg);
+            const compositedFg =
+              opacity < 0.99 ? blend({ ...fgOnBg, a: opacity }, parentBg) : fgOnBg;
+            const compositedBg =
+              opacity < 0.99 ? blend({ ...bg, a: opacity }, parentBg) : bg;
+            const ratio = contrastRatio(compositedFg, compositedBg);
+
+            const isDisabled =
+              el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true';
+            const minRatio = isDisabled ? 2.5 : 4.5;
+            checked += 1;
+
+            if (ratio < minRatio) {
+              failures.push(
+                `[${ctx}] ${describeElement(el)} ${isDisabled ? '(disabled) ' : ''}contrast ${ratio.toFixed(2)}:1 < ${minRatio}:1 (fg=${fgRaw}, bg=rgb(${Math.round(compositedBg.r)},${Math.round(compositedBg.g)},${Math.round(compositedBg.b)}), op=${opacity.toFixed(2)})`
+              );
+            }
+          }
+
+          return { checked, failures };
+        },
+        { scope: scopeSelector, selector: controlSelector, ctx: contextLabel }
+      );
+    }
+
+    const combos: ReadonlyArray<{ lang: FirstScreenLang; theme: FirstScreenTheme }> = [
+      { lang: 'ko', theme: 'light' },
+      { lang: 'en', theme: 'dark' },
+    ];
+    const closetSelector = [
+      'select',
+      '[role="combobox"]',
+      '.inv-rarity-filter-chip',
+      '.hig-filter-pill',
+      '.hig-wardrobe-sub-pill',
+      '.hig-wardrobe-sort-pill',
+      '.sc-owner-chip',
+      '.inv-mastery-trigger-pill',
+      '.ai-closet-trigger-pill',
+      '.store-check-entry-btn',
+      '.sc-mode-segment-btn',
+      '.sc-switcher-btn',
+      '[role="radio"]',
+      '[role="tab"]',
+    ].join(', ');
+    const sheetFieldSelector =
+      'select, input, textarea, [role="combobox"], [role="tab"], [role="radio"], button, .acq-locked-badge';
+
+    let loaded = false;
+    for (const combo of combos) {
+      if (!loaded) {
+        await page.setViewportSize({ width: 393, height: 852 });
+        await page.goto('/app', { waitUntil: 'domcontentloaded' });
+        loaded = true;
+      } else {
+        await applyReloadPrefs(page, 393, 852, combo.lang, combo.theme);
+      }
+
+      await waitForFirstScreenReady(page, {
+        state: 'finished',
+        weather: 'cold',
+        lang: combo.lang,
+        theme: combo.theme,
+      });
+
+      await page.locator('[data-nav-tab="closet"]').click();
+      await page.locator('.hig-closet-screen').waitFor({ state: 'visible', timeout: 15_000 });
+      await page
+        .locator('[data-rarity-filter-bar="true"] .inv-rarity-filter-chip')
+        .first()
+        .waitFor({ state: 'visible', timeout: 10_000 });
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+          )
+      );
+
+      const label = `closet-393-${combo.lang}-${combo.theme}`;
+      ensureShotDir();
+      await page.screenshot({
+        path: path.join(SCREENSHOT_DIR, `${label}.png`),
+        animations: 'disabled',
+        fullPage: false,
+      });
+      await page.screenshot({
+        path: path.join(SMALL_SCREENSHOT_DIR, `${label}.jpg`),
+        type: 'jpeg',
+        quality: 45,
+        scale: 'css',
+        animations: 'disabled',
+        fullPage: false,
+      });
+
+      const closetRes = await collectContrastFailures('.hig-closet-screen', closetSelector, label);
+      expect.soft(closetRes.checked, `[${label}] Expected visible closet controls`).toBeGreaterThan(0);
+
+      const searchToggle = page.locator('[data-wardrobe-search-toggle="true"]');
+      let toolbarRes = { checked: 0, failures: [] as string[] };
+      if ((await searchToggle.count()) > 0 && (await searchToggle.isVisible())) {
+        await searchToggle.click();
+        await page.locator('#wardrobe-search-toolbar').waitFor({ state: 'visible', timeout: 5_000 });
+        toolbarRes = await collectContrastFailures(
+          '#wardrobe-search-toolbar',
+          '.hig-wardrobe-sort-pill, .hig-wardrobe-search-input',
+          `${label}-toolbar`
+        );
+        await searchToggle.click();
+      }
+
+      await page.locator('#wardrobe-open-add-btn').click();
+      await page.locator('[data-acq-entry-chooser="true"]').waitFor({ state: 'visible', timeout: 10_000 });
+      const chooserRes = await collectContrastFailures(
+        '[data-acq-entry-chooser="true"]',
+        sheetFieldSelector,
+        `${label}-add-chooser`
+      );
+      expect.soft(chooserRes.checked, `[${label}] Expected visible add-chooser controls`).toBeGreaterThan(0);
+
+      await page.locator('[data-acq-entry="existing"]').click();
+      await page.locator('[data-acq-existing-flow="true"]').waitFor({ state: 'visible', timeout: 10_000 });
+      const existingRes = await collectContrastFailures(
+        '[data-acq-existing-flow="true"]',
+        sheetFieldSelector,
+        `${label}-add-existing`
+      );
+      expect.soft(existingRes.checked, `[${label}] Expected visible add-existing controls`).toBeGreaterThan(0);
+
+      await page.keyboard.press('Escape');
+      const allFailures = [
+        ...closetRes.failures,
+        ...toolbarRes.failures,
+        ...chooserRes.failures,
+        ...existingRes.failures,
+      ];
+      expect
+        .soft(allFailures, `[${label}] Control contrast violations:\n${allFailures.join('\n')}`)
+        .toEqual([]);
+    }
+  });
 });

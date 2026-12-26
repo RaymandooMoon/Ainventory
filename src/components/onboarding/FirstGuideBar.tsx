@@ -80,8 +80,19 @@ export default function FirstGuideBar({
       if (window.innerWidth > 520) {
         shell.style.removeProperty('--first-guide-strip-h');
         shell.style.removeProperty('--first-guide-stage-reserve');
+        shell.style.removeProperty('--first-guide-inline-bottom-pad');
         shell.removeAttribute('data-first-guide-flow');
         return;
+      }
+      const tabBar = document.querySelector<HTMLElement>('#floating-glass-tabbar');
+      if (tabBar) {
+        const tabRect = tabBar.getBoundingClientRect();
+        if (tabRect.height > 0 && tabRect.top > 0) {
+          shell.style.setProperty(
+            '--first-guide-inline-bottom-pad',
+            `${Math.ceil(window.innerHeight - tabRect.top) + 12}px`
+          );
+        }
       }
       const barRect = el.getBoundingClientRect();
       const height = Math.ceil(barRect.height);
@@ -148,6 +159,7 @@ export default function FirstGuideBar({
       window.visualViewport?.removeEventListener('resize', syncStripHeight);
       shell.style.removeProperty('--first-guide-strip-h');
       shell.style.removeProperty('--first-guide-stage-reserve');
+      shell.style.removeProperty('--first-guide-inline-bottom-pad');
       shell.removeAttribute('data-first-guide-flow');
     };
   }, [step, messageText, sampleText]);

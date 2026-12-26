@@ -748,6 +748,13 @@ html[data-theme='light'] #outfit-mobile-wardrobe-sheet .ui-sheet-drag-handle {
   background-color: rgba(255, 255, 255, 0.13);
 }
 
+.studio-dropdown-select:disabled {
+  background-color: var(--bg-surface);
+  color: var(--ink-muted);
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
 .studio-dropdown-select option,
 .studio-dropdown-select optgroup {
   background-color: #1c1c1e;
@@ -1747,9 +1754,9 @@ html[data-theme='dark'] #weather-recommend-panel .weather-popup-live-btn.is-acti
 #weather-recommend-panel .weather-popup-look-select {
   min-width: 0;
   border-radius: 12px;
-  background-color: #f5f5f7;
+  background-color: var(--bg-surface);
   border: 1px solid rgba(28, 28, 30, 0.12);
-  color: #1c1c1e;
+  color: var(--ink-primary);
   font-family: var(--atelier-font-sans);
   font-weight: 640;
   outline: none;
@@ -1760,21 +1767,40 @@ html[data-theme='dark'] #weather-recommend-panel .weather-popup-live-btn.is-acti
 html[data-theme='dark'] #weather-recommend-panel .weather-popup-scenario-select,
 html[data-theme='dark'] #weather-recommend-panel .weather-popup-city-select,
 html[data-theme='dark'] #weather-recommend-panel .weather-popup-look-select {
-  background-color: #2c2c2e;
+  background-color: var(--bg-tertiary);
   border-color: rgba(245, 245, 247, 0.14);
-  color: #f5f5f7;
+  color: var(--ink-primary);
+}
+
+#weather-recommend-panel .weather-popup-scenario-select option,
+#weather-recommend-panel .weather-popup-scenario-select optgroup,
+#weather-recommend-panel .weather-popup-city-select option,
+#weather-recommend-panel .weather-popup-city-select optgroup,
+#weather-recommend-panel .weather-popup-look-select option,
+#weather-recommend-panel .weather-popup-look-select optgroup {
+  background-color: var(--bg-elevated);
+  color: var(--ink-primary);
+}
+
+#weather-recommend-panel .weather-popup-scenario-select:disabled,
+#weather-recommend-panel .weather-popup-city-select:disabled,
+#weather-recommend-panel .weather-popup-look-select:disabled {
+  background-color: var(--bg-surface);
+  color: var(--ink-muted);
+  opacity: 0.72;
+  cursor: not-allowed;
 }
 
 #weather-recommend-panel .weather-popup-scenario-select:focus-visible,
 #weather-recommend-panel .weather-popup-city-select:focus-visible,
 #weather-recommend-panel .weather-popup-look-select:focus-visible {
-  border-color: #1c1c1e;
+  border-color: var(--ink-primary);
 }
 
 html[data-theme='dark'] #weather-recommend-panel .weather-popup-scenario-select:focus-visible,
 html[data-theme='dark'] #weather-recommend-panel .weather-popup-city-select:focus-visible,
 html[data-theme='dark'] #weather-recommend-panel .weather-popup-look-select:focus-visible {
-  border-color: #f5f5f7;
+  border-color: var(--ink-primary);
 }
 
 #weather-recommend-panel .weather-popup-scenario-select {
@@ -1975,12 +2001,14 @@ html[data-theme='dark'] #weather-recommend-panel .weather-popup-look-badge {
   height: 36px;
   padding: 0 10px;
   border-radius: 10px;
-  background-color: #ffffff;
+  background-color: var(--bg-elevated);
+  color: var(--ink-primary);
   font-size: 0.76rem;
 }
 
 html[data-theme='dark'] #weather-recommend-panel .weather-popup-look-select {
-  background-color: #1c1c1e;
+  background-color: var(--bg-elevated);
+  color: var(--ink-primary);
 }
 
 #weather-recommend-panel .weather-popup-apply-btn {
@@ -2116,9 +2144,9 @@ html[data-theme='light'] #outfit-mobile-wardrobe-sheet .studio-slot-search-input
 
 html[data-theme='light'] #studio-slot-picker .studio-dropdown-select,
 html[data-theme='light'] #outfit-mobile-wardrobe-sheet .studio-dropdown-select {
-  background-color: rgba(29, 29, 31, 0.05);
+  background-color: var(--bg-surface);
   border-color: rgba(29, 29, 31, 0.12);
-  color: #1d1d1f;
+  color: var(--ink-primary);
 }
 
 html[data-theme='light'] #studio-slot-picker .studio-dropdown-select:hover,
@@ -2129,12 +2157,20 @@ html[data-theme='light'] #outfit-mobile-wardrobe-sheet .studio-dropdown-select:f
   border-color: rgba(29, 29, 31, 0.28);
 }
 
+html[data-theme='light'] #studio-slot-picker .studio-dropdown-select:disabled,
+html[data-theme='light'] #outfit-mobile-wardrobe-sheet .studio-dropdown-select:disabled {
+  background-color: var(--bg-surface);
+  color: var(--ink-muted);
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
 html[data-theme='light'] #studio-slot-picker .studio-dropdown-select option,
 html[data-theme='light'] #studio-slot-picker .studio-dropdown-select optgroup,
 html[data-theme='light'] #outfit-mobile-wardrobe-sheet .studio-dropdown-select option,
 html[data-theme='light'] #outfit-mobile-wardrobe-sheet .studio-dropdown-select optgroup {
-  background-color: #ffffff;
-  color: #1d1d1f;
+  background-color: var(--bg-elevated);
+  color: var(--ink-primary);
 }
 
 html[data-theme='light'] #studio-slot-picker .studio-subtree-panel,

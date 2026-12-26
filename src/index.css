@@ -328,6 +328,21 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
+select option,
+select optgroup {
+  background-color: var(--bg-elevated);
+  color: var(--ink-primary);
+}
+
+select:disabled,
+.hig-native-input:disabled,
+.select-input:disabled {
+  background-color: var(--bg-surface);
+  color: var(--ink-muted);
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
 img {
   display: block;
   max-width: 100%;
@@ -3775,6 +3790,25 @@ html[data-vibrancy-fallback='solid'] .hig-auth-container {
   outline: none;
 }
 
+.weather-city-select:focus-visible {
+  border-color: var(--ink-primary);
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 2px;
+}
+
+.weather-city-select:disabled {
+  background: var(--bg-surface);
+  color: var(--ink-muted);
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.weather-city-select option,
+.weather-city-select optgroup {
+  background-color: var(--bg-elevated);
+  color: var(--ink-primary);
+}
+
 .weather-icon-btn {
   width: 36px;
   height: 36px;
@@ -5392,7 +5426,8 @@ html[data-theme-transitioning='1'] *::after {
 }
 
 .hig-reg-seg-btn:disabled {
-  opacity: 0.35;
+  color: var(--ink-muted);
+  opacity: 0.56;
 }
 
 .hig-reg-mini-btn {

@@ -1099,6 +1099,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
   const [showWeatherHint, setShowWeatherHint] = useState(() => !hasSeenWeatherIslandHint());
   const weatherCapsuleElRef = useRef(null);
+  const weatherHintElRef = useRef(null);
   const weatherHoldTimerRef = useRef(0);
   const weatherHoldStartRef = useRef(null);
   const weatherHoldPointerIdRef = useRef(null);
@@ -1132,11 +1133,59 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
   useEffect(() => {
     if (!showWeatherHint || typeof window === 'undefined') return undefined;
-    const hideId = window.setTimeout(() => {
-      setShowWeatherHint(false);
-    }, 7500);
-    return () => window.clearTimeout(hideId);
+    const dismissHint = () => setShowWeatherHint(false);
+    const hideId = window.setTimeout(dismissHint, 6000);
+    window.addEventListener('pointerdown', dismissHint, { once: true, capture: true });
+    return () => {
+      window.clearTimeout(hideId);
+      window.removeEventListener('pointerdown', dismissHint, { capture: true });
+    };
   }, [showWeatherHint]);
+
+  useEffect(() => {
+    if (!showWeatherHint || typeof document === 'undefined' || typeof window === 'undefined') {
+      return undefined;
+    }
+    const checkHintCollision = () => {
+      if (document.querySelector('[data-store-free-draw-bubble="true"]')) {
+        setShowWeatherHint(false);
+        return;
+      }
+      if (document.querySelector('[data-flatlay-save-bar="true"]')) {
+        setShowWeatherHint(false);
+        return;
+      }
+      const hintEl = weatherHintElRef.current;
+      if (!hintEl) return;
+      const hr = hintEl.getBoundingClientRect();
+      if (hr.width <= 0 || hr.height <= 0) return;
+      const controls = document.querySelectorAll(
+        '#studio-25d-canvas button, #studio-25d-canvas input, #studio-25d-canvas a[href], #hig-top-bar button'
+      );
+      for (const el of controls) {
+        if (el === weatherCapsuleElRef.current || !(el instanceof HTMLElement)) continue;
+        const st = window.getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden' || Number.parseFloat(st.opacity || '1') <= 0.02) {
+          continue;
+        }
+        const cr = el.getBoundingClientRect();
+        if (cr.width <= 0 || cr.height <= 0) continue;
+        if (
+          Math.min(hr.right, cr.right) - Math.max(hr.left, cr.left) > 1 &&
+          Math.min(hr.bottom, cr.bottom) - Math.max(hr.top, cr.top) > 1
+        ) {
+          setShowWeatherHint(false);
+          return;
+        }
+      }
+    };
+    const rafId = window.requestAnimationFrame(checkHintCollision);
+    window.addEventListener('resize', checkHintCollision, { passive: true });
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', checkHintCollision);
+    };
+  }, [showWeatherHint, stageMode]);
 
   useEffect(() => {
     return () => {
@@ -4546,8 +4595,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               {renderWeatherCapsuleIcon(effectiveWeather, scenarioKey, weatherReading)}
             </span>
             <strong className="atelier-weather-capsule-temp">
-              {compactIslandLocationLabel} ·{' '}
-              {!isWeatherUnknown && capsuleTempC !== null ? `${capsuleTempC}°C` : '–'}
+              <span className="atelier-weather-capsule-place">{compactIslandLocationLabel}</span>
+              <span aria-hidden="true"> · </span>
+              <span className="atelier-weather-capsule-deg">
+                {!isWeatherUnknown && capsuleTempC !== null ? `${capsuleTempC}°C` : '–'}
+              </span>
             </strong>
             {isWeatherUnknown && (
               <span
@@ -4571,12 +4623,19 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           </button>
           {!weatherPopupOpen &&
             showWeatherHint &&
+            stageMode !== 'flatlay' &&
             !canReturnToCharacter &&
             !isHoldingForFirstLookCountdown &&
             !aiLoading &&
             !progressiveBgAnglesLoading &&
-            !isRepairingAngle && (
+            !isRepairingAngle &&
+            !(
+              typeof document !== 'undefined' &&
+              (document.querySelector('[data-store-free-draw-bubble="true"]') ||
+                document.querySelector('[data-flatlay-save-bar="true"]'))
+            ) && (
               <div
+                ref={weatherHintElRef}
                 className="atelier-weather-capsule-hint"
                 data-weather-discover-hint="true"
                 aria-hidden="true"
