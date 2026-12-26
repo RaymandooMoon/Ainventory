@@ -9,6 +9,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import db, { storage } from './db.js';
+import { findReadableUploadRow } from './uploadAccess.js';
 import { costPerWear } from '../src/shared/costPerWear.js';
 import {
   getStudioSeedImageForGarment,
@@ -27,8 +28,6 @@ import {
 } from '../src/shared/garmentAcquisition.js';
 
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
-const UPLOAD_UUID_SUFFIX_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$/i;
 const ALLOWED_DETAIL_STRING_KEYS = [
   'waist_type',
   'rise',
@@ -172,42 +171,15 @@ function resolveSeedImageUrl(trimmed, fallbackUrl) {
   return { ok: true, url: trimmed };
 }
 
-async function resolveOwnedUploadUrl(trimmed, ownerPrefix, safeOwner) {
+async function resolveOwnedUploadUrl(trimmed, ownerPrefix) {
   const base = path.basename(trimmed);
   if (trimmed !== `/uploads/${base}` || !/^[a-zA-Z0-9_.-]+\.(jpg|png|webp)$/.test(base)) {
     return { ok: false, status: 400, error: '유효하지 않은 업로드 경로입니다.' };
   }
-  const normalizedPath = `/uploads/${base}`;
-  const lowerBase = base.toLowerCase();
-  const suffixAfterPrefix = lowerBase.startsWith(`${safeOwner}-`)
-    ? base.slice(safeOwner.length + 1)
-    : '';
-  const hasStrictOwnerUuidPrefix = Boolean(
-    suffixAfterPrefix && UPLOAD_UUID_SUFFIX_RE.test(suffixAfterPrefix)
-  );
-  const rawOwner = String(ownerPrefix || '');
-  const referencedByOwner =
-    hasStrictOwnerUuidPrefix ||
-    Boolean(
-      await db
-        .prepare(
-          `SELECT 1 FROM garments
-           WHERE closet_owner = ?
-             AND (image_url = ? OR back_image_url = ? OR original_front_url = ? OR receipt_image_url = ?)
-           LIMIT 1`
-        )
-        .get(rawOwner, normalizedPath, normalizedPath, normalizedPath, normalizedPath)
-    ) ||
-    Boolean(
-      await db
-        .prepare('SELECT 1 FROM shopping_checks WHERE closet_owner = ? AND image_url = ? LIMIT 1')
-        .get(rawOwner, normalizedPath)
-    );
-
-  if (!referencedByOwner) {
+  if (!(await findReadableUploadRow(db, [String(ownerPrefix || '')], trimmed))) {
     return { ok: false, status: 403, error: '다른 사용자의 업로드 이미지를 참조할 수 없습니다.' };
   }
-  return { ok: true, url: normalizedPath };
+  return { ok: true, url: trimmed };
 }
 
 async function persistDataUrlUpload(trimmed, safeOwner, fallbackUrl, persistToDisk) {
@@ -245,7 +217,7 @@ export async function saveDataUrlImage(
   if (trimmed.startsWith('/seed/')) return resolveSeedImageUrl(trimmed, fallbackUrl);
 
   const safeOwner = sanitizeOwnerPrefix(ownerPrefix);
-  if (trimmed.startsWith('/uploads/')) return resolveOwnedUploadUrl(trimmed, ownerPrefix, safeOwner);
+  if (trimmed.startsWith('/uploads/')) return resolveOwnedUploadUrl(trimmed, ownerPrefix);
   if (trimmed.startsWith('data:')) {
     return persistDataUrlUpload(trimmed, safeOwner, fallbackUrl, persistToDisk);
   }
@@ -265,7 +237,7 @@ export async function unlinkUploadIfUnreferenced(imageUrl) {
   if (stillReferencedByGarment) return;
 
   const stillReferencedByCheck = await db
-    .prepare('SELECT 1 FROM shopping_checks WHERE image_url = ? LIMIT 1')
+    .prepare('SELECT 1 FROM shopping_checks WHERE image_url = ? AND picture_released = 0 LIMIT 1')
     .get(imageUrl);
   if (stillReferencedByCheck) return;
 

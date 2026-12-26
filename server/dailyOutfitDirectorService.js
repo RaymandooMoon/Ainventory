@@ -611,7 +611,8 @@ export async function curateDailyOutfitsWithDirector({
     let directorUsed = false;
 
     // Enforce hard per-(closet_owner, target_date) cap on shared server Gemini key calls (prevents cost amplification)
-    let allowServerGeminiCall = Boolean(serverGeminiKey);
+    // Never fall back to shared Google AI when the member connected their own OpenRouter key.
+    let allowServerGeminiCall = Boolean(serverGeminiKey && !openRouterCred?.apiKey);
     if (allowServerGeminiCall && !openRouterCred?.apiKey && db && targetDate) {
       try {
         await ensureDailyDirectorCacheTable(db);
@@ -662,8 +663,7 @@ export async function curateDailyOutfitsWithDirector({
             userPrompt,
             timeoutMs,
           });
-        }
-        if ((!llmRes || !llmRes.ok) && allowServerGeminiCall) {
+        } else if (allowServerGeminiCall) {
           const geminiModel = String(env.CLOSET_AI_GEMINI_MODEL || 'gemini-3.1-flash-lite').trim();
           llmRes = await callDirectorGemini({
             fetchImpl,

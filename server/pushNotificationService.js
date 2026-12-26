@@ -7,6 +7,47 @@
  */
 
 const initializedDbs = new WeakSet();
+const MS_PER_DAY = 86_400_000;
+const SLEEPER_NOTICE_DAYS = 30;
+const SEOUL_DATE_FMT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Seoul',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function formatSeoulDateKey(ms) {
+  const parts = SEOUL_DATE_FMT.formatToParts(new Date(ms));
+  const year = parts.find((p) => p.type === 'year')?.value;
+  const month = parts.find((p) => p.type === 'month')?.value;
+  const day = parts.find((p) => p.type === 'day')?.value;
+  return year && month && day ? `${year}-${month}-${day}` : '';
+}
+
+function parseSeoulDateKey(rawDate) {
+  if (rawDate instanceof Date) {
+    const t = rawDate.getTime();
+    return Number.isFinite(t) ? formatSeoulDateKey(t) : null;
+  }
+  const text = String(rawDate ?? '').trim();
+  if (!text) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+  // Match wardrobeSleeperMetrics.js: SQLite datetime('now') strings are UTC.
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(text)
+    ? `${text.replace(' ', 'T')}Z`
+    : text;
+  const ms = Date.parse(normalized);
+  return Number.isFinite(ms) ? formatSeoulDateKey(ms) : null;
+}
+
+function resolveGarmentRefSeoulDateKey(garment) {
+  // Match wardrobeSleeperMetrics.js: never-worn garments count from created_at.
+  const rawLastWorn = garment?.last_worn_date;
+  if (rawLastWorn instanceof Date || String(rawLastWorn ?? '').trim()) {
+    return parseSeoulDateKey(rawLastWorn);
+  }
+  return parseSeoulDateKey(garment?.created_at);
+}
 
 export async function ensurePushTables(db) {
   if (!db || typeof db.exec !== 'function') return;
@@ -204,7 +245,7 @@ export async function pruneExpiredPushSubscription(db, endpoint) {
   return { ok: true, pruned: Number(res?.changes || 0), endpoint: cleanEndpoint };
 }
 
-export async function listDispatchCandidates(db, { kind = 'daily_weather' } = {}) {
+export async function listDispatchCandidates(db, { kind = 'daily_weather', nowMs = Date.now() } = {}) {
   await ensureLazy(db);
   const col = kind === 'sleeper_weekly' ? 'sleeper_weekly_enabled' : 'daily_weather_enabled';
   const rows = await db
@@ -228,21 +269,24 @@ export async function listDispatchCandidates(db, { kind = 'daily_weather' } = {}
 
   const sleeperByCloset = new Map();
   if (kind === 'sleeper_weekly' && Array.isArray(rows) && rows.length > 0) {
-    const cutoffIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const safeNowMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+    const cutoffSeoulDate = formatSeoulDateKey(safeNowMs - SLEEPER_NOTICE_DAYS * MS_PER_DAY);
     const uniqueClosets = [...new Set(rows.map((r) => String(r.default_closet || '')).filter(Boolean))];
     for (const closetKey of uniqueClosets) {
       try {
-        const sleeper = await db
+        const candidates = await db
           .prepare(
-            `SELECT name
+            `SELECT name, last_worn_date, created_at
              FROM garments
              WHERE closet_owner = ?
                AND COALESCE(status, 'active') = 'active'
-               AND (last_worn_date IS NULL OR last_worn_date = '' OR last_worn_date <= ?)
-             ORDER BY COALESCE(wear_count, 0) ASC, id ASC
-             LIMIT 1`
+             ORDER BY COALESCE(wear_count, 0) ASC, id ASC`
           )
-          .get(closetKey, cutoffIso);
+          .all(closetKey);
+        const sleeper = (candidates || []).find((g) => {
+          const refDateKey = resolveGarmentRefSeoulDateKey(g);
+          return Boolean(cutoffSeoulDate && refDateKey && refDateKey <= cutoffSeoulDate);
+        });
         if (sleeper?.name) {
           sleeperByCloset.set(closetKey, String(sleeper.name).trim());
         }

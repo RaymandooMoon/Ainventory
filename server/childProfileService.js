@@ -229,15 +229,40 @@ export async function createChildProfile(db, parentUserId, fields) {
 
 const UPDATABLE_COLUMNS = ['nickname', 'birth_ym', 'age_band', 'height_cm', 'weight_kg'];
 
+/** Updates inside a transaction (row-locked on Postgres) so birth_ym and age_band cannot both clear. */
 export async function updateChildProfile(db, parentUserId, id, fields) {
-  const columns = UPDATABLE_COLUMNS.filter((c) => Object.prototype.hasOwnProperty.call(fields, c));
-  const nowIso = new Date().toISOString();
-  const setSql = [...columns.map((c) => `${c} = ?`), 'updated_at = ?'].join(', ');
-  const params = [...columns.map((c) => fields[c]), nowIso, id, parentUserId];
-  const res = await db
-    .prepare(`UPDATE child_profiles SET ${setSql} WHERE id = ? AND parent_user_id = ?`)
-    .run(...params);
-  return Number(res?.changes || 0) > 0;
+  await ensureChildProfilesTable(db);
+  const run = async () => {
+    const selectSql =
+      db.dialect === 'postgres'
+        ? 'SELECT * FROM child_profiles WHERE id = ? AND parent_user_id = ? FOR UPDATE'
+        : 'SELECT * FROM child_profiles WHERE id = ? AND parent_user_id = ?';
+    const current = await db.prepare(selectSql).get(id, parentUserId);
+    if (!current) return { ok: false, notFound: true };
+    const columns = UPDATABLE_COLUMNS.filter((c) => Object.prototype.hasOwnProperty.call(fields, c));
+    const merged = { ...current };
+    for (const c of columns) merged[c] = fields[c];
+    if (!merged.birth_ym && !merged.age_band) {
+      return { ok: false, missingAge: true };
+    }
+    if (columns.length > 0) {
+      const nowIso = new Date().toISOString();
+      const setSql = [...columns.map((c) => `${c} = ?`), 'updated_at = ?'].join(', ');
+      const params = [...columns.map((c) => fields[c]), nowIso, id, parentUserId];
+      const res = await db
+        .prepare(`UPDATE child_profiles SET ${setSql} WHERE id = ? AND parent_user_id = ?`)
+        .run(...params);
+      if (Number(res?.changes || 0) === 0) return { ok: false, notFound: true };
+    } else {
+      return { ok: true, row: current };
+    }
+    const row = await db
+      .prepare('SELECT * FROM child_profiles WHERE id = ? AND parent_user_id = ?')
+      .get(id, parentUserId);
+    if (!row) return { ok: false, notFound: true };
+    return { ok: true, row };
+  };
+  return typeof db.transaction === 'function' ? db.transaction(run) : run();
 }
 
 export async function setChildAiConsent(db, parentUserId, id, granted) {
