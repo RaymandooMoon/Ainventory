@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
+import type { NextFunction, Request, Response } from 'express';
 import { after, before, describe, it } from 'node:test';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-child-profiles-test-'));
@@ -11,11 +12,14 @@ process.env.AINVENTORY_DB_PATH = path.join(tmpDir, 'test-child-profiles.db');
 process.env.CHILD_PROFILES_ENABLED = '1';
 delete process.env.SITE_DEMO_PASSWORD;
 
-const [{ default: express }, { createApiRouter }, dbMod] = await Promise.all([
-  import('express'),
-  import('../../server/api.js'),
-  import('../../server/db.js'),
-]);
+const [{ default: express }, { createApiRouter }, dbMod, childRoutesMod, childServiceMod] =
+  await Promise.all([
+    import('express'),
+    import('../../server/api.js'),
+    import('../../server/db.js'),
+    import('../../server/routes/childProfileRoutes.js'),
+    import('../../server/childProfileService.js'),
+  ]);
 
 type Profile = {
   id: string;
@@ -273,5 +277,278 @@ describe('[UPM-ACCT-06] Child profiles API (parent-managed, feature-flagged)', (
     await db.prepare('DELETE FROM child_profiles WHERE parent_user_id = ?').run(user.id);
     const left = await db.prepare('SELECT COUNT(*) AS n FROM child_profiles WHERE parent_user_id = ?').get(user.id);
     assert.equal(Number(left.n), 0);
+  });
+
+  it('never leaves both birthYm and ageBand empty under parallel PATCH requests', async () => {
+    const birthYm = birthYmYearsAgo(4);
+    const createdA = await api('POST', '/child-profiles', tokens.parentA, { nickname: '병렬A', birthYm });
+    assert.equal(createdA.status, 201);
+    const idA = (createdA.json.profile as Profile).id;
+    try {
+      const resultsA = await Promise.all([
+        api('PATCH', `/child-profiles/${idA}`, tokens.parentA, { ageBand: '3-5' }),
+        api('PATCH', `/child-profiles/${idA}`, tokens.parentA, { ageBand: null }),
+      ]);
+      for (const res of resultsA) {
+        assert.ok(res.status === 200 || res.status === 400, `unexpected status ${res.status}`);
+        if (res.status === 400) {
+          assert.equal(res.json.error, '생년월 또는 연령대 중 하나는 남겨 두어야 합니다.');
+        }
+      }
+      const afterA = await api('GET', `/child-profiles/${idA}`, tokens.parentA);
+      assert.equal(afterA.status, 200);
+      const profileA = afterA.json.profile as Profile;
+      assert.ok(profileA.birthYm || profileA.ageBand, 'at least one age source must remain');
+    } finally {
+      await api('DELETE', `/child-profiles/${idA}`, tokens.parentA);
+    }
+
+    const createdB = await api('POST', '/child-profiles', tokens.parentA, { nickname: '병렬B', ageBand: '3-5' });
+    assert.equal(createdB.status, 201);
+    const idB = (createdB.json.profile as Profile).id;
+    try {
+      const resultsB = await Promise.all([
+        api('PATCH', `/child-profiles/${idB}`, tokens.parentA, { birthYm }),
+        api('PATCH', `/child-profiles/${idB}`, tokens.parentA, { birthYm: null }),
+      ]);
+      for (const res of resultsB) {
+        assert.ok(res.status === 200 || res.status === 400, `unexpected status ${res.status}`);
+        if (res.status === 400) {
+          assert.equal(res.json.error, '생년월 또는 연령대 중 하나는 남겨 두어야 합니다.');
+        }
+      }
+      const afterB = await api('GET', `/child-profiles/${idB}`, tokens.parentA);
+      assert.equal(afterB.status, 200);
+      const profileB = afterB.json.profile as Profile;
+      assert.ok(profileB.birthYm || profileB.ageBand, 'at least one age source must remain');
+    } finally {
+      await api('DELETE', `/child-profiles/${idB}`, tokens.parentA);
+    }
+  });
+
+  it('locks the row on postgres and refuses an update that clears the last age field', async () => {
+    const queries: string[] = [];
+    let usedTx = false;
+    const pgDb = {
+      dialect: 'postgres',
+      exec: async () => {},
+      transaction: async <T,>(fn: () => Promise<T>): Promise<T> => {
+        usedTx = true;
+        return fn();
+      },
+      prepare: (sql: string) => ({
+        get: async () => {
+          queries.push(sql.trim());
+          return {
+            id: '00000000-0000-4000-8000-000000000001',
+            parent_user_id: 1,
+            nickname: '잠금',
+            birth_ym: null,
+            age_band: '3-5',
+            height_cm: null,
+            weight_kg: null,
+            ai_consent_at: null,
+            created_at: '2026-01-01T00:00:00.000Z',
+            updated_at: '2026-01-01T00:00:00.000Z',
+          };
+        },
+        all: async () => {
+          queries.push(sql.trim());
+          return [];
+        },
+        run: async () => {
+          queries.push(sql.trim());
+          return { changes: 0 };
+        },
+      }),
+    };
+
+    const result = await childServiceMod.updateChildProfile(
+      pgDb,
+      1,
+      '00000000-0000-4000-8000-000000000001',
+      { age_band: null }
+    );
+    assert.equal(usedTx, true);
+    assert.ok(queries.some((q) => /SELECT \* FROM child_profiles .* FOR UPDATE/i.test(q)));
+    assert.ok(queries.every((q) => !/^UPDATE\b/i.test(q)));
+    assert.deepEqual(result, { ok: false, missingAge: true });
+  });
+
+  it('answers 404 when a child profile is deleted during create, update or consent changes', async () => {
+    type DbStmt = {
+      get: (...args: unknown[]) => Promise<unknown>;
+      all: (...args: unknown[]) => Promise<unknown[]>;
+      run: (...args: unknown[]) => Promise<unknown>;
+    };
+    type DbLike = {
+      dialect?: string;
+      exec: (sql: string) => Promise<void>;
+      prepare: (sql: string) => DbStmt;
+      transaction: <T>(fn: () => Promise<T>) => Promise<T>;
+    };
+    type SqlHook = { pattern: RegExp; run: () => Promise<void> };
+
+    const realDb = dbMod.default as unknown as DbLike;
+    const parentRow = (await realDb
+      .prepare('SELECT * FROM users WHERE username = ?')
+      .get('child_parent_a')) as Record<string, unknown>;
+    const parentId = Number(parentRow.id);
+    const consentIso = new Date().toISOString();
+    let beforeHook: SqlHook | null = null;
+    let afterHook: SqlHook | null = null;
+
+    const fireHook = async (which: 'before' | 'after', sql: string) => {
+      const hook = which === 'before' ? beforeHook : afterHook;
+      if (hook && hook.pattern.test(sql.trim())) {
+        if (which === 'before') beforeHook = null;
+        else afterHook = null;
+        await hook.run();
+      }
+    };
+
+    const wrappedDb: DbLike = {
+      dialect: realDb.dialect,
+      exec: (sql) => realDb.exec(sql),
+      transaction: (fn) => realDb.transaction(fn),
+      prepare: (sql) => {
+        const stmt = realDb.prepare(sql);
+        return {
+          get: async (...args: unknown[]) => {
+            await fireHook('before', sql);
+            const res = await stmt.get(...args);
+            await fireHook('after', sql);
+            return res;
+          },
+          all: async (...args: unknown[]) => {
+            await fireHook('before', sql);
+            const res = await stmt.all(...args);
+            await fireHook('after', sql);
+            return res;
+          },
+          run: async (...args: unknown[]) => {
+            await fireHook('before', sql);
+            const res = await stmt.run(...args);
+            await fireHook('after', sql);
+            return res;
+          },
+        };
+      },
+    };
+
+    const miniApp = express();
+    miniApp.use(express.json());
+    const miniRouter = express.Router();
+    childRoutesMod.registerChildProfileRoutes(miniRouter, {
+      db: wrappedDb,
+      requireStrictUserAuth: (req: Request, _res: Response, next: NextFunction) => {
+        Object.assign(req, {
+          user: { id: parentId, role: 'member' },
+          userRow: { ...parentRow, ai_processing_consent_at: consentIso },
+        });
+        next();
+      },
+      checkRateLimit: () => ({ allowed: true, retryAfterSec: 0 }),
+      env: { CHILD_PROFILES_ENABLED: '1' },
+    });
+    miniApp.use('/api', miniRouter);
+
+    let miniBaseUrl = '';
+    const miniServer = await new Promise<ReturnType<typeof miniApp.listen>>((resolve) => {
+      const s = miniApp.listen(0, '127.0.0.1', () => {
+        const addr = s.address() as AddressInfo;
+        miniBaseUrl = `http://127.0.0.1:${addr.port}`;
+        resolve(s);
+      });
+    });
+
+    const miniApi = async (method: string, url: string, body?: unknown) => {
+      const headers: Record<string, string> = {};
+      if (body !== undefined) headers['Content-Type'] = 'application/json';
+      const res = await fetch(`${miniBaseUrl}/api${url}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      return { status: res.status, json };
+    };
+
+    const makeTempProfile = async (): Promise<string> => {
+      const created = await miniApi('POST', '/child-profiles', {
+        nickname: '임시삭제',
+        ageBand: '3-5',
+      });
+      assert.equal(created.status, 201);
+      return (created.json.profile as Profile).id;
+    };
+
+    const deleteById = async (id: string) => {
+      await realDb
+        .prepare('DELETE FROM child_profiles WHERE id = ? AND parent_user_id = ?')
+        .run(id, parentId);
+    };
+
+    const expectedNotFound = '아이 프로필을 찾을 수 없습니다.';
+    try {
+      beforeHook = {
+        pattern: /^SELECT \* FROM child_profiles WHERE id = \? AND parent_user_id = \?$/i,
+        run: async () => {
+          await realDb
+            .prepare('DELETE FROM child_profiles WHERE parent_user_id = ? AND nickname = ?')
+            .run(parentId, '삭제경합');
+        },
+      };
+      const postGone = await miniApi('POST', '/child-profiles', {
+        nickname: '삭제경합',
+        ageBand: '3-5',
+      });
+      assert.equal(postGone.status, 404);
+      assert.equal(postGone.json.error, expectedNotFound);
+
+      for (const timing of ['before', 'after'] as const) {
+        const patchId = await makeTempProfile();
+        const patchHook = {
+          pattern: /^UPDATE child_profiles SET /i,
+          run: () => deleteById(patchId),
+        };
+        if (timing === 'before') beforeHook = patchHook;
+        else afterHook = patchHook;
+        const patchGone = await miniApi('PATCH', `/child-profiles/${patchId}`, {
+          nickname: '변경시도',
+        });
+        assert.equal(patchGone.status, 404, `PATCH (${timing} UPDATE)`);
+        assert.equal(patchGone.json.error, expectedNotFound);
+
+        const putId = await makeTempProfile();
+        const putHook = {
+          pattern: /^UPDATE child_profiles SET ai_consent_at/i,
+          run: () => deleteById(putId),
+        };
+        if (timing === 'before') beforeHook = putHook;
+        else afterHook = putHook;
+        const putGone = await miniApi('PUT', `/child-profiles/${putId}/ai-consent`, {
+          guardianConfirmed: true,
+          overseasTransferAcknowledged: true,
+        });
+        assert.equal(putGone.status, 404, `PUT ai-consent (${timing} UPDATE)`);
+        assert.equal(putGone.json.error, expectedNotFound);
+
+        const delId = await makeTempProfile();
+        const delHook = {
+          pattern: /^UPDATE child_profiles SET ai_consent_at/i,
+          run: () => deleteById(delId),
+        };
+        if (timing === 'before') beforeHook = delHook;
+        else afterHook = delHook;
+        const delGone = await miniApi('DELETE', `/child-profiles/${delId}/ai-consent`);
+        assert.equal(delGone.status, 404, `DELETE ai-consent (${timing} UPDATE)`);
+        assert.equal(delGone.json.error, expectedNotFound);
+      }
+    } finally {
+      beforeHook = null;
+      afterHook = null;
+      await new Promise<void>((resolve) => miniServer.close(() => resolve()));
+    }
   });
 });
