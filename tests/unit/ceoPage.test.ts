@@ -80,13 +80,14 @@ describe('Resume page at /ceo/', () => {
 
   it('starts no moving background on phones and tablets, and does on a computer', () => {
     const flag = source.match(/window\.STILL=[^;]+;/)?.[0] ?? '';
+    const probe = source.match(/window\.GL2=.*?return !!g\};/)?.[0] ?? '';
     const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');
     const background = source.match(/if\(!STILL&&![\s\S]*?addEventListener\('load',go,\{once:true\}\)\}/)?.[0] ?? '';
     // eslint-disable-next-line @typescript-eslint/no-implied-eval
     const starts = new Function('coarse', 'navigator', `
       let asked=0;const window={BEADS:null},matchMedia=q=>({matches:q.includes('coarse')&&coarse});
-      const document={readyState:'loading',createElement:()=>({getContext:()=>{asked++;return {}}})},addEventListener=()=>{};
-      ${flag}const STILL=window.STILL;${background}
+      const document={readyState:'loading',createElement:()=>({getContext:()=>{asked++;return {getExtension:()=>null}}})},addEventListener=()=>{};
+      ${probe}${flag}const STILL=window.STILL,{GL2}=window;${background}
       return [STILL,asked]`) as (coarse: boolean, nav: object) => [boolean, number];
     assert.deepEqual(starts(true, { platform: 'iPhone', maxTouchPoints: 5 }), [true, 0]);
     assert.deepEqual(starts(false, { platform: 'MacIntel', maxTouchPoints: 5 }), [true, 0], 'an iPad with a trackpad');
@@ -239,7 +240,7 @@ describe('Resume page at /ceo/', () => {
        const document={
          documentElement:{dataset:{theme},classList:{add:(...a)=>a.forEach(c=>classes.add(c)),remove:(...a)=>a.forEach(c=>classes.delete(c)),contains:c=>classes.has(c)}},
          head:{append:el=>el.rel==='preload'?preloads.push(el.href):scripts.push(el.src)},
-         createElement:tag=>tag==='canvas'?{getContext:k=>k==='webgl2'&&hasWebgl2?{}:null}:{}
+         createElement:tag=>tag==='canvas'?{getContext:k=>k==='webgl2'&&hasWebgl2?{getExtension:()=>null}:null}:{}
        };
        const addEventListener=(ev,fn)=>{if(ev==='load')fn()};
        ${bootScript}
@@ -359,7 +360,7 @@ describe('Resume page at /ceo/', () => {
        const document={
          documentElement:{dataset:{theme:'dark'},classList:{add:(...a)=>a.forEach(c=>classes.add(c)),remove:(...a)=>a.forEach(c=>classes.delete(c)),contains:c=>classes.has(c)}},
          head:{append:el=>{if(el.rel!=='preload')scripts.push(el)}},
-         createElement:tag=>tag==='canvas'?{getContext:k=>k==='webgl2'?{}:null}:{}
+         createElement:tag=>tag==='canvas'?{getContext:k=>k==='webgl2'?{getExtension:()=>null}:null}:{}
        };
        const addEventListener=(ev,fn)=>{if(ev==='load')onLoad=fn};
        ${bootScript}
