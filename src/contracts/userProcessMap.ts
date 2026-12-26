@@ -2277,6 +2277,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'src/hq/legal/legalMarkdown.ts',
       'src/hq/legal/legal.css',
       'src/hq/connect/ConnectPage.tsx',
+      'docs/legal/hq/2027-01-04',
       'docs/legal/hq/PRIVACY_POLICY.ko.md',
       'docs/legal/hq/PRIVACY_POLICY.en.md',
       'docs/legal/hq/TERMS_OF_SERVICE.ko.md',
