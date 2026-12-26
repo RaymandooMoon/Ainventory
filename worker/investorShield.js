@@ -60,7 +60,15 @@ export function isInvestorDeckPath(pathname) {
   return clean === '/ir' || clean.startsWith('/ir/');
 }
 
+// A user agent can be faked, so this only opens files that every browser already gets.
+const GOOGLE_RENDER_BOT_UA_RE = /\b(?:Googlebot|Google-InspectionTool)\b/i;
+const GOOGLE_OTHER_UA_RE = /\bGoogleOther\b/i;
+
 export function isAuthorizedBrowserBundleFetch(request) {
+  const userAgent = String(request.headers.get('user-agent') || '');
+  if (isBlockedAiScraper(userAgent) || GOOGLE_OTHER_UA_RE.test(userAgent)) return false;
+  if (GOOGLE_RENDER_BOT_UA_RE.test(userAgent)) return true;
+
   const secFetchSite = String(request.headers.get('sec-fetch-site') || '')
     .trim()
     .toLowerCase();

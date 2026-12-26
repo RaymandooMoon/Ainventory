@@ -2164,7 +2164,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
     },
     legal: {
       closeLabel: 'Close legal notice',
-      updatedAt: 'Effective December 22, 2026 · ainvtry.com',
+      updatedAt: 'Effective January 25, 2027 (posted December 26, 2026) · ainvtry.com',
       privacyTitle: 'Privacy Policy',
       privacySections: [
         {
@@ -2181,7 +2181,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
         },
         {
           heading: '4. Permanent Account Deletion & Inquiries',
-          body: 'From Account Settings, you can delete your account: account records and sign-in data are deleted right away, and photo files are deleted right away and, if that fails, retried regularly. Try-on results made from December 25, 2026 are cleaned up regularly once they are 24 hours old. Payment records (5 years; subscriptions remove only the payment company\'s customer ID while keeping the internal account number, plan, order ID, amount, status and payment-company subscription ID — details at /account-deletion/), shared-closet items, anonymized bug reports, hosting access logs, and newsletter subscriptions are handled separately. Details: ainvtry.com/privacy/ and ainvtry.com/account-deletion/. Inquiries: raymond@ainvtry.com.',
+          body: 'From Account Settings, you can delete your account: account records and sign-in data are deleted right away, and we try to delete photo files right away and retry if that fails. Try-on results made from December 25, 2026 are cleaned up regularly once they are 24 hours old. Payment records (5 years; subscriptions remove only the payment company\'s customer ID while keeping the internal account number, plan, order ID, amount, status and payment-company subscription ID — details at /account-deletion/), shared-closet items, anonymized bug reports, hosting access logs, and newsletter subscriptions are handled separately. Details: ainvtry.com/privacy/ and ainvtry.com/account-deletion/. Inquiries: raymond@ainvtry.com.',
         },
       ],
       termsTitle: 'Terms of Service',
@@ -3649,7 +3649,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
     },
     legal: {
       closeLabel: '안내 닫기',
-      updatedAt: '시행일 2026년 12월 22일 · ainvtry.com',
+      updatedAt: '시행일 2027년 1월 25일 (2026년 12월 26일 공고) · ainvtry.com',
       privacyTitle: '개인정보처리방침',
       privacySections: [
         {
@@ -3666,7 +3666,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
         },
         {
           heading: '4. 계정 삭제 · 예외 보관 및 문의',
-          body: '계정 설정에서 계정을 삭제하면 계정 · 기록 데이터와 로그인 정보는 바로 삭제합니다. 사진 파일도 바로 삭제하고, 실패하면 정기적으로 다시 시도합니다. 2026년 12월 25일부터 만든 피팅 결과는 24시간이 지나면 정기적으로 정리합니다. 다만 결제 기록(5년, 구독은 결제사 고객 번호만 지우고 내부 계정 번호 · 요금제 · 주문번호 · 금액 · 상태 · 결제사 구독 번호는 유지 — 상세는 /account-deletion/), 공유 옷장 항목, 익명 오류 제보, 호스팅 접속 로그, 뉴스레터 구독은 따로 처리됩니다. 자세한 내용은 ainvtry.com/privacy/ 와 ainvtry.com/account-deletion/ 을 보세요. 문의: raymond@ainvtry.com.',
+          body: '계정 설정에서 계정을 삭제하면 계정 · 기록 데이터와 로그인 정보는 바로 삭제합니다. 사진 파일도 바로 삭제를 시도하고, 실패하면 다시 시도합니다. 2026년 12월 25일부터 만든 피팅 결과는 24시간이 지나면 정기적으로 정리합니다. 다만 결제 기록(5년, 구독은 결제사 고객 번호만 지우고 내부 계정 번호 · 요금제 · 주문번호 · 금액 · 상태 · 결제사 구독 번호는 유지 — 상세는 /account-deletion/), 공유 옷장 항목, 익명 오류 제보, 호스팅 접속 로그, 뉴스레터 구독은 따로 처리됩니다. 자세한 내용은 ainvtry.com/privacy/ 와 ainvtry.com/account-deletion/ 을 보세요. 문의: raymond@ainvtry.com.',
         },
       ],
       termsTitle: '이용약관',
