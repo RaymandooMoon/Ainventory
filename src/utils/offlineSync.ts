@@ -2037,13 +2037,50 @@ export interface PurgeAllLocalUserDataOptions {
   isTarget?: () => boolean;
 }
 
+const LOCAL_PURGE_WAIT_MS = 10_000;
+let pendingLocalPurge: Promise<void> | null = null;
+
+/** True while a deleted member's data is being cleared from this device. */
+export function isLocalPurgePending(): boolean {
+  return pendingLocalPurge !== null;
+}
+
+/** A sign-in waits here, so that the clearing never runs into the next member. Gives up after 10 s. */
+export async function waitForLocalPurge(): Promise<void> {
+  const pending = pendingLocalPurge;
+  if (!pending) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    pending,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, LOCAL_PURGE_WAIT_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+}
+
 /**
  * Requirement 10.a: Immediate, complete local data purge upon account deletion.
  * Loads the media helper first, checks `isTarget` before mutating state, clears synchronous
  * session/memory/storage state in one uninterrupted stretch, then awaits media and IndexedDB
  * cleanup only while no new member has signed in since that signed-out snapshot.
  */
-export async function purgeAllLocalUserData(
+export function purgeAllLocalUserData(
+  options?: PurgeAllLocalUserDataOptions
+): Promise<{ finished: boolean }> {
+  const run = runLocalPurge(options);
+  const settled = run.then(
+    () => undefined,
+    () => undefined
+  );
+  pendingLocalPurge = settled;
+  void settled.then(() => {
+    if (pendingLocalPurge === settled) pendingLocalPurge = null;
+  });
+  return run;
+}
+
+async function runLocalPurge(
   options?: PurgeAllLocalUserDataOptions
 ): Promise<{ finished: boolean }> {
   // (i) Load the dynamic import before touching any state.
@@ -2110,6 +2147,7 @@ export async function purgeAllLocalUserData(
     return { finished: false };
   }
 
+  let storesCleared = false;
   try {
     const idb = await openOfflineDb();
     if (!isStillSignedOut()) {
@@ -2121,7 +2159,10 @@ export async function purgeAllLocalUserData(
           const tx = idb.transaction([STORE_CACHE, STORE_QUEUE], 'readwrite');
           tx.objectStore(STORE_CACHE).clear();
           tx.objectStore(STORE_QUEUE).clear();
-          tx.oncomplete = () => resolve();
+          tx.oncomplete = () => {
+            storesCleared = true;
+            resolve();
+          };
           tx.onerror = () => resolve();
           tx.onabort = () => resolve();
         } catch {
@@ -2135,7 +2176,9 @@ export async function purgeAllLocalUserData(
     }
     dbPromise = null;
     idbUnavailableForSession = false;
-    if (typeof indexedDB !== 'undefined') {
+    // Only when the stores could not be emptied: a queued deleteDatabase can't be cancelled and
+    // would also take the rows of a member who signs in (for example in another tab) meanwhile.
+    if (!storesCleared && typeof indexedDB !== 'undefined') {
       await new Promise<void>((resolve) => {
         try {
           const delReq = indexedDB.deleteDatabase(DB_NAME);

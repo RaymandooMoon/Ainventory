@@ -20,6 +20,8 @@ import {
   hasQueuedMutationAffectingPath,
   isOfflineAuthContextCurrent,
   isOfflineAuthContextSameMember,
+  isLocalPurgePending,
+  waitForLocalPurge,
   isOnlineOnlyCalendarRequest,
   readCachedResponse,
   setOfflineUserScope,
@@ -34,9 +36,11 @@ import {
 
 async function runStandaloneFallback(
   path: string,
-  options: ApiRequestOptions = {}
+  options: ApiRequestOptions = {},
+  beforeWrite?: () => void
 ): Promise<Record<string, unknown>> {
   const mod = await import('./standaloneFallback.ts');
+  beforeWrite?.();
   return mod.handleStandaloneApiFallback(path, options);
 }
 
@@ -691,6 +695,10 @@ const SERVER_ONLY_NO_QUEUE_PATHS = new Set([
   '/notifications/prefs',
 ]);
 
+/** Writes about the signed-in member, unlike the /auth/ calls that sign somebody in or out. */
+const MEMBER_WRITE_PATH =
+  /^\/(?:auth\/(?:profile|profile-setup|closet-setup|ai-consent|cbt-upgrade-premium|password|onboarding\/.+)|profile\/config(?:\/.*)?)$/;
+
 function normalizeRequestPathname(path: string): string {
   const withSlash = path.startsWith('/') ? path : `/${path}`;
   const withoutQuery = withSlash.split('?')[0].split('#')[0];
@@ -704,6 +712,13 @@ export async function apiFetch<T = Record<string, unknown>>(
   const method = String(options.method || 'GET').toUpperCase();
   const normalizedApiPath = path.startsWith('/') ? path : `/${path}`;
   const isAuthEndpoint = normalizedApiPath.startsWith('/auth/');
+  if (
+    isAuthEndpoint &&
+    isLocalPurgePending() &&
+    !(method === 'DELETE' && normalizeRequestPathname(path) === '/auth/account')
+  ) {
+    await waitForLocalPurge();
+  }
   const sampleDemo = isSampleDemoMode();
   const requestAuthContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
   const isGetAuthContextCurrent = (): boolean =>
@@ -1248,8 +1263,16 @@ export async function apiFetch<T = Record<string, unknown>>(
       )
     );
   }
+  const assertMemberWriteCurrent = (): void => {
+    if (!MEMBER_WRITE_PATH.test(normalizeRequestPathname(path))) return;
+    if (!isGetAuthContextCurrent()) {
+      throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+    }
+  };
   if (isProfileConfigEndpoint && isBrowserOffline) {
-    return coerceApiPayload<T>(await runStandaloneFallback(path, options));
+    return coerceApiPayload<T>(
+      await runStandaloneFallback(path, options, assertMemberWriteCurrent)
+    );
   }
 
   try {
@@ -1264,6 +1287,7 @@ export async function apiFetch<T = Record<string, unknown>>(
         ...(data && typeof data === 'object' ? { data } : {}),
       });
     }
+    assertMemberWriteCurrent();
     if (!isAuthEndpoint && !isOfflineAuthContextCurrent(requestAuthContext)) {
       throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
     }
@@ -1297,7 +1321,8 @@ export async function apiFetch<T = Record<string, unknown>>(
         ) {
           throw err;
         }
-        const res = await runStandaloneFallback(path, options);
+        const res = await runStandaloneFallback(path, options, assertMemberWriteCurrent);
+        assertMemberWriteCurrent();
         if (path === '/garments/import-samples' && Array.isArray(res.garments)) {
           if (!isOfflineAuthContextCurrent(requestAuthContext)) {
             throw err;

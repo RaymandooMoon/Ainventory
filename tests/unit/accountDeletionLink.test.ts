@@ -685,8 +685,42 @@ describe('account deletion confirmation', () => {
       assert.equal(await readCachedResponse('/garments?closet=husband'), null);
       assert.equal(await getQueuedMutationCount(), 0);
       assert.ok(offlineClearCalls >= 2);
-      assert.ok(deletedDbs.includes('ainventory_offline_v1'));
+      // The stores were emptied, so no deleteDatabase is left behind that could hit a later member
+      assert.equal(deletedDbs.length, 0);
       assert.deepEqual(syncEvents, [{ isOnline: true, queuedCount: 0, flushed: 0 }]);
+
+      // (4) A sign-in in this tab waits until the clearing is over
+      await purgeAllLocalUserData();
+      offlineOpenStarted = new Promise<void>((resolve) => {
+        markOfflineOpenStarted = resolve;
+      });
+      offlineOpenGate = new Promise<void>((resolve) => {
+        releaseOfflineOpen = resolve;
+      });
+      gateOfflineOpen = true;
+      const prevFetch = globalThis.fetch;
+      const order: string[] = [];
+      globalThis.fetch = (async () => {
+        order.push('login sent');
+        return Response.json({ ok: true });
+      }) as typeof fetch;
+      try {
+        const purge = purgeAllLocalUserData().then((result) => {
+          order.push('cleared');
+          return result;
+        });
+        await offlineOpenStarted;
+        const login = apiFetch('/auth/login', { method: 'POST', body: '{}' });
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(order.length, 0);
+        releaseOfflineOpen();
+        await Promise.all([purge, login]);
+        assert.equal(order.length, 2);
+        assert.ok(order.includes('login sent'));
+        assert.deepEqual(await purge, { finished: true });
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
     } finally {
       unsubscribe();
       await purgeAllLocalUserData();
