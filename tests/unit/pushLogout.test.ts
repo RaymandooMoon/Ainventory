@@ -413,14 +413,14 @@ describe('unregisterPushOnLogout', () => {
 describe('App handleLogout push cleanup integration', () => {
   it('runs push cleanup before ending the server session and clearing local auth state', async () => {
     const events: string[] = [];
-    let receivedDeps: { apiBaseUrl?: string; authToken?: string; skipServerDelete?: boolean } | null =
-      null;
+    const capturedDeps: Array<Record<string, unknown>> = [];
 
     await runAppHandleLogout({
       user: { id: 42, isSampleDemo: false },
       events,
       unregisterImpl: async (_user, deps) => {
-        receivedDeps = deps as { apiBaseUrl?: string; authToken?: string; skipServerDelete?: boolean };
+        // Copy out of the vm realm so deepStrictEqual compares host-realm prototypes.
+        capturedDeps.push({ ...(deps as Record<string, unknown>) });
         await new Promise((resolve) => setTimeout(resolve, 10));
       },
     });
@@ -433,7 +433,8 @@ describe('App handleLogout push cleanup integration', () => {
       'setUser:null',
       'setShowAuthScreen:true',
     ]);
-    assert.deepEqual(receivedDeps, {
+    assert.equal(capturedDeps.length, 1);
+    assert.deepEqual(capturedDeps[0], {
       apiBaseUrl: '/api',
       authToken: 'member-token-123',
       skipServerDelete: false,
