@@ -46,6 +46,45 @@ export function normalizeLegitGrailsVerdict(rawVerdict) {
   return token;
 }
 
+function canonicalizeWebhookValue(value) {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value ?? null);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalizeWebhookValue(item)).join(',')}]`;
+  }
+  const keys = Object.keys(value).sort();
+  const parts = [];
+  for (const key of keys) {
+    if (value[key] === undefined) continue;
+    parts.push(`${JSON.stringify(key)}:${canonicalizeWebhookValue(value[key])}`);
+  }
+  return `{${parts.join(',')}}`;
+}
+
+/**
+ * Builds a fallback event id from the event content (including timestamps, notes,
+ * and requested angles) when a partner omits `event_id`, so distinct follow-up
+ * requests are not collapsed as replays while identical retries still deduplicate.
+ *
+ * @param {string} partnerId
+ * @param {string} externalOrderId
+ * @param {string} verdict
+ * @param {Record<string, any> | null | undefined} body
+ */
+export function buildWebhookEventId(partnerId, externalOrderId, verdict, body) {
+  const explicitEventId =
+    body?.event_id === null || body?.event_id === undefined ? '' : String(body.event_id).trim();
+  if (explicitEventId) return explicitEventId.slice(0, 128);
+  const digest = crypto
+    .createHash('sha256')
+    .update(canonicalizeWebhookValue({ partnerId, externalOrderId, verdict, body }))
+    .digest('hex')
+    .slice(0, 32);
+  const prefix = `${partnerId}:${externalOrderId}:${verdict}`.slice(0, 128 - 1 - digest.length);
+  return `${prefix}:${digest}`;
+}
+
 export function createLegitGrailsAdapter(meta, { env = process.env, resolveSafeHttpsUrl }) {
   const resolveEndpoint = () =>
     resolveSafeHttpsUrl(env.LEGITGRAILS_API_URL || LEGITGRAILS_SPEC.defaultApiUrl);
@@ -70,7 +109,7 @@ export function createLegitGrailsAdapter(meta, { env = process.env, resolveSafeH
         notes: String(body?.notes || body?.summary || body?.reason || '').trim().slice(0, 500),
         certificateCode: body?.certificate_code || body?.certificate_id || null,
         requestedAngles,
-        eventId: String(body?.event_id || `${LEGITGRAILS_SPEC.id}:${externalOrderId}:${verdict}`).slice(0, 128),
+        eventId: buildWebhookEventId(LEGITGRAILS_SPEC.id, externalOrderId, verdict, body),
       };
     },
 

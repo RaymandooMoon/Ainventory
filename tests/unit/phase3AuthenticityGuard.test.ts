@@ -6,6 +6,7 @@ import { getAuthenticityAction } from '../../src/components/authenticity/authent
 
 import {
   computeAuthenticityPricing,
+  getAuthenticityPartnerAdapter,
   getRequiredAnglesForCategory,
   isSandboxSimulationAllowed,
   listAuthenticityPartners,
@@ -124,6 +125,99 @@ describe('Phase 3 Unit — Authenticity Guard Partner Registry, Pricing, SSRF & 
       }),
       false
     );
+  });
+
+  it('marks keyless partners unavailable in production with bilingual reasons while keeping sandbox outside production', () => {
+    for (const prodEnv of [
+      { NODE_ENV: 'production' },
+      { K_SERVICE: 'ainventory-api' },
+      { RENDER: 'true' },
+      { NODE_ENV: 'production', KR_AUTH_PARTNER_ENABLED: '1', KR_AUTH_PARTNER_API_URL: 'https://api.kr-partner.example/v1/orders' },
+    ]) {
+      const partners = listAuthenticityPartners(prodEnv);
+      assert.equal(partners[0].available, false);
+      assert.equal(partners[0].mode, 'unconfigured');
+      assert.ok(partners[0].comingSoonReasonKo && partners[0].comingSoonReasonEn);
+      if (prodEnv.KR_AUTH_PARTNER_ENABLED === '1') {
+        assert.equal(partners[1].available, false);
+        assert.equal(partners[1].mode, 'unconfigured');
+        assert.ok(partners[1].comingSoonReasonKo && partners[1].comingSoonReasonEn);
+      }
+    }
+
+    const prodWithKeys = listAuthenticityPartners({
+      NODE_ENV: 'production',
+      LEGITGRAILS_API_KEY: ['synthetic', 'lg', 'prod', 'token'].join('-'),
+      KR_AUTH_PARTNER_ENABLED: '1',
+      KR_AUTH_PARTNER_API_URL: 'https://api.kr-partner.example/v1/orders',
+      KR_AUTH_PARTNER_API_KEY: ['synthetic', 'kr', 'prod', 'token'].join('-'),
+    });
+    assert.equal(prodWithKeys[0].available, true);
+    assert.equal(prodWithKeys[0].mode, 'live');
+    assert.equal(prodWithKeys[1].available, true);
+    assert.equal(prodWithKeys[1].mode, 'live');
+
+    const devNoKey = listAuthenticityPartners({ NODE_ENV: 'development', KR_AUTH_PARTNER_ENABLED: '1' });
+    assert.equal(devNoKey[0].available, true);
+    assert.equal(devNoKey[0].mode, 'sandbox');
+    assert.equal(devNoKey[1].available, true);
+    assert.equal(devNoKey[1].mode, 'sandbox');
+  });
+
+  it('derives fallback webhook eventId from content for both adapters so retries deduplicate and distinct follow-ups differ', () => {
+    for (const partnerId of ['legitgrails', 'kr_atelier_partner'] as const) {
+      const adapter = getAuthenticityPartnerAdapter(partnerId, { KR_AUTH_PARTNER_ENABLED: '1' });
+      assert.ok(adapter);
+
+      const explicit = adapter.normalizeWebhookPayload({
+        order_id: 'ord_42',
+        verdict: 'additional_photos_needed',
+        event_id: 'evt_explicit_9',
+      });
+      assert.equal(explicit.eventId, 'evt_explicit_9');
+
+      const first = adapter.normalizeWebhookPayload({
+        order_id: 'ord_42',
+        verdict: 'additional_photos_needed',
+        notes: 'Close-up of main label',
+        timestamp: 1766700000,
+      });
+      const sameReordered = adapter.normalizeWebhookPayload({
+        timestamp: 1766700000,
+        verdict: 'additional_photos_needed',
+        notes: 'Close-up of main label',
+        order_id: 'ord_42',
+      });
+      const secondDifferentNote = adapter.normalizeWebhookPayload({
+        order_id: 'ord_42',
+        verdict: 'additional_photos_needed',
+        notes: 'Close-up of wash tag',
+        timestamp: 1766700000,
+      });
+      const secondDifferentTime = adapter.normalizeWebhookPayload({
+        order_id: 'ord_42',
+        verdict: 'additional_photos_needed',
+        notes: 'Close-up of main label',
+        timestamp: 1766700120,
+      });
+      assert.equal(first.eventId, sameReordered.eventId);
+      assert.notEqual(first.eventId, secondDifferentNote.eventId);
+      assert.notEqual(first.eventId, secondDifferentTime.eventId);
+      assert.ok(first.eventId.length <= 128);
+
+      const longOrderA = adapter.normalizeWebhookPayload({
+        order_id: 'o'.repeat(180),
+        verdict: 'additional_photos_needed',
+        notes: 'first',
+      });
+      const longOrderB = adapter.normalizeWebhookPayload({
+        order_id: 'o'.repeat(180),
+        verdict: 'additional_photos_needed',
+        notes: 'second',
+      });
+      assert.ok(longOrderA.eventId.length <= 128);
+      assert.notEqual(longOrderA.eventId, longOrderB.eventId);
+    }
   });
 });
 

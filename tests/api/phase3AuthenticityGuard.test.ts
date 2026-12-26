@@ -852,4 +852,98 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       else process.env.LEGITGRAILS_API_KEY = prevLgKey;
     }
   });
+
+  it('refuses keyless partner in production before taking a Pro credit and accepts a second distinct additional-photos webhook without event_id', async () => {
+    const authServiceMod = await import('../../server/authenticity/authenticityService.js');
+    const user = await registerUser('phase3-step2@example.com', 'Step2 Verifier', true);
+    const garmentId = await seedGarment(user, {
+      name: 'Celine Box Bag',
+      brand: 'Celine',
+      category: 'bag',
+      price: 4900000,
+    });
+
+    const prodAngles = await Promise.all(
+      ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+        mintFreshLiveProof(user, garmentId, k, 'authenticity_check', 'prodblock')
+      )
+    );
+    const blockedInProd = await authServiceMod.createAuthenticitySubmission(db, {
+      user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
+      authorizedClosets: [user.defaultCloset],
+      garmentId,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      useProCredit: true,
+      capturedAngles: prodAngles,
+      env: { NODE_ENV: 'production', POSSESSION_PROOF_SECRET: process.env.POSSESSION_PROOF_SECRET },
+    });
+    assert.equal(blockedInProd.ok, false);
+    assert.equal(blockedInProd.status, 503);
+    assert.equal(blockedInProd.code, 'PARTNER_UNAVAILABLE');
+
+    const creditsAfterBlock = await authServiceMod.getMonthlyAuthCreditSummary(db, {
+      userId: user.id,
+      subscriptionTier: 'premium',
+      role: 'member',
+    });
+    assert.equal(creditsAfterBlock.remaining, 1);
+
+    // Same proofs still work outside production because the refusal happened before consumption.
+    const submitRes = await fetch(`${baseUrl}/api/authenticity/submissions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        garmentId,
+        partnerId: 'kr_atelier_partner',
+        turnaroundTier: 'standard',
+        useProCredit: true,
+        capturedAngles: prodAngles,
+      }),
+    });
+    assert.equal(submitRes.status, 201);
+    const submitJson = (await submitRes.json()) as { submission: { partnerOrderId: string } };
+    const orderId = submitJson.submission.partnerOrderId;
+
+    const sendSignedWebhook = async (rawBody: string) => {
+      const sig = crypto.createHmac('sha256', KR_WEBHOOK_SECRET).update(rawBody).digest('hex');
+      const res = await fetch(`${baseUrl}/api/authenticity/webhooks/kr_atelier_partner`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Authenticity-Signature': `sha256=${sig}` },
+        body: rawBody,
+      });
+      assert.equal(res.status, 200);
+      return (await res.json()) as {
+        ok: boolean;
+        idempotentReplay?: boolean;
+        submission?: { status: string; verdictNotes: string; requestedAdditionalAngles: string[] };
+      };
+    };
+
+    const firstMorePhotos = JSON.stringify({
+      order_id: orderId,
+      verdict: 'additional_photos_needed',
+      requested_angles: ['brand_stamp'],
+      notes: '로고 각인 사진이 흐려 다시 촬영해 주세요.',
+    });
+    const firstRes = await sendSignedWebhook(firstMorePhotos);
+    assert.equal(firstRes.idempotentReplay, undefined);
+    assert.equal(firstRes.submission?.status, 'additional_photos_needed');
+    assert.deepEqual(firstRes.submission?.requestedAdditionalAngles, ['brand_stamp']);
+
+    const replayRes = await sendSignedWebhook(firstMorePhotos);
+    assert.equal(replayRes.idempotentReplay, true);
+
+    const secondMorePhotos = JSON.stringify({
+      order_id: orderId,
+      verdict: 'additional_photos_needed',
+      requested_angles: ['serial_date_code'],
+      notes: '시리얼 코드 사진도 추가로 보내 주세요.',
+    });
+    const secondRes = await sendSignedWebhook(secondMorePhotos);
+    assert.equal(secondRes.idempotentReplay, undefined);
+    assert.equal(secondRes.submission?.status, 'additional_photos_needed');
+    assert.deepEqual(secondRes.submission?.requestedAdditionalAngles, ['serial_date_code']);
+    assert.equal(secondRes.submission?.verdictNotes, '시리얼 코드 사진도 추가로 보내 주세요.');
+  });
 });
