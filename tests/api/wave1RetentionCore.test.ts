@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1274,5 +1275,306 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
     assert.ok(created.garment.receipt_image_url);
     assert.equal(created.garment.purchase_store, '성수 편집숍');
     assert.equal(created.garment.purchase_date, '2026-11');
+
+    // (8) Negative but unsure receipt verdict (isLikelyReceipt: false, confidence < 80) stays not verified.
+    const unsureNegative = await validateAndInspectReceipt({
+      receiptImageData: samplePng,
+      purchaseStore: '성수 편집숍',
+      purchaseDate: '2026-11-05',
+      env: { NODE_ENV: 'production', GEMINI_API_KEY: 'test-key-placeholder' },
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        isLikelyReceipt: false,
+                        confidence: 50,
+                        storeName: 'WrongGuess',
+                        purchaseDate: '2020-01-01',
+                        totalAmountKrw: 100,
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        ),
+    });
+    assert.equal(unsureNegative.ok, true);
+    assert.equal(unsureNegative.meta?.inspectionMode, 'gemini_vision');
+    assert.equal(unsureNegative.receiptVerified, false);
+    assert.equal(unsureNegative.meta?.receiptVerified, false);
+    assert.equal(unsureNegative.receiptCheck, 'not_checked');
+    assert.equal(unsureNegative.purchaseStore, '성수 편집숍');
+    assert.equal(unsureNegative.purchaseDate, '2026-11-05');
+
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevGeminiKey = process.env.GEMINI_API_KEY;
+    const origFetch = globalThis.fetch;
+    process.env.NODE_ENV = 'production';
+    process.env.GEMINI_API_KEY = 'test-key-placeholder';
+    globalThis.fetch = (async (url, init) => {
+      if (String(url).includes('generativelanguage.googleapis.com')) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        isLikelyReceipt: false,
+                        confidence: 55,
+                        storeName: 'WrongGuess',
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return origFetch(url, init);
+    }) as typeof fetch;
+    try {
+      const unsureRes = await fetch(`${baseUrl}/api/garments`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user.token}`,
+        },
+        body: JSON.stringify({
+          closet_owner: user.defaultCloset,
+          name: '미확정 영수증 코트',
+          category: 'outer',
+          subcategory: 'coat',
+          color_name: '차콜',
+          color_hex: '#2F3136',
+          purchase_store: '성수 편집숍',
+          purchase_date: '2026-11',
+          receipt_image_data: samplePng,
+        }),
+      });
+      assert.equal(unsureRes.status, 201);
+      const unsureBody = (await unsureRes.json()) as {
+        receiptCheck?: string;
+        garment: Record<string, unknown>;
+      };
+      assert.equal(unsureBody.receiptCheck, 'not_checked');
+      assert.equal(unsureBody.garment.receipt_verified_at, null);
+      assert.equal(unsureBody.garment.ownership_proof_method, 'none');
+      assert.ok(unsureBody.garment.receipt_image_url);
+      assert.equal(unsureBody.garment.purchase_store, '성수 편집숍');
+      assert.equal(unsureBody.garment.purchase_date, '2026-11');
+    } finally {
+      globalThis.fetch = origFetch;
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      if (prevGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGeminiKey;
+    }
+  });
+
+  it('re-checks active authenticity submissions under lock right before deleting garments during wardrobe regeneration', async () => {
+    const user = await registerEmailUser('regen-lock-race@example.com', '락재확인테스터');
+    const gIns = await db
+      .prepare(
+        `INSERT INTO garments (closet_owner, name, category, subcategory, color_name, color_hex, image_url, status)
+         VALUES (?, '경합 보호 코트', 'outer', 'coat', '블랙', '#111111', '/seed/cream-knit.jpg', 'active')`
+      )
+      .run(user.defaultCloset);
+    const garmentId = Number(gIns.lastInsertRowid);
+
+    const origPrepare = db.prepare.bind(db);
+    let injected = false;
+    let authCheckCount = 0;
+    db.prepare = ((sql: string) => {
+      if (sql.includes('FROM authenticity_submissions')) {
+        authCheckCount += 1;
+      }
+      const stmt = origPrepare(sql);
+      if (!injected && /profile_configs/i.test(sql) && /INSERT|UPDATE/i.test(sql)) {
+        return {
+          ...stmt,
+          async run(...params: unknown[]) {
+            const res = await stmt.run(...params);
+            injected = true;
+            await origPrepare(
+              `INSERT INTO authenticity_submissions (
+                submission_uid, user_id, garment_id, closet_owner, partner_id, partner_mode,
+                turnaround_tier, payment_method, period_ym, status
+              ) VALUES (?, ?, ?, ?, 'legitgrails', 'sandbox', 'standard', 'sandbox_preview', '2026-12', 'submitted')`
+            ).run(`auth_lock_race_${Date.now()}`, user.id, garmentId, user.defaultCloset);
+            return res;
+          },
+        };
+      }
+      return stmt;
+    }) as typeof db.prepare;
+
+    let res: Response;
+    try {
+      res = await fetch(`${baseUrl}/api/auth/profile`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user.token}`,
+        },
+        body: JSON.stringify({ height_cm: 182, regenerate_wardrobe: true }),
+      });
+    } finally {
+      db.prepare = origPrepare;
+    }
+
+    assert.equal(res.status, 409);
+    const body = (await res.json()) as { code?: string };
+    assert.equal(body.code, 'AUTHENTICITY_CHECK_IN_PROGRESS');
+    assert.equal(injected, true);
+    assert.ok(authCheckCount >= 2, `Expected re-check before delete, got ${authCheckCount}`);
+    const survivingGarment = await db.prepare('SELECT id FROM garments WHERE id = ?').get(garmentId);
+    assert.ok(survivingGarment);
+    const userAfter = (await db
+      .prepare('SELECT height_cm FROM users WHERE id = ?')
+      .get(user.id)) as { height_cm?: number | null };
+    assert.notEqual(Number(userAfter?.height_cm), 182);
+  });
+
+  it('sends LOWER(col) LIKE ? ESCAPE SQL and escapes %, _, and backslash in GET /api/garments?q=', async () => {
+    // Seed directly in DB because the 12 earlier tests fill register-email's 12/10min IP limit.
+    const [{ assignUserRole }, { ensureUserPersonalAndWishlistClosets }, { hashSessionToken }] =
+      await Promise.all([
+        import('../../server/rbac.js'),
+        import('../../server/closetService.js'),
+        import('../../server/sessionTokenStore.js'),
+      ]);
+    const nowIso = new Date().toISOString();
+    const userIns = await db
+      .prepare(
+        `INSERT INTO users (
+          username, email, password_hash, display_name, role, default_closet,
+          closet_name, verification_token, verification_code, verified_at, verification_hash,
+          gender, height_cm, weight_kg, body_shape, profile_completed, auth_provider,
+          verify_last_sent_at, verify_send_count, verify_fail_count
+        ) VALUES (?, ?, ?, ?, 'member', ?, ?, NULL, NULL, ?, ?, 'male', 175, 68, 'standard_balanced', 1, 'email', ?, 1, 0)`
+      )
+      .run(
+        'garment_search_like',
+        'garment-search-like@example.com',
+        dbMod.hashPassword('Password123!'),
+        '검색테스터',
+        'closet_garment_search_like',
+        '검색테스터의 옷장',
+        nowIso,
+        dbMod.computeVerificationHash('garment_search_like', 'garment-search-like@example.com', nowIso),
+        nowIso
+      );
+    const userId = Number(userIns.lastInsertRowid);
+    await assignUserRole(db, userId, 'member');
+    const userRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+    await ensureUserPersonalAndWishlistClosets(db, userRow);
+    const token = crypto.randomBytes(32).toString('hex');
+    await db
+      .prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)')
+      .run(hashSessionToken(token), userId, new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString());
+    const user = { token, defaultCloset: 'closet_garment_search_like' };
+    const createdCos = await createGarment(user.token, user.defaultCloset, 'Wool Coat', {
+      brand: 'COS',
+      color_name: '네이비',
+    });
+    const createdPct = await createGarment(user.token, user.defaultCloset, '100% Cotton Tee', {
+      brand: 'BASIC',
+      category: 'top',
+      subcategory: 'tee',
+    });
+    const createdThousand = await createGarment(user.token, user.defaultCloset, '1000 Cotton Tee', {
+      brand: 'BASIC',
+      category: 'top',
+      subcategory: 'tee',
+    });
+    const createdUnder = await createGarment(user.token, user.defaultCloset, 'A_B Shirt', {
+      brand: 'BASIC',
+      category: 'top',
+      subcategory: 'shirt',
+    });
+    const createdAxB = await createGarment(user.token, user.defaultCloset, 'AxB Shirt', {
+      brand: 'BASIC',
+      category: 'top',
+      subcategory: 'shirt',
+    });
+    const createdKo = await createGarment(user.token, user.defaultCloset, '차콜 울 블레이저', {
+      brand: 'LEMAIRE',
+    });
+    for (const r of [createdCos, createdPct, createdThousand, createdUnder, createdAxB, createdKo]) {
+      assert.equal(r.status, 201);
+    }
+
+    const captured: Array<{ sql: string; params: unknown[] }> = [];
+    const origPrepare = db.prepare.bind(db);
+    db.prepare = ((sql: string) => {
+      const stmt = origPrepare(sql);
+      if (!sql.includes('FROM garments g')) return stmt;
+      return {
+        ...stmt,
+        async all(...params: unknown[]) {
+          captured.push({ sql, params });
+          return stmt.all(...params);
+        },
+      };
+    }) as typeof db.prepare;
+
+    const search = async (q: string) => {
+      captured.length = 0;
+      const res = await fetch(
+        `${baseUrl}/api/garments?closet=${encodeURIComponent(user.defaultCloset)}&q=${encodeURIComponent(q)}`,
+        { headers: { Authorization: `Bearer ${user.token}` } }
+      );
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as { garments: Array<{ name: string; brand: string }> };
+      assert.equal(captured.length, 1);
+      const [{ sql, params }] = captured;
+      for (const col of ['g.name', 'g.brand', 'g.color_name', 'g.notes']) {
+        assert.ok(
+          sql.includes(`LOWER(${col}) LIKE ? ESCAPE '\\'`),
+          `Expected LOWER(${col}) LIKE ? ESCAPE '\\' in SQL: ${sql}`
+        );
+      }
+      return { names: body.garments.map((g) => g.name), likeParams: params.slice(-4) };
+    };
+
+    try {
+      const lowerBrand = await search('cos');
+      assert.deepEqual(lowerBrand.likeParams, ['%cos%', '%cos%', '%cos%', '%cos%']);
+      assert.deepEqual(lowerBrand.names, ['Wool Coat']);
+
+      const upperBrand = await search('COS');
+      assert.deepEqual(upperBrand.likeParams, ['%cos%', '%cos%', '%cos%', '%cos%']);
+      assert.deepEqual(upperBrand.names, ['Wool Coat']);
+
+      const pct = await search('100%');
+      assert.deepEqual(pct.likeParams, ['%100\\%%', '%100\\%%', '%100\\%%', '%100\\%%']);
+      assert.deepEqual(pct.names, ['100% Cotton Tee']);
+
+      const underscore = await search('A_B');
+      assert.deepEqual(underscore.likeParams, ['%a\\_b%', '%a\\_b%', '%a\\_b%', '%a\\_b%']);
+      assert.deepEqual(underscore.names, ['A_B Shirt']);
+
+      const backslash = await search('a\\b');
+      assert.deepEqual(backslash.likeParams, ['%a\\\\b%', '%a\\\\b%', '%a\\\\b%', '%a\\\\b%']);
+      assert.deepEqual(backslash.names, []);
+
+      const korean = await search('블레이저');
+      assert.deepEqual(korean.likeParams, ['%블레이저%', '%블레이저%', '%블레이저%', '%블레이저%']);
+      assert.deepEqual(korean.names, ['차콜 울 블레이저']);
+    } finally {
+      db.prepare = origPrepare;
+    }
   });
 });

@@ -860,71 +860,103 @@ async function updateProfileRow(userId, f) {
     );
 }
 
+class WardrobeRegenConflictError extends Error {
+  constructor() {
+    super('정가품 검사가 진행 중인 옷이 있어 옷장을 다시 만들 수 없어요. 검사가 끝난 뒤 다시 시도해 주세요.');
+    this.name = 'WardrobeRegenConflictError';
+    this.status = 409;
+    this.code = 'AUTHENTICITY_CHECK_IN_PROGRESS';
+  }
+}
+
+async function hasActiveAuthenticityCheck(closetKey) {
+  try {
+    const active = await db
+      .prepare(
+        `SELECT 1 FROM authenticity_submissions
+         WHERE garment_id IN (SELECT id FROM garments WHERE closet_owner = ?)
+           AND status IN ('submitted', 'in_review', 'additional_photos_needed')
+         LIMIT 1`
+      )
+      .get(closetKey);
+    return Boolean(active);
+  } catch (err) {
+    const code = String(err?.code || '');
+    const msg = String(err?.message || '');
+    if (code !== '42P01' && !/no such table/i.test(msg)) throw err;
+    return false;
+  }
+}
+
 async function updateProfileTransactional(req, parsed, regenerateWardrobe, canWriteClosetOwner) {
-  return db.transaction(async () => {
-    const ownedUploadsToRemove = [];
-    const prevRow = (await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id)) || {};
-    const merged = mergeNextProfileFields(prevRow, parsed);
-    if (merged.errorStatus) return merged;
+  try {
+    return await db.transaction(async () => {
+      const isPostgres = db?.dialect === 'postgres';
+      const ownedUploadsToRemove = [];
+      const userLockSql = regenerateWardrobe && isPostgres
+        ? 'SELECT * FROM users WHERE id = ? FOR UPDATE'
+        : 'SELECT * FROM users WHERE id = ?';
+      const prevRow = (await db.prepare(userLockSql).get(req.user.id)) || {};
+      const merged = mergeNextProfileFields(prevRow, parsed);
+      if (merged.errorStatus) return merged;
 
-    const closetKey = prevRow.default_closet;
-    const willRegenerate =
-      regenerateWardrobe && closetKey && closetKey !== 'sample' && canWriteClosetOwner(req, closetKey);
-    if (willRegenerate) {
-      let activeAuthCheck = null;
-      try {
-        activeAuthCheck = await db
-          .prepare(
-            `SELECT 1 FROM authenticity_submissions
-             WHERE garment_id IN (SELECT id FROM garments WHERE closet_owner = ?)
-               AND status IN ('submitted', 'in_review', 'additional_photos_needed')
-             LIMIT 1`
-          )
-          .get(closetKey);
-      } catch (err) {
-        const code = String(err?.code || '');
-        const msg = String(err?.message || '');
-        if (code !== '42P01' && !/no such table/i.test(msg)) throw err;
-      }
-      if (activeAuthCheck) {
-        return {
-          errorStatus: 409,
-          code: 'AUTHENTICITY_CHECK_IN_PROGRESS',
-          error: '정가품 검사가 진행 중인 옷이 있어 옷장을 다시 만들 수 없어요. 검사가 끝난 뒤 다시 시도해 주세요.',
-        };
-      }
-    }
-
-    await updateProfileRow(req.user.id, merged);
-    await saveServerProfileConfig({
-      userId: req.user.id,
-      profileKey: req.headers['x-profile-key'] || parsed.body.profileKey || null,
-      handedness: merged.nextHandedness,
-      skipUsersUpdate: true,
-    });
-
-    const userAfter = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-    const nextClosetKey = userAfter.default_closet;
-    let generated = null;
-    if (regenerateWardrobe && nextClosetKey && nextClosetKey !== 'sample' && canWriteClosetOwner(req, nextClosetKey)) {
-      const priorGarments = await db
-        .prepare(
-          'SELECT image_url, back_image_url, original_front_url, receipt_image_url FROM garments WHERE closet_owner = ?'
-        )
-        .all(nextClosetKey);
-      for (const g of priorGarments) {
-        for (const u of [g.image_url, g.back_image_url, g.original_front_url, g.receipt_image_url]) {
-          if (u && String(u).startsWith('/uploads/') && !ownedUploadsToRemove.includes(u)) {
-            ownedUploadsToRemove.push(u);
-          }
+      const closetKey = prevRow.default_closet;
+      const willRegenerate =
+        regenerateWardrobe && closetKey && closetKey !== 'sample' && canWriteClosetOwner(req, closetKey);
+      if (willRegenerate) {
+        if (isPostgres) {
+          await db
+            .prepare('SELECT id FROM garments WHERE closet_owner = ? ORDER BY id ASC FOR UPDATE')
+            .all(closetKey);
+        }
+        if (await hasActiveAuthenticityCheck(closetKey)) {
+          throw new WardrobeRegenConflictError();
         }
       }
-      await deleteGarmentLifeEventsForClosets(db, [nextClosetKey]);
-      await db.prepare('DELETE FROM garments WHERE closet_owner = ?').run(nextClosetKey);
-      generated = await generateStatisticalWardrobeForUser(db, nextClosetKey, userAfter);
+
+      await updateProfileRow(req.user.id, merged);
+      await saveServerProfileConfig({
+        userId: req.user.id,
+        profileKey: req.headers['x-profile-key'] || parsed.body.profileKey || null,
+        handedness: merged.nextHandedness,
+        skipUsersUpdate: true,
+      });
+
+      const userAfter = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+      const nextClosetKey = userAfter.default_closet;
+      let generated = null;
+      if (regenerateWardrobe && nextClosetKey && nextClosetKey !== 'sample' && canWriteClosetOwner(req, nextClosetKey)) {
+        const garmentLockSql = isPostgres
+          ? 'SELECT image_url, back_image_url, original_front_url, receipt_image_url FROM garments WHERE closet_owner = ? ORDER BY id ASC FOR UPDATE'
+          : 'SELECT image_url, back_image_url, original_front_url, receipt_image_url FROM garments WHERE closet_owner = ?';
+        const priorGarments = await db.prepare(garmentLockSql).all(nextClosetKey);
+        // Re-check under the same users -> garments locks right before deleting garments.
+        if (await hasActiveAuthenticityCheck(nextClosetKey)) {
+          throw new WardrobeRegenConflictError();
+        }
+        for (const g of priorGarments) {
+          for (const u of [g.image_url, g.back_image_url, g.original_front_url, g.receipt_image_url]) {
+            if (u && String(u).startsWith('/uploads/') && !ownedUploadsToRemove.includes(u)) {
+              ownedUploadsToRemove.push(u);
+            }
+          }
+        }
+        await deleteGarmentLifeEventsForClosets(db, [nextClosetKey]);
+        await db.prepare('DELETE FROM garments WHERE closet_owner = ?').run(nextClosetKey);
+        generated = await generateStatisticalWardrobeForUser(db, nextClosetKey, userAfter);
+      }
+      return { updated: userAfter, generatedWardrobe: generated, ownedUploadsToRemove };
+    });
+  } catch (err) {
+    if (err instanceof WardrobeRegenConflictError) {
+      return {
+        errorStatus: err.status,
+        code: err.code,
+        error: err.message,
+      };
     }
-    return { updated: userAfter, generatedWardrobe: generated, ownedUploadsToRemove };
-  });
+    throw err;
+  }
 }
 
 function checkWardrobeRegenGuard(req, deps) {

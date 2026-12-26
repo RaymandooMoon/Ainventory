@@ -166,69 +166,195 @@ function isBillingSandboxAllowed() {
   return String(process.env.ALLOW_BILLING_SANDBOX || '').trim().toLowerCase() === 'true';
 }
 
+/**
+ * @typedef {{
+ *   ok: boolean;
+ *   uncertain?: boolean;
+ *   state?: 'paid' | 'cancelled' | 'failed' | 'uncertain';
+ *   sandbox?: boolean;
+ *   providerPaymentId?: string;
+ *   amountKrw?: number;
+ *   error?: string;
+ * }} BillingPaymentCheckResult
+ */
+
+/**
+ * @param {string} tossSecret
+ * @param {{ paymentKey?: string; orderId?: string; amountKrw?: number }} args
+ * @returns {Promise<BillingPaymentCheckResult>}
+ */
 async function verifyTossPayment(tossSecret, { paymentKey, orderId, amountKrw }) {
   const auth = Buffer.from(`${tossSecret}:`).toString('base64');
-  const res = await fetch('https://api.tosspayments.com/v1/payments/confirm', {
-    method: 'POST',
-    headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ paymentKey, orderId, amount: amountKrw }),
-    signal: AbortSignal.timeout(10000),
-  });
+  let res;
+  try {
+    res = await fetch('https://api.tosspayments.com/v1/payments/confirm', {
+      method: 'POST',
+      headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paymentKey, orderId, amount: amountKrw }),
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    return { ok: false, uncertain: true, state: 'uncertain', error: '결제 확인이 늦어지고 있어요. 다시 결제하지 마세요.' };
+  }
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    return { ok: false, error: `토스페이먼츠 승인 확인 실패 (${res.status}): ${errText.slice(0, 120)}` };
+    const error = `토스페이먼츠 승인 확인 실패 (${res.status}): ${errText.slice(0, 120)}`;
+    if (res.status >= 500) {
+      return { ok: false, uncertain: true, state: 'uncertain', error };
+    }
+    return { ok: false, uncertain: false, error };
   }
-  const data = await res.json();
+  const data = await res.json().catch(() => null);
+  if (!data) {
+    return { ok: false, uncertain: true, state: 'uncertain', error: '결제 확인 응답을 해석하지 못했습니다.' };
+  }
   const status = String(data?.status || '').trim().toUpperCase();
+  if (status === 'CANCELED' || status === 'PARTIAL_CANCELED') {
+    return { ok: false, uncertain: false, state: 'cancelled', error: `토스 결제가 취소되었습니다. (status: ${status})` };
+  }
+  if (status === 'ABORTED' || status === 'EXPIRED') {
+    return { ok: false, uncertain: false, state: 'failed', error: `토스 결제가 실패했습니다. (status: ${status})` };
+  }
   if (status !== 'DONE') {
-    return { ok: false, error: `토스 결제가 완료되지 않았습니다. (status: ${status || 'UNKNOWN'})` };
+    return { ok: false, uncertain: false, error: `토스 결제가 완료되지 않았습니다. (status: ${status || 'UNKNOWN'})` };
   }
   const currency = String(data?.currency || 'KRW').trim().toUpperCase();
-  if (currency !== 'KRW') return { ok: false, error: '지원하지 않는 결제 통화입니다.' };
+  if (currency !== 'KRW') return { ok: false, uncertain: false, error: '지원하지 않는 결제 통화입니다.' };
   if (String(data?.orderId || orderId) !== String(orderId)) {
-    return { ok: false, error: '토스 주문 번호가 일치하지 않습니다.' };
+    return { ok: false, uncertain: false, error: '토스 주문 번호가 일치하지 않습니다.' };
   }
   const totalAmount = Number(data?.totalAmount ?? 0);
   if (totalAmount !== Number(amountKrw)) {
-    return { ok: false, error: '결제 금액이 주문 금액과 일치하지 않습니다.' };
+    return { ok: false, uncertain: false, error: '결제 금액이 주문 금액과 일치하지 않습니다.' };
   }
   return {
     ok: true,
+    state: 'paid',
     sandbox: false,
     providerPaymentId: String(data?.paymentKey || paymentKey),
     amountKrw: totalAmount,
   };
 }
 
+/**
+ * @param {string} tossSecret
+ * @param {{ paymentKey?: string; orderId?: string; amountKrw?: number }} args
+ * @returns {Promise<BillingPaymentCheckResult>}
+ */
+async function lookupTossPayment(tossSecret, { paymentKey, orderId, amountKrw }) {
+  const auth = Buffer.from(`${tossSecret}:`).toString('base64');
+  let res;
+  try {
+    res = await fetch(`https://api.tosspayments.com/v1/payments/${encodeURIComponent(String(paymentKey))}`, {
+      method: 'GET',
+      headers: { Authorization: `Basic ${auth}` },
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    return { ok: false, uncertain: true, state: 'uncertain', error: '결제 확인이 늦어지고 있어요. 다시 결제하지 마세요.' };
+  }
+  if (!res.ok) {
+    return {
+      ok: false,
+      uncertain: true,
+      state: 'uncertain',
+      error: `토스페이먼츠 결제 조회 실패 (${res.status})`,
+    };
+  }
+  const data = await res.json().catch(() => null);
+  if (!data) {
+    return { ok: false, uncertain: true, state: 'uncertain', error: '결제 조회 응답을 해석하지 못했습니다.' };
+  }
+  const status = String(data?.status || '').trim().toUpperCase();
+  if (status === 'DONE') {
+    const currency = String(data?.currency || 'KRW').trim().toUpperCase();
+    if (currency !== 'KRW') {
+      return { ok: false, uncertain: false, state: 'failed', error: '지원하지 않는 결제 통화입니다.' };
+    }
+    if (String(data?.orderId || orderId) !== String(orderId)) {
+      return { ok: false, uncertain: false, state: 'failed', error: '토스 주문 번호가 일치하지 않습니다.' };
+    }
+    const totalAmount = Number(data?.totalAmount ?? 0);
+    if (totalAmount !== Number(amountKrw)) {
+      return { ok: false, uncertain: false, state: 'failed', error: '결제 금액이 주문 금액과 일치하지 않습니다.' };
+    }
+    return {
+      ok: true,
+      state: 'paid',
+      sandbox: false,
+      providerPaymentId: String(data?.paymentKey || paymentKey),
+      amountKrw: totalAmount,
+    };
+  }
+  if (status === 'CANCELED' || status === 'PARTIAL_CANCELED') {
+    return { ok: false, uncertain: false, state: 'cancelled', error: `토스 결제가 취소되었습니다. (status: ${status})` };
+  }
+  if (status === 'ABORTED' || status === 'EXPIRED' || status === 'FAILED') {
+    return { ok: false, uncertain: false, state: 'failed', error: `토스 결제가 실패했습니다. (status: ${status})` };
+  }
+  return { ok: false, uncertain: true, state: 'uncertain', error: '결제 확인이 늦어지고 있어요. 다시 결제하지 마세요.' };
+}
+
+/**
+ * @param {string} portoneSecret
+ * @param {{ paymentKey?: string; orderId?: string; amountKrw?: number }} args
+ * @returns {Promise<BillingPaymentCheckResult>}
+ */
 async function verifyPortonePayment(portoneSecret, { paymentKey, orderId, amountKrw }) {
   if (String(paymentKey) !== String(orderId)) {
-    return { ok: false, error: '결제 식별자가 주문 번호와 일치하지 않습니다.' };
+    return { ok: false, uncertain: false, error: '결제 식별자가 주문 번호와 일치하지 않습니다.' };
   }
-  const res = await fetch(
-    `https://api.portone.io/payments/${encodeURIComponent(String(paymentKey))}`,
-    { headers: { Authorization: `PortOne ${portoneSecret}` }, signal: AbortSignal.timeout(10000) }
-  );
-  if (!res.ok) return { ok: false, error: `PortOne 결제 검증 실패 (${res.status})` };
-  const data = await res.json();
+  let res;
+  try {
+    res = await fetch(
+      `https://api.portone.io/payments/${encodeURIComponent(String(paymentKey))}`,
+      { headers: { Authorization: `PortOne ${portoneSecret}` }, signal: AbortSignal.timeout(10000) }
+    );
+  } catch {
+    return { ok: false, uncertain: true, state: 'uncertain', error: '결제 확인이 늦어지고 있어요. 다시 결제하지 마세요.' };
+  }
+  if (!res.ok) {
+    const error = `PortOne 결제 검증 실패 (${res.status})`;
+    if (res.status >= 500) {
+      return { ok: false, uncertain: true, state: 'uncertain', error };
+    }
+    return { ok: false, uncertain: false, error };
+  }
+  const data = await res.json().catch(() => null);
+  if (!data) {
+    return { ok: false, uncertain: true, state: 'uncertain', error: 'PortOne 결제 응답을 해석하지 못했습니다.' };
+  }
   const paymentStatus = String(data?.status || '').trim().toUpperCase();
+  if (paymentStatus === 'CANCELLED' || paymentStatus === 'CANCELED' || paymentStatus === 'PARTIAL_CANCELLED') {
+    return { ok: false, uncertain: false, state: 'cancelled', error: `결제가 취소되었습니다. (status: ${paymentStatus})` };
+  }
+  if (paymentStatus === 'FAILED') {
+    return { ok: false, uncertain: false, state: 'failed', error: `결제가 실패했습니다. (status: ${paymentStatus})` };
+  }
   if (paymentStatus !== 'PAID') {
-    return { ok: false, error: `결제가 완료되지 않았습니다. (status: ${paymentStatus || 'UNKNOWN'})` };
+    return { ok: false, uncertain: false, error: `결제가 완료되지 않았습니다. (status: ${paymentStatus || 'UNKNOWN'})` };
   }
   const paymentCurrency = String(data?.currency || 'KRW').trim().toUpperCase();
-  if (paymentCurrency !== 'KRW') return { ok: false, error: '지원하지 않는 결제 통화입니다.' };
+  if (paymentCurrency !== 'KRW') return { ok: false, uncertain: false, error: '지원하지 않는 결제 통화입니다.' };
   const returnedId = String(data?.id || paymentKey);
   if (returnedId !== String(orderId)) {
-    return { ok: false, error: 'PortOne 결제 번호가 주문 번호와 일치하지 않습니다.' };
+    return { ok: false, uncertain: false, error: 'PortOne 결제 번호가 주문 번호와 일치하지 않습니다.' };
   }
   const paidAmount = Number(data?.amount?.total ?? 0);
   if (paidAmount !== Number(amountKrw)) {
-    return { ok: false, error: '결제 금액이 주문 금액과 일치하지 않습니다.' };
+    return { ok: false, uncertain: false, error: '결제 금액이 주문 금액과 일치하지 않습니다.' };
   }
-  return { ok: true, sandbox: false, providerPaymentId: returnedId, amountKrw: paidAmount };
+  return { ok: true, state: 'paid', sandbox: false, providerPaymentId: returnedId, amountKrw: paidAmount };
 }
 
 /**
  * Provider adapter registry: Toss Payments / PortOne primary + Stripe interface.
+ * @param {string} [provider]
+ * @returns {{
+ *   provider: string;
+ *   verifyPayment: (args: { paymentKey?: string; orderId?: string; amountKrw?: number }) => Promise<BillingPaymentCheckResult>;
+ *   lookupPayment: (args: { paymentKey?: string; orderId?: string; amountKrw?: number }) => Promise<BillingPaymentCheckResult>;
+ * }}
  */
 export function getBillingProviderAdapter(provider = 'toss_portone') {
   const clean = String(provider || 'toss_portone').trim().toLowerCase();
@@ -262,6 +388,14 @@ export function getBillingProviderAdapter(provider = 'toss_portone') {
           error: 'Stripe 라이브 결제 검증이 아직 활성화되지 않았습니다.',
         };
       },
+      async lookupPayment() {
+        return {
+          ok: false,
+          uncertain: true,
+          state: 'uncertain',
+          error: 'Stripe 결제 상태 조회가 아직 활성화되지 않았습니다.',
+        };
+      },
     };
   }
 
@@ -292,6 +426,23 @@ export function getBillingProviderAdapter(provider = 'toss_portone') {
         amountKrw,
       };
     },
+    async lookupPayment({ paymentKey, orderId, amountKrw }) {
+      const tossSecret = String(process.env.TOSS_SECRET_KEY || '').trim();
+      const portoneSecret = String(process.env.PORTONE_API_SECRET || '').trim();
+      const cleanPaymentKey = String(paymentKey || '').trim();
+
+      if (!cleanPaymentKey) {
+        return { ok: false, uncertain: true, state: 'uncertain', error: '결제 식별자(paymentKey)가 필요합니다.' };
+      }
+      if (tossSecret) return lookupTossPayment(tossSecret, { paymentKey: cleanPaymentKey, orderId, amountKrw });
+      if (portoneSecret) return verifyPortonePayment(portoneSecret, { paymentKey: cleanPaymentKey, orderId, amountKrw });
+      return {
+        ok: false,
+        uncertain: true,
+        state: 'uncertain',
+        error: '결제 상태 조회 시크릿이 구성되지 않았습니다.',
+      };
+    },
   };
 }
 
@@ -308,7 +459,7 @@ export async function createCheckoutOrder(
     return { ok: false, status: 400, error: '유효한 유료 플랜을 선택해 주세요.' };
   }
 
-  const orderId = `invtry_${uid}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  const orderId = `invtry_${crypto.randomBytes(16).toString('hex')}`;
   const nowIso = new Date().toISOString();
   const cleanProvider = String(provider || 'toss_portone').trim().toLowerCase();
   if (!ALLOWED_BILLING_PROVIDERS.has(cleanProvider)) {
@@ -436,6 +587,10 @@ export async function confirmCheckoutPayment(
         }
       }
 
+      const userRowExists = await txDb
+        .prepare('SELECT id FROM users WHERE id = ?')
+        .get(Number(subRow.user_id));
+
       const existingEndRow = await txDb
         .prepare(
           `SELECT MAX(current_period_end) AS max_end
@@ -465,13 +620,15 @@ export async function confirmCheckoutPayment(
         throw doneErr;
       }
 
-      await txDb
-        .prepare(
-          `UPDATE subscriptions
-           SET status = 'superseded', updated_at = ?
-           WHERE user_id = ? AND status = 'active' AND id != ?`
-        )
-        .run(nowIso, Number(subRow.user_id), subRow.id);
+      if (userRowExists) {
+        await txDb
+          .prepare(
+            `UPDATE subscriptions
+             SET status = 'superseded', updated_at = ?
+             WHERE user_id = ? AND status = 'active' AND id != ?`
+          )
+          .run(nowIso, Number(subRow.user_id), subRow.id);
+      }
 
       await txDb
         .prepare(
@@ -481,31 +638,35 @@ export async function confirmCheckoutPayment(
         .run(
           resolvedEventId,
           adapter.provider,
-          Number(subRow.user_id),
+          userRowExists ? Number(subRow.user_id) : null,
           cleanOrderId,
           Number(verification.amountKrw || subRow.amount_krw),
-          JSON.stringify({
-            providerPaymentId: providerPaymentId || null,
-            sandbox: Boolean(verification.sandbox),
-          }),
+          userRowExists
+            ? JSON.stringify({
+                providerPaymentId: providerPaymentId || null,
+                sandbox: Boolean(verification.sandbox),
+              })
+            : null,
           nowIso
         );
 
-      await txDb
-        .prepare(
-          `UPDATE users
-           SET subscription_tier = 'premium',
-               subscription_source = ?,
-               premium_upgraded_at = COALESCE(premium_upgraded_at, ?),
-               subscription_expires_at = ?
-           WHERE id = ?`
-        )
-        .run(
-          verification.sandbox ? `${adapter.provider}_sandbox` : adapter.provider,
-          nowIso,
-          periodEndIso,
-          Number(subRow.user_id)
-        );
+      if (userRowExists) {
+        await txDb
+          .prepare(
+            `UPDATE users
+             SET subscription_tier = 'premium',
+                 subscription_source = ?,
+                 premium_upgraded_at = COALESCE(premium_upgraded_at, ?),
+                 subscription_expires_at = ?
+             WHERE id = ?`
+          )
+          .run(
+            verification.sandbox ? `${adapter.provider}_sandbox` : adapter.provider,
+            nowIso,
+            periodEndIso,
+            Number(subRow.user_id)
+          );
+      }
     });
   } catch (err) {
     if (err?.code === 'ALREADY_PROCESSED') {
@@ -609,6 +770,9 @@ async function applyRefundWebhookRevocation(
       missing = true;
       return;
     }
+    const userRowExists = await txDb
+      .prepare('SELECT id FROM users WHERE id = ?')
+      .get(uid);
     const eventIns = await txDb
       .prepare(
         `INSERT INTO payment_events (event_id, provider, event_type, user_id, order_id, amount_krw, status, payload_json, processed_at)
@@ -619,10 +783,10 @@ async function applyRefundWebhookRevocation(
         eventId,
         currentSub.provider || 'toss_portone',
         eventType,
-        uid,
+        userRowExists ? uid : null,
         currentSub.order_id,
         Math.max(0, Number(payload.amountKrw || payload.amount || currentSub.amount_krw || 0)),
-        JSON.stringify(payload).slice(0, 2000),
+        userRowExists ? JSON.stringify(payload).slice(0, 2000) : null,
         nowIso
       );
     if (Number(eventIns?.changes ?? 1) === 0) {
@@ -654,6 +818,9 @@ async function applyRefundWebhookRevocation(
     }
 
     refunded = true;
+    if (!userRowExists) {
+      return;
+    }
     // Orders are stacked: a later one starts where this one ends. Take back the unused part of the
     // refunded period from the later ones, so nobody keeps time of a refunded order or loses paid time.
     const nowMs = parseIsoMs(nowIso);
@@ -765,8 +932,35 @@ export async function processPortoneWebhookEvent(db, payload = {}) {
         orderId,
         paymentKey,
         eventId,
-        provider: subRow.provider || 'toss_portone',
       });
+    }
+  }
+
+  let orderErased = false;
+  if (orderId) {
+    const subForOrder = await db
+      .prepare(
+        `SELECT s.id FROM subscriptions s
+         WHERE s.order_id = ?
+           AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = s.user_id)
+         LIMIT 1`
+      )
+      .get(orderId);
+    if (subForOrder) {
+      orderErased = true;
+    } else {
+      try {
+        const authForOrder = await db
+          .prepare(
+            'SELECT order_id FROM authenticity_payment_orders WHERE order_id = ? AND (account_erased_at IS NOT NULL OR user_id = 0) LIMIT 1'
+          )
+          .get(orderId);
+        if (authForOrder) orderErased = true;
+      } catch (err) {
+        const code = String(err?.code || '');
+        const msg = String(err?.message || '');
+        if (code !== '42P01' && !/no such table/i.test(msg)) throw err;
+      }
     }
   }
 
@@ -781,7 +975,7 @@ export async function processPortoneWebhookEvent(db, payload = {}) {
       eventType,
       orderId || null,
       Math.max(0, Number(payload.amountKrw || payload.amount || 0)),
-      JSON.stringify(payload).slice(0, 2000),
+      orderErased ? null : JSON.stringify(payload).slice(0, 2000),
       new Date().toISOString()
     );
 

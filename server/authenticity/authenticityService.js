@@ -30,7 +30,10 @@ import {
   isWishlistClosetKey,
   withGarmentWrite,
 } from '../closetService.js';
-import { ensurePaymentOrderRetentionColumns } from './paymentOrderRetention.js';
+import {
+  ERASED_ACCOUNT_USER_ID,
+  ensurePaymentOrderRetentionColumns,
+} from './paymentOrderRetention.js';
 import {
   computeBufferSha256,
   decodeImageDataUrl,
@@ -109,6 +112,112 @@ async function markPaidOrderRefundPending(
       nowIso
     );
   return true;
+}
+
+const PAYMENT_CONFIRM_DELAYED_KO = '결제 확인이 늦어지고 있어요. 다시 결제하지 마세요.';
+const PAYMENT_CONFIRM_DELAYED_EN = 'Payment confirmation is delayed. Please do not pay again.';
+
+async function recordConfirmedPaymentByClaimToken(
+  runTx,
+  db,
+  {
+    orderId,
+    claimToken,
+    paymentKey,
+    provider,
+    providerPaymentId,
+    paidAmount,
+    paidAtIso,
+    garmentId,
+    partnerId,
+    turnaroundTier,
+    sandbox,
+  }
+) {
+  let recorded = false;
+  let wasErased = false;
+  await runTx(async (tx) => {
+    const conn = tx || db;
+    const payClaim =
+      claimToken != null
+        ? await conn
+            .prepare(
+              `UPDATE authenticity_payment_orders
+               SET status = 'paid',
+                   payment_key = ?,
+                   provider_payment_id = ?,
+                   paid_at = ?,
+                   confirm_claim_token = NULL
+               WHERE order_id = ? AND status = 'confirming' AND confirm_claim_token = ?`
+            )
+            .run(paymentKey, providerPaymentId, paidAtIso, orderId, claimToken)
+        : await conn
+            .prepare(
+              `UPDATE authenticity_payment_orders
+               SET status = 'paid',
+                   payment_key = ?,
+                   provider_payment_id = ?,
+                   paid_at = ?
+               WHERE order_id = ? AND status = 'confirming' AND confirm_claim_token IS NULL`
+            )
+            .run(paymentKey, providerPaymentId, paidAtIso, orderId);
+    if (Number(payClaim?.changes ?? 0) === 0) return;
+
+    const cur = await conn
+      .prepare('SELECT user_id, account_erased_at FROM authenticity_payment_orders WHERE order_id = ?')
+      .get(orderId);
+    const currentUserId = Number(cur?.user_id ?? ERASED_ACCOUNT_USER_ID);
+    wasErased = cur?.account_erased_at != null || currentUserId === ERASED_ACCOUNT_USER_ID;
+
+    await conn
+      .prepare(
+        `INSERT INTO payment_events (event_id, provider, event_type, user_id, order_id, amount_krw, status, payload_json, processed_at)
+         VALUES (?, ?, 'authenticity.paid', ?, ?, ?, 'processed', ?, ?)
+         ON CONFLICT(event_id) DO NOTHING`
+      )
+      .run(
+        `auth_order:${orderId}`,
+        provider,
+        wasErased ? null : currentUserId,
+        orderId,
+        paidAmount,
+        wasErased
+          ? null
+          : JSON.stringify({
+              garmentId,
+              partnerId,
+              turnaroundTier,
+              providerPaymentId,
+              sandbox: Boolean(sandbox),
+            }),
+        paidAtIso
+      );
+    recorded = true;
+  });
+  return { recorded, wasErased };
+}
+
+async function finalizeUnclearPaymentState(db, { orderId, claimToken, nextState }) {
+  if (claimToken != null) {
+    return db
+      .prepare(
+        "UPDATE authenticity_payment_orders SET status = ?, confirm_claim_token = NULL WHERE order_id = ? AND status = 'confirming' AND confirm_claim_token = ?"
+      )
+      .run(nextState, orderId, claimToken);
+  }
+  return db
+    .prepare(
+      "UPDATE authenticity_payment_orders SET status = ?, confirm_claim_token = NULL WHERE order_id = ? AND status = 'confirming' AND confirm_claim_token IS NULL"
+    )
+    .run(nextState, orderId);
+}
+
+async function revertConfirmingToPending(db, { orderId, claimToken }) {
+  return db
+    .prepare(
+      "UPDATE authenticity_payment_orders SET status = 'pending', payment_key = NULL, confirm_claim_token = NULL WHERE order_id = ? AND status = 'confirming' AND confirm_claim_token = ?"
+    )
+    .run(orderId, claimToken);
 }
 
 export async function ensureAuthenticityTables(db) {
@@ -193,12 +302,19 @@ export async function ensureAuthenticityTables(db) {
       status TEXT NOT NULL DEFAULT 'pending',
       payment_key TEXT DEFAULT NULL,
       provider_payment_id TEXT DEFAULT NULL,
+      confirm_claim_token TEXT DEFAULT NULL,
       submission_id INTEGER DEFAULT NULL,
       expires_at TEXT NOT NULL,
       paid_at TEXT DEFAULT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )
   `);
+
+  try {
+    await db.exec('ALTER TABLE authenticity_payment_orders ADD COLUMN confirm_claim_token TEXT DEFAULT NULL');
+  } catch {
+    // Column already exists
+  }
 
   await ensurePaymentOrderRetentionColumns(db);
 
@@ -229,6 +345,13 @@ export async function ensureAuthenticityTables(db) {
     CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_credit_ledger_sub_reason
       ON authenticity_credit_ledger (submission_id, reason)
       WHERE submission_id IS NOT NULL
+  `);
+
+  // Prevent refunding a submission credit more than once across different refund reasons
+  await db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_credit_ledger_single_refund
+      ON authenticity_credit_ledger (submission_id)
+      WHERE submission_id IS NOT NULL AND delta > 0
   `);
 
   await db.exec(`
@@ -485,7 +608,7 @@ export async function createAuthenticityCheckoutOrder(
   }
 
   const cleanProvider = String(provider || 'toss_portone').trim().toLowerCase() || 'toss_portone';
-  const orderId = `authpay_${uid}_${nowMs}_${crypto.randomBytes(4).toString('hex')}`;
+  const orderId = `authpay_${crypto.randomBytes(16).toString('hex')}`;
   const nowIso = new Date(nowMs).toISOString();
   const expiresAt = new Date(nowMs + PAYMENT_ORDER_TTL_MS).toISOString();
 
@@ -557,7 +680,8 @@ export async function createAuthenticityCheckoutOrder(
  *   paymentProvider?: string;
  *   callbackOrigin?: string;
  *   fetchImpl?: typeof globalThis.fetch;
- *   verifyPaymentImpl?: ((args: { paymentKey: string; orderId: string; amountKrw: number }) => Promise<{ ok: boolean; sandbox?: boolean; providerPaymentId?: string; amountKrw?: number; error?: string }>) | null;
+ *   verifyPaymentImpl?: ((args: { paymentKey: string; orderId: string; amountKrw: number }) => Promise<{ ok: boolean; uncertain?: boolean; state?: string; sandbox?: boolean; providerPaymentId?: string; amountKrw?: number; error?: string }>) | null;
+ *   lookupPaymentImpl?: ((args: { paymentKey: string; orderId: string; amountKrw: number }) => Promise<{ ok: boolean; uncertain?: boolean; state?: string; sandbox?: boolean; providerPaymentId?: string; amountKrw?: number; error?: string }>) | null;
  *   env?: Record<string, string | undefined>;
  *   nowMs?: number;
  * }} params
@@ -579,6 +703,7 @@ export async function createAuthenticitySubmission(
     callbackOrigin = '',
     fetchImpl = globalThis.fetch,
     verifyPaymentImpl = null,
+    lookupPaymentImpl = null,
     env = process.env,
     nowMs = Date.now(),
   }
@@ -603,8 +728,48 @@ export async function createAuthenticitySubmission(
     };
   }
 
+  const runTx =
+    typeof db.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
+  const cleanPaymentOrderId = String(paymentOrderId || '').trim();
+
   const garment = await db.prepare('SELECT * FROM garments WHERE id = ?').get(gid);
   if (!garment) {
+    const unpaidUnattached = await db
+      .prepare(
+        "SELECT order_id, provider, amount_krw FROM authenticity_payment_orders WHERE user_id = ? AND garment_id = ? AND status = 'paid' AND submission_id IS NULL"
+      )
+      .all(uid, gid);
+    let refundPending = false;
+    let matchedOrderId = null;
+    if (Array.isArray(unpaidUnattached) && unpaidUnattached.length > 0) {
+      const nowRefundIso = new Date(nowMs).toISOString();
+      await runTx(async (tx) => {
+        const conn = tx || db;
+        for (const ord of unpaidUnattached) {
+          const marked = await markPaidOrderRefundPending(conn, {
+            orderId: String(ord.order_id),
+            provider: String(ord.provider || 'toss_portone'),
+            userId: uid,
+            amountKrw: Number(ord.amount_krw || 0),
+            reason: 'GARMENT_NOT_FOUND',
+            nowIso: nowRefundIso,
+          });
+          if (marked) refundPending = true;
+          if (cleanPaymentOrderId && String(ord.order_id) === cleanPaymentOrderId) {
+            matchedOrderId = cleanPaymentOrderId;
+          }
+        }
+      });
+      if (!matchedOrderId) matchedOrderId = String(unpaidUnattached[0].order_id);
+      return {
+        ok: false,
+        status: 404,
+        code: 'GARMENT_NOT_FOUND',
+        error: '의류를 찾을 수 없습니다.',
+        refundPending,
+        paymentOrderId: matchedOrderId,
+      };
+    }
     return { ok: false, status: 404, code: 'GARMENT_NOT_FOUND', error: '의류를 찾을 수 없습니다.' };
   }
   const garmentCloset = String(garment.closet_owner || '');
@@ -757,9 +922,6 @@ export async function createAuthenticitySubmission(
   const nowIso = new Date(nowMs).toISOString();
 
   // Pre-verify PG payment OUTSIDE DB transaction for live paid orders (never charge on invalid inputs)
-  const runTx =
-    typeof db.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
-  const cleanPaymentOrderId = String(paymentOrderId || '').trim();
   const cleanPaymentKey = String(paymentKey || '').trim();
   const cleanPaymentProvider = String(paymentProvider || 'toss_portone').trim().toLowerCase() || 'toss_portone';
   let verifiedPayment = null;
@@ -806,7 +968,8 @@ export async function createAuthenticitySubmission(
       }
       const isReusingPaidOrder =
         String(orderRow.status) === 'paid' && orderRow.submission_id == null;
-      if (String(orderRow.status) !== 'pending' && !isReusingPaidOrder) {
+      const isConfirmingOrder = String(orderRow.status) === 'confirming';
+      if (String(orderRow.status) !== 'pending' && !isReusingPaidOrder && !isConfirmingOrder) {
         return {
           ok: false,
           status: 409,
@@ -814,7 +977,7 @@ export async function createAuthenticitySubmission(
           error: '이미 사용되었거나 처리가 종료된 결제 주문입니다.',
         };
       }
-      if (!isReusingPaidOrder && Date.parse(orderRow.expires_at) <= nowMs) {
+      if (!isReusingPaidOrder && !isConfirmingOrder && Date.parse(orderRow.expires_at) <= nowMs) {
         return {
           ok: false,
           status: 410,
@@ -826,7 +989,9 @@ export async function createAuthenticitySubmission(
         Number(orderRow.garment_id) !== gid ||
         String(orderRow.partner_id) !== adapter.meta.id ||
         String(orderRow.turnaround_tier) !== cleanTier ||
-        Number(orderRow.amount_krw) !== prePricing.finalPriceKrw
+        (!isReusingPaidOrder &&
+          !isConfirmingOrder &&
+          Number(orderRow.amount_krw) !== prePricing.finalPriceKrw)
       ) {
         return {
           ok: false,
@@ -888,9 +1053,106 @@ export async function createAuthenticitySubmission(
             orderRow.provider_payment_id || orderRow.payment_key || cleanPaymentKey
           ),
           amountKrw: Number(orderRow.amount_krw),
+          discountKrw: Number(orderRow.discount_krw || 0),
           paidAt: orderRow.paid_at || nowIso,
           sandbox: false,
+          reused: true,
         };
+      } else if (isConfirmingOrder) {
+        if (orderRow.payment_key && cleanPaymentKey !== String(orderRow.payment_key)) {
+          return {
+            ok: false,
+            status: 400,
+            code: 'PAYMENT_ORDER_MISMATCH',
+            error: '결제 주문의 의류·기관·금액 정보가 현재 요청과 일치하지 않습니다.',
+          };
+        }
+        const lookupKey = String(orderRow.payment_key || cleanPaymentKey);
+        const claimToken =
+          orderRow.confirm_claim_token != null ? String(orderRow.confirm_claim_token) : null;
+        const pgLookup =
+          typeof lookupPaymentImpl === 'function'
+            ? lookupPaymentImpl
+            : (args) => getBillingProviderAdapter(resolvedProvider).lookupPayment(args);
+        let lookup = null;
+        try {
+          lookup = await pgLookup({
+            paymentKey: lookupKey,
+            orderId: cleanPaymentOrderId,
+            amountKrw: Number(orderRow.amount_krw),
+          });
+        } catch {
+          lookup = { ok: false, uncertain: true, state: 'uncertain' };
+        }
+        if (lookup?.ok && (lookup.state === 'paid' || !lookup.state)) {
+          const paidAmount = Number(lookup.amountKrw ?? orderRow.amount_krw);
+          if (paidAmount !== Number(orderRow.amount_krw)) {
+            return {
+              ok: false,
+              status: 503,
+              code: 'PAYMENT_CONFIRMATION_PENDING',
+              paymentOrderId: cleanPaymentOrderId,
+              error: PAYMENT_CONFIRM_DELAYED_KO,
+              errorEn: PAYMENT_CONFIRM_DELAYED_EN,
+            };
+          }
+          const providerPaymentId = String(lookup.providerPaymentId || lookupKey);
+          const paidAtIso = new Date(nowMs).toISOString();
+          const { recorded, wasErased } = await recordConfirmedPaymentByClaimToken(runTx, db, {
+            orderId: cleanPaymentOrderId,
+            claimToken,
+            paymentKey: lookupKey,
+            provider: resolvedProvider,
+            providerPaymentId,
+            paidAmount,
+            paidAtIso,
+            garmentId: gid,
+            partnerId: adapter.meta.id,
+            turnaroundTier: cleanTier,
+            sandbox: Boolean(lookup.sandbox),
+          });
+          if (!recorded || wasErased) {
+            return {
+              ok: false,
+              status: 409,
+              code: 'PAYMENT_ORDER_ALREADY_USED',
+              error: '이미 사용되었거나 처리가 종료된 결제 주문입니다.',
+            };
+          }
+          verifiedPayment = {
+            orderId: cleanPaymentOrderId,
+            paymentKey: lookupKey,
+            provider: resolvedProvider,
+            providerPaymentId,
+            amountKrw: paidAmount,
+            discountKrw: Number(orderRow.discount_krw || 0),
+            paidAt: paidAtIso,
+            sandbox: Boolean(lookup.sandbox),
+            reused: true,
+          };
+        } else if (lookup?.state === 'cancelled' || lookup?.state === 'failed') {
+          await finalizeUnclearPaymentState(db, {
+            orderId: cleanPaymentOrderId,
+            claimToken,
+            nextState: lookup.state,
+          });
+          return {
+            ok: false,
+            status: 402,
+            code: 'PAYMENT_VERIFICATION_FAILED',
+            paymentOrderId: cleanPaymentOrderId,
+            error: lookup?.error || '결제가 취소되었거나 승인에 실패했습니다.',
+          };
+        } else {
+          return {
+            ok: false,
+            status: 503,
+            code: 'PAYMENT_CONFIRMATION_PENDING',
+            paymentOrderId: cleanPaymentOrderId,
+            error: PAYMENT_CONFIRM_DELAYED_KO,
+            errorEn: PAYMENT_CONFIRM_DELAYED_EN,
+          };
+        }
       } else {
         // Check garment/active-order state before confirming payment externally
         if (String(garment.authenticity_status || '').toLowerCase() === 'authentic') {
@@ -905,12 +1167,13 @@ export async function createAuthenticitySubmission(
           return { ok: false, status: 409, code: 'SUBMISSION_IN_PROGRESS', error: '이미 정가품 감정이 진행 중인 아이템입니다.' };
         }
 
-        // Claim pending -> confirming before calling the provider so concurrent requests never confirm twice.
+        // Save confirmation key and claim token before calling the provider so retries stay read-only while unclear.
+        const claimToken = crypto.randomBytes(16).toString('hex');
         const confirmClaim = await db
           .prepare(
-            "UPDATE authenticity_payment_orders SET status = 'confirming' WHERE order_id = ? AND user_id = ? AND status = 'pending'"
+            "UPDATE authenticity_payment_orders SET status = 'confirming', payment_key = ?, confirm_claim_token = ? WHERE order_id = ? AND user_id = ? AND status = 'pending'"
           )
-          .run(cleanPaymentOrderId, uid);
+          .run(cleanPaymentKey, claimToken, cleanPaymentOrderId, uid);
         if (Number(confirmClaim?.changes ?? 0) === 0) {
           return {
             ok: false,
@@ -924,18 +1187,43 @@ export async function createAuthenticitySubmission(
           typeof verifyPaymentImpl === 'function'
             ? verifyPaymentImpl
             : (args) => getBillingProviderAdapter(resolvedProvider).verifyPayment(args);
-        // Leave 'confirming' on a thrown error so an unknown provider outcome cannot double-confirm.
-        const verification = await pgVerifier({
-          paymentKey: cleanPaymentKey,
-          orderId: cleanPaymentOrderId,
-          amountKrw: Number(orderRow.amount_krw),
-        });
+        let verification;
+        try {
+          verification = await pgVerifier({
+            paymentKey: cleanPaymentKey,
+            orderId: cleanPaymentOrderId,
+            amountKrw: Number(orderRow.amount_krw),
+          });
+        } catch {
+          return {
+            ok: false,
+            status: 503,
+            code: 'PAYMENT_CONFIRMATION_PENDING',
+            paymentOrderId: cleanPaymentOrderId,
+            error: PAYMENT_CONFIRM_DELAYED_KO,
+            errorEn: PAYMENT_CONFIRM_DELAYED_EN,
+          };
+        }
+        if (verification?.uncertain) {
+          return {
+            ok: false,
+            status: 503,
+            code: 'PAYMENT_CONFIRMATION_PENDING',
+            paymentOrderId: cleanPaymentOrderId,
+            error: PAYMENT_CONFIRM_DELAYED_KO,
+            errorEn: PAYMENT_CONFIRM_DELAYED_EN,
+          };
+        }
         if (!verification?.ok) {
-          await db
-            .prepare(
-              "UPDATE authenticity_payment_orders SET status = 'pending' WHERE order_id = ? AND user_id = ? AND status = 'confirming'"
-            )
-            .run(cleanPaymentOrderId, uid);
+          if (verification?.state === 'cancelled' || verification?.state === 'failed') {
+            await finalizeUnclearPaymentState(db, {
+              orderId: cleanPaymentOrderId,
+              claimToken,
+              nextState: verification.state,
+            });
+          } else {
+            await revertConfirmingToPending(db, { orderId: cleanPaymentOrderId, claimToken });
+          }
           return {
             ok: false,
             status: 402,
@@ -945,11 +1233,7 @@ export async function createAuthenticitySubmission(
         }
         const paidAmount = Number(verification.amountKrw ?? orderRow.amount_krw);
         if (paidAmount !== Number(orderRow.amount_krw)) {
-          await db
-            .prepare(
-              "UPDATE authenticity_payment_orders SET status = 'pending' WHERE order_id = ? AND user_id = ? AND status = 'confirming'"
-            )
-            .run(cleanPaymentOrderId, uid);
+          await revertConfirmingToPending(db, { orderId: cleanPaymentOrderId, claimToken });
           return {
             ok: false,
             status: 402,
@@ -959,44 +1243,20 @@ export async function createAuthenticitySubmission(
         }
         const providerPaymentId = String(verification.providerPaymentId || cleanPaymentKey);
         const paidAtIso = new Date(nowMs).toISOString();
-        let recorded = false;
-        await runTx(async (tx) => {
-          const conn = tx || db;
-          const payClaim = await conn
-            .prepare(
-              `UPDATE authenticity_payment_orders
-               SET status = 'paid',
-                   payment_key = ?,
-                   provider_payment_id = ?,
-                   paid_at = ?
-               WHERE order_id = ? AND user_id = ? AND status = 'confirming'`
-            )
-            .run(cleanPaymentKey, providerPaymentId, paidAtIso, cleanPaymentOrderId, uid);
-          if (Number(payClaim?.changes ?? 0) === 0) return;
-          await conn
-            .prepare(
-              `INSERT INTO payment_events (event_id, provider, event_type, user_id, order_id, amount_krw, status, payload_json, processed_at)
-               VALUES (?, ?, 'authenticity.paid', ?, ?, ?, 'processed', ?, ?)
-               ON CONFLICT(event_id) DO NOTHING`
-            )
-            .run(
-              `auth_order:${cleanPaymentOrderId}`,
-              resolvedProvider,
-              uid,
-              cleanPaymentOrderId,
-              paidAmount,
-              JSON.stringify({
-                garmentId: gid,
-                partnerId: adapter.meta.id,
-                turnaroundTier: cleanTier,
-                providerPaymentId,
-                sandbox: Boolean(verification.sandbox),
-              }),
-              paidAtIso
-            );
-          recorded = true;
+        const { recorded, wasErased } = await recordConfirmedPaymentByClaimToken(runTx, db, {
+          orderId: cleanPaymentOrderId,
+          claimToken,
+          paymentKey: cleanPaymentKey,
+          provider: resolvedProvider,
+          providerPaymentId,
+          paidAmount,
+          paidAtIso,
+          garmentId: gid,
+          partnerId: adapter.meta.id,
+          turnaroundTier: cleanTier,
+          sandbox: Boolean(verification.sandbox),
         });
-        if (!recorded) {
+        if (!recorded || wasErased) {
           return {
             ok: false,
             status: 409,
@@ -1010,8 +1270,10 @@ export async function createAuthenticitySubmission(
           provider: resolvedProvider,
           providerPaymentId,
           amountKrw: paidAmount,
+          discountKrw: Number(orderRow.discount_krw || 0),
           paidAt: paidAtIso,
           sandbox: Boolean(verification.sandbox),
+          reused: false,
         };
       }
     }
@@ -1091,14 +1353,24 @@ export async function createAuthenticitySubmission(
         env,
       });
 
+      const isReusedPaidOrder = Boolean(verifiedPayment?.reused);
+      const effectivePricing = isReusedPaidOrder
+        ? {
+            ...pricing,
+            finalPriceKrw: verifiedPayment.amountKrw,
+            discountKrw: verifiedPayment.discountKrw,
+            paymentMethod: 'paid_order',
+          }
+        : pricing;
+
       // CRITICAL-2: Fail closed on unpaid billable live-partner orders unless PG payment was verified above
-      if (adapter.meta.mode === 'live' && pricing.paymentMethod === 'paid_order' && pricing.finalPriceKrw > 0) {
-        if (!verifiedPayment || verifiedPayment.amountKrw !== pricing.finalPriceKrw) {
+      if (adapter.meta.mode === 'live' && effectivePricing.paymentMethod === 'paid_order' && effectivePricing.finalPriceKrw > 0) {
+        if (!verifiedPayment || (!isReusedPaidOrder && verifiedPayment.amountKrw !== effectivePricing.finalPriceKrw)) {
           throw new RollbackOutcomeError({
             ok: false,
             status: 402,
             code: 'PAYMENT_REQUIRED',
-            finalPriceKrw: pricing.finalPriceKrw,
+            finalPriceKrw: effectivePricing.finalPriceKrw,
             error:
               '유료 라이브 감정 주문은 결제 승인 완료 후 접수할 수 있습니다. Pro 월간 무료 크레딧을 사용하거나 결제를 완료해 주세요.',
           });
@@ -1151,13 +1423,13 @@ export async function createAuthenticitySubmission(
           adapter.meta.id,
           adapter.meta.mode,
           cleanTier,
-          pricing.paymentMethod,
+          effectivePricing.paymentMethod,
           verifiedPayment?.orderId || null,
           verifiedPayment?.paymentKey || null,
           verifiedPayment?.provider || null,
           verifiedPayment ? (verifiedPayment.paidAt || nowIso) : null,
-          pricing.finalPriceKrw,
-          pricing.discountKrw,
+          effectivePricing.finalPriceKrw,
+          effectivePricing.discountKrw,
           periodYm,
           JSON.stringify(angleSummary),
           JSON.stringify(consumedProofIds),
@@ -1182,7 +1454,7 @@ export async function createAuthenticitySubmission(
         }
       }
 
-      if (pricing.paymentMethod === 'pro_monthly_credit') {
+      if (effectivePricing.paymentMethod === 'pro_monthly_credit') {
         await conn
           .prepare(
             `INSERT INTO authenticity_credit_ledger (user_id, period_ym, delta, reason, submission_id, created_at)
@@ -1209,12 +1481,12 @@ export async function createAuthenticitySubmission(
       return {
         ok: true,
         submissionId,
-        pricing,
+        pricing: effectivePricing,
         paymentOrderId: verifiedPayment?.orderId || null,
         paymentProvider: verifiedPayment?.provider || null,
         paymentAmountKrw: verifiedPayment?.amountKrw || 0,
         proCreditsRemaining:
-          pricing.paymentMethod === 'pro_monthly_credit'
+          effectivePricing.paymentMethod === 'pro_monthly_credit'
             ? Math.max(0, proCreditsRemaining - 1)
             : proCreditsRemaining,
       };
@@ -1370,7 +1642,8 @@ export async function createAuthenticitySubmission(
           await conn
             .prepare(
               `INSERT INTO authenticity_credit_ledger (user_id, period_ym, delta, reason, submission_id, created_at)
-               VALUES (?, ?, 1, 'partner_dispatch_refund', ?, ?)`
+               VALUES (?, ?, 1, 'partner_dispatch_refund', ?, ?)
+               ON CONFLICT DO NOTHING`
             )
             .run(uid, periodYm, txResult.submissionId, rollbackIso);
         }
@@ -1394,11 +1667,19 @@ export async function createAuthenticitySubmission(
     };
   }
 
-  await db
+  const inReviewUpd = await db
     .prepare(
-      "UPDATE authenticity_submissions SET partner_order_id = ?, status = 'in_review', updated_at = ? WHERE id = ?"
+      "UPDATE authenticity_submissions SET partner_order_id = ?, status = 'in_review', updated_at = ? WHERE id = ? AND status = 'submitted'"
     )
     .run(dispatch.externalOrderId, new Date().toISOString(), txResult.submissionId);
+  if (Number(inReviewUpd?.changes ?? 0) === 0) {
+    // A webhook already moved this submission past 'submitted'; keep its status and backfill partner_order_id only.
+    await db
+      .prepare(
+        'UPDATE authenticity_submissions SET partner_order_id = COALESCE(partner_order_id, ?) WHERE id = ?'
+      )
+      .run(dispatch.externalOrderId, txResult.submissionId);
+  }
 
   const created = await getUserAuthenticitySubmissionById(db, {
     userId: uid,
@@ -1471,24 +1752,35 @@ export async function applyAuthenticityVerdict(
       }
       row = await conn.prepare('SELECT * FROM authenticity_submissions WHERE id = ?').get(sid);
     } else if (partnerId && (externalOrderId || externalReferenceId)) {
-      if (externalOrderId) {
-        row = await conn
-          .prepare('SELECT * FROM authenticity_submissions WHERE partner_id = ? AND partner_order_id = ?')
-          .get(String(partnerId), String(externalOrderId));
-      }
-      if (!row && externalReferenceId) {
-        const byRef = await conn
-          .prepare('SELECT * FROM authenticity_submissions WHERE partner_id = ? AND submission_uid = ?')
-          .get(String(partnerId), String(externalReferenceId));
-        if (
-          byRef &&
-          (!byRef.partner_order_id ||
-            !externalOrderId ||
-            String(byRef.partner_order_id) === String(externalOrderId))
-        ) {
-          row = byRef;
+      const byOrder = externalOrderId
+        ? await conn
+            .prepare('SELECT * FROM authenticity_submissions WHERE partner_id = ? AND partner_order_id = ?')
+            .get(String(partnerId), String(externalOrderId))
+        : null;
+      const byRef = externalReferenceId
+        ? await conn
+            .prepare('SELECT * FROM authenticity_submissions WHERE partner_id = ? AND submission_uid = ?')
+            .get(String(partnerId), String(externalReferenceId))
+        : null;
+      if (externalOrderId && externalReferenceId) {
+        const orderDiffersFromRef = Boolean(byOrder && byRef && Number(byOrder.id) !== Number(byRef.id));
+        const orderRefMismatch = Boolean(byOrder && String(byOrder.submission_uid) !== String(externalReferenceId));
+        const refOrderMismatch = Boolean(
+          byRef && byRef.partner_order_id && String(byRef.partner_order_id) !== String(externalOrderId)
+        );
+        if (orderDiffersFromRef || orderRefMismatch || refOrderMismatch) {
+          console.warn('[authenticityWebhook] Rejected webhook due to mismatched identifiers', {
+            partnerId: String(partnerId),
+          });
+          return {
+            ok: false,
+            status: 409,
+            code: 'WEBHOOK_IDENTIFIER_MISMATCH',
+            error: '웹훅의 주문 번호와 참조 번호가 서로 다른 감정 건을 가리킵니다.',
+          };
         }
       }
+      row = byOrder || byRef || null;
     }
 
     if (!row) {
@@ -1598,7 +1890,8 @@ export async function applyAuthenticityVerdict(
       await conn
         .prepare(
           `INSERT INTO authenticity_credit_ledger (user_id, period_ym, delta, reason, submission_id, created_at)
-           VALUES (?, ?, 1, 'verdict_inconclusive_refund', ?, ?)`
+           VALUES (?, ?, 1, 'verdict_inconclusive_refund', ?, ?)
+           ON CONFLICT DO NOTHING`
         )
         .run(Number(row.user_id), row.period_ym, Number(row.id), nowIso);
     }

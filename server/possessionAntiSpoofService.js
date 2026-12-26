@@ -294,6 +294,7 @@ export async function validateAndInspectReceipt({
   let extractedDate = String(purchaseDate || '').trim().slice(0, 20);
   let extractedAmountKrw = null;
   let inspectionMode = 'magic_bytes_only';
+  let receiptVerified = false;
 
   if (shouldCallVision) {
     const modelName = String(
@@ -359,14 +360,17 @@ export async function validateAndInspectReceipt({
                 '영수증이나 주문 확인 내역으로 확인되지 않았습니다. 결제 영수증 또는 주문 상세 화면을 올려주세요.',
             };
           }
-          if (!extractedStore && typeof parsed.storeName === 'string') {
-            extractedStore = parsed.storeName.trim().slice(0, 80);
-          }
-          if (!extractedDate && typeof parsed.purchaseDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.purchaseDate.trim())) {
-            extractedDate = parsed.purchaseDate.trim();
-          }
-          if (parsed.totalAmountKrw != null && Number.isFinite(Number(parsed.totalAmountKrw))) {
-            extractedAmountKrw = Math.max(0, Math.round(Number(parsed.totalAmountKrw)));
+          if (parsed.isLikelyReceipt === true) {
+            receiptVerified = true;
+            if (!extractedStore && typeof parsed.storeName === 'string') {
+              extractedStore = parsed.storeName.trim().slice(0, 80);
+            }
+            if (!extractedDate && typeof parsed.purchaseDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.purchaseDate.trim())) {
+              extractedDate = parsed.purchaseDate.trim();
+            }
+            if (parsed.totalAmountKrw != null && Number.isFinite(Number(parsed.totalAmountKrw))) {
+              extractedAmountKrw = Math.max(0, Math.round(Number(parsed.totalAmountKrw)));
+            }
           }
         }
       }
@@ -376,18 +380,20 @@ export async function validateAndInspectReceipt({
     }
   }
 
-  const receiptCheck = inspectionMode === 'gemini_vision' ? 'checked' : 'not_checked';
+  const receiptCheck = receiptVerified ? 'checked' : 'not_checked';
   return {
     ok: true,
     mime: decoded.mime,
     imageSha256,
     purchaseStore: extractedStore,
     purchaseDate: extractedDate,
+    receiptVerified,
     receiptCheck,
     meta: {
       proofType: 'receipt',
       imageSha256,
       inspectionMode,
+      receiptVerified,
       receiptCheck,
       storeName: extractedStore || null,
       purchaseDate: extractedDate || null,
