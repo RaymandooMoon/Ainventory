@@ -59,12 +59,33 @@ jobs:
 
       - name: Commit & push synced IR deck and site SEO if changed
         run: |
-          if git diff --quiet -- docs/ir-deck/index.html docs/ir-deck/ir-deck.data.json site/public/ir site/index.html && [ -z "$(git ls-files --others --exclude-standard -- site/public/ir)" ]; then
-            echo "IR deck and site/index.html are already up to date with live app/site."
-            exit 0
-          fi
+          paths=(docs/ir-deck/index.html docs/ir-deck/ir-deck.data.json site/public/ir site/index.html)
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/ir-deck/index.html docs/ir-deck/ir-deck.data.json site/public/ir site/index.html
-          git commit -m "docs(ir-deck,site): auto-sync live app/site metrics, SEO meta, and roadmap [skip ci]"
-          git push origin HEAD:main
+          for attempt in 1 2 3; do
+            if [ "$attempt" -gt 1 ]; then
+              git fetch origin main
+              git reset --hard FETCH_HEAD
+              npm run ir:sync
+              npm run ir:sync:check
+              npm run site:seo:check
+              node --experimental-strip-types --test tests/unit/syncIrDeck.test.ts tests/unit/syncSiteSeo.test.ts
+            fi
+            if git diff --quiet -- "${paths[@]}" && [ -z "$(git ls-files --others --exclude-standard -- site/public/ir)" ]; then
+              echo "IR deck and site/index.html are already up to date with live app/site."
+              exit 0
+            fi
+            git add "${paths[@]}"
+            git commit -m "docs(ir-deck,site): auto-sync live app/site metrics, SEO meta, and roadmap [skip ci]"
+            if push_out="$(git push origin HEAD:main 2>&1)"; then
+              [ -z "$push_out" ] || printf '%s\n' "$push_out"
+              exit 0
+            else
+              push_rc=$?
+            fi
+            [ -z "$push_out" ] || printf '%s\n' "$push_out" >&2
+            if [ "$attempt" -eq 3 ] || [[ "$push_out" != *"(fetch first)"* && "$push_out" != *"(non-fast-forward)"* ]]; then
+              exit "$push_rc"
+            fi
+            echo "Push rejected (attempt ${attempt}/3); refetching origin/main and retrying."
+          done
