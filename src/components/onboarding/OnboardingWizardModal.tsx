@@ -80,8 +80,10 @@ import {
   type OnboardingBodyFieldsState,
   applyDeclinedConsentBodyState,
   applyDemographicDefaultBodyFields,
+  applyFailedAnalysisBodyState,
   applyOnboardingPhotoEstimate,
   applyPhotoBodyEstimate,
+  applyUnverifiedConsentBodyState,
   applyWithdrawnConsentBodyState,
   buildOnboardingPhotoHintGender,
   createInitialBodyFieldsState,
@@ -417,7 +419,7 @@ export default function OnboardingWizardModal({
     if (!liveConsent.verified) {
       setAiSkipReason('unverified');
       setAiEstimate(null);
-      setBodyFields((prev) => applyPhotoBodyEstimate(null, prev));
+      setBodyFields((prev) => applyUnverifiedConsentBodyState(prev));
     } else if (!aiAllowed) {
       setAiSkipReason('declined');
       setAiEstimate(null);
@@ -426,6 +428,11 @@ export default function OnboardingWizardModal({
       setAiSkipReason('none');
     }
 
+    const analysisFallbackMsg = tx(
+      lang,
+      '사진 분석에 실패했습니다. 밝은 자연광 사진을 다시 선택하거나 아래에서 직접 입력으로 넘어갈 수 있어요.',
+      'Could not analyze the photo. Try a well-lit photo or continue manually below.'
+    );
     setAnalyzingPhoto(true);
     setErrorMsg('');
     try {
@@ -446,10 +453,13 @@ export default function OnboardingWizardModal({
       ]);
       if (!checkMemberUnchanged(expectedOwnerId)) return;
 
+      const skinSucceeded = skinOutcome.status === 'fulfilled' && Boolean(skinOutcome.value);
+      const aiSucceeded = aiOutcome.status === 'fulfilled' && Boolean(aiOutcome.value);
       let nextSeason = personalColor;
       let nextHex = skinToneHex;
       let portraitUrl = resizedUrl;
       let gotPhotoSkinResult = false;
+      let analysisErrorMsg = '';
 
       if (skinOutcome.status === 'fulfilled' && skinOutcome.value) {
         const analysis = skinOutcome.value;
@@ -522,6 +532,14 @@ export default function OnboardingWizardModal({
           if (applied.bodyFatPct !== bodyFatPct) {
             setBodyFatPct(applied.bodyFatPct);
           }
+        } else if (aiOutcome.status === 'rejected') {
+          const raw = aiOutcome.reason instanceof Error ? aiOutcome.reason.message : '';
+          analysisErrorMsg =
+            localizeApiMessage(raw, lang) ||
+            tx(lang, BODY_ESTIMATE_FIELD_COPY.failed.ko, BODY_ESTIMATE_FIELD_COPY.failed.en);
+          setAiEstimate(null);
+          setBodyFields((prev) => applyFailedAnalysisBodyState(prev));
+          setErrorMsg(analysisErrorMsg);
         } else {
           setAiEstimate(null);
           setBodyFields((prev) => applyPhotoBodyEstimate(null, prev));
@@ -529,8 +547,15 @@ export default function OnboardingWizardModal({
       }
 
       setFacePhotoUrl(portraitUrl);
-      setPhotoAnalyzed(true);
-      triggerHaptic('medium');
+      if (skinSucceeded || aiSucceeded) {
+        setPhotoAnalyzed(true);
+        triggerHaptic('medium');
+      } else {
+        setPhotoAnalyzed(false);
+        if (!analysisErrorMsg) {
+          setErrorMsg(analysisFallbackMsg);
+        }
+      }
 
       if (moveToManualStep) {
         // AI body estimation did not run: keep on-device skin tone locally and move to manual entry.
@@ -571,14 +596,7 @@ export default function OnboardingWizardModal({
     } catch (err) {
       if (!checkMemberUnchanged(expectedOwnerId)) return;
       const raw = err instanceof Error ? err.message : '';
-      setErrorMsg(
-        localizeApiMessage(raw, lang) ||
-          tx(
-            lang,
-            '사진 분석에 실패했습니다. 밝은 자연광 사진을 다시 선택하거나 아래에서 직접 입력으로 넘어갈 수 있어요.',
-            'Could not analyze the photo. Try a well-lit photo or continue manually below.'
-          )
-      );
+      setErrorMsg(localizeApiMessage(raw, lang) || analysisFallbackMsg);
     } finally {
       setAnalyzingPhoto(false);
     }
@@ -945,7 +963,25 @@ export default function OnboardingWizardModal({
                   BODY_ESTIMATE_FIELD_COPY.withdrawn.en
                 ),
               }
-            : null;
+            : bodyFields.source === 'consent_unverified'
+              ? {
+                  kind: 'unverified' as const,
+                  text: tx(
+                    lang,
+                    BODY_ESTIMATE_FIELD_COPY.unverified.ko,
+                    BODY_ESTIMATE_FIELD_COPY.unverified.en
+                  ),
+                }
+              : bodyFields.source === 'analysis_failed'
+                ? {
+                    kind: 'failed' as const,
+                    text: tx(
+                      lang,
+                      BODY_ESTIMATE_FIELD_COPY.failed.ko,
+                      BODY_ESTIMATE_FIELD_COPY.failed.en
+                    ),
+                  }
+                : null;
 
   const sheetNode = (
     <div className="ob-sheet" data-onboarding-step={step}>

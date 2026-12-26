@@ -17,8 +17,10 @@ import {
   ONBOARDING_GENDER_REQUIRED_COPY,
   applyDeclinedConsentBodyState,
   applyDemographicDefaultBodyFields,
+  applyFailedAnalysisBodyState,
   applyOnboardingPhotoEstimate,
   applyPhotoBodyEstimate,
+  applyUnverifiedConsentBodyState,
   applyWithdrawnConsentBodyState,
   buildOnboardingPhotoHintGender,
   createInitialBodyFieldsState,
@@ -221,6 +223,45 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     assert.match(defaultSub.ko, /평균/);
     assert.match(defaultSub.en, /demographic average/i);
     assert.doesNotMatch(withdrawnSub.en, /only checked skin tone on your device/i);
+  });
+
+  it('uses distinct consent_unverified and analysis_failed states and subtitles while preserving saved/manual values', () => {
+    const initialDefault = createInitialBodyFieldsState(null, null, { heightCm: 174, weightKg: 75 });
+    const saved = createInitialBodyFieldsState(170, 64, { heightCm: 174, weightKg: 75 });
+    const manual = editWeightInput(editHeightInput(saved, '172'), '66');
+
+    assert.deepEqual(applyUnverifiedConsentBodyState(initialDefault), {
+      heightInput: '',
+      weightInput: '',
+      source: 'consent_unverified',
+    });
+    assert.deepEqual(applyUnverifiedConsentBodyState(saved), saved);
+    assert.deepEqual(applyUnverifiedConsentBodyState(manual), manual);
+
+    assert.deepEqual(applyFailedAnalysisBodyState(initialDefault), {
+      heightInput: '',
+      weightInput: '',
+      source: 'analysis_failed',
+    });
+    assert.deepEqual(applyFailedAnalysisBodyState(saved), saved);
+    assert.deepEqual(applyFailedAnalysisBodyState(manual), manual);
+
+    assert.deepEqual(
+      getOnboardingBodyStepSubtitle('consent_unverified'),
+      BODY_ESTIMATE_FIELD_COPY.unverified
+    );
+    assert.deepEqual(
+      getOnboardingBodyStepSubtitle('analysis_failed'),
+      BODY_ESTIMATE_FIELD_COPY.failed
+    );
+    assert.equal(
+      BODY_ESTIMATE_FIELD_COPY.failed.ko,
+      '사진 분석을 끝내지 못했어요. 다시 시도하거나 키와 몸무게를 직접 입력해 주세요.'
+    );
+    assert.equal(
+      BODY_ESTIMATE_FIELD_COPY.failed.en,
+      "The photo analysis didn't finish. Try again, or type in your height and weight."
+    );
   });
 
   it('requires full_body on the client and keeps member gender and age group unchanged when an estimate is rejected', () => {

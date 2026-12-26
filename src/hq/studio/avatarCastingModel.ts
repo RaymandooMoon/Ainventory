@@ -212,6 +212,23 @@ export interface CommittedCastingAgent {
   readonly displayName: string;
   readonly toolKind: string;
   readonly character?: string | null;
+  readonly slotIndex?: number;
+  readonly characterSaved?: boolean;
+}
+
+export function canAddCastingSlot(
+  mode: 'mooncrew' | 'executive',
+  step: 1 | 2 | 3,
+  slotCount: number,
+  maxSlots = MAX_OFFICE_DESK_SLOTS
+): boolean {
+  return mode === 'mooncrew' && step !== 3 && slotCount < maxSlots;
+}
+
+export function nextTrappedFocusIndex(currentIndex: number, count: number, shiftKey: boolean): number {
+  if (count <= 0) return -1;
+  if (shiftKey) return currentIndex <= 0 ? count - 1 : currentIndex - 1;
+  return currentIndex < 0 || currentIndex >= count - 1 ? 0 : currentIndex + 1;
 }
 
 export function computeCastingDiff(slots: readonly CastingSlot[]): CastingCommitDiff {
@@ -253,6 +270,43 @@ export function mergeCommittedCastingSlots(
       ...slot,
       initialCharacter: slot.character,
     };
+  });
+}
+
+/** Applies only the steps that actually succeeded during a partial save so retries never duplicate agents. */
+export function mergePartialCastingSlots(
+  slots: readonly CastingSlot[],
+  created: readonly CommittedCastingAgent[] = [],
+  updatedCharacterAgentIds: readonly string[] = []
+): CastingSlot[] {
+  const updatedIds = new Set(updatedCharacterAgentIds);
+  const usedCreated = new Set<number>();
+  return slots.map((slot) => {
+    if (!slot.agentId) {
+      let matchIdx = created.findIndex((c, i) => !usedCreated.has(i) && c.slotIndex === slot.slotIndex);
+      if (matchIdx === -1) {
+        matchIdx = created.findIndex((c, i) => !usedCreated.has(i) && c.slotIndex === undefined);
+      }
+      if (matchIdx !== -1) {
+        usedCreated.add(matchIdx);
+        const matched = created[matchIdx];
+        if (matched?.id) {
+          return {
+            ...slot,
+            agentId: matched.id,
+            initialCharacter: matched.characterSaved ? slot.character : slot.initialCharacter,
+          };
+        }
+      }
+      return slot;
+    }
+    if (updatedIds.has(slot.agentId)) {
+      return {
+        ...slot,
+        initialCharacter: slot.character,
+      };
+    }
+    return slot;
   });
 }
 

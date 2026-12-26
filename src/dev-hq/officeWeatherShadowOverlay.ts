@@ -18,7 +18,8 @@ import {
   type WeatherSurfaceState,
 } from '../utils/weatherSurfaceTheme.ts';
 
-export type DevHqWeatherState = WeatherSurfaceState;
+/** `previewHour` replaces the clock while a weather preview is shown. */
+export type DevHqWeatherState = WeatherSurfaceState & { readonly previewHour?: number };
 
 export interface SunShadowVector {
   readonly dx: number;
@@ -37,11 +38,18 @@ export const officeWeatherPresets = [
   'sunshower', 'snowy_winter', 'fog_mist', 'thunderstorm', 'clear_night',
 ] as const satisfies readonly ('live' | WeatherScenarioKey)[];
 
+/** A preview shows its scene at noon; night and golden scenes set their own light. */
+const PREVIEW_HOUR = 12;
+
+function clockHour(weather: DevHqWeatherState, nowDate: Date): number {
+  return weather.previewHour ?? nowDate.getHours() + nowDate.getMinutes() / 60;
+}
+
 export function resolveOfficeWeather(
   key: typeof officeWeatherPresets[number],
   live: DevHqWeatherState
 ): DevHqWeatherState {
-  return key === 'live' ? live : resolveScenarioWeatherSurface(key);
+  return key === 'live' ? live : { ...resolveScenarioWeatherSurface(key), previewHour: PREVIEW_HOUR };
 }
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
@@ -61,7 +69,7 @@ export function computeShellNoirAlpha(weather: DevHqWeatherState, nowDate: Date 
 
   // Live solar clock: luminous white during day (07:30..16:30), slowly melts to OLED Noir across sunset (16:30..19:45),
   // and gradually brightens back to white across sunrise (05:15..07:30).
-  const hour = nowDate.getHours() + nowDate.getMinutes() / 60;
+  const hour = clockHour(weather, nowDate);
   if (hour >= 19.75 || hour < 5.25) return 1.0;
   if (hour >= 16.5) return smoothstep(16.5, 19.75, hour);
   if (hour < 7.5) return 1.0 - smoothstep(5.25, 7.5, hour);
@@ -73,7 +81,7 @@ export function computeNightTintAlpha(noirShellActive: boolean): number {
 }
 
 export function computeSunShadowVector(weather: DevHqWeatherState, noirShellActive = false): SunShadowVector {
-  const nowHour = new Date().getHours() + new Date().getMinutes() / 60;
+  const nowHour = clockHour(weather, new Date());
   const dayNorm = Math.max(-1, Math.min(1, (nowHour - 12.5) / 6.5));
   const s = weather.surface;
 

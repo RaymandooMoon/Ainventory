@@ -199,7 +199,8 @@ export function loadPendingSecretsSummary(jsonPath = SECRETS_JSON_PATH) {
   try {
     const raw = fs.readFileSync(jsonPath, 'utf8');
     const parsed = JSON.parse(raw);
-    const items = Array.isArray(parsed?.items) ? parsed.items : [];
+    if (!Array.isArray(parsed?.items)) throw new Error('Missing checklist items');
+    const items = parsed.items;
     const pending = items.filter((item) => String(item?.status || 'pending') === 'pending');
     const byPriority = { P0: 0, P1: 0, P2: 0, P3: 0 };
     for (const item of pending) {
@@ -225,9 +226,9 @@ export function loadPendingSecretsSummary(jsonPath = SECRETS_JSON_PATH) {
     };
   } catch {
     return {
-      totalCount: 0,
-      pendingCount: 0,
-      byPriority: { P0: 0, P1: 0, P2: 0, P3: 0 },
+      totalCount: null,
+      pendingCount: null,
+      byPriority: { P0: null, P1: null, P2: null, P3: null },
       topPriorityItems: [],
     };
   }
@@ -522,7 +523,9 @@ export function buildExecutiveActionItems({ health, github, secrets, cbt }) {
       text: `[PR 검토] 리뷰 대기 중인 Pull Request ${github.openPrCount}건`,
     });
   }
-  if (secrets?.byPriority?.P0 > 0) {
+  if (secrets?.pendingCount == null) {
+    actions.push({ level: 'normal', text: '운영 시크릿 등록 현황 확인 전 / Registration status not checked' });
+  } else if (secrets?.byPriority?.P0 > 0) {
     actions.push({
       level: 'normal',
       text: `[운영 시크릿 P0] 미등록 P0 항목 ${secrets.byPriority.P0}건 (전체 ${secrets.pendingCount}건 대기 중)`,
@@ -749,13 +752,13 @@ export function renderFounderBriefingEmail({
       <h3 style="margin:22px 0 10px 0;font-size:14px;font-weight:700;color:#1D1D1F;">4. CBT 사용자 · 피드백 요약</h3>
       ${cbtSectionHtml}
 
-      <h3 style="margin:22px 0 10px 0;font-size:14px;font-weight:700;color:#1D1D1F;">5. 미등록 운영 시크릿 현황 (총 ${secrets?.pendingCount ?? 0}건)</h3>
+      <h3 style="margin:22px 0 10px 0;font-size:14px;font-weight:700;color:#1D1D1F;">5. 미등록 운영 시크릿 현황 (총 ${secrets?.pendingCount ?? '–'}건)</h3>
       <div style="padding:12px 14px;border:1px solid #EAEAEF;border-radius:12px;font-size:12.5px;color:#1D1D1F;">
         <div>
-          <strong>P0:</strong> ${secrets?.byPriority?.P0 ?? 0}건 ·
-          <strong>P1:</strong> ${secrets?.byPriority?.P1 ?? 0}건 ·
-          <strong>P2:</strong> ${secrets?.byPriority?.P2 ?? 0}건 ·
-          <strong>P3:</strong> ${secrets?.byPriority?.P3 ?? 0}건
+          <strong>P0:</strong> ${secrets?.byPriority?.P0 ?? '–'}건 ·
+          <strong>P1:</strong> ${secrets?.byPriority?.P1 ?? '–'}건 ·
+          <strong>P2:</strong> ${secrets?.byPriority?.P2 ?? '–'}건 ·
+          <strong>P3:</strong> ${secrets?.byPriority?.P3 ?? '–'}건
         </div>
         ${secretsTopHtml}
       </div>
@@ -797,7 +800,7 @@ export function renderFounderBriefingEmail({
     cbt?.available
       ? `[4. CBT 사용자 · 피드백] 누적 회원 ${cbt.totalUsers}명 · 24h 신규 ${cbt.newUsers24h === '–' ? '–' : '+' + cbt.newUsers24h}명 · 24h 피드백 ${cbt.newFeedback24h}건 · 주요 미해결 ${cbt.openCriticalFeedback}건`
       : '[4. CBT 사용자 · 피드백] CBT 수치 – / CBT data unavailable',
-    `[5. 미등록 운영 시크릿] 총 ${secrets?.pendingCount ?? 0}건 (P0:${secrets?.byPriority?.P0 ?? 0}, P1:${secrets?.byPriority?.P1 ?? 0}, P2:${secrets?.byPriority?.P2 ?? 0}, P3:${secrets?.byPriority?.P3 ?? 0})`,
+    `[5. 미등록 운영 시크릿] 총 ${secrets?.pendingCount ?? '–'}건 (P0:${secrets?.byPriority?.P0 ?? '–'}, P1:${secrets?.byPriority?.P1 ?? '–'}, P2:${secrets?.byPriority?.P2 ?? '–'}, P3:${secrets?.byPriority?.P3 ?? '–'})`,
     ...(upm?.available
       ? [
           `[6. 실행형 유저 프로세스 맵] 전체 ${upm.total}개 · E2E ${upm.e2eCovered}/${upm.total} (${upm.e2ePct}%) · P0 E2E ${upm.p0E2eCovered}/${upm.p0Total}`,

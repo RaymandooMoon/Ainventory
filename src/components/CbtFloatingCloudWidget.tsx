@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Camera, CameraOff, Check, Plus, ShieldCheck, X } from 'lucide-react';
+import { useModalA11y } from '../hooks/useModalA11y.ts';
 import {
   getConfiguredApiBaseUrl,
   getStoredToken,
@@ -20,6 +21,7 @@ import {
   installDiagnosticsCollector,
   isDragExceeded,
   resolveCloudPositionFromRatio,
+  setDiagnosticsAccountKey,
   toCloudPositionRatio,
 } from '../utils/screenCaptureService.ts';
 import WeatherGlassDecorator from './ui/WeatherGlassDecorator.tsx';
@@ -54,6 +56,38 @@ const MAX_MESSAGE_LENGTH = 600;
 const AUTO_CLOSE_DELAY_MS = 1400;
 const DEFAULT_BUTTON_SIZE = { width: 88, height: 44 };
 const APP_VERSION = String(import.meta.env?.VITE_APP_VERSION || '0.1.0-cbt').slice(0, 64);
+
+const SIGNED_OUT_ACCOUNT_KEY = 'signed-out';
+
+function resolveAccountKey(user: CbtFloatingCloudWidgetProps['user']): string {
+  if (!user) return SIGNED_OUT_ACCOUNT_KEY;
+  const rawId = user.id;
+  if (rawId !== null && rawId !== undefined) {
+    const cleanId = String(rawId).trim();
+    if (cleanId) return `id:${cleanId}`;
+  }
+  const email = typeof user.email === 'string' ? user.email.trim().toLowerCase() : '';
+  const role = typeof user.role === 'string' ? user.role.trim().toLowerCase() : '';
+  if (email || role) {
+    return `identity:${email}:${role}`;
+  }
+  return SIGNED_OUT_ACCOUNT_KEY;
+}
+
+function isFeedbackSavedResponse(body: unknown): boolean {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
+  const data = body as Record<string, unknown>;
+  return (
+    data.ok === true &&
+    typeof data.id === 'number' &&
+    Number.isInteger(data.id) &&
+    data.id > 0 &&
+    typeof data.notifiedImmediately === 'boolean' &&
+    typeof data.attachmentCount === 'number' &&
+    Number.isInteger(data.attachmentCount) &&
+    data.attachmentCount >= 0
+  );
+}
 
 function resolveApiUrl(path: string): string {
   const base = String(getConfiguredApiBaseUrl() || '/api').replace(/\/+$/, '');
@@ -178,6 +212,7 @@ export default function CbtFloatingCloudWidget({
 }: CbtFloatingCloudWidgetProps) {
   const isEn = lang === 'en';
   const explicitTheme = theme === 'dark' || theme === 'light' ? theme : undefined;
+  const accountKey = resolveAccountKey(user);
 
   const [isEmbedded] = useState<boolean>(() => isLiveAppEmbedSession());
   const [position, setPosition] = useState<CloudPosition>(() =>
@@ -205,7 +240,12 @@ export default function CbtFloatingCloudWidget({
 
   const fabRef = useRef<HTMLButtonElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
+  const lightboxRef = useRef<HTMLDivElement | null>(null);
+  const lightboxCloseRef = useRef<HTMLButtonElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const isOpenRef = useRef<boolean>(false);
+  const wasOpenRef = useRef<boolean>(false);
+  const openedFromFabRef = useRef<boolean>(false);
   const ratioRef = useRef<CloudPositionRatio>(readPersistedRatio());
   const posRef = useRef<CloudPosition>(position);
   const dragSessionRef = useRef<DragSession | null>(null);
@@ -217,6 +257,41 @@ export default function CbtFloatingCloudWidget({
   const extraImagesRef = useRef<readonly ExtraFeedbackImage[]>([]);
   const extraImageSeqRef = useRef<number>(0);
   const mountedRef = useRef<boolean>(true);
+  const accountKeyRef = useRef<string>(accountKey);
+  const accountEpochRef = useRef<number>(0);
+
+  // 계정이 바뀌면(로그아웃 포함) 이전 회원의 초안, 오류 기록, 진행 중인 요청을 분리합니다.
+  useEffect(() => {
+    if (!isEmbedded) {
+      setDiagnosticsAccountKey(accountKey);
+    }
+    if (accountKeyRef.current === accountKey) return;
+    accountKeyRef.current = accountKey;
+    accountEpochRef.current += 1;
+    captureSeqRef.current += 1;
+    if (autoCloseTimerRef.current !== null) {
+      window.clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
+    }
+    openedFromFabRef.current = false;
+    latestAutoShotRef.current = null;
+    extraImagesRef.current = [];
+    setIsOpen(false);
+    setIsCapturing(false);
+    setScreenshotDataUrl(null);
+    setCaptureWarning(null);
+    setIncludeScreenshot(false);
+    setExpandedPreviewUrl(null);
+    setExpandedPreviewAlt('');
+    setExtraImages([]);
+    setIsProcessingImages(false);
+    setImageAttachNotice(null);
+    setCategory('bug');
+    setMessage('');
+    setSubmitting(false);
+    setSubmitted(false);
+    setSubmitError(null);
+  }, [accountKey, isEmbedded]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -283,11 +358,8 @@ export default function CbtFloatingCloudWidget({
       autoCloseTimerRef.current = null;
     }
     latestAutoShotRef.current = null;
-    extraImagesRef.current = [];
     setExpandedPreviewUrl(null);
     setExpandedPreviewAlt('');
-    setExtraImages([]);
-    setIsProcessingImages(false);
     setImageAttachNotice(null);
     setIncludeScreenshot(false);
     setIsCapturing(false);
@@ -327,6 +399,7 @@ export default function CbtFloatingCloudWidget({
       const clipped = imageCandidates.length > remaining;
       const batch = imageCandidates.slice(0, remaining);
 
+      const epoch = accountEpochRef.current;
       setIsProcessingImages(true);
       setImageAttachNotice(null);
 
@@ -348,7 +421,7 @@ export default function CbtFloatingCloudWidget({
           })
         );
 
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || accountEpochRef.current !== epoch) return;
         const validItems = compressed.filter((item): item is ExtraFeedbackImage => item !== null);
         if (validItems.length > 0) {
           setExtraImages((prev) => {
@@ -372,7 +445,7 @@ export default function CbtFloatingCloudWidget({
           );
         }
       } finally {
-        if (mountedRef.current) {
+        if (mountedRef.current && accountEpochRef.current === epoch) {
           setIsProcessingImages(false);
         }
       }
@@ -412,16 +485,17 @@ export default function CbtFloatingCloudWidget({
   // 사용자가 스위치를 켰을 때만 현재 화면을 캡처합니다.
   const triggerViewportCapture = useCallback(() => {
     const seq = ++captureSeqRef.current;
+    const epoch = accountEpochRef.current;
     setCaptureWarning(null);
     setIsCapturing(true);
 
     const startCapture = () => {
-      if (!mountedRef.current || captureSeqRef.current !== seq) return;
+      if (!mountedRef.current || captureSeqRef.current !== seq || accountEpochRef.current !== epoch) return;
       let receivedInstantPreview = false;
 
       const capturePromise = captureAppViewportScreenshot({
         onInstantPreview: (instant) => {
-          if (!mountedRef.current || captureSeqRef.current !== seq) return;
+          if (!mountedRef.current || captureSeqRef.current !== seq || accountEpochRef.current !== epoch) return;
           if (instant.dataUrl) {
             receivedInstantPreview = true;
             latestAutoShotRef.current = instant.dataUrl;
@@ -430,11 +504,12 @@ export default function CbtFloatingCloudWidget({
             setIsCapturing(false);
           }
         },
-        shouldAbort: () => !mountedRef.current || captureSeqRef.current !== seq,
+        shouldAbort: () =>
+          !mountedRef.current || captureSeqRef.current !== seq || accountEpochRef.current !== epoch,
       });
 
       void capturePromise.then((result) => {
-        if (!mountedRef.current || captureSeqRef.current !== seq) return;
+        if (!mountedRef.current || captureSeqRef.current !== seq || accountEpochRef.current !== epoch) return;
         setIsCapturing(false);
         if (result.dataUrl) {
           const previousAutoShot = latestAutoShotRef.current;
@@ -488,14 +563,11 @@ export default function CbtFloatingCloudWidget({
     ) {
       setCategory(initialCategory);
     }
-    extraImagesRef.current = [];
     latestAutoShotRef.current = null;
     setSubmitted(false);
     setSubmitError(null);
     setExpandedPreviewUrl(null);
     setExpandedPreviewAlt('');
-    setExtraImages([]);
-    setIsProcessingImages(false);
     setImageAttachNotice(null);
     setCaptureWarning(null);
     // 시트가 열릴 때는 캡처 스위치를 꺼 두고 바로 캡처하지 않습니다.
@@ -511,6 +583,9 @@ export default function CbtFloatingCloudWidget({
 
     const handleProgrammaticOpen = (event: Event) => {
       const detail = (event as CustomEvent<{ category?: FeedbackCategory }> | undefined)?.detail;
+      if (!isOpenRef.current) {
+        openedFromFabRef.current = false;
+      }
       openFeedbackSheet(detail?.category);
     };
 
@@ -520,24 +595,34 @@ export default function CbtFloatingCloudWidget({
     };
   }, [isEmbedded, openFeedbackSheet]);
 
-  // Focus dialog surface on open, support Escape dismissal, and catch window-level clipboard image paste
+  useModalA11y({
+    open: isOpen,
+    containerRef: sheetRef,
+    onClose: closeSheet,
+    closeDisabled: submitting,
+    paused: Boolean(expandedPreviewUrl),
+  });
+
+  useModalA11y({
+    open: Boolean(expandedPreviewUrl),
+    containerRef: lightboxRef,
+    onClose: closePreviewLightbox,
+    initialFocusRef: lightboxCloseRef,
+  });
+
+  // The floating button unmounts while the sheet is open, so useModalA11y cannot restore focus to it directly.
+  useEffect(() => {
+    isOpenRef.current = isOpen;
+    if (wasOpenRef.current && !isOpen && openedFromFabRef.current) {
+      openedFromFabRef.current = false;
+      fabRef.current?.focus({ preventScroll: true });
+    }
+    wasOpenRef.current = isOpen;
+  }, [isOpen]);
+
+  // Catch window-level clipboard image paste while the sheet is open
   useEffect(() => {
     if (!isOpen) return undefined;
-
-    const focusTimer = window.setTimeout(() => {
-      sheetRef.current?.focus();
-    }, 30);
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      if (expandedPreviewUrl) {
-        closePreviewLightbox();
-        return;
-      }
-      if (!submitting) {
-        closeSheet();
-      }
-    };
 
     const handleWindowPaste = (event: ClipboardEvent) => {
       if (submitted || submitting) return;
@@ -554,22 +639,11 @@ export default function CbtFloatingCloudWidget({
       void appendImageFiles(imageFiles);
     };
 
-    window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('paste', handleWindowPaste);
     return () => {
-      window.clearTimeout(focusTimer);
-      window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('paste', handleWindowPaste);
     };
-  }, [
-    isOpen,
-    expandedPreviewUrl,
-    submitted,
-    submitting,
-    closePreviewLightbox,
-    closeSheet,
-    appendImageFiles,
-  ]);
+  }, [isOpen, submitted, submitting, appendImageFiles]);
 
   const handlePointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
@@ -653,6 +727,7 @@ export default function CbtFloatingCloudWidget({
     if (Date.now() < suppressClickUntilRef.current) {
       return;
     }
+    openedFromFabRef.current = true;
     openFeedbackSheet();
   };
 
@@ -663,6 +738,7 @@ export default function CbtFloatingCloudWidget({
     const trimmedMessage = message.trim();
     if (!trimmedMessage) return;
 
+    const epoch = accountEpochRef.current;
     setSubmitting(true);
     setSubmitError(null);
 
@@ -693,7 +769,7 @@ export default function CbtFloatingCloudWidget({
         lang: isEn ? 'en' : 'ko',
         theme: resolveDocumentTheme(theme),
         captureWarning: captureWarning || undefined,
-        recentErrors: getRecentDiagnostics(),
+        recentErrors: getRecentDiagnostics(accountKey),
       },
     };
 
@@ -704,6 +780,8 @@ export default function CbtFloatingCloudWidget({
         headers,
         body: JSON.stringify(payload),
       });
+
+      if (!mountedRef.current || accountEpochRef.current !== epoch) return;
 
       if (!response.ok) {
         if (response.status === 429) {
@@ -722,7 +800,24 @@ export default function CbtFloatingCloudWidget({
         return;
       }
 
-      if (!mountedRef.current) return;
+      let body: unknown = null;
+      try {
+        body = await response.json();
+      } catch {
+        body = null;
+      }
+
+      if (!mountedRef.current || accountEpochRef.current !== epoch) return;
+
+      if (!isFeedbackSavedResponse(body)) {
+        setSubmitError(
+          isEn
+            ? "Couldn't send your feedback right now. Please try again."
+            : '지금은 의견을 보내지 못했어요. 잠시 후 다시 눌러 주세요.'
+        );
+        return;
+      }
+
       extraImagesRef.current = [];
       setSubmitted(true);
       setMessage('');
@@ -731,19 +826,19 @@ export default function CbtFloatingCloudWidget({
       closePreviewLightbox();
       autoCloseTimerRef.current = window.setTimeout(() => {
         autoCloseTimerRef.current = null;
-        if (mountedRef.current) {
+        if (mountedRef.current && accountEpochRef.current === epoch) {
           closeSheet();
         }
       }, AUTO_CLOSE_DELAY_MS);
     } catch {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || accountEpochRef.current !== epoch) return;
       setSubmitError(
         isEn
           ? "Couldn't send your feedback right now. Please try again."
           : '지금은 의견을 보내지 못했어요. 잠시 후 다시 눌러 주세요.'
       );
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && accountEpochRef.current === epoch) {
         setSubmitting(false);
       }
     }
@@ -752,6 +847,9 @@ export default function CbtFloatingCloudWidget({
   if (isEmbedded) {
     return null;
   }
+
+  const previewLabel =
+    expandedPreviewAlt || (isEn ? 'Enlarged image preview' : '확대된 이미지 미리보기');
 
   const screenshotSubLabel = isCapturing
     ? isEn
@@ -1081,13 +1179,21 @@ export default function CbtFloatingCloudWidget({
                     aria-hidden="true"
                   />
                   <span>
-                    {includeScreenshot
-                      ? isEn
-                        ? 'Current screen and device info are included automatically.'
-                        : '현재 화면과 기기 정보가 함께 전달돼요.'
-                      : isEn
-                        ? 'Route and device info are included; turn on the switch above to add a screen capture.'
-                        : '현재 경로와 기기 정보가 전달돼요. 화면 캡처는 위 스위치를 켤 때만 담겨요.'}
+                    {accountKey !== SIGNED_OUT_ACCOUNT_KEY
+                      ? includeScreenshot
+                        ? isEn
+                          ? 'Your account email and name, current route, screen capture, viewport, device info, app version, and up to 20 recent error lines are sent.'
+                          : '계정 이메일·이름, 현재 경로, 화면 캡처, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 함께 전달돼요.'
+                        : isEn
+                          ? 'Your account email and name, current route, viewport, device info, app version, and up to 20 recent error lines are sent. Screen capture is added only when the switch above is on.'
+                          : '계정 이메일·이름, 현재 경로, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 전달돼요. 화면 캡처는 위 스위치를 켤 때만 담겨요.'
+                      : includeScreenshot
+                        ? isEn
+                          ? 'Without signing in, your email and name are not sent. Current route, screen capture, viewport, device info, app version, and up to 20 recent error lines are sent.'
+                          : '로그인하지 않은 상태라 이메일과 이름은 보내지 않아요. 현재 경로, 화면 캡처, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 함께 전달돼요.'
+                        : isEn
+                          ? 'Without signing in, your email and name are not sent. Current route, viewport, device info, app version, and up to 20 recent error lines are sent. Screen capture is added only when the switch above is on.'
+                          : '로그인하지 않은 상태라 이메일과 이름은 보내지 않아요. 현재 경로, 화면 크기, 기기 정보, 앱 버전, 최근 오류 기록 최대 20건이 전달돼요. 화면 캡처는 위 스위치를 켤 때만 담겨요.'}
                   </span>
                 </div>
 
@@ -1119,7 +1225,12 @@ export default function CbtFloatingCloudWidget({
 
           {expandedPreviewUrl && (
             <div
+              ref={lightboxRef}
               className="cbt-preview-lightbox"
+              role="dialog"
+              aria-modal="true"
+              aria-label={previewLabel}
+              tabIndex={-1}
               data-cbt-feedback-sheet="true"
               data-feedback-capture-ignore="true"
               onClick={closePreviewLightbox}
@@ -1131,12 +1242,10 @@ export default function CbtFloatingCloudWidget({
                 <img
                   className="cbt-preview-lightbox-img"
                   src={expandedPreviewUrl}
-                  alt={
-                    expandedPreviewAlt ||
-                    (isEn ? 'Enlarged image preview' : '확대된 이미지 미리보기')
-                  }
+                  alt={previewLabel}
                 />
                 <button
+                  ref={lightboxCloseRef}
                   type="button"
                   className="cbt-preview-lightbox-close"
                   onClick={closePreviewLightbox}

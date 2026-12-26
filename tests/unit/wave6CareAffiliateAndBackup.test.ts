@@ -117,4 +117,18 @@ describe('Wave 6: Gap Affiliate Explorer, Fabric Care Guide & Wardrobe Archive B
       assert.equal(careTsx.includes(bad), false, `WardrobeCareArchiveSheet.tsx must not contain "${bad}"`);
     }
   });
+
+  it('does not fall back to local partial JSON backup when /account/export fails for signed-in users', () => {
+    const careTsx = fs.readFileSync(path.join(ROOT, 'src', 'components', 'WardrobeCareArchiveSheet.tsx'), 'utf8');
+    const exportStart = careTsx.indexOf('const handleExportJson = async');
+    const exportEnd = careTsx.indexOf('const handleExportCsv =');
+    const exportFn = careTsx.slice(exportStart, exportEnd);
+
+    assert.ok(exportStart !== -1 && exportEnd > exportStart, 'should locate handleExportJson');
+    assert.ok(
+      exportFn.includes('전체 백업을 받지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.'),
+      'should show failure message when /account/export fails or returns no backup'
+    );
+    assert.match(exportFn, /if \(!payload\) \{[\s\S]*?return;\s*\}\s*\} else \{\s*payload = buildWardrobeJsonBackup/);
+  });
 });

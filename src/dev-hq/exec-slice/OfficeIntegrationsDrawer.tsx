@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React from 'react';
+import { useCopyFeedback } from './drawerFeedback.ts';
 import type { LiveIntegrationStatus } from './officeCanvasOverlays.ts';
 import { SourceMark } from './SourcedCount.tsx';
 import {
@@ -70,7 +71,7 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
   onTriggerSampleSignal,
   onClose,
 }) => {
-  const [copied, setCopied] = useState<'mcp' | 'webhook' | null>(null);
+  const { copy: copyText, copyLabel } = useCopyFeedback(tenantId);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://ainvtry.com';
   const mcpConfigJson = JSON.stringify(
@@ -105,12 +106,6 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
     `# Antigravity / Stitch / Gemini Browser Telemetry`,
     `POST ${origin}/api/office-platform/v1/tenants/${tenantId}/adapters/agent-tool`,
   ].join('\n');
-
-  const copyText = (kind: 'mcp' | 'webhook', text: string) => {
-    void navigator.clipboard?.writeText(text).catch(() => {});
-    setCopied(kind);
-    window.setTimeout(() => setCopied(null), 1800);
-  };
 
   const pendingCmds = commands.filter((c) => c.status === 'pending');
   const integrationsReadable = integrationsRead === 'read' || integrationsRead === 'stale';
@@ -472,7 +467,7 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
             cursor: 'pointer',
           }}
         >
-          {copied === 'mcp' ? '✓ MCP JSON 복사됨' : '1-Line MCP 설정 복사'}
+          {copyLabel('mcp', '1-Line MCP 설정 복사')}
         </button>
         <button
           type="button"
@@ -490,7 +485,7 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
             cursor: 'pointer',
           }}
         >
-          {copied === 'webhook' ? '✓ 웹훅 URL 복사됨' : '웹훅 엔드포인트 복사'}
+          {copyLabel('webhook', '웹훅 엔드포인트 복사')}
         </button>
       </div>
     </aside>

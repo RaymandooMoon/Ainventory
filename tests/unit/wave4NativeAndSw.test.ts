@@ -1,12 +1,126 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { describe, it } from 'node:test';
+import {
+  GUEST_DEVICE_OWNER_ID,
+  setCurrentDeviceMemberId,
+} from '../../src/services/deviceOwner.ts';
+import {
+  ApiError,
+  apiFetch,
+  setSampleDemoMode,
+  setStoredToken,
+} from '../../src/utils/api.ts';
+import { localizeApiMessage, tx } from '../../src/utils/i18n.ts';
+import {
+  getQueuedMutationCount,
+  purgeAllLocalUserData,
+} from '../../src/utils/offlineSync.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
 
 function readRepoFile(relPath: string): string {
   return fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
+}
+
+function createMemoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() {
+      return map.size;
+    },
+    clear: () => map.clear(),
+    getItem: (k: string) => (map.has(k) ? (map.get(k) as string) : null),
+    key: (i: number) => Array.from(map.keys())[i] ?? null,
+    removeItem: (k: string) => void map.delete(k),
+    setItem: (k: string, v: string) => void map.set(k, String(v)),
+  };
+}
+
+interface NotifPrefsState {
+  loaded: boolean;
+  prefsKnown: boolean;
+  saving: boolean;
+  dailyWeatherEnabled: boolean;
+  dailyWeatherHourKst: number;
+  sleeperWeeklyEnabled: boolean;
+  subscriptionCount: number;
+  vapidPublicKey: string | null;
+  webPushConfigured: boolean;
+}
+
+function createNotificationHarness(
+  lang: 'ko' | 'en',
+  initialPrefs: NotifPrefsState,
+  apiFetchImpl: (reqPath: string, opts?: Record<string, unknown>) => Promise<Record<string, unknown>>
+) {
+  const src = readRepoFile('src/components/AccountSettingsSheet.jsx');
+  const start = src.indexOf('const registerWebPushIfAvailable =');
+  const end = src.indexOf(
+    'useEffect(() => {\n    if (!canManageLinkedAccounts || isAdminUser)',
+    start
+  );
+  assert.ok(start > 0 && end > start, 'Could not locate notification handlers');
+
+  let state: NotifPrefsState = { ...initialPrefs };
+  const capsules: string[] = [];
+  const haptics: string[] = [];
+
+  const mockWindow = {
+    Notification: {
+      permission: 'granted',
+      requestPermission: async () => 'granted',
+    },
+    PushManager: function PushManager() {},
+    atob: (input: string) => Buffer.from(input, 'base64').toString('binary'),
+    setTimeout,
+    clearTimeout,
+  };
+  const mockNavigator = {
+    serviceWorker: {
+      ready: Promise.resolve({
+        pushManager: {
+          getSubscription: async () => ({
+            toJSON: () => ({
+              endpoint: 'https://push.example/sub-01',
+              keys: { p256dh: 'p256', auth: 'auth-secret' },
+            }),
+          }),
+        },
+      }),
+    },
+  };
+
+  const fns = vm.runInNewContext(
+    `${src.slice(start, end)}\n;({ registerWebPushIfAvailable, handleToggleNotification })`,
+    {
+      window: mockWindow,
+      navigator: mockNavigator,
+      Uint8Array,
+      apiFetch: apiFetchImpl,
+      notifPrefs: state,
+      setNotifPrefs: (updater: NotifPrefsState | ((prev: NotifPrefsState) => NotifPrefsState)) => {
+        state = typeof updater === 'function' ? updater(state) : updater;
+      },
+      triggerHaptic: (kind: string) => haptics.push(kind),
+      emitStatusCapsule: (msg: string) => capsules.push(msg),
+      tx,
+      lang,
+      localizeApiMessage,
+    }
+  ) as {
+    registerWebPushIfAvailable: (vapidPublicKey: string) => Promise<boolean>;
+    handleToggleNotification: (field: 'daily_weather' | 'sleeper_weekly') => Promise<void>;
+  };
+
+  return {
+    ...fns,
+    getState: () => state,
+    capsules,
+    haptics,
+  };
 }
 
 describe('Wave 4 Native iOS/Android Packaging, Service Worker Push & Humanized Notification UI', () => {
@@ -87,5 +201,173 @@ describe('Wave 4 Native iOS/Android Packaging, Service Worker Push & Humanized N
     const pushWf = readRepoFile('.github/workflows/daily-weather-push.yml');
     assert.match(pushWf, /30 22 \* \* \*/);
     assert.match(pushWf, /scripts\/send-daily-reminders\.mjs/);
+  });
+
+  it('never queues push subscription or notification preference writes offline or on 503', async () => {
+    const prevFetch = globalThis.fetch;
+    const prevLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const prevWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const storage = createMemoryStorage();
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: storage,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'window', {
+      value: { sessionStorage: createMemoryStorage(), location: { hostname: '', search: '' } },
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      await purgeAllLocalUserData();
+      setCurrentDeviceMemberId(404);
+      setSampleDemoMode(false);
+      setStoredToken('tok_notif_noqueue_1234567890');
+
+      let fetchCalls = 0;
+      globalThis.fetch = (async () => {
+        fetchCalls += 1;
+        return new Response(JSON.stringify({ error: 'service unavailable' }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as typeof fetch;
+
+      Object.defineProperty(globalThis, 'navigator', {
+        value: { onLine: false },
+        configurable: true,
+        writable: true,
+      });
+
+      for (const req of [
+        { path: '/notifications/push/subscribe', method: 'POST', body: { endpoint: 'https://push.example/1' } },
+        { path: '/notifications/push/subscribe', method: 'DELETE', body: { endpoint: 'https://push.example/1' } },
+        { path: '/notifications/prefs', method: 'PUT', body: { dailyWeatherEnabled: true } },
+      ]) {
+        await assert.rejects(
+          () => apiFetch(req.path, { method: req.method, body: JSON.stringify(req.body) }),
+          (err: unknown) => err instanceof ApiError && Boolean(err.isBackendUnavailable)
+        );
+      }
+      assert.equal(fetchCalls, 0);
+      assert.equal(await getQueuedMutationCount(), 0);
+
+      Object.defineProperty(globalThis, 'navigator', {
+        value: { onLine: true },
+        configurable: true,
+        writable: true,
+      });
+
+      for (const req of [
+        { path: '/notifications/push/subscribe', method: 'POST', body: { endpoint: 'https://push.example/1' } },
+        { path: '/notifications/prefs', method: 'PUT', body: { dailyWeatherEnabled: true } },
+      ]) {
+        await assert.rejects(
+          () => apiFetch(req.path, { method: req.method, body: JSON.stringify(req.body) }),
+          (err: unknown) =>
+            err instanceof ApiError && err.status === 503 && Boolean(err.isBackendUnavailable)
+        );
+      }
+      assert.equal(fetchCalls, 2);
+      assert.equal(await getQueuedMutationCount(), 0);
+
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ ok: true, prefs: { dailyWeatherEnabled: false } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })) as typeof fetch;
+      const prefs = await apiFetch<{ ok: boolean }>('/notifications/prefs');
+      assert.equal(prefs.ok, true);
+    } finally {
+      await purgeAllLocalUserData();
+      setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
+      setStoredToken(null);
+      setSampleDemoMode(false);
+      globalThis.fetch = prevFetch;
+      if (prevLocalStorage) {
+        Object.defineProperty(globalThis, 'localStorage', prevLocalStorage);
+      } else {
+        delete (globalThis as unknown as Record<string, unknown>).localStorage;
+      }
+      if (prevWindow) {
+        Object.defineProperty(globalThis, 'window', prevWindow);
+      } else {
+        delete (globalThis as unknown as Record<string, unknown>).window;
+      }
+      if (prevNavigator) {
+        Object.defineProperty(globalThis, 'navigator', prevNavigator);
+      } else {
+        delete (globalThis as unknown as Record<string, unknown>).navigator;
+      }
+    }
+  });
+
+  it('treats offlineQueued and backend-unavailable notification answers as not enabled and reverts the switch', async () => {
+    const basePrefs: NotifPrefsState = {
+      loaded: true,
+      prefsKnown: true,
+      saving: false,
+      dailyWeatherEnabled: false,
+      dailyWeatherHourKst: 7,
+      sleeperWeeklyEnabled: false,
+      subscriptionCount: 0,
+      vapidPublicKey: 'AQAB',
+      webPushConfigured: true,
+    };
+
+    const queuedKo = createNotificationHarness('ko', basePrefs, async () => ({
+      ok: true,
+      offlineQueued: true,
+    }));
+    await queuedKo.handleToggleNotification('daily_weather');
+    assert.equal(queuedKo.getState().dailyWeatherEnabled, false);
+    assert.equal(queuedKo.getState().saving, false);
+    assert.equal(queuedKo.getState().subscriptionCount, 0);
+    assert.deepEqual(queuedKo.capsules, [
+      '연결되면 다시 시도해 주세요. 알림이 아직 켜지지 않았어요.',
+    ]);
+    assert.deepEqual(queuedKo.haptics, ['selection', 'warning']);
+
+    const offlineEn = createNotificationHarness('en', basePrefs, async () => {
+      throw new ApiError('unavailable', { status: 0, isBackendUnavailable: true });
+    });
+    await offlineEn.handleToggleNotification('daily_weather');
+    assert.equal(offlineEn.getState().dailyWeatherEnabled, false);
+    assert.equal(offlineEn.getState().saving, false);
+    assert.equal(offlineEn.getState().subscriptionCount, 0);
+    assert.deepEqual(offlineEn.capsules, ['Try again when online. Alerts are not on yet.']);
+    assert.deepEqual(offlineEn.haptics, ['selection', 'warning']);
+
+    const disableQueuedKo = createNotificationHarness(
+      'ko',
+      { ...basePrefs, dailyWeatherEnabled: true, subscriptionCount: 1 },
+      async () => ({ ok: true, offlineQueued: true })
+    );
+    await disableQueuedKo.handleToggleNotification('daily_weather');
+    assert.equal(disableQueuedKo.getState().dailyWeatherEnabled, true);
+    assert.equal(disableQueuedKo.getState().saving, false);
+    assert.deepEqual(disableQueuedKo.capsules, [
+      '연결되면 다시 시도해 주세요. 알림 설정이 아직 바뀌지 않았어요.',
+    ]);
+
+    const okKo = createNotificationHarness('ko', basePrefs, async (reqPath) =>
+      reqPath === '/notifications/push/subscribe'
+        ? { ok: true }
+        : {
+            ok: true,
+            prefs: {
+              dailyWeatherEnabled: true,
+              sleeperWeeklyEnabled: false,
+              subscriptionCount: 1,
+            },
+          }
+    );
+    await okKo.handleToggleNotification('daily_weather');
+    assert.equal(okKo.getState().dailyWeatherEnabled, true);
+    assert.equal(okKo.getState().saving, false);
+    assert.equal(okKo.getState().subscriptionCount, 1);
+    assert.deepEqual(okKo.capsules, ['알림 설정을 켰어요']);
   });
 });

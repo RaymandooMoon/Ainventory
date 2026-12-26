@@ -11,6 +11,7 @@
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
 }
+.acs-backdrop:focus { outline: none; }
 .acs-backdrop *, .acs-backdrop *::before, .acs-backdrop *::after { box-sizing: border-box; }
 .acs-backdrop button, .acs-backdrop input { font-family: inherit; }
 
