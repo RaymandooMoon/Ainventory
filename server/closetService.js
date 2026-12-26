@@ -1498,6 +1498,132 @@ export async function revokeClosetInvitation(db, userId, invitationId) {
   }
 }
 
+async function promoteOldestRemainingOwnerInTx(conn, closetId, excludeUserId = null) {
+  const hasExclude = excludeUserId !== null && excludeUserId !== undefined;
+  const whereClause = hasExclude
+    ? 'WHERE cm.closet_id = ? AND cm.user_id != ?'
+    : 'WHERE cm.closet_id = ?';
+  const params = hasExclude ? [closetId, excludeUserId] : [closetId];
+  const remainingMembers = await conn
+    .prepare(
+      `SELECT cm.user_id, cm.role, u.id AS existing_user_id
+       FROM closet_members cm
+       LEFT JOIN users u ON u.id = cm.user_id
+       ${whereClause}
+       ORDER BY cm.joined_at ASC, cm.user_id ASC`
+    )
+    .all(...params);
+
+  /** @type {number | null} */
+  let newOwnerUserId = null;
+  if (remainingMembers.length > 0 && !remainingMembers.some((m) => m.role === 'owner')) {
+    const candidate = remainingMembers.find(
+      (m) => m.existing_user_id !== null && m.existing_user_id !== undefined
+    );
+    if (candidate) {
+      await conn
+        .prepare("UPDATE closet_members SET role = 'owner' WHERE closet_id = ? AND user_id = ?")
+        .run(closetId, candidate.user_id);
+      newOwnerUserId = Number(candidate.user_id);
+    }
+  }
+
+  return { remainingCount: remainingMembers.length, newOwnerUserId };
+}
+
+/**
+ * Handles shared closets a departing account belongs to without deleting rows:
+ * promotes the oldest remaining existing user when no owner remains, and returns
+ * keys of emptied shared closets eligible for purge.
+ * Call inside the account deletion transaction before deleting `closet_members`.
+ *
+ * @param {any} conn
+ * @param {{ userId?: number | string; skipClosetKeys?: string[] }} [options]
+ * @returns {Promise<{ emptiedClosetKeys: string[]; transferred: Array<{ closetKey: string; newOwnerUserId: number }> }>}
+ */
+export async function settleSharedClosetsForDeletedMember(
+  conn,
+  { userId, skipClosetKeys = [] } = {}
+) {
+  const uid = Number(userId);
+  if (!Number.isInteger(uid) || uid <= 0) {
+    return { emptiedClosetKeys: [], transferred: [] };
+  }
+
+  const skipSet = new Set(
+    (Array.isArray(skipClosetKeys) ? skipClosetKeys : [])
+      .map((k) => String(k || '').trim())
+      .filter(Boolean)
+  );
+
+  // Canonical lock order: closets (ascending id) -> closet_members.
+  const candidateClosets = await conn
+    .prepare(
+      `SELECT c.id
+       FROM closets c
+       JOIN closet_members cm ON cm.closet_id = c.id
+       WHERE cm.user_id = ? AND c.closet_type = 'shared'
+       ORDER BY c.id ASC`
+    )
+    .all(uid);
+
+  const closetLockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+  const memberLockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE OF cm' : '';
+  /** @type {string[]} */
+  const emptiedClosetKeys = [];
+  /** @type {Array<{ closetKey: string; newOwnerUserId: number }>} */
+  const transferred = [];
+
+  for (const candidate of candidateClosets || []) {
+    const closet = await conn
+      .prepare(`SELECT id, closet_key, closet_type FROM closets WHERE id = ?${closetLockClause}`)
+      .get(candidate.id);
+    if (!closet || closet.closet_type !== 'shared') continue;
+
+    const closetKey = String(closet.closet_key || '').trim();
+    if (!closetKey || skipSet.has(closetKey)) continue;
+
+    const stillMember = await conn
+      .prepare(
+        `SELECT cm.user_id
+         FROM closet_members cm
+         WHERE cm.closet_id = ? AND cm.user_id = ?${memberLockClause}`
+      )
+      .get(closet.id, uid);
+    if (!stillMember) continue;
+
+    const { remainingCount, newOwnerUserId } = await promoteOldestRemainingOwnerInTx(
+      conn,
+      closet.id,
+      uid
+    );
+    if (remainingCount > 0) {
+      if (newOwnerUserId !== null) {
+        transferred.push({ closetKey, newOwnerUserId });
+      }
+      continue;
+    }
+
+    if (
+      closetKey === 'sample' ||
+      closetKey === 'husband' ||
+      closetKey === 'wife' ||
+      isWishlistClosetKey(closetKey)
+    ) {
+      continue;
+    }
+
+    const otherDefaultUser = await conn
+      .prepare('SELECT id FROM users WHERE default_closet = ? AND id != ? LIMIT 1')
+      .get(closetKey, uid);
+    if (!otherDefaultUser) {
+      emptiedClosetKeys.push(closetKey);
+    }
+  }
+
+  return { emptiedClosetKeys, transferred };
+}
+
 async function performMemberDepartureInTx(
   conn,
   { closet, departingUserRow, reclaimOwnedItems = true }
@@ -1511,15 +1637,7 @@ async function performMemberDepartureInTx(
     .run(closet.id, userId);
 
   // Promote oldest remaining member to owner if no owner remains
-  const remainingMembers = await conn
-    .prepare('SELECT user_id, role FROM closet_members WHERE closet_id = ? ORDER BY joined_at ASC')
-    .all(closet.id);
-
-  if (remainingMembers.length > 0 && !remainingMembers.some((m) => m.role === 'owner')) {
-    await conn
-      .prepare("UPDATE closet_members SET role = 'owner' WHERE closet_id = ? AND user_id = ?")
-      .run(closet.id, remainingMembers[0].user_id);
-  }
+  const { remainingCount } = await promoteOldestRemainingOwnerInTx(conn, closet.id);
 
   let reclaimed = 0;
   if (
@@ -1562,11 +1680,11 @@ async function performMemberDepartureInTx(
     )
     .run(userId, closet.closet_key);
 
-  if (remainingMembers.length === 0) {
+  if (remainingCount === 0) {
     await conn.prepare('DELETE FROM closets WHERE id = ?').run(closet.id);
   }
 
-  return { reclaimedCount: reclaimed, remainingCount: remainingMembers.length };
+  return { reclaimedCount: reclaimed, remainingCount };
 }
 
 /**

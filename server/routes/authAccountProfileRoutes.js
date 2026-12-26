@@ -18,7 +18,10 @@ import db, {
   storage,
   verifyPassword,
 } from '../db.js';
-import { buildWishlistClosetKey } from '../closetService.js';
+import {
+  buildWishlistClosetKey,
+  settleSharedClosetsForDeletedMember,
+} from '../closetService.js';
 import { SITE_DEMO_ROLE_CODE, getAdminContactEmail, hasPermission } from '../rbac.js';
 import {
   generateStatisticalWardrobeForUser,
@@ -270,7 +273,12 @@ async function collectClosetUploadUrls(closetsToPurge) {
 async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEmail, sanitizeOwnerPrefix) {
   return db.transaction(async () => {
     const dedicated = await checkIsDedicatedCloset(closetKey, userId);
-    const closetsToPurge = [...(dedicated ? [closetKey] : []), ...(wishlistKey ? [wishlistKey] : [])];
+    const baseClosetsToPurge = [...(dedicated ? [closetKey] : []), ...(wishlistKey ? [wishlistKey] : [])];
+    const { emptiedClosetKeys } = await settleSharedClosetsForDeletedMember(db, {
+      userId,
+      skipClosetKeys: baseClosetsToPurge,
+    });
+    const closetsToPurge = Array.from(new Set([...baseClosetsToPurge, ...emptiedClosetKeys]));
     const uploadUrlsToCleanup = await collectClosetUploadUrls(closetsToPurge);
 
     await deleteGarmentLifeEventsForClosets(db, closetsToPurge);
@@ -290,10 +298,22 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
     await deleteOptionalUserTableRow(db, 'UPDATE laundry_basket_items SET updated_by_user_id = NULL WHERE updated_by_user_id = ?', userId);
     await db.prepare('DELETE FROM closet_invitations WHERE inviter_user_id = ?').run(userId);
     await purgeInvitationsAddressedToUser(userId, userEmail);
+    for (const emptiedKey of emptiedClosetKeys) {
+      await db
+        .prepare(
+          "DELETE FROM closet_invitations WHERE closet_id IN (SELECT id FROM closets WHERE closet_key = ? AND closet_type = 'shared')"
+        )
+        .run(emptiedKey);
+    }
     await db.prepare('DELETE FROM closet_members WHERE user_id = ?').run(userId);
     if (wishlistKey) await db.prepare('DELETE FROM closets WHERE closet_key = ?').run(wishlistKey);
     if (dedicated) {
       await db.prepare("DELETE FROM closets WHERE closet_key = ? AND closet_type = 'personal'").run(closetKey);
+    }
+    for (const emptiedKey of emptiedClosetKeys) {
+      await db
+        .prepare("DELETE FROM closets WHERE closet_key = ? AND closet_type = 'shared'")
+        .run(emptiedKey);
     }
     await deleteOptionalUserTableRow(
       db,
@@ -313,7 +333,10 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
       feedbackFileKeys: feedbackFileKeysToCleanup,
       vtonCacheKeys: vtonCacheKeysToCleanup,
       vtonOwnerPrefix: dedicated ? sanitizeOwnerPrefix(closetKey) : null,
-      vtonOwnerPrefixes: userVtonOwnerPrefix ? [userVtonOwnerPrefix] : [],
+      vtonOwnerPrefixes: [
+        ...(userVtonOwnerPrefix ? [userVtonOwnerPrefix] : []),
+        ...emptiedClosetKeys.map((key) => sanitizeOwnerPrefix(key)),
+      ],
     });
     await enqueuePendingStorageDeletions(db, storageKeysToDelete, new Date().toISOString());
     await db.prepare('DELETE FROM user_identities WHERE user_id = ?').run(userId);
