@@ -13,10 +13,12 @@ import {
   applyOptimisticLocalMutation,
   bumpOfflineAuthGeneration,
   captureOfflineAuthContext,
+  checkClosetCacheAccess,
   clearUserSessionOfflineCache,
   flushOfflineQueue,
   generateClientMutationId,
   getQueuedMutationCount,
+  hasLocalClosetDenialOrGenChange,
   hasQueuedMutationAffectingPath,
   isOfflineAuthContextCurrent,
   isOfflineAuthContextSameMember,
@@ -1137,26 +1139,39 @@ async function sendApiRequest<T = Record<string, unknown>>(
         if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
           throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
         }
-        let refusedByClosetAccess = false;
-        const cacheWrite = writeCachedResponse(cacheKey, data, {
-          ...getCacheWriteOptions,
-          onClosetAccessRefused: () => {
-            refusedByClosetAccess = true;
-          },
-        }).catch(() => {});
-        // Only closet answers wait for the store's word; every other screen goes on at once.
-        if (isClosetScopedCacheKey(cacheKey)) await cacheWrite;
-        if (refusedByClosetAccess) {
-          throw new ApiError('이 공유 옷장을 더 볼 수 없어요.', {
-            status: 403,
-            data: { code: 'CLOSET_ACCESS_REVOKED' },
-            isBackendUnavailable: false,
+        if (isClosetScopedCacheKey(cacheKey)) {
+          const accessVerdict = await checkClosetCacheAccess(cacheKey, {
+            authContext: requestAuthContext,
           });
+          if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
+            throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+          }
+          if (accessVerdict === 'refused') {
+            throw new ApiError('이 공유 옷장을 더 볼 수 없어요.', {
+              status: 403,
+              data: { code: 'CLOSET_ACCESS_REVOKED' },
+              isBackendUnavailable: false,
+            });
+          }
+          if (
+            accessVerdict === 'unknown' &&
+            hasLocalClosetDenialOrGenChange(cacheKey, { authContext: requestAuthContext })
+          ) {
+            throw new ApiError('옷장을 확인하지 못했어요. 다시 시도해 주세요.', {
+              status: 0,
+              data: { code: 'CLOSET_ACCESS_UNCONFIRMED' },
+              isBackendUnavailable: false,
+            });
+          }
         }
+        writeCachedResponse(cacheKey, data, getCacheWriteOptions).catch(() => {});
       }
       return coerceApiPayload<T>(data);
     } catch (err) {
-      if (isAuthContextChangedError(err)) {
+      if (
+        isAuthContextChangedError(err) ||
+        (err instanceof ApiError && err.data?.code === 'CLOSET_ACCESS_UNCONFIRMED')
+      ) {
         throw err;
       }
       // Resilient recovery for public sample closet even if an expired/stale Bearer token returned 401/403

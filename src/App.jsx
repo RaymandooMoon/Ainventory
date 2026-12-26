@@ -1174,7 +1174,7 @@ export default function App() {
   }, []);
 
   const purgeLostClosetsFromOverview = useCallback(
-    (overview, extraKnownKeys, expectedGeneration) => {
+    async (overview, extraKnownKeys, expectedGeneration) => {
       if (
         !overview ||
         overview._fromOfflineCache ||
@@ -1204,13 +1204,34 @@ export default function App() {
         ...(currentWishlistKey ? [currentWishlistKey] : []),
         'sample',
       ];
-      void purgeLostClosetsOfflineCache(
+      /** @type {import('./utils/offlineSync.ts').LostClosetsPurgeStatus} */
+      let purgeStatus = { confirmed: true, skippedStale: false };
+      await purgeLostClosetsOfflineCache(
         validClosetKeys,
         [...prevRealClosetKeys, ...(extraKnownKeys || [])],
-        { expectedGeneration }
+        { expectedGeneration },
+        (status) => {
+          purgeStatus = status;
+        }
       );
+      if (purgeStatus.skippedStale) {
+        return null;
+      }
+      const expectedPostGen = purgeStatus.committedGeneration ?? expectedGeneration;
+      if (
+        typeof expectedPostGen === 'number' &&
+        !closetAccessGeneration.isSame(expectedPostGen)
+      ) {
+        return null;
+      }
+      const canKeepFreshMembership =
+        !purgeStatus.confirmed &&
+        !overview._fromOfflineCache &&
+        typeof expectedGeneration === 'number';
       return {
-        realClosets: filterDeniedClosets(overview.realClosets),
+        realClosets: canKeepFreshMembership
+          ? overview.realClosets
+          : filterDeniedClosets(overview.realClosets),
         wishlistCloset: nextWishlist,
       };
     },
@@ -1244,7 +1265,7 @@ export default function App() {
     apiFetch('/closets')
       .then(
         /** @param {{ realClosets?: any[], wishlistCloset?: any, _fromOfflineCache?: boolean }} res */
-        (res) => {
+        async (res) => {
           if (cancelled || activeUserRef.current?.id !== expectedUserId) return;
           if (!closetAccessGeneration.isSame(expectedGeneration)) return;
           const realClosets = Array.isArray(res?.realClosets) ? res.realClosets : [];
@@ -1262,8 +1283,8 @@ export default function App() {
             wishlistCloset: fallbackWishlist,
           };
           if (!isEffectivelyOffline() && !res?._fromOfflineCache && realClosets.length > 0) {
-            const refreshed = purgeLostClosetsFromOverview(res, [activeRealClosetKeyRef.current], expectedGeneration);
-            if (!refreshed) return;
+            const refreshed = await purgeLostClosetsFromOverview(res, [activeRealClosetKeyRef.current], expectedGeneration);
+            if (!refreshed || cancelled || activeUserRef.current?.id !== expectedUserId) return;
             overview = {
               realClosets: refreshed.realClosets,
               wishlistCloset: res?.wishlistCloset ?? fallbackWishlist,
@@ -1408,7 +1429,7 @@ export default function App() {
       apiFetch('/closets')
         .then(
           /** @param {{ realClosets?: any[], wishlistCloset?: any, _fromOfflineCache?: boolean }} res */
-          (res) => {
+          async (res) => {
             if (cancelled || activeUserRef.current?.id !== expectedUserId) return;
             if (isEffectivelyOffline()) return;
             if (!closetAccessGeneration.isSame(expectedGeneration)) return;
@@ -1434,12 +1455,12 @@ export default function App() {
                 !prevMeta?.isDefaultPersonal &&
                 (!prevMeta || prevMeta.closetType === 'shared')
             );
-            const nextOverview = purgeLostClosetsFromOverview(
+            const nextOverview = await purgeLostClosetsFromOverview(
               res,
               isActiveShared && !stillMember ? [currentActiveKey] : [],
               expectedGeneration
             );
-            if (!nextOverview) return;
+            if (!nextOverview || cancelled || activeUserRef.current?.id !== expectedUserId) return;
             if (isActiveShared && !stillMember) {
               handleSharedClosetAccessLost(currentActiveKey);
               return;
@@ -3220,7 +3241,7 @@ export default function App() {
   );
 
   const handleClosetsOverviewUpdated = useCallback(
-    (nextOverview, switchToClosetKey, expectedGeneration) => {
+    async (nextOverview, switchToClosetKey, expectedGeneration) => {
       if (
         typeof expectedGeneration === 'number' &&
         !closetAccessGeneration.isSame(expectedGeneration)
@@ -3228,10 +3249,22 @@ export default function App() {
         requestFreshClosetsOverviewOnce();
         return;
       }
+      const expectedUserId = user?.id;
       let refreshed = null;
       if (nextOverview?.realClosets) {
-        refreshed = purgeLostClosetsFromOverview(nextOverview, [], expectedGeneration);
-        if (!refreshed) return;
+        refreshed = await purgeLostClosetsFromOverview(nextOverview, [], expectedGeneration);
+        if (activeUserRef.current?.id !== expectedUserId) return;
+        if (!refreshed) {
+          if (
+            nextOverview &&
+            !nextOverview._fromOfflineCache &&
+            Array.isArray(nextOverview.realClosets) &&
+            nextOverview.realClosets.length > 0
+          ) {
+            requestFreshClosetsOverviewOnce();
+          }
+          return;
+        }
         setClosetsOverview(refreshed);
       }
       const canSwitch =
@@ -3251,7 +3284,7 @@ export default function App() {
   );
 
   const handleInviteAccepted = useCallback(
-    (res, expectedGeneration) => {
+    async (res, expectedGeneration) => {
       if (
         typeof expectedGeneration === 'number' &&
         !closetAccessGeneration.isSame(expectedGeneration)
@@ -3259,10 +3292,22 @@ export default function App() {
         requestFreshClosetsOverviewOnce();
         return;
       }
+      const expectedUserId = user?.id;
       let refreshed = null;
       if (res?.realClosets) {
-        refreshed = purgeLostClosetsFromOverview(res, [], expectedGeneration);
-        if (!refreshed) return;
+        refreshed = await purgeLostClosetsFromOverview(res, [], expectedGeneration);
+        if (activeUserRef.current?.id !== expectedUserId) return;
+        if (!refreshed) {
+          if (
+            res &&
+            !res._fromOfflineCache &&
+            Array.isArray(res.realClosets) &&
+            res.realClosets.length > 0
+          ) {
+            requestFreshClosetsOverviewOnce();
+          }
+          return;
+        }
         setClosetsOverview(refreshed);
       }
       clearPendingInviteToken();
