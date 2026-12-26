@@ -102,7 +102,7 @@ describe('Resume page at /ceo/', () => {
     const run = new Function(
       'frameMs',
       'seconds',
-      `let qStep=0,qMed=0,qLong=0,dead=false,iv=[],probe=null,capped=0,goodSince=0,upWait=20000,upAt=0,t=0,zone=1,scene=1,again=2;
+      `let qStep=0,qMed=0,qLong=0,dead=false,iv=[],probe=null,capped=0,goodSince=0,upWait=20000,upAt=0,t=0,zone=1,scene=1,again=2,cntOn=false;
        const QMAX=6,window={},root={classList:{remove(){}}},applyStep=s=>{qStep=s};${steps};
        while(t<seconds*1000&&!dead){zone=t<20000?1:2;const d=frameMs(qStep,t);t+=d;stepQ(t,d)}return {qStep,dead};`
     ) as (frameMs: (step: number, t: number) => number, seconds: number) => { qStep: number; dead: boolean };
