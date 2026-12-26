@@ -30,13 +30,14 @@ import {
 } from '../utils/appRouter.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
+import { closetAccessGeneration } from '../utils/offlineSync.ts';
 
 interface InviteLandingOverlayProps {
   token: string;
   user: { id?: number; isSampleDemo?: boolean; isSiteDemo?: boolean } | null;
   lang?: string;
   onRequireAuth: (authMode: 'register' | 'login') => void;
-  onAccepted: (res: AcceptInvitationResponse) => void;
+  onAccepted: (res: AcceptInvitationResponse, expectedGeneration?: number) => void;
   onDismiss: () => void;
 }
 
@@ -127,13 +128,14 @@ export default function InviteLandingOverlay({
 
   const handleAcceptNow = async () => {
     if (accepting) return;
+    const expectedGeneration = closetAccessGeneration.get();
     setAccepting(true);
     setAcceptError('');
     try {
       const res = await acceptClosetInvitationApi(token);
       clearPendingInviteToken();
       triggerHaptic('light');
-      onAccepted(res);
+      onAccepted(res, expectedGeneration);
     } catch (err) {
       triggerHaptic('warning');
       if (err instanceof ApiError && err.data?.code === 'INVITE_EMAIL_MISMATCH') {

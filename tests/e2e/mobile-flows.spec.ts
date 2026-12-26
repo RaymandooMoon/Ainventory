@@ -121,7 +121,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(page.locator(`#${CARBON_DOM_CONTRACT.wardrobeHeaderTitleId}`)).toHaveCount(0);
 
     const countEl = page.locator(`#${CARBON_DOM_CONTRACT.wardrobeItemCountId}`);
-    await expect(countEl).toHaveText(/^\d+ ITEMS$/);
+    await expect(countEl).toHaveText(/^\d+벌$/);
     const addBtn = page.locator(`#${CARBON_DOM_CONTRACT.wardrobeOpenAddBtnId}`);
     await expect(addBtn).toBeVisible();
 
@@ -132,13 +132,13 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     // 2. Exact 7 Pill Category Filters (single axis, Jewelry included)
     const pills = page.locator(`#${CARBON_DOM_CONTRACT.wardrobeCategoryRailId} button`);
     await expect(pills).toHaveText([
-      'All',
-      'Tops',
-      'Bottoms',
-      'Outerwear',
-      'Shoes',
-      'Accessories',
-      'Jewelry',
+      '전체',
+      '상의',
+      '하의',
+      '아우터',
+      '신발',
+      '액세서리',
+      '주얼리',
     ]);
 
     // 3. Squircle #F5F5F7 cards with zero SVG placeholder wireframes
@@ -180,7 +180,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     ).toBeVisible();
 
     const countEl = page.locator(`#${CARBON_DOM_CONTRACT.wardrobeItemCountId}`);
-    await expect(countEl).toHaveText(/^[1-9]\d* ITEMS$/);
+    await expect(countEl).toHaveText(/^[1-9]\d*벌$/);
     const initialCountText = await countEl.innerText();
     const initialCount = Number.parseInt(initialCountText, 10);
 
@@ -252,7 +252,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await page.locator(`#${CARBON_DOM_CONTRACT.wardrobeSubmitAddBtnId}`).click();
 
     // Step B: Verify immediate exposure in MY WARDROBE grid & incremented item count
-    await expect(countEl).toHaveText(`${initialCount + 1} ITEMS`);
+    await expect(countEl).toHaveText(`${initialCount + 1}벌`);
     const registeredCard = page
       .locator(`#${CARBON_DOM_CONTRACT.wardrobeGridId} .hig-wardrobe-card`, {
         hasText: 'Studio Gabardine Trench',
@@ -346,7 +346,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(page).toHaveURL(/\/closet$/);
     await expect(page.locator(`#${CARBON_DOM_CONTRACT.wardrobeItemCountId}`)).toBeVisible();
     await page
-      .locator(`#${CARBON_DOM_CONTRACT.wardrobeCategoryRailId} button`, { hasText: 'Outerwear' })
+      .locator(`#${CARBON_DOM_CONTRACT.wardrobeCategoryRailId} button`, { hasText: '아우터' })
       .click();
 
     const updatedCard = page
@@ -361,9 +361,9 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await page.locator(`#${CARBON_DOM_CONTRACT.itemDetailDeleteBtnId}`).click();
 
     await page
-      .locator(`#${CARBON_DOM_CONTRACT.wardrobeCategoryRailId} button`, { hasText: 'All' })
+      .locator(`#${CARBON_DOM_CONTRACT.wardrobeCategoryRailId} button`, { hasText: '전체' })
       .click();
-    await expect(countEl).toHaveText(`${initialCount} ITEMS`);
+    await expect(countEl).toHaveText(`${initialCount}벌`);
   });
 
   test('3. Calendar & Stats tabs, Dark Mode 2.5D styling, and Account Deletion compliance', async ({
