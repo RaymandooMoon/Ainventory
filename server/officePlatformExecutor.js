@@ -229,11 +229,17 @@ export async function executeApprovedAction({
       };
     }
 
-    const expectedSha =
-      typeof (payload.headSha || approval?.meta?.headSha) === 'string' &&
-      /^[a-f0-9]{7,40}$/i.test(String(payload.headSha || approval?.meta?.headSha).trim())
-        ? String(payload.headSha || approval?.meta?.headSha).trim().toLowerCase()
-        : undefined;
+    // Merge only the commit that was reviewed. Without its full SHA GitHub would merge whatever the PR head is now.
+    const expectedSha = String(payload.headSha || approval?.meta?.headSha || '').trim().toLowerCase();
+    if (!/^[a-f0-9]{40}$/.test(expectedSha)) {
+      return {
+        ok: false,
+        code: 'REVIEWED_COMMIT_UNKNOWN',
+        error: '이 결재에는 검토한 커밋 번호가 없어 머지하지 않았습니다. 다시 동기화한 뒤 새 결재에서 검토해 주세요.',
+        errorEn: 'Not merged: this approval does not record the reviewed commit. Sync again and review the new approval.',
+        manualUrl: `https://github.com/${repo}/pull/${pullNumber}`,
+      };
+    }
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 9000);
     try {
@@ -250,11 +256,21 @@ export async function executeApprovedAction({
             ? String(payload.mergeMethod || 'squash')
             : 'squash',
           commit_title: clean(`${approval?.title || `Merge PR #${pullNumber}`} [HQ:${approval?.id || 'exec'}]`, 120),
-          ...(expectedSha ? { sha: expectedSha } : {}),
+          sha: expectedSha,
         }),
         signal: ctrl.signal,
       });
       const json = await res.json().catch(() => ({}));
+      if (res.status === 409) {
+        // GitHub answers 409 when the PR head is no longer the `sha` we sent.
+        return {
+          ok: false,
+          code: 'GITHUB_MERGE_HTTP_409',
+          error: '검토한 커밋이 PR의 지금 커밋과 달라 머지하지 않았습니다. 다시 동기화한 뒤 새 결재에서 검토해 주세요.',
+          errorEn: 'Not merged: the PR head is no longer the commit that was reviewed. Sync again and review the new approval.',
+          manualUrl: `https://github.com/${repo}/pull/${pullNumber}`,
+        };
+      }
       if (!res.ok) {
         return {
           ok: false,

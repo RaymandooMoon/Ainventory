@@ -657,7 +657,7 @@ test('[UPM-OPS-06] Wave 2: Live PR & CBT Approval Sync (idempotent) + 2-Step Con
             title: 'Wave 2 Spatial HQ',
             html_url: 'https://github.com/RaymandooMoon/Ainventory/pull/142',
             user: { login: 'RaymandooMoon' },
-            head: { ref: 'feat/wave2' },
+            head: { ref: 'feat/wave2', sha: 'c'.repeat(40) },
             base: { ref: 'main' },
           },
         ],
