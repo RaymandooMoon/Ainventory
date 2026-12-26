@@ -1,6 +1,9 @@
 /**
  * /dev office realtime on the same Durable Object layer as Mooncrew
- * (workers/hq-realtime). One room per office tenant, id `office_<tenantId>`.
+ * (workers/hq-realtime). Two rooms per office tenant: `officeview2_<tenantId>` for
+ * view-only readers and `officeprivate_<tenantId>` for readers of private rooms.
+ * The former `office_<tenantId>` room replays up to 200 old events in full, so nothing
+ * issues tickets for it or publishes to it any more.
  *
  * - publish(): every office SSE broadcast is also signed and sent to the room,
  *   so every Cloud Run instance and every open tab sees it (the in-memory SSE
@@ -30,8 +33,14 @@ export const OFFICE_REALTIME_MAX_DATA_BYTES = 3500;
 const TENANT_RE = /^[a-z0-9][a-z0-9_-]{1,47}$/;
 const encoder = new TextEncoder();
 
+/** Room for view-only readers. Change the number whenever older events must not be replayed. */
 export function officeRoomId(tenantId) {
-  return `office_${tenantId}`;
+  return `officeview2_${tenantId}`;
+}
+
+/** Room for readers who may see private rooms. It gets every event in full. */
+export function officePrivateRoomId(tenantId) {
+  return `officeprivate_${tenantId}`;
 }
 
 /**
@@ -57,21 +66,26 @@ export function createOfficeRealtimeBridge({ env, fetchImpl, logger, publisher }
   const send = publisher || createHqRealtimePublisher({ env, ...(fetchImpl ? { fetchImpl } : {}), ...(logger ? { logger } : {}) });
   return {
     isConfigured: () => resolveHqRealtimeConfig(env) !== null,
-    async publish(tenantId, sseName, payload) {
+    /** `viewerPayload` is what the view-only room gets; null sends it nothing. */
+    async publish(tenantId, sseName, payload, viewerPayload = payload) {
       if (!resolveHqRealtimeConfig(env)) return false;
-      const event = toOfficeRealtimeEvent(tenantId, sseName, payload);
-      if (!event) return false;
+      const full = toOfficeRealtimeEvent(tenantId, sseName, payload);
+      if (!full) return false;
+      const events = [{ ...full, roomId: officePrivateRoomId(tenantId) }];
+      const forViewers = viewerPayload === null ? null : toOfficeRealtimeEvent(tenantId, sseName, viewerPayload);
+      if (forViewers) events.unshift(forViewers);
       try {
-        return await send(event.roomId, event.type, event.data);
+        const sent = await Promise.all(events.map((event) => send(event.roomId, event.type, event.data)));
+        return sent.every(Boolean);
       } catch {
         return false;
       }
     },
     /** @returns {Promise<null | { ticket: string, url: string, protocols: string[], expiresInSeconds: number }>} */
-    async issueTicket(tenantId, readerId = 'office-reader') {
+    async issueTicket(tenantId, { readerId = 'office-reader', seesPrivate = false } = {}) {
       const config = resolveHqRealtimeConfig(env);
       if (!config || !TENANT_RE.test(String(tenantId || ''))) return null;
-      const ticket = await signHqRealtimeTicket(config.key, { workspaceId: officeRoomId(tenantId), userId: readerId, role: 'viewer' });
+      const ticket = await signHqRealtimeTicket(config.key, { workspaceId: seesPrivate ? officePrivateRoomId(tenantId) : officeRoomId(tenantId), userId: readerId, role: 'viewer' });
       return {
         ticket,
         url: config.socketUrl,
