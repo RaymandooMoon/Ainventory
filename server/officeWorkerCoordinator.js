@@ -487,22 +487,58 @@ export function createOfficeWorkerCoordinator({ db = null, env = process.env } =
     return memJobs.get(jobId) || null;
   }
 
-  async function claimNextJob(tenantId, workerId, { leaseMs = DEFAULT_JOB_LEASE_MS, nowMs = Date.now() } = {}) {
-    const cleanWorkerId = sanitizeShort(workerId || 'worker-default', 48);
-    const leaseUntil = nowMs + Math.max(15_000, Math.min(15 * 60_000, Number(leaseMs) || DEFAULT_JOB_LEASE_MS));
+  async function expireStaleDevJobs(tenantId, nowMs = Date.now()) {
     const staleDevCutoffMs = nowMs - 30 * 60_000;
+    const cancelled = [];
 
     if (db && typeof db.prepare === 'function') {
       await ensureSchema();
-      // Expire stale queued dev jobs (>30m old) so offline-queued commands never unexpectedly auto-merge hours later
-      await db
+      const staleRows = await db
         .prepare(
-          `UPDATE office_platform_worker_jobs
-           SET status = 'cancelled', updated_at_ms = ?
+          `SELECT * FROM office_platform_worker_jobs
            WHERE tenant_id = ? AND kind = 'dev' AND status = 'pending' AND created_at_ms < ?`
         )
-        .run(nowMs, tenantId, staleDevCutoffMs);
+        .all(tenantId, staleDevCutoffMs);
+      for (const row of staleRows || []) {
+        const id = String(row.id);
+        const res = await db
+          .prepare(
+            `UPDATE office_platform_worker_jobs
+             SET status = 'cancelled', updated_at_ms = ?
+             WHERE id = ? AND tenant_id = ? AND kind = 'dev' AND status = 'pending' AND created_at_ms < ?`
+          )
+          .run(nowMs, id, tenantId, staleDevCutoffMs);
+        if (Number(res?.changes || 0) === 1) {
+          const updated = { ...mapJobRow(row), status: 'cancelled', updatedAtMs: nowMs };
+          memJobs.set(id, updated);
+          cancelled.push(updated);
+        }
+      }
+      return cancelled;
+    }
 
+    for (const [id, j] of memJobs.entries()) {
+      if (j.tenantId === tenantId && j.kind === 'dev' && j.status === 'pending' && j.createdAtMs < staleDevCutoffMs) {
+        const updated = { ...j, status: 'cancelled', updatedAtMs: nowMs };
+        memJobs.set(id, updated);
+        cancelled.push(updated);
+      }
+    }
+    return cancelled;
+  }
+
+  async function claimNextJob(tenantId, workerId, { leaseMs = DEFAULT_JOB_LEASE_MS, nowMs = Date.now(), onStaleCancelled = null } = {}) {
+    const cleanWorkerId = sanitizeShort(workerId || 'worker-default', 48);
+    const leaseUntil = nowMs + Math.max(15_000, Math.min(15 * 60_000, Number(leaseMs) || DEFAULT_JOB_LEASE_MS));
+
+    // Expire stale queued dev jobs (>30m old) so offline-queued commands never unexpectedly auto-merge hours later
+    const staleCancelled = await expireStaleDevJobs(tenantId, nowMs);
+    if (staleCancelled.length > 0 && typeof onStaleCancelled === 'function') {
+      onStaleCancelled(staleCancelled);
+    }
+
+    if (db && typeof db.prepare === 'function') {
+      await ensureSchema();
       const candidates = await db
         .prepare(
           `SELECT id FROM office_platform_worker_jobs
@@ -527,12 +563,6 @@ export function createOfficeWorkerCoordinator({ db = null, env = process.env } =
         }
       }
       return null;
-    }
-
-    for (const [id, j] of memJobs.entries()) {
-      if (j.tenantId === tenantId && j.kind === 'dev' && j.status === 'pending' && j.createdAtMs < staleDevCutoffMs) {
-        memJobs.set(id, { ...j, status: 'cancelled', updatedAtMs: nowMs });
-      }
     }
 
     const sorted = [...memJobs.values()]
@@ -575,6 +605,20 @@ export function createOfficeWorkerCoordinator({ db = null, env = process.env } =
     if (!existing || existing.status !== 'pending') return false;
     memJobs.set(jobId, { ...existing, status: 'cancelled', updatedAtMs: nowMs });
     return true;
+  }
+
+  /** The office has saved what this job brought; a repeated report has nothing to add. */
+  async function markResultRecorded(tenantId, jobId, nowMs = Date.now()) {
+    const job = await getJob(jobId);
+    if (!job || job.tenantId !== tenantId) return;
+    const result = { ...(job.result || {}), recordedAtMs: nowMs };
+    if (db && typeof db.prepare === 'function') {
+      await db
+        .prepare('UPDATE office_platform_worker_jobs SET result_json = ? WHERE id = ? AND tenant_id = ?')
+        .run(JSON.stringify(result), jobId, tenantId);
+    } else {
+      memJobs.set(jobId, { ...job, result });
+    }
   }
 
   async function completeJob(tenantId, jobId, workerId, { status = 'completed', result = {} } = {}, nowMs = Date.now()) {
@@ -651,7 +695,9 @@ export function createOfficeWorkerCoordinator({ db = null, env = process.env } =
     getWorkerStatus,
     createJob,
     getJob,
+    expireStaleDevJobs,
     claimNextJob,
+    markResultRecorded,
     cancelPendingJob,
     completeJob,
     listRecentJobs,

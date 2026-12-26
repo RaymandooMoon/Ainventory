@@ -33,7 +33,9 @@ import {
 import { getCategoryPriceBenchmarks } from './possessionProofService.js';
 import { getProgressionSnapshot } from './progressionService.js';
 import { resolveEffectiveSubscription } from './billingService.js';
-import { SITE_DEMO_ROLE_CODE } from './rbac.js';
+import { isSharedClosetKey, isWishlistClosetKey } from './closetService.js';
+import { SITE_DEMO_ROLE_CODE, getUserRbacContext, hasPermission } from './rbac.js';
+import { sessionTokenLookupKeys } from './sessionTokenStore.js';
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
 export const MCP_ALLOWED_SCOPES = Object.freeze(['closet:read', 'closet:style']);
@@ -238,6 +240,20 @@ export async function ensureMcpOAuthTables(db) {
       ON mcp_oauth_tokens (token_family_id)
   `);
 
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS mcp_oauth_revoked_families (
+      family_id TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL,
+      revoked_at TEXT NOT NULL,
+      reason TEXT NOT NULL DEFAULT 'revoked'
+    )
+  `);
+
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_mcp_oauth_revoked_families_user
+      ON mcp_oauth_revoked_families (user_id)
+  `);
+
   initializedDbs.add(db);
 }
 
@@ -404,75 +420,298 @@ export async function registerMcpOAuthClient(db, { clientName, redirectUris, sco
   };
 }
 
+function resolveTokenFamilyKey(row) {
+  const raw = String(row?.token_family_id || '').trim();
+  return raw || String(row?.token_id || '').trim();
+}
+
+async function markFamilyRevoked(conn, familyId, userId, nowIso, reason = 'revoked') {
+  const cleanFamily = String(familyId || '').trim();
+  const uid = Number(userId);
+  if (!cleanFamily || !Number.isInteger(uid) || uid <= 0) return;
+  await conn
+    .prepare(
+      `INSERT OR IGNORE INTO mcp_oauth_revoked_families (family_id, user_id, revoked_at, reason)
+       VALUES (?, ?, ?, ?)`
+    )
+    .run(cleanFamily, uid, nowIso, String(reason || 'revoked').slice(0, 40));
+}
+
+async function isFamilyRevoked(conn, familyId) {
+  const cleanFamily = String(familyId || '').trim();
+  if (!cleanFamily) return false;
+  const found = await conn
+    .prepare('SELECT family_id FROM mcp_oauth_revoked_families WHERE family_id = ?')
+    .get(cleanFamily);
+  return Boolean(found);
+}
+
+async function revokeFamiliesForCodeHash(conn, codeHash, userId, nowIso, reason) {
+  const rows = await conn
+    .prepare('SELECT DISTINCT token_id, token_family_id, user_id FROM mcp_oauth_tokens WHERE issued_from_code_hash = ?')
+    .all(codeHash);
+  for (const r of rows || []) {
+    await markFamilyRevoked(conn, resolveTokenFamilyKey(r), r.user_id ?? userId, nowIso, reason);
+  }
+  await conn
+    .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE issued_from_code_hash = ? AND revoked_at IS NULL')
+    .run(nowIso, codeHash);
+}
+
+async function isAnyFamilyRevokedForCodeHash(conn, codeHash) {
+  const found = await conn
+    .prepare(
+      `SELECT 1 AS hit
+       FROM mcp_oauth_tokens t
+       JOIN mcp_oauth_revoked_families rf
+         ON rf.family_id = COALESCE(NULLIF(t.token_family_id, ''), t.token_id)
+       WHERE t.issued_from_code_hash = ?
+       LIMIT 1`
+    )
+    .get(codeHash);
+  return Boolean(found);
+}
+
+async function isDefaultClosetAccessibleForMcp(conn, userRow, roleCode) {
+  const uid = Number(userRow?.id);
+  const closetKey = typeof userRow?.default_closet === 'string'
+    ? userRow.default_closet.trim()
+    : '';
+  if (!Number.isInteger(uid) || uid <= 0 || !closetKey || closetKey === 'sample') {
+    return false;
+  }
+  if (isWishlistClosetKey(closetKey)) {
+    return false;
+  }
+
+  const row = await conn
+    .prepare(
+      `SELECT c.id, c.closet_type, cm.user_id AS member_user_id
+       FROM closets c
+       LEFT JOIN closet_members cm ON cm.closet_id = c.id AND cm.user_id = ?
+       WHERE c.closet_key = ?`
+    )
+    .get(uid, closetKey);
+
+  if (row) {
+    if (row.closet_type === 'wishlist') return false;
+    return row.member_user_id !== null && Number(row.member_user_id) === uid;
+  }
+
+  if (isSharedClosetKey(closetKey)) {
+    return false;
+  }
+
+  // Once a member has closets set up, their default_closet must exist and belong to them.
+  const hasAnySetupCloset = await conn
+    .prepare(
+      `SELECT 1 AS hit
+       FROM closets c
+       LEFT JOIN closet_members cm ON cm.closet_id = c.id AND cm.user_id = ?
+       WHERE c.closet_type IN ('personal', 'shared')
+         AND (cm.user_id = ? OR c.created_by_user_id = ?)
+       LIMIT 1`
+    )
+    .get(uid, uid, uid);
+  if (hasAnySetupCloset) {
+    return false;
+  }
+
+  if (roleCode === 'admin' && (closetKey === 'husband' || closetKey === 'wife')) {
+    return true;
+  }
+  const otherOwner = await conn
+    .prepare('SELECT id FROM users WHERE default_closet = ? AND id != ? LIMIT 1')
+    .get(closetKey, uid);
+  return !otherOwner;
+}
+
+async function checkMcpUserAccess(conn, userRow) {
+  const uid = Number(userRow?.id);
+  if (!conn || !userRow || !Number.isInteger(uid) || uid <= 0) {
+    return { ok: false, reason: 'User account unavailable.' };
+  }
+  const rbac = await getUserRbacContext(conn, userRow);
+  if (rbac.roleCode === SITE_DEMO_ROLE_CODE) {
+    return { ok: false, reason: 'Demo accounts cannot use MCP connections.' };
+  }
+  if (!hasPermission(rbac.permissions, 'closet:read_own')) {
+    return { ok: false, reason: 'Closet read permission is disabled for this account.' };
+  }
+  const closetOk = await isDefaultClosetAccessibleForMcp(conn, userRow, rbac.roleCode);
+  if (!closetOk) {
+    return { ok: false, reason: 'Default closet is no longer available to this account.' };
+  }
+  return { ok: true, rbac };
+}
+
 /**
  * Issue single-use OAuth 2.1 PKCE S256 authorization code after authenticated user approval.
+ * A route must always pass `sessionToken` ('' when there is none, which is refused).
+ * @param {any} db
+ * @param {{ clientId?: string, userId: number | string, redirectUri?: string, codeChallenge?: string,
+ *   codeChallengeMethod?: string, scope?: string, sessionToken?: string, consentRequestId?: string, nowMs?: number }} params
  */
 export async function issueMcpAuthorizationCode(
   db,
-  { clientId, userId, redirectUri, codeChallenge, codeChallengeMethod = 'S256', scope, nowMs = Date.now() }
+  {
+    clientId,
+    userId,
+    redirectUri,
+    codeChallenge,
+    codeChallengeMethod = 'S256',
+    scope,
+    sessionToken,
+    consentRequestId,
+    nowMs = Date.now(),
+  }
 ) {
   await ensureLazy(db);
   const uid = Number(userId);
   if (!Number.isInteger(uid) || uid <= 0) {
-    return { ok: false, status: 401, error: 'access_denied', error_description: 'Authentication required.' };
+    return { ok: false, status: 401, error: '로그인이 필요합니다.' };
   }
-  const userRow = await db.prepare('SELECT id, role FROM users WHERE id = ?').get(uid);
-  if (!userRow || userRow.role === SITE_DEMO_ROLE_CODE) {
-    return { ok: false, status: 403, error: 'access_denied', error_description: 'Demo accounts cannot authorize MCP clients.' };
+  const cleanConsentId = String(consentRequestId || '').trim();
+  if (!cleanConsentId) {
+    if (String(codeChallengeMethod || '').toUpperCase() !== 'S256') {
+      return {
+        ok: false,
+        status: 400,
+        error: 'invalid_request',
+        error_description: 'OAuth 2.1 requires PKCE S256 code_challenge_method.',
+      };
+    }
+    if (!isValidPkceS256Challenge(String(codeChallenge || '').trim())) {
+      return { ok: false, status: 400, error: 'invalid_request', error_description: 'Invalid PKCE code_challenge.' };
+    }
   }
-  if (String(codeChallengeMethod || '').toUpperCase() !== 'S256') {
+
+  const runIssue = async (tx) => {
+    const conn = tx || db;
+    const isPostgres = conn.dialect === 'postgres';
+    const userRow = await conn
+      .prepare(`SELECT id, role, default_closet FROM users WHERE id = ?${isPostgres ? ' FOR SHARE' : ''}`)
+      .get(uid);
+    // Re-check the approving session under the user row lock so a password change or logout
+    // between auth middleware and this transaction cannot mint a new authorization code.
+    if (sessionToken !== undefined) {
+      const rawSessionToken = typeof sessionToken === 'string' ? sessionToken.trim() : '';
+      if (!rawSessionToken) {
+        return { ok: false, status: 401, error: '로그인이 필요합니다.' };
+      }
+      const sessionRow = await conn
+        .prepare(
+          `SELECT user_id, expires_at FROM sessions WHERE token IN (?, ?)${isPostgres ? ' FOR SHARE' : ''}`
+        )
+        .get(...sessionTokenLookupKeys(rawSessionToken));
+      const sessionExpMs = sessionRow ? Date.parse(sessionRow.expires_at) : NaN;
+      if (
+        !sessionRow ||
+        Number(sessionRow.user_id) !== uid ||
+        !Number.isFinite(sessionExpMs) ||
+        sessionExpMs < nowMs
+      ) {
+        return { ok: false, status: 401, error: '로그인이 필요합니다.' };
+      }
+    }
+    const access = await checkMcpUserAccess(conn, userRow);
+    if (!access.ok) {
+      return { ok: false, status: 403, error: 'access_denied', error_description: access.reason };
+    }
+
+    const nowIso = new Date(nowMs).toISOString();
+    let targetClientId = clientId;
+    let targetRedirectUri = redirectUri;
+    let targetChallenge = String(codeChallenge || '').trim();
+    let targetScope = scope;
+
+    if (cleanConsentId) {
+      const consentRow = await conn
+        .prepare(
+          `SELECT * FROM mcp_oauth_consent_requests WHERE request_id = ?${isPostgres ? ' FOR UPDATE' : ''}`
+        )
+        .get(cleanConsentId);
+      if (
+        !consentRow ||
+        consentRow.status !== 'pending' ||
+        Date.parse(consentRow.expires_at) < nowMs
+      ) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'invalid_request',
+          error_description: 'Consent request is invalid, already used, or expired.',
+        };
+      }
+      targetClientId = consentRow.client_id;
+      targetRedirectUri = consentRow.redirect_uri;
+      targetChallenge = String(consentRow.code_challenge || '').trim();
+      targetScope = consentRow.scope;
+      if (!isValidPkceS256Challenge(targetChallenge)) {
+        return { ok: false, status: 400, error: 'invalid_request', error_description: 'Invalid PKCE code_challenge.' };
+      }
+    }
+
+    const client = await conn
+      .prepare('SELECT * FROM mcp_oauth_clients WHERE client_id = ?')
+      .get(String(targetClientId || '').trim());
+    if (!client) {
+      return { ok: false, status: 400, error: 'invalid_client', error_description: 'Unknown MCP client_id.' };
+    }
+
+    let allowedUris = [];
+    try {
+      allowedUris = JSON.parse(client.redirect_uris_json || '[]');
+    } catch {
+      allowedUris = [];
+    }
+    const cleanRedirect = String(targetRedirectUri || '').trim();
+    if (!allowedUris.includes(cleanRedirect) || !isValidOAuthRedirectUri(cleanRedirect)) {
+      return { ok: false, status: 400, error: 'invalid_redirect_uri', error_description: 'Unregistered redirect_uri.' };
+    }
+
+    const grant = resolveGrantedMcpScopes(targetScope, client.scope);
+    if (!grant.ok) return invalidScopeError();
+
+    if (cleanConsentId) {
+      const consentConsumed = await conn
+        .prepare(
+          "UPDATE mcp_oauth_consent_requests SET status = 'consumed' WHERE request_id = ? AND status = 'pending' AND expires_at >= ?"
+        )
+        .run(cleanConsentId, nowIso);
+      if (Number(consentConsumed?.changes ?? 0) === 0) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'invalid_request',
+          error_description: 'Consent request is invalid, already used, or expired.',
+        };
+      }
+    }
+
+    const rawCode = `mcp_code_${crypto.randomBytes(24).toString('base64url')}`;
+    const codeHash = hashMcpSecretToken(rawCode);
+    const normalizedScope = grant.scopes.join(' ');
+    const expiresAt = new Date(nowMs + AUTH_CODE_TTL_MS).toISOString();
+
+    await conn
+      .prepare(
+        `INSERT INTO mcp_oauth_codes (
+          code_hash, client_id, user_id, redirect_uri, scope, code_challenge, code_challenge_method, status, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'S256', 'issued', ?)`
+      )
+      .run(codeHash, client.client_id, uid, cleanRedirect, normalizedScope, targetChallenge, expiresAt);
+
     return {
-      ok: false,
-      status: 400,
-      error: 'invalid_request',
-      error_description: 'OAuth 2.1 requires PKCE S256 code_challenge_method.',
+      ok: true,
+      code: rawCode,
+      redirectUri: cleanRedirect,
+      scope: normalizedScope,
+      expiresAt,
     };
-  }
-  const cleanChallenge = String(codeChallenge || '').trim();
-  if (!isValidPkceS256Challenge(cleanChallenge)) {
-    return { ok: false, status: 400, error: 'invalid_request', error_description: 'Invalid PKCE code_challenge.' };
-  }
-
-  const client = await db
-    .prepare('SELECT * FROM mcp_oauth_clients WHERE client_id = ?')
-    .get(String(clientId || '').trim());
-  if (!client) {
-    return { ok: false, status: 400, error: 'invalid_client', error_description: 'Unknown MCP client_id.' };
-  }
-
-  let allowedUris = [];
-  try {
-    allowedUris = JSON.parse(client.redirect_uris_json || '[]');
-  } catch {
-    allowedUris = [];
-  }
-  const cleanRedirect = String(redirectUri || '').trim();
-  if (!allowedUris.includes(cleanRedirect) || !isValidOAuthRedirectUri(cleanRedirect)) {
-    return { ok: false, status: 400, error: 'invalid_redirect_uri', error_description: 'Unregistered redirect_uri.' };
-  }
-
-  const grant = resolveGrantedMcpScopes(scope, client.scope);
-  if (!grant.ok) return invalidScopeError();
-  const rawCode = `mcp_code_${crypto.randomBytes(24).toString('base64url')}`;
-  const codeHash = hashMcpSecretToken(rawCode);
-  const normalizedScope = grant.scopes.join(' ');
-  const expiresAt = new Date(nowMs + AUTH_CODE_TTL_MS).toISOString();
-
-  await db
-    .prepare(
-      `INSERT INTO mcp_oauth_codes (
-        code_hash, client_id, user_id, redirect_uri, scope, code_challenge, code_challenge_method, status, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 'S256', 'issued', ?)`
-    )
-    .run(codeHash, client.client_id, uid, cleanRedirect, normalizedScope, cleanChallenge, expiresAt);
-
-  return {
-    ok: true,
-    code: rawCode,
-    redirectUri: cleanRedirect,
-    scope: normalizedScope,
-    expiresAt,
   };
+
+  return typeof db.transaction === 'function' ? db.transaction(runIssue) : runIssue(db);
 }
 
 /**
@@ -501,101 +740,129 @@ export async function exchangeMcpAuthorizationCode(
   const keyedCodeHash = hashMcpSecretToken(cleanCode, env);
   const legacyCodeHash = legacySha256Hex(cleanCode);
   const nowIso = new Date(nowMs).toISOString();
-  let row = await db.prepare('SELECT * FROM mcp_oauth_codes WHERE code_hash = ?').get(keyedCodeHash);
+  let initialRow = await db.prepare('SELECT * FROM mcp_oauth_codes WHERE code_hash = ?').get(keyedCodeHash);
   let codeHash = keyedCodeHash;
-  if (!row && legacyCodeHash !== keyedCodeHash) {
-    row = await db.prepare('SELECT * FROM mcp_oauth_codes WHERE code_hash = ?').get(legacyCodeHash);
-    if (row) codeHash = legacyCodeHash;
+  if (!initialRow && legacyCodeHash !== keyedCodeHash) {
+    initialRow = await db.prepare('SELECT * FROM mcp_oauth_codes WHERE code_hash = ?').get(legacyCodeHash);
+    if (initialRow) codeHash = legacyCodeHash;
   }
-  if (!row) {
-    return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Invalid authorization code.' };
-  }
-  if (row.status === 'consumed') {
-    // OAuth 2.1 §4.1.3: replay detected -> revoke all tokens previously minted from this code
-    await db
-      .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE issued_from_code_hash = ? AND revoked_at IS NULL')
-      .run(nowIso, codeHash);
-    return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Authorization code already consumed.' };
-  }
-  if (row.status !== 'issued') {
-    return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Authorization code is no longer valid.' };
-  }
-  if (Date.parse(row.expires_at) < nowMs) {
-    await db
-      .prepare("UPDATE mcp_oauth_codes SET status = 'expired' WHERE code_hash = ? AND status = 'issued'")
-      .run(codeHash);
-    return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Authorization code expired.' };
-  }
-  if (row.client_id !== cleanClientId || row.redirect_uri !== cleanRedirect) {
-    await db
-      .prepare("UPDATE mcp_oauth_codes SET status = 'failed' WHERE code_hash = ? AND status = 'issued'")
-      .run(codeHash);
+  if (!initialRow) {
     return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Invalid authorization code.' };
   }
 
-  const computedChallenge = crypto.createHash('sha256').update(cleanVerifier, 'utf8').digest('base64url');
-  if (!timingSafeEquals(computedChallenge, row.code_challenge)) {
-    await db
-      .prepare("UPDATE mcp_oauth_codes SET status = 'failed' WHERE code_hash = ? AND status = 'issued'")
-      .run(codeHash);
-    return { ok: false, status: 400, error: 'invalid_grant', error_description: 'PKCE code_verifier mismatch.' };
-  }
+  const runExchange = async (tx) => {
+    const conn = tx || db;
+    const isPostgres = conn.dialect === 'postgres';
+    // Lock user before OAuth rows so concurrent disconnect/password-change/erasure cannot leave a surviving token.
+    const user = await conn
+      .prepare(`SELECT id, role, default_closet FROM users WHERE id = ?${isPostgres ? ' FOR SHARE' : ''}`)
+      .get(Number(initialRow.user_id));
+    const row = await conn
+      .prepare(`SELECT * FROM mcp_oauth_codes WHERE code_hash = ?${isPostgres ? ' FOR UPDATE' : ''}`)
+      .get(codeHash);
+    if (!row) {
+      return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Invalid authorization code.' };
+    }
+    if (!user) {
+      return { ok: false, status: 400, error: 'invalid_grant', error_description: 'User account unavailable.' };
+    }
+    if (row.status === 'consumed') {
+      // OAuth 2.1 §4.1.3: replay detected -> mark and revoke all token families previously minted from this code
+      await revokeFamiliesForCodeHash(conn, codeHash, row.user_id, nowIso, 'code_replay');
+      return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Authorization code already consumed.' };
+    }
+    if (row.status !== 'issued') {
+      return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Authorization code is no longer valid.' };
+    }
+    if (Date.parse(row.expires_at) < nowMs) {
+      await conn
+        .prepare("UPDATE mcp_oauth_codes SET status = 'expired' WHERE code_hash = ? AND status = 'issued'")
+        .run(codeHash);
+      return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Authorization code expired.' };
+    }
+    if (row.client_id !== cleanClientId || row.redirect_uri !== cleanRedirect) {
+      await conn
+        .prepare("UPDATE mcp_oauth_codes SET status = 'failed' WHERE code_hash = ? AND status = 'issued'")
+        .run(codeHash);
+      return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Invalid authorization code.' };
+    }
 
-  const consumeRes = await db
-    .prepare(
-      "UPDATE mcp_oauth_codes SET status = 'consumed' WHERE code_hash = ? AND client_id = ? AND redirect_uri = ? AND status = 'issued' AND expires_at >= ?"
-    )
-    .run(codeHash, cleanClientId, cleanRedirect, nowIso);
-  if (Number(consumeRes?.changes ?? 0) === 0) {
-    await db
-      .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE issued_from_code_hash = ? AND revoked_at IS NULL')
-      .run(nowIso, codeHash);
-    return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Authorization code already consumed.' };
-  }
+    const computedChallenge = crypto.createHash('sha256').update(cleanVerifier, 'utf8').digest('base64url');
+    if (!timingSafeEquals(computedChallenge, row.code_challenge)) {
+      await conn
+        .prepare("UPDATE mcp_oauth_codes SET status = 'failed' WHERE code_hash = ? AND status = 'issued'")
+        .run(codeHash);
+      return { ok: false, status: 400, error: 'invalid_grant', error_description: 'PKCE code_verifier mismatch.' };
+    }
 
-  const client = await db
-    .prepare('SELECT client_name FROM mcp_oauth_clients WHERE client_id = ?')
-    .get(cleanClientId);
+    const access = await checkMcpUserAccess(conn, user);
+    if (!access.ok) {
+      return { ok: false, status: 400, error: 'invalid_grant', error_description: access.reason };
+    }
 
-  const rawAccessToken = `ainv_mcp_${crypto.randomBytes(32).toString('base64url')}`;
-  const rawRefreshToken = `ainv_mcpr_${crypto.randomBytes(32).toString('base64url')}`;
-  const tokenHash = hashMcpSecretToken(rawAccessToken, env);
-  const refreshTokenHash = hashMcpSecretToken(rawRefreshToken, env);
-  const tokenId = crypto.randomUUID();
-  const tokenFamilyId = `fam_${crypto.randomBytes(12).toString('hex')}`;
-  const expiresAt = new Date(nowMs + ACCESS_TOKEN_TTL_MS).toISOString();
-  const refreshExpiresAt = new Date(nowMs + REFRESH_TOKEN_TTL_MS).toISOString();
+    if (await isAnyFamilyRevokedForCodeHash(conn, codeHash)) {
+      await conn
+        .prepare("UPDATE mcp_oauth_codes SET status = 'revoked' WHERE code_hash = ? AND status = 'issued'")
+        .run(codeHash);
+      return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Authorization code is no longer valid.' };
+    }
 
-  await db
-    .prepare(
-      `INSERT INTO mcp_oauth_tokens (
-        token_id, token_hash, refresh_token_hash, refresh_expires_at, token_family_id,
-        client_id, client_name, user_id, scope, issued_from_code_hash, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
-      tokenId,
-      tokenHash,
-      refreshTokenHash,
-      refreshExpiresAt,
-      tokenFamilyId,
-      cleanClientId,
-      client?.client_name || 'External AI Connector',
-      Number(row.user_id),
-      row.scope,
-      codeHash,
-      expiresAt
-    );
+    const consumeRes = await conn
+      .prepare(
+        "UPDATE mcp_oauth_codes SET status = 'consumed' WHERE code_hash = ? AND client_id = ? AND redirect_uri = ? AND status = 'issued' AND expires_at >= ?"
+      )
+      .run(codeHash, cleanClientId, cleanRedirect, nowIso);
+    if (Number(consumeRes?.changes ?? 0) === 0) {
+      await revokeFamiliesForCodeHash(conn, codeHash, row.user_id, nowIso, 'code_replay');
+      return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Authorization code already consumed.' };
+    }
 
-  return {
-    ok: true,
-    access_token: rawAccessToken,
-    refresh_token: rawRefreshToken,
-    token_type: 'Bearer',
-    expires_in: Math.round(ACCESS_TOKEN_TTL_MS / 1000),
-    scope: row.scope,
-    token_id: tokenId,
+    const client = await conn
+      .prepare('SELECT client_name FROM mcp_oauth_clients WHERE client_id = ?')
+      .get(cleanClientId);
+
+    const rawAccessToken = `ainv_mcp_${crypto.randomBytes(32).toString('base64url')}`;
+    const rawRefreshToken = `ainv_mcpr_${crypto.randomBytes(32).toString('base64url')}`;
+    const tokenHash = hashMcpSecretToken(rawAccessToken, env);
+    const refreshTokenHash = hashMcpSecretToken(rawRefreshToken, env);
+    const tokenId = crypto.randomUUID();
+    const tokenFamilyId = `fam_${crypto.randomBytes(12).toString('hex')}`;
+    const expiresAt = new Date(nowMs + ACCESS_TOKEN_TTL_MS).toISOString();
+    const refreshExpiresAt = new Date(nowMs + REFRESH_TOKEN_TTL_MS).toISOString();
+
+    await conn
+      .prepare(
+        `INSERT INTO mcp_oauth_tokens (
+          token_id, token_hash, refresh_token_hash, refresh_expires_at, token_family_id,
+          client_id, client_name, user_id, scope, issued_from_code_hash, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        tokenId,
+        tokenHash,
+        refreshTokenHash,
+        refreshExpiresAt,
+        tokenFamilyId,
+        cleanClientId,
+        client?.client_name || 'External AI Connector',
+        Number(row.user_id),
+        row.scope,
+        codeHash,
+        expiresAt
+      );
+
+    return {
+      ok: true,
+      access_token: rawAccessToken,
+      refresh_token: rawRefreshToken,
+      token_type: 'Bearer',
+      expires_in: Math.round(ACCESS_TOKEN_TTL_MS / 1000),
+      scope: row.scope,
+      token_id: tokenId,
+    };
   };
+
+  return typeof db.transaction === 'function' ? db.transaction(runExchange) : runExchange(db);
 }
 
 /**
@@ -622,106 +889,145 @@ export async function exchangeMcpRefreshToken(
 
   const nowIso = new Date(nowMs).toISOString();
   const keyedRefreshHash = hashMcpSecretToken(cleanRefresh, env);
-  const row = await db
+  const initialRow = await db
     .prepare('SELECT * FROM mcp_oauth_tokens WHERE refresh_token_hash = ?')
     .get(keyedRefreshHash);
 
-  if (!row || !timingSafeEquals(row.refresh_token_hash, keyedRefreshHash)) {
+  if (!initialRow || !timingSafeEquals(initialRow.refresh_token_hash, keyedRefreshHash)) {
     return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Invalid refresh token.' };
   }
-  if (row.client_id !== cleanClientId) {
+  if (initialRow.client_id !== cleanClientId) {
     return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Client mismatch.' };
   }
 
-  // Reuse detection: refresh token already rotated or revoked -> revoke entire family!
-  if (row.rotated_at || row.revoked_at) {
-    if (row.token_family_id) {
-      await db
-        .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_family_id = ? AND revoked_at IS NULL')
-        .run(nowIso, row.token_family_id);
+  const runRotation = async (tx) => {
+    const conn = tx || db;
+    const isPostgres = conn.dialect === 'postgres';
+    // Lock user before token row so concurrent disconnect/password-change/erasure cannot leave a rotated token alive.
+    const user = await conn
+      .prepare(`SELECT id, role, default_closet FROM users WHERE id = ?${isPostgres ? ' FOR SHARE' : ''}`)
+      .get(Number(initialRow.user_id));
+    const row = await conn
+      .prepare(`SELECT * FROM mcp_oauth_tokens WHERE token_id = ?${isPostgres ? ' FOR UPDATE' : ''}`)
+      .get(initialRow.token_id);
+
+    if (!row || !timingSafeEquals(row.refresh_token_hash, keyedRefreshHash)) {
+      return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Invalid refresh token.' };
     }
-    return {
-      ok: false,
-      status: 400,
-      error: 'invalid_grant',
-      error_description: 'Refresh token has already been used or revoked.',
-    };
-  }
-
-  const refreshExpMs = Date.parse(row.refresh_expires_at || '');
-  if (!Number.isFinite(refreshExpMs) || refreshExpMs < nowMs) {
-    await db
-      .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_id = ? AND revoked_at IS NULL')
-      .run(nowIso, row.token_id);
-    return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Refresh token expired.' };
-  }
-
-  const user = await db
-    .prepare('SELECT id, role FROM users WHERE id = ?')
-    .get(Number(row.user_id));
-  if (!user || user.role === SITE_DEMO_ROLE_CODE) {
-    return { ok: false, status: 400, error: 'invalid_grant', error_description: 'User account unavailable.' };
-  }
-
-  // Atomic rotation guard against concurrent refresh race
-  const rotateRes = await db
-    .prepare(
-      'UPDATE mcp_oauth_tokens SET rotated_at = ?, revoked_at = ? WHERE token_id = ? AND rotated_at IS NULL AND revoked_at IS NULL'
-    )
-    .run(nowIso, nowIso, row.token_id);
-  if (Number(rotateRes?.changes ?? 0) === 0) {
-    if (row.token_family_id) {
-      await db
-        .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_family_id = ? AND revoked_at IS NULL')
-        .run(nowIso, row.token_family_id);
+    if (row.client_id !== cleanClientId) {
+      return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Client mismatch.' };
     }
+    if (!user) {
+      return { ok: false, status: 400, error: 'invalid_grant', error_description: 'User account unavailable.' };
+    }
+
+    const familyId = resolveTokenFamilyKey(row);
+    const familyRevoked = await isFamilyRevoked(conn, familyId);
+
+    // Reuse detection or lasting family withdrawal mark -> revoke entire family and refuse rotation
+    if (familyRevoked || row.rotated_at || row.revoked_at) {
+      await markFamilyRevoked(conn, familyId, row.user_id, nowIso, familyRevoked ? 'revoked' : 'refresh_reuse');
+      if (row.token_family_id) {
+        await conn
+          .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_family_id = ? AND revoked_at IS NULL')
+          .run(nowIso, row.token_family_id);
+      } else {
+        await conn
+          .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_id = ? AND revoked_at IS NULL')
+          .run(nowIso, row.token_id);
+      }
+      return {
+        ok: false,
+        status: 400,
+        error: 'invalid_grant',
+        error_description: 'Refresh token has already been used or revoked.',
+      };
+    }
+
+    const refreshExpMs = Date.parse(row.refresh_expires_at || '');
+    if (!Number.isFinite(refreshExpMs) || refreshExpMs < nowMs) {
+      await conn
+        .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_id = ? AND revoked_at IS NULL')
+        .run(nowIso, row.token_id);
+      return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Refresh token expired.' };
+    }
+
+    const access = await checkMcpUserAccess(conn, user);
+    if (!access.ok) {
+      return { ok: false, status: 400, error: 'invalid_grant', error_description: access.reason };
+    }
+
+    if (await isFamilyRevoked(conn, familyId)) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'invalid_grant',
+        error_description: 'Refresh token has already been used or revoked.',
+      };
+    }
+
+    // Atomic rotation guard against concurrent refresh race
+    const rotateRes = await conn
+      .prepare(
+        'UPDATE mcp_oauth_tokens SET rotated_at = ?, revoked_at = ? WHERE token_id = ? AND rotated_at IS NULL AND revoked_at IS NULL'
+      )
+      .run(nowIso, nowIso, row.token_id);
+    if (Number(rotateRes?.changes ?? 0) === 0) {
+      await markFamilyRevoked(conn, familyId, row.user_id, nowIso, 'refresh_reuse');
+      if (row.token_family_id) {
+        await conn
+          .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_family_id = ? AND revoked_at IS NULL')
+          .run(nowIso, row.token_family_id);
+      }
+      return {
+        ok: false,
+        status: 400,
+        error: 'invalid_grant',
+        error_description: 'Refresh token replay detected.',
+      };
+    }
+
+    const rawAccessToken = `ainv_mcp_${crypto.randomBytes(32).toString('base64url')}`;
+    const rawNextRefresh = `ainv_mcpr_${crypto.randomBytes(32).toString('base64url')}`;
+    const nextTokenHash = hashMcpSecretToken(rawAccessToken, env);
+    const nextRefreshHash = hashMcpSecretToken(rawNextRefresh, env);
+    const nextTokenId = crypto.randomUUID();
+    const nextAccessExpiresAt = new Date(nowMs + ACCESS_TOKEN_TTL_MS).toISOString();
+    const nextRefreshExpiresAt = new Date(nowMs + REFRESH_TOKEN_TTL_MS).toISOString();
+
+    await conn
+      .prepare(
+        `INSERT INTO mcp_oauth_tokens (
+          token_id, token_hash, refresh_token_hash, refresh_expires_at, token_family_id,
+          client_id, client_name, user_id, scope, issued_from_code_hash, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        nextTokenId,
+        nextTokenHash,
+        nextRefreshHash,
+        nextRefreshExpiresAt,
+        familyId,
+        row.client_id,
+        row.client_name,
+        Number(row.user_id),
+        row.scope,
+        row.issued_from_code_hash || null,
+        nextAccessExpiresAt
+      );
+
     return {
-      ok: false,
-      status: 400,
-      error: 'invalid_grant',
-      error_description: 'Refresh token replay detected.',
+      ok: true,
+      access_token: rawAccessToken,
+      refresh_token: rawNextRefresh,
+      token_type: 'Bearer',
+      expires_in: Math.round(ACCESS_TOKEN_TTL_MS / 1000),
+      scope: row.scope,
+      token_id: nextTokenId,
     };
-  }
-
-  const rawAccessToken = `ainv_mcp_${crypto.randomBytes(32).toString('base64url')}`;
-  const rawNextRefresh = `ainv_mcpr_${crypto.randomBytes(32).toString('base64url')}`;
-  const nextTokenHash = hashMcpSecretToken(rawAccessToken, env);
-  const nextRefreshHash = hashMcpSecretToken(rawNextRefresh, env);
-  const nextTokenId = crypto.randomUUID();
-  const familyId = row.token_family_id || `fam_${crypto.randomBytes(12).toString('hex')}`;
-  const nextAccessExpiresAt = new Date(nowMs + ACCESS_TOKEN_TTL_MS).toISOString();
-  const nextRefreshExpiresAt = new Date(nowMs + REFRESH_TOKEN_TTL_MS).toISOString();
-
-  await db
-    .prepare(
-      `INSERT INTO mcp_oauth_tokens (
-        token_id, token_hash, refresh_token_hash, refresh_expires_at, token_family_id,
-        client_id, client_name, user_id, scope, issued_from_code_hash, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
-      nextTokenId,
-      nextTokenHash,
-      nextRefreshHash,
-      nextRefreshExpiresAt,
-      familyId,
-      row.client_id,
-      row.client_name,
-      Number(row.user_id),
-      row.scope,
-      row.issued_from_code_hash || null,
-      nextAccessExpiresAt
-    );
-
-  return {
-    ok: true,
-    access_token: rawAccessToken,
-    refresh_token: rawNextRefresh,
-    token_type: 'Bearer',
-    expires_in: Math.round(ACCESS_TOKEN_TTL_MS / 1000),
-    scope: row.scope,
-    token_id: nextTokenId,
   };
+
+  return typeof db.transaction === 'function' ? db.transaction(runRotation) : runRotation(db);
 }
 
 export async function authenticateMcpBearerToken(
@@ -738,14 +1044,19 @@ export async function authenticateMcpBearerToken(
 
   const keyedHash = hashMcpSecretToken(token, env);
   const legacyHash = legacySha256Hex(token);
-  let row = await db
-    .prepare('SELECT * FROM mcp_oauth_tokens WHERE token_hash = ? AND revoked_at IS NULL')
-    .get(keyedHash);
+  const selectActiveSql = `
+    SELECT t.*
+    FROM mcp_oauth_tokens t
+    WHERE t.token_hash = ? AND t.revoked_at IS NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM mcp_oauth_revoked_families rf
+        WHERE rf.family_id = COALESCE(NULLIF(t.token_family_id, ''), t.token_id)
+      )
+  `;
+  let row = await db.prepare(selectActiveSql).get(keyedHash);
   let expectedHash = keyedHash;
   if (!row && legacyHash !== keyedHash) {
-    row = await db
-      .prepare('SELECT * FROM mcp_oauth_tokens WHERE token_hash = ? AND revoked_at IS NULL')
-      .get(legacyHash);
+    row = await db.prepare(selectActiveSql).get(legacyHash);
     expectedHash = legacyHash;
   }
   if (!row || !timingSafeEquals(row.token_hash, expectedHash)) return null;
@@ -757,11 +1068,16 @@ export async function authenticateMcpBearerToken(
       'SELECT id, username, display_name, role, default_closet, subscription_tier, subscription_source, subscription_expires_at FROM users WHERE id = ?'
     )
     .get(Number(row.user_id));
-  if (!user || user.role === SITE_DEMO_ROLE_CODE) return null;
-  const effectiveSub = await resolveEffectiveSubscription(db, user, { nowMs });
+  const access = await checkMcpUserAccess(db, user);
+  if (!access.ok) return null;
+  const effectiveSub = await resolveEffectiveSubscription(
+    db,
+    { ...user, role: access.rbac.roleCode },
+    { nowMs }
+  );
 
   await db
-    .prepare('UPDATE mcp_oauth_tokens SET last_used_at = ? WHERE token_id = ?')
+    .prepare('UPDATE mcp_oauth_tokens SET last_used_at = ? WHERE token_id = ? AND revoked_at IS NULL')
     .run(new Date(nowMs).toISOString(), row.token_id);
 
   return {
@@ -773,6 +1089,8 @@ export async function authenticateMcpBearerToken(
       .filter((s) => MCP_ALLOWED_SCOPES.includes(s)),
     user: {
       ...user,
+      role: access.rbac.roleCode,
+      permissions: access.rbac.permissions,
       subscription_tier: effectiveSub.tier,
       subscriptionTier: effectiveSub.tier,
       isPremium: effectiveSub.isPremium,
@@ -784,10 +1102,14 @@ export async function listUserMcpTokens(db, userId) {
   await ensureLazy(db);
   const rows = await db
     .prepare(
-      `SELECT token_id, client_id, client_name, scope, expires_at, refresh_expires_at, last_used_at, created_at
-       FROM mcp_oauth_tokens
-       WHERE user_id = ? AND revoked_at IS NULL
-       ORDER BY created_at DESC`
+      `SELECT t.token_id, t.client_id, t.client_name, t.scope, t.expires_at, t.refresh_expires_at, t.last_used_at, t.created_at
+       FROM mcp_oauth_tokens t
+       WHERE t.user_id = ? AND t.revoked_at IS NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM mcp_oauth_revoked_families rf
+           WHERE rf.family_id = COALESCE(NULLIF(t.token_family_id, ''), t.token_id)
+         )
+       ORDER BY t.created_at DESC`
     )
     .all(Number(userId));
   return (rows || []).map((r) => ({
@@ -805,21 +1127,36 @@ export async function revokeUserMcpToken(db, { userId, tokenId }) {
   await ensureLazy(db);
   const cleanId = String(tokenId || '').trim();
   const uid = Number(userId);
+  if (!cleanId || !Number.isInteger(uid) || uid <= 0) return { ok: false };
   const nowIso = new Date().toISOString();
-  const target = await db
-    .prepare('SELECT token_id, token_family_id FROM mcp_oauth_tokens WHERE token_id = ? AND user_id = ?')
-    .get(cleanId, uid);
-  if (!target) return { ok: false };
-  if (target.token_family_id) {
-    const res = await db
-      .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_family_id = ? AND user_id = ? AND revoked_at IS NULL')
-      .run(nowIso, target.token_family_id, uid);
-    return { ok: Number(res?.changes ?? 0) > 0 };
-  }
-  const res = await db
-    .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_id = ? AND user_id = ? AND revoked_at IS NULL')
-    .run(nowIso, cleanId, uid);
-  return { ok: Number(res?.changes ?? 0) > 0 };
+
+  const runRevoke = async (tx) => {
+    const conn = tx || db;
+    const isPostgres = conn.dialect === 'postgres';
+    // Lock user before token rows so disconnect serializes against exchange, refresh, password change, and erasure.
+    await conn
+      .prepare(`SELECT id FROM users WHERE id = ?${isPostgres ? ' FOR UPDATE' : ''}`)
+      .get(uid);
+    const target = await conn
+      .prepare(
+        `SELECT token_id, token_family_id FROM mcp_oauth_tokens WHERE token_id = ? AND user_id = ?${isPostgres ? ' FOR UPDATE' : ''}`
+      )
+      .get(cleanId, uid);
+    if (!target) return { ok: false };
+    const familyKey = resolveTokenFamilyKey(target);
+    const alreadyMarked = await isFamilyRevoked(conn, familyKey);
+    await markFamilyRevoked(conn, familyKey, uid, nowIso, 'disconnect');
+    const res = target.token_family_id
+      ? await conn
+          .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_family_id = ? AND user_id = ? AND revoked_at IS NULL')
+          .run(nowIso, target.token_family_id, uid)
+      : await conn
+          .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_id = ? AND user_id = ? AND revoked_at IS NULL')
+          .run(nowIso, cleanId, uid);
+    return { ok: Number(res?.changes ?? 0) > 0 || !alreadyMarked };
+  };
+
+  return typeof db.transaction === 'function' ? db.transaction(runRevoke) : runRevoke(db);
 }
 
 export async function revokeMcpTokenByRawValue(db, rawToken, env = process.env) {
@@ -830,25 +1167,128 @@ export async function revokeMcpTokenByRawValue(db, rawToken, env = process.env) 
   const keyedHash = hashMcpSecretToken(token, env);
   const legacyHash = legacySha256Hex(token);
 
-  const matched = await db
+  const initialMatch = await db
     .prepare(
-      `SELECT token_id, token_family_id
+      `SELECT token_id, token_family_id, user_id
        FROM mcp_oauth_tokens
        WHERE token_hash IN (?, ?) OR refresh_token_hash = ?
        LIMIT 1`
     )
     .get(keyedHash, legacyHash, keyedHash);
+  if (!initialMatch) return { ok: true };
 
-  if (matched?.token_family_id) {
-    await db
-      .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_family_id = ? AND revoked_at IS NULL')
-      .run(nowIso, matched.token_family_id);
-  } else if (matched?.token_id) {
-    await db
-      .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_id = ? AND revoked_at IS NULL')
-      .run(nowIso, matched.token_id);
+  const runRevoke = async (tx) => {
+    const conn = tx || db;
+    const isPostgres = conn.dialect === 'postgres';
+    await conn
+      .prepare(`SELECT id FROM users WHERE id = ?${isPostgres ? ' FOR UPDATE' : ''}`)
+      .get(Number(initialMatch.user_id));
+    const matched = await conn
+      .prepare(
+        `SELECT token_id, token_family_id, user_id
+         FROM mcp_oauth_tokens
+         WHERE token_id = ?${isPostgres ? ' FOR UPDATE' : ''}`
+      )
+      .get(initialMatch.token_id);
+    if (!matched) return { ok: true };
+    const familyKey = resolveTokenFamilyKey(matched);
+    await markFamilyRevoked(conn, familyKey, matched.user_id, nowIso, 'oauth_revoke');
+    if (matched.token_family_id) {
+      await conn
+        .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_family_id = ? AND revoked_at IS NULL')
+        .run(nowIso, matched.token_family_id);
+    } else {
+      await conn
+        .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_id = ? AND revoked_at IS NULL')
+        .run(nowIso, matched.token_id);
+    }
+    return { ok: true };
+  };
+
+  return typeof db.transaction === 'function' ? db.transaction(runRevoke) : runRevoke(db);
+}
+
+function isMissingMcpTableError(err) {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '');
+  return code === '42P01' || /no such table/i.test(msg);
+}
+
+async function runOptionalMcpTxOp(conn, fn) {
+  try {
+    return typeof conn.transaction === 'function' ? await conn.transaction(fn) : await fn(conn);
+  } catch (err) {
+    if (isMissingMcpTableError(err)) return null;
+    throw err;
   }
-  return { ok: true };
+}
+
+/**
+ * Revokes every active MCP OAuth access/refresh token and waiting authorization code
+ * owned by `userId` inside the caller's transaction.
+ * Locks the user row first to serialize against concurrent token exchange or refresh.
+ */
+export async function revokeAllMcpOAuthForUser(conn, userId, nowMs = Date.now()) {
+  const uid = Number(userId);
+  if (!conn || !Number.isInteger(uid) || uid <= 0) {
+    return {
+      revokedAppCount: 0,
+      revokedTokenCount: 0,
+      revokedCodeCount: 0,
+      hadConnectedApps: false,
+    };
+  }
+  const nowIso = new Date(nowMs).toISOString();
+  const isPostgres = conn.dialect === 'postgres';
+  await conn
+    .prepare(`SELECT id FROM users WHERE id = ?${isPostgres ? ' FOR UPDATE' : ''}`)
+    .get(uid);
+
+  const tokenStats = await runOptionalMcpTxOp(conn, async (tx) => {
+    const c = tx || conn;
+    const families = await c
+      .prepare(
+        'SELECT DISTINCT COALESCE(NULLIF(token_family_id, \'\'), token_id) AS family_id FROM mcp_oauth_tokens WHERE user_id = ?'
+      )
+      .all(uid);
+    const countRow = await c
+      .prepare(
+        `SELECT COUNT(DISTINCT COALESCE(NULLIF(token_family_id, ''), token_id)) AS cnt
+         FROM mcp_oauth_tokens
+         WHERE user_id = ? AND revoked_at IS NULL
+           AND ((refresh_expires_at IS NOT NULL AND refresh_expires_at >= ?) OR expires_at >= ?)`
+      )
+      .get(uid, nowIso, nowIso);
+    await runOptionalMcpTxOp(c, async (ftx) => {
+      const fc = ftx || c;
+      for (const f of families || []) {
+        await markFamilyRevoked(fc, f.family_id, uid, nowIso, 'user_revoked');
+      }
+    });
+    const updRes = await c
+      .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL')
+      .run(nowIso, uid);
+    return {
+      revokedAppCount: Number(countRow?.cnt || 0),
+      revokedTokenCount: Number(updRes?.changes || 0),
+    };
+  });
+
+  const codeStats = await runOptionalMcpTxOp(conn, async (tx) => {
+    const c = tx || conn;
+    const updRes = await c
+      .prepare("UPDATE mcp_oauth_codes SET status = 'revoked' WHERE user_id = ? AND status = 'issued'")
+      .run(uid);
+    return Number(updRes?.changes || 0);
+  });
+
+  const revokedAppCount = tokenStats?.revokedAppCount ?? 0;
+  return {
+    revokedAppCount,
+    revokedTokenCount: tokenStats?.revokedTokenCount ?? 0,
+    revokedCodeCount: codeStats ?? 0,
+    hadConnectedApps: revokedAppCount > 0,
+  };
 }
 
 const MCP_TOOLS = Object.freeze([
@@ -1390,9 +1830,27 @@ export async function handleMcpJsonRpcRequest(
     return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Unsupported MCP method' } };
   }
 
-  // Fail closed when authenticated account lacks an assigned closet key (never fall back to 'sample')
-  const closetKey = typeof authCtx?.user?.default_closet === 'string'
-    ? authCtx.user.default_closet.trim()
+  // Fail closed when authenticated account lacks permission or an assigned closet key (never fall back to 'sample')
+  const freshUser = authCtx?.user?.id
+    ? await db
+        .prepare('SELECT id, role, default_closet FROM users WHERE id = ?')
+        .get(Number(authCtx.user.id))
+    : null;
+  const access = await checkMcpUserAccess(db, freshUser);
+  if (!access.ok) {
+    return {
+      jsonrpc: '2.0',
+      id,
+      error: {
+        code: -32003,
+        message: `Forbidden: ${access.reason}`,
+      },
+      _httpStatus: 403,
+      _requiredScope: 'closet:read',
+    };
+  }
+  const closetKey = typeof freshUser?.default_closet === 'string'
+    ? freshUser.default_closet.trim()
     : '';
   const hasUsableCloset = Boolean(closetKey) && !isWishlistClosetKey(closetKey);
   const activeClosetParams = hasUsableCloset ? [closetKey, ...MCP_EXCLUDED_STATUSES] : [];

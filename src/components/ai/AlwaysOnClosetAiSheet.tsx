@@ -22,8 +22,11 @@ import {
   upsertCachedSessionMessages,
   type CachedClosetAiHistoryState,
 } from '../../services/closetAiHistoryStore.ts';
+import { clearAiConsentDeclineCooldown, isAiConsentRequiredError } from '../../services/aiConsentGate.ts';
 import { tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
+import ClosetAiConsentNotice, { getClosetAiConsentNotice } from './ClosetAiConsentNotice.tsx';
+import { formatExcludedGarmentsNote } from '../common/aiConsentCopy.ts';
 import { executeClosetAiA2uiAction } from './closetAiA2uiActions.ts';
 import ClosetAiHistoryPanel from './ClosetAiHistoryPanel.tsx';
 import ClosetAiMessageStream, {
@@ -137,6 +140,7 @@ export default function AlwaysOnClosetAiSheet({
   const [streamingStatus, setStreamingStatus] = useState<string | null>(null);
   const [streamingA2uiMessages, setStreamingA2uiMessages] = useState<A2uiMessage[]>([]);
   const [exhaustedError, setExhaustedError] = useState<string | null>(null);
+  const [consentNotice, setConsentNotice] = useState<string | null>(null);
 
   const streamEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -190,6 +194,7 @@ export default function AlwaysOnClosetAiSheet({
       const epoch = ++requestEpochRef.current;
       setSending(false); setStreamingStatus(null); setStreamingA2uiMessages([]);
       setHistoryError(null);
+      setConsentNotice(null);
       setActiveSessionId(sessionId);
 
       const cachedMsgs = cacheRef.current.messagesBySession[sessionId];
@@ -334,6 +339,7 @@ export default function AlwaysOnClosetAiSheet({
       if (!text || sending || sessionLoading) return;
 
       triggerHaptic('selection');
+      clearAiConsentDeclineCooldown();
       abortActiveStream();
       const abortCtrl = new AbortController();
       activeAbortRef.current = abortCtrl;
@@ -342,6 +348,7 @@ export default function AlwaysOnClosetAiSheet({
       setViewMode('chat');
       setDockMode((prev) => (prev === 'minimized' ? 'compact' : prev));
       setExhaustedError(null);
+      setConsentNotice(null);
       setHistoryError(null);
       setStreamingStatus(null);
       setStreamingA2uiMessages([]);
@@ -393,7 +400,7 @@ export default function AlwaysOnClosetAiSheet({
         );
 
         const isRuleAnswer = res.answeredBy === 'rules' || res.providerUsed === 'managed_atelier_stylist';
-        const metaLabel =
+        const baseMetaLabel =
           res.providerUsed === 'openrouter_pkce'
             ? `OpenRouter · ${res.modelUsed} · ${tx(lang, '크레딧 차감 없음', '0 credits')}`
             : isRuleAnswer
@@ -401,6 +408,7 @@ export default function AlwaysOnClosetAiSheet({
                 ? tx(lang, 'AI가 답하지 못해 간단한 옷장 규칙으로 답했어요 · 크레딧 차감 없음', 'AI could not answer, so this uses simple closet rules · 0 credits used')
                 : tx(lang, `AI가 답하지 못해 간단한 옷장 규칙으로 답했어요 · 잔여 ${res.creditsRemaining ?? 0}/${res.creditsTotal ?? 0}`, `AI could not answer, so this uses simple closet rules · ${res.creditsRemaining ?? 0}/${res.creditsTotal ?? 0} left`)
               : tx(lang, `기본 AI · 잔여 ${res.creditsRemaining ?? 0}/${res.creditsTotal ?? 0}`, `Managed AI · ${res.creditsRemaining ?? 0}/${res.creditsTotal ?? 0} left`);
+        const metaLabel = [baseMetaLabel, formatExcludedGarmentsNote(res.excludedGarmentCount, lang)].filter(Boolean).join(' · ');
 
         const resolvedSessionId = res.sessionId || activeSessionId || `local_${Date.now()}`;
         const resolvedUpdatedAt = res.updatedAt || new Date().toISOString();
@@ -484,6 +492,7 @@ export default function AlwaysOnClosetAiSheet({
           name?: string;
         };
         if (errorObj?.name === 'AbortError') return;
+        if (isAiConsentRequiredError(err)) { setMessages(cleanPriorMessages); setDraft(text); setConsentNotice(getClosetAiConsentNotice(lang)); return; }
         const errorCode = errorObj?.code || errorObj?.data?.code;
         if (errorCode === 'AI_CREDITS_EXHAUSTED' || errorObj?.status === 402) {
           setMessages(cleanPriorMessages);
@@ -609,6 +618,7 @@ export default function AlwaysOnClosetAiSheet({
     setActiveSessionId(null);
     setMessages([]);
     setExhaustedError(null);
+    setConsentNotice(null);
     setHistoryError(null);
     syncCacheState({ ...cacheRef.current, activeSessionId: null });
     setTimeout(() => inputRef.current?.focus(), 30);
@@ -664,7 +674,9 @@ export default function AlwaysOnClosetAiSheet({
     >
       <div className={`ai-dock-card is-${dockMode}`}>
         {isMinimized ? (
-          <ClosetAiMinibar
+          <>
+            <ClosetAiConsentNotice message={consentNotice} compact />
+            <ClosetAiMinibar
             draft={draft}
             sending={sending}
             sessionLoading={sessionLoading}
@@ -682,6 +694,7 @@ export default function AlwaysOnClosetAiSheet({
             }}
             onExpandCompact={() => setDockMode('compact')}
           />
+          </>
         ) : (
           <>
             <ClosetAiHeader
@@ -747,6 +760,7 @@ export default function AlwaysOnClosetAiSheet({
                   onCloseAfterSelect={handleClose}
                 />
 
+                <ClosetAiConsentNotice message={consentNotice} />
                 <ClosetAiComposerDock
                   lang={lang}
                   draft={draft}

@@ -23,7 +23,11 @@ import {
   computeOnboardingSummary,
 } from '../src/shared/onboardingStarterCapsule.js';
 import { mountOnboardingRoutes } from './onboardingRoutes.js';
-import { mountAiConsentRoutes } from './aiProcessingConsent.js';
+import {
+  getConsentedUserIdSet,
+  mountAiConsentRoutes,
+  parseConsentUserId,
+} from './aiProcessingConsent.js';
 import { mountClosetRoutes } from './closetRoutes.js';
 import {
   buildWishlistClosetKey,
@@ -1076,6 +1080,7 @@ export function createApiRouter(options = {}) {
   const MAX_HQ_BODY_BYTES = 32 * 1024;
   const PARTNER_API_PATH_RE = /^\/(?:api\/)?partner\/v1(?:\/|$)/i;
   const MAX_PARTNER_API_BODY_BYTES = 7 * 1024 * 1024;
+  const OFFICE_PLATFORM_PATH_RE = /^\/(?:api\/)?office-platform\/v1(?:[/?]|$)/i;
   router.use(
     express.json({
       limit: '24mb',
@@ -1088,6 +1093,9 @@ export function createApiRouter(options = {}) {
         }
         if (PARTNER_API_PATH_RE.test(reqPath) && buf.length > MAX_PARTNER_API_BODY_BYTES) {
           throw Object.assign(new Error('Partner API payload too large'), { status: 413 });
+        }
+        if (OFFICE_PLATFORM_PATH_RE.test(reqPath)) {
+          (/** @type {{ rawBody?: Buffer }} */ (req)).rawBody = buf;
         }
         if (AUTH_WEBHOOK_PATH_RE.test(reqPath) || PORTONE_WEBHOOK_PATH_RE.test(reqPath)) {
           if (buf.length > MAX_AUTH_WEBHOOK_BYTES) {
@@ -1423,8 +1431,14 @@ export function createApiRouter(options = {}) {
       getPendingBatchForTriage(db, { sinceIso: rawSince || null, includeSent }),
       getCbtDailyHealthStats(db, { sinceIso: rawSince || null }),
     ]);
+    const consentedReporterIds = await getConsentedUserIdSet(
+      db,
+      pendingReports.map((report) => report.user_id ?? report.userId)
+    );
 
     const reports = pendingReports.map((report) => {
+      const reporterId = parseConsentUserId(report.user_id ?? report.userId);
+      const aiProcessingConsent = reporterId > 0 && consentedReporterIds.has(reporterId);
       const signedScreenshot = report.screenshot_key
         ? buildSignedFeedbackScreenshotUrl(publicOrigin, report.id)
         : null;
@@ -1440,6 +1454,7 @@ export function createApiRouter(options = {}) {
         ...report,
         userEmail: report.userEmail ?? report.user_email ?? null,
         userDisplayName: report.userDisplayName ?? report.user_display_name ?? null,
+        aiProcessingConsent,
         deviceInfo: report.deviceInfo ?? report.device_info ?? '',
         appVersion: report.appVersion ?? report.app_version ?? '',
         createdAt: report.createdAt ?? report.created_at ?? null,

@@ -615,6 +615,14 @@ async function probeStitchIntegration({
   };
 }
 
+const BRIDGE_EVIDENCE_TTL_MS = 10 * 60_000;
+
+/** @param {unknown} iso @param {number} ttlMs */
+function isWithinLastMs(iso, ttlMs) {
+  const atMs = Date.parse(String(iso || ''));
+  return Number.isFinite(atMs) && Math.abs(Date.now() - atMs) < ttlMs;
+}
+
 /**
  * Executes a fast, non-blocking 6/6 live probe across GCP, Antigravity, Google Stitch,
  * Gemini Virtual Browser (plain HTTP GET reachability check), GitHub PR/CI, and Cloudflare Edge.
@@ -633,7 +641,8 @@ async function probeStitchIntegration({
  *   connectedViewers?: number,
  *   pendingApprovals?: number,
  *   pendingCommands?: number,
- *   existingIntegrations?: Record<string, any> | null
+ *   existingIntegrations?: Record<string, any> | null,
+ *   workerStatus?: { online?: boolean, hostLabel?: string | null, lastHeartbeatIso?: string | null, engines?: Record<string, { tier?: string } | null> } | null
  * }} [options]
  */
 export async function runLiveInfrastructureProbe({
@@ -651,6 +660,7 @@ export async function runLiveInfrastructureProbe({
   pendingApprovals = 0,
   pendingCommands = 0,
   existingIntegrations = null,
+  workerStatus = null,
 } = {}) {
   const nowIso = new Date().toISOString();
   const memMb = Math.round(process.memoryUsage().rss / (1024 * 1024));
@@ -659,6 +669,58 @@ export async function runLiveInfrastructureProbe({
   const dialectLabel = String(dbDialect || 'sqlite').toUpperCase().slice(0, 12);
   const isPrimaryTenant = tenantId === 'invtry-hq' && githubRepo === 'RaymandooMoon/Ainventory';
   const hostLabel = formatHostLabel(cloudflareProbeUrl, 'ainvtry.com');
+
+  const prevAntigravity = existingIntegrations?.antigravity;
+  // updatedAtIso moves on every read; only connectionCheckedAtIso says when the bridge was last heard.
+  const prevAntigravityRecent =
+    workerStatus == null &&
+    prevAntigravity?.status === 'active' &&
+    prevAntigravity?.connection === 'ok' &&
+    isWithinLastMs(prevAntigravity?.connectionCheckedAtIso, BRIDGE_EVIDENCE_TTL_MS);
+  const antigravityUpdate = workerStatus?.online
+    ? {
+        id: 'antigravity',
+        labelKo: '에이전트 작업 브리지',
+        status: 'active',
+        connection: 'ok',
+        connectionCheckedAtIso: workerStatus.lastHeartbeatIso || null,
+        waitingCount: pendingCommands,
+        waitingTruncated: false,
+        waitingLabel: pendingCommands > 0 ? `Pull 명령 ${pendingCommands}건 대기` : null,
+        summary: `${workerStatus.hostLabel || 'OAuth Worker'} 연결됨${pendingCommands > 0 ? ` · Pull 명령 ${pendingCommands}건 대기` : ''} · 결재 ${pendingApprovals}건`,
+        metric:
+          Object.entries(workerStatus.engines || {})
+            .map(([k, v]) => `${k}:${v?.tier || '—'}`)
+            .join(' · ') || 'OAuth LIVE',
+        updatedAtIso: nowIso,
+        externalUrl: null,
+      }
+    : prevAntigravityRecent
+      ? {
+          ...prevAntigravity,
+          id: 'antigravity',
+          waitingCount: pendingCommands,
+          waitingTruncated: false,
+          waitingLabel: pendingCommands > 0 ? `Pull 명령 ${pendingCommands}건 대기` : null,
+          updatedAtIso: nowIso,
+        }
+      : {
+          id: 'antigravity',
+          labelKo: '에이전트 작업 브리지',
+          status: 'unknown',
+          connection: 'unknown',
+          connectionCheckedAtIso: null,
+          waitingCount: pendingCommands,
+          waitingTruncated: false,
+          waitingLabel: pendingCommands > 0 ? `Pull 명령 ${pendingCommands}건 대기` : null,
+          summary:
+            pendingCommands > 0
+              ? `연결은 확인 전 · Pull 명령 ${pendingCommands}건 대기 · 결재 ${pendingApprovals}건`
+              : `명령 없음 · 연결은 확인 전 · 결재 ${pendingApprovals}건`,
+          metric: '확인 전',
+          updatedAtIso: nowIso,
+          externalUrl: null,
+        };
 
   /** @type {Record<string, any>} */
   const updates = {
@@ -676,23 +738,7 @@ export async function runLiveInfrastructureProbe({
       updatedAtIso: nowIso,
       externalUrl: null,
     },
-    antigravity: {
-      id: 'antigravity',
-      labelKo: '에이전트 작업 브리지',
-      status: 'unknown',
-      connection: 'unknown',
-      connectionCheckedAtIso: null,
-      waitingCount: pendingCommands,
-      waitingTruncated: false,
-      waitingLabel: pendingCommands > 0 ? `Pull 명령 ${pendingCommands}건 대기` : null,
-      summary:
-        pendingCommands > 0
-          ? `연결은 확인 전 · Pull 명령 ${pendingCommands}건 대기 · 결재 ${pendingApprovals}건`
-          : `명령 없음 · 연결은 확인 전 · 결재 ${pendingApprovals}건`,
-      metric: '확인 전',
-      updatedAtIso: nowIso,
-      externalUrl: null,
-    },
+    antigravity: antigravityUpdate,
   };
 
   const isTestEnv = env.NODE_ENV === 'test' || Boolean(env.VITEST) || env.OFFICE_PLATFORM_DISABLE_LIVE_PROBE === '1';
@@ -1023,6 +1069,11 @@ export async function collectLiveApprovalCandidates({
 } = {}) {
   /** @type {Array<Record<string, any>>} */
   const candidates = [];
+  // A null count means the source could not be read. Sources this company does not have are omitted.
+  /** @type {{github?: number | null, cbt?: number | null}} */
+  const sources = {};
+  if (githubRepo) sources.github = null;
+  if (includeCbt) sources.cbt = null;
 
   const isTestEnv = env.NODE_ENV === 'test' || Boolean(env.VITEST) || env.OFFICE_PLATFORM_DISABLE_LIVE_PROBE === '1';
   const activeFetch = fetchImpl || (!isTestEnv ? fetch : null);
@@ -1046,32 +1097,37 @@ export async function collectLiveApprovalCandidates({
           for (const pr of pulls) {
             const num = Number(pr?.number);
             if (!Number.isInteger(num) || num <= 0) continue;
+            // The merge approval holds for this commit only. Unread stays undefined, and the executor then refuses to merge.
+            const headSha = /^[a-f0-9]{40}$/i.test(String(pr?.head?.sha || '')) ? String(pr.head.sha).toLowerCase() : undefined;
             candidates.push({
               externalKey: `gh-pr:${githubRepo}#${num}`,
               actionType: 'github_merge',
               agentId: 'exec-aro',
               sourceApp: 'github',
               title: `PR #${num}: ${clean(pr?.title || 'Pull Request', 96)}`,
-              summary: `${githubRepo} · ${clean(pr?.user?.login || 'author', 36)} · ${clean(pr?.head?.ref || '', 32)} → ${clean(pr?.base?.ref || 'main', 24)}`,
+              summary: `${githubRepo} · ${clean(pr?.user?.login || 'author', 36)} · ${clean(pr?.head?.ref || '', 32)}${headSha ? `@${headSha.slice(0, 7)}` : ''} → ${clean(pr?.base?.ref || 'main', 24)}`,
               externalUrl: safeHttpUrl(pr?.html_url) || `https://github.com/${githubRepo}/pull/${num}`,
               meta: {
                 repo: githubRepo,
                 pullNumber: num,
                 headRef: clean(pr?.head?.ref || '', 64),
+                headSha,
                 baseRef: clean(pr?.base?.ref || 'main', 64),
               },
             });
           }
+          sources.github = candidates.length;
         }
       }
     } catch {
-      // non-fatal GitHub PR sync failure
+      // Keep the unread count and continue with feedback.
     } finally {
       clearTimeout(timer);
     }
   }
 
   if (includeCbt && db && typeof db.prepare === 'function') {
+    const before = candidates.length;
     try {
       const rows = await db
         .prepare(
@@ -1103,11 +1159,12 @@ export async function collectLiveApprovalCandidates({
             },
           });
         }
+        sources.cbt = candidates.length - before;
       }
     } catch {
       // CBT table may not exist in isolated test databases
     }
   }
 
-  return candidates;
+  return { candidates, sources };
 }

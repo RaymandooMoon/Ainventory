@@ -656,8 +656,8 @@ export default function ProSubscriptionModal({
               <div className="pro-benefit-sub">
                 {tx(
                   lang,
-                  '비, 눈, 황사 같은 실시간 날씨 글래스 효과를 원할 때 끄고 깔끔한 유리 화면으로 바꿀 수 있어요.',
-                  'Turn off live rain, snow, and dust glass effects anytime for a clean glass look.'
+                  '비, 황사 같은 실시간 날씨 글래스 효과를 원할 때 끄고 깔끔한 유리 화면으로 바꿀 수 있어요.',
+                  'Turn off live rain and dust glass effects anytime for a clean glass look.'
                 )}
               </div>
             </div>
@@ -757,8 +757,8 @@ export default function ProSubscriptionModal({
                 <span>
                   {tx(
                     lang,
-                    '토스페이먼츠 안전 결제 · 포트원 지원 · 언제든 1탭 해지',
-                    'Secured by Toss Payments / PortOne · Cancel anytime in 1 tap'
+                    '토스페이먼츠 안전 결제 · 포트원 지원 · 자동 갱신 없음',
+                    'Secured by Toss Payments / PortOne · No automatic renewal'
                   )}
                 </span>
               </div>
@@ -776,8 +776,8 @@ export default function ProSubscriptionModal({
               >
                 {tx(
                   lang,
-                  '구독은 선택한 주기로 자동 갱신되며 다음 결제일 전 언제든 해지할 수 있어요. 결제 후 AI 횟수를 사용하지 않았다면 7일 이내 청약철회 및 전액 환불이 가능합니다.',
-                  'Renews automatically each billing cycle and can be canceled anytime before renewal. Full refund within 7 days if no Pro AI credits were used.'
+                  '선택한 기간(월간 30일, 연간 365일)만큼 한 번 결제돼요. 자동 갱신되지 않고, 기간이 끝나면 플랜이 종료돼요. 환불은 관련 법령에 따라 raymond@ainvtry.com으로 메일을 보내 요청하실 수 있어요.',
+                  'You pay once for one period (30 days monthly or 365 days yearly). It does not renew automatically, and the plan ends when the period ends. To request a refund under applicable law, email raymond@ainvtry.com.'
                 )}
               </p>
             </>

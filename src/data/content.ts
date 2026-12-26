@@ -491,7 +491,8 @@ export interface SiteCopy {
     readonly headline: string;
     readonly tryCta: string;
     readonly irCta: string;
-    readonly overviewCta: string;
+    readonly irPublic: string;
+    readonly irPrivate: string;
     readonly heroTech: string;
     readonly previewAlt: string;
     readonly kicker: string;
@@ -693,6 +694,11 @@ export interface SiteCopy {
     readonly doneCta: string;
     readonly unsubscribeCta: string;
     readonly unsubscribedNotice: string;
+    readonly unsubscribeConfirmationSentNotice: string;
+    readonly unsubscribeLinkRequiredNotice: string;
+    readonly unsubscribeInvalidLinkNotice: string;
+    readonly unsubscribeOldLinkNotice: string;
+    readonly sendUnsubscribeLinkCta: string;
     readonly changeEmailCta: string;
     readonly verifyTitle: string;
     readonly verifySubtitle: string;
@@ -729,8 +735,8 @@ export interface SiteCopy {
 
 /** Owner-approved face-photo notice (2026-12-22). Must match /privacy/ and the AI consent gate. */
 export const FACE_PHOTO_NOTICE: Readonly<Record<SiteLang, string>> = {
-  en: 'Skin tone is analyzed only on your device. Body estimates and realistic try-on send photos to Google Gemini only if you agree.',
-  ko: '피부톤은 기기 안에서만 분석해요. 체형 추정과 실사 피팅은 동의하신 경우에만 사진을 Google Gemini로 보내요.',
+  en: 'Skin tone is analyzed only on your device. Photos, garment links and tags, outfit advice, closet chat, and item checks go to Google Gemini only if you agree.',
+  ko: '피부톤은 기기 안에서만 분석해요. 사진, 상품 링크 · 태그, 코디 제안, 옷장 질문, 실물 확인은 동의하신 경우에만 Google Gemini로 보내요.',
 };
 
 export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
@@ -836,7 +842,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
     hero: {
       headline: 'Put your wardrobe in your phone and try it on before you wear it',
       tryCta: 'Try without signing in',
-      irCta: 'IR Deck',
+      irCta: 'IR',
+      irPublic: 'Public',
+      irPrivate: 'Private',
       previewAlt: 'Outfit preview in the iNVTRY app',
       kicker: 'The CyberTrunk',
       titleLead: 'Welcome to your',
@@ -844,7 +852,6 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       titleTail: '',
       subtitle: 'Buy, wear, care, pass on. Manage the full lifecycle of your clothes.',
       heroTech: 'Built with Gemini on Google Cloud',
-      overviewCta: 'Overview',
       marbleHint: 'Roll the marble or select a stage below.',
       primaryCta: 'Launch Live Studio',
       secondaryCta: 'Contact Founder',
@@ -1419,7 +1426,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           shortLabel: 'Local Skin Tone',
           title: 'Local Skin-Tone Analysis',
           statusTag: 'Working',
-          devStatus: 'Local MediaPipe WASM. Body-estimate and try-on photos go out only with consent.',
+          devStatus: 'Local MediaPipe WASM. AI-feature photos and data go out only with consent.',
           prodTarget: 'Skin tone stays local on every platform.',
           retention: 'Analysis frames not kept · Local wipe on delete.',
         },
@@ -1985,7 +1992,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
         { id: 'mvp', icon: 'smartphone', title: 'Cross-Platform', tag: 'Working', detail: 'The web app works now for testers, Android is in testing, and iOS is being prepared.' },
         { id: 'layer360', icon: 'layers', title: 'Multi-Layer', tag: '4+', detail: 'Deep coat layering.' },
         { id: 'provenance', icon: 'badgeCheck', title: 'Resale Kit', tag: 'Working', detail: 'Proof fields omit payment and contact info · Check text you write.' },
-        { id: 'privacy', icon: 'lock', title: 'Privacy First', tag: 'Local', detail: 'Skin tone on-device. AI photos only with consent.' },
+        { id: 'privacy', icon: 'lock', title: 'Privacy First', tag: 'Local', detail: 'Skin tone on-device. AI-feature data only with consent.' },
       ],
       nextToBmLabel: 'Business Model',
       revenueTitle: '4 Revenue Streams',
@@ -2131,7 +2138,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       submitLabel: 'Send Verification Code',
       submittingLabel: 'Sending code…',
       closeLabel: 'Close newsletter dialog',
-      privacyNote: 'Zero spam · Email verification required · Unsubscribe in one click.',
+      privacyNote: 'Zero spam · Email verification required · Unsubscribe anytime from the link in your emails.',
       invalidEmailError: 'Please enter a valid email address.',
       consentRequiredError: 'Please confirm email update consent before subscribing.',
       rateLimitedError: 'Too many requests. Please try again in a few minutes.',
@@ -2146,6 +2153,11 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       doneCta: 'Done',
       unsubscribeCta: 'Unsubscribe',
       unsubscribedNotice: 'Your email has been unsubscribed from Ainvtry updates.',
+      unsubscribeConfirmationSentNotice: 'We received your request. If this address gets our newsletter, a confirmation email is on its way. If it does not arrive within a few minutes, please try again.',
+      unsubscribeLinkRequiredNotice: 'For your security, we cannot unsubscribe by email address alone. Please open the unsubscribe link in the newsletter emails you received.',
+      unsubscribeInvalidLinkNotice: 'This unsubscribe link is no longer valid. Tap the button below to receive a fresh unsubscribe link.',
+      unsubscribeOldLinkNotice: 'Enter your email and press Unsubscribe at the bottom: we will email you a link to confirm. If you are signed in with this address, it is done right away.',
+      sendUnsubscribeLinkCta: 'Send unsubscribe link',
       changeEmailCta: 'Use another email',
       verifyTitle: 'Verify your email address',
       verifySubtitle: 'We sent a 6-digit verification code and one-click link to this inbox. Valid for 10 minutes.',
@@ -2169,7 +2181,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       privacySections: [
         {
           heading: '1. Face Photos & Skin-Tone Analysis',
-          body: 'Skin-tone analysis runs only on your device, and your face photo is stored on your device. Only after you agree in the app, onboarding estimation sends your uploaded photo and gender/age-group hints through our server to Google Gemini to prefill gender, age group, height, weight, body fat, and build when the photo allows it, while realistic try-on sends your face photo, body measurements, and garment photos. Onboarding estimation photos are not stored on our servers. Try-on results made from December 25, 2026 are cleaned up regularly once they are 24 hours old.',
+          body: 'Skin-tone analysis runs only on your device, and your face photo is stored on your device. Only after you agree in the app, onboarding estimation sends your uploaded photo and gender/age-group hints through our server to Google Gemini to prefill gender, age group, height, weight, body fat, and build when the photo allows it, while realistic try-on sends your face photo, body and profile details, and garment photos. Onboarding estimation photos are not stored on our servers. Try-on results made from December 25, 2026 are cleaned up regularly once they are 24 hours old.',
         },
         {
           heading: '2. OAuth Token Governance & Tenant Storage Isolation',
@@ -2177,7 +2189,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
         },
         {
           heading: '3. AI Processing with Google Gemini',
-          body: 'Adding garments sends garment, receipt, and care-label photos to Google Gemini to fill in type, color, material, and care. Closet AI and daily outfit suggestions send your question, closet data, and the weather for your chosen city. Without consent for body estimates and realistic try-on, you can still use the closet, flat-lay outfits, and other features. The full Privacy Policy is at ainvtry.com/privacy/.',
+          body: 'Only after you agree in the app, Google Gemini receives: onboarding estimation (uploaded photo including your face and gender/age-group hints); realistic try-on (face photo, body and profile details, and garment photos); garment recognition (clothing photos, product links, neck and care tags, and screenshots); daily outfit advice (closet list, place name, weather, and personal color); closet chat (your question, conversation history, closet list, and weather); item verification (live capture photos and receipt photos); and your bug and feedback reports (the text you write and app diagnostics, used to sort and fix them). In a shared closet, clothes of members who have not agreed are left out. Without consent, nothing is sent to our Google Gemini (an AI account you connected yourself keeps working under that account): you can still type in clothes by hand, remove backgrounds on your device, get rule-based looks from weather and your closet, and use the flat-lay lookbook, while photo recognition, closet chat, realistic try-on, and live item verification do not work. You can withdraw consent anytime in Account Settings. The full Privacy Policy is at ainvtry.com/privacy/.',
         },
         {
           heading: '4. Permanent Account Deletion & Inquiries',
@@ -2321,7 +2333,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
     hero: {
       headline: '내 옷장을 폰에 담고, 입기 전에 입어보세요',
       tryCta: '로그인 없이 체험하기',
-      irCta: 'IR 자료',
+      irCta: 'IR',
+      irPublic: '공개',
+      irPrivate: '비공개',
       previewAlt: 'iNVTRY 앱의 코디 미리보기',
       kicker: 'The CyberTrunk',
       titleLead: '어서 오세요, 당신의 인벤토리에',
@@ -2329,7 +2343,6 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       titleTail: '',
       subtitle: '사고, 입고, 관리하고, 떠나보내기까지. 내 옷의 라이프사이클을 관리해요.',
       heroTech: 'Gemini · Google Cloud 기반',
-      overviewCta: '소개 1장',
       marbleHint: '구슬을 굴리거나 하단 스테이지를 선택하세요.',
       primaryCta: '라이브 스튜디오 체험',
       secondaryCta: '창업자 문의',
@@ -2904,7 +2917,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           shortLabel: '기기 내 피부톤',
           title: '기기 내 피부톤 분석',
           statusTag: '작동 중',
-          devStatus: '피부톤은 기기 내 MediaPipe WASM으로 분석 · 체형 추정과 피팅 사진은 동의 시에만 전송.',
+          devStatus: '피부톤은 기기 내 MediaPipe WASM으로 분석 · AI 기능에 쓰는 사진과 정보는 동의 시에만 전송.',
           prodTarget: '모든 플랫폼에서 피부톤은 기기 내 분석 유지.',
           retention: '분석 화면 미저장 · 탈퇴 시 로컬 삭제.',
         },
@@ -3470,7 +3483,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
         { id: 'mvp', icon: 'smartphone', title: '웹 · 모바일', tag: '작동 중', detail: '웹은 테스터가 지금 쓸 수 있고, Android는 테스트 중이며, iOS는 준비 중입니다.' },
         { id: 'layer360', icon: 'layers', title: '다중 레이어드', tag: '4겹+', detail: '셔츠부터 롱코트까지 겹쳐 입기.' },
         { id: 'provenance', icon: 'badgeCheck', title: '판매 키트', tag: '작동 중', detail: '증빙에서 결제 · 연락 정보를 뺌 · 직접 쓴 글은 확인 필요' },
-        { id: 'privacy', icon: 'lock', title: '온디바이스 보안', tag: '기기 내', detail: '피부톤은 기기 내 분석 · AI 사진 전송은 동의 후에만.' },
+        { id: 'privacy', icon: 'lock', title: '온디바이스 보안', tag: '기기 내', detail: '피부톤은 기기 내 분석 · AI 기능 정보 전송은 동의 후에만.' },
       ],
       nextToBmLabel: '비즈니스 모델',
       revenueTitle: '4가지 수익 모델',
@@ -3616,7 +3629,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       submitLabel: '인증코드 받기',
       submittingLabel: '인증코드 발송 중…',
       closeLabel: '뉴스레터 창 닫기',
-      privacyNote: '광고성 스팸 없음 · 본인 이메일 인증 필수 · 언제든 즉시 수신 거부.',
+      privacyNote: '광고성 스팸 없음 · 본인 이메일 인증 필수 · 메일 안의 링크로 언제든 수신 거부할 수 있어요.',
       invalidEmailError: '올바른 이메일 주소를 입력해 주세요.',
       consentRequiredError: '이메일 수신 및 개인정보 수집 동의에 체크해 주세요.',
       rateLimitedError: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
@@ -3631,6 +3644,11 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       doneCta: '확인',
       unsubscribeCta: '수신 거부',
       unsubscribedNotice: '뉴스레터 수신 거부가 처리되었습니다.',
+      unsubscribeConfirmationSentNotice: '요청을 받았어요. 이 주소로 소식을 받고 있다면 확인 메일이 갑니다. 몇 분 안에 오지 않으면 다시 눌러 주세요.',
+      unsubscribeLinkRequiredNotice: '보안을 위해 메일 주소만으로는 바로 수신 거부할 수 없어요. 받은 뉴스레터 메일 아래에 있는 수신 거부 링크를 이용해 주세요.',
+      unsubscribeInvalidLinkNotice: '이 수신 거부 링크는 더 이상 사용할 수 없어요. 아래 버튼을 눌러 새 확인 메일을 받아 주세요.',
+      unsubscribeOldLinkNotice: '이메일을 적고 맨 아래 수신 거부를 누르면 확인 메일을 보내 드려요. 같은 주소로 로그인되어 있다면 바로 처리돼요.',
+      sendUnsubscribeLinkCta: '수신 거부 확인 메일 보내기',
       changeEmailCta: '다른 이메일로 변경',
       verifyTitle: '이메일 인증을 완료해 주세요',
       verifySubtitle: '입력하신 주소로 6자리 인증코드와 원클릭 인증 링크를 보냈습니다. (10분 유효)',
@@ -3654,7 +3672,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       privacySections: [
         {
           heading: '1. 얼굴 사진과 피부톤 분석',
-          body: '피부톤은 기기 안에서만 분석하고, 얼굴 사진은 기기에 저장합니다. 앱에서 동의한 경우에만 온보딩 추정 시 올린 사진과 성별 · 연령대 힌트를 서버를 거쳐 Google Gemini로 보내 사진에서 추정할 수 있을 때 성별 · 연령대 · 키 · 몸무게 · 체지방률 · 체형을 미리 채우고, 실사 가상 피팅 시 얼굴 사진과 신체 치수, 옷 사진을 보냅니다. 온보딩 추정에 쓴 사진은 서버에 저장하지 않습니다. 2026년 12월 25일부터 만든 피팅 결과는 24시간이 지나면 정기적으로 정리합니다.',
+          body: '피부톤은 기기 안에서만 분석하고, 얼굴 사진은 기기에 저장합니다. 앱에서 동의한 경우에만 온보딩 추정 시 올린 사진과 성별 · 연령대 힌트를 서버를 거쳐 Google Gemini로 보내 사진에서 추정할 수 있을 때 성별 · 연령대 · 키 · 몸무게 · 체지방률 · 체형을 미리 채우고, 실사 가상 피팅 시 얼굴 사진, 키 · 몸무게 등 신체 · 프로필 정보, 옷 사진을 보냅니다. 온보딩 추정에 쓴 사진은 서버에 저장하지 않습니다. 2026년 12월 25일부터 만든 피팅 결과는 24시간이 지나면 정기적으로 정리합니다.',
         },
         {
           heading: '2. OAuth 토큰 관리 및 스토리지 접근 권한 분리',
@@ -3662,7 +3680,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
         },
         {
           heading: '3. Google Gemini를 통한 AI 처리',
-          body: '옷을 등록하면 옷 · 영수증 · 케어 라벨 사진을 Google Gemini로 분석해 종류, 색, 소재, 관리 방법을 채웁니다. 옷장 AI와 오늘의 코디는 질문 내용, 옷장 정보, 고른 도시의 날씨를 보내 답을 만듭니다. 체형 추정과 실사 피팅에 동의하지 않아도 옷장 관리와 평면 코디 등 다른 기능은 쓸 수 있습니다. 전체 방침은 ainvtry.com/privacy/에 있습니다.',
+          body: '앱에서 동의한 경우에만 Google Gemini로 다음 정보를 보냅니다. 온보딩 추정(올린 사진과 성별 · 연령대 힌트), 실사 피팅(얼굴 사진, 키 · 몸무게 등 신체 · 프로필 정보, 입혀 볼 옷 사진), 옷 등록 · 인식(옷 사진, 상품 링크, 상표 · 세탁 라벨, 화면 캡처), 오늘의 코디 제안(옷장 목록, 장소 이름, 날씨, 퍼스널 컬러), 옷장 질문 대화(질문, 이전 대화, 옷장 목록, 날씨), 실물 · 구매 확인(라이브 촬영 사진과 구매 영수증 사진), 사용 제보(제보 내용과 기기 · 앱 진단 정보, 분류와 수정용). 공유 옷장에서는 동의하지 않은 회원의 옷을 빼고 보냅니다. 동의하지 않으면 저희 Google Gemini로는 보내지 않습니다(직접 연결한 AI 계정은 그 계정으로 계속 동작합니다). 동의하지 않아도 옷 직접 입력, 기기 내 배경 제거, 날씨 · 옷장 규칙 기반 코디 제안, 플랫레이 룩북은 그대로 쓸 수 있습니다. 대신 사진으로 옷 인식, 옷장 질문 대화, 실사 피팅, 실물 확인은 동작하지 않습니다. 동의는 계정 설정에서 언제든 철회할 수 있습니다. 전체 방침은 ainvtry.com/privacy/에 있습니다.',
         },
         {
           heading: '4. 계정 삭제 · 예외 보관 및 문의',

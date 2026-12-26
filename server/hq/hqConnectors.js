@@ -21,7 +21,15 @@ export function hqCryptoEnv(env = process.env) {
 const aadFor = (workspaceId, provider) => `hq-connector:${workspaceId}:${provider}`;
 
 function toConnector(row) {
-  return { id: String(row.id), provider: String(row.provider), maskedPrefix: String(row.masked_prefix), createdAt: String(row.created_at), lastPolledAt: row.last_polled_at ? String(row.last_polled_at) : null };
+  return {
+    id: String(row.id),
+    provider: String(row.provider),
+    maskedPrefix: String(row.masked_prefix),
+    createdAt: String(row.created_at),
+    lastPolledAt: row.last_polled_at ? String(row.last_polled_at) : null,
+    lastError: row.last_error ? String(row.last_error) : null,
+    lastErrorAt: row.last_error_at ? String(row.last_error_at) : null,
+  };
 }
 
 /**
@@ -65,7 +73,11 @@ export async function saveHqConnector(db, workspaceId, { provider, adminKey }, e
 
 export async function listHqConnectors(db, workspaceId) {
   await ensureHqSchema(db);
-  const rows = await db.prepare('SELECT id, provider, masked_prefix, created_at, last_polled_at FROM hq_connector_credentials WHERE workspace_id = ? ORDER BY provider').all(workspaceId);
+  const rows = await db
+    .prepare(
+      'SELECT id, provider, masked_prefix, created_at, last_polled_at, last_error, last_error_at FROM hq_connector_credentials WHERE workspace_id = ? ORDER BY provider'
+    )
+    .all(workspaceId);
   return rows.map(toConnector);
 }
 
@@ -93,17 +105,26 @@ export async function deleteHqConnector(db, workspaceId, connectorId, { auditAct
   });
 }
 
-/** Decrypts every connector for the collector. Rows that fail to decrypt are skipped, not thrown. */
+/**
+ * Decrypts every connector for the collector. Rows that fail to decrypt are
+ * returned separately by id and code (never ciphertext or key).
+ */
 export async function loadDecryptedHqConnectors(db, env = process.env) {
   await ensureHqSchema(db);
   const rows = await db.prepare('SELECT id, workspace_id, provider, ciphertext FROM hq_connector_credentials').all();
   const cryptoEnv = hqCryptoEnv(env);
-  return rows
-    .map((r) => ({
-      id: String(r.id),
-      workspaceId: String(r.workspace_id),
-      provider: String(r.provider),
-      adminKey: decryptCredentialSecret(String(r.ciphertext), cryptoEnv, aadFor(r.workspace_id, r.provider)),
-    }))
-    .filter((c) => Boolean(c.adminKey));
+  const connectors = [];
+  const failures = [];
+  for (const r of rows) {
+    const id = String(r.id);
+    const workspaceId = String(r.workspace_id);
+    const provider = String(r.provider);
+    const adminKey = decryptCredentialSecret(String(r.ciphertext), cryptoEnv, aadFor(workspaceId, provider));
+    if (adminKey) {
+      connectors.push({ id, workspaceId, provider, adminKey });
+    } else {
+      failures.push({ connectorId: id, workspaceId, code: 'CONNECTOR_DECRYPT_FAILED' });
+    }
+  }
+  return { connectors, failures };
 }

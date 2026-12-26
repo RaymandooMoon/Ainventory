@@ -275,3 +275,32 @@ test('[UPM-HQ-01] behind the edge worker, login limits key on each visitor, not 
     await hq.close();
   }
 });
+
+test('[UPM-HQ-01] maintenance returns 500 and records alert state when a connector fails to decrypt', async () => {
+  const keyEnv = { ...HQ_TEST_ENV, OPS_CRON_TOKEN: OPS_TOKEN, HQ_CREDENTIAL_ENC_KEY: 'a'.repeat(64) };
+  const hq = await startHqServer(keyEnv);
+  try {
+    const { workspaceId } = await seedWorkspace(hq);
+    const { saveHqConnector } = await import('../../server/hq/hqConnectors.js');
+    await saveHqConnector(hq.db, workspaceId, { provider: 'openai', adminKey: ['sk', 'admin', 'Q'.repeat(30)].join('-') }, keyEnv);
+    await hq.db.prepare('UPDATE hq_connector_credentials SET ciphertext = ? WHERE workspace_id = ?').run('not-valid-ciphertext', workspaceId);
+    const res = await fetch(`${hq.base}/internal/maintenance`, {
+      method: 'POST',
+      headers: { 'x-ops-token': OPS_TOKEN, 'content-type': 'application/json' },
+      body: JSON.stringify({ tasks: ['usage'] }),
+    });
+    assert.equal(res.status, 500);
+    const json = (await res.json()) as Json;
+    assert.equal(json.ok, false);
+    assert.equal(json.usage.ok, false);
+    assert.equal(json.usage.error, 'CONNECTOR_DECRYPT_FAILED');
+    assert.equal(json.usage.decryptFailures, 1);
+    assert.equal(json.usage.failures.length, 1);
+    assert.equal(json.usage.failures[0].code, 'CONNECTOR_DECRYPT_FAILED');
+    const state = await hq.db.prepare('SELECT failing_since, last_error FROM hq_maintenance_state WHERE task = ?').get('usage');
+    assert.ok(state?.failing_since);
+    assert.equal(state?.last_error, 'CONNECTOR_DECRYPT_FAILED');
+  } finally {
+    await hq.close();
+  }
+});

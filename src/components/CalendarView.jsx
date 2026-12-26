@@ -662,6 +662,10 @@ export default function CalendarView({
     worn_date,
     outfit_id,
     item_ids,
+    selectionChanged = true,
+    outfitChanged = true,
+    keepUnreadableItems = false,
+    unreadableItemCount = 0,
     status,
     weather_summary,
     temp_c,
@@ -672,7 +676,17 @@ export default function CalendarView({
       ? Array.from(new Set(item_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)))
       : [];
     const hasOutfit = Number.isFinite(Number(outfit_id)) && Number(outfit_id) > 0;
-    if (rawSelectedItemIds.length === 0 && !hasOutfit) {
+    const hasSelectionChanged = existingEntry ? Boolean(selectionChanged) : true;
+    const hasOutfitChanged = existingEntry ? Boolean(outfitChanged) : true;
+    const hasPreservedUnreadable = Boolean(
+      existingEntry && keepUnreadableItems && unreadableItemCount > 0
+    );
+    if (
+      rawSelectedItemIds.length === 0 &&
+      !hasOutfit &&
+      !hasPreservedUnreadable &&
+      !(existingEntry && !hasSelectionChanged && !hasOutfitChanged)
+    ) {
       setDrawerError(
         tx(
           lang,
@@ -756,12 +770,32 @@ export default function CalendarView({
           savedClosetOwner,
           outfitItemsMap
         );
+        const preservedDemoItemIds =
+          existingEntry && !hasSelectionChanged
+            ? Array.isArray(existingEntry.item_ids)
+              ? existingEntry.item_ids
+              : []
+            : existingEntry && hasPreservedUnreadable
+              ? Array.from(
+                  new Set([
+                    ...resolvedSavedItemIds,
+                    ...(Array.isArray(existingEntry.item_ids)
+                      ? existingEntry.item_ids.filter((id) => !garmentMap.has(Number(id)))
+                      : []),
+                  ])
+                )
+              : resolvedSavedItemIds;
         const savedRow = saveDemoCalendarLog({
           id: existingEntry ? existingEntry.id : null,
           closet_owner: savedClosetOwner,
           worn_date: savedWornDate,
-          outfit_id: hasOutfit ? Number(outfit_id) : null,
-          item_ids: resolvedSavedItemIds,
+          outfit_id:
+            existingEntry && !hasOutfitChanged
+              ? existingEntry.outfit_id ?? null
+              : hasOutfit
+                ? Number(outfit_id)
+                : null,
+          item_ids: preservedDemoItemIds,
           status: savedStatus,
           weather_summary,
           temp_c,
@@ -789,12 +823,17 @@ export default function CalendarView({
           method: 'PATCH',
           body: JSON.stringify({
             worn_date: savedWornDate,
-            outfit_id: hasOutfit ? Number(outfit_id) : null,
-            item_ids: selectedItemIds,
             status: savedStatus,
             weather_summary,
             temp_c,
             note,
+            ...(hasOutfitChanged ? { outfit_id: hasOutfit ? Number(outfit_id) : null } : {}),
+            ...(hasSelectionChanged
+              ? {
+                  item_ids: selectedItemIds,
+                  ...(hasPreservedUnreadable ? { keep_unreadable_items: true } : {}),
+                }
+              : {}),
           }),
         });
       } else {

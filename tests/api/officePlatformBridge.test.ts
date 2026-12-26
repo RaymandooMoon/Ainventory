@@ -446,7 +446,10 @@ test('[UPM-OPS-06] OfficePlatformBridge: DB persistence across restarts + 6-Syst
     }
 
     // 5. Run Live Infrastructure Probe & verify GET /integrations endpoint
-    const probeRes = await fetch(`${url1}/tenants/invtry-hq/telemetry/live-probe`, { method: 'POST' });
+    const probeRes = await fetch(`${url1}/tenants/invtry-hq/telemetry/live-probe`, {
+      method: 'POST',
+      headers: { 'x-office-api-key': apiKey },
+    });
     assert.equal(probeRes.status, 200);
     const probeJson = (await probeRes.json()) as {
       integrations: Record<
@@ -657,7 +660,7 @@ test('[UPM-OPS-06] Wave 2: Live PR & CBT Approval Sync (idempotent) + 2-Step Con
             title: 'Wave 2 Spatial HQ',
             html_url: 'https://github.com/RaymandooMoon/Ainventory/pull/142',
             user: { login: 'RaymandooMoon' },
-            head: { ref: 'feat/wave2' },
+            head: { ref: 'feat/wave2', sha: 'c'.repeat(40) },
             base: { ref: 'main' },
           },
         ],

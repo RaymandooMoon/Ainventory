@@ -73,8 +73,22 @@ export type NewsletterVerifyResult =
     };
 
 export type NewsletterUnsubscribeResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly code: 'INVALID_EMAIL' | 'RATE_LIMITED' | 'SERVER_ERROR' };
+  | {
+      readonly ok: true;
+      readonly status: 'unsubscribed' | 'confirmation_requested' | 'link_required';
+      readonly message?: string;
+      readonly messageEn?: string;
+    }
+  | {
+      readonly ok: false;
+      readonly code:
+        | 'INVALID_EMAIL'
+        | 'INVALID_UNSUBSCRIBE_SIGNATURE'
+        | 'RATE_LIMITED'
+        | 'SERVER_ERROR';
+      readonly error?: string;
+      readonly errorEn?: string;
+    };
 
 export interface NewsletterRequestOptions {
   readonly fetchImpl?: typeof fetch;
@@ -285,6 +299,9 @@ interface RawNewsletterApiResponse {
   status?: string;
   code?: string;
   error?: string;
+  errorEn?: string;
+  message?: string;
+  messageEn?: string;
   email?: string;
   storage?: string;
   expiresInSec?: number;
@@ -691,7 +708,7 @@ export async function syncOfflineNewsletterSubscription(
 
 export async function unsubscribeFromNewsletter(
   rawEmail: string,
-  options?: NewsletterRequestOptions
+  options?: NewsletterRequestOptions & { readonly sig?: string; readonly ts?: string }
 ): Promise<NewsletterUnsubscribeResult> {
   const email = normalizeClientEmail(rawEmail);
   if (!email) {
@@ -702,23 +719,47 @@ export async function unsubscribeFromNewsletter(
     options?.envOverride,
     options?.hostnameOverride
   );
-  const finish = (): NewsletterUnsubscribeResult => {
+  const finishUnsubscribed = (): NewsletterUnsubscribeResult => {
     clearStoredNewsletterSubscription();
     clearPendingNewsletterVerification();
-    return { ok: true };
+    return { ok: true, status: 'unsubscribed' };
   };
-  if (isStaticOnly) return finish();
+  if (isStaticOnly) return finishUnsubscribed();
+
+  const payload: Record<string, unknown> = { email };
+  if (options?.sig) payload.sig = options.sig;
+  if (options?.ts) payload.ts = options.ts;
 
   for (let i = 0; i < unsubscribeUrls.length; i += 1) {
     const attempt = await postJsonWithTimeout(
       unsubscribeUrls[i],
-      { email },
+      payload,
       options?.timeoutMs ?? REQUEST_TIMEOUT_MS,
       options?.fetchImpl ?? fetch
     );
     const { kind, status, data } = attempt;
-    if (kind === 'json' && status >= 200 && status < 300 && data?.ok === true) {
-      return finish();
+    if (kind !== 'json') continue;
+    if (status === 401) {
+      return {
+        ok: false,
+        code: 'INVALID_UNSUBSCRIBE_SIGNATURE',
+        error: typeof data?.error === 'string' ? data.error : undefined,
+        errorEn: typeof data?.errorEn === 'string' ? data.errorEn : undefined,
+      };
+    }
+    if (status === 429) {
+      return { ok: false, code: 'RATE_LIMITED', error: data?.error };
+    }
+    if (status >= 200 && status < 300 && data?.ok === true) {
+      if (data.status === 'confirmation_requested' || data.status === 'link_required') {
+        return {
+          ok: true,
+          status: data.status,
+          message: typeof data.message === 'string' ? data.message : undefined,
+          messageEn: typeof data.messageEn === 'string' ? data.messageEn : undefined,
+        };
+      }
+      return finishUnsubscribed();
     }
   }
   return { ok: false, code: 'SERVER_ERROR' };

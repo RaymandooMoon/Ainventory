@@ -21,6 +21,16 @@ import { runHqUsageCollection } from './usageCollectors/runUsageCollection.js';
 
 export const HQ_MAINTENANCE_TASKS = Object.freeze(['retention', 'usage']);
 
+/** @param {any} outcome */
+function toUsageTaskResult(outcome) {
+  const failures = Array.isArray(outcome?.failures) ? outcome.failures : [];
+  if (!outcome?.ok || failures.length === 0) return outcome;
+  const rawCode = failures[0]?.code;
+  const firstCode = typeof rawCode === 'string' && /^[A-Z0-9_]{1,64}$/.test(rawCode) ? rawCode : 'COLLECTOR_FAILED';
+  const error = Number(outcome?.decryptFailures) > 0 ? 'CONNECTOR_DECRYPT_FAILED' : firstCode;
+  return { ...outcome, ok: false, error, task: 'usage' };
+}
+
 /** Runs one task; a failure is reported by code and never stops the other task. */
 async function runTask(name, fn) {
   try {
@@ -57,7 +67,7 @@ export function registerHqMaintenanceRoutes(router, { db, env, fetchImpl, authen
     const result = {};
     if (tasks.includes('retention')) result.retention = await runTask('retention', () => purgeExpiredHqData(db, now, { dryRun }));
     if (tasks.includes('usage')) {
-      result.usage = await runTask('usage', () => runHqUsageCollection(db, { env, now, ...(fetchImpl ? { fetchImpl } : {}) }));
+      result.usage = toUsageTaskResult(await runTask('usage', () => runHqUsageCollection(db, { env, now, ...(fetchImpl ? { fetchImpl } : {}) })));
     }
     const alerts = dryRun ? [] : await recordOutcome(db, result, { env, now, ...(fetchImpl ? { fetchImpl } : {}) });
     const ok = Object.values(result).every((r) => r.ok);

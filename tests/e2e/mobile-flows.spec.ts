@@ -113,7 +113,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
 
     // Unified Bottom-Center Floating Glassmorphism 4-Tab Bar puts Outfits first, then Closet, Calendar, Stats
     const tabs = page.locator(`#${CARBON_DOM_CONTRACT.floatingTabBarId} button`);
-    await expect(tabs).toHaveText(['Outfits', 'Closet', 'Calendar', 'Stats']);
+    await expect(tabs).toHaveText(['코디', '옷장', '캘린더', '통계']);
 
     // Navigate to Closet (`/closet`) and verify MY WARDROBE is removed while item count remains visible
     await tabs.nth(1).click();
@@ -810,9 +810,9 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
 
     // 6. Unmount -> Remount lifecycle regression guard
     const tabBar = page.locator(`#${CARBON_DOM_CONTRACT.floatingTabBarId}`);
-    await tabBar.getByRole('button', { name: 'Closet' }).click();
+    await tabBar.getByRole('button', { name: '옷장' }).click();
     await expect(page.locator(`#${CARBON_DOM_CONTRACT.wardrobeItemCountId}`)).toBeVisible();
-    await tabBar.getByRole('button', { name: 'Outfits' }).click();
+    await tabBar.getByRole('button', { name: '코디' }).click();
     await expect(mannequin.locator('.character-25d-fallback-svg')).toHaveCount(0);
     await expect(
       mannequin.locator(

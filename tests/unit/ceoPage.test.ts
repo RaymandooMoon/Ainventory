@@ -78,7 +78,7 @@ describe('Resume page at /ceo/', () => {
     assert.match(bar, /<span class="seg" role="group" aria-label="Language"><button[^>]*>한국어<\/button><button[^>]*>EN<\/button><\/span>$/);
   });
 
-  it('starts no 3D on phones and tablets, and does on a computer', () => {
+  it('starts no moving background on phones and tablets, and does on a computer', () => {
     const flag = source.match(/window\.STILL=[^;]+;/)?.[0] ?? '';
     const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');
     const background = source.match(/if\(!STILL&&![\s\S]*?addEventListener\('load',go,\{once:true\}\)\}/)?.[0] ?? '';
@@ -97,21 +97,28 @@ describe('Resume page at /ceo/', () => {
 
   it('lowers quality only when that makes frames faster, and leaves a capped device alone', () => {
     const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');
+    assert.ok(metal.includes('const FLOOR=V2&&coarse?41.7:90;'));
     const steps = metal.slice(metal.indexOf('const stats=()'), metal.indexOf('const loop=n'));
     // eslint-disable-next-line @typescript-eslint/no-implied-eval
     const run = new Function(
       'frameMs',
       'seconds',
-      `let qStep=0,qMed=0,qLong=0,dead=false,iv=[],probe=null,capped=0,goodSince=0,upWait=20000,upAt=0,t=0,zone=1,scene=1,again=2,cntOn=false;
+      'V2',
+      `const FLOOR=V2?41.7:90,sessionStorage={setItem(){}};let qStep=0,qMed=0,qLong=0,dead=false,iv=[],probe=null,capped=0,goodSince=0,upWait=20000,upAt=0,t=0,zone=1,scene=1,again=2,cntOn=false;
        const QMAX=6,window={},root={classList:{remove(){}}},applyStep=s=>{qStep=s},stop=()=>{dead=true};${steps};
        while(t<seconds*1000&&!dead){zone=t<20000?1:2;const d=frameMs(qStep,t);t+=d;stepQ(t,d)}return {qStep,dead};`
-    ) as (frameMs: (step: number, t: number) => number, seconds: number) => { qStep: number; dead: boolean };
+    ) as (frameMs: (step: number, t: number) => number, seconds: number, V2?: boolean) => { qStep: number; dead: boolean };
     assert.deepEqual(run(() => 16.7, 30), { qStep: 0, dead: false });
     assert.deepEqual(run(() => 33.3, 45), { qStep: 0, dead: false }, 'Low Power Mode keeps the full picture');
     assert.deepEqual(run((step) => (step < 3 ? 33.3 : 16.7), 15), { qStep: 3, dead: false });
     assert.deepEqual(run((step) => (step < 5 ? 33.3 : 16.7), 20), { qStep: 5, dead: false }, 'a late step still counts');
     assert.equal(run((step, t) => (t > 20000 && step >= 3 ? 16.7 : 33.3), 40).qStep, 3, 'a new scene is tested again');
     assert.equal(run(() => 400, 200).dead, true, 'the still picture takes over when no step helps');
+    assert.equal(run(() => 60, 200).dead, false);
+    // phones: under 24 a second at the last step, twice in a row
+    assert.equal(run(() => 60, 60, true).dead, true);
+    assert.deepEqual(run(() => 33.3, 45, true), { qStep: 0, dead: false }, 'Low Power Mode keeps the full picture');
+    assert.equal(run((step) => (step < 6 ? 60 : 33.3), 60, true).dead, false, 'the last step is enough');
   });
 
   it('keeps the tall canvas flags and shader guards wired across the 3D files', () => {
@@ -126,26 +133,17 @@ describe('Resume page at /ceo/', () => {
     assert.equal(shaders.match(/(?:vec3f\(lm\.x\)|lm\.x)\+\(lm\.y-lm\.x\)/g)?.length, 2);
   });
 
-  it('cuts the tall canvas into short ones only at ?3d=1&card=b&v=2', () => {
+  it('shows the bead count of every company on computers too, not only on phones', () => {
+    assert.equal(/\.cnt\{[^}]*display:none/.test(source), false);
+    assert.equal(/\.cb \.(pre \.)?cnt/.test(source), false, 'no count rule waits for the phone look');
+    const counts = [...source.matchAll(/data-cnt="(\d)"><b aria-hidden="true">(\d+)<\/b>/g)].map((m) => Number(m[2]));
+    assert.deepEqual(counts, [16, 19, 16, 13, 40, 19]);
+  });
+  it('draws short canvases on phones and at ?3d=1&card=b&v=2, and nowhere else', () => {
     const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');
     const fps = fs.readFileSync(path.join(DIR, 'js', 'fps.js'), 'utf8');
     const flag = metal.match(/const V2=([^,]+),/)?.[1] ?? '';
-    // eslint-disable-next-line @typescript-eslint/no-implied-eval
-    const on = new Function('WORLD', 'cb', 'search', `const root={classList:{contains:()=>cb}},location={search};return ${flag}`) as (
-      world: boolean,
-      cb: boolean,
-      search: string
-    ) => boolean;
-    assert.equal(on(true, true, '?3d=1&card=b&v=2'), true);
-    assert.equal(on(true, true, '?3d=1&card=b&v=2&fps=1'), true);
-    assert.equal(on(true, true, '?3d=2&card=b&v=2'), false, '3d=2 stays off');
-    assert.equal(on(true, true, '?3d=10&card=b&v=2'), false);
-    assert.equal(on(true, true, '?3d=1&card=b'), false);
-    assert.equal(on(true, true, '?3d=1&card=b&v=20'), false);
-    assert.equal(on(true, true, '?3d=1&card=a&v=2'), false);
-    assert.equal(on(true, false, '?3d=1&v=2'), false, 'only on B');
-    assert.equal(on(false, true, '?3d=1&card=b&v=2'), false, 'never on the plain page or a computer');
-    assert.equal(on(false, true, '?card=b&v=2'), false, 'never on the plain page or a computer');
+    assert.equal(flag, "WORLD&&root.classList.contains('cb')&&!!window.BEADV2");
     // the cuts fall on whole pixels: heights in fours, densities in quarters
     const lay = metal.match(/const lay=vh=>\{const ts=([^,]+),n=([^,]+),/);
     // eslint-disable-next-line @typescript-eslint/no-implied-eval
@@ -163,6 +161,12 @@ describe('Resume page at /ceo/', () => {
       ),
       'V2 keeps K and CH fixed while scrolling and marks busy while a resize waits'
     );
+    // one scene at a time: the clothes scenes wait while beads or the big metal move, and the metal keeps its picture while they draw
+    assert.ok(metal.includes('own=heroOn||forgeOn||flowOn;yields=!own&&others();if(yields&&!h||o&&!own)wake()'));
+    assert.ok(metal.includes("t.j=j;t.e=0;t.k='';") && metal.includes("t.e=1;t.k=''}continue}") && metal.includes('if(yields&&!mv&&t.k===look)continue;'), 'a canvas laid anew is always drawn');
+    assert.match(metal, /t\.c\.height=h\}t\.k='';/, 'a canvas of a new size is drawn again');
+    assert.ok(metal.includes('const coarse=!!window.TOUCH||') && source.includes('P=window.TOUCH=window.STILL'), 'a tablet with a trackpad gets the limits of a tablet');
+    for (const f of ['inv-a-m.js', 'inv-b-m.js']) assert.ok(fs.readFileSync(path.join(DIR, 'js', f), 'utf8').includes('!window.__metal?.own'));
     assert.ok(metal.includes("QKEY=V2?'ceo:qstepv2':"), 'the step B fell to is not carried over');
     assert.ok(metal.includes('if(WORLD&&!V2){const w=root.clientWidth'), 'no height limit');
     assert.ok(fps.includes('i.tiles') && fps.includes('i.K'));
@@ -197,8 +201,9 @@ describe('Resume page at /ceo/', () => {
       'hasWebgl2',
       'theme',
       'device',
+      'wasSlow',
       `const classes=new Set(),preloads=[],scripts=[];
-       const window={BEADS:null};
+       const window={BEADS:null},sessionStorage={getItem:()=>wasSlow?'1':null};
        const matchMedia=q=>({matches:(q.includes('coarse')&&coarse)||(q.includes('reduced-motion')&&reduced)});
        const navigator={platform:coarse?'iPhone':'MacIntel',maxTouchPoints:coarse?5:0,...device};
        const location={search};
@@ -211,68 +216,86 @@ describe('Resume page at /ceo/', () => {
        ${bootScript}
        const STILL=window.STILL;
        ${loaderCode}
-       return {classes:[...classes].sort(),preloads,scripts,world:window.WORLD,still:STILL,inv:window.INV};`
-    ) as (search: string, coarse: boolean, reduced: boolean, hasWebgl2: boolean, theme?: string, device?: Record<string, unknown>) => {
+       return {classes:[...classes].sort(),preloads,scripts,world:window.WORLD,still:STILL,inv:window.INV,short:!!window.BEADV2};`
+    ) as (search: string, coarse: boolean, reduced: boolean, hasWebgl2: boolean, theme?: string, device?: Record<string, unknown>, wasSlow?: boolean) => {
       classes: string[];
       preloads: string[];
       scripts: string[];
       world: boolean;
       still: boolean;
       inv: string;
+      short: boolean;
     };
 
-    assert.deepEqual(route('', false, false, true), { classes: ['invb'], preloads: ['img/b-atlas-d.webp'], scripts: ['js/inv-a.js', 'js/inv-b-m.js'], world: false, still: false, inv: 'ab' });
-    assert.deepEqual(route('', true, false, true), { classes: ['invb', 'invm'], preloads: ['img/b-atlas-d.webp'], scripts: ['js/inv-a-m.js', 'js/inv-b-m.js'], world: false, still: true, inv: 'ab' });
+    // phones and tablets draw the beads on the plain address; everything that says no leaves the still pictures
+    const beads = { world: true, still: false, short: true };
+    const stills = { world: false, still: true, short: false };
+    const how = (...a: Parameters<typeof route>) => (({ world, still, short }) => ({ world, still, short }))(route(...a));
+    for (const search of ['', '?fps=1', '?theme=light', '?inv=0', '?3d=1&card=b&v=2']) assert.deepEqual(how(search, true, false, true), beads, search);
+    for (const search of ['?3d=0', '?card=b']) assert.deepEqual(how(search, true, false, true), stills, search);
+    assert.deepEqual(how('', true, true, true), stills, 'reduced motion');
+    assert.deepEqual(how('', true, false, false), stills, 'no WebGL2');
+    assert.deepEqual(how('', true, false, true, 'dark', { connection: { saveData: true } }), stills, 'data saver');
+    assert.deepEqual(how('', true, false, true, 'dark', { deviceMemory: 2, hardwareConcurrency: 8 }), stills, 'a small device');
+    assert.deepEqual(how('', true, false, true, 'dark', { hardwareConcurrency: 2 }), beads, 'an iPhone');
+    assert.deepEqual(how('', true, false, true, 'dark', {}, true), stills, 'it was too slow before in this tab');
+    assert.deepEqual(how('?3d=1&card=b&v=2', true, false, true, 'dark', {}, true), beads, 'asked for by address');
+    for (const search of ['?3d=2&card=b&v=2', '?3d=1&card=b', '?3d=1&card=b&v=20', '?3d=1&card=a&v=2', '?3d=1&v=2']) assert.equal(how(search, true, false, true).short, false, search);
+    assert.deepEqual(how('', false, false, true), { world: false, still: false, short: false }, 'a computer keeps its own drawing');
+    assert.deepEqual(how('?card=b&v=2', false, false, true), { world: false, still: false, short: false });
+
+    assert.deepEqual(route('', false, false, true), { classes: ['invb'], preloads: ['img/b-atlas-d.webp'], scripts: ['js/inv-a.js', 'js/inv-b-m.js'], world: false, still: false, inv: 'ab', short: false });
+    assert.deepEqual(route('', true, false, true), { classes: ['cb', 'invb', 'invm', 'world'], preloads: ['img/b-atlas-d.webp'], scripts: ['js/inv-a-m.js', 'js/inv-b-m.js'], world: true, still: false, inv: 'ab', short: true });
     // Safari reports 2 cores on every iPhone and no deviceMemory: that is not a slow device
     assert.equal(route('', true, false, true, 'dark', { hardwareConcurrency: 2 }).inv, 'ab');
     assert.equal(route('', true, false, true, 'dark', { deviceMemory: 2, hardwareConcurrency: 8 }).inv, '');
     assert.equal(route('', true, false, true, 'dark', { deviceMemory: 8, hardwareConcurrency: 2 }).inv, '');
     assert.equal(route('', true, false, true, 'dark', { deviceMemory: 8, hardwareConcurrency: 8 }).inv, 'ab');
     assert.deepEqual(route('', true, false, true, 'dark', { connection: { saveData: true } }).scripts, []);
-    assert.deepEqual(route('?inv=a', false, false, true), { classes: [], preloads: [], scripts: ['js/inv-a.js'], world: false, still: false, inv: 'a' });
-    assert.deepEqual(route('?inv=b', false, false, true), { classes: ['invb'], preloads: ['img/b-atlas-d.webp'], scripts: ['js/inv-b-m.js'], world: false, still: false, inv: 'b' });
-    assert.deepEqual(route('?inv=a', true, false, true), { classes: ['invm'], preloads: [], scripts: ['js/inv-a-m.js'], world: false, still: true, inv: 'a' });
+    assert.deepEqual(route('?inv=a', false, false, true), { classes: [], preloads: [], scripts: ['js/inv-a.js'], world: false, still: false, inv: 'a', short: false });
+    assert.deepEqual(route('?inv=b', false, false, true), { classes: ['invb'], preloads: ['img/b-atlas-d.webp'], scripts: ['js/inv-b-m.js'], world: false, still: false, inv: 'b', short: false });
+    assert.deepEqual(route('?inv=a', true, false, true), { classes: ['cb', 'invm', 'world'], preloads: [], scripts: ['js/inv-a-m.js'], world: true, still: false, inv: 'a', short: true });
     assert.deepEqual(route('?inv=b', true, false, true, 'dark'), {
-      classes: ['invb', 'invm'],
+      classes: ['cb', 'invb', 'invm', 'world'],
       preloads: ['img/b-atlas-d.webp'],
       scripts: ['js/inv-b-m.js'],
-      world: false,
-      still: true,
-      inv: 'b',
+      world: true,
+      still: false,
+      inv: 'b', short: true,
     });
     assert.deepEqual(route('?inv=b', true, false, true, 'light'), {
-      classes: ['invb', 'invm'],
+      classes: ['cb', 'invb', 'invm', 'world'],
       preloads: ['img/b-atlas-l.webp'],
       scripts: ['js/inv-b-m.js'],
-      world: false,
-      still: true,
-      inv: 'b',
+      world: true,
+      still: false,
+      inv: 'b', short: true,
     });
     assert.deepEqual(route('?inv=%62', true, false, true, 'dark'), {
-      classes: ['invb', 'invm'],
+      classes: ['cb', 'invb', 'invm', 'world'],
       preloads: ['img/b-atlas-d.webp'],
       scripts: ['js/inv-b-m.js'],
-      world: false,
-      still: true,
-      inv: 'b',
+      world: true,
+      still: false,
+      inv: 'b', short: true,
     });
     assert.deepEqual(route('?inv=%61', true, false, true), {
-      classes: ['invm'],
+      classes: ['cb', 'invm', 'world'],
       preloads: [],
       scripts: ['js/inv-a-m.js'],
-      world: false,
-      still: true,
-      inv: 'a',
+      world: true,
+      still: false,
+      inv: 'a', short: true,
     });
-    assert.deepEqual(route('?inv=c', true, false, true), { classes: [], preloads: [], scripts: [], world: false, still: true, inv: '' });
-    assert.deepEqual(route('?inv=%63', true, false, true), { classes: [], preloads: [], scripts: [], world: false, still: true, inv: '' });
+    assert.deepEqual(route('?inv=c', true, false, true), { classes: ['cb', 'world'], preloads: [], scripts: [], world: true, still: false, inv: '', short: true });
+    assert.deepEqual(route('?inv=%63', true, false, true), { classes: ['cb', 'world'], preloads: [], scripts: [], world: true, still: false, inv: '', short: true });
     assert.deepEqual(route('?3d=1&inv=a', true, false, true), {
       classes: ['invm', 'world'],
       preloads: [],
       scripts: ['js/inv-a-m.js'],
       world: true,
       still: false,
-      inv: 'a',
+      inv: 'a', short: false,
     });
     assert.deepEqual(route('?3d=1&inv=b', true, false, true, 'light'), {
       classes: ['invb', 'invm', 'world'],
@@ -280,15 +303,15 @@ describe('Resume page at /ceo/', () => {
       scripts: ['js/inv-b-m.js'],
       world: true,
       still: false,
-      inv: 'b',
+      inv: 'b', short: false,
     });
-    assert.deepEqual(route('?inv=b', true, true, true), { classes: [], preloads: [], scripts: [], world: false, still: true, inv: '' });
-    assert.deepEqual(route('?inv=b', true, false, false), { classes: [], preloads: [], scripts: [], world: false, still: true, inv: '' });
-    assert.deepEqual(route('?inv=0', false, false, true), { classes: [], preloads: [], scripts: [], world: false, still: false, inv: '' });
-    assert.deepEqual(route('', false, true, true), { classes: [], preloads: [], scripts: [], world: false, still: false, inv: '' });
-    assert.deepEqual(route('', true, false, false), { classes: [], preloads: [], scripts: [], world: false, still: true, inv: '' });
-    assert.deepEqual(route('?card=b', true, false, true, 'light'), { classes: ['cb', 'invb', 'invm'], preloads: ['img/b-atlas-l.webp'], scripts: ['js/inv-a-m.js', 'js/inv-b-m.js'], world: false, still: true, inv: 'ab' });
-    assert.deepEqual(route('?3d=1', true, false, true), { classes: ['invb', 'invm', 'world'], preloads: ['img/b-atlas-d.webp'], scripts: ['js/inv-a-m.js', 'js/inv-b-m.js'], world: true, still: false, inv: 'ab' });
+    assert.deepEqual(route('?inv=b', true, true, true), { classes: [], preloads: [], scripts: [], world: false, still: true, inv: '', short: false });
+    assert.deepEqual(route('?inv=b', true, false, false), { classes: [], preloads: [], scripts: [], world: false, still: true, inv: '', short: false });
+    assert.deepEqual(route('?inv=0', false, false, true), { classes: [], preloads: [], scripts: [], world: false, still: false, inv: '', short: false });
+    assert.deepEqual(route('', false, true, true), { classes: [], preloads: [], scripts: [], world: false, still: false, inv: '', short: false });
+    assert.deepEqual(route('', true, false, false), { classes: [], preloads: [], scripts: [], world: false, still: true, inv: '', short: false });
+    assert.deepEqual(route('?card=b', true, false, true, 'light'), { classes: ['cb', 'invb', 'invm'], preloads: ['img/b-atlas-l.webp'], scripts: ['js/inv-a-m.js', 'js/inv-b-m.js'], world: false, still: true, inv: 'ab', short: false });
+    assert.deepEqual(route('?3d=1', true, false, true), { classes: ['invb', 'invm', 'world'], preloads: ['img/b-atlas-d.webp'], scripts: ['js/inv-a-m.js', 'js/inv-b-m.js'], world: true, still: false, inv: 'ab', short: false });
     const aM = fs.readFileSync(path.join(DIR, 'js', 'inv-a-m.js'), 'utf8');
     const bM = fs.readFileSync(path.join(DIR, 'js', 'inv-b-m.js'), 'utf8');
     assert.ok(aM.includes('ok&&(frozen||!mine())') && aM.includes('if(bad>=30&&stepped>1){frozen=true;window.__invB?.kick?.()}'));
@@ -302,7 +325,7 @@ describe('Resume page at /ceo/', () => {
       'mode',
       `const classes=new Set(),scripts=[];let red=false,onLoad=()=>{};
        const window={BEADS:null};
-       const matchMedia=q=>({matches:(q.includes('coarse'))||(q.includes('reduced-motion')&&red)});
+       const sessionStorage={getItem:()=>null},matchMedia=q=>({matches:(q.includes('coarse'))||(q.includes('reduced-motion')&&red)});
        const navigator={platform:'iPhone',maxTouchPoints:5},location={search:'?inv=b'};
        const document={
          documentElement:{dataset:{theme:'dark'},classList:{add:(...a)=>a.forEach(c=>classes.add(c)),remove:(...a)=>a.forEach(c=>classes.delete(c)),contains:c=>classes.has(c)}},
@@ -320,9 +343,9 @@ describe('Resume page at /ceo/', () => {
        if(mode==='err')scripts[0]?.onerror?.();
        return {before,classes:[...classes].sort(),scripts:scripts.length,inv:window.INV};`
     ) as (mode: 'err' | 'early' | 'load') => { before: string[]; classes: string[]; scripts: number; inv: string };
-    assert.deepEqual(loaderCase('err'), { before: ['invb', 'invm'], classes: [], scripts: 1, inv: '' });
-    assert.deepEqual(loaderCase('early'), { before: [], classes: [], scripts: 0, inv: '' });
-    assert.deepEqual(loaderCase('load'), { before: [], classes: [], scripts: 0, inv: '' });
+    assert.deepEqual(loaderCase('err'), { before: ['cb', 'invb', 'invm', 'world'], classes: ['cb', 'world'], scripts: 1, inv: '' });
+    assert.deepEqual(loaderCase('early'), { before: ['cb', 'world'], classes: ['cb', 'world'], scripts: 0, inv: '' });
+    assert.deepEqual(loaderCase('load'), { before: ['cb', 'world'], classes: ['cb', 'world'], scripts: 0, inv: '' });
 
     const invAPath = path.join(DIR, 'js', 'inv-a.js');
     assert.ok(fs.existsSync(invAPath), 'inv-a.js is missing');
@@ -462,9 +485,9 @@ describe('Resume page at /ceo/', () => {
     }
 
     const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');
-    assert.ok(metal.includes('get running(){return !dead&&!document.hidden}'));
+    assert.ok(metal.includes('get running(){return !dead&&!document.hidden&&!(V2&&yields)}'));
     const fps = fs.readFileSync(path.join(DIR, 'js', 'fps.js'), 'utf8');
-    assert.ok(fps.includes('(window.__invA||window.__invB)?.stats?.()'));
+    assert.ok(fps.includes('sts.find(v=>v.on)||sts[0]'), 'whichever scene is drawing');
     // eslint-disable-next-line @typescript-eslint/no-implied-eval
     const runFps = new Function(
       'lang',

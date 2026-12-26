@@ -41,6 +41,11 @@ const ROLES = new Set(['owner', 'admin', 'member', 'viewer']);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+/** @param {unknown} tag @returns {tag is string} */
+export function isHqSessionTag(tag) {
+  return typeof tag === 'string' && /^[a-f0-9]{32}$/.test(tag);
+}
+
 /** @param {unknown} key */
 export function isHqRealtimeKeyUsable(key) {
   return typeof key === 'string' && key.length >= HQ_REALTIME_MIN_KEY_LENGTH;
@@ -91,12 +96,16 @@ function randomJti() {
 
 /**
  * @param {string} key
- * @param {{ workspaceId: string, userId: string, role: string }} subject
+ * @param {{ workspaceId: string, userId: string, role: string, sessionTag?: string }} subject
  * @param {number} [now]
  */
 export async function signHqRealtimeTicket(key, subject, now = Date.now()) {
   if (!isHqRealtimeKeyUsable(key)) throw new Error('HQ_REALTIME_KEY_UNUSABLE');
   const claims = { v: 1, ws: subject.workspaceId, sub: subject.userId, role: subject.role, jti: randomJti(), exp: now + HQ_REALTIME_TICKET_TTL_MS };
+  if (subject.sessionTag !== undefined) {
+    if (!isHqSessionTag(subject.sessionTag)) throw new Error('HQ_SESSION_TAG_INVALID');
+    claims.sessionTag = subject.sessionTag;
+  }
   const body = toBase64Url(encoder.encode(JSON.stringify(claims)));
   return `${body}.${await hmac(key, TICKET_DOMAIN + body)}`;
 }
@@ -112,15 +121,22 @@ function readClaims(raw) {
     typeof c.role === 'string' && ROLES.has(c.role) &&
     typeof c.jti === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(c.jti) &&
     typeof c.exp === 'number' && Number.isFinite(c.exp);
-  if (!valid) return null;
-  return { workspaceId: /** @type {string} */ (c.ws), userId: /** @type {string} */ (c.sub), role: /** @type {string} */ (c.role), jti: /** @type {string} */ (c.jti), exp: /** @type {number} */ (c.exp) };
+  if (!valid || (c.sessionTag !== undefined && !isHqSessionTag(c.sessionTag))) return null;
+  return {
+    workspaceId: /** @type {string} */ (c.ws),
+    userId: /** @type {string} */ (c.sub),
+    role: /** @type {string} */ (c.role),
+    jti: /** @type {string} */ (c.jti),
+    exp: /** @type {number} */ (c.exp),
+    ...(c.sessionTag !== undefined ? { sessionTag: c.sessionTag } : {}),
+  };
 }
 
 /**
  * @param {string} key
  * @param {string} ticket
  * @param {number} [now]
- * @returns {Promise<{ ok: true, claims: { workspaceId: string, userId: string, role: string, jti: string, exp: number }, reason?: undefined } | { ok: false, reason: string, claims?: undefined }>}
+ * @returns {Promise<{ ok: true, claims: { workspaceId: string, userId: string, role: string, sessionTag?: string, jti: string, exp: number }, reason?: undefined } | { ok: false, reason: string, claims?: undefined }>}
  */
 export async function verifyHqRealtimeTicket(key, ticket, now = Date.now()) {
   if (!isHqRealtimeKeyUsable(key)) return { ok: false, reason: 'TICKET_KEY_UNUSABLE' };
