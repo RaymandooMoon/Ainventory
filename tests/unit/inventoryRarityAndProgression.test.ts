@@ -22,11 +22,19 @@ import {
   xpRequiredForLevel,
 } from '../../src/shared/progressionEngine.js';
 import {
+  CAPTURE_CHECK_UNAVAILABLE_CODE,
+  CAPTURE_CHECK_UNAVAILABLE_ERROR_EN,
+  CAPTURE_CHECK_UNAVAILABLE_ERROR_KO,
   computeFrameDivergenceScore,
   isVirtualCameraLabel,
   signPossessionProofToken,
   verifyPossessionProofToken,
 } from '../../server/possessionProofService.js';
+import { createGeminiAntiSpoofChecker } from '../../server/possessionAntiSpoofService.js';
+import {
+  CAPTURE_CHECK_UNAVAILABLE_CODE as CLIENT_CAPTURE_CHECK_UNAVAILABLE_CODE,
+  CAPTURE_CHECK_UNAVAILABLE_COPY,
+} from '../../src/components/common/aiConsentCopy.ts';
 
 describe('[UPM-CLOSET-07] Inflation-Proof Diablo II Inventory Rarity Engine', () => {
   it('resolves S/A/B brand heritage tiers across English and Korean aliases', () => {
@@ -388,5 +396,107 @@ describe('Live camera prompt wrapping and AtelierMasterySheet English messages',
     assert.match(src, /if \(isEn && HANGUL_RE\.test\(trimmed\)\) return fallbackEn;/);
     assert.match(src, /resolveSkillErrorMessage\(\s*res\.error,\s*isEn,\s*'Could not unlock skill\.'/);
     assert.match(src, /resolveSkillErrorMessage\(\s*res\.error,\s*isEn,\s*'Could not reset skills\.'/);
+  });
+
+  it('Decision 9: fails closed on no key, error, timeout, bad JSON, keeps copy aligned, and keeps retry frames in LivePossessionCamera', async () => {
+    assert.equal(CLIENT_CAPTURE_CHECK_UNAVAILABLE_CODE, CAPTURE_CHECK_UNAVAILABLE_CODE);
+    assert.equal(CAPTURE_CHECK_UNAVAILABLE_COPY.ko, CAPTURE_CHECK_UNAVAILABLE_ERROR_KO);
+    assert.equal(CAPTURE_CHECK_UNAVAILABLE_COPY.en, CAPTURE_CHECK_UNAVAILABLE_ERROR_EN);
+
+    const frameA = { mime: 'image/jpeg', buffer: Buffer.alloc(128, 0x10) };
+    const frameB = { mime: 'image/jpeg', buffer: Buffer.alloc(128, 0x80) };
+    const consentedDb = {
+      prepare: () => ({
+        get: async () => ({ ai_processing_consent_at: '2026-12-26T00:00:00.000Z' }),
+      }),
+    };
+    const secretFragment = 'SYNTHETIC-BASE64-SECRET-FRAGMENT';
+    const warnLines: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnLines.push(args.map((a) => String(a)).join(' '));
+    };
+
+    try {
+      const noKey = createGeminiAntiSpoofChecker({ env: { NODE_ENV: 'production' }, db: consentedDb });
+      const noKeyRes = await noKey({ frameA, frameB, divergence: 0.2, userId: 42 });
+      assert.equal(noKeyRes.unavailable, true);
+      assert.equal(noKeyRes.code, CAPTURE_CHECK_UNAVAILABLE_CODE);
+
+      const envWithKey = { NODE_ENV: 'production', GEMINI_API_KEY: 'unit-test-key-placeholder' };
+      const errChecker = createGeminiAntiSpoofChecker({
+        env: envWithKey,
+        db: consentedDb,
+        fetchImpl: async () => {
+          throw new Error(`boom ${secretFragment} user@example.com`);
+        },
+      });
+      const errRes = await errChecker({ frameA, frameB, divergence: 0.2, userId: 42 });
+      assert.equal(errRes.unavailable, true);
+      assert.equal(errRes.reason, 'vision_error');
+
+      const timeoutChecker = createGeminiAntiSpoofChecker({
+        env: envWithKey,
+        db: consentedDb,
+        fetchImpl: async () => {
+          throw new DOMException('timed out', 'TimeoutError');
+        },
+      });
+      const timeoutRes = await timeoutChecker({ frameA, frameB, divergence: 0.2, userId: 42 });
+      assert.equal(timeoutRes.unavailable, true);
+      assert.equal(timeoutRes.reason, 'vision_timeout');
+
+      const badJsonChecker = createGeminiAntiSpoofChecker({
+        env: envWithKey,
+        db: consentedDb,
+        fetchImpl: async () =>
+          new Response('{broken', { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      });
+      const badJsonRes = await badJsonChecker({ frameA, frameB, divergence: 0.2, userId: 42 });
+      assert.equal(badJsonRes.unavailable, true);
+      assert.equal(badJsonRes.reason, 'invalid_json_response');
+
+      const okChecker = createGeminiAntiSpoofChecker({
+        env: envWithKey,
+        db: consentedDb,
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [{ text: JSON.stringify({ isSpoof: false, reason: 'ok', confidence: 92, signals: [] }) }],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          ),
+      });
+      const okRes = await okChecker({ frameA, frameB, divergence: 0.2, userId: 42 });
+      assert.equal(okRes.unavailable, undefined);
+      assert.equal(okRes.isSpoof, false);
+
+      const joinedLogs = warnLines.join(' ');
+      assert.equal(joinedLogs.includes(secretFragment), false);
+      assert.equal(joinedLogs.includes('user@example.com'), false);
+    } finally {
+      console.warn = origWarn;
+    }
+
+    const camSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/camera/LivePossessionCamera.tsx'),
+      'utf8'
+    );
+    assert.match(camSrc, /data-live-camera-pending-frames="true"/);
+    assert.match(camSrc, /data-live-camera-unavailable-notice=\{checkUnavailable \? 'true' : undefined\}/);
+    assert.match(camSrc, /data-live-camera-retry="true"/);
+    assert.match(camSrc, /isCaptureSessionValid\(sessionExpiresAt\)/);
+
+    const guardSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/authenticity/AuthenticityGuardModal.tsx'),
+      'utf8'
+    );
+    assert.doesNotMatch(guardSrc, /credits\.remaining.*totalAllowance|credits\?\.remaining.*totalAllowance/);
   });
 });
