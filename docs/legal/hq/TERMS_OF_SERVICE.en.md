@@ -1,6 +1,6 @@
 # Mooncrew Terms of Service (beta)
 
-> A draft published for the beta (decision D12). It may change after legal review; we will say so in the service when it does.
+> A draft published for the beta. It may change after legal review; we will say so in the service when it does.
 
 Effective date: {{EFFECTIVE_DATE}}
 
