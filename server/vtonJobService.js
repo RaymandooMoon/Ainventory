@@ -245,6 +245,51 @@ export async function getVtonJobById(db, jobId) {
   return serializeJobRow(row);
 }
 
+export function vtonAskJobId(askId) {
+  return `ask-${String(askId || '').toLowerCase()}`;
+}
+
+/**
+ * Claims a single vton_jobs row for a direct /synthesize askId.
+ * Returns true only when this call inserted the row.
+ */
+export async function claimVtonAsk(db, { askId, userId, params = {} }) {
+  await ensureLazy(db);
+  const jobId = vtonAskJobId(askId);
+  const nowIso = new Date().toISOString();
+  const payloadHash = computePayloadHash(params);
+  const uid = Number.isFinite(Number(userId)) && Number(userId) > 0 ? Number(userId) : null;
+
+  const res = await db
+    .prepare(
+      `INSERT INTO vton_jobs (id, user_id, status, progress_pct, stage_label, payload_hash, quota_units, quota_refunded, created_at, updated_at)
+       VALUES (?, ?, 'running', 35, ?, ?, 1, 0, ?, ?)
+       ON CONFLICT (id) DO NOTHING`
+    )
+    .run(jobId, uid, '착장 이미지와 체형 비율을 맞추는 중이에요', payloadHash, nowIso, nowIso);
+  return Number(res?.changes || 0) > 0;
+}
+
+/**
+ * Deletes the member's claimed askId row only while it is still running.
+ */
+export async function releaseVtonAsk(db, askId, userId) {
+  await ensureLazy(db);
+  const jobId = vtonAskJobId(askId);
+  const uid = Number.isFinite(Number(userId)) && Number(userId) > 0 ? Number(userId) : null;
+  if (uid === null) return false;
+
+  const res = await db
+    .prepare(
+      `DELETE FROM vton_jobs
+       WHERE id = ?
+         AND user_id = ?
+         AND status = 'running'`
+    )
+    .run(jobId, uid);
+  return Number(res?.changes || 0) > 0;
+}
+
 /**
  * @param {any} db
  * @param {string} jobId

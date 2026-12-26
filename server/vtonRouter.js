@@ -38,13 +38,17 @@ import {
 } from './aiQuotaService.js';
 import { resolveEffectiveSubscription } from './billingService.js';
 import {
+  claimVtonAsk,
   createVtonProviderCallTracker,
   enqueueVtonJob,
   ensureVtonJobsTable,
   getVtonJobById,
   isNoPictureVtonResult,
+  releaseVtonAsk,
   resolveConsentWithdrawalRefund,
   subscribeVtonJobUpdates,
+  updateVtonJobState,
+  vtonAskJobId,
 } from './vtonJobService.js';
 import {
   acquireDistributedLock,
@@ -93,6 +97,13 @@ const ACCEPTED_MODES = new Set([
   'iso-2d',
   'iso_2d',
 ]);
+
+const VTON_ASK_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function normalizeVtonAskId(rawAskId) {
+  if (typeof rawAskId !== 'string') return null;
+  return VTON_ASK_ID_RE.test(rawAskId) ? rawAskId.toLowerCase() : null;
+}
 
 /** @type {Map<string, { windowStart: number, count: number, lastAt: number }>} */
 const vtonRateBuckets = new Map();
@@ -789,6 +800,52 @@ export function createVtonRouter(options = {}) {
     return res.status(AI_CONSENT_REQUIRED_STATUS).json(buildAiConsentRequiredBody());
   }
 
+  async function settleVtonAsk(req, patch = {}) {
+    if (!req?.vtonAskId || req.vtonAskSettled) return false;
+    req.vtonAskSettled = true;
+    const jobId = vtonAskJobId(req.vtonAskId);
+    const userId = req.vtonAskUserId ?? req.vtonAuth?.userRow?.id;
+    try {
+      if (patch.release) {
+        return await releaseVtonAsk(targetDb, req.vtonAskId, userId);
+      }
+      const updated = await updateVtonJobState(targetDb, jobId, patch);
+      return Boolean(updated);
+    } catch {
+      return false;
+    }
+  }
+
+  async function claimVtonAskMiddleware(req, res, next) {
+    if (!req.vtonAuth?.isAuthenticated || !req.vtonAuth.userRow?.id) {
+      return next();
+    }
+    const askId = normalizeVtonAskId(req.body?.askId);
+    if (!askId) {
+      return next();
+    }
+    try {
+      const claimed = await claimVtonAsk(targetDb, {
+        askId,
+        userId: req.vtonAuth.userRow.id,
+        params: req.vtonSynthesisParams,
+      });
+      if (!claimed) {
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.status(409).json({
+          error: '같은 코디를 이미 생성하고 있어요. 잠시만 기다려 주세요.',
+          code: 'VTON_ASK_RUNNING',
+        });
+      }
+      req.vtonAskId = askId;
+      req.vtonAskUserId = req.vtonAuth.userRow.id;
+      req.vtonAskSettled = false;
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  }
+
   async function enforceVtonDailyQuota(req, res, next) {
     if (!req.vtonAuth?.isAuthenticated || !req.vtonAuth.userRow?.id) {
       return next();
@@ -821,6 +878,7 @@ export function createVtonRouter(options = {}) {
         },
       });
       if (!quota.allowed) {
+        await settleVtonAsk(req, { release: true });
         return res.status(429).json({
           error: 'DAILY_VTON_QUOTA_EXCEEDED',
           code: 'DAILY_VTON_QUOTA_EXCEEDED',
@@ -846,6 +904,7 @@ export function createVtonRouter(options = {}) {
       req.vtonQuotaRefundSkippedReason = null;
       return next();
     } catch (err) {
+      await settleVtonAsk(req, { release: true });
       return next(err);
     }
   }
@@ -1003,9 +1062,22 @@ export function createVtonRouter(options = {}) {
     vtonJsonParser,
     prepareVtonSynthesisParams,
     tryServeCachedVtonDirect,
+    claimVtonAskMiddleware,
     enforceVtonDailyQuota,
     // 클라이언트 연결 종료 등으로 QC 미들웨어가 next() 없이 반환되면 차감한 횟수를 한도 안에서 환불한다.
     async (req, res, next) => {
+      const settleDisconnectedAsk = async () => {
+        const refundOutcome = await refundConsumedVtonQuota(req, 'vton_client_disconnected');
+        await settleVtonAsk(req, {
+          status: 'failed',
+          progressPct: 100,
+          stageLabel: refundOutcome.refunded
+            ? '연결이 끊겨 AI 횟수를 자동 환불했어요'
+            : '연결이 끊겨 가상 피팅을 완료하지 못했어요',
+          errorMessage: 'vton_client_disconnected',
+          quotaRefunded: refundOutcome.refunded,
+        });
+      };
       let handedOver = false;
       try {
         await vtonQualityControlMiddleware(req, res, (err) => {
@@ -1016,7 +1088,7 @@ export function createVtonRouter(options = {}) {
         return next(err);
       }
       if (!handedOver && !res.writableEnded) {
-        await refundConsumedVtonQuota(req, 'vton_client_disconnected');
+        await settleDisconnectedAsk();
       }
     },
     async (req, res) => {
@@ -1042,13 +1114,6 @@ export function createVtonRouter(options = {}) {
         : isCachedNoCharge && hasConsumedQuota
           ? await refundConsumedVtonQuota(req, 'vton_cache_hit', { exemptFromRefundCap: true })
           : null;
-      // 최종 응답 직전에 연결이 끊어졌으면 보내지 않고 차감한 횟수를 한 번만 환불한다.
-      if (res.destroyed || res.writableEnded || req.aborted) {
-        if (!res.writableEnded) {
-          await refundConsumedVtonQuota(req, 'vton_client_disconnected');
-        }
-        return undefined;
-      }
       const responsePayload = isNoPictureFallback
         ? {
             ...result,
@@ -1069,6 +1134,23 @@ export function createVtonRouter(options = {}) {
           : result.frontOnlyDegraded
             ? { ...result, quotaCharged: hasConsumedQuota, quotaRefunded: false }
             : result;
+      const askSaved = await settleVtonAsk(req, {
+        status: 'completed',
+        progressPct: 100,
+        stageLabel: isNoPictureFallback
+          ? responsePayload.stageLabel
+          : '가상 피팅이 완료되었어요',
+        result: responsePayload,
+        errorMessage: null,
+        quotaRefunded: Boolean(responsePayload.quotaRefunded),
+      });
+      // 최종 응답 직전에 연결이 끊어졌으면 보내지 않고, 결과를 저장해 둔 askId 요청이 아닌 경우에만 환불한다.
+      if (res.destroyed || res.writableEnded || req.aborted) {
+        if (!res.writableEnded && !(askSaved && !isNoPictureFallback)) {
+          await refundConsumedVtonQuota(req, 'vton_client_disconnected');
+        }
+        return undefined;
+      }
       void recordVtonTelemetryEvent(targetDb, {
         userId: req.vtonAuth?.userRow?.id ?? 0,
         feature: VTON_TELEMETRY_FEATURES.finalize,
@@ -1480,8 +1562,17 @@ export function createVtonRouter(options = {}) {
       const refundSpec = resolveConsentWithdrawalRefund(
         Boolean(typeof tracker?.wasCalled === 'function' && tracker.wasCalled())
       );
-      await refundConsumedVtonQuota(req, refundSpec.reason, {
+      const refundOutcome = await refundConsumedVtonQuota(req, refundSpec.reason, {
         exemptFromRefundCap: refundSpec.exemptFromRefundCap,
+      });
+      await settleVtonAsk(req, {
+        status: 'failed',
+        progressPct: 100,
+        stageLabel: refundOutcome.refunded
+          ? '생성에 실패해 AI 횟수를 자동 환불했어요'
+          : '가상 피팅 생성에 실패했어요',
+        errorMessage: err instanceof Error ? err.message : String(err || AI_CONSENT_REQUIRED_CODE),
+        quotaRefunded: refundOutcome.refunded,
       });
       res.setHeader('Cache-Control', 'no-store');
       return res.status(AI_CONSENT_REQUIRED_STATUS).json(buildAiConsentRequiredBody());
@@ -1497,10 +1588,20 @@ export function createVtonRouter(options = {}) {
       });
     }
     const refundOutcome = await refundConsumedVtonQuota(req, 'vton_direct_failed');
+    const errorText = refundOutcome.refunded
+      ? 'VTON 요청 처리 중 오류가 발생해 AI 횟수를 자동 환불했어요.'
+      : 'VTON 요청 처리 중 오류가 발생했습니다.';
+    await settleVtonAsk(req, {
+      status: 'failed',
+      progressPct: 100,
+      stageLabel: refundOutcome.refunded
+        ? '생성에 실패해 AI 횟수를 자동 환불했어요'
+        : '가상 피팅 생성에 실패했어요',
+      errorMessage: errorText,
+      quotaRefunded: refundOutcome.refunded,
+    });
     return res.status(500).json({
-      error: refundOutcome.refunded
-        ? 'VTON 요청 처리 중 오류가 발생해 AI 횟수를 자동 환불했어요.'
-        : 'VTON 요청 처리 중 오류가 발생했습니다.',
+      error: errorText,
       quotaRefunded: refundOutcome.refunded,
       ...(refundOutcome.skippedReason
         ? { quotaRefundSkippedReason: refundOutcome.skippedReason }
