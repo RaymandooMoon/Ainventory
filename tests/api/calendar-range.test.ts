@@ -208,6 +208,7 @@ describe('GET /api/calendar pagination metadata and date range', () => {
     const logsA = resA.json.logs as CalendarLogDto[];
     assert.equal(logsA.length, 120);
     assert.equal(resA.json.truncated, true);
+    assert.equal(resA.json.totalCount, 130);
     assert.equal(resA.json.oldestDate, '2026-08-01');
     assert.equal(logsA[0].worn_date, addDaysIso('2026-08-01', 119));
     assert.equal(logsA[0].status, 'worn');
@@ -229,7 +230,18 @@ describe('GET /api/calendar pagination metadata and date range', () => {
     assert.equal(resC.status, 200);
     assert.equal((resC.json.logs as CalendarLogDto[]).length, 120);
     assert.equal(resC.json.truncated, false);
+    assert.equal(resC.json.totalCount, 120);
     assert.equal(resC.json.oldestDate, '2026-04-01');
+
+    const resB = await api(
+      'GET',
+      `/calendar?closet=${encodeURIComponent(memberB.defaultCloset)}`,
+      memberB.token,
+      undefined,
+      memberB.ip
+    );
+    assert.equal(resB.status, 200);
+    assert.equal(resB.json.totalCount, 1);
   });
 
   it('returns older-month logs in range with the same format and isolation', async () => {
@@ -244,6 +256,7 @@ describe('GET /api/calendar pagination metadata and date range', () => {
     const logs = res.json.logs as CalendarLogDto[];
     assert.equal(logs.length, 10);
     assert.equal(res.json.truncated, false);
+    assert.equal(res.json.totalCount, 130);
     assert.equal(res.json.oldestDate, '2026-06-01');
     assert.equal(logs[0].worn_date, '2026-06-10');
     assert.equal(logs[9].worn_date, '2026-06-01');
@@ -301,6 +314,7 @@ describe('GET /api/calendar pagination metadata and date range', () => {
     );
     assert.equal(okSpan.status, 200);
     assert.equal(okSpan.json.truncated, false);
+    assert.equal(okSpan.json.totalCount, 130);
     assert.equal(okSpan.json.oldestDate, null);
     assert.deepEqual(okSpan.json.logs, []);
   });
@@ -321,6 +335,7 @@ describe('GET /api/calendar pagination metadata and date range', () => {
     const logs = res.json.logs as CalendarLogDto[];
     assert.equal(logs.length, 500);
     assert.equal(res.json.truncated, true);
+    assert.equal(res.json.totalCount, 635);
     assert.equal(res.json.oldestDate, logs[logs.length - 1].worn_date);
   });
 });

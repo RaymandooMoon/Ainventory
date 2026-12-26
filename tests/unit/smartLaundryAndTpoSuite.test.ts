@@ -150,6 +150,22 @@ describe('Smart Laundry Care Engine & Mixed-Load Conflict Detection', () => {
     assert.deepEqual(ids.sort((a, b) => a - b), [1, 2, 3, 4]);
   });
 
+  it('reads item_ids and items without outfits and excludes planned, non-worn, future, and invalid rows', () => {
+    const logs = [
+      { worn_date: '2026-11-22', status: 'worn', outfit_id: null, item_ids: [10, 11] },
+      { worn_date: '2026-11-20', status: 'worn', item_ids: [], items: [{ id: 12 }, { id: 13 }] },
+      { worn_date: '2026-11-15', status: 'worn', item_ids: '[14, 10, 0, -2]' }, // exact 7-day boundary
+      { worn_date: '2026-11-14', status: 'worn', item_ids: [90] }, // 8 days ago
+      { worn_date: '2026-11-21', status: 'planned', outfit_id: 201, item_ids: [91], items: [{ id: 92 }] },
+      { worn_date: '2026-11-21', status: 'cancelled', item_ids: [93] },
+      { worn_date: '2026-11-23', status: 'worn', item_ids: [94] }, // after today
+      { worn_date: '2026-02-30', status: 'worn', item_ids: [95] }, // invalid date
+    ];
+    const outfits = [{ id: 201, items: [{ id: 96 }] }];
+    const ids = extractRecentCalendarGarmentIds(logs, outfits, 7, '2026-11-22');
+    assert.deepEqual(ids.sort((a, b) => a - b), [10, 11, 12, 13, 14]);
+  });
+
   it('infers default nearby care service type from garment material', () => {
     assert.equal(
       inferDefaultCareServiceType({ name: '가죽 자켓', category: 'outer', fabric: 'Leather' }),

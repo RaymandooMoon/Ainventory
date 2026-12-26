@@ -375,10 +375,15 @@ export function registerCalendarRoutes(router, deps) {
     const oldestDate =
       rows.length > 0 ? String(rows[rows.length - 1].worn_date || '').slice(0, 10) || null : null;
 
+    const totalRow = await db
+      .prepare(`SELECT COUNT(*) AS cnt FROM wear_logs WHERE ${inSpec.clause}`)
+      .get(...inSpec.params);
+    const totalCount = Number(totalRow?.cnt ?? 0);
+
     const garmentMap = await loadAuthorizedGarmentMap(req, authz);
     const logs = rows.map((log) => formatCalendarLogRow(log, garmentMap));
 
-    res.json({ logs, truncated, oldestDate });
+    res.json({ logs, truncated, oldestDate, totalCount });
   });
 
   router.get('/calendar/ics', async (req, res) => {

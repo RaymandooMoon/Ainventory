@@ -281,11 +281,18 @@ export default function StatsView({
           apiFetch(`/analytics?closet=${q}`).catch(() => null),
         ]);
         if (cancelled) return;
+        const totalCount = Number(/** @type {{ totalCount?: number }} */ (calRes)?.totalCount ?? NaN);
+        const serverLogCount =
+          Number.isInteger(totalCount) && totalCount >= 0
+            ? totalCount
+            : Array.isArray(calRes?.logs)
+              ? calRes.logs.length
+              : 0;
         setWearLogCount(
           countEffectiveCalendarLogs({
             isSiteDemo,
             closetOwner,
-            serverLogCount: Array.isArray(calRes?.logs) ? calRes.logs.length : 0,
+            serverLogCount,
           })
         );
         setAnalytics(analyticsRes || null);
