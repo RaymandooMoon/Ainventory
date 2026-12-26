@@ -11,10 +11,11 @@ const isolatedDbPath = path.join(tmpDir, 'test-newsletter.db');
 process.env.AINVENTORY_DB_PATH = isolatedDbPath;
 process.env.ALLOW_DEV_OTP_PREVIEW = 'true';
 
-const [{ default: express }, { createApiRouter }, dbMod] = await Promise.all([
+const [{ default: express }, { createApiRouter }, dbMod, nlNotifyMod] = await Promise.all([
   import('express'),
   import('../../server/api.js'),
   import('../../server/db.js'),
+  import('../../server/newsletterNotifications.js'),
 ]);
 
 describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () => {
@@ -182,13 +183,48 @@ describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () =
     assert.equal(dupBody.ok, true);
     assert.equal(dupBody.status, 'already_subscribed');
 
-    // Unsubscribe cleanly
-    const unsubRes = await fetch(`${baseUrl}/api/newsletter/unsubscribe`, {
+    // Email-only unsubscribe does not remove the subscriber without a signed link or matching session
+    const unsignedUnsubRes = await fetch(`${baseUrl}/api/newsletter/unsubscribe`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: 'reader@ainvtry.com' }),
     });
+    assert.equal(unsignedUnsubRes.status, 200);
+    assert.equal(((await unsignedUnsubRes.json()) as { status: string }).status, 'link_required');
+
+    // GET redirects to the confirmation flow without mutating subscription state
+    const readerSig = nlNotifyMod.signNewsletterUnsubscribe(
+      'reader@ainvtry.com',
+      nlNotifyMod.resolveNewsletterUnsubSecret(process.env)
+    );
+    const getUnsubRes = await fetch(
+      `${baseUrl}/api/newsletter/unsubscribe?email=${encodeURIComponent('reader@ainvtry.com')}&sig=${readerSig}`,
+      { redirect: 'manual' }
+    );
+    assert.equal(getUnsubRes.status, 302);
+    const redirectLocation = String(getUnsubRes.headers.get('location') || '');
+    assert.ok(redirectLocation.includes('nl_unsubscribe=1'));
+    assert.ok(redirectLocation.includes(`sig=${readerSig}`));
+    assert.equal(
+      (
+        (await dbMod.default
+          .prepare('SELECT status FROM newsletter_subscribers WHERE email = ?')
+          .get('reader@ainvtry.com')) as { status: string }
+      ).status,
+      'subscribed'
+    );
+
+    // Unsubscribe cleanly using RFC 8058 One-Click POST with the signed query parameters
+    const unsubRes = await fetch(
+      `${baseUrl}/api/newsletter/unsubscribe?email=${encodeURIComponent('reader@ainvtry.com')}&sig=${readerSig}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'List-Unsubscribe=One-Click',
+      }
+    );
     assert.equal(unsubRes.status, 200);
+    assert.equal(((await unsubRes.json()) as { status: string }).status, 'unsubscribed');
 
     // Clear verification_sent_at in DB to test immediate resubscribe via one-click link token
     dbMod.default
@@ -416,6 +452,22 @@ describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () =
       sentRequests.find((r) => r.url.includes('hooks.slack.com'))?.headers['x-ainvtry-webhook-secret'],
       'stub-hook-sig'
     );
+    const welcomeReq = sentRequests.find((r) => {
+      if (!r.url.includes('api.resend.com')) return false;
+      const body = JSON.parse(r.body) as { to?: string[]; subject?: string };
+      return body.to?.[0] === 'member@example.com' && String(body.subject || '').includes('완료');
+    });
+    assert.ok(welcomeReq, 'Expected welcome email payload');
+    const welcomeBody = JSON.parse(welcomeReq.body) as {
+      html: string;
+      text: string;
+      headers?: Record<string, string>;
+    };
+    assert.equal(welcomeBody.headers?.['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+    assert.match(String(welcomeBody.headers?.['List-Unsubscribe'] || ''), /\/api\/newsletter\/unsubscribe\?email=.*&sig=[a-f0-9]{64}>/i);
+    assert.match(welcomeBody.text, /nl_unsubscribe=1&email=.*&sig=[a-f0-9]{64}/i);
+    assert.ok(!welcomeBody.text.includes('ts='));
+    assert.ok(!welcomeBody.html.includes('소통 탭에서 즉시 수신 거부'));
   });
 
   it('restricts resend to pending signups with neutral responses and keeps unsubscribe idempotent', async (t) => {
@@ -575,8 +627,22 @@ describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () =
     assert.deepEqual(stripEmail(pendingResend.body), stripEmail(neverRes.body));
     assert.equal(calls.filter((c) => c.url.includes('api.resend.com')).length, 2);
 
-    // 2. Repeated unsubscribe leaves timestamps untouched and notifies the operator only once
-    const firstUnsub = await postJson('/api/newsletter/unsubscribe', { email: repeatUnsubEmail });
+    // 2. Unsigned unsubscribe only sends a neutral confirmation response without mutating or firing webhooks
+    const unsignedRepeat = await postJson('/api/newsletter/unsubscribe', { email: repeatUnsubEmail });
+    assert.equal(unsignedRepeat.status, 202);
+    assert.equal(unsignedRepeat.body.status, 'confirmation_requested');
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    assert.equal(calls.filter((c) => c.url.includes('hooks.slack.com')).length, 0);
+
+    // Signed repeated unsubscribe leaves timestamps untouched and notifies the operator only once
+    const repeatSig = nlNotifyMod.signNewsletterUnsubscribe(
+      repeatUnsubEmail,
+      nlNotifyMod.resolveNewsletterUnsubSecret(process.env)
+    );
+    const firstUnsub = await postJson('/api/newsletter/unsubscribe', {
+      email: repeatUnsubEmail,
+      sig: repeatSig,
+    });
     assert.equal(firstUnsub.status, 200);
     assert.deepEqual(firstUnsub.body, { ok: true, status: 'unsubscribed' });
     await new Promise((resolve) => setTimeout(resolve, 35));
@@ -591,7 +657,10 @@ describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () =
       )
       .run(repeatUnsubEmail);
 
-    const secondUnsub = await postJson('/api/newsletter/unsubscribe', { email: repeatUnsubEmail });
+    const secondUnsub = await postJson('/api/newsletter/unsubscribe', {
+      email: repeatUnsubEmail,
+      sig: repeatSig,
+    });
     assert.equal(secondUnsub.status, 200);
     assert.deepEqual(secondUnsub.body, { ok: true, status: 'unsubscribed' });
     await new Promise((resolve) => setTimeout(resolve, 35));

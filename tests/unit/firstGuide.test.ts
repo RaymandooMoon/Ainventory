@@ -907,7 +907,8 @@ test('reviewer point 1: CalendarView shows error toast, keeps drawer open, and s
 
   const calendarSrc = fs.readFileSync(path.join(ROOT, 'src/components/CalendarView.jsx'), 'utf8');
   assert.match(calendarSrc, /const savedRow = saveDemoCalendarLog\(/);
-  assert.match(calendarSrc, /item_ids:\s*resolvedSavedItemIds/);
+  assert.match(calendarSrc, /item_ids:\s*preservedDemoItemIds/);
+  assert.match(calendarSrc, /const preservedDemoItemIds =[\s\S]*:\s*resolvedSavedItemIds;/);
   assert.match(
     calendarSrc,
     /if \(!savedRow\)[\s\S]*triggerHaptic\('warning'\)[\s\S]*이 브라우저에 저장하지 못했어요\. 저장 공간이나 사생활 보호 설정을 확인해 주세요\.[\s\S]*return;/

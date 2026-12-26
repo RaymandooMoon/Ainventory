@@ -46,6 +46,7 @@ export interface SiteNewsletterFormProps {
   readonly autoFocusEmail?: boolean;
   readonly externalNotice?: string;
   readonly externalError?: string;
+  readonly externalUnsubscribeEmail?: string;
   readonly onDone?: () => void;
 }
 
@@ -57,6 +58,7 @@ export function SiteNewsletterForm({
   autoFocusEmail = false,
   externalNotice = '',
   externalError = '',
+  externalUnsubscribeEmail = '',
   onDone,
 }: SiteNewsletterFormProps) {
   const emailId = useId();
@@ -87,6 +89,13 @@ export function SiteNewsletterForm({
   const [showMailtoFallback, setShowMailtoFallback] = useState<boolean>(false);
   const [noticeMsg, setNoticeMsg] = useState<string>('');
   const [nowTs, setNowTs] = useState<number>(() => Date.now());
+  const [unsubTargetEmail, setUnsubTargetEmail] = useState<string>(externalUnsubscribeEmail);
+  const [unsubRequestSent, setUnsubRequestSent] = useState<boolean>(false);
+
+  useEffect(() => {
+    setUnsubTargetEmail(externalUnsubscribeEmail);
+    setUnsubRequestSent(false);
+  }, [externalUnsubscribeEmail]);
 
   useEffect(() => {
     if (autoFocusEmail && !savedSub && !pendingVerify) {
@@ -157,7 +166,7 @@ export function SiteNewsletterForm({
     : 0;
   const expiryMinDisplay = `${Math.floor(expirySecLeft / 60)}:${String(expirySecLeft % 60).padStart(2, '0')}`;
 
-  const activeError = errorMsg || externalError;
+  const activeError = errorMsg || (unsubRequestSent || noticeMsg ? '' : externalError);
   const activeNotice = noticeMsg || externalNotice;
 
   const handleSubmitEmail = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -396,19 +405,52 @@ export function SiteNewsletterForm({
     }
   };
 
-  const handleUnsubscribe = async () => {
-    if (!savedSub || unsubscribing) return;
+  const runUnsubscribeRequest = async (targetEmail: string, clearOnSuccess: boolean) => {
     setUnsubscribing(true);
     setErrorMsg('');
-    const result = await unsubscribeFromNewsletter(savedSub.email);
+    setNoticeMsg('');
+    const result = await unsubscribeFromNewsletter(targetEmail);
     setUnsubscribing(false);
     if (!result.ok) {
-      setErrorMsg(copy.genericError);
+      setErrorMsg(result.code === 'RATE_LIMITED' ? copy.rateLimitedError : copy.genericError);
       return;
     }
-    setSavedSub(null);
-    setPendingVerify(null);
-    setNoticeMsg(copy.unsubscribedNotice);
+    if (result.status === 'unsubscribed') {
+      if (clearOnSuccess) {
+        setSavedSub(null);
+        setPendingVerify(null);
+      }
+      setUnsubTargetEmail('');
+      setUnsubRequestSent(true);
+      setNoticeMsg(copy.unsubscribedNotice);
+      return;
+    }
+    setUnsubRequestSent(true);
+    const fallbackNotice =
+      result.status === 'link_required'
+        ? copy.unsubscribeLinkRequiredNotice
+        : copy.unsubscribeConfirmationSentNotice;
+    setNoticeMsg(
+      lang === 'en'
+        ? result.messageEn || fallbackNotice
+        : result.message || fallbackNotice
+    );
+  };
+
+  const handleUnsubscribe = async () => {
+    if (!savedSub || unsubscribing) return;
+    await runUnsubscribeRequest(savedSub.email, true);
+  };
+
+  const handleRequestUnsubscribeFromForm = async () => {
+    if (unsubscribing) return;
+    const normalized = normalizeClientEmail(email);
+    if (!normalized) {
+      setErrorMsg(copy.invalidEmailError);
+      inputRef.current?.focus();
+      return;
+    }
+    await runUnsubscribeRequest(normalized, false);
   };
 
   const handleResetToForm = () => {
@@ -417,10 +459,78 @@ export function SiteNewsletterForm({
     autoSyncedEmailRef.current = null;
     setSavedSub(null);
     setPendingVerify(null);
+    setUnsubTargetEmail('');
+    setUnsubRequestSent(false);
     setOtpCode('');
     setErrorMsg('');
     setNoticeMsg('');
   };
+
+  /* -------------------- UNSUBSCRIBE CONFIRMATION LINK FLOW -------------------- */
+  if (unsubTargetEmail) {
+    return (
+      <div
+        className={`site-newsletter-success site-newsletter-success--${variant}`}
+        role="status"
+        aria-live="polite"
+        data-newsletter-step="unsubscribe"
+      >
+        <div className="site-newsletter-success-head">
+          <span className="site-newsletter-check-icon" aria-hidden="true">
+            <Mail size={18} />
+          </span>
+          <div className="site-newsletter-success-copy">
+            <h3>{copy.unsubscribeCta}</h3>
+            <p className="site-newsletter-email-echo">{unsubTargetEmail}</p>
+          </div>
+        </div>
+        {activeError && (
+          <p className="site-newsletter-error" role="alert">
+            {activeError}
+          </p>
+        )}
+        {activeNotice && !activeError && (
+          <p className="site-newsletter-notice" role="status">
+            {activeNotice}
+          </p>
+        )}
+        <div className="site-newsletter-success-actions">
+          {!unsubRequestSent && (
+            <button
+              type="button"
+              className="site-newsletter-submit-btn"
+              disabled={unsubscribing}
+              onClick={() => void runUnsubscribeRequest(unsubTargetEmail, savedSub?.email === unsubTargetEmail)}
+              data-newsletter-unsub-confirm-btn="true"
+            >
+              {unsubscribing ? (
+                <>
+                  <Loader2 size={15} className="site-newsletter-spin" aria-hidden="true" />
+                  <span>{copy.submittingLabel}</span>
+                </>
+              ) : (
+                <span>{copy.sendUnsubscribeLinkCta}</span>
+              )}
+            </button>
+          )}
+          {unsubRequestSent && onDone && (
+            <button type="button" className="site-newsletter-submit-btn" onClick={onDone}>
+              <span>{copy.doneCta}</span>
+            </button>
+          )}
+          <div className="site-newsletter-secondary-row">
+            <button
+              type="button"
+              className="site-newsletter-text-btn"
+              onClick={handleResetToForm}
+            >
+              {copy.changeEmailCta}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   /* -------------------- STATE 2: 6-DIGIT EMAIL VERIFICATION STEP -------------------- */
   if (pendingVerify && !savedSub) {
@@ -596,6 +706,11 @@ export function SiteNewsletterForm({
         {activeError && (
           <p className="site-newsletter-error" role="alert">
             {activeError}
+          </p>
+        )}
+        {activeNotice && !activeError && (
+          <p className="site-newsletter-notice" role="status">
+            {activeNotice}
           </p>
         )}
 
@@ -779,6 +894,18 @@ export function SiteNewsletterForm({
         <ShieldCheck size={13} aria-hidden="true" />
         <span>{copy.privacyNote}</span>
       </p>
+
+      <div className="site-newsletter-secondary-row">
+        <button
+          type="button"
+          className="site-newsletter-text-btn"
+          disabled={unsubscribing}
+          onClick={handleRequestUnsubscribeFromForm}
+          data-newsletter-unsub-form-btn="true"
+        >
+          {copy.unsubscribeCta}
+        </button>
+      </div>
     </form>
   );
 }
@@ -789,6 +916,7 @@ export interface SiteNewsletterModalProps {
   readonly lang: SiteLang;
   readonly externalNotice?: string;
   readonly externalError?: string;
+  readonly externalUnsubscribeEmail?: string;
   readonly onClose: () => void;
 }
 
@@ -798,6 +926,7 @@ export default function SiteNewsletterModal({
   lang,
   externalNotice = '',
   externalError = '',
+  externalUnsubscribeEmail = '',
   onClose,
 }: SiteNewsletterModalProps) {
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -893,6 +1022,7 @@ export default function SiteNewsletterModal({
             autoFocusEmail
             externalNotice={externalNotice}
             externalError={externalError}
+            externalUnsubscribeEmail={externalUnsubscribeEmail}
             onDone={onClose}
           />
         </div>
