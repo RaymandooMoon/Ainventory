@@ -114,6 +114,22 @@ function scanWorkspaceFiles(rootDir) {
   return { counts, recentFiles };
 }
 
+const SECRETS_CHECKLIST_PATH = 'docs/PRODUCTION_SECRETS_CHECKLIST.json';
+
+/** Does this preview path open the checklist that names every secret? */
+export function isSecretsChecklistPath(rawRelPath) {
+  return path.posix.normalize(String(rawRelPath || '').replace(/\\/g, '/').trim()).replace(/^\/+/, '') === SECRETS_CHECKLIST_PATH;
+}
+
+/** The snapshot for a view-only reader: how many, never which secret or what a tester wrote. */
+function toCountsOnly(base) {
+  return {
+    ...base,
+    secrets: { ...base.secrets, pendingP0Items: [], repository: '', gcpProjectId: '' },
+    cbt: { ...base.cbt, recentOpen: [] },
+  };
+}
+
 function readPackageSummary(rootDir) {
   try {
     const pkgPath = path.join(rootDir, 'package.json');
@@ -339,7 +355,10 @@ export function buildExecutiveProjectFocus({
   const latestServerFile =
     snapshot?.workspace?.recentFiles?.find((f) => f.area === 'server')?.path || 'server/officePlatformRouter.js';
   const p0Secrets = snapshot?.secrets?.pendingP0Items || [];
-  const p0SecretLabel = p0Secrets.length > 0 ? p0Secrets.map((s) => s.key).slice(0, 3).join(', ') : '전부 등록됨';
+  // A counts-only snapshot says how many are missing but not which.
+  const p0Count = p0Secrets.length || snapshot?.secrets?.pendingP0Count || 0;
+  const p0SecretLabel =
+    p0Secrets.length > 0 ? p0Secrets.map((s) => s.key).slice(0, 3).join(', ') : p0Count > 0 ? '항목 이름 비공개' : '전부 등록됨';
   const gh = integrations?.github;
   const cf = integrations?.cloudflare;
   const gcp = integrations?.gcp;
@@ -348,24 +367,24 @@ export function buildExecutiveProjectFocus({
 
   return {
     'exec-ceo': {
-      focusArea: pendingApprovals.length > 0 ? 'approvals' : p0Secrets.length > 0 ? 'secrets' : 'infra',
+      focusArea: pendingApprovals.length > 0 ? 'approvals' : p0Count > 0 ? 'secrets' : 'infra',
       primaryRef:
         pendingApprovals.length > 0
           ? `결재 대기 ${pendingApprovals.length}건`
-          : p0Secrets.length > 0
+          : p0Count > 0
             ? 'docs/PRODUCTION_SECRETS_CHECKLIST.json'
             : 'package.json',
-      briefKo: `출시 준비율 ${snapshot?.secrets?.readinessPct ?? 0}% (P0 미등록 ${p0Secrets.length}건: ${p0SecretLabel}), 결재 대기 ${pendingApprovals.length}건, CBT 오픈 ${cbt?.openCount ?? 0}건, 도메인 ${cf?.metric || '측정 대기'}`,
+      briefKo: `출시 준비율 ${snapshot?.secrets?.readinessPct ?? 0}% (P0 미등록 ${p0Count}건: ${p0SecretLabel}), 결재 대기 ${pendingApprovals.length}건, CBT 오픈 ${cbt?.openCount ?? 0}건, 도메인 ${cf?.metric || '측정 대기'}`,
     },
     'exec-aro': {
-      focusArea: cbt?.openCount > 0 ? 'cbt' : p0Secrets.length > 0 ? 'secrets' : 'stitch',
+      focusArea: cbt?.openCount > 0 ? 'cbt' : p0Count > 0 ? 'secrets' : 'stitch',
       primaryRef:
         cbt?.openCount > 0
           ? `CBT 피드백 ${cbt.openCount}건`
-          : p0Secrets.length > 0
+          : p0Count > 0
             ? 'docs/PRODUCTION_SECRETS_CHECKLIST.json'
             : '.stitch/DESIGN.md',
-      briefKo: `Stitch ${snapshot?.stitch?.screenCount ?? 0}스크린(DESIGN.md ${snapshot?.stitch?.hasDesignMd ? 'OK' : '확인'}), UPM ${snapshot?.upm?.flowCount ?? 0}개 플로우, P0 시크릿 ${p0Secrets.length}건, 가상브라우저 ${browser?.metric || '대기'}, CBT ${cbt?.openCount ?? 0}건`,
+      briefKo: `Stitch ${snapshot?.stitch?.screenCount ?? 0}스크린(DESIGN.md ${snapshot?.stitch?.hasDesignMd ? 'OK' : '확인'}), UPM ${snapshot?.upm?.flowCount ?? 0}개 플로우, P0 시크릿 ${p0Count}건, 가상브라우저 ${browser?.metric || '대기'}, CBT ${cbt?.openCount ?? 0}건`,
     },
     'exec-cto': {
       focusArea: pendingCommands.length > 0 ? 'commands' : gh?.status === 'error' ? 'github' : 'codebase',
@@ -383,6 +402,7 @@ export function createRealProjectTelemetryService({ workspaceRoot = process.cwd(
     integrations = {},
     approvals = [],
     commands = [],
+    countsOnly = false,
     forceRefresh = false,
   } = {}) {
     const now = Date.now();
@@ -409,33 +429,18 @@ export function createRealProjectTelemetryService({ workspaceRoot = process.cwd(
       cachedAtMs = now;
     }
 
-    const pendingApprovals = (Array.isArray(approvals) ? approvals : []).filter((a) => a?.status === 'pending');
-    const pendingCommands = (Array.isArray(commands) ? commands : []).filter((c) => c?.status === 'pending');
+    const { pendingApprovals, pendingCommands, liveOps } = summarizeLiveOps(approvals, commands);
+    const base = countsOnly ? toCountsOnly(cachedBase) : cachedBase;
     const executiveFocus = buildExecutiveProjectFocus({
-      snapshot: cachedBase,
+      snapshot: base,
       integrations,
       pendingApprovals,
       pendingCommands,
     });
 
     return {
-      ...cachedBase,
-      liveOps: {
-        pendingApprovalsCount: pendingApprovals.length,
-        pendingApprovals: pendingApprovals.slice(0, 5).map((a) => ({
-          id: a.id,
-          title: cleanStr(a.title, 96),
-          sourceApp: cleanStr(a.sourceApp || 'mcp', 32),
-          agentId: cleanStr(a.agentId || 'exec-aro', 32),
-        })),
-        pendingCommandsCount: pendingCommands.length,
-        pendingCommands: pendingCommands.slice(0, 5).map((c) => ({
-          id: c.id,
-          agentId: cleanStr(c.agentId || 'exec-cto', 32),
-          note: cleanStr(c.note || '', 96),
-          status: cleanStr(c.status || 'pending', 24),
-        })),
-      },
+      ...base,
+      liveOps,
       executiveFocus,
     };
   }
@@ -443,5 +448,84 @@ export function createRealProjectTelemetryService({ workspaceRoot = process.cwd(
   return {
     collectSnapshot,
     readFilePreview: (relPath) => readSafeProjectFilePreview(relPath, workspaceRoot),
+  };
+}
+
+/** The tenant's own approval and command queues, safe to show for any tenant. */
+function summarizeLiveOps(approvals, commands) {
+  const pendingApprovals = (Array.isArray(approvals) ? approvals : []).filter((a) => a?.status === 'pending');
+  const pendingCommands = (Array.isArray(commands) ? commands : []).filter((c) => c?.status === 'pending');
+  return {
+    pendingApprovals,
+    pendingCommands,
+    liveOps: {
+      pendingApprovalsCount: pendingApprovals.length,
+      pendingApprovals: pendingApprovals.slice(0, 5).map((a) => ({
+        id: a.id,
+        title: cleanStr(a.title, 96),
+        sourceApp: cleanStr(a.sourceApp || 'mcp', 32),
+        agentId: cleanStr(a.agentId || 'exec-aro', 32),
+      })),
+      pendingCommandsCount: pendingCommands.length,
+      pendingCommands: pendingCommands.slice(0, 5).map((c) => ({
+        id: c.id,
+        agentId: cleanStr(c.agentId || 'exec-cto', 32),
+        note: cleanStr(c.note || '', 96),
+        status: cleanStr(c.status || 'pending', 24),
+      })),
+    },
+  };
+}
+
+/**
+ * For a tenant with no project data of its own on this server. Same answer shape as the real
+ * service, but nothing is read: numbers are null (not 0), lists are empty, files never open.
+ */
+export function createUnlinkedProjectTelemetryService() {
+  async function collectSnapshot({ integrations = {}, approvals = [], commands = [] } = {}) {
+    const { liveOps } = summarizeLiveOps(approvals, commands);
+    const metric = (id) => integrations?.[id]?.metric || '확인 전';
+    const queue = `결재 대기 ${liveOps.pendingApprovalsCount}건, 명령 큐 ${liveOps.pendingCommandsCount}건`;
+    return {
+      linked: false,
+      collectedAtIso: null,
+      project: { name: null, version: null, scriptCount: null, dependencyCount: null },
+      workspace: {
+        available: false,
+        fileCounts: { src: null, server: null, tests: null, docs: null },
+        totalTrackedFiles: null,
+        recentFiles: [],
+      },
+      secrets: {
+        available: false,
+        total: null,
+        registered: null,
+        pending: null,
+        pendingP0Count: null,
+        readinessPct: null,
+        pendingP0Items: [],
+        repository: '',
+        gcpProjectId: '',
+      },
+      stitch: { available: false, title: '', screenCount: null, hasDesignMd: null, hasUxAudit: null },
+      upm: { available: false, flowCount: null },
+      cbt: { available: false, openCount: null, p0Count: null, recentOpen: [] },
+      liveOps,
+      executiveFocus: {
+        'exec-ceo': { focusArea: 'approvals', primaryRef: null, briefKo: `${queue}, 도메인 ${metric('cloudflare')}` },
+        'exec-aro': { focusArea: 'approvals', primaryRef: null, briefKo: `${queue}, 가상브라우저 ${metric('gemini-browser')}` },
+        'exec-cto': { focusArea: 'commands', primaryRef: null, briefKo: `${queue}, GitHub ${metric('github')}, GCP ${metric('gcp')}` },
+      },
+    };
+  }
+
+  return {
+    collectSnapshot,
+    readFilePreview: () => ({
+      ok: false,
+      code: 'PROJECT_NOT_LINKED',
+      error: '이 회사에 연결된 프로젝트 자료가 없어요.',
+      errorEn: 'No project is linked to this company.',
+    }),
   };
 }
