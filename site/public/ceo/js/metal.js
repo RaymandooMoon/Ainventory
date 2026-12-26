@@ -67,15 +67,15 @@ const GPU=async late=>{
  const er=await dv.popErrorScope();if(er||late.on){dv.destroy();throw er||Error('too slow to start')}
  /* a picture that keeps failing goes to WebGL2, instead of staying empty */
  let bad=0;dv.onuncapturederror=e=>{console.info('WebGPU:',e.error.message);if(++bad>2)dv.destroy()};dv.lost.then(e=>console.info('WebGPU lost:',e.reason,e.message));
- const cx0=cv.getContext('webgpu');if(!cx0)return null;const cx=cx0,CV=()=>cv,own=()=>{if(!dt||dt.width!==cv.width||dt.height!==cv.height){dt?.destroy();dt=dv.createTexture({size:[cv.width,cv.height],format:'depth24plus',usage:X.RENDER_ATTACHMENT})}return dt};cx.configure({device:dv,format:fmt,alphaMode:'premultiplied'});maxPx=dv.limits.maxTextureDimension2D;
+ const cx0=cv.getContext('webgpu');if(!cx0){dv.destroy();return null}const cx=cx0,cxs=new Set([cx0]),CV=()=>cv,own=()=>{if(!dt||dt.width!==cv.width||dt.height!==cv.height){dt?.destroy();dt=dv.createTexture({size:[cv.width,cv.height],format:'depth24plus',usage:X.RENDER_ATTACHMENT})}return dt};cx.configure({device:dv,format:fmt,alphaMode:'premultiplied'});maxPx=dv.limits.maxTextureDimension2D;
  const U=GPUBufferUsage,ST=512,ub=dv.createBuffer({size:ST*4,usage:U.UNIFORM|U.COPY_DST}),sb=dv.createBuffer({size:N*32,usage:U.STORAGE|U.COPY_DST});
  const X=GPUTextureUsage,ft=dv.createTexture({size:[Z,Z,LAY],format:'r16float',usage:X.TEXTURE_BINDING|X.COPY_DST});
  const st=dv.createTexture({size:[SW,SH],format:'rgba8unorm',usage:X.TEXTURE_BINDING|X.COPY_DST|X.RENDER_ATTACHMENT});
- const sp=dv.createSampler({magFilter:'linear',minFilter:'linear'});let dt=null;
+ const sp=dv.createSampler({magFilter:'linear',minFilter:'linear'});let dt=null,dropped=false;
  /* v=2: many small canvases, one depth picture for each size in use */
  const dep=new Map,depth=(w,h)=>{const k=w+'x'+h;let d=dep.get(k);if(!d){if(dep.size>2){dep.forEach(x=>x.destroy());dep.clear()}dep.set(k,d=dv.createTexture({size:[w,h],format:'depth24plus',usage:X.RENDER_ATTACHMENT}))}return d};
  const bg=dv.createBindGroup({layout:lay,entries:[{binding:0,resource:{buffer:ub,size:304}},{binding:1,resource:{buffer:sb}},{binding:2,resource:ft.createView({dimension:'2d-array'})},{binding:3,resource:st.createView()},{binding:4,resource:sp}]});
- return{name:'webgpu',lost:dv.lost,to(c){const x=c.getContext('webgpu');x.configure({device:dv,format:fmt,alphaMode:'premultiplied'});return{c,x}},check:async()=>{dv.pushErrorScope('out-of-memory');dv.pushErrorScope('validation');try{frame(0)}finally{var er=dv.popErrorScope(),om=dv.popErrorScope();er.catch(()=>{});om.catch(()=>{})}await dv.queue.onSubmittedWorkDone();return!await er&&!await om},
+ return{name:'webgpu',lost:dv.lost,to(c){const x=c.getContext('webgpu');x.configure({device:dv,format:fmt,alphaMode:'premultiplied'});cxs.add(x);return{c,x}},drop(){if(dropped)return;dropped=true;cxs.forEach(x=>{try{x.unconfigure()}catch(e){}});cxs.clear();dt?.destroy();dt=null;dep.forEach(x=>x.destroy());dep.clear();ft.destroy();st.destroy();dv.destroy()},check:async()=>{dv.pushErrorScope('out-of-memory');dv.pushErrorScope('validation');try{frame(0)}finally{var er=dv.popErrorScope(),om=dv.popErrorScope();er.catch(()=>{});om.catch(()=>{})}await dv.queue.onSubmittedWorkDone();return!await er&&!await om},
   field(i,a){const h=new Uint16Array(Z*Z);for(let k=0;k<h.length;k++)h[k]=half(a[k]);dv.queue.writeTexture({texture:ft,origin:[0,0,i]},h,{bytesPerRow:Z*2},[Z,Z,1])},
   silk(c){try{dv.queue.copyExternalImageToTexture({source:c},{texture:st},[SW,SH])}catch(e){dv.queue.writeTexture({texture:st},s2.getImageData(0,0,SW,SH).data,{bytesPerRow:SW*4},[SW,SH])}},
   draw(fr,metals,beads,nb,top,bot,t){const cv=t?t.c:CV(),cx=t?t.x:cx0,dt=t?depth(cv.width,cv.height):own();
@@ -96,7 +96,7 @@ const GL=()=>{
  tex(0,gl.TEXTURE_2D_ARRAY);gl.texStorage3D(gl.TEXTURE_2D_ARRAY,1,gl.R16F,Z,Z,LAY);tex(1,gl.TEXTURE_2D);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,SW,SH,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
  gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.depthFunc(gl.LEQUAL);
  maxPx=Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),gl.getParameter(gl.MAX_TEXTURE_SIZE));
- return{name:'webgl2',to:c=>({c,x:c.getContext('2d')}),short:()=>gl.drawingBufferWidth<cv.width||gl.drawingBufferHeight<cv.height||gl.getError()!==0,lost:new Promise(r=>cv.addEventListener('webglcontextlost',r)),
+ return{name:'webgl2',to:c=>({c,x:c.getContext('2d')}),short:()=>gl.drawingBufferWidth<cv.width||gl.drawingBufferHeight<cv.height||gl.getError()!==0,lost:new Promise(r=>cv.addEventListener('webglcontextlost',r)),drop(){try{if(!gl.isContextLost())gl.getExtension('WEBGL_lose_context')?.loseContext()}catch(e){}},
   field(i,a){gl.activeTexture(gl.TEXTURE0);gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,0,0,0,i,Z,Z,1,gl.RED,gl.FLOAT,a)},
   silk(c){gl.activeTexture(gl.TEXTURE1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,c)},
   draw(fr,metals,beads,nb,top,bot,t){const g=cv,w=t?t.c.width:g.width,h=t?t.c.height:g.height;if(t){if(g.width<w)g.width=w;if(g.height<h)g.height=h}/* v=2: drawn in the lower left corner of the one WebGL canvas, then copied */
@@ -112,7 +112,7 @@ const SW=128,SH=192,sc=document.createElement('canvas');sc.width=SW;sc.height=SH
 const WORLD=!!window.WORLD,WA=5.8e6,KQ=+(/[?&]k=([\d.]+)/.exec(location.search)||[])[1]||2;
 /* ?3d=1&card=b&v=2: the page-tall picture cut into a few short canvases that lie in the page, so the page scrolls them with the text.
    Only those at the window are kept and drawn, each at up to 2.5 pixels a CSS pixel; one that has left the window is laid where the reader is going. */
-const V2=WORLD&&root.classList.contains('cb')&&/[?&]v=2(&|$)/.test(location.search),KV=+(/[?&]k=([\d.]+)/.exec(location.search)||[])[1]||2.5;
+const V2=WORLD&&root.classList.contains('cb')&&(()=>{const p=new URLSearchParams(location.search);return p.get('3d')==='1'&&p.get('card')==='b'&&p.get('v')==='2'})(),KV=+(/[?&]k=([\d.]+)/.exec(location.search)||[])[1]||2.5;
 const coarse=matchMedia('(pointer:coarse)').matches,maxA=coarse?1.6e6:5e6,QMAX=innerWidth>899?7:6,QS=V2?[1,1,1,.9,.8,.8,.8,.8]:[1,1,1,.85,.72,.6,.5,.5],QKEY=V2?'ceo:qstepv2':WORLD?'ceo:qstep3d':'ceo:qstep',lvl0=innerWidth>899?2:1;
 let qStep=0;try{const v=+sessionStorage.getItem(QKEY);if(v>0&&v<=QMAX)qStep=v|0}catch(e){}
 let copyMul=qStep>=1?2:1,capped=0,qMed=0,qLong=0;
@@ -133,7 +133,7 @@ const lay=vh=>{const ts=Math.ceil(vh/12)*4,n=Math.ceil(vh/ts)+2,w=Math.round(W*K
  while(TL.length<n){const c=document.createElement('canvas');c.style.cssText='position:absolute;left:0;top:-9999px';box.append(c);TL.push(Object.assign(be.to(c),{j:-9}))}
  for(const t of TL){if(ts!==TS){t.j=-9;t.c.style.top='-9999px'}t.e=0;if(t.c.width!==w)t.c.width=w;if(t.c.height!==h)t.c.height=h;t.c.style.width=W+'px';t.c.style.height=ts+'px'}TS=ts};
 /* another back end needs new canvases: one canvas takes one kind of picture only */
-const unlay=()=>{TL.forEach(t=>t.c.remove());TL=[];TS=0;if(pt){const n=pc.cloneNode();pc.replaceWith(n);pc=n;pt=null}};
+const unlay=()=>{TL.forEach(t=>{t.c.width=0;t.c.height=0;t.c.remove()});TL=[];TS=0;if(pt){pc.width=0;pc.height=0;const n=pc.cloneNode();pc.replaceWith(n);pc=n;pt=null}};
 let G=null,started=false;
 /* the tallest the window gets, so nothing jumps when a phone folds its address bar */
 const tall=document.createElement('div');tall.style.cssText='position:fixed;left:0;top:0;width:0;height:100vh;height:100lvh;visibility:hidden;pointer-events:none';document.body.append(tall);
@@ -287,7 +287,7 @@ const frame=(dt,dry)=>{if(!root.clientWidth||!VH())return{busy:true,big:true};co
 if(V2)k=Math.max(.25,Math.round(Math.min(KV,devicePixelRatio||1,maxPx/cw)*vq*4)/4);
 /* in the page the picture changes size only while the page stands still; a turned phone (another width) is the one exception */
 if(y!==lastY)movedAt=performance.now();if(y>lastY+.5)downAt=movedAt;
-if(WORLD&&!V2&&K&&cw===W&&performance.now()-movedAt<400){k=K;ch=CH;scr=SCR;ct=CT}
+if(WORLD&&K&&cw===W&&performance.now()-movedAt<400){if(V2){if(k!==K||ch!==CH)busy=true;k=K;ch=CH}else{k=K;ch=CH;scr=SCR;ct=CT}}
 if(cw!==W||vh!==H||k!==K||ch!==CH||scr!==SCR){if(cw!==W)capped=0;W=cw;H=vh;K=k;CH=ch;SCR=scr;CT=ct;
  const w=Math.round(W*K),h=Math.round(CT*K);if(V2)lay(vh);else{if(cv.width!==w)cv.width=w;if(cv.height!==h)cv.height=h;/* setting the same size again would clear it */
  cv.style.width=W+'px';cv.style.height=CT+'px'}if(WORLD)box.style.height=CH+'px';barHad=false;barSig='';measure()}
@@ -356,15 +356,16 @@ if(!be)try{be=GL()}catch(e){console.info('WebGL2 not used:',e.message);be=null}
 if(!be)return;
 applyStep(qStep,false);
 const FD=[];let dead=false;
+const drop=()=>{const b=be;be=null;b?.drop()},stop=()=>{dead=true;drop();unlay();root.classList.remove('live','flow');if(cntOn)for(let g=0;g<SPL.length;g++)setCnt(g,SPL[g])};
 /* a lost WebGPU goes on in WebGL2; a lost WebGL2 leaves the still pictures */
-const watch=b=>b.lost.then(()=>{if(b!==be)return;let n=null;if(b.name==='webgpu'){unlay();fresh();try{n=GL()}catch(e){}}
- if(!n){dead=true;root.classList.remove('live','flow');if(cntOn)for(let g=0;g<SPL.length;g++)setCnt(g,SPL[g]);return}be=n;root.dataset.metal=n.name;FD.forEach((a,i)=>a&&n.field(i,a));silkNew=true;W=0;need=true;watch(n)});
+const watch=b=>b.lost.then(()=>{if(b!==be)return;let n=null;if(b.name==='webgpu'){drop();unlay();fresh();try{n=GL()}catch(e){}}
+ if(!n){stop();return}be=n;root.dataset.metal=n.name;FD.forEach((a,i)=>a&&n.field(i,a));silkNew=true;W=0;need=true;watch(n)});
 const load=i=>{if(!okF[i]){be.field(i,FD[i]=i<6?field(F[i].p):dots(PT[i===6?0:5]));okF[i]=true;need=true}};
 load(0);load(6);measure();still();s2.fillStyle=dark()?'#08080b':'#f6f3ec';s2.fillRect(0,0,SW,SH);silkNew=true;
-if(WORLD&&!V2){const w=root.clientWidth,h=Math.min(G.mh,G.fb[3]-G.m0+8)+pin.offsetHeight+6;if(!/[?&]3d=2/.test(location.search)&&Math.min(maxPx/w,maxPx/h,Math.sqrt(WA/(w*h)))<1.1)return}/* too tall for this device: the still pictures stay */
-if(be.check&&!await be.check().catch(()=>false)){unlay();fresh();be=null;try{be=GL()}catch(e){}if(!be)return;W=0;silkNew=true;FD.forEach((a,i)=>a&&be.field(i,a))}
-watch(be);frame(0);if(WORLD&&be.short?.()){dead=true;return}/* the browser gave a smaller picture than asked: the still pictures stay */root.classList.add('live');root.dataset.metal=be.name;if(CARD==='b'){cntOn=true;syncCnt(scrollY,VH())}
-let jobs=[1,2,3,4,5,7];const rest=()=>{if(jobs.length){load(jobs.shift());setTimeout(rest,60)}};setTimeout(rest,300);
+if(WORLD&&!V2){const w=root.clientWidth,h=Math.min(G.mh,G.fb[3]-G.m0+8)+pin.offsetHeight+6;if(!/[?&]3d=2/.test(location.search)&&Math.min(maxPx/w,maxPx/h,Math.sqrt(WA/(w*h)))<1.1){stop();return}}/* too tall for this device: the still pictures stay */
+if(be.check&&!await be.check().catch(()=>false)){drop();unlay();fresh();try{be=GL()}catch(e){}if(!be){stop();return}W=0;silkNew=true;FD.forEach((a,i)=>a&&be.field(i,a))}
+watch(be);frame(0);if(WORLD&&be.short?.()){stop();return}/* the browser gave a smaller picture than asked: the still pictures stay */root.classList.add('live');root.dataset.metal=be.name;if(CARD==='b'){cntOn=true;syncCnt(scrollY,VH())}
+let jobs=[1,2,3,4,5,7];const rest=()=>{if(!dead&&jobs.length){load(jobs.shift());setTimeout(rest,60)}};setTimeout(rest,300);
 let last=0,sy=-1,info={busy:true,big:true},iv=[],probe=null,goodSince=0,upWait=20000,upAt=0,per=16.7,scene=null,again=2;
 const stats=()=>{const s=iv.slice().sort((a,b)=>a-b),m=s.length,h=m>>1,med=m%2?s[h]:(s[h-1]+s[h])*.5;let lg=0;for(let i=0;i<m;i++)if(s[i]>med*1.5)lg++;return{med,lg:m?lg/m:0}};
 const stepQ=(n,raw)=>{
@@ -377,7 +378,7 @@ const stepQ=(n,raw)=>{
  const go=(p,s)=>{probe=p;applyStep(s);iv.length=0;goodSince=0};
  if(probe){if(med>probe.med*.88&&med>19){if(qStep<QMAX)return go(probe,qStep+1);capped=med;if(med<=90)return go(null,probe.from)}probe=null}
  if(capped&&Math.abs(med-capped)>capped*.25)capped=0;
- if(med>90&&(capped||qStep===QMAX)){dead=true;root.classList.remove('live','flow');if(cntOn)for(let g=0;g<SPL.length;g++)setCnt(g,SPL[g]);return}
+ if(med>90&&(capped||qStep===QMAX)){stop();return}
  if(!capped&&med>19&&qStep<QMAX){if(upAt&&n-upAt<5000)upWait*=3;upAt=0;return go({from:qStep,med},qStep+1)}
  /* a while without a slow frame: one step back up. Each time that fails, the next try waits three times as long. */
  if(med<17.5&&qStep>0){if(!goodSince)goodSince=n;else if(n-goodSince>=upWait){upAt=n;go(null,qStep-1)}}
@@ -395,5 +396,5 @@ requestAnimationFrame(loop);
 addEventListener('resize',()=>{measure();need=true});new ResizeObserver(()=>{if(G){measure();need=true}}).observe($('main'));document.fonts?.ready.then(()=>{measure();need=true});
 const reveil=()=>{if(NEW&&G)requestAnimationFrame(veils)};for(const e of['beads:pick','beads:side'])addEventListener(e,reveil);$('#bs')?.addEventListener('scroll',reveil,{capture:true,passive:true});
 new MutationObserver(()=>{reveil();if(performance.now()-silkAt>1000)silkLive=false;/* the live silk has stopped */if(!silkLive)still();need=true}).observe(root,{attributes:true,attributeFilter:['data-theme','data-lang']});
-window.__metal={get be(){return be},get stopped(){return dead},frame,sim:()=>({zone,B,hp,hm,rowsDown:tr,homing}),info:()=>({name:be.name,lvl,q,K,G,CH,CT,OY,world:WORLD,tiles:V2?[TL.length,TL[0]?.c.width,TL[0]?.c.height,drawn,TS]:null,quality:{step:qStep,median:qMed,long:qLong}}),set(o){if('lvl'in o)lvl=o.lvl;if('ph'in o)ph=lastY=o.ph;if('run'in o)run=o.run;need=true}};
+window.__metal={get be(){return be},get stopped(){return dead},frame,sim:()=>({zone,B,hp,hm,rowsDown:tr,homing}),info:()=>({name:be?.name,lvl,q,K,G,CH,CT,OY,world:WORLD,tiles:V2?[TL.length,TL[0]?.c.width,TL[0]?.c.height,drawn,TS]:null,quality:{step:qStep,median:qMed,long:qLong}}),set(o){if('lvl'in o)lvl=o.lvl;if('ph'in o)ph=lastY=o.ph;if('run'in o)run=o.run;need=true}};
 })();
