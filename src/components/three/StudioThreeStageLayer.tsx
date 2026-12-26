@@ -41,7 +41,8 @@ import {
   createStudioRippleSystem,
 } from '../../three/studioWeatherShaders.ts';
 import {
-  STAGE_FIGURE_WEATHER_OPACITY,
+  STAGE_CLOTHES_WEATHER_OPACITY,
+  STAGE_FACE_WEATHER_OPACITY,
   computeStageFigureZones,
   resolveStageWeatherProfile,
   resolveWeatherDeviceTier,
@@ -1300,10 +1301,14 @@ export default function StudioThreeStageLayer({
           precipUniforms.uDustMix.value = isDustWeather ? 1 : 0;
           precipUniforms.uTyphoon.value = isDisasterTyphoon ? 1 : 0;
           precipUniforms.uSizePx.value = weatherProfile.size;
+          precipUniforms.uSizeNear.value = weatherProfile.sizeNear;
+          precipUniforms.uSizeMid.value = weatherProfile.sizeMid;
+          precipUniforms.uSizeFar.value = weatherProfile.sizeFar;
           precipUniforms.uSpeedScale.value = weatherProfile.speed;
           precipUniforms.uPxToWorld.value = pxToWorld;
+          precipUniforms.uCamAspect.value = camera.aspect;
+          precipUniforms.uLookAtY.value = floorCal.lookAtY;
           precipUniforms.uViewport.value.copy(_drawBufSize);
-          precipUniforms.uLightMode.value = isDark ? 0 : 1;
           precipUniforms.uHasFigureMask.value = p.hasCharacter ? 1 : 0;
           precipUniforms.uFaceRect.value.set(
             figZones.faceRect.left,
@@ -1317,24 +1322,25 @@ export default function StudioThreeStageLayer({
             figZones.torsoRect.right,
             figZones.torsoRect.bottom
           );
-          precipUniforms.uFigureOpacityScale.value = STAGE_FIGURE_WEATHER_OPACITY;
+          precipUniforms.uFaceOpacityScale.value = STAGE_FACE_WEATHER_OPACITY;
+          precipUniforms.uClothesOpacityScale.value = STAGE_CLOTHES_WEATHER_OPACITY;
           precipUniforms.uWindTilt.value = weatherProfile.tilt;
           precipUniforms.uOpacity.value = weatherProfile.opacity;
 
           if (isOutdoorSleet) {
             precipUniforms.uMode.value = 3;
-            precipUniforms.uTintColor.value.setHex(0xd4e8ff);
+            precipUniforms.uTintColor.value.setHex(0xe6f0fb);
           } else if (isOutdoorRain) {
             precipUniforms.uMode.value = 0;
             precipUniforms.uTintColor.value.setHex(
-              isSunshower ? 0xfff1c9 : isDustWeather ? 0xb5a67c : 0xd2e4fa
+              isSunshower ? 0xfff1c9 : isDustWeather ? 0xd6c294 : 0xe6f0fb
             );
           } else if (isOutdoorSnow) {
             precipUniforms.uMode.value = 1;
-            precipUniforms.uTintColor.value.setHex(0xf6faff);
+            precipUniforms.uTintColor.value.setHex(0xffffff);
           } else {
             precipUniforms.uMode.value = 2;
-            precipUniforms.uTintColor.value.setHex(isDustWeather ? 0xa89870 : 0xe2eaf4);
+            precipUniforms.uTintColor.value.setHex(isDustWeather ? 0xd6c294 : 0xeef4fa);
           }
         }
 
@@ -1350,22 +1356,17 @@ export default function StudioThreeStageLayer({
                 ? Math.min(10, RIPPLE_COUNT)
                 : Math.min(18, RIPPLE_COUNT);
           rippleUniforms.uTime.value = prefersReduced ? 0.35 : nowSec;
-          rippleUniforms.uLightMode.value = isDark ? 0 : 1;
           rippleUniforms.uColor.value.setHex(
-            isSunshower ? 0xfbe5b6 : isDustWeather ? 0xb8a880 : 0xd0dce8
+            isSunshower ? 0xfff1c9 : isDustWeather ? 0xd6c294 : 0xe6f0fb
           );
-          rippleUniforms.uHighlightColor.value.setHex(isSunshower ? 0xfff8e1 : 0xf4f8fc);
+          rippleUniforms.uHighlightColor.value.setHex(isSunshower ? 0xfffbe8 : 0xffffff);
           rippleUniforms.uOpacity.value = isDisasterTyphoon
-            ? isDark
-              ? 0.56
-              : 0.48
+            ? 0.62
             : weatherProfile.level === 'heavy'
-              ? isDark
-                ? 0.52
-                : 0.44
-              : isDark
+              ? 0.56
+              : weatherProfile.level === 'light'
                 ? 0.42
-                : 0.36;
+                : 0.48;
         }
 
         // Soft Circular Optical Lens-Bokeh Motes (cleanly attenuated during outdoor rain/sleet to prevent glare)

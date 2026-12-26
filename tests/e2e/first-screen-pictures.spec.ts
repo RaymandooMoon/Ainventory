@@ -688,256 +688,487 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     }
   });
 
-  test('sample closet outdoor snow, rain, wind and clear on the street (at most 8 pictures)', async ({
-    page,
-  }, testInfo) => {
-    test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
-    test.setTimeout(180_000);
-    const weatherMock = await installWeatherMocks(page, 'sample', 'clear');
-    let activeStreetWeather: 'clear' | 'snow' | 'rain' | 'wind' = 'clear';
-    const windFixture = {
-      key: 'clear' as const,
-      weatherCode: 1,
-      temp: 18,
-      tempMin: 12,
-      tempMax: 21,
-      precip: 0,
-      precipProb: 0,
-      cloudCover: 35,
-      directRadiation: 380,
-      windSpeed: 36,
-      humidity: 48,
-      conditionKo: '강풍',
-      isRainy: false,
-      isRaining: false,
-      isSnowy: false,
-      isWindy: true,
-    };
+  type StreetFixtureOverride = {
+    key: 'clear' | 'rain';
+    weatherCode: number;
+    temp: number;
+    tempMin: number;
+    tempMax: number;
+    precip: number;
+    precipProb: number;
+    cloudCover: number;
+    directRadiation: number;
+    windSpeed: number;
+    humidity: number;
+    conditionKo: string;
+    isRainy: boolean;
+    isRaining: boolean;
+    isSnowy: boolean;
+    isWindy: boolean;
+  };
+
+  const STREET_WIND_FIXTURE: StreetFixtureOverride = {
+    key: 'clear',
+    weatherCode: 1,
+    temp: 18,
+    tempMin: 12,
+    tempMax: 21,
+    precip: 0,
+    precipProb: 0,
+    cloudCover: 35,
+    directRadiation: 380,
+    windSpeed: 36,
+    humidity: 48,
+    conditionKo: '강풍',
+    isRainy: false,
+    isRaining: false,
+    isSnowy: false,
+    isWindy: true,
+  };
+
+  const STREET_LIGHT_RAIN_FIXTURE: StreetFixtureOverride = {
+    key: 'rain',
+    weatherCode: 63,
+    temp: 12,
+    tempMin: 9,
+    tempMax: 15,
+    precip: 0.4,
+    precipProb: 80,
+    cloudCover: 90,
+    directRadiation: 20,
+    windSpeed: 12,
+    humidity: 86,
+    conditionKo: '약한 비',
+    isRainy: true,
+    isRaining: true,
+    isSnowy: false,
+    isWindy: false,
+  };
+
+  const STREET_HEAVY_RAIN_FIXTURE: StreetFixtureOverride = {
+    key: 'rain',
+    weatherCode: 63,
+    temp: 12,
+    tempMin: 9,
+    tempMax: 15,
+    precip: 6.0,
+    precipProb: 95,
+    cloudCover: 100,
+    directRadiation: 5,
+    windSpeed: 12,
+    humidity: 90,
+    conditionKo: '강한 비',
+    isRainy: true,
+    isRaining: true,
+    isSnowy: false,
+    isWindy: false,
+  };
+
+  async function installStreetOverrideRoutes(
+    page: import('@playwright/test').Page,
+    getOverride: () => StreetFixtureOverride | null
+  ): Promise<void> {
     await page.route('https://api.open-meteo.com/v1/forecast*', async (route) => {
-      if (activeStreetWeather !== 'wind') {
+      const ov = getOverride();
+      if (!ov) {
         await route.fallback();
         return;
       }
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify(buildOpenMeteoFixturePayload(windFixture)),
+        body: JSON.stringify(buildOpenMeteoFixturePayload(ov)),
       });
     });
     await page.route('**/api/weather/recommendations*', async (route) => {
-      if (activeStreetWeather !== 'wind') {
+      const ov = getOverride();
+      if (!ov) {
         await route.fallback();
         return;
       }
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify(buildApiRecommendationsPayload(windFixture, 'sample')),
+        body: JSON.stringify(buildApiRecommendationsPayload(ov, 'sample')),
       });
     });
+  }
 
+  async function captureFullPngOnce(
+    page: import('@playwright/test').Page,
+    label: string,
+    saveFiles = true
+  ): Promise<string> {
+    const buffer = await page.screenshot({ animations: 'disabled', fullPage: false });
+    const base64 = buffer.toString('base64');
+    if (saveFiles) {
+      ensureShotDir();
+      fs.writeFileSync(path.join(SCREENSHOT_DIR, `${label}.png`), buffer);
+      const jpgBase64 = await page.evaluate(async (pngBase64) => {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('Failed to decode screenshot for JPEG'));
+          el.src = `data:image/png;base64,${pngBase64}`;
+        });
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(window.innerWidth));
+        c.height = Math.max(1, Math.round(window.innerHeight));
+        const ctx = c.getContext('2d');
+        if (!ctx) return '';
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        const url = c.toDataURL('image/jpeg', 0.45);
+        return url.includes(',') ? url.split(',')[1] : '';
+      }, base64);
+      if (jpgBase64) {
+        fs.writeFileSync(
+          path.join(SMALL_SCREENSHOT_DIR, `${label}.jpg`),
+          Buffer.from(jpgBase64, 'base64')
+        );
+      }
+    }
+    return base64;
+  }
+
+  async function waitForStreetCanvas(
+    page: import('@playwright/test').Page,
+    weather: 'clear' | 'snow' | 'rain' | 'wind',
+    label: string
+  ): Promise<void> {
+    const stageLocator = page.locator('#studio-25d-canvas');
+    await expect(stageLocator, `[${label}] sample closet stage must be outdoor`).toHaveAttribute(
+      'data-stage-outdoor',
+      'true'
+    );
+    if (weather === 'snow' || weather === 'rain' || weather === 'wind') {
+      await expect
+        .poll(
+          async () =>
+            page.evaluate((expectedWeather) => {
+              const threeLayer = document.querySelector(
+                `[data-testid="studio-three-stage-layer"][data-stage-outdoor="true"][data-weather-mode="${expectedWeather}"] .studio-three-stage-canvas`
+              );
+              const fallback2d = document.querySelector(
+                `canvas[data-weather-foreground-canvas="true"][data-weather-mode="${expectedWeather}"]`
+              );
+              return Boolean(threeLayer || fallback2d);
+            }, weather),
+          {
+            timeout: 15_000,
+            message: `[${label}] expected mounted ${weather} weather canvas layer`,
+          }
+        )
+        .toBe(true);
+    } else {
+      await expect
+        .poll(
+          async () =>
+            page.evaluate(() =>
+              Boolean(
+                document.querySelector(
+                  '[data-testid="studio-three-stage-layer"][data-stage-outdoor="true"] .studio-three-stage-canvas'
+                )
+              )
+            ),
+          { timeout: 15_000, message: `[${label}] expected mounted clear stage canvas` }
+        )
+        .toBe(true);
+    }
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('ainvtry:before-screenshot'));
+    });
+  }
+
+  async function measureStageDiffFromClear(
+    page: import('@playwright/test').Page,
+    clearPngBase64: string,
+    weatherPngBase64: string,
+    stageBox: { x: number; y: number; width: number; height: number }
+  ): Promise<{ rawDiffShare: number; localDiffShare: number }> {
+    return page.evaluate(
+      async ({ baseA, baseB, box }) => {
+        const loadImg = (b64: string) =>
+          new Promise<HTMLImageElement>((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () => reject(new Error('Failed to decode stage screenshot'));
+            img.src = `data:image/png;base64,${b64}`;
+          });
+        const [imgA, imgB] = await Promise.all([loadImg(baseA), loadImg(baseB)]);
+        const fullW = Math.min(imgA.width, imgB.width);
+        const fullH = Math.min(imgA.height, imgB.height);
+        const sx = fullW / window.innerWidth;
+        const sy = fullH / window.innerHeight;
+        const bx = Math.max(0, Math.floor(box.x * sx));
+        const by = Math.max(0, Math.floor(box.y * sy));
+        const w = Math.max(1, Math.min(fullW - bx, Math.ceil(box.width * sx)));
+        const h = Math.max(1, Math.min(fullH - by, Math.ceil(box.height * sy)));
+        const cA = document.createElement('canvas');
+        const cB = document.createElement('canvas');
+        cA.width = cB.width = w;
+        cA.height = cB.height = h;
+        const ctxA = cA.getContext('2d');
+        const ctxB = cB.getContext('2d');
+        if (!ctxA || !ctxB) return { rawDiffShare: 0, localDiffShare: 0 };
+        ctxA.drawImage(imgA, bx, by, w, h, 0, 0, w, h);
+        ctxB.drawImage(imgB, bx, by, w, h, 0, 0, w, h);
+        const x0 = Math.floor(w * 0.02);
+        const x1 = Math.ceil(w * 0.98);
+        const y0 = Math.floor(h * 0.14);
+        const y1 = Math.ceil(h * 0.86);
+        const dA = ctxA.getImageData(0, 0, w, h).data;
+        const dB = ctxB.getImageData(0, 0, w, h).data;
+
+        const sR: number[] = [];
+        const sG: number[] = [];
+        const sB: number[] = [];
+        const stride = Math.max(1, Math.floor(((x1 - x0) * (y1 - y0)) / 4000));
+        let sampleIdx = 0;
+        let rawDiff = 0;
+        let total = 0;
+        for (let y = y0; y < y1; y += 1) {
+          for (let x = x0; x < x1; x += 1) {
+            const p = (y * w + x) * 4;
+            const dr = dB[p] - dA[p];
+            const dg = dB[p + 1] - dA[p + 1];
+            const db = dB[p + 2] - dA[p + 2];
+            if (Math.max(Math.abs(dr), Math.abs(dg), Math.abs(db)) > 14) rawDiff += 1;
+            if (sampleIdx % stride === 0) {
+              sR.push(dr);
+              sG.push(dg);
+              sB.push(db);
+            }
+            sampleIdx += 1;
+            total += 1;
+          }
+        }
+        const median = (arr: number[]) => {
+          if (!arr.length) return 0;
+          arr.sort((a, b) => a - b);
+          return arr[Math.floor(arr.length / 2)];
+        };
+        const medR = median(sR);
+        const medG = median(sG);
+        const medB = median(sB);
+        let localDiff = 0;
+        for (let y = y0; y < y1; y += 1) {
+          for (let x = x0; x < x1; x += 1) {
+            const p = (y * w + x) * 4;
+            const dr = dB[p] - dA[p] - medR;
+            const dg = dB[p + 1] - dA[p + 1] - medG;
+            const db = dB[p + 2] - dA[p + 2] - medB;
+            if (Math.max(Math.abs(dr), Math.abs(dg), Math.abs(db)) > 14) localDiff += 1;
+          }
+        }
+        return {
+          rawDiffShare: total > 0 ? rawDiff / total : 0,
+          localDiffShare: total > 0 ? localDiff / total : 0,
+        };
+      },
+      { baseA: clearPngBase64, baseB: weatherPngBase64, box: stageBox }
+    );
+  }
+
+  async function checkTabLabelContrastInRain(
+    page: import('@playwright/test').Page,
+    fullPngBase64: string,
+    label: string
+  ): Promise<void> {
+    const result = await page.evaluate(async (pngBase64) => {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Failed to decode tabbar rain screenshot'));
+        el.src = `data:image/png;base64,${pngBase64}`;
+      });
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      const ctx = c.getContext('2d');
+      if (!ctx) return { checked: 0, failures: ['no 2d canvas context'] };
+      ctx.drawImage(img, 0, 0);
+      const sx = img.width / window.innerWidth;
+      const sy = img.height / window.innerHeight;
+      const toLin = (v: number) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      const lum = (r: number, g: number, b: number) =>
+        0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+      const parseRgba = (raw: string): [number, number, number, number] | null => {
+        const m = raw.match(/rgba?\(([^)]+)\)/i);
+        if (!m) return null;
+        const parts = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+        if (parts.length < 3 || parts.slice(0, 3).some((n) => !Number.isFinite(n))) return null;
+        return [parts[0], parts[1], parts[2], parts.length >= 4 && Number.isFinite(parts[3]) ? parts[3] : 1];
+      };
+      const blend = (fg: [number, number, number, number], bg: [number, number, number]): [number, number, number] => [
+        fg[0] * fg[3] + bg[0] * (1 - fg[3]),
+        fg[1] * fg[3] + bg[1] * (1 - fg[3]),
+        fg[2] * fg[3] + bg[2] * (1 - fg[3]),
+      ];
+
+      const labels = Array.from(
+        document.querySelectorAll<HTMLElement>('#floating-glass-tabbar .ui-bottom-tab-label')
+      );
+      const failures: string[] = [];
+      for (const el of labels) {
+        const r = el.getBoundingClientRect();
+        if (r.width <= 1 || r.height <= 1) continue;
+        const px = Math.max(0, Math.floor(r.left * sx));
+        const py = Math.max(0, Math.floor(r.top * sy));
+        const pw = Math.max(1, Math.min(img.width - px, Math.ceil(r.width * sx)));
+        const ph = Math.max(1, Math.min(img.height - py, Math.ceil(r.height * sy)));
+        const data = ctx.getImageData(px, py, pw, ph).data;
+        let minL = 1;
+        let maxL = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          const l = lum(data[i], data[i + 1], data[i + 2]);
+          if (l < minL) minL = l;
+          if (l > maxL) maxL = l;
+        }
+        const pixelRatio = (maxL + 0.05) / (minL + 0.05);
+        if (pixelRatio < 4.5) {
+          failures.push(`tab "${el.textContent?.trim()}" rendered pixel contrast ${pixelRatio.toFixed(2)}:1 < 4.5:1`);
+        }
+
+        const cs = window.getComputedStyle(el);
+        const fg = parseRgba(cs.color);
+        if (fg) {
+          const layers: Array<[number, number, number, number]> = [];
+          for (let cur: HTMLElement | null = el; cur; cur = cur.parentElement) {
+            const bg = parseRgba(window.getComputedStyle(cur).backgroundColor);
+            if (bg && bg[3] > 0) {
+              layers.push(bg);
+              if (bg[3] >= 0.99) break;
+            }
+          }
+          let bgRgb: [number, number, number] =
+            document.documentElement.dataset.theme === 'dark' ? [0, 0, 0] : [255, 255, 255];
+          for (let i = layers.length - 1; i >= 0; i -= 1) bgRgb = blend(layers[i], bgRgb);
+          const fgRgb = blend(fg, bgRgb);
+          const l1 = lum(fgRgb[0], fgRgb[1], fgRgb[2]);
+          const l2 = lum(bgRgb[0], bgRgb[1], bgRgb[2]);
+          const domRatio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+          if (domRatio < 4.5) {
+            failures.push(`tab "${el.textContent?.trim()}" computed contrast ${domRatio.toFixed(2)}:1 < 4.5:1`);
+          }
+        }
+      }
+      return { checked: labels.length, failures };
+    }, fullPngBase64);
+
+    expect(result.checked, `[${label}] expected tab bar labels`).toBeGreaterThanOrEqual(3);
+    expect(result.failures, `[${label}] tab bar label contrast failed in rain:\n${result.failures.join('\n')}`).toEqual([]);
+  }
+
+  test('sample closet outdoor clear, snow, rain and wind at 393 on the street', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
+    test.setTimeout(240_000);
+    const weatherMock = await installWeatherMocks(page, 'sample', 'clear');
+    let overrideFixture: StreetFixtureOverride | null = null;
+    await installStreetOverrideRoutes(page, () => overrideFixture);
     await installSessionInitScript(page, {
       state: 'sample',
       initialLang: 'ko',
       initialTheme: 'light',
     });
 
+    const weathers: ReadonlyArray<'clear' | 'snow' | 'rain' | 'wind'> = [
+      'clear',
+      'snow',
+      'rain',
+      'wind',
+    ];
+    let clearPngBase64 = '';
+    let loaded = false;
+    for (const weather of weathers) {
+      overrideFixture = weather === 'wind' ? STREET_WIND_FIXTURE : null;
+      const baseFixture: FirstScreenWeatherKey = weather === 'wind' ? 'clear' : weather;
+      weatherMock.setFixture(baseFixture);
+      if (!loaded) {
+        await page.setViewportSize({ width: 393, height: 852 });
+        await page.goto('/outfits?try=sample', { waitUntil: 'domcontentloaded' });
+        loaded = true;
+      } else {
+        await applyReloadPrefs(page, 393, 852, 'ko', 'light');
+      }
+      await waitForFirstScreenReady(page, {
+        state: 'sample',
+        weather: baseFixture,
+        lang: 'ko',
+        theme: 'light',
+      });
+      const label = `sample-${weather}-393-ko-light`;
+      await waitForStreetCanvas(page, weather, label);
+      const stageBox = await page.locator('#studio-25d-canvas').boundingBox();
+      expect(stageBox, `[${label}] stage bounding box missing`).not.toBeNull();
+      const fullPngBase64 = await captureFullPngOnce(page, label, true);
+
+      if (weather === 'clear') {
+        clearPngBase64 = fullPngBase64;
+      } else {
+        expect(clearPngBase64.length, 'missing clear baseline screenshot').toBeGreaterThan(0);
+        const diff = await measureStageDiffFromClear(page, clearPngBase64, fullPngBase64, stageBox!);
+        const minRaw = weather === 'wind' ? 0.012 : 0.025;
+        expect(
+          diff.rawDiffShare,
+          `[${label}] weather frame raw pixel diff ${(diff.rawDiffShare * 100).toFixed(3)}% < ${(minRaw * 100).toFixed(1)}%`
+        ).toBeGreaterThanOrEqual(minRaw);
+        expect(
+          diff.localDiffShare,
+          `[${label}] weather frame local particle pixel diff ${(diff.localDiffShare * 100).toFixed(3)}% < 0.20%`
+        ).toBeGreaterThanOrEqual(0.002);
+      }
+
+      if (weather === 'rain') {
+        await checkTabLabelContrastInRain(page, fullPngBase64, label);
+      }
+
+      await runFirstScreenChecks(page, {
+        state: 'sample',
+        weather: baseFixture,
+        width: 393,
+        height: 852,
+        lang: 'ko',
+        theme: 'light',
+        label,
+      });
+    }
+  });
+
+  test('sample closet outdoor snow, rain and wind at 360 and 412 on the street', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
+    test.setTimeout(240_000);
+    const weatherMock = await installWeatherMocks(page, 'sample', 'snow');
+    let overrideFixture: StreetFixtureOverride | null = null;
+    await installStreetOverrideRoutes(page, () => overrideFixture);
+    await installSessionInitScript(page, {
+      state: 'sample',
+      initialLang: 'ko',
+      initialTheme: 'dark',
+    });
+
     const views: ReadonlyArray<{
-      weather: 'clear' | 'snow' | 'rain' | 'wind';
+      weather: 'snow' | 'rain' | 'wind';
       width: number;
       height: number;
       lang: FirstScreenLang;
       theme: FirstScreenTheme;
     }> = [
-      { weather: 'clear', width: 393, height: 852, lang: 'ko', theme: 'light' },
-      { weather: 'snow', width: 393, height: 852, lang: 'ko', theme: 'light' },
-      { weather: 'rain', width: 393, height: 852, lang: 'ko', theme: 'light' },
-      { weather: 'wind', width: 393, height: 852, lang: 'ko', theme: 'light' },
       { weather: 'snow', width: 360, height: 740, lang: 'ko', theme: 'dark' },
       { weather: 'rain', width: 412, height: 846, lang: 'en', theme: 'dark' },
       { weather: 'wind', width: 360, height: 740, lang: 'ko', theme: 'dark' },
     ];
-    expect(views.length).toBeLessThanOrEqual(8);
-
-    async function measureStageDiffFromClear(
-      clearPngBase64: string,
-      weatherPngBase64: string
-    ): Promise<{ rawDiffShare: number; localDiffShare: number }> {
-      return page.evaluate(
-        async ({ baseA, baseB }) => {
-          const loadImg = (b64: string) =>
-            new Promise<HTMLImageElement>((resolve, reject) => {
-              const img = new Image();
-              img.onload = () => resolve(img);
-              img.onerror = () => reject(new Error('Failed to decode stage screenshot'));
-              img.src = `data:image/png;base64,${b64}`;
-            });
-          const [imgA, imgB] = await Promise.all([loadImg(baseA), loadImg(baseB)]);
-          const w = Math.min(imgA.width, imgB.width);
-          const h = Math.min(imgA.height, imgB.height);
-          const cA = document.createElement('canvas');
-          const cB = document.createElement('canvas');
-          cA.width = cB.width = w;
-          cA.height = cB.height = h;
-          const ctxA = cA.getContext('2d');
-          const ctxB = cB.getContext('2d');
-          if (!ctxA || !ctxB) return { rawDiffShare: 0, localDiffShare: 0 };
-          ctxA.drawImage(imgA, 0, 0);
-          ctxB.drawImage(imgB, 0, 0);
-          const x0 = Math.floor(w * 0.02);
-          const x1 = Math.ceil(w * 0.98);
-          const y0 = Math.floor(h * 0.14);
-          const y1 = Math.ceil(h * 0.86);
-          const dA = ctxA.getImageData(0, 0, w, h).data;
-          const dB = ctxB.getImageData(0, 0, w, h).data;
-
-          // Sample global RGB shift so a flat lighting tint alone cannot fake visible weather particles.
-          const sR: number[] = [];
-          const sG: number[] = [];
-          const sB: number[] = [];
-          const stride = Math.max(1, Math.floor(((x1 - x0) * (y1 - y0)) / 4000));
-          let sampleIdx = 0;
-          let rawDiff = 0;
-          let total = 0;
-          for (let y = y0; y < y1; y += 1) {
-            for (let x = x0; x < x1; x += 1) {
-              const p = (y * w + x) * 4;
-              const dr = dB[p] - dA[p];
-              const dg = dB[p + 1] - dA[p + 1];
-              const db = dB[p + 2] - dA[p + 2];
-              if (Math.max(Math.abs(dr), Math.abs(dg), Math.abs(db)) > 14) rawDiff += 1;
-              if (sampleIdx % stride === 0) {
-                sR.push(dr);
-                sG.push(dg);
-                sB.push(db);
-              }
-              sampleIdx += 1;
-              total += 1;
-            }
-          }
-          const median = (arr: number[]) => {
-            if (!arr.length) return 0;
-            arr.sort((a, b) => a - b);
-            return arr[Math.floor(arr.length / 2)];
-          };
-          const medR = median(sR);
-          const medG = median(sG);
-          const medB = median(sB);
-          let localDiff = 0;
-          for (let y = y0; y < y1; y += 1) {
-            for (let x = x0; x < x1; x += 1) {
-              const p = (y * w + x) * 4;
-              const dr = dB[p] - dA[p] - medR;
-              const dg = dB[p + 1] - dA[p + 1] - medG;
-              const db = dB[p + 2] - dA[p + 2] - medB;
-              if (Math.max(Math.abs(dr), Math.abs(dg), Math.abs(db)) > 14) localDiff += 1;
-            }
-          }
-          return {
-            rawDiffShare: total > 0 ? rawDiff / total : 0,
-            localDiffShare: total > 0 ? localDiff / total : 0,
-          };
-        },
-        { baseA: clearPngBase64, baseB: weatherPngBase64 }
-      );
-    }
-
-    async function checkTabLabelContrastInRain(label: string): Promise<void> {
-      const fullPng = (await page.screenshot({ animations: 'disabled', fullPage: false })).toString('base64');
-      const result = await page.evaluate(async (pngBase64) => {
-        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-          const el = new Image();
-          el.onload = () => resolve(el);
-          el.onerror = () => reject(new Error('Failed to decode tabbar rain screenshot'));
-          el.src = `data:image/png;base64,${pngBase64}`;
-        });
-        const c = document.createElement('canvas');
-        c.width = img.width;
-        c.height = img.height;
-        const ctx = c.getContext('2d');
-        if (!ctx) return { checked: 0, failures: ['no 2d canvas context'] };
-        ctx.drawImage(img, 0, 0);
-        const sx = img.width / window.innerWidth;
-        const sy = img.height / window.innerHeight;
-        const toLin = (v: number) => {
-          const s = v / 255;
-          return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-        };
-        const lum = (r: number, g: number, b: number) =>
-          0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
-        const parseRgba = (raw: string): [number, number, number, number] | null => {
-          const m = raw.match(/rgba?\(([^)]+)\)/i);
-          if (!m) return null;
-          const parts = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
-          if (parts.length < 3 || parts.slice(0, 3).some((n) => !Number.isFinite(n))) return null;
-          return [parts[0], parts[1], parts[2], parts.length >= 4 && Number.isFinite(parts[3]) ? parts[3] : 1];
-        };
-        const blend = (fg: [number, number, number, number], bg: [number, number, number]): [number, number, number] => [
-          fg[0] * fg[3] + bg[0] * (1 - fg[3]),
-          fg[1] * fg[3] + bg[1] * (1 - fg[3]),
-          fg[2] * fg[3] + bg[2] * (1 - fg[3]),
-        ];
-
-        const labels = Array.from(
-          document.querySelectorAll<HTMLElement>('#floating-glass-tabbar .ui-bottom-tab-label')
-        );
-        const failures: string[] = [];
-        for (const el of labels) {
-          const r = el.getBoundingClientRect();
-          if (r.width <= 1 || r.height <= 1) continue;
-          const px = Math.max(0, Math.floor(r.left * sx));
-          const py = Math.max(0, Math.floor(r.top * sy));
-          const pw = Math.max(1, Math.min(img.width - px, Math.ceil(r.width * sx)));
-          const ph = Math.max(1, Math.min(img.height - py, Math.ceil(r.height * sy)));
-          const data = ctx.getImageData(px, py, pw, ph).data;
-          let minL = 1;
-          let maxL = 0;
-          for (let i = 0; i < data.length; i += 4) {
-            const l = lum(data[i], data[i + 1], data[i + 2]);
-            if (l < minL) minL = l;
-            if (l > maxL) maxL = l;
-          }
-          const pixelRatio = (maxL + 0.05) / (minL + 0.05);
-          if (pixelRatio < 4.5) {
-            failures.push(`tab "${el.textContent?.trim()}" rendered pixel contrast ${pixelRatio.toFixed(2)}:1 < 4.5:1`);
-          }
-
-          const cs = window.getComputedStyle(el);
-          const fg = parseRgba(cs.color);
-          if (fg) {
-            const layers: Array<[number, number, number, number]> = [];
-            for (let cur: HTMLElement | null = el; cur; cur = cur.parentElement) {
-              const bg = parseRgba(window.getComputedStyle(cur).backgroundColor);
-              if (bg && bg[3] > 0) {
-                layers.push(bg);
-                if (bg[3] >= 0.99) break;
-              }
-            }
-            let bgRgb: [number, number, number] =
-              document.documentElement.dataset.theme === 'dark' ? [0, 0, 0] : [255, 255, 255];
-            for (let i = layers.length - 1; i >= 0; i -= 1) bgRgb = blend(layers[i], bgRgb);
-            const fgRgb = blend(fg, bgRgb);
-            const l1 = lum(fgRgb[0], fgRgb[1], fgRgb[2]);
-            const l2 = lum(bgRgb[0], bgRgb[1], bgRgb[2]);
-            const domRatio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-            if (domRatio < 4.5) {
-              failures.push(`tab "${el.textContent?.trim()}" computed contrast ${domRatio.toFixed(2)}:1 < 4.5:1`);
-            }
-          }
-        }
-        return { checked: labels.length, failures };
-      }, fullPng);
-
-      expect(result.checked, `[${label}] expected tab bar labels`).toBeGreaterThanOrEqual(3);
-      expect(result.failures, `[${label}] tab bar label contrast failed in rain:\n${result.failures.join('\n')}`).toEqual([]);
-    }
-
-    let clearBaseline393Base64 = '';
     let loaded = false;
     for (const vp of views) {
-      const { weather } = vp;
-      activeStreetWeather = weather;
-      weatherMock.setFixture(weather === 'wind' ? 'clear' : weather);
+      overrideFixture = vp.weather === 'wind' ? STREET_WIND_FIXTURE : null;
+      const baseFixture: FirstScreenWeatherKey = vp.weather === 'wind' ? 'clear' : vp.weather;
+      weatherMock.setFixture(baseFixture);
       if (!loaded) {
         await page.setViewportSize({ width: vp.width, height: vp.height });
         await page.goto('/outfits?try=sample', { waitUntil: 'domcontentloaded' });
@@ -947,80 +1178,17 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
       }
       await waitForFirstScreenReady(page, {
         state: 'sample',
-        weather: weather === 'wind' ? 'clear' : weather,
+        weather: baseFixture,
         lang: vp.lang,
         theme: vp.theme,
       });
-      const label = `sample-${weather}-${vp.width}-${vp.lang}-${vp.theme}`;
-      const stageLocator = page.locator('#studio-25d-canvas');
-      await expect(stageLocator, `[${label}] sample closet stage must be outdoor`).toHaveAttribute(
-        'data-stage-outdoor',
-        'true'
-      );
-      if (weather === 'snow' || weather === 'rain' || weather === 'wind') {
-        await expect
-          .poll(
-            async () =>
-              page.evaluate((expectedWeather) => {
-                const threeLayer = document.querySelector(
-                  `[data-testid="studio-three-stage-layer"][data-stage-outdoor="true"][data-weather-mode="${expectedWeather}"] .studio-three-stage-canvas`
-                );
-                const fallback2d = document.querySelector(
-                  `canvas[data-weather-foreground-canvas="true"][data-weather-mode="${expectedWeather}"]`
-                );
-                return Boolean(threeLayer || fallback2d);
-              }, weather),
-            {
-              timeout: 15_000,
-              message: `[${label}] expected mounted ${weather} weather canvas layer`,
-            }
-          )
-          .toBe(true);
-      } else {
-        await expect
-          .poll(
-            async () =>
-              page.evaluate(() =>
-                Boolean(
-                  document.querySelector(
-                    '[data-testid="studio-three-stage-layer"][data-stage-outdoor="true"] .studio-three-stage-canvas'
-                  )
-                )
-              ),
-            { timeout: 15_000, message: `[${label}] expected mounted clear stage canvas` }
-          )
-          .toBe(true);
-      }
-      await page.evaluate(() => {
-        window.dispatchEvent(new Event('ainvtry:before-screenshot'));
-      });
+      const label = `sample-${vp.weather}-${vp.width}-${vp.lang}-${vp.theme}`;
+      await waitForStreetCanvas(page, vp.weather, label);
+      const fullPngBase64 = await captureFullPngOnce(page, label, true);
 
-      if (vp.width === 393 && vp.lang === 'ko' && vp.theme === 'light') {
-        const stageBox = await stageLocator.boundingBox();
-        expect(stageBox, `[${label}] stage bounding box missing`).not.toBeNull();
-        const stagePng = (
-          await page.screenshot({ clip: stageBox!, animations: 'disabled', fullPage: false })
-        ).toString('base64');
-        if (weather === 'clear') {
-          clearBaseline393Base64 = stagePng;
-        } else {
-          expect(clearBaseline393Base64.length, 'missing clear baseline screenshot').toBeGreaterThan(0);
-          const diff = await measureStageDiffFromClear(clearBaseline393Base64, stagePng);
-          expect(
-            diff.rawDiffShare,
-            `[${label}] weather frame raw pixel diff ${(diff.rawDiffShare * 100).toFixed(3)}% < 0.40%`
-          ).toBeGreaterThanOrEqual(0.004);
-          expect(
-            diff.localDiffShare,
-            `[${label}] weather frame local particle pixel diff ${(diff.localDiffShare * 100).toFixed(3)}% < 0.20%`
-          ).toBeGreaterThanOrEqual(0.002);
-        }
+      if (vp.weather === 'rain') {
+        await checkTabLabelContrastInRain(page, fullPngBase64, label);
       }
-
-      if (weather === 'rain') {
-        await checkTabLabelContrastInRain(label);
-      }
-
       if (vp.width === 360 && vp.lang === 'ko') {
         const singleLine = await page.evaluate(() => {
           const msg = document.querySelector<HTMLElement>('[data-testid="first-guide-message"]');
@@ -1032,42 +1200,81 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
         expect(singleLine, `[${label}] first-guide-message must fit on one line at 360`).toBe(true);
       }
 
-      if (weather === 'wind') {
-        ensureShotDir();
-        await page.screenshot({
-          path: path.join(SCREENSHOT_DIR, `${label}.png`),
-          animations: 'disabled',
-          fullPage: false,
-        });
-        await page.screenshot({
-          path: path.join(SMALL_SCREENSHOT_DIR, `${label}.jpg`),
-          type: 'jpeg',
-          quality: 45,
-          scale: 'css',
-          animations: 'disabled',
-          fullPage: false,
-        });
-        await runFirstScreenChecks(page, {
-          state: 'sample',
-          weather: 'clear',
-          width: vp.width,
-          height: vp.height,
-          lang: vp.lang,
-          theme: vp.theme,
-          label,
-        });
-      } else {
-        await captureAndVerify(page, {
-          state: 'sample',
-          weather,
-          width: vp.width,
-          height: vp.height,
-          lang: vp.lang,
-          theme: vp.theme,
-          capture: true,
-        });
-      }
+      await runFirstScreenChecks(page, {
+        state: 'sample',
+        weather: baseFixture,
+        width: vp.width,
+        height: vp.height,
+        lang: vp.lang,
+        theme: vp.theme,
+        label,
+      });
     }
+  });
+
+  test('sample closet outdoor heavy rain differs more from clear than light rain at 393', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
+    test.setTimeout(240_000);
+    const weatherMock = await installWeatherMocks(page, 'sample', 'clear');
+    let overrideFixture: StreetFixtureOverride | null = null;
+    await installStreetOverrideRoutes(page, () => overrideFixture);
+    await installSessionInitScript(page, {
+      state: 'sample',
+      initialLang: 'ko',
+      initialTheme: 'light',
+    });
+
+    const stage = page.locator('#studio-25d-canvas');
+    await page.setViewportSize({ width: 393, height: 852 });
+    await page.goto('/outfits?try=sample', { waitUntil: 'domcontentloaded' });
+    await waitForFirstScreenReady(page, {
+      state: 'sample',
+      weather: 'clear',
+      lang: 'ko',
+      theme: 'light',
+    });
+    await waitForStreetCanvas(page, 'clear', 'sample-rain-compare-clear-393');
+    const stageBox = await stage.boundingBox();
+    expect(stageBox, 'clear stage bounding box missing').not.toBeNull();
+    const clearPngBase64 = await captureFullPngOnce(page, 'sample-rain-compare-clear-393', false);
+
+    const diffs: Record<'light' | 'heavy', number> = { light: 0, heavy: 0 };
+    for (const [level, fixture] of [
+      ['light', STREET_LIGHT_RAIN_FIXTURE],
+      ['heavy', STREET_HEAVY_RAIN_FIXTURE],
+    ] as const) {
+      overrideFixture = fixture;
+      weatherMock.setFixture('rain');
+      await applyReloadPrefs(page, 393, 852, 'ko', 'light');
+      await waitForFirstScreenReady(page, {
+        state: 'sample',
+        weather: 'rain',
+        lang: 'ko',
+        theme: 'light',
+      });
+      const label = `sample-rain-${level}-393-ko-light`;
+      await waitForStreetCanvas(page, 'rain', label);
+      const pngBase64 = await captureFullPngOnce(page, label, true);
+      const diff = await measureStageDiffFromClear(page, clearPngBase64, pngBase64, stageBox!);
+      diffs[level] = diff.rawDiffShare;
+      await runFirstScreenChecks(page, {
+        state: 'sample',
+        weather: 'rain',
+        width: 393,
+        height: 852,
+        lang: 'ko',
+        theme: 'light',
+        label,
+      });
+    }
+
+    expect(diffs.light, 'light rain diff must be > 0').toBeGreaterThan(0);
+    expect(
+      diffs.heavy,
+      `heavy rain diff ${(diffs.heavy * 100).toFixed(3)}% must exceed light rain diff ${(diffs.light * 100).toFixed(3)}%`
+    ).toBeGreaterThan(diffs.light);
   });
 
   test('closet and add-clothes sheet control contrast at 393 (ko light & en dark)', async ({ page }, testInfo) => {

@@ -6,7 +6,9 @@ import {
   type OverlayWeatherMode,
 } from '../utils/weatherCanvasPolicy.ts';
 import {
-  STAGE_FIGURE_WEATHER_OPACITY,
+  STAGE_CLOTHES_WEATHER_OPACITY,
+  STAGE_DEPTH_OPACITY,
+  STAGE_FACE_WEATHER_OPACITY,
   computeStageFigureZones,
   resolveStageWeatherProfile,
   resolveWeatherDeviceTier,
@@ -117,6 +119,8 @@ interface AmbientMote {
   radius: number;
   alpha: number;
   phase: number;
+  angle?: number;
+  spin?: number;
 }
 
 const RIPPLE_MIN_Y_RATIO = 0.85;
@@ -282,7 +286,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
         rx: minRx + (maxRx - minRx) * eased,
         minRx,
         maxRx,
-        alpha: isDark ? 0.64 : 0.68,
+        alpha: 0.68,
         life: clampedProg * maxLife,
         maxLife,
       };
@@ -291,7 +295,6 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
     if (isRainLike || activeWeather === 'sleet') {
       const total = Math.max(24, weatherProfile.count);
       const rainCount = activeWeather === 'sleet' ? Math.round(total * 0.56) : total;
-      const baseLen = weatherProfile.size;
       const speedMul = weatherProfile.speed;
       for (let i = 0; i < rainCount; i += 1) {
         const tierSlot = i % 10;
@@ -299,20 +302,27 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
         const vy =
           (depthIdx === 2 ? 15.5 : depthIdx === 1 ? 12.6 : 10.2) * speedMul +
           Math.random() * 2.4;
-        const len = Math.min(
-          28,
-          Math.max(14, baseLen * (depthIdx === 2 ? 1.04 : depthIdx === 1 ? 0.9 : 0.76))
-        );
+        const tierLen =
+          depthIdx === 2
+            ? weatherProfile.sizeNear
+            : depthIdx === 1
+              ? weatherProfile.sizeMid
+              : weatherProfile.sizeFar;
+        const len = Math.max(11, tierLen * (0.94 + Math.random() * 0.12));
+        const depthAlpha =
+          depthIdx === 2
+            ? STAGE_DEPTH_OPACITY.near
+            : depthIdx === 1
+              ? STAGE_DEPTH_OPACITY.mid
+              : STAGE_DEPTH_OPACITY.far;
         rainDrops.push({
-          x: Math.random() * (width * 1.24) - width * 0.08,
+          x: Math.random() * (width * 1.12) - width * 0.06,
           y: Math.random() * height,
           vx: -vy * windLeanRatio,
           vy,
           len,
-          thickness: depthIdx === 2 ? 1.6 : depthIdx === 1 ? 1.25 : 0.95,
-          alpha:
-            weatherProfile.opacity *
-            (depthIdx === 2 ? 0.96 : depthIdx === 1 ? 0.8 : 0.56),
+          thickness: depthIdx === 2 ? 2.4 : depthIdx === 1 ? 1.9 : 1.4,
+          alpha: weatherProfile.opacity * depthAlpha,
           collidesUmbrella: i % 10 < 6,
           floorDepthNorm: Math.random(),
         });
@@ -320,15 +330,16 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
 
       if (activeWeather === 'sleet') {
         const flakeCount = total - rainCount;
-        const nearDiam = 6.2;
         for (let i = 0; i < flakeCount; i += 1) {
           const depthLayer: 0 | 1 | 2 = i % 5 === 0 ? 0 : i % 5 < 3 ? 1 : 2;
           const radius =
+            depthLayer === 0 ? 3.5 : depthLayer === 1 ? 2.4 : 1.4;
+          const depthAlpha =
             depthLayer === 0
-              ? nearDiam * 0.48
+              ? STAGE_DEPTH_OPACITY.near
               : depthLayer === 1
-                ? nearDiam * 0.34
-                : nearDiam * 0.22;
+                ? STAGE_DEPTH_OPACITY.mid
+                : STAGE_DEPTH_OPACITY.far;
           snowflakes.push({
             x: Math.random() * width,
             y: Math.random() * height,
@@ -338,9 +349,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
             swayAmp: depthLayer === 0 ? 0.75 : depthLayer === 1 ? 0.5 : 0.32,
             swayFreq: 0.9 + Math.random() * 0.8,
             phase: Math.random() * Math.PI * 2,
-            alpha:
-              weatherProfile.opacity *
-              (depthLayer === 0 ? 0.9 : depthLayer === 1 ? 0.72 : 0.5),
+            alpha: weatherProfile.opacity * depthAlpha,
           });
         }
       }
@@ -376,17 +385,23 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
       }
     } else if (activeWeather === 'snow') {
       const total = Math.max(24, weatherProfile.count);
-      const nearRadius = Math.min(4.0, Math.max(2.5, weatherProfile.size * 0.5));
       const speedMul = weatherProfile.speed;
       for (let i = 0; i < total; i += 1) {
         const slot = i % 10;
         const depthLayer: 0 | 1 | 2 = slot < 2 ? 0 : slot < 6 ? 1 : 2;
-        const radius =
+        const diam =
           depthLayer === 0
-            ? nearRadius * (0.88 + Math.random() * 0.16)
+            ? weatherProfile.sizeNear
             : depthLayer === 1
-              ? nearRadius * (0.56 + Math.random() * 0.14)
-              : nearRadius * (0.32 + Math.random() * 0.1);
+              ? weatherProfile.sizeMid
+              : weatherProfile.sizeFar;
+        const radius = Math.min(5.5, Math.max(1.2, diam * 0.5 * (0.94 + Math.random() * 0.12)));
+        const depthAlpha =
+          depthLayer === 0
+            ? STAGE_DEPTH_OPACITY.near
+            : depthLayer === 1
+              ? STAGE_DEPTH_OPACITY.mid
+              : STAGE_DEPTH_OPACITY.far;
         snowflakes.push({
           x: Math.random() * width,
           y: Math.random() * height,
@@ -398,35 +413,57 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           swayAmp: depthLayer === 0 ? 0.8 : depthLayer === 1 ? 0.55 : 0.34,
           swayFreq: 0.72 + Math.random() * 0.65,
           phase: Math.random() * Math.PI * 2,
-          alpha:
-            weatherProfile.opacity *
-            (depthLayer === 0 ? 0.96 : depthLayer === 1 ? 0.8 : 0.56),
+          alpha: weatherProfile.opacity * depthAlpha,
         });
       }
     } else if (activeWeather === 'wind') {
-      const wispCount = Math.max(10, Math.min(28, Math.round(weatherProfile.count * 0.55)));
+      const targetWindCount =
+        weatherProfile.level === 'heavy' ? 16 : weatherProfile.level === 'medium' ? 10 : 6;
+      const wispCount = Math.max(targetWindCount, Math.floor(weatherProfile.count * 0.5));
       const speedMul = weatherProfile.speed;
       for (let i = 0; i < wispCount; i += 1) {
+        const tierSlot = i % 10;
+        const tierLen =
+          tierSlot < 4
+            ? weatherProfile.sizeFar
+            : tierSlot < 8
+              ? weatherProfile.sizeMid
+              : weatherProfile.sizeNear;
+        const depthAlpha =
+          tierSlot < 4
+            ? STAGE_DEPTH_OPACITY.far
+            : tierSlot < 8
+              ? STAGE_DEPTH_OPACITY.mid
+              : STAGE_DEPTH_OPACITY.near;
         windRibbons.push({
           x: Math.random() * width,
           y: height * (0.08 + ((i + 0.5) / wispCount) * 0.84),
-          vx: (6.4 + Math.random() * 4.2) * speedMul,
-          len: weatherProfile.size * (0.76 + Math.random() * 0.44),
+          vx: (5.8 + Math.random() * 3.8) * speedMul,
+          len: tierLen * (0.94 + Math.random() * 0.14),
           curveAmp: (Math.random() > 0.5 ? 1 : -1) * (10 + Math.random() * 14),
-          thickness: 1.5 + Math.random() * 1.1,
-          alpha: Math.min(0.68, weatherProfile.opacity * (0.72 + Math.random() * 0.32)),
+          thickness: tierSlot < 4 ? 1.5 : tierSlot < 8 ? 2.0 : 2.5,
+          alpha: weatherProfile.opacity * depthAlpha,
           phase: Math.random() * Math.PI * 2,
         });
       }
-      for (let i = 0; i < 20; i += 1) {
+      for (let i = 0; i < targetWindCount; i += 1) {
+        const tierSlot = i % 10;
+        const depthAlpha =
+          tierSlot < 4
+            ? STAGE_DEPTH_OPACITY.far
+            : tierSlot < 8
+              ? STAGE_DEPTH_OPACITY.mid
+              : STAGE_DEPTH_OPACITY.near;
         motes.push({
           x: Math.random() * width,
-          y: Math.random() * height,
-          vx: (5.2 + Math.random() * 3.8) * speedMul,
+          y: height * (0.08 + Math.random() * 0.84),
+          vx: (5.0 + Math.random() * 3.6) * speedMul,
           vy: (Math.random() - 0.5) * 1.1,
-          radius: 1.4 + Math.random() * 1.6,
-          alpha: Math.min(0.62, weatherProfile.opacity * 0.78),
+          radius: tierSlot < 4 ? 1.5 : tierSlot < 8 ? 2.0 : 2.5,
+          alpha: weatherProfile.opacity * depthAlpha,
           phase: Math.random() * Math.PI * 2,
+          angle: Math.random() * Math.PI * 2,
+          spin: (Math.random() > 0.5 ? 1 : -1) * (0.08 + Math.random() * 0.1),
         });
       }
     } else if (weather === 'cloudy') {
@@ -616,19 +653,15 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           const clampedY = Math.min(maxRippleY, Math.max(minRippleY, rp.y));
           const ry = Math.max(0.65, rp.rx / RIPPLE_ASPECT_RATIO);
 
-          // Primary outer harmonic ring: subtle wet-stone refraction trough + crisp specular crest
-          ctx.strokeStyle = isDark
-            ? `rgba(2, 6, 23, ${ringAlpha * 0.56})`
-            : `rgba(30, 41, 59, ${ringAlpha * 0.36})`;
-          ctx.lineWidth = 1.55;
+          // Primary outer harmonic ring: thin dark rim (~25%) + always-light crest (#e6f0fb / white)
+          ctx.strokeStyle = `rgba(28, 38, 54, ${(ringAlpha * 0.25).toFixed(3)})`;
+          ctx.lineWidth = 2.6;
           ctx.beginPath();
-          ctx.ellipse(rp.x, clampedY + 0.5, rp.rx, ry, 0, 0, Math.PI * 2);
+          ctx.ellipse(rp.x, clampedY, rp.rx, ry, 0, 0, Math.PI * 2);
           ctx.stroke();
 
-          ctx.strokeStyle = isDark
-            ? `rgba(224, 242, 254, ${ringAlpha * 0.92})`
-            : `rgba(255, 255, 255, ${Math.min(0.96, ringAlpha * 1.12)})`;
-          ctx.lineWidth = 1.12;
+          ctx.strokeStyle = `rgba(230, 240, 251, ${Math.min(0.96, ringAlpha * 1.05).toFixed(3)})`;
+          ctx.lineWidth = 1.2;
           ctx.beginPath();
           ctx.ellipse(rp.x, clampedY, rp.rx, ry, 0, 0, Math.PI * 2);
           ctx.stroke();
@@ -637,17 +670,13 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           const midRx = rp.rx * 0.62;
           if (midRx > 1.8) {
             const midRy = Math.max(0.45, midRx / RIPPLE_ASPECT_RATIO);
-            if (!isDark) {
-              ctx.strokeStyle = `rgba(45, 58, 76, ${ringAlpha * 0.22})`;
-              ctx.lineWidth = 1.1;
-              ctx.beginPath();
-              ctx.ellipse(rp.x, clampedY + 0.35, midRx, midRy, 0, 0, Math.PI * 2);
-              ctx.stroke();
-            }
-            ctx.strokeStyle = isDark
-              ? `rgba(186, 230, 253, ${ringAlpha * 0.66})`
-              : `rgba(248, 250, 252, ${ringAlpha * 0.84})`;
-            ctx.lineWidth = 0.88;
+            ctx.strokeStyle = `rgba(28, 38, 54, ${(ringAlpha * 0.18).toFixed(3)})`;
+            ctx.lineWidth = 1.9;
+            ctx.beginPath();
+            ctx.ellipse(rp.x, clampedY, midRx, midRy, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.strokeStyle = `rgba(255, 255, 255, ${(ringAlpha * 0.78).toFixed(3)})`;
+            ctx.lineWidth = 0.92;
             ctx.beginPath();
             ctx.ellipse(rp.x, clampedY, midRx, midRy, 0, 0, Math.PI * 2);
             ctx.stroke();
@@ -657,17 +686,15 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           if (rp.rx > 9) {
             const innerRx = rp.rx * 0.3;
             const innerRy = Math.max(0.35, innerRx / RIPPLE_ASPECT_RATIO);
-            ctx.strokeStyle = isDark
-              ? `rgba(224, 242, 254, ${ringAlpha * 0.44})`
-              : `rgba(255, 255, 255, ${ringAlpha * 0.62})`;
-            ctx.lineWidth = 0.7;
+            ctx.strokeStyle = `rgba(255, 255, 255, ${(ringAlpha * 0.56).toFixed(3)})`;
+            ctx.lineWidth = 0.75;
             ctx.beginPath();
             ctx.ellipse(rp.x, clampedY, innerRx, innerRy, 0, 0, Math.PI * 2);
             ctx.stroke();
           }
         }
 
-        // 2) Update & draw natural diagonal semi-transparent rain streaks (0.85px ~ 1.35px)
+        // 2) Update & draw always-light diagonal rain streaks with thin darker rim (1.4px..2.4px)
         ctx.lineCap = 'round';
         for (let i = 0; i < rainDrops.length; i += 1) {
           const drop = rainDrops[i];
@@ -688,13 +715,13 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
                     vx: (Math.random() - 0.5) * 3.2 + nx * 1.8,
                     vy: -(1.6 + Math.random() * 2.2),
                     radius: 0.95 + Math.random() * 0.95,
-                    alpha: isDark ? 0.82 : 0.78,
+                    alpha: 0.84,
                     life: 0,
                     maxLife: 0.26 + Math.random() * 0.16,
                   });
                 }
               }
-              drop.x = Math.random() * (width * 1.24) - width * 0.06;
+              drop.x = Math.random() * (width * 1.12) - width * 0.06;
               drop.y = -20 - Math.random() * 60;
               drop.floorDepthNorm = Math.random();
               continue;
@@ -718,13 +745,13 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
                   vx: (Math.random() - 0.5) * 1.5,
                   vy: -(1.05 + Math.random() * 1.25),
                   radius: 0.85 + Math.random() * 0.65,
-                  alpha: isDark ? 0.72 : 0.76,
+                  alpha: 0.78,
                   life: 0,
                   maxLife: 0.2 + Math.random() * 0.1,
                 });
               }
             }
-            drop.x = Math.random() * (width * 1.24) - width * 0.06;
+            drop.x = Math.random() * (width * 1.12) - width * 0.06;
             drop.y = -20 - Math.random() * 70;
             drop.floorDepthNorm = Math.random();
             continue;
@@ -737,20 +764,23 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           const dx = (drop.vx / drop.vy) * drop.len;
           const tailX = drop.x - dx;
           const tailY = drop.y - drop.len;
-          const midX = tailX + dx * 0.54;
-          const midY = tailY + drop.len * 0.54;
+          const midX = tailX + dx * 0.5;
+          const midY = tailY + drop.len * 0.5;
+          ctx.lineWidth = drop.thickness + 1.8;
+          ctx.strokeStyle = `rgba(28, 38, 54, ${(drop.alpha * 0.25).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.moveTo(tailX, tailY);
+          ctx.lineTo(drop.x, drop.y);
+          ctx.stroke();
+
           ctx.lineWidth = drop.thickness;
-          ctx.strokeStyle = isDark
-            ? `rgba(186, 222, 255, ${(drop.alpha * 0.42).toFixed(3)})`
-            : `rgba(60, 82, 110, ${(drop.alpha * 0.48).toFixed(3)})`;
+          ctx.strokeStyle = `rgba(230, 240, 251, ${(drop.alpha * 0.62).toFixed(3)})`;
           ctx.beginPath();
           ctx.moveTo(tailX, tailY);
           ctx.lineTo(midX, midY);
           ctx.stroke();
 
-          ctx.strokeStyle = isDark
-            ? `rgba(232, 244, 255, ${Math.min(0.92, drop.alpha).toFixed(3)})`
-            : `rgba(71, 96, 126, ${Math.min(0.86, drop.alpha * 0.92).toFixed(3)})`;
+          ctx.strokeStyle = `rgba(230, 240, 251, ${Math.min(0.96, drop.alpha).toFixed(3)})`;
           ctx.beginPath();
           ctx.moveTo(midX, midY);
           ctx.lineTo(drop.x, drop.y);
@@ -769,9 +799,12 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
             if (fl.y > height + 12) fl.y = -10;
             if (fl.x > width + 10) fl.x = -10;
             if (fl.x < -10) fl.x = width + 10;
-            ctx.fillStyle = isDark
-              ? `rgba(248, 250, 252, ${fl.alpha})`
-              : `rgba(255, 255, 255, ${Math.min(0.95, fl.alpha)})`;
+            ctx.strokeStyle = `rgba(28, 38, 54, ${(fl.alpha * 0.25).toFixed(3)})`;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.arc(fl.x, fl.y, fl.radius + 0.5, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(0.96, fl.alpha).toFixed(3)})`;
             ctx.beginPath();
             ctx.arc(fl.x, fl.y, fl.radius, 0, Math.PI * 2);
             ctx.fill();
@@ -790,9 +823,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           sp.x += sp.vx * frameScale;
           sp.y += sp.vy * frameScale;
           const fade = 1 - sp.life / sp.maxLife;
-          ctx.fillStyle = isDark
-            ? `rgba(224, 242, 254, ${sp.alpha * fade})`
-            : `rgba(248, 250, 252, ${sp.alpha * fade})`;
+          ctx.fillStyle = `rgba(230, 240, 251, ${(sp.alpha * fade).toFixed(3)})`;
           ctx.beginPath();
           ctx.arc(sp.x, sp.y, sp.radius, 0, Math.PI * 2);
           ctx.fill();
@@ -923,10 +954,6 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
         ctx.restore();
       } else if (weather === 'snow') {
         ctx.save();
-        if (!isDark) {
-          ctx.shadowColor = 'rgba(30, 58, 95, 0.34)';
-          ctx.shadowBlur = 3.5;
-        }
         for (let i = 0; i < snowflakes.length; i += 1) {
           const fl = snowflakes[i];
           fl.y += fl.vy * frameScale;
@@ -941,36 +968,21 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           if (fl.x > width + 10) fl.x = -10;
           if (fl.x < -10) fl.x = width + 10;
 
-          if (fl.depthLayer === 0) {
-            // Soft foreground round snowflake with delicate edge contrast on light backdrops
-            const g = ctx.createRadialGradient(fl.x, fl.y, 0.5, fl.x, fl.y, fl.radius);
-            g.addColorStop(0, `rgba(255, 255, 255, ${fl.alpha})`);
-            g.addColorStop(
-              0.68,
-              isDark
-                ? `rgba(224, 242, 254, ${fl.alpha * 0.58})`
-                : `rgba(148, 163, 184, ${fl.alpha * 0.66})`
-            );
-            g.addColorStop(1, 'rgba(255, 255, 255, 0)');
-            ctx.fillStyle = g;
-            ctx.beginPath();
-            ctx.arc(fl.x, fl.y, fl.radius, 0, Math.PI * 2);
-            ctx.fill();
-          } else {
-            const g = ctx.createRadialGradient(fl.x, fl.y, 0.2, fl.x, fl.y, fl.radius);
-            g.addColorStop(0, `rgba(255, 255, 255, ${fl.alpha})`);
-            g.addColorStop(
-              0.72,
-              isDark
-                ? `rgba(226, 232, 240, ${fl.alpha * 0.55})`
-                : `rgba(148, 163, 184, ${fl.alpha * 0.58})`
-            );
-            g.addColorStop(1, 'rgba(255, 255, 255, 0)');
-            ctx.fillStyle = g;
-            ctx.beginPath();
-            ctx.arc(fl.x, fl.y, fl.radius, 0, Math.PI * 2);
-            ctx.fill();
-          }
+          // Thin dark rim (~25%) so white flakes stay readable on bright backdrops too.
+          ctx.strokeStyle = `rgba(28, 38, 54, ${(fl.alpha * 0.25).toFixed(3)})`;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(fl.x, fl.y, fl.radius + 0.5, 0, Math.PI * 2);
+          ctx.stroke();
+
+          const g = ctx.createRadialGradient(fl.x, fl.y, 0.2, fl.x, fl.y, fl.radius);
+          g.addColorStop(0, `rgba(255, 255, 255, ${fl.alpha.toFixed(3)})`);
+          g.addColorStop(0.76, `rgba(255, 255, 255, ${(fl.alpha * 0.88).toFixed(3)})`);
+          g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(fl.x, fl.y, fl.radius, 0, Math.PI * 2);
+          ctx.fill();
         }
         ctx.restore();
       } else if (weather === 'wind') {
@@ -980,7 +992,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           rb.x += rb.vx * frameScale;
           if (rb.x - rb.len > width + 40) {
             rb.x = -40;
-            rb.y = height * (0.1 + Math.random() * 0.78);
+            rb.y = height * (0.08 + Math.random() * 0.82);
           }
           const x0 = rb.x - rb.len;
           const y0 = rb.y + Math.sin(elapsedSec * 2 + rb.phase) * 6;
@@ -989,12 +1001,21 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           const x1 = rb.x;
           const y1 = y0 + rb.curveAmp * 0.25;
 
-          const grad = ctx.createLinearGradient(x0, y0, x1, y1);
-          const strokeRgb = isDark ? '203, 213, 225' : '71, 85, 105';
-          grad.addColorStop(0, `rgba(${strokeRgb}, 0)`);
-          grad.addColorStop(0.5, `rgba(${strokeRgb}, ${rb.alpha})`);
-          grad.addColorStop(1, `rgba(${strokeRgb}, 0)`);
+          const rimGrad = ctx.createLinearGradient(x0, y0, x1, y1);
+          rimGrad.addColorStop(0, 'rgba(28, 38, 54, 0)');
+          rimGrad.addColorStop(0.5, `rgba(28, 38, 54, ${(rb.alpha * 0.25).toFixed(3)})`);
+          rimGrad.addColorStop(1, 'rgba(28, 38, 54, 0)');
+          ctx.strokeStyle = rimGrad;
+          ctx.lineWidth = rb.thickness + 1.8;
+          ctx.beginPath();
+          ctx.moveTo(x0, y0);
+          ctx.quadraticCurveTo(cx, cy, x1, y1);
+          ctx.stroke();
 
+          const grad = ctx.createLinearGradient(x0, y0, x1, y1);
+          grad.addColorStop(0, 'rgba(238, 244, 250, 0)');
+          grad.addColorStop(0.5, `rgba(238, 244, 250, ${rb.alpha.toFixed(3)})`);
+          grad.addColorStop(1, 'rgba(238, 244, 250, 0)');
           ctx.strokeStyle = grad;
           ctx.lineWidth = rb.thickness;
           ctx.beginPath();
@@ -1007,16 +1028,21 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           const m = motes[i];
           m.x += m.vx * frameScale;
           m.y += (m.vy + Math.sin(elapsedSec * 3 + m.phase) * 0.4) * frameScale;
+          m.angle = (m.angle ?? 0) + (m.spin ?? 0.1) * frameScale;
           if (m.x > width + 16) {
             m.x = -12;
-            m.y = Math.random() * height;
+            m.y = height * (0.08 + Math.random() * 0.84);
           }
-          ctx.fillStyle = isDark
-            ? `rgba(226, 232, 240, ${m.alpha})`
-            : `rgba(71, 85, 105, ${m.alpha})`;
+          const isWarm = i % 2 === 0;
+          ctx.fillStyle = isWarm
+            ? `rgba(198, 166, 108, ${m.alpha.toFixed(3)})`
+            : `rgba(156, 124, 78, ${m.alpha.toFixed(3)})`;
+          ctx.strokeStyle = `rgba(28, 38, 54, ${(m.alpha * 0.25).toFixed(3)})`;
+          ctx.lineWidth = 0.9;
           ctx.beginPath();
-          ctx.ellipse(m.x, m.y, m.radius * 1.7, m.radius * 0.7, 0.22, 0, Math.PI * 2);
+          ctx.ellipse(m.x, m.y, m.radius * 1.15, m.radius * 0.65, m.angle, 0, Math.PI * 2);
           ctx.fill();
+          ctx.stroke();
         }
       } else if (weather === 'heatwave') {
         // Warm solar flare halo in top-right corner
@@ -1206,27 +1232,35 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
         }
       }
 
-      // Keep face (upper fifth) and middle clothes at <= 45% weather opacity so the outfit stays readable.
+      // Keep face (<= 30%) and middle clothes (<= 45%) readable.
       if (isRainLike || activeWeather === 'sleet' || activeWeather === 'snow' || activeWeather === 'wind') {
         const { faceRect, torsoRect } = computeStageFigureZones(85.5);
-        const dimStrength = 1 - STAGE_FIGURE_WEATHER_OPACITY;
+        const maskZones = [
+          { rect: faceRect, dim: 1 - STAGE_FACE_WEATHER_OPACITY, clipTop: 0 },
+          { rect: torsoRect, dim: 1 - STAGE_CLOTHES_WEATHER_OPACITY, clipTop: faceRect.bottom * height },
+        ];
         ctx.save();
         ctx.globalCompositeOperation = 'destination-out';
-        for (const rect of [faceRect, torsoRect]) {
+        for (const { rect, dim, clipTop } of maskZones) {
           const cx = ((rect.left + rect.right) * 0.5) * width;
           const cy = ((rect.top + rect.bottom) * 0.5) * height;
           const rx = Math.max(12, ((rect.right - rect.left) * 0.5) * width);
           const ry = Math.max(12, ((rect.bottom - rect.top) * 0.5) * height);
           const r = Math.max(rx, ry);
           ctx.save();
+          if (clipTop > 0) {
+            ctx.beginPath();
+            ctx.rect(0, clipTop, width, Math.max(0, height - clipTop));
+            ctx.clip();
+          }
           ctx.translate(cx, cy);
           ctx.scale(rx / r, ry / r);
-          const maskGrad = ctx.createRadialGradient(0, 0, r * 0.55, 0, 0, r * 1.15);
-          maskGrad.addColorStop(0, `rgba(0, 0, 0, ${dimStrength})`);
+          const maskGrad = ctx.createRadialGradient(0, 0, r * 0.55, 0, 0, r * 1.12);
+          maskGrad.addColorStop(0, `rgba(0, 0, 0, ${dim})`);
           maskGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
           ctx.fillStyle = maskGrad;
           ctx.beginPath();
-          ctx.arc(0, 0, r * 1.15, 0, Math.PI * 2);
+          ctx.arc(0, 0, r * 1.12, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         }
