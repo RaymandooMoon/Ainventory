@@ -253,6 +253,7 @@ export async function persistClosetAiTurn(
     modelUsed = '',
     creditsCharged = 0,
     isSoloPersonal = false,
+    requireMembershipCheck = false,
   }
 ) {
   const uid = Number(userId);
@@ -279,7 +280,22 @@ export async function persistClosetAiTurn(
   const rawA2uiJson = JSON.stringify(safeA2uiList);
   const safeA2uiMessagesJson = rawA2uiJson.length <= 49_152 ? rawA2uiJson : '[]';
 
-  return runInTransaction(db, async () => {
+  return runInTransaction(db, async (tx) => {
+    const conn = tx || db;
+    if (requireMembershipCheck) {
+      const lockClause = conn?.dialect === 'postgres' ? ' FOR SHARE OF cm' : '';
+      const memberRow = await conn
+        .prepare(
+          `SELECT 1 FROM closet_members cm
+           JOIN closets c ON c.id = cm.closet_id
+           WHERE c.closet_key = ? AND cm.user_id = ? AND c.closet_type != 'wishlist'${lockClause}`
+        )
+        .get(cleanClosetKey, uid);
+      if (!memberRow) {
+        return { accessRevoked: true };
+      }
+    }
+
     const existing = normalizedRequested
       ? await db
           .prepare('SELECT id, title, closet_key FROM closet_ai_sessions WHERE id = ? AND user_id = ?')

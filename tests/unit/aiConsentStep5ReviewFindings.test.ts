@@ -1477,3 +1477,248 @@ describe('STEP CO9 — single prepareOutgoing builder and forced-order races', (
     assert.ok(!sentBodies[1].includes('TURN_1_FLIP_SECRET'));
   });
 });
+
+/** Rows of a chat table; the table exists only after a first turn was stored. */
+async function countStoredChatRows(db: any, table: 'closet_ai_sessions' | 'closet_ai_messages'): Promise<number> {
+  const exists = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+  if (!exists) return 0;
+  const row = await db.prepare(`SELECT COUNT(*) AS cnt FROM ${table}`).get();
+  return Number(row?.cnt || 0);
+}
+
+describe('STEP CO10 — live closet read access guard across retries and save', () => {
+  it('stops managed retry with 403 CLOSET_FORBIDDEN, refunds once, and stores nothing when removed during call 1', async () => {
+    const rawDb = await freshDb('co10-managed-retry-revoked');
+    await rawDb
+      .prepare('INSERT INTO users (id, ai_processing_consent_at) VALUES (?, ?), (?, ?)')
+      .run(10, '2026-12-26T00:00:00.000Z', 20, '2026-12-26T00:00:00.000Z');
+    await rawDb
+      .prepare('INSERT INTO closets (closet_key, closet_type, name, created_by_user_id) VALUES (?, ?, ?, ?)')
+      .run('shared_co10_m', 'shared', 'Shared CO10', 10);
+    const closetRow = await rawDb
+      .prepare('SELECT id FROM closets WHERE closet_key = ?')
+      .get('shared_co10_m');
+    await rawDb
+      .prepare('INSERT INTO closet_members (closet_id, user_id, role) VALUES (?, ?, ?), (?, ?, ?)')
+      .run(closetRow.id, 10, 'owner', closetRow.id, 20, 'editor');
+    await rawDb
+      .prepare('INSERT INTO garments (closet_owner, owner_user_id, name, category) VALUES (?, ?, ?, ?)')
+      .run('shared_co10_m', 10, 'FORMER_SHARED_COAT', 'outer');
+    await rawDb
+      .prepare('INSERT INTO garments (closet_owner, owner_user_id, name, category) VALUES (?, ?, ?, ?)')
+      .run('shared_co10_m', 20, 'MEMBER_OWN_TOP', 'top');
+
+    let modelCalls = 0;
+    const fetchImpl = async (input: string | URL | Request): Promise<Response> => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.includes('generativelanguage.googleapis.com')) {
+        throw new Error(`Unexpected URL: ${url}`);
+      }
+      modelCalls += 1;
+      // Remove member 20 while the first managed call runs, before the fallback retry.
+      await rawDb
+        .prepare('DELETE FROM closet_members WHERE closet_id = ? AND user_id = ?')
+        .run(closetRow.id, 20);
+      return new Response('upstream error', { status: 500 });
+    };
+
+    const res = await runAlwaysOnClosetChat(rawDb, {
+      user: { id: 20, role: 'member', subscriptionTier: 'free', defaultCloset: 'user_20' },
+      closetKey: 'shared_co10_m',
+      message: '오늘 뭐 입지?',
+      lang: 'ko',
+      fetchImpl: fetchImpl as typeof fetch,
+      env: TEST_ENV,
+    });
+
+    assert.equal(res.ok, false);
+    assert.equal((res as { status?: number }).status, 403);
+    assert.equal((res as { code?: string }).code, 'CLOSET_FORBIDDEN');
+    assert.equal(modelCalls, 1);
+    assert.ok(!JSON.stringify(res).includes('FORMER_SHARED_COAT'));
+
+    const ledger = await rawDb
+      .prepare(
+        'SELECT COALESCE(SUM(delta), 0) AS net, COUNT(CASE WHEN delta > 0 THEN 1 END) AS refunds FROM ai_credit_ledger WHERE user_id = ?'
+      )
+      .get(20);
+    assert.equal(Number(ledger?.net || 0), 0);
+    assert.equal(Number(ledger?.refunds || 0), 1);
+
+    const sessions = { cnt: await countStoredChatRows(rawDb, 'closet_ai_sessions') };
+    const messages = { cnt: await countStoredChatRows(rawDb, 'closet_ai_messages') };
+    assert.equal(Number(sessions?.cnt || 0), 0);
+    assert.equal(Number(messages?.cnt || 0), 0);
+  });
+
+  it('stops OpenRouter repetition retry with 403 CLOSET_FORBIDDEN and stores nothing when removed during call 1', async () => {
+    const rawDb = await freshDb('co10-openrouter-retry-revoked');
+    await rawDb
+      .prepare('INSERT INTO users (id, ai_processing_consent_at) VALUES (?, ?), (?, ?)')
+      .run(10, '2026-12-26T00:00:00.000Z', 20, null);
+    await rawDb
+      .prepare('INSERT INTO closets (closet_key, closet_type, name, created_by_user_id) VALUES (?, ?, ?, ?)')
+      .run('shared_co10_or', 'shared', 'Shared OR CO10', 10);
+    const closetRow = await rawDb
+      .prepare('SELECT id FROM closets WHERE closet_key = ?')
+      .get('shared_co10_or');
+    await rawDb
+      .prepare('INSERT INTO closet_members (closet_id, user_id, role) VALUES (?, ?, ?), (?, ?, ?)')
+      .run(closetRow.id, 10, 'owner', closetRow.id, 20, 'editor');
+    await rawDb
+      .prepare('INSERT INTO garments (closet_owner, owner_user_id, name, category) VALUES (?, ?, ?, ?)')
+      .run('shared_co10_or', 10, 'OR_FORMER_COAT', 'outer');
+    await seedOpenRouterKey(rawDb, 20, 'sk-or-v1-co10-revoked');
+
+    let openRouterCalls = 0;
+    let geminiCalls = 0;
+    const fetchImpl = async (input: string | URL | Request): Promise<Response> => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes('openrouter.ai/api/v1/chat/completions')) {
+        openRouterCalls += 1;
+        await rawDb
+          .prepare('DELETE FROM closet_members WHERE closet_id = ? AND user_id = ?')
+          .run(closetRow.id, 20);
+        return new Response(
+          JSON.stringify({
+            model: 'openrouter/auto',
+            choices: [{ message: { content: 'OR_FORMER_COAT [#1] 추천해요. '.repeat(6) } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('generativelanguage.googleapis.com')) geminiCalls += 1;
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const res = await runAlwaysOnClosetChat(rawDb, {
+      user: { id: 20, role: 'member', subscriptionTier: 'free', defaultCloset: 'user_20' },
+      closetKey: 'shared_co10_or',
+      message: '오늘 뭐 입지?',
+      lang: 'ko',
+      fetchImpl: fetchImpl as typeof fetch,
+      env: TEST_ENV,
+    });
+
+    assert.equal(res.ok, false);
+    assert.equal((res as { status?: number }).status, 403);
+    assert.equal((res as { code?: string }).code, 'CLOSET_FORBIDDEN');
+    assert.equal(openRouterCalls, 1);
+    assert.equal(geminiCalls, 0);
+    assert.ok(!JSON.stringify(res).includes('OR_FORMER_COAT'));
+
+    const sessions = { cnt: await countStoredChatRows(rawDb, 'closet_ai_sessions') };
+    const messages = { cnt: await countStoredChatRows(rawDb, 'closet_ai_messages') };
+    assert.equal(Number(sessions?.cnt || 0), 0);
+    assert.equal(Number(messages?.cnt || 0), 0);
+  });
+
+  it('refuses final save with 403 CLOSET_FORBIDDEN and refunds once when removed during a successful call', async () => {
+    const rawDb = await freshDb('co10-save-revoked');
+    await rawDb
+      .prepare('INSERT INTO users (id, ai_processing_consent_at) VALUES (?, ?), (?, ?)')
+      .run(10, '2026-12-26T00:00:00.000Z', 20, '2026-12-26T00:00:00.000Z');
+    await rawDb
+      .prepare('INSERT INTO closets (closet_key, closet_type, name, created_by_user_id) VALUES (?, ?, ?, ?)')
+      .run('shared_co10_save', 'shared', 'Shared Save CO10', 10);
+    const closetRow = await rawDb
+      .prepare('SELECT id FROM closets WHERE closet_key = ?')
+      .get('shared_co10_save');
+    await rawDb
+      .prepare('INSERT INTO closet_members (closet_id, user_id, role) VALUES (?, ?, ?), (?, ?, ?)')
+      .run(closetRow.id, 10, 'owner', closetRow.id, 20, 'editor');
+    await rawDb
+      .prepare('INSERT INTO garments (closet_owner, owner_user_id, name, category) VALUES (?, ?, ?, ?)')
+      .run('shared_co10_save', 10, 'FORMER_SAVE_COAT', 'outer');
+
+    let modelCalls = 0;
+    const fetchImpl = async (input: string | URL | Request): Promise<Response> => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.includes('generativelanguage.googleapis.com')) {
+        throw new Error(`Unexpected URL: ${url}`);
+      }
+      modelCalls += 1;
+      await rawDb
+        .prepare('DELETE FROM closet_members WHERE closet_id = ? AND user_id = ?')
+        .run(closetRow.id, 20);
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: 'FORMER_SAVE_COAT [#1] 추천해요.' }] } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const res = await runAlwaysOnClosetChat(rawDb, {
+      user: { id: 20, role: 'member', subscriptionTier: 'free', defaultCloset: 'user_20' },
+      closetKey: 'shared_co10_save',
+      message: '오늘 뭐 입지?',
+      lang: 'ko',
+      fetchImpl: fetchImpl as typeof fetch,
+      env: TEST_ENV,
+    });
+
+    assert.equal(res.ok, false);
+    assert.equal((res as { status?: number }).status, 403);
+    assert.equal((res as { code?: string }).code, 'CLOSET_FORBIDDEN');
+    assert.equal(modelCalls, 1);
+    assert.ok(!JSON.stringify(res).includes('FORMER_SAVE_COAT'));
+
+    const ledger = await rawDb
+      .prepare(
+        'SELECT COALESCE(SUM(delta), 0) AS net, COUNT(CASE WHEN delta > 0 THEN 1 END) AS refunds FROM ai_credit_ledger WHERE user_id = ?'
+      )
+      .get(20);
+    assert.equal(Number(ledger?.net || 0), 0);
+    assert.equal(Number(ledger?.refunds || 0), 1);
+
+    const sessions = { cnt: await countStoredChatRows(rawDb, 'closet_ai_sessions') };
+    const messages = { cnt: await countStoredChatRows(rawDb, 'closet_ai_messages') };
+    assert.equal(Number(sessions?.cnt || 0), 0);
+    assert.equal(Number(messages?.cnt || 0), 0);
+  });
+
+  it('keeps an authorized empty shared closet allowed instead of treating it as revoked', async () => {
+    const rawDb = await freshDb('co10-empty-shared');
+    await rawDb
+      .prepare('INSERT INTO users (id, ai_processing_consent_at) VALUES (?, ?), (?, ?)')
+      .run(10, '2026-12-26T00:00:00.000Z', 20, '2026-12-26T00:00:00.000Z');
+    await rawDb
+      .prepare('INSERT INTO closets (closet_key, closet_type, name, created_by_user_id) VALUES (?, ?, ?, ?)')
+      .run('shared_co10_empty', 'shared', 'Shared Empty', 10);
+    const closetRow = await rawDb
+      .prepare('SELECT id FROM closets WHERE closet_key = ?')
+      .get('shared_co10_empty');
+    await rawDb
+      .prepare('INSERT INTO closet_members (closet_id, user_id, role) VALUES (?, ?, ?), (?, ?, ?)')
+      .run(closetRow.id, 10, 'owner', closetRow.id, 20, 'editor');
+
+    let modelCalls = 0;
+    const fetchImpl = async (input: string | URL | Request): Promise<Response> => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.includes('generativelanguage.googleapis.com')) {
+        throw new Error(`Unexpected URL: ${url}`);
+      }
+      modelCalls += 1;
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: '옷이 아직 없어요.' }] } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const res = await runAlwaysOnClosetChat(rawDb, {
+      user: { id: 20, role: 'member', subscriptionTier: 'free', defaultCloset: 'user_20' },
+      closetKey: 'shared_co10_empty',
+      message: '오늘 뭐 입지?',
+      lang: 'ko',
+      fetchImpl: fetchImpl as typeof fetch,
+      env: TEST_ENV,
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal((res as { closetItemCount?: number }).closetItemCount, 0);
+    assert.equal(modelCalls, 1);
+  });
+});

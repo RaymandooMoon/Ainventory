@@ -309,10 +309,11 @@ describe('closetAiChatService — managed credit refund lifecycle', () => {
     assert.equal(prompt.match(/<\/wardrobe_data>/g)?.length, 1, 'only the real closing tag may exist');
 
     // No consent -> 428, 0 model calls, 0 credits used
+    await seedPersonalSoloCloset(db, 'c43', 43);
     let noConsentCalls = 0;
     const noConsent = await runAlwaysOnClosetChat(db, {
       user: { id: 43, role: 'member', subscriptionTier: 'free' },
-      closetKey: 'c1',
+      closetKey: 'c43',
       message: 'what should I wear?',
       env: { GEMINI_API_KEY: 'REPLACE_ME', NODE_ENV: 'development' },
       fetchImpl: (async () => {
@@ -412,10 +413,11 @@ describe('closetAiChatService — managed credit refund lifecycle', () => {
     assert.equal(Number(ledger78.n), 0);
 
     // Case 3: no consent -> 428, 0 model calls, 0 credits used
+    await seedPersonalSoloCloset(db, 'c79', 79);
     let noConsentLoopCalls = 0;
     const noConsentLoop = await runAlwaysOnClosetChat(db, {
       user: { id: 79, role: 'member', subscriptionTier: 'free' },
-      closetKey: 'c_loop',
+      closetKey: 'c79',
       message: '출근 코디 추천해줘',
       env: { GEMINI_API_KEY: 'REPLACE_ME', NODE_ENV: 'development' },
       fetchImpl: (async () => {
