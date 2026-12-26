@@ -270,6 +270,37 @@ async function collectClosetUploadUrls(closetsToPurge) {
   return Array.from(txUploads);
 }
 
+const ACCOUNT_PURGE_RETRY_DELAYS_MS = [50, 150];
+const ACCOUNT_BUSY_ERROR_MESSAGE = '계정 정보가 바뀌고 있어요. 잠시 후 다시 시도해 주세요.';
+
+function createAccountBusyError() {
+  return Object.assign(new Error(ACCOUNT_BUSY_ERROR_MESSAGE), {
+    status: 409,
+    code: 'ACCOUNT_BUSY',
+  });
+}
+
+function isRetryableAccountPurgeError(err) {
+  const code = String(err?.code || '');
+  return code === '40P01' || code === '40001' || code === 'ACCOUNT_BUSY';
+}
+
+async function runAccountPurgeWithRetry(runAttempt) {
+  for (let attempt = 0; attempt <= ACCOUNT_PURGE_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      return await runAttempt();
+    } catch (err) {
+      if (!isRetryableAccountPurgeError(err)) throw err;
+      if (attempt < ACCOUNT_PURGE_RETRY_DELAYS_MS.length) {
+        await new Promise((resolve) => setTimeout(resolve, ACCOUNT_PURGE_RETRY_DELAYS_MS[attempt]));
+        continue;
+      }
+      throw createAccountBusyError();
+    }
+  }
+  throw createAccountBusyError();
+}
+
 async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEmail, sanitizeOwnerPrefix) {
   return db.transaction(async () => {
     // Lock order: closets -> users -> members -> garments.
@@ -306,10 +337,7 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
       )
       .all(userId);
     if ((currentSharedClosets || []).some((r) => !lockedClosetIds.has(Number(r.id)))) {
-      throw Object.assign(
-        new Error('계정 정보가 바뀌고 있어요. 잠시 후 다시 시도해 주세요.'),
-        { status: 409, code: 'ACCOUNT_BUSY' }
-      );
+      throw createAccountBusyError();
     }
 
     const dedicated = await checkIsDedicatedCloset(closetKey, userId);
@@ -522,12 +550,14 @@ async function purgeUserAccountData(userRow, deps) {
   const appleRevocation = await revokeStoredAppleTokenForUser(db, userId);
 
   const closetKey = userRow.default_closet;
-  const { isDedicatedCloset, storageKeysToDelete } = await purgeAccountTransactional(
-    userId,
-    closetKey,
-    buildWishlistClosetKey(userId),
-    userRow.email,
-    deps.sanitizeOwnerPrefix
+  const { isDedicatedCloset, storageKeysToDelete } = await runAccountPurgeWithRetry(() =>
+    purgeAccountTransactional(
+      userId,
+      closetKey,
+      buildWishlistClosetKey(userId),
+      userRow.email,
+      deps.sanitizeOwnerPrefix
+    )
   );
   // 커밋 직후 파일 삭제를 시도하고 실패한 키는 재시도 테이블에 남긴다.
   await processPendingStorageDeletionKeys(db, storageKeysToDelete, { storage });

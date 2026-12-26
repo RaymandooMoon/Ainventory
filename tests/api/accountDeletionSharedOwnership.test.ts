@@ -789,4 +789,173 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
       ['User A Own Outfit']
     );
   });
+
+  it('retries account deletion when the first transaction fails with 40P01 and succeeds on the second try', async () => {
+    const owner = await seedMember('t8_owner', 't8_owner@example.com', 'T8Owner');
+    const member = await seedMember('t8_member', 't8_member@example.com', 'T8Member');
+    const closet = await createSharedClosetViaApi(owner.token, 'Retry 40P01 Shared');
+    const sharedKey = closet.closetKey;
+    await inviteAndAccept(owner.token, sharedKey, member.token);
+
+    const origTransaction = dbMod.default.transaction;
+    let outerTxCalls = 0;
+    let depth = 0;
+    dbMod.default.transaction = async (fn: (conn: unknown) => Promise<unknown>) => {
+      if (depth === 0) {
+        outerTxCalls += 1;
+        if (outerTxCalls === 1) {
+          throw Object.assign(new Error('deadlock detected'), { code: '40P01' });
+        }
+      }
+      depth += 1;
+      try {
+        return await origTransaction.call(dbMod.default, fn);
+      } finally {
+        depth -= 1;
+      }
+    };
+
+    try {
+      await deleteAccountViaApi(owner.token);
+      assert.equal(outerTxCalls, 2);
+
+      const deletedOwner = await dbMod.default
+        .prepare('SELECT id FROM users WHERE id = ?')
+        .get(owner.id);
+      assert.equal(deletedOwner, undefined);
+
+      const members = (await dbMod.default
+        .prepare('SELECT user_id, role FROM closet_members WHERE closet_id = ?')
+        .all(closet.id)) as Array<{ user_id: number; role: string }>;
+      assert.equal(members.length, 1);
+      assert.equal(Number(members[0].user_id), member.id);
+      assert.equal(members[0].role, 'owner');
+    } finally {
+      dbMod.default.transaction = origTransaction;
+    }
+  });
+
+  it('retries account deletion after two ACCOUNT_BUSY conflicts and succeeds on the third try', async () => {
+    const owner = await seedMember('t9_owner', 't9_owner@example.com', 'T9Owner');
+    const member = await seedMember('t9_member', 't9_member@example.com', 'T9Member');
+    const closet = await createSharedClosetViaApi(owner.token, 'Busy Twice Shared');
+    const sharedKey = closet.closetKey;
+    await inviteAndAccept(owner.token, sharedKey, member.token);
+
+    const origDialect = dbMod.default.dialect;
+    const origPrepare = dbMod.default.prepare;
+    const stripRowLocks = (sql: string) =>
+      sql.replace(/\s+FOR\s+UPDATE(?:\s+OF\s+[a-zA-Z_][a-zA-Z0-9_]*)?/gi, '');
+    let busyCount = 0;
+
+    dbMod.default.dialect = 'postgres';
+    dbMod.default.prepare = (sql: string) => {
+      const stmt = origPrepare.call(dbMod.default, stripRowLocks(sql));
+      if (
+        sql.includes('JOIN closet_members cm ON cm.closet_id = c.id') &&
+        sql.includes("c.closet_type = 'shared'")
+      ) {
+        return {
+          ...stmt,
+          all: async (...args: unknown[]) => {
+            if (busyCount < 2) {
+              busyCount += 1;
+              return [{ id: 999999 }];
+            }
+            return stmt.all(...args);
+          },
+        };
+      }
+      return stmt;
+    };
+
+    try {
+      await deleteAccountViaApi(owner.token);
+      assert.equal(busyCount, 2);
+
+      const deletedOwner = await origPrepare
+        .call(dbMod.default, 'SELECT id FROM users WHERE id = ?')
+        .get(owner.id);
+      assert.equal(deletedOwner, undefined);
+
+      const members = (await origPrepare
+        .call(dbMod.default, 'SELECT user_id, role FROM closet_members WHERE closet_id = ?')
+        .all(closet.id)) as Array<{ user_id: number; role: string }>;
+      assert.equal(members.length, 1);
+      assert.equal(Number(members[0].user_id), member.id);
+      assert.equal(members[0].role, 'owner');
+    } finally {
+      dbMod.default.dialect = origDialect;
+      dbMod.default.prepare = origPrepare;
+    }
+  });
+
+  it('returns 409 ACCOUNT_BUSY and deletes nothing after three busy attempts', async () => {
+    const owner = await seedMember('t10_owner', 't10_owner@example.com', 'T10Owner');
+    const member = await seedMember('t10_member', 't10_member@example.com', 'T10Member');
+    const closet = await createSharedClosetViaApi(owner.token, 'Busy Three Times Shared');
+    const sharedKey = closet.closetKey;
+    await inviteAndAccept(owner.token, sharedKey, member.token);
+    await createGarmentViaApi(owner.token, sharedKey, 'Busy Guard Coat');
+
+    const origDialect = dbMod.default.dialect;
+    const origPrepare = dbMod.default.prepare;
+    const stripRowLocks = (sql: string) =>
+      sql.replace(/\s+FOR\s+UPDATE(?:\s+OF\s+[a-zA-Z_][a-zA-Z0-9_]*)?/gi, '');
+    let busyCount = 0;
+
+    dbMod.default.dialect = 'postgres';
+    dbMod.default.prepare = (sql: string) => {
+      const stmt = origPrepare.call(dbMod.default, stripRowLocks(sql));
+      if (
+        sql.includes('JOIN closet_members cm ON cm.closet_id = c.id') &&
+        sql.includes("c.closet_type = 'shared'")
+      ) {
+        return {
+          ...stmt,
+          all: async () => {
+            busyCount += 1;
+            return [{ id: 999999 }];
+          },
+        };
+      }
+      return stmt;
+    };
+
+    try {
+      const res = await fetch(`${baseUrl}/api/auth/account`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${owner.token}`,
+        },
+        body: JSON.stringify({ confirmPermanentDelete: true }),
+      });
+      assert.equal(res.status, 409);
+      const body = (await res.json()) as { code?: string; error?: string };
+      assert.equal(body.code, 'ACCOUNT_BUSY');
+      assert.equal(body.error, '계정 정보가 바뀌고 있어요. 잠시 후 다시 시도해 주세요.');
+      assert.equal(busyCount, 3);
+
+      const ownerRow = await origPrepare
+        .call(dbMod.default, 'SELECT id FROM users WHERE id = ?')
+        .get(owner.id);
+      const closetRow = await origPrepare
+        .call(dbMod.default, 'SELECT id FROM closets WHERE id = ?')
+        .get(closet.id);
+      const members = (await origPrepare
+        .call(dbMod.default, 'SELECT user_id, role FROM closet_members WHERE closet_id = ?')
+        .all(closet.id)) as Array<{ user_id: number; role: string }>;
+      const garmentCount = await origPrepare
+        .call(dbMod.default, 'SELECT COUNT(*) AS cnt FROM garments WHERE closet_owner = ?')
+        .get(sharedKey);
+      assert.ok(ownerRow);
+      assert.ok(closetRow);
+      assert.equal(members.length, 2);
+      assert.equal(Number(garmentCount?.cnt || 0), 1);
+    } finally {
+      dbMod.default.dialect = origDialect;
+      dbMod.default.prepare = origPrepare;
+    }
+  });
 });
