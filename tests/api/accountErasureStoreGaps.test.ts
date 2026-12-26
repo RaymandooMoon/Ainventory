@@ -607,4 +607,84 @@ describe('API: account deletion covers store-review erasure gaps (UPM-ACCT-04)',
     await new Promise((r) => setImmediate(r));
     assert.equal(cloud.has(cloudKey), true, 'the write asked for after the delete stays');
   });
+
+  it('does not repopulate RAM from a slow cloud read racing with invalidation or during a pending delete', async () => {
+    const key = `combo-${crypto.randomBytes(32).toString('hex')}`;
+    const cloudKey = `${key}.json`;
+    cacheFilesToCleanup.push(path.join(dbMod.DATA_DIR, 'vton-cache', cloudKey));
+    const cloud = new Map<string, string>();
+    const payload = JSON.stringify({
+      cacheKey: key,
+      kind: 'combo',
+      model: 'mock-model',
+      createdAt: Date.now(),
+      dataUrl: TINY_PNG_DATA_URL,
+    });
+    cloud.set(cloudKey, payload);
+
+    const pendingReads: Array<() => void> = [];
+    const pendingDeletes: Array<() => void> = [];
+    let readCalls = 0;
+    const storage = {
+      scratchBucket: 'test-scratch-bucket',
+      getVtonCache: (name: string) => {
+        readCalls += 1;
+        const snapshot = cloud.get(name);
+        return new Promise<Buffer | null>((resolve) => {
+          pendingReads.push(() => {
+            resolve(snapshot ? Buffer.from(snapshot, 'utf8') : null);
+          });
+        });
+      },
+      deleteVtonCacheKey: (name: string) =>
+        new Promise<boolean>((resolve) => {
+          pendingDeletes.push(() => resolve(cloud.delete(name)));
+        }),
+    };
+
+    try {
+      // 1. Slow cloud read begins before invalidation and finishes after invalidation completes.
+      const slowRead = vtonCacheMod.getCacheEntryAsync(key, { storage });
+      while (!pendingReads.length) await new Promise((r) => setImmediate(r));
+
+      const removal = vtonCacheMod.invalidateVtonCacheEntryAsync(key, { storage });
+      while (!pendingDeletes.length) await new Promise((r) => setImmediate(r));
+
+      // 2. A read starting while the cloud delete is still pending must be a miss without hitting cloud.
+      const callsBeforePending = readCalls;
+      assert.equal(await vtonCacheMod.getCacheEntryAsync(key, { storage }), null);
+      assert.equal(readCalls, callsBeforePending, 'read during pending delete must not start a cloud read');
+
+      // Finish the cloud delete first, then let the pre-invalidation read resolve with its stale snapshot.
+      pendingDeletes.shift()?.();
+      assert.equal(await removal, true);
+      pendingReads.shift()?.();
+      assert.equal(await slowRead, null, 'stale slow cloud read must not return as a hit');
+
+      // Confirm RAM stayed empty (storage without cloud read must still miss).
+      const noCloudStorage = { scratchBucket: '' };
+      assert.equal(
+        await vtonCacheMod.getCacheEntryAsync(key, { storage: noCloudStorage }),
+        null,
+        'stale slow cloud read must not refill RAM'
+      );
+
+      // 3. A normal cloud read after invalidation still fills RAM.
+      cloud.set(cloudKey, payload);
+      const normalRead = vtonCacheMod.getCacheEntryAsync(key, { storage });
+      while (!pendingReads.length) await new Promise((r) => setImmediate(r));
+      pendingReads.shift()?.();
+      const normalHit = await normalRead;
+      assert.ok(normalHit, 'normal cloud read returns a hit');
+      assert.equal(normalHit.dataUrl, TINY_PNG_DATA_URL);
+      assert.ok(
+        await vtonCacheMod.getCacheEntryAsync(key, { storage: noCloudStorage }),
+        'normal cloud read fills RAM'
+      );
+    } finally {
+      while (pendingReads.length) pendingReads.shift()?.();
+      while (pendingDeletes.length) pendingDeletes.shift()?.();
+      vtonCacheMod.invalidateVtonCacheEntry(key, { includeCloud: false });
+    }
+  });
 });
