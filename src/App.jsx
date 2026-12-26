@@ -902,9 +902,9 @@ export default function App() {
           setCookieSessionActive(true, data.user.id);
           setSampleDemoMode(false);
           setUser((prev) => {
-            if (isStaleBootProfile && prev && String(prev.id) === String(data.user.id)) {
+            if (isStaleBootProfile && prev && String(prev.id) === String(memberId)) {
               return {
-                ...data.user,
+                .../** @type {any} */ (data.user),
                 handedness: prev.handedness,
                 dominantHand: prev.dominantHand,
                 skinToneHex: prev.skinToneHex,

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { setCurrentDeviceMemberId } from '../../src/services/deviceOwner.ts';
 import { describe, it } from 'node:test';
 import { saveServerHandednessConfig } from '../../src/services/profileConfigService.ts';
 import {
@@ -187,6 +188,7 @@ describe('SkinToneAnalysisModal demo preview, partial save recovery, and sample 
       );
 
       // Real 200 JSON server reply succeeds for signed-in member.
+      setCurrentDeviceMemberId(42);
       Object.defineProperty(globalThis, 'fetch', {
         value: async (input: string | URL | Request) => {
           const url = String(input);
@@ -210,6 +212,7 @@ describe('SkinToneAnalysisModal demo preview, partial save recovery, and sample 
       assert.equal(liveCfg.handedness, 'left');
 
       // Signed out: device settings stay on the device, a profile save asks to sign in.
+      setCurrentDeviceMemberId(null);
       setCookieSessionActive(false);
       setSampleDemoMode(false);
       Object.defineProperty(globalThis, 'fetch', {
@@ -248,6 +251,7 @@ describe('SkinToneAnalysisModal demo preview, partial save recovery, and sample 
         'The sample closet has no account to save a profile to'
       );
     } finally {
+      setCurrentDeviceMemberId(null);
       setSampleDemoMode(false);
       setCookieSessionActive(false);
       setStoredToken(null);
