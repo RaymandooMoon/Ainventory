@@ -151,11 +151,21 @@ export function registerShoppingRoutes(router, deps) {
 
       // Compare partner closet: demo husband/wife fallback OR real shared-closet co-members
       let partnerItems = [];
-      if (!isSampleGuestMode && (closetOwner === 'husband' || closetOwner === 'wife')) {
-        const partnerClosetKey = closetOwner === 'husband' ? 'wife' : 'husband';
+      const demoPartnerClosetKey =
+        !isSampleGuestMode && (closetOwner === 'husband' || closetOwner === 'wife')
+          ? closetOwner === 'husband'
+            ? 'wife'
+            : 'husband'
+          : null;
+      if (
+        demoPartnerClosetKey &&
+        resolveAuthorizedClosets(req, demoPartnerClosetKey, { mode: 'read' }).ok
+      ) {
         partnerItems = filterActiveClosetGarments(
           (
-            await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(partnerClosetKey)
+            await db
+              .prepare('SELECT * FROM garments WHERE closet_owner = ?')
+              .all(demoPartnerClosetKey)
           ).map(parseGarmentRow)
         );
       } else if (!isSampleGuestMode && req.user?.id) {
