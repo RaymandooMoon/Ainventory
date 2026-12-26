@@ -1,6 +1,7 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { grantAiConsentForE2e } from './helpers/liveAuth.ts';
 import { openMeteoDays } from './helpers/openMeteoMock.ts';
+import { test } from './helpers/sceneClock.ts';
 import { pureDomLaunchOptions } from './helpers/processMap.ts';
 
 /**

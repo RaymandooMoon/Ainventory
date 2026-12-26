@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { test } from './helpers/sceneClock.ts';
 
 test('the style note and the density bubble stay inside a low stage', async ({ page }) => {
   // The size of the studio frame on the homepage of a PC

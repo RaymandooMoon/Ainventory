@@ -1,8 +1,9 @@
 import zlib from 'node:zlib';
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { CARBON_DOM_CONTRACT } from '../../src/contracts/carbonDesignContract.ts';
 import { grantAiConsentForE2e, loginAsLiveMember, seedMemberEconomyForE2e } from './helpers/liveAuth.ts';
 import { mockOpenMeteo } from './helpers/openMeteoMock.ts';
+import { test } from './helpers/sceneClock.ts';
 
 /**
  * Generates a valid 64x64 PNG buffer (navy garment core on #F5F5F7 studio border)

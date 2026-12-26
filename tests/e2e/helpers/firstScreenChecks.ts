@@ -4,6 +4,7 @@ import path from 'node:path';
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import { grantAiConsentForE2e } from './liveAuth.ts';
 import { openMeteoDays } from './openMeteoMock.ts';
+import { sceneHasDaylight } from './sceneClock.ts';
 
 export type FirstScreenStateKey = 'first-run' | 'finished' | 'sample';
 export type FirstScreenWeatherKey = 'cold' | 'snow' | 'sleet' | 'rain' | 'clear';
@@ -141,7 +142,7 @@ export function buildOpenMeteoFixturePayload(fixture: FirstScreenWeatherFixture)
       wind_speed_10m: fixture.windSpeed,
       cloud_cover: fixture.cloudCover,
       visibility: 12000,
-      is_day: 1,
+      is_day: sceneHasDaylight() ? 1 : 0,
       precipitation: fixture.precip,
       snowfall: fixture.isSnowy ? fixture.precip : 0,
       direct_radiation: fixture.directRadiation,
@@ -195,7 +196,7 @@ export function buildApiRecommendationsPayload(
       directRadiation: fixture.directRadiation,
       diffuseRadiation: 35,
       currentPrecipitation: fixture.precip,
-      isDay: true,
+      isDay: sceneHasDaylight(),
       airQuality: CLEAN_AIR_QUALITY,
       isRainy: fixture.isRainy,
       isRaining: fixture.isRaining,

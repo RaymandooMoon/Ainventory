@@ -1,8 +1,9 @@
 import zlib from 'node:zlib';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { CARBON_DOM_CONTRACT } from '../../src/contracts/carbonDesignContract.ts';
 import { loginAsLiveMember } from './helpers/liveAuth.ts';
 import { openMeteoDays } from './helpers/openMeteoMock.ts';
+import { test } from './helpers/sceneClock.ts';
 
 const ALL_WEATHER_SCENARIOS = [
   'live',

@@ -1,6 +1,7 @@
-import { test, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { CARBON_DOM_CONTRACT } from '../../src/contracts/carbonDesignContract.ts';
 import { mockOpenMeteo } from './helpers/openMeteoMock.ts';
+import { test } from './helpers/sceneClock.ts';
 
 test.describe('Login 3D PBR Silk Backdrop, Responsive Glass UX & Portal Transition', () => {
   test.beforeEach(async ({ page }) => {

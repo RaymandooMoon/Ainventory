@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test, type Route } from '@playwright/test';
+import { expect, type Route } from '@playwright/test';
 import {
   ICY_PARTICLES,
   ICY_RIMS,
@@ -18,6 +18,7 @@ import {
   runFirstScreenChecks,
   waitForFirstScreenReady,
 } from './helpers/firstScreenChecks.ts';
+import { sceneNowMs, test, type SceneTime } from './helpers/sceneClock.ts';
 
 const SCREENSHOT_DIR = path.join(process.cwd(), 'test-results', 'first-screen');
 const SMALL_SCREENSHOT_DIR = path.join(process.cwd(), 'test-results', 'first-screen-small');
@@ -426,11 +427,11 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
       preserveWeatherCache: true,
     });
     await page.addInitScript(
-      ({ icySurfaces, icyRims, icyVeils, icyParticles }) => {
+      ({ fetchedAt, icySurfaces, icyRims, icyVeils, icyParticles }) => {
         window.localStorage.setItem(
           'ainventory_live_weather_surface_v1',
           JSON.stringify({
-            fetchedAt: Date.now(),
+            fetchedAt,
             input: {
               scenarioKey: 'live',
               isSimulated: false,
@@ -484,6 +485,7 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
         });
       },
       {
+        fetchedAt: sceneNowMs(),
         icySurfaces: [...ICY_SURFACES],
         icyRims: [...ICY_RIMS],
         icyVeils: [...ICY_VEILS],
@@ -879,6 +881,17 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     });
   }
 
+  async function expectStageTimeOfDay(
+    page: import('@playwright/test').Page,
+    scene: SceneTime,
+    label: string
+  ): Promise<void> {
+    await expect(
+      page.locator('#studio-25d-canvas [data-backdrop-tod]').first(),
+      `[${label}] the street must show ${scene}`
+    ).toHaveAttribute('data-backdrop-tod', scene);
+  }
+
   async function captureFullPngOnce(
     page: import('@playwright/test').Page,
     label: string,
@@ -1156,6 +1169,7 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
       });
       const label = `sample-${weather}-393-ko-light`;
       await waitForStreetCanvas(page, weather, label);
+      await expectStageTimeOfDay(page, 'day', label);
       const stageBox = await page.locator('#studio-25d-canvas').boundingBox();
       expect(stageBox, `[${label}] stage bounding box missing`).not.toBeNull();
       const fullPngBase64 = await captureFullPngOnce(page, label, true);
@@ -1334,6 +1348,44 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     expect(shares.heavy, `heavy rain must be plainly visible: ${text}`).toBeGreaterThan(clearShare + 0.008);
     expect(shares.heavy, `heavy rain must show more than light rain: ${text}`).toBeGreaterThan(shares.light);
   });
+
+  for (const scene of ['sunset', 'night'] as const) {
+    test.describe(`at ${scene}`, () => {
+      test.use({ scene });
+
+      test(`sample closet outdoor rain at 393 on the street`, async ({ page }, testInfo) => {
+        test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
+        await installWeatherMocks(page, 'sample', 'rain');
+        await installSessionInitScript(page, {
+          state: 'sample',
+          initialLang: 'ko',
+          initialTheme: 'dark',
+        });
+        await page.setViewportSize({ width: 393, height: 852 });
+        await page.goto('/outfits?try=sample', { waitUntil: 'domcontentloaded' });
+        await waitForFirstScreenReady(page, {
+          state: 'sample',
+          weather: 'rain',
+          lang: 'ko',
+          theme: 'dark',
+        });
+        const label = `sample-rain-${scene}-393-ko-dark`;
+        await waitForStreetCanvas(page, 'rain', label);
+        await expectStageTimeOfDay(page, scene, label);
+        const fullPngBase64 = await captureFullPngOnce(page, label, true);
+        await checkTabLabelContrastInRain(page, fullPngBase64, label);
+        await runFirstScreenChecks(page, {
+          state: 'sample',
+          weather: 'rain',
+          width: 393,
+          height: 852,
+          lang: 'ko',
+          theme: 'dark',
+          label,
+        });
+      });
+    });
+  }
 
   test('closet and add-clothes sheet control contrast at 393 (ko light & en dark)', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');

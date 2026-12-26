@@ -1,4 +1,5 @@
-import { test, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { test } from './helpers/sceneClock.ts';
 
 test.describe('First guide bar', () => {
   test('[UPM-STUDIO-01] on a PC window the guide bar covers neither the 360 slider nor the tab bar', async ({ page }) => {
