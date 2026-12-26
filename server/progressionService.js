@@ -105,6 +105,7 @@ export async function ensureRetroactiveBackfill(db, userId) {
     return existing;
   }
 
+  // Compute historical activity outside the write tx so missing optional tables never abort Postgres.
   let backfillXp = 0;
   try {
     const userRow = await db
@@ -130,34 +131,56 @@ export async function ensureRetroactiveBackfill(db, userId) {
     backfillXp = 0;
   }
 
-  const nowIso = new Date().toISOString();
-  const baseXp = Number(existing?.total_xp || 0) + backfillXp;
-  const computed = computeLevelFromXp(baseXp);
-  const title = resolveActiveAtelierTitle(computed.level, existing?.active_title);
+  const runTx = typeof db.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
+  return runTx(async (tx) => {
+    const conn = tx || db;
+    const lockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+    const nowIso = new Date().toISOString();
 
-  await db
-    .prepare(
-      `INSERT INTO user_progression (user_id, level, total_xp, active_title, respec_count, backfilled_at, updated_at)
-       VALUES (?, ?, ?, ?, 0, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET
-         level = excluded.level,
-         total_xp = excluded.total_xp,
-         active_title = excluded.active_title,
-         backfilled_at = COALESCE(user_progression.backfilled_at, excluded.backfilled_at),
-         updated_at = excluded.updated_at`
-    )
-    .run(uid, computed.level, computed.totalXp, title.id, nowIso, nowIso);
-
-  if (backfillXp > 0) {
-    await db
+    await conn
       .prepare(
-        `INSERT OR IGNORE INTO user_progression_events (user_id, action_type, event_key, xp_delta, meta_json, created_at)
-         VALUES (?, 'retroactive_backfill', ?, ?, ?, ?)`
+        `INSERT INTO user_progression (user_id, level, total_xp, active_title, respec_count, backfilled_at, updated_at)
+         VALUES (?, 1, 0, 'apprentice', 0, NULL, ?)
+         ON CONFLICT(user_id) DO NOTHING`
       )
-      .run(uid, `retroactive_backfill:${uid}`, backfillXp, JSON.stringify({ backfillXp }), nowIso);
-  }
+      .run(uid, nowIso);
 
-  return db.prepare('SELECT * FROM user_progression WHERE user_id = ?').get(uid);
+    const locked = await conn
+      .prepare(`SELECT * FROM user_progression WHERE user_id = ?${lockClause}`)
+      .get(uid);
+    if (locked && locked.backfilled_at) {
+      return locked;
+    }
+
+    const baseXp = Math.max(0, Number(locked?.total_xp || 0)) + backfillXp;
+    const computed = computeLevelFromXp(baseXp);
+    const title = resolveActiveAtelierTitle(computed.level, locked?.active_title);
+
+    const upd = await conn
+      .prepare(
+        `UPDATE user_progression
+         SET level = ?,
+             total_xp = ?,
+             active_title = ?,
+             backfilled_at = ?,
+             updated_at = ?
+         WHERE user_id = ?
+           AND backfilled_at IS NULL
+           AND total_xp <= ?`
+      )
+      .run(computed.level, computed.totalXp, title.id, nowIso, nowIso, uid, computed.totalXp);
+
+    if (Number(upd?.changes ?? 0) > 0 && backfillXp > 0) {
+      await conn
+        .prepare(
+          `INSERT OR IGNORE INTO user_progression_events (user_id, action_type, event_key, xp_delta, meta_json, created_at)
+           VALUES (?, 'retroactive_backfill', ?, ?, ?, ?)`
+        )
+        .run(uid, `retroactive_backfill:${uid}`, backfillXp, JSON.stringify({ backfillXp }), nowIso);
+    }
+
+    return conn.prepare('SELECT * FROM user_progression WHERE user_id = ?').get(uid);
+  });
 }
 
 /**
@@ -386,16 +409,22 @@ export async function respecSkillPoints(db, { userId, costI = SKILL_RESPEC_COST_
   await ensureRetroactiveBackfill(db, uid);
   await ensureUserStateTables(db);
 
-  const runTx = typeof db.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn();
-  const txOutcome = await runTx(async () => {
-    const allocations = await getAllocationMap(db, uid);
+  const runTx = typeof db.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
+  const txOutcome = await runTx(async (tx) => {
+    const conn = tx || db;
+    // Serialize concurrent respecs on the progression row before reading allocations.
+    const lockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+    await conn
+      .prepare(`SELECT user_id FROM user_progression WHERE user_id = ?${lockClause}`)
+      .get(uid);
+    const allocations = await getAllocationMap(conn, uid);
     const spent = Object.keys(allocations).length;
     if (spent === 0) {
       return { ok: false, status: 400, code: 'NO_ALLOCATED_SKILLS', error: '초기화할 스킬 포인트가 없습니다.' };
     }
 
     const nowIso = new Date().toISOString();
-    const debit = await debitSystemEconomyInTx(db, uid, {
+    const debit = await debitSystemEconomyInTx(conn, uid, {
       txId: `respec:${uid}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
       txType: 'skill_respec',
       amountI: costI,
@@ -412,8 +441,8 @@ export async function respecSkillPoints(db, { userId, costI = SKILL_RESPEC_COST_
       };
     }
 
-    await db.prepare('DELETE FROM user_skill_allocations WHERE user_id = ?').run(uid);
-    await db
+    await conn.prepare('DELETE FROM user_skill_allocations WHERE user_id = ?').run(uid);
+    await conn
       .prepare('UPDATE user_progression SET respec_count = respec_count + 1, updated_at = ? WHERE user_id = ?')
       .run(nowIso, uid);
 
