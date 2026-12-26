@@ -902,14 +902,18 @@ test('sample closet seeds ~1/3 unworn, includes >=2 unworn in default look, and 
 test('reviewer point 1: CalendarView shows error toast, keeps drawer open, and skips onEntrySaved when demo save returns null', () => {
   const storeSrc = fs.readFileSync(path.join(ROOT, 'src/services/demoCalendarStore.ts'), 'utf8');
   assert.match(storeSrc, /function writeAll\(rows:\s*DemoCalendarLog\[\]\):\s*boolean/);
-  assert.match(storeSrc, /if \(!writeAll\(rows\)\) \{\s*return null;\s*\}/);
+  assert.match(
+    storeSrc,
+    /if \(!writeAll\(rows\)\) \{\s*return \{ ok: false, code: 'STORAGE_ERROR', skipped_inactive_ids: \[\] \};\s*\}/
+  );
+  assert.match(storeSrc, /return result\.ok \? result\.row : null;/);
 
   const calendarSrc = fs.readFileSync(path.join(ROOT, 'src/components/CalendarView.jsx'), 'utf8');
-  assert.match(calendarSrc, /const savedRow = saveDemoCalendarLog\(/);
+  assert.match(calendarSrc, /const demoSave = saveDemoCalendarLogWithResult\(/);
   assert.match(calendarSrc, /item_ids:\s*resolvedSavedItemIds/);
   assert.match(
     calendarSrc,
-    /if \(!savedRow\)[\s\S]*triggerHaptic\('warning'\)[\s\S]*이 브라우저에 저장하지 못했어요\. 저장 공간이나 사생활 보호 설정을 확인해 주세요\.[\s\S]*return;/
+    /if \(!demoSave\.ok\)[\s\S]*triggerHaptic\('warning'\)[\s\S]*이 브라우저에 저장하지 못했어요\. 저장 공간이나 사생활 보호 설정을 확인해 주세요\.[\s\S]*return;/
   );
   assert.match(calendarSrc, /beforeGarmentsSnapshot = withDemoWearLogs\(/);
   assert.match(calendarSrc, /afterGarmentsSnapshot = wearCountsKnown\s*\? withDemoWearLogs\(/);
