@@ -29,6 +29,7 @@ import {
   createInitialPickupFormState,
   filterEligiblePickupGarments,
   formatLocalIsoDate,
+  getPickupAccountKey,
   getPickupDateRange,
   getPickupServiceMeta,
   getPickupSessionKey,
@@ -42,6 +43,7 @@ import {
 } from '../services/pickupRequestModel.ts';
 import { localizeApiMessage, localizeGarmentName, tx } from '../utils/i18n.ts';
 import { triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
+import { generateClientMutationId } from '../utils/offlineSync.ts';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
 import './PickupRequestSheet.css';
 
@@ -63,6 +65,25 @@ function resolveGarmentThumb(item: PickupGarmentOption): string {
   }
   if (raw.startsWith('data:') || raw.startsWith('blob:')) return raw;
   return withPublicBaseUrl(raw);
+}
+
+const pendingPickupSubmitKeys = new Map<string, { digest: string; key: string }>();
+
+async function digestPickupPayload(payload: object): Promise<string> {
+  const encoded = new TextEncoder().encode(JSON.stringify(payload));
+  if (globalThis.crypto?.subtle?.digest) {
+    const hashBuffer = await globalThis.crypto.subtle.digest('SHA-256', encoded);
+    return Array.from(new Uint8Array(hashBuffer), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (const byte of encoded) {
+    h1 ^= byte;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= byte + 0x9e;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `fnv_${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
 }
 
 function PickupRequestSheetSession({
@@ -106,7 +127,17 @@ function PickupRequestSheetSession({
       now: sessionNow,
     })
   );
-  const [touchedContact, setTouchedContact] = useState(false);
+  const [touchedContact, setTouchedContact] = useState({
+    addressLine: false,
+    phone: false,
+    accessNote: false,
+  });
+  const markContactTouched = (field: 'addressLine' | 'phone' | 'accessNote') => {
+    setTouchedContact((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
+  };
+  const markAllContactTouched = () => {
+    setTouchedContact({ addressLine: true, phone: true, accessNote: true });
+  };
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [requests, setRequests] = useState<PickupRequestRecord[]>([]);
@@ -116,6 +147,7 @@ function PickupRequestSheetSession({
 
   const submission = useRef<AbortController | null>(null);
   const cancellation = useRef<AbortController | null>(null);
+  const accountKey = getPickupAccountKey(user);
   useLayoutEffect(() => () => {
     submission.current?.abort();
     cancellation.current?.abort();
@@ -196,7 +228,7 @@ function PickupRequestSheetSession({
 
   const handleNext = () => {
     if (submitting) return;
-    if (step === 3) setTouchedContact(true);
+    if (step === 3) markAllContactTouched();
     if (!validatePickupStep(step, form, { now: sessionNow, lang }).valid) return;
     triggerHaptic('selection');
     setSubmitError('');
@@ -205,7 +237,7 @@ function PickupRequestSheetSession({
 
   const handleSubmit = async () => {
     if (submitting) return;
-    setTouchedContact(true);
+    markAllContactTouched();
     if (!validatePickupStep(4, form, { now: sessionNow, lang }).valid) return;
     const normalizedPhone = normalizeKoreanPhoneClient(form.phone);
     if (!normalizedPhone || !form.service || !form.preferredTimeSlot) return;
@@ -251,7 +283,7 @@ function PickupRequestSheetSession({
           phone: dummy.phone,
           accessNote: '',
         });
-        setTouchedContact(false);
+        setTouchedContact({ addressLine: false, phone: false, accessNote: false });
         setStep(0);
         showToast?.(tx(lang, '미리보기 신청을 추가했어요. 실제로 저장되거나 전송되지 않아요.', 'Added a preview request. Nothing was saved or sent.'));
         return;
@@ -259,7 +291,7 @@ function PickupRequestSheetSession({
 
       const controller = new AbortController();
       submission.current = controller;
-      const created = await submitPickupRequestApi({
+      const payload = {
         garmentIds: form.garmentIds,
         service: form.service,
         preferredDate: form.preferredDate,
@@ -267,10 +299,20 @@ function PickupRequestSheetSession({
         addressLine: cleanAddress,
         phone: normalizedPhone,
         accessNote: cleanNote || null,
-      }, controller.signal);
+      };
+      const digest = await digestPickupPayload(payload);
+      if (controller.signal.aborted) return;
+      const pending = pendingPickupSubmitKeys.get(accountKey);
+      const idempotencyKey =
+        pending?.digest === digest ? pending.key : generateClientMutationId();
+      pendingPickupSubmitKeys.set(accountKey, { digest, key: idempotencyKey });
+      const created = await submitPickupRequestApi(payload, controller.signal, idempotencyKey);
+      if (pendingPickupSubmitKeys.get(accountKey)?.key === idempotencyKey) {
+        pendingPickupSubmitKeys.delete(accountKey);
+      }
       if (controller.signal.aborted) return;
       setForm(createInitialPickupFormState({ initialGarmentId: initialSelectedId, preview: false, lang, now: sessionNow }));
-      setTouchedContact(false);
+      setTouchedContact({ addressLine: false, phone: false, accessNote: false });
       setStep(0);
       setRequests((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
       showToast?.(tx(lang, '방문수거 신청을 접수했어요.', 'Your doorstep pickup request has been submitted.'));
@@ -554,10 +596,13 @@ function PickupRequestSheetSession({
                   className="hig-native-input"
                   placeholder={tx(lang, '도로명 주소와 동·호수를 입력해 주세요', 'Street address and unit number')}
                   value={form.addressLine}
-                  onBlur={() => setTouchedContact(true)}
-                  onChange={(e) => setForm((prev) => ({ ...prev, addressLine: e.target.value }))}
+                  onBlur={() => markContactTouched('addressLine')}
+                  onChange={(e) => {
+                    markContactTouched('addressLine');
+                    setForm((prev) => ({ ...prev, addressLine: e.target.value }));
+                  }}
                 />
-                {touchedContact && stepValidation.errors.addressLine && (
+                {touchedContact.addressLine && stepValidation.errors.addressLine && (
                   <p className="pickup-field-error" role="alert">{stepValidation.errors.addressLine}</p>
                 )}
               </div>
@@ -573,10 +618,13 @@ function PickupRequestSheetSession({
                   className="hig-native-input tabular-nums"
                   placeholder="010-0000-0000"
                   value={form.phone}
-                  onBlur={() => setTouchedContact(true)}
-                  onChange={(e) => setForm((prev) => ({ ...prev, phone: e.target.value }))}
+                  onBlur={() => markContactTouched('phone')}
+                  onChange={(e) => {
+                    markContactTouched('phone');
+                    setForm((prev) => ({ ...prev, phone: e.target.value }));
+                  }}
                 />
-                {touchedContact && stepValidation.errors.phone && (
+                {touchedContact.phone && stepValidation.errors.phone && (
                   <p className="pickup-field-error" role="alert">{stepValidation.errors.phone}</p>
                 )}
               </div>
@@ -593,10 +641,14 @@ function PickupRequestSheetSession({
                   className="hig-native-input"
                   placeholder={tx(lang, '예: 문 앞에 수거 봉투를 둘게요', 'e.g. Bag left by the front door')}
                   value={form.accessNote}
-                  onChange={(e) => setForm((prev) => ({ ...prev, accessNote: e.target.value }))}
+                  onBlur={() => markContactTouched('accessNote')}
+                  onChange={(e) => {
+                    markContactTouched('accessNote');
+                    setForm((prev) => ({ ...prev, accessNote: e.target.value }));
+                  }}
                 />
                 <p className="pickup-field-hint">{tx(lang, PICKUP_ACCESS_NOTE_HINT_KO, PICKUP_ACCESS_NOTE_HINT_EN)}</p>
-                {touchedContact && stepValidation.errors.accessNote && (
+                {touchedContact.accessNote && stepValidation.errors.accessNote && (
                   <p className="pickup-field-error" role="alert">{stepValidation.errors.accessNote}</p>
                 )}
               </div>

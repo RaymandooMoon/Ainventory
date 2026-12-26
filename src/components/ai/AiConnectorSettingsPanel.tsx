@@ -17,6 +17,40 @@ export interface AiConnectorSettingsPanelProps {
   onOpenClosetAi?: () => void;
 }
 
+function getNextUtcMonthResetDate(periodYm?: string, nowMs = Date.now()): Date {
+  const match = typeof periodYm === 'string' ? /^(\d{4})-(\d{2})$/.exec(periodYm.trim()) : null;
+  if (match) {
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    if (Number.isInteger(year) && Number.isInteger(month) && month >= 1 && month <= 12) {
+      return new Date(Date.UTC(year, month, 1, 0, 0, 0));
+    }
+  }
+  const now = new Date(nowMs);
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1, 0, 0, 0));
+}
+
+function formatNextUtcMonthResetLabel(
+  periodYm: string | undefined,
+  lang: 'ko' | 'en',
+  timeZone?: string,
+  nowMs = Date.now()
+): string {
+  const resetAt = getNextUtcMonthResetDate(periodYm, nowMs);
+  const locale = lang === 'en' ? 'en-US' : 'ko-KR';
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      ...(timeZone ? { timeZone } : {}),
+    }).format(resetAt);
+  } catch {
+    return `${resetAt.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  }
+}
+
 export default function AiConnectorSettingsPanel({
   lang = 'ko',
   onOpenClosetAi,
@@ -144,6 +178,7 @@ export default function AiConnectorSettingsPanel({
     managedCredits.totalAllowance > 0
       ? Math.max(0, Math.min(100, Math.round((managedCredits.remaining / managedCredits.totalAllowance) * 100)))
       : 0;
+  const nextResetLabel = formatNextUtcMonthResetLabel(managedCredits.periodYm, lang);
 
   return (
     <section
@@ -240,10 +275,14 @@ export default function AiConnectorSettingsPanel({
             {managedCredits.skillBonusCredits > 0
               ? tx(
                   lang,
-                  `스킬 보너스 +${managedCredits.skillBonusCredits} 크레딧 포함 (${managedCredits.periodYm})`,
-                  `Includes +${managedCredits.skillBonusCredits} skill bonus (${managedCredits.periodYm})`
+                  `스킬 보너스 +${managedCredits.skillBonusCredits} 크레딧 포함 · ${nextResetLabel}에 초기화돼요 (${managedCredits.periodYm})`,
+                  `Includes +${managedCredits.skillBonusCredits} skill bonus · Resets ${nextResetLabel} (${managedCredits.periodYm})`
                 )
-              : tx(lang, `매월 1일 초기화 (${managedCredits.periodYm})`, `Resets monthly (${managedCredits.periodYm})`)}
+              : tx(
+                  lang,
+                  `${nextResetLabel}에 초기화돼요 (${managedCredits.periodYm})`,
+                  `Resets ${nextResetLabel} (${managedCredits.periodYm})`
+                )}
           </span>
           {onOpenClosetAi && (
             <button

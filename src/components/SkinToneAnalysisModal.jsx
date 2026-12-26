@@ -212,6 +212,7 @@ function ProfileModalContent({
   const errorConfirmBtnRef = useRef(null);
   const photoGuideRegisterBtnRef = useRef(null);
   const analysisSeqRef = useRef(0);
+  const faceHydrationSeqRef = useRef(0);
   const fileReaderRef = useRef(null);
 
   useLayoutEffect(() => {
@@ -417,10 +418,18 @@ function ProfileModalContent({
   useEffect(() => {
     if (!open) return undefined;
     let cancelled = false;
+    const hydrationSeq = faceHydrationSeqRef.current;
     const expectedOwnerId = getCurrentDeviceMemberId();
     loadMemorizedFaceIdentity()
       .then((memory) => {
-        if (cancelled || !memory || getCurrentDeviceMemberId() !== expectedOwnerId) return;
+        if (
+          cancelled ||
+          !memory ||
+          faceHydrationSeqRef.current !== hydrationSeq ||
+          getCurrentDeviceMemberId() !== expectedOwnerId
+        ) {
+          return;
+        }
         setSourceImageUrl((prev) => prev || memory.sourceImageDataUrl);
         setCandidateFaceUrl((prev) => prev || memory.singleFacePortraitDataUrl);
         setLightingMode(memory.lightingMode || 'auto_d65');
@@ -492,11 +501,13 @@ function ProfileModalContent({
   );
 
   const isFacePhotoActive = Boolean(draftFacePhotoUrl);
+  const isSamplePreviewOnly = isSampleSource && !candidateFaceUrl;
+  const hasOwnFacePhoto = isFacePhotoActive && !isSamplePreviewOnly;
   // 지금 보이는 사진이 기기에 기억된 사진과 같을 때만 '기억됨'으로 알린다.
   const isShownFaceMemorized =
-    isFacePhotoActive && Boolean(memorizedAt) && draftFacePhotoUrl === memorizedFaceUrl;
+    hasOwnFacePhoto && Boolean(memorizedAt) && draftFacePhotoUrl === memorizedFaceUrl;
   const isShownFaceNotKept =
-    isFacePhotoActive && !isShownFaceMemorized && (faceSaveFailed || Boolean(memorizedAt));
+    hasOwnFacePhoto && !isShownFaceMemorized && (faceSaveFailed || Boolean(memorizedAt));
   const effectiveFaceThumb =
     draftFacePhotoUrl ||
     candidateFaceUrl ||
@@ -540,9 +551,9 @@ function ProfileModalContent({
     () =>
       resolveEffectiveVtonStyleMode({
         preferredStyle: draftStylePref,
-        hasFacePhoto: isFacePhotoActive,
+        hasFacePhoto: hasOwnFacePhoto,
       }),
-    [draftStylePref, isFacePhotoActive]
+    [draftStylePref, hasOwnFacePhoto]
   );
 
   const committedFacePhotoUrl = useMemo(
@@ -556,7 +567,8 @@ function ProfileModalContent({
     [skinProfile, bodySpec, user]
   );
 
-  const hasUnsavedPortraitChange = (draftFacePhotoUrl || null) !== committedFacePhotoUrl;
+  const hasUnsavedPortraitChange =
+    (isSamplePreviewOnly ? null : draftFacePhotoUrl || null) !== committedFacePhotoUrl;
 
   const handleSelectVtonStyle = (nextStyle) => {
     triggerHaptic('selection');
@@ -569,7 +581,7 @@ function ProfileModalContent({
       return;
     }
     // User selected 'photorealistic' (실사 모델)
-    if (isFacePhotoActive) {
+    if (hasOwnFacePhoto) {
       setPendingPhotoForRealism(false);
       setDraftStylePref('photorealistic');
       if (!hasUnsavedPortraitChange) {
@@ -824,6 +836,7 @@ function ProfileModalContent({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    faceHydrationSeqRef.current += 1;
     setErrorMsg('');
 
     if (file.type && !file.type.startsWith('image/')) {
@@ -954,6 +967,7 @@ function ProfileModalContent({
 
   const handleResetFacePhoto = () => {
     triggerHaptic('selection');
+    faceHydrationSeqRef.current += 1;
     analysisSeqRef.current += 1;
     setAnalyzing(false);
     setErrorMsg('');
@@ -1119,11 +1133,17 @@ function ProfileModalContent({
       return;
     }
 
+    const isSiteDemo = isSiteDemoUser(user);
+    const persistedFacePhotoUrl = isSamplePreviewOnly ? null : draftSpec.appearance.facePhotoUrl;
     const cleanedSpec = sanitizeAvatarSpec({
       ...draftSpec,
       anthropometrics: {
         ...draftSpec.anthropometrics,
         heightCm: heightCheck.heightCm,
+      },
+      appearance: {
+        ...draftSpec.appearance,
+        facePhotoUrl: persistedFacePhotoUrl,
       },
     });
     const app = cleanedSpec.appearance;
@@ -1165,6 +1185,53 @@ function ProfileModalContent({
     const expectedOwnerId = getCurrentDeviceMemberId();
     const prevAvatarSpec = getAvatarSpecSnapshot().spec;
     const prevStylePref = getStoredVtonStylePreference();
+    const saveSteps = [];
+    if (!isSiteDemo) {
+      saveSteps.push({
+        key: 'handedness',
+        run: () => saveServerHandednessConfig(cleanedSpec.dominantHand),
+      });
+    }
+    if (primarySource === 'body') {
+      if (skinChanged && onApplySkinProfile) {
+        saveSteps.push({
+          key: 'skin',
+          run: () =>
+            Promise.resolve(
+              onApplySkinProfile(skinPayload, { throwOnError: true, expectedOwnerId })
+            ),
+        });
+      }
+      if (onApplyBodySpec) {
+        saveSteps.push({
+          key: 'body',
+          run: () =>
+            Promise.resolve(
+              onApplyBodySpec(legacyBody, { throwOnError: true, expectedOwnerId })
+            ),
+        });
+      }
+    } else {
+      if (bodyChanged && onApplyBodySpec) {
+        saveSteps.push({
+          key: 'body',
+          run: () =>
+            Promise.resolve(
+              onApplyBodySpec(legacyBody, { throwOnError: true, expectedOwnerId })
+            ),
+        });
+      }
+      if (onApplySkinProfile) {
+        saveSteps.push({
+          key: 'skin',
+          run: () =>
+            Promise.resolve(
+              onApplySkinProfile(skinPayload, { throwOnError: true, expectedOwnerId })
+            ),
+        });
+      }
+    }
+    const savedStepKeys = [];
     setSavingProfile(true);
     try {
       const resolvedStyleToSave = resolveEffectiveVtonStyleMode({
@@ -1174,70 +1241,110 @@ function ProfileModalContent({
 
       // Persist V2 AvatarSpec & VTON style preference synchronously first so React 19
       // batches them in the exact same turn as setBodySpec/setSkinProfile before network I/O.
-      setAvatarSpec(cleanedSpec, { throwOnStorageError: true });
+      setAvatarSpec(cleanedSpec, { throwOnStorageError: !isSiteDemo, persist: !isSiteDemo });
       setStoredVtonStylePreference(resolvedStyleToSave);
 
       // Execute profile persistence steps sequentially so `PUT /api/profile/config` and
       // `POST /api/auth/profile` never race on the same user row or overwrite concurrent fields.
-      const saveSteps = [() => saveServerHandednessConfig(cleanedSpec.dominantHand)];
-      if (primarySource === 'body') {
-        if (skinChanged) {
-          saveSteps.push(() =>
-            Promise.resolve(
-              onApplySkinProfile?.(skinPayload, { throwOnError: true, expectedOwnerId })
-            )
-          );
-        }
-        saveSteps.push(() =>
-          Promise.resolve(
-            onApplyBodySpec?.(legacyBody, { throwOnError: true, expectedOwnerId })
-          )
-        );
-      } else {
-        if (bodyChanged) {
-          saveSteps.push(() =>
-            Promise.resolve(
-              onApplyBodySpec?.(legacyBody, { throwOnError: true, expectedOwnerId })
-            )
-          );
-        }
-        saveSteps.push(() =>
-          Promise.resolve(
-            onApplySkinProfile?.(skinPayload, { throwOnError: true, expectedOwnerId })
-          )
-        );
-      }
-      for (const runStep of saveSteps) {
+      for (const step of saveSteps) {
         // 저장 도중 회원이 바뀌었으면 남은 서버 전송과 저장을 중단한다.
         if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
-        await runStep();
+        await step.run();
         if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+        savedStepKeys.push(step.key);
       }
 
       triggerHaptic('medium');
       onClose?.();
     } catch (err) {
       if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+      const savedSet = new Set(savedStepKeys);
+      const reconciledSpec = sanitizeAvatarSpec({
+        ...prevAvatarSpec,
+        framePreset:
+          savedSet.has('body') || savedSet.has('skin')
+            ? cleanedSpec.framePreset
+            : prevAvatarSpec.framePreset,
+        archetypePreset: savedSet.has('body')
+          ? cleanedSpec.archetypePreset
+          : prevAvatarSpec.archetypePreset,
+        dominantHand: savedSet.has('handedness')
+          ? cleanedSpec.dominantHand
+          : prevAvatarSpec.dominantHand,
+        anthropometrics: savedSet.has('body')
+          ? {
+              ...prevAvatarSpec.anthropometrics,
+              heightCm: cleanedSpec.anthropometrics.heightCm,
+              weightKg: cleanedSpec.anthropometrics.weightKg,
+              shoulderScale: cleanedSpec.anthropometrics.shoulderScale,
+              waistScale: cleanedSpec.anthropometrics.waistScale,
+              hipScale: cleanedSpec.anthropometrics.hipScale,
+            }
+          : prevAvatarSpec.anthropometrics,
+        appearance: savedSet.has('skin')
+          ? {
+              ...prevAvatarSpec.appearance,
+              mstLevel: cleanedSpec.appearance.mstLevel,
+              mstUndertone: cleanedSpec.appearance.mstUndertone,
+              skinToneHex: cleanedSpec.appearance.skinToneHex,
+              personalColor: cleanedSpec.appearance.personalColor,
+              facePhotoUrl: cleanedSpec.appearance.facePhotoUrl,
+            }
+          : prevAvatarSpec.appearance,
+      });
       try {
-        setAvatarSpec(prevAvatarSpec);
-        setStoredVtonStylePreference(prevStylePref);
+        setAvatarSpec(reconciledSpec, { persist: !isSiteDemo });
+        if (!savedSet.has('skin')) {
+          setStoredVtonStylePreference(prevStylePref);
+        }
       } catch {
         // Ignore rollback storage errors
       }
       triggerHaptic('warning');
+      const getSaveStepLabel = (key) => {
+        if (key === 'handedness') return tx(lang, '손잡이 설정', 'handedness');
+        if (key === 'skin') return tx(lang, '피부톤', 'skin tone');
+        if (key === 'body') return tx(lang, '체형', 'body profile');
+        return '';
+      };
       const rawMessage = err instanceof Error ? err.message : '';
       const localized = rawMessage ? localizeApiMessage(rawMessage, lang) : '';
-      setProfileErrorModal({
-        title: tx(lang, '프로필 설정 저장 실패', 'Failed to Save Profile Settings'),
-        message:
-          localized ||
-          tx(
-            lang,
-            '프로필 설정을 저장하는 중 오류가 발생했습니다. 네트워크 또는 저장소 상태를 확인한 뒤 다시 시도해 주세요.',
-            'An error occurred while saving your profile settings. Please check your connection or storage and try again.'
-          ),
-        code: 'save_error',
-      });
+      if (savedStepKeys.length > 0) {
+        const savedLabels = savedStepKeys.map(getSaveStepLabel).filter(Boolean).join(', ');
+        const unsavedLabels = saveSteps
+          .slice(savedStepKeys.length)
+          .map((step) => getSaveStepLabel(step.key))
+          .filter(Boolean)
+          .join(', ');
+        const partialSummary = unsavedLabels
+          ? tx(
+              lang,
+              `${savedLabels}은 저장됐지만 ${unsavedLabels}은 계정에 저장하지 못했어요. 다시 시도해 주세요.`,
+              `Saved: ${savedLabels}. Not saved to your account: ${unsavedLabels}. Please try again.`
+            )
+          : tx(
+              lang,
+              `${savedLabels}은 저장됐지만 나머지 설정은 계정에 저장하지 못했어요. 다시 시도해 주세요.`,
+              `Saved: ${savedLabels}. The remaining settings could not be saved to your account. Please try again.`
+            );
+        setProfileErrorModal({
+          title: tx(lang, '일부 설정만 저장됐어요', 'Only Part of Your Settings Was Saved'),
+          message: localized ? `${partialSummary} (${localized})` : partialSummary,
+          code: 'save_error',
+        });
+      } else {
+        setProfileErrorModal({
+          title: tx(lang, '프로필 설정 저장 실패', 'Failed to Save Profile Settings'),
+          message:
+            localized ||
+            tx(
+              lang,
+              '프로필 설정을 저장하는 중 오류가 발생했습니다. 네트워크 또는 저장소 상태를 확인한 뒤 다시 시도해 주세요.',
+              'An error occurred while saving your profile settings. Please check your connection or storage and try again.'
+            ),
+          code: 'save_error',
+        });
+      }
     } finally {
       setSavingProfile(false);
     }
@@ -1476,9 +1583,11 @@ function ProfileModalContent({
               </span>
               <div className="profile-ai-head-actions">
                 <span className="profile-ai-status-chip">
-                  {isFacePhotoActive
+                  {hasOwnFacePhoto
                     ? tx(lang, '사진 등록됨', 'Photo Registered')
-                    : tx(lang, '사진 미등록 · 기본', 'No Photo · Default')}
+                    : isSamplePreviewOnly && isFacePhotoActive
+                      ? tx(lang, '샘플 미리보기 · 저장 안 됨', 'Sample Preview · Not Stored')
+                      : tx(lang, '사진 미등록 · 기본', 'No Photo · Default')}
                 </span>
                 <button
                   type="button"
@@ -1500,7 +1609,7 @@ function ProfileModalContent({
                 >
                   <Camera size={12} strokeWidth={2.2} aria-hidden="true" />
                   <span>
-                    {isFacePhotoActive
+                    {hasOwnFacePhoto
                       ? tx(lang, '사진 변경', 'Change Photo')
                       : tx(lang, '사진 등록', 'Add Photo')}
                   </span>
@@ -1760,7 +1869,7 @@ function ProfileModalContent({
                 !analyzing && !errorMsg && !hasPhotoForEmptyCheck ? 'empty' : undefined
               }
             >
-              {pendingPhotoForRealism && !isFacePhotoActive && (
+              {pendingPhotoForRealism && !hasOwnFacePhoto && (
                 <div
                   className="profile-photo-guide-inline-banner"
                   data-photo-guide-inline-banner="true"
@@ -2201,13 +2310,17 @@ function ProfileModalContent({
               {!errorMsg && hasPhotoForEmptyCheck && (
                 <div
                   className="avatar-face-photo-row"
-                  data-user-face-active={isFacePhotoActive ? 'true' : 'false'}
+                  data-user-face-active={hasOwnFacePhoto ? 'true' : 'false'}
                 >
                   <div className="avatar-face-photo-info">
                     {effectiveFaceThumb ? (
                       <img
                         src={effectiveFaceThumb}
-                        alt={tx(lang, '내 얼굴 레퍼런스', 'My face reference')}
+                        alt={
+                          isSamplePreviewOnly
+                            ? tx(lang, '샘플 얼굴 미리보기', 'Sample face preview')
+                            : tx(lang, '내 얼굴 레퍼런스', 'My face reference')
+                        }
                         className="avatar-face-photo-thumb"
                       />
                     ) : (
@@ -2218,13 +2331,21 @@ function ProfileModalContent({
                     <div className="avatar-face-photo-text">
                       <div className="avatar-face-photo-title-line">
                         <strong>
-                          {isFacePhotoActive
-                            ? tx(lang, '내 얼굴 사진 반영 중', 'My Face Photo Active')
-                            : tx(
-                                lang,
-                                '얼굴 사진 분석 완료 (일러스트 모드)',
-                                'Portrait Analyzed (Stylized Mode)'
-                              )}
+                          {isSamplePreviewOnly
+                            ? isFacePhotoActive
+                              ? tx(lang, '샘플 사진으로 미리 보는 중', 'Previewing With Sample Photo')
+                              : tx(
+                                  lang,
+                                  '샘플 사진 분석 완료 (일러스트 모드)',
+                                  'Sample Analyzed (Stylized Mode)'
+                                )
+                            : isFacePhotoActive
+                              ? tx(lang, '내 얼굴 사진 반영 중', 'My Face Photo Active')
+                              : tx(
+                                  lang,
+                                  '얼굴 사진 분석 완료 (일러스트 모드)',
+                                  'Portrait Analyzed (Stylized Mode)'
+                                )}
                         </strong>
                         {isShownFaceMemorized && (
                           <span
@@ -2237,7 +2358,19 @@ function ProfileModalContent({
                         )}
                       </div>
                       <small>
-                        {isShownFaceNotKept
+                        {isSamplePreviewOnly
+                          ? isFacePhotoActive
+                            ? tx(
+                                lang,
+                                '샘플 이미지를 사용 중이며 아무것도 저장되지 않아요',
+                                'Using a sample picture and nothing is stored'
+                              )
+                            : tx(
+                                lang,
+                                '피부톤만 추출됐으며 샘플 사진은 저장되지 않아요',
+                                'Extracted tone only; the sample picture is not stored'
+                              )
+                          : isShownFaceNotKept
                           ? tx(
                               lang,
                               '이 사진은 기기에 기억되지 않았어요. 새로고침하면 사라지거나 다른 사진으로 바뀔 수 있어요',
@@ -2288,11 +2421,15 @@ function ProfileModalContent({
                       type="button"
                       role="switch"
                       aria-checked={isFacePhotoActive}
-                      aria-label={tx(
-                        lang,
-                        '업로드한 얼굴 사진의 아바타 적용 켜기/끄기',
-                        'Toggle portrait photo attachment on avatar'
-                      )}
+                      aria-label={
+                        isSamplePreviewOnly
+                          ? tx(lang, '샘플 사진 미리보기 켜기/끄기', 'Toggle sample photo preview')
+                          : tx(
+                              lang,
+                              '업로드한 얼굴 사진의 아바타 적용 켜기/끄기',
+                              'Toggle portrait photo attachment on avatar'
+                            )
+                      }
                       data-face-photo-toggle="true"
                       disabled={!hasCandidatePortrait && !isFacePhotoActive}
                       className={`avatar-switch-btn ${isFacePhotoActive ? 'is-on' : ''}`}
@@ -2577,23 +2714,38 @@ function ProfileModalContent({
         {activeTab === 'hair' && (
           <div className="hair-face-sheet">
             {isFacePhotoActive && (
-              <div className="avatar-face-photo-row" data-user-face-active="true">
+              <div
+                className="avatar-face-photo-row"
+                data-user-face-active={hasOwnFacePhoto ? 'true' : 'false'}
+              >
                 <div className="avatar-face-photo-info">
                   <img
                     src={draftFacePhotoUrl}
-                    alt={tx(lang, '내 얼굴 레퍼런스', 'My face reference')}
+                    alt={
+                      isSamplePreviewOnly
+                        ? tx(lang, '샘플 얼굴 미리보기', 'Sample face preview')
+                        : tx(lang, '내 얼굴 레퍼런스', 'My face reference')
+                    }
                     className="avatar-face-photo-thumb"
                   />
                   <div className="avatar-face-photo-text">
                     <strong>
-                      {tx(lang, '내 얼굴 사진 연결 중', 'Face Photo Reference Active')}
+                      {isSamplePreviewOnly
+                        ? tx(lang, '샘플 사진으로 미리 보는 중', 'Previewing With Sample Photo')
+                        : tx(lang, '내 얼굴 사진 연결 중', 'Face Photo Reference Active')}
                     </strong>
                     <small>
-                      {tx(
-                        lang,
-                        '일러스트로 헤어·이목구비를 미리 보려면 일시 해제할 수 있습니다',
-                        'Pause photo overlay temporarily to preview stylized hair & facial proportions'
-                      )}
+                      {isSamplePreviewOnly
+                        ? tx(
+                            lang,
+                            '샘플 이미지를 사용 중이며 아무것도 저장되지 않아요',
+                            'Using a sample picture and nothing is stored'
+                          )
+                        : tx(
+                            lang,
+                            '일러스트로 헤어·이목구비를 미리 보려면 일시 해제할 수 있습니다',
+                            'Pause photo overlay temporarily to preview stylized hair & facial proportions'
+                          )}
                     </small>
                   </div>
                 </div>
@@ -2601,11 +2753,15 @@ function ProfileModalContent({
                   type="button"
                   role="switch"
                   aria-checked={isFacePhotoActive}
-                  aria-label={tx(
-                    lang,
-                    '업로드한 얼굴 사진의 아바타 적용 켜기/끄기',
-                    'Toggle portrait photo attachment on avatar'
-                  )}
+                  aria-label={
+                    isSamplePreviewOnly
+                      ? tx(lang, '샘플 사진 미리보기 켜기/끄기', 'Toggle sample photo preview')
+                      : tx(
+                          lang,
+                          '업로드한 얼굴 사진의 아바타 적용 켜기/끄기',
+                          'Toggle portrait photo attachment on avatar'
+                        )
+                  }
                   data-face-photo-toggle="true"
                   className="avatar-switch-btn is-on"
                   onClick={handleToggleFacePhoto}

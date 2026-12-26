@@ -497,8 +497,8 @@ export default function ProSubscriptionModal({
             <span>
               {tx(
                 lang,
-                '생성 실패 시 AI 횟수는 자동 환불돼요.',
-                'Failed generations are refunded to your quota right away.'
+                'AI 피팅 생성에 실패하거나 이미지가 나오지 않으면 24시간 동안 최대 3회까지 횟수를 자동 환불해요. 호출 전에 거절된 요청은 이 한도에 포함되지 않고 환불돼요.',
+                'Failed or empty AI try-ons are automatically refunded up to 3 times per 24 hours. Requests refused before processing are refunded without counting toward this limit.'
               )}
             </span>
           </div>
