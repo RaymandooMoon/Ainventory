@@ -958,4 +958,359 @@ describe('Last member leaving a shared closet', () => {
     assert.equal(byId.get('ev_dest_null')?.note, '');
     assert.equal(byId.get('ev_dest_null')?.cost, null);
   });
+
+  it('reassigns ownership to personal on kept-as-personal last leave so rejoining and leaving takes nothing', async () => {
+    const db = dbMod.default;
+    const owner = await registerEmailUser('reclaim_kept_owner@example.com', '유지주인');
+    const stranger = await registerEmailUser('reclaim_kept_stranger@example.com', '외부인');
+    const former = await registerEmailUser('reclaim_kept_former@example.com', '재가입이전');
+
+    // Share owner's default closet so leaving the second shared closet converts it to personal.
+    const shareDefRes = await fetch(`${baseUrl}/api/closets/invitations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.token}` },
+      body: JSON.stringify({ closetKey: owner.defaultCloset, mode: 'invite', channel: 'link' }),
+    });
+    assert.equal(shareDefRes.status, 201);
+    const shareDefToken = String(((await shareDefRes.json()) as { inviteUrl: string }).inviteUrl).split('/invite/')[1];
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/closets/invitations/${encodeURIComponent(shareDefToken)}/accept`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${stranger.token}` },
+        })
+      ).status,
+      200
+    );
+
+    const sharedKey = await createSharedWithMembers(owner, [former], '유지 재가입 옷장');
+    const formerPersonal = await createGarment(former.token, sharedKey, '두고간 개인 셔츠', {
+      category: 'top',
+      subcategory: 'shirt',
+      ownership_scope: 'personal',
+    });
+    const formerShared = await createGarment(former.token, sharedKey, '두고간 공용 코트', {
+      ownership_scope: 'shared',
+    });
+    const ownerShared = await createGarment(owner.token, sharedKey, '주인 공용 자켓', {
+      ownership_scope: 'shared',
+    });
+    const ownerPersonal = await createGarment(owner.token, sharedKey, '주인 개인 바지', {
+      category: 'bottom',
+      subcategory: 'slacks',
+      ownership_scope: 'personal',
+    });
+    const formerPersonalId = Number((formerPersonal.body.garment as Record<string, unknown>).id);
+    const formerSharedId = Number((formerShared.body.garment as Record<string, unknown>).id);
+    const ownerSharedId = Number((ownerShared.body.garment as Record<string, unknown>).id);
+    const ownerPersonalId = Number((ownerPersonal.body.garment as Record<string, unknown>).id);
+
+    await db
+      .prepare(
+        `INSERT INTO garment_life_events (id, garment_id, closet_owner, kind, event_date, method, note, cost, created_by_user_id)
+         VALUES ('ev_kept_author', ?, ?, 'wash', '2026-12-20', 'dry_clean', '이전 작성자 메모', 12000, ?)`
+      )
+      .run(formerSharedId, sharedKey, former.id);
+    await db
+      .prepare(
+        "INSERT INTO wear_logs (closet_owner, worn_date, item_ids, status) VALUES (?, '2026-12-21', ?, 'worn')"
+      )
+      .run(sharedKey, JSON.stringify([formerSharedId, ownerSharedId]));
+
+    // Former leaves without reclaiming so both personal and shared garments stay behind.
+    const firstFormerLeave = await leaveCloset(former.token, sharedKey, false);
+    assert.equal(firstFormerLeave.status, 200);
+    const ownerLastLeave = await leaveCloset(owner.token, sharedKey);
+    assert.equal(ownerLastLeave.status, 200);
+    assert.equal(ownerLastLeave.body.keptAsPersonal, true);
+
+    const rowsAfterKept = (await db
+      .prepare('SELECT id, closet_owner, owner_user_id, ownership_scope FROM garments WHERE id IN (?, ?, ?, ?)')
+      .all(formerPersonalId, formerSharedId, ownerSharedId, ownerPersonalId)) as Array<{
+      id: number;
+      closet_owner: string;
+      owner_user_id: number;
+      ownership_scope: string;
+    }>;
+    assert.equal(rowsAfterKept.length, 4);
+    for (const r of rowsAfterKept) {
+      assert.equal(r.closet_owner, sharedKey);
+      assert.equal(Number(r.owner_user_id), owner.id);
+      assert.equal(r.ownership_scope, 'personal');
+    }
+
+    const keptEv = (await db
+      .prepare("SELECT created_by_user_id, note, cost FROM garment_life_events WHERE id = 'ev_kept_author'")
+      .get()) as { created_by_user_id: number; note: string; cost: number | null };
+    assert.equal(Number(keptEv.created_by_user_id), former.id);
+    assert.equal(keptEv.note, '');
+    assert.equal(keptEv.cost, null);
+    assert.equal(
+      (await db.prepare('SELECT closet_owner FROM wear_logs WHERE closet_owner = ?').all(sharedKey)).length,
+      1
+    );
+
+    // Re-invite former into the kept closet, accept, and leave again: nothing may be reclaimed.
+    const rejoinInv = await fetch(`${baseUrl}/api/closets/invitations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.token}` },
+      body: JSON.stringify({ closetKey: sharedKey, mode: 'invite', channel: 'link' }),
+    });
+    assert.equal(rejoinInv.status, 201);
+    const rejoinToken = String(((await rejoinInv.json()) as { inviteUrl: string }).inviteUrl).split('/invite/')[1];
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/closets/invitations/${encodeURIComponent(rejoinToken)}/accept`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${former.token}` },
+        })
+      ).status,
+      200
+    );
+
+    const secondFormerLeave = await leaveCloset(former.token, sharedKey, true);
+    assert.equal(secondFormerLeave.status, 200);
+    assert.equal(secondFormerLeave.body.reclaimedCount, 0);
+
+    const rowsAfterReleave = (await db
+      .prepare('SELECT id, closet_owner, owner_user_id, ownership_scope FROM garments WHERE id IN (?, ?, ?, ?)')
+      .all(formerPersonalId, formerSharedId, ownerSharedId, ownerPersonalId)) as Array<{
+      id: number;
+      closet_owner: string;
+      owner_user_id: number;
+      ownership_scope: string;
+    }>;
+    assert.equal(rowsAfterReleave.length, 4);
+    for (const r of rowsAfterReleave) {
+      assert.equal(r.closet_owner, sharedKey);
+      assert.equal(Number(r.owner_user_id), owner.id);
+      assert.equal(r.ownership_scope, 'personal');
+    }
+  });
+
+  it('reassigns moved ownership, preserves last wash date and merges conflicting laundry unique keys across real routes', async () => {
+    const db = dbMod.default;
+    const owner = await registerEmailUser('move_full_owner@example.com', '이동주인');
+    const former = await registerEmailUser('move_full_former@example.com', '이동이전');
+
+    const destOwnItem = await createGarment(owner.token, owner.defaultCloset, '기본 옷장 셔츠', {
+      category: 'top',
+      subcategory: 'shirt',
+    });
+    assert.equal(destOwnItem.status, 201);
+    const destOwnItemId = Number((destOwnItem.body.garment as Record<string, unknown>).id);
+
+    // Seed closet_laundry_meta in the destination closet via the real route so both closets have PK rows.
+    const destBasketRes = await fetch(`${baseUrl}/api/laundry-basket`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.token}` },
+      body: JSON.stringify({
+        closet_owner: owner.defaultCloset,
+        garmentIds: [destOwnItemId],
+        lastWashedByGarmentId: { [String(destOwnItemId)]: '2026-12-10' },
+      }),
+    });
+    assert.equal(destBasketRes.status, 200);
+    const destBasketBefore = ((await destBasketRes.json()) as { basket: { version: number } }).basket;
+    assert.ok(destBasketBefore.version >= 1);
+
+    const sharedKey = await createSharedWithMembers(owner, [former], '이동 세탁 검증 옷장');
+    const formerPersonal = await createGarment(former.token, sharedKey, '이전 개인 니트', {
+      category: 'top',
+      subcategory: 'knit',
+      ownership_scope: 'personal',
+    });
+    const formerShared = await createGarment(former.token, sharedKey, '이전 공용 코트', {
+      ownership_scope: 'shared',
+    });
+    const ownerShared = await createGarment(owner.token, sharedKey, '주인 공용 슬랙스', {
+      category: 'bottom',
+      subcategory: 'slacks',
+      ownership_scope: 'shared',
+    });
+    const formerPersonalId = Number((formerPersonal.body.garment as Record<string, unknown>).id);
+    const formerSharedId = Number((formerShared.body.garment as Record<string, unknown>).id);
+    const ownerSharedId = Number((ownerShared.body.garment as Record<string, unknown>).id);
+
+    // Save laundry basket and last wash dates on the shared closet via the real route.
+    const sharedBasketRes = await fetch(`${baseUrl}/api/laundry-basket`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.token}` },
+      body: JSON.stringify({
+        closet_owner: sharedKey,
+        garmentIds: [formerSharedId, ownerSharedId],
+        lastWashedByGarmentId: {
+          [String(formerSharedId)]: '2026-12-20',
+          [String(ownerSharedId)]: '2026-12-18',
+        },
+      }),
+    });
+    assert.equal(sharedBasketRes.status, 200);
+
+    // Create a UNIQUE(closet_owner, garment_id) conflict row in the destination closet with an older wash date.
+    await db
+      .prepare(
+        `INSERT INTO laundry_basket_items (closet_owner, garment_id, in_basket, last_washed_date, updated_by_user_id, updated_at)
+         VALUES (?, ?, 0, '2026-11-01', ?, '2026-11-01T00:00:00.000Z')`
+      )
+      .run(owner.defaultCloset, ownerSharedId, owner.id);
+
+    await db
+      .prepare(
+        `INSERT INTO garment_life_events (id, garment_id, closet_owner, kind, event_date, method, note, cost, created_by_user_id)
+         VALUES ('ev_moved_author', ?, ?, 'wash', '2026-12-20', 'home', '이전 작성자 메모', 5000, ?)`
+      )
+      .run(formerSharedId, sharedKey, former.id);
+    await db
+      .prepare(
+        "INSERT INTO wear_logs (closet_owner, worn_date, item_ids, status) VALUES (?, '2026-12-21', ?, 'worn')"
+      )
+      .run(sharedKey, JSON.stringify([formerSharedId, ownerSharedId]));
+    await db
+      .prepare(
+        `INSERT INTO authenticity_submissions (submission_uid, user_id, garment_id, closet_owner, partner_id, period_ym, status)
+         VALUES ('auth_sub_move_1', ?, ?, ?, 'sandbox', '2026-12', 'submitted')`
+      )
+      .run(owner.id, ownerSharedId, sharedKey);
+    await db
+      .prepare(
+        `INSERT INTO daily_outfit_director_cache (cache_key, closet_owner, target_date, payload_json)
+         VALUES ('dir_cache_shared_move_1', ?, '2026-12-26', '{}')`
+      )
+      .run(sharedKey);
+
+    // Bump shared closet laundry meta version higher than destination to verify PK merge keeps advancing.
+    await db
+      .prepare('UPDATE closet_laundry_meta SET version = ? WHERE closet_owner = ?')
+      .run(destBasketBefore.version + 4, sharedKey);
+
+    const formerFirstLeave = await leaveCloset(former.token, sharedKey, false);
+    assert.equal(formerFirstLeave.status, 200);
+    const ownerLeave = await leaveCloset(owner.token, sharedKey);
+    assert.equal(ownerLeave.status, 200);
+    assert.equal(ownerLeave.body.keptAsPersonal, false);
+    assert.equal(ownerLeave.body.destinationClosetKey, owner.defaultCloset);
+
+    const movedRows = (await db
+      .prepare('SELECT id, closet_owner, owner_user_id, ownership_scope FROM garments WHERE id IN (?, ?, ?)')
+      .all(formerPersonalId, formerSharedId, ownerSharedId)) as Array<{
+      id: number;
+      closet_owner: string;
+      owner_user_id: number;
+      ownership_scope: string;
+    }>;
+    assert.equal(movedRows.length, 3);
+    for (const r of movedRows) {
+      assert.equal(r.closet_owner, owner.defaultCloset);
+      assert.equal(Number(r.owner_user_id), owner.id);
+      assert.equal(r.ownership_scope, 'personal');
+    }
+
+    const movedEv = (await db
+      .prepare("SELECT closet_owner, created_by_user_id, note, cost FROM garment_life_events WHERE id = 'ev_moved_author'")
+      .get()) as { closet_owner: string; created_by_user_id: number; note: string; cost: number | null };
+    assert.equal(movedEv.closet_owner, owner.defaultCloset);
+    assert.equal(Number(movedEv.created_by_user_id), former.id);
+    assert.equal(movedEv.note, '');
+    assert.equal(movedEv.cost, null);
+    assert.equal(
+      (await db.prepare('SELECT closet_owner FROM wear_logs WHERE closet_owner = ?').all(sharedKey)).length,
+      0
+    );
+    assert.equal(
+      (await db.prepare('SELECT closet_owner FROM wear_logs WHERE closet_owner = ?').all(owner.defaultCloset)).length,
+      1
+    );
+
+    // Real GET /api/garments/:id/life returns preserved last wash dates for moved garments.
+    const formerLifeRes = await fetch(`${baseUrl}/api/garments/${formerSharedId}/life`, {
+      headers: { Authorization: `Bearer ${owner.token}` },
+    });
+    assert.equal(formerLifeRes.status, 200);
+    assert.equal(
+      ((await formerLifeRes.json()) as { lastWashedDate: string | null }).lastWashedDate,
+      '2026-12-20'
+    );
+
+    const ownerSharedLifeRes = await fetch(`${baseUrl}/api/garments/${ownerSharedId}/life`, {
+      headers: { Authorization: `Bearer ${owner.token}` },
+    });
+    assert.equal(ownerSharedLifeRes.status, 200);
+    assert.equal(
+      ((await ownerSharedLifeRes.json()) as { lastWashedDate: string | null }).lastWashedDate,
+      '2026-12-18'
+    );
+
+    // Real GET /api/laundry-basket confirms both laundry_basket_items and closet_laundry_meta merged cleanly.
+    const mergedBasketRes = await fetch(
+      `${baseUrl}/api/laundry-basket?closet=${encodeURIComponent(owner.defaultCloset)}`,
+      { headers: { Authorization: `Bearer ${owner.token}` } }
+    );
+    assert.equal(mergedBasketRes.status, 200);
+    const mergedBasket = ((await mergedBasketRes.json()) as {
+      basket: { garmentIds: number[]; lastWashedByGarmentId: Record<string, string>; version: number };
+    }).basket;
+    assert.ok(mergedBasket.version > destBasketBefore.version + 4);
+    assert.ok(mergedBasket.garmentIds.includes(destOwnItemId));
+    assert.ok(mergedBasket.garmentIds.includes(formerSharedId));
+    assert.ok(mergedBasket.garmentIds.includes(ownerSharedId));
+    assert.equal(mergedBasket.lastWashedByGarmentId[String(destOwnItemId)], '2026-12-10');
+    assert.equal(mergedBasket.lastWashedByGarmentId[String(formerSharedId)], '2026-12-20');
+    assert.equal(mergedBasket.lastWashedByGarmentId[String(ownerSharedId)], '2026-12-18');
+    assert.equal(
+      (await db.prepare('SELECT id FROM laundry_basket_items WHERE closet_owner = ?').all(sharedKey)).length,
+      0
+    );
+    assert.equal(
+      await db.prepare('SELECT closet_owner FROM closet_laundry_meta WHERE closet_owner = ?').get(sharedKey),
+      undefined
+    );
+
+    const movedSub = (await db
+      .prepare("SELECT closet_owner FROM authenticity_submissions WHERE submission_uid = 'auth_sub_move_1'")
+      .get()) as { closet_owner: string };
+    assert.equal(movedSub.closet_owner, owner.defaultCloset);
+    assert.equal(
+      await db
+        .prepare("SELECT cache_key FROM daily_outfit_director_cache WHERE cache_key = 'dir_cache_shared_move_1'")
+        .get(),
+      undefined
+    );
+
+    // Re-invite former into owner's personal closet, accept, and leave again: nothing may be reclaimed.
+    const rejoinInv = await fetch(`${baseUrl}/api/closets/invitations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.token}` },
+      body: JSON.stringify({ closetKey: owner.defaultCloset, mode: 'invite', channel: 'link' }),
+    });
+    assert.equal(rejoinInv.status, 201);
+    const rejoinToken = String(((await rejoinInv.json()) as { inviteUrl: string }).inviteUrl).split('/invite/')[1];
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/closets/invitations/${encodeURIComponent(rejoinToken)}/accept`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${former.token}` },
+        })
+      ).status,
+      200
+    );
+    const formerSecondLeave = await leaveCloset(former.token, owner.defaultCloset, true);
+    assert.equal(formerSecondLeave.status, 200);
+    assert.equal(formerSecondLeave.body.reclaimedCount, 0);
+
+    const rowsAfterReleave = (await db
+      .prepare('SELECT id, closet_owner, owner_user_id, ownership_scope FROM garments WHERE id IN (?, ?, ?)')
+      .all(formerPersonalId, formerSharedId, ownerSharedId)) as Array<{
+      id: number;
+      closet_owner: string;
+      owner_user_id: number;
+      ownership_scope: string;
+    }>;
+    assert.equal(rowsAfterReleave.length, 3);
+    for (const r of rowsAfterReleave) {
+      assert.equal(r.closet_owner, owner.defaultCloset);
+      assert.equal(Number(r.owner_user_id), owner.id);
+      assert.equal(r.ownership_scope, 'personal');
+    }
+  });
 });

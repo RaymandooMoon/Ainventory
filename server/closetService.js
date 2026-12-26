@@ -1864,6 +1864,106 @@ async function moveGarmentLifeEventsClosetInTx(conn, garmentIds, targetClosetKey
   }
 }
 
+async function runOptionalTableStepInTx(conn, step) {
+  try {
+    const run = async (txConn) => step(txConn || conn);
+    if (typeof conn.transaction === 'function') {
+      await conn.transaction(run);
+    } else {
+      await run(conn);
+    }
+  } catch (err) {
+    const code = String(err?.code || '');
+    const msg = String(err?.message || '');
+    if (code === '42P01' || /no such table/i.test(msg)) return;
+    throw err;
+  }
+}
+
+async function moveLaundryBasketInTx(conn, sourceClosetKey, destinationKey, userId) {
+  let movedAnyLaundryItem = false;
+  await runOptionalTableStepInTx(conn, async (txConn) => {
+    const sourceRows = await txConn
+      .prepare(
+        `SELECT garment_id, in_basket, last_washed_date, updated_by_user_id, updated_at
+         FROM laundry_basket_items
+         WHERE closet_owner = ?
+         ORDER BY garment_id ASC`
+      )
+      .all(sourceClosetKey);
+    if (!sourceRows || sourceRows.length === 0) return;
+    movedAnyLaundryItem = true;
+    const upsert = txConn.prepare(
+      `INSERT INTO laundry_basket_items (closet_owner, garment_id, in_basket, last_washed_date, updated_by_user_id, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(closet_owner, garment_id) DO UPDATE SET
+         in_basket = CASE
+           WHEN excluded.updated_at > laundry_basket_items.updated_at THEN excluded.in_basket
+           WHEN laundry_basket_items.updated_at > excluded.updated_at THEN laundry_basket_items.in_basket
+           WHEN excluded.in_basket = 1 OR laundry_basket_items.in_basket = 1 THEN 1
+           ELSE 0
+         END,
+         last_washed_date = CASE
+           WHEN laundry_basket_items.last_washed_date IS NULL THEN excluded.last_washed_date
+           WHEN excluded.last_washed_date IS NULL THEN laundry_basket_items.last_washed_date
+           WHEN excluded.last_washed_date >= laundry_basket_items.last_washed_date THEN excluded.last_washed_date
+           ELSE laundry_basket_items.last_washed_date
+         END,
+         updated_by_user_id = CASE
+           WHEN excluded.updated_at >= laundry_basket_items.updated_at THEN excluded.updated_by_user_id
+           ELSE laundry_basket_items.updated_by_user_id
+         END,
+         updated_at = CASE
+           WHEN excluded.updated_at >= laundry_basket_items.updated_at THEN excluded.updated_at
+           ELSE laundry_basket_items.updated_at
+         END`
+    );
+    for (const row of sourceRows) {
+      await upsert.run(
+        destinationKey,
+        Number(row.garment_id),
+        Number(row.in_basket) === 1 ? 1 : 0,
+        row.last_washed_date || null,
+        row.updated_by_user_id ?? null,
+        row.updated_at || new Date().toISOString()
+      );
+    }
+    await txConn
+      .prepare('DELETE FROM laundry_basket_items WHERE closet_owner = ?')
+      .run(sourceClosetKey);
+  });
+
+  await runOptionalTableStepInTx(conn, async (txConn) => {
+    const srcMeta = await txConn
+      .prepare(
+        'SELECT version, updated_by_user_id, updated_at FROM closet_laundry_meta WHERE closet_owner = ?'
+      )
+      .get(sourceClosetKey);
+    if (srcMeta || movedAnyLaundryItem) {
+      const nowIso = new Date().toISOString();
+      const nextVersion = Math.max(1, Number(srcMeta?.version || 0));
+      await txConn
+        .prepare(
+          `INSERT INTO closet_laundry_meta (closet_owner, version, updated_by_user_id, updated_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(closet_owner) DO UPDATE SET
+             version = CASE
+               WHEN excluded.version > closet_laundry_meta.version THEN excluded.version + 1
+               ELSE closet_laundry_meta.version + 1
+             END,
+             updated_by_user_id = excluded.updated_by_user_id,
+             updated_at = excluded.updated_at`
+        )
+        .run(destinationKey, nextVersion, userId, nowIso);
+    }
+    if (srcMeta) {
+      await txConn
+        .prepare('DELETE FROM closet_laundry_meta WHERE closet_owner = ?')
+        .run(sourceClosetKey);
+    }
+  });
+}
+
 class RetryDeparturePlanError extends Error {
   constructor() {
     super('RETRY_DEPARTURE_PLAN');
@@ -2070,6 +2170,21 @@ async function performMemberDepartureInTx(
       .map((r) => Number(r.id))
       .filter((n) => Number.isSafeInteger(n) && n > 0);
     if (stayingIds.length > 0) {
+      // 개인 옷장으로 바꿀 때 다른 사람이 둔 옷도 마지막 멤버 소유로 넘겨 다시 들어와 나가도 가져가지 못하게 해요.
+      await conn
+        .prepare(
+          `UPDATE garments
+           SET owner_user_id = ?, ownership_scope = 'personal'
+           WHERE closet_owner = ? AND (owner_user_id IS NULL OR owner_user_id != ?)`
+        )
+        .run(userId, closet.closet_key, userId);
+      await conn
+        .prepare(
+          `UPDATE garments
+           SET ownership_scope = 'personal'
+           WHERE closet_owner = ? AND owner_user_id = ? AND ownership_scope != 'personal'`
+        )
+        .run(closet.closet_key, userId);
       await clearNonMemberLifeEventDetails(conn, stayingIds, closet.closet_key, {
         allowedAuthorIds: [userId],
       });
@@ -2140,8 +2255,20 @@ async function performMemberDepartureInTx(
     reclaimed += ownRemainingCount;
 
     if (remainingIds.length > 0) {
+      // 옮겨 가는 옷 중 다른 사람 소유였던 옷은 마지막 멤버 소유·개인 범위로 바꿔 다시 들어와 나가도 가져가지 못하게 해요.
       await conn
-        .prepare('UPDATE garments SET closet_owner = ? WHERE closet_owner = ?')
+        .prepare(
+          `UPDATE garments
+           SET closet_owner = ?, owner_user_id = ?, ownership_scope = 'personal'
+           WHERE closet_owner = ? AND (owner_user_id IS NULL OR owner_user_id != ?)`
+        )
+        .run(destinationKey, userId, closet.closet_key, userId);
+      await conn
+        .prepare(
+          `UPDATE garments
+           SET closet_owner = ?, ownership_scope = 'personal'
+           WHERE closet_owner = ?`
+        )
         .run(destinationKey, closet.closet_key);
       await moveGarmentLifeEventsClosetInTx(conn, [...movedIds, ...remainingIds], destinationKey);
       await clearNonMemberLifeEventDetails(conn, remainingIds, destinationKey, {
@@ -2161,6 +2288,17 @@ async function performMemberDepartureInTx(
     await conn
       .prepare('UPDATE outfits SET closet_owner = ? WHERE closet_owner = ?')
       .run(destinationKey, closet.closet_key);
+    await moveLaundryBasketInTx(conn, closet.closet_key, destinationKey, userId);
+    await runOptionalTableStepInTx(conn, async (txConn) => {
+      await txConn
+        .prepare('UPDATE authenticity_submissions SET closet_owner = ? WHERE closet_owner = ?')
+        .run(destinationKey, closet.closet_key);
+    });
+    await runOptionalTableStepInTx(conn, async (txConn) => {
+      await txConn
+        .prepare('DELETE FROM daily_outfit_director_cache WHERE closet_owner = ?')
+        .run(closet.closet_key);
+    });
     await conn.prepare('DELETE FROM closets WHERE id = ?').run(closet.id);
     return {
       reclaimedCount: reclaimed,

@@ -628,8 +628,19 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
               if (cid === 9) return [{ closet_id: 9, user_id: 2, role: 'owner' }];
               return [];
             }
-            if (normalized.includes('SELECT id, owner_user_id FROM garments')) {
+            if (normalized === 'SELECT id, owner_user_id FROM garments WHERE closet_owner = ?') {
               return [{ id: 101, owner_user_id: 1 }];
+            }
+            if (normalized.includes('FROM laundry_basket_items')) {
+              return [
+                {
+                  garment_id: 101,
+                  in_basket: 1,
+                  last_washed_date: '2026-12-20',
+                  updated_by_user_id: 1,
+                  updated_at: '2026-12-20T00:00:00.000Z',
+                },
+              ];
             }
             return [];
           },
@@ -668,10 +679,16 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
       .filter((idx) => idx >= 0);
     assert.equal(lockMemberIndices.length, 2);
     assert.ok(lockClosetIndices[1] < lockMemberIndices[0]);
-    assert.ok(queries.some((q) => q.includes('UPDATE garments SET closet_owner = ? WHERE closet_owner = ?')));
+    assert.ok(queries.some((q) => q.includes("UPDATE garments SET closet_owner = ?, owner_user_id = ?, ownership_scope = 'personal' WHERE closet_owner = ? AND (owner_user_id IS NULL OR owner_user_id != ?)")));
+    assert.ok(queries.some((q) => q.includes("UPDATE garments SET closet_owner = ?, ownership_scope = 'personal' WHERE closet_owner = ?")));
     assert.ok(queries.some((q) => q.includes('UPDATE wear_logs SET closet_owner = ? WHERE closet_owner = ?')));
     assert.ok(queries.some((q) => q.includes('UPDATE packing_lists SET closet_owner = ? WHERE closet_owner = ?')));
     assert.ok(queries.some((q) => q.includes('UPDATE outfits SET closet_owner = ? WHERE closet_owner = ?')));
+    assert.ok(queries.some((q) => q.includes('INSERT INTO laundry_basket_items') && q.includes('ON CONFLICT(closet_owner, garment_id)')));
+    assert.ok(queries.some((q) => q.includes('DELETE FROM laundry_basket_items WHERE closet_owner = ?')));
+    assert.ok(queries.some((q) => q.includes('INSERT INTO closet_laundry_meta') && q.includes('ON CONFLICT(closet_owner)')));
+    assert.ok(queries.some((q) => q.includes('UPDATE authenticity_submissions SET closet_owner = ? WHERE closet_owner = ?')));
+    assert.ok(queries.some((q) => q.includes('DELETE FROM daily_outfit_director_cache WHERE closet_owner = ?')));
     assert.ok(queries.some((q) => q.includes('UPDATE garment_life_events SET closet_owner = ?')));
     assert.ok(queries.some((q) => q.includes('created_by_user_id IS NULL OR created_by_user_id NOT IN')));
     assert.ok(queries.some((q) => q.includes('UPDATE shopping_checks SET picture_released = 1')));
@@ -770,6 +787,8 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
     assert.ok(queries.some((q) => q.includes("UPDATE closets SET closet_type = 'personal'")));
     assert.ok(queries.some((q) => q.includes("UPDATE closet_members SET role = 'owner'")));
     assert.ok(queries.some((q) => q.includes("UPDATE closet_invitations SET status = 'revoked'")));
+    assert.ok(queries.some((q) => q.includes("UPDATE garments SET owner_user_id = ?, ownership_scope = 'personal' WHERE closet_owner = ? AND (owner_user_id IS NULL OR owner_user_id != ?)")));
+    assert.ok(queries.some((q) => q.includes("UPDATE garments SET ownership_scope = 'personal' WHERE closet_owner = ? AND owner_user_id = ? AND ownership_scope != 'personal'")));
     assert.equal(queries.some((q) => q.includes('DELETE FROM closets')), false);
   });
 
