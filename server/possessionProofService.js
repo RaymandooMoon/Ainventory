@@ -19,6 +19,11 @@ import { DEFAULT_CATEGORY_PRICE_BENCHMARKS } from '../src/shared/inventoryRarity
 
 export const CAPTURE_CHALLENGE_TTL_MS = 120 * 1000;
 export const POSSESSION_TOKEN_TTL_MS = 10 * 60 * 1000;
+export const CAPTURE_CHECK_UNAVAILABLE_CODE = 'CAPTURE_CHECK_UNAVAILABLE';
+export const CAPTURE_CHECK_UNAVAILABLE_ERROR_KO =
+  '지금은 확인할 수 없어요. 잠시 후 다시 시도해 주세요.';
+export const CAPTURE_CHECK_UNAVAILABLE_ERROR_EN =
+  "We can't check this right now. Please try again in a moment.";
 
 export const ALLOWED_CAPTURE_PURPOSES = Object.freeze([
   'closet_register',
@@ -269,6 +274,10 @@ export async function getCategoryPriceBenchmarks(db) {
   return out;
 }
 
+/**
+ * @param {any} db
+ * @param {{ userId: number | string, purpose?: string, garmentId?: number | string | null, nowMs?: number }} input
+ */
 export async function issueCaptureChallenge(
   db,
   { userId, purpose = 'closet_register', garmentId = null, nowMs = Date.now() }
@@ -322,6 +331,20 @@ export async function issueCaptureChallenge(
 
 /**
  * Verify dual-frame live camera capture and mint a single-use `pop1` token.
+ *
+ * @param {any} db
+ * @param {{
+ *   userId: number | string,
+ *   challengeId: string,
+ *   frameADataUrl: string,
+ *   frameBDataUrl: string,
+ *   cameraMeta?: Record<string, any>,
+ *   motionDelta?: number | null,
+ *   motionTelemetry?: Record<string, any> | null,
+ *   antiSpoofChecker?: ((input: any) => any) | null,
+ *   env?: Record<string, string | undefined>,
+ *   nowMs?: number,
+ * }} input
  */
 export async function verifyCaptureProof(
   db,
@@ -397,9 +420,21 @@ export async function verifyCaptureProof(
     spoofFlags.push('static_frame_detected');
   }
 
-  if (typeof antiSpoofChecker === 'function') {
+  if (spoofFlags.length === 0) {
+    if (typeof antiSpoofChecker !== 'function') {
+      console.warn('[captureProof] Capture check did not run: checker_missing');
+      return {
+        ok: false,
+        status: 503,
+        code: CAPTURE_CHECK_UNAVAILABLE_CODE,
+        error: CAPTURE_CHECK_UNAVAILABLE_ERROR_KO,
+        errorEn: CAPTURE_CHECK_UNAVAILABLE_ERROR_EN,
+      };
+    }
+
+    let visionVerdict;
     try {
-      const visionVerdict = await antiSpoofChecker({
+      visionVerdict = await antiSpoofChecker({
         frameA,
         frameB,
         purpose: row.purpose,
@@ -408,14 +443,49 @@ export async function verifyCaptureProof(
         divergence,
         expectedMotionCode: row.motion_prompt_code || '',
       });
-      if (visionVerdict && visionVerdict.isSpoof) {
-        const flag = String(visionVerdict.reason || 'screen_replay_detected');
-        if (!spoofFlags.includes(flag)) {
-          spoofFlags.push(flag);
-        }
-      }
     } catch {
-      // Non-fatal fallback if optional vision anti-spoof hook fails
+      console.warn('[captureProof] Capture check did not run: checker_error');
+      return {
+        ok: false,
+        status: 503,
+        code: CAPTURE_CHECK_UNAVAILABLE_CODE,
+        error: CAPTURE_CHECK_UNAVAILABLE_ERROR_KO,
+        errorEn: CAPTURE_CHECK_UNAVAILABLE_ERROR_EN,
+      };
+    }
+
+    if (visionVerdict?.aiSkippedReason === 'AI_CONSENT_REQUIRED') {
+      return {
+        ok: false,
+        status: 428,
+        code: 'AI_CONSENT_REQUIRED',
+        error: 'AI 처리 동의가 필요합니다. 동의 후 다시 시도해 주세요.',
+      };
+    }
+
+    if (
+      !visionVerdict ||
+      typeof visionVerdict !== 'object' ||
+      visionVerdict.unavailable === true ||
+      typeof visionVerdict.isSpoof !== 'boolean'
+    ) {
+      if (!visionVerdict?.unavailable) {
+        console.warn('[captureProof] Capture check did not run: invalid_verdict');
+      }
+      return {
+        ok: false,
+        status: 503,
+        code: CAPTURE_CHECK_UNAVAILABLE_CODE,
+        error: CAPTURE_CHECK_UNAVAILABLE_ERROR_KO,
+        errorEn: CAPTURE_CHECK_UNAVAILABLE_ERROR_EN,
+      };
+    }
+
+    if (visionVerdict.isSpoof) {
+      const flag = String(visionVerdict.reason || 'screen_replay_detected');
+      if (!spoofFlags.includes(flag)) {
+        spoofFlags.push(flag);
+      }
     }
   }
 
