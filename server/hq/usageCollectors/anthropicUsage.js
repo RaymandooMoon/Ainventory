@@ -3,7 +3,7 @@
  * Cost report `amount` is a decimal string in cents (lowest currency unit), so
  * it is divided by 100. Input tokens include uncached, cache-write and cache-read.
  */
-import { fetchCollectorJson, mergeDailyRows, toDay } from './collectorHttp.js';
+import { fetchCollectorPages, mergeDailyRows, toDay } from './collectorHttp.js';
 
 const BASE = 'https://api.anthropic.com/v1/organizations';
 const API_VERSION = '2023-06-01';
@@ -39,12 +39,15 @@ export function parseAnthropicCost(body) {
 
 export async function collectAnthropicUsage({ adminKey, days = 7, now = new Date(), fetchImpl = fetch }) {
   const safeDays = Math.min(31, Math.max(1, Math.floor(Number(days) || 7)));
-  const startIso = new Date(now.getTime() - safeDays * 86_400_000).toISOString().slice(0, 10) + 'T00:00:00Z';
+  const startIso =
+    new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - (safeDays - 1)))
+      .toISOString()
+      .slice(0, 10) + 'T00:00:00Z';
   const headers = { 'x-api-key': adminKey, 'anthropic-version': API_VERSION };
   const qs = `starting_at=${encodeURIComponent(startIso)}&bucket_width=1d&limit=${safeDays}`;
   const [usage, cost] = await Promise.all([
-    fetchCollectorJson(fetchImpl, `${BASE}/usage_report/messages?${qs}`, headers, 'Anthropic usage'),
-    fetchCollectorJson(fetchImpl, `${BASE}/cost_report?${qs}`, headers, 'Anthropic cost'),
+    fetchCollectorPages(fetchImpl, `${BASE}/usage_report/messages?${qs}`, headers, 'Anthropic usage', parseAnthropicUsage),
+    fetchCollectorPages(fetchImpl, `${BASE}/cost_report?${qs}`, headers, 'Anthropic cost', parseAnthropicCost),
   ]);
-  return mergeDailyRows(parseAnthropicUsage(usage), parseAnthropicCost(cost));
+  return mergeDailyRows(usage, cost);
 }

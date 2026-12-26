@@ -111,6 +111,8 @@ export interface LoginThreeController {
     topInsetWorld?: number;
     leftInsetWorld?: number;
     rightInsetWorld?: number;
+    /** Highest edge the untouched marble may reach, below the text that ends there. */
+    restTopWorld?: number;
   }) => void;
   setExternalMarbleHidden?: (hidden: boolean) => void;
   resetHeroMarble?: () => void;
@@ -1470,7 +1472,8 @@ export function createLoginThreeController(
   const getMarbleRadius = (aspect: number) => (aspect < 0.78 ? 0.029 : 0.031);
   let marbleR = getMarbleRadius(initialAspect);
   let marbleX = 0.0;
-  let marbleY = -0.28; // Rests gracefully in the open silk zone below the INVTRY logo
+  const REST_Y = -0.28;
+  let marbleY = REST_Y; // Rests gracefully in the open silk zone below the INVTRY logo
   let marbleVx = 0.0;
   let marbleVy = 0.0;
   let marbleOpacity = isExternalMarbleHidden ? 0.0 : 1.0;
@@ -1483,6 +1486,7 @@ export function createLoginThreeController(
   let playTopInset = 0.0;
   let playLeftInset = 0.0;
   let playRightInset = 0.0;
+  let restTop = 1.0;
 
   // Pointer grab / directional swipe / flick control (free mode) or click-to-move target seek (click mode)
   let marbleControlMode: MarbleControlMode = initialMarbleControlMode;
@@ -1497,6 +1501,11 @@ export function createLoginThreeController(
   let isPointerDown = false;
   let isGrabbingMarble = false;
   let userDrivenMarble = false;
+  // The sphere is drawn about twice as wide as its physics radius.
+  const restY = () => {
+    const pad = marbleR * 2.2;
+    return clamp(Math.min(REST_Y, restTop - marbleR * 2), -1.0 + playBottomInset + pad, 1.0 - playTopInset - pad);
+  };
   let pointerWorldX = 0;
   let pointerWorldY = -0.28;
   let lastPointerWorldX = 0;
@@ -2980,6 +2989,11 @@ export function createLoginThreeController(
       fboEnergyTimer = 4.5;
     },
     setPlayBounds(bounds) {
+      const wasResting = !userDrivenMarble && !hasStrikeTarget && !hasClickTarget &&
+        Math.abs(marbleX) < 0.02 && Math.abs(marbleY - restY()) < 0.02;
+      if (typeof bounds.restTopWorld === 'number' && Number.isFinite(bounds.restTopWorld)) {
+        restTop = bounds.restTopWorld;
+      }
       if (typeof bounds.bottomInsetWorld === 'number' && Number.isFinite(bounds.bottomInsetWorld)) {
         playBottomInset = clamp(bounds.bottomInsetWorld, 0, 1.2);
       }
@@ -2994,7 +3008,9 @@ export function createLoginThreeController(
       }
       const pad = marbleR * 2.2;
       marbleX = clamp(marbleX, -currentAspect + playLeftInset + pad, currentAspect - playRightInset - pad);
-      marbleY = clamp(marbleY, -1.0 + playBottomInset + pad, 1.0 - playTopInset - pad);
+      marbleY = wasResting
+        ? restY()
+        : clamp(marbleY, -1.0 + playBottomInset + pad, 1.0 - playTopInset - pad);
     },
     setExternalMarbleHidden(hidden: boolean) {
       if (isExternalMarbleHidden === hidden) return;
@@ -3014,7 +3030,7 @@ export function createLoginThreeController(
     resetHeroMarble() {
       const pad = marbleR * 2.2;
       marbleX = clamp(0.0, -currentAspect + playLeftInset + pad, currentAspect - playRightInset - pad);
-      marbleY = clamp(-0.28, -1.0 + playBottomInset + pad, 1.0 - playTopInset - pad);
+      marbleY = restY();
       marbleVx = 0.0;
       marbleVy = 0.0;
       hasClickTarget = false;
