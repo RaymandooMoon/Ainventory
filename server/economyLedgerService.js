@@ -197,7 +197,7 @@ async function ensureEconomyRowMigratedInTx(db, uid, seedPayload = null) {
   }
 
   if (current.version === 0) {
-    await db
+    const upd = await db
       .prepare(
         `UPDATE user_economy_state
             SET version = 1,
@@ -207,23 +207,27 @@ async function ensureEconomyRowMigratedInTx(db, uid, seedPayload = null) {
           WHERE user_id = ? AND version = 0`
       )
       .run(current.attendanceStreak, nowIso, nowIso, uid);
-    await db
-      .prepare(
-        `INSERT INTO user_economy_transactions (
-           tx_id, user_id, tx_type, delta_i, event_date,
-           payload_json, balance_after, version_after, created_at
-         )
-         VALUES ('legacy_seed:v1', ?, 'legacy_migration', ?, NULL, ?, ?, 1, ?)
-         ON CONFLICT(user_id, tx_id) DO NOTHING`
-      )
-      .run(
-        uid,
-        current.iBalance,
-        JSON.stringify({ migratedFromVersion: 0 }),
-        current.iBalance,
-        nowIso
-      );
-    return { state: await readEconomyStateRaw(db, uid), wasLegacyZeroVersion: true, newlySeeded: false };
+    const migrated = Number(upd?.changes || 0) === 1;
+    if (migrated) {
+      await db
+        .prepare(
+          `INSERT INTO user_economy_transactions (
+             tx_id, user_id, tx_type, delta_i, event_date,
+             payload_json, balance_after, version_after, created_at
+           )
+           VALUES ('legacy_seed:v1', ?, 'legacy_migration', ?, NULL, ?, ?, 1, ?)
+           ON CONFLICT(user_id, tx_id) DO NOTHING`
+        )
+        .run(
+          uid,
+          current.iBalance,
+          JSON.stringify({ migratedFromVersion: 0 }),
+          current.iBalance,
+          nowIso
+        );
+    }
+    // Only the transaction that actually migrated 0 -> 1 may accept baseVersion 0.
+    return { state: await readEconomyStateRaw(db, uid), wasLegacyZeroVersion: migrated, newlySeeded: false };
   }
 
   return { state: current, wasLegacyZeroVersion: false, newlySeeded: false };
@@ -477,10 +481,8 @@ export async function creditSystemEconomyInTx(db, userId, { txId, txType, amount
   if (await findRecordedEconomyTx(db, uid, safeId)) {
     return readEconomyStateRaw(db, uid);
   }
-  const { state: current } = await ensureEconomyRowMigratedInTx(db, uid);
+  await ensureEconomyRowMigratedInTx(db, uid);
   const nowIso = new Date().toISOString();
-  const nextBalance = clampBalance(current.iBalance + delta);
-  const nextVersion = current.version + 1;
 
   await db
     .prepare(
@@ -491,6 +493,7 @@ export async function creditSystemEconomyInTx(db, userId, { txId, txType, amount
         WHERE user_id = ?`
     )
     .run(delta, nowIso, uid);
+  const latest = await readEconomyStateRaw(db, uid);
   await recordLedgerTxInTx(db, {
     txId: safeId,
     userId: uid,
@@ -498,11 +501,11 @@ export async function creditSystemEconomyInTx(db, userId, { txId, txType, amount
     deltaI: delta,
     eventDate: null,
     payload,
-    balanceAfter: nextBalance,
-    versionAfter: nextVersion,
+    balanceAfter: latest.iBalance,
+    versionAfter: latest.version,
     createdAt: nowIso,
   });
-  return readEconomyStateRaw(db, uid);
+  return latest;
 }
 
 /**
