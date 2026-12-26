@@ -51,7 +51,7 @@
         <li><strong>세션 토큰 저장(8번)</strong>: 해시값으로만 저장한다고 적었습니다. 실제로는 새 토큰만 그렇고, 그 전에 만든 토큰은 만료될 때까지(최대 30일) 예전 형태로 남아 있을 수 있습니다.</li>
         <li><strong>Apple 로그인 토큰 철회(8번)</strong>: 탈퇴 때 철회한다고 적었습니다. 실제로는 철회를 시도하고, 실패해도 계정은 삭제합니다. Apple 로그인은 아직 열지 않았습니다.</li>
         <li><strong>사진 비공개 저장소(8번)</strong>: 필요한 계정만 접근한다고만 적었습니다. 실제로는 사진 주소를 만들 때 로그인과 옷장 권한을 확인하고, 만든 주소는 15분 동안 다시 확인하지 않습니다.</li>
-        <li><strong>Google Maps로 보내는 정보(3-2번)</strong>: 주변 매장 검색 위치만 적었습니다. 실제로는 날씨에 쓰는 좌표와 장소 배경 사진에 쓰는 이름, 좌표, 장소 번호도 이미 보냅니다. 날씨는 서버 메모리에 최대 60분 남습니다.</li>
+        <li><strong>Google Maps로 보내는 정보(3-2번)</strong>: 주변 매장 검색 위치만 적었습니다. 실제로는 날씨에 쓰는 좌표와 장소 배경 사진에 쓰는 이름, 좌표, 장소 번호도 이미 보냅니다. 날씨 답은 서버 메모리에 두고 최대 60분 동안 다시 쓰며, 그 뒤에도 정리될 때까지 남을 수 있습니다.</li>
       </ul>
     </aside>
 
@@ -135,7 +135,7 @@
         <thead><tr><th>받는 자 (국가, 연락처)</th><th>이전 항목</th><th>목적</th><th>보유 기간</th></tr></thead>
         <tbody>
           <tr><td>Google LLC — Gemini API (미국)</td><td>2절의 항목(온보딩 추정 시 올린 사진과 성별·연령대 힌트, 실사 가상 피팅 시 얼굴 사진·신체 치수·성별·피부톤·옷 사진, 옷 등록 시 옷·영수증·케어 라벨 사진, 옷장 AI 대화 내용과 옷장·날씨 정보, 위변조 검사가 필요한 경우 실물 소유 인증 사진)</td><td>성별·연령대·키·몸무게·체지방률·체형 추정, 가상 피팅 이미지 생성, 옷 분석, AI 코디 상담, 실물 소유 인증 사진 위변조 확인</td><td>Google Gemini API 약관과 정책이 정한 기간</td></tr>
-          <tr><td>Google LLC — Google Maps Platform (미국)</td><td>주변 매장 검색 시 대략적인 위치, 날씨 조회 시 장소 좌표, 장소 배경 사진 조회 시 장소 이름·좌표·장소 번호</td><td>주변 세탁소·수선소 검색, 날씨 조회, 장소 배경 사진 조회</td><td>iNVTRY 계정이나 데이터베이스에는 저장하지 않습니다. 날씨는 다음 요청에 빨리 답하려고 서버 메모리에 최대 60분 두며, 이때 처음 요청한 장소의 이름과 좌표가 함께 남을 수 있습니다. 날씨에 쓴 장소는 기기 브라우저 저장소에도 남을 수 있습니다. 장소 사진과 거리뷰는 서버에 저장하지 않으며 브라우저가 최대 5분 보관할 수 있습니다. Google은 Google Maps Platform 약관에 따릅니다.</td></tr>
+          <tr><td>Google LLC — Google Maps Platform (미국)</td><td>주변 매장 검색 시 대략적인 위치, 날씨 조회 시 장소 좌표, 장소 배경 사진 조회 시 장소 이름·좌표·장소 번호</td><td>주변 세탁소·수선소 검색, 날씨 조회, 장소 배경 사진 조회</td><td>iNVTRY 계정이나 데이터베이스에는 저장하지 않습니다. 날씨는 다음 요청에 빨리 답하려고 서버 메모리에 두고 최대 60분 동안 다시 씁니다. 처음 요청한 장소의 이름과 좌표가 함께 남을 수 있고, 60분이 지난 것도 정리되거나 서버가 다시 시작될 때까지 남을 수 있습니다. 날씨에 쓴 장소는 기기 브라우저 저장소에도 남을 수 있습니다. 장소 사진과 거리뷰는 서버에 저장하지 않으며 브라우저가 최대 5분 보관할 수 있습니다. Google은 Google Maps Platform 약관에 따릅니다.</td></tr>
           <tr><td>Resend, Inc. (미국)</td><td>이메일 주소, 메일 내용(인증 코드, 비밀번호 재설정, 공유 옷장 초대, 뉴스레터, 오류 제보 알림)</td><td>메일 발송</td><td>Resend의 발송 기록 보관 정책에 따름</td></tr>
           <tr><td>Cloudflare, Inc. (미국, 전 세계 네트워크)</td><td>ainvtry.com을 오가는 모든 요청(IP 주소, 기기·브라우저 정보 포함)</td><td>웹사이트·앱 전송, 보안</td><td>Cloudflare의 로그 보관 정책에 따름</td></tr>
         </tbody>
@@ -147,7 +147,7 @@
     <ul>
       <li>계정을 삭제하면 데이터베이스의 개인정보는 바로 삭제하고, 파일도 바로 삭제를 시도합니다. 삭제에 실패한 파일은 없어질 때까지 다시 시도합니다. 삭제 방법은 <a href="/account-deletion/">계정 삭제 안내</a>에 있습니다.</li>
       <li><strong>예외</strong>: 유료 결제는 아직 열지 않았습니다. 결제 기능이 열린 뒤의 결제·구독·진품감정 결제 주문 기록은 「전자상거래 등에서의 소비자보호에 관한 법률」에 따라 대금결제 및 재화 등의 공급에 관한 기록으로 <strong>5년</strong> 보관합니다. 구독과 결제 내역에서는 결제사 고객 번호만 지우고, 내부 계정 번호, 요금제, 주문번호, 금액, 상태, 결제사 구독 번호, 결제사가 보낸 정보가 남습니다. 이 기록을 5년 뒤 자동으로 지우는 기능은 아직 없으며, 5년이 끝나면 지울 의무가 있습니다. 진품감정 결제 주문은 미결제 건을 지우고, 결제된 건은 계정과 옷 연결을 끊고(연결된 결제 이벤트의 원본·회원 번호도 비움) 보관하다가 5년이 지나면 자동으로 삭제합니다.</li>
-      <li>가상 피팅 결과 이미지는 24시간이 지나면 한 시간마다 도는 작업이 지웁니다. 그래서 조금 더 걸릴 수 있습니다. 2026년 12월 25일(UTC) 전에 만든 결과는 이 작업의 대상이 아니어서 계정을 삭제할 때까지 남습니다. 같은 코디를 빨리 다시 보여 주려고 두는 임시 사본은 24시간까지만 쓰고, 기한이 지난 사본은 다음에 피팅을 쓸 때 정리하므로 그때까지 남을 수 있습니다.</li>
+      <li>가상 피팅 결과 이미지는 24시간이 지나면 한 시간마다 도는 작업이 지웁니다. 그래서 조금 더 걸릴 수 있습니다. 2026년 12월 25일(UTC) 전에 만든 결과는 이 작업의 대상이 아니어서 계정을 삭제할 때까지 남습니다. 같은 코디를 빨리 다시 보여 주려고 두는 임시 사본은 24시간까지만 쓰고, 기한이 지난 사본은 나중에 정리되므로 그때까지 남을 수 있습니다.</li>
       <li>다른 사람과 함께 쓰는 공유 옷장에 올린 옷은 그 옷장의 다른 구성원을 위해 남습니다.</li>
       <li>오류 제보는 이름·이메일·첨부 파일을 지운 익명 기록으로 남습니다.</li>
       <li>뉴스레터 구독은 계정과 별개이며 구독 해지 링크로 해지할 때까지 유지합니다.</li>
@@ -176,7 +176,7 @@
       <li>Apple로 로그인한 경우(Apple 로그인은 아직 열지 않았습니다), 회원 탈퇴 때 Apple 로그인 연결 토큰 철회를 시도합니다. 철회에 실패해도 계정은 삭제됩니다.</li>
       <li>모든 통신은 TLS(HTTPS)로 암호화합니다. 로그인 세션 쿠키는 HttpOnly로 설정해 웹 페이지 스크립트가 읽을 수 없게 합니다.</li>
       <li>직접 연결한 외부 AI 키는 AES-256-GCM으로 암호화해 저장합니다.</li>
-      <li>운영 환경에서는 옷장 사진을 비공개 저장소(Google Cloud Storage)에 둡니다. 사진 주소를 만들 때 로그인과 옷장 접근 권한을 확인하고, 만든 주소는 15분 동안 다시 확인하지 않고 열립니다. 오류 제보에 붙인 사진은 관리자 로그인이나 전용 토큰, 7일 동안 쓸 수 있는 서명 링크로만 열립니다.</li>
+      <li>운영 환경에서는 옷장 사진을 비공개 저장소(Google Cloud Storage)에 둡니다. 사진 주소를 만들 때 로그인과 옷장 접근 권한을 확인하고, 만든 주소는 15분 동안 다시 확인하지 않고 열립니다. 주소 없이 직접 요청하면 요청마다 확인합니다. 오류 제보에 붙인 사진은 관리자 로그인이나 전용 토큰, 7일 동안 쓸 수 있는 서명 링크로만 열립니다.</li>
     </ul>
 
     <h2>9. 개인정보 보호책임자와 문의</h2>
@@ -210,7 +210,7 @@
           <li><strong>Session token storage (section 8)</strong>: we wrote that tokens are stored only as hashes. In fact, that is true of new tokens; older ones can remain in their old form until they expire (30 days at most).</li>
           <li><strong>Apple sign-in token revocation (section 8)</strong>: we wrote that deleting your account revokes the token. In fact, we try to revoke it, and your account is deleted even if that fails. Apple sign-in is not open yet.</li>
           <li><strong>Photos in private storage (section 8)</strong>: we wrote only that access is limited. In fact, we check sign-in and closet access when a photo address is made, and that address then works for 15 minutes without another check.</li>
-          <li><strong>What we send to Google Maps (section 3)</strong>: we listed only the location for nearby-shop search. In fact, we already send coordinates for weather, and the name, coordinates and place ID for background photos. Weather stays in server memory for up to 60 minutes.</li>
+          <li><strong>What we send to Google Maps (section 3)</strong>: we listed only the location for nearby-shop search. In fact, we already send coordinates for weather, and the name, coordinates and place ID for background photos. Weather answers are kept in server memory and reused for up to 60 minutes; they can stay longer, until they are cleared.</li>
         </ul>
       </aside>
 
@@ -275,7 +275,7 @@
         <li><strong>Google LLC (Google Cloud)</strong> — API servers, database and photo storage, in the Seoul, South Korea region. How long try-on results are kept is in section 4.</li>
         <li><strong>Toss Payments Co., Ltd. and Korea PortOne Co., Ltd.</strong> (South Korea) — web payments. Card details go directly to the payment provider, never to our servers. There is no payment screen inside the mobile app.</li>
         <li><strong>Google LLC — Gemini API</strong> (United States): the data in section 2 (for onboarding estimation: your uploaded photo and gender/age-group hints; for realistic try-on: your face photo, body measurements, gender, skin tone and garment photos; plus garment-registration, Closet AI and, when a tamper check is needed, possession-proof photo data), sent over HTTPS each time you use those features, for gender, age group, height, weight, body fat and body-shape estimates, try-on images, garment analysis, AI styling and possession-proof tamper checks. Retained under Google's Gemini API terms and policies.</li>
-        <li><strong>Google LLC — Google Maps Platform</strong> (United States): approximate location for nearby-shop search, place coordinates for weather, and place name, coordinates and place ID for background photos. Not kept in your account or our database. To answer the next request faster, weather stays in server memory for up to 60 minutes; the name and coordinates of the first place asked for can stay with it. Places used for weather may stay in your device's browser storage. Place photos and Street View images are not stored on our servers, though your browser may cache them for up to 5 minutes. Google retains data under the Google Maps Platform terms.</li>
+        <li><strong>Google LLC — Google Maps Platform</strong> (United States): approximate location for nearby-shop search, place coordinates for weather, and place name, coordinates and place ID for background photos. Not kept in your account or our database. To answer the next request faster, weather is kept in server memory and reused for up to 60 minutes. The name and coordinates of the first place asked for can stay with it, and an older answer can remain until it is cleared or the server restarts. Places used for weather may stay in your device's browser storage. Place photos and Street View images are not stored on our servers, though your browser may cache them for up to 5 minutes. Google retains data under the Google Maps Platform terms.</li>
         <li><strong>Resend, Inc.</strong> (United States): email address and message content for sign-in codes, password resets, shared-closet invitations, newsletters and bug-report alerts. Retained under Resend's message-log retention policy.</li>
         <li><strong>Cloudflare, Inc.</strong> (United States, global network): all requests to ainvtry.com, including IP address and device/browser information, for delivery and security. Retained under Cloudflare's log retention policy.</li>
       </ul>
@@ -285,7 +285,7 @@
       <ul>
         <li>When you delete your account, your database records are deleted at once, and file deletion is tried right away. Any file whose deletion fails is retried until it is gone. See <a href="/account-deletion/">how to delete your account</a>.</li>
         <li><strong>Exception</strong>: paid checkout is not open yet. Once it opens, payment, subscription and authenticity-check payment records are kept for <strong>5 years</strong> as records of payment and supply under the Korean Act on Consumer Protection in Electronic Commerce. Subscription and payment records lose only the payment provider's customer ID; the internal account ID, plan, order number, amount, status, the provider's subscription number and what the payment company sent remain. Nothing deletes these records automatically after 5 years yet, and we have the duty to delete them when the 5 years end. Unpaid authenticity-check payment orders are deleted, and paid ones lose their account and garment links (and linked payment events lose their raw content and member number) and are deleted automatically after 5 years.</li>
-        <li>Try-on result images are cleared by a job that runs every hour once 24 hours have passed, so it can take a little longer. Results made before December 25, 2026 (UTC) are not covered by this job and stay until you delete your account. A temporary copy used to show the same outfit again quickly is used for up to 24 hours; an expired copy is cleared the next time try-on is used, so it can stay until then.</li>
+        <li>Try-on result images are cleared by a job that runs every hour once 24 hours have passed, so it can take a little longer. Results made before December 25, 2026 (UTC) are not covered by this job and stay until you delete your account. A temporary copy used to show the same outfit again quickly is used for up to 24 hours; an expired copy is cleared later, so it can stay until then.</li>
         <li>Items you added to a closet shared with others stay in that closet for its other members.</li>
         <li>Bug reports are kept only as anonymous records without your name, email or attachments.</li>
         <li>The newsletter is separate from your account and lasts until you unsubscribe.</li>
