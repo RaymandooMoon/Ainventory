@@ -144,17 +144,19 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       assert.match(scrubbed, /\[REDACTED\]/);
     });
 
-    it('keeps a bounded 20-entry scrubbed ring buffer and returns immutable copies', () => {
+    it('keeps a bounded 20-entry scrubbed ring buffer for a known member and returns immutable copies', () => {
+      setDiagnosticsAccountKey('id:1');
       for (let i = 1; i <= 25; i += 1) {
         recordDiagnosticEntry({
           kind: i % 2 === 0 ? 'unhandledrejection' : 'error',
           message: `Error #${i} Bearer tok_${i}_very_secret_value`,
           source: `https://ainvtry.com/app.js?token=leak_${i}`,
           line: i,
+          accountKey: 'id:1',
         });
       }
 
-      const entries = getRecentDiagnostics();
+      const entries = getRecentDiagnostics('id:1');
       assert.equal(entries.length, MAX_DIAGNOSTICS_ENTRIES);
       assert.match(entries[0].message, /^Error #6 Bearer \[REDACTED\]$/);
       assert.match(entries[19].message, /^Error #25 Bearer \[REDACTED\]$/);
@@ -166,7 +168,7 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       assert.equal(getRecentDiagnostics().length, MAX_DIAGNOSTICS_ENTRIES);
     });
 
-    it('attaches and cleans up window error and unhandledrejection listeners safely', () => {
+    it('attaches and cleans up listeners safely without filing unattributed global errors under the active member', () => {
       const listeners = new Map<string, Set<(ev: unknown) => void>>();
       const prevWindow = globalThis.window;
 
@@ -187,6 +189,7 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       });
 
       try {
+        setDiagnosticsAccountKey('id:2');
         const dispose = installDiagnosticsCollector();
         assert.equal(listeners.get('error')?.size, 1);
         assert.equal(listeners.get('unhandledrejection')?.size, 1);
@@ -206,11 +209,8 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
           });
         }
 
-        const captured = getRecentDiagnostics();
-        assert.equal(captured.length, 2);
-        assert.ok(!captured[0].message.includes('sk_test_123456789012345'));
-        assert.equal(captured[0].source, 'https://ainvtry.com/bundle.js');
-        assert.ok(!captured[1].message.includes('hunter2_secret'));
+        assert.equal(getRecentDiagnostics('id:2').length, 0);
+        assert.equal(getRecentDiagnostics().length, 0);
 
         dispose();
         assert.equal(listeners.get('error')?.size, 0);
@@ -891,13 +891,22 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       );
     });
 
-    it('isolates recent error diagnostics per account key and clears them on sign-out, sign-in, and member change', () => {
-      // Errors recorded for member A are cleared when signing out or switching to member B.
+    it('isolates recent error diagnostics per known member key, drops unattributed lines, and clears on account change', () => {
+      // Errors recorded with an explicit member key stay scoped to that member.
       setDiagnosticsAccountKey('id:1');
-      recordDiagnosticEntry({ kind: 'error', message: 'Member A error' });
+      recordDiagnosticEntry({ kind: 'error', message: 'Member A error', accountKey: 'id:1' });
       assert.equal(getRecentDiagnostics('id:1').length, 1);
       assert.equal(getRecentDiagnostics('id:2').length, 0);
       assert.equal(getRecentDiagnostics('signed-out').length, 0);
+
+      // Lines without a known member key are dropped instead of filed under the active account.
+      recordDiagnosticEntry({ kind: 'error', message: 'Unattributed error' });
+      recordDiagnosticEntry({ kind: 'error', message: 'Blank owner error', accountKey: '   ' });
+      assert.deepEqual(
+        getRecentDiagnostics('id:1').map((e) => e.message),
+        ['Member A error']
+      );
+      assert.equal(getRecentDiagnostics('').length, 0);
 
       // Calling with the same account key keeps existing entries.
       setDiagnosticsAccountKey('id:1');
@@ -921,7 +930,7 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       assert.equal(getRecentDiagnostics('signed-out').length, 0);
 
       // Signing in after a guest error empties guest errors too.
-      recordDiagnosticEntry({ kind: 'error', message: 'Guest error' });
+      recordDiagnosticEntry({ kind: 'error', message: 'Guest error', accountKey: 'signed-out' });
       assert.equal(getRecentDiagnostics('signed-out').length, 1);
       setDiagnosticsAccountKey('id:2');
       assert.equal(getRecentDiagnostics('signed-out').length, 0);

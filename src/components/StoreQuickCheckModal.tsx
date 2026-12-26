@@ -26,6 +26,7 @@ import { guardUserPermission } from '../utils/accessControl.ts';
 import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
 import { localizeApiMessage, localizeGarmentName, tx } from '../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
+import { generateClientMutationId } from '../utils/offlineSync.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
 import StoreQuickCheckA2uiAccordion from './shopping/StoreQuickCheckA2uiAccordion.tsx';
 import './StoreQuickCheckModal.css';
@@ -407,6 +408,12 @@ export default function StoreQuickCheckModal({
   const runIdRef = useRef(0);
   const categoryTouchedRef = useRef(false);
   const nameTouchedRef = useRef(false);
+  const boughtCreateKeyRef = useRef<{ scope: string; key: string } | null>(null);
+  const boughtPendingDecisionRef = useRef<{
+    scope: string;
+    checkId: number;
+    garment: GarmentRecord;
+  } | null>(null);
 
   const [viewTab, setViewTab] = useState<'check' | 'history'>('check');
   const [selectedCategory, setSelectedCategory] = useState<WardrobeCategoryKey | null>(null);
@@ -425,7 +432,7 @@ export default function StoreQuickCheckModal({
   const [adjustOpen, setAdjustOpen] = useState<boolean>(false);
   const [decisionBusy, setDecisionBusy] = useState<'skip' | 'bought' | null>(null);
   const [decisionStatus, setDecisionStatus] = useState<{
-    type: 'skip' | 'bought' | 'queued' | 'error';
+    type: 'skip' | 'bought' | 'queued' | 'local_only' | 'decision_error' | 'error';
     message: string;
   } | null>(null);
   const [awardedSkipXp, setAwardedSkipXp] = useState<{
@@ -501,6 +508,8 @@ export default function StoreQuickCheckModal({
     setAdjustOpen(false);
     setDecisionStatus(null);
     setAwardedSkipXp(null);
+    boughtCreateKeyRef.current = null;
+    boughtPendingDecisionRef.current = null;
     setAnalyzing(false);
     setSelectedCategory(null);
     setSubcategory('');
@@ -541,6 +550,8 @@ export default function StoreQuickCheckModal({
       setSelectedPairingIdx(0);
       setDecisionStatus(null);
       setAwardedSkipXp(null);
+      boughtCreateKeyRef.current = null;
+      boughtPendingDecisionRef.current = null;
       setAdjustOpen(false);
       triggerHaptic('medium');
     },
@@ -557,6 +568,8 @@ export default function StoreQuickCheckModal({
     setResult(null);
     setDecisionStatus(null);
     setAwardedSkipXp(null);
+    boughtCreateKeyRef.current = null;
+    boughtPendingDecisionRef.current = null;
     setViewTab('check');
     setAnalyzing(true);
     setAnalyzeStatusText(tx(lang, '사진을 정리하고 있어요...', 'Preparing your photo...'));
@@ -738,11 +751,26 @@ export default function StoreQuickCheckModal({
   const handleSkipDecision = async (): Promise<boolean> => {
     if (decisionBusy || (decisionStatus !== null && decisionStatus.type !== 'error')) return false;
     const sentCheckId = result?.checkId ?? null;
+    const hasServerCheckId =
+      typeof sentCheckId === 'number' &&
+      Number.isSafeInteger(sentCheckId) &&
+      sentCheckId > 0;
     const startRunId = runIdRef.current;
     setDecisionBusy('skip');
     try {
       let nextAwardedXp: number | null = null;
-      if (sentCheckId && isMemberAccount) {
+      if (isMemberAccount && !hasServerCheckId) {
+        setAwardedSkipXp(null);
+        const msg = tx(
+          lang,
+          '이번 결과는 기록에 남지 않아요.',
+          'This result will not be saved to your history.'
+        );
+        setDecisionStatus({ type: 'local_only', message: msg });
+        showToast?.(msg);
+        return false;
+      }
+      if (hasServerCheckId && isMemberAccount) {
         const decisionRes = (await apiFetch('/shopping/decision', {
           method: 'POST',
           body: JSON.stringify({
@@ -785,11 +813,11 @@ export default function StoreQuickCheckModal({
         }
       }
       if (!mountedRef.current || runIdRef.current !== startRunId) return false;
-      if (sentCheckId !== null && nextAwardedXp !== null) {
+      if (hasServerCheckId && nextAwardedXp !== null) {
         setAwardedSkipXp({ checkId: sentCheckId, xp: nextAwardedXp });
       } else {
         setAwardedSkipXp((prev) =>
-          prev && sentCheckId !== null && prev.checkId === sentCheckId ? prev : null
+          prev && hasServerCheckId && prev.checkId === sentCheckId ? prev : null
         );
       }
       triggerHaptic('medium');
@@ -834,9 +862,68 @@ export default function StoreQuickCheckModal({
     if (!guardUserPermission(user, 'btn:closet:add')) return;
 
     const sentCheckId = result?.checkId ?? null;
+    const hasServerCheckId =
+      typeof sentCheckId === 'number' &&
+      Number.isSafeInteger(sentCheckId) &&
+      sentCheckId > 0;
     const startRunId = runIdRef.current;
+    const checkScope = hasServerCheckId ? `check:${sentCheckId}` : `run:${startRunId}`;
+    const pendingDecision = boughtPendingDecisionRef.current;
     setDecisionBusy('bought');
     try {
+      if (pendingDecision && pendingDecision.scope === checkScope && isMemberAccount) {
+        try {
+          const decisionRes = (await apiFetch('/shopping/decision', {
+            method: 'POST',
+            body: JSON.stringify({
+              checkId: pendingDecision.checkId,
+              decision: 'bought',
+            }),
+          })) as { ok?: boolean; offlineQueued?: boolean } | null;
+          if (!mountedRef.current || runIdRef.current !== startRunId) return;
+          if (isOfflineQueuedGarmentResponse(decisionRes)) {
+            boughtPendingDecisionRef.current = null;
+            boughtCreateKeyRef.current = null;
+            const msg = tx(
+              lang,
+              '옷장에는 넣었어요. 확인 기록은 연결되면 저장돼요.',
+              'Added to your closet. The check record will save when you are back online.'
+            );
+            setDecisionStatus({ type: 'queued', message: msg });
+            showToast?.(msg);
+            return;
+          }
+          if (decisionRes?.ok !== true) {
+            const msg = tx(
+              lang,
+              '옷장에는 넣었어요. 확인 기록은 저장하지 못했어요. 다시 시도해 주세요.',
+              'Added to your closet, but could not save the check record. Please try again.'
+            );
+            setDecisionStatus({ type: 'decision_error', message: msg });
+            showToast?.(msg);
+            return;
+          }
+          boughtPendingDecisionRef.current = null;
+          boughtCreateKeyRef.current = null;
+          trackProductEvent('store_check_completed', { decision: 'bought', category: selectedCategory });
+          triggerHaptic('medium');
+          const msg = tx(lang, '확인 기록을 저장했어요.', 'Saved your check record.');
+          setDecisionStatus({ type: 'bought', message: msg });
+          showToast?.(msg);
+          return;
+        } catch {
+          if (!mountedRef.current || runIdRef.current !== startRunId) return;
+          const msg = tx(
+            lang,
+            '옷장에는 넣었어요. 확인 기록은 저장하지 못했어요. 다시 시도해 주세요.',
+            'Added to your closet, but could not save the check record. Please try again.'
+          );
+          setDecisionStatus({ type: 'decision_error', message: msg });
+          showToast?.(msg);
+          return;
+        }
+      }
+
       const parsedPrice = Math.max(0, Number(String(priceInput).replace(/[^0-9]/g, '')) || 0);
       const resolvedName =
         candidateName.trim() ||
@@ -844,12 +931,19 @@ export default function StoreQuickCheckModal({
         [colorName.trim(), categoryLabel(selectedCategory, lang)].filter(Boolean).join(' ');
       const frontImageData = processedImage || photoPreview || result?.candidate?.image_url || '';
 
+      if (boughtCreateKeyRef.current?.scope !== checkScope) {
+        boughtCreateKeyRef.current = {
+          scope: checkScope,
+          key: generateClientMutationId(),
+        };
+      }
       const createRes = await apiFetch<{
         ok?: boolean;
         garment?: GarmentRecord;
         offlineQueued?: boolean;
       }>('/garments', {
         method: 'POST',
+        headers: { 'X-Idempotency-Key': boughtCreateKeyRef.current.key },
         body: JSON.stringify({
           closet_owner: targetRealCloset,
           save_target: 'closet',
@@ -877,7 +971,11 @@ export default function StoreQuickCheckModal({
         showToast?.(msg);
         return;
       }
-      if (createRes?.ok === false || !isSavedGarmentResponse(createRes)) {
+      if (
+        createRes?.ok === false ||
+        !isSavedGarmentResponse(createRes) ||
+        !createRes.garment
+      ) {
         const errMsg = tx(
           lang,
           '옷장에 등록하지 못했어요. 다시 시도해 주세요.',
@@ -888,20 +986,63 @@ export default function StoreQuickCheckModal({
         return;
       }
 
-      if (sentCheckId && isMemberAccount) {
-        await apiFetch('/shopping/decision', {
-          method: 'POST',
-          body: JSON.stringify({
-            checkId: sentCheckId,
-            decision: 'bought',
-          }),
-        }).catch(() => {});
-      }
-      trackProductEvent('store_check_completed', { decision: 'bought', category: selectedCategory });
+      const savedGarment = createRes.garment;
+      onClosetUpdated?.(savedGarment);
 
-      if (!mountedRef.current) return;
-      onClosetUpdated?.(createRes.garment ?? null);
-      if (runIdRef.current !== startRunId) return;
+      if (hasServerCheckId && isMemberAccount) {
+        let decisionFailed = false;
+        let decisionQueued = false;
+        try {
+          const decisionRes = (await apiFetch('/shopping/decision', {
+            method: 'POST',
+            body: JSON.stringify({
+              checkId: sentCheckId,
+              decision: 'bought',
+            }),
+          })) as { ok?: boolean; offlineQueued?: boolean } | null;
+          if (!mountedRef.current || runIdRef.current !== startRunId) return;
+          if (isOfflineQueuedGarmentResponse(decisionRes)) {
+            decisionQueued = true;
+          } else if (decisionRes?.ok !== true) {
+            decisionFailed = true;
+          }
+        } catch {
+          if (!mountedRef.current || runIdRef.current !== startRunId) return;
+          decisionFailed = true;
+        }
+        if (decisionFailed) {
+          boughtPendingDecisionRef.current = {
+            scope: checkScope,
+            checkId: sentCheckId,
+            garment: savedGarment,
+          };
+          const msg = tx(
+            lang,
+            '옷장에는 넣었어요. 확인 기록은 저장하지 못했어요. 다시 시도해 주세요.',
+            'Added to your closet, but could not save the check record. Please try again.'
+          );
+          setDecisionStatus({ type: 'decision_error', message: msg });
+          showToast?.(msg);
+          return;
+        }
+        if (decisionQueued) {
+          boughtPendingDecisionRef.current = null;
+          boughtCreateKeyRef.current = null;
+          const msg = tx(
+            lang,
+            '옷장에는 넣었어요. 확인 기록은 연결되면 저장돼요.',
+            'Added to your closet. The check record will save when you are back online.'
+          );
+          setDecisionStatus({ type: 'queued', message: msg });
+          showToast?.(msg);
+          return;
+        }
+      }
+
+      boughtPendingDecisionRef.current = null;
+      boughtCreateKeyRef.current = null;
+      trackProductEvent('store_check_completed', { decision: 'bought', category: selectedCategory });
+      if (!mountedRef.current || runIdRef.current !== startRunId) return;
       triggerHaptic('medium');
       const msg = tx(lang, '내 옷장에 등록했어요.', 'Added to your closet.');
       setDecisionStatus({ type: 'bought', message: msg });
@@ -1332,12 +1473,16 @@ export default function StoreQuickCheckModal({
               {decisionStatus ? (
                 <div
                   className="store-check-confirm-banner"
-                  role={decisionStatus.type === 'error' ? 'alert' : 'status'}
+                  role={
+                    decisionStatus.type === 'error' || decisionStatus.type === 'decision_error'
+                      ? 'alert'
+                      : 'status'
+                  }
                   data-store-check-decision-confirm={decisionStatus.type}
                 >
-                  {decisionStatus.type === 'queued' ? (
+                  {decisionStatus.type === 'queued' || decisionStatus.type === 'local_only' ? (
                     <Clock size={16} aria-hidden="true" />
-                  ) : decisionStatus.type === 'error' ? (
+                  ) : decisionStatus.type === 'error' || decisionStatus.type === 'decision_error' ? (
                     <RotateCcw size={16} aria-hidden="true" />
                   ) : (
                     <Check size={16} aria-hidden="true" />
@@ -1601,7 +1746,11 @@ export default function StoreQuickCheckModal({
               {decisionBusy === 'bought' ? (
                 <Loader2 size={16} className="animate-spin" aria-hidden="true" />
               ) : null}
-              <span>{tx(lang, '구매 완료 · 옷장 등록', 'Bought · Add to Closet')}</span>
+              <span>
+                {decisionStatus?.type === 'decision_error'
+                  ? tx(lang, '확인 기록 다시 저장', 'Retry Check Record')
+                  : tx(lang, '구매 완료 · 옷장 등록', 'Bought · Add to Closet')}
+              </span>
             </button>
           </footer>
         ) : null}

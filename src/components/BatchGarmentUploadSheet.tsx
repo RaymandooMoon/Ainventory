@@ -139,6 +139,25 @@ export default function BatchGarmentUploadSheet({
       inFlightIdsRef.current = new Set<string>();
       rowAttemptsRef.current = createBatchRowAttemptStore();
       setItems([]);
+    } else {
+      // Aborted analysis rows must leave "processing" so the member can retry or pick a category.
+      setItems((prev) => {
+        let changed = false;
+        const next: BatchUploadQueueItem[] = [];
+        for (const it of prev) {
+          if (it.status !== 'processing') {
+            next.push(it);
+            continue;
+          }
+          changed = true;
+          const { kept } = clearHandedOverBatchRows([it], {
+            abortProcessing: true,
+            lang: langRef.current,
+          });
+          next.push(...kept);
+        }
+        return changed ? next : prev;
+      });
     }
   }, [memberId, activeCloset, wishlistClosetKey]);
 

@@ -290,26 +290,15 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     }
   });
 
-  it('handles offline-queued, missing-ok, and missing-garment answers and binds skip XP to the sent checkId', async () => {
+  it('handles offline-queued, missing-ok, missing-garment, no-checkId skip, stable create key, and decision-only retry', async () => {
     const modalSrc = readRepoFile('src/components/StoreQuickCheckModal.tsx');
     const skipStart = modalSrc.indexOf('const handleSkipDecision = async');
     const skipEnd = modalSrc.indexOf('const handleRegisterBought = async', skipStart);
     const boughtEnd = modalSrc.indexOf('if (!open) return null;', skipEnd);
     assert.ok(skipStart >= 0 && skipEnd > skipStart && boughtEnd > skipEnd);
 
-    const stripDecisionTs = (src: string) =>
-      src
-        .replace('(): Promise<boolean>', '()')
-        .replace('let nextAwardedXp: number | null = null;', 'let nextAwardedXp = null;')
-        .replace(
-          /\s*as\s*\{\s*ok\?: boolean;\s*offlineQueued\?: boolean;\s*xpAward\?: \{ awarded\?: boolean; xpDelta\?: number \} \| null;\s*\}\s*\|\s*null/,
-          ''
-        )
-        .replace(/apiFetch<\{[\s\S]*?\}>\(/g, 'apiFetch(')
-        .replace(/\(err as Error\)\?\.message/g, 'err?.message');
-
-    const skipFnSrc = stripDecisionTs(modalSrc.slice(skipStart, skipEnd));
-    const boughtFnSrc = stripDecisionTs(modalSrc.slice(skipEnd, boughtEnd));
+    const skipFnSrc = stripTypeScriptTypes(modalSrc.slice(skipStart, skipEnd));
+    const boughtFnSrc = stripTypeScriptTypes(modalSrc.slice(skipEnd, boughtEnd));
 
     assert.match(modalSrc, /const visibleAwardedSkipXp =\s*awardedSkipXp &&\s*result\?\.checkId != null &&\s*awardedSkipXp\.checkId === result\.checkId\s*\? awardedSkipXp\.xp\s*: null;/);
     assert.match(modalSrc, /awardedXp=\{visibleAwardedSkipXp\}/);
@@ -326,11 +315,20 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
       let decisionBusy: 'skip' | 'bought' | null = null;
       let decisionStatus: { type: string; message: string } | null = null;
       let awardedSkipXp: { checkId: number; xp: number } | null = null;
+      let keySeq = 0;
       const toasts: string[] = [];
       const closetUpdates: unknown[] = [];
-      const apiCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
+      const apiCalls: Array<{
+        path: string;
+        body: Record<string, unknown>;
+        headers?: Record<string, string>;
+      }> = [];
       const mountedRef = { current: true };
       const runIdRef = { current: 1 };
+      const boughtCreateKeyRef: { current: { scope: string; key: string } | null } = { current: null };
+      const boughtPendingDecisionRef: {
+        current: { scope: string; checkId: number; garment: unknown } | null;
+      } = { current: null };
 
       return {
         skip: async () => {
@@ -351,7 +349,11 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
             result,
             isMemberAccount: true,
             apiFetch: async (path: string, init: Record<string, unknown>) => {
-              apiCalls.push({ path, body: JSON.parse(String(init.body || '{}')) });
+              apiCalls.push({
+                path,
+                body: JSON.parse(String(init.body || '{}')),
+                headers: init.headers as Record<string, string> | undefined,
+              });
               return opts.apiFetch(path, init);
             },
             isOfflineQueuedGarmentResponse,
@@ -381,6 +383,7 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
               isOfflineQueuedGarmentResponse, isSavedGarmentResponse, isMemberAccount,
               mountedRef, runIdRef, onClosetUpdated, triggerHaptic, trackProductEvent,
               localizeApiMessage, setDecisionBusy, setDecisionStatus, showToast,
+              boughtCreateKeyRef, boughtPendingDecisionRef, generateClientMutationId,
             } = deps;
             ${boughtFnSrc}
             return handleRegisterBought();`
@@ -404,7 +407,11 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
             lang: opts.lang ?? 'en',
             tx,
             apiFetch: async (path: string, init: Record<string, unknown>) => {
-              apiCalls.push({ path, body: JSON.parse(String(init.body || '{}')) });
+              apiCalls.push({
+                path,
+                body: JSON.parse(String(init.body || '{}')),
+                headers: init.headers as Record<string, string> | undefined,
+              });
               return opts.apiFetch(path, init);
             },
             isOfflineQueuedGarmentResponse,
@@ -419,11 +426,16 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
             setDecisionBusy: (v: typeof decisionBusy) => { decisionBusy = v; },
             setDecisionStatus: (v: typeof decisionStatus) => { decisionStatus = v; },
             showToast: (m: string) => toasts.push(m),
+            boughtCreateKeyRef,
+            boughtPendingDecisionRef,
+            generateClientMutationId: () => `mut_store_check_${++keySeq}`,
           }) as Promise<void>;
         },
         switchCheck: (nextCheckId: number | null) => {
           runIdRef.current += 1;
           result = { checkId: nextCheckId, candidate: { candidate_name: '다른 옷' } };
+          boughtCreateKeyRef.current = null;
+          boughtPendingDecisionRef.current = null;
         },
         state: () => ({
           decisionBusy,
@@ -439,6 +451,22 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
         }),
       };
     };
+
+    // 0) Signed-in member without checkId sees local-only notice, no XP, no recorded skip, no API call.
+    for (const badId of [null, 0, -3]) {
+      const localKo = createHarness({ lang: 'ko', checkId: badId, apiFetch: async () => ({ ok: true }) });
+      assert.equal(await localKo.skip(), false);
+      assert.equal(localKo.state().apiCalls.length, 0);
+      assert.equal(localKo.state().decisionStatus?.type, 'local_only');
+      assert.equal(localKo.state().decisionStatus?.message, '이번 결과는 기록에 남지 않아요.');
+      assert.equal(localKo.state().awardedSkipXp, null);
+
+      const localEn = createHarness({ lang: 'en', checkId: badId, apiFetch: async () => ({ ok: true }) });
+      assert.equal(await localEn.skip(), false);
+      assert.equal(localEn.state().decisionStatus?.type, 'local_only');
+      assert.equal(localEn.state().decisionStatus?.message, 'This result will not be saved to your history.');
+      assert.equal(localEn.state().awardedSkipXp, null);
+    }
 
     // 1) Skip offline-queued says waiting for connection, not skipped, awards no XP.
     const skipQueued = createHarness({
@@ -508,19 +536,70 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
       assert.equal(addBad.state().apiCalls.length, 1);
     }
 
-    // 7) Add to closet success without ok field (real POST /garments response) adds garment and logs bought.
-    const addOk = createHarness({
+    // 7) Retrying a failed create reuses the same X-Idempotency-Key for the check.
+    let createAttempt = 0;
+    const retryCreate = createHarness({
+      lang: 'ko',
+      checkId: 55,
+      apiFetch: async (reqPath) => {
+        if (reqPath === '/garments') {
+          createAttempt += 1;
+          if (createAttempt === 1) throw new Error('network drop');
+          return { garment: { id: 88 } };
+        }
+        return { ok: true };
+      },
+    });
+    await retryCreate.bought();
+    assert.equal(retryCreate.state().decisionStatus?.type, 'error');
+    await retryCreate.bought();
+    assert.equal(retryCreate.state().decisionStatus?.type, 'bought');
+    assert.equal(retryCreate.state().apiCalls[0].headers?.['X-Idempotency-Key'], 'mut_store_check_1');
+    assert.equal(retryCreate.state().apiCalls[1].headers?.['X-Idempotency-Key'], 'mut_store_check_1');
+
+    // 8) Garment saved but decision failed: announces partial save, blocks skip, retries only the decision.
+    let decisionAttempt = 0;
+    const partialSave = createHarness({
       lang: 'ko',
       checkId: 77,
-      apiFetch: async (reqPath) =>
-        reqPath === '/garments' ? { garment: { id: 42 } } : { ok: true },
+      apiFetch: async (reqPath) => {
+        if (reqPath === '/garments') return { garment: { id: 42 } };
+        decisionAttempt += 1;
+        if (decisionAttempt === 1) return { ok: false };
+        return { ok: true };
+      },
     });
-    await addOk.bought();
-    assert.equal(addOk.state().decisionStatus?.type, 'bought');
-    assert.equal(addOk.state().decisionStatus?.message, '내 옷장에 등록했어요.');
-    assert.equal(addOk.state().closetUpdates.length, 1);
-    assert.equal((addOk.state().closetUpdates[0] as { id: number }).id, 42);
-    assert.deepEqual(addOk.state().apiCalls.map((c) => c.path), ['/garments', '/shopping/decision']);
+    await partialSave.bought();
+    assert.equal(partialSave.state().decisionStatus?.type, 'decision_error');
+    assert.match(
+      partialSave.state().decisionStatus?.message || '',
+      /옷장에는 넣었어요\. 확인 기록은 저장하지 못했어요\./
+    );
+    assert.equal(partialSave.state().closetUpdates.length, 1);
+    assert.equal((partialSave.state().closetUpdates[0] as { id: number }).id, 42);
+    assert.equal(await partialSave.skip(), false);
+    await partialSave.bought();
+    assert.equal(partialSave.state().decisionStatus?.type, 'bought');
+    assert.equal(partialSave.state().closetUpdates.length, 1);
+    assert.deepEqual(
+      partialSave.state().apiCalls.map((c) => c.path),
+      ['/garments', '/shopping/decision', '/shopping/decision']
+    );
+
+    // 9) Garment saved and decision offline-queued reports waiting for the check record.
+    const queuedDecision = createHarness({
+      lang: 'ko',
+      checkId: 78,
+      apiFetch: async (reqPath) =>
+        reqPath === '/garments' ? { garment: { id: 43 } } : { ok: true, offlineQueued: true },
+    });
+    await queuedDecision.bought();
+    assert.equal(queuedDecision.state().decisionStatus?.type, 'queued');
+    assert.match(
+      queuedDecision.state().decisionStatus?.message || '',
+      /옷장에는 넣었어요\. 확인 기록은 연결되면 저장돼요\./
+    );
+    assert.equal(queuedDecision.state().closetUpdates.length, 1);
   });
 
   it('parses zone-less UTC history timestamps as UTC ISO instants', () => {

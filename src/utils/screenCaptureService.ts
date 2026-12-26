@@ -256,11 +256,10 @@ export function setDiagnosticsAccountKey(accountKey: string | null | undefined):
 export function recordDiagnosticEntry(
   entry: Omit<DiagnosticEntry, 'timestamp'> & { timestamp?: string; accountKey?: string }
 ): void {
+  const ownerKey = typeof entry.accountKey === 'string' ? entry.accountKey.trim() : '';
+  // Skip lines without an explicit member key so late errors cannot be filed under another account.
+  if (!ownerKey) return;
   const cleanMessage = scrubSecretText(entry.message || 'Unknown error', 500) || 'Unknown error';
-  const ownerKey =
-    entry.accountKey !== undefined
-      ? normalizeDiagnosticsAccountKey(entry.accountKey)
-      : currentDiagnosticsAccountKey;
   const normalized: DiagnosticEntry = {
     timestamp: entry.timestamp || new Date().toISOString(),
     kind: entry.kind,
@@ -278,10 +277,13 @@ export function recordDiagnosticEntry(
 export function getRecentDiagnostics(accountKey?: string): DiagnosticEntry[] {
   const targetKey =
     accountKey !== undefined
-      ? normalizeDiagnosticsAccountKey(accountKey)
+      ? typeof accountKey === 'string'
+        ? accountKey.trim()
+        : ''
       : currentDiagnosticsAccountKey;
+  if (!targetKey) return [];
   return diagnosticsRing
-    .filter((item) => item.accountKey === targetKey)
+    .filter((item) => item.accountKey !== '' && item.accountKey === targetKey)
     .map((item) => ({ ...item.entry }));
 }
 
@@ -291,9 +293,9 @@ export function clearDiagnosticsForTests(): void {
 }
 
 /**
- * Installs lightweight global `error` and `unhandledrejection` listeners feeding a
- * secret-scrubbed 20-entry ring buffer. Reference-counted so multiple mounts share
- * a single listener pair and clean up cleanly on unmount.
+ * Installs lightweight global `error` and `unhandledrejection` listeners.
+ * Global window errors and rejections do not carry the originating member, so they
+ * are left out of the feedback buffer instead of being filed under the active account.
  */
 export function installDiagnosticsCollector(): () => void {
   if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
@@ -303,42 +305,15 @@ export function installDiagnosticsCollector(): () => void {
   diagnosticsInstallCount += 1;
 
   if (!attachedErrorHandler) {
-    attachedErrorHandler = (event: ErrorEvent) => {
-      const errorObj = event.error instanceof Error ? event.error : null;
-      const rawMsg =
-        event.message ||
-        errorObj?.message ||
-        (typeof event.error === 'string' ? event.error : 'Unhandled window error');
-      recordDiagnosticEntry({
-        kind: 'error',
-        message: rawMsg,
-        source: event.filename || undefined,
-        line: typeof event.lineno === 'number' && event.lineno > 0 ? event.lineno : undefined,
-        col: typeof event.colno === 'number' && event.colno > 0 ? event.colno : undefined,
-      });
+    attachedErrorHandler = () => {
+      // Intentionally unrecorded: window errors lack the request's member key.
     };
     window.addEventListener('error', attachedErrorHandler);
   }
 
   if (!attachedRejectionHandler) {
-    attachedRejectionHandler = (event: PromiseRejectionEvent) => {
-      const reason = event.reason;
-      const rawMsg =
-        reason instanceof Error
-          ? `${reason.name}: ${reason.message}`
-          : typeof reason === 'string'
-            ? reason
-            : (() => {
-                try {
-                  return JSON.stringify(reason);
-                } catch {
-                  return String(reason || 'Unhandled promise rejection');
-                }
-              })();
-      recordDiagnosticEntry({
-        kind: 'unhandledrejection',
-        message: rawMsg || 'Unhandled promise rejection',
-      });
+    attachedRejectionHandler = () => {
+      // Intentionally unrecorded: unhandled rejections lack the request's member key.
     };
     window.addEventListener('unhandledrejection', attachedRejectionHandler);
   }

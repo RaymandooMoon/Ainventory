@@ -897,7 +897,10 @@ test('BatchGarmentUploadSheet keeps saving rows until settled on closet change a
     'submittingRef must reset on closet-only scope changes too'
   );
   assert.match(effectBody, /if \(memberChanged\) \{/);
-  const memberResetBody = effectBody.slice(effectBody.indexOf('if (memberChanged) {'));
+  const memberResetBody = effectBody.slice(
+    effectBody.indexOf('if (memberChanged) {'),
+    effectBody.indexOf('} else {')
+  );
   assert.match(memberResetBody, /memberEpochRef\.current \+= 1;/);
   assert.match(memberResetBody, /savedIdsRef\.current\.clear\(\);/);
   assert.match(memberResetBody, /queuedIdsRef\.current\.clear\(\);/);
@@ -909,11 +912,52 @@ test('BatchGarmentUploadSheet keeps saving rows until settled on closet change a
   assert.match(memberResetBody, /inFlightIdsRef\.current = new Set<string>\(\);/);
   assert.match(memberResetBody, /rowAttemptsRef\.current = createBatchRowAttemptStore\(\);/);
   assert.match(memberResetBody, /setItems\(\[\]\);/);
-  // Closet-only changes keep saving rows and in-flight entries until their own request settles.
+  // Closet-only changes keep saving rows and in-flight entries until their own request settles,
+  // and transition aborted processing rows out of "processing" via clearHandedOverBatchRows.
   const closetOnlyPart = effectBody.slice(0, effectBody.indexOf('if (memberChanged) {'));
   assert.equal(closetOnlyPart.includes('inFlightIdsRef.current.clear()'), false);
   assert.equal(closetOnlyPart.includes("outcome = 'unknown'"), false);
   assert.equal(closetOnlyPart.includes("status: 'ready'"), false);
+  const closetElseBody = effectBody.slice(effectBody.indexOf('} else {'));
+  assert.match(closetElseBody, /if \(it\.status !== 'processing'\)/);
+  assert.match(closetElseBody, /clearHandedOverBatchRows\(\[it\], \{[\s\S]*?abortProcessing:\s*true/);
+  assert.equal(closetElseBody.includes('inFlightIdsRef'), false);
+  assert.equal(closetElseBody.includes("status: 'ready'"), false);
+  // Verify the closet-only updater behaviorally leaves saving/saved/queued untouched and frees processing rows.
+  const updaterStart = closetElseBody.indexOf('(prev) => {');
+  const updaterEnd = closetElseBody.lastIndexOf('});');
+  assert.ok(updaterStart >= 0 && updaterEnd > updaterStart);
+  const updater = new Function(
+    'clearHandedOverBatchRows',
+    'langRef',
+    `return ${closetElseBody.slice(updaterStart, updaterEnd + 1).replace('const next: BatchUploadQueueItem[] = [];', 'const next = [];')};`
+  )(clearHandedOverBatchRows, { current: 'ko' }) as (prev: ReturnType<typeof createEmptyBatchRow>[]) => ReturnType<typeof createEmptyBatchRow>[];
+  const procPreview = {
+    ...createEmptyBatchRow({ id: 'p-prev', fileName: 'a.jpg', preparingLabel: '사진 준비 중' }),
+    previewUrl: 'data:image/jpeg;base64,prev',
+  };
+  const procWithCat = {
+    ...applyVisionAnalysisResult(
+      createEmptyBatchRow({ id: 'p-cat', fileName: 'b.jpg', preparingLabel: '사진 준비 중' }),
+      { cutoutUrl: 'data:image/webp;base64,cat', analysis: { category: 'top' }, lang: 'ko' }
+    ),
+    status: 'processing' as const,
+  };
+  const procEmpty = createEmptyBatchRow({ id: 'p-empty', fileName: 'c.jpg', preparingLabel: '사진 준비 중' });
+  const savingRow = { ...procWithCat, id: 'r-saving', status: 'saving' as const };
+  const savedRow = markBatchRowSaved({ ...procWithCat, id: 'r-saved' }, 'ko');
+  const queuedRow = markBatchRowQueued({ ...procWithCat, id: 'r-queued' }, 'ko');
+  const updated = updater([procPreview, procWithCat, procEmpty, savingRow, savedRow, queuedRow]);
+  assert.deepEqual(
+    updated.map((r) => [r.id, r.status]),
+    [
+      ['p-prev', 'needs_review'],
+      ['p-cat', 'ready'],
+      ['r-saving', 'saving'],
+      ['r-saved', 'saved'],
+      ['r-queued', 'queued'],
+    ]
+  );
   // Removal must not drop a row whose request is still in flight.
   assert.match(sheetSrc, /if \(submittingRef\.current \|\| queuedIdsRef\.current\.has\(id\) \|\| inFlightIdsRef\.current\.has\(id\)\) return;/);
   // Each submit binds to the member's captured store objects and applies results after a closet change.
