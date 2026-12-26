@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BOARD_DEPLOY_TARGETS, createDevBoardService, deployStateFor, failingOnMain, summarizeChecks } from '../../server/devBoardService.js';
 import { DEPLOY_ENVIRONMENTS, DEPLOY_TARGET_PATHS } from '../../scripts/verify-deploy-gate.mjs';
-import { boardCounts, deployTextKo, isDevBoardDto, seoulTime, type DevBoardDto } from '../../src/dev-hq/exec-slice/devLiveBoardModel.ts';
+import { boardCounts, formatOpenPrCount, deployTextKo, isDevBoardDto, seoulTime, type DevBoardDto } from '../../src/dev-hq/exec-slice/devLiveBoardModel.ts';
 
 const T0 = Date.parse('2026-12-21T21:00:00Z');
 const run = (id: number, name: string, status: string, conclusion: string | null, extra: object = {}) => ({
@@ -46,7 +46,7 @@ test('[UPM-OPS-06] a merge is live, waiting, not deployable or unknown, never gu
   assert.equal(deployStateFor({ ...base, sha: 'new', liveSha: 'gone', files: ['server/api.js'] }), 'unknown');
 });
 
-type Reply = { status: number; body?: unknown; remaining?: string };
+type Reply = { status: number; body?: unknown; link?: string; remaining?: string };
 function fakeGithub(answer: (path: string, authed: boolean) => Reply) {
   const calls: Array<{ path: string; authed: boolean }> = [];
   const fetchImpl = (async (url: string, init?: { headers?: Record<string, string> }) => {
@@ -54,7 +54,7 @@ function fakeGithub(answer: (path: string, authed: boolean) => Reply) {
     const authed = Boolean(init?.headers?.Authorization);
     calls.push({ path, authed });
     const r = answer(path, authed);
-    return new Response(JSON.stringify(r.body ?? {}), { status: r.status, headers: r.remaining ? { 'x-ratelimit-remaining': r.remaining } : {} });
+    return new Response(JSON.stringify(r.body ?? {}), { status: r.status, headers: r.link ? { link: r.link } : r.remaining ? { 'x-ratelimit-remaining': r.remaining } : {} });
   }) as unknown as typeof fetch;
   return { calls, fetchImpl };
 }
@@ -143,4 +143,52 @@ test('[UPM-OPS-06] unread values are null, not zero, and times are Seoul time', 
   assert.equal(seoulTime(null), '시각 없음');
   assert.deepEqual(deployTextKo([{ labelKo: '웹', state: 'waiting' }, { labelKo: '서버', state: 'live' }]), { text: '웹 배포 대기', waiting: true });
   assert.equal(deployTextKo([{ labelKo: '웹', state: 'live' }, { labelKo: '서버', state: 'not_needed' }]).text, '라이브');
+});
+
+test('open PR totals distinguish exactly 30 from a first page with more results', async () => {
+  for (const more of [false, true]) {
+    const link = more ? '<page2>; rel="next", <page3>; rel="last"' : '<page1>; rel="first"';
+    const gh = fakeGithub(path => path.includes('state=open')
+      ? { status: 200, body: Array.from({ length: 30 }, (_, i) => ({ number: i + 1 })), link }
+      : goodAnswer(path));
+    const github = await createDevBoardService({ env: {}, fetchImpl: gh.fetchImpl, repos: REPOS }).getGithubBoard();
+    assert.equal(github.repos[0].openPrsTruncated, more);
+    const counts = boardCounts({ github } as DevBoardDto);
+    assert.equal(formatOpenPrCount(counts, 'ko'), more ? '30건 이상' : '30');
+    assert.equal(formatOpenPrCount(counts, 'en'), more ? '30 or more' : '30');
+    github.repos.push({ status: 'error' });
+    assert.equal(formatOpenPrCount(boardCounts({ github } as DevBoardDto), 'en'), '30 or more');
+  }
+});
+
+test('a missing open PR list is unread, not zero', () => {
+  const board = { github: { repos: [{ status: 'ok' }] } } as unknown as DevBoardDto;
+  assert.equal(formatOpenPrCount(boardCounts(board), 'ko'), '–');
+});
+
+test('[UPM-OPS-06] a failed read keeps the old open PRs on the card but out of the current total', async () => {
+  let down: string | null = null;
+  let clock = T0;
+  const names = ['one', 'two'];
+  const gh = fakeGithub((path) => {
+    if (down && (down === 'all' || path.includes(down))) return { status: 500 };
+    return path.includes('state=open') ? { status: 200, body: [{ number: 1 }, { number: 2 }] } : goodAnswer(path);
+  });
+  const service = createDevBoardService({
+    env: { GITHUB_TOKEN: 't' }, fetchImpl: gh.fetchImpl, now: () => clock,
+    repos: names.map((id) => ({ ...REPOS[0], id, repo: `o/${id}` })),
+  });
+  const total = async (locale: 'ko' | 'en') =>
+    formatOpenPrCount(boardCounts({ github: await service.getGithubBoard() } as DevBoardDto), locale);
+  assert.equal(await total('ko'), '4');
+  down = 'o/two';
+  clock += 3_600_000;
+  assert.equal(await total('ko'), '2건 이상');
+  assert.equal(await total('en'), '2 or more');
+  const { repos } = await service.getGithubBoard();
+  assert.equal(repos[1].stale, true);
+  assert.equal(repos[1].openPrs.length, 2);
+  down = 'all';
+  clock += 3_600_000;
+  assert.equal(await total('ko'), '–');
 });
