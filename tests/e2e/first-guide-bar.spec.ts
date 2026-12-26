@@ -56,4 +56,120 @@ test.describe('First guide bar', () => {
       }).toPass({ timeout: 8_000 });
     }
   });
+
+  test('on a short phone stage the left tool buttons do not overlap and the sample note sits below the middle', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'ios-notch', 'phone widths need one project');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/outfits?try=sample');
+
+    const stage = page.locator('#studio-25d-canvas');
+    const sliderDock = page.locator('[data-angle-scroll-dock="true"]');
+    const sampleBanner = page.locator('[data-vton-sample-banner="true"]');
+    const addBtn = page.getByRole('button', { name: '새 옷 추가' });
+    const leftButtons = [
+      { label: '배경 선택', locator: page.getByRole('button', { name: /^배경 선택/ }) },
+      { label: '원본 이미지 보기', locator: page.getByRole('button', { name: '원본 이미지 보기' }) },
+      { label: '생성 이미지 교정', locator: page.getByRole('button', { name: '생성 이미지 교정' }) },
+      { label: '상의 연출 설정', locator: page.getByRole('button', { name: /상의 연출 설정/ }) },
+      { label: '착장 밀도', locator: page.getByRole('button', { name: /^착장 밀도/ }) },
+      { label: '스타일 노트', locator: page.getByRole('button', { name: '스타일 노트' }) },
+      {
+        label: '오늘 생성한 AI 피팅 불러오기',
+        locator: page.getByRole('button', { name: /^오늘 생성한 AI 피팅 불러오기/ }),
+      },
+    ];
+
+    await expect(stage).toBeVisible({ timeout: 20_000 });
+    await expect(sliderDock).toBeVisible({ timeout: 20_000 });
+    await expect(sampleBanner).toBeVisible({ timeout: 20_000 });
+    await expect(addBtn).toBeVisible({ timeout: 20_000 });
+    for (const btn of leftButtons) {
+      await expect(btn.locator, `${btn.label} visible`).toBeVisible({ timeout: 20_000 });
+    }
+
+    type Box = { x: number; y: number; width: number; height: number };
+    const fmt = (b: Box) =>
+      `${Math.round(b.x)},${Math.round(b.y)}-${Math.round(b.x + b.width)},${Math.round(b.y + b.height)}`;
+    const overlap = (a: Box, b: Box) =>
+      Math.min(
+        Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x),
+        Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)
+      );
+
+    for (const [width, height, isShort] of [
+      [320, 640, true],
+      [360, 640, true],
+      [390, 560, true],
+      [500, 600, true],
+      [390, 844, false],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(async () => {
+        const stageBox = await stage.boundingBox();
+        const dockBox = await sliderDock.boundingBox();
+        expect(stageBox, `stage missing at ${width}x${height}`).not.toBeNull();
+        expect(dockBox, `slider dock missing at ${width}x${height}`).not.toBeNull();
+        const sBox = stageBox!;
+        const dBox = dockBox!;
+
+        const measured = await Promise.all(
+          leftButtons.map(async (btn) => {
+            const box = await btn.locator.boundingBox();
+            expect(box, `${btn.label} missing at ${width}x${height}`).not.toBeNull();
+            return { label: btn.label, box: box! };
+          })
+        );
+
+        for (let i = 0; i < measured.length; i += 1) {
+          const a = measured[i];
+          expect(
+            a.box.y + a.box.height,
+            `${a.label} (${fmt(a.box)}) extends past slider dock top ${Math.round(dBox.y)} (${fmt(dBox)}) at ${width}x${height}`
+          ).toBeLessThanOrEqual(dBox.y);
+          for (let j = i + 1; j < measured.length; j += 1) {
+            const b = measured[j];
+            expect(
+              overlap(a.box, b.box),
+              `${a.label} (${fmt(a.box)}) overlaps ${b.label} (${fmt(b.box)}) at ${width}x${height}`
+            ).toBeLessThanOrEqual(0);
+          }
+        }
+
+        if (isShort) {
+          const bannerBox = await sampleBanner.boundingBox();
+          const addBox = await addBtn.boundingBox();
+          expect(bannerBox, `sample note missing at ${width}x${height}`).not.toBeNull();
+          expect(addBox, `add button missing at ${width}x${height}`).not.toBeNull();
+          const bBox = bannerBox!;
+          const aBox = addBox!;
+          const stageMidY = sBox.y + sBox.height / 2;
+          expect(
+            bBox.y,
+            `sample note (${fmt(bBox)}) starts above stage middle ${Math.round(stageMidY)} (stage ${fmt(sBox)}) at ${width}x${height}`
+          ).toBeGreaterThan(stageMidY);
+
+          const obstacles = [
+            ...measured,
+            { label: '새 옷 추가', box: aBox },
+            { label: 'slider dock', box: dBox },
+          ];
+          for (const item of obstacles) {
+            expect(
+              overlap(bBox, item.box),
+              `sample note (${fmt(bBox)}) overlaps ${item.label} (${fmt(item.box)}) at ${width}x${height}`
+            ).toBeLessThanOrEqual(0);
+          }
+
+          const styleNote = measured.find((item) => item.label === '스타일 노트')!;
+          const stageMidX = sBox.x + sBox.width / 2;
+          expect(
+            styleNote.box.x + styleNote.box.width,
+            `스타일 노트 (${fmt(styleNote.box)}) reaches stage middle ${Math.round(stageMidX)} (stage ${fmt(sBox)}) at ${width}x${height}`
+          ).toBeLessThan(stageMidX);
+        }
+      }).toPass({ timeout: 8_000 });
+    }
+  });
 });
