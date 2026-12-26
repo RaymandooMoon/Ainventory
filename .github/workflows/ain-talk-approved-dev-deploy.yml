@@ -16,7 +16,7 @@ on:
           - 'auto_deploy'
           - 'pr_only'
       chairman_note:
-        description: '의장님 추가 지시사항 (선택)'
+        description: '사용하지 않음: 실행 입력값은 공개됩니다. 메모는 승인 화면에서 남기세요.'
         required: false
         default: ''
         type: string
@@ -57,10 +57,4 @@ jobs:
           DIRECTIVE_ID: ${{ inputs.directive_id }}
           APPROVAL_MODE: ${{ inputs.approval_mode }}
         run: |
-          # Step env values are printed in the public log, so the note is read from the event file.
-          CHAIRMAN_NOTE="$(jq -r '.inputs.chairman_note // ""' "$GITHUB_EVENT_PATH")"
-          ARGS=(--directive-id "$DIRECTIVE_ID" --approval-mode "$APPROVAL_MODE")
-          if [ -n "$CHAIRMAN_NOTE" ]; then
-            ARGS+=(--chairman-note "$CHAIRMAN_NOTE")
-          fi
-          node scripts/ain-talk-approved-dev-runner.mjs "${ARGS[@]}"
+          node scripts/ain-talk-approved-dev-runner.mjs --directive-id "$DIRECTIVE_ID" --approval-mode "$APPROVAL_MODE"

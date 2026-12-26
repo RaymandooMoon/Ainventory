@@ -65,6 +65,7 @@ import {
   startJobTelemetry,
   writeCrashReportAtomic,
 } from './dev-hq-exec-worker-lib.mjs';
+import { describePrivateText, findPrivateText, gitKnownTextArgs, parsePrivateNames } from './public-text-guard.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const TRI_QUOTA_BIN = path.join(os.homedir(), '.local', 'bin', 'tri-quota');
@@ -1049,6 +1050,30 @@ async function handleDevJob(job, engineStates) {
 
     if (!trustedOriginUrl) {
       throw new Error('Trusted origin remote URL is not configured in REPO_ROOT.');
+    }
+
+    // The repository is public: the patch must not carry the directive's words, an address or a signed link.
+    const privateKinds = await findPrivateText({
+      diffText: finalDiffRes.stdout,
+      paths: changedFiles,
+      ownerNames: parsePrivateNames(process.env.PRIVATE_NAMES),
+      privateTexts: [job.promptText],
+      isKnown: async (text) => (await runGitNoHooks(gitKnownTextArgs(text, baseSha), { cwd: trustedDir })).ok,
+    });
+    if (privateKinds.length > 0) {
+      const reason = describePrivateText(privateKinds);
+      await workerApi(`/worker/jobs/${encodeURIComponent(job.id)}/complete`, {
+        workerId: WORKER_ID,
+        status: 'failed',
+        result: {
+          agentId: 'exec-cto',
+          engineUsed: implementerSpec.engineId,
+          replyKo: reason,
+          replyEn: reason,
+          headlineKo: `Push 안 함 (${job.id})`,
+        },
+      });
+      return;
     }
 
     // 3. Fetch exact audited commit from TRUSTED clone into REPO_ROOT and push ONLY from REPO_ROOT
