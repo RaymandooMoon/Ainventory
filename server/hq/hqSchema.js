@@ -20,6 +20,7 @@ export const HQ_TABLES = Object.freeze([
   'hq_agent_status',
   'hq_agent_character',
   'hq_agent_progress',
+  'hq_agent_work_log',
   'hq_maintenance_state',
 ]);
 
@@ -152,6 +153,18 @@ const HQ_SCHEMA_SQL = `
     last_active_day TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS hq_agent_work_log (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    note TEXT,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    end_status TEXT,
+    result TEXT
+  );
+  CREATE INDEX IF NOT EXISTS hq_agent_work_log_workspace_idx ON hq_agent_work_log (workspace_id, started_at);
+  CREATE INDEX IF NOT EXISTS hq_agent_work_log_agent_idx ON hq_agent_work_log (agent_id, ended_at);
   CREATE TABLE IF NOT EXISTS hq_maintenance_state (
     task TEXT PRIMARY KEY,
     failing_since TEXT,

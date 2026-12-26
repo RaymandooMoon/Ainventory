@@ -9,7 +9,7 @@
 import { buildHqRetentionRules } from './hq/hqRetention.js';
 import { resolveDevHqAccessTier } from './devHqRouter.js';
 
-/** @typedef {'auditRows' | 'usageRows' | 'approvalRows' | 'systemAuditRows' | 'sessionRows'} HqRetentionBucket */
+/** @typedef {'auditRows' | 'usageRows' | 'approvalRows' | 'systemAuditRows' | 'workLogRows' | 'sessionRows'} HqRetentionBucket */
 
 /**
  * @typedef {{
@@ -27,6 +27,7 @@ import { resolveDevHqAccessTier } from './devHqRouter.js';
  *   usageRows: number;
  *   approvalRows: number;
  *   systemAuditRows: number;
+ *   workLogRows: number;
  *   sessionRows: number;
  * }} HqRetentionBuckets
  */
@@ -48,6 +49,7 @@ const BUCKET_ORDER = Object.freeze([
   'usageRows',
   'approvalRows',
   'systemAuditRows',
+  'workLogRows',
   'sessionRows',
 ]);
 
@@ -84,6 +86,7 @@ export async function previewHqRetention(db, now = new Date()) {
     usageRows: 0,
     approvalRows: 0,
     systemAuditRows: 0,
+    workLogRows: 0,
     sessionRows: 0,
   };
   /** @type {Map<string, HqRetentionCategory>} */

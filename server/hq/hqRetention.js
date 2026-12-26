@@ -7,7 +7,8 @@
  * entitlements row use the beta default. System audit rows without a
  * workspace: `account.deleted` (a salted hash, no personal data) is kept 90
  * days as proof of deletion; `user.signup_refused` follows the beta default.
- * Expired sessions always go.
+ * Expired sessions always go. Agent work log rows (hq_agent_work_log) are
+ * kept for 90 days across every workspace, using COALESCE(ended_at, started_at).
  *
  * Every rule is one WHERE clause that only matches rows past their retention.
  * The same clause is used to count (dry run) and to delete, so a dry run shows
@@ -17,6 +18,7 @@ import { ensureHqSchema } from './hqSchema.js';
 
 const DAY_MS = 86_400_000;
 export const HQ_SYSTEM_AUDIT_RETENTION_DAYS = 90;
+export const HQ_WORK_LOG_RETENTION_DAYS = 90;
 export const HQ_FALLBACK_RETENTION_DAYS = 7;
 
 const cutoffIso = (now, days) => new Date(now.getTime() - days * DAY_MS).toISOString();
@@ -28,7 +30,7 @@ export function retentionDays(value) {
 }
 
 /**
- * @typedef {{ bucket: 'auditRows' | 'usageRows' | 'approvalRows' | 'systemAuditRows' | 'sessionRows', table: string, where: string, params: unknown[] }} PurgeRule
+ * @typedef {{ bucket: 'auditRows' | 'usageRows' | 'approvalRows' | 'systemAuditRows' | 'workLogRows' | 'sessionRows', table: string, where: string, params: unknown[] }} PurgeRule
  */
 
 /** @returns {PurgeRule[]} */
@@ -72,6 +74,12 @@ function systemRules(now) {
       where: "workspace_id IS NULL AND action <> 'account.deleted' AND at < ?",
       params: [cutoffIso(now, HQ_FALLBACK_RETENTION_DAYS)],
     },
+    {
+      bucket: 'workLogRows',
+      table: 'hq_agent_work_log',
+      where: 'COALESCE(ended_at, started_at) < ?',
+      params: [cutoffIso(now, HQ_WORK_LOG_RETENTION_DAYS)],
+    },
     { bucket: 'sessionRows', table: 'hq_sessions', where: 'expires_at_ms <= ?', params: [now.getTime()] },
   ];
 }
@@ -96,11 +104,11 @@ async function applyRule(db, rule, dryRun) {
 
 /**
  * With `dryRun`, counts what would go and deletes nothing.
- * @returns {Promise<{dryRun: boolean, workspaces: number, auditRows: number, usageRows: number, approvalRows: number, systemAuditRows: number, sessionRows: number}>}
+ * @returns {Promise<{dryRun: boolean, workspaces: number, auditRows: number, usageRows: number, approvalRows: number, systemAuditRows: number, workLogRows: number, sessionRows: number}>}
  */
 export async function purgeExpiredHqData(db, now = new Date(), { dryRun = false } = {}) {
   const { workspaces, rules } = await buildHqRetentionRules(db, now);
-  const summary = { dryRun: Boolean(dryRun), workspaces, auditRows: 0, usageRows: 0, approvalRows: 0, systemAuditRows: 0, sessionRows: 0 };
+  const summary = { dryRun: Boolean(dryRun), workspaces, auditRows: 0, usageRows: 0, approvalRows: 0, systemAuditRows: 0, workLogRows: 0, sessionRows: 0 };
   for (const rule of rules) {
     summary[rule.bucket] += await applyRule(db, rule, Boolean(dryRun));
   }
