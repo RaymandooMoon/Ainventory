@@ -237,7 +237,7 @@ export function ConnectOpeningStage({
     >
       <div className="hq-stage-frame">
         <div className="hq-stage-top-bar">
-          <span className="hq-stage-badge" aria-hidden="true">
+          <span className="hq-stage-badge">
             <span className="hq-stage-badge-dot" />
             {t.openingBadge}
           </span>

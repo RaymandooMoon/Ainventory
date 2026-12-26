@@ -241,8 +241,8 @@ export const ChairmanCommandModal: React.FC<ChairmanCommandModalProps> = ({
             <form onSubmit={handleDirectiveSubmit} className="devhq-command-form">
               <div className="devhq-label">
                 {isKo
-                  ? '사옥 실시간 지시 및 2채널 이메일 보고'
-                  : 'Issue Live HQ Directive & 2-Channel Email Report'}
+                  ? '사옥 지시 및 이메일 보고'
+                  : 'HQ commands and email reports'}
               </div>
               <div className="devhq-row-gap">
                 <select

@@ -247,7 +247,7 @@ export const EXEC_TRIUMVIRATE_BLUEPRINTS: readonly ExecActorBlueprint[] = [
     standUV: { u: 0.426, v: 0.674 },
     visitUV: { u: 0.493, v: 0.586 },
     heightRatio: 0.130,
-    defaultStatusKo: '실시간 품질 게이트 및 독립 감사 모니터링 중',
+    defaultStatusKo: '연출 · 품질 검토',
   },
   {
     id: 'exec-cto',
@@ -266,7 +266,7 @@ export const EXEC_TRIUMVIRATE_BLUEPRINTS: readonly ExecActorBlueprint[] = [
     standUV: { u: 0.658, v: 0.679 },
     visitUV: { u: 0.532, v: 0.618 },
     heightRatio: 0.138,
-    defaultStatusKo: 'GitHub PR · 빌드 파이프라인 실시간 추적 중',
+    defaultStatusKo: '연출 · 빌드 확인',
   },
 ];
 

@@ -47,6 +47,7 @@ export interface PendingApprovalItem {
 }
 
 interface ApprovalCommandInboxDrawerProps {
+  readonly locale: 'ko' | 'en';
   readonly isNoir: boolean;
   readonly brandName: string;
   readonly initialTab?: 'approvals' | 'commands';
@@ -73,6 +74,7 @@ const ACTION_TYPE_META: Record<ApprovalActionType, { label: string; color: strin
 };
 
 export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProps> = ({
+  locale,
   isNoir,
   brandName,
   initialTab = 'approvals',
@@ -322,7 +324,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                 data-testid="inbox-relay-btn"
                 onClick={() =>
                   onTriggerRelayBriefing(
-                    pendingApprovals[0]?.title || '실시간 6대 인프라 상태 및 결재 점검',
+                    pendingApprovals[0]?.title || (locale === 'en' ? 'Connector and approval review' : '연동 상태 및 결재 점검'),
                     pendingApprovals[0]?.sourceApp || 'live-ops'
                   )
                 }

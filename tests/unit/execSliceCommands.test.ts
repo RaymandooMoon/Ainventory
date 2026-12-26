@@ -197,3 +197,21 @@ test('AinTalk keeps reused IDs distinct in the room and all-hands, merging only 
   assert.equal(merged.length, 5);
   assert.equal(merged[0].bodyEn, 'updated');
 });
+
+for (const locale of ['ko', 'en']) {
+  test(`practice signal confirms only server receipt (${locale})`, async t => {
+    const request = t.mock.method(globalThis, 'fetch', async () => Response.json({ ok: true }, { status: 202 }));
+    const actions = createSliceCommandActions({
+      locale, pack: { tenant: { tenantId: 'sample' } }, ctrlRef: { current: null },
+    } as unknown as State);
+    const en = locale === 'en';
+    const result = await actions.handleSendOnboardingTestSignal();
+    assert.equal(result.message, en ? 'The server accepted the practice signal.' : '서버가 연습 신호를 받았어요.');
+    const note = JSON.parse(String(request.mock.calls[0].arguments[1]?.body)).note;
+    assert.equal(note, en ? 'Practice signal' : '연습 신호');
+    request.mock.mockImplementation(async () => { throw new Error('offline'); });
+    const failed = await actions.handleSendOnboardingTestSignal();
+    assert.equal(failed.ok, false);
+    assert.match(failed.message, en ? /couldn’t confirm/i : /확인하지 못/);
+  });
+}
