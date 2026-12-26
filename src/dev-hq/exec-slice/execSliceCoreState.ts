@@ -45,6 +45,12 @@ import {
   createTenantDefaultIntegrations,
 } from './execSliceShared.ts';
 
+/** The line beside a command box after sending. `failed`: the order was not accepted. */
+export interface CommandNotice {
+  readonly text: string;
+  readonly failed?: boolean;
+}
+
 /** Page state, pack/skin loading and agent-brain callbacks. */
 export function useSliceCoreState() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -136,9 +142,9 @@ export function useSliceCoreState() {
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [commandInput, setCommandInput] = useState<string>('');
   const [commandSending, setCommandSending] = useState<boolean>(false);
-  const [commandFeedback, setCommandFeedback] = useState<string | null>(null);
+  const [commandFeedback, setCommandFeedback] = useState<CommandNotice | null>(null);
   const [globalCommandInput, setGlobalCommandInput] = useState<string>('');
-  const [globalCommandNotice, setGlobalCommandNotice] = useState<string | null>(null);
+  const [globalCommandNotice, setGlobalCommandNotice] = useState<CommandNotice | null>(null);
   const [brainModels, setBrainModels] = useState<readonly AgentBrainModelOption[]>(DEFAULT_BRAIN_MODELS);
   const [agentBrainProfiles, setAgentBrainProfiles] =
     useState<Record<string, AgentBrainProfileState>>(DEFAULT_BRAIN_PROFILES);
