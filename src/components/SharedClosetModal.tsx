@@ -162,6 +162,14 @@ function SharedClosetModalContent({
     triggerHaptic('light');
     if (outcome === 'copied') {
       showToast?.(tx(lang, '초대 메시지를 복사했어요. 메신저에 붙여 넣어 보내세요.', 'Invite message copied.'));
+    } else if (outcome === 'copy_failed') {
+      showToast?.(
+        tx(
+          lang,
+          '메시지 복사에 실패했어요. 아래 주소를 직접 복사해 주세요.',
+          'Copy failed. Copy the link shown below.'
+        )
+      );
     } else {
       showToast?.(tx(lang, '메시지 공유 창을 열었어요.', 'Opened message share sheet.'));
     }
@@ -299,6 +307,7 @@ function SharedClosetModalContent({
                 onChange={(e) => setRenameValue(e.target.value)}
                 maxLength={60}
                 placeholder={tx(lang, '새 옷장 이름', 'New closet name')}
+                aria-label={tx(lang, '새 옷장 이름', 'New closet name')}
                 className="sc-input"
               />
               <button
@@ -514,8 +523,16 @@ function SharedClosetModalContent({
                 type="button"
                 className="sc-secondary-pill"
                 onClick={async () => {
-                  await copyTextToClipboard(generatedInviteUrl);
-                  showToast?.(tx(lang, '초대 링크를 복사했어요.', 'Invite link copied.'));
+                  const copied = await copyTextToClipboard(generatedInviteUrl);
+                  showToast?.(
+                    copied
+                      ? tx(lang, '초대 링크를 복사했어요.', 'Invite link copied.')
+                      : tx(
+                          lang,
+                          '링크 복사에 실패했어요. 아래 주소를 직접 복사해 주세요.',
+                          'Copy failed. Copy the link shown below.'
+                        )
+                  );
                 }}
               >
                 <Copy size={14} />

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   buildWishlistClosetKey,
@@ -13,7 +15,10 @@ import {
 } from '../../server/closetService.js';
 import { buildClosetInviteEmailPayload } from '../../server/closetInviteEmail.js';
 import { buildInviteRoutePath, parseInviteTokenFromPath } from '../../src/utils/appRouter.ts';
-import { buildInviteShareMessage } from '../../src/services/closetService.ts';
+import {
+  buildInviteShareMessage,
+  shareInviteViaMessage,
+} from '../../src/services/closetService.ts';
 
 describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
   it('generates deterministic per-user wishlist keys and classifies keys safely', () => {
@@ -93,5 +98,115 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
     });
     assert.match(msgKo, /우리 옷장/);
     assert.match(msgKo, /https:\/\/ainvtry\.com\/app\/invite\/testToken1234567890/);
+  });
+
+  it('reports copied and copy_failed accurately from shareInviteViaMessage', async () => {
+    const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const prevDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    const withMockedClipboard = async (
+      writeText: (text: string) => Promise<void>,
+      run: () => Promise<void>
+    ) => {
+      Object.defineProperty(globalThis, 'navigator', {
+        value: {
+          userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X)',
+          clipboard: { writeText },
+        },
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, 'document', {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      });
+      try {
+        await run();
+      } finally {
+        if (prevNavigator) {
+          Object.defineProperty(globalThis, 'navigator', prevNavigator);
+        } else {
+          Reflect.deleteProperty(globalThis, 'navigator');
+        }
+        if (prevDocument) {
+          Object.defineProperty(globalThis, 'document', prevDocument);
+        } else {
+          Reflect.deleteProperty(globalThis, 'document');
+        }
+      }
+    };
+
+    const options = {
+      inviterName: '초대한 사람',
+      closetName: '우리 옷장',
+      mode: 'invite' as const,
+      inviteUrl: 'https://ainvtry.com/app/invite/testToken1234567890',
+      lang: 'ko',
+    };
+
+    let copiedText = '';
+    await withMockedClipboard(
+      async (text) => {
+        copiedText = text;
+      },
+      async () => {
+        const result = await shareInviteViaMessage(options);
+        assert.equal(result, 'copied');
+      }
+    );
+    assert.equal(copiedText, buildInviteShareMessage(options));
+
+    await withMockedClipboard(
+      async () => {
+        throw new Error('clipboard denied');
+      },
+      async () => {
+        const result = await shareInviteViaMessage(options);
+        assert.equal(result, 'copy_failed');
+      }
+    );
+  });
+
+  it('checks copy results and labels the rename input in SharedClosetModal', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+    const modalSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/SharedClosetModal.tsx'),
+      'utf8'
+    );
+
+    const shareStart = modalSrc.indexOf('const handleShareViaMessage = async () => {');
+    const shareEnd = modalSrc.indexOf('const handleCopyInviteLink = async () => {', shareStart);
+    assert.ok(shareStart > 0 && shareEnd > shareStart);
+    const shareBlock = modalSrc.slice(shareStart, shareEnd);
+    assert.equal(shareBlock.includes("outcome === 'copy_failed'"), true);
+    assert.equal(
+      shareBlock.includes('메시지 복사에 실패했어요. 아래 주소를 직접 복사해 주세요.'),
+      true
+    );
+    assert.equal(shareBlock.includes('Copy failed. Copy the link shown below.'), true);
+    assert.equal(shareBlock.includes("setGeneratedInviteUrl('')"), false);
+
+    const linkCardStart = modalSrc.indexOf('{generatedInviteUrl && (');
+    const linkCardEnd = modalSrc.indexOf('{errorMsg && (', linkCardStart);
+    assert.ok(linkCardStart > 0 && linkCardEnd > linkCardStart);
+    const linkCardBlock = modalSrc.slice(linkCardStart, linkCardEnd);
+    assert.equal(
+      linkCardBlock.includes('const copied = await copyTextToClipboard(generatedInviteUrl);'),
+      true
+    );
+    assert.equal(
+      linkCardBlock.includes('링크 복사에 실패했어요. 아래 주소를 직접 복사해 주세요.'),
+      true
+    );
+    assert.equal(linkCardBlock.includes('Copy failed. Copy the link shown below.'), true);
+
+    const renameStart = modalSrc.indexOf('{renameOpen && (');
+    const renameEnd = modalSrc.indexOf('</form>', renameStart);
+    assert.ok(renameStart > 0 && renameEnd > renameStart);
+    const renameBlock = modalSrc.slice(renameStart, renameEnd);
+    assert.equal(
+      renameBlock.includes("aria-label={tx(lang, '새 옷장 이름', 'New closet name')}"),
+      true
+    );
   });
 });

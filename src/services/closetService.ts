@@ -379,7 +379,7 @@ export async function shareInviteViaMessage(options: {
   mode: ClosetInviteMode;
   inviteUrl: string;
   lang?: string;
-}): Promise<'shared' | 'sms' | 'copied'> {
+}): Promise<'shared' | 'sms' | 'copied' | 'copy_failed'> {
   const text = buildInviteShareMessage(options);
   const title =
     options.lang === 'en'
@@ -410,6 +410,6 @@ export async function shareInviteViaMessage(options: {
     return 'sms';
   }
 
-  await copyTextToClipboard(text);
-  return 'copied';
+  const copied = await copyTextToClipboard(text);
+  return copied ? 'copied' : 'copy_failed';
 }
