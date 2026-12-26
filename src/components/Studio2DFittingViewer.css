@@ -12266,7 +12266,7 @@ html[data-ios-safari='true'] .studio-2d-vton-viewer :is(
 }
 
 /* Short mobile stage: move the sample note above the angle dock and pair density + style note on one row. */
-@media (max-width: 640px) and (max-height: 700px) {
+@media (max-width: 640px) and (min-height: 481px) and (max-height: 700px) {
   .studio-2d-vton-viewer .studio-vton-pinned-banner[data-vton-sample-banner='true'] {
     top: auto;
     bottom: 64px;
@@ -12288,7 +12288,6 @@ html[data-ios-safari='true'] .studio-2d-vton-viewer :is(
   }
 
   .studio-2d-vton-viewer:not([data-stage-view='flatlay']) .studio-top-left-vton-utility-stack {
-    top: 46px;
     gap: 4px;
   }
 

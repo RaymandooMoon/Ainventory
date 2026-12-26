@@ -69,6 +69,7 @@ test.describe('First guide bar', () => {
     const sampleBanner = page.locator('[data-vton-sample-banner="true"]');
     const addBtn = page.getByRole('button', { name: '새 옷 추가' });
     const leftButtons = [
+      { label: '배경 선택', locator: page.getByRole('button', { name: /^배경 선택/ }) },
       { label: '원본 이미지 보기', locator: page.getByRole('button', { name: '원본 이미지 보기' }) },
       { label: '생성 이미지 교정', locator: page.getByRole('button', { name: '생성 이미지 교정' }) },
       { label: '상의 연출 설정', locator: page.getByRole('button', { name: /상의 연출 설정/ }) },
