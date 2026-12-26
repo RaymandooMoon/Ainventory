@@ -165,3 +165,30 @@ test('a missing open PR list is unread, not zero', () => {
   const board = { github: { repos: [{ status: 'ok' }] } } as unknown as DevBoardDto;
   assert.equal(formatOpenPrCount(boardCounts(board), 'ko'), '–');
 });
+
+test('[UPM-OPS-06] a failed read keeps the old open PRs on the card but out of the current total', async () => {
+  let down: string | null = null;
+  let clock = T0;
+  const names = ['one', 'two'];
+  const gh = fakeGithub((path) => {
+    if (down && (down === 'all' || path.includes(down))) return { status: 500 };
+    return path.includes('state=open') ? { status: 200, body: [{ number: 1 }, { number: 2 }] } : goodAnswer(path);
+  });
+  const service = createDevBoardService({
+    env: { GITHUB_TOKEN: 't' }, fetchImpl: gh.fetchImpl, now: () => clock,
+    repos: names.map((id) => ({ ...REPOS[0], id, repo: `o/${id}` })),
+  });
+  const total = async (locale: 'ko' | 'en') =>
+    formatOpenPrCount(boardCounts({ github: await service.getGithubBoard() } as DevBoardDto), locale);
+  assert.equal(await total('ko'), '4');
+  down = 'o/two';
+  clock += 3_600_000;
+  assert.equal(await total('ko'), '2건 이상');
+  assert.equal(await total('en'), '2 or more');
+  const { repos } = await service.getGithubBoard();
+  assert.equal(repos[1].stale, true);
+  assert.equal(repos[1].openPrs.length, 2);
+  down = 'all';
+  clock += 3_600_000;
+  assert.equal(await total('ko'), '–');
+});

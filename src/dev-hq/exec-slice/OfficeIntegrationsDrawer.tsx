@@ -71,7 +71,7 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
   onTriggerSampleSignal,
   onClose,
 }) => {
-  const { copy: copyText, copyLabel } = useCopyFeedback();
+  const { copy: copyText, copyLabel } = useCopyFeedback(tenantId);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://ainvtry.com';
   const mcpConfigJson = JSON.stringify(

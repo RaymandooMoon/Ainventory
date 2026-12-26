@@ -577,7 +577,8 @@ export function formatOpenPrCount(counts: BoardCounts, locale: DevHqLocale): str
 export function boardCounts(board: DevBoardDto): BoardCounts {
   const claude = board.claude ?? NO_CLAUDE;
   const readable = board.github.repos.filter((r) => r.status === 'ok');
-  const prRepos = readable.filter(r => Array.isArray(r.openPrs));
+  // A stale repo carries the last good list after a failed read, so it is not a current number.
+  const prRepos = readable.filter(r => !r.stale && Array.isArray(r.openPrs));
   const partial = prRepos.length !== board.github.repos.length || prRepos.some(r => r.openPrsTruncated);
   const total = prRepos.reduce((n, r) => n + (r.openPrs?.length ?? 0), 0);
   const withChecks = readable.filter((r) => !r.failuresReason);

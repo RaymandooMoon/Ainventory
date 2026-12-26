@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 
+/** The server answers with the trimmed, lower-case tenant id. */
+const sameTenantForm = (id: string) => id.trim().toLowerCase();
+
 export function currentPublicStatus<T extends { tenantId: string }>(tenantId: string, status: T | null): T | null {
-  return status?.tenantId === tenantId ? status : null;
+  return status && sameTenantForm(status.tenantId) === sameTenantForm(tenantId) ? status : null;
 }
 
 const COPIED = '✓ 복사됨 / Copied';
@@ -18,21 +21,33 @@ export async function copyFeedback(text: string, clipboard?: Pick<Clipboard, 'wr
   }
 }
 
-export function useCopyFeedback() {
+interface CopyFeedback {
+  readonly scope: string;
+  readonly id: string;
+  readonly label: string;
+}
+
+/** A copy made for one company never marks a button of another. */
+export function feedbackInScope(scope: string, feedback: CopyFeedback | null): CopyFeedback | null {
+  return feedback?.scope === scope ? feedback : null;
+}
+
+export function useCopyFeedback(scope: string) {
   const attempt = useRef(0);
-  const [feedback, setFeedback] = useState<{ id: string; label: string } | null>(null);
+  const [lastFeedback, setFeedback] = useState<CopyFeedback | null>(null);
+  const feedback = feedbackInScope(scope, lastFeedback);
 
   useEffect(() => {
-    if (!feedback) return;
+    if (!lastFeedback) return;
     const timer = window.setTimeout(() => setFeedback(null), 1800);
     return () => window.clearTimeout(timer);
-  }, [feedback]);
+  }, [lastFeedback]);
 
   async function copy(id: string, text: string) {
     const current = ++attempt.current;
     setFeedback(null);
     const label = await copyFeedback(text);
-    if (current === attempt.current) setFeedback({ id, label });
+    if (current === attempt.current) setFeedback({ scope, id, label });
   }
 
   return {
