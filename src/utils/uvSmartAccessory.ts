@@ -1,7 +1,7 @@
 export type UvLevel = 'low' | 'moderate' | 'high' | 'very_high' | 'extreme';
 
 export interface UvAccessoryCandidate {
-  slotKey: 'acc_eye' | 'acc_head';
+  slotKey: 'acc_eyes' | 'acc_head';
   kindLabelKo: string;
   kindLabelEn: string;
   garment: Record<string, any>;
@@ -147,7 +147,7 @@ export function buildUvSmartSuggestion({
     ? garments.filter((g) => g && g.status !== 'archived' && g.status !== 'donated')
     : [];
 
-  const equippedEyeId = slots?.acc_eye?.id != null ? Number(slots.acc_eye.id) : null;
+  const equippedEyeId = slots?.acc_eyes?.id != null ? Number(slots.acc_eyes.id) : null;
   const equippedHeadId = slots?.acc_head?.id != null ? Number(slots.acc_head.id) : null;
 
   const sunglasses =
@@ -159,7 +159,7 @@ export function buildUvSmartSuggestion({
   const candidates: UvAccessoryCandidate[] = [];
   if (sunglasses) {
     candidates.push({
-      slotKey: 'acc_eye',
+      slotKey: 'acc_eyes',
       kindLabelKo: '선글라스',
       kindLabelEn: 'Sunglasses',
       garment: sunglasses,

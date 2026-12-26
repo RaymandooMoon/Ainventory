@@ -153,6 +153,7 @@ export default function CalendarLookbookGrid({
         dateStr,
         dayNum: dt.getDate(),
         monthIdx: dt.getMonth(),
+        year: dt.getFullYear(),
         dow: dt.getDay(),
         isToday: dateStr === todayStr,
         isSelected: dateStr === selectedDate,
@@ -167,9 +168,15 @@ export default function CalendarLookbookGrid({
       const first = weekCells[0];
       const last = weekCells[6];
       if (lang === 'en') {
-        return `${SHORT_MONTH_EN[first.monthIdx]} ${String(first.dayNum).padStart(2, '0')} – ${SHORT_MONTH_EN[last.monthIdx]} ${String(last.dayNum).padStart(2, '0')}, ${cursorDt.getFullYear()}`;
+        if (first.year !== last.year) {
+          return `${SHORT_MONTH_EN[first.monthIdx]} ${String(first.dayNum).padStart(2, '0')}, ${first.year} – ${SHORT_MONTH_EN[last.monthIdx]} ${String(last.dayNum).padStart(2, '0')}, ${last.year}`;
+        }
+        return `${SHORT_MONTH_EN[first.monthIdx]} ${String(first.dayNum).padStart(2, '0')} – ${SHORT_MONTH_EN[last.monthIdx]} ${String(last.dayNum).padStart(2, '0')}, ${last.year}`;
       }
-      return `${cursorDt.getFullYear()}. ${String(first.monthIdx + 1).padStart(2, '0')}.${String(first.dayNum).padStart(2, '0')} – ${String(last.monthIdx + 1).padStart(2, '0')}.${String(last.dayNum).padStart(2, '0')}`;
+      if (first.year !== last.year) {
+        return `${first.year}. ${String(first.monthIdx + 1).padStart(2, '0')}.${String(first.dayNum).padStart(2, '0')} – ${last.year}. ${String(last.monthIdx + 1).padStart(2, '0')}.${String(last.dayNum).padStart(2, '0')}`;
+      }
+      return `${last.year}. ${String(first.monthIdx + 1).padStart(2, '0')}.${String(first.dayNum).padStart(2, '0')} – ${String(last.monthIdx + 1).padStart(2, '0')}.${String(last.dayNum).padStart(2, '0')}`;
     }
     const y = cursorDt.getFullYear();
     const m = cursorDt.getMonth();

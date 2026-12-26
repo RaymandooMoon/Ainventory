@@ -245,7 +245,12 @@ function formatDecisionBadge(
 
 function formatHistoryDate(rawDate: string | undefined, lang: string): string {
   if (!rawDate) return '';
-  const parsed = new Date(rawDate);
+  const trimmed = rawDate.trim();
+  if (!trimmed) return '';
+  const isoDate = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(trimmed)
+    ? `${trimmed.replace(' ', 'T')}Z`
+    : trimmed;
+  const parsed = new Date(isoDate);
   if (Number.isNaN(parsed.getTime())) return '';
   return parsed.toLocaleDateString(lang === 'en' ? 'en-US' : 'ko-KR', {
     month: 'short',
@@ -422,6 +427,7 @@ export default function StoreQuickCheckModal({
 
   const [historyItems, setHistoryItems] = useState<ShoppingHistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState<boolean>(false);
+  const [historyError, setHistoryError] = useState<boolean>(false);
 
   const isMemberAccount = Boolean(
     user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
@@ -454,6 +460,7 @@ export default function StoreQuickCheckModal({
 
   const fetchHistory = useCallback(async () => {
     setHistoryLoading(true);
+    setHistoryError(false);
     try {
       const data = await apiFetch<{ history?: ShoppingHistoryItem[] }>(
         `/shopping/history?closet=${encodeURIComponent(targetRealCloset)}`
@@ -464,6 +471,7 @@ export default function StoreQuickCheckModal({
     } catch {
       if (mountedRef.current) {
         setHistoryItems([]);
+        setHistoryError(true);
       }
     } finally {
       if (mountedRef.current) {
@@ -594,12 +602,15 @@ export default function StoreQuickCheckModal({
           if (!mountedRef.current || runIdRef.current !== runId) return;
           const v = visionRes?.analysis;
           if (v) {
+            const visionCategory = normalizeQuickCategory(v.category);
+            const visionSubcategory =
+              typeof v.subcategory === 'string' ? v.subcategory.trim() : '';
             if (!categoryTouchedRef.current) {
-              nextCategory = normalizeQuickCategory(v.category);
-              nextSubcategory =
-                nextCategory && typeof v.subcategory === 'string' ? v.subcategory.trim() : '';
-            } else {
-              nextSubcategory = typeof v.subcategory === 'string' ? v.subcategory.trim() : '';
+              nextCategory = visionCategory;
+              nextSubcategory = visionCategory ? visionSubcategory : '';
+            } else if (visionCategory === nextCategory) {
+              // 고른 종류와 다른 종류의 세부 분류는 쓰지 않아요.
+              nextSubcategory = visionSubcategory;
             }
             nextColorName = typeof v.color_name === 'string' ? v.color_name.trim() : '';
             nextColorHex = typeof v.color_hex === 'string' ? v.color_hex.trim() : '';
@@ -682,6 +693,7 @@ export default function StoreQuickCheckModal({
     const runId = ++runIdRef.current;
     setAnalyzing(true);
     setErrorText('');
+    setDecisionStatus((prev) => (prev?.type === 'skip' ? null : prev));
     setAnalyzeStatusText(tx(lang, '다시 비교하고 있어요...', 'Re-comparing with your closet...'));
     try {
       const parsedPrice = Math.max(0, Number(String(priceInput).replace(/[^0-9]/g, '')) || 0);
@@ -713,7 +725,7 @@ export default function StoreQuickCheckModal({
   };
 
   const handleSkipDecision = async (): Promise<boolean> => {
-    if (decisionBusy) return false;
+    if (decisionBusy || decisionStatus !== null) return false;
     setDecisionBusy('skip');
     try {
       if (result?.checkId && isMemberAccount) {
@@ -752,7 +764,7 @@ export default function StoreQuickCheckModal({
   };
 
   const handleRegisterBought = async () => {
-    if (decisionBusy) return;
+    if (decisionBusy || decisionStatus?.type === 'bought') return;
     if (!selectedCategory) {
       showToast?.(tx(lang, '카테고리를 선택해 주세요.', 'Please pick a category.'));
       return;
@@ -930,6 +942,24 @@ export default function StoreQuickCheckModal({
                 <div className="store-check-empty-box">
                   <Loader2 size={18} className="animate-spin inline-block mr-2" />
                   <span>{tx(lang, '최근 확인 기록을 불러오고 있어요...', 'Loading recent checks...')}</span>
+                </div>
+              ) : historyError ? (
+                <div className="store-check-empty-box" role="alert">
+                  <p className="m-0">
+                    {tx(
+                      lang,
+                      '확인 기록을 불러오지 못했어요.',
+                      'Could not load recent checks.'
+                    )}
+                  </p>
+                  <button
+                    type="button"
+                    className="store-check-btn-secondary"
+                    style={{ marginTop: 12 }}
+                    onClick={() => void fetchHistory()}
+                  >
+                    <span>{tx(lang, '다시 불러오기', 'Try again')}</span>
+                  </button>
                 </div>
               ) : historyItems.length === 0 ? (
                 <div className="store-check-empty-box">
@@ -1233,7 +1263,7 @@ export default function StoreQuickCheckModal({
 
               {adjustOpen ? (
                 <div className="store-check-adjust-box">
-                  <div className="store-check-chip-row">
+                  <div className="store-check-chip-row" role="group" aria-label={tx(lang, '카테고리 선택', 'Select category')}>
                     {QUICK_CATEGORY_OPTIONS.map((opt) => {
                       const active = selectedCategory === opt.key;
                       return (
@@ -1264,6 +1294,7 @@ export default function StoreQuickCheckModal({
                         setCandidateName(ev.target.value);
                       }}
                       placeholder={tx(lang, '옷 이름', 'Item name')}
+                      aria-label={tx(lang, '옷 이름', 'Item name')}
                     />
                     <input
                       type="text"
@@ -1273,6 +1304,7 @@ export default function StoreQuickCheckModal({
                       value={priceInput}
                       onChange={(ev) => setPriceInput(ev.target.value.replace(/[^0-9]/g, ''))}
                       placeholder={tx(lang, '가격 (원)', 'Price KRW')}
+                      aria-label={tx(lang, '가격 (원)', 'Price KRW')}
                     />
                   </div>
                   <button
@@ -1435,7 +1467,7 @@ export default function StoreQuickCheckModal({
               type="button"
               className="store-check-btn-secondary"
               data-store-check-skip-btn="true"
-              disabled={decisionBusy !== null}
+              disabled={decisionBusy !== null || decisionStatus !== null}
               onClick={() => void handleSkipDecision()}
             >
               {decisionBusy === 'skip' ? (
@@ -1447,7 +1479,7 @@ export default function StoreQuickCheckModal({
               type="button"
               className="store-check-btn-primary"
               data-store-check-bought-btn="true"
-              disabled={decisionBusy !== null}
+              disabled={decisionBusy !== null || decisionStatus?.type === 'bought'}
               onClick={() => void handleRegisterBought()}
             >
               {decisionBusy === 'bought' ? (

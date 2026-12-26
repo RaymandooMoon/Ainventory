@@ -3428,6 +3428,7 @@ export default function App() {
               user={user}
               activeCloset={personalCalendarCloset}
               garments={garments}
+              garmentsCloset={activeCloset}
               theme={resolvedTheme}
               lang={lang}
               skinProfile={skinProfile}
