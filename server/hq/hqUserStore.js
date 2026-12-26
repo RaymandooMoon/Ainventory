@@ -16,6 +16,11 @@ export function hashSessionToken(rawToken) {
   return crypto.createHash('sha256').update(String(rawToken), 'utf8').digest('hex');
 }
 
+// Hash the stored session id again so it never leaves the server.
+export function hqSessionTag(rawToken) {
+  return hashSessionToken(hashSessionToken(rawToken)).slice(0, 32);
+}
+
 function normalizeProfile(profile) {
   const provider = String(profile?.provider || '');
   const subject = String(profile?.subject || '').trim().slice(0, 128);
@@ -122,5 +127,9 @@ export async function resolveHqSession(db, rawToken, nowMs = Date.now()) {
 export async function revokeHqSession(db, rawToken) {
   if (!rawToken || typeof rawToken !== 'string') return;
   await ensureHqSchema(db);
-  await db.prepare('DELETE FROM hq_sessions WHERE token_hash = ?').run(hashSessionToken(rawToken));
+  // The transaction also flushes the sql.js adapter after a write read via get().
+  const row = await db.transaction(tx =>
+    tx.prepare('DELETE FROM hq_sessions WHERE token_hash = ? RETURNING user_id').get(hashSessionToken(rawToken))
+  );
+  return row?.user_id;
 }

@@ -1,4 +1,5 @@
 // [UPM-HQ-03] WorkspaceRoom Durable Object + hq-realtime worker router (no deploy; runtime faked)
+import { createHmac } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { signHqRealtimeEvent, signHqRealtimeTicket, verifyHqRealtimeTicket } from '../../src/shared/hqRealtimeTicket.js';
@@ -400,4 +401,39 @@ test('[UPM-HQ-03] the page uses the room when a ticket is issued (ticket never i
     '/api/office-platform/v1/tenants/invtry-hq/stream-ticket',
   ]);
   assert.deepEqual(sources, ['/api/office-platform/v1/tenants/invtry-hq/stream?ticket=st1']);
+});
+
+test('[UPM-HQ-03] logout renews only this user’s matching sockets, including multiple tabs', async () => {
+  const { env, servers } = setup();
+  const sessionTag = 'a'.repeat(32);
+  const subject = { workspaceId: 'ws1', userId: 'u1', role: 'owner', sessionTag };
+  for (const device of [subject, subject, { ...subject, sessionTag: 'b'.repeat(32) }, { ...subject, userId: 'u2' }]) {
+    await connect(env, await signHqRealtimeTicket(KEY, device));
+  }
+  await connect(env, await ticketFor('ws1'));
+  const res = await signed(env, 'ws1', { sessionUserId: 'u1', sessionTag }, { scope: 'revoke' });
+  assert.deepEqual(await res.json(), { ok: true, closed: 2 });
+  assert.deepEqual(servers.map(s => s.closed?.code), [4001, 4001, undefined, undefined, undefined]);
+});
+
+test('[UPM-HQ-03] malformed session tags cannot become a user-wide revoke', async () => {
+  const { env, servers, ns } = setup();
+  await connect(env, await ticketFor('ws1'));
+  for (const sessionTag of ['', null, 'g'.repeat(32), 'a'.repeat(33)]) {
+    const body = { userId: 'u1', sessionTag };
+    assert.equal((await signed(env, 'ws1', body, { scope: 'revoke' })).status, 400);
+    assert.equal(ns.rooms.get('ws1')!.room.revoke(body).status, 400);
+  }
+  assert.equal((await signed(env, 'ws1', { sessionUserId: 'u1' }, { scope: 'revoke' })).status, 400);
+  assert.equal(servers[0].closed, null);
+});
+
+test('[UPM-HQ-03] signing and verification both reject a malformed session tag', async () => {
+  const subject = { workspaceId: 'ws1', userId: 'u1', role: 'owner', sessionTag: 'bad' };
+  await assert.rejects(signHqRealtimeTicket(KEY, subject));
+  const [encoded] = (await ticketFor('ws1')).split('.');
+  const claims = JSON.parse(Buffer.from(encoded, 'base64url').toString());
+  const body = Buffer.from(JSON.stringify({ ...claims, sessionTag: null })).toString('base64url');
+  const signature = createHmac('sha256', KEY).update('hq.ticket.v1:' + body).digest('base64url');
+  assert.equal((await connect(setup().env, body + '.' + signature)).status, 401);
 });

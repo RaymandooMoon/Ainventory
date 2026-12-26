@@ -18,6 +18,7 @@ import {
   HQ_REALTIME_BUFFER_SIZE,
   HQ_REALTIME_PROTOCOL,
   HQ_REALTIME_RATE_PER_MIN,
+  isHqSessionTag,
 } from '../../../src/shared/hqRealtimeTicket.js';
 import { realtimeRuntime } from './runtime.js';
 
@@ -47,6 +48,7 @@ const toEvent = (row) => ({ seq: row.seq, id: row.id, type: row.type, at: row.at
 
 /** @param {string} userId */
 const userTag = (userId) => `user:${userId}`;
+const sessionSocketTag = (userId, tag) => `session:${userId}:${tag}`;
 
 /**
  * Fixed-window counter. Returns a new state object (no mutation).
@@ -109,7 +111,9 @@ export class WorkspaceRoom {
     if (!this.consumeTicket(claims, now)) return json({ error: 'TICKET_REUSED' }, 401);
     const runtime = realtimeRuntime();
     const [client, server] = runtime.createPair();
-    this.ctx.acceptWebSocket(server, [claims.role, userTag(claims.userId)]);
+    const tags = [claims.role, userTag(claims.userId)];
+    if (claims.sessionTag) tags.push(sessionSocketTag(claims.userId, claims.sessionTag));
+    this.ctx.acceptWebSocket(server, tags);
     const events = this.eventsAfter(Math.max(0, Number.parseInt(url.searchParams.get('after') || '0', 10) || 0));
     server.serializeAttachment({ userId: claims.userId, role: claims.role, connectedAt: now, msg: null, resume: null });
     server.send(JSON.stringify({ kind: 'hello', events }));
@@ -147,12 +151,16 @@ export class WorkspaceRoom {
     return json({ ok: true, seq: stored.seq }, 202);
   }
 
-  /** @param {{ userId?: unknown }} body */
+  /** @param {{ userId?: unknown, sessionTag?: unknown }} body */
   revoke(body) {
     const userId = typeof body?.userId === 'string' ? body.userId : '';
-    if (!userId) return json({ error: 'REVOKE_INVALID' }, 400);
-    const sockets = this.ctx.getWebSockets(userTag(userId));
-    for (const ws of sockets) closeQuietly(ws, CLOSE_REVOKED, 'REVOKED');
+    const tag = body?.sessionTag;
+    if (!userId || (tag !== undefined && !isHqSessionTag(tag))) return json({ error: 'REVOKE_INVALID' }, 400);
+    const sockets = this.ctx.getWebSockets(tag ? sessionSocketTag(userId, tag) : userTag(userId));
+    for (const ws of sockets) {
+      if (tag) closeQuietly(ws, CLOSE_RENEW_TICKET, 'RENEW_TICKET');
+      else closeQuietly(ws, CLOSE_REVOKED, 'REVOKED');
+    }
     return json({ ok: true, closed: sockets.length });
   }
 
