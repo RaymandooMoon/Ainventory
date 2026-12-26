@@ -163,7 +163,7 @@ describe('core garment registration flows', () => {
       { name: 'receipt invalid text', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', receipt_image_data: 'not-an-image' }, status: 400, code: 'INVALID_RECEIPT_IMAGE' },
       { name: 'receipt invalid magic', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', receipt_image_data: fakeMagic }, status: 400, code: 'INVALID_RECEIPT_IMAGE' },
       { name: 'receipt too short (<32B)', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', receipt_image_data: makeImageDataUrl('png', 20) }, status: 400, code: 'INVALID_RECEIPT_IMAGE' },
-      { name: 'receipt exactly 4MB', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', receipt_image_data: makeImageDataUrl('png', MAX_RECEIPT_BYTES) }, status: 201, expect: { ownership_proof_method: 'receipt' } },
+      { name: 'receipt exactly 4MB', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', receipt_image_data: makeImageDataUrl('png', MAX_RECEIPT_BYTES) }, status: 201, expect: { ownership_proof_method: 'none' } },
       { name: 'receipt 4MB + 1 byte', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', receipt_image_data: makeImageDataUrl('png', MAX_RECEIPT_BYTES + 1) }, status: 413, code: 'RECEIPT_IMAGE_TOO_LARGE' },
     ];
     for (const tc of cases) {

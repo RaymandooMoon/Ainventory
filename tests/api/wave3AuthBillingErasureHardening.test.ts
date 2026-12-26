@@ -370,9 +370,10 @@ describe('API: Wave 3 Hardening (Billing B1-B4, Auth A1-A3, Signed URL, Telemetr
 
   it('erases or pseudonymizes all 7 remaining user-linked tables & feedback files on DELETE /auth/account (PIPA)', async () => {
     const member = await registerMember('w3_erasure@example.com', 'ErasureUser');
+    const otherMember = await registerMember('w3_erasure_other@example.com', 'OtherErasureUser');
     const nowIso = new Date().toISOString();
 
-    // Seed unpaid pending subscription + paid active subscription + logged & processed payment_events
+    // Seed unpaid pending subscription + paid active subscription + logged, processed refund, orphan user, and authenticity payment_events
     await dbMod.default
       .prepare(
         `INSERT INTO subscriptions (user_id, plan_key, billing_cycle, provider, order_id, status, amount_krw, currency, created_at, updated_at)
@@ -391,6 +392,36 @@ describe('API: Wave 3 Hardening (Billing B1-B4, Auth A1-A3, Signed URL, Telemetr
          VALUES ('evt_logged_w3', 'toss_portone', 'Transaction.Logged', ?, 'ord_paid_w3', 6900, 'logged', '{"buyerName":"PII"}', ?)`
       )
       .run(member.id, nowIso);
+    await dbMod.default
+      .prepare(
+        `INSERT INTO payment_events (event_id, provider, event_type, user_id, order_id, amount_krw, status, payload_json, processed_at)
+         VALUES ('evt_refund_w3', 'toss_portone', 'Transaction.Refunded', ?, 'ord_paid_w3', 6900, 'processed', '{"rawRefund":"SECRET"}', ?)`
+      )
+      .run(member.id, nowIso);
+    await dbMod.default
+      .prepare(
+        `INSERT INTO payment_events (event_id, provider, event_type, user_id, order_id, amount_krw, status, payload_json, processed_at)
+         VALUES ('evt_user_only_w3', 'toss_portone', 'payment.refund_pending', ?, 'ord_orphan_w3', 12000, 'refund_pending', '{"email":"pii@example.com"}', ?)`
+      )
+      .run(member.id, nowIso);
+    await dbMod.default
+      .prepare(
+        `INSERT INTO authenticity_payment_orders (order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, provider, status, expires_at, paid_at, created_at)
+         VALUES ('authpay_erased_w3', ?, 999, 'legitgrails', 'standard', 19000, 'toss_portone', 'refund_pending', ?, ?, ?)`
+      )
+      .run(member.id, nowIso, nowIso, nowIso);
+    await dbMod.default
+      .prepare(
+        `INSERT INTO payment_events (event_id, provider, event_type, user_id, order_id, amount_krw, status, payload_json, processed_at)
+         VALUES ('auth_refund_pending:authpay_erased_w3', 'toss_portone', 'authenticity.refund_pending', ?, 'authpay_erased_w3', 19000, 'refund_pending', '{"rawAuth":"SECRET"}', ?)`
+      )
+      .run(member.id, nowIso);
+    await dbMod.default
+      .prepare(
+        `INSERT INTO payment_events (event_id, provider, event_type, user_id, order_id, amount_krw, status, payload_json, processed_at)
+         VALUES ('evt_other_member_w3', 'toss_portone', 'payment.confirmed', ?, 'ord_other_w3', 6900, 'processed', '{"keep":"yes"}', ?)`
+      )
+      .run(otherMember.id, nowIso);
     await dbMod.default
       .prepare(
         `INSERT INTO product_events (user_id, session_id, event_name, props_json, platform)
@@ -451,10 +482,61 @@ describe('API: Wave 3 Hardening (Billing B1-B4, Auth A1-A3, Signed URL, Telemetr
     assert.equal(paidSub.status, 'canceled');
     assert.equal(paidSub.provider_customer_id, null);
 
-    const loggedEvt = (await dbMod.default
-      .prepare("SELECT payload_json FROM payment_events WHERE event_id = 'evt_logged_w3'")
-      .get()) as { payload_json?: string | null };
-    assert.equal(loggedEvt.payload_json, null);
+    for (const expected of [
+      { eventId: 'evt_logged_w3', orderId: 'ord_paid_w3', amountKrw: 6900, status: 'logged' },
+      { eventId: 'evt_refund_w3', orderId: 'ord_paid_w3', amountKrw: 6900, status: 'processed' },
+      { eventId: 'evt_user_only_w3', orderId: 'ord_orphan_w3', amountKrw: 12000, status: 'refund_pending' },
+      {
+        eventId: 'auth_refund_pending:authpay_erased_w3',
+        orderId: 'authpay_erased_w3',
+        amountKrw: 19000,
+        status: 'refund_pending',
+      },
+    ]) {
+      const evt = (await dbMod.default
+        .prepare(
+          'SELECT user_id, order_id, amount_krw, status, payload_json, processed_at FROM payment_events WHERE event_id = ?'
+        )
+        .get(expected.eventId)) as {
+        user_id?: number | null;
+        order_id?: string | null;
+        amount_krw?: number;
+        status?: string;
+        payload_json?: string | null;
+        processed_at?: string | null;
+      };
+      assert.equal(evt.payload_json, null, expected.eventId);
+      assert.equal(evt.user_id, null, expected.eventId);
+      assert.equal(evt.order_id, expected.orderId, expected.eventId);
+      assert.equal(Number(evt.amount_krw), expected.amountKrw, expected.eventId);
+      assert.equal(evt.status, expected.status, expected.eventId);
+      assert.equal(evt.processed_at, nowIso, expected.eventId);
+    }
+
+    const erasedAuthOrder = (await dbMod.default
+      .prepare(
+        "SELECT user_id, garment_id, amount_krw, status, paid_at, account_erased_at FROM authenticity_payment_orders WHERE order_id = 'authpay_erased_w3'"
+      )
+      .get()) as {
+      user_id?: number;
+      garment_id?: number;
+      amount_krw?: number;
+      status?: string;
+      paid_at?: string | null;
+      account_erased_at?: string | null;
+    };
+    assert.equal(Number(erasedAuthOrder.user_id), 0);
+    assert.equal(Number(erasedAuthOrder.garment_id), 0);
+    assert.equal(Number(erasedAuthOrder.amount_krw), 19000);
+    assert.equal(erasedAuthOrder.status, 'refund_pending');
+    assert.equal(erasedAuthOrder.paid_at, nowIso);
+    assert.ok(erasedAuthOrder.account_erased_at);
+
+    const otherEvt = (await dbMod.default
+      .prepare("SELECT user_id, payload_json FROM payment_events WHERE event_id = 'evt_other_member_w3'")
+      .get()) as { user_id?: number | null; payload_json?: string | null };
+    assert.equal(Number(otherEvt.user_id), otherMember.id);
+    assert.equal(otherEvt.payload_json, '{"keep":"yes"}');
 
     const [pe, vj, aul, aqr, fbs] = await Promise.all([
       dbMod.default.prepare('SELECT id FROM product_events WHERE user_id = ?').get(member.id),
@@ -475,6 +557,135 @@ describe('API: Wave 3 Hardening (Billing B1-B4, Auth A1-A3, Signed URL, Telemetr
     }
     assert.equal(await dbMod.storage.readUploadBuffer(fbScreenshot), null);
     assert.equal(await dbMod.storage.readUploadBuffer(fbNoEmailShot), null);
+
+    // Late webhooks for erased subscription & authenticity orders must not write user_id or raw payload fields.
+    const lateRefundWh = await fetch(`${baseUrl}/api/billing/webhook/portone`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        eventId: 'evt_late_refund_erased_w3',
+        type: 'Transaction.Refunded',
+        orderId: 'ord_paid_w3',
+        amountKrw: 6900,
+        buyerEmail: 'secret@example.com',
+      }),
+    });
+    assert.equal(lateRefundWh.status, 200);
+    const lateRefundRow = (await dbMod.default
+      .prepare(
+        "SELECT user_id, order_id, amount_krw, status, payload_json, processed_at FROM payment_events WHERE event_id = 'evt_late_refund_erased_w3'"
+      )
+      .get()) as {
+      user_id?: number | null;
+      order_id?: string | null;
+      amount_krw?: number;
+      status?: string;
+      payload_json?: string | null;
+      processed_at?: string | null;
+    };
+    assert.equal(lateRefundRow.user_id, null);
+    assert.deepEqual(JSON.parse(String(lateRefundRow.payload_json || '{}')), {
+      eventId: 'evt_late_refund_erased_w3',
+      type: 'Transaction.Refunded',
+      orderId: 'ord_paid_w3',
+      status: 'processed',
+      amount: 6900,
+      currency: 'KRW',
+      time: lateRefundRow.processed_at,
+    });
+    assert.equal(lateRefundRow.order_id, 'ord_paid_w3');
+    assert.equal(Number(lateRefundRow.amount_krw), 6900);
+    assert.equal(lateRefundRow.status, 'processed');
+    assert.ok(lateRefundRow.processed_at);
+
+    const lateLoggedSubWh = await fetch(`${baseUrl}/api/billing/webhook/portone`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        eventId: 'evt_late_logged_erased_w3',
+        type: 'Transaction.Logged',
+        orderId: 'ord_paid_w3',
+        amountKrw: 6900,
+        buyerName: 'ErasureUser',
+      }),
+    });
+    assert.equal(lateLoggedSubWh.status, 200);
+    const lateLoggedSubRow = (await dbMod.default
+      .prepare(
+        "SELECT user_id, order_id, amount_krw, status, payload_json, processed_at FROM payment_events WHERE event_id = 'evt_late_logged_erased_w3'"
+      )
+      .get()) as {
+      user_id?: number | null;
+      order_id?: string | null;
+      amount_krw?: number;
+      status?: string;
+      payload_json?: string | null;
+      processed_at?: string | null;
+    };
+    assert.equal(lateLoggedSubRow.user_id, null);
+    assert.deepEqual(JSON.parse(String(lateLoggedSubRow.payload_json || '{}')), {
+      eventId: 'evt_late_logged_erased_w3',
+      type: 'Transaction.Logged',
+      orderId: 'ord_paid_w3',
+      status: 'logged',
+      amount: 6900,
+      currency: 'KRW',
+      time: lateLoggedSubRow.processed_at,
+    });
+    assert.equal(lateLoggedSubRow.order_id, 'ord_paid_w3');
+    assert.equal(Number(lateLoggedSubRow.amount_krw), 6900);
+    assert.equal(lateLoggedSubRow.status, 'logged');
+    assert.ok(lateLoggedSubRow.processed_at);
+
+    const lateLoggedAuthWh = await fetch(`${baseUrl}/api/billing/webhook/portone`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        eventId: 'evt_late_logged_auth_erased_w3',
+        type: 'Transaction.Logged',
+        orderId: 'authpay_erased_w3',
+        amountKrw: 19000,
+        buyerName: 'ErasureUser',
+      }),
+    });
+    assert.equal(lateLoggedAuthWh.status, 200);
+    const lateLoggedAuthRow = (await dbMod.default
+      .prepare(
+        "SELECT user_id, order_id, amount_krw, status, payload_json, processed_at FROM payment_events WHERE event_id = 'evt_late_logged_auth_erased_w3'"
+      )
+      .get()) as {
+      user_id?: number | null;
+      order_id?: string | null;
+      amount_krw?: number;
+      status?: string;
+      payload_json?: string | null;
+      processed_at?: string | null;
+    };
+    assert.equal(lateLoggedAuthRow.user_id, null);
+    assert.deepEqual(JSON.parse(String(lateLoggedAuthRow.payload_json || '{}')), {
+      eventId: 'evt_late_logged_auth_erased_w3',
+      type: 'Transaction.Logged',
+      orderId: 'authpay_erased_w3',
+      status: 'logged',
+      amount: 19000,
+      currency: 'KRW',
+      time: lateLoggedAuthRow.processed_at,
+    });
+    assert.equal(lateLoggedAuthRow.order_id, 'authpay_erased_w3');
+    assert.equal(Number(lateLoggedAuthRow.amount_krw), 19000);
+    assert.equal(lateLoggedAuthRow.status, 'logged');
+    assert.ok(lateLoggedAuthRow.processed_at);
+
+    // New billing checkout order ids are opaque random and never contain the member id.
+    const coOpaque = await fetch(`${baseUrl}/api/billing/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${otherMember.token}` },
+      body: JSON.stringify({ planKey: 'pro_monthly', provider: 'toss_portone' }),
+    });
+    assert.equal(coOpaque.status, 201);
+    const opaqueOrderId = ((await coOpaque.json()) as { checkout: { orderId: string } }).checkout.orderId;
+    assert.match(opaqueOrderId, /^invtry_[0-9a-f]{32}$/);
+    assert.equal(opaqueOrderId.includes(`_${otherMember.id}_`), false);
   });
 
   it('handles concurrent first-time Google sign-ins cleanly with a single user, identity, and 1 invite redemption', async () => {
