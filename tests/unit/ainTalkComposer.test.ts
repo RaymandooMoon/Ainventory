@@ -4,6 +4,7 @@ import {
   clearSentDraft,
   getRoomDraft,
   isLatestFileChoice,
+  nextFileChoices,
   startFileChoice,
   supportsApprovalEmail,
   updateRoomDraft,
@@ -58,4 +59,12 @@ test('a slower first file loses to a later choice or a cancel, in its own room o
   assert.equal(isLatestFileChoice(choices, 'all-hands', other), true);
   startFileChoice(choices, 'finance');
   assert.equal(isLatestFileChoice(choices, 'finance', later), false);
+});
+
+test('a file still being read when the sign-in ends never comes back, also with the same token', () => {
+  const before = {};
+  const reading = startFileChoice(before, 'finance');
+  const after = nextFileChoices(before);
+  assert.equal(isLatestFileChoice(after, 'finance', reading), false);
+  assert.equal(isLatestFileChoice(after, 'finance', startFileChoice(after, 'finance')), true);
 });

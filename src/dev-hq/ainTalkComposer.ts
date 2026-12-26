@@ -39,3 +39,8 @@ export function startFileChoice(choices: FileChoices, room: AinTalkRoomId): numb
 export function isLatestFileChoice(choices: FileChoices, room: AinTalkRoomId, choice: number): boolean {
   return choices[room] === choice;
 }
+
+/** After a change of sign-in: every choice made before is out of date. */
+export function nextFileChoices(choices: FileChoices): FileChoices {
+  return Object.fromEntries(Object.entries(choices).map(([room, choice]) => [room, choice + 1]));
+}

@@ -7,6 +7,7 @@ import {
   clearSentDraft,
   getRoomDraft,
   isLatestFileChoice,
+  nextFileChoices,
   startFileChoice,
   supportsApprovalEmail,
   updateRoomDraft,
@@ -109,14 +110,12 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
     setServerMessages([]);
     setServerReadOk(false);
     setReadError(false);
-  }, [normalizedApiBase, chairmanToken]);
-
-  useEffect(() => {
-    if (chairmanAuthenticated) return;
-    streamAbortRef.current?.abort();
+    // A file still being read, and an answer still arriving, belong to the sign-in before.
+    fileChoiceRef.current = nextFileChoices(fileChoiceRef.current);
+    setReadingFile({});
     setStreamingText('');
     setStreamingA2ui([]);
-  }, [chairmanAuthenticated]);
+  }, [normalizedApiBase, chairmanToken, chairmanAuthenticated]);
 
   const loadMessages = useCallback(async () => {
     const scope = fetchScopeRef.current;
@@ -505,6 +504,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   };
 
   const isFullExpanded = sheetHeightVh >= 92;
+  const showsStream = chairmanAuthenticated && streamingRoomId === activeRoomId;
 
   return (
     <aside
@@ -675,9 +675,9 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
             locale={locale}
             skin={skin}
             sending={sending}
-            streamingHere={sending && streamingRoomId === activeRoomId}
-            streamingText={streamingRoomId === activeRoomId ? streamingText : ''}
-            streamingA2ui={streamingRoomId === activeRoomId ? streamingA2ui : []}
+            streamingHere={sending && showsStream}
+            streamingText={showsStream ? streamingText : ''}
+            streamingA2ui={showsStream ? streamingA2ui : []}
             feedEndRef={feedEndRef}
             onFocusActor={onFocusActor}
             onA2uiAction={handleA2uiAction}
