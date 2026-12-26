@@ -3453,4 +3453,125 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
       setStoredToken(null);
     }
   });
+
+  it('skips memory cache reads and writes for shared, mixed, and unscoped keys when indexedDB.open fails while keeping personal, guest, no-IDB, and fresh 200 paths', async () => {
+    const fakeStorage = createFakeLocalStorage();
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: fakeStorage,
+      configurable: true,
+      writable: true,
+    });
+    const openFailFactory = {
+      open: () => {
+        const req: {
+          result: IDBDatabase | null;
+          onupgradeneeded: ((ev: Event) => void) | null;
+          onsuccess: ((ev: Event) => void) | null;
+          onerror: ((ev: Event) => void) | null;
+          onblocked: ((ev: Event) => void) | null;
+        } = { result: null, onupgradeneeded: null, onsuccess: null, onerror: null, onblocked: null };
+        queueMicrotask(() => req.onerror?.(new Event('error')));
+        return req;
+      },
+      deleteDatabase: () => ({ onsuccess: null, onerror: null, onblocked: null }),
+    } as unknown as IDBFactory;
+    const originalFetch = globalThis.fetch;
+    Object.defineProperty(globalThis, 'fetch', {
+      value: async () =>
+        new Response(JSON.stringify({ garments: [{ id: 1110 }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      configurable: true,
+      writable: true,
+    });
+    setCurrentDeviceMemberId(111);
+    setSampleDemoMode(false);
+    setStoredToken('token_lb13_open_fail_111');
+    setOfflineDefaultClosetKey('personal_111');
+    fakeStorage.setItem('ainventory_closet_sync_v1_m%3A111', '1');
+
+    try {
+      // Seed memory cache while indexedDB does not exist at all.
+      delete (globalThis as { indexedDB?: IDBFactory }).indexedDB;
+      await writeCachedResponse('/garments?closet=shared_mem_111', { garments: [{ id: 1 }] });
+      await writeCachedResponse('/garments?closet=all', { garments: [{ id: 2 }] });
+      await writeCachedResponse('/garments/111', { garment: { id: 111 } });
+      await writeCachedResponse('/closets', { realClosets: [{ closetKey: 'personal_111' }] });
+      await writeCachedResponse('/garments?closet=personal_111', { garments: [{ id: 3 }] });
+      assert.deepEqual(await readCachedResponse('/garments?closet=shared_mem_111'), {
+        garments: [{ id: 1 }],
+      });
+
+      // Now indexedDB exists in the browser but cannot be opened.
+      Object.defineProperty(globalThis, 'indexedDB', {
+        value: openFailFactory,
+        configurable: true,
+        writable: true,
+      });
+
+      assert.equal(await readCachedResponse('/garments?closet=shared_mem_111'), null);
+      assert.equal(await readCachedResponse('/garments?closet=all'), null);
+      assert.equal(await readCachedResponse('/garments/111'), null);
+      assert.equal(await readCachedResponse('/closets'), null);
+      assert.deepEqual(await readCachedResponse('/garments?closet=personal_111'), {
+        garments: [{ id: 3 }],
+      });
+
+      await writeCachedResponse('/garments?closet=shared_new_111', { garments: [{ id: 10 }] });
+      await writeCachedResponse('/garments?closet=all', { garments: [{ id: 11 }] });
+      await writeCachedResponse('/garments/112', { garment: { id: 112 } });
+      await writeCachedResponse('/garments?closet=personal_111', { garments: [{ id: 12 }] });
+      assert.equal(await readCachedResponse('/garments?closet=shared_new_111'), null);
+      assert.equal(await readCachedResponse('/garments?closet=all'), null);
+      assert.equal(await readCachedResponse('/garments/112'), null);
+      assert.deepEqual(await readCachedResponse('/garments?closet=personal_111'), {
+        garments: [{ id: 12 }],
+      });
+
+      // Fresh server 200 is still returned, without saving the shared key in memory.
+      assert.deepEqual(await apiFetch('/garments?closet=shared_api_111'), {
+        garments: [{ id: 1110 }],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      assert.equal(await readCachedResponse('/garments?closet=shared_api_111'), null);
+
+      // Removing indexedDB inspects memoryCacheStore directly and confirms blocked writes were skipped.
+      delete (globalThis as { indexedDB?: IDBFactory }).indexedDB;
+      assert.equal(await readCachedResponse('/garments?closet=shared_new_111'), null);
+      assert.equal(await readCachedResponse('/garments?closet=shared_api_111'), null);
+      assert.equal(await readCachedResponse('/garments/112'), null);
+      assert.deepEqual(await readCachedResponse('/garments?closet=all'), { garments: [{ id: 2 }] });
+      assert.deepEqual(await readCachedResponse('/garments?closet=personal_111'), {
+        garments: [{ id: 12 }],
+      });
+      await writeCachedResponse('/garments?closet=shared_no_idb_111', { garments: [{ id: 13 }] });
+      assert.deepEqual(await readCachedResponse('/garments?closet=shared_no_idb_111'), {
+        garments: [{ id: 13 }],
+      });
+
+      // Guests stay as they are when indexedDB exists but cannot be opened.
+      await purgeAllLocalUserData();
+      Object.defineProperty(globalThis, 'indexedDB', {
+        value: openFailFactory,
+        configurable: true,
+        writable: true,
+      });
+      await writeCachedResponse('/garments?closet=sample', { garments: [{ id: 20 }] });
+      assert.deepEqual(await readCachedResponse('/garments?closet=sample'), {
+        garments: [{ id: 20 }],
+      });
+      await writeCachedResponse('demo:/garments?closet=sample', { garments: [{ id: 21 }] });
+      assert.deepEqual(await readCachedResponse('demo:/garments?closet=sample'), {
+        garments: [{ id: 21 }],
+      });
+    } finally {
+      Object.defineProperty(globalThis, 'fetch', {
+        value: originalFetch,
+        configurable: true,
+        writable: true,
+      });
+      setStoredToken(null);
+    }
+  });
 });

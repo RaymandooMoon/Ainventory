@@ -846,6 +846,15 @@ function isCacheKeyBlockedByLostClosets(
   return effectiveState.blockMixedAndUnscoped;
 }
 
+// When IndexedDB exists but cannot be opened, another tab may have written a denial only there.
+function isIdbOpenFailedForMember(scope: string): boolean {
+  if (typeof indexedDB === 'undefined') return false;
+  if (isRealDeviceMemberId(readStoredDeviceOwnerId(getCurrentDeviceMemberId()))) return true;
+  if (scope !== 'default' || getOfflineUserScope() !== 'default') return true;
+  if (isRealDeviceMemberId(readStoredDeviceOwnerFallback())) return true;
+  return Boolean(readStoredAuthTokenFallback());
+}
+
 function isClosetCacheWriteStale(key: string, writeGen: number, writeScope: string): boolean {
   const singleKey = extractClosetKeyFromCacheKey(key);
   const isMixedOrUnscoped = isMixedOrUnscopedClosetCacheKey(key);
@@ -1073,6 +1082,13 @@ export async function readCachedResponse<T = Record<string, unknown>>(
   }
 
   if (!idb) {
+    if (
+      !isSystem &&
+      isIdbOpenFailedForMember(activeScope) &&
+      isCacheKeyBlockedByLostClosets(key, activeScope, undefined, true)
+    ) {
+      return null;
+    }
     const row = memoryCacheStore.get(key);
     if (!row || row.data === undefined) return null;
     if (
@@ -1343,7 +1359,10 @@ export async function writeCachedResponse(
     (options?.allowSameMemberRefresh
       ? isOfflineAuthContextSameMember(expectedAuth)
       : isOfflineAuthContextCurrent(expectedAuth));
-  const isWriteBlocked = (idbMeta?: Record<string, unknown> | null): boolean => {
+  const isWriteBlocked = (
+    idbMeta?: Record<string, unknown> | null,
+    metaReadFailed = false
+  ): boolean => {
     if (isSystem) return false;
     const liveBucket = resolveLostClosetBucketKey(getOfflineUserScope());
     if (offlineCacheDisabledBuckets.has(writeBucket) || offlineCacheDisabledBuckets.has(liveBucket)) {
@@ -1358,7 +1377,7 @@ export async function writeCachedResponse(
     if (hasHigherMetaGen(idbMeta, writeClosetGen)) {
       return true;
     }
-    if (isCacheKeyBlockedByLostClosets(key, writeScope, idbMeta, false)) {
+    if (isCacheKeyBlockedByLostClosets(key, writeScope, idbMeta, metaReadFailed)) {
       return true;
     }
     return isClosetCacheWriteStale(key, writeClosetGen, writeScope);
@@ -1387,7 +1406,7 @@ export async function writeCachedResponse(
   };
 
   if (!idb) {
-    if (isWriteBlocked()) return;
+    if (isWriteBlocked(undefined, isIdbOpenFailedForMember(writeScope))) return;
     memoryCacheStore.set(key, row);
     return;
   }
