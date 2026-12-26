@@ -22,7 +22,7 @@ function invProgram(gl,fs){const mk=(t,s)=>{const o=gl.createShader(t);gl.shader
  const p=gl.createProgram();gl.attachShader(p,mk(gl.VERTEX_SHADER,INV_VS));gl.attachShader(p,mk(gl.FRAGMENT_SHADER,INV_GLSL+fs));gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));return p}
 /* true when the live version may run: same gates as the rest of the page */
 const invLive=()=>!window.STILL&&!matchMedia('(prefers-reduced-motion:reduce)').matches;
-const CW=220,CH=400,N=28,COLS=16,ROWS=2,AW=CW*COLS,AH=CH*ROWS,RY=.90,VC=.22,RR=.028,HCSS=220,SIDE=16;
+const CW=220,CH=400,N=28,COLS=16,ROWS=2,AW=CW*COLS,AH=CH*ROWS,RY=.90,VC=.22,RR=.028,SIDE=16;
 const VS=`#version 300 es
 uniform vec4 Q;uniform vec2 RES,PV;uniform float RO;out vec2 uv;   /* Q = quad x0,y0,x1,y1 in px; PV = pivot px; RO = swing */
 void main(){vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1);uv=c;vec2 p=mix(Q.xy,Q.zw,c)-PV;float s=sin(RO),k=cos(RO);p=vec2(k*p.x-s*p.y,s*p.x+k*p.y)+PV;gl_Position=vec4(p/RES*2.-1.,0.,1.);}`;
@@ -42,7 +42,7 @@ void main(){vec2 v=(gl_FragCoord.xy-vec2(RES.x*.5,CY))/SC;
  if(FG<.5){vec2 b=vec2(abs(v.x)-AX,v.y);float r=length(b)/.062,cb=1.-smoothstep(1.-px/.062,1.,r);
   if(cb>0.){vec3 n=vec3(b*sign(vec2(v.x,1.))/.062,sqrt(max(1.-r*r,0.)));vec3 c=gold(reflect(vec3(0.,0.,-1.),n),pow(max(1.-n.z,0.0001),5.));col=mix(col,c,cb);al=mix(al,1.,cb);}}
  col+=grain(gl_FragCoord.xy)*al;O=vec4(clamp(col,0.,al),al);}`;
-const root=document.documentElement,list=document.querySelector('#invtry .st3');
+const root=document.documentElement,list=document.querySelector('#invtry .st3'),HCSS=root.classList.contains('invm')?220:240;   /* PC: 240 css px, the 220x400 cells stay within 1.25x at 2x screens */
 if(!list||matchMedia('(prefers-reduced-motion:reduce)').matches){root.classList.remove('invb','invm');return}
 const colW0=list.getBoundingClientRect().width;if(colW0>0&&colW0<300){root.classList.remove('invb','invm');return}
 const items=[...list.children],cv=document.createElement('canvas');cv.setAttribute('aria-hidden','true');
@@ -89,16 +89,19 @@ const draw=now=>{if(dead||!ready||!cv.width||!cv.height)return false;const W=gl.
  const ry0=Math.floor(cy);gl.useProgram(PR);gl.uniform1f(UR.FG,1);gl.enable(gl.SCISSOR_TEST);gl.scissor(0,ry0,W,Math.ceil(cy+RR*SC)-ry0);gl.drawArrays(gl.TRIANGLES,0,3);gl.disable(gl.SCISSOR_TEST);   /* upper half of rail over the back hooks */
  if(!ok){if(gl.getError()!==gl.NO_ERROR){stop();return false}const rw=gl.drawingBufferWidth,rh=gl.drawingBufferHeight;if(rw!==cv.width||rh!==cv.height){if(!rw||!rh){stop();return false}return shrink()&&draw(now)}ok=true}
  cv.style.visibility='';if(!list.classList.contains('rail3d'))list.classList.add('rail3d');const st=uc<.33?0:uc<.67?1:2;if(st!==stage){stage=st;items.forEach((li,i)=>li.classList.toggle('on',i===st))}return true};
-const iv=[];let slow=0;
+const iv=[];let slow=0,bad=0,frozen=false;
+/* this file wins over the phones while the middle of its canvas is inside the window */
+const own=()=>{if(dead||!vis)return false;const r=cv.getBoundingClientRect(),m=r.top+r.height/2;return m>0&&m<innerHeight};
+const mine=()=>!window.__invA?.live?.()||own();
 const reset=()=>{iv.length=0;slow=0;prev=0;lastDraw=0};
 const stats=()=>{const s=[...iv].sort((a,b)=>a-b);return{fps:s.length?Math.round(1e3/(iv.reduce((a,b)=>a+b,0)/iv.length)):0,med:s[s.length>>1]||0,worst:s[s.length-1]||0,px:cv.width*cv.height,K,idle,on:!dead&&lastDraw>0&&performance.now()-lastDraw<500}};
-const frame=now=>{raf=0;if(!vis||dead||document.hidden||!ready||!cv.width||!cv.height){prev=0;return}const ms=now-last,dt=Math.max(.001,Math.min(.05,ms/1e3||.016));last=now;u=forced??prg();
+const frame=now=>{raf=0;if(!vis||dead||document.hidden||!ready||!cv.width||!cv.height||ok&&(frozen||!mine())){prev=0;return}const ms=now-last,dt=Math.max(.001,Math.min(.05,ms/1e3||.016));last=now;u=forced??prg();
  if(uc<0){uc=u;vel=0;dbdt=0;xf=1}const d=u-uc,step=d*(1-Math.exp(-dt/.14));uc+=step;vel=step/dt;
  const dbdu=uc>.36&&uc<.64?6*(uc-.36)/.28*(1-(uc-.36)/.28)/.28:0;dbdt=Math.abs(dbdu*vel);
  const fTgt=1-ss(.35,.90,dbdt);xf+=(fTgt-xf)*(1-Math.exp(-dt/(fTgt<xf?.03:.12)));if(Math.abs(fTgt-xf)<.005)xf=fTgt;
  swv+=(-vel*.8-sw*62.-swv*10.)*dt;sw+=swv*dt;sw=Math.max(-.14,Math.min(.14,sw));
  if(!draw(now)){prev=0;return}const p=prev;prev=now;lastDraw=performance.now();
- if(p&&ok){const dms=now-p;if(dms>0&&dms<250){iv.push(dms);if(iv.length>120)iv.shift();slow=dms>22?slow+1:Math.max(0,slow-1);if(slow>=30){slow=0;if(K>1.5){K=1.5;size();if(!draw(now)){prev=0;return}}else idle=false}}}
+ if(p&&ok){const dms=now-p;if(dms>0&&dms<250){iv.push(dms);if(iv.length>120)iv.shift();slow=dms>22?slow+1:Math.max(0,slow-1);bad=dms>42?bad+1:Math.max(0,bad-1);if(slow>=30){slow=0;if(K>1.5){K=1.5;size();if(!draw(now)){prev=0;return}}else idle=false}if(bad>=30&&!idle){frozen=true;list.classList.add('frz')}}}   /* under 24 f/s for 30 frames even then: keep the last picture */
  if(idle&&!window.__metal?.running||Math.abs(d)>4e-4||Math.abs(fTgt-xf)>.005||Math.abs(sw)>2e-3||Math.abs(swv)>2e-2)raf=requestAnimationFrame(frame);else prev=0};
 const kick=()=>{if(vis&&!raf&&!dead&&!document.hidden){last=performance.now();raf=requestAnimationFrame(frame)}};
 const io=new IntersectionObserver(e=>{vis=e[0].isIntersecting;if(vis){uc=-1;sw=swv=0;prev=0;size();kick()}else{prev=0;if(raf){cancelAnimationFrame(raf);raf=0}}},{rootMargin:'200px 0px'}),ac=new AbortController(),on={signal:ac.signal,passive:true};io.observe(cv);
@@ -108,6 +111,6 @@ const mo=new MutationObserver(()=>{ready=false;ok=false;prev=0;lastDraw=0;cv.sty
 const ro=new ResizeObserver(()=>{size();if(!ok&&ready&&vis&&uc>=0&&list.classList.contains('rail3d'))draw(performance.now());kick()});   /* a new size empties the canvas: draw in the same frame */ro.observe(list);
 const stop=()=>{if(dead)return;dead=true;if(raf){cancelAnimationFrame(raf);raf=0}reset();ac.abort();io.disconnect();mo.disconnect();ro.disconnect();cv.remove();list.classList.remove('rail3d');list.style.position=prevPos;list.style.touchAction=prevTA;root.classList.remove('invb','invm');items.forEach(li=>li.classList.remove('on'));free()};
 cv.addEventListener('webglcontextlost',stop,on);matchMedia('(prefers-reduced-motion:reduce)').addEventListener('change',e=>e.matches&&stop(),on);
-window.__invB={stop,stats,reset,set(x){if(dead)return;forced=x;uc=x;sw=swv=0;dbdt=0;xf=1;vis=false;prev=0;idle=false;size();draw(T0);if(!dead)gl.finish()},info:()=>({K,w:cv.width,h:cv.height,u,uc,ready})};
+window.__invB={own,frozen:()=>frozen,stop,stats,reset,set(x){if(dead)return;forced=x;uc=x;sw=swv=0;dbdt=0;xf=1;vis=false;prev=0;idle=false;size();draw(T0);if(!dead)gl.finish()},info:()=>({K,w:cv.width,h:cv.height,u,uc,ready})};
 (window.requestIdleCallback||setTimeout)(load);
 })();

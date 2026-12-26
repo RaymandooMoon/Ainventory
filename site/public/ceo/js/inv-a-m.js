@@ -107,15 +107,17 @@ const draw=()=>{if(!ready||!geo||dead||!cv.width||!cv.height)return false;
  if(!ok){if(gl.getError()!==gl.NO_ERROR){stop();return false}const rw=gl.drawingBufferWidth,rh=gl.drawingBufferHeight;if(rw!==cv.width||rh!==cv.height){if(!rw||!rh){stop();return false}return shrink()&&draw()}ok=true}
  if(!box.classList.contains('on3d')){cv.style.visibility='';box.classList.add('on3d')}return true};
 /* ---- frame clock, readout (?fps=1) and the one-way quality step ---- */
-const iv=[];let slow=0,stepped=0;
+const iv=[];let slow=0,bad=0,stepped=0,frozen=false;
+/* the rail wins while the middle of its canvas is inside the window; then this file draws nothing new */
+const mine=()=>!window.__invB?.own?.();
 const reset=()=>{iv.length=0;slow=0;prev=0;lastDraw=0};
 const stats=()=>{const s=[...iv].sort((a,b)=>a-b);return{fps:s.length?Math.round(1e3/(iv.reduce((a,b)=>a+b,0)/iv.length)):0,med:s[s.length>>1]||0,worst:s[s.length-1]||0,px:cv.width*cv.height,K,idle,tris:NB/3*2,on:!dead&&lastDraw>0&&performance.now()-lastDraw<500}};
-const frame=now=>{raf=0;if(!vis||dead||document.hidden){prev=0;return}const ms=now-last,dt=Math.max(.001,Math.min(.05,ms/1e3||.016));last=now;
+const frame=now=>{raf=0;if(!vis||dead||document.hidden||ok&&(frozen||!mine())){prev=0;return}const ms=now-last,dt=Math.max(.001,Math.min(.05,ms/1e3||.016));last=now;
  aim(now);let move=0;
  for(let k=0;k<2;k++)for(let j=0;j<2;j++){const a=first?1:1-Math.exp(-dt/(k?.17:.11)),d=tgt[k][j]-cur[k][j];cur[k][j]+=d*a;move=Math.max(move,Math.abs(d))}
  if(!draw()){prev=0;return}first=false;const p=prev;prev=now;lastDraw=performance.now();
- if(p&&ok){const dms=now-p;if(dms>0&&dms<250){iv.push(dms);if(iv.length>120)iv.shift();slow=dms>22?slow+1:Math.max(0,slow-1);
-  if(slow>=30){slow=0;if(stepped===0&&K>2){K=2;stepped=1;size();if(!draw()){prev=0;return}}else{idle=false;stepped=2}}}}  /* 3x -> 2x once; then the idle sway stops (30 f/s cap = low power) */
+ if(p&&ok){const dms=now-p;if(dms>0&&dms<250){iv.push(dms);if(iv.length>120)iv.shift();slow=dms>22?slow+1:Math.max(0,slow-1);bad=dms>42?bad+1:Math.max(0,bad-1);
+  if(slow>=30){slow=0;if(stepped===0&&K>2){K=2;stepped=1;size();if(!draw()){prev=0;return}}else{idle=false;stepped=2}}if(bad>=30&&stepped>1)frozen=true}}   /* under 24 f/s for 30 frames even then: keep the last picture, draw again only after a resize or a new mode */  /* 3x -> 2x once; then the idle sway stops (30 f/s cap = low power) */
  if(idle&&!window.__metal?.running||dragging||move>3e-4)raf=requestAnimationFrame(frame);else prev=0};
 const kick=()=>{if(vis&&!raf&&!dead&&!document.hidden){last=performance.now();raf=requestAnimationFrame(frame)}};
 const io=new IntersectionObserver(e=>{vis=e[0].isIntersecting;if(vis){first=true;prev=0;size();kick()}else{prev=0;if(raf){cancelAnimationFrame(raf);raf=0}}},{rootMargin:'200px 0px'}),ac=new AbortController(),on={signal:ac.signal,passive:true};io.observe(box);
@@ -128,6 +130,6 @@ const mo=new MutationObserver(()=>{ready=false;ok=false;prev=0;lastDraw=0;box.cl
 const ro=new ResizeObserver(()=>{size();if(!ok&&ready&&vis&&box.classList.contains('on3d'))draw();kick()});   /* a new size empties the canvas: draw in the same frame */ro.observe(box);
 const stop=()=>{if(dead)return;dead=true;if(raf){cancelAnimationFrame(raf);raf=0}reset();ac.abort();io.disconnect();mo.disconnect();ro.disconnect();box.classList.remove('on3d');box.style.position=prevPos;box.style.touchAction=prevTA;cv.remove();free()};
 cv.addEventListener('webglcontextlost',stop,on);matchMedia('(prefers-reduced-motion:reduce)').addEventListener('change',e=>e.matches&&stop(),on);
-window.__invA={draw,stop,stats,reset,snap(){if(dead)return;vis=false;prev=0;aim(T0);cur[0]=[...tgt[0]];cur[1]=[...tgt[1]];draw();if(!dead)gl.finish()},set(y0,x0,y1,x1){if(dead)return;cur[0]=[y0*D,x0*D];cur[1]=[y1*D,x1*D];vis=false;prev=0;draw()},info:()=>({K,w:cv.width,h:cv.height,cur,err:dead?null:gl.getProgramInfoLog(P)})};
+window.__invA={live:()=>!dead&&vis,frozen:()=>frozen,draw,stop,stats,reset,snap(){if(dead)return;vis=false;prev=0;aim(T0);cur[0]=[...tgt[0]];cur[1]=[...tgt[1]];draw();if(!dead)gl.finish()},set(y0,x0,y1,x1){if(dead)return;cur[0]=[y0*D,x0*D];cur[1]=[y1*D,x1*D];vis=false;prev=0;draw()},info:()=>({K,w:cv.width,h:cv.height,cur,err:dead?null:gl.getProgramInfoLog(P)})};
 (window.requestIdleCallback||setTimeout)(load);   /* compile + upload in idle time, before the section is near */
 })();

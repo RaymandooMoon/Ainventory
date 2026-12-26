@@ -175,10 +175,13 @@ describe('Resume page at /ceo/', () => {
     assert.ok(bootScript.includes("window.INV=''") && bootScript.includes('window.INV=v'));
     assert.ok(bootScript.includes('prefers-reduced-motion:reduce'));
     assert.ok(bootScript.includes("getContext('webgl2')"));
+    assert.ok(bootScript.includes("iq==null?'ab'") && bootScript.includes('hardwareConcurrency') && bootScript.includes('deviceMemory'));
+    assert.ok(source.includes('.invb .st3{align-self:end;margin-top:190px}'));
+    assert.ok(source.includes('@media(max-width:899px){.invb .st3{margin-top:246px}}'));
     const invLoader = source.match(/<script>[^<]*js\/inv-[^<]*<\/script>/)?.[0] ?? '';
     assert.doesNotMatch(invLoader, /location\.search|URLSearchParams|exec\(/);
     assert.ok(invLoader.includes('window.INV'));
-    const invIf = invLoader.match(/if\(\(v==='a'\|\|v==='b'\)&&[\s\S]*?\)\{/)?.[0] ?? '';
+    const invIf = invLoader.match(/if\(v&&[\s\S]*?\)\{/)?.[0] ?? '';
     assert.ok(!invIf.includes('!STILL'));
     assert.ok(!invIf.includes('!window.WORLD'));
     assert.ok(invIf.includes('prefers-reduced-motion:reduce'));
@@ -193,10 +196,11 @@ describe('Resume page at /ceo/', () => {
       'reduced',
       'hasWebgl2',
       'theme',
+      'device',
       `const classes=new Set(),preloads=[],scripts=[];
        const window={BEADS:null};
        const matchMedia=q=>({matches:(q.includes('coarse')&&coarse)||(q.includes('reduced-motion')&&reduced)});
-       const navigator={platform:coarse?'iPhone':'MacIntel',maxTouchPoints:coarse?5:0};
+       const navigator={platform:coarse?'iPhone':'MacIntel',maxTouchPoints:coarse?5:0,...device};
        const location={search};
        const document={
          documentElement:{dataset:{theme},classList:{add:(...a)=>a.forEach(c=>classes.add(c)),remove:(...a)=>a.forEach(c=>classes.delete(c)),contains:c=>classes.has(c)}},
@@ -208,7 +212,7 @@ describe('Resume page at /ceo/', () => {
        const STILL=window.STILL;
        ${loaderCode}
        return {classes:[...classes].sort(),preloads,scripts,world:window.WORLD,still:STILL,inv:window.INV};`
-    ) as (search: string, coarse: boolean, reduced: boolean, hasWebgl2: boolean, theme?: string) => {
+    ) as (search: string, coarse: boolean, reduced: boolean, hasWebgl2: boolean, theme?: string, device?: Record<string, unknown>) => {
       classes: string[];
       preloads: string[];
       scripts: string[];
@@ -217,10 +221,16 @@ describe('Resume page at /ceo/', () => {
       inv: string;
     };
 
-    assert.deepEqual(route('', false, false, true), { classes: [], preloads: [], scripts: [], world: false, still: false, inv: '' });
-    assert.deepEqual(route('', true, false, true), { classes: [], preloads: [], scripts: [], world: false, still: true, inv: '' });
+    assert.deepEqual(route('', false, false, true), { classes: ['invb'], preloads: ['img/b-atlas-d.webp'], scripts: ['js/inv-a.js', 'js/inv-b-m.js'], world: false, still: false, inv: 'ab' });
+    assert.deepEqual(route('', true, false, true), { classes: ['invb', 'invm'], preloads: ['img/b-atlas-d.webp'], scripts: ['js/inv-a-m.js', 'js/inv-b-m.js'], world: false, still: true, inv: 'ab' });
+    // Safari reports 2 cores on every iPhone and no deviceMemory: that is not a slow device
+    assert.equal(route('', true, false, true, 'dark', { hardwareConcurrency: 2 }).inv, 'ab');
+    assert.equal(route('', true, false, true, 'dark', { deviceMemory: 2, hardwareConcurrency: 8 }).inv, '');
+    assert.equal(route('', true, false, true, 'dark', { deviceMemory: 8, hardwareConcurrency: 2 }).inv, '');
+    assert.equal(route('', true, false, true, 'dark', { deviceMemory: 8, hardwareConcurrency: 8 }).inv, 'ab');
+    assert.deepEqual(route('', true, false, true, 'dark', { connection: { saveData: true } }).scripts, []);
     assert.deepEqual(route('?inv=a', false, false, true), { classes: [], preloads: [], scripts: ['js/inv-a.js'], world: false, still: false, inv: 'a' });
-    assert.deepEqual(route('?inv=b', false, false, true), { classes: ['invb'], preloads: [], scripts: ['js/inv-b.js'], world: false, still: false, inv: 'b' });
+    assert.deepEqual(route('?inv=b', false, false, true), { classes: ['invb'], preloads: ['img/b-atlas-d.webp'], scripts: ['js/inv-b-m.js'], world: false, still: false, inv: 'b' });
     assert.deepEqual(route('?inv=a', true, false, true), { classes: ['invm'], preloads: [], scripts: ['js/inv-a-m.js'], world: false, still: true, inv: 'a' });
     assert.deepEqual(route('?inv=b', true, false, true, 'dark'), {
       classes: ['invb', 'invm'],
@@ -274,6 +284,15 @@ describe('Resume page at /ceo/', () => {
     });
     assert.deepEqual(route('?inv=b', true, true, true), { classes: [], preloads: [], scripts: [], world: false, still: true, inv: '' });
     assert.deepEqual(route('?inv=b', true, false, false), { classes: [], preloads: [], scripts: [], world: false, still: true, inv: '' });
+    assert.deepEqual(route('?inv=0', false, false, true), { classes: [], preloads: [], scripts: [], world: false, still: false, inv: '' });
+    assert.deepEqual(route('', false, true, true), { classes: [], preloads: [], scripts: [], world: false, still: false, inv: '' });
+    assert.deepEqual(route('', true, false, false), { classes: [], preloads: [], scripts: [], world: false, still: true, inv: '' });
+    assert.deepEqual(route('?card=b', true, false, true, 'light'), { classes: ['cb', 'invb', 'invm'], preloads: ['img/b-atlas-l.webp'], scripts: ['js/inv-a-m.js', 'js/inv-b-m.js'], world: false, still: true, inv: 'ab' });
+    assert.deepEqual(route('?3d=1', true, false, true), { classes: ['invb', 'invm', 'world'], preloads: ['img/b-atlas-d.webp'], scripts: ['js/inv-a-m.js', 'js/inv-b-m.js'], world: true, still: false, inv: 'ab' });
+    const aM = fs.readFileSync(path.join(DIR, 'js', 'inv-a-m.js'), 'utf8');
+    const bM = fs.readFileSync(path.join(DIR, 'js', 'inv-b-m.js'), 'utf8');
+    assert.ok(aM.includes('ok&&(frozen||!mine())') && aM.includes('if(bad>=30&&stepped>1)frozen=true'));
+    assert.ok(bM.includes('ok&&(frozen||!mine())') && bM.includes("list.classList.add('frz')") && bM.includes('?220:240'));
 
     // eslint-disable-next-line @typescript-eslint/no-implied-eval
     const loaderCase = new Function(
@@ -460,14 +479,14 @@ describe('Resume page at /ceo/', () => {
     assert.match(runFps('en', true).text, /^iNVTRY 60회\/초/);
 
     const css = source.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '';
-    assert.ok(css.includes('.invb .st3{align-self:end}'));
-    assert.ok(css.includes('.invb.invm .st3{margin-top:246px}'));
+    assert.ok(css.includes('.invb .st3{align-self:end;margin-top:190px}'));
+    assert.ok(css.includes('@media(max-width:899px){.invb .st3{margin-top:246px}}'));
     assert.ok(css.includes('.st3.rail3d h3{position:relative;padding-left:18px}'));
     for (const rule of css.match(/[^}]*\.invb[^{]*\{/g) ?? []) {
       assert.ok(rule.includes('.st3'), `CSS rule with .invb must also include .st3: ${rule}`);
     }
     for (const rule of css.match(/[^}]*margin-top\s*:\s*246px[^}]*/g) ?? []) {
-      assert.ok(rule.includes('.invb.invm'), `246px top margin must only apply to .invb.invm: ${rule}`);
+      assert.ok(rule.includes('.invb .st3'), `246px top margin must only apply while the rail is on: ${rule}`);
     }
     const st3 = source.match(/<ol class="st3">([\s\S]*?)<\/ol>/)?.[1] ?? '';
     assert.deepEqual(
