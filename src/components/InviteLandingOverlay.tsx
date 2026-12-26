@@ -11,6 +11,10 @@ import {
 import {
   type AcceptInvitationResponse,
   type InvitationPreview,
+  INVITE_ACCEPT_OFFLINE_CODE,
+  INVITE_ACCEPT_QUEUED_CODE,
+  INVITE_PREVIEW_OFFLINE_CODE,
+  InviteOfflineError,
   acceptClosetInvitationApi,
   clearPendingInviteToken,
   fetchInvitationPreviewApi,
@@ -81,12 +85,19 @@ export default function InviteLandingOverlay({
       })
       .catch((err) => {
         if (!active) return;
+        const message =
+          err instanceof InviteOfflineError && err.code === INVITE_PREVIEW_OFFLINE_CODE
+            ? tx(
+                lang,
+                '연결을 확인한 뒤 초대 링크를 다시 열어 주세요.',
+                'Check your connection and open the invitation link again.'
+              )
+            : localizeApiMessage((err as Error)?.message, lang) ||
+              tx(lang, '초대 링크를 불러오지 못했어요.', 'Could not load this invitation.');
         setPreviewState({
           key: requestKey,
           preview: null,
-          errorMsg:
-            localizeApiMessage((err as Error)?.message, lang) ||
-            tx(lang, '초대 링크를 불러오지 못했어요.', 'Could not load this invitation.'),
+          errorMsg: message,
         });
       });
 
@@ -127,6 +138,22 @@ export default function InviteLandingOverlay({
       triggerHaptic('warning');
       if (err instanceof ApiError && err.data?.code === 'INVITE_EMAIL_MISMATCH') {
         setAcceptError(emailMismatchMessage);
+      } else if (err instanceof InviteOfflineError && err.code === INVITE_ACCEPT_OFFLINE_CODE) {
+        setAcceptError(
+          tx(
+            lang,
+            '연결된 뒤에 초대를 수락할 수 있어요.',
+            'You can accept once you are online.'
+          )
+        );
+      } else if (err instanceof InviteOfflineError && err.code === INVITE_ACCEPT_QUEUED_CODE) {
+        setAcceptError(
+          tx(
+            lang,
+            '서버에 닿지 않아 아직 수락되지 않았어요. 연결되면 다시 시도해요.',
+            'The server could not be reached, so this is not accepted yet. It will be tried again once you are online.'
+          )
+        );
       } else {
         setAcceptError(
           localizeApiMessage((err as Error)?.message, lang) ||

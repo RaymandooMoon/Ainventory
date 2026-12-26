@@ -1,4 +1,4 @@
-import { apiFetch } from '../utils/api.ts';
+import { apiFetch, isEffectivelyOffline } from '../utils/api.ts';
 import { detectAppBasePath } from '../utils/appRouter.ts';
 
 export type ClosetInviteMode = 'invite' | 'merge';
@@ -230,15 +230,70 @@ export async function createClosetInvitationApi(params: {
   });
 }
 
+export const INVITE_PREVIEW_OFFLINE_CODE = 'INVITE_PREVIEW_OFFLINE';
+export const INVITE_ACCEPT_OFFLINE_CODE = 'INVITE_ACCEPT_OFFLINE';
+export const INVITE_ACCEPT_QUEUED_CODE = 'INVITE_ACCEPT_QUEUED';
+
+export class InviteOfflineError extends Error {
+  code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = 'InviteOfflineError';
+    this.code = code;
+  }
+}
+
+export function assertLiveInvitationPreview(res: unknown): { invitation: InvitationPreview } {
+  const record = res && typeof res === 'object' ? (res as Record<string, unknown>) : null;
+  if (
+    !record ||
+    Boolean(record._fromOfflineCache) ||
+    !record.invitation ||
+    typeof record.invitation !== 'object' ||
+    Array.isArray(record.invitation)
+  ) {
+    throw new InviteOfflineError(
+      INVITE_PREVIEW_OFFLINE_CODE,
+      '연결을 확인한 뒤 초대 링크를 다시 열어 주세요.'
+    );
+  }
+  return res as { invitation: InvitationPreview };
+}
+
+export function assertLiveInvitationAccept(res: unknown): AcceptInvitationResponse {
+  const record = res && typeof res === 'object' ? (res as Record<string, unknown>) : null;
+  const closet =
+    record?.closet && typeof record.closet === 'object' && !Array.isArray(record.closet)
+      ? (record.closet as Record<string, unknown>)
+      : null;
+  const closetKey = typeof closet?.closetKey === 'string' ? closet.closetKey.trim() : '';
+  if (!record || Boolean(record.offlineQueued) || !closetKey) {
+    throw new InviteOfflineError(
+      INVITE_ACCEPT_QUEUED_CODE,
+      '서버에 닿지 않아 아직 수락되지 않았어요. 연결되면 다시 시도해요.'
+    );
+  }
+  return res as AcceptInvitationResponse;
+}
+
 export async function fetchInvitationPreviewApi(token: string): Promise<{ invitation: InvitationPreview }> {
-  return apiFetch(`/closets/invitations/${encodeURIComponent(token)}`);
+  const res = await apiFetch<unknown>(`/closets/invitations/${encodeURIComponent(token)}`);
+  return assertLiveInvitationPreview(res);
 }
 
 export async function acceptClosetInvitationApi(token: string): Promise<AcceptInvitationResponse> {
-  return apiFetch(`/closets/invitations/${encodeURIComponent(token)}/accept`, {
+  if (isEffectivelyOffline()) {
+    throw new InviteOfflineError(
+      INVITE_ACCEPT_OFFLINE_CODE,
+      '연결된 뒤에 초대를 수락할 수 있어요.'
+    );
+  }
+  const res = await apiFetch<unknown>(`/closets/invitations/${encodeURIComponent(token)}/accept`, {
     method: 'POST',
     body: JSON.stringify({}),
   });
+  return assertLiveInvitationAccept(res);
 }
 
 export async function revokeClosetInvitationApi(invitationId: number): Promise<ClosetsOverview> {
