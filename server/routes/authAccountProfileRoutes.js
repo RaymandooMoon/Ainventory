@@ -272,11 +272,52 @@ async function collectClosetUploadUrls(closetsToPurge) {
 
 async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEmail, sanitizeOwnerPrefix) {
   return db.transaction(async () => {
+    // Lock order: closets -> users -> members -> garments.
+    const isPostgres = db?.dialect === 'postgres';
+    const cleanDefaultCloset = String(closetKey || '').trim();
+    const lockClosetsSql = cleanDefaultCloset
+      ? `SELECT id, closet_key, closet_type FROM closets
+         WHERE closet_key = ?
+            OR (closet_type = 'shared' AND id IN (SELECT closet_id FROM closet_members WHERE user_id = ?))
+         ORDER BY id ASC${isPostgres ? ' FOR UPDATE' : ''}`
+      : `SELECT id, closet_key, closet_type FROM closets
+         WHERE closet_type = 'shared' AND id IN (SELECT closet_id FROM closet_members WHERE user_id = ?)
+         ORDER BY id ASC${isPostgres ? ' FOR UPDATE' : ''}`;
+    const lockedClosetRows = await db
+      .prepare(lockClosetsSql)
+      .all(...(cleanDefaultCloset ? [cleanDefaultCloset, userId] : [userId]));
+    const lockedClosetIds = new Set(
+      (lockedClosetRows || [])
+        .map((r) => Number(r.id))
+        .filter((id) => Number.isInteger(id) && id > 0)
+    );
+
+    await db
+      .prepare(`SELECT id FROM users WHERE id = ?${isPostgres ? ' FOR UPDATE' : ''}`)
+      .get(userId);
+
+    const currentSharedClosets = await db
+      .prepare(
+        `SELECT c.id
+         FROM closets c
+         JOIN closet_members cm ON cm.closet_id = c.id
+         WHERE cm.user_id = ? AND c.closet_type = 'shared'
+         ORDER BY c.id ASC`
+      )
+      .all(userId);
+    if ((currentSharedClosets || []).some((r) => !lockedClosetIds.has(Number(r.id)))) {
+      throw Object.assign(
+        new Error('계정 정보가 바뀌고 있어요. 잠시 후 다시 시도해 주세요.'),
+        { status: 409, code: 'ACCOUNT_BUSY' }
+      );
+    }
+
     const dedicated = await checkIsDedicatedCloset(closetKey, userId);
     const baseClosetsToPurge = [...(dedicated ? [closetKey] : []), ...(wishlistKey ? [wishlistKey] : [])];
     const { emptiedClosetKeys } = await settleSharedClosetsForDeletedMember(db, {
       userId,
       skipClosetKeys: baseClosetsToPurge,
+      lockedClosetIds,
     });
     const closetsToPurge = Array.from(new Set([...baseClosetsToPurge, ...emptiedClosetKeys]));
     const uploadUrlsToCleanup = await collectClosetUploadUrls(closetsToPurge);
@@ -546,7 +587,21 @@ async function handleDeleteAccount(req, res, deps) {
     return resetSharedOnboardingDemoOnDelete(req, res, deps, userRow);
   }
 
-  const { isDedicatedCloset, closetKey, appleRevocation } = await purgeUserAccountData(userRow, deps);
+  let purgeResult;
+  try {
+    purgeResult = await purgeUserAccountData(userRow, deps);
+  } catch (err) {
+    if (err?.code === 'ACCOUNT_BUSY') {
+      return res.status(409).json({
+        ok: false,
+        error: err.message,
+        errorEn: 'Your account details are changing right now. Please try again in a moment.',
+        code: 'ACCOUNT_BUSY',
+      });
+    }
+    throw err;
+  }
+  const { isDedicatedCloset, closetKey, appleRevocation } = purgeResult;
   deps.clearSessionCookie(req, res);
 
   return res.json({

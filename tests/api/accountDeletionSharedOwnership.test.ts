@@ -207,6 +207,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
       body: JSON.stringify({ confirmPermanentDelete: true }),
     });
     assert.equal(res.status, 200);
+    return (await res.json()) as { ok: boolean; deletedCloset: string | null };
   }
 
   before(async () => {
@@ -629,5 +630,163 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
       .prepare('SELECT name FROM garments WHERE closet_owner = ?')
       .all(sharedKey)) as Array<{ name: string }>;
     assert.deepEqual(garments.map((g: { name: string }) => g.name), ['Protected Default Coat']);
+  });
+
+  it('locks closets then users before dedicated check and deletes on postgres, and aborts with 409 ACCOUNT_BUSY when a new shared closet appears', async () => {
+    const owner = await seedMember('t6_owner', 't6_owner@example.com', 'T6Owner');
+    const member = await seedMember('t6_member', 't6_member@example.com', 'T6Member');
+    const closet = await createSharedClosetViaApi(owner.token, 'PG Lock Order Shared');
+    const sharedKey = closet.closetKey;
+    await inviteAndAccept(owner.token, sharedKey, member.token);
+    await createGarmentViaApi(owner.token, sharedKey, 'Lock Guard Coat');
+
+    const origDialect = dbMod.default.dialect;
+    const origPrepare = dbMod.default.prepare;
+    const seenSql: string[] = [];
+    let simulateExtraSharedCloset = true;
+
+    const stripRowLocks = (sql: string) =>
+      sql.replace(/\s+FOR\s+UPDATE(?:\s+OF\s+[a-zA-Z_][a-zA-Z0-9_]*)?/gi, '');
+
+    dbMod.default.dialect = 'postgres';
+    dbMod.default.prepare = (sql: string) => {
+      seenSql.push(sql);
+      const stmt = origPrepare.call(dbMod.default, stripRowLocks(sql));
+      if (
+        simulateExtraSharedCloset &&
+        sql.includes('JOIN closet_members cm ON cm.closet_id = c.id') &&
+        sql.includes("c.closet_type = 'shared'")
+      ) {
+        return {
+          ...stmt,
+          all: async () => [{ id: 999999 }],
+        };
+      }
+      return stmt;
+    };
+
+    try {
+      const busyRes = await fetch(`${baseUrl}/api/auth/account`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${owner.token}`,
+        },
+        body: JSON.stringify({ confirmPermanentDelete: true }),
+      });
+      assert.equal(busyRes.status, 409);
+      const busyBody = (await busyRes.json()) as { code?: string; error?: string };
+      assert.equal(busyBody.code, 'ACCOUNT_BUSY');
+      assert.equal(busyBody.error, '계정 정보가 바뀌고 있어요. 잠시 후 다시 시도해 주세요.');
+
+      const ownerStillExists = await origPrepare
+        .call(dbMod.default, 'SELECT id FROM users WHERE id = ?')
+        .get(owner.id);
+      const garmentStillExists = await origPrepare
+        .call(dbMod.default, 'SELECT COUNT(*) AS cnt FROM garments WHERE closet_owner = ?')
+        .get(sharedKey);
+      assert.ok(ownerStillExists);
+      assert.equal(Number(garmentStillExists?.cnt || 0), 1);
+
+      seenSql.length = 0;
+      simulateExtraSharedCloset = false;
+      await deleteAccountViaApi(owner.token);
+
+      const lockClosetsIdx = seenSql.findIndex(
+        (s: string) =>
+          s.includes('FROM closets') &&
+          s.includes('ORDER BY id ASC FOR UPDATE') &&
+          s.includes('closet_key = ?')
+      );
+      const lockUserIdx = seenSql.findIndex((s: string) =>
+        s.includes('SELECT id FROM users WHERE id = ? FOR UPDATE')
+      );
+      const recheckIdx = seenSql.findIndex(
+        (s: string) =>
+          s.includes('JOIN closet_members cm ON cm.closet_id = c.id') &&
+          s.includes("c.closet_type = 'shared'")
+      );
+      const dedicatedIdx = seenSql.findIndex((s: string) =>
+        s.includes('SELECT id, closet_type, created_by_user_id FROM closets WHERE closet_key = ?')
+      );
+      const lockMemberIdx = seenSql.findIndex(
+        (s: string) => s.includes('SELECT cm.user_id') && s.includes('FOR UPDATE OF cm')
+      );
+      const firstDeleteIdx = seenSql.findIndex((s: string) => /^\s*DELETE\s+FROM\b/i.test(s));
+
+      assert.ok(lockClosetsIdx >= 0, 'Expected single ascending closets FOR UPDATE query');
+      assert.ok(lockUserIdx > lockClosetsIdx, 'Expected users FOR UPDATE after closets lock');
+      assert.ok(recheckIdx > lockUserIdx, 'Expected shared-closet recheck after users lock');
+      assert.ok(dedicatedIdx > recheckIdx, 'Expected dedicated check after recheck');
+      assert.ok(lockMemberIdx > dedicatedIdx, 'Expected member lock after dedicated check');
+      assert.ok(firstDeleteIdx > lockMemberIdx, 'Expected all DELETEs after locks');
+    } finally {
+      dbMod.default.dialect = origDialect;
+      dbMod.default.prepare = origPrepare;
+    }
+  });
+
+  it('preserves closet, clothes, and outfits with B as owner when B accepts A invitation to A own closet and A deletes the account', async () => {
+    const userA = await seedMember('t7_owner_a', 't7_owner_a@example.com', 'UserA');
+    const userB = await seedMember('t7_member_b', 't7_member_b@example.com', 'UserB');
+    const ownClosetKey = userA.defaultCloset;
+
+    const garment = await createGarmentViaApi(userA.token, ownClosetKey, 'User A Own Coat');
+    const outfitRes = await fetch(`${baseUrl}/api/outfits`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${userA.token}`,
+      },
+      body: JSON.stringify({
+        closet_owner: ownClosetKey,
+        title: 'User A Own Outfit',
+        item_ids: [garment.id],
+      }),
+    });
+    assert.equal(outfitRes.status, 201);
+
+    await inviteAndAccept(userA.token, ownClosetKey, userB.token);
+    const delBody = await deleteAccountViaApi(userA.token);
+    assert.equal(delBody.deletedCloset, null);
+
+    const closetRow = await dbMod.default
+      .prepare('SELECT id, closet_type FROM closets WHERE closet_key = ?')
+      .get(ownClosetKey);
+    assert.ok(closetRow);
+    assert.equal(closetRow.closet_type, 'shared');
+
+    const members = (await dbMod.default
+      .prepare('SELECT user_id, role FROM closet_members WHERE closet_id = ?')
+      .all(closetRow.id)) as Array<{ user_id: number; role: string }>;
+    assert.equal(members.length, 1);
+    assert.equal(Number(members[0].user_id), userB.id);
+    assert.equal(members[0].role, 'owner');
+
+    const garmentsRes = await fetch(
+      `${baseUrl}/api/garments?closet=${encodeURIComponent(ownClosetKey)}`,
+      { headers: { Authorization: `Bearer ${userB.token}` } }
+    );
+    assert.equal(garmentsRes.status, 200);
+    const garmentsBody = (await garmentsRes.json()) as {
+      garments?: Array<{ name?: string }>;
+    };
+    assert.deepEqual(
+      (garmentsBody.garments || []).map((g: { name?: string }) => g.name),
+      ['User A Own Coat']
+    );
+
+    const outfitsRes = await fetch(
+      `${baseUrl}/api/outfits?closet=${encodeURIComponent(ownClosetKey)}`,
+      { headers: { Authorization: `Bearer ${userB.token}` } }
+    );
+    assert.equal(outfitsRes.status, 200);
+    const outfitsBody = (await outfitsRes.json()) as {
+      outfits?: Array<{ title?: string }>;
+    };
+    assert.deepEqual(
+      (outfitsBody.outfits || []).map((o: { title?: string }) => o.title),
+      ['User A Own Outfit']
+    );
   });
 });

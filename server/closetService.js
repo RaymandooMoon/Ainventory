@@ -1538,12 +1538,12 @@ async function promoteOldestRemainingOwnerInTx(conn, closetId, excludeUserId = n
  * Call inside the account deletion transaction before deleting `closet_members`.
  *
  * @param {any} conn
- * @param {{ userId?: number | string; skipClosetKeys?: string[] }} [options]
+ * @param {{ userId?: number | string; skipClosetKeys?: string[]; lockedClosetIds?: Set<number> | number[] | null }} [options]
  * @returns {Promise<{ emptiedClosetKeys: string[]; transferred: Array<{ closetKey: string; newOwnerUserId: number }> }>}
  */
 export async function settleSharedClosetsForDeletedMember(
   conn,
-  { userId, skipClosetKeys = [] } = {}
+  { userId, skipClosetKeys = [], lockedClosetIds = null } = {}
 ) {
   const uid = Number(userId);
   if (!Number.isInteger(uid) || uid <= 0) {
@@ -1555,8 +1555,14 @@ export async function settleSharedClosetsForDeletedMember(
       .map((k) => String(k || '').trim())
       .filter(Boolean)
   );
+  const prelockedSet =
+    lockedClosetIds instanceof Set
+      ? lockedClosetIds
+      : Array.isArray(lockedClosetIds)
+        ? new Set(lockedClosetIds.map(Number))
+        : null;
 
-  // Canonical lock order: closets (ascending id) -> closet_members.
+  // Lock order: closets -> users -> members -> garments.
   const candidateClosets = await conn
     .prepare(
       `SELECT c.id
@@ -1575,9 +1581,17 @@ export async function settleSharedClosetsForDeletedMember(
   const transferred = [];
 
   for (const candidate of candidateClosets || []) {
-    const closet = await conn
-      .prepare(`SELECT id, closet_key, closet_type FROM closets WHERE id = ?${closetLockClause}`)
-      .get(candidate.id);
+    if (prelockedSet !== null && !prelockedSet.has(Number(candidate.id))) {
+      throw Object.assign(
+        new Error('계정 정보가 바뀌고 있어요. 잠시 후 다시 시도해 주세요.'),
+        { status: 409, code: 'ACCOUNT_BUSY' }
+      );
+    }
+    const closetSql =
+      prelockedSet !== null
+        ? 'SELECT id, closet_key, closet_type FROM closets WHERE id = ?'
+        : `SELECT id, closet_key, closet_type FROM closets WHERE id = ?${closetLockClause}`;
+    const closet = await conn.prepare(closetSql).get(candidate.id);
     if (!closet || closet.closet_type !== 'shared') continue;
 
     const closetKey = String(closet.closet_key || '').trim();
