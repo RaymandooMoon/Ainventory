@@ -20,6 +20,7 @@ const [
   { saveDataUrlImage },
   dbMod,
   uploadAccess,
+  { signPossessionProofToken },
 ] = await Promise.all([
   import('express'),
   import('../../server/api.js'),
@@ -27,6 +28,7 @@ const [
   import('../../server/garmentMediaHelpers.js'),
   import('../../server/db.js'),
   import('../../server/uploadAccess.js'),
+  import('../../server/possessionProofService.js'),
 ]);
 
 interface MemberCtx {
@@ -605,6 +607,69 @@ describe('Photo reference access and wishlist error parity', () => {
     } finally {
       storage.putUpload = original;
     }
+    assert.equal(await fetchUpload(garment.image_url, memberB.token), 404);
+  });
+
+  it('refuses a wishlist purchase whose stored picture left the closet meanwhile', async () => {
+    const key = await shareCloset(memberB, memberA, 'Wishlist meanwhile');
+    const created = await createGarment(memberA.token, key, 'Leaves first', {
+      ownership_scope: 'personal',
+      image_data: makePngDataUrl(91),
+    });
+    const garment = created.json.garment as GarmentDto;
+    const promote = async (challengeId: string, onGarmentRead: () => Promise<unknown>) => {
+      const wish = await createGarment(memberB.token, memberB.wishlistClosetKey, `Wish ${challengeId}`);
+      const wishId = Number((wish.json.garment as GarmentDto).id);
+      await dbMod.default
+        .prepare(
+          `INSERT INTO capture_proof_challenges
+             (challenge_id, user_id, purpose, garment_id, nonce, motion_prompt_code, status, expires_at)
+           VALUES (?, ?, 'possession_verify', ?, 'n', 'm', 'verified', '2099-01-01T00:00:00.000Z')`
+        )
+        .run(challengeId, memberB.id, wishId);
+      const token = signPossessionProofToken({
+        challengeId,
+        userId: memberB.id,
+        purpose: 'possession_verify',
+        garmentId: wishId,
+      });
+      const db = dbMod.default as unknown as { prepare: (sql: string) => { all: (...a: unknown[]) => unknown } };
+      const originalPrepare = db.prepare;
+      db.prepare = (sql: string) => {
+        const statement = originalPrepare.call(db, sql);
+        if (sql !== 'SELECT * FROM garments WHERE closet_owner = ?') return statement;
+        return {
+          all: async (...params: unknown[]) => {
+            db.prepare = originalPrepare;
+            await onGarmentRead();
+            return originalPrepare.call(db, sql).all(...params);
+          },
+        };
+      };
+      try {
+        return await api('POST', `/garments/${wishId}/promote-to-closet`, memberB.token, {
+          targetClosetKey: key,
+          captureProofToken: token,
+          original_front_data: garment.image_url,
+        });
+      } finally {
+        db.prepare = originalPrepare;
+      }
+    };
+
+    const stays = await promote('photo-ref-stays', async () => {});
+    assert.equal(stays.status, 200);
+    assert.equal((stays.json.garment as GarmentDto).original_front_url, garment.image_url);
+    await dbMod.default
+      .prepare('DELETE FROM garments WHERE id = ?')
+      .run(Number((stays.json.garment as GarmentDto).id));
+
+    const leaves = await promote('photo-ref-leaves', () =>
+      dbMod.default
+        .prepare('UPDATE garments SET closet_owner = ? WHERE id = ?')
+        .run(memberA.defaultCloset, garment.id)
+    );
+    assert.equal(leaves.status, 403);
     assert.equal(await fetchUpload(garment.image_url, memberB.token), 404);
   });
 
