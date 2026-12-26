@@ -1,6 +1,7 @@
 /** Thin fetch wrappers for /connect. Cookies carry the session; writes send the CSRF header. */
 import { HQ_CLIENT_BRAND } from '../hqBrand.ts';
 import type { MooncrewReportedStatus } from '../../dev-hq/exec-slice/mooncrewOfficeBridge.ts';
+import type { ConnectSnippet } from './connectSnippets.ts';
 
 export interface HqAgentSummary {
   id: string;
@@ -48,4 +49,21 @@ export async function issueAgentToken(workspaceId: string, agentId: string, fetc
   });
   if (!res.ok) throw new Error(`HQ_TOKEN_${res.status}`);
   return (await res.json()) as { token: string; mcpPath: string; serverName: string };
+}
+
+export type SnippetUseOutcome = 'copied' | 'opened' | 'copy-failed' | 'ignored';
+
+export async function runSnippetAction(
+  snippet: Pick<ConnectSnippet, 'action' | 'value'>,
+  writeClipboard?: ((text: string) => Promise<void>) | null
+): Promise<SnippetUseOutcome> {
+  if (snippet.action === 'open') return 'opened';
+  if (snippet.action !== 'copy') return 'ignored';
+  if (typeof writeClipboard !== 'function') return 'copy-failed';
+  try {
+    await writeClipboard(snippet.value);
+    return 'copied';
+  } catch {
+    return 'copy-failed';
+  }
 }

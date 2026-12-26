@@ -1,7 +1,15 @@
 // [UPM-HQ-02] Quest-style /connect: pick a tool, paste once, the AI says hi
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { agentHasCheckedIn, buildConnectQuest, fillQuestCopy } from '../../src/hq/connect/connectQuest.ts';
+import {
+  CONNECT_REPORT_FRESH_MS,
+  agentHasCheckedIn,
+  buildConnectQuest,
+  fillQuestCopy,
+  resolveAgentStatus,
+  resolveFreshStatusNote,
+  shouldShowNewHireLabel,
+} from '../../src/hq/connect/connectQuest.ts';
 import { HQ_COPY } from '../../src/hq/hqCopy.ts';
 
 describe('buildConnectQuest', () => {
@@ -29,6 +37,38 @@ describe('agentHasCheckedIn', () => {
     assert.equal(agentHasCheckedIn({ reportedStatus: null, progress: { lastActiveDay: null } }), false);
     assert.equal(agentHasCheckedIn({ progress: { lastActiveDay: '2026-12-17' } }), true);
     assert.equal(agentHasCheckedIn({ appearanceProposal: { appearance: {} } }), true);
+  });
+});
+
+describe('resolveAgentStatus and new-hire label', () => {
+  const NOW = Date.parse('2026-12-26T12:00:00.000Z');
+  const ago = (ms: number) => new Date(NOW - ms).toISOString();
+
+  it('returns waiting before check-in, reported state when fresh, and offline when stale or absent', () => {
+    assert.equal(resolveAgentStatus(null, NOW), 'waiting');
+    assert.equal(resolveAgentStatus({ reportedStatus: null, progress: { lastActiveDay: null } }, NOW), 'waiting');
+    assert.equal(resolveAgentStatus({ reportedStatus: { status: 'working', note: null, updatedAt: ago(5 * 60_000) } }, NOW), 'working');
+    assert.equal(resolveAgentStatus({ reportedStatus: { status: 'break', note: null, updatedAt: ago(5 * 60_000) } }, NOW), 'break');
+    assert.equal(resolveAgentStatus({ reportedStatus: { status: 'blocked', note: 'CI failing', updatedAt: ago(5 * 60_000) } }, NOW), 'blocked');
+    assert.equal(resolveAgentStatus({ reportedStatus: { status: 'working', note: null, updatedAt: ago(CONNECT_REPORT_FRESH_MS) } }, NOW), 'working');
+    assert.equal(resolveAgentStatus({ reportedStatus: { status: 'working', note: null, updatedAt: ago(CONNECT_REPORT_FRESH_MS + 1) } }, NOW), 'offline');
+    assert.equal(resolveAgentStatus({ reportedStatus: { status: 'break', note: null, updatedAt: ago(-60_000) } }, NOW), 'offline');
+    assert.equal(resolveAgentStatus({ reportedStatus: { status: 'blocked', note: null, updatedAt: 'not-a-date' } }, NOW), 'offline');
+    assert.equal(resolveAgentStatus({ progress: { lastActiveDay: '2026-12-20' } }, NOW), 'offline');
+    assert.equal(resolveAgentStatus({ appearanceProposal: { appearance: {} } }, NOW), 'offline');
+  });
+
+  it('exposes the status note only while the report is fresh and non-blank', () => {
+    assert.equal(resolveFreshStatusNote({ reportedStatus: { status: 'blocked', note: '  CI failing  ', updatedAt: ago(60_000) } }, NOW), 'CI failing');
+    assert.equal(resolveFreshStatusNote({ reportedStatus: { status: 'blocked', note: '   ', updatedAt: ago(60_000) } }, NOW), null);
+    assert.equal(resolveFreshStatusNote({ reportedStatus: { status: 'blocked', note: 'Old note', updatedAt: ago(CONNECT_REPORT_FRESH_MS + 1) } }, NOW), null);
+  });
+
+  it('shows the new-hire label only before check-in and before a character is assigned', () => {
+    assert.equal(shouldShowNewHireLabel({ reportedStatus: null, character: null }), true);
+    assert.equal(shouldShowNewHireLabel({ reportedStatus: null, character: 'pulse' }), false);
+    assert.equal(shouldShowNewHireLabel({ progress: { lastActiveDay: '2026-12-20' }, character: null }), false);
+    assert.equal(shouldShowNewHireLabel({ reportedStatus: { status: 'break', note: null, updatedAt: ago(60_000) } }), false);
   });
 });
 
