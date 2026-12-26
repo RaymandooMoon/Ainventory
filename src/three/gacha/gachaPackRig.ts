@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BRAND_LOGO_ASPECT, loadBrandLogoPicture } from '../../utils/brandLogoCanvas.ts';
 import {
   createBokehParticlesShaderMaterial,
   createEnergyBurstShaderMaterial,
@@ -108,13 +109,9 @@ function createPackLabelTexture(): THREE.CanvasTexture | null {
   if (typeof ctx.fillText === 'function') {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
-    ctx.font = '600 44px "Inter", "Pretendard", system-ui, sans-serif';
-    ctx.fillText('iNVTRY', 256, 412);
-
     ctx.fillStyle = 'rgba(255, 255, 255, 0.62)';
     ctx.font = '500 15px "Inter", system-ui, sans-serif';
-    ctx.fillText('ATELIER ARCHIVE · STAGE EDITION', 256, 456);
+    ctx.fillText('ATELIER ARCHIVE · STAGE EDITION', 256, 484);
 
     ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
     ctx.font = '600 13px "Inter", system-ui, sans-serif';
@@ -124,6 +121,22 @@ function createPackLabelTexture(): THREE.CanvasTexture | null {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
+
+  // The foil takes only the shape of the label, so the logo is pressed into it like the rest.
+  void loadBrandLogoPicture('dark').then((logo) => {
+    if (logo && typeof ctx.drawImage === 'function') {
+      const width = 296;
+      const height = width / BRAND_LOGO_ASPECT;
+      ctx.drawImage(logo, 256 - width / 2, 412 - height / 2, width, height);
+    } else if (typeof ctx.fillText === 'function') {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+      ctx.font = '600 44px "Inter", "Pretendard", system-ui, sans-serif';
+      ctx.fillText('iNVTRY', 256, 412);
+    }
+    tex.needsUpdate = true;
+  });
   return tex;
 }
 

@@ -1,3 +1,5 @@
+import { BRAND_LOGO_ASPECT, loadBrandLogoPicture } from './brandLogoCanvas.ts';
+
 export type OotdCardRatio = '9:16' | '4:5';
 
 export interface OotdShareCardOptions {
@@ -83,7 +85,7 @@ export async function renderOotdShareCardPng(options: OotdShareCardOptions): Pro
     });
   }
 
-  // Top weather pill + monochrome monogram badge
+  // Top weather pill
   const weatherText = String(options.weatherLabel ?? '').trim().slice(0, 32);
   if (options.showWeather !== false && weatherText) {
     ctx.font = '600 26px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
@@ -94,17 +96,6 @@ export async function renderOotdShareCardPng(options: OotdShareCardOptions): Pro
     ctx.fillStyle = '#F5F5F7';
     ctx.fillText(weatherText, 108, 116);
   }
-
-  // Corner mark
-  ctx.fillStyle = 'rgba(255,255,255,0.12)';
-  ctx.beginPath();
-  ctx.arc(width - 108, 108, 32, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#F5F5F7';
-  ctx.font = '700 22px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('IN', width - 108, 116);
-  ctx.textAlign = 'left';
 
   // Floating garment tags above footer
   if (options.showTags !== false && Array.isArray(options.garmentTags) && options.garmentTags.length > 0) {
@@ -134,11 +125,18 @@ export async function renderOotdShareCardPng(options: OotdShareCardOptions): Pro
   ctx.font = '600 24px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
   ctx.fillText((options.title || 'TODAY LOOK').toUpperCase().slice(0, 34), 76, height - 92);
 
-  ctx.textAlign = 'right';
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 30px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
-  ctx.fillText('iNVTRY', width - 76, height - 90);
-  ctx.textAlign = 'left';
+  const logo = await loadBrandLogoPicture('dark');
+  if (logo) {
+    const logoHeight = 92;
+    const logoWidth = logoHeight * BRAND_LOGO_ASPECT;
+    ctx.drawImage(logo, width - 72 - logoWidth, height - 146, logoWidth, logoHeight);
+  } else {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 30px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
+    ctx.fillText('iNVTRY', width - 76, height - 90);
+    ctx.textAlign = 'left';
+  }
 
   return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), 'image/png'));
 }

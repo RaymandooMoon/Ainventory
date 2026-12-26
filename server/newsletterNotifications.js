@@ -12,6 +12,7 @@
  */
 
 import crypto from 'node:crypto';
+import { mailLogoHtml } from './mailBrand.js';
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
 const DEFAULT_FROM_EMAIL = 'iNVTRY <newsletter@ainvtry.com>';
@@ -174,7 +175,8 @@ export function buildWelcomeEmailPayload({
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;margin:0 auto;background:#111114;border:1px solid rgba(245,245,247,0.12);border-radius:16px;overflow:hidden;">
     <tr>
       <td style="padding:28px 28px 20px;">
-        <p style="margin:0 0 10px;font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#d6b889;">iNVTRY · NEWSLETTER</p>
+        ${mailLogoHtml()}
+        <p style="margin:0 0 10px;font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#d6b889;">NEWSLETTER</p>
         <h1 style="margin:0 0 12px;font-size:20px;line-height:1.35;color:#f5f5f7;">${
           isEn ? 'You are on the list.' : '뉴스레터 구독이 완료되었습니다.'
         }</h1>
@@ -242,7 +244,8 @@ export function buildFounderAlertEmailPayload({
       `- 시각(UTC): ${nowIso}`,
     ].join('\n'),
     html: `<div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:20px;background:#111114;color:#f5f5f7;border-radius:12px;">
-      <p style="margin:0 0 8px;font-size:11px;letter-spacing:0.1em;color:#d6b889;font-weight:700;">iNVTRY NEWSLETTER ALERT</p>
+      ${mailLogoHtml()}
+      <p style="margin:0 0 8px;font-size:11px;letter-spacing:0.1em;color:#d6b889;font-weight:700;">NEWSLETTER ALERT</p>
       <h2 style="margin:0 0 12px;font-size:17px;">${actionLabel}: ${safeEmail}</h2>
       <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:#d1d1d6;">
         <li>언어: ${safeLang}</li>
@@ -304,7 +307,8 @@ export function buildVerificationEmailPayload({
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;margin:0 auto;background:#111114;border:1px solid rgba(245,245,247,0.12);border-radius:16px;overflow:hidden;">
     <tr>
       <td style="padding:28px 28px 22px;">
-        <p style="margin:0 0 10px;font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#d6b889;">iNVTRY · EMAIL VERIFICATION</p>
+        ${mailLogoHtml()}
+        <p style="margin:0 0 10px;font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#d6b889;">EMAIL VERIFICATION</p>
         <h1 style="margin:0 0 10px;font-size:20px;line-height:1.35;color:#f5f5f7;">${
           isEn ? 'Confirm your email address' : '이메일 주소를 인증해 주세요'
         }</h1>
