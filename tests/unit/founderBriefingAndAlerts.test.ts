@@ -77,7 +77,7 @@ describe('[UPM-OPS-03] Founder Twice-Daily Briefing (08:00 & 18:00 KST) & Immedi
     assert.equal(cbtParsed.totalUsers, 42);
     assert.equal(cbtParsed.newUsers24h, 5);
     assert.equal(cbtParsed.newFeedback24h, 3);
-    assert.equal(cbtParsed.openCriticalFeedback, 1);
+    assert.equal(cbtParsed.openCriticalFeedback, '–');
 
     const healthy = renderFounderBriefingEmail({
       slot: 'morning',

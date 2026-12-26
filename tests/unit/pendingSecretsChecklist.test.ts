@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
@@ -8,6 +9,7 @@ import {
   renderPendingSecretsEmail,
   sendPendingSecretsEmail,
 } from '../../scripts/send-pending-secrets-email.mjs';
+import { createRealProjectTelemetryService } from '../../server/realProjectTelemetryService.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
 
@@ -76,5 +78,19 @@ describe('Production Secrets Checklist Registry & Automated Emailer', () => {
     assert.equal(sent.newlyAddedCount, 1);
     assert.equal(capturedBodies.length, 1);
     assert.deepEqual(capturedBodies[0]?.to, ['raymond@ainvtry.com']);
+  });
+
+  it('counts a checklist without a list as not read, never as all registered', async () => {
+    const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'checklist-'));
+    fs.mkdirSync(path.join(workspaceRoot, 'docs'));
+    try {
+      for (const [content, available] of [['{}', false], ['{"items":"none"}', false], ['{"items":[]}', true]] as const) {
+        fs.writeFileSync(path.join(workspaceRoot, 'docs', 'PRODUCTION_SECRETS_CHECKLIST.json'), content);
+        const { secrets } = await createRealProjectTelemetryService({ workspaceRoot }).collectSnapshot({ forceRefresh: true });
+        assert.equal(secrets.available, available, content);
+      }
+    } finally {
+      fs.rmSync(workspaceRoot, { recursive: true, force: true });
+    }
   });
 });
