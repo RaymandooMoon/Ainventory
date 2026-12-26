@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONNECT_TOOL_ORDER, buildConnectSnippets, buildMcpUrl, maskToken } from '../../src/hq/connect/connectSnippets.ts';
+import { runSnippetAction } from '../../src/hq/connect/hqConnectApi.ts';
 import { HQ_COPY, HQ_TOOL_COPY, resolveHqLang } from '../../src/hq/hqCopy.ts';
 
 const TOKEN = `hqa_${'Z'.repeat(43)}`;
@@ -43,4 +44,28 @@ test('[UPM-HQ-02] KR/EN copy keys match and English is the default', () => {
   assert.equal(resolveHqLang('fr-FR'), 'en');
   assert.equal(resolveHqLang('ko-KR'), 'ko');
   assert.equal(resolveHqLang('ko-KR', 'en'), 'en');
+  for (const key of ['opened', 'copyFailed', 'retry', 'refreshFailed', 'keyFailed'] as const) {
+    assert.ok(HQ_COPY.en[key] && HQ_COPY.ko[key], key);
+  }
+});
+
+test('[UPM-HQ-02] runSnippetAction reports copied only on clipboard success and opened for Cursor', async () => {
+  const byTool = Object.fromEntries(buildConnectSnippets(input).map((s) => [s.tool, s]));
+  const written: string[] = [];
+
+  assert.equal(await runSnippetAction(byTool['claude-code'], async (text) => { written.push(text); }), 'copied');
+  assert.deepEqual(written, [byTool['claude-code'].value]);
+
+  let cursorTouchedClipboard = false;
+  assert.equal(await runSnippetAction(byTool.cursor, async () => { cursorTouchedClipboard = true; }), 'opened');
+  assert.equal(cursorTouchedClipboard, false);
+
+  assert.equal(await runSnippetAction(byTool.antigravity, null), 'copy-failed');
+  assert.equal(
+    await runSnippetAction(byTool['claude-desktop'], async () => {
+      throw new Error('NotAllowedError');
+    }),
+    'copy-failed'
+  );
+  assert.equal(await runSnippetAction(byTool.chatgpt, async () => {}), 'ignored');
 });

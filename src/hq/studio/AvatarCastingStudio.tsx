@@ -3,18 +3,22 @@
  * Seats 1–3 avatars at the executive-suite desks at once, pre-selecting any
  * existing agents or executives so the user sees their current trio right away.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AvatarCastingStage } from './AvatarCastingStage.tsx';
+import { CastingCommitError } from './avatarCastingApi.ts';
 import {
   CASTING_TOOL_OPTIONS,
   CREW_CATALOG_ITEMS,
   EXEC_DEFAULT_ITEMS,
   MAX_OFFICE_DESK_SLOTS,
   addNextCastingSlot,
+  canAddCastingSlot,
   describeCastingCommitError,
   effectiveSpriteKeyForSlot,
   hasUncommittedCastingChanges,
   mergeCommittedCastingSlots,
+  mergePartialCastingSlots,
+  nextTrappedFocusIndex,
   removeDraftCastingSlot,
   resolveCastingPortraitUrl,
   seatLabelFor,
@@ -25,6 +29,21 @@ import {
   type CrewStyleCategory,
 } from './avatarCastingModel.ts';
 import './avatarCastingStudio.css';
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => el.getAttribute('aria-hidden') !== 'true' && !el.closest('[hidden]')
+  );
+}
 
 export interface AvatarCastingStudioProps {
   readonly mode: 'mooncrew' | 'executive';
@@ -72,8 +91,67 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
 
   const safeIndex = Math.min(activeIndex, Math.max(0, slots.length - 1));
   const activeSlot = slots[safeIndex] ?? slots[0];
-  const canAddSlots = mode === 'mooncrew' && slots.length < MAX_OFFICE_DESK_SLOTS;
+  const canAddSlots = canAddCastingSlot(mode, step, slots.length, MAX_OFFICE_DESK_SLOTS);
   const hasUnsavedChanges = hasUncommittedCastingChanges(slots);
+
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return undefined;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusFirst = () => {
+      const target = getFocusableElements(dialog)[0] ?? dialog;
+      target.focus();
+    };
+    if (!dialog.contains(document.activeElement)) {
+      focusFirst();
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const focusables = getFocusableElements(dialog);
+      if (focusables.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const active = document.activeElement;
+      const currentIndex = active instanceof HTMLElement ? focusables.indexOf(active) : -1;
+      const shouldWrap =
+        currentIndex === -1 ||
+        (event.shiftKey ? currentIndex === 0 : currentIndex === focusables.length - 1);
+      if (shouldWrap) {
+        event.preventDefault();
+        const nextIdx = nextTrappedFocusIndex(currentIndex, focusables.length, event.shiftKey);
+        if (nextIdx >= 0) focusables[nextIdx].focus();
+      }
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target instanceof Node && !dialog.contains(event.target)) {
+        focusFirst();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('focusin', onFocusIn);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('focusin', onFocusIn);
+      if (opener && opener.isConnected) {
+        opener.focus();
+      }
+    };
+  }, []);
 
   const filteredCrew = useMemo(
     () => (category === 'all' ? CREW_CATALOG_ITEMS : CREW_CATALOG_ITEMS.filter((c) => c.category === category)),
@@ -89,6 +167,7 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
   }, [slots, safeIndex]);
 
   const handleAddSlot = () => {
+    if (!canAddCastingSlot(mode, step, slots.length, MAX_OFFICE_DESK_SLOTS)) return;
     const next = addNextCastingSlot(slots, MAX_OFFICE_DESK_SLOTS);
     setSlots(next);
     setActiveIndex(next.length - 1);
@@ -116,6 +195,9 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
         onClose();
       }
     } catch (err) {
+      if (err instanceof CastingCommitError) {
+        setSlots((prev) => mergePartialCastingSlots(prev, err.created, err.updatedCharacterAgentIds));
+      }
       setNotice({
         text: describeCastingCommitError(err, lang),
         isError: true,
@@ -143,6 +225,8 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="acs-backdrop"
       role="dialog"
       aria-modal="true"

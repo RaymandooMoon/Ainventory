@@ -22,8 +22,14 @@ function normalizeMetaValue(value) {
   return String(JSON.stringify(value) ?? '').slice(0, 256);
 }
 
-export async function appendHqAudit(db, { workspaceId = null, actor, action, meta = {} }, now = new Date()) {
-  await ensureHqSchema(db);
+/**
+ * @param {any} db Database adapter or active transaction client.
+ * @param {{ workspaceId?: string | null, actor: string, action: string, meta?: Record<string, unknown> }} entry
+ * @param {Date} [now]
+ * @param {{ ensureSchema?: boolean }} [options]
+ */
+export async function appendHqAudit(db, { workspaceId = null, actor, action, meta = {} }, now = new Date(), { ensureSchema = true } = {}) {
+  if (ensureSchema) await ensureHqSchema(db);
   const metaJson = JSON.stringify(sanitizeAuditMeta(meta)).slice(0, MAX_META_BYTES);
   const id = `aud_${crypto.randomUUID()}`;
   await db
