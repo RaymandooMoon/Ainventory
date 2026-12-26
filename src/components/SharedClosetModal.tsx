@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -14,6 +14,8 @@ import {
   type ClosetInviteMode,
   type ClosetsOverview,
   type RealClosetSummary,
+  INVITE_URL_MISSING_CODE,
+  InviteOfflineError,
   buildInviteShareMessage,
   copyTextToClipboard,
   createClosetInvitationApi,
@@ -70,15 +72,34 @@ function SharedClosetModalContent({
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState(() => activeCloset.name || '');
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const inviteRequestInFlightRef = useRef(false);
 
   const isShared = activeCloset.closetType === 'shared';
   const isOwner = activeCloset.myRole === 'owner';
   const canLeave = isShared && !activeCloset.isDefaultPersonal;
   const inviterName = user?.displayName || user?.username || tx(lang, '나', 'Me');
 
+  const formatClosetError = (err: unknown, fallbackKo: string, fallbackEn: string) => {
+    if (err instanceof InviteOfflineError) {
+      if (err.code === INVITE_URL_MISSING_CODE) {
+        return tx(
+          lang,
+          '초대 링크를 만들지 못했어요. 다시 시도해 주세요.',
+          'Could not create invite link. Please try again.'
+        );
+      }
+      return tx(
+        lang,
+        '인터넷에 연결된 뒤에 다시 시도해 주세요.',
+        'Please try again when you are online.'
+      );
+    }
+    return localizeApiMessage((err as Error)?.message, lang) || tx(lang, fallbackKo, fallbackEn);
+  };
+
   const handleSendEmailInvite = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (busy) return;
+    if (busy || inviteRequestInFlightRef.current) return;
     setErrorMsg('');
     const cleanEmail = inviteeEmail.trim();
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
@@ -86,6 +107,7 @@ function SharedClosetModalContent({
       return;
     }
 
+    inviteRequestInFlightRef.current = true;
     setBusy(true);
     try {
       const res = await createClosetInvitationApi({
@@ -96,7 +118,19 @@ function SharedClosetModalContent({
         sharedClosetName: inviteMode === 'merge' ? sharedClosetName.trim() : undefined,
         lang,
       });
-      setGeneratedInviteUrl(res.inviteUrl);
+      const resRecord = res && typeof res === 'object' ? (res as unknown as Record<string, unknown>) : null;
+      const inviteUrl = typeof res?.inviteUrl === 'string' ? res.inviteUrl.trim() : '';
+      if (!resRecord || Boolean(resRecord.offlineQueued) || !inviteUrl) {
+        setErrorMsg(
+          tx(
+            lang,
+            '초대 링크를 만들지 못했어요. 다시 시도해 주세요.',
+            'Could not create invite link. Please try again.'
+          )
+        );
+        return;
+      }
+      setGeneratedInviteUrl(inviteUrl);
       setGeneratedMode(inviteMode);
       setGeneratedChannel('email');
       setInviteeEmail('');
@@ -113,10 +147,10 @@ function SharedClosetModalContent({
       );
     } catch (err) {
       setErrorMsg(
-        localizeApiMessage((err as Error)?.message, lang) ||
-          tx(lang, '초대 메일을 보내지 못했어요.', 'Could not send invitation email.')
+        formatClosetError(err, '초대 메일을 보내지 못했어요.', 'Could not send invitation email.')
       );
     } finally {
+      inviteRequestInFlightRef.current = false;
       setBusy(false);
     }
   };
@@ -125,6 +159,8 @@ function SharedClosetModalContent({
     if (generatedInviteUrl && generatedMode === inviteMode && generatedChannel === 'message') {
       return generatedInviteUrl;
     }
+    if (inviteRequestInFlightRef.current) return null;
+    inviteRequestInFlightRef.current = true;
     setBusy(true);
     setErrorMsg('');
     try {
@@ -135,23 +171,36 @@ function SharedClosetModalContent({
         sharedClosetName: inviteMode === 'merge' ? sharedClosetName.trim() : undefined,
         lang,
       });
-      setGeneratedInviteUrl(res.inviteUrl);
+      const resRecord = res && typeof res === 'object' ? (res as unknown as Record<string, unknown>) : null;
+      const inviteUrl = typeof res?.inviteUrl === 'string' ? res.inviteUrl.trim() : '';
+      if (!resRecord || Boolean(resRecord.offlineQueued) || !inviteUrl) {
+        setErrorMsg(
+          tx(
+            lang,
+            '초대 링크를 만들지 못했어요. 다시 시도해 주세요.',
+            'Could not create invite link. Please try again.'
+          )
+        );
+        return null;
+      }
+      setGeneratedInviteUrl(inviteUrl);
       setGeneratedMode(inviteMode);
       setGeneratedChannel('message');
       onOverviewUpdated(res);
-      return res.inviteUrl;
+      return inviteUrl;
     } catch (err) {
       setErrorMsg(
-        localizeApiMessage((err as Error)?.message, lang) ||
-          tx(lang, '초대 링크를 만들지 못했어요.', 'Could not create invite link.')
+        formatClosetError(err, '초대 링크를 만들지 못했어요.', 'Could not create invite link.')
       );
       return null;
     } finally {
+      inviteRequestInFlightRef.current = false;
       setBusy(false);
     }
   };
 
   const handleShareViaMessage = async () => {
+    if (inviteRequestInFlightRef.current) return;
     const url = await ensureMessageInviteUrl();
     if (!url) return;
     const outcome = await shareInviteViaMessage({
@@ -199,8 +248,7 @@ function SharedClosetModalContent({
       showToast?.(tx(lang, '대기 중인 초대를 취소했어요.', 'Pending invitation cancelled.'));
     } catch (err) {
       setErrorMsg(
-        localizeApiMessage((err as Error)?.message, lang) ||
-          tx(lang, '초대를 취소하지 못했어요.', 'Failed to cancel invitation.')
+        formatClosetError(err, '초대를 취소하지 못했어요.', 'Failed to cancel invitation.')
       );
     } finally {
       setBusy(false);
@@ -218,8 +266,7 @@ function SharedClosetModalContent({
       showToast?.(tx(lang, '옷장 이름을 바꿨어요.', 'Closet renamed.'));
     } catch (err) {
       setErrorMsg(
-        localizeApiMessage((err as Error)?.message, lang) ||
-          tx(lang, '옷장 이름을 바꾸지 못했어요.', 'Could not rename this closet.')
+        formatClosetError(err, '옷장 이름을 바꾸지 못했어요.', 'Could not rename this closet.')
       );
     } finally {
       setBusy(false);
@@ -245,8 +292,11 @@ function SharedClosetModalContent({
       onClose();
     } catch (err) {
       setErrorMsg(
-        localizeApiMessage((err as Error)?.message, lang) ||
-          tx(lang, '공유 옷장에서 나가지 못했어요.', 'Could not leave this shared closet.')
+        formatClosetError(
+          err,
+          '공유 옷장에서 나가지 못했어요.',
+          'Could not leave this shared closet.'
+        )
       );
     } finally {
       setBusy(false);
@@ -264,8 +314,7 @@ function SharedClosetModalContent({
       );
     } catch (err) {
       setErrorMsg(
-        localizeApiMessage((err as Error)?.message, lang) ||
-          tx(lang, '멤버를 내보내지 못했어요.', 'Could not remove this member.')
+        formatClosetError(err, '멤버를 내보내지 못했어요.', 'Could not remove this member.')
       );
     } finally {
       setBusy(false);

@@ -1,4 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { getCurrentDeviceMemberId } from '../../services/deviceOwner.ts';
 import { useModalA11y } from '../../hooks/useModalA11y.ts';
 import {
   Award,
@@ -26,6 +27,7 @@ import {
 
 interface AtelierMasterySheetProps {
   open: boolean;
+  userId?: number | string | null;
   progression: ProgressionSnapshot | null;
   lang?: 'ko' | 'en';
   onProgressionChange: (next: ProgressionSnapshot) => void;
@@ -104,6 +106,7 @@ function resolveNodeLockReason(
 
 export default function AtelierMasterySheet({
   open,
+  userId = null,
   progression,
   lang = 'ko',
   onProgressionChange,
@@ -115,6 +118,16 @@ export default function AtelierMasterySheet({
   const [confirmRespec, setConfirmRespec] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const dialogRef = useRef<HTMLDivElement>(null);
+  const activeRef = useRef(Boolean(open));
+  const sessionSeqRef = useRef(0);
+  useEffect(() => {
+    activeRef.current = Boolean(open);
+    sessionSeqRef.current += 1;
+    return () => {
+      activeRef.current = false;
+      sessionSeqRef.current += 1;
+    };
+  }, [open, userId]);
   useModalA11y({ open: Boolean(open), containerRef: dialogRef, onClose, closeDisabled: busy });
 
   const nodesByBranch = useMemo(() => {
@@ -145,12 +158,23 @@ export default function AtelierMasterySheet({
     ? progression.activeTitle.nameEn
     : progression.activeTitle.nameKo;
 
+  const beginActionGuard = () => {
+    const sessionSeq = sessionSeqRef.current;
+    const ownerId = getCurrentDeviceMemberId();
+    return () =>
+      activeRef.current &&
+      sessionSeqRef.current === sessionSeq &&
+      getCurrentDeviceMemberId() === ownerId;
+  };
+
   const handleAllocate = async (skillId: string) => {
     if (busy) return;
+    const isCurrent = beginActionGuard();
     setBusy(true);
     setStatusMessage('');
     try {
       const res = await allocateAtelierSkill(skillId);
+      if (!isCurrent()) return;
       if (res.ok && res.progression) {
         onProgressionChange(res.progression);
         setStatusMessage(
@@ -167,9 +191,10 @@ export default function AtelierMasterySheet({
         );
       }
     } catch {
+      if (!isCurrent()) return;
       setStatusMessage(isEn ? 'Network error. Try again.' : '잠시 후 다시 시도해 주세요.');
     } finally {
-      setBusy(false);
+      if (isCurrent()) setBusy(false);
     }
   };
 
@@ -179,10 +204,12 @@ export default function AtelierMasterySheet({
       setConfirmRespec(true);
       return;
     }
+    const isCurrent = beginActionGuard();
     setBusy(true);
     setStatusMessage('');
     try {
       const res = await respecAtelierSkills();
+      if (!isCurrent()) return;
       if (res.ok && res.progression) {
         onProgressionChange(res.progression);
         setConfirmRespec(false);
@@ -200,22 +227,38 @@ export default function AtelierMasterySheet({
         );
       }
     } catch {
+      if (!isCurrent()) return;
       setStatusMessage(isEn ? 'Network error. Try again.' : '잠시 후 다시 시도해 주세요.');
     } finally {
-      setBusy(false);
+      if (isCurrent()) setBusy(false);
     }
   };
 
   const handleTitleSelect = async (titleId: string) => {
     if (busy || titleId === progression.activeTitle.id) return;
+    const isCurrent = beginActionGuard();
     setBusy(true);
+    setStatusMessage('');
     try {
       const res = await updateAtelierTitle(titleId);
+      if (!isCurrent()) return;
       if (res.ok && res.progression) {
         onProgressionChange(res.progression);
+      } else {
+        setStatusMessage(
+          resolveSkillErrorMessage(
+            res.error,
+            isEn,
+            'Could not change title.',
+            '칭호를 변경하지 못했습니다.'
+          )
+        );
       }
+    } catch {
+      if (!isCurrent()) return;
+      setStatusMessage(isEn ? 'Network error. Try again.' : '잠시 후 다시 시도해 주세요.');
     } finally {
-      setBusy(false);
+      if (isCurrent()) setBusy(false);
     }
   };
 

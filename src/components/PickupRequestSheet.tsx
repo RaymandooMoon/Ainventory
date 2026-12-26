@@ -42,6 +42,7 @@ import {
 } from '../services/pickupRequestModel.ts';
 import { localizeApiMessage, localizeGarmentName, tx } from '../utils/i18n.ts';
 import { triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
+import { generateClientMutationId } from '../utils/offlineSync.ts';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
 import './PickupRequestSheet.css';
 
@@ -126,6 +127,7 @@ function PickupRequestSheetSession({
 
   const submission = useRef<AbortController | null>(null);
   const cancellation = useRef<AbortController | null>(null);
+  const pendingSubmitKey = useRef<{ fingerprint: string; key: string } | null>(null);
   useLayoutEffect(() => () => {
     submission.current?.abort();
     cancellation.current?.abort();
@@ -269,7 +271,7 @@ function PickupRequestSheetSession({
 
       const controller = new AbortController();
       submission.current = controller;
-      const created = await submitPickupRequestApi({
+      const payload = {
         garmentIds: form.garmentIds,
         service: form.service,
         preferredDate: form.preferredDate,
@@ -277,8 +279,16 @@ function PickupRequestSheetSession({
         addressLine: cleanAddress,
         phone: normalizedPhone,
         accessNote: cleanNote || null,
-      }, controller.signal);
+      };
+      const fingerprint = JSON.stringify(payload);
+      const idempotencyKey =
+        pendingSubmitKey.current?.fingerprint === fingerprint
+          ? pendingSubmitKey.current.key
+          : generateClientMutationId();
+      pendingSubmitKey.current = { fingerprint, key: idempotencyKey };
+      const created = await submitPickupRequestApi(payload, controller.signal, idempotencyKey);
       if (controller.signal.aborted) return;
+      pendingSubmitKey.current = null;
       setForm(createInitialPickupFormState({ initialGarmentId: initialSelectedId, preview: false, lang, now: sessionNow }));
       setTouchedContact({ addressLine: false, phone: false, accessNote: false });
       setStep(0);
