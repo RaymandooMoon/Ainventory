@@ -535,9 +535,10 @@ export function createOfficePlatformRouter(options = {}) {
       if (db && typeof db.prepare === 'function') {
         await ensureDbSchema();
         if (succeeded) {
-          await db
+          const result = await db
             .prepare(`UPDATE office_platform_approval_claims SET status = 'executed' WHERE approval_id = ?`)
             .run(approvalId);
+          if (Number(result?.changes) !== 1) throw new Error('APPROVAL_CLAIM_NOT_SAVED');
         } else {
           await db.prepare('DELETE FROM office_platform_approval_claims WHERE approval_id = ?').run(approvalId);
         }
@@ -865,7 +866,7 @@ export function createOfficePlatformRouter(options = {}) {
     return store;
   }
 
-  async function persistTenant(tenantId, store, changedCommand = null) {
+  async function persistTenant(tenantId, store, changedCommand = null, { decision = false } = {}) {
     const buildStateObj = (src) => ({
       events: (src.events || []).slice(0, 60),
       approvals: (src.approvals || []).slice(0, 40),
@@ -898,7 +899,8 @@ export function createOfficePlatformRouter(options = {}) {
                 store.audit = mergeUniqueByKey(store.audit, remote.audit, (a) => a?.id, 120);
                 store.ainTalkMessages = mergeAinTalkMessages(store.ainTalkMessages, remote.ainTalkMessages);
                 store.activityLog = mergeUniqueByKey(store.activityLog, remote.activityLog, (a) => a?.id, 80);
-              } catch {
+              } catch (err) {
+                if (decision) throw err;
                 // Keep local state if remote JSON is malformed
               }
             }
@@ -913,6 +915,7 @@ export function createOfficePlatformRouter(options = {}) {
               persisted = true;
             }
           } else {
+            if (decision) throw new Error('APPROVAL_TENANT_MISSING');
             const statePayload = JSON.stringify(buildStateObj(store));
             try {
               await db
@@ -926,6 +929,7 @@ export function createOfficePlatformRouter(options = {}) {
           }
         }
         if (!persisted) {
+          if (decision) throw new Error('APPROVAL_STATE_CONFLICT');
           const fallbackStamp = `${new Date().toISOString()}#${crypto.randomUUID().slice(0, 6)}`;
           await db
             .prepare('UPDATE office_platform_tenants SET state_json = ?, updated_at = ? WHERE tenant_id = ?')
@@ -939,6 +943,7 @@ export function createOfficePlatformRouter(options = {}) {
             .get(changedCommand.id);
           const payloadJson = JSON.stringify(buildCommandPayload(changedCommand));
           if (existingCmd) {
+            if (decision) throw new Error('APPROVAL_COMMAND_CONFLICT');
             await db
               .prepare(
                 'UPDATE office_platform_commands SET payload_json = ?, status = ?, acked_at = ?, ack_result = ? WHERE id = ?'
@@ -951,7 +956,7 @@ export function createOfficePlatformRouter(options = {}) {
                 changedCommand.id
               );
           } else {
-            await db
+            const inserted = await db
               .prepare(
                 `INSERT INTO office_platform_commands
                   (id, tenant_id, agent_id, kind, note, payload_json, status, created_at, acked_at, ack_result)
@@ -969,9 +974,11 @@ export function createOfficePlatformRouter(options = {}) {
                 changedCommand.ackedAtIso,
                 changedCommand.ackResult
               );
+            if (decision && Number(inserted?.changes) !== 1) throw new Error('APPROVAL_COMMAND_NOT_SAVED');
           }
         }
-      } catch {
+      } catch (err) {
+        if (decision) throw err;
         // non-fatal DB persistence warning
       }
       return;
@@ -982,7 +989,8 @@ export function createOfficePlatformRouter(options = {}) {
         fs.mkdirSync(dataDir, { recursive: true });
         const file = path.join(dataDir, `tenant-${tenantId}.json`);
         fs.writeFileSync(file, JSON.stringify(buildStateObj(store)));
-      } catch {
+      } catch (err) {
+        if (decision) throw err;
         // non-fatal disk persistence warning
       }
     }
@@ -1014,7 +1022,7 @@ export function createOfficePlatformRouter(options = {}) {
     return entry;
   }
 
-  function updateIntegration(store, patch) {
+  function updateIntegration(store, patch, notify = true) {
     if (!patch || !patch.id) return;
     const prev = store.integrations[patch.id] || {
       id: patch.id,
@@ -1033,7 +1041,7 @@ export function createOfficePlatformRouter(options = {}) {
       updatedAtIso: patch.updatedAtIso || new Date().toISOString(),
     };
     store.integrations[patch.id] = next;
-    broadcastSse(store, 'integration_update', next);
+    if (notify) broadcastSse(store, 'integration_update', next);
   }
 
   router.use(
@@ -1328,7 +1336,9 @@ export function createOfficePlatformRouter(options = {}) {
       waitingLabel: pendingCount > 0 ? `Pull 명령 ${pendingCount}건 대기` : null,
       summary: `연결은 확인 전 · Pull 명령 ${pendingCount}건 대기: ${note.slice(0, 48)}`,
       metric: `명령 큐 ${pendingCount}건`,
-    });
+    }, !approvalId);
+    // Decisions publish only after the approval, command and claim commit together.
+    if (approvalId) return cmd;
     broadcastSse(store, 'command_update', cmd);
     await persistTenant(tenantId, store, cmd);
     return cmd;
@@ -1724,7 +1734,10 @@ export function createOfficePlatformRouter(options = {}) {
     if (!tenantId) return;
     if (!(await authorizeWrite(req, res, tenantId))) return;
     const store = await getTenantStore(tenantId, { fresh: true });
-    const body = req.body || {};
+    return submitCommand(req, res, tenantId, store, req.body || {});
+  });
+
+  async function submitCommand(req, res, tenantId, store, body, execution = null) {
     const kind = String(body.kind || 'message').toLowerCase();
     const agentId = sanitizeText(body.agentId || 'exec-ceo', 64);
     const note = sanitizeText(body.note || body.message || '', 240);
@@ -1735,30 +1748,43 @@ export function createOfficePlatformRouter(options = {}) {
 
     if (kind === 'approve' || kind === 'reject') {
       const approvalId = sanitizeText(body.approvalId || '', 64);
-      const item = store.approvals.find((a) => a.id === approvalId);
-      if (!item) {
+      const pending = store.approvals.find((a) => a.id === approvalId);
+      if (!pending) {
         res.status(404).json({ ok: false, error: 'Approval item not found' });
         return;
       }
       // 한 결재는 한 번만 결정합니다. 두 번 누르거나 두 기기에서 동시에 눌러도 명령은 하나만 쌓입니다.
-      if (item.status !== 'pending') {
-        res.status(409).json({ ok: false, error: 'APPROVAL_ALREADY_DECIDED', approval: item });
+      const refuse = (error) =>
+        res.status(409).json(
+          execution
+            ? { ok: false, code: 'EXECUTION_IN_PROGRESS', error: '동일 결재 항목이 이미 실행 중이거나 실행 완료되었습니다.', approval: pending }
+            : { ok: false, error, approval: pending }
+        );
+      if (pending.status !== 'pending') {
+        refuse('APPROVAL_ALREADY_DECIDED');
         return;
       }
       if (!(await acquireApprovalExecutionClaim(tenantId, approvalId, 'deciding'))) {
-        res.status(409).json({ ok: false, error: 'APPROVAL_IN_PROGRESS', approval: item });
+        refuse('APPROVAL_IN_PROGRESS');
         return;
       }
-      const before = { status: item.status, decidedAtIso: item.decidedAtIso, decisionNote: item.decisionNote };
-      let decided = false;
+      // Keep the uncommitted decision out of polling, SSE and unrelated tenant saves.
+      const item = {
+        ...pending,
+        status: kind === 'approve' ? 'approved' : 'rejected',
+        decidedAtIso: new Date().toISOString(),
+        decisionNote: note || execution?.summary || (kind === 'approve' ? '의장님 승인 완료' : '의장님 반려'),
+        ...(execution ? { executionStatus: 'executed', executionResult: execution } : {}),
+      };
+      const draft = {
+        ...store,
+        approvals: store.approvals.map((a) => a === pending ? item : a),
+        commands: [...store.commands],
+        integrations: { ...store.integrations },
+        audit: [...store.audit],
+      };
       try {
-        item.status = kind === 'approve' ? 'approved' : 'rejected';
-        item.decidedAtIso = new Date().toISOString();
-        item.decisionNote = note || (kind === 'approve' ? '의장님 승인 완료' : '의장님 반려');
-        updatedApproval = item;
-        if (!callbackTarget && item.callbackUrl) callbackTarget = item.callbackUrl;
-
-        queuedCommand = await queueCommand(tenantId, store, {
+        queuedCommand = await queueCommand(tenantId, draft, {
           agentId: item.agentId,
           kind,
           note: `${item.title} — ${item.decisionNote}`,
@@ -1766,24 +1792,42 @@ export function createOfficePlatformRouter(options = {}) {
           externalUrl: item.externalUrl ?? null,
         });
 
-        broadcastSse(store, 'approval_update', item);
-        broadcastSse(store, 'office_event', {
-          id: `evt_${crypto.randomUUID().slice(0, 10)}`,
-          tenantId,
-          agentId: item.agentId,
-          action: kind === 'approve' ? 'WORKING' : 'COMPLETE',
-          sourceApp: 'human-command',
-          title: kind === 'approve' ? `승인 확인! "${item.title}" 즉시 실행합니다.` : `"${item.title}" 반려 확인했습니다.`,
-          externalUrl: item.externalUrl ?? null,
-          deskProps: { documents: false },
-          createdAtIso: item.decidedAtIso,
+        appendAudit(draft, 'human-owner', `APPROVAL_${item.status.toUpperCase()}`, `${item.title} (${item.id})`);
+        const save = async () => {
+          await persistTenant(tenantId, draft, queuedCommand, { decision: true });
+          await finalizeApprovalExecutionClaim(approvalId, true);
+        };
+        if (typeof db?.transaction === 'function') await db.transaction(save);
+        else await save();
+      } catch {
+        // If even the release fails, the 'deciding' claim can be retaken after STALE_DECISION_CLAIM_MS.
+        await finalizeApprovalExecutionClaim(approvalId, false).catch(() => {});
+        res.status(503).json({
+          ok: false,
+          code: 'APPROVAL_SAVE_FAILED',
+          error: '결재를 저장하지 못했어요. 잠시 뒤 다시 시도해 주세요.',
+          errorEn: 'Could not save the decision. Please try again later.',
         });
-        appendAudit(store, 'human-owner', `APPROVAL_${item.status.toUpperCase()}`, `${item.title} (${item.id})`);
-        decided = true;
-      } finally {
-        if (!decided) Object.assign(item, before);
-        await finalizeApprovalExecutionClaim(approvalId, decided).catch(() => {});
+        return;
       }
+
+      Object.assign(store, draft);
+      updatedApproval = item;
+      if (!callbackTarget && item.callbackUrl) callbackTarget = item.callbackUrl;
+      broadcastSse(store, 'integration_update', store.integrations.antigravity);
+      broadcastSse(store, 'command_update', queuedCommand);
+      broadcastSse(store, 'approval_update', item);
+      broadcastSse(store, 'office_event', {
+        id: `evt_${crypto.randomUUID().slice(0, 10)}`,
+        tenantId,
+        agentId: item.agentId,
+        action: kind === 'approve' ? 'WORKING' : 'COMPLETE',
+        sourceApp: 'human-command',
+        title: kind === 'approve' ? `승인 확인! "${item.title}" 즉시 실행합니다.` : `"${item.title}" 반려 확인했습니다.`,
+        externalUrl: item.externalUrl ?? null,
+        deskProps: { documents: false },
+        createdAtIso: item.decidedAtIso,
+      });
     } else {
       const parsedSlash = parseServerSlashDirective(note, agentId);
       const effectiveAgentId = parsedSlash.primaryAgentId || agentId;
@@ -1941,16 +1985,17 @@ export function createOfficePlatformRouter(options = {}) {
       }
     }
 
-    await persistTenant(tenantId, store, queuedCommand);
+    if (!updatedApproval) await persistTenant(tenantId, store, queuedCommand);
     res.json({
       ok: true,
       approval: updatedApproval,
+      ...(execution ? { execution } : {}),
       command: queuedCommand,
       commandKind: req._slashMeta?.commandKind || kind,
       decomposedPlan: req._slashMeta?.decomposedPlan || null,
       outboundDispatch,
     });
-  });
+  }
 
   // 5a. 2-Step Confirmed Real Production Action Executor (GitHub PR Merge / Actions Dispatch / CBT Triage)
   router.post('/tenants/:tenantId/approvals/:approvalId/execute', async (req, res) => {
@@ -2014,6 +2059,15 @@ export function createOfficePlatformRouter(options = {}) {
       await persistTenant(tenantId, store);
       res.status(409).json({ ok: false, code: binding.code, error: binding.error, approval: item });
       return;
+    }
+
+    if (binding.actionType === 'standard') {
+      // Preserve the inbox execution response, but deliver through the same decision queue as /commands.
+      const plainApproval = { tenantId, approval: item, actionType: binding.actionType };
+      const execution = await executeApprovedAction(plainApproval);
+      return submitCommand(req, res, tenantId, store, {
+        kind: 'approve', approvalId, agentId: item.agentId, note: body.note,
+      }, execution);
     }
 
     // Atomic cross-instance claim before async external execution to prevent concurrent double-execution
