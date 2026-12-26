@@ -54,6 +54,7 @@ import {
   getStoredToken,
   hasUserPermission,
   isDemoVtonAccount,
+  isEffectivelyOffline,
   isLiveAppEmbedSession,
   isSiteDemoUser,
   loadInstantSampleGarmentsFallback,
@@ -104,7 +105,11 @@ import {
   subscribeThemeChange,
   triggerHaptic,
 } from './utils/nativeBridge.ts';
-import { subscribeOfflineSync } from './utils/offlineSync.ts';
+import { purgeClosetOfflineCache, subscribeOfflineSync } from './utils/offlineSync.ts';
+import {
+  clearStoredRealClosetKey,
+  isClosetAccessLost,
+} from './utils/closetAccessLoss.ts';
 import {
   clearPendingLogoFlight,
   resolveInitialTabFromPath,
@@ -432,6 +437,11 @@ export default function App() {
   const [activeRealClosetKey, setActiveRealClosetKey] = useState('');
   const [wardrobeMode, setWardrobeMode] = useState('real'); // 'real' | 'wishlist'
   const [sharedClosetModalOpen, setSharedClosetModalOpen] = useState(false);
+  const activeRealClosetKeyRef = useRef(activeRealClosetKey);
+  const closetsOverviewRef = useRef(closetsOverview);
+  const accessLossHandledClosetRef = useRef('');
+  const lastRecoveryTargetClosetRef = useRef('');
+  const lastVisibilityOverviewAtRef = useRef(0);
 
   const [garments, setGarments] = useState(() => getPrefetchedSampleGarments() || []);
   const [wishlistGarments, setWishlistGarments] = useState([]);
@@ -1197,6 +1207,156 @@ export default function App() {
     closetsOverview.wishlistCloset?.closetKey || user?.wishlistClosetKey || null;
 
   useEffect(() => {
+    activeRealClosetKeyRef.current = activeRealClosetKey;
+  }, [activeRealClosetKey]);
+
+  useEffect(() => {
+    closetsOverviewRef.current = closetsOverview;
+  }, [closetsOverview]);
+
+  useEffect(() => {
+    accessLossHandledClosetRef.current = '';
+    lastRecoveryTargetClosetRef.current = '';
+    lastVisibilityOverviewAtRef.current = 0;
+  }, [user?.id]);
+
+  const handleSharedClosetAccessLost = useCallback(
+    /** @param {string} rawLostClosetKey */
+    (rawLostClosetKey) => {
+      const lostClosetKey = String(rawLostClosetKey || '').trim();
+      if (!lostClosetKey || lostClosetKey === 'sample' || !isAuthenticatedMember) return false;
+      const currentUser = activeUserRef.current;
+      const defaultClosetKey = String(currentUser?.defaultCloset || '').trim();
+      const personalClosetKey =
+        closetsOverviewRef.current.realClosets.find(
+          (c) => c.isDefaultPersonal && c.closetKey && c.closetKey !== lostClosetKey
+        )?.closetKey || '';
+      const fallbackClosetKey =
+        defaultClosetKey && defaultClosetKey !== lostClosetKey
+          ? defaultClosetKey
+          : personalClosetKey;
+
+      // 기본 옷장 자체나 방금 돌아간 옷장이 실패하면 무한 재시도를 막습니다.
+      if (
+        !fallbackClosetKey ||
+        fallbackClosetKey === lostClosetKey ||
+        lostClosetKey === defaultClosetKey ||
+        lostClosetKey === lastRecoveryTargetClosetRef.current
+      ) {
+        return false;
+      }
+      if (accessLossHandledClosetRef.current === lostClosetKey) {
+        return false;
+      }
+      accessLossHandledClosetRef.current = lostClosetKey;
+      lastRecoveryTargetClosetRef.current = fallbackClosetKey;
+
+      garmentsMutationSeqRef.current += 1;
+      setGarments([]);
+      setGarmentsLoading(true);
+      setPreEquippedGarment((prev) =>
+        prev && String(prev.closet_owner || '') === lostClosetKey ? null : prev
+      );
+      setStudioSessionKey((k) => k + 1);
+      setSelectedItemId(null);
+      if (
+        !isEmbedMode &&
+        typeof window !== 'undefined' &&
+        stripAppBasePath(window.location.pathname, appBasePath).startsWith('/item/')
+      ) {
+        window.history.replaceState({}, '', toAppPath('/closet', appBasePath));
+      }
+      setSharedClosetModalOpen(false);
+      setFirstGuideAddModalOpen(false);
+      setWardrobeMode('real');
+      setClosetsOverview((prev) => ({
+        ...prev,
+        realClosets: prev.realClosets.filter((c) => c.closetKey !== lostClosetKey),
+      }));
+
+      clearStoredRealClosetKey(currentUser?.id, lostClosetKey);
+      activeRealClosetKeyRef.current = fallbackClosetKey;
+      setActiveRealClosetKey(fallbackClosetKey);
+      void purgeClosetOfflineCache(lostClosetKey);
+      setRefreshKey((k) => k + 1);
+
+      showToast(
+        tx(
+          langRef.current,
+          '이 공유 옷장을 더 볼 수 없어요. 내 옷장으로 돌아왔어요.',
+          'You can no longer see this shared closet. Back to your own closet.'
+        )
+      );
+      return true;
+    },
+    [appBasePath, isAuthenticatedMember, isEmbedMode, showToast]
+  );
+
+  // 앱이 다시 전면으로 올라올 때 60초 간격으로 옷장 목록을 확인해 권한 해제를 반영합니다.
+  useEffect(() => {
+    if (!authReady || !isAuthenticatedMember || typeof document === 'undefined') {
+      return undefined;
+    }
+    let cancelled = false;
+    const expectedUserId = user?.id;
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (isEffectivelyOffline()) return;
+      const now = Date.now();
+      if (now - lastVisibilityOverviewAtRef.current < 60_000) return;
+      lastVisibilityOverviewAtRef.current = now;
+
+      apiFetch('/closets')
+        .then(
+          /** @param {{ realClosets?: any[], wishlistCloset?: any, _fromOfflineCache?: boolean }} res */
+          (res) => {
+            if (cancelled || activeUserRef.current?.id !== expectedUserId) return;
+            if (isEffectivelyOffline()) return;
+            // 오프라인 대체 응답이나 빈 목록으로는 캐시를 지우지 않습니다.
+            if (
+              !res ||
+              res._fromOfflineCache ||
+              !Array.isArray(res.realClosets) ||
+              res.realClosets.length === 0
+            ) {
+              return;
+            }
+            const nextOverview = {
+              realClosets: res.realClosets,
+              wishlistCloset: res.wishlistCloset || closetsOverviewRef.current.wishlistCloset,
+            };
+            const currentActiveKey = activeRealClosetKeyRef.current;
+            const currentDefaultKey = String(activeUserRef.current?.defaultCloset || '').trim();
+            const prevMeta = closetsOverviewRef.current.realClosets.find(
+              (c) => c.closetKey === currentActiveKey
+            );
+            const stillMember = res.realClosets.some((c) => c.closetKey === currentActiveKey);
+            const isActiveShared = Boolean(
+              currentActiveKey &&
+                currentActiveKey !== 'sample' &&
+                currentActiveKey !== currentDefaultKey &&
+                !prevMeta?.isDefaultPersonal &&
+                (!prevMeta || prevMeta.closetType === 'shared')
+            );
+            if (isActiveShared && !stillMember) {
+              handleSharedClosetAccessLost(currentActiveKey);
+              return;
+            }
+            setClosetsOverview(nextOverview);
+          }
+        )
+        .catch(() => {
+          // 네트워크 오류나 5xx, 401에서는 기존 오프라인 옷장과 캐시를 유지합니다.
+        });
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [authReady, isAuthenticatedMember, user?.id, handleSharedClosetAccessLost]);
+
+  useEffect(() => {
     if (!isAuthenticatedMember || !activeCloset || activeCloset === 'sample') return undefined;
     const cleanCloset = String(activeCloset).trim();
     const showPendingLaundryNotice = () => {
@@ -1302,6 +1462,11 @@ export default function App() {
       .catch((err) => {
         if (!cancelled && garmentsMutationSeqRef.current === seqAtStart) {
           settled = true;
+          if (!isEffectivelyOffline() && isClosetAccessLost(err)) {
+            if (handleSharedClosetAccessLost(activeCloset)) {
+              return;
+            }
+          }
           const activeLang = langRef.current;
           showToast(
             localizeApiMessage(err?.message, activeLang) ||
@@ -1328,6 +1493,7 @@ export default function App() {
   }, [
     activeCloset,
     authReady,
+    handleSharedClosetAccessLost,
     isAuthenticatedMember,
     loginPortal,
     pendingInviteToken,
@@ -1364,6 +1530,11 @@ export default function App() {
       return undefined;
     }
     if (!shouldFetchOutfits) {
+      setDemoOutfitsState((prev) =>
+        prev.closetOwner && prev.closetOwner !== activeCloset
+          ? { closetOwner: '', list: [], loading: false, failed: false }
+          : prev
+      );
       return undefined;
     }
     let cancelled = false;
@@ -2893,6 +3064,9 @@ export default function App() {
   const handleSelectRealCloset = useCallback(
     (nextKey) => {
       if (!nextKey) return;
+      accessLossHandledClosetRef.current = '';
+      lastRecoveryTargetClosetRef.current = '';
+      activeRealClosetKeyRef.current = nextKey;
       setActiveRealClosetKey(nextKey);
       saveStoredRealClosetKey(user?.id, nextKey);
       setWardrobeMode('real');
@@ -2909,6 +3083,9 @@ export default function App() {
         });
       }
       if (switchToClosetKey) {
+        accessLossHandledClosetRef.current = '';
+        lastRecoveryTargetClosetRef.current = '';
+        activeRealClosetKeyRef.current = switchToClosetKey;
         setActiveRealClosetKey(switchToClosetKey);
         saveStoredRealClosetKey(user?.id, switchToClosetKey);
         setWardrobeMode('real');
@@ -2930,6 +3107,9 @@ export default function App() {
       }
       const nextKey = res?.closet?.closetKey;
       if (nextKey) {
+        accessLossHandledClosetRef.current = '';
+        lastRecoveryTargetClosetRef.current = '';
+        activeRealClosetKeyRef.current = nextKey;
         setActiveRealClosetKey(nextKey);
         saveStoredRealClosetKey(user?.id, nextKey);
       }

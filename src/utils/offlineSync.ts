@@ -28,6 +28,7 @@ import {
   matchesExpectedDeviceOwner,
   readStoredDeviceOwnerId,
 } from '../services/deviceOwner.ts';
+import { isCacheKeyForCloset } from './closetAccessLoss.ts';
 import { emitStatusCapsule } from './nativeBridge.ts';
 
 const DB_NAME = 'ainventory_offline_v1';
@@ -515,6 +516,50 @@ export async function clearUserSessionOfflineCache(specificScope?: string): Prom
     tx.onerror = () => finish();
     tx.onabort = () => finish();
   }, undefined);
+}
+
+/**
+ * Deletes cached GET responses for one closet key inside the current user scope.
+ * Never touches other closets, demo entries, dead-letter records, or mutation_queue.
+ */
+export async function purgeClosetOfflineCache(closetKey: string): Promise<number> {
+  const cleanKey = String(closetKey || '').trim();
+  if (!cleanKey || cleanKey === 'all') return 0;
+  const activeScope = getOfflineUserScope();
+  const matchesCurrentScope = (rowScope: string | undefined): boolean =>
+    (rowScope || 'default') === activeScope;
+
+  const idb = await openOfflineDb();
+  if (!idb) {
+    let removed = 0;
+    for (const [k, row] of memoryCacheStore.entries()) {
+      if (!matchesCurrentScope(row.userScope)) continue;
+      if (!isCacheKeyForCloset(k, cleanKey)) continue;
+      memoryCacheStore.delete(k);
+      removed += 1;
+    }
+    return removed;
+  }
+
+  return withIdbTimeout<number>((finish) => {
+    let removed = 0;
+    const tx = idb.transaction(STORE_CACHE, 'readwrite');
+    const store = tx.objectStore(STORE_CACHE);
+    const req = store.getAll();
+    req.onsuccess = () => {
+      const rows = (Array.isArray(req.result) ? req.result : []) as CacheRow[];
+      for (const row of rows) {
+        const k = String(row.key || '');
+        if (!matchesCurrentScope(row.userScope)) continue;
+        if (!isCacheKeyForCloset(k, cleanKey)) continue;
+        store.delete(k);
+        removed += 1;
+      }
+    };
+    tx.oncomplete = () => finish(removed);
+    tx.onerror = () => finish(0);
+    tx.onabort = () => finish(0);
+  }, 0);
 }
 
 function matchesTargetClosetQuery(cacheKey: string, targetCloset?: string): boolean {

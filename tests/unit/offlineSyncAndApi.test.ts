@@ -925,4 +925,123 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
       assert.equal(await getQueuedMutationCount(), 0);
     }
   });
+
+  it('fails closed without queuing for /closets writes, skips cache for invitation previews, and keeps /closets overview cached', async () => {
+    const unavailableMsg = '지금은 연결할 수 없어요. 잠시 후 다시 시도해 주세요.';
+    const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const closetWrites: Array<{ path: string; method: string; body?: string }> = [
+      { path: '/closets', method: 'POST', body: JSON.stringify({ name: 'Shared' }) },
+      { path: '/closets/shared_1', method: 'PATCH', body: JSON.stringify({ name: 'Renamed' }) },
+      { path: '/closets/shared_1/leave', method: 'POST', body: JSON.stringify({ reclaimOwnedItems: true }) },
+      { path: '/closets/shared_1/members/2', method: 'DELETE' },
+      { path: '/closets/invitations', method: 'POST', body: JSON.stringify({ closetKey: 'shared_1' }) },
+      { path: '/closets/invitations/tok_123/accept', method: 'POST', body: JSON.stringify({}) },
+      { path: '/closets/invitations/9', method: 'DELETE' },
+    ];
+
+    try {
+      // 1. Offline: /closets writes throw without calling fetch or queuing
+      Object.defineProperty(globalThis, 'navigator', {
+        value: { onLine: false },
+        configurable: true,
+        writable: true,
+      });
+      let fetchCalls = 0;
+      globalThis.fetch = (async () => {
+        fetchCalls += 1;
+        throw new Error('fetch must not run while offline');
+      }) as typeof fetch;
+
+      for (const req of closetWrites) {
+        await assert.rejects(
+          () => apiFetch(req.path, { method: req.method, body: req.body }),
+          (err: unknown) => {
+            assert.ok(err instanceof ApiError);
+            assert.equal(err.message, unavailableMsg);
+            assert.equal(err.status, 0);
+            assert.equal(err.isBackendUnavailable, true);
+            return true;
+          }
+        );
+      }
+      assert.equal(fetchCalls, 0);
+      assert.equal(await getQueuedMutationCount(), 0);
+
+      // 2. Offline GET invitation preview must not serve cached preview
+      await writeCachedResponse('/closets/invitations/tok_123', {
+        invitation: { closetName: 'Stale Cached Closet' },
+      });
+      const offlinePreview = await apiFetch<Record<string, unknown>>(
+        '/closets/invitations/tok_123'
+      );
+      assert.equal(offlinePreview.invitation, undefined);
+
+      // 3. Offline GET /closets overview still reads from offline cache
+      const overview = { realClosets: [{ closetKey: 'personal_1', name: 'My Closet' }] };
+      await writeCachedResponse('/closets', overview);
+      const cachedOverview = await apiFetch<Record<string, unknown>>('/closets');
+      assert.deepEqual(cachedOverview.realClosets, overview.realClosets);
+      assert.equal(cachedOverview._fromOfflineCache, true);
+
+      // 4. Unreachable server: POST accept throws and leaves queue empty; GET preview is not cached
+      if (origNavDesc) {
+        Object.defineProperty(globalThis, 'navigator', origNavDesc);
+      } else {
+        delete (globalThis as { navigator?: Navigator }).navigator;
+      }
+      globalThis.fetch = (async () => {
+        throw new TypeError('Failed to fetch');
+      }) as typeof fetch;
+
+      await assert.rejects(
+        () => apiFetch('/closets/invitations/tok_123/accept', { method: 'POST', body: '{}' }),
+        (err: unknown) => {
+          assert.ok(err instanceof ApiError);
+          assert.equal(err.message, unavailableMsg);
+          assert.equal(err.status, 0);
+          assert.equal(err.isBackendUnavailable, true);
+          return true;
+        }
+      );
+      assert.equal(await getQueuedMutationCount(), 0);
+
+      const unreachablePreview = await apiFetch<Record<string, unknown>>(
+        '/closets/invitations/tok_unreachable'
+      );
+      assert.equal(unreachablePreview.invitation, undefined);
+      assert.equal(await readCachedResponse('/closets/invitations/tok_unreachable'), null);
+
+      // 5. Server returns 200 for GET invitation preview: never cached; GET /closets is cached
+      const freshOverview = { realClosets: [{ closetKey: 'personal_1', name: 'Fresh Closet' }] };
+      globalThis.fetch = (async (url: string | URL | Request) => {
+        if (String(url).includes('/closets/invitations/tok_fresh')) {
+          return Response.json({ invitation: { closetName: 'Fresh Invite' } });
+        }
+        return Response.json(freshOverview);
+      }) as typeof fetch;
+
+      const freshPreview = await apiFetch<Record<string, unknown>>(
+        '/closets/invitations/tok_fresh'
+      );
+      assert.deepEqual(freshPreview, { invitation: { closetName: 'Fresh Invite' } });
+      assert.equal(await readCachedResponse('/closets/invitations/tok_fresh'), null);
+
+      await apiFetch('/closets');
+      assert.deepEqual(await readCachedResponse('/closets'), freshOverview);
+
+      // 6. Server unreachable for other writes still queues normally
+      globalThis.fetch = (async () => {
+        throw new TypeError('Failed to fetch');
+      }) as typeof fetch;
+
+      await apiFetch('/garments/1', { method: 'PATCH', body: JSON.stringify({ memo: 'offline' }) });
+      assert.equal(await getQueuedMutationCount(), 1);
+    } finally {
+      if (origNavDesc) {
+        Object.defineProperty(globalThis, 'navigator', origNavDesc);
+      } else {
+        delete (globalThis as { navigator?: Navigator }).navigator;
+      }
+    }
+  });
 });

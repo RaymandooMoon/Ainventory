@@ -712,6 +712,12 @@ export async function apiFetch<T = Record<string, unknown>>(
     authContext: requestAuthContext,
     allowSameMemberRefresh: true,
   };
+  const requestPathname = normalizeRequestPathname(path);
+  const isClosetsWrite =
+    method !== 'GET' &&
+    (requestPathname === '/closets' || requestPathname.startsWith('/closets/'));
+  const isClosetInvitationPreviewGet =
+    method === 'GET' && requestPathname.startsWith('/closets/invitations/');
   if (isOnlineOnlyCalendarRequest(path, method, options.body)) {
     if (isEffectivelyOffline()) {
       throw new ApiError(ONLINE_ONLY_CALENDAR_OFFLINE_MESSAGE, {
@@ -838,7 +844,8 @@ export async function apiFetch<T = Record<string, unknown>>(
     method !== 'GET' &&
     !isAuthEndpoint &&
     !isProfileConfigEndpoint &&
-    !isStatelessCompute
+    !isStatelessCompute &&
+    !isClosetsWrite
   ) {
     if (path.startsWith('/garments')) {
       const existingDemo = await readCachedResponse<Record<string, unknown>>(
@@ -893,7 +900,11 @@ export async function apiFetch<T = Record<string, unknown>>(
       path.startsWith('/weather/recommendations?') ||
       path === '/weather-styling' ||
       path.startsWith('/weather-styling?');
-    const skipStaleIdbCache = isAuthEndpoint || isLiveStatusEndpoint || isLiveWeatherEndpoint;
+    const skipStaleIdbCache =
+      isAuthEndpoint ||
+      isLiveStatusEndpoint ||
+      isLiveWeatherEndpoint ||
+      isClosetInvitationPreviewGet;
     const cacheKey = sampleDemo ? `demo:${path}` : path;
     const isSampleGarmentsRequest = path === '/garments?closet=sample';
     if (sampleDemo && isSampleDemoMutated() && !isProfileConfigEndpoint && !skipStaleIdbCache) {
@@ -1087,7 +1098,7 @@ export async function apiFetch<T = Record<string, unknown>>(
 
   // Stateless compute endpoints (/garments/analyze, /shopping/analyze, /shopping-check)
   // never enqueue into mutation_queue; fall back to local vision/similarity compute when offline
-  if (isStatelessCompute) {
+  if (isClosetsWrite || isStatelessCompute) {
     if (path === '/vton/qc-failure-log') {
       if (isBrowserOffline) {
         return coerceApiPayload<T>({ ok: false, logged: false });
@@ -1101,7 +1112,7 @@ export async function apiFetch<T = Record<string, unknown>>(
         throw err;
       }
     }
-    if (SERVER_ONLY_LOOKUP_PATHS.has(path)) {
+    if (SERVER_ONLY_LOOKUP_PATHS.has(path) || isClosetsWrite) {
       if (isBrowserOffline) {
         throw new ApiError(SERVER_ONLY_LOOKUP_UNAVAILABLE_MESSAGE, {
           status: 0,
