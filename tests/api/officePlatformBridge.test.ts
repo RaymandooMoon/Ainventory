@@ -446,7 +446,10 @@ test('[UPM-OPS-06] OfficePlatformBridge: DB persistence across restarts + 6-Syst
     }
 
     // 5. Run Live Infrastructure Probe & verify GET /integrations endpoint
-    const probeRes = await fetch(`${url1}/tenants/invtry-hq/telemetry/live-probe`, { method: 'POST' });
+    const probeRes = await fetch(`${url1}/tenants/invtry-hq/telemetry/live-probe`, {
+      method: 'POST',
+      headers: { 'x-office-api-key': apiKey },
+    });
     assert.equal(probeRes.status, 200);
     const probeJson = (await probeRes.json()) as {
       integrations: Record<

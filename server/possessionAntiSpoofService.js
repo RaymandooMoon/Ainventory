@@ -14,7 +14,11 @@
  */
 
 import { AI_CONSENT_REQUIRED_CODE, hasLiveAiProcessingConsent } from './aiProcessingConsent.js';
-import { computeBufferSha256, decodeImageDataUrl } from './possessionProofService.js';
+import {
+  CAPTURE_CHECK_UNAVAILABLE_CODE,
+  computeBufferSha256,
+  decodeImageDataUrl,
+} from './possessionProofService.js';
 import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 
 const ANTI_SPOOF_TIMEOUT_MS = 8_000;
@@ -101,6 +105,22 @@ export function evaluateLiveMotionHeuristics({
   return { isSpoof: false, reason: null, signals: [] };
 }
 
+function buildUnavailableVerdict(reason, detail = '') {
+  const safeReason = String(reason || 'unavailable').slice(0, 64);
+  const safeDetail = detail ? String(detail).slice(0, 48) : '';
+  console.warn(
+    '[antiSpoof] Capture check did not run:',
+    safeDetail ? `${safeReason} (${safeDetail})` : safeReason
+  );
+  return {
+    isSpoof: false,
+    unavailable: true,
+    code: CAPTURE_CHECK_UNAVAILABLE_CODE,
+    reason: safeReason,
+    signals: ['vision_unavailable'],
+  };
+}
+
 /**
  * Factory returning an `antiSpoofChecker` compatible with `verifyCaptureProof`.
  *
@@ -160,7 +180,12 @@ export function createGeminiAntiSpoofChecker({
       (customFetchProvided || env.NODE_ENV !== 'test');
 
     if (!shouldCallVision) {
-      return { isSpoof: false, reason: null, signals: [] };
+      const skipReason = !apiKey
+        ? 'missing_api_key'
+        : typeof activeFetch !== 'function'
+          ? 'fetch_unavailable'
+          : 'test_fetch_not_provided';
+      return buildUnavailableVerdict(skipReason);
     }
 
     const consentDb = callDb ?? db;
@@ -228,18 +253,25 @@ export function createGeminiAntiSpoofChecker({
       });
 
       if (!resp.ok) {
-        console.warn('[antiSpoof] Gemini Vision non-2xx response:', resp.status);
-        return { isSpoof: false, reason: null, signals: ['vision_unavailable'] };
+        return buildUnavailableVerdict('vision_http_error', `status=${Number(resp.status) || 0}`);
       }
 
-      const data = await resp.json();
+      let data;
+      try {
+        data = await resp.json();
+      } catch {
+        return buildUnavailableVerdict('invalid_json_response');
+      }
       recordGeminiUsage({ feature: 'possession_anti_spoof', model: modelName, response: data });
       const rawText = (data?.candidates?.[0]?.content?.parts || [])
         .map((p) => (typeof p?.text === 'string' ? p.text : ''))
         .join('');
       const verdict = parseJsonObjectLoose(rawText);
       if (!verdict) {
-        return { isSpoof: false, reason: null, signals: [] };
+        return buildUnavailableVerdict('unreadable_verdict');
+      }
+      if (typeof verdict.isSpoof !== 'boolean') {
+        return buildUnavailableVerdict('invalid_verdict_shape');
       }
 
       const confidence = Math.max(0, Math.min(100, Number(verdict.confidence) || 0));
@@ -255,9 +287,9 @@ export function createGeminiAntiSpoofChecker({
       }
       return { isSpoof: false, reason: null, confidence, signals };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err || 'unknown');
-      console.warn('[antiSpoof] Gemini Vision check skipped due to error:', msg.slice(0, 140));
-      return { isSpoof: false, reason: null, signals: ['vision_error_fallback'] };
+      const isTimeout =
+        err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+      return buildUnavailableVerdict(isTimeout ? 'vision_timeout' : 'vision_error');
     }
   };
 }

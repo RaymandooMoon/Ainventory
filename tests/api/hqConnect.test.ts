@@ -159,10 +159,14 @@ test('[UPM-HQ-02] AI proposes its own look; the user accepts; a free user re-cho
 
     await propose({ ...LOOK, outfit: 'blazer' });
     assert.equal((await accept()).json.verdict.reason, 'BETA_RECHOOSE');
-    await propose({ ...LOOK, outfit: 'cardigan' });
-    const locked = await accept();
-    assert.equal(locked.status, 403);
-    assert.equal(locked.json.error, 'HQ_APPEARANCE_LOCKED');
+    const lockedProposal = await propose({ ...LOOK, outfit: 'cardigan' });
+    assert.equal(lockedProposal.json.result.isError, true);
+    assert.equal(lockedProposal.json.result.content[0].text, 'HQ_APPEARANCE_LOCKED');
+    const afterLocked = (await call('GET', `/workspaces/${wsId}/agents`)).json.agents[0];
+    assert.equal(afterLocked.appearanceProposal, null);
+    assert.equal(afterLocked.progress.tasksTotal, 2, 'rejected proposal does not count as activity');
+    const audit = (await call('GET', `/workspaces/${wsId}/audit?limit=50`)).json.entries as Json[];
+    assert.equal(audit.filter((e) => e.action === 'appearance.propose').length, 2);
   } finally {
     await hq.close();
   }

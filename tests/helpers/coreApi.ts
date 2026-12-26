@@ -249,6 +249,8 @@ export async function startCoreApiServer(
     '/api',
     apiMod.createApiRouter({
       outboxDir: path.join(tmpDir, 'outbox'),
+      // No model runs here: the screen-replay check answers, so proofs can be minted.
+      antiSpoofChecker: async () => ({ isSpoof: false, reason: null, signals: [] }),
       ...(options.apiRouterOptions ?? {}),
     })
   );

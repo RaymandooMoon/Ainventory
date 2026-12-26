@@ -9,6 +9,7 @@ import { HqError, lockHqWorkspace } from './hqWorkspaceService.js';
 
 export const HQ_USAGE_SOURCES = Object.freeze(['self_report', 'openai', 'anthropic']);
 const MAX_TOKENS_PER_REPORT = 50_000_000;
+const MAX_TOKENS_PER_COLLECTOR_DAY = 10_000_000_000;
 const MAX_COST_PER_REPORT = 10_000;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -23,19 +24,21 @@ function boundedInt(value, max) {
 /**
  * @param {{ day?: unknown, tokensIn?: unknown, tokensOut?: unknown, costUsd?: unknown, errors?: unknown }} input
  * @param {Date} [now]
+ * @param {{ source?: string }} [options]
  * @returns {HqUsageReport}
  */
-export function normalizeUsageReport(input, now = new Date()) {
+export function normalizeUsageReport(input, now = new Date(), { source = 'self_report' } = {}) {
   const day = input?.day ? String(input.day) : now.toISOString().slice(0, 10);
   if (!DAY_RE.test(day) || Number.isNaN(Date.parse(`${day}T00:00:00Z`))) throw new HqError('HQ_USAGE_DAY_INVALID', 400);
   const ageDays = (now.getTime() - Date.parse(`${day}T00:00:00Z`)) / 86_400_000;
   if (ageDays > 31 || ageDays < -1) throw new HqError('HQ_USAGE_DAY_INVALID', 400);
   const cost = Number(input?.costUsd ?? 0);
   if (!Number.isFinite(cost) || cost < 0 || cost > MAX_COST_PER_REPORT) throw new HqError('HQ_USAGE_OUT_OF_RANGE', 400);
+  const maxTokens = source === 'self_report' ? MAX_TOKENS_PER_REPORT : MAX_TOKENS_PER_COLLECTOR_DAY;
   return {
     day,
-    tokensIn: boundedInt(input?.tokensIn, MAX_TOKENS_PER_REPORT),
-    tokensOut: boundedInt(input?.tokensOut, MAX_TOKENS_PER_REPORT),
+    tokensIn: boundedInt(input?.tokensIn, maxTokens),
+    tokensOut: boundedInt(input?.tokensOut, maxTokens),
     costUsd: Math.round(cost * 1e6) / 1e6,
     errors: boundedInt(input?.errors, 100_000),
   };
@@ -52,7 +55,7 @@ export function normalizeUsageReport(input, now = new Date()) {
  */
 export async function upsertHqUsage(tx, { workspaceId, agentId, source }, report, now = new Date()) {
   if (!HQ_USAGE_SOURCES.includes(source)) throw new HqError('HQ_USAGE_SOURCE_INVALID', 400);
-  const r = normalizeUsageReport(report, now);
+  const r = normalizeUsageReport(report, now, { source });
   const accumulate = source === 'self_report';
   const set = accumulate
     ? 'tokens_in = hq_usage_daily.tokens_in + excluded.tokens_in, tokens_out = hq_usage_daily.tokens_out + excluded.tokens_out, cost_usd = hq_usage_daily.cost_usd + excluded.cost_usd, errors = hq_usage_daily.errors + excluded.errors'
@@ -78,7 +81,7 @@ export async function upsertHqUsage(tx, { workspaceId, agentId, source }, report
  */
 export async function recordHqUsage(db, { workspaceId, agentId, source }, report, now = new Date(), { recordActivity = false } = {}) {
   if (!HQ_USAGE_SOURCES.includes(source)) throw new HqError('HQ_USAGE_SOURCE_INVALID', 400);
-  const r = normalizeUsageReport(report, now);
+  const r = normalizeUsageReport(report, now, { source });
   await ensureHqSchema(db);
   return db.transaction(async (tx) => {
     await lockHqWorkspace(tx, workspaceId);

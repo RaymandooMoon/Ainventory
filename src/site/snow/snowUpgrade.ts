@@ -1,6 +1,7 @@
 import { importSceneChunk } from '../../utils/lazyWithChunkRetry.ts';
 import { detectSoftwareWebGlFromContext } from '../../utils/webglCapabilities.ts';
 import { startLog } from '../startLog.ts';
+import { SWAP_FADE_MS } from './snowTiming.ts';
 import type { SnowSceneController } from './snowScene.js';
 
 let failedThisPage = false;
@@ -75,7 +76,10 @@ export function startSnowUpgrade(
     ctrl.swap();
     if (gl.isContextLost()) return stop('context lost');
     swapped = true;
-    flat.style.transition = canvas.style.transition = 'opacity 300ms';
+    // The flat canvas stays solid below until the live one covers it, so the
+    // snowman never turns see-through on the way.
+    canvas.style.transition = `opacity ${SWAP_FADE_MS}ms`;
+    flat.style.transition = `opacity 150ms ${SWAP_FADE_MS}ms`;
     flat.style.opacity = '0';
     canvas.style.opacity = '1';
     startLog.mark('swapped');
