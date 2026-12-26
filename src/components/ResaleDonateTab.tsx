@@ -4,12 +4,19 @@ import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
 import { DONATION_PARTNERS } from '../shared/donationPartners.js';
 import { isActiveClosetGarment } from '../shared/garmentStatus.js';
 import { apiFetch } from '../utils/api.ts';
-import type { DonationBatchOutcome, DonationItemResult } from '../utils/donationOutcome.ts';
+import type {
+  DonationBatchOutcome,
+  DonationItemResult,
+  DonationSyncState,
+} from '../utils/donationOutcome.ts';
 import {
+  applyDonationSyncSnapshot,
   formatDonationOutcomeMessage,
+  formatDonationRefusedMessage,
   formatDonationStatusNotice,
   summarizeDonationResults,
 } from '../utils/donationOutcome.ts';
+import { subscribeOfflineSync } from '../utils/offlineSync.ts';
 import {
   localizeApiMessage,
   localizeBrandName,
@@ -117,16 +124,48 @@ export default function ResaleDonateTab({
 
   const targetId = garment ? Number(garment.id) : null;
   const prevTargetIdRef = useRef<number | null>(targetId);
+  // Keep live sync state in a ref so back-to-back flush events never read stale counts.
+  const queuedSyncRef = useRef<DonationSyncState>({ queued: 0, sawDeadLetter: false });
+  const langRef = useRef(lang);
+  const showToastRef = useRef(showToast);
+
+  useEffect(() => {
+    langRef.current = lang;
+    showToastRef.current = showToast;
+  }, [lang, showToast]);
 
   useEffect(() => {
     if (prevTargetIdRef.current === targetId) return;
     prevTargetIdRef.current = targetId;
+    queuedSyncRef.current = { queued: 0, sawDeadLetter: false };
     setExcludedIds(new Set());
     setSessionSavedCount(0);
     setSessionQueuedCount(0);
     setErrorMessage('');
     setSelectedIds(buildInitialSelectedIds(garment));
   }, [targetId, garment]);
+
+  const hasQueuedItems = sessionQueuedCount > 0;
+
+  useEffect(() => {
+    if (!hasQueuedItems) return;
+    return subscribeOfflineSync((snapshot) => {
+      const decision = applyDonationSyncSnapshot(queuedSyncRef.current, snapshot);
+      queuedSyncRef.current = {
+        queued: decision.queued,
+        sawDeadLetter: decision.sawDeadLetter,
+      };
+      if (decision.status === 'refused') {
+        setSessionQueuedCount(0);
+        const msg = formatDonationRefusedMessage(langRef.current);
+        setErrorMessage(msg);
+        showToastRef.current?.(msg);
+      } else if (decision.status === 'saved') {
+        setSessionQueuedCount(0);
+        setSessionSavedCount((prev) => prev + decision.savedDelta);
+      }
+    });
+  }, [hasQueuedItems]);
 
   const pickableGarments = useMemo(
     () => buildPickableDonateGarments(garment, closetGarments, outfitGarments, excludedIds),
@@ -168,7 +207,13 @@ export default function ResaleDonateTab({
           setSessionSavedCount((prev) => prev + saved.length);
         }
         if (queued.length > 0) {
-          setSessionQueuedCount((prev) => prev + queued.length);
+          const prevSync = queuedSyncRef.current;
+          const nextQueued = prevSync.queued + queued.length;
+          queuedSyncRef.current = {
+            queued: nextQueued,
+            sawDeadLetter: prevSync.queued === 0 ? false : prevSync.sawDeadLetter,
+          };
+          setSessionQueuedCount(nextQueued);
         }
         onGarmentsUpdated?.(updated);
         triggerHaptic('medium');
@@ -250,14 +295,18 @@ export default function ResaleDonateTab({
                 : sessionSavedCount === 0 && sessionQueuedCount > 0
                   ? tx(
                       lang,
-                      '선택한 옷은 연결되면 기부 완료로 저장돼요. 아직 서버에는 저장되지 않았어요.',
-                      'Picked items will be saved as donated once you are back online. Not saved on the server yet.'
+                      '선택한 옷은 아직 서버에 저장되지 않았어요. 연결되면 기부 완료로 저장을 다시 시도해요.',
+                      sessionQueuedCount === 1
+                        ? 'The picked item is not saved on the server yet. We will try to mark it as donated once you are back online.'
+                        : 'Picked items are not saved on the server yet. We will try to mark them as donated once you are back online.'
                     )
                   : sessionSavedCount > 0 && sessionQueuedCount > 0
                     ? tx(
                         lang,
-                        '일부는 기부 완료로 표시했고, 나머지는 연결되면 저장돼요.',
-                        'Some items are marked as donated, and the rest will be saved once you are back online.'
+                        '일부는 기부 완료로 표시했고, 나머지는 아직 서버에 저장되지 않았어요. 연결되면 기부 완료로 저장을 다시 시도해요.',
+                        sessionQueuedCount === 1
+                          ? 'Some items are marked as donated, and the remaining item is not saved on the server yet. We will try to mark it as donated once you are back online.'
+                          : 'Some items are marked as donated, and the remaining items are not saved on the server yet. We will try to mark them as donated once you are back online.'
                       )
                     : tx(
                         lang,

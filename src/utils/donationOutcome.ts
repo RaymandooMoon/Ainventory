@@ -1,5 +1,6 @@
 import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
 import { tx } from './i18n.ts';
+import type { SyncStateSnapshot } from './offlineSync.ts';
 
 export type DonationItemResult =
   | {
@@ -29,6 +30,36 @@ export interface DonationOutcomeCounts {
   failed: number;
 }
 
+export type DonationSyncSnapshot = Pick<
+  SyncStateSnapshot,
+  'queuedCount' | 'flushed' | 'deadLettered'
+>;
+
+export interface DonationSyncState {
+  queued: number;
+  sawDeadLetter: boolean;
+}
+
+export type DonationSyncDecision =
+  | {
+      status: 'none';
+      queued: number;
+      savedDelta: 0;
+      sawDeadLetter: boolean;
+    }
+  | {
+      status: 'saved';
+      queued: 0;
+      savedDelta: number;
+      sawDeadLetter: false;
+    }
+  | {
+      status: 'refused';
+      queued: 0;
+      savedDelta: 0;
+      sawDeadLetter: true;
+    };
+
 function enItemWord(count: number): string {
   return count === 1 ? 'item' : 'items';
 }
@@ -36,9 +67,72 @@ function enItemWord(count: number): string {
 function formatQueuedSentence(queued: number, lang: string): string {
   return tx(
     lang,
-    `${queued}벌은 연결되면 기부 완료로 저장돼요. 아직 서버에는 저장되지 않았어요.`,
-    `${queued} ${enItemWord(queued)} will be saved as donated once you are back online. Not saved on the server yet.`
+    `${queued}벌은 아직 서버에 저장되지 않았어요. 연결되면 기부 완료로 저장을 다시 시도해요.`,
+    `${queued} ${enItemWord(queued)} not saved on the server yet. We will try to mark ${queued === 1 ? 'it' : 'them'} as donated once you are back online.`
   );
+}
+
+export function formatDonationRefusedMessage(lang: string = 'ko'): string {
+  return tx(
+    lang,
+    '연결된 뒤 저장되지 않은 변경이 있어요. 옷장에서 기부 상태를 확인하고 다시 시도해 주세요.',
+    'Some changes were refused after reconnecting. Check the donation status in your closet and try again.'
+  );
+}
+
+export function applyDonationSyncSnapshot(
+  state: DonationSyncState,
+  snapshot: DonationSyncSnapshot
+): DonationSyncDecision {
+  const queued = Math.max(0, Number(state.queued) || 0);
+  const deadLettered = Math.max(0, Number(snapshot.deadLettered) || 0);
+  const flushed = Math.max(0, Number(snapshot.flushed) || 0);
+  const rawQueuedCount = snapshot.queuedCount;
+  const queueIsEmpty =
+    typeof rawQueuedCount === 'number' && Number.isFinite(rawQueuedCount) && rawQueuedCount === 0;
+
+  if (queued === 0) {
+    return {
+      status: 'none',
+      queued: 0,
+      savedDelta: 0,
+      sawDeadLetter: state.sawDeadLetter || deadLettered > 0,
+    };
+  }
+
+  if (deadLettered > 0) {
+    return {
+      status: 'refused',
+      queued: 0,
+      savedDelta: 0,
+      sawDeadLetter: true,
+    };
+  }
+
+  if (state.sawDeadLetter) {
+    return {
+      status: 'none',
+      queued,
+      savedDelta: 0,
+      sawDeadLetter: true,
+    };
+  }
+
+  if (queueIsEmpty && flushed > 0) {
+    return {
+      status: 'saved',
+      queued: 0,
+      savedDelta: queued,
+      sawDeadLetter: false,
+    };
+  }
+
+  return {
+    status: 'none',
+    queued,
+    savedDelta: 0,
+    sawDeadLetter: false,
+  };
 }
 
 export function summarizeDonationResults(

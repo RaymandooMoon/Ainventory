@@ -17,7 +17,9 @@ import {
   normalizeGarmentStatus,
 } from '../../src/shared/garmentStatus.js';
 import {
+  applyDonationSyncSnapshot,
   formatDonationOutcomeMessage,
+  formatDonationRefusedMessage,
   formatDonationStatusNotice,
   summarizeDonationResults,
 } from '../../src/utils/donationOutcome.ts';
@@ -537,11 +539,11 @@ describe('Donation batch outcome summarization & offline-queued messages', () =>
 
       assert.equal(
         koMsg,
-        `${count}벌은 연결되면 기부 완료로 저장돼요. 아직 서버에는 저장되지 않았어요.`
+        `${count}벌은 아직 서버에 저장되지 않았어요. 연결되면 기부 완료로 저장을 다시 시도해요.`
       );
       assert.equal(
         enMsg,
-        `${count} ${count === 1 ? 'item' : 'items'} will be saved as donated once you are back online. Not saved on the server yet.`
+        `${count} ${count === 1 ? 'item' : 'items'} not saved on the server yet. We will try to mark ${count === 1 ? 'it' : 'them'} as donated once you are back online.`
       );
       assert.equal(koNotice, koMsg);
       assert.equal(enNotice, enMsg);
@@ -549,6 +551,7 @@ describe('Donation batch outcome summarization & offline-queued messages', () =>
       for (const text of [koMsg, enMsg, koNotice, enNotice]) {
         assert.equal(text.includes('완료로 표시했어요'), false);
         assert.equal(text.includes('Marked'), false);
+        assert.equal(text.includes('will be saved'), false);
         assert.equal(text.includes('옷장에서 정리되었고'), false);
         assert.equal(text.includes('Removed from your active closet'), false);
       }
@@ -577,31 +580,31 @@ describe('Donation batch outcome summarization & offline-queued messages', () =>
     // Mixed saved + queued
     assert.equal(
       formatDonationOutcomeMessage({ saved: 1, queued: 2, failed: 0 }, 'ko'),
-      '1벌을 기부 완료로 표시했어요. 2벌은 연결되면 기부 완료로 저장돼요. 아직 서버에는 저장되지 않았어요.'
+      '1벌을 기부 완료로 표시했어요. 2벌은 아직 서버에 저장되지 않았어요. 연결되면 기부 완료로 저장을 다시 시도해요.'
     );
     assert.equal(
       formatDonationOutcomeMessage({ saved: 1, queued: 2, failed: 0 }, 'en'),
-      'Marked 1 item as donated. 2 items will be saved as donated once you are back online. Not saved on the server yet.'
+      'Marked 1 item as donated. 2 items not saved on the server yet. We will try to mark them as donated once you are back online.'
     );
 
     // Mixed queued + failed
     assert.equal(
       formatDonationOutcomeMessage({ saved: 0, queued: 1, failed: 2 }, 'ko'),
-      '1벌은 연결되면 기부 완료로 저장돼요. 아직 서버에는 저장되지 않았어요. 2벌은 저장하지 못했어요. 다시 시도해 주세요.'
+      '1벌은 아직 서버에 저장되지 않았어요. 연결되면 기부 완료로 저장을 다시 시도해요. 2벌은 저장하지 못했어요. 다시 시도해 주세요.'
     );
     assert.equal(
       formatDonationOutcomeMessage({ saved: 0, queued: 1, failed: 2 }, 'en'),
-      '1 item will be saved as donated once you are back online. Not saved on the server yet. 2 items could not be saved. Please try again.'
+      '1 item not saved on the server yet. We will try to mark it as donated once you are back online. 2 items could not be saved. Please try again.'
     );
 
     // Mixed saved + queued + failed
     assert.equal(
       formatDonationOutcomeMessage({ saved: 2, queued: 1, failed: 1 }, 'ko'),
-      '2벌을 기부 완료로 표시했어요. 1벌은 연결되면 기부 완료로 저장돼요. 아직 서버에는 저장되지 않았어요. 1벌은 저장하지 못했어요. 다시 시도해 주세요.'
+      '2벌을 기부 완료로 표시했어요. 1벌은 아직 서버에 저장되지 않았어요. 연결되면 기부 완료로 저장을 다시 시도해요. 1벌은 저장하지 못했어요. 다시 시도해 주세요.'
     );
     assert.equal(
       formatDonationOutcomeMessage({ saved: 2, queued: 1, failed: 1 }, 'en'),
-      'Marked 2 items as donated. 1 item will be saved as donated once you are back online. Not saved on the server yet. 1 item could not be saved. Please try again.'
+      'Marked 2 items as donated. 1 item not saved on the server yet. We will try to mark it as donated once you are back online. 1 item could not be saved. Please try again.'
     );
   });
 
@@ -619,11 +622,11 @@ describe('Donation batch outcome summarization & offline-queued messages', () =>
     );
     assert.equal(
       formatDonationStatusNotice({ saved: 2, queued: 1 }, 'ko'),
-      '2벌을 기부 완료로 표시했어요. 옷장에서 정리되었고 기록에는 남아 있어요. 1벌은 연결되면 기부 완료로 저장돼요. 아직 서버에는 저장되지 않았어요.'
+      '2벌을 기부 완료로 표시했어요. 옷장에서 정리되었고 기록에는 남아 있어요. 1벌은 아직 서버에 저장되지 않았어요. 연결되면 기부 완료로 저장을 다시 시도해요.'
     );
     assert.equal(
       formatDonationStatusNotice({ saved: 2, queued: 1 }, 'en'),
-      'Marked 2 items as donated. Removed from your active closet and kept in history. 1 item will be saved as donated once you are back online. Not saved on the server yet.'
+      'Marked 2 items as donated. Removed from your active closet and kept in history. 1 item not saved on the server yet. We will try to mark it as donated once you are back online.'
     );
 
     const donateSrc = fs.readFileSync(
@@ -634,5 +637,97 @@ describe('Donation batch outcome summarization & offline-queued messages', () =>
     assert.match(donateSrc, /data-donate-queued-count=\{sessionQueuedCount\}/);
     assert.match(donateSrc, /res\?\.offlineQueued === true \? 'queued' : 'saved'/);
     assert.match(donateSrc, /onGarmentsUpdated\?\.\(updated\)/);
+    assert.match(donateSrc, /return subscribeOfflineSync\(/);
+    assert.match(donateSrc, /applyDonationSyncSnapshot\(/);
+    assert.match(donateSrc, /formatDonationRefusedMessage\(/);
+    assert.equal(donateSrc.includes('will be saved as donated'), false);
+  });
+
+  it('reconciles queued donations from offline sync events without claiming saved on partial or refused flushes', () => {
+    assert.equal(
+      formatDonationRefusedMessage('ko'),
+      '연결된 뒤 저장되지 않은 변경이 있어요. 옷장에서 기부 상태를 확인하고 다시 시도해 주세요.'
+    );
+    assert.equal(
+      formatDonationRefusedMessage('en'),
+      'Some changes were refused after reconnecting. Check the donation status in your closet and try again.'
+    );
+
+    // No queued donations in this tab -> never claims saved, still tracks deadLettered
+    assert.deepEqual(
+      applyDonationSyncSnapshot({ queued: 0, sawDeadLetter: false }, { queuedCount: 0, flushed: 2 }),
+      { status: 'none', queued: 0, savedDelta: 0, sawDeadLetter: false }
+    );
+    assert.deepEqual(
+      applyDonationSyncSnapshot(
+        { queued: 0, sawDeadLetter: false },
+        { queuedCount: 0, flushed: 0, deadLettered: 1 }
+      ),
+      { status: 'none', queued: 0, savedDelta: 0, sawDeadLetter: true }
+    );
+
+    // Partial flush or empty flush -> stay waiting
+    assert.deepEqual(
+      applyDonationSyncSnapshot({ queued: 2, sawDeadLetter: false }, { queuedCount: 1, flushed: 1 }),
+      { status: 'none', queued: 2, savedDelta: 0, sawDeadLetter: false }
+    );
+    assert.deepEqual(
+      applyDonationSyncSnapshot({ queued: 2, sawDeadLetter: false }, { queuedCount: 0, flushed: 0 }),
+      { status: 'none', queued: 2, savedDelta: 0, sawDeadLetter: false }
+    );
+    assert.deepEqual(
+      applyDonationSyncSnapshot({ queued: 2, sawDeadLetter: false }, { queuedCount: 0 }),
+      { status: 'none', queued: 2, savedDelta: 0, sawDeadLetter: false }
+    );
+    assert.deepEqual(
+      applyDonationSyncSnapshot(
+        { queued: 2, sawDeadLetter: false },
+        { queuedCount: Number.NaN, flushed: 2 }
+      ),
+      { status: 'none', queued: 2, savedDelta: 0, sawDeadLetter: false }
+    );
+
+    // Clean drain -> count queued donations as saved
+    assert.deepEqual(
+      applyDonationSyncSnapshot({ queued: 2, sawDeadLetter: false }, { queuedCount: 0, flushed: 2 }),
+      { status: 'saved', queued: 0, savedDelta: 2, sawDeadLetter: false }
+    );
+
+    // Refused during partial flush -> stop waiting and report refused
+    const refused = applyDonationSyncSnapshot(
+      { queued: 2, sawDeadLetter: false },
+      { queuedCount: 1, flushed: 0, deadLettered: 1 }
+    );
+    assert.deepEqual(refused, {
+      status: 'refused',
+      queued: 0,
+      savedDelta: 0,
+      sawDeadLetter: true,
+    });
+
+    // Mixed success + refusal in one event -> still refused, never saved
+    assert.deepEqual(
+      applyDonationSyncSnapshot(
+        { queued: 2, sawDeadLetter: false },
+        { queuedCount: 0, flushed: 1, deadLettered: 1 }
+      ),
+      { status: 'refused', queued: 0, savedDelta: 0, sawDeadLetter: true }
+    );
+
+    // Subsequent clean drain after a refusal -> never claim saved
+    assert.deepEqual(
+      applyDonationSyncSnapshot(
+        { queued: refused.queued, sawDeadLetter: refused.sawDeadLetter },
+        { queuedCount: 0, flushed: 2, deadLettered: 0 }
+      ),
+      { status: 'none', queued: 0, savedDelta: 0, sawDeadLetter: true }
+    );
+    assert.deepEqual(
+      applyDonationSyncSnapshot(
+        { queued: 2, sawDeadLetter: true },
+        { queuedCount: 0, flushed: 2, deadLettered: 0 }
+      ),
+      { status: 'none', queued: 2, savedDelta: 0, sawDeadLetter: true }
+    );
   });
 });
