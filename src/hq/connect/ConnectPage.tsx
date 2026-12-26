@@ -19,7 +19,7 @@ import {
 import type { ConnectAgentBadge } from './connectQuest.ts';
 import { QuestCard, StatusLegend } from './ConnectQuest.tsx';
 import { ConnectOpeningStage } from './ConnectOpeningStage.tsx';
-import { issueAgentToken, loadConnectState, runSnippetAction } from './hqConnectApi.ts';
+import { confirmSignupAge, issueAgentToken, loadConnectState, runSnippetAction } from './hqConnectApi.ts';
 import type { HqAgentSummary, HqLoadState } from './hqConnectApi.ts';
 import './connect.css';
 
@@ -77,6 +77,7 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
   const [issuingKey, setIssuingKey] = useState(false);
   const [refreshError, setRefreshError] = useState(false);
   const [keyError, setKeyError] = useState(false);
+  const [ageAnswer, setAgeAnswer] = useState<'idle' | 'sending' | 'failed'>('idle');
   const [tool, setTool] = useState<ConnectToolId>('claude-code');
   const [initialCastingSlots, setInitialCastingSlots] = useState<CastingSlot[] | null>(null);
 
@@ -252,8 +253,14 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
   };
 
   const search = typeof window === 'undefined' ? '' : window.location.search;
-  const signupNotice = signupNoticeFor(search, lang);
-  const askAge = asksForAge(search);
+  const signupNotice = ageAnswer === 'failed' ? t.authFailed : signupNoticeFor(search, lang);
+  const askAge = asksForAge(search) && ageAnswer !== 'failed';
+  const confirmAge = async () => {
+    setAgeAnswer('sending');
+    const next = await confirmSignupAge();
+    if (next) window.location.assign(next);
+    else if (mountedRef.current) setAgeAnswer('failed');
+  };
   const message = !state ? null : state.kind === 'closed' ? t.closed : state.kind === 'signed-out' ? signupNotice ?? t.signIn : state.kind === 'error' ? t.loadFailed : !agent ? t.noAgents : null;
 
   return (
@@ -289,13 +296,15 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
       ) : null}
       {state?.kind === 'signed-out' ? (
         <div className="hq-connect-auth-actions">
-          <a
-            className="hq-connect-btn"
-            href={`${HQ_CLIENT_BRAND.apiBase}/auth/google/start${askAge ? '?age14=1' : ''}`}
-            data-testid="hq-connect-signin-google"
-          >
-            {askAge ? t.signupAgeConfirm : t.signInGoogle}
-          </a>
+          {askAge ? (
+            <button type="button" className="hq-connect-btn" data-testid="hq-connect-confirm-age" disabled={ageAnswer === 'sending'} onClick={() => void confirmAge()}>
+              {t.signupAgeConfirm}
+            </button>
+          ) : (
+            <a className="hq-connect-btn" href={`${HQ_CLIENT_BRAND.apiBase}/auth/google/start`} data-testid="hq-connect-signin-google">
+              {t.signInGoogle}
+            </a>
+          )}
         </div>
       ) : null}
       {agents.length > 1 ? (

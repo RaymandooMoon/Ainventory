@@ -76,7 +76,7 @@ We score each new sign-up. If we turn blocking on, low-scoring sign-ups (for exa
 
 ## 7. Cookies
 
-We use one session cookie to keep you signed in and one 10-minute cookie that protects the sign-in step against forgery. No advertising or tracking cookies.
+We use one session cookie to keep you signed in and 10-minute cookies that protect the sign-in step against forgery and carry your answer to the sign-up age question. No advertising or tracking cookies.
 
 ## 8. Security
 

@@ -14,5 +14,5 @@ export function signupNoticeFor(search: string, lang: HqLang): string | null {
   return null;
 }
 
-/** A first sign-up came back for the age question; the next sign-in carries the answer. */
+/** A first sign-up came back for the age question; the button on this page answers it. */
 export const asksForAge = (search: string): boolean => new URLSearchParams(search).get('signup') === 'age';
