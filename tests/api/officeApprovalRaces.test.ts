@@ -1,5 +1,6 @@
 // [UPM-OPS-06] Two office servers on one database: decisions, syncs and worker reports that meet each other.
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -347,4 +348,14 @@ test('[UPM-OPS-06] a finished job is recorded once even when its mark could not 
   assert.equal((await call('commands', { kind: 'reject', approvalId: id })).status, 200);
   assert.equal((await send()).json.approval, null);
   assert.deepEqual((await office()('state')).json.approvals.map((x: Json) => [x.id, x.status]), [[id, 'rejected']]);
+});
+
+test('[UPM-OPS-06] a local office without any key decides without a sign-in; one key or production ends that', async (t) => {
+  const { office } = await setup(t, { resolveOperatorSession: async () => ({ ok: false }) });
+  const id = await ask(office());
+  const reject = (extra: Json, headers: Json = {}) => office(extra)('commands', { kind: 'reject', approvalId: id }, headers);
+  const apiKey = crypto.randomUUID();
+  assert.equal((await reject({ apiKey }, { 'x-office-api-key': apiKey })).status, 403);
+  assert.equal((await reject({ failClosedInProduction: true })).status, 503);
+  assert.equal((await reject({})).status, 200);
 });

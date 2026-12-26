@@ -1252,10 +1252,12 @@ export function createOfficePlatformRouter(options = {}) {
 
   /**
    * Deciding is the operator's own act. A key lets a tool ask for a decision, so it must not also give one.
-   * Without operator sign-in (local office), the write check that ran before stays the only one.
+   * A local office has no sign-in or no keys at all; there the write check that ran before stays the only one.
    */
-  async function authorizeDecision(req, res) {
+  async function authorizeDecision(req, res, tenantId) {
     if (!resolveOperatorSession || (await isVerifiedOperator(req))) return true;
+    const packRec = await getStoredPackRecord(tenantId);
+    if (!failClosedInProduction && !apiKey && !hmacSecret && !tenantTokens[tenantId] && !packRec?.apiKeyHash) return true;
     res.status(403).json({
       ok: false,
       code: 'OPERATOR_SIGN_IN_REQUIRED',
@@ -2029,7 +2031,7 @@ export function createOfficePlatformRouter(options = {}) {
     let callbackTarget = typeof body.callbackUrl === 'string' ? body.callbackUrl.trim() : '';
 
     if (kind === 'approve' || kind === 'reject') {
-      if (!(await authorizeDecision(req, res))) return;
+      if (!(await authorizeDecision(req, res, tenantId))) return;
       const approvalId = sanitizeText(body.approvalId || '', 64);
       const pending = store.approvals.find((a) => a.id === approvalId);
       if (!pending) {
@@ -2323,7 +2325,7 @@ export function createOfficePlatformRouter(options = {}) {
     const tenantId = validateTenantParam(req, res);
     if (!tenantId) return;
     if (!(await authorizeWrite(req, res, tenantId))) return;
-    if (!(await authorizeDecision(req, res))) return;
+    if (!(await authorizeDecision(req, res, tenantId))) return;
 
     const body = req.body || {};
     if (body.confirm !== true) {
