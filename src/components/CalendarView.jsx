@@ -31,9 +31,14 @@ import {
   ATTENDANCE_STREAK_7_BONUS_I,
   ECONOMY_STATE_EVENT,
   claimDailyAttendance,
+  hasOwnedStoredEconomyState,
   loadStoredEconomyState,
   saveStoredEconomyState,
 } from '../utils/stageBackgroundCatalog.ts';
+import {
+  getCurrentDeviceMemberId,
+  matchesExpectedDeviceOwner,
+} from '../services/deviceOwner.ts';
 import { syncLiveWeatherSurface } from '../utils/weatherSurfaceTheme.ts';
 import {
   buildEconomyCloudPayload,
@@ -103,6 +108,127 @@ function buildIcsText(logs, outfits, lang = 'ko') {
   return lines.join('\r\n');
 }
 
+async function hydrateCalendarEconomyFromCloud({
+  isCancelled,
+  expectedOwnerId,
+  setEconomyState,
+  requestApi = apiFetch,
+  loadState = loadStoredEconomyState,
+  saveState = saveStoredEconomyState,
+  hasOwnedState = hasOwnedStoredEconomyState,
+}) {
+  const isStale = () => isCancelled() || !matchesExpectedDeviceOwner(expectedOwnerId);
+  if (isStale()) return;
+  try {
+    const res = await requestApi('/user/economy');
+    const remote = res?.state || res?.economy;
+    if (isStale() || !remote) return;
+    const hasOwnedLocal = hasOwnedState();
+    const local = loadState();
+    const merged = mergeRemoteEconomyState(local, remote);
+    const shouldSeed = shouldPushMergedEconomyToCloud(merged, remote) && hasOwnedLocal;
+    if (!remote.synced && !shouldSeed) {
+      setEconomyState(merged);
+      return;
+    }
+    const saved = saveState(merged, { expectedOwnerId });
+    if (!saved || isStale()) return;
+    setEconomyState(saved);
+    if (shouldSeed) {
+      const seeded = await requestApi('/user/economy', {
+        method: 'PUT',
+        headers: { 'X-Silent-Permission-Check': '1' },
+        body: JSON.stringify(buildEconomyCloudPayload(saved, false)),
+      }).catch(() => null);
+      const seededRemote = seeded?.state || seeded?.economy;
+      if (isStale() || !seededRemote) return;
+      const reconciled = saveState(
+        mergeRemoteEconomyState(loadState(), seededRemote),
+        { expectedOwnerId }
+      );
+      if (!reconciled || isStale()) return;
+      setEconomyState(reconciled);
+    }
+  } catch {
+    // Offline fallback keeps localStorage state
+  }
+}
+
+async function claimCalendarAttendanceForMember({
+  expectedOwnerId,
+  todayStr,
+  waitForHydration,
+  setEconomyState,
+  showAttendanceToast,
+  lang,
+  showToast,
+  requestApi = apiFetch,
+  loadState = loadStoredEconomyState,
+  saveState = saveStoredEconomyState,
+}) {
+  const isStale = () => !matchesExpectedDeviceOwner(expectedOwnerId);
+  try {
+    await waitForHydration;
+    if (isStale()) return;
+    const latestLocal = loadState();
+    if (latestLocal.attendanceDates.includes(todayStr)) {
+      triggerHaptic('warning');
+      showToast?.(tx(lang, '오늘의 출석 체크를 이미 완료했습니다.', 'Already checked in today.'));
+      return;
+    }
+    const res = await requestApi('/user/economy/tx', {
+      method: 'POST',
+      body: JSON.stringify({
+        txId: createEconomyTxId('attendance'),
+        txType: 'attendance_claim',
+        eventDate: todayStr,
+        baseVersion: latestLocal.version,
+      }),
+    });
+    if (isStale()) return;
+    const remote = res?.state || res?.economy;
+    if (remote) {
+      const reconciled = saveState(
+        mergeRemoteEconomyState(loadState(), remote),
+        { expectedOwnerId }
+      );
+      if (!reconciled || isStale()) return;
+      setEconomyState(reconciled);
+    }
+    if (res?.alreadyClaimed) {
+      triggerHaptic('warning');
+      showToast?.(tx(lang, '오늘의 출석 체크를 이미 완료했습니다.', 'Already checked in today.'));
+      return;
+    }
+    showAttendanceToast({
+      dailyRewardI: Number(res?.dailyRewardI) || ATTENDANCE_DAILY_REWARD_I,
+      streak7BonusI: Number(res?.streak7BonusI) || 0,
+      streak30BonusI: Number(res?.streak30BonusI) || 0,
+      totalAwardedI: Number(res?.totalAwardedI) || ATTENDANCE_DAILY_REWARD_I,
+      newStreak: Number(res?.newStreak) || 1,
+    });
+  } catch (err) {
+    if (isStale()) return;
+    const conflictRemote = err?.data?.state || err?.data?.economy;
+    if (conflictRemote) {
+      const reconciled = saveState(
+        mergeRemoteEconomyState(loadState(), conflictRemote),
+        { expectedOwnerId }
+      );
+      if (!reconciled || isStale()) return;
+      setEconomyState(reconciled);
+    }
+    triggerHaptic('warning');
+    showToast?.(
+      tx(
+        lang,
+        '네트워크 연결 후 출석 체크를 다시 시도해 주세요.',
+        'Please reconnect and try checking in again.'
+      )
+    );
+  }
+}
+
 export default function CalendarView({
   user,
   activeCloset,
@@ -150,6 +276,7 @@ export default function CalendarView({
   const reloadSeqRef = useRef(0);
   const icsRevokeTimerRef = useRef(null);
   const attendanceClaimPendingRef = useRef(false);
+  const attendanceClaimRunRef = useRef(0);
   const economyHydrationRef = useRef(Promise.resolve());
   const lastHandledOpenTodayNonceRef = useRef(0);
 
@@ -180,6 +307,12 @@ export default function CalendarView({
       !user.isSiteDemo &&
       user.role !== 'site_demo'
   );
+  const memberKey = `${isMemberAccount}:${String(user?.id ?? '')}`;
+  const [trackedMemberKey, setTrackedMemberKey] = useState(memberKey);
+  if (trackedMemberKey !== memberKey) {
+    setTrackedMemberKey(memberKey);
+    setEconomyState(loadStoredEconomyState());
+  }
 
   useEffect(() => {
     const syncEconomy = (ev) => {
@@ -200,45 +333,27 @@ export default function CalendarView({
     };
   }, []);
 
-  // Cloud-sync user economy state (i balance, streak, attendance dates, stacks & prisms) on mount
+  // Cloud-sync user economy state (i balance, streak, attendance dates, stacks & prisms) on mount and member change
   useEffect(() => {
+    setEconomyState(loadStoredEconomyState());
+    attendanceClaimRunRef.current += 1;
+    attendanceClaimPendingRef.current = false;
     if (!isMemberAccount) {
       economyHydrationRef.current = Promise.resolve();
       return undefined;
     }
+    const expectedOwnerId = getCurrentDeviceMemberId();
     let cancelled = false;
-    const job = (async () => {
-      try {
-        const res = await apiFetch('/user/economy');
-        const remote = res?.state || res?.economy;
-        if (cancelled || !remote) return;
-        const local = loadStoredEconomyState();
-        const merged = mergeRemoteEconomyState(local, remote);
-        const saved = saveStoredEconomyState(merged);
-        if (!cancelled) setEconomyState(saved);
-        if (shouldPushMergedEconomyToCloud(saved, remote)) {
-          const seeded = await apiFetch('/user/economy', {
-            method: 'PUT',
-            headers: { 'X-Silent-Permission-Check': '1' },
-            body: JSON.stringify(buildEconomyCloudPayload(saved, false)),
-          }).catch(() => null);
-          const seededRemote = seeded?.state || seeded?.economy;
-          if (!cancelled && seededRemote) {
-            const reconciled = saveStoredEconomyState(
-              mergeRemoteEconomyState(loadStoredEconomyState(), seededRemote)
-            );
-            setEconomyState(reconciled);
-          }
-        }
-      } catch {
-        // Offline fallback keeps localStorage state
-      }
-    })();
+    const job = hydrateCalendarEconomyFromCloud({
+      isCancelled: () => cancelled,
+      expectedOwnerId,
+      setEconomyState,
+    });
     economyHydrationRef.current = job;
     return () => {
       cancelled = true;
     };
-  }, [isMemberAccount]);
+  }, [isMemberAccount, user?.id]);
 
   const attendanceClaimedToday = economyState.attendanceDates.includes(todayStr);
 
@@ -279,73 +394,37 @@ export default function CalendarView({
     if (attendanceClaimPendingRef.current) return;
 
     if (!isMemberAccount) {
+      const expectedOwnerId = getCurrentDeviceMemberId();
       const res = claimDailyAttendance(economyState, todayStr);
       if (!res.ok) {
         triggerHaptic('warning');
         showToast?.(tx(lang, '오늘의 출석 체크를 이미 완료했습니다.', 'Already checked in today.'));
         return;
       }
-      const saved = saveStoredEconomyState(res.nextState);
+      const saved = saveStoredEconomyState(res.nextState, { expectedOwnerId });
+      if (!saved || !matchesExpectedDeviceOwner(expectedOwnerId)) return;
       setEconomyState(saved);
       showAttendanceToast(res);
       return;
     }
 
+    const expectedOwnerId = getCurrentDeviceMemberId();
+    const claimRunId = ++attendanceClaimRunRef.current;
     attendanceClaimPendingRef.current = true;
     try {
-      await economyHydrationRef.current;
-      const latestLocal = loadStoredEconomyState();
-      if (latestLocal.attendanceDates.includes(todayStr)) {
-        triggerHaptic('warning');
-        showToast?.(tx(lang, '오늘의 출석 체크를 이미 완료했습니다.', 'Already checked in today.'));
-        return;
-      }
-      const res = await apiFetch('/user/economy/tx', {
-        method: 'POST',
-        body: JSON.stringify({
-          txId: createEconomyTxId('attendance'),
-          txType: 'attendance_claim',
-          eventDate: todayStr,
-          baseVersion: latestLocal.version,
-        }),
+      await claimCalendarAttendanceForMember({
+        expectedOwnerId,
+        todayStr,
+        waitForHydration: economyHydrationRef.current,
+        setEconomyState,
+        showAttendanceToast,
+        lang,
+        showToast,
       });
-      const remote = res?.state || res?.economy;
-      if (remote) {
-        const reconciled = saveStoredEconomyState(
-          mergeRemoteEconomyState(loadStoredEconomyState(), remote)
-        );
-        setEconomyState(reconciled);
-      }
-      if (res?.alreadyClaimed) {
-        triggerHaptic('warning');
-        showToast?.(tx(lang, '오늘의 출석 체크를 이미 완료했습니다.', 'Already checked in today.'));
-        return;
-      }
-      showAttendanceToast({
-        dailyRewardI: Number(res?.dailyRewardI) || ATTENDANCE_DAILY_REWARD_I,
-        streak7BonusI: Number(res?.streak7BonusI) || 0,
-        streak30BonusI: Number(res?.streak30BonusI) || 0,
-        totalAwardedI: Number(res?.totalAwardedI) || ATTENDANCE_DAILY_REWARD_I,
-        newStreak: Number(res?.newStreak) || 1,
-      });
-    } catch (err) {
-      const conflictRemote = err?.data?.state || err?.data?.economy;
-      if (conflictRemote) {
-        const reconciled = saveStoredEconomyState(
-          mergeRemoteEconomyState(loadStoredEconomyState(), conflictRemote)
-        );
-        setEconomyState(reconciled);
-      }
-      triggerHaptic('warning');
-      showToast?.(
-        tx(
-          lang,
-          '네트워크 연결 후 출석 체크를 다시 시도해 주세요.',
-          'Please reconnect and try checking in again.'
-        )
-      );
     } finally {
-      attendanceClaimPendingRef.current = false;
+      if (attendanceClaimRunRef.current === claimRunId) {
+        attendanceClaimPendingRef.current = false;
+      }
     }
   }, [economyState, todayStr, lang, showToast, user, isMemberAccount, showAttendanceToast]);
 

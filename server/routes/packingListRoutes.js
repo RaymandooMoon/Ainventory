@@ -24,6 +24,7 @@ import {
 import db from '../db.js';
 import { buildTripPackingList } from '../engine.js';
 import { createIdempotencyMiddleware } from '../idempotencyStore.js';
+import { findReadableUploadRow } from '../uploadAccess.js';
 
 const ALLOWED_CLIMATES = new Set(['mild', 'cool', 'cold', 'warm', 'rainy']);
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -201,6 +202,74 @@ export function registerPackingListRoutes(router, deps) {
     return { garments, ownedMap, unwashedGarmentIds };
   }
 
+  async function filterReadablePackingItems(
+    rawList,
+    readableGarmentMap,
+    readableUploadClosets,
+    uploadCache
+  ) {
+    if (!Array.isArray(rawList)) return { items: [], missingItemCount: 0 };
+    const visibleRaw = [];
+    let missingItemCount = 0;
+    for (const it of rawList) {
+      if (!it || typeof it !== 'object' || Array.isArray(it)) continue;
+      const hasGarmentRef =
+        it.garment_id !== undefined &&
+        it.garment_id !== null &&
+        String(it.garment_id).trim() !== '';
+      if (hasGarmentRef) {
+        const gid = Number(it.garment_id);
+        if (!Number.isSafeInteger(gid) || gid <= 0 || !readableGarmentMap.has(gid)) {
+          missingItemCount += 1;
+          continue;
+        }
+        visibleRaw.push(it);
+        continue;
+      }
+      if (typeof it.image_url === 'string' && /^\/uploads\//i.test(it.image_url.trim())) {
+        const uploadPath = it.image_url.trim().split(/[?#]/)[0];
+        if (!uploadCache.has(uploadPath)) {
+          const check =
+            readableUploadClosets.length > 0
+              ? findReadableUploadRow(db, readableUploadClosets, uploadPath).then(Boolean)
+              : Promise.resolve(false);
+          uploadCache.set(uploadPath, check);
+        }
+        if (!(await uploadCache.get(uploadPath))) {
+          missingItemCount += 1;
+          continue;
+        }
+      }
+      visibleRaw.push(it);
+    }
+    return {
+      items: normalizePackingItems(visibleRaw, readableGarmentMap),
+      missingItemCount,
+    };
+  }
+
+  function buildPackingListResponse(row, safeClimate, items, missingItemCount, ctx, reqLang) {
+    const listObj = {
+      id: row.id,
+      title: row.title,
+      destination: row.destination,
+      start_date: row.start_date,
+      end_date: row.end_date,
+      climate: safeClimate,
+      items,
+      missing_item_count: missingItemCount,
+    };
+    return {
+      ...listObj,
+      a2uiMessages: buildTravelPackingA2uiSurface({
+        list: listObj,
+        garments: ctx.garments,
+        unwashedGarmentIds: ctx.unwashedGarmentIds,
+        lang: reqLang,
+      }),
+    };
+  }
+
   // Trip Packing Lists CRUD (Requirement 7.a)
   router.get('/packing-lists', async (req, res) => {
     const authz = resolveAuthorizedClosets(req, req.query.closet, { mode: 'read' });
@@ -212,8 +281,23 @@ export function registerPackingListRoutes(router, deps) {
       .prepare(`SELECT * FROM packing_lists WHERE ${inSpec.clause} ORDER BY id DESC LIMIT 30`)
       .all(...inSpec.params);
 
+    const readableGarmentClosets = Array.from(
+      new Set([...authz.closets, ...(req.userClosetAuth?.realClosets || [])])
+    );
+    const readableUploadClosets = readableGarmentClosets.filter(
+      (key) => key && key !== 'sample'
+    );
+    const garmentInSpec = buildClosetInClause(readableGarmentClosets, 'closet_owner');
+    const readableGarmentRows = await db
+      .prepare(`SELECT * FROM garments WHERE ${garmentInSpec.clause}`)
+      .all(...garmentInSpec.params);
+    const readableGarmentMap = new Map(
+      readableGarmentRows.map((g) => [Number(g.id), parseGarmentRow(g)])
+    );
+
     const reqLang = String(req.query.lang || 'ko').toLowerCase() === 'en' ? 'en' : 'ko';
     const contextCache = new Map();
+    const uploadCache = new Map();
 
     const lists = [];
     for (const r of rows) {
@@ -222,25 +306,22 @@ export function registerPackingListRoutes(router, deps) {
         contextCache.set(ownerKey, await loadClosetContextForPacking(ownerKey));
       }
       const ctx = contextCache.get(ownerKey);
-      const normalizedItems = normalizePackingItems(
+      const { items, missingItemCount } = await filterReadablePackingItems(
         safeParseJsonArray(r.items_json, []),
-        ctx.ownedMap
+        readableGarmentMap,
+        readableUploadClosets,
+        uploadCache
       );
-      const safeClimate = sanitizeSafeClimate(r.climate);
-      const listObj = {
-        ...r,
-        climate: safeClimate,
-        items: normalizedItems,
-      };
-      lists.push({
-        ...listObj,
-        a2uiMessages: buildTravelPackingA2uiSurface({
-          list: listObj,
-          garments: ctx.garments,
-          unwashedGarmentIds: ctx.unwashedGarmentIds,
-          lang: reqLang,
-        }),
-      });
+      lists.push(
+        buildPackingListResponse(
+          r,
+          sanitizeSafeClimate(r.climate),
+          items,
+          missingItemCount,
+          ctx,
+          reqLang
+        )
+      );
     }
     res.json({ lists });
   });
@@ -322,22 +403,9 @@ export function registerPackingListRoutes(router, deps) {
         }
         throw err;
       }
-      const listObj = {
-        ...created,
-        climate: safeClimate,
-        items: finalItems,
-      };
       const reqLang = String(lang || 'ko').toLowerCase() === 'en' ? 'en' : 'ko';
       res.status(201).json({
-        list: {
-          ...listObj,
-          a2uiMessages: buildTravelPackingA2uiSurface({
-            list: listObj,
-            garments: ctx.garments,
-            unwashedGarmentIds: ctx.unwashedGarmentIds,
-            lang: reqLang,
-          }),
-        },
+        list: buildPackingListResponse(created, safeClimate, finalItems, 0, ctx, reqLang),
       });
     }
   );
