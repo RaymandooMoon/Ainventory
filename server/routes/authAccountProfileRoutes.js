@@ -863,8 +863,11 @@ async function updateProfileRow(userId, f) {
 // that holds nothing of anyone else. The closet row stays locked until the transaction ends.
 async function checkRegenClosetAllowed(closetKey, userId) {
   const lockClause = db.dialect === 'postgres' ? ' FOR UPDATE' : '';
-  await db.prepare(`SELECT id FROM closets WHERE closet_key = ?${lockClause}`).get(closetKey);
-  const dedicated = await checkIsDedicatedCloset(closetKey, userId);
+  const locked = await db
+    .prepare(`SELECT id FROM closets WHERE closet_key = ?${lockClause}`)
+    .get(closetKey);
+  // Without a closet row there is nothing to lock, so the check could not be relied on.
+  const dedicated = Boolean(locked) && (await checkIsDedicatedCloset(closetKey, userId));
   const othersGarments = dedicated
     ? await db
         .prepare(
