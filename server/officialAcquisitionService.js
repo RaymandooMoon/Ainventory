@@ -514,10 +514,13 @@ export function verifyOfficialCandidateMatch({
         (barcodeEligible && pageIds.has(candBarcode))
     );
     // Any code the page itself states counts, from its product data or beside a code label.
+    // Item numbers and barcodes are compared each with their own kind.
+    const pageBarcodes = new Set([...pageIds].filter((id) => /^(?:\d{8}|\d{12,14})$/.test(id)));
+    const pageCodes = new Set([...pageIds].filter((id) => !pageBarcodes.has(id)));
+    const barcodeMatched = barcodeEligible && pageBarcodes.has(candBarcode);
     const codeConflicts = Boolean(
-      pageIds.size > 0 &&
-        ((codeEligible && !pageIds.has(candCode)) ||
-          (barcodeEligible && !pageIds.has(candBarcode) && !codeAgrees))
+      (codeEligible && pageCodes.size > 0 && !pageIds.has(candCode)) ||
+        (barcodeEligible && pageBarcodes.size > 0 && !barcodeMatched)
     );
     const candName = String(parsed?.official_name || parsed?.name || '').trim();
     const pageTitle = String(pageData?.title || '').trim();
@@ -537,6 +540,7 @@ export function verifyOfficialCandidateMatch({
       url_grounded: Boolean(requestedNormalized && pageReadable),
       domain_matched: Boolean(requestedNormalized),
       identifier_matched: pageAgreed,
+      barcode_matched: barcodeMatched,
       primary_url: confirmed ? String(requestedUrl).trim() : '',
       mismatches: codeConflicts ? ['product_code'] : [],
       color_mismatch: false,
@@ -1689,6 +1693,9 @@ export async function ingestOnlineProductUrl({ userId, url = '', lang = 'ko' }) 
       snapshot: unconfirmedSnapshot,
     };
   }
+
+  // A barcode the page doesn't state is the model's guess, never an official fact.
+  if (!urlVerification.barcode_matched) parsed.barcode = '';
 
   const imagePool = [
     ...(Array.isArray(parsed.candidate_front_image_urls) ? parsed.candidate_front_image_urls : []),

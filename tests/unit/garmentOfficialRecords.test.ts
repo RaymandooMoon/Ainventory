@@ -419,6 +419,29 @@ describe('STEP 2 (2): grounding URL, domain, and tag identifier verification bef
     assert.equal(urlLookupLabelledCode('RX-90001').confirmed, true);
     assert.equal(urlLookupLabelledCode('RX-90002').confirmed, false);
 
+    const urlLookupBarcode = (barcode: string, pageBarcode: string) =>
+      verifyOfficialCandidateMatch({
+        parsed: {
+          official_name: 'Relaxed Oxford Shirt',
+          product_code: 'RX-90001',
+          barcode,
+          confidence: 'high',
+        },
+        sources: [{ uri: 'https://shop.example.org/products/99', title: 'shop' }],
+        lookupMode: 'url',
+        requestedUrl: 'https://shop.example.org/products/99',
+        pageData: {
+          readable: true,
+          title: 'Relaxed Oxford Shirt',
+          jsonLd: { name: 'Relaxed Oxford Shirt', sku: 'RX-90001', gtin13: pageBarcode },
+        },
+      }) as Record<string, any>;
+    assert.equal(urlLookupBarcode('8801234567890', '8801234567890').confirmed, true);
+    assert.equal(urlLookupBarcode('8801234567890', '8809999999999').confirmed, false);
+    const noPageBarcode = urlLookupBarcode('8801234567890', '');
+    assert.equal(noPageBarcode.confirmed, true);
+    assert.equal(noPageBarcode.barcode_matched, false);
+
     const unconfirmedCheck = { confirmed: false, color_mismatch: true, primary_url: '' };
     const merged = buildTagCandidateRawPayload(
       {
