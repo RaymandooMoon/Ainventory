@@ -42,7 +42,7 @@ vec4 painted(vec2 q, float px, out float gold) {
  /* close up, the pencil edge of a gold stroke is kept sharp by its distance field */
  float in1 = smoothstep(-aa, aa, sL) * uGold.a * (1.0 - smoothstep(0.7, 1.3, px)) * step(abs(k - 0.5), 0.5) * abs(2.0 * k - 1.0); c.rgb = mix(c.rgb, max(c.rgb, uGold.rgb * (0.82 + 0.3 * soft(q * vec2(0.5, 0.22)))), in1 * 0.55); gold = max(gold, in1 * 0.8);
  /* the body of T, R and Y: clear in the drawing, pale cloth once the garment hangs free, so what hangs behind does not show through */
- float w = texture2D(uWash, t).r, wa = smoothstep(0.08, 0.4, w) * open * 0.94, al = c.a + wa * (1.0 - c.a); vec3 pale = uDark > 0.5 ? mix(uBack, vec3(0.78), w * 0.2) : mix(uBack, vec3(0.1), w * 0.14);
+ float w = texture2D(uWash, t).r, wa = smoothstep(0.03, 0.12, w) * open * 0.94, al = c.a + wa * (1.0 - c.a); vec3 pale = uDark > 0.5 ? mix(uBack, vec3(0.78), w * 0.2) : mix(uBack, vec3(0.1), w * 0.14);
  return vec4((c.rgb * c.a + pale * wa * (1.0 - c.a)) / max(al, 1e-4), al);
 }
 const vec3 LAMP = vec3(-0.5, 0.52, 0.693);
