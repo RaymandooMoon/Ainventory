@@ -63,3 +63,9 @@ export function mcpClient(base: string, token: string) {
 }
 
 export const toolCall = (name: string, args: Json = {}) => ({ name, arguments: args });
+
+/** Deletes the account of this client the way the account screen does: it names the account it shows. */
+export async function deleteOwnAccount(call: ReturnType<typeof hqClient>) {
+  const accountId = (await call('GET', '/me')).json.user?.id;
+  return call('DELETE', '/account', { confirm: 'DELETE', accountId });
+}

@@ -1,7 +1,7 @@
 // [UPM-HQ-06] An owner picks which crew character an AI appears as in the Mooncrew office
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hqClient, startHqServer } from './hqTestHarness.ts';
+import { deleteOwnAccount, hqClient, startHqServer } from './hqTestHarness.ts';
 
 async function setup(base: string) {
   const call = hqClient(base);
@@ -73,7 +73,7 @@ test('[UPM-HQ-06] a viewer cannot change characters and deleting the account rem
     assert.equal(denied.json.error, 'HQ_ROLE_REQUIRED');
 
     await call('PUT', `/workspaces/${wsId}/agents/${agentId}/character`, { character: 'pulse' });
-    assert.equal((await call('DELETE', '/account', { confirm: 'DELETE' })).status, 200);
+    assert.equal((await deleteOwnAccount(call)).status, 200);
     const left = await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_agent_character WHERE workspace_id = ?').get(wsId);
     assert.equal(Number(left.n), 0);
   } finally {
