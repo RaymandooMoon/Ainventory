@@ -43,6 +43,16 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
   let server: ReturnType<ReturnType<typeof express>['listen']> | null = null;
   const db = dbMod.default;
 
+  // Live capture pictures go to the AI check only with the member's consent.
+  async function grantAiConsent(token: string): Promise<void> {
+    const consentRes = await fetch(`${baseUrl}/api/auth/ai-consent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ granted: true }),
+    });
+    assert.equal(consentRes.status, 200);
+  }
+
   async function registerUser(email: string, displayName: string, makePro = false): Promise<TestUser> {
     const otpRes = await fetch(`${baseUrl}/api/auth/send-verification`, {
       method: 'POST',
@@ -69,13 +79,7 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       token: string;
       user: { id: number; email: string; defaultCloset: string };
     };
-    // Live capture pictures go to the AI check only with the member's consent.
-    const consentRes = await fetch(`${baseUrl}/api/auth/ai-consent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${body.token}` },
-      body: JSON.stringify({ granted: true }),
-    });
-    assert.equal(consentRes.status, 200);
+    await grantAiConsent(body.token);
     if (makePro) {
       await db
         .prepare("UPDATE users SET subscription_tier = 'premium' WHERE id = ?")
@@ -1908,6 +1912,7 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
         email: 'phase3-review-2@example.com',
         defaultCloset: 'closet_phase3_review_2',
       };
+      await grantAiConsent(user2Token);
 
       const gTerms = await seedGarment(user2, { name: 'Bolide 31', brand: 'Hermes', category: 'bag' });
       const coTerms = await authServiceMod.createAuthenticityCheckoutOrder(db, {
@@ -2184,6 +2189,7 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       email: 'phase3-sb6@example.com',
       defaultCloset: 'closet_phase3_sb6',
     };
+    await grantAiConsent(sb6Token);
 
     try {
       const insertConfirmingOrder = async (
@@ -2585,6 +2591,7 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       await db
         .prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)')
         .run(hashSessionToken(token), userId, new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString());
+      await grantAiConsent(token);
       return { id: userId, token, email, defaultCloset };
     };
 
