@@ -800,11 +800,16 @@ function setCacheEntry(cacheKey, { kind, model, dataUrl, nativeAlpha = false }, 
   setMemCacheEntry(cacheKey, entry);
 
   if (targetStorage?.scratchBucket && typeof targetStorage.putVtonCache === 'function') {
-    void targetStorage
-      .putVtonCache(`${cacheKey}.json`, Buffer.from(payload, 'utf8'), 'application/json')
+    const put = Promise.resolve(
+      targetStorage.putVtonCache(`${cacheKey}.json`, Buffer.from(payload, 'utf8'), 'application/json')
+    )
       .catch(() => {
         // Best-effort GCS scratch write; RAM/disk cache still active
+      })
+      .finally(() => {
+        if (pendingSharedCloudPuts.get(cacheKey) === put) pendingSharedCloudPuts.delete(cacheKey);
       });
+    pendingSharedCloudPuts.set(cacheKey, put);
   }
 
   writeLocalDiskCache(cacheKey, payload, cacheDir, { sweep: true });
@@ -828,12 +833,16 @@ function removeLocalVtonCacheEntry(cacheKey) {
   return removed;
 }
 
+// Shared-key cloud writes still on their way; a delete waits for them so a late write can't bring the entry back.
+const pendingSharedCloudPuts = new Map();
+
 async function deleteCloudVtonCacheEntry(cacheKey, targetStorage) {
   if (!targetStorage?.scratchBucket || typeof targetStorage.deleteVtonCacheKey !== 'function') {
     return false;
   }
   const cloudKey = `${cacheKey}.json`;
   try {
+    await pendingSharedCloudPuts.get(cacheKey);
     return Boolean(await targetStorage.deleteVtonCacheKey(cloudKey));
   } catch (err) {
     console.warn('[VTON Cache] Failed to delete cloud cache entry:', err?.message || err);
