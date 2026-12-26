@@ -49,7 +49,7 @@
 | Google LLC (Google Cloud) | 서버·데이터베이스 운영 | 대한민국 서울 리전 |
 | Google LLC, GitHub, Inc. | 로그인 (이용자가 고른 곳만) | 미국 등 |
 | OpenAI, L.L.C., Anthropic, PBC | 이용자가 키를 등록한 경우 그 키로 사용량 조회 | 미국 |
-| Cloudflare, Inc. | 웹 트래픽 전달 | 이용자와 가까운 전 세계 거점 |
+| Cloudflare, Inc. | 실시간 화면 갱신 | 이용자와 가까운 전 세계 거점 |
 
 ## 4. 국외 이전
 

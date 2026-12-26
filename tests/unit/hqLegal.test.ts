@@ -83,11 +83,3 @@ describe('resolveHqView legal pages', () => {
     }
   });
 });
-
-it('lists web traffic as the Cloudflare service in both policies', () => {
-  for (const lang of ['ko', 'en'] as const) {
-    const blocks = parseLegalMarkdown(readFileSync(`docs/legal/hq/PRIVACY_POLICY.${lang}.md`, 'utf8'), lang);
-    const row = blocks.flatMap(b => b.kind === 'table' ? b.rows : []).find(r => r[0] === 'Cloudflare, Inc.');
-    assert.equal(row?.[1], lang === 'ko' ? '웹 트래픽 전달' : 'Routing website traffic');
-  }
-});

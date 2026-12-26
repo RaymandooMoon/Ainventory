@@ -49,7 +49,7 @@ We don't sell your personal data or share it for advertising. We use these provi
 | Google LLC (Google Cloud) | Servers and database | Seoul region, South Korea |
 | Google LLC, GitHub, Inc. | Sign-in (only the one you choose) | United States and elsewhere |
 | OpenAI, L.L.C., Anthropic, PBC | Usage lookups with a key you added | United States |
-| Cloudflare, Inc. | Routing website traffic | Worldwide, nearest to you |
+| Cloudflare, Inc. | Live screen updates | Worldwide, nearest to you |
 
 ## 4. International transfers
 
