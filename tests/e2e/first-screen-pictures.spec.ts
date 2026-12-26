@@ -1,7 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Route } from '@playwright/test';
 import {
+  ICY_PARTICLES,
+  ICY_RIMS,
+  ICY_SURFACES,
+  ICY_VEILS,
   type FirstScreenLang,
   type FirstScreenStateKey,
   type FirstScreenTheme,
@@ -14,6 +18,7 @@ import {
 } from './helpers/firstScreenChecks.ts';
 
 const SCREENSHOT_DIR = path.join(process.cwd(), 'test-results', 'first-screen');
+const SMALL_SCREENSHOT_DIR = path.join(process.cwd(), 'test-results', 'first-screen-small');
 const COLD_VIEWPORTS: ReadonlyArray<{ width: number; height: number; capture: boolean }> = [
   { width: 360, height: 740, capture: true },
   { width: 393, height: 852, capture: true },
@@ -26,6 +31,7 @@ test.use({ serviceWorkers: 'block' });
 
 function ensureShotDir(): void {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+  fs.mkdirSync(SMALL_SCREENSHOT_DIR, { recursive: true });
 }
 
 async function applyReloadPrefs(
@@ -69,6 +75,14 @@ async function captureAndVerify(
     ensureShotDir();
     await page.screenshot({
       path: path.join(SCREENSHOT_DIR, `${label}.png`),
+      animations: 'disabled',
+      fullPage: false,
+    });
+    await page.screenshot({
+      path: path.join(SMALL_SCREENSHOT_DIR, `${label}.jpg`),
+      type: 'jpeg',
+      quality: 45,
+      scale: 'css',
       animations: 'disabled',
       fullPage: false,
     });
@@ -252,6 +266,288 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     expect(Math.abs(after!.x - before!.x), 'Short touch swipe must not move feedback button horizontally').toBeLessThanOrEqual(2);
     expect(Math.abs(after!.y - before!.y), 'Short touch swipe must not move feedback button vertically').toBeLessThanOrEqual(2);
     await expect(page.locator('[data-testid="cbt-feedback-sheet"]')).toHaveCount(0);
+
+    // 3(a) Tap opens the sheet
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: startX, y: startY, id: 2 }],
+    });
+    await page.waitForTimeout(60);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [],
+    });
+    await expect(page.locator('[data-testid="cbt-feedback-sheet"]')).toBeVisible({ timeout: 5000 });
+    await page.locator('.cbt-sheet-close').click();
+    await expect(page.locator('[data-testid="cbt-feedback-sheet"]')).toHaveCount(0);
+    await expect(fab).toBeVisible();
+
+    // 3(a) Hold 450ms, move 200px up and right, release -> snaps to right edge and persists on reload
+    const dragStart = await fab.boundingBox();
+    expect(dragStart, 'Feedback button missing before hold drag').not.toBeNull();
+    const dragX = dragStart!.x + dragStart!.width / 2;
+    const dragY = dragStart!.y + dragStart!.height / 2;
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: dragX, y: dragY, id: 3 }],
+    });
+    await page.waitForTimeout(450);
+    for (let step = 1; step <= 4; step += 1) {
+      await page.waitForTimeout(25);
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: dragX + step * 50, y: dragY - step * 50, id: 3 }],
+      });
+    }
+    await page.waitForTimeout(25);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [],
+    });
+    await expect(page.locator('[data-testid="cbt-feedback-sheet"]')).toHaveCount(0);
+
+    await expect
+      .poll(
+        async () => {
+          const box = await fab.boundingBox();
+          return box ? Math.round(412 - (box.x + box.width)) : -1;
+        },
+        { timeout: 3000 }
+      )
+      .toBeLessThanOrEqual(12);
+    const dragged = await fab.boundingBox();
+    expect(dragged, 'Feedback button missing after drag release').not.toBeNull();
+    expect(Math.abs(412 - (dragged!.x + dragged!.width) - 8), 'Feedback button must snap to right edge').toBeLessThanOrEqual(4);
+    expect(dragged!.y, 'Feedback button must move upward after dragging up 200px').toBeLessThan(dragStart!.y - 120);
+
+    await page.evaluate(() => {
+      window.sessionStorage.setItem('__e2e_keep_cloud_v2', '1');
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await waitForFirstScreenReady(page, {
+      state: 'first-run',
+      weather: 'cold',
+      lang: 'ko',
+      theme: 'dark',
+    });
+    const reloaded = await fab.boundingBox();
+    expect(reloaded, 'Feedback button missing after reload').not.toBeNull();
+    expect(Math.abs(412 - (reloaded!.x + reloaded!.width) - 8), 'Feedback button must stay at right edge after reload').toBeLessThanOrEqual(4);
+    expect(Math.abs(reloaded!.y - dragged!.y), 'Feedback button must keep its dragged height after reload').toBeLessThanOrEqual(4);
+  });
+
+  test('first-run first paint with cached cold snow weather never exposes an icy surface', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
+    const heldRoutes: Route[] = [];
+    const holdRoute = async (route: Route) => {
+      heldRoutes.push(route);
+    };
+    await page.route('https://api.open-meteo.com/v1/forecast*', holdRoute);
+    await page.route('https://air-quality-api.open-meteo.com/v1/air-quality*', holdRoute);
+    await page.route('**/api/weather/recommendations*', holdRoute);
+
+    await installSessionInitScript(page, {
+      state: 'first-run',
+      token: firstRunToken,
+      initialLang: 'ko',
+      initialTheme: 'dark',
+      preserveWeatherCache: true,
+    });
+    await page.addInitScript(
+      ({ icySurfaces, icyRims, icyVeils, icyParticles }) => {
+        window.localStorage.setItem(
+          'ainventory_live_weather_surface_v1',
+          JSON.stringify({
+            fetchedAt: Date.now(),
+            input: {
+              scenarioKey: 'live',
+              isSimulated: false,
+              cityKey: 'seoul',
+              cityName: '서울',
+              latitude: 37.5665,
+              longitude: 126.978,
+              weatherCode: 75,
+              currentWeatherCode: 75,
+              tempC: -8,
+              currentTemp: -8,
+              currentPrecipitation: 2.0,
+              windSpeed: 28,
+              cloudCover: 92,
+              isDay: true,
+              isSnowy: true,
+              condition: '한파',
+            },
+          })
+        );
+        const observations: string[] = [];
+        (window as unknown as { __e2eIcyObservations: string[] }).__e2eIcyObservations = observations;
+        const recordState = () => {
+          const ds = document.documentElement.dataset;
+          if (ds.weatherGlassScope && ds.weatherGlassScope !== 'app') {
+            observations.push(`scope=${ds.weatherGlassScope}`);
+          }
+          if (ds.weatherSurface && (icySurfaces as readonly string[]).includes(ds.weatherSurface)) {
+            observations.push(`surface=${ds.weatherSurface}`);
+          }
+          if (ds.weatherRim && (icyRims as readonly string[]).includes(ds.weatherRim)) {
+            observations.push(`rim=${ds.weatherRim}`);
+          }
+          if (ds.weatherVeil && (icyVeils as readonly string[]).includes(ds.weatherVeil)) {
+            observations.push(`veil=${ds.weatherVeil}`);
+          }
+          if (ds.weatherParticles && (icyParticles as readonly string[]).includes(ds.weatherParticles)) {
+            observations.push(`particles=${ds.weatherParticles}`);
+          }
+        };
+        recordState();
+        new MutationObserver(recordState).observe(document.documentElement, {
+          attributes: true,
+          attributeFilter: [
+            'data-weather-surface',
+            'data-weather-rim',
+            'data-weather-veil',
+            'data-weather-particles',
+            'data-weather-glass-scope',
+          ],
+        });
+      },
+      {
+        icySurfaces: [...ICY_SURFACES],
+        icyRims: [...ICY_RIMS],
+        icyVeils: [...ICY_VEILS],
+        icyParticles: [...ICY_PARTICLES],
+      }
+    );
+
+    try {
+      await page.setViewportSize({ width: 412, height: 846 });
+      await page.goto('/app', { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('#floating-glass-tabbar')).toBeVisible({ timeout: 15000 });
+      await expect(page.locator('#studio-25d-canvas')).toBeVisible({ timeout: 15000 });
+      await expect
+        .poll(
+          async () =>
+            page.evaluate(() => document.documentElement.dataset.weatherSurface ?? ''),
+          { timeout: 10000 }
+        )
+        .toBe('cloudy_overcast');
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) => {
+            requestAnimationFrame(() => {
+              requestAnimationFrame(() => resolve());
+            });
+          })
+      );
+
+      const snapshot = await page.evaluate(() => ({
+        observations:
+          (window as unknown as { __e2eIcyObservations?: string[] }).__e2eIcyObservations ?? [],
+        surface: document.documentElement.dataset.weatherSurface ?? '',
+        scope: document.documentElement.dataset.weatherGlassScope ?? '',
+      }));
+      expect(snapshot.observations, 'html must never expose an icy surface from first paint').toEqual([]);
+      expect(snapshot.scope, 'app scope must stay app on cached cold first paint').toBe('app');
+      expect(snapshot.surface, 'cached cold snow weather must render cloudy_overcast glass').toBe('cloudy_overcast');
+    } finally {
+      await Promise.all(heldRoutes.map((route) => route.abort().catch(() => {})));
+    }
+  });
+
+  test('first-run short window 360x560 moves guide bar inline and every stage button can be scrolled to uncovered', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
+    await installWeatherMocks(page, 'first-run', 'cold');
+    await installSessionInitScript(page, {
+      state: 'first-run',
+      token: firstRunToken,
+      initialLang: 'ko',
+      initialTheme: 'dark',
+    });
+
+    await page.setViewportSize({ width: 360, height: 560 });
+    await page.goto('/app', { waitUntil: 'domcontentloaded' });
+    await waitForFirstScreenReady(page, {
+      state: 'first-run',
+      weather: 'cold',
+      lang: 'ko',
+      theme: 'dark',
+    });
+
+    const flowState = await page.evaluate(() => {
+      const shell = document.querySelector<HTMLElement>('.hig-native-shell');
+      const bar = document.querySelector<HTMLElement>('[data-testid="first-guide-bar"]');
+      return {
+        flow: shell?.getAttribute('data-first-guide-flow') ?? '',
+        barPosition: bar ? window.getComputedStyle(bar).position : '',
+      };
+    });
+    expect(flowState.flow, 'Short window 360x560 must switch guide bar to inline flow').toBe('inline');
+    expect(flowState.barPosition, 'Guide bar must not stay fixed on short window 360x560').not.toBe('fixed');
+
+    const result = await page.evaluate(async () => {
+      const stage = document.querySelector('#studio-25d-canvas');
+      if (!stage) return { checked: 0, failures: ['missing #studio-25d-canvas'] };
+      const controls = Array.from(
+        stage.querySelectorAll<HTMLElement>('button, [role="button"]')
+      ).filter((el) => {
+        const st = window.getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden') return false;
+        if (Number.parseFloat(st.opacity || '1') <= 0.02) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+      const failures: string[] = [];
+      for (let i = 0; i < controls.length; i += 1) {
+        const el = controls[i];
+        el.scrollIntoView({ block: 'center', inline: 'nearest' });
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        const r = el.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        const label =
+          el.getAttribute('data-studio-add-garment-btn') === 'true'
+            ? 'stageAddBtn'
+            : el.getAttribute('aria-label') || el.textContent?.trim() || `stageBtn[${i}]`;
+        if (cy < 0 || cy > window.innerHeight || cx < 0 || cx > window.innerWidth) {
+          failures.push(`${label} out of viewport after scroll (${cx.toFixed(1)},${cy.toFixed(1)})`);
+          continue;
+        }
+        const hit = document.elementFromPoint(cx, cy);
+        if (!hit || (hit !== el && !el.contains(hit))) {
+          const hitDesc = hit
+            ? `${hit.tagName.toLowerCase()}${hit.className ? `.${String(hit.className).trim().replace(/\s+/g, '.')}` : ''}`
+            : 'null';
+          failures.push(`${label} covered by ${hitDesc} at (${cx.toFixed(1)},${cy.toFixed(1)})`);
+        }
+      }
+      return { checked: controls.length, failures };
+    });
+
+    expect(result.checked, 'Expected visible stage buttons on 360x560').toBeGreaterThan(0);
+    expect(result.failures, `Uncovered scroll check failed on 360x560:\n${result.failures.join('\n')}`).toEqual([]);
+
+    const barChecks = await page.evaluate(async () => {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const failures: string[] = [];
+      for (const sel of ['[data-testid="first-guide-cta-btn"]', '[data-testid="first-guide-skip-btn"]']) {
+        const el = document.querySelector<HTMLElement>(sel);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        const hit = document.elementFromPoint(cx, cy);
+        if (!hit || (hit !== el && !el.contains(hit))) {
+          failures.push(`${sel} covered after scrolling guide bar into view`);
+        }
+      }
+      return failures;
+    });
+    expect(barChecks, `Inline guide bar buttons covered at 360x560:\n${barChecks.join('\n')}`).toEqual([]);
   });
 
   test('finished setup with clothes cold at 393 (ko dark & en light)', async ({ page }, testInfo) => {

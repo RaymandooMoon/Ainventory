@@ -12,6 +12,7 @@ import { bootstrapSiteLiveWeatherSurface } from '../../src/site/useLiveLocalCont
 import {
   SITE_WEATHER_SESSION_KEY,
   WEATHER_SURFACE_CACHE_KEY,
+  applyWeatherSurfaceDom,
   canDisableWeatherGlass,
   classifyWeatherSurface,
   describeWeatherSurfaceReason,
@@ -910,5 +911,41 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
     const css = fs.readFileSync(path.join(ROOT, 'src/styles/weatherGlassSurface.css'), 'utf8');
     assert.match(css, /html:not\(\[data-weather-glass-scope='site'\]\) :is\(\.wg-p-snow, \.wg-p-diamond\)/);
     assert.match(css, /html\[data-weather-glass-scope='site'\]\[data-weather-veil='frost-veins'\]/);
+  });
+
+  it('sets site scope before mount in site/main.tsx so snow keeps an icy surface on the homepage', () => {
+    const siteEntry = fs.readFileSync(path.join(ROOT, 'src/site/main.tsx'), 'utf8');
+    const scopeIdx = siteEntry.indexOf("setWeatherGlassScope('site')");
+    const mountIdx = siteEntry.indexOf('mountReactRoot(');
+    assert.ok(scopeIdx >= 0, "src/site/main.tsx must call setWeatherGlassScope('site')");
+    assert.ok(mountIdx > scopeIdx, "setWeatherGlassScope('site') must run before mountReactRoot");
+
+    const prevDocumentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    const dataset: Record<string, string> = {};
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        hidden: false,
+        documentElement: { dataset },
+        addEventListener: () => {},
+      },
+    });
+    try {
+      setWeatherGlassScope('site');
+      applyWeatherSurfaceDom(
+        classifyWeatherSurface({ weatherCode: 73, tempC: -2, windSpeed: 8 })
+      );
+      assert.equal(dataset.weatherGlassScope, 'site');
+      assert.equal(dataset.weatherSurface, 'snow');
+      assert.equal(dataset.weatherVeil, 'frost-veins');
+      assert.equal(dataset.weatherParticles, 'snowflakes');
+    } finally {
+      setWeatherGlassScope('app');
+      if (prevDocumentDescriptor) {
+        Object.defineProperty(globalThis, 'document', prevDocumentDescriptor);
+      } else {
+        Reflect.deleteProperty(globalThis, 'document');
+      }
+    }
   });
 });

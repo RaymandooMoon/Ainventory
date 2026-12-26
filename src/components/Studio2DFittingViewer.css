@@ -4428,7 +4428,7 @@ html[data-vibrancy-fallback='solid']
   gap: 5px;
   min-width: 0;
   max-width: 100%;
-  overflow: hidden;
+  overflow: visible;
   text-align: center;
   pointer-events: auto;
   cursor: pointer;
@@ -4453,7 +4453,7 @@ html[data-vibrancy-fallback='solid']
 .atelier-weather-capsule::after {
   content: '';
   position: absolute;
-  inset: -4px 0;
+  inset: -9px 0;
 }
 
 .atelier-weather-capsule:hover {
@@ -5757,7 +5757,7 @@ html[data-vibrancy-fallback='solid']
 .studio-bottom-right-add-btn::after {
   content: '';
   position: absolute;
-  inset: -4px;
+  inset: -5px;
 }
 
 .studio-2d-vton-viewer[data-stage-theme='light'] .studio-bottom-right-add-btn {

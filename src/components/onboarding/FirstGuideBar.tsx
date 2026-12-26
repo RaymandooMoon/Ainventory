@@ -49,6 +49,7 @@ export default function FirstGuideBar({
   // Announce step transitions politely without moving focus.
   const prevStepRef = useRef<string | null>(step);
   const barWrapRef = useRef<HTMLDivElement | null>(null);
+  const lastFixedBottomRef = useRef<number>(86);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
 
   useEffect(() => {
@@ -63,8 +64,9 @@ export default function FirstGuideBar({
     prevStepRef.current = step;
   }, [step, progressLabel, messageText, sampleText]);
 
-  // Publish exact rendered strip height so the mobile stage and feedback button yield cleanly
-  // even when text wraps at 320px or 130% font scale.
+  // Publish exact rendered strip height and stage reserve so the mobile stage and feedback button
+  // leave at least 12px above the guide bar even when text wraps at 320px or 130% font scale;
+  // switch to inline flow on short windows where clamping the stage to 260px would overlap it.
   useEffect(() => {
     const el = barWrapRef.current;
     if (!step || !el || typeof window === 'undefined') return undefined;
@@ -72,30 +74,81 @@ export default function FirstGuideBar({
     if (!shell) return undefined;
 
     let active = true;
+    let observedBanner: Element | null = null;
     const syncStripHeight = () => {
       if (!active) return;
       if (window.innerWidth > 520) {
         shell.style.removeProperty('--first-guide-strip-h');
+        shell.style.removeProperty('--first-guide-stage-reserve');
+        shell.removeAttribute('data-first-guide-flow');
         return;
       }
-      const height = Math.ceil(el.getBoundingClientRect().height);
+      const barRect = el.getBoundingClientRect();
+      const height = Math.ceil(barRect.height);
       if (height > 0) {
-        shell.style.setProperty('--first-guide-strip-h', `${height + 16}px`);
+        const stripTotal = height + 16;
+        const isInline = shell.getAttribute('data-first-guide-flow') === 'inline';
+        if (!isInline) {
+          const measuredBottom = Math.ceil(window.innerHeight - barRect.bottom);
+          if (measuredBottom >= 74) {
+            lastFixedBottomRef.current = measuredBottom;
+          }
+        }
+        const fixedBottom = lastFixedBottomRef.current;
+        const bannerEl = shell.querySelector('.ob-resume-banner-wrap');
+        if (bannerEl !== observedBanner && resizeObserver) {
+          if (observedBanner) resizeObserver.unobserve(observedBanner);
+          if (bannerEl) resizeObserver.observe(bannerEl);
+          observedBanner = bannerEl;
+        }
+        const stageEl = shell.querySelector<HTMLElement>('#studio-25d-canvas');
+        const shellTop = shell.getBoundingClientRect().top;
+        const topChrome = stageEl
+          ? Math.max(0, Math.ceil(stageEl.getBoundingClientRect().top - shellTop))
+          : bannerEl
+            ? 176
+            : 72;
+        const neededReserve = topChrome + fixedBottom + height + 12;
+        const viewH = Math.min(
+          window.innerHeight,
+          window.visualViewport?.height || window.innerHeight
+        );
+        shell.style.setProperty('--first-guide-strip-h', `${stripTotal}px`);
+        if (viewH - neededReserve < 260) {
+          shell.setAttribute('data-first-guide-flow', 'inline');
+          shell.style.removeProperty('--first-guide-stage-reserve');
+        } else {
+          shell.removeAttribute('data-first-guide-flow');
+          shell.style.setProperty('--first-guide-stage-reserve', `${neededReserve}px`);
+        }
       }
     };
 
-    syncStripHeight();
     const resizeObserver =
       typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncStripHeight) : null;
     resizeObserver?.observe(el);
+    syncStripHeight();
+    const mainViewport = shell.querySelector('.hig-native-viewport');
+    const bannerObserver =
+      mainViewport && typeof MutationObserver !== 'undefined'
+        ? new MutationObserver(syncStripHeight)
+        : null;
+    if (mainViewport && bannerObserver) {
+      bannerObserver.observe(mainViewport, { childList: true });
+    }
     window.addEventListener('resize', syncStripHeight, { passive: true });
+    window.visualViewport?.addEventListener('resize', syncStripHeight, { passive: true });
     document.fonts?.ready?.then(syncStripHeight).catch(() => {});
 
     return () => {
       active = false;
       resizeObserver?.disconnect();
+      bannerObserver?.disconnect();
       window.removeEventListener('resize', syncStripHeight);
+      window.visualViewport?.removeEventListener('resize', syncStripHeight);
       shell.style.removeProperty('--first-guide-strip-h');
+      shell.style.removeProperty('--first-guide-stage-reserve');
+      shell.removeAttribute('data-first-guide-flow');
     };
   }, [step, messageText, sampleText]);
 

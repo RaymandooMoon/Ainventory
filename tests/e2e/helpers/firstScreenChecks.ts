@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import { grantAiConsentForE2e } from './liveAuth.ts';
 import { openMeteoDays } from './openMeteoMock.ts';
@@ -102,10 +105,10 @@ export const WEATHER_FIXTURES: Readonly<Record<FirstScreenWeatherKey, FirstScree
 };
 
 const CLEAN_AIR_QUALITY = { pm10: 25, pm2_5: 10, dust: 5, grade: 'good' } as const;
-const ICY_SURFACES = ['snow', 'blizzard_coldwave', 'sleet_freezing', 'frost_morning'] as const;
-const ICY_RIMS = ['snow-drift', 'sleet-mix', 'ice-glaze', 'frost-rime'] as const;
-const ICY_VEILS = ['frost-veins', 'sleet-frost'] as const;
-const ICY_PARTICLES = ['snowflakes', 'sleet-mix', 'ice-diamonds'] as const;
+export const ICY_SURFACES = ['snow', 'blizzard_coldwave', 'sleet_freezing', 'frost_morning'] as const;
+export const ICY_RIMS = ['snow-drift', 'sleet-mix', 'ice-glaze', 'frost-rime'] as const;
+export const ICY_VEILS = ['frost-veins', 'sleet-frost'] as const;
+export const ICY_PARTICLES = ['snowflakes', 'sleet-mix', 'ice-diamonds'] as const;
 const ICY_PRESETS = ['snow', 'coldwave', 'sleet'] as const;
 
 export function buildOpenMeteoFixturePayload(fixture: FirstScreenWeatherFixture) {
@@ -192,10 +195,72 @@ export function buildApiRecommendationsPayload(
   };
 }
 
+function readArgFlag(name: string): string {
+  const eqPrefix = `${name}=`;
+  for (let i = 0; i < process.argv.length; i += 1) {
+    const arg = process.argv[i];
+    if (arg.startsWith(eqPrefix)) return arg.slice(eqPrefix.length);
+    if (arg === name && i + 1 < process.argv.length) return process.argv[i + 1];
+  }
+  return '';
+}
+
+function getMemberTokenCachePath(): string {
+  const runId = process.env.GITHUB_RUN_ID;
+  const key = runId
+    ? `${runId}-${process.env.GITHUB_RUN_ATTEMPT || '1'}-${readArgFlag('--shard') || 'all'}-${readArgFlag('--project') || 'default'}`
+    : `local-${process.ppid}`;
+  const safeKey = key.replace(/[^a-zA-Z0-9_-]/g, '_');
+  return path.join(os.tmpdir(), `ainventory-fs-e2e-members-${safeKey}.json`);
+}
+
+function readCachedMembers(
+  cachePath: string
+): Partial<Record<'first-run' | 'finished', { token: string; userId: number }>> {
+  try {
+    if (!fs.existsSync(cachePath)) return {};
+    const parsed = JSON.parse(fs.readFileSync(cachePath, 'utf8')) as unknown;
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Partial<Record<'first-run' | 'finished', { token: string; userId: number }>>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeCachedMembers(
+  cachePath: string,
+  entries: Partial<Record<'first-run' | 'finished', { token: string; userId: number }>>
+): void {
+  const tmpPath = `${cachePath}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, JSON.stringify(entries), 'utf8');
+    fs.renameSync(tmpPath, cachePath);
+  } catch {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+}
+
 export async function createRealMemberForFirstScreen(
   request: APIRequestContext,
   mode: 'first-run' | 'finished'
 ): Promise<{ token: string; userId: number }> {
+  const cachePath = getMemberTokenCachePath();
+  const cachedEntries = readCachedMembers(cachePath);
+  const existing = cachedEntries[mode];
+  if (existing && existing.token && Number.isFinite(existing.userId)) {
+    const meRes = await request.get('/api/auth/me', {
+      headers: { Authorization: `Bearer ${existing.token}` },
+    });
+    if (meRes.ok()) {
+      return existing;
+    }
+  }
+
   const email = `first-screen-${mode}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@example.com`;
   const otpRes = await request.post('/api/auth/send-verification', { data: { email } });
   expect(otpRes.ok(), `send-verification failed (${otpRes.status()})`).toBeTruthy();
@@ -244,7 +309,9 @@ export async function createRealMemberForFirstScreen(
   }
 
   await grantAiConsentForE2e(request, regBody.token);
-  return { token: regBody.token, userId: Number(regBody.user.id) };
+  const created = { token: regBody.token, userId: Number(regBody.user.id) };
+  writeCachedMembers(cachePath, { ...readCachedMembers(cachePath), [mode]: created });
+  return created;
 }
 
 export interface WeatherMockController {
@@ -297,10 +364,11 @@ export async function installSessionInitScript(
     initialLang: FirstScreenLang;
     initialTheme: FirstScreenTheme;
     seedLegacyCloudCenter?: boolean;
+    preserveWeatherCache?: boolean;
   }
 ): Promise<void> {
   await page.addInitScript(
-    ({ state, token, initialLang, initialTheme, seedLegacyCloudCenter }) => {
+    ({ state, token, initialLang, initialTheme, seedLegacyCloudCenter, preserveWeatherCache }) => {
       if (state === 'sample') {
         window.localStorage.removeItem('ainventory_auth_token');
         window.localStorage.setItem('ainventory_sample_demo_mode', '1');
@@ -309,9 +377,13 @@ export async function installSessionInitScript(
         window.localStorage.setItem('ainventory_sample_demo_mode', '0');
       }
       window.localStorage.setItem('ainventory_morning_auto_open', 'off');
-      window.localStorage.removeItem('ainventory_live_weather_surface_v1');
+      if (!preserveWeatherCache) {
+        window.localStorage.removeItem('ainventory_live_weather_surface_v1');
+      }
       window.localStorage.removeItem('ainventory_weather_glass_disabled_v1');
-      window.localStorage.removeItem('ainventory_cbt_cloud_pos_v2');
+      if (!window.sessionStorage.getItem('__e2e_keep_cloud_v2')) {
+        window.localStorage.removeItem('ainventory_cbt_cloud_pos_v2');
+      }
 
       if (seedLegacyCloudCenter && !window.sessionStorage.getItem('__e2e_legacy_seeded')) {
         window.sessionStorage.setItem('__e2e_legacy_seeded', '1');
@@ -658,6 +730,28 @@ export async function runFirstScreenChecks(
           if (hangulRe.test(text)) {
             errors.push(`[d:en-hangul] ${area} contains Hangul in English mode: "${text}"`);
           }
+        }
+      }
+
+      // 3e (viewport alignment): both glass canvases must match window inner size (fails with 100vh).
+      for (const [label, selector] of [
+        ['weatherGlassScissor', '[data-weather-scissor-glass-canvas="true"]'],
+        ['weatherGlassThree', '[data-wg-three-scissor="true"]'],
+      ] as const) {
+        const canvas = document.querySelector(selector);
+        if (!(canvas instanceof HTMLElement)) continue;
+        const cs = window.getComputedStyle(canvas);
+        if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+        const rect = canvas.getBoundingClientRect();
+        if (
+          Math.abs(rect.width - vw) > 1 ||
+          Math.abs(rect.height - vh) > 1 ||
+          Math.abs(rect.top) > 1 ||
+          Math.abs(rect.left) > 1
+        ) {
+          errors.push(
+            `[e:glass-box] ${label} rect ${rect.width.toFixed(1)}x${rect.height.toFixed(1)} at (${rect.left.toFixed(1)},${rect.top.toFixed(1)}) != inner ${vw}x${vh}`
+          );
         }
       }
 

@@ -331,8 +331,8 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       // Layering, drag physics, cute cloud motion, and reduced-motion guard
       assert.match(css, /z-index:\s*10100;/);
       assert.match(css, /z-index:\s*12500;/);
-      assert.match(css, /\.cbt-cloud-fab\s*\{[\s\S]*?touch-action:\s*pan-x pan-y;/);
-      assert.match(css, /\.cbt-cloud-fab\.is-dragging\s*\{[\s\S]*?touch-action:\s*none;/);
+      // Set before the gesture starts: a change during a touch would not stop the page from panning.
+      assert.match(css, /\.cbt-cloud-fab\s*\{[^}]*touch-action:\s*none;/);
       assert.match(css, /@keyframes\s+cbtCloudFloat/);
       assert.match(css, /@keyframes\s+cbtCloudBlink/);
       assert.match(css, /transform:\s*scale\(1\.06,\s*0\.94\);/);

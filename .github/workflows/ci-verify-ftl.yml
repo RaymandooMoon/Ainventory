@@ -185,6 +185,18 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Print small first-screen pictures
+        if: always() && contains(github.event.pull_request.labels.*.name, 'first-screen-pictures')
+        shell: bash
+        run: |
+          if [[ ! -d test-results/first-screen-small ]]; then
+            exit 0
+          fi
+          shopt -s nullglob
+          for f in test-results/first-screen-small/*.jpg; do
+            echo "PIC $(basename "$f") $(base64 -w 0 "$f")"
+          done
+
   firebase-test-lab:
     name: Android Unit Tests, Debug APK & Firebase Test Lab Robo
     needs: web-verify

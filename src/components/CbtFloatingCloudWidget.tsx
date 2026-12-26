@@ -151,7 +151,9 @@ function readPhoneGuideBottomMargin(): number {
   if (window.innerWidth > 520) {
     return DEFAULT_CLOUD_MARGINS.bottom;
   }
-  const shell = document.querySelector<HTMLElement>('.hig-native-shell[data-first-guide-visible="true"]');
+  const shell = document.querySelector<HTMLElement>(
+    '.hig-native-shell[data-first-guide-visible="true"]:not([data-first-guide-flow="inline"])'
+  );
   if (!shell) {
     return DEFAULT_CLOUD_MARGINS.bottom;
   }
@@ -378,7 +380,7 @@ export default function CbtFloatingCloudWidget({
       shellObserver = new MutationObserver(syncPositionToViewport);
       shellObserver.observe(shell, {
         attributes: true,
-        attributeFilter: ['data-first-guide-visible', 'style'],
+        attributeFilter: ['data-first-guide-visible', 'data-first-guide-flow', 'style'],
       });
     };
 
@@ -777,6 +779,7 @@ export default function CbtFloatingCloudWidget({
 
     if (session.pointerType === 'touch' && !session.holdReady) {
       if (isDragExceeded(session.startClientX, session.startClientY, event.clientX, event.clientY)) {
+        suppressClickUntilRef.current = Date.now() + 280;
         clearHoldTimer();
         dragSessionRef.current = null;
       }
