@@ -2299,13 +2299,78 @@ export interface PurgeAllLocalUserDataOptions {
   isTarget?: () => boolean;
 }
 
+const LOCAL_PURGE_WAIT_MS = 10_000;
+const LOCAL_PURGE_LOCK = 'ainventory-local-purge';
+let pendingLocalPurge: Promise<void> | null = null;
+
+function getWebLocks(): LockManager | null {
+  return (typeof navigator !== 'undefined' && navigator.locks) || null;
+}
+
+/**
+ * A sign-in waits here, so that clearing a deleted member's data never runs into the next member.
+ * The lock covers other tabs. Answers false when the clearing has not ended after 10 s: then the
+ * sign-in must not be sent.
+ */
+export async function waitForLocalPurge(): Promise<boolean> {
+  const locks = getWebLocks();
+  const pending = pendingLocalPurge;
+  if (!pending && !locks) return true;
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<false>((resolve) => {
+    timer = setTimeout(() => {
+      abort.abort();
+      resolve(false);
+    }, LOCAL_PURGE_WAIT_MS);
+  });
+  const cleared = (async (): Promise<boolean> => {
+    if (pending) await pending;
+    if (locks) {
+      try {
+        await locks.request(
+          LOCAL_PURGE_LOCK,
+          { mode: 'shared', signal: abort.signal },
+          async () => undefined
+        );
+      } catch {
+        // Aborted by the timeout, or locks are not allowed here: this tab's own wait still counts.
+      }
+    }
+    return true;
+  })();
+  try {
+    return await Promise.race([cleared, timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Requirement 10.a: Immediate, complete local data purge upon account deletion.
  * Loads the media helper first, checks `isTarget` before mutating state, clears synchronous
  * session/memory/storage state in one uninterrupted stretch, then awaits media and IndexedDB
  * cleanup only while no new member has signed in since that signed-out snapshot.
  */
-export async function purgeAllLocalUserData(
+export function purgeAllLocalUserData(
+  options?: PurgeAllLocalUserDataOptions
+): Promise<{ finished: boolean }> {
+  const locks = getWebLocks();
+  const run: Promise<{ finished: boolean }> = locks
+    ? Promise.resolve(locks.request(LOCAL_PURGE_LOCK, () => runLocalPurge(options)))
+    : runLocalPurge(options);
+  const settled = run.then(
+    () => undefined,
+    () => undefined
+  );
+  pendingLocalPurge = settled;
+  void settled.then(() => {
+    if (pendingLocalPurge === settled) pendingLocalPurge = null;
+  });
+  return run;
+}
+
+async function runLocalPurge(
   options?: PurgeAllLocalUserDataOptions
 ): Promise<{ finished: boolean }> {
   // (i) Load the dynamic import before touching any state.
@@ -2377,48 +2442,40 @@ export async function purgeAllLocalUserData(
     return { finished: false };
   }
 
-  try {
-    const idb = await openOfflineDb();
-    if (!isStillSignedOut()) {
-      return { finished: false };
-    }
-    if (idb) {
-      await new Promise<void>((resolve) => {
+  // Both stores are emptied, twice if the first try fails. No deleteDatabase: a blocked one stays queued
+  // in the browser, can't be cancelled, and would later take the rows of the next member.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let cleared = false;
+    try {
+      const idb = await openOfflineDb();
+      if (!isStillSignedOut()) {
+        return { finished: false };
+      }
+      if (!idb) break;
+      cleared = await new Promise<boolean>((resolve) => {
         try {
           const tx = idb.transaction([STORE_CACHE, STORE_QUEUE], 'readwrite');
           tx.objectStore(STORE_CACHE).clear();
           tx.objectStore(STORE_QUEUE).clear();
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => resolve();
-          tx.onabort = () => resolve();
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+          tx.onabort = () => resolve(false);
         } catch {
-          resolve();
+          resolve(false);
         }
       });
       if (!isStillSignedOut()) {
         return { finished: false };
       }
       idb.close();
+    } catch {
+      if (!isStillSignedOut()) {
+        return { finished: false };
+      }
     }
     dbPromise = null;
     idbUnavailableForSession = false;
-    if (typeof indexedDB !== 'undefined') {
-      await new Promise<void>((resolve) => {
-        try {
-          const delReq = indexedDB.deleteDatabase(DB_NAME);
-          delReq.onsuccess = () => resolve();
-          delReq.onerror = () => resolve();
-          delReq.onblocked = () => resolve();
-        } catch {
-          resolve();
-        }
-      });
-    }
-  } catch {
-    if (isStillSignedOut()) {
-      dbPromise = null;
-      idbUnavailableForSession = false;
-    }
+    if (cleared) break;
   }
 
   if (!isStillSignedOut()) {
