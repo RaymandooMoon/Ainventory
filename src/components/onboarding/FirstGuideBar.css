@@ -237,8 +237,13 @@
     --first-guide-strip-h: 116px;
   }
 
+  /* Same left and right edges as the stage card. */
   .fg-bar-wrap {
+    left: max(18px, calc(env(safe-area-inset-left, 0px) + 16px));
+    right: max(18px, calc(env(safe-area-inset-right, 0px) + 16px));
     bottom: calc(max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) + 76px);
+    width: auto;
+    transform: none;
   }
 }
 
