@@ -939,7 +939,7 @@ test('[UPM-OPS-06] Wave 2: 1-Click DB Pack Publish + Per-Tenant Hashed Credentia
     // External tenant 6/6 live probe uses isolated nebula-ops/platform repo & remote Stitch metadata!
     const extProbeRes = await fetch(`${url2}/tenants/nebula-ops/telemetry/live-probe`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-office-read-token': issuedReadToken },
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': issuedApiKey },
     });
     assert.equal(extProbeRes.status, 200);
     const extProbeJson = (await extProbeRes.json()) as {

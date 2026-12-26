@@ -15,7 +15,9 @@ import type { createSliceCommandActions } from './execSliceCommandActions.ts';
 export function renderMissionStrip(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { hudHidden, projectSnapshot, missionStripCollapsed, setMissionStripCollapsed, publicViewMode, mooncrewMode, selected, snapshot, brainThinkingAgentId, toggleRightDrawer, isNoir, handleFocusActorFromAinTalk, locale, boardCopy, publicKeyCounts, sourceKeyOpen, setSourceKeyOpen, liveOpsTasks, nowMs, integrations, integrationsRead } = v;
+  const { hudHidden, projectSnapshot: readSnapshot, missionStripCollapsed, setMissionStripCollapsed, publicViewMode, mooncrewMode, selected, snapshot, brainThinkingAgentId, toggleRightDrawer, isNoir, handleFocusActorFromAinTalk, locale, boardCopy, publicKeyCounts, sourceKeyOpen, setSourceKeyOpen, liveOpsTasks, nowMs, integrations, integrationsRead } = v;
+  // A company without linked project files has no P0 count to show.
+  const projectSnapshot = readSnapshot?.linked === false ? null : readSnapshot;
   const gcpOk = integrationsRead === 'read' && isCheckedOkIntegration(integrations.gcp);
   const cutout = isNoir ? '#0E0F12' : '#FFFFFF';
   if (!hudHidden && !selected && publicViewMode && !mooncrewMode) {
