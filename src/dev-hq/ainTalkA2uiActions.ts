@@ -46,6 +46,8 @@ export interface AinTalkSendOutcome {
   readonly ok: boolean;
   readonly error?: string;
   readonly approvalEmailSent?: boolean;
+  /** false: the work was accepted, but this conversation was not saved. */
+  readonly recordSaved?: boolean;
   readonly message?: AinTalkServerMessage;
   readonly reply?: AinTalkServerMessage;
 }
