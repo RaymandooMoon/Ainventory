@@ -22,6 +22,8 @@ export interface AinTalkMessageFeedProps {
   readonly locale: DevHqLocale;
   readonly skin: DevHqSkinMode;
   readonly sending: boolean;
+  /** The reply being written belongs to the room on screen. */
+  readonly streamingHere: boolean;
   readonly streamingText: string;
   readonly streamingA2ui: ReadonlyArray<A2uiAgentToRendererMessage>;
   readonly feedEndRef: React.RefObject<HTMLDivElement | null>;
@@ -40,6 +42,7 @@ export const AinTalkMessageFeed: React.FC<AinTalkMessageFeedProps> = ({
   locale,
   skin,
   sending,
+  streamingHere,
   streamingText,
   streamingA2ui,
   feedEndRef,
@@ -134,7 +137,7 @@ export const AinTalkMessageFeed: React.FC<AinTalkMessageFeedProps> = ({
           );
         })}
 
-      {sending && (
+      {streamingHere && (
         <div className="devhq-aintalk-msg" data-devhq-aintalk-streaming="true">
           <div className="devhq-aintalk-bubble-col">
             <div className="devhq-aintalk-bubble">
