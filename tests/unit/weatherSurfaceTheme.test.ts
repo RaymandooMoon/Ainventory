@@ -693,9 +693,6 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
     assert.match(studioSrc, /evalStudioLightningFlash/);
     assert.match(studioSrc, /evalStudioSeismicJitter/);
     assert.match(studioSrc, /precipUniforms\.uTyphoon\.value/);
-    assert.match(studioSrc, /resolveAppStageWeatherMode/);
-    assert.doesNotMatch(studioSrc, /precipUniforms\.uMode\.value = 1/);
-    assert.doesNotMatch(studioSrc, /precipUniforms\.uMode\.value = 3/);
     assert.match(studioSrc, /subscribeWeatherSurface/);
     assert.doesNotMatch(studioSrc, /new THREE\.CylinderGeometry\(/);
     assert.doesNotMatch(studioSrc, /new THREE\.RingGeometry\(/);

@@ -171,7 +171,7 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     }
   });
 
-  test('first-run snow, sleet, and rain at 412 Korean (dark & light)', async ({ page }, testInfo) => {
+  test('first-run snow, sleet, rain and clear at 412 Korean (dark & light)', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
     test.setTimeout(90_000);
     const weatherMock = await installWeatherMocks(page, 'first-run', 'snow');
@@ -183,7 +183,7 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     });
 
     let loaded = false;
-    for (const weather of ['snow', 'sleet', 'rain'] as const) {
+    for (const weather of ['snow', 'sleet', 'rain', 'clear'] as const) {
       weatherMock.setFixture(weather);
       for (const theme of ['dark', 'light'] as const) {
         if (!loaded) {
@@ -200,6 +200,44 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
           height: 846,
           lang: 'ko',
           theme,
+          capture: true,
+        });
+      }
+    }
+  });
+
+  test('first-run snow, rain and clear at 360 and 393 Korean', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
+    test.setTimeout(90_000);
+    const weatherMock = await installWeatherMocks(page, 'first-run', 'snow');
+    await installSessionInitScript(page, {
+      state: 'first-run',
+      token: firstRunToken,
+      initialLang: 'ko',
+      initialTheme: 'dark',
+    });
+
+    let loaded = false;
+    for (const weather of ['snow', 'rain', 'clear'] as const) {
+      weatherMock.setFixture(weather);
+      for (const vp of [
+        { width: 360, height: 740, theme: 'dark' },
+        { width: 393, height: 852, theme: 'light' },
+      ] as const) {
+        if (!loaded) {
+          await page.setViewportSize({ width: vp.width, height: vp.height });
+          await page.goto('/app', { waitUntil: 'domcontentloaded' });
+          loaded = true;
+        } else {
+          await applyReloadPrefs(page, vp.width, vp.height, 'ko', vp.theme);
+        }
+        await captureAndVerify(page, {
+          state: 'first-run',
+          weather,
+          width: vp.width,
+          height: vp.height,
+          lang: 'ko',
+          theme: vp.theme,
           capture: true,
         });
       }

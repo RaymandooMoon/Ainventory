@@ -6,7 +6,7 @@ import { grantAiConsentForE2e } from './liveAuth.ts';
 import { openMeteoDays } from './openMeteoMock.ts';
 
 export type FirstScreenStateKey = 'first-run' | 'finished' | 'sample';
-export type FirstScreenWeatherKey = 'cold' | 'snow' | 'sleet' | 'rain';
+export type FirstScreenWeatherKey = 'cold' | 'snow' | 'sleet' | 'rain' | 'clear';
 export type FirstScreenLang = 'ko' | 'en';
 export type FirstScreenTheme = 'dark' | 'light';
 
@@ -99,6 +99,24 @@ export const WEATHER_FIXTURES: Readonly<Record<FirstScreenWeatherKey, FirstScree
     conditionKo: '비 예보',
     isRainy: true,
     isRaining: true,
+    isSnowy: false,
+    isWindy: false,
+  },
+  clear: {
+    key: 'clear',
+    weatherCode: 0,
+    temp: 18,
+    tempMin: 12,
+    tempMax: 21,
+    precip: 0,
+    precipProb: 0,
+    cloudCover: 5,
+    directRadiation: 500,
+    windSpeed: 5,
+    humidity: 45,
+    conditionKo: '쾌청함',
+    isRainy: false,
+    isRaining: false,
     isSnowy: false,
     isWindy: false,
   },
@@ -635,6 +653,36 @@ export async function runFirstScreenChecks(
         }
       }
 
+      // 3b2. Weather over the outfit picture stays below every button and text of the first screen
+      const weatherLayers = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '[data-weather-foreground-canvas="true"], [data-weather-rain-tint="true"], .studio-three-stage-canvas'
+        )
+      ).filter((node) => isShown(node));
+      const savedPointerEvents = weatherLayers.map((node) => node.style.pointerEvents);
+      for (const node of weatherLayers) node.style.pointerEvents = 'auto';
+      const aboveWeather: Array<{ label: string; el: HTMLElement }> = [...touchButtons];
+      for (const [label, selector] of [
+        ['setupTitle', '.ob-resume-title'],
+        ['guideMessage', '[data-testid="first-guide-message"]'],
+        ['chipTemp', '.atelier-weather-capsule-temp'],
+      ] as const) {
+        const node = document.querySelector(selector);
+        if (isShown(node)) aboveWeather.push({ label, el: node });
+      }
+      for (const { label, el } of aboveWeather) {
+        const rect = el.getBoundingClientRect();
+        const stack = document.elementsFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        const own = stack.findIndex((node) => node === el || el.contains(node));
+        const layer = stack.findIndex((node) => weatherLayers.includes(node as HTMLElement));
+        if (layer !== -1 && own !== -1 && layer < own) {
+          errors.push(`[b:weather-over] ${label} lies under the weather of the outfit picture`);
+        }
+      }
+      weatherLayers.forEach((node, idx) => {
+        node.style.pointerEvents = savedPointerEvents[idx];
+      });
+
       // 3c. No cut text in setup bar, guide bar, tab names
       const textChecks: ReadonlyArray<{ label: string; selector: string }> = [
         { label: 'setupTitle', selector: '.ob-resume-title' },
@@ -755,7 +803,7 @@ export async function runFirstScreenChecks(
         }
       }
 
-      // 3e. Cold, snow, sleet: no icy dataset/canvases; true temp stays on weather chip
+      // 3e. Cold, snow, sleet: the glass of buttons and bars never freezes (the outfit picture may show weather)
       const chipTempText = document.querySelector('.atelier-weather-capsule-temp')?.textContent ?? '';
       if (!chipTempText.includes(`${expectedTemp}°C`)) {
         errors.push(`[e:chip-temp] weather chip "${chipTempText}" missing "${expectedTemp}°C"`);
@@ -791,29 +839,6 @@ export async function runFirstScreenChecks(
           const threeGlass = document.querySelector('[data-wg-three-scissor="true"]');
           if (isShown(threeGlass)) {
             errors.push('[e:glass-canvas] WeatherGlassThreeOverlay must not be visible on cold/snow');
-          }
-
-          const stageFgCanvas = document.querySelector('[data-weather-foreground-canvas="true"]');
-          if (stageFgCanvas instanceof HTMLCanvasElement && isShown(stageFgCanvas)) {
-            const ctx2d = stageFgCanvas.getContext('2d');
-            let hasContent = true;
-            if (ctx2d && stageFgCanvas.width > 0 && stageFgCanvas.height > 0) {
-              const stepX = Math.max(1, Math.floor(stageFgCanvas.width / 16));
-              const stepY = Math.max(1, Math.floor(stageFgCanvas.height / 16));
-              const data = ctx2d.getImageData(0, 0, stageFgCanvas.width, stageFgCanvas.height).data;
-              hasContent = false;
-              for (let y = 0; y < stageFgCanvas.height && !hasContent; y += stepY) {
-                for (let x = 0; x < stageFgCanvas.width; x += stepX) {
-                  if (data[(y * stageFgCanvas.width + x) * 4 + 3] > 0) {
-                    hasContent = true;
-                    break;
-                  }
-                }
-              }
-            }
-            if (hasContent) {
-              errors.push('[e:stage-canvas] stage weather canvas rendered visible content on cold/snow');
-            }
           }
         }
       }

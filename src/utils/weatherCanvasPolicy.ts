@@ -3,33 +3,26 @@ import type { EffectiveWeatherMode } from '../services/weatherPromptBuilder.ts';
 /** Weather modes the studio foreground overlay accepts. */
 export type OverlayWeatherMode = EffectiveWeatherMode | 'mild' | 'forecast' | 'realtime';
 
-const SUPPRESSED_ICY_STAGE_MODES = new Set([
-  'snow',
-  'snowy_winter',
-  'coldwave',
-  'winter_cold',
-  'blizzard_coldwave',
-  'frost_morning',
-]);
-
-export function isSuppressedIcyStageWeather(weather: string): boolean {
-  return SUPPRESSED_ICY_STAGE_MODES.has(String(weather || '').trim().toLowerCase());
-}
-
 /**
- * Inside the app, icy weather renders no snow, coldwave, or frost stage effects.
- * Sleet resolves to plain rain (without frost or snow).
+ * One switch for snow, sleet and cold drawn over the outfit picture. The glass of buttons and
+ * bars never freezes inside the app, whatever this says (see resolveWeatherGlassSurface).
  */
-export function resolveAppStageWeatherMode(weather: string): string {
-  const mode = String(weather || '').trim().toLowerCase();
-  if (SUPPRESSED_ICY_STAGE_MODES.has(mode)) return 'clear';
-  if (mode === 'sleet' || mode === 'sleet_freezing') return 'rain';
+export const APP_STAGE_ICY_WEATHER_ENABLED: boolean = true;
+
+/** Weather for the outfit picture: with the switch off, snow and cold are clear and sleet is rain. */
+export function resolveAppStageWeather(
+  weather: EffectiveWeatherMode,
+  icyEnabled: boolean = APP_STAGE_ICY_WEATHER_ENABLED
+): EffectiveWeatherMode {
+  if (icyEnabled) return weather;
+  if (weather === 'snow' || weather === 'coldwave') return 'clear';
+  if (weather === 'sleet') return 'rain';
   return weather;
 }
 
-/** Indoor stages never show outdoor weather, and icy app weather stays clear (or rain for sleet). */
+/** Indoor stages never show outdoor weather, so they always resolve to `clear`. */
 export function resolveOverlayWeather(weather: OverlayWeatherMode, isIndoorStage: boolean): OverlayWeatherMode {
-  return isIndoorStage ? 'clear' : (resolveAppStageWeatherMode(weather) as OverlayWeatherMode);
+  return isIndoorStage ? 'clear' : weather;
 }
 
 /**

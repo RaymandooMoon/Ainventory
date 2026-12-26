@@ -168,7 +168,7 @@ import WeatherCanvasOverlay from './WeatherCanvasOverlay.tsx';
 import { useModalA11y } from '../hooks/useModalA11y.ts';
 import { useStageParallaxRig } from '../hooks/useStageParallaxRig.ts';
 import { getStageParallaxSpec } from '../utils/stageParallaxCatalog.ts';
-import { shouldRenderWeatherOverlay } from '../utils/weatherCanvasPolicy.ts';
+import { resolveAppStageWeather, shouldRenderWeatherOverlay } from '../utils/weatherCanvasPolicy.ts';
 import {
   isRainLikeWeather,
   publishActiveWeatherGlassState,
@@ -1520,7 +1520,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     [isWeatherUnknown, weather]
   );
   const stageEffectiveWeather =
-    isStageOutdoor && !isWeatherUnknown ? effectiveWeather : 'clear';
+    isStageOutdoor && !isWeatherUnknown ? resolveAppStageWeather(effectiveWeather) : 'clear';
 
   useEffect(() => {
     if (isWeatherUnknown) return;

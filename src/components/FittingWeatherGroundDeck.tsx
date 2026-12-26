@@ -1,7 +1,6 @@
 import React from 'react';
 import type { EffectiveWeatherMode } from '../services/weatherPromptBuilder.ts';
 import { isRainLikeWeather } from '../utils/weatherSimulationEngine.ts';
-import { resolveOverlayWeather } from '../utils/weatherCanvasPolicy.ts';
 
 export interface StageGroundDeckProps {
   effectiveWeather: EffectiveWeatherMode;
@@ -59,14 +58,17 @@ export function StageGroundDeck({
   }
 
   const hasModelImage = Boolean(modelImageUrl);
-  const stageWeather = resolveOverlayWeather(effectiveWeather, !isOutdoor) as EffectiveWeatherMode;
+  const stageWeather: EffectiveWeatherMode = isOutdoor ? effectiveWeather : 'clear';
   const isWetWeather = isRainLikeWeather(stageWeather);
   const isSunshower = stageWeather === 'sunshower';
   const isMudRain = stageWeather === 'mud_rain';
+  const isSleet = stageWeather === 'sleet';
 
-  const deckVariant: 'wet-pavement' | 'runway-studio' = isWetWeather
+  const deckVariant: 'wet-pavement' | 'frost-snow' | 'runway-studio' = isWetWeather
     ? 'wet-pavement'
-    : 'runway-studio';
+    : stageWeather === 'coldwave' || stageWeather === 'snow'
+      ? 'frost-snow'
+      : 'runway-studio';
 
   const safeZoom = Number.isFinite(zoom) ? Math.max(1, Math.min(3, zoom)) : 1;
   const safeBaseScale = Number.isFinite(idealBaseScale)
@@ -201,6 +203,9 @@ export function StageGroundDeck({
             data-wet-ripple-zone-sheen="true"
             style={{ pointerEvents: 'none' }}
           />
+        )}
+        {(deckVariant === 'frost-snow' || isSleet) && (
+          <div className="studio-ground-frost-glaze" style={{ pointerEvents: 'none' }} />
         )}
       </div>
 

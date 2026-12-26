@@ -51,6 +51,40 @@ interface FloorRipple {
   maxLife: number;
 }
 
+interface IceShard {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  len: number;
+  alpha: number;
+  isDiamondGlint: boolean;
+  phase: number;
+}
+
+interface BreathVaporPuff {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  maxRadius: number;
+  life: number;
+  maxLife: number;
+}
+
+interface Snowflake {
+  x: number;
+  y: number;
+  vy: number;
+  radius: number;
+  depthLayer: 0 | 1 | 2;
+  swayAmp: number;
+  swayFreq: number;
+  phase: number;
+  alpha: number;
+}
+
 interface WindRibbon {
   x: number;
   y: number;
@@ -123,18 +157,21 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
     const rainDrops: RainDrop[] = [];
     const rainSplashes: RainSplash[] = [];
     const floorRipples: FloorRipple[] = [];
+    const iceShards: IceShard[] = [];
+    const breathPuffs: BreathVaporPuff[] = [];
+    const snowflakes: Snowflake[] = [];
     const windRibbons: WindRibbon[] = [];
     const motes: AmbientMote[] = [];
     const nightStars: Array<{ x: number; y: number; r: number; alpha: number; phase: number }> = [];
     if (timeOfDay === 'night') {
-      const starCount = activeWeather === 'rain' || activeWeather === 'cloudy' ? 14 : 36;
+      const starCount = weather === 'rain' || weather === 'cloudy' ? 14 : 36;
       for (let i = 0; i < starCount; i += 1) {
         nightStars.push({
           x: Math.random() * width,
           y: height * (0.04 + Math.random() * 0.44),
           r: 0.7 + Math.random() * 1.4,
           alpha:
-            activeWeather === 'rain' || activeWeather === 'cloudy'
+            weather === 'rain' || weather === 'cloudy'
               ? 0.14 + Math.random() * 0.18
               : 0.34 + Math.random() * 0.48,
           phase: Math.random() * Math.PI * 2,
@@ -168,6 +205,14 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
             height * RIPPLE_MAX_Y_RATIO,
             Math.max(height * RIPPLE_MIN_Y_RATIO, floorRipples[i].y * sy)
           );
+        }
+        for (let i = 0; i < snowflakes.length; i += 1) {
+          snowflakes[i].x *= sx;
+          snowflakes[i].y *= sy;
+        }
+        for (let i = 0; i < iceShards.length; i += 1) {
+          iceShards[i].x *= sx;
+          iceShards[i].y *= sy;
         }
         for (let i = 0; i < windRibbons.length; i += 1) {
           windRibbons[i].x *= sx;
@@ -209,7 +254,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
       };
     };
 
-    if (activeWeather === 'rain') {
+    if (weather === 'rain') {
       const count = 90;
       for (let i = 0; i < count; i += 1) {
         const isForeground = i % 12 < 5; // ~42% foreground layer, ~58% mid-ground layer
@@ -238,7 +283,54 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
       for (const [rxPos, ryPos, prog, rScale] of seededRipples) {
         floorRipples.push(createFloorRipple(rxPos, ryPos, prog, rScale));
       }
-    } else if (activeWeather === 'wind') {
+    } else if (weather === 'coldwave') {
+      const total = 92;
+      for (let i = 0; i < total; i += 1) {
+        const isGlint = i >= 62;
+        iceShards.push({
+          x: Math.random() * width,
+          y: Math.random() * height,
+          vx: isGlint ? 4.5 + Math.random() * 3.5 : 8.0 + Math.random() * 5.8,
+          vy: isGlint ? 1.4 + Math.random() * 1.8 : 2.4 + Math.random() * 2.8,
+          len: isGlint ? 3 : 10 + Math.random() * 15,
+          alpha: isGlint ? 0.65 + Math.random() * 0.3 : 0.42 + Math.random() * 0.36,
+          isDiamondGlint: isGlint,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+    } else if (weather === 'snow') {
+      const total = 74;
+      for (let i = 0; i < total; i += 1) {
+        const depthLayer: 0 | 1 | 2 = i < 14 ? 0 : i < 44 ? 1 : 2;
+        const radius =
+          depthLayer === 0
+            ? 4.2 + Math.random() * 2.6
+            : depthLayer === 1
+              ? 2.3 + Math.random() * 1.6
+              : 1.2 + Math.random() * 1.0;
+        snowflakes.push({
+          x: Math.random() * width,
+          y: Math.random() * height,
+          vy:
+            depthLayer === 0
+              ? 1.7 + Math.random() * 0.9
+              : depthLayer === 1
+                ? 1.15 + Math.random() * 0.7
+                : 0.7 + Math.random() * 0.5,
+          radius,
+          depthLayer,
+          swayAmp: depthLayer === 0 ? 1.1 : depthLayer === 1 ? 0.75 : 0.45,
+          swayFreq: 1.2 + Math.random() * 1.4,
+          phase: Math.random() * Math.PI * 2,
+          alpha:
+            depthLayer === 0
+              ? 0.68 + Math.random() * 0.22
+              : depthLayer === 1
+                ? 0.55 + Math.random() * 0.25
+                : 0.36 + Math.random() * 0.22,
+        });
+      }
+    } else if (weather === 'wind') {
       for (let i = 0; i < 9; i += 1) {
         windRibbons.push({
           x: Math.random() * width,
@@ -262,7 +354,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           phase: Math.random() * Math.PI * 2,
         });
       }
-    } else if (activeWeather === 'cloudy') {
+    } else if (weather === 'cloudy') {
       for (let i = 0; i < 5; i += 1) {
         motes.push({
           x: Math.random() * width,
@@ -276,7 +368,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
       }
     }
 
-    if (activeWeather === 'rain') {
+    if (weather === 'rain') {
       // Subtle perimeter glass condensation micro-beads (upper/side glass edges, never covering model face)
       for (let i = 0; i < 18; i += 1) {
         const onLeftEdge = i % 2 === 0;
@@ -296,15 +388,92 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
     }
 
     const isAnimatedWeather =
-      activeWeather === 'rain' ||
-      activeWeather === 'wind' ||
-      activeWeather === 'cloudy';
+      weather === 'rain' ||
+      weather === 'coldwave' ||
+      weather === 'snow' ||
+      weather === 'wind' ||
+      weather === 'cloudy';
+
+    const spawnBreathBurst = () => {
+      const originX = width * 0.5 + 3;
+      const originY = height * 0.225;
+      const puffCount = 8;
+      for (let i = 0; i < puffCount; i += 1) {
+        breathPuffs.push({
+          x: originX + (Math.random() - 0.5) * 6,
+          y: originY + (Math.random() - 0.5) * 5,
+          vx: 0.85 + Math.random() * 1.55,
+          vy: -(0.35 + Math.random() * 0.85),
+          radius: 4 + Math.random() * 4,
+          maxRadius: 17 + Math.random() * 12,
+          life: 0,
+          maxLife: 1.45 + Math.random() * 0.55,
+        });
+      }
+    };
+
+    if (weather === 'coldwave') {
+      spawnBreathBurst();
+    }
 
     let rafId = 0;
     let isPaused = typeof document !== 'undefined' && document.hidden;
     let lastTs = performance.now();
     let elapsedSec = 0;
+    let breathTimerSec = 0;
     let rippleEnsureTimerSec = 0;
+
+    const drawColdwaveFrostVignette = () => {
+      // Top & bottom icy frost edge wash leaving center model 100% clear
+      const edgeAlpha = isDark ? 0.22 : 0.2;
+      const topGrad = ctx.createLinearGradient(0, 0, 0, height * 0.16);
+      topGrad.addColorStop(
+        0,
+        isDark ? `rgba(147, 197, 253, ${edgeAlpha})` : `rgba(96, 165, 250, ${edgeAlpha})`
+      );
+      topGrad.addColorStop(1, 'rgba(147, 197, 253, 0)');
+      ctx.fillStyle = topGrad;
+      ctx.fillRect(0, 0, width, height * 0.16);
+
+      const bottomGrad = ctx.createLinearGradient(0, height, 0, height * 0.84);
+      bottomGrad.addColorStop(
+        0,
+        isDark
+          ? `rgba(125, 211, 252, ${edgeAlpha * 0.85})`
+          : `rgba(96, 165, 250, ${edgeAlpha * 0.85})`
+      );
+      bottomGrad.addColorStop(1, 'rgba(125, 211, 252, 0)');
+      ctx.fillStyle = bottomGrad;
+      ctx.fillRect(0, height * 0.84, width, height * 0.16);
+
+      // 4-corner crystalline frost radial blooms
+      const cornerRadius = Math.min(width, height) * 0.34;
+      const corners = [
+        [0, 0],
+        [width, 0],
+        [0, height],
+        [width, height],
+      ];
+      for (const [cx, cy] of corners) {
+        const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, cornerRadius);
+        g.addColorStop(
+          0,
+          isDark ? 'rgba(224, 242, 254, 0.28)' : 'rgba(56, 142, 228, 0.22)'
+        );
+        g.addColorStop(
+          0.48,
+          isDark ? 'rgba(147, 197, 253, 0.10)' : 'rgba(125, 185, 245, 0.09)'
+        );
+        g.addColorStop(1, 'rgba(147, 197, 253, 0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(
+          Math.max(0, cx - cornerRadius),
+          Math.max(0, cy - cornerRadius),
+          cornerRadius * 2,
+          cornerRadius * 2
+        );
+      }
+    };
 
     const renderFrame = (now: number) => {
       if (isPaused) return;
@@ -316,7 +485,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
 
-      if (activeWeather === 'rain') {
+      if (weather === 'rain') {
         // Open umbrella canopy dome ellipse (overhead ~15° backward-tilted canopy zone)
         const umbCx = width * 0.5;
         const umbCy = height * 0.205;
@@ -537,7 +706,150 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           ctx.arc(bead.x - bead.radius * 0.25, bead.y - bead.radius * 0.3, Math.max(0.45, bead.radius * 0.32), 0, Math.PI * 2);
           ctx.fill();
         }
-      } else if (activeWeather === 'wind') {
+      } else if (weather === 'coldwave') {
+        // 1) Perimeter Frost Vignette
+        drawColdwaveFrostVignette();
+
+        // 2) Periodic Breath Vapor near model mouth / muffler (~2.7s cycle)
+        breathTimerSec += dt;
+        if (breathTimerSec >= 2.7) {
+          breathTimerSec = 0;
+          spawnBreathBurst();
+        }
+
+        ctx.save();
+        for (let i = breathPuffs.length - 1; i >= 0; i -= 1) {
+          const pf = breathPuffs[i];
+          pf.life += dt;
+          if (pf.life >= pf.maxLife) {
+            breathPuffs.splice(i, 1);
+            continue;
+          }
+          const p = pf.life / pf.maxLife;
+          pf.x += pf.vx * frameScale;
+          pf.y += pf.vy * frameScale;
+          const r = pf.radius + (pf.maxRadius - pf.radius) * p;
+          const env = p < 0.2 ? p / 0.2 : 1 - (p - 0.2) / 0.8;
+          const peakAlpha = isDark ? 0.22 : 0.28;
+          const grad = ctx.createRadialGradient(pf.x, pf.y, r * 0.1, pf.x, pf.y, r);
+          grad.addColorStop(
+            0,
+            isDark
+              ? `rgba(240, 249, 255, ${peakAlpha * env})`
+              : `rgba(255, 255, 255, ${peakAlpha * env})`
+          );
+          grad.addColorStop(
+            0.55,
+            isDark
+              ? `rgba(186, 230, 253, ${peakAlpha * 0.45 * env})`
+              : `rgba(148, 197, 248, ${peakAlpha * 0.5 * env})`
+          );
+          grad.addColorStop(1, 'rgba(186, 230, 253, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(pf.x, pf.y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // 3) High-velocity diagonal Blizzard Ice Shards & Sparkling Diamond Dust
+        ctx.save();
+        if (!isDark) {
+          ctx.shadowColor = 'rgba(15, 23, 42, 0.24)';
+          ctx.shadowBlur = 2.5;
+        }
+        ctx.lineCap = 'round';
+        for (let i = 0; i < iceShards.length; i += 1) {
+          const sh = iceShards[i];
+          sh.x += sh.vx * frameScale;
+          sh.y += sh.vy * frameScale;
+          if (sh.x > width + 30) sh.x = -25;
+          if (sh.y > height + 20) sh.y = -15;
+
+          if (sh.isDiamondGlint) {
+            const twinkle = 0.35 + 0.65 * Math.abs(Math.sin(elapsedSec * 4.2 + sh.phase));
+            const a = sh.alpha * twinkle;
+            ctx.strokeStyle = isDark
+              ? `rgba(224, 242, 254, ${a})`
+              : `rgba(37, 99, 235, ${a * 0.85})`;
+            ctx.lineWidth = 1.1;
+            const arm = 2.6 + twinkle * 1.8;
+            ctx.beginPath();
+            ctx.moveTo(sh.x - arm, sh.y);
+            ctx.lineTo(sh.x + arm, sh.y);
+            ctx.moveTo(sh.x, sh.y - arm);
+            ctx.lineTo(sh.x, sh.y + arm);
+            ctx.stroke();
+          } else {
+            const norm = Math.hypot(sh.vx, sh.vy) || 1;
+            const dx = (sh.vx / norm) * sh.len;
+            const dy = (sh.vy / norm) * sh.len;
+            const tx = sh.x - dx;
+            const ty = sh.y - dy;
+            const mx = tx + dx * 0.5;
+            const my = ty + dy * 0.5;
+            ctx.lineWidth = 1.35;
+            ctx.strokeStyle = isDark
+              ? `rgba(186, 230, 253, ${(sh.alpha * 0.36).toFixed(3)})`
+              : `rgba(59, 130, 246, ${(sh.alpha * 0.38).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.moveTo(tx, ty);
+            ctx.lineTo(mx, my);
+            ctx.stroke();
+
+            ctx.strokeStyle = isDark
+              ? `rgba(240, 249, 255, ${sh.alpha.toFixed(3)})`
+              : `rgba(37, 99, 235, ${Math.min(0.85, sh.alpha * 1.05).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.moveTo(mx, my);
+            ctx.lineTo(sh.x, sh.y);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      } else if (weather === 'snow') {
+        ctx.save();
+        if (!isDark) {
+          ctx.shadowColor = 'rgba(30, 58, 95, 0.34)';
+          ctx.shadowBlur = 3.5;
+        }
+        for (let i = 0; i < snowflakes.length; i += 1) {
+          const fl = snowflakes[i];
+          fl.y += fl.vy * frameScale;
+          fl.x += Math.sin(elapsedSec * fl.swayFreq + fl.phase) * fl.swayAmp * frameScale;
+          if (fl.y > height + 12) {
+            fl.y = -10;
+            fl.x = Math.random() * width;
+          }
+          if (fl.x > width + 10) fl.x = -10;
+          if (fl.x < -10) fl.x = width + 10;
+
+          if (fl.depthLayer === 0) {
+            // Soft foreground bokeh snowflake
+            const g = ctx.createRadialGradient(fl.x, fl.y, 0.5, fl.x, fl.y, fl.radius);
+            g.addColorStop(0, `rgba(255, 255, 255, ${fl.alpha})`);
+            g.addColorStop(
+              0.6,
+              isDark
+                ? `rgba(224, 242, 254, ${fl.alpha * 0.55})`
+                : `rgba(186, 220, 255, ${fl.alpha * 0.72})`
+            );
+            g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(fl.x, fl.y, fl.radius, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.fillStyle = isDark
+              ? `rgba(248, 250, 252, ${fl.alpha})`
+              : `rgba(255, 255, 255, ${Math.min(0.95, fl.alpha * 1.15)})`;
+            ctx.beginPath();
+            ctx.arc(fl.x, fl.y, fl.radius, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      } else if (weather === 'wind') {
         ctx.lineCap = 'round';
         for (let i = 0; i < windRibbons.length; i += 1) {
           const rb = windRibbons[i];
@@ -582,7 +894,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           ctx.ellipse(m.x, m.y, m.radius * 1.7, m.radius * 0.7, 0.22, 0, Math.PI * 2);
           ctx.fill();
         }
-      } else if (activeWeather === 'heatwave') {
+      } else if (weather === 'heatwave') {
         // Warm solar flare halo in top-right corner
         const sunX = width * 0.88;
         const sunY = height * 0.08;
@@ -617,7 +929,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           ctx.arc(m.x, m.y, m.radius, 0, Math.PI * 2);
           ctx.fill();
         }
-      } else if (activeWeather === 'cloudy') {
+      } else if (weather === 'cloudy') {
         // Soft drifting overcast mist bands
         for (let i = 0; i < motes.length; i += 1) {
           const m = motes[i];
@@ -638,7 +950,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           ctx.fill();
           ctx.restore();
         }
-      } else if (activeWeather === 'clear' || activeWeather === 'forecast' || activeWeather === 'realtime') {
+      } else if (weather === 'clear' || weather === 'forecast' || weather === 'realtime') {
         // Galaxy Weather Live Time-of-Day Sky Illumination
         if (timeOfDay === 'night') {
           const moonX = width * 0.78;
@@ -680,7 +992,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
         } else {
           // Crisp bright daytime Galaxy weather sunbeams from top-right
           ctx.save();
-          const beamAlpha = activeWeather === 'clear' ? 0.14 : 0.09;
+          const beamAlpha = weather === 'clear' ? 0.14 : 0.09;
           const beamGrad = ctx.createLinearGradient(width * 0.92, 0, width * 0.22, height * 0.74);
           beamGrad.addColorStop(
             0,
@@ -721,7 +1033,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           ctx.arc(m.x, m.y, m.radius, 0, Math.PI * 2);
           ctx.fill();
         }
-      } else if (activeWeather === 'mild') {
+      } else if (weather === 'mild') {
         // Soft warm-spring champagne skylight glow + gentle drifting blossom/breeze bokeh
         const springGlow = ctx.createRadialGradient(
           width * 0.76,
@@ -840,7 +1152,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
       resizeObserver?.disconnect();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [activeWeather, isDark, timeOfDay, umbrellaCollisionEnabled, isIndoorStage]);
+  }, [weather, isDark, timeOfDay, umbrellaCollisionEnabled, isIndoorStage]);
 
   const isRain = activeWeather === 'rain';
 
