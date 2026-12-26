@@ -2,6 +2,15 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ShieldCheck } from 'lucide-react';
 import type { A2uiAgentToRendererMessage } from '../a2ui/index.ts';
 import type { A2uiActionEvent } from '../a2ui/AtelierCatalog.tsx';
+import { AIN_TALK_MAX_LENGTH, ainTalkLengthError } from '../shared/ainTalkLength.js';
+import {
+  clearSentDraft,
+  getRoomDraft,
+  supportsApprovalEmail,
+  updateRoomDraft,
+  type RoomDraft,
+  type RoomDrafts,
+} from './ainTalkComposer.ts';
 import { AinTalkMessageFeed } from './AinTalkMessageFeed.tsx';
 import {
   dispatchAinTalkA2uiAction,
@@ -62,7 +71,10 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   const [lastReadMap, setLastReadMap] = useState<Partial<Record<AinTalkRoomId, number>>>(
     readInitialLastReadMap
   );
-  const [draft, setDraft] = useState('');
+  const [drafts, setDrafts] = useState<RoomDrafts>({});
+  const roomDraft = getRoomDraft(drafts, activeRoomId);
+  const { text: draft, attachment: pendingAttachment } = roomDraft;
+  const lengthError = ainTalkLengthError(draft, locale);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [streamingText, setStreamingText] = useState('');
@@ -70,11 +82,6 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [requestApprovalEmail, setRequestApprovalEmail] = useState<boolean>(true);
   const [approvalNotice, setApprovalNotice] = useState<string | null>(null);
-  const [pendingAttachment, setPendingAttachment] = useState<{
-    url: string;
-    name: string;
-    mime: string;
-  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [sheetHeightVh, setSheetHeightVh] = useState<number>(68);
   const [isSheetDragging, setIsSheetDragging] = useState<boolean>(false);
@@ -90,7 +97,10 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
 
   const normalizedApiBase = apiBasePath.replace(/\/+$/, '');
 
+  const emailAvailable = supportsApprovalEmail(normalizedApiBase);
+
   useEffect(() => {
+    setDrafts({});
     fetchScopeRef.current += 1;
     streamAbortRef.current?.abort();
     setServerMessages([]);
@@ -219,9 +229,14 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   }, []);
 
   const submitMessageText = useCallback(
-    async (text: string, attachmentOverride?: { url: string; name: string; mime: string } | null) => {
-      const cleanText = text.trim();
-      const activeAttachment = attachmentOverride === undefined ? pendingAttachment : attachmentOverride;
+    async (message: RoomDraft, quickPrompt = false) => {
+      const cleanText = message.text.trim();
+      const activeAttachment = message.attachment;
+      const tooLong = ainTalkLengthError(message.text, locale);
+      if (tooLong) {
+        if (quickPrompt) setErrorMsg(tooLong);
+        return;
+      }
       if ((!cleanText && !activeAttachment) || sending) return;
       if (!chairmanAuthenticated) {
         onRequestChairmanLogin();
@@ -241,7 +256,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
         const outcome = await streamAinTalkMessage({
           roomId: activeRoomId,
           body: cleanText,
-          requestApprovalEmail,
+          requestApprovalEmail: emailAvailable && requestApprovalEmail,
           attachmentUrl: activeAttachment?.url || null,
           attachmentName: activeAttachment?.name || null,
           attachmentMime: activeAttachment?.mime || null,
@@ -257,9 +272,10 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
         if (!outcome.ok) {
           setErrorMsg(outcome.error || (isKo ? '전송에 실패했습니다.' : 'Failed to send.'));
         } else {
-          setDraft('');
-          setPendingAttachment(null);
-          setMentionOpen(false);
+          if (!quickPrompt) {
+            setDrafts((prev) => clearSentDraft(prev, activeRoomId, message));
+            setMentionOpen(false);
+          }
           if (outcome.approvalEmailSent) {
             showNotice(
               isKo
@@ -298,7 +314,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
       }
     },
     [
-      pendingAttachment,
+      emailAvailable,
       sending,
       chairmanAuthenticated,
       onRequestChairmanLogin,
@@ -322,7 +338,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
         chairmanToken,
         onFocusActor,
         onRequestChairmanLogin,
-        onSendQuickPrompt: (prompt) => submitMessageText(prompt, null),
+        onSendQuickPrompt: (prompt) => submitMessageText({ text: prompt, attachment: null }, true),
         onRefreshMessages: loadMessages,
         onNotify: showNotice,
         onError: (msg) => setErrorMsg(msg),
@@ -456,21 +472,19 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
     e.target.value = '';
     if (!file) return;
     setErrorMsg(null);
+    const scope = fetchScopeRef.current;
     const result = await readAinTalkAttachmentFile(file, isKo);
+    if (scope !== fetchScopeRef.current) return;
     if (!result.ok) {
       setErrorMsg(result.error);
       return;
     }
-    setPendingAttachment({
-      url: result.attachment.url,
-      name: result.attachment.name,
-      mime: result.attachment.mime,
-    });
+    setDrafts((prev) => updateRoomDraft(prev, activeRoomId, { attachment: result.attachment }));
   };
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    await submitMessageText(draft);
+    await submitMessageText(roomDraft);
   };
 
   const isFullExpanded = sheetHeightVh >= 92;
@@ -665,7 +679,8 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
                   type="button"
                   className="devhq-aintalk-mention-pill"
                   onClick={() => {
-                    setDraft((prev) => `${prev ? `${prev} ` : ''}@${nick} `);
+                    const text = `${draft ? `${draft} ` : ''}@${nick} `;
+                    setDrafts((prev) => updateRoomDraft(prev, activeRoomId, { text }));
                     setMentionOpen(false);
                   }}
                 >
@@ -678,20 +693,24 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
           {chairmanAuthenticated ? (
             <>
               <div className="devhq-aintalk-approval-row">
-                <label className="devhq-aintalk-approval-toggle">
-                  <input
-                    type="checkbox"
-                    checked={requestApprovalEmail}
-                    onChange={(e) => setRequestApprovalEmail(e.target.checked)}
-                  />
-                  <span>
-                    {isKo ? '전송 시 1클릭 개발 승인 이메일 받기' : 'Send 1-click dev approval email'}
-                  </span>
-                </label>
+                {emailAvailable && (
+                  <label className="devhq-aintalk-approval-toggle">
+                    <input
+                      type="checkbox"
+                      checked={requestApprovalEmail}
+                      onChange={(e) => setRequestApprovalEmail(e.target.checked)}
+                    />
+                    <span>
+                      {isKo ? '전송 시 1클릭 개발 승인 이메일 받기' : 'Send 1-click dev approval email'}
+                    </span>
+                  </label>
+                )}
+                <span>{draft.length} / {AIN_TALK_MAX_LENGTH}</span>
                 {approvalNotice && (
                   <span className="devhq-aintalk-approval-notice">{approvalNotice}</span>
                 )}
               </div>
+              {lengthError && <div className="devhq-aintalk-error" role="alert">{lengthError}</div>}
               {pendingAttachment && (
                 <div className="devhq-aintalk-attach-preview">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
@@ -711,7 +730,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
                     className="devhq-aintalk-close-btn"
                     style={{ width: 22, height: 22, fontSize: 11 }}
                     aria-label={isKo ? '첨부 취소' : 'Remove attachment'}
-                    onClick={() => setPendingAttachment(null)}
+                    onClick={() => setDrafts((prev) => updateRoomDraft(prev, activeRoomId, { attachment: null }))}
                   >
                     ✕
                   </button>
@@ -747,14 +766,17 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
                   type="text"
                   className="devhq-aintalk-input"
                   value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
+                  onChange={(e) => {
+                    const text = e.target.value;
+                    setDrafts((prev) => updateRoomDraft(prev, activeRoomId, { text }));
+                  }}
                   placeholder={isKo ? '의장님 메시지를 입력하세요...' : 'Message the team...'}
-                  maxLength={1000}
+                  aria-invalid={Boolean(lengthError)}
                 />
                 <button
                   type="submit"
                   className="devhq-aintalk-send-btn"
-                  disabled={sending || (!draft.trim() && !pendingAttachment)}
+                  disabled={sending || Boolean(lengthError) || (!draft.trim() && !pendingAttachment)}
                 >
                   {isKo ? '전송' : 'Send'}
                 </button>

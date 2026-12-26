@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
+import { AIN_TALK_MAX_LENGTH, ainTalkLengthError } from '../src/shared/ainTalkLength.js';
 import { deliverResendEmail } from '../scripts/send-founder-briefing-email.mjs';
 import {
   A2UI_OPS_CATALOG_ID,
@@ -2191,8 +2192,10 @@ export function registerDevHqRoutes(
       req.body?.attachmentUrl,
       req.body?.attachmentName
     );
+    const lengthError = ainTalkLengthError(req.body?.body, req.body?.lang);
+    if (lengthError) return res.status(400).json({ ok: false, error: lengthError });
     const rawBody =
-      scrubTelemetryText(req.body?.body, 1000) ||
+      scrubTelemetryText(req.body?.body, AIN_TALK_MAX_LENGTH) ||
       (attachment.name ? `[첨부 파일] ${attachment.name}` : '');
     if (!AIN_TALK_ALLOWED_ROOMS.has(roomId)) {
       return res.status(400).json({ ok: false, code: 'INVALID_ROOM_ID', error: '유효하지 않은 대화방입니다.' });
@@ -2246,8 +2249,10 @@ export function registerDevHqRoutes(
       req.body?.attachmentUrl,
       req.body?.attachmentName
     );
+    const lengthError = ainTalkLengthError(req.body?.body, req.body?.lang);
+    if (lengthError) return res.status(400).json({ ok: false, error: lengthError });
     const rawBody =
-      scrubTelemetryText(req.body?.body, 1000) ||
+      scrubTelemetryText(req.body?.body, AIN_TALK_MAX_LENGTH) ||
       (attachment.name ? `[첨부 파일] ${attachment.name}` : '');
     if (!AIN_TALK_ALLOWED_ROOMS.has(roomId)) {
       return res.status(400).json({ ok: false, code: 'INVALID_ROOM_ID', error: '유효하지 않은 대화방입니다.' });
