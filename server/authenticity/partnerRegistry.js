@@ -162,33 +162,45 @@ const PARTNER_SPECS = Object.freeze({
 });
 
 export function listAuthenticityPartners(env = process.env) {
+  const isProd = isProductionRuntime(env);
   const lgApiKey = String(env.LEGITGRAILS_API_KEY || '').trim();
+  const lgAvailable = Boolean(lgApiKey) || !isProd;
   const krEnabled = String(env.KR_AUTH_PARTNER_ENABLED || '').trim() === '1';
   const krApiUrl = resolveSafePartnerHttpsUrl(env.KR_AUTH_PARTNER_API_URL || '');
   const krApiKey = String(env.KR_AUTH_PARTNER_API_KEY || '').trim();
+  const krLiveReady = Boolean(krEnabled && krApiUrl && krApiKey);
+  const krAvailable = krLiveReady || (krEnabled && !isProd);
   const krDisplayNameKo = String(env.KR_AUTH_PARTNER_NAME_KO || PARTNER_SPECS.kr_atelier_partner.nameKo).trim();
   const krDisplayNameEn = String(env.KR_AUTH_PARTNER_NAME_EN || PARTNER_SPECS.kr_atelier_partner.nameEn).trim();
 
   return [
     {
       ...PARTNER_SPECS.legitgrails,
-      available: true,
-      mode: lgApiKey ? 'live' : 'sandbox',
-      comingSoonReasonKo: null,
-      comingSoonReasonEn: null,
+      available: lgAvailable,
+      mode: lgApiKey ? 'live' : isProd ? 'unconfigured' : 'sandbox',
+      comingSoonReasonKo: lgAvailable
+        ? null
+        : '글로벌 감정 기관 연동 준비 중이에요. 잠시 후 다시 이용해 주세요.',
+      comingSoonReasonEn: lgAvailable
+        ? null
+        : 'Global authentication partner is not connected yet. Please try again later.',
     },
     {
       ...PARTNER_SPECS.kr_atelier_partner,
       nameKo: krDisplayNameKo,
       nameEn: krDisplayNameEn,
-      available: krEnabled,
-      mode: krEnabled && krApiUrl && krApiKey ? 'live' : krEnabled ? 'sandbox' : 'unconfigured',
-      comingSoonReasonKo: krEnabled
+      available: krAvailable,
+      mode: krLiveReady ? 'live' : krAvailable ? 'sandbox' : 'unconfigured',
+      comingSoonReasonKo: krAvailable
         ? null
-        : '국내 감정 제휴사 B2B API 키 등록 즉시 자동 활성화됩니다.',
-      comingSoonReasonEn: krEnabled
+        : krEnabled
+          ? '국내 감정 기관 연동 준비 중이에요. 잠시 후 다시 이용해 주세요.'
+          : '국내 감정 제휴사 B2B API 키 등록 즉시 자동 활성화됩니다.',
+      comingSoonReasonEn: krAvailable
         ? null
-        : 'Activates automatically once domestic partner B2B API credentials are configured.',
+        : krEnabled
+          ? 'Domestic authentication partner is not connected yet. Please try again later.'
+          : 'Activates automatically once domestic partner B2B API credentials are configured.',
     },
   ];
 }

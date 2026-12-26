@@ -230,12 +230,18 @@ export async function resolveMcpGarmentThumbnailUrl(
 
 /**
  * Resolve thumbnails for an array of owned garments concurrently with bounded fan-out.
+ *
+ * @param {any[]} garments
+ * @param {{ storage?: { mode?: string, getSignedUploadUrl?: (filename: string, ttlSeconds?: number) => Promise<{ url?: string, expiresInSec?: number }> } | null, publicOrigin?: string, includeThumbnails?: boolean }} [opts]
  */
 export async function resolveMcpGarmentListWithThumbnails(garments, opts = {}) {
   const list = Array.isArray(garments) ? garments.slice(0, 25) : [];
+  const includeThumbnails = opts.includeThumbnails !== false;
   return Promise.all(
     list.map(async (g) => {
-      const thumb = await resolveMcpGarmentThumbnailUrl(g.image_url, opts);
+      const thumb = includeThumbnails
+        ? await resolveMcpGarmentThumbnailUrl(g.image_url, opts)
+        : { imageUrl: null, signedExpiresInSec: null };
       return {
         id: safeInt(g.id, 0),
         name: safeStr(g.name, 'Garment', 80),
@@ -253,17 +259,77 @@ export async function resolveMcpGarmentListWithThumbnails(garments, opts = {}) {
   );
 }
 
-function toA2uiGarmentPayload(item) {
-  return {
-    id: safeInt(item.id, 0),
-    name: safeStr(item.name, 'Garment', 80),
-    brand: safeStr(item.brand, '', 60),
-    category: safeStr(item.category, 'top', 40),
-    ...(item.imageUrl ? { image_url: item.imageUrl } : {}),
-    wear_count: Math.max(0, safeInt(item.wearCount, 0)),
-    price: Math.max(0, safeInt(item.price, 0)),
-    rarityTier: safeStr(item.grade, 'normal', 20),
+/**
+ * Filters a hydrated garment for MCP responses based on granted OAuth scopes.
+ * Without `closet:read` (`closet:style`-only), returns only what outfit advice
+ * and duplicate checks need: `id`, `name`, `category`, and `color` (plus
+ * `similarity` on duplicate results). Photos stay gated behind `closet:read`
+ * because the `closet:style` consent text does not grant image access.
+ *
+ * @param {Record<string, any>} item
+ * @param {{ canRead?: boolean, mode?: 'outfit' | 'duplicate' | 'a2ui', rawItem?: Record<string, any> | null }} [options]
+ * @returns {Record<string, any>}
+ */
+export function filterMcpGarmentForScopes(
+  item,
+  { canRead = false, mode = 'a2ui', rawItem = null } = {}
+) {
+  const base = {
+    id: safeInt(item?.id, 0),
+    name: safeStr(item?.name, 'Garment', 80),
+    category: safeStr(item?.category, 'top', 40),
   };
+  const color = safeStr(item?.color, '', 40);
+
+  if (!canRead) {
+    /** @type {Record<string, any>} */
+    const styleOnly = { ...base, color };
+    if (mode === 'duplicate' && rawItem && Number.isFinite(Number(rawItem.similarity))) {
+      styleOnly.similarity = Math.round(Number(rawItem.similarity));
+    }
+    return styleOnly;
+  }
+
+  if (mode === 'a2ui') {
+    return {
+      ...base,
+      brand: safeStr(item?.brand, '', 60),
+      ...(item?.imageUrl ? { image_url: item.imageUrl } : {}),
+      wear_count: Math.max(0, safeInt(item?.wearCount, 0)),
+      price: Math.max(0, safeInt(item?.price, 0)),
+      rarityTier: safeStr(item?.grade, 'normal', 20),
+    };
+  }
+
+  /** @type {Record<string, any>} */
+  const out = {
+    ...base,
+    brand: safeStr(item?.brand, '', 60),
+    color,
+    grade: safeStr(item?.grade, 'normal', 20),
+    ...(mode === 'duplicate'
+      ? {
+          wearCount: Math.max(0, safeInt(item?.wearCount, 0)),
+          price: Math.max(0, safeInt(item?.price, 0)),
+        }
+      : {}),
+    ...(item?.imageUrl ? { imageUrl: item.imageUrl } : {}),
+  };
+  if (mode === 'duplicate' && rawItem && Number.isFinite(Number(rawItem.similarity))) {
+    out.similarity = Math.round(Number(rawItem.similarity));
+  }
+  if (mode === 'duplicate' && rawItem && rawItem.cpw != null && Number.isFinite(Number(rawItem.cpw))) {
+    out.cpw = Math.round(Number(rawItem.cpw));
+  }
+  return out;
+}
+
+/**
+ * @param {Record<string, any>} item
+ * @param {boolean} [canRead]
+ */
+function toA2uiGarmentPayload(item, canRead = false) {
+  return filterMcpGarmentForScopes(item, { canRead, mode: 'a2ui' });
 }
 
 // ============================================================================
@@ -430,9 +496,10 @@ export function buildMcpOutfitA2uiResource({
   presetLabel = 'Minimal Daily',
   ensembleScore = null,
   pieces = [],
+  canRead = false,
 }) {
   const validPieces = (Array.isArray(pieces) ? pieces : []).filter((p) => safeInt(p.id, 0) > 0);
-  const garments = validPieces.map(toA2uiGarmentPayload);
+  const garments = validPieces.map((p) => toA2uiGarmentPayload(p, canRead));
   const garmentIds = garments.map((g) => g.id);
   const surfaceId = 'mcp_outfit_card';
 
@@ -500,7 +567,7 @@ export function buildMcpSearchA2uiResource({
   const validItems = (Array.isArray(items) ? items : [])
     .filter((p) => safeInt(p.id, 0) > 0)
     .slice(0, 12);
-  const garments = validItems.map(toA2uiGarmentPayload);
+  const garments = validItems.map((p) => toA2uiGarmentPayload(p, true));
   const garmentIds = garments.map((g) => g.id);
   const filterTags = [
     query ? `Query: ${safeStr(query, '', 24)}` : null,

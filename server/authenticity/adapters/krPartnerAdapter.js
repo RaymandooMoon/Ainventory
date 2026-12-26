@@ -9,7 +9,7 @@
  */
 
 import crypto from 'node:crypto';
-import { normalizeLegitGrailsVerdict } from './legitgrailsAdapter.js';
+import { buildWebhookEventId, normalizeLegitGrailsVerdict } from './legitgrailsAdapter.js';
 
 export const KR_ATELIER_PARTNER_SPEC = Object.freeze({
   id: 'kr_atelier_partner',
@@ -62,10 +62,7 @@ export function createKrPartnerAdapter(meta, { env = process.env, resolveSafeHtt
         notes: String(body?.notes || body?.summary || body?.comment_ko || '').trim().slice(0, 500),
         certificateCode: body?.certificate_code || body?.cert_no || null,
         requestedAngles,
-        eventId: String(body?.event_id || `${KR_ATELIER_PARTNER_SPEC.id}:${externalOrderId}:${verdict}`).slice(
-          0,
-          128
-        ),
+        eventId: buildWebhookEventId(KR_ATELIER_PARTNER_SPEC.id, externalOrderId, verdict, body),
       };
     },
 

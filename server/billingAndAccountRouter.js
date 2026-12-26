@@ -33,6 +33,47 @@ import {
   resolveQuotaTierForUser,
   resolveQuotaUserIdForUser,
 } from './onboardingDemoAccount.js';
+import { findReadableUploadRow } from './uploadAccess.js';
+
+async function sanitizeExportPackingLists(db, pRows, readableUploadClosets, safeParseJsonArray) {
+  const readabilityCache = new Map();
+  const canReadUpload = (rawUrl) => {
+    const uploadPath = rawUrl.trim().split(/[?#]/)[0];
+    if (!readabilityCache.has(uploadPath)) {
+      const check =
+        readableUploadClosets.length > 0
+          ? findReadableUploadRow(db, readableUploadClosets, uploadPath).then(Boolean)
+          : Promise.resolve(false);
+      readabilityCache.set(uploadPath, check);
+    }
+    return readabilityCache.get(uploadPath);
+  };
+  return Promise.all(
+    pRows.map(async (p) => {
+      const rawItems = safeParseJsonArray(p.items_json, []);
+      let changed = false;
+      const items = await Promise.all(
+        rawItems.map(async (item) => {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+          if (typeof item.image_url !== 'string' || !/^\/uploads\//i.test(item.image_url.trim())) {
+            return item;
+          }
+          if (await canReadUpload(item.image_url)) return item;
+          changed = true;
+          return { ...item, image_url: null };
+        })
+      );
+      if (!changed) {
+        return { ...p, items };
+      }
+      return {
+        ...p,
+        items_json: JSON.stringify(items),
+        items,
+      };
+    })
+  );
+}
 
 /**
  * Registers user billing, quota, notification prefs, and account backup routes
@@ -211,6 +252,9 @@ export function registerBillingAndAccountRoutes(
     );
     const isDefaultClosetShared = Boolean(defaultCloset && sharedClosets.includes(defaultCloset));
     const extraSharedClosets = sharedClosets.filter((key) => !ownedClosets.includes(key));
+    const readableUploadClosets = Array.from(
+      new Set([...ownedClosets, ...sharedClosets].filter((key) => key && key !== 'sample'))
+    );
 
     let ownedGarmentRows = [];
     let outfits = [];
@@ -252,10 +296,12 @@ export function registerBillingAndAccountRoutes(
         ...w,
         item_ids: safeParseJsonArray(w.item_ids, []),
       }));
-      packingLists = pRows.map((p) => ({
-        ...p,
-        items: safeParseJsonArray(p.items_json, []),
-      }));
+      packingLists = await sanitizeExportPackingLists(
+        db,
+        pRows,
+        readableUploadClosets,
+        safeParseJsonArray
+      );
     }
     let sharedGarmentRows = [];
     let unknownOwnerGarmentsNotIncluded = 0;
