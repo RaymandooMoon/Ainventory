@@ -109,6 +109,8 @@ export class WorkspaceRoom {
       return json({ error: 'TICKET_MALFORMED' }, 400);
     }
     const now = Date.now();
+    // Checked at the door too: the way here may have taken longer than the ticket lives.
+    if (!(Number(claims.exp) > now)) return json({ error: 'TICKET_EXPIRED' }, 401);
     const session = claims.sessionTag && sessionSocketTag(claims.userId, claims.sessionTag);
     this.sql.exec('DELETE FROM revoked_sessions WHERE exp <= ?', now);
     if (session && this.sql.exec('SELECT tag FROM revoked_sessions WHERE tag = ?', session).toArray().length > 0) {

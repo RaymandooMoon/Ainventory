@@ -416,6 +416,16 @@ test('[UPM-HQ-03] logout renews only this user’s matching sockets, including m
   assert.deepEqual(servers.map(s => s.closed?.code), [4001, 4001, undefined, undefined, undefined]);
 });
 
+test('[UPM-HQ-03] the room itself refuses a ticket that ran out on the way', async () => {
+  const { ns } = setup();
+  ns.get({ name: 'ws1' });
+  const claims = { workspaceId: 'ws1', userId: 'u1', role: 'owner', jti: 'j'.repeat(20), exp: Date.now() - 1 };
+  const url = new URL('https://room/connect');
+  const res = ns.rooms.get('ws1')!.room.connect(new Request(url, { headers: { 'x-hq-claims': JSON.stringify(claims) } }), url);
+  assert.equal(res.status, 401);
+  assert.deepEqual(await res.json(), { error: 'TICKET_EXPIRED' });
+});
+
 test('[UPM-HQ-03] sign-out blocks an unused ticket only for that user and session', async () => {
   const { env, servers } = setup();
   const sessionTag = 'a'.repeat(32);
