@@ -113,7 +113,7 @@ export function rateLimitHqWrites(db) {
     if (req.method === 'GET' || req.method === 'HEAD') return next();
     // The counter carries the account id. The row lock makes this wait for a running deletion, so no counter comes back after it.
     const onlyIf = async (tx) =>
-      Boolean(await tx.prepare(`SELECT id FROM hq_users WHERE id = ?${tx.dialect === 'postgres' ? ' FOR SHARE' : ''}`).get(req.hqUser.id));
+      Boolean(await tx.prepare(`SELECT id FROM hq_users WHERE id = ? AND deleted_at IS NULL${tx.dialect === 'postgres' ? ' FOR SHARE' : ''}`).get(req.hqUser.id));
     const verdict = await consumeDistributedRateLimit(db, `hq:write:${req.hqUser.id}`, { maxCount: 60, windowMs: 60_000, onlyIf });
     if (!verdict) return res.status(401).json({ ok: false, error: 'HQ_AUTH_REQUIRED' });
     if (!verdict.allowed) {
