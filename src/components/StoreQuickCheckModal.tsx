@@ -363,24 +363,34 @@ async function compressPhotoToWebp(file: File, maxSide = 960, quality = 0.84): P
 async function runFastCutoutWithTimeout(
   sourceDataUrl: string,
   fileNameHint: string,
-  timeoutMs = 3500
+  timeoutMs = 3500,
+  parentSignal?: AbortSignal
 ) {
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  if (parentSignal?.aborted) return null;
+  const controller = new AbortController();
+  const onParentAbort = () => {
+    controller.abort(parentSignal?.reason ?? 'cancelled');
+  };
+  parentSignal?.addEventListener('abort', onParentAbort, { once: true });
+  const timer = setTimeout(() => {
+    controller.abort('timeout');
+  }, timeoutMs);
   try {
-    return await Promise.race([
-      runOnDeviceMlCutout(sourceDataUrl, {
-        targetSizePx: 640,
-        paddingRatio: 0.1,
-        fileNameHint,
-      }),
-      new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), timeoutMs);
-      }),
-    ]);
+    const cutout = await runOnDeviceMlCutout(sourceDataUrl, {
+      targetSizePx: 640,
+      paddingRatio: 0.1,
+      fileNameHint,
+      signal: controller.signal,
+    });
+    if (controller.signal.aborted || cutout?.aborted) {
+      return null;
+    }
+    return cutout;
   } catch {
     return null;
   } finally {
-    if (timer !== null) clearTimeout(timer);
+    clearTimeout(timer);
+    parentSignal?.removeEventListener('abort', onParentAbort);
   }
 }
 
@@ -401,6 +411,7 @@ export default function StoreQuickCheckModal({
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
   const runIdRef = useRef(0);
+  const cutoutAbortRef = useRef<AbortController | null>(null);
   const categoryTouchedRef = useRef(false);
   const nameTouchedRef = useRef(false);
 
@@ -439,13 +450,27 @@ export default function StoreQuickCheckModal({
       ? String(user?.defaultCloset || 'sample').trim() || 'sample'
       : rawCloset;
 
+  const abortActiveCutout = useCallback((reason: string) => {
+    cutoutAbortRef.current?.abort(reason);
+    cutoutAbortRef.current = null;
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       runIdRef.current += 1;
+      cutoutAbortRef.current?.abort('unmount');
+      cutoutAbortRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (!open) {
+      runIdRef.current += 1;
+      abortActiveCutout('modal_closed');
+    }
+  }, [open, abortActiveCutout]);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   useModalA11y({ open, containerRef: dialogRef, onClose });
@@ -482,6 +507,7 @@ export default function StoreQuickCheckModal({
 
   const resetForNewCheck = useCallback(() => {
     runIdRef.current += 1;
+    abortActiveCutout('reset');
     categoryTouchedRef.current = false;
     nameTouchedRef.current = false;
     setViewTab('check');
@@ -499,7 +525,7 @@ export default function StoreQuickCheckModal({
     setColorHex('');
     setCandidateName('');
     setPriceInput('');
-  }, []);
+  }, [abortActiveCutout]);
 
   const runShoppingAnalyze = useCallback(
     async (params: {
@@ -543,6 +569,9 @@ export default function StoreQuickCheckModal({
     if (!file) return;
 
     const runId = ++runIdRef.current;
+    abortActiveCutout('superseded');
+    const cutoutController = new AbortController();
+    cutoutAbortRef.current = cutoutController;
     setErrorText('');
     setResult(null);
     setDecisionStatus(null);
@@ -568,7 +597,15 @@ export default function StoreQuickCheckModal({
       setAnalyzeStatusText(
         tx(lang, '색감과 형태를 읽고 있어요...', 'Reading color and silhouette...')
       );
-      const cutoutRes = await runFastCutoutWithTimeout(compressedWebp, file.name, 3500);
+      const cutoutRes = await runFastCutoutWithTimeout(
+        compressedWebp,
+        file.name,
+        3500,
+        cutoutController.signal
+      );
+      if (cutoutAbortRef.current === cutoutController) {
+        cutoutAbortRef.current = null;
+      }
       if (!mountedRef.current || runIdRef.current !== runId) return;
 
       if (cutoutRes?.cutoutDataUrl) {
@@ -671,6 +708,9 @@ export default function StoreQuickCheckModal({
       setErrorText(msg);
       showToast?.(msg);
     } finally {
+      if (cutoutAbortRef.current === cutoutController) {
+        cutoutAbortRef.current = null;
+      }
       if (mountedRef.current && runIdRef.current === runId) {
         setAnalyzing(false);
       }
