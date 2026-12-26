@@ -62,8 +62,10 @@ it('guards crystal board updates and uploads when reduced motion is idle', () =>
 
 it('reinitializes weather resources before resuming frames and disconnects both observers', () => {
   const source = readFileSync('src/components/weather/WeatherGlassScissorOverlay.tsx', 'utf8');
-  assert.match(source, /const onContextRestored = .*\{\s*resources = initGlResources\(gl\);\s*syncSize\(\);\s*syncVisibility\(\)/);
+  assert.match(source, /const onContextRestored = .*\{\s*resources = initGlResources\(gl\);\s*syncSize\(\);\s*motionGate\.sync\(/);
   assert.match(source, /if \(!glassState.enabled \|\| clearWeather\) return/);
-  assert.match(source, /resources && !document.hidden \? window.requestAnimationFrame/);
-  assert.match(source, /observer.disconnect\(\);\s*resizeObserver.disconnect\(\)/);
+  assert.match(source, /canAnimate: \(\) => !disposed && Boolean\(resources\) && !document\.hidden/);
+  assert.match(source, /document\.addEventListener\('scroll', onAnyScroll, \{ capture: true, passive: true \}\)/);
+  assert.match(source, /document\.removeEventListener\('scroll', onAnyScroll, \{ capture: true \}\)/);
+  assert.match(source, /discoveryObserver\.disconnect\(\);\s*maskWatcher\.disconnect\(\)/);
 });

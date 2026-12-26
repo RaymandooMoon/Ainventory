@@ -830,7 +830,7 @@ export function getFirstGuidePresentation(input: {
         progressLabel,
         sampleLabel,
         message: {
-          ko: '마음에 드는 코디를 입혀 보세요',
+          ko: '코디를 입혀 보세요',
           en: 'Try a look you like',
         },
         cta: { ko: '옷 추가하기', en: 'Add clothes' },
@@ -854,7 +854,7 @@ export function getFirstGuidePresentation(input: {
       progressLabel,
       sampleLabel,
       message: {
-        ko: '마음에 드는 코디를 입혀 보세요',
+        ko: '코디를 입혀 보세요',
         en: 'Try a look you like',
       },
       cta,

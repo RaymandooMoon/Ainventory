@@ -14,6 +14,10 @@
  *     from item `key` and `category`.
  */
 
+import {
+  INVALID_DATE_ERROR_KO,
+  isValidIsoCalendarDate,
+} from '../../src/shared/calendarDateRules.js';
 import { getSeoulTodayIso } from '../../src/shared/garmentLifePolicy.js';
 import { buildTravelPackingA2uiSurface } from '../a2uiDecisionBuilder.js';
 import {
@@ -74,6 +78,12 @@ function sanitizeSafeToken(raw, fallback, maxLen = 64) {
   const clean = stripControlChars(String(raw || '')).trim().slice(0, maxLen);
   if (!clean || FORBIDDEN_KEYS.has(clean)) return fallback;
   return clean;
+}
+
+function parseIsoDateField(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return isValidIsoCalendarDate(trimmed) ? trimmed : null;
 }
 
 /**
@@ -353,6 +363,16 @@ export function registerPackingListRoutes(router, deps) {
       if (!authz.ok) {
         return res.status(authz.status).json({ error: authz.error });
       }
+      const cleanStartDate = parseIsoDateField(start_date);
+      const cleanEndDate = parseIsoDateField(end_date);
+      if (!cleanStartDate || !cleanEndDate) {
+        return res.status(400).json({ error: INVALID_DATE_ERROR_KO, code: 'INVALID_DATE' });
+      }
+      if (cleanEndDate < cleanStartDate) {
+        return res
+          .status(400)
+          .json({ error: '종료일은 시작일과 같거나 그 이후여야 해요.', code: 'INVALID_DATE_RANGE' });
+      }
       const targetCloset = authz.primaryCloset;
       const safeClimate = sanitizeSafeClimate(climate);
       const cleanDestination =
@@ -366,8 +386,8 @@ export function registerPackingListRoutes(router, deps) {
         finalItems = normalizePackingItems(
           buildTripPackingList({
             destination: cleanDestination,
-            startDate: start_date,
-            endDate: end_date,
+            startDate: cleanStartDate,
+            endDate: cleanEndDate,
             climate: safeClimate,
             garments: ctx.garments,
           }).items,
@@ -394,8 +414,8 @@ export function registerPackingListRoutes(router, deps) {
                 targetCloset,
                 cleanTitle,
                 cleanDestination,
-                String(start_date).slice(0, 10),
-                String(end_date).slice(0, 10),
+                cleanStartDate,
+                cleanEndDate,
                 safeClimate,
                 JSON.stringify(finalItems)
               );
