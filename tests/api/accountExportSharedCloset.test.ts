@@ -40,6 +40,8 @@ interface ExportBackup {
     wearLogCount: number;
     packingListCount: number;
     notIncluded?: string[];
+    unknownOwnerGarmentsNotIncluded?: number;
+    mayIncludeOtherMembers?: string[];
   };
   garments: Array<{
     id: number;
@@ -183,6 +185,7 @@ describe('API: Account Export with Shared Closets', () => {
       partner.id
     );
     await insertGarment(activeShared.closet_key, 'Untagged Shared Jacket', null);
+    await insertGarment(activeShared.closet_key, 'Untagged Shared Vest', null);
     await insertGarment(leftShared.closet_key, 'Left Closet Coat', member.id, 'shared');
 
     const leaveRes = await closetMod.leaveSharedCloset(
@@ -280,6 +283,8 @@ describe('API: Account Export with Shared Closets', () => {
       'sharedClosetWearLogs',
       'sharedClosetPackingLists',
     ]);
+    assert.equal(backup.summary.unknownOwnerGarmentsNotIncluded, 2);
+    assert.equal(backup.summary.mayIncludeOtherMembers, undefined);
 
     assert.equal(rawJson.includes(partner.displayName), false);
     assert.equal(rawJson.includes(partner.email), false);
@@ -329,11 +334,93 @@ describe('API: Account Export with Shared Closets', () => {
     assert.equal(backup.summary.wearLogCount, 0);
     assert.equal(backup.summary.packingListCount, 0);
     assert.equal(backup.summary.notIncluded, undefined);
+    assert.equal(backup.summary.unknownOwnerGarmentsNotIncluded, undefined);
+    assert.deepEqual(backup.summary.mayIncludeOtherMembers, [
+      'outfits',
+      'wearLogs',
+      'packingLists',
+    ]);
     assert.equal(
       backup.garments.some((g) => g.owner_user_id === partner.id),
       false
     );
     assert.equal(rawJson.includes(partner.displayName), false);
     assert.equal(rawJson.includes(partner.email), false);
+  });
+
+  it('re-checks closet membership inside the shared garment and unknown-owner queries so concurrent removal cannot leak', async () => {
+    const member = await registerMember('export_race_member@example.com', 'RaceMember');
+    const partner = await registerMember('export_race_partner@example.com', 'RacePartnerSecret');
+    const partnerRow = await dbMod.default.prepare('SELECT * FROM users WHERE id = ?').get(partner.id);
+    assert.ok(partnerRow);
+
+    const raceShared = await closetMod.createSharedCloset(dbMod.default, partnerRow, {
+      name: 'Race Shared Closet',
+    });
+    await dbMod.default
+      .prepare(
+        `INSERT INTO closet_members (closet_id, user_id, role, display_label)
+         VALUES (?, ?, 'editor', ?)`
+      )
+      .run(raceShared.id, member.id, member.displayName);
+
+    await insertGarment(raceShared.closet_key, 'Race Shared Coat', member.id);
+    await insertGarment(raceShared.closet_key, 'Race Untagged Coat', null);
+
+    const originalPrepare = dbMod.default.prepare.bind(dbMod.default);
+    let deletedDuringExport = false;
+    let sawJoinedGarmentQuery = false;
+    let sawJoinedUnknownCountQuery = false;
+    dbMod.default.prepare = (sql: string) => {
+      const stmt = originalPrepare(sql);
+      if (
+        sql.includes('FROM closet_members') &&
+        sql.includes("c.closet_type = 'shared'") &&
+        !deletedDuringExport
+      ) {
+        return {
+          ...stmt,
+          all: async (...args: unknown[]) => {
+            const rows = await stmt.all(...args);
+            await originalPrepare(
+              'DELETE FROM closet_members WHERE closet_id = ? AND user_id = ?'
+            ).run(raceShared.id, member.id);
+            deletedDuringExport = true;
+            return rows;
+          },
+        };
+      }
+      if (
+        sql.includes('FROM garments') &&
+        sql.includes('JOIN closet_members') &&
+        sql.includes('g.owner_user_id = ?')
+      ) {
+        sawJoinedGarmentQuery = true;
+      }
+      if (
+        sql.includes('FROM garments') &&
+        sql.includes('JOIN closet_members') &&
+        sql.includes('g.owner_user_id IS NULL')
+      ) {
+        sawJoinedUnknownCountQuery = true;
+      }
+      return stmt;
+    };
+
+    try {
+      const { backup, rawJson } = await fetchExport(member.token);
+      assert.equal(deletedDuringExport, true);
+      assert.equal(sawJoinedGarmentQuery, true);
+      assert.equal(sawJoinedUnknownCountQuery, true);
+      assert.deepEqual(backup.garments, []);
+      assert.equal(backup.summary.garmentCount, 0);
+      assert.equal(backup.summary.sharedClosetGarmentCount, 0);
+      assert.equal(backup.summary.unknownOwnerGarmentsNotIncluded, undefined);
+      assert.equal(backup.summary.mayIncludeOtherMembers, undefined);
+      assert.equal(rawJson.includes(partner.displayName), false);
+      assert.equal(rawJson.includes(partner.email), false);
+    } finally {
+      dbMod.default.prepare = originalPrepare;
+    }
   });
 });

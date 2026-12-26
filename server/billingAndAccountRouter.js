@@ -209,8 +209,7 @@ export function registerBillingAndAccountRoutes(
           .filter((key) => key && key !== 'sample' && !isWishlistClosetKey(key))
       )
     );
-    const sharedClosetSet = new Set(sharedClosets);
-    const isDefaultClosetShared = Boolean(defaultCloset && sharedClosetSet.has(defaultCloset));
+    const isDefaultClosetShared = Boolean(defaultCloset && sharedClosets.includes(defaultCloset));
     const extraSharedClosets = sharedClosets.filter((key) => !ownedClosets.includes(key));
 
     let ownedGarmentRows = [];
@@ -259,14 +258,52 @@ export function registerBillingAndAccountRoutes(
       }));
     }
     let sharedGarmentRows = [];
+    let unknownOwnerGarmentsNotIncluded = 0;
     if (extraSharedClosets.length > 0) {
-      const sharedInSpec = buildClosetInClause(extraSharedClosets, 'closet_owner');
-      // Shared closets omit rows with NULL owner_user_id because the creator is unknown.
-      sharedGarmentRows = await db
-        .prepare(
-          `SELECT * FROM garments WHERE ${sharedInSpec.clause} AND owner_user_id = ? ORDER BY id DESC`
-        )
-        .all(...sharedInSpec.params, userId);
+      const excludeOwned =
+        ownedClosets.length > 0
+          ? `AND g.closet_owner NOT IN (${ownedClosets.map(() => '?').join(', ')})`
+          : '';
+      // Join closet_members inside each read so removal after the closet list query cannot leak.
+      const [rawSharedGarmentRows, unknownOwnerRows] = await Promise.all([
+        db
+          .prepare(
+            `SELECT g.*
+             FROM garments g
+             JOIN closets c ON c.closet_key = g.closet_owner
+             JOIN closet_members cm ON cm.closet_id = c.id
+             WHERE cm.user_id = ?
+               AND c.closet_type = 'shared'
+               AND g.closet_owner != 'sample'
+               AND g.owner_user_id = ?
+               ${excludeOwned}
+             ORDER BY g.id DESC`
+          )
+          .all(userId, userId, ...ownedClosets),
+        db
+          .prepare(
+            `SELECT g.closet_owner, COUNT(*) AS cnt
+             FROM garments g
+             JOIN closets c ON c.closet_key = g.closet_owner
+             JOIN closet_members cm ON cm.closet_id = c.id
+             WHERE cm.user_id = ?
+               AND c.closet_type = 'shared'
+               AND g.closet_owner != 'sample'
+               AND g.owner_user_id IS NULL
+               ${excludeOwned}
+             GROUP BY g.closet_owner`
+          )
+          .all(userId, ...ownedClosets),
+      ]);
+      sharedGarmentRows = (rawSharedGarmentRows || []).filter(
+        (g) => !isWishlistClosetKey(String(g.closet_owner || '').trim())
+      );
+      unknownOwnerGarmentsNotIncluded = (unknownOwnerRows || []).reduce(
+        (sum, row) =>
+          sum +
+          (isWishlistClosetKey(String(row.closet_owner || '').trim()) ? 0 : Number(row.cnt || 0)),
+        0
+      );
     }
     const garments = [...ownedGarmentRows, ...sharedGarmentRows]
       .sort((a, b) => Number(b.id) - Number(a.id))
@@ -274,15 +311,22 @@ export function registerBillingAndAccountRoutes(
         ...g,
         seasons: safeParseJsonArray(g.seasons, []),
       }));
-    const sharedClosetGarmentCount = garments.reduce(
-      (count, g) => count + (sharedClosetSet.has(String(g.closet_owner || '').trim()) ? 1 : 0),
-      0
-    );
+    const sharedClosetGarmentCount =
+      sharedGarmentRows.length +
+      (isDefaultClosetShared
+        ? ownedGarmentRows.filter(
+            (g) => String(g.closet_owner || '').trim() === defaultCloset
+          ).length
+        : 0);
     // outfits, wear_logs, and packing_lists lack an author column, so extra shared closets omit them.
     const notIncluded =
       extraSharedClosets.length > 0
         ? ['sharedClosetOutfits', 'sharedClosetWearLogs', 'sharedClosetPackingLists']
         : [];
+    // Default shared closets keep unattributed tables so the member's own rows are not dropped.
+    const mayIncludeOtherMembers = isDefaultClosetShared
+      ? ['outfits', 'wearLogs', 'packingLists']
+      : [];
     const [garmentLifeEvents, notificationPrefs, effectiveSub, childProfiles, pickupData] =
       await Promise.all([
         listGarmentLifeEventsForClosets(db, ownedClosets, { authorUserId: userId }),
@@ -322,6 +366,10 @@ export function registerBillingAndAccountRoutes(
           wearLogCount: wearLogs.length,
           packingListCount: packingLists.length,
           ...(notIncluded.length > 0 ? { notIncluded } : {}),
+          ...(unknownOwnerGarmentsNotIncluded > 0
+            ? { unknownOwnerGarmentsNotIncluded }
+            : {}),
+          ...(mayIncludeOtherMembers.length > 0 ? { mayIncludeOtherMembers } : {}),
         },
         garments,
         outfits,
