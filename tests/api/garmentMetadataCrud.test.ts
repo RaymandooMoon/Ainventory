@@ -167,6 +167,17 @@ describe('Garment Extended Metadata API CRUD, Multi-Image Persistence & Belt Exc
     assert.deepEqual(unsupported.garment_details.care_profile, {
       washMethod: 'hand_wash', rawLabelText: { waterTempC: '50°C' },
     });
+    // A row from before that rule: sending the same 50 again keeps it as words too, and an unrelated edit leaves it alone.
+    const storeOldTemperature = () => dbMod.default.prepare('UPDATE garments SET garment_details_json = ? WHERE id = ?')
+      .run(JSON.stringify({ care_profile: { washMethod: 'hand_wash', waterTempC: 50 } }), id);
+    await storeOldTemperature();
+    const sentAgain = await patchDetails({ care_profile: { waterTempC: 50 } });
+    assert.deepEqual(sentAgain.garment_details.care_profile, {
+      washMethod: 'hand_wash', rawLabelText: { waterTempC: '50°C' },
+    });
+    await storeOldTemperature();
+    const untouched = await patchDetails({ rise: 'high' });
+    assert.deepEqual(untouched.garment_details.care_profile, { washMethod: 'hand_wash', waterTempC: 50 });
 
     const delRes = await fetch(`${baseUrl}/api/garments/${id}`, {
       method: 'DELETE',

@@ -99,9 +99,11 @@ function mergedDetails(row, input, sanitize) {
   const before = sanitize(current);
   const clean = sanitize(merged);
   const changes = changedOrSent(before, clean, patch);
-  // One field can change another: an unsupported temperature becomes label words.
+  // One field can change another: an unsupported temperature becomes label words, also when
+  // the row still holds that old temperature and the words were never stored.
   if (clean.care_profile && changes.care_profile) {
     changes.care_profile = changedOrSent(before.care_profile, clean.care_profile, patch.care_profile);
+    if (clean.care_profile.rawLabelText) changes.care_profile.rawLabelText = clean.care_profile.rawLabelText;
   }
   return mergeGarmentDetails(current, changes);
 }
