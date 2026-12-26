@@ -766,6 +766,7 @@ export function mountOnboardingRoutes(
   router.post(
     '/auth/onboarding/starter-capsule',
     requireStrictUserAuth,
+    // Uses closet:write only; btn:closet:sample_import is for the closet sample-import button.
     requirePermission('closet:write'),
     async (req, res) => {
       const authz = resolveAuthorizedClosets(req, req.user.defaultCloset, { mode: 'write' });

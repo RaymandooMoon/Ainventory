@@ -500,4 +500,38 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     assert.match(wizardSrc, /matchesExpectedDeviceOwner\(expectedOwnerId\)/);
     assert.match(wizardSrc, /ONBOARDING_ACCOUNT_CHANGED_COPY/);
   });
+
+  it('keeps sign-up gender optional with no default male and documents starter capsule permission', () => {
+    const loginSrc = fs.readFileSync(path.join(ROOT, 'src/components/LoginView.jsx'), 'utf8');
+    assert.match(loginSrc, /const \[regGender, setRegGender\] = useState\(null\);/);
+    assert.doesNotMatch(loginSrc, /useState\('male'\)/);
+    assert.match(loginSrc, /\.\.\.\(regGender \? \{ gender: regGender \} : \{\}\),/);
+    assert.doesNotMatch(loginSrc, /gender:\s*regGender,/);
+    assert.match(loginSrc, /Gender \(optional\)/);
+
+    const emailSignupSrc = fs.readFileSync(
+      path.join(ROOT, 'server/routes/authEmailSignupRoutes.js'),
+      'utf8'
+    );
+    assert.match(
+      emailSignupSrc,
+      /body\?\.gender === 'female' \? 'female' : body\?\.gender === 'male' \? 'male' : null/
+    );
+    assert.doesNotMatch(emailSignupSrc, /body\?\.gender === 'female' \? 'female' : 'male'/);
+
+    const onboardingSrc = fs.readFileSync(path.join(ROOT, 'server/onboardingRoutes.js'), 'utf8');
+    assert.match(
+      onboardingSrc,
+      /\/auth\/onboarding\/starter-capsule',\s*requireStrictUserAuth,\s*\/\/ Uses closet:write only; btn:closet:sample_import is for the closet sample-import button\.\s*requirePermission\('closet:write'\)/
+    );
+
+    const wizardSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/onboarding/OnboardingWizardModal.tsx'),
+      'utf8'
+    );
+    assert.match(
+      wizardSrc,
+      /const \[genderConfirmed, setGenderConfirmed\] = useState<boolean>\(Boolean\(prefilledGender\)\);/
+    );
+  });
 });
