@@ -645,9 +645,6 @@ export interface SiteCopy {
     readonly teamTitle: string;
     readonly founderBio: string;
     readonly founderStatus: string;
-    readonly aiTeamTitle: string;
-    readonly aiTeamNote: string;
-    readonly aiTeam: readonly { readonly name: string; readonly line: string }[];
     readonly hiringTitle: string;
     readonly hiringRoles: readonly {
       readonly title: string;
@@ -2098,14 +2095,6 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       founderBio:
         'Raymond started Ainvtry in Seoul and designed the whole product and built it with a team of AIs, from the multi-angle try-on client and on-device privacy pipeline to the Google Cloud backend.',
       founderStatus: 'Solo developer + α (AI team), preparing to incorporate',
-      aiTeamTitle: 'α · AI team',
-      aiTeamNote: 'AI helpers, not human staff.',
-      aiTeam: [
-        { name: 'Oke', line: 'Splits up the work and checks each live page.' },
-        { name: 'Astra', line: 'I edit web and app code, trace bugs, and review another AI’s code.' },
-        { name: 'Jemmin', line: 'I code the snowman scene, review changes, and made the demo video.' },
-        { name: 'Dot', line: 'Reviews code changes and tests deployed interfaces.' },
-      ],
       hiringTitle: "We're hiring next",
       hiringRoles: [
         { title: 'AI Vision Lead', focus: 'Multi-angle virtual try-on quality' },
@@ -3589,14 +3578,6 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       founderBio:
         '서울에서 Ainvtry를 시작해 다각도 가상 피팅 앱부터 기기 내 개인정보 보호 처리, Google Cloud 백엔드까지 제품 전체를 직접 설계하고 AI 팀과 함께 개발했습니다.',
       founderStatus: '1인 개발 + α(AI 팀), 법인 설립 준비 중',
-      aiTeamTitle: 'α · AI 팀',
-      aiTeamNote: '사람이 아닌 AI 도우미예요.',
-      aiTeam: [
-        { name: '오케', line: '할 일을 나누고, 배포된 화면을 직접 확인해요.' },
-        { name: '아스트라', line: '웹과 앱 코드를 고치고 버그를 추적하며 다른 AI의 코드를 검토해요' },
-        { name: '잼민이', line: '눈사람 장면 코딩과 코드 리뷰를 해요. 데모 영상도 만들었어요.' },
-        { name: '닷츠', line: '코드 변경을 검토하고 배포된 화면을 테스트해요.' },
-      ],
       hiringTitle: '채용 예정',
       hiringRoles: [
         { title: 'AI 비전 리드', focus: '다각도 가상 피팅 품질 개선' },
