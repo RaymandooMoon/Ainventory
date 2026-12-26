@@ -435,6 +435,8 @@ export function createOfficePlatformRouter(options = {}) {
   const tenants = new Map();
   /** @type {Map<string, any>} */
   const packRecords = new Map();
+  /** @type {Map<string, string>} */
+  const packRawJsons = new Map();
   /** @type {Map<string, number[]>} */
   const briefRateLimits = new Map();
   const brainRegistry = createAgentBrainRegistry();
@@ -579,8 +581,8 @@ export function createOfficePlatformRouter(options = {}) {
   }
 
   async function getStoredPackRecord(tenantId) {
-    if (packRecords.has(tenantId)) return packRecords.get(tenantId);
     if (db && typeof db.prepare === 'function') {
+      const cached = packRecords.get(tenantId) || null;
       try {
         await ensureDbSchema();
         const row = await db
@@ -588,21 +590,41 @@ export function createOfficePlatformRouter(options = {}) {
             'SELECT tenant_id, pack_json, api_key_hash, read_token_hash, updated_at FROM office_platform_packs WHERE tenant_id = ?'
           )
           .get(tenantId);
-        if (row?.pack_json) {
-          const rec = {
-            tenantId: String(row.tenant_id),
-            pack: JSON.parse(String(row.pack_json)),
-            apiKeyHash: row.api_key_hash ? String(row.api_key_hash) : null,
-            readTokenHash: row.read_token_hash ? String(row.read_token_hash) : null,
-            updatedAtIso: String(row.updated_at || new Date().toISOString()),
-          };
-          packRecords.set(tenantId, rec);
-          return rec;
+        if (!row?.pack_json) {
+          packRecords.delete(tenantId);
+          packRawJsons.delete(tenantId);
+          return null;
         }
+        const rawPackJson = String(row.pack_json);
+        const apiKeyHash = row.api_key_hash ? String(row.api_key_hash) : null;
+        const readTokenHash = row.read_token_hash ? String(row.read_token_hash) : null;
+        const updatedAtIso = String(row.updated_at || '');
+        if (
+          cached &&
+          packRawJsons.get(tenantId) === rawPackJson &&
+          cached.apiKeyHash === apiKeyHash &&
+          cached.readTokenHash === readTokenHash &&
+          cached.updatedAtIso === updatedAtIso
+        ) {
+          return cached;
+        }
+        const rec = {
+          tenantId: String(row.tenant_id),
+          pack: JSON.parse(rawPackJson),
+          apiKeyHash,
+          readTokenHash,
+          updatedAtIso: updatedAtIso || new Date().toISOString(),
+        };
+        packRecords.set(tenantId, rec);
+        packRawJsons.set(tenantId, rawPackJson);
+        return rec;
       } catch {
-        // non-fatal DB pack lookup warning
+        // non-fatal DB pack lookup warning — keep last known pack so a DB blip never fails open
+        return cached;
       }
-    } else if (dataDir) {
+    }
+    if (packRecords.has(tenantId)) return packRecords.get(tenantId);
+    if (dataDir) {
       const file = path.join(dataDir, `pack-${tenantId}.json`);
       if (fs.existsSync(file)) {
         try {
@@ -632,6 +654,7 @@ export function createOfficePlatformRouter(options = {}) {
     };
     const packJson = JSON.stringify(pack);
     packRecords.set(tenantId, rec);
+    packRawJsons.set(tenantId, packJson);
 
     if (db && typeof db.prepare === 'function') {
       await ensureDbSchema();
@@ -769,6 +792,7 @@ export function createOfficePlatformRouter(options = {}) {
       if (a.executionStatus === 'executed') return 4;
       if (a.status === 'approved' || a.status === 'rejected') return 3;
       if (a.executionStatus === 'executing') return 2;
+      if (a.executionStatus === 'failed') return 1.5;
       return 1;
     };
     const map = new Map();
@@ -1188,7 +1212,8 @@ export function createOfficePlatformRouter(options = {}) {
     express.json({
       limit: '256kb',
       verify: (req, _res, buf) => {
-        req.rawBody = buf.toString('utf8');
+        // The exact bytes: a signature covers them, not a decoded copy.
+        req.rawBody = buf;
       },
     })
   );
@@ -1203,9 +1228,9 @@ export function createOfficePlatformRouter(options = {}) {
     }
   }
 
-  async function authorizeWrite(req, res, tenantId) {
+  async function checkWriteAccess(req, tenantId) {
     if (await isVerifiedOperator(req)) {
-      return true;
+      return { ok: true };
     }
 
     const packRec = await getStoredPackRecord(tenantId);
@@ -1215,12 +1240,15 @@ export function createOfficePlatformRouter(options = {}) {
 
     // CISA Fail-Closed invariant: never leave production write endpoints unauthenticated!
     if (failClosedInProduction && !hasWriteGuard) {
-      res.status(503).json({
+      return {
         ok: false,
-        code: 'OFFICE_PLATFORM_KEYS_NOT_CONFIGURED',
-        error: 'Production write bridge is fail-closed until OFFICE_PLATFORM_API_KEY/HMAC_SECRET is configured.',
-      });
-      return false;
+        status: 503,
+        body: {
+          ok: false,
+          code: 'OFFICE_PLATFORM_KEYS_NOT_CONFIGURED',
+          error: 'Production write bridge is fail-closed until OFFICE_PLATFORM_API_KEY/HMAC_SECRET is configured.',
+        },
+      };
     }
 
     const providedKey = String(req.headers['x-office-api-key'] || '').trim();
@@ -1230,24 +1258,30 @@ export function createOfficePlatformRouter(options = {}) {
       matchedStoredTenant = storedApiKeyHash ? constantTimeMatchesHash(providedKey, storedApiKeyHash) : false;
       const matchGlobal = apiKey ? constantTimeEquals(providedKey, apiKey) : false;
       if (!matchEnvTenant && !matchedStoredTenant && !matchGlobal) {
-        res.status(401).json({ ok: false, error: 'Unauthorized: invalid tenant x-office-api-key' });
-        return false;
+        return { ok: false, status: 401, body: { ok: false, error: 'Unauthorized: invalid tenant x-office-api-key' } };
       }
     } else if (apiKey && !constantTimeEquals(providedKey, apiKey)) {
-      res.status(401).json({ ok: false, error: 'Unauthorized: invalid x-office-api-key' });
-      return false;
+      return { ok: false, status: 401, body: { ok: false, error: 'Unauthorized: invalid x-office-api-key' } };
     }
 
     if (hmacSecret) {
       const sig = req.headers['x-office-signature'];
       if (!matchedStoredTenant || (typeof sig === 'string' && sig.trim().length > 0)) {
         if (!verifyHmacSignature(req.rawBody || '', sig, hmacSecret)) {
-          res.status(401).json({ ok: false, error: 'Unauthorized: invalid HMAC-SHA256 x-office-signature' });
-          return false;
+          return { ok: false, status: 401, body: { ok: false, error: 'Unauthorized: invalid HMAC-SHA256 x-office-signature' } };
         }
       }
     }
 
+    return { ok: true };
+  }
+
+  async function authorizeWrite(req, res, tenantId) {
+    const verdict = await checkWriteAccess(req, tenantId);
+    if (!verdict.ok) {
+      res.status(verdict.status).json(verdict.body);
+      return false;
+    }
     return true;
   }
 
@@ -2302,9 +2336,21 @@ export function createOfficePlatformRouter(options = {}) {
           : '';
         try {
           if (outboundDispatcher) {
-            await outboundDispatcher(callbackTarget, payloadStr, sig);
+            const customRes = await outboundDispatcher(callbackTarget, payloadStr, sig);
+            if (customRes === false || (customRes && typeof customRes === 'object' && customRes.ok === false)) {
+              const status = Number(customRes?.status);
+              outboundDispatch = {
+                attempted: true,
+                ok: false,
+                blockedReason:
+                  (customRes && typeof customRes === 'object' && customRes.blockedReason) ||
+                  (Number.isFinite(status) && status > 0 ? `HTTP_${status}` : 'DISPATCH_FAILED'),
+              };
+            } else {
+              outboundDispatch = { attempted: true, ok: true, blockedReason: null };
+            }
           } else {
-            await fetch(callbackTarget, {
+            const dispatchRes = await fetch(callbackTarget, {
               method: 'POST',
               redirect: 'manual',
               headers: {
@@ -2314,8 +2360,19 @@ export function createOfficePlatformRouter(options = {}) {
               body: payloadStr,
               signal: AbortSignal.timeout(4000),
             });
+            try {
+              await dispatchRes?.body?.cancel?.();
+            } catch {
+              // ignore body cancel error
+            }
+            const status = Number(dispatchRes?.status ?? 0);
+            const ok = Boolean(dispatchRes?.ok);
+            outboundDispatch = {
+              attempted: true,
+              ok,
+              blockedReason: ok ? null : status > 0 ? `HTTP_${status}` : 'DISPATCH_FAILED',
+            };
           }
-          outboundDispatch = { attempted: true, ok: true, blockedReason: null };
         } catch (err) {
           outboundDispatch = { attempted: true, ok: false, blockedReason: String(err?.message || 'DISPATCH_FAILED') };
         }
@@ -2917,11 +2974,12 @@ export function createOfficePlatformRouter(options = {}) {
 
     const store = await getTenantStore(tenantId);
     const packRec = await getStoredPackRecord(tenantId);
-    const reqRepo = typeof req.body?.githubRepo === 'string' ? req.body.githubRepo.trim() : '';
-    const reqProbeUrl = typeof req.body?.probeUrl === 'string' ? req.body.probeUrl.trim() : '';
-    const reqBrowserUrl = typeof req.body?.browserProbeUrl === 'string' ? req.body.browserProbeUrl.trim() : '';
+    const canWrite = (await checkWriteAccess(req, tenantId)).ok;
+    const rawReqRepo = typeof req.body?.githubRepo === 'string' ? req.body.githubRepo.trim() : '';
+    const rawReqProbeUrl = typeof req.body?.probeUrl === 'string' ? req.body.probeUrl.trim() : '';
+    const rawReqBrowserUrl = typeof req.body?.browserProbeUrl === 'string' ? req.body.browserProbeUrl.trim() : '';
 
-    if (reqProbeUrl && !isSafeOutboundCallbackUrl(reqProbeUrl)) {
+    if (rawReqProbeUrl && !isSafeOutboundCallbackUrl(rawReqProbeUrl)) {
       res.status(400).json({
         ok: false,
         code: 'SSRF_BLOCKED_UNSAFE_URL',
@@ -2929,7 +2987,7 @@ export function createOfficePlatformRouter(options = {}) {
       });
       return;
     }
-    if (reqBrowserUrl && !isSafeOutboundCallbackUrl(reqBrowserUrl)) {
+    if (rawReqBrowserUrl && !isSafeOutboundCallbackUrl(rawReqBrowserUrl)) {
       res.status(400).json({
         ok: false,
         code: 'SSRF_BLOCKED_UNSAFE_URL',
@@ -2937,6 +2995,10 @@ export function createOfficePlatformRouter(options = {}) {
       });
       return;
     }
+
+    const reqRepo = canWrite ? rawReqRepo : '';
+    const reqProbeUrl = canWrite ? rawReqProbeUrl : '';
+    const reqBrowserUrl = canWrite ? rawReqBrowserUrl : '';
 
     const resolvedRepo =
       (REPO_SLUG_RE.test(reqRepo) && reqRepo) ||
@@ -2949,6 +3011,9 @@ export function createOfficePlatformRouter(options = {}) {
         : '') ||
       (tenantId === 'invtry-hq' ? cloudflareProbeUrl : '');
     const resolvedBrowserUrl = reqBrowserUrl || '';
+    const workerStatus = workerCoordinator.isTenantAllowedForWorker(tenantId)
+      ? await workerCoordinator.getWorkerStatus(tenantId)
+      : null;
 
     const updates = await runLiveInfrastructureProbe({
       fetchImpl,
@@ -2964,25 +3029,31 @@ export function createOfficePlatformRouter(options = {}) {
       pendingApprovals: store.approvals.filter((a) => a.status === 'pending').length,
       pendingCommands: store.commands.filter((c) => c.status === 'pending').length,
       existingIntegrations: store.integrations,
+      workerStatus,
     });
 
     for (const patch of Object.values(updates)) {
       updateIntegration(store, patch);
     }
-    appendAudit(
-      store,
-      'live-probe',
-      'INFRA_PROBE',
-      `6대 커넥터 실시간 상태 점검 완료 (${resolvedRepo || tenantId})`,
-      true
-    );
+    if (canWrite) {
+      appendAudit(
+        store,
+        'live-probe',
+        'INFRA_PROBE',
+        `6대 커넥터 실시간 상태 점검 완료 (${resolvedRepo || tenantId})`,
+        true
+      );
+    }
     await persistTenant(tenantId, store);
+
+    const seesPrivate = await canSeePrivateItems(req, tenantId);
+    const resultIntegrations = integrationsFor(store, seesPrivate);
 
     res.json({
       ok: true,
       tenantId,
       probedAtIso: new Date().toISOString(),
-      integrations: integrationsFor(store, await canSeePrivateItems(req, tenantId)),
+      integrations: resultIntegrations,
     });
   });
 
@@ -3404,6 +3475,7 @@ export function createOfficePlatformRouter(options = {}) {
         workIntensity: 96,
         deskProps: { notebook: true, tablet: true },
         timestampIso: new Date(replyMs).toISOString(),
+        createdAtIso: new Date(replyMs).toISOString(),
         isPrivate,
       };
       store.events.unshift(visualEvent);
@@ -3706,6 +3778,7 @@ export function createOfficePlatformRouter(options = {}) {
       workIntensity: 88,
       deskProps: { notebook: true, tablet: directive.projectArea === 'stitch' || directive.projectArea === 'cbt' },
       timestampIso: new Date(replyMs).toISOString(),
+      createdAtIso: new Date(replyMs).toISOString(),
       isPrivate,
     };
     store.events.unshift(visualEvent);
@@ -4019,6 +4092,7 @@ export function createOfficePlatformRouter(options = {}) {
         .map(([k, v]) => `${k}:${v?.tier || '—'}`)
         .join(' · ') || 'OAuth LIVE',
     });
+    await persistTenant(tenantId, store);
     res.json({
       ok: true,
       tenantId,
@@ -4034,11 +4108,65 @@ export function createOfficePlatformRouter(options = {}) {
     if (!authorizeWorker(req, res, tenantId)) return;
     const workerId = sanitizeText(String(req.body?.workerId || 'worker-default'), 48);
     const leaseMs = Number(req.body?.leaseMs || 0) || undefined;
-    const job = await workerCoordinator.claimNextJob(tenantId, workerId, { leaseMs });
+    const cancelledJobs = [];
+    const job = await workerCoordinator.claimNextJob(tenantId, workerId, {
+      leaseMs,
+      onStaleCancelled: (list) => {
+        cancelledJobs.push(...list);
+      },
+    });
+    let workerStatus = null;
+    if (cancelledJobs.length > 0 || job) {
+      workerStatus = await workerCoordinator.getWorkerStatus(tenantId).catch(() => null);
+    }
+    if (cancelledJobs.length > 0) {
+      const shared = await getTenantStore(tenantId, { fresh: true }).catch(() => null);
+      if (shared) {
+        for (const staleJob of cancelledJobs) {
+          broadcastSse(shared, 'worker_job_update', {
+            jobId: staleJob.id,
+            status: 'cancelled',
+            kind: staleJob.kind,
+            agentId: staleJob.agentId,
+          });
+        }
+        const { store, send } = holdBroadcasts(shared);
+        const packRec = await getStoredPackRecord(tenantId);
+        const profiles = brainRegistry.getProfiles(tenantId);
+        const nowMs = Date.now();
+        for (const staleJob of cancelledJobs) {
+          const actorMeta = resolveAgentMeta(packRec?.pack, staleJob.agentId);
+          const profile = profiles[staleJob.agentId];
+          const isPrivate = isPrivateWorkerJob(staleJob);
+          appendAinTalkMessage(store, {
+            roomId: staleJob.roomId,
+            senderId: staleJob.agentId,
+            senderName: profile?.nickname || actorMeta.name,
+            senderRoleKo: profile?.role || actorMeta.role,
+            senderKind: 'employee',
+            recipientId: 'chairman',
+            bodyKo: `개발 지시(${staleJob.id})가 30분 동안 워커에 연결되지 않아 자동으로 취소됐어요. 필요하면 다시 보내 주세요.`,
+            bodyEn: `Dev job (${staleJob.id}) was automatically cancelled after waiting 30 minutes without a worker. Please send it again if needed.`,
+            isPrivate,
+            workerJobId: staleJob.id,
+            workerPhase: 'cancelled',
+            createdAtMs: nowMs,
+            createdAt: new Date(nowMs).toISOString(),
+          });
+          appendAudit(store, `oauth-worker:${staleJob.agentId}`, 'WORKER_DEV_JOB_EXPIRED', staleJob.id, isPrivate);
+        }
+        if (await persistTenant(tenantId, store)) send();
+        else await forgetUnsaved(tenantId);
+      }
+      for (const staleJob of cancelledJobs) {
+        await syncCommandFromWorkerJob(tenantId, staleJob, 'cancelled', {
+          hostLabel: workerStatus?.hostLabel || workerId,
+        }).catch(() => null);
+      }
+    }
     if (job) {
       const store = await getTenantStore(tenantId);
       broadcastSse(store, 'worker_job_update', { jobId: job.id, status: 'claimed', kind: job.kind, agentId: job.agentId });
-      const workerStatus = await workerCoordinator.getWorkerStatus(tenantId).catch(() => null);
       await syncCommandFromWorkerJob(tenantId, job, 'claimed', { hostLabel: workerStatus?.hostLabel || workerId }).catch(
         () => null
       );
@@ -4111,6 +4239,7 @@ export function createOfficePlatformRouter(options = {}) {
       workIntensity: 94,
       deskProps: { notebook: true, tablet: agentId === 'dept-cto-stitch' || agentId === 'exec-aro' },
       timestampIso: new Date(nowMs).toISOString(),
+      createdAtIso: new Date(nowMs).toISOString(),
       isPrivate,
     };
     store.events.unshift(ev);
@@ -4290,6 +4419,7 @@ export function createOfficePlatformRouter(options = {}) {
             : null,
         deskProps: { documents: Boolean(approval) },
         timestampIso: new Date(nowMs).toISOString(),
+        createdAtIso: new Date(nowMs).toISOString(),
         isPrivate,
       };
       store.events = [doneEv, ...store.events.filter((e) => e.id !== doneEv.id)];

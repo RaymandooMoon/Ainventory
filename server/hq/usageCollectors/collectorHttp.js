@@ -14,6 +14,32 @@ export async function fetchCollectorJson(fetchImpl, url, headers, label) {
   return res.json();
 }
 
+const MAX_COLLECTOR_PAGES = 20;
+
+/** Follows `{ data, has_more, next_page }` pages and returns all parsed rows. */
+export async function fetchCollectorPages(fetchImpl, baseUrl, headers, label, parsePage) {
+  const rows = [];
+  const seenPages = new Set();
+  let page = '';
+  for (let i = 0; i < MAX_COLLECTOR_PAGES; i += 1) {
+    const url = page ? `${baseUrl}&page=${encodeURIComponent(page)}` : baseUrl;
+    const body = await fetchCollectorJson(fetchImpl, url, headers, label);
+    rows.push(...parsePage(body));
+    const nextPage = typeof body?.next_page === 'string' && body.next_page ? body.next_page : '';
+    if (!body?.has_more) return rows;
+    if (!nextPage) {
+      // More rows exist but cannot be asked for: a part must not be stored as the whole day.
+      throw Object.assign(new Error(`${label}: more pages announced without a page token`), { code: 'COLLECTOR_PAGINATION_INCOMPLETE' });
+    }
+    if (seenPages.has(nextPage)) {
+      throw Object.assign(new Error(`${label}: pagination repeated a page token`), { code: 'COLLECTOR_PAGINATION_LOOP' });
+    }
+    seenPages.add(nextPage);
+    page = nextPage;
+  }
+  throw Object.assign(new Error(`${label}: pagination limit exceeded`), { code: 'COLLECTOR_PAGINATION_LIMIT' });
+}
+
 export const toDay = (unixOrIso) =>
   (typeof unixOrIso === 'number' ? new Date(unixOrIso * 1000) : new Date(String(unixOrIso))).toISOString().slice(0, 10);
 
