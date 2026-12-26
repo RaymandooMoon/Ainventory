@@ -65,6 +65,7 @@ import {
   startJobTelemetry,
   writeCrashReportAtomic,
 } from './dev-hq-exec-worker-lib.mjs';
+import { describePrivateText, findPrivateText, gitKnownTextArgs, parsePrivateNames } from './public-text-guard.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const TRI_QUOTA_BIN = path.join(os.homedir(), '.local', 'bin', 'tri-quota');
@@ -516,6 +517,15 @@ function runGitNoHooks(args, opts = {}) {
   );
 }
 
+// Keep the DB job lease and the online state fresh every 20s while a job runs.
+function startLeaseHeartbeat() {
+  const timer = setInterval(() => {
+    void sendHeartbeat().catch(() => {});
+  }, 20_000);
+  timer.unref();
+  return timer;
+}
+
 async function handleChatOrReviewJob(job, engineStates) {
   const nicknameMap = {
     'exec-ceo': { nickname: 'Anchor', role: 'CEO' },
@@ -545,6 +555,7 @@ async function handleChatOrReviewJob(job, engineStates) {
   });
 
   jobTelemetry = startJobTelemetry(job, emitAgentPulse);
+  const leaseHeartbeatTimer = startLeaseHeartbeat();
   try {
     streamer.emitStatus(
       `${meta.nickname} VM 세션 시작`,
@@ -615,6 +626,7 @@ async function handleChatOrReviewJob(job, engineStates) {
       },
     });
   } finally {
+    clearInterval(leaseHeartbeatTimer);
     await streamer.flush().catch(() => {});
     await jobTelemetry.complete();
     jobTelemetry = null;
@@ -626,13 +638,15 @@ async function handleDevJob(job, engineStates) {
   if (!ENABLE_DEV_JOBS || (!CODER_USER && !allowUnsafeSingleUser)) {
     await workerApi(`/worker/jobs/${encodeURIComponent(job.id)}/complete`, {
       workerId: WORKER_ID,
-      status: 'completed',
+      status: 'failed',
       result: {
         agentId: 'exec-aro',
         engineUsed: 'policy-guard',
         replyKo:
-          '보안 격리 정책상 현재 워커는 채팅·리뷰 전용 모드입니다. 실개발·Push를 활성화하려면 격리된 GCP VM에서 `--enable-dev-jobs --coder-user=ainvtry-coder`로 실행해 주세요.',
-        headlineKo: '실개발 모드 비활성화 (격리 coder 계정 필요)',
+          '개발 작업을 시작하지 못했습니다. 보안 격리 정책상 현재 워커는 채팅·리뷰 전용 모드입니다. 실개발·Push를 활성화하려면 격리된 GCP VM에서 `--enable-dev-jobs --coder-user=ainvtry-coder`로 실행해 주세요.',
+        replyEn:
+          'The development task did not start. This worker only handles chat and reviews. To turn development on, run it on the isolated GCP VM with `--enable-dev-jobs --coder-user=ainvtry-coder`.',
+        headlineKo: '개발 작업 시작 못 함 (격리 coder 계정 필요)',
       },
     });
     return;
@@ -677,13 +691,8 @@ async function handleDevJob(job, engineStates) {
     }
   };
 
-  // H4: Keep heartbeating & renewing DB job lease every 20s throughout long dev/verify/audit runs
-  const leaseHeartbeatTimer = setInterval(() => {
-    void sendHeartbeat().catch(() => {});
-  }, 20_000);
-  leaseHeartbeatTimer.unref();
-
   jobTelemetry = startJobTelemetry(job, emitAgentPulse);
+  const leaseHeartbeatTimer = startLeaseHeartbeat();
 
   try {
     // 1. Fetch latest main in REPO_ROOT and export a clean git bundle (zero .env/secrets) for the isolated coder
@@ -767,8 +776,9 @@ async function handleDevJob(job, engineStates) {
     let headSha = baseSha;
     let diffTruncated = false;
     let hasBinaryFiles = false;
-    let ctoSummary = '';
-    const commitMsg = `feat(dev-hq): ${job.promptText.replace(/[\r\n]+/g, ' ').slice(0, 60)} [job:${job.id}]`;
+    // The repository is public and chairman messages never are, whatever the room.
+    // The model summaries can echo the directive, so they stay out of GitHub too.
+    const commitMsg = `feat(dev-hq): 개발 작업 / Development task [job:${job.id}]`;
 
     // 2. Untrusted CTO implements -> exports plain-text patch -> Trusted worker applies patch to fresh clean clone -> ARO audits from EMPTY dir
     for (let attempt = 1; attempt <= 2; attempt += 1) {
@@ -796,7 +806,7 @@ async function handleDevJob(job, engineStates) {
         action: 'VM_CODE',
         projectArea: 'codebase',
       });
-      const codeRun = await runTriQuotaEngine(implementerSpec, {
+      await runTriQuotaEngine(implementerSpec, {
         mode: 'code',
         prompt: devPrompt,
         cwd: untrustedDir,
@@ -806,7 +816,6 @@ async function handleDevJob(job, engineStates) {
         onStreamLine: (line) => codeStreamer.emit(line),
       });
       await codeStreamer.flush();
-      ctoSummary = codeRun.text.slice(0, 400);
 
       // Run untrusted git add + diff extraction STRICTLY as CODER_USER with stripped env (worker never runs git with secrets in untrustedDir!)
       const uAdd = await runGitNoHooks(['add', '-A'], {
@@ -975,7 +984,15 @@ async function handleDevJob(job, engineStates) {
         onStreamLine: (line) => auditStreamer.emit(line),
       });
       await auditStreamer.flush();
-      aroAudit = parseAroAuditVerdict(auditRun.text, actualDiffSha256);
+      // A run that failed or timed out may still have printed a PASS.
+      aroAudit = auditRun.ok
+        ? parseAroAuditVerdict(auditRun.text, actualDiffSha256)
+        : {
+            verdict: 'REQUEST_CHANGES',
+            diffSha256: '',
+            summaryKo: '감사를 마치지 못했습니다. / The audit did not finish.',
+            findings: ['AUDIT_RUN_FAILED'],
+          };
 
       if (verifyPassed && secretsPassed && aroAudit.verdict === 'PASS') {
         break;
@@ -1013,7 +1030,7 @@ async function handleDevJob(job, engineStates) {
       secretsPassed,
       diffTruncated,
       hasBinaryFiles,
-      allowAutoMergeFlag: !PR_ONLY && !DRY_RUN,
+      allowAutoMergeFlag: job.payload?.autoMergeRequested === true && !PR_ONLY && !DRY_RUN,
     });
     const shortSha = headSha.slice(0, 7);
 
@@ -1035,6 +1052,30 @@ async function handleDevJob(job, engineStates) {
       throw new Error('Trusted origin remote URL is not configured in REPO_ROOT.');
     }
 
+    // The repository is public: the patch must not carry the directive's words, an address or a signed link.
+    const privateKinds = await findPrivateText({
+      diffText: finalDiffRes.stdout,
+      paths: changedFiles,
+      ownerNames: parsePrivateNames(process.env.PRIVATE_NAMES),
+      privateTexts: [job.promptText],
+      isKnown: async (text) => (await runGitNoHooks(gitKnownTextArgs(text, baseSha), { cwd: trustedDir })).ok,
+    });
+    if (privateKinds.length > 0) {
+      const reason = describePrivateText(privateKinds);
+      await workerApi(`/worker/jobs/${encodeURIComponent(job.id)}/complete`, {
+        workerId: WORKER_ID,
+        status: 'failed',
+        result: {
+          agentId: 'exec-cto',
+          engineUsed: implementerSpec.engineId,
+          replyKo: reason,
+          replyEn: reason,
+          headlineKo: `Push 안 함 (${job.id})`,
+        },
+      });
+      return;
+    }
+
     // 3. Fetch exact audited commit from TRUSTED clone into REPO_ROOT and push ONLY from REPO_ROOT
     const fetchAudited = await runGitNoHooks(['fetch', trustedDir, `${headSha}:refs/heads/${branchName}`], {
       cwd: REPO_ROOT,
@@ -1053,17 +1094,13 @@ async function handleDevJob(job, engineStates) {
 
     const prBody = [
       `## AIN Talk Autonomous Dev Job \`${job.id}\``,
-      `- **Directive**: ${job.promptText}`,
+      '- **Directive**: 공개하지 않습니다. AIN Talk에서 작업 번호로 확인하세요. / Not public. Look it up in AIN Talk by the job number.',
       `- **Commit SHA**: \`${headSha}\``,
       `- **Implementer**: \`${implementerSpec.engineId}\` (${implementerSpec.vendor})`,
       `- **ARO Auditor**: \`${auditorSpec.engineId}\` (${auditorSpec.vendor}) — **${aroAudit?.verdict || 'UNKNOWN'}**`,
       `- **Diff SHA-256**: \`${finalDiffSha256}\``,
       `- **Verification**: \`verify:quick\`=${verifyPassed ? 'PASS' : 'FAIL'} · \`verify:secrets\`=${secretsPassed ? 'PASS' : 'FAIL'}`,
       `- **Auto-Merge Gate**: ${policy.allowAutoMerge ? 'ELIGIBLE' : `MANUAL_APPROVAL (${policy.reasons.join(', ')})`}`,
-      '',
-      '### ARO Summary',
-      aroAudit?.summaryKo || '—',
-      ...(ctoSummary ? ['', '### CTO Notes', ctoSummary] : []),
     ].join('\n');
 
     const prCreate = await runCommandAsync(
@@ -1076,11 +1113,12 @@ async function handleDevJob(job, engineStates) {
     }
     const prUrl = prCreate.stdout.split('\n').pop()?.trim() || '';
     const prNumMatch = /\/pull\/(\d+)/.exec(prUrl);
-    const pullNumber = prNumMatch ? Number(prNumMatch[1]) : 0;
+    const parsedNumber = Number(prNumMatch?.[1]);
+    const pullNumber = Number.isSafeInteger(parsedNumber) && parsedNumber > 0 ? parsedNumber : null;
 
     // 4. Auto-merge ONLY if policy.allowAutoMerge === true, SHA-bound via --match-head-commit!
     let merged = false;
-    if (policy.allowAutoMerge && pullNumber > 0) {
+    if (policy.allowAutoMerge && pullNumber !== null) {
       const mergeRes = await runCommandAsync(
         'gh',
         ['pr', 'merge', String(pullNumber), '--squash', '--delete-branch', '--match-head-commit', headSha],
@@ -1089,13 +1127,26 @@ async function handleDevJob(job, engineStates) {
       merged = mergeRes.ok;
     }
 
+    const prLabel = `PR #${pullNumber ?? '–'}`;
+    const engines = [implementerSpec.label, auditorSpec.label];
+    const holdCodes = policy.reasons.length > 0
+      ? policy.reasons.join(', ')
+      : pullNumber === null ? 'pr_number_unread' : 'merge_command_failed';
+    const sensitive = policy.sensitiveFiles.slice(0, 3).join(', ');
+    // Replies in public rooms can be read by visitors, so the audit summary goes to private rooms only.
+    const auditNote = ['ceo-dm', 'finance', 'audit'].includes(job.roomId) && aroAudit?.summaryKo
+      ? `\nARO: ${aroAudit.summaryKo}`
+      : '';
     const finalReplyKo = merged
-      ? `실개발 및 자동 머지 완료했습니다! PR #${pullNumber} (${prUrl}) — 구현(${implementerSpec.label}) + ARO 감사(${auditorSpec.label}, PASS) + verify 통과 후 main 머지·배포 파이프라인이 시작되었습니다.`
-      : `PR #${pullNumber} (${prUrl}) 생성 및 Push 완료했습니다. [${
-          policy.sensitiveFiles.length > 0
-            ? `민감 경로(${policy.sensitiveFiles.slice(0, 3).join(', ')}) 포함`
-            : policy.reasons.join(', ')
-        }] 사유로 자동 머지를 보류하고 /dev 결재함에 원클릭 머지 승인 카드를 올렸습니다.`;
+      ? `실개발 및 자동 머지 완료했습니다! ${prLabel} (${prUrl}) — 구현(${engines[0]}) + ARO 감사(${engines[1]}, PASS) + verify 통과 후 main 머지·배포 파이프라인이 시작되었습니다.`
+      : `${prLabel} (${prUrl}) 생성 및 Push 완료했습니다. [${sensitive ? `민감 경로(${sensitive}) 포함 · ` : ''}${holdCodes}] 사유로 자동 머지를 보류했습니다.${
+          pullNumber === null ? ' PR 번호를 읽지 못해 결재 카드는 올리지 못했습니다.' : ' /dev 결재함에 원클릭 머지 승인 카드를 올렸습니다.'
+        }${auditNote}`;
+    const finalReplyEn = merged
+      ? `Built and merged ${prLabel} (${prUrl}) — built by ${engines[0]}, audited by ${engines[1]} (PASS), checks passed. The deploy pipeline has started.`
+      : `Opened and pushed ${prLabel} (${prUrl}). Auto-merge is on hold: [${sensitive ? `sensitive paths (${sensitive}) · ` : ''}${holdCodes}].${
+          pullNumber === null ? ' The PR number could not be read, so there is no approval card.' : ' A one-click merge approval card is in the /dev inbox.'
+        }${auditNote}`;
 
     await workerApi(`/worker/jobs/${encodeURIComponent(job.id)}/complete`, {
       workerId: WORKER_ID,
@@ -1104,10 +1155,10 @@ async function handleDevJob(job, engineStates) {
         agentId: 'exec-ceo',
         engineUsed: `${implementerSpec.engineId} + ${auditorSpec.engineId}`,
         replyKo: finalReplyKo,
-        replyEn: finalReplyKo,
-        headlineKo: merged ? `PR #${pullNumber} 자동 머지·배포 시작` : `PR #${pullNumber} 생성 · 의장님 승인 대기`,
+        replyEn: finalReplyEn,
+        headlineKo: merged ? `${prLabel} 자동 머지·배포 시작` : `${prLabel} 생성 · ${pullNumber === null ? '번호 확인 필요' : '의장님 승인 대기'}`,
         externalUrl: prUrl || null,
-        ...(!merged && pullNumber > 0
+        ...(!merged && pullNumber !== null
           ? {
               approvalRequest: {
                 actionType: 'github_merge',
@@ -1118,7 +1169,7 @@ async function handleDevJob(job, engineStates) {
                 sensitiveFiles: policy.sensitiveFiles,
                 aroVerdict: aroAudit?.verdict || 'REQUEST_CHANGES',
                 title: `PR #${pullNumber} 머지 승인 (${branchName})`,
-                summary: `ARO=${aroAudit?.verdict || 'HOLD'} · SHA=${shortSha} · 사유: ${policy.reasons.join(', ')}`,
+                summary: `ARO=${aroAudit?.verdict || 'HOLD'} · SHA=${shortSha} · 사유: ${holdCodes}`,
               },
             }
           : {}),

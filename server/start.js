@@ -157,11 +157,52 @@ function inferImageContentType(filename) {
   return 'application/octet-stream';
 }
 
+function createLocalUploadReader(uploadsDir = UPLOADS_DIR) {
+  const root = path.resolve(uploadsDir);
+  return async function readLocalUploadBuffer(filename) {
+    const clean = String(filename || '');
+    if (
+      !/^[a-zA-Z0-9._-]{4,160}$/.test(clean) ||
+      clean.includes('..') ||
+      path.basename(clean) !== clean
+    ) {
+      return null;
+    }
+    const full = path.resolve(root, clean);
+    if (!full.startsWith(`${root}${path.sep}`)) {
+      return null;
+    }
+    try {
+      const stat = await fs.promises.lstat(full);
+      if (!stat.isFile()) return null;
+      const [realRoot, realFull] = await Promise.all([
+        fs.promises.realpath(root),
+        fs.promises.realpath(full),
+      ]);
+      if (!realFull.startsWith(`${realRoot}${path.sep}`)) {
+        return null;
+      }
+      return {
+        buffer: await fs.promises.readFile(realFull),
+        contentType: inferImageContentType(clean),
+      };
+    } catch (err) {
+      if (err?.code === 'ENOENT') return null;
+      throw err;
+    }
+  };
+}
+
 export function createGcsUploadHandler({
   db: targetDb = db,
   storage: targetStorage = storage,
   getAuthorizedClosets = getAuthorizedClosetsForUser,
 } = {}) {
+  // Reuse the storage reader when present; fall back to UPLOADS_DIR only outside GCS mode.
+  const readUploadBuffer =
+    targetStorage?.mode === 'gcs' || typeof targetStorage?.readUploadBuffer === 'function'
+      ? (filename) => targetStorage.readUploadBuffer(filename)
+      : createLocalUploadReader(UPLOADS_DIR);
   return async function gcsUploadHandler(req, res, next) {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.status(405).end();
@@ -234,7 +275,7 @@ export function createGcsUploadHandler({
         return;
       }
 
-      const fileObj = await targetStorage.readUploadBuffer(filename);
+      const fileObj = await readUploadBuffer(filename);
       if (!fileObj || !fileObj.buffer) {
         res.status(404).type('text/plain').send('Not Found');
         return;
@@ -268,9 +309,7 @@ app.use(
     res.setHeader('X-Content-Type-Options', 'nosniff');
     next();
   },
-  storage.mode === 'gcs'
-    ? createGcsUploadHandler({ db, storage, getAuthorizedClosets: getAuthorizedClosetsForUser })
-    : express.static(UPLOADS_DIR, { fallthrough: false })
+  createGcsUploadHandler({ db, storage, getAuthorizedClosets: getAuthorizedClosetsForUser })
 );
 
 const siteDistDir = path.join(ROOT_DIR, 'dist-site');

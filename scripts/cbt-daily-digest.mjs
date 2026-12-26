@@ -1319,6 +1319,8 @@ async function main() {
   });
   const summaryTitle =
     outcome.mode === 'instant' ? 'CBT Instant Report Alert' : 'CBT 08:00 KST Daily Digest';
+  // The log and step summary are public. An instant subject quotes the tester; a daily one holds counts only.
+  const publicSubject = outcome.mode === 'instant' ? summaryTitle : outcome.subject;
 
   if (outcome.skipped) {
     process.stdout.write(
@@ -1332,25 +1334,25 @@ async function main() {
 
   if (outcome.dryRun) {
     process.stdout.write(
-      `[cbt-digest] DRY-RUN Subject: ${outcome.subject}\n[cbt-digest] Recipients: ${outcome.recipients.join(', ')}${outcome.outHtmlPath ? ` | HTML preview: ${outcome.outHtmlPath}` : ''}\n`
+      `[cbt-digest] DRY-RUN Subject: ${publicSubject}\n[cbt-digest] Recipients: ${outcome.recipients.length}${outcome.outHtmlPath ? ` | HTML preview: ${outcome.outHtmlPath}` : ''}\n`
     );
     appendStepSummary(
-      `## ${summaryTitle} (Dry Run)\n\n- **Subject:** ${outcome.subject}\n- **Recipients:** ${outcome.recipients.join(', ')}\n`
+      `## ${summaryTitle} (Dry Run)\n\n- **Subject:** ${publicSubject}\n- **Recipients:** ${outcome.recipients.length}\n`
     );
     return;
   }
 
   process.stdout.write(
-    `[cbt-digest] Sent "${outcome.subject}" to ${outcome.recipients.join(', ')} (digest_sent marked: ${outcome.markedDigestCount})\n`
+    `[cbt-digest] Sent "${publicSubject}" to ${outcome.recipients.length} recipient(s) (digest_sent marked: ${outcome.markedDigestCount})\n`
   );
   appendStepSummary(
-    `## ${summaryTitle} Sent\n\n- **Subject:** ${outcome.subject}\n- **Recipients:** ${outcome.recipients.join(', ')}\n- **Marked digest_sent:** ${outcome.markedDigestCount}\n`
+    `## ${summaryTitle} Sent\n\n- **Subject:** ${publicSubject}\n- **Recipients:** ${outcome.recipients.length}\n- **Marked digest_sent:** ${outcome.markedDigestCount}\n`
   );
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   main().catch((error) => {
-    process.stderr.write(`[cbt-digest] ERROR: ${error?.message || String(error)}\n`);
+    process.stderr.write(`[cbt-digest] ERROR: ${error?.code || /\bHTTP \d{3}\b/.exec(String(error?.message))?.[0] || error?.name || 'UNKNOWN'}\n`);
     process.exit(1);
   });
 }

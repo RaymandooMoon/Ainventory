@@ -336,6 +336,7 @@ export function buildDevImplementationPrompt({ jobId, agentId, nickname, promptT
     '- Follow AGENTS.md: immutable updates, cohesive functions, strict TypeScript/oxlint hygiene, no weakening .oxlintrc.json, no hardcoded secrets, no git push/merge commands (the outer worker handles verification, ARO audit, and push).',
     '- Write or update unit/API tests for your changes and ensure `npm run verify:quick` passes.',
     '- Keep changes minimal, scoped strictly to the directive.',
+    '- The repository is public: never copy the directive text, names or private details into code, comments, tests or file names.',
     feedbackFromAro ? `\n[ARO Mirror Audit Findings To Fix]\n${String(feedbackFromAro).slice(0, 1500)}` : '',
     '\n<CHAIRMAN_DIRECTIVE>',
     String(promptText || '').slice(0, 1800),
@@ -381,7 +382,16 @@ export function parseAroAuditVerdict(rawText, expectedDiffSha256) {
   }
   try {
     const parsed = JSON.parse(jsonMatch[0]);
-    const verdict = String(parsed?.verdict || '').toUpperCase() === 'PASS' ? 'PASS' : 'REQUEST_CHANGES';
+    const claimsPass = String(parsed?.verdict || '').toUpperCase() === 'PASS';
+    // A PASS counts only with every field of the requested JSON and no open finding.
+    const isCompletePass =
+      parsed?.verdict === 'PASS' &&
+      typeof parsed.diffSha256 === 'string' &&
+      typeof parsed.summaryKo === 'string' &&
+      parsed.summaryKo.trim() !== '' &&
+      Array.isArray(parsed.findings) &&
+      parsed.findings.length === 0;
+    const verdict = isCompletePass ? 'PASS' : 'REQUEST_CHANGES';
     const returnedSha = String(parsed?.diffSha256 || '').trim();
     const findings = Array.isArray(parsed?.findings)
       ? parsed.findings.map((f) => String(f || '').trim()).filter(Boolean).slice(0, 10)
@@ -396,6 +406,7 @@ export function parseAroAuditVerdict(rawText, expectedDiffSha256) {
         findings: [...findings, 'DIFF_SHA_MISMATCH'],
       };
     }
+    if (claimsPass && !isCompletePass) findings.push('INCOMPLETE_OR_CONTRADICTORY_PASS');
     return { verdict, diffSha256: returnedSha, summaryKo, findings };
   } catch {
     return {
