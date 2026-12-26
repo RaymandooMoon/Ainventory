@@ -114,7 +114,13 @@ export function openOfficeLiveStream(
     if (body.realtime !== true || typeof body.url !== 'string' || !/^wss?:\/\//.test(body.url) || !Array.isArray(body.protocols)) {
       return fallBackToSse();
     }
-    const ws = new WebSocketImpl(body.url, body.protocols.map(String));
+    let ws: SocketLike;
+    try {
+      ws = new WebSocketImpl(body.url, body.protocols.map(String));
+    } catch {
+      stream.onerror?.();
+      return fallBackToSse();
+    }
     socket = ws;
     ws.onopen = () => {
       attempt = 0;

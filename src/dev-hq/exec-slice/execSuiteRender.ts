@@ -235,7 +235,17 @@ export function createExecRender(
         drawPatch(boardroomAssets.oledActive[variant], BOARDROOM_OLED_PATCH_UV, rect, alpha),
         st.boardroomOledAlpha
       );
-      renderBoardroomLiveOledWall(ctx, BOARDROOM_OLED_SCREEN_QUAD, rect, st.boardroomOledAlpha, st.oledTelemetry, now);
+      renderBoardroomLiveOledWall(
+        ctx,
+        BOARDROOM_OLED_SCREEN_QUAD,
+        rect,
+        st.boardroomOledAlpha,
+        {
+          ...st.oledTelemetry,
+          tenantId: st.oledTelemetry.tenantId ?? st.activePack?.tenant.tenantId,
+        },
+        now
+      );
     }
 
     // Layer 0.3: Window-clipped Live `/app` Weather FX (uses dynamic pack windowGlassPoly)
@@ -563,7 +573,20 @@ export function createExecRender(
           st.speechHits.push({ id: ag.bp.id, ...box });
         }
       }
-      if (chip) drawActorStatusChip(ctx, { chip, x: sx, y: badgeY - bh - 4 * uiScale, uiScale, isNoir: isNoirDom, now });
+      if (chip) {
+        const box = drawActorStatusChip(ctx, {
+          chip,
+          x: sx,
+          y: badgeY - bh - 4 * uiScale,
+          uiScale,
+          isNoir: isNoirDom,
+          now,
+          viewport: vpW,
+          viewportH: vpH,
+          obstacles: faces,
+        });
+        if (box) faces.push(box);
+      }
     }
 
     // Smooth 350ms Apple-style cross-fade veil on room switch

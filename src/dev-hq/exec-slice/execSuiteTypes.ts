@@ -149,7 +149,7 @@ export interface ExecSuiteController {
   setSoundEnabled: (enabled: boolean) => void;
   setAutoDirector: (enabled: boolean) => void;
   setAutonomousRoam: (enabled: boolean) => void;
-  applyOfficePack: (pack: OfficePackManifest) => void;
+  applyOfficePack: (pack: OfficePackManifest, accessScope?: string) => void;
   setOledTelemetry: (telemetry: OledWarRoomTelemetry) => void;
   playSoundCue: (cue: OfficeSoundCue) => void;
   triggerRelayBriefing: (headline: string, sourceApp?: string, sourceKind?: HqAgentSourceKind) => void;
@@ -160,6 +160,7 @@ export interface ExecSuiteController {
   applyAgentBrainDecision: (agentId: ExecId, decision: ExternalBrainDecision, meta?: { modelId?: string }) => void;
   setThinkingAgent: (agentId: ExecId | null) => void;
   setInspectorOpen: (open: boolean) => void;
+  setInteractiveMode: (opts: { props: boolean; zones: boolean }) => void;
   setBoardOffice: (office: BoardOffice | null, speech: BoardSpeech, more: string) => void;
   setActorStatusChips: (chips: Readonly<Record<string, ActorStatusChip>>) => void;
   walkAgentToPoint: (agentId: ExecId, u: number, v: number, speech?: string) => void;
@@ -193,6 +194,8 @@ export interface ExecSceneMutableState {
   followActorId: ExecId | null;
   inspectorOpen: boolean;
   inspectorShiftU: number;
+  interactivePropsEnabled: boolean;
+  interactiveZonesEnabled: boolean;
   roomFadeAlpha: number;
   solarHour: number;
   weather: SliceWeatherKind;
@@ -217,6 +220,7 @@ export interface ExecSceneMutableState {
   hasSyncedInitialLayoutZoom: boolean;
   lastSnapshotTs: number;
   lastAppliedPackSignature: string;
+  lastAppliedAccessScope?: string;
   /** Per-actor status pill above the name tag (white-label tenants such as Mooncrew); empty = silent stage. */
   boardOffice?: BoardOffice | null;
   boardSpeech?: BoardSpeech;
@@ -231,6 +235,8 @@ export type ExecSuiteMountOptions = {
     initialWeather?: SliceWeatherKind;
     initialWeatherLevel?: SliceWeatherLevel;
     officePack?: OfficePackManifest;
+    interactivePropsEnabled?: boolean;
+    interactiveZonesEnabled?: boolean;
     onSelectActor?: (actor: ExecLiveActorState | null) => void;
     onClickDeskProp?: (actorId: ExecId, prop: DeskPropId) => void;
     onClickSpatialZone?: (zone: SpatialInteractiveZone) => void;
