@@ -165,6 +165,7 @@ import StageParallaxForegroundPlane from './StageParallaxForegroundPlane.tsx';
 import StageStreetViewMapSheet from './StageStreetViewMapSheet.tsx';
 import StudioGarmentImage from './StudioGarmentImage.jsx';
 import WeatherCanvasOverlay from './WeatherCanvasOverlay.tsx';
+import { useModalA11y } from '../hooks/useModalA11y.ts';
 import { useStageParallaxRig } from '../hooks/useStageParallaxRig.ts';
 import { getStageParallaxSpec } from '../utils/stageParallaxCatalog.ts';
 import { shouldRenderWeatherOverlay } from '../utils/weatherCanvasPolicy.ts';
@@ -3561,6 +3562,19 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     setOriginalModalZoomed(false);
   }, []);
 
+  const originalModalRef = useRef(null);
+  const fixModalRef = useRef(null);
+  useModalA11y({
+    open: effectiveOriginalModalOpen,
+    containerRef: originalModalRef,
+    onClose: () => handleCloseOriginalModal(undefined),
+  });
+  useModalA11y({
+    open: fixModalOpen,
+    containerRef: fixModalRef,
+    onClose: () => setFixModalOpen(false),
+  });
+
   const handleDownloadOriginalImage = useCallback(
     async (e) => {
       e.preventDefault();
@@ -5954,6 +5968,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         typeof document !== 'undefined' &&
         createPortal(
           <div
+            ref={originalModalRef}
             className="studio-original-lightbox-backdrop"
             data-vton-original-modal="true"
             data-stage-theme={resolvedTheme}
@@ -6119,6 +6134,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         typeof document !== 'undefined' &&
         createPortal(
           <div
+            ref={fixModalRef}
             className="studio-original-lightbox-backdrop"
             data-vton-fix-modal="true"
             data-stage-theme={resolvedTheme}

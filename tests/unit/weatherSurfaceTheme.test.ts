@@ -763,4 +763,45 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
       }
     }
   });
+
+  it('applies a faraway gps place immediately without carrying airQuality or directRadiation', () => {
+    const placeA = syncLiveWeatherSurface(
+      {
+        scenarioKey: 'live',
+        isSimulated: false,
+        cityKey: 'gps',
+        cityName: '서울',
+        latitude: 37.5665,
+        longitude: 126.978,
+        weatherCode: 1,
+        tempC: 14,
+        isDay: true,
+        cloudCover: 25,
+        directRadiation: 320,
+        airQuality: { pm10: 142, pm25: 54, dust: 118, grade: 'bad' },
+      },
+      { force: true }
+    );
+    assert.equal(placeA.surface, 'yellow_dust');
+    assert.equal(placeA.pm10, 142);
+
+    const placeB = syncLiveWeatherSurface({
+      scenarioKey: 'live',
+      isSimulated: false,
+      cityKey: 'gps',
+      cityName: '부산',
+      latitude: 35.1796,
+      longitude: 129.0756,
+      weatherCode: 63,
+      currentPrecipitation: 1.8,
+      tempC: 12,
+      isDay: true,
+      cloudCover: 95,
+    });
+    assert.equal(placeB.surface, 'rain');
+    assert.equal(placeB.cityName, '부산');
+    assert.equal(placeB.dustOverlay, 'none');
+    assert.equal(placeB.pm10, null);
+    assert.equal(placeB.dustUgM3, null);
+  });
 });

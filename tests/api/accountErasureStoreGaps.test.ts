@@ -454,4 +454,237 @@ describe('API: account deletion covers store-review erasure gaps (UPM-ACCT-04)',
       vtonCacheMod.invalidateVtonCacheByOwnerPrefix('u-1-extra');
     }
   });
+
+  it('invalidates only the single broken VTON cache entry across memory, disk, and cloud storage and logs failed cloud deletes', async () => {
+    const brokenHash = crypto.randomBytes(32).toString('hex');
+    const otherHash = crypto.randomBytes(32).toString('hex');
+    const brokenKey = `combo-${brokenHash}`;
+    const otherKey = `combo-${otherHash}`;
+    const cacheDir = path.join(dbMod.DATA_DIR, 'vton-cache');
+    const brokenDiskFile = path.join(cacheDir, `${brokenKey}.json`);
+    const otherDiskFile = path.join(cacheDir, `${otherKey}.json`);
+    cacheFilesToCleanup.push(brokenDiskFile, otherDiskFile);
+
+    const cloudObjects = new Map<string, string>();
+    const deletedCloudObjects: string[] = [];
+    let listCalls = 0;
+    let shouldFailDelete = false;
+    const fakeStorageClient = {
+      bucket: () => ({
+        getFiles: async () => {
+          listCalls += 1;
+          throw new Error('must_not_list_storage_bucket');
+        },
+        file: (name: string) => ({
+          save: async (buf: Buffer) => {
+            cloudObjects.set(name, buf.toString('utf8'));
+          },
+          exists: async () => [cloudObjects.has(name)],
+          download: async () => [Buffer.from(cloudObjects.get(name) || '', 'utf8')],
+          delete: async () => {
+            deletedCloudObjects.push(name);
+            if (shouldFailDelete) {
+              throw new Error('cloud_delete_boom');
+            }
+            cloudObjects.delete(name);
+          },
+        }),
+      }),
+    };
+
+    const adapter = storageAdapterMod.createStorageAdapter({
+      scratchBucket: 'test-scratch-bucket',
+      storageClient: fakeStorageClient,
+    });
+
+    const createdAt = Date.now();
+    const brokenPayload = JSON.stringify({
+      cacheKey: brokenKey,
+      kind: 'combo',
+      model: 'mock-model',
+      createdAt,
+      dataUrl: TINY_PNG_DATA_URL,
+    });
+    const otherPayload = JSON.stringify({
+      cacheKey: otherKey,
+      kind: 'combo',
+      model: 'mock-model',
+      createdAt,
+      dataUrl: TINY_PNG_DATA_URL,
+    });
+
+    vtonCacheMod.setCacheEntry(brokenKey, {
+      kind: 'combo',
+      model: 'mock-model',
+      dataUrl: TINY_PNG_DATA_URL,
+    });
+    vtonCacheMod.setCacheEntry(otherKey, {
+      kind: 'combo',
+      model: 'mock-model',
+      dataUrl: TINY_PNG_DATA_URL,
+    });
+    cloudObjects.set(`vton-cache/${brokenKey}.json`, brokenPayload);
+    cloudObjects.set(`vton-cache/${otherKey}.json`, otherPayload);
+
+    const warnLines: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnLines.push(args.map((a) => String(a)).join(' '));
+    };
+    try {
+      const removed = await vtonCacheMod.invalidateVtonCacheEntryAsync(brokenKey, {
+        storage: adapter,
+      });
+      assert.equal(removed, true);
+      assert.equal(listCalls, 0, 'must delete only the single cache entry without listing');
+      assert.deepEqual(deletedCloudObjects, [`vton-cache/${brokenKey}.json`]);
+      assert.equal(fs.existsSync(brokenDiskFile), false);
+      assert.equal(cloudObjects.has(`vton-cache/${brokenKey}.json`), false);
+      assert.equal(
+        await vtonCacheMod.getCacheEntryAsync(brokenKey, { storage: adapter }),
+        null
+      );
+      assert.equal(fs.existsSync(otherDiskFile), true);
+      assert.equal(cloudObjects.has(`vton-cache/${otherKey}.json`), true);
+      assert.ok(await vtonCacheMod.getCacheEntryAsync(otherKey, { storage: adapter }));
+
+      // Cloud delete failure is logged and swallowed while local memory/disk are still removed.
+      shouldFailDelete = true;
+      deletedCloudObjects.length = 0;
+      const failRemoved = await vtonCacheMod.invalidateVtonCacheEntryAsync(otherKey, {
+        storage: adapter,
+      });
+      assert.equal(failRemoved, true);
+      assert.deepEqual(deletedCloudObjects, [`vton-cache/${otherKey}.json`]);
+      assert.equal(fs.existsSync(otherDiskFile), false);
+      assert.equal(cloudObjects.has(`vton-cache/${otherKey}.json`), true);
+      assert.match(warnLines.join('\n'), /cloud_delete_boom/);
+    } finally {
+      console.warn = origWarn;
+      vtonCacheMod.invalidateVtonCacheEntry(brokenKey, { includeCloud: false });
+      vtonCacheMod.invalidateVtonCacheEntry(otherKey, { includeCloud: false });
+    }
+  });
+
+  it('waits for a cloud write still on its way before removing a broken shared entry', async () => {
+    const key = `combo-${crypto.randomBytes(32).toString('hex')}`;
+    const cloudKey = `${key}.json`;
+    cacheFilesToCleanup.push(path.join(dbMod.DATA_DIR, 'vton-cache', cloudKey));
+    const cloud = new Set<string>();
+    const waiting: Array<() => void> = [];
+    const storage = {
+      scratchBucket: 'test-scratch-bucket',
+      putVtonCache: (name: string) =>
+        new Promise<void>((resolve) => {
+          waiting.push(() => {
+            cloud.add(name);
+            resolve();
+          });
+        }),
+      deleteVtonCacheKey: async (name: string) => cloud.delete(name),
+    };
+    const entry = { kind: 'combo', model: 'mock-model', dataUrl: TINY_PNG_DATA_URL };
+    vtonCacheMod.setCacheEntry(key, entry, { storage });
+    vtonCacheMod.setCacheEntry(key, entry, { storage });
+    const removal = vtonCacheMod.invalidateVtonCacheEntryAsync(key, { storage });
+    for (let i = 0; i < 2; i += 1) {
+      while (!waiting.length) await new Promise((r) => setImmediate(r));
+      waiting.shift()?.();
+    }
+    assert.equal(await removal, true);
+    assert.equal(cloud.has(cloudKey), false, 'a late write must not bring the broken entry back');
+
+    // write 1 is slow, then a delete, then a new write: the new picture must survive the delete
+    vtonCacheMod.setCacheEntry(key, entry, { storage });
+    const earlier = vtonCacheMod.invalidateVtonCacheEntryAsync(key, { storage });
+    vtonCacheMod.setCacheEntry(key, entry, { storage });
+    for (let i = 0; i < 2; i += 1) {
+      while (!waiting.length) await new Promise((r) => setImmediate(r));
+      assert.equal(waiting.length, 1, 'work on one key never overlaps');
+      waiting.shift()?.();
+    }
+    await earlier;
+    await new Promise((r) => setImmediate(r));
+    assert.equal(cloud.has(cloudKey), true, 'the write asked for after the delete stays');
+  });
+
+  it('does not repopulate RAM from a slow cloud read racing with invalidation or during a pending delete', async () => {
+    const key = `combo-${crypto.randomBytes(32).toString('hex')}`;
+    const cloudKey = `${key}.json`;
+    cacheFilesToCleanup.push(path.join(dbMod.DATA_DIR, 'vton-cache', cloudKey));
+    const cloud = new Map<string, string>();
+    const payload = JSON.stringify({
+      cacheKey: key,
+      kind: 'combo',
+      model: 'mock-model',
+      createdAt: Date.now(),
+      dataUrl: TINY_PNG_DATA_URL,
+    });
+    cloud.set(cloudKey, payload);
+
+    const pendingReads: Array<() => void> = [];
+    const pendingDeletes: Array<() => void> = [];
+    let readCalls = 0;
+    const storage = {
+      scratchBucket: 'test-scratch-bucket',
+      getVtonCache: (name: string) => {
+        readCalls += 1;
+        const snapshot = cloud.get(name);
+        return new Promise<Buffer | null>((resolve) => {
+          pendingReads.push(() => {
+            resolve(snapshot ? Buffer.from(snapshot, 'utf8') : null);
+          });
+        });
+      },
+      deleteVtonCacheKey: (name: string) =>
+        new Promise<boolean>((resolve) => {
+          pendingDeletes.push(() => resolve(cloud.delete(name)));
+        }),
+    };
+
+    try {
+      // 1. Slow cloud read begins before invalidation and finishes after invalidation completes.
+      const slowRead = vtonCacheMod.getCacheEntryAsync(key, { storage });
+      while (!pendingReads.length) await new Promise((r) => setImmediate(r));
+
+      const removal = vtonCacheMod.invalidateVtonCacheEntryAsync(key, { storage });
+      while (!pendingDeletes.length) await new Promise((r) => setImmediate(r));
+
+      // 2. A read starting while the cloud delete is still pending must be a miss without hitting cloud.
+      const callsBeforePending = readCalls;
+      assert.equal(await vtonCacheMod.getCacheEntryAsync(key, { storage }), null);
+      assert.equal(readCalls, callsBeforePending, 'read during pending delete must not start a cloud read');
+
+      // Finish the cloud delete first, then let the pre-invalidation read resolve with its stale snapshot.
+      pendingDeletes.shift()?.();
+      assert.equal(await removal, true);
+      pendingReads.shift()?.();
+      assert.equal(await slowRead, null, 'stale slow cloud read must not return as a hit');
+
+      // Confirm RAM stayed empty (storage without cloud read must still miss).
+      const noCloudStorage = { scratchBucket: '' };
+      assert.equal(
+        await vtonCacheMod.getCacheEntryAsync(key, { storage: noCloudStorage }),
+        null,
+        'stale slow cloud read must not refill RAM'
+      );
+
+      // 3. A normal cloud read after invalidation still fills RAM.
+      cloud.set(cloudKey, payload);
+      const normalRead = vtonCacheMod.getCacheEntryAsync(key, { storage });
+      while (!pendingReads.length) await new Promise((r) => setImmediate(r));
+      pendingReads.shift()?.();
+      const normalHit = await normalRead;
+      assert.ok(normalHit, 'normal cloud read returns a hit');
+      assert.equal(normalHit.dataUrl, TINY_PNG_DATA_URL);
+      assert.ok(
+        await vtonCacheMod.getCacheEntryAsync(key, { storage: noCloudStorage }),
+        'normal cloud read fills RAM'
+      );
+    } finally {
+      while (pendingReads.length) pendingReads.shift()?.();
+      while (pendingDeletes.length) pendingDeletes.shift()?.();
+      vtonCacheMod.invalidateVtonCacheEntry(key, { includeCloud: false });
+    }
+  });
 });

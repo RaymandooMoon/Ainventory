@@ -32,6 +32,7 @@ import {
   loadLaundryBasket,
   syncLaundryBasketWithServer,
 } from '../services/laundryBasketStore.ts';
+import { getLocalTodayIso } from '../shared/calendarDateRules.js';
 import { apiFetch } from '../utils/api.ts';
 import { englishGarmentName, localizeApiMessage, tx } from '../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
@@ -106,9 +107,9 @@ export default function TravelPackingSheet({
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
   const [destination, setDestination] = useState('');
-  const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [startDate, setStartDate] = useState(() => getLocalTodayIso());
   const [endDate, setEndDate] = useState(() =>
-    new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10)
+    getLocalTodayIso(new Date(Date.now() + 2 * 86400000))
   );
   const [climate, setClimate] = useState<string>('mild');
   const [openDays, setOpenDays] = useState<Record<number, boolean>>({ 1: true, 2: true, 3: true });
