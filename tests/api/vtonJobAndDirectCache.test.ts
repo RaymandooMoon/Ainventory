@@ -11,9 +11,12 @@ import {
 } from '../../server/aiQuotaService.js';
 import { createDatabaseAdapter } from '../../server/dbAdapter.js';
 import { enqueueVtonJob, getVtonJobById } from '../../server/vtonJobService.js';
+import { encodeRgbaToPngDataUrl } from '../../server/vtonQcMiddleware.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
 const tempDirs: string[] = [];
+/** The job refuses a picture that nobody could see, so a kept one has to be a real one. */
+const READABLE_PICTURE = encodeRgbaToPngDataUrl(64, 64, new Uint8ClampedArray(64 * 64 * 4).fill(255));
 
 afterEach(() => {
   while (tempDirs.length > 0) {
@@ -111,7 +114,7 @@ describe('vtonJobService completed job quota fields', () => {
           cached: true,
           provider: 'gemini-vton',
           geminiUsed: true,
-          compositeImageUrl: 'data:image/png;base64,AA==',
+          compositeImageUrl: READABLE_PICTURE,
           quotaCharged: false,
           quotaRefunded: true,
         }),
@@ -133,7 +136,7 @@ describe('vtonJobService completed job quota fields', () => {
           cached: true,
           provider: 'gemini-vton',
           geminiUsed: true,
-          compositeImageUrl: 'data:image/png;base64,AA==',
+          compositeImageUrl: READABLE_PICTURE,
           quotaCharged: true,
           quotaRefunded: false,
           quotaRefundSkippedReason: 'refund_error',

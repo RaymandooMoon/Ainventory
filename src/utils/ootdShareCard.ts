@@ -1,3 +1,5 @@
+import { BRAND_LOGO_ASPECT, loadBrandLogoPicture } from './brandLogoCanvas.ts';
+
 export type OotdCardRatio = '9:16' | '4:5';
 
 export interface OotdShareCardOptions {
@@ -10,6 +12,17 @@ export interface OotdShareCardOptions {
   snapshotUrl?: string;
   garmentImages?: string[];
   lang?: 'ko' | 'en' | string;
+}
+
+const LOGO_HEIGHT = 92;
+const LOGO_WIDTH = LOGO_HEIGHT * BRAND_LOGO_ASPECT;
+
+/** The text, cut with an ellipsis where it would run into the logo beside it. */
+function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  const letters = Array.from(text);
+  while (letters.length > 1 && ctx.measureText(`${letters.join('')}…`).width > maxWidth) letters.pop();
+  return `${letters.join('').trimEnd()}…`;
 }
 
 async function loadCanvasImg(src: string): Promise<HTMLImageElement | null> {
@@ -83,7 +96,7 @@ export async function renderOotdShareCardPng(options: OotdShareCardOptions): Pro
     });
   }
 
-  // Top weather pill + monochrome monogram badge
+  // Top weather pill
   const weatherText = String(options.weatherLabel ?? '').trim().slice(0, 32);
   if (options.showWeather !== false && weatherText) {
     ctx.font = '600 26px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
@@ -94,17 +107,6 @@ export async function renderOotdShareCardPng(options: OotdShareCardOptions): Pro
     ctx.fillStyle = '#F5F5F7';
     ctx.fillText(weatherText, 108, 116);
   }
-
-  // Corner mark
-  ctx.fillStyle = 'rgba(255,255,255,0.12)';
-  ctx.beginPath();
-  ctx.arc(width - 108, 108, 32, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#F5F5F7';
-  ctx.font = '700 22px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('IN', width - 108, 116);
-  ctx.textAlign = 'left';
 
   // Floating garment tags above footer
   if (options.showTags !== false && Array.isArray(options.garmentTags) && options.garmentTags.length > 0) {
@@ -132,13 +134,22 @@ export async function renderOotdShareCardPng(options: OotdShareCardOptions): Pro
   // Editorial bottom bar
   ctx.fillStyle = 'rgba(255,255,255,0.68)';
   ctx.font = '600 24px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
-  ctx.fillText((options.title || 'TODAY LOOK').toUpperCase().slice(0, 34), 76, height - 92);
+  ctx.fillText(
+    fitText(ctx, (options.title || 'TODAY LOOK').toUpperCase().slice(0, 34), width - 76 - 24 - LOGO_WIDTH - 72),
+    76,
+    height - 92
+  );
 
-  ctx.textAlign = 'right';
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 30px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
-  ctx.fillText('iNVTRY', width - 76, height - 90);
-  ctx.textAlign = 'left';
+  const logo = await loadBrandLogoPicture('dark');
+  if (logo) {
+    ctx.drawImage(logo, width - 72 - LOGO_WIDTH, height - 146, LOGO_WIDTH, LOGO_HEIGHT);
+  } else {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 30px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
+    ctx.fillText('iNVTRY', width - 76, height - 90);
+    ctx.textAlign = 'left';
+  }
 
   return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), 'image/png'));
 }

@@ -224,6 +224,296 @@ export function shiftIsoMonth(dateStr, deltaMonths) {
   return formatIsoDateLocal(shifted);
 }
 
+/**
+ * Returns the month key and inclusive visible date range matching CalendarLookbookGrid.
+ * @param {string} cursorDate
+ * @param {'month' | 'week'} [viewMode]
+ * @returns {{ monthKey: string, from: string, to: string }}
+ */
+export function getVisibleCalendarRange(cursorDate, viewMode = 'month') {
+  const cursorDt = parseIsoDateLocal(cursorDate);
+  const year = cursorDt.getFullYear();
+  const month = cursorDt.getMonth();
+  const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
+  if (viewMode === 'week') {
+    const startOffset = cursorDt.getDay();
+    const gridStart = new Date(year, month, cursorDt.getDate() - startOffset);
+    const gridEnd = new Date(
+      gridStart.getFullYear(),
+      gridStart.getMonth(),
+      gridStart.getDate() + 6
+    );
+    return {
+      monthKey,
+      from: formatIsoDateLocal(gridStart),
+      to: formatIsoDateLocal(gridEnd),
+    };
+  }
+  const firstOfMonth = new Date(year, month, 1);
+  const startDow = firstOfMonth.getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const totalCells = startDow + daysInMonth > 35 ? 42 : 35;
+  const gridStart = new Date(year, month, 1 - startDow);
+  const gridEnd = new Date(
+    gridStart.getFullYear(),
+    gridStart.getMonth(),
+    gridStart.getDate() + totalCells - 1
+  );
+  return {
+    monthKey,
+    from: formatIsoDateLocal(gridStart),
+    to: formatIsoDateLocal(gridEnd),
+  };
+}
+
+/**
+ * @param {string} monthKey
+ * @returns {{ monthKey: string, from: string, to: string } | null}
+ */
+export function getCalendarMonthRangeByKey(monthKey) {
+  const clean = String(monthKey || '').trim();
+  if (!/^\d{4}-\d{2}$/.test(clean)) return null;
+  const firstDay = `${clean}-01`;
+  if (!isValidIsoCalendarDate(firstDay)) return null;
+  return getVisibleCalendarRange(firstDay, 'month');
+}
+
+export const CALENDAR_RANGE_MAX_PAGES = 5;
+
+/**
+ * @param {{
+ *   browserOnly?: boolean,
+ *   loading?: boolean,
+ *   truncated?: boolean,
+ *   oldestDate?: string | null,
+ *   rangeFrom?: string | null,
+ *   monthKey?: string | null,
+ *   loadedMonthKeys?: ReadonlySet<string> | null,
+ * }} [params]
+ * @returns {boolean}
+ */
+export function shouldFetchOlderCalendarRange({
+  browserOnly = false,
+  loading = false,
+  truncated = false,
+  oldestDate = null,
+  rangeFrom = null,
+  monthKey = '',
+  loadedMonthKeys = null,
+} = {}) {
+  if (browserOnly || loading || !truncated || !monthKey) return false;
+  if (!oldestDate || !isValidIsoCalendarDate(oldestDate)) return false;
+  if (!rangeFrom || !isValidIsoCalendarDate(rangeFrom)) return false;
+  if (loadedMonthKeys && loadedMonthKeys.has(monthKey)) return false;
+  // The 120-row cut can split a single day, so include equality on the first visible day.
+  return rangeFrom <= oldestDate;
+}
+
+/**
+ * Fetches one calendar date range across at most `maxPages` pages, stepping `to`
+ * backward to each page's `oldestDate` while `truncated` stays true.
+ * @param {{
+ *   fetchPage: (params: { from: string, to: string }) => Promise<Record<string, any> | null | undefined>,
+ *   from: string,
+ *   to: string,
+ *   expectedCloset?: string,
+ *   maxPages?: number,
+ * }} params
+ * @returns {Promise<{
+ *   ok: boolean,
+ *   logs: Array<Record<string, any>>,
+ *   truncated: boolean,
+ *   fromOfflineCache: boolean,
+ *   markLoaded: boolean,
+ *   pagesFetched: number,
+ * }>}
+ */
+export async function fetchCalendarRangePages({
+  fetchPage,
+  from,
+  to,
+  expectedCloset = '',
+  maxPages = CALENDAR_RANGE_MAX_PAGES,
+}) {
+  const safeMaxPages = Math.max(1, Number(maxPages) || CALENDAR_RANGE_MAX_PAGES);
+  const startFrom = String(from || '').slice(0, 10);
+  let nextTo = String(to || '').slice(0, 10);
+  /** @type {Array<Record<string, any>>} */
+  let merged = [];
+  const seenIds = new Set();
+  let stillTruncated = false;
+  let anyFromOfflineCache = false;
+  let pagesFetched = 0;
+
+  for (let page = 0; page < safeMaxPages; page += 1) {
+    if (!startFrom || !nextTo || startFrom > nextTo) break;
+    const res = await fetchPage({ from: startFrom, to: nextTo });
+    pagesFetched += 1;
+    const rawRows = Array.isArray(res?.logs) ? res.logs : [];
+    const filteredRows = filterCalendarLogsForCloset(rawRows, expectedCloset);
+    if (rawRows.length > 0 && filteredRows.length === 0) {
+      return {
+        ok: false,
+        logs: [],
+        truncated: false,
+        fromOfflineCache: false,
+        markLoaded: false,
+        pagesFetched,
+      };
+    }
+
+    const fromOffline = Boolean(res && res._fromOfflineCache);
+    if (fromOffline) anyFromOfflineCache = true;
+
+    let addedNewId = false;
+    for (const row of filteredRows) {
+      if (row.id === null || row.id === undefined || row.id === '') continue;
+      const key = String(row.id);
+      if (!seenIds.has(key)) {
+        seenIds.add(key);
+        addedNewId = true;
+      }
+    }
+    merged = mergeCalendarLogsById(merged, filteredRows);
+
+    const pageTruncated = res?.truncated === true;
+    stillTruncated = pageTruncated;
+    if (!pageTruncated || fromOffline || !addedNewId) break;
+
+    const oldestDate =
+      typeof res?.oldestDate === 'string' ? res.oldestDate.trim().slice(0, 10) : '';
+    if (
+      !oldestDate ||
+      !isValidIsoCalendarDate(oldestDate) ||
+      oldestDate < startFrom ||
+      oldestDate > nextTo
+    ) {
+      break;
+    }
+    nextTo = oldestDate;
+  }
+
+  return {
+    ok: true,
+    logs: merged,
+    truncated: stillTruncated,
+    fromOfflineCache: anyFromOfflineCache,
+    markLoaded: !stillTruncated && !anyFromOfflineCache,
+    pagesFetched,
+  };
+}
+
+/**
+ * @param {Array<Record<string, any>> | null | undefined} logs
+ * @param {string} [expectedCloset]
+ * @returns {Array<Record<string, any>>}
+ */
+export function filterCalendarLogsForCloset(logs, expectedCloset = '') {
+  if (!Array.isArray(logs)) return [];
+  const target = String(expectedCloset || '').trim();
+  if (!target || target === 'all') {
+    return logs.filter((entry) => Boolean(entry && typeof entry === 'object'));
+  }
+  return logs.filter(
+    (entry) =>
+      Boolean(entry && typeof entry === 'object') &&
+      (!entry.closet_owner || String(entry.closet_owner) === target)
+  );
+}
+
+/**
+ * Merges calendar logs by id (incoming rows overwrite existing ones) sorted newest first.
+ * @param {Array<Record<string, any>>} [existingLogs]
+ * @param {Array<Record<string, any>>} [incomingLogs]
+ * @returns {Array<Record<string, any>>}
+ */
+export function mergeCalendarLogsById(existingLogs = [], incomingLogs = []) {
+  const byId = new Map();
+  const put = (entry) => {
+    if (!entry || typeof entry !== 'object') return;
+    if (entry.id === null || entry.id === undefined || entry.id === '') return;
+    byId.set(String(entry.id), entry);
+  };
+  for (const entry of Array.isArray(existingLogs) ? existingLogs : []) put(entry);
+  for (const entry of Array.isArray(incomingLogs) ? incomingLogs : []) put(entry);
+  return Array.from(byId.values()).sort((a, b) => {
+    const dateCmp = String(b?.worn_date || '')
+      .slice(0, 10)
+      .localeCompare(String(a?.worn_date || '').slice(0, 10));
+    if (dateCmp !== 0) return dateCmp;
+    const numA = Number(a?.id);
+    const numB = Number(b?.id);
+    if (Number.isFinite(numA) && Number.isFinite(numB) && numA !== numB) {
+      return numB - numA;
+    }
+    return String(b?.id ?? '').localeCompare(String(a?.id ?? ''));
+  });
+}
+
+/**
+ * Merges a reload's base and asked-range responses into the current logs list.
+ * Rows inside fully refreshed ranges are replaced; rows in months loaded while the
+ * reload ran (or in failed/truncated/offline ranges) stay unless deleted.
+ * @param {{
+ *   baseLogs?: Array<Record<string, any>>,
+ *   rangeResults?: Array<{ ok?: boolean, from?: string, to?: string, logs?: Array<Record<string, any>>, truncated?: boolean, fromOfflineCache?: boolean }>,
+ *   previousLogs?: Array<Record<string, any>>,
+ *   deletedLogId?: number | string | null,
+ *   expectedCloset?: string,
+ *   baseCoversFrom?: string | null,
+ * }} [params]
+ * @returns {Array<Record<string, any>>}
+ */
+export function mergeReloadedCalendarLogs({
+  baseLogs = [],
+  rangeResults = [],
+  previousLogs = [],
+  deletedLogId = null,
+  expectedCloset = '',
+  baseCoversFrom = null,
+} = {}) {
+  const deletedKey =
+    deletedLogId !== null && deletedLogId !== undefined && deletedLogId !== ''
+      ? String(deletedLogId)
+      : null;
+  let fresh = filterCalendarLogsForCloset(baseLogs, expectedCloset).filter(
+    (entry) => deletedKey === null || String(entry.id) !== deletedKey
+  );
+  const safeRanges = Array.isArray(rangeResults) ? rangeResults : [];
+  for (const result of safeRanges) {
+    if (!result || !result.ok) continue;
+    const freshRows = filterCalendarLogsForCloset(result.logs, expectedCloset).filter(
+      (entry) => deletedKey === null || String(entry.id) !== deletedKey
+    );
+    fresh = mergeCalendarLogsById(fresh, freshRows);
+  }
+  const freshIds = new Set(
+    fresh
+      .filter((entry) => entry && entry.id !== null && entry.id !== undefined && entry.id !== '')
+      .map((entry) => String(entry.id))
+  );
+  const replacedRanges = safeRanges.filter(
+    (result) =>
+      result &&
+      result.ok &&
+      !result.truncated &&
+      !result.fromOfflineCache &&
+      result.from &&
+      result.to
+  );
+  const retained = filterCalendarLogsForCloset(previousLogs, expectedCloset).filter((entry) => {
+    if (entry.id === null || entry.id === undefined || entry.id === '') return false;
+    const key = String(entry.id);
+    if (key === deletedKey || freshIds.has(key)) return false;
+    const d = String(entry.worn_date || '').slice(0, 10);
+    if (d && replacedRanges.some((r) => d >= r.from && d <= r.to)) return false;
+    // The newest list is complete from this date on: a row it lacks was deleted elsewhere.
+    if (baseCoversFrom !== null && d >= baseCoversFrom) return false;
+    return true;
+  });
+  return mergeCalendarLogsById(fresh, retained);
+}
+
 export function localizeWeatherText(rawSummary, lang = 'ko') {
   const raw = String(rawSummary || '').trim();
   if (!raw) return '';

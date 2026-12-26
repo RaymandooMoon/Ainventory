@@ -352,6 +352,78 @@ function stableNormalizeCompareValue(field, value) {
   return String(value).trim();
 }
 
+const LOCK_FIELD_ALIASES = Object.freeze({
+  official_name: 'name',
+});
+
+function parseJsonObjectSafe(raw) {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    } catch {
+      // fall through
+    }
+  }
+  return {};
+}
+
+/**
+ * Parses a stored `locked_fields` array or JSON string.
+ * Returns `null` when no list is stored (legacy rows), or a normalized string array otherwise.
+ */
+export function parseLockedFields(rawLockedFields) {
+  let list = null;
+  if (Array.isArray(rawLockedFields)) {
+    list = rawLockedFields;
+  } else if (typeof rawLockedFields === 'string') {
+    const trimmed = rawLockedFields.trim();
+    if (!trimmed) return null;
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch {
+      return null;
+    }
+  }
+  if (!list) return null;
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const rawKey = item.trim();
+    if (!rawKey) continue;
+    const key = LOCK_FIELD_ALIASES[rawKey] || rawKey;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+  }
+  return out;
+}
+
+/**
+ * Returns whether a specific field is locked on an official garment row.
+ * Rows without a stored list keep legacy behavior, except that an empty `size` may be filled in.
+ */
+export function isGarmentFieldLocked(garmentOrRow, fieldName) {
+  if (!garmentOrRow) return false;
+  const isLockedFlag =
+    garmentOrRow.official_locked === true || Number(garmentOrRow.official_locked || 0) === 1;
+  if (!isLockedFlag) return false;
+  const canonical = LOCK_FIELD_ALIASES[fieldName] || String(fieldName || '').trim();
+  const lockedList = parseLockedFields(
+    garmentOrRow.locked_fields ?? garmentOrRow.locked_fields_json
+  );
+  if (lockedList === null) {
+    if (canonical === 'size' && !String(garmentOrRow.size ?? '').trim()) {
+      return false;
+    }
+    return true;
+  }
+  return lockedList.includes(canonical);
+}
+
 /**
  * Checks whether a PATCH request attempts to alter any official-locked field on an
  * `official_locked === 1` garment. Allows identical echo values (e.g. client echoing
@@ -363,6 +435,10 @@ export function detectOfficialLockedPatchViolations(existingRow, patchBody = {})
   }
   if (!patchBody || typeof patchBody !== 'object') return [];
 
+  const lockedList = parseLockedFields(
+    existingRow.locked_fields ?? existingRow.locked_fields_json
+  );
+  const lockedSet = lockedList !== null ? new Set(lockedList) : null;
   const violations = [];
   const fieldToExisting = {
     name: existingRow.name,
@@ -399,6 +475,27 @@ export function detectOfficialLockedPatchViolations(existingRow, patchBody = {})
 
   for (const field of OFFICIAL_LOCKED_FIELD_KEYS) {
     if (patchBody[field] === undefined) continue;
+    if (lockedSet === null) {
+      if (field === 'size' && !String(existingRow.size ?? '').trim()) {
+        continue;
+      }
+    } else if (field === 'garment_details') {
+      if (!lockedSet.has('garment_details')) {
+        if (lockedSet.has('care_profile')) {
+          const prevDetails = parseJsonObjectSafe(existingRow.garment_details_json);
+          const nextDetails = parseJsonObjectSafe(/** @type {Record<string, unknown>} */ (patchBody).garment_details);
+          if (
+            JSON.stringify(prevDetails.care_profile ?? null) !==
+            JSON.stringify(nextDetails.care_profile ?? null)
+          ) {
+            violations.push('garment_details');
+          }
+        }
+        continue;
+      }
+    } else if (!lockedSet.has(field)) {
+      continue;
+    }
     if (field === 'image_data' || field === 'back_image_data' || field === 'original_front_data') {
       if (patchBody[field]) violations.push(field);
       continue;

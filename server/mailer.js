@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mailLogoHtml } from './mailBrand.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_OUTBOX_DIR = path.resolve(__dirname, '..', 'data', 'outbox');
@@ -230,6 +231,7 @@ function renderMonochromeCard({ lang = 'ko', eyebrow, title, bodyHtml, footerHtm
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;margin:0 auto;background:#141417;border:1px solid rgba(255,255,255,0.12);border-radius:16px;overflow:hidden;">
     <tr>
       <td style="padding:28px 28px 22px;">
+        ${mailLogoHtml()}
         <p style="margin:0 0 10px;font-size:11px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;color:#a1a1a6;">${escapeHtml(eyebrow)}</p>
         <h1 style="margin:0 0 12px;font-size:20px;line-height:1.35;font-weight:600;color:#f5f5f7;">${escapeHtml(title)}</h1>
         ${bodyHtml}
@@ -304,7 +306,7 @@ export async function sendVerificationOtpEmail(
 
   const html = renderMonochromeCard({
     lang,
-    eyebrow: isEn ? 'iNVTRY · EMAIL VERIFICATION' : 'iNVTRY · 이메일 인증',
+    eyebrow: isEn ? 'EMAIL VERIFICATION' : '이메일 인증',
     title: isEn ? 'Verify your email address' : '이메일 주소를 인증해 주세요',
     bodyHtml,
     footerHtml: isEn
@@ -373,7 +375,7 @@ export async function sendPasswordResetEmail(
 
   const html = renderMonochromeCard({
     lang,
-    eyebrow: isEn ? 'iNVTRY · PASSWORD RESET' : 'iNVTRY · 비밀번호 재설정',
+    eyebrow: isEn ? 'PASSWORD RESET' : '비밀번호 재설정',
     title: isEn ? 'Reset your password' : '비밀번호를 재설정해 주세요',
     bodyHtml,
     footerHtml: isEn
@@ -462,7 +464,7 @@ export async function sendCbtImmediateAlertEmail(
 
   const html = renderMonochromeCard({
     lang: 'ko',
-    eyebrow: 'iNVTRY CBT · P0 CRASH ALERT',
+    eyebrow: 'CBT · P0 CRASH ALERT',
     title: `긴급 CBT 리포트 #${reportId}`,
     bodyHtml,
     footerHtml: `접수 시각(UTC): ${escapeHtml(createdAt)}`,

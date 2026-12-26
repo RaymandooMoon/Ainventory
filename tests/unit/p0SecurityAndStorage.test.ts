@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { after, describe, it } from 'node:test';
+import { encodeRgbaToPngDataUrl } from '../../server/vtonQcMiddleware.js';
 import type { NextFunction, Request, Response } from 'express';
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-p0-sec-storage-'));
@@ -335,6 +336,13 @@ describe('P0 #2 — server/start.js GCS Upload Serving Contract (Raw Binary Buff
   });
 });
 
+// The smallest picture the server takes for a real one: 64x64.
+const REAL_PNG_DATA_URL = encodeRgbaToPngDataUrl(
+  64,
+  64,
+  new Uint8ClampedArray(64 * 64 * 4).fill(255)
+);
+
 describe('P0 #3 — server/vtonRouter.js Sample Spend Hole Closure & Daily Quota', () => {
   it('blocks unauthenticated X-Demo-Mode: sample from invoking live paid Gemini VTON and enforces daily quota for authenticated users', async () => {
     const prevGeminiKey = process.env.GEMINI_API_KEY;
@@ -355,7 +363,7 @@ describe('P0 #3 — server/vtonRouter.js Sample Spend Hole Closure & Daily Quota
       // A run without an AI picture gives the try back, so only members' runs return one here.
       return params.isSampleGuest
         ? { ...base, provider: 'flatlay-fallback', model: null, geminiUsed: false, compositeImageUrl: null, fallbackReason: 'mock_stub' }
-        : { ...base, provider: 'gemini-vton', model: 'test', geminiUsed: true, compositeImageUrl: 'data:image/png;base64,invalid' };
+        : { ...base, provider: 'gemini-vton', model: 'test', geminiUsed: true, compositeImageUrl: REAL_PNG_DATA_URL };
     };
 
     // Provision a regular member, a premium member, and an admin in isolated default DB
