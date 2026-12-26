@@ -366,10 +366,10 @@ describe('CBT 08:00 KST daily digest email rendering & delivery', () => {
       repoUrl: 'https://github.com/RaymandooMoon/Ainventory',
     });
 
-    assert.equal(subject, '[iNVTRY CBT] 2026-11-30 오전 8시 브리핑 · 신규 제보 0건 (정상)');
+    assert.equal(subject, '[iNVTRY CBT] 2026-11-30 오전 8시 브리핑 · 신규 제보 0건');
     assert.match(html, /color-scheme" content="light dark"/);
     assert.match(html, /tabular-nums/);
-    assert.match(html, /정상 운영 \(크래시 0건\)/);
+    assert.match(html, /크래시 제보 0건/);
     assert.match(html, /12명/);
     assert.match(html, /48회/);
     assert.match(html, /22회/);
@@ -733,9 +733,9 @@ describe('End-to-end CLI --dry-run --fixture pipeline & workflow verification', 
         { cwd: REPO_ROOT, encoding: 'utf8' }
       );
 
-      assert.match(zeroDigestStdout, /신규 제보 0건 \(정상\)/);
+      assert.match(zeroDigestStdout, /신규 제보 0건/);
       const zeroHtml = fs.readFileSync(zeroOutHtml, 'utf8');
-      assert.match(zeroHtml, /정상 운영 \(크래시 0건\)/);
+      assert.match(zeroHtml, /크래시 제보 0건/);
       assert.match(zeroHtml, /9명/);
       assert.match(zeroHtml, /18회/);
     } finally {

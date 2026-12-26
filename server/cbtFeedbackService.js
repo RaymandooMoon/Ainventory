@@ -1310,7 +1310,7 @@ export async function getCbtDailyHealthStats(db, { sinceIso = null } = {}) {
       ? sinceIso.trim()
       : new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-  const [recentReports, pendingRow, openCriticalRow] = await Promise.all([
+  const [recentReports, pendingRow, openRow] = await Promise.all([
     db
       .prepare(
         `SELECT category, severity, status, notified_immediately
@@ -1323,12 +1323,18 @@ export async function getCbtDailyHealthStats(db, { sinceIso = null } = {}) {
       .get(),
     db
       .prepare(
-        `SELECT COUNT(*) AS cnt FROM cbt_feedback_reports
-         WHERE severity IN ('p0_crash', 'high')
-           AND status NOT IN ('deployed', 'resolved', 'dismissed', 'closed', 'wontfix')`
+        `SELECT COUNT(*) AS total_open,
+                COUNT(CASE WHEN severity = 'p0_crash' THEN 1 END) AS p0_open,
+                COUNT(CASE WHEN severity IN ('p0_crash', 'high') THEN 1 END) AS critical_open
+         FROM cbt_feedback_reports
+         WHERE status NOT IN ('deployed', 'resolved', 'dismissed', 'closed', 'wontfix')`
       )
       .get(),
   ]);
+
+  if (openRow?.total_open == null || openRow.p0_open == null || openRow.critical_open == null) {
+    throw new Error('CBT open counts unavailable');
+  }
 
   const byCategory = { bug: 0, improvement: 0, other: 0, crash: 0 };
   const bySeverity = { p0_crash: 0, high: 0, normal: 0 };
@@ -1348,15 +1354,15 @@ export async function getCbtDailyHealthStats(db, { sinceIso = null } = {}) {
     }
   }
 
-  let newUsersCount = 0;
-  let totalUsersCount = 0;
+  let newUsersCount = null;
+  let totalUsersCount = null;
   try {
     const [newUsersRow, totalUsersRow] = await Promise.all([
       db.prepare('SELECT COUNT(*) AS cnt FROM users WHERE created_at >= ?').get(resolvedSinceIso),
       db.prepare('SELECT COUNT(*) AS cnt FROM users').get(),
     ]);
-    newUsersCount = Number(newUsersRow?.cnt || 0);
-    totalUsersCount = Number(totalUsersRow?.cnt || 0);
+    newUsersCount = newUsersRow?.cnt == null ? null : Number(newUsersRow.cnt);
+    totalUsersCount = totalUsersRow?.cnt == null ? null : Number(totalUsersRow.cnt);
   } catch {
     // Non-fatal if users table is unavailable in isolated unit tests
   }
@@ -1369,13 +1375,13 @@ export async function getCbtDailyHealthStats(db, { sinceIso = null } = {}) {
           "SELECT COUNT(*) AS cnt FROM ai_usage_logs WHERE status <> 'telemetry' AND created_at >= ?"
         )
         .get(resolvedSinceIso);
-      aiUsage = { totalCallsSince: Number(usageRow?.cnt || 0) };
+      aiUsage = { totalCallsSince: usageRow?.cnt == null ? null : Number(usageRow.cnt) };
     } catch {
       try {
         const usageRow = await db
           .prepare("SELECT COUNT(*) AS cnt FROM ai_usage_logs WHERE status <> 'telemetry'")
           .get();
-        aiUsage = { totalCallsTotal: Number(usageRow?.cnt || 0) };
+        aiUsage = { totalCallsTotal: usageRow?.cnt == null ? null : Number(usageRow.cnt) };
       } catch {
         aiUsage = null;
       }
@@ -1385,8 +1391,10 @@ export async function getCbtDailyHealthStats(db, { sinceIso = null } = {}) {
   return {
     sinceIso: resolvedSinceIso,
     totalReportsSince: recentReports.length,
-    pendingDigestCount: Number(pendingRow?.cnt || 0),
-    openCritical: Number(openCriticalRow?.cnt || 0),
+    pendingDigestCount: pendingRow?.cnt == null ? null : Number(pendingRow.cnt),
+    totalOpen: Number(openRow.total_open),
+    p0OpenCount: Number(openRow.p0_open),
+    openCritical: Number(openRow.critical_open),
     immediateAlertsSent,
     byCategory,
     bySeverity,

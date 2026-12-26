@@ -100,7 +100,7 @@ async function fetchCbtFeedbackSummary(env, fetchImpl = fetch) {
   const batchToken = String(env.CBT_BATCH_API_TOKEN || '').trim();
   if (!batchToken) return null;
   try {
-    const res = await fetchImpl(`${baseUrl}/api/cbt/feedback/health`, {
+    const res = await fetchImpl(`${baseUrl}/api/admin/cbt-feedback/daily-health`, {
       headers: {
         Accept: 'application/json',
         'X-CBT-Batch-Token': batchToken,
@@ -108,7 +108,7 @@ async function fetchCbtFeedbackSummary(env, fetchImpl = fetch) {
       signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) return null;
-    return await res.json();
+    return (await res.json())?.stats ?? null;
   } catch {
     return null;
   }
@@ -181,9 +181,9 @@ export async function buildHourlyCeoReportPayload({
       : 'CI · 배포 파이프라인: 확인 전';
 
   const openPrCount = Array.isArray(openPrsApi) ? openPrsApi.length : null;
-  const cbtLine = cbtHealth
-    ? `제보 구름(CBT 피드백): 미처리 ${Number(cbtHealth.openCount ?? cbtHealth.totalOpen ?? 0)}건 · P0 긴급 ${Number(cbtHealth.p0OpenCount ?? cbtHealth.criticalOpen ?? 0)}건`
-    : '제보 구름(CBT 피드백): 확인 전';
+  const totalOpen = cbtHealth?.totalOpen ?? '–';
+  const p0Open = cbtHealth?.p0OpenCount ?? '–';
+  const cbtLine = `CBT 미처리 ${totalOpen}건 · P0 긴급 ${p0Open}건 / Open reports ${totalOpen} · Open P0 reports ${p0Open}`;
 
   const hasRoster = Array.isArray(roster?.executives) && Array.isArray(roster?.departments);
   const leaderCount = hasRoster
