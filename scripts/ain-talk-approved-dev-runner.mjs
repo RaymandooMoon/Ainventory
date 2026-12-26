@@ -37,7 +37,6 @@ function parseFlags(argv) {
 const flags = parseFlags(process.argv.slice(2));
 const directiveId = Number(flags['directive-id'] || 0);
 const approvalMode = String(flags['approval-mode'] || 'auto_deploy').trim();
-const chairmanNote = String(flags['chairman-note'] || '').trim();
 
 if (!Number.isInteger(directiveId) || directiveId <= 0) {
   console.error('Valid --directive-id is required.');
@@ -47,7 +46,7 @@ if (!Number.isInteger(directiveId) || directiveId <= 0) {
 let inboxData = {};
 try {
   inboxData = JSON.parse(
-    execFileSync('node', ['scripts/ain-talk-bridge.mjs', 'inbox', '--all'], { encoding: 'utf8' }) || '{}'
+    execFileSync('node', ['scripts/ain-talk-bridge.mjs', 'inbox', '--all', '--id', String(directiveId)], { encoding: 'utf8' }) || '{}'
   );
 } catch {
   // The error object can hold the captured inbox, so it is never printed.
@@ -60,6 +59,8 @@ if (!directive) {
   console.error(`Directive #${directiveId} not found in AIN Talk inbox.`);
   process.exit(1);
 }
+
+const chairmanNote = String(directive.chairmanNote || '').trim();
 
 console.log(`Processing approved AIN Talk directive #${directiveId} [mode=${approvalMode}]`);
 

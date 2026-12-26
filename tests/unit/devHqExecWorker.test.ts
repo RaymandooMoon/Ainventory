@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { Script } from 'node:vm';
 import * as helpers from '../../scripts/dev-hq-exec-worker-lib.mjs';
+import * as guard from '../../scripts/public-text-guard.mjs';
 import { classifyAinTalkIntent, evaluateAutoMergePolicy } from '../../server/officeWorkerCoordinator.js';
 
 // The CLI starts polling on import. Run its job handlers with in-memory I/O instead.
@@ -12,22 +13,21 @@ const handlers = new Script(source.slice(source.indexOf('function runGitNoHooks'
   '\n({ handleDevJob, handleChatOrReviewJob })');
 
 const job = { id: 'wjob_42', agentId: 'exec-cto', kind: 'dev', roomId: 'product', promptText: 'sample directive' };
-const diff = '+updated';
 type Completion = {
   status: string;
   result: { replyKo: string; replyEn: string; approvalRequest?: { aroVerdict: string } };
 };
 
-function worker({ enabled = true, prOnly = false, auditCode = 0, replyOk = true, mergeOk = true, prUrl = '/pull/42' } = {}) {
+function worker({ enabled = true, prOnly = false, auditCode = 0, replyOk = true, mergeOk = true, prUrl = '/pull/42', diff = '+updated', auditFindings = [] as string[], knownText = false } = {}) {
   const commands: string[][] = [];
   const completions: Completion[] = [];
   let heartbeats = 0;
   const noop = () => {};
   const { handleDevJob, handleChatOrReviewJob } = handlers.runInNewContext({
-    ...helpers, evaluateAutoMergePolicy, path, setInterval, clearInterval,
+    ...helpers, ...guard, evaluateAutoMergePolicy, path, setInterval, clearInterval,
     FLAGS: {}, ENABLE_DEV_JOBS: enabled, CODER_USER: 'coder', PR_ONLY: prOnly, DRY_RUN: false,
     REPO_ROOT: '/repo', WORKER_ID: 'worker', jobTelemetry: null, emitAgentPulse: noop,
-    os: { tmpdir: () => '/tmp' },
+    os: { tmpdir: () => '/tmp' }, process: { env: { PRIVATE_NAMES: 'Jane Roe' } },
     fs: { existsSync: () => false, mkdirSync: noop, chmodSync: noop, unlinkSync: noop, writeFileSync: noop },
     probeLocalAuthAndQuota: () => ({}),
     createSessionLogStreamer: () => ({ emitStatus: noop, flush: async () => {} }),
@@ -37,7 +37,7 @@ function worker({ enabled = true, prOnly = false, auditCode = 0, replyOk = true,
     },
     runTriQuotaEngine: async (_spec: unknown, { mode }: { mode: string }) => {
       if (mode === 'audit') {
-        const text = JSON.stringify({ verdict: 'PASS', diffSha256: helpers.computeSha256(diff), summaryKo: 'audit echo' });
+        const text = JSON.stringify({ verdict: 'PASS', diffSha256: helpers.computeSha256(diff), summaryKo: 'audit echo', findings: auditFindings });
         return { ok: auditCode === 0, code: auditCode, text };
       }
       return { ok: replyOk, text: 'implementation echo', stderr: '' };
@@ -49,19 +49,21 @@ function worker({ enabled = true, prOnly = false, auditCode = 0, replyOk = true,
         : args.includes('--no-textconv') ? diff
         : args.includes('rev-parse') ? 'a'.repeat(40)
         : args.includes('get-url') ? 'origin' : '';
-      return { ok: mergeOk || args[1] !== 'merge', stdout, stderr: '' };
+      const ok = args.includes('grep') ? knownText : mergeOk || args[1] !== 'merge';
+      return { ok, stdout, stderr: '' };
     },
   });
 
   return {
     heartbeats: () => heartbeats,
     reply: (kind: string) => handleChatOrReviewJob({ ...job, kind }, {}),
-    async dev(autoMergeRequested?: unknown, roomId: string | null = job.roomId) {
-      await handleDevJob({ ...job, roomId, payload: { autoMergeRequested } }, {});
+    async dev(autoMergeRequested?: unknown, roomId: string | null = job.roomId, promptText = job.promptText) {
+      await handleDevJob({ ...job, roomId, promptText, payload: { autoMergeRequested } }, {});
       assert.equal(completions.length, 1);
       return {
         ...completions[0],
         commits: commands.filter(args => args.includes('commit')),
+        push: commands.find(args => args.includes('push')),
         pr: commands.find(args => args[0] === 'gh' && args[2] === 'create'),
         merge: commands.find(args => args[0] === 'gh' && args[2] === 'merge'),
       };
@@ -122,6 +124,27 @@ for (const auditCode of [1, 124]) {
     assert.doesNotMatch(run.pr.join(' '), /audit echo/);
   });
 }
+
+test('a patch that copies the directive or an address is not pushed, and the reply does not repeat it', async () => {
+  const promptText = '의장 지시: 신규 투자자 미팅 일정에 맞춰 첫 화면 문구를 바꿔 주세요';
+  const added = (line: string) => `diff --git a/src/view.ts b/src/view.ts\n--- a/src/view.ts\n+++ b/src/view.ts\n@@ -1 +1,2 @@\n a\n+${line}\n`;
+  for (const line of ['// 신규 투자자 미팅 일정에 맞춰 첫 화면 문구를', "const owner = 'hong@private-mail.kr';", '// roe, jane']) {
+    const run = await worker({ diff: added(line) }).dev(true, 'product', promptText);
+    assert.equal(run.push, undefined, line);
+    assert.equal(run.pr, undefined);
+    assert.equal(run.status, 'failed');
+    assert.ok(run.result.replyKo && run.result.replyEn);
+    assert.doesNotMatch(JSON.stringify(run.result), /투자자|hong@|roe/);
+  }
+  assert.ok((await worker({ diff: added("const title = '새 문구';") }).dev(true, 'product', promptText)).push);
+  assert.ok((await worker({ diff: added("const owner = 'hong@private-mail.kr';"), knownText: true }).dev(true)).push);
+});
+
+test('a PASS that lists findings cannot merge', async () => {
+  const run = await worker({ auditFindings: ['open issue'] }).dev(true);
+  assert.equal(run.merge, undefined);
+  assert.equal(run.result.approvalRequest?.aroVerdict, 'REQUEST_CHANGES');
+});
 
 test('a worker with development disabled reports failure without starting work', async () => {
   const run = await worker({ enabled: false }).dev(true);
