@@ -13,8 +13,8 @@ export const AI_CONSENT_COPY = {
     en: 'Send the data AI features need to Google AI?',
   },
   desc: {
-    ko: '사진 인식, 옷장 질문, 오늘의 코디 제안, 실사 피팅, 실물 확인에 Google의 Gemini AI를 써요. 동의하면 각 기능에 필요한 아래 정보가 Google로 전송돼요.',
-    en: "We use Google's Gemini AI for photo recognition, closet chat, daily outfit advice, realistic try-on, and live item verification. If you agree, the items below are sent to Google for each feature.",
+    ko: '사진 인식, 옷장 질문, 오늘의 코디 제안, 실사 피팅, 실물 확인, 사용 제보 분류에 Google의 Gemini AI를 써요. 동의하면 각 기능에 필요한 아래 정보가 Google로 전송돼요.',
+    en: "We use Google's Gemini AI for photo recognition, closet chat, daily outfit advice, realistic try-on, live item verification, and feedback triage. If you agree, the items below are sent to Google for each feature.",
   },
   sentItems: [
     {
@@ -41,6 +41,10 @@ export const AI_CONSENT_COPY = {
       ko: '실물·구매 확인: 라이브 촬영 사진과 구매 영수증 사진',
       en: 'Item verification: live capture photos and receipt photos',
     },
+    {
+      ko: '사용 제보: 제보 내용, 기기 정보, 오류 기록',
+      en: 'Feedback reports: report text, device details, and error lines',
+    },
   ],
   recipientLabel: { ko: '받는 곳', en: 'Sent to' },
   recipient: {
@@ -49,12 +53,12 @@ export const AI_CONSENT_COPY = {
   },
   purposeLabel: { ko: '목적', en: 'Why' },
   purpose: {
-    ko: '성별·연령대·키·몸무게·체지방률·체형 추정, 옷 정보 자동 입력, 오늘의 코디 문구 제안, 옷장 질문 답변, 실사 피팅 이미지 생성, 실물·영수증 확인',
-    en: 'Estimating gender, age group, height, weight, body fat and build, filling in garment details, writing daily outfit advice, answering closet questions, creating realistic try-on images, and verifying live items and receipts',
+    ko: '성별·연령대·키·몸무게·체지방률·체형 추정, 옷 정보 자동 입력, 오늘의 코디 문구 제안, 옷장 질문 답변, 실사 피팅 이미지 생성, 실물·영수증 확인, 사용 제보 분류',
+    en: 'Estimating gender, age group, height, weight, body fat and build, filling in garment details, writing daily outfit advice, answering closet questions, creating realistic try-on images, verifying live items and receipts, and triaging feedback reports',
   },
   declineNote: {
-    ko: '동의하지 않아도 옷 직접 입력, 기기 내 배경 제거, 날씨·옷장 규칙 기반 코디 제안, 플랫레이 룩북은 그대로 쓸 수 있어요. 사진으로 옷 인식, 옷장 질문 대화, 실사 피팅, 실물 확인은 동작하지 않아요. 계정 설정에서 언제든 철회할 수 있어요.',
-    en: 'You can say no and still type in clothes by hand, remove backgrounds on your device, get rule-based looks from weather and your closet, and use the flat-lay lookbook. Photo recognition, closet chat, realistic try-on, and live item verification do not work without consent. You can withdraw anytime in Account Settings.',
+    ko: '동의하지 않아도 옷 직접 입력, 기기 내 배경 제거, 날씨·옷장 규칙 기반 코디 제안, 플랫레이 룩북은 그대로 쓸 수 있어요. 사진으로 옷 인식, 옷장 질문 대화, 실사 피팅, 실물 확인은 동작하지 않아요. 직접 연결한 AI 계정이 있으면 그 계정으로는 계속 쓸 수 있어요. 계정 설정에서 언제든 철회할 수 있어요.',
+    en: 'You can say no and still type in clothes by hand, remove backgrounds on your device, get rule-based looks from weather and your closet, and use the flat-lay lookbook. Photo recognition, closet chat, realistic try-on, and live item verification do not work without consent. If you connect your own AI account, you can keep using it without this consent. You can withdraw anytime in Account Settings.',
   },
   agree: { ko: '동의하고 계속', en: 'Agree and continue' },
   saving: { ko: '저장하는 중…', en: 'Saving…' },
@@ -89,3 +93,10 @@ export const AI_CONSENT_REFUSED_COPY = {
   },
 } as const;
 
+/** One line under an answer when clothes of other members were left out of a shared closet. */
+export function formatExcludedGarmentsNote(count: number | undefined, lang: 'ko' | 'en'): string {
+  if (!count || count <= 0) return '';
+  return lang === 'en'
+    ? `Left out ${count} ${count === 1 ? 'item' : 'items'} of other members in this shared closet.`
+    : `공유 옷장에서 다른 회원의 옷 ${count}벌은 빼고 답했어요.`;
+}

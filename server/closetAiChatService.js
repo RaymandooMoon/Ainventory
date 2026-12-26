@@ -47,6 +47,7 @@ import {
   AI_CONSENT_REQUIRED_CODE,
   AI_CONSENT_REQUIRED_STATUS,
   buildAiConsentRequiredBody,
+  filterGarmentsByOwnerConsent,
   hasLiveAiProcessingConsent,
 } from './aiProcessingConsent.js';
 import { getServerGeminiApiKey } from './geminiClient.js';
@@ -697,6 +698,9 @@ export async function runAlwaysOnClosetChat(
   const ctx = { uid, creditUid, env, lang, fetchImpl, systemPrompt, safeHistory, cleanMessage, digest, validIds };
 
   let outcome;
+  let garmentsForA2ui = rawGarments;
+  let digestForA2ui = digest;
+  let excludedGarmentCount = 0;
   // Route 1: Track A — User's OpenRouter OAuth PKCE key (0 managed credits)
   const openRouterCred = await decryptUserOpenRouterKey(db, uid, env);
   if (openRouterCred?.apiKey) {
@@ -705,6 +709,30 @@ export async function runAlwaysOnClosetChat(
     // Check live consent before debiting managed credits or persisting a session row.
     if (!(await hasLiveAiProcessingConsent(db, uid))) {
       return buildClosetChatConsentRefusal();
+    }
+    const filtered = await filterGarmentsByOwnerConsent(db, {
+      garments: rawGarments,
+      requesterUserId: uid,
+      closetKey: resolvedClosetKey,
+    });
+    excludedGarmentCount = filtered.excludedCount;
+    let managedCtx = ctx;
+    if (excludedGarmentCount > 0) {
+      garmentsForA2ui = filtered.allowed;
+      digestForA2ui = buildClosetContextDigest(garmentsForA2ui, {
+        benchmarks,
+        activePerks: progression?.activePerks || {},
+      });
+      managedCtx = {
+        ...ctx,
+        digest: digestForA2ui,
+        validIds: new Set(digestForA2ui.items.map((i) => i.id)),
+        systemPrompt: buildSystemPrompt(digestForA2ui, {
+          lang,
+          weather,
+          atelierLevel: progression?.level || 1,
+        }),
+      };
     }
     // Route 2: Managed AI Credits (Pro 200/mo + Skill Bonus / Free 10/mo starter)
     const debit = await consumeManagedAiCredit(db, {
@@ -720,14 +748,14 @@ export async function runAlwaysOnClosetChat(
     if (!debit.ok) {
       return debit;
     }
-    outcome = await runManagedGeminiRoute(db, ctx, debit);
+    outcome = await runManagedGeminiRoute(db, managedCtx, debit);
   }
 
   if (outcome?.ok) {
     const a2uiPayload = buildClosetA2uiMessages({
       replyText: outcome.reply,
-      digest,
-      rawGarments,
+      digest: digestForA2ui,
+      rawGarments: garmentsForA2ui,
       suggestedGarmentIds: outcome.suggestedGarmentIds,
       message: cleanMessage,
       weather,
@@ -735,6 +763,7 @@ export async function runAlwaysOnClosetChat(
     });
     const enrichedOutcome = {
       ...outcome,
+      excludedGarmentCount,
       a2uiSurfaceId: a2uiPayload.surfaceId,
       a2uiMessages: a2uiPayload.messages,
     };

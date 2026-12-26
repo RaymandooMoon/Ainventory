@@ -340,6 +340,7 @@ describe('[UPM-AI-01] Closet AI Chat History Store & Bottom Dock AI Trigger', ()
       clearAiConsentDeclineCooldown: () => {},
       isAiConsentRequiredError: () => false,
       getClosetAiConsentNotice: () => '',
+      formatExcludedGarmentsNote: () => '',
       triggerHaptic: () => {},
       tx: (_lang: string, ko: string) => ko,
       upsertCachedSessionMessages: (state: unknown) => state,

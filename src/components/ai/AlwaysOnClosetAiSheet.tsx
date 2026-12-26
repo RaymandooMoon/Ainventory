@@ -26,6 +26,7 @@ import { clearAiConsentDeclineCooldown, isAiConsentRequiredError } from '../../s
 import { tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import ClosetAiConsentNotice, { getClosetAiConsentNotice } from './ClosetAiConsentNotice.tsx';
+import { formatExcludedGarmentsNote } from '../common/aiConsentCopy.ts';
 import { executeClosetAiA2uiAction } from './closetAiA2uiActions.ts';
 import ClosetAiHistoryPanel from './ClosetAiHistoryPanel.tsx';
 import ClosetAiMessageStream, {
@@ -399,7 +400,7 @@ export default function AlwaysOnClosetAiSheet({
         );
 
         const isRuleAnswer = res.answeredBy === 'rules' || res.providerUsed === 'managed_atelier_stylist';
-        const metaLabel =
+        const baseMetaLabel =
           res.providerUsed === 'openrouter_pkce'
             ? `OpenRouter · ${res.modelUsed} · ${tx(lang, '크레딧 차감 없음', '0 credits')}`
             : isRuleAnswer
@@ -407,6 +408,7 @@ export default function AlwaysOnClosetAiSheet({
                 ? tx(lang, 'AI가 답하지 못해 간단한 옷장 규칙으로 답했어요 · 크레딧 차감 없음', 'AI could not answer, so this uses simple closet rules · 0 credits used')
                 : tx(lang, `AI가 답하지 못해 간단한 옷장 규칙으로 답했어요 · 잔여 ${res.creditsRemaining ?? 0}/${res.creditsTotal ?? 0}`, `AI could not answer, so this uses simple closet rules · ${res.creditsRemaining ?? 0}/${res.creditsTotal ?? 0} left`)
               : tx(lang, `기본 AI · 잔여 ${res.creditsRemaining ?? 0}/${res.creditsTotal ?? 0}`, `Managed AI · ${res.creditsRemaining ?? 0}/${res.creditsTotal ?? 0} left`);
+        const metaLabel = [baseMetaLabel, formatExcludedGarmentsNote(res.excludedGarmentCount, lang)].filter(Boolean).join(' · ');
 
         const resolvedSessionId = res.sessionId || activeSessionId || `local_${Date.now()}`;
         const resolvedUpdatedAt = res.updatedAt || new Date().toISOString();

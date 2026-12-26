@@ -106,6 +106,7 @@ export interface ClosetChatResponse {
   creditsRemaining?: number;
   creditsTotal?: number;
   suggestedGarmentIds: number[];
+  excludedGarmentCount?: number;
   a2uiSurfaceId?: string | null;
   a2uiMessages?: A2uiMessage[];
   closetItemCount: number;

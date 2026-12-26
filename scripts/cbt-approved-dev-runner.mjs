@@ -1098,6 +1098,11 @@ export async function runApprovedDevPipeline(options = {}) {
     return out;
   };
 
+  if (report?.aiProcessingConsent !== true) {
+    const reason = '제보자의 AI 처리 동의가 없어 자동 수정을 실행하지 않습니다.';
+    return finalizeFailure(reason, 'AI_CONSENT_REQUIRED');
+  }
+
   if (!geminiApiKey) {
     const reason = 'GEMINI_API_KEY (또는 VITE_GEMINI_API_KEY)가 설정되지 않았습니다.';
     return finalizeFailure(reason, reason);

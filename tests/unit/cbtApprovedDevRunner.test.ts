@@ -395,6 +395,7 @@ describe('Antigravity autonomous dev runner safety guardrails and self-healing l
         geminiApiKey: testCredential,
         fetchImpl: mockFetch,
         report: {
+          aiProcessingConsent: true,
           id: 1,
           category: 'improvement',
           route: '/app#outfits',
@@ -560,6 +561,7 @@ describe('Instant per-report CBT triage trigger & duplicate-free daily digest', 
           JSON.stringify({
             ok: true,
             report: {
+              aiProcessingConsent: true,
               id: 42,
               user_display_name: 'Moon Raymond',
               category: 'improvement',

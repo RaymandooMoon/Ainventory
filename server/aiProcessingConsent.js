@@ -48,6 +48,125 @@ export async function hasLiveAiProcessingConsent(db, userId) {
   }
 }
 
+// 숫자 또는 숫자 문자열에서 양의 안전한 회원 ID만 꺼낸다.
+/**
+ * @param {unknown} raw
+ * @returns {number}
+ */
+export function parseConsentUserId(raw) {
+  if (typeof raw === 'number') {
+    return Number.isSafeInteger(raw) && raw > 0 ? raw : 0;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) return 0;
+    const parsed = Number(trimmed);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
+  }
+  return 0;
+}
+
+// 여러 회원의 실시간 AI 처리 동의 여부를 쿼리 한 번으로 조회한다. 실패 시 빈 집합을 돌려준다.
+/**
+ * @param {{ prepare?: (sql: string) => { all: (...args: any[]) => any } } | null | undefined} db
+ * @param {Iterable<unknown>} userIds
+ * @returns {Promise<Set<number>>}
+ */
+export async function getConsentedUserIdSet(db, userIds) {
+  const consented = new Set();
+  if (!db || typeof db.prepare !== 'function' || !userIds) return consented;
+  const uniqueIds = [];
+  const seen = new Set();
+  for (const raw of userIds) {
+    const id = parseConsentUserId(raw);
+    if (id > 0 && !seen.has(id)) {
+      seen.add(id);
+      uniqueIds.push(id);
+    }
+  }
+  if (uniqueIds.length === 0) return consented;
+  try {
+    const placeholders = uniqueIds.map(() => '?').join(', ');
+    const rows = await db
+      .prepare(`SELECT id, ai_processing_consent_at FROM users WHERE id IN (${placeholders})`)
+      .all(...uniqueIds);
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const id = parseConsentUserId(row?.id);
+      if (id > 0 && hasAiProcessingConsent(row)) {
+        consented.add(id);
+      }
+    }
+    return consented;
+  } catch {
+    return new Set();
+  }
+}
+
+// 빈 owner_user_id를 옷장 생성자로 보기 위해 옷장 소유·유형 정보를 읽는다.
+/**
+ * @param {{ prepare?: (sql: string) => { get: (...args: any[]) => any } } | null | undefined} db
+ * @param {string | null | undefined} closetKey
+ * @returns {Promise<{ creatorUserId: number; closetType: string } | null>}
+ */
+export async function getClosetConsentMeta(db, closetKey) {
+  const key = String(closetKey || '').trim();
+  if (!key || !db || typeof db.prepare !== 'function') return null;
+  try {
+    const row = await db
+      .prepare('SELECT created_by_user_id, closet_type FROM closets WHERE closet_key = ?')
+      .get(key);
+    if (!row) return null;
+    return {
+      creatorUserId: parseConsentUserId(row.created_by_user_id),
+      closetType: String(row.closet_type || '').trim().toLowerCase(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// 공유 옷장에서 다른 회원이 소유하고 동의하지 않은 옷을 쿼리 한 번으로 가려낸다.
+/**
+ * @param {any} db
+ * @param {{ garments: any[]; requesterUserId: unknown; closetKey: string }} opts
+ * @returns {Promise<{ allowed: any[]; excludedCount: number }>}
+ */
+export async function filterGarmentsByOwnerConsent(db, { garments, requesterUserId, closetKey }) {
+  const list = Array.isArray(garments) ? garments : [];
+  if (list.length === 0) return { allowed: [], excludedCount: 0 };
+
+  const requesterId = parseConsentUserId(requesterUserId);
+  const needsCreatorLookup = list.some((g) => parseConsentUserId(g?.owner_user_id) === 0);
+  const closetMeta = needsCreatorLookup ? await getClosetConsentMeta(db, closetKey) : null;
+  const creatorUserId = closetMeta?.creatorUserId || 0;
+  const isSharedKey =
+    closetMeta?.closetType === 'shared' || String(closetKey || '').trim().startsWith('shared_');
+
+  const resolvedOwners = list.map((g) => {
+    const explicitOwner = parseConsentUserId(g?.owner_user_id);
+    return explicitOwner > 0 ? explicitOwner : creatorUserId;
+  });
+
+  const otherOwnerIds = resolvedOwners.filter((id) => id > 0 && id !== requesterId);
+  const consentedOtherIds = await getConsentedUserIdSet(db, otherOwnerIds);
+
+  const allowed = [];
+  let excludedCount = 0;
+  for (let i = 0; i < list.length; i += 1) {
+    const ownerId = resolvedOwners[i];
+    const keep =
+      ownerId === requesterId ||
+      (ownerId === 0 && !isSharedKey) ||
+      (ownerId > 0 && consentedOtherIds.has(ownerId));
+    if (keep) {
+      allowed.push(list[i]);
+    } else {
+      excludedCount += 1;
+    }
+  }
+  return { allowed, excludedCount };
+}
+
 // AI 처리 동의가 없거나 철회되었을 때 쓰는 오류다.
 export class AiConsentRequiredError extends Error {
   /**

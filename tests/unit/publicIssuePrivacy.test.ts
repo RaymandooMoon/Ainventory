@@ -17,6 +17,7 @@ const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 const PRIVATE = /PRIVATE|private-|sig=|tester@example/;
 
 const report = {
+  aiProcessingConsent: true,
   id: 12,
   userEmail: 'tester@example.com',
   userDisplayName: 'PRIVATE-NAME',

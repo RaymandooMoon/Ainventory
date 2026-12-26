@@ -14,6 +14,7 @@ process.env.ALLOW_DEV_OTP_PREVIEW = 'true';
 process.env.POSSESSION_PROOF_SECRET = 'consent-all-paths-test-secret-01';
 process.env.AI_CREDENTIAL_ENCRYPTION_KEY = crypto.randomBytes(32).toString('hex');
 process.env.GEMINI_API_KEY = 'fake-consent-test-key';
+process.env.CBT_BATCH_API_TOKEN = 'test-cbt-batch-token-step5';
 
 const VALID_PNG_B64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
@@ -914,5 +915,77 @@ describe('AI processing consent across all server model paths', () => {
       assert.equal(promoWithdrawnBody.garment.receipt_meta.verified, false);
     }
     assert.equal(modelCalls, 0);
+  });
+
+  it('cbt feedback batch and single feeds attach live aiProcessingConsent (false for guests)', async () => {
+    const user = await registerMember('consent-feedback@example.com');
+    const batchHeaders = { Authorization: `Bearer ${process.env.CBT_BATCH_API_TOKEN}` };
+
+    const guestSubmit = await originalFetch(`${baseUrl}/api/cbt/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        category: 'bug',
+        message: '비회원 화면에서 버튼이 겹쳐 보입니다.',
+        route: '/closet',
+      }),
+    });
+    assert.equal(guestSubmit.status, 201);
+    const guestId = ((await guestSubmit.json()) as { id: number }).id;
+
+    const memberSubmit = await originalFetch(`${baseUrl}/api/cbt/feedback`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({
+        category: 'bug',
+        message: '회원 화면에서 여백이 깨져 보입니다.',
+        route: '/closet',
+      }),
+    });
+    assert.equal(memberSubmit.status, 201);
+    const memberId = ((await memberSubmit.json()) as { id: number }).id;
+
+    const checkConsent = async (expectedMember: boolean) => {
+      const batchRes = await originalFetch(`${baseUrl}/api/admin/cbt-feedback/batch`, {
+        headers: batchHeaders,
+      });
+      assert.equal(batchRes.status, 200);
+      const batchBody = (await batchRes.json()) as {
+        reports: Array<{ id: number; aiProcessingConsent?: boolean }>;
+      };
+      const guestRow = batchBody.reports.find((r) => r.id === guestId);
+      const memberRow = batchBody.reports.find((r) => r.id === memberId);
+      assert.equal(guestRow?.aiProcessingConsent, false);
+      assert.equal(memberRow?.aiProcessingConsent, expectedMember);
+
+      const singleGuest = await originalFetch(`${baseUrl}/api/admin/cbt-feedback/${guestId}`, {
+        headers: batchHeaders,
+      });
+      assert.equal(singleGuest.status, 200);
+      assert.equal(
+        ((await singleGuest.json()) as { report: { aiProcessingConsent?: boolean } }).report
+          .aiProcessingConsent,
+        false
+      );
+
+      const singleMember = await originalFetch(`${baseUrl}/api/admin/cbt-feedback/${memberId}`, {
+        headers: batchHeaders,
+      });
+      assert.equal(singleMember.status, 200);
+      assert.equal(
+        ((await singleMember.json()) as { report: { aiProcessingConsent?: boolean } }).report
+          .aiProcessingConsent,
+        expectedMember
+      );
+    };
+
+    await checkConsent(false);
+    await setConsent(user.token, true);
+    await checkConsent(true);
+    await setConsent(user.token, false);
+    await checkConsent(false);
   });
 });

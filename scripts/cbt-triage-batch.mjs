@@ -1795,10 +1795,14 @@ export async function runTriageBatch(options = {}) {
           improvementPlan: existingPlan,
           source: 'existing',
         }
-      : await classifyFeedbackWithGemini(report, dryRun ? '' : geminiApiKey, {
-          fetchImpl,
-          model: geminiModel,
-        });
+      : await classifyFeedbackWithGemini(
+          report,
+          dryRun || report?.aiProcessingConsent !== true ? '' : geminiApiKey,
+          {
+            fetchImpl,
+            model: geminiModel,
+          }
+        );
 
     if (triage.fallbackReason) {
       process.stderr.write(
@@ -1822,7 +1826,7 @@ export async function runTriageBatch(options = {}) {
       issueNumber,
       githubToken,
       githubRepository,
-      geminiApiKey,
+      geminiApiKey: report?.aiProcessingConsent === true ? geminiApiKey : '',
       enableAutoPr,
       dryRun,
       fetchImpl,

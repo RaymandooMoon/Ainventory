@@ -63,8 +63,8 @@ describe('AI consent copy (bilingual completeness)', () => {
     assert.match(AI_CONSENT_COPY.title.en, /AI/);
   });
 
-  it('lists all six sent-data flows in both Korean and English', () => {
-    assert.equal(AI_CONSENT_COPY.sentItems.length, 6);
+  it('lists all seven sent-data flows in both Korean and English', () => {
+    assert.equal(AI_CONSENT_COPY.sentItems.length, 7);
     const koAll = AI_CONSENT_COPY.sentItems.map((x) => x.ko).join('\n');
     const enAll = AI_CONSENT_COPY.sentItems.map((x) => x.en).join('\n').toLowerCase();
 
@@ -91,15 +91,19 @@ describe('AI consent copy (bilingual completeness)', () => {
     // 6. Genuine-item capture photos and receipts
     assert.match(koAll, /라이브 촬영 사진.*영수증 사진/);
     assert.match(enAll, /live capture photos.*receipt photos/);
+
+    // 7. Feedback reports
+    assert.match(koAll, /사용 제보.*제보 내용.*기기 정보.*오류 기록/);
+    assert.match(enAll, /feedback reports.*report text.*device details.*error lines/);
   });
 
   it('documents purpose and what works or stops without consent in both languages', () => {
     const purposeKo = AI_CONSENT_COPY.purpose.ko;
     const purposeEn = AI_CONSENT_COPY.purpose.en.toLowerCase();
-    for (const token of ['추정', '자동 입력', '코디', '질문', '실사 피팅', '영수증']) {
+    for (const token of ['추정', '자동 입력', '코디', '질문', '실사 피팅', '영수증', '사용 제보']) {
       assert.ok(purposeKo.includes(token), `Missing KO purpose term: ${token}`);
     }
-    for (const token of ['estimating', 'garment', 'outfit', 'closet', 'try-on', 'receipt']) {
+    for (const token of ['estimating', 'garment', 'outfit', 'closet', 'try-on', 'receipt', 'feedback']) {
       assert.ok(purposeEn.includes(token), `Missing EN purpose term: ${token}`);
     }
 
@@ -114,6 +118,7 @@ describe('AI consent copy (bilingual completeness)', () => {
       '옷장 질문 대화',
       '실사 피팅',
       '실물 확인',
+      '직접 연결한 AI 계정이 있으면 그 계정으로는 계속 쓸 수 있어요.',
       '철회',
     ]) {
       assert.ok(declineKo.includes(token), `Missing KO decline term: ${token}`);
@@ -127,6 +132,7 @@ describe('AI consent copy (bilingual completeness)', () => {
       'closet chat',
       'realistic try-on',
       'live item verification',
+      'connect your own ai account',
       'withdraw',
     ]) {
       assert.ok(declineEn.includes(token), `Missing EN decline term: ${token}`);
@@ -517,5 +523,15 @@ describe('UI caller refused-state source contracts', () => {
     assert.match(studioSrc, /const aiSkipped = Boolean\(\s*variantObj\?\.aiSkippedReason/);
     assert.match(popupSrc, /\{!data\.aiSkippedReason && \(\s*<Sparkles/);
     assert.match(popupSrc, /data-ai-skipped-reason=\{data\.aiSkippedReason \|\| undefined\}/);
+  });
+
+  it('BatchGarmentUploadSheet shows calm consent copy and keeps manual category picking', () => {
+    const src = readRepo('src/components/BatchGarmentUploadSheet.tsx');
+    assert.match(src, /isAiConsentRequiredError\(err\)/);
+    assert.match(src, /AI_CONSENT_REFUSED_COPY\.garmentManual/);
+    assert.match(src, /item\.errorMessage \|\|/);
+    assert.match(src, /BATCH_CATEGORY_OPTIONS\.map/);
+    assert.match(src, /clearAiConsentDeclineCooldown\(\)/);
+    assert.equal((src.match(/clearAiConsentDeclineCooldown\(\)/g) || []).length, 1);
   });
 });

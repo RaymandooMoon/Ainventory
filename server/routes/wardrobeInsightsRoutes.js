@@ -15,6 +15,7 @@ import db, {
   ensureNewSubcategoryMaterialSeeds,
   ensureUnderwearAndSocksSeeds,
 } from '../db.js';
+import { decryptUserOpenRouterKey } from '../aiCredentialService.js';
 import { hasLiveAiProcessingConsent } from '../aiProcessingConsent.js';
 import { isWishlistClosetKey } from '../closetService.js';
 import {
@@ -112,12 +113,22 @@ async function curateWeatherPlanWithDirector(req, ctx, plan, garments, weather, 
   const hasAiConsent = ctx.isUnauthOrDemoSession
     ? true
     : await hasLiveAiProcessingConsent(db, req.user?.id);
+  let hasOpenRouterKey = false;
+  if (!ctx.isUnauthOrDemoSession && !hasAiConsent && Number(req.user?.id) > 0) {
+    try {
+      const cred = await decryptUserOpenRouterKey(db, Number(req.user.id));
+      hasOpenRouterKey = Boolean(cred?.apiKey);
+    } catch {
+      hasOpenRouterKey = false;
+    }
+  }
   const directorRateBucket = req.user?.id
     ? `director_live:u:${req.user.id}`
     : `director_live:ip:${req.ip || 'local'}`;
-  const directorRate = hasAiConsent
-    ? await deps.checkDistributedRateLimit(directorRateBucket, 20, 60_000)
-    : null;
+  const directorRate =
+    hasAiConsent || hasOpenRouterKey
+      ? await deps.checkDistributedRateLimit(directorRateBucket, 20, 60_000)
+      : null;
 
   return curateDailyOutfitsWithDirector({
     db,
@@ -141,7 +152,7 @@ async function curateWeatherPlanWithDirector(req, ctx, plan, garments, weather, 
     previousDayIds: Array.from(plan.cooldownCtx.hardPreviousDayIds),
     isSampleDemo: ctx.isUnauthOrDemoSession,
     enforceAiConsent: !ctx.isUnauthOrDemoSession,
-    allowLiveLlm: Boolean(hasAiConsent && directorRate?.allowed),
+    allowLiveLlm: Boolean((hasAiConsent || hasOpenRouterKey) && directorRate?.allowed),
   });
 }
 
