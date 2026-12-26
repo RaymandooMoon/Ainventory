@@ -238,4 +238,36 @@ describe('Outdoor Celestial Sky System & Weather Glass Stage HUD Parity', () => 
     assert.match(celestialLayerSrc, /data-outdoor-celestial-sky="true"/);
     assert.match(celestialLayerSrc, /data-celestial-orb=/);
   });
+
+  it('cuts the blended sky layers only where their gradients are already clear', () => {
+    const css = fs.readFileSync(
+      path.join(ROOT, 'src/components/Studio2DFittingViewer.css'),
+      'utf8'
+    );
+    // Distance from the glow's centre to its clear edge, in % of the stage height.
+    const reach = (phase: string) => {
+      const rule = css.match(
+        new RegExp(`\\.is-phase-${phase} \\.atelier-celestial-horizon-bloom \\{([^}]*background[^}]*)\\}`)
+      );
+      assert.ok(rule, phase);
+      const ellipses = [...rule[1].matchAll(/ellipse \S+ ([\d.]+)% at[\s\S]*?transparent ([\d.]+)%/g)];
+      assert.ok(ellipses.length > 0, phase);
+      return Math.max(...ellipses.map((m) => (Number(m[1]) * Number(m[2])) / 100));
+    };
+    const clips = [
+      ...css.matchAll(
+        /horizon-bloom \{[^}]*?clip-path: inset\(\s*calc\(var\((--celestial-[a-z-]+), \d+%\) - (\d+)%\) 0 calc\((\d+)% -/g
+      ),
+    ].map((m) => ({ centre: m[1], up: Number(m[2]), down: 100 - Number(m[3]) }));
+    assert.deepEqual(
+      clips.map((c) => c.centre),
+      ['--celestial-horizon-y', '--celestial-y']
+    );
+    for (const phase of ['sunset', 'sunrise']) {
+      assert.ok(reach(phase) <= Math.min(clips[0].up, clips[0].down), phase);
+    }
+    for (const phase of ['night', 'day']) {
+      assert.ok(reach(phase) <= Math.min(clips[1].up, clips[1].down), phase);
+    }
+  });
 });

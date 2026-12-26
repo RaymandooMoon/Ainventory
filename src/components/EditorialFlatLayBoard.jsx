@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { ArrowLeft, CalendarCheck, Check, MoveHorizontal, Share2, X } from 'lucide-react';
 import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
 import { getMstSwatch } from '../services/monkSkinTone.ts';
@@ -890,6 +891,36 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
     }
   }, [aiImageUrl, measureAiImageEl, relightIdentityKey]);
 
+  // First measurement of a picture: the figure takes its real size before the next paint and
+  // without the resize animation, which is for changes the member makes.
+  const settleAiImageSize = useCallback(
+    (img, src) => {
+      img.style.transition = 'none';
+      flushSync(() => measureAiImageEl(img, src));
+      img.getBoundingClientRect();
+      img.style.transition = '';
+    },
+    [measureAiImageEl]
+  );
+
+  // The load event waits its turn behind whatever keeps the page busy, and until then the
+  // figure would stand at the default size. Look in every frame instead of waiting for it.
+  useLayoutEffect(() => {
+    if (!aiImageUrl || typeof requestAnimationFrame !== 'function') return undefined;
+    let frame = 0;
+    const tick = () => {
+      const img = aiImgRef.current;
+      if (!img || readCachedAiImageProbe(aiImageUrl)) return;
+      if (img.complete) {
+        if (img.naturalWidth >= 16) settleAiImageSize(img, aiImageUrl);
+        return;
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [aiImageUrl, settleAiImageSize]);
+
   useEffect(() => {
     if (!canPinchZoom) {
       pinchPointersRef.current.clear();
@@ -922,9 +953,10 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
     (e) => {
       setAiPrimaryPainted(true);
       const src = aiImageUrl || e.currentTarget.currentSrc || e.currentTarget.src || '';
-      measureAiImageEl(e.currentTarget, src);
+      if (readCachedAiImageProbe(src)) measureAiImageEl(e.currentTarget, src);
+      else settleAiImageSize(e.currentTarget, src);
     },
-    [aiImageUrl, measureAiImageEl]
+    [aiImageUrl, measureAiImageEl, settleAiImageSize]
   );
 
   // Synchronously resolve cached probe or carry over same-outfit bounds across turnaround angles

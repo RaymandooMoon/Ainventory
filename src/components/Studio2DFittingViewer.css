@@ -1177,6 +1177,8 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
+  /* The mask below is fully clear from here down, so nothing there is ever visible. */
+  clip-path: inset(0 0 calc(88% - var(--celestial-sky-bottom, 58%)) 0);
   transition: opacity 0.65s ease, background 0.65s ease;
   -webkit-mask-image: linear-gradient(
     180deg,
@@ -1289,6 +1291,11 @@
 .atelier-celestial-horizon-bloom {
   position: absolute;
   inset: 0;
+  /* A blended layer is composited over its whole box, empty parts included. Keep the box
+     as it is (the gradients are sized by it) and cut it to where the glow can be seen. */
+  clip-path: inset(
+    calc(var(--celestial-horizon-y, 44%) - 18%) 0 calc(82% - var(--celestial-horizon-y, 44%)) 0
+  );
   pointer-events: none;
   mix-blend-mode: screen;
   transition: opacity 0.65s ease;
@@ -1327,6 +1334,12 @@
       rgba(255, 206, 174, 0.24) 0%,
       transparent 86%
     );
+}
+
+.atelier-outdoor-celestial-sky:is(.is-phase-night, .is-phase-day) .atelier-celestial-horizon-bloom {
+  clip-path: inset(
+    calc(var(--celestial-y, 16%) - 21%) 0 calc(79% - var(--celestial-y, 16%)) 0
+  );
 }
 
 .atelier-outdoor-celestial-sky.is-phase-night .atelier-celestial-horizon-bloom {
@@ -1647,6 +1660,7 @@
 .atelier-celestial-ground-bounce {
   position: absolute;
   inset: 0;
+  clip-path: inset(min(46%, calc(var(--celestial-horizon-y, 44%) + 2%)) 0 0 0);
   pointer-events: none;
   mix-blend-mode: soft-light;
   transition: opacity 0.65s ease;
