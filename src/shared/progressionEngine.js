@@ -218,8 +218,8 @@ export const SKILL_TREE_NODES = Object.freeze([
     phaseStatus: 'live',
     nameKo: '세트 공명',
     nameEn: 'Set Resonance',
-    descKo: '브랜드가 있는 정품 옷이 같은 무드의 정품 옷 3벌 이상과 함께 있으면, 더 높은 등급(Unique, Crafted)이 아닐 때 세트 등급으로 묶여요.',
-    descEn: 'When an authenticated piece with a brand matches 3 or more authenticated pieces in the same mood, it gets the Set grade unless a higher grade (Unique or Crafted) applies.',
+    descKo: '브랜드가 있는 정품 옷은, 같은 무드의 정품 옷이 그 옷을 포함해 모두 3벌 이상이면 세트 등급으로 묶여요. 더 높은 등급(Unique, Crafted)이면 그 등급을 유지해요.',
+    descEn: 'An authenticated piece with a brand gets the Set grade when you have at least 3 authenticated pieces in the same mood, counting that piece. A higher grade (Unique or Crafted) stays as it is.',
   }),
   Object.freeze({
     id: 'archivist_master_appraiser',

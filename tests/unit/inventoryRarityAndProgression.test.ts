@@ -289,7 +289,7 @@ describe('[UPM-CLOSET-08] Atelier Mastery Level-Up & 3-Branch Skill Tree Engine'
     assert.match(byId.archivist_tactile_proof.descKo, /25%/);
     assert.match(byId.archivist_tactile_proof.descEn, /25%/);
     assert.match(byId.archivist_set_resonance.descKo, /브랜드.*3벌.*더 높은 등급/);
-    assert.match(byId.archivist_set_resonance.descEn, /with a brand.*3 or more.*same mood.*higher grade/i);
+    assert.match(byId.archivist_set_resonance.descEn, /with a brand.*at least 3.*same mood.*counting that piece.*higher grade/i);
     assert.match(byId.archivist_master_appraiser.descKo, /20%/);
     assert.match(byId.archivist_master_appraiser.descEn, /20%/);
     assert.match(byId.archivist_runeword_forging.descKo, /공식 실측.*20회.*365일.*Crafted.*정품 인증과 이 스킬만/);
