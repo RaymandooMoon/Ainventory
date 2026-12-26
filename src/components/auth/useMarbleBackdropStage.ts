@@ -23,6 +23,7 @@ import {
   toStageNormalizedCoords,
   type MarbleTargetHitResult,
 } from './marbleBackdropMath.ts';
+import type { LogoWaveLink } from './logoWaveLink.ts';
 
 interface DeviceSensorConstructorWithPermission {
   requestPermission?: () => Promise<'granted' | 'denied'>;
@@ -130,6 +131,8 @@ export interface UseMarbleBackdropStageOptions {
   readonly deferBootUntilPaint?: boolean;
   readonly onFirstFrame?: (software: boolean) => void;
   readonly onControllerReady?: (ctrl: LoginThreeController | null) => void;
+  /** Shares the scene's waves with the moving logo in front of it. */
+  readonly waveLink?: LogoWaveLink;
   readonly onStrikeControllerReady?: (controller: MarbleStrikeController | null) => void;
   readonly onInputDiagnosticsReady?: (getter: (() => MarbleInputDiagnostics) | null) => void;
   readonly onGyroStatusChange?: (status: MarbleGyroStatus, requiresPermission: boolean) => void;
@@ -920,6 +923,9 @@ export function useMarbleBackdropStage(
           initialMarbleControlMode: marbleControlModeRef.current,
           onMarbleStep: handleMarbleStep,
           onFloorBounce: floorRailSelector ? handleFloorBounce : undefined,
+          onWave: initialOpts.waveLink
+            ? (wave) => optionsRef.current.waveLink?.onWave?.(wave)
+            : undefined,
           onOverlayRender: initialOpts.onOverlayRender
             ? (ctx) => optionsRef.current.onOverlayRender?.(ctx) ?? false
             : undefined,
@@ -1005,6 +1011,12 @@ export function useMarbleBackdropStage(
       }
       controller.setMarbleControlMode?.(marbleControlModeRef.current);
       optionsRef.current.onControllerReady?.(controller);
+      const waveLink = initialOpts.waveLink;
+      if (waveLink) {
+        const scene = controller;
+        waveLink.pulseAt = (u, v, strength) => scene.pulseFromLogo(u, v, strength);
+        waveLink.pulseFromMarble = () => scene.pulseFromMarble();
+      }
       optionsRef.current.onStrikeControllerReady?.(strikeController);
 
       // Auto-pause WebGL loop at 0fps whenever any modal dialog opens (shared across Login & Website)
@@ -1707,6 +1719,10 @@ export function useMarbleBackdropStage(
         stopModalObserver();
         modalPausedRef.current = false;
         optionsRef.current.onGyroRequesterReady?.(null);
+        if (waveLink) {
+          waveLink.pulseAt = null;
+          waveLink.pulseFromMarble = null;
+        }
         optionsRef.current.onInputDiagnosticsReady?.(null);
         optionsRef.current.onStrikeControllerReady?.(null);
         optionsRef.current.onControllerReady?.(null);

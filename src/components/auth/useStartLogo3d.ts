@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { Logo3DHandle } from '../../shared/logo3d/logo3d.d.ts';
 import { withPublicBaseUrl } from '../../utils/nativeBridge.ts';
 import { scheduleAfterFirstPaint, scheduleIdleTask } from '../../utils/resourcePriority.ts';
+import type { LogoWaveLink } from './logoWaveLink.ts';
 import { isLowEndDevice, peekCachedSoftwareWebGl } from '../../utils/webglCapabilities.ts';
 
 export const START_LOGO_BASE_PATH = '/assets/logo3d/v1/';
@@ -95,6 +96,8 @@ export interface UseStartLogo3dOptions {
   readonly embed?: boolean;
   readonly minWaitMs?: number;
   readonly idleTimeoutMs?: number;
+  /** The scene behind the logo: its waves move the clothes, a touch on the logo starts a wave there. */
+  readonly waveLink?: LogoWaveLink;
 }
 
 export function useStartLogo3d({
@@ -105,6 +108,7 @@ export function useStartLogo3d({
   embed = false,
   minWaitMs = 0,
   idleTimeoutMs = 900,
+  waveLink,
 }: UseStartLogo3dOptions): { handleStillLoad: () => void } {
   const [stillReady, setStillReady] = useState(false);
   const [visibleTick, setVisibleTick] = useState(0);
@@ -161,6 +165,8 @@ export function useStartLogo3d({
     }
 
     let cancelled = false;
+    let greeted = false;
+    let onWave: LogoWaveLink['onWave'] = null;
     let cancelPaint: (() => void) | null = null;
     let cancelIdle: (() => void) | null = null;
     let waitTimer: ReturnType<typeof setTimeout> | null = null;
@@ -209,12 +215,29 @@ export function useStartLogo3d({
           water: false,
           interactive: true,
           turn: true,
+          touchRipple: Boolean(waveLink),
+          onRipple: waveLink ? (u, v, strength) => waveLink.pulseAt?.(u, v, strength) : undefined,
+          // The first wave ran before the clothes could move, so the marble sends one more once they can.
+          onStatus: waveLink
+            ? (status) => {
+                if (status !== 'live' || greeted) return;
+                greeted = true;
+                waveLink.pulseFromMarble?.();
+              }
+            : undefined,
         });
         if (cancelled) {
           mounted.destroy();
           return;
         }
         handleRef.current = mounted;
+        if (waveLink) {
+          onWave = (wave) => {
+            mounted.setWaveSpeed(wave.across, wave.up);
+            mounted.emit(wave.u, wave.v, wave.strength);
+          };
+          waveLink.onWave = onWave;
+        }
       } catch {
         // Leave the still picture up on any dynamic import or WebGL failure.
       }
@@ -241,6 +264,7 @@ export function useStartLogo3d({
 
     return () => {
       cancelled = true;
+      if (waveLink && onWave && waveLink.onWave === onWave) waveLink.onWave = null;
       cancelPaint?.();
       cancelPaint = null;
       clearWaitTimer();
@@ -256,7 +280,7 @@ export function useStartLogo3d({
         }
       }
     };
-  }, [embed, hostRef, idleTimeoutMs, live, minWaitMs, stillReady, visibleTick]);
+  }, [embed, hostRef, idleTimeoutMs, live, minWaitMs, stillReady, visibleTick, waveLink]);
 
   return { handleStillLoad };
 }

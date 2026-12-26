@@ -3,6 +3,7 @@
    The host holds the still pictures (first paint, and what stays where 3D cannot or should not run); this file adds a canvas in the same place.
    Frames are drawn only while something moves, the logo is on screen and the tab is in front. */
 import { Logo } from './render.js';
+import { SPEED } from './ripple.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 /* time and frames go through here */
@@ -220,6 +221,8 @@ const api = {
   setWeather(o) { Object.assign(want, o); if (logo && logo.ready) { logo.weather.set(want); wake(); request(); } },
   /* a ring starts at u across, v up of the window (0..1), as the homepage's own ripple has it; the clothes ride on it */
   emit(u, v, strength = 0.72) { if (live()) { place(); logo.ripple.emit(u, v, strength); wake(); request(); } },
+  /* how fast the page's own wave runs, in heights of the window per second across and up; without this the homepage's ring counts */
+  setWaveSpeed(across, up) { if (logo && across > 0 && up > 0) { logo.ripple.frame.kx = clamp(SPEED / across, 0.25, 6); logo.ripple.frame.ky = clamp(SPEED / up, 0.25, 6); } },
   /* a gust for a moment: swings every garment once */
   nudge(a = 1) { if (live()) { for (let q = 0; q < 5; q++) logo.world.nudge(q, 0, 0.9 * a * (0.7 + 0.3 * Math.sin(q * 2.1))); wake(); request(); } },
   get stats() { return { fps: F.fps, pixelRatio: F.pr, simMs: Math.round(F.sim * 100) / 100 }; },

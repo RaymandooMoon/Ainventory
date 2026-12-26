@@ -4,6 +4,7 @@ import {
   DEFAULT_LOGIN_THREE_VARIANT,
   type LoginThreeVariantId,
 } from './loginThreeVariants.ts';
+import type { LogoWaveLink } from './logoWaveLink.ts';
 import { useMarbleBackdropStage, type MarbleHitParams } from './useMarbleBackdropStage.ts';
 
 export interface LoginBackdropCanvasProps {
@@ -14,6 +15,7 @@ export interface LoginBackdropCanvasProps {
   motionVariant?: LoginThreeVariantId;
   variantChangeOrigin?: { x: number; y: number; seq: number } | null;
   portalSurgeOrigin?: { x: number; y: number } | null;
+  waveLink?: LogoWaveLink;
 }
 
 const getAuthRoot = (stageEl: HTMLElement): HTMLElement | null =>
@@ -56,6 +58,7 @@ const LoginBackdropCanvas = memo(function LoginBackdropCanvas({
   motionVariant = DEFAULT_LOGIN_THREE_VARIANT,
   variantChangeOrigin = null,
   portalSurgeOrigin = null,
+  waveLink,
 }: LoginBackdropCanvasProps) {
   const isEn = lang === 'en';
   const isDark = effectiveTheme === 'dark';
@@ -89,7 +92,9 @@ const LoginBackdropCanvas = memo(function LoginBackdropCanvas({
     pushPaddingPx: 3,
     maxPushRadiusMultiple: 2.2,
     wheelImpulseScale: 1.0,
-    ignorePointerDownSelector: 'button, input, a, select, label',
+    // A finger on the moving logo pushes the clothes; the marble stays where it is.
+    ignorePointerDownSelector: 'button, input, a, select, label, .l3d.is-live',
+    waveLink,
     getHitParams: getLoginHitParams,
     onPointerNormalized: syncAuthPointerVars,
     onPointerLeaveReset: resetAuthPointerVars,

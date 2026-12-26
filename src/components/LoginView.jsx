@@ -37,6 +37,7 @@ import { scheduleAfterFirstPaint, scheduleIdleTask } from '../utils/resourcePrio
 import AccountEmailConflictModal from './auth/AccountEmailConflictModal.tsx';
 import AuthFieldInput from './auth/AuthFieldInput.tsx';
 import StartLogo from './auth/StartLogo.tsx';
+import { createLogoWaveLink } from './auth/logoWaveLink.ts';
 import GoogleSignInButton from './auth/GoogleSignInButton.tsx';
 import GoogleSignInFallbackModal from './auth/GoogleSignInFallbackModal.tsx';
 import { normalizeLoginThreeVariant } from './auth/loginThreeVariants.ts';
@@ -220,6 +221,7 @@ export default function LoginView({
   const cbtInviteCodeRef = useRef(null);
   const shakeTimerRef = useRef(null);
   const brandLogoRef = useRef(null);
+  const [logoWaveLink] = useState(createLogoWaveLink);
   const authRootRef = useRef(null);
   const uiAlphaRef = useRef(0.5);
 
@@ -1346,6 +1348,7 @@ export default function LoginView({
             paused={portalPhase === 'revealing'}
             motionVariant={loginMotionVariant}
             variantChangeOrigin={variantChangeOrigin}
+            waveLink={logoWaveLink}
           />
         </Suspense>
       )}
@@ -1438,6 +1441,7 @@ export default function LoginView({
               alt={tr(lang, 'brandTitle')}
               live={!isPortalExiting && backdropReady}
               embed={isEmbedMode}
+              waveLink={logoWaveLink}
             />
           </div>
 

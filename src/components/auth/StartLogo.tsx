@@ -1,5 +1,6 @@
 import { forwardRef, memo, useRef } from 'react';
 import '../../shared/logo3d/logo3d.css';
+import type { LogoWaveLink } from './logoWaveLink.ts';
 import {
   resolveStartLogoGround,
   resolveStartLogoStillUrl,
@@ -12,6 +13,7 @@ export interface StartLogoProps {
   alt?: string;
   live?: boolean;
   embed?: boolean;
+  waveLink?: LogoWaveLink;
 }
 
 const StartLogo = memo(
@@ -22,6 +24,7 @@ const StartLogo = memo(
       alt = 'A inventory',
       live = true,
       embed = false,
+      waveLink,
     },
     ref
   ) {
@@ -36,6 +39,7 @@ const StartLogo = memo(
       live,
       embed,
       minWaitMs: 0,
+      waveLink,
     });
 
     return (
