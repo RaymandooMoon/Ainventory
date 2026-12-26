@@ -274,6 +274,7 @@ export async function executeApprovedAction({
       if (!res.ok) {
         return {
           ok: false,
+          outcomeUnknown: res.status >= 500,
           code: res.status === 403 ? 'GITHUB_TOKEN_INSUFFICIENT_SCOPE' : `GITHUB_MERGE_HTTP_${res.status}`,
           error: clean(json?.message || `GitHub PR 머지 실패 (HTTP ${res.status})`, 180),
           manualUrl: `https://github.com/${repo}/pull/${pullNumber}`,
@@ -282,6 +283,7 @@ export async function executeApprovedAction({
       if (json?.merged !== true) {
         return {
           ok: false,
+          outcomeUnknown: true,
           code: 'GITHUB_MERGE_NOT_CONFIRMED',
           error: 'GitHub가 머지를 마쳤다고 답하지 않았습니다. PR 페이지에서 결과를 확인해 주세요.',
           errorEn: 'GitHub did not confirm the merge. Please check the result on the PR page.',
@@ -298,6 +300,7 @@ export async function executeApprovedAction({
     } catch (err) {
       return {
         ok: false,
+        outcomeUnknown: true,
         code: 'GITHUB_MERGE_NETWORK_ERROR',
         error: clean(err?.message || 'GitHub API 요청 시간 초과', 160),
         manualUrl: `https://github.com/${repo}/pull/${pullNumber}`,
@@ -348,6 +351,7 @@ export async function executeApprovedAction({
         const json = await res.json().catch(() => ({}));
         return {
           ok: false,
+          outcomeUnknown: res.status >= 500,
           code: res.status === 403 ? 'GITHUB_TOKEN_INSUFFICIENT_SCOPE' : `GITHUB_DISPATCH_HTTP_${res.status}`,
           error: clean(json?.message || `Actions 배포 트리거 실패 (HTTP ${res.status})`, 180),
           manualUrl: `https://github.com/${repo}/actions`,
@@ -362,6 +366,7 @@ export async function executeApprovedAction({
     } catch (err) {
       return {
         ok: false,
+        outcomeUnknown: true,
         code: 'GITHUB_DISPATCH_NETWORK_ERROR',
         error: clean(err?.message || 'GitHub Actions 요청 시간 초과', 160),
         manualUrl: `https://github.com/${repo}/actions`,

@@ -192,3 +192,79 @@ test('[UPM-OPS-06] a save that keeps losing its turn never overwrites a decision
   assert.equal(decided, true);
   assert.equal((await office()('state')).json.approvals[0].status, 'rejected');
 });
+
+test('[UPM-OPS-06] a PR that goes back to an earlier commit is asked about again', async (t) => {
+  const head = { sha: sha('a') };
+  const fetchImpl = async () => Response.json([{ number: 7, title: 'Fix', head: { ref: 'fix', sha: head.sha }, base: { ref: 'main' } }]);
+  const { office } = await setup(t, { fetchImpl });
+  const call = office();
+  for (const letter of ['a', 'b', 'a']) {
+    head.sha = sha(letter);
+    assert.equal((await call('sync-live-approvals', { includeCbt: false })).json.addedCount, 1, letter);
+  }
+  const waiting = (await office()('state')).json.approvals.filter((x: Json) => x.status === 'pending');
+  assert.deepEqual(waiting.map((x: Json) => x.meta.headSha), [sha('a')]);
+});
+
+test('[UPM-OPS-06] a merge whose result was not saved is not run again', async (t) => {
+  let merges = 0;
+  const fetchImpl = async (url: string) => {
+    if (String(url).includes('/merge')) { merges += 1; return Response.json({ merged: true, sha: sha('d') }); }
+    return Response.json([{ number: 7, title: 'Fix', head: { ref: 'fix', sha: sha('a') }, base: { ref: 'main' } }]);
+  };
+  const { db, office } = await setup(t, { fetchImpl });
+  const { id } = (await office()('sync-live-approvals', { includeCbt: false })).json.added[0];
+  await db.exec("CREATE TRIGGER fail BEFORE UPDATE ON office_platform_tenants BEGIN SELECT RAISE(ABORT, 'write failed'); END;");
+  const run = (call: ReturnType<typeof office>) => call(`approvals/${id}/execute`, { confirm: true, actionType: 'github_merge' });
+  const first = await run(office());
+  assert.equal(first.json.saved, false);
+  assert.match(first.json.execution.summary, /저장하지 못해/);
+  await db.exec('DROP TRIGGER fail');
+  assert.equal((await run(office())).status, 409);
+  await db.exec("UPDATE office_platform_approval_claims SET claimed_at = '2000-01-01T00:00:00.000Z'");
+  assert.equal((await run(office())).json.code, 'EXECUTION_OUTCOME_UNKNOWN');
+  assert.equal(merges, 1);
+});
+
+test('[UPM-OPS-06] a run that got no clear answer is not started a second time', async (t) => {
+  let calls = 0;
+  let answer = () => Promise.reject(new Error('timeout'));
+  const fetchImpl = async () => { calls += 1; return answer() as Promise<Response>; };
+  const { office } = await setup(t, { fetchImpl });
+  const call = office();
+  const request = async () =>
+    (await call('events', { action: 'APPROVAL_REQUEST', agentId: 'exec-cto', title: 'Deploy', actionType: 'github_workflow', meta: { workflowFile: 'deploy.yml' } })).json.approval.id;
+  const run = (id: string) => call(`approvals/${id}/execute`, { confirm: true, actionType: 'github_workflow' });
+  const id = await request();
+  assert.equal((await run(id)).json.code, 'GITHUB_DISPATCH_NETWORK_ERROR');
+  assert.equal((await run(id)).status, 409);
+  assert.equal(calls, 1);
+  // A clear refusal ran nothing, so the owner may try again.
+  answer = async () => Response.json({ message: 'no such workflow' }, { status: 404 }) as never;
+  const refused = await request();
+  assert.equal((await run(refused)).status, 422);
+  assert.equal((await run(refused)).status, 422);
+  assert.equal(calls, 3);
+});
+
+test('[UPM-OPS-06] two servers give the same request the same id, so it is decided once', async (t) => {
+  const fetchImpl = async () => Response.json([{ number: 7, title: 'Fix', head: { ref: 'fix', sha: sha('a') }, base: { ref: 'main' } }]);
+  const { office } = await setup(t, { fetchImpl });
+  const [a, b] = [office(), office()];
+  const synced = await Promise.all([a, b].map((call) => call('sync-live-approvals', { includeCbt: false })));
+  const ids = new Set(synced.flatMap((r) => r.json.added.map((x: Json) => x.id)));
+  assert.equal(ids.size, 1);
+  const [id] = ids;
+  const decided = await Promise.all([a, b].map((call) => call('commands', { kind: 'reject', approvalId: id })));
+  assert.equal(decided.filter((r) => r.status === 200).length, 1);
+});
+
+test('[UPM-OPS-06] an event that was not saved is not accepted', async (t) => {
+  const { db, office } = await setup(t);
+  const call = office();
+  await ask(call);
+  await db.exec("CREATE TRIGGER fail BEFORE UPDATE ON office_platform_tenants BEGIN SELECT RAISE(ABORT, 'write failed'); END;");
+  assert.equal((await call('events', { action: 'APPROVAL_REQUEST', agentId: 'exec-cto', title: 'Lost' })).status, 503);
+  const { approvals } = (await call('state')).json;
+  assert.equal(approvals.some((x: Json) => x.title === 'Lost'), false);
+});

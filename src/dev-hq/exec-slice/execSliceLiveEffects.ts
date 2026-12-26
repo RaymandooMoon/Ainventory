@@ -247,7 +247,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         ) {
           return;
         }
-        setChairmanAuthenticated(false);
+        // No answer is not a sign-out: keep the last known state.
         applyStaleState(lastCheckedIso);
       }
     };

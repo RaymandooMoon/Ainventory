@@ -679,7 +679,8 @@ export function createOfficePlatformRouter(options = {}) {
   const devBoard = createDevBoardService({ env, fetchImpl });
   // Shared secrets → same ticket key on every instance; a random key only when no secret exists (single instance).
   const streamTickets = createOfficeStreamTickets(
-    deriveOfficeStreamTicketKey([env.OFFICE_PLATFORM_STREAM_TICKET_SECRET, hmacSecret, apiKey, readToken]) || crypto.randomBytes(32)
+    deriveOfficeStreamTicketKey([env.OFFICE_PLATFORM_STREAM_TICKET_SECRET, env.OAUTH_STATE_SECRET, hmacSecret, apiKey, readToken]) ||
+      crypto.randomBytes(32)
   );
   const officeRealtime =
     options.officeRealtime || createOfficeRealtimeBridge({ env, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) });
@@ -779,9 +780,32 @@ export function createOfficePlatformRouter(options = {}) {
     return old && approval.meta?.repo ? `gh-pr:${approval.meta.repo}#${old[1]}` : approval?.externalKey || null;
   }
 
+  /**
+   * The same request gets the same id on every instance, so only one of two decisions made at once can win its claim.
+   * An id that was already used for an earlier round (closed, or settled and no longer listed) is passed over.
+   */
+  async function requestIdFor(tenantId, candidate, priors) {
+    if (!candidate.externalKey) return `apr_${crypto.randomUUID().slice(0, 10)}`;
+    const used = new Set(priors.map((a) => a.id));
+    for (let round = 0; round < 20; round += 1) {
+      const text = JSON.stringify([tenantId, candidate.externalKey, candidate.meta?.headSha || '', round]);
+      const id = `apr_${crypto.createHash('sha256').update(text).digest('hex').slice(0, 16)}`;
+      if (used.has(id)) continue;
+      if (!db || typeof db.prepare !== 'function') return id;
+      const settled = await db.prepare("SELECT status FROM office_platform_approval_claims WHERE approval_id = ? AND status = 'executed'").get(id);
+      if (!settled) return id;
+    }
+    return `apr_${crypto.randomUUID().slice(0, 10)}`;
+  }
+
   /** Two instances can ask for the same PR commit at once: a settled request wins, then the oldest one. */
   function dropRepeatedRequests(approvals) {
-    const keyOf = (a) => (a.externalKey && a.meta?.headSha ? `${requestKeyOf(a)}@${a.meta.headSha}` : null);
+    // A request closed by a sync says nothing about its commit: the PR may come back to it.
+    // A tester's report has no commit: it is asked about once.
+    const keyOf = (a) => {
+      if (!a.externalKey || a.closedBySync || !(a.meta?.headSha || a.actionType === 'cbt_approve')) return null;
+      return `${requestKeyOf(a)}@${a.meta?.headSha || ''}`;
+    };
     const kept = new Map();
     const isBetter = (a, b) => {
       if ((a.status === 'pending') !== (b.status === 'pending')) return b.status === 'pending';
@@ -982,6 +1006,7 @@ export function createOfficePlatformRouter(options = {}) {
           if (decision) throw new Error('APPROVAL_STATE_CONFLICT');
           // Writing anyway would put this copy over a decision saved by another instance. The next save merges it.
           console.warn(`[office-platform] ${tenantId}: state not saved after repeated conflicts`);
+          return false;
         }
 
         if (changedCommand) {
@@ -1019,7 +1044,7 @@ export function createOfficePlatformRouter(options = {}) {
             if (decision && Number(inserted?.changes) !== 1) throw new Error('APPROVAL_COMMAND_NOT_SAVED');
           }
         }
-        return persisted || Boolean(changedCommand);
+        return true;
       } catch (err) {
         if (decision) throw err;
         console.warn(`[office-platform] ${tenantId}: save failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -1212,10 +1237,14 @@ export function createOfficePlatformRouter(options = {}) {
     return false;
   }
 
+  // Never made from the read token itself: everybody with our own office's link knows that one.
+  const tenantLinkKey =
+    deriveOfficeStreamTicketKey([env.OAUTH_STATE_SECRET, hmacSecret, apiKey].map((v) => v && `tenant-link:${v}`)) || crypto.randomBytes(32);
+
   /** A view-only link opens one office. Our own office keeps the links that are already shared. */
   function readTokenFor(tenantId) {
     if (!readToken || tenantId === 'invtry-hq') return readToken;
-    return crypto.createHmac('sha256', readToken).update(`office-read-token.tenant.${tenantId}`).digest('hex');
+    return crypto.createHmac('sha256', tenantLinkKey).update(`office-read-token.tenant.${tenantId}`).digest('hex');
   }
 
   async function authorizeRead(req, res, tenantId) {
@@ -1440,7 +1469,6 @@ export function createOfficePlatformRouter(options = {}) {
       };
       store.approvals.unshift(approval);
       if (store.approvals.length > 40) store.approvals.length = 40;
-      broadcastSse(store, 'approval_update', approval);
     }
 
     if (integrationPatch) {
@@ -1455,8 +1483,13 @@ export function createOfficePlatformRouter(options = {}) {
     }
 
     appendAudit(store, `${sourceApp}:${agentId}`, action, title, true);
+    if (!(await persistTenant(tenantId, store))) {
+      store.events = store.events.filter((e) => e !== ev);
+      store.approvals = store.approvals.filter((a) => a !== approval);
+      return { error: 'EVENT_NOT_SAVED', status: 503 };
+    }
+    if (approval) broadcastSse(store, 'approval_update', approval);
     broadcastSse(store, 'office_event', ev);
-    await persistTenant(tenantId, store);
     return { ev, approval };
   }
 
@@ -1634,7 +1667,8 @@ export function createOfficePlatformRouter(options = {}) {
     const next = buildCommandAckFromJob(job, phase, { agentName, hostLabel });
     const progress = { status: next.status, ackResult: sanitizeText(next.ackResult, 220), ackedAtIso: new Date().toISOString() };
     const saved = await saveCommandProgress({ ...cmd, ...progress });
-    if (saved === 'failed' || saved === 'finished') return null;
+    if (saved === 'failed') throw new Error('COMMAND_PROGRESS_NOT_SAVED');
+    if (saved === 'finished') return null;
     Object.assign(cmd, progress);
     const pendingCount = store.commands.filter((c) => c.status === 'pending').length;
     updateIntegration(store, {
@@ -1870,13 +1904,13 @@ export function createOfficePlatformRouter(options = {}) {
     store.subscribers.add(res);
     // A page can stay open for days. When its sign-in or key no longer opens private rooms, the stream ends
     // and the page opens a new one with what it may read now. A key sent for a ticket is not on this request,
-    // so such a stream ends after an hour and asks again.
+    // so such a stream ends after ten minutes and asks again.
     const signedIn = seesPrivate && (await canSeePrivateItems(req, tenantId));
     const openedAt = Date.now();
     const recheck = !seesPrivate ? null : setInterval(async () => {
       const keep = signedIn
         ? await canSeePrivateItems(req, tenantId).catch(() => true)
-        : Date.now() - openedAt < 60 * 60 * 1000;
+        : Date.now() - openedAt < 10 * 60 * 1000;
       if (keep) return;
       clearInterval(recheck);
       privateStreams.delete(res);
@@ -1922,7 +1956,7 @@ export function createOfficePlatformRouter(options = {}) {
     if (!(await authorizeWrite(req, res, tenantId))) return;
     const result = await ingestOfficeEvent(tenantId, req.body || {});
     if (result.error) {
-      res.status(400).json({ ok: false, error: result.error });
+      res.status(result.status || 400).json({ ok: false, error: result.error });
       return;
     }
     res.status(202).json({ ok: true, event: result.ev, approval: result.approval });
@@ -2359,9 +2393,7 @@ export function createOfficePlatformRouter(options = {}) {
       });
     } catch (err) {
       item.executionStatus = 'failed';
-      execResult = { ok: false, code: 'EXECUTION_UNEXPECTED_ERROR', error: String(err?.message || 'Execution failed') };
-    } finally {
-      await finalizeApprovalExecutionClaim(approvalId, Boolean(execResult?.ok), execOwner).catch(() => {});
+      execResult = { ok: false, outcomeUnknown: true, code: 'EXECUTION_UNEXPECTED_ERROR', error: String(err?.message || 'Execution failed') };
     }
 
     const nowIso = new Date().toISOString();
@@ -2393,6 +2425,9 @@ export function createOfficePlatformRouter(options = {}) {
       broadcastSse(store, 'office_event', ev);
       appendAudit(store, 'human-owner', `EXECUTE_${actionType.toUpperCase()}_OK`, item.decisionNote, isPrivate);
       const saved = await persistTenant(tenantId, store);
+      // Settled only once the result is saved. Otherwise the claim stays: it is never run twice, and a rejection can close it.
+      if (saved) await finalizeApprovalExecutionClaim(approvalId, true, execOwner).catch(() => {});
+      else inFlightApprovalClaims.delete(approvalId);
       res.json({
         ok: true,
         saved,
@@ -2404,6 +2439,9 @@ export function createOfficePlatformRouter(options = {}) {
       return;
     }
 
+    // No clear refusal: it may have run. The claim stays, so it is not run again, and a rejection can close it later.
+    if (execResult.outcomeUnknown) inFlightApprovalClaims.delete(approvalId);
+    else await finalizeApprovalExecutionClaim(approvalId, false, execOwner).catch(() => {});
     item.executionStatus = 'failed';
     appendAudit(
       store,
@@ -2457,12 +2495,12 @@ export function createOfficePlatformRouter(options = {}) {
       if (priors.length > 0) {
         // A PR approval holds for one commit: when the head moved (or was never recorded), close it and ask again.
         const headSha = c.meta?.headSha;
-        if (!headSha || priors.some((a) => a.executionStatus === 'executed' || a.meta?.headSha === headSha)) continue;
+        if (!headSha || priors.some((a) => a.executionStatus === 'executed' || (a.meta?.headSha === headSha && !a.closedBySync))) continue;
         if (priors.every((a) => !a.meta?.headSha && a.status === 'rejected')) continue;
       }
       const nowIso = new Date().toISOString();
       const item = {
-        id: `apr_${crypto.randomUUID().slice(0, 10)}`,
+        id: await requestIdFor(tenantId, c, priors),
         tenantId,
         agentId: c.agentId || 'exec-aro',
         sourceApp: c.sourceApp || 'github',
@@ -2487,9 +2525,10 @@ export function createOfficePlatformRouter(options = {}) {
       for (const prior of priors) {
         if (prior.status !== 'pending') continue;
         // The claim keeps a decision or merge already under way on the old approval untouched.
-        const owner = await acquireApprovalExecutionClaim(tenantId, prior.id, 'deciding');
+        const owner = await acquireApprovalExecutionClaim(tenantId, prior.id, 'deciding').catch(() => null);
         if (!owner) continue;
         prior.status = 'rejected';
+        prior.closedBySync = true;
         prior.decidedAtIso = nowIso;
         prior.decisionNote =
           '검토한 커밋이 PR의 지금 커밋과 같은지 확인되지 않아 닫았습니다. 새 결재에서 다시 검토해 주세요. / Closed: the reviewed commit is not confirmed as the current PR head. Please review the new approval.';
@@ -2743,6 +2782,7 @@ export function createOfficePlatformRouter(options = {}) {
     const ghEvent = String(req.headers['x-github-event'] || req.body?.event || 'push');
     const normalized = mapGithubWebhookToOfficeEvent(ghEvent, req.body || {});
     const result = await ingestOfficeEvent(tenantId, normalized.event, normalized.integration);
+    if (result.status) return res.status(result.status).json({ ok: false, error: result.error });
     res.status(202).json({ ok: true, adapter: 'github', event: result.ev, approval: result.approval });
   });
 
@@ -2757,6 +2797,7 @@ export function createOfficePlatformRouter(options = {}) {
 
     const normalized = mapCloudflareWebhookToOfficeEvent(req.body || {});
     const result = await ingestOfficeEvent(tenantId, normalized.event, normalized.integration);
+    if (result.status) return res.status(result.status).json({ ok: false, error: result.error });
     res.status(202).json({ ok: true, adapter: 'cloudflare', event: result.ev, approval: result.approval });
   });
 
@@ -2771,6 +2812,7 @@ export function createOfficePlatformRouter(options = {}) {
 
     const normalized = mapGcpWebhookToOfficeEvent(req.body || {});
     const result = await ingestOfficeEvent(tenantId, normalized.event, normalized.integration);
+    if (result.status) return res.status(result.status).json({ ok: false, error: result.error });
     res.status(202).json({ ok: true, adapter: 'gcp', event: result.ev, approval: result.approval });
   });
 
@@ -2789,6 +2831,7 @@ export function createOfficePlatformRouter(options = {}) {
       return res.status(202).json({ ok: true, adapter: normalized.integration.id, event: null, approval: null });
     }
     const result = await ingestOfficeEvent(tenantId, normalized.event, normalized.integration);
+    if (result.status) return res.status(result.status).json({ ok: false, error: result.error });
     res.status(202).json({
       ok: true,
       adapter: normalized.integration.id,
@@ -2928,7 +2971,7 @@ export function createOfficePlatformRouter(options = {}) {
     );
 
     if (result.error) {
-      res.status(400).json({ ok: false, error: result.error });
+      res.status(result.status || 400).json({ ok: false, error: result.error });
       return;
     }
 
@@ -3609,7 +3652,15 @@ export function createOfficePlatformRouter(options = {}) {
     });
 
     appendAudit(store, `ain-talk:${targetAgentId}`, 'AIN_TALK_REPLY', `[${aiReply.modelId}] ${roomId} · ${directive.moveAction}`, isPrivate);
-    await persistTenant(tenantId, store, queuedCmd);
+    if (!(await persistTenant(tenantId, store, queuedCmd))) {
+      store.ainTalkMessages = store.ainTalkMessages.filter((m) => m !== chairmanMessage && m !== execReplyMessage);
+      return {
+        ok: false,
+        status: 503,
+        code: 'MESSAGE_NOT_SAVED',
+        error: '메시지를 저장하지 못했어요. 잠시 뒤 다시 보내 주세요.',
+      };
+    }
 
     return {
       ok: true,
@@ -4042,11 +4093,14 @@ export function createOfficePlatformRouter(options = {}) {
     const nowMs = Date.now();
     let postedMessage = null;
     let approval = null;
+    let approvalWasWaiting = false;
 
     const alreadyPosted = (store.ainTalkMessages || []).some(
       (m) => m.workerJobId === job.id && m.workerPhase === 'completed'
     );
-    if (!completion.idempotent && !alreadyPosted && rawResult.replyKo) {
+    // A repeated report writes again what the first one could not save.
+    const isNew = !completion.idempotent || (Boolean(rawResult.replyKo) && !alreadyPosted);
+    if (isNew && !alreadyPosted && rawResult.replyKo) {
       postedMessage = appendAinTalkMessage(store, {
         roomId: job.roomId,
         senderId: replyAgentId,
@@ -4065,7 +4119,7 @@ export function createOfficePlatformRouter(options = {}) {
     }
 
     // If sensitive files blocked auto-merge, worker requests a Chairman 1-click approval card (SoD: worker cannot execute it)
-    if (!completion.idempotent && rawResult.approvalRequest && typeof rawResult.approvalRequest === 'object') {
+    if (isNew && rawResult.approvalRequest && typeof rawResult.approvalRequest === 'object') {
       const reqApr = rawResult.approvalRequest;
       const prUrl =
         typeof reqApr.externalUrl === 'string' && /^https?:\/\//i.test(reqApr.externalUrl.trim())
@@ -4103,12 +4157,21 @@ export function createOfficePlatformRouter(options = {}) {
         decisionNote: null,
         isPrivate,
       };
-      store.approvals.unshift(approval);
-      if (store.approvals.length > 40) store.approvals.length = 40;
-      broadcastSse(store, 'approval_update', approval);
+      // A sync may already have asked about this commit: one waiting card is enough.
+      const waiting = store.approvals.find(
+        (a) => a.status === 'pending' && headSha && a.meta?.headSha === headSha && requestKeyOf(a) === approval.externalKey
+      );
+      if (waiting) {
+        approval = waiting;
+        approvalWasWaiting = true;
+      } else {
+        store.approvals.unshift(approval);
+        if (store.approvals.length > 40) store.approvals.length = 40;
+        broadcastSse(store, 'approval_update', approval);
+      }
     }
 
-    if (!completion.idempotent) {
+    if (isNew) {
       const doneModelId = sanitizeText(String(rawResult.engineUsed || job.assignedEngine || ''), 48) || null;
       const safeDoneTitle = isPrivate
         ? `비공개 VM 세션 ${status === 'failed' ? '중단' : '완료'} (${job.id})`
@@ -4154,8 +4217,19 @@ export function createOfficePlatformRouter(options = {}) {
         `${job.id} · ${sanitizeText(String(rawResult.engineUsed || job.assignedEngine), 48)}`,
         isPrivate
       );
-      await persistTenant(tenantId, store);
-      await syncCommandFromWorkerJob(tenantId, job, status).catch(() => null);
+      if (!(await persistTenant(tenantId, store))) {
+        store.ainTalkMessages = store.ainTalkMessages.filter((m) => m !== postedMessage);
+        store.approvals = store.approvals.filter((a) => a !== approval || approvalWasWaiting);
+        res.status(503).json({ ok: false, code: 'WORKER_RESULT_NOT_SAVED', error: '작업 결과를 저장하지 못했어요. 다시 보내 주세요.' });
+        return;
+      }
+    }
+    // Also on a repeated report: the first one may have finished the job but not the command.
+    try {
+      await syncCommandFromWorkerJob(tenantId, job, status);
+    } catch {
+      res.status(503).json({ ok: false, code: 'COMMAND_PROGRESS_NOT_SAVED', error: '작업 결과를 지시에 저장하지 못했어요. 다시 보내 주세요.' });
+      return;
     }
 
     res.json({

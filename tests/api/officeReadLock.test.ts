@@ -75,6 +75,8 @@ test('[UPM-OPS-06] a view-only link opens the office it was made for and no othe
   };
   try {
     const [first, second] = [await linkToken('first-co'), await linkToken('second-co')];
+    const guessed = crypto.createHmac('sha256', derived).update('office-read-token.tenant.first-co').digest('hex');
+    assert.equal(await read('first-co', guessed), 401, 'our own link does not tell the others');
     assert.deepEqual([await read('first-co', first), await read('second-co', second)], [200, 200]);
     assert.deepEqual([await read('second-co', first), await read('invtry-hq', first), await read('first-co', derived)], [401, 401, 401]);
   } finally {
