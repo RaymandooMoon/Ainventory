@@ -713,6 +713,11 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
     const user = await registerUser('phase3-checkout@example.com', 'Paid Checkout User', false);
     const garmentId = await seedGarment(user, { name: 'Hermes Birkin 30', brand: 'Hermes', category: 'bag', price: 18000000 });
 
+    const liveAngles = await Promise.all(
+      ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+        mintFreshLiveProof(user, garmentId, k, 'authenticity_check', 'paidlive')
+      )
+    );
     // 1. Create single-order checkout via HTTP API
     const checkoutRes = await fetch(`${baseUrl}/api/authenticity/checkout`, {
       method: 'POST',
@@ -721,6 +726,8 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
         garmentId,
         partnerId: 'legitgrails',
         turnaroundTier: 'express',
+        capturedAngles: liveAngles,
+        amountKrw: 29000,
       }),
     });
     assert.equal(checkoutRes.status, 201);
@@ -737,11 +744,6 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
     process.env.LEGITGRAILS_API_KEY = ['test', 'live', 'lg', 'key', 'checkout'].join('-');
     let createdSubmissionId = 0;
     try {
-      const liveAngles = await Promise.all(
-        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
-          mintFreshLiveProof(user, garmentId, k, 'authenticity_check', 'paidlive')
-        )
-      );
       const liveOutcome = await authServiceMod.createAuthenticitySubmission(db, {
         user: { id: user.id, role: 'member', subscriptionTier: 'free' },
         authorizedClosets: [user.defaultCloset],
@@ -818,7 +820,15 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
         'authenticity_check',
         'extra'
       );
+      const resumedAt = Date.now();
+      const deadline = resumedAt + 48 * 3600000;
+      await db.prepare('UPDATE authenticity_submissions SET wait_started_at = ? WHERE id = ?')
+        .run(new Date(resumedAt - 72 * 3600000).toISOString(), createdSubmissionId);
+      const onReviewList = async (at: number) => (await authServiceMod.listAuthenticityReview(db, at))
+        .some(item => item.number === liveOutcome.submission.submissionUid);
+      assert.equal(await onReviewList(resumedAt), false);
       const extraOutcome = await authServiceMod.submitAdditionalAuthenticityPhotos(db, {
+        nowMs: resumedAt,
         user: { id: user.id },
         submissionId: createdSubmissionId,
         capturedAngles: [freshExtra],
@@ -827,6 +837,8 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       assert.equal(extraOutcome.ok, true);
       assert.equal(extraOutcome.submission.status, 'in_review');
       assert.equal(extraOutcome.submission.capturedAngles.length, 5);
+      assert.equal(await onReviewList(deadline - 1), false);
+      assert.equal(await onReviewList(deadline), true);
 
       // 6. Status sync polling completes `legit` -> normalized `authentic` with certificate
       const syncFinal = await authServiceMod.syncAuthenticitySubmissionStatus(db, {
@@ -844,7 +856,14 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
 
       // 7. Partner dispatch failure after paid verification marks payment order `refund_pending`
       const garmentFail = await seedGarment(user, { name: 'Bottega Cassette Bag', brand: 'Bottega Veneta', category: 'bag' });
+      const failAngles = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user, garmentFail, k, 'authenticity_check', 'faildisp')
+        )
+      );
       const failCheckout = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        amountKrw: 19000,
+        capturedAngles: failAngles,
         user: { id: user.id },
         authorizedClosets: [user.defaultCloset],
         garmentId: garmentFail,
@@ -854,11 +873,6 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       assert.equal(failCheckout.ok, true);
       assert.ok(failCheckout.checkout?.orderId);
       const failOrderId = failCheckout.checkout.orderId;
-      const failAngles = await Promise.all(
-        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
-          mintFreshLiveProof(user, garmentFail, k, 'authenticity_check', 'faildisp')
-        )
-      );
       const failOutcome = await authServiceMod.createAuthenticitySubmission(db, {
         user: { id: user.id, role: 'member', subscriptionTier: 'free' },
         authorizedClosets: [user.defaultCloset],
@@ -903,7 +917,14 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
     try {
       // 1. Proof failure during withGarmentWrite leaves order 'paid' (unattached); retry reuses it without a second confirm.
       const gReuse = await seedGarment(user, { name: 'Prada Galleria Bag', brand: 'Prada', category: 'bag' });
+      const reuseAngles = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user, gReuse, k, 'authenticity_check', 'reuse-valid')
+        )
+      );
       const coReuse = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        amountKrw: 19000,
+        capturedAngles: reuseAngles,
         user: { id: user.id },
         authorizedClosets: [user.defaultCloset],
         garmentId: gReuse,
@@ -912,11 +933,6 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       });
       assert.equal(coReuse.ok, true);
       const reuseOrderId = coReuse.checkout!.orderId;
-      const reuseAngles = await Promise.all(
-        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
-          mintFreshLiveProof(user, gReuse, k, 'authenticity_check', 'reuse-valid')
-        )
-      );
       const burnedAngle = await mintFreshLiveProof(user, gReuse, 'hardware_clasp', 'authenticity_check', 'reuse-burned');
       const burnedClaims = JSON.parse(
         Buffer.from(burnedAngle.possessionProofToken.split('.')[1], 'base64url').toString('utf8')
@@ -989,7 +1005,14 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
 
       // 2. Concurrent submissions sharing one pending order only confirm once.
       const gRace = await seedGarment(user, { name: 'Celine Triomphe Bag', brand: 'Celine', category: 'bag' });
+      const raceAnglesA = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user, gRace, k, 'authenticity_check', 'payraceA')
+        )
+      );
       const coRace = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        amountKrw: 19000,
+        capturedAngles: raceAnglesA,
         user: { id: user.id },
         authorizedClosets: [user.defaultCloset],
         garmentId: gRace,
@@ -998,11 +1021,6 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       });
       assert.equal(coRace.ok, true);
       const raceOrderId = coRace.checkout!.orderId;
-      const raceAnglesA = await Promise.all(
-        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
-          mintFreshLiveProof(user, gRace, k, 'authenticity_check', 'payraceA')
-        )
-      );
       const raceAnglesB = await Promise.all(
         ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
           mintFreshLiveProof(user, gRace, k, 'authenticity_check', 'payraceB')
@@ -1071,7 +1089,14 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
 
       // 3. Active check appearing between confirmation and withGarmentWrite leaves order 'paid' (unattached).
       const gActive = await seedGarment(user, { name: 'Loewe Puzzle Bag', brand: 'Loewe', category: 'bag' });
+      const activeAngles = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user, gActive, k, 'authenticity_check', 'active-race')
+        )
+      );
       const coActive = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        amountKrw: 19000,
+        capturedAngles: activeAngles,
         user: { id: user.id },
         authorizedClosets: [user.defaultCloset],
         garmentId: gActive,
@@ -1080,11 +1105,6 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       });
       assert.equal(coActive.ok, true);
       const activeOrderId = coActive.checkout!.orderId;
-      const activeAngles = await Promise.all(
-        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
-          mintFreshLiveProof(user, gActive, k, 'authenticity_check', 'active-race')
-        )
-      );
       const activeRes = await authServiceMod.createAuthenticitySubmission(db, {
         user: { id: user.id, role: 'member', subscriptionTier: 'free' },
         authorizedClosets: [user.defaultCloset],
@@ -1117,7 +1137,14 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
 
       // 4. Garment becoming authentic between confirmation and withGarmentWrite moves order to 'refund_pending' with event row.
       const gAuth = await seedGarment(user, { name: 'Dior Lady Bag', brand: 'Dior', category: 'bag' });
+      const authAngles = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user, gAuth, k, 'authenticity_check', 'already-auth-race')
+        )
+      );
       const coAuth = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        amountKrw: 19000,
+        capturedAngles: authAngles,
         user: { id: user.id },
         authorizedClosets: [user.defaultCloset],
         garmentId: gAuth,
@@ -1126,11 +1153,6 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       });
       assert.equal(coAuth.ok, true);
       const authOrderId = coAuth.checkout!.orderId;
-      const authAngles = await Promise.all(
-        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
-          mintFreshLiveProof(user, gAuth, k, 'authenticity_check', 'already-auth-race')
-        )
-      );
       const authRaceRes = await authServiceMod.createAuthenticitySubmission(db, {
         user: { id: user.id, role: 'member', subscriptionTier: 'free' },
         authorizedClosets: [user.defaultCloset],
@@ -1192,7 +1214,14 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
         { verdict: 'cancelled', expectedSubStatus: 'cancelled', tag: 'whcan' },
       ]) {
         const gId = await seedGarment(user, { name: `Paid Verdict ${verdictCase.tag}`, brand: 'Gucci', category: 'bag' });
+        const angles = await Promise.all(
+          ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+            mintFreshLiveProof(user, gId, k, 'authenticity_check', verdictCase.tag)
+          )
+        );
         const co = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+          amountKrw: 19000,
+          capturedAngles: angles,
           user: { id: user.id },
           authorizedClosets: [user.defaultCloset],
           garmentId: gId,
@@ -1201,11 +1230,6 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
         });
         assert.equal(co.ok, true);
         const orderId = co.checkout!.orderId;
-        const angles = await Promise.all(
-          ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
-            mintFreshLiveProof(user, gId, k, 'authenticity_check', verdictCase.tag)
-          )
-        );
         const partnerOrderId = `lg_${verdictCase.tag}_order`;
         const created = await authServiceMod.createAuthenticitySubmission(db, {
           user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
@@ -1268,7 +1292,14 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
 
       // 2. HTTP 503 keeps waiting state, paid order, and garment pending; late webhook matches external_reference_id.
       const g503 = await seedGarment(user, { name: 'Balenciaga City Bag', brand: 'Balenciaga', category: 'bag' });
+      const angles503 = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user, g503, k, 'authenticity_check', 'disp503')
+        )
+      );
       const co503 = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        amountKrw: 19000,
+        capturedAngles: angles503,
         user: { id: user.id },
         authorizedClosets: [user.defaultCloset],
         garmentId: g503,
@@ -1277,11 +1308,6 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       });
       assert.equal(co503.ok, true);
       const order503 = co503.checkout!.orderId;
-      const angles503 = await Promise.all(
-        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
-          mintFreshLiveProof(user, g503, k, 'authenticity_check', 'disp503')
-        )
-      );
       let sentRef503 = '';
       const res503 = await authServiceMod.createAuthenticitySubmission(db, {
         user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
@@ -1386,7 +1412,14 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
 
       // 4. Timeout on paid live order keeps waiting state and paid order; late 'refunded' webhook moves order to refund_pending.
       const gTo = await seedGarment(user, { name: 'YSL Loulou Bag', brand: 'Saint Laurent', category: 'bag' });
+      const anglesTo = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user, gTo, k, 'authenticity_check', 'dispto')
+        )
+      );
       const coTo = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        amountKrw: 19000,
+        capturedAngles: anglesTo,
         user: { id: user.id },
         authorizedClosets: [user.defaultCloset],
         garmentId: gTo,
@@ -1395,11 +1428,6 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       });
       assert.equal(coTo.ok, true);
       const orderTo = coTo.checkout!.orderId;
-      const anglesTo = await Promise.all(
-        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
-          mintFreshLiveProof(user, gTo, k, 'authenticity_check', 'dispto')
-        )
-      );
       let sentRefTo = '';
       const resTo = await authServiceMod.createAuthenticitySubmission(db, {
         user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
@@ -1551,7 +1579,14 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       // (1b) Confirm unclear -> keeps 'confirming' with payment_key & claim token -> retries use read-only lookup only.
       const user = await registerUser('phase3-review@example.com', 'Review Tester', true);
       const gLookup = await seedGarment(user, { name: 'Kelly 28', brand: 'Hermes', category: 'bag' });
+      const lookupAngles = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user, gLookup, k, 'authenticity_check', 'f1-lookup')
+        )
+      );
       const coLookup = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        amountKrw: 19000,
+        capturedAngles: lookupAngles,
         user: { id: user.id },
         authorizedClosets: [user.defaultCloset],
         garmentId: gLookup,
@@ -1563,11 +1598,6 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       assert.match(lookupOrderId, /^authpay_[0-9a-f]{32}$/);
       assert.equal(lookupOrderId.includes(`_${user.id}_`), false);
 
-      const lookupAngles = await Promise.all(
-        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
-          mintFreshLiveProof(user, gLookup, k, 'authenticity_check', 'f1-lookup')
-        )
-      );
       let confirmCalls = 0;
       let lookupCalls = 0;
       const firstUnclear = await authServiceMod.createAuthenticitySubmission(db, {
@@ -1653,7 +1683,14 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
 
       // (1c) Lookup reporting cancelled transitions 'confirming' -> 'cancelled' without re-confirming.
       const gCancelLk = await seedGarment(user, { name: 'Constance 24', brand: 'Hermes', category: 'bag' });
+      const cancelLkAngles = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user, gCancelLk, k, 'authenticity_check', 'f1-cancel')
+        )
+      );
       const coCancelLk = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        amountKrw: 19000,
+        capturedAngles: cancelLkAngles,
         user: { id: user.id },
         authorizedClosets: [user.defaultCloset],
         garmentId: gCancelLk,
@@ -1661,11 +1698,6 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
         turnaroundTier: 'standard',
       });
       const cancelLkOrderId = coCancelLk.checkout!.orderId;
-      const cancelLkAngles = await Promise.all(
-        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
-          mintFreshLiveProof(user, gCancelLk, k, 'authenticity_check', 'f1-cancel')
-        )
-      );
       let cancelConfirmCalls = 0;
       const uncRes = await authServiceMod.createAuthenticitySubmission(db, {
         user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
@@ -1758,18 +1790,20 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
 
       // (2b) additional_photos_needed webhook before submitOrder returns is also preserved.
       const gMoreRace = await seedGarment(user, { name: 'Evelyne 29', brand: 'Hermes', category: 'bag' });
+      const moreAngles = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user, gMoreRace, k, 'authenticity_check', 'f2-more')
+        )
+      );
       const coMore = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        amountKrw: 19000,
+        capturedAngles: moreAngles,
         user: { id: user.id },
         authorizedClosets: [user.defaultCloset],
         garmentId: gMoreRace,
         partnerId: 'legitgrails',
         turnaroundTier: 'standard',
       });
-      const moreAngles = await Promise.all(
-        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
-          mintFreshLiveProof(user, gMoreRace, k, 'authenticity_check', 'f2-more')
-        )
-      );
       const moreStarted = createDeferred<void>();
       const moreRelease = createDeferred<Response>();
       let sentRefMore = '';
@@ -1809,7 +1843,14 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       // (3) Account erasure during 'confirming': confirmation writes 'paid' by order_id + claim token without restoring identity.
       const eraseUser = await registerUser('phase3-erase-confirm@example.com', 'Erase Confirm', false);
       const gErase = await seedGarment(eraseUser, { name: 'Lindy 26', brand: 'Hermes', category: 'bag' });
+      const eraseAngles = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(eraseUser, gErase, k, 'authenticity_check', 'f3-erase')
+        )
+      );
       const coErase = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        amountKrw: 19000,
+        capturedAngles: eraseAngles,
         user: { id: eraseUser.id },
         authorizedClosets: [eraseUser.defaultCloset],
         garmentId: gErase,
@@ -1817,11 +1858,6 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
         turnaroundTier: 'standard',
       });
       const eraseOrderId = coErase.checkout!.orderId;
-      const eraseAngles = await Promise.all(
-        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
-          mintFreshLiveProof(eraseUser, gErase, k, 'authenticity_check', 'f3-erase')
-        )
-      );
       const confirmStarted = createDeferred<void>();
       const confirmGate = createDeferred<{ ok: boolean; sandbox: boolean; providerPaymentId: string; amountKrw: number }>();
       const eraseSubPromise = authServiceMod.createAuthenticitySubmission(db, {
@@ -1940,7 +1976,14 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       await grantAiConsent(user2Token);
 
       const gTerms = await seedGarment(user2, { name: 'Bolide 31', brand: 'Hermes', category: 'bag' });
+      const termsAngles = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user2, gTerms, k, 'authenticity_check', 'f4-terms')
+        )
+      );
       const coTerms = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        amountKrw: 29000,
+        capturedAngles: termsAngles,
         user: { id: user2.id },
         authorizedClosets: [user2.defaultCloset],
         garmentId: gTerms,
@@ -1948,11 +1991,6 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
         turnaroundTier: 'express',
       });
       const termsOrderId = coTerms.checkout!.orderId;
-      const termsAngles = await Promise.all(
-        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
-          mintFreshLiveProof(user2, gTerms, k, 'authenticity_check', 'f4-terms')
-        )
-      );
       const termsBurned = await mintFreshLiveProof(user2, gTerms, 'hardware_clasp', 'authenticity_check', 'f4-burned');
       const termsBurnedClaims = JSON.parse(
         Buffer.from(termsBurned.possessionProofToken.split('.')[1], 'base64url').toString('utf8')
@@ -2004,7 +2042,14 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
 
       // (4b) Paid unattached order whose garment was deleted moves to 'refund_pending' once.
       const gDel = await seedGarment(user2, { name: 'Deleted Bag', brand: 'Hermes', category: 'bag' });
+      const delAngles = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user2, gDel, k, 'authenticity_check', 'f4-del')
+        )
+      );
       const coDel = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        amountKrw: 19000,
+        capturedAngles: delAngles,
         user: { id: user2.id },
         authorizedClosets: [user2.defaultCloset],
         garmentId: gDel,
@@ -2012,11 +2057,6 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
         turnaroundTier: 'standard',
       });
       const delOrderId = coDel.checkout!.orderId;
-      const delAngles = await Promise.all(
-        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
-          mintFreshLiveProof(user2, gDel, k, 'authenticity_check', 'f4-del')
-        )
-      );
       const delBurned = await mintFreshLiveProof(user2, gDel, 'hardware_clasp', 'authenticity_check', 'f4-del-burn');
       const delBurnedClaims = JSON.parse(
         Buffer.from(delBurned.possessionProofToken.split('.')[1], 'base64url').toString('utf8')
@@ -2075,6 +2115,8 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
         )
       );
       const coA = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        amountKrw: 19000,
+        capturedAngles: anglesA,
         user: { id: user2.id },
         authorizedClosets: [user2.defaultCloset],
         garmentId: gSubA,
@@ -2082,6 +2124,8 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
         turnaroundTier: 'standard',
       });
       const coB = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        amountKrw: 19000,
+        capturedAngles: anglesB,
         user: { id: user2.id },
         authorizedClosets: [user2.defaultCloset],
         garmentId: gSubB,
@@ -2452,18 +2496,20 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
 
       // (3b) Forced stale pre-lock read: final verdict commits before additional_photos_needed -> ignored with zero side effects.
       const g3b = await seedGarment(user, { name: 'SB6 Race 3b', brand: 'Gucci', category: 'bag' });
+      const angles3b = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user, g3b, k, 'authenticity_check', 'sb6-3b')
+        )
+      );
       const co3b = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        amountKrw: 19000,
+        capturedAngles: angles3b,
         user: { id: user.id },
         authorizedClosets: [user.defaultCloset],
         garmentId: g3b,
         partnerId: 'legitgrails',
         turnaroundTier: 'standard',
       });
-      const angles3b = await Promise.all(
-        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
-          mintFreshLiveProof(user, g3b, k, 'authenticity_check', 'sb6-3b')
-        )
-      );
       const sub3b = await authServiceMod.createAuthenticitySubmission(db, {
         user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
         authorizedClosets: [user.defaultCloset],
@@ -2524,18 +2570,20 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
 
       // (4) Final 422 failure after webhook already finalized submission as 'authentic' returns the stored final result and refundPending: false.
       const g4 = await seedGarment(user, { name: 'SB6 Dispatch 422', brand: 'Dior', category: 'bag' });
+      const angles4 = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user, g4, k, 'authenticity_check', 'sb6-4')
+        )
+      );
       const co4 = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        amountKrw: 19000,
+        capturedAngles: angles4,
         user: { id: user.id },
         authorizedClosets: [user.defaultCloset],
         garmentId: g4,
         partnerId: 'legitgrails',
         turnaroundTier: 'standard',
       });
-      const angles4 = await Promise.all(
-        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
-          mintFreshLiveProof(user, g4, k, 'authenticity_check', 'sb6-4')
-        )
-      );
       const res4 = await authServiceMod.createAuthenticitySubmission(db, {
         user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
         authorizedClosets: [user.defaultCloset],
@@ -2854,18 +2902,20 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
 
       // (3b) Definite 422 dispatch after webhook finalized paid submission as 'inconclusive' returns stored final result & refundPending: true.
       const g3b = await seedGarment(user, { name: 'SB8 Race 422', brand: 'Gucci', category: 'bag' });
+      const angles3b = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user, g3b, k, 'authenticity_check', 'sb8-3b')
+        )
+      );
       const co3b = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        amountKrw: 19000,
+        capturedAngles: angles3b,
         user: { id: user.id },
         authorizedClosets: [user.defaultCloset],
         garmentId: g3b,
         partnerId: 'legitgrails',
         turnaroundTier: 'standard',
       });
-      const angles3b = await Promise.all(
-        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
-          mintFreshLiveProof(user, g3b, k, 'authenticity_check', 'sb8-3b')
-        )
-      );
       const res3b = await authServiceMod.createAuthenticitySubmission(db, {
         user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
         authorizedClosets: [user.defaultCloset],
@@ -3228,7 +3278,7 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
     const gDisp = await seedGarment(uDisp, { name: 'D10 Dispatch Bag', brand: 'Gucci', category: 'bag' });
     const decLastSecMs = Date.parse('2026-12-31T23:59:59Z');
     const origDateNow = Date.now;
-    const prevLgKeyD10 = process.env.LEGITGRAILS_API_KEY;
+    const prevLgKey = process.env.LEGITGRAILS_API_KEY;
     let fakeNow = decLastSecMs;
     Date.now = () => fakeNow;
     process.env.LEGITGRAILS_API_KEY = ['test', 'live', 'lg', 'key', 'd10'].join('-');
@@ -3282,8 +3332,971 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       );
     } finally {
       Date.now = origDateNow;
-      if (prevLgKeyD10 === undefined) delete process.env.LEGITGRAILS_API_KEY;
-      else process.env.LEGITGRAILS_API_KEY = prevLgKeyD10;
+      if (prevLgKey === undefined) delete process.env.LEGITGRAILS_API_KEY;
+      else process.env.LEGITGRAILS_API_KEY = prevLgKey;
     }
+  });
+
+  const paymentApi = (member: TestUser, path: string, body?: object) => fetch(baseUrl + '/api' + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: 'Bearer ' + member.token, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const bagAngles = (member: TestUser, gid: number, tag: string) => Promise.all(
+    ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((key) =>
+      mintFreshLiveProof(member, gid, key, 'authenticity_check', tag))
+  );
+
+  it('[UPM-AUTHGUARD-01] checks photos and quote, serializes shared checkout, recovers browser exit and reuses payment without a key', async (t) => {
+    const service = await import('../../server/authenticity/authenticityService.js');
+    const a = await registerUser('order-a@example.com', 'Order A', true);
+    const b = await registerUser('order-b@example.com', 'Order B', true);
+    const garmentId = await seedGarment(a, { category: 'bag' });
+    await db.prepare("INSERT INTO closet_members (closet_id, user_id, role) SELECT id, ?, 'editor' FROM closets WHERE closet_key = ?")
+      .run(b.id, a.defaultCloset);
+    const frames = await Promise.all([bagAngles(a, garmentId, 'a'), bagAngles(b, garmentId, 'b')]);
+    for (const field of ['LEGITGRAILS_API_KEY', 'PORTONE_STORE_ID', 'PORTONE_API_SECRET', 'TOSS_SECRET_KEY']) {
+      const saved = process.env[field];
+      t.after(() => {
+        if (saved == null) delete process.env[field];
+        else process.env[field] = saved;
+      });
+      process.env[field] = crypto.randomUUID();
+    }
+    const checkout = (u: TestUser, capturedAngles: unknown[], amountKrw = 19000) =>
+      paymentApi(u, '/authenticity/checkout', { garmentId, capturedAngles, amountKrw });
+    assert.equal((await checkout(a, [])).status, 400);
+    assert.equal((await checkout(a, frames[0], 1)).status, 409);
+    assert.equal((await paymentApi(a, '/authenticity/checkout', { garmentId, capturedAngles: frames[0] })).status, 409);
+    assert.equal((await checkout(a, frames[1])).status, 403);
+    const burned = await mintFreshLiveProof(a, garmentId, 'hardware_clasp', 'authenticity_check', 'preflight');
+    const claim = JSON.parse(Buffer.from(burned.possessionProofToken.split('.')[1], 'base64url').toString());
+    await db.prepare("UPDATE capture_proof_challenges SET status = 'consumed' WHERE challenge_id = ?").run(claim.challengeId);
+    assert.equal((await checkout(a, [...frames[0].slice(0, 3), burned])).status, 409);
+    const outcomes = await Promise.all([checkout(a, frames[0]), checkout(b, frames[1])]);
+    assert.deepEqual(outcomes.map(r => r.status).sort(), [201, 409]);
+    const index = outcomes.findIndex(r => r.status === 201);
+    const [winner, other] = index ? [b, a] : [a, b];
+    const { checkout: order } = await outcomes[index].json();
+    const rows = await db.prepare('SELECT * FROM authenticity_payment_orders WHERE garment_id = ?').all(garmentId);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].provider, 'portone');
+    assert.equal(rows[0].payment_key, order.orderId);
+    assert.equal(rows[0].status, 'confirming');
+    const read = async (u: TestUser) => (await paymentApi(u, '/authenticity/submissions?garmentId=' + garmentId)).json();
+    assert.equal((await read(other)).order, null);
+    const checking = (await read(winner)).order;
+    assert.equal((await paymentApi(other, '/authenticity/orders/' + order.orderId + '/refund', {})).status, 404);
+    assert.equal((await paymentApi(winner, '/authenticity/orders/' + order.orderId + '/refund', {})).status, 409);
+    assert.deepEqual(checking, { orderId: order.orderId, status: 'confirming', partnerId: 'legitgrails', turnaroundTier: 'standard', amountKrw: 19000 });
+    const submit = (u: TestUser, capturedAngles: typeof frames[number], useProCredit: boolean) =>
+      service.createAuthenticitySubmission(db, {
+        user: { ...u, subscriptionTier: 'premium' }, authorizedClosets: [a.defaultCloset], garmentId,
+        capturedAngles, useProCredit, paymentOrderId: useProCredit ? '' : order.orderId,
+        fetchImpl: async () => Response.json({ order_id: crypto.randomUUID() }),
+      });
+    assert.equal((await submit(other, frames[1 - index], true)).status, 409);
+    const recover = async (storeId: string) => {
+      // Previous sweep cases deliberately leave more than one batch of unresolved orders.
+      let lookedUp = false;
+      for (let pass = 0; pass < 4 && !lookedUp; pass++) {
+        await service.sweepStaleConfirmingPaymentOrders(db, {
+          nowMs: Date.now() + 3600000 + pass,
+          lookupPaymentImpl: async ({ orderId, amountKrw }) => {
+            if (orderId !== order.orderId) return { ok: false, uncertain: true };
+            lookedUp = true;
+            return { ok: true, state: 'paid', providerPaymentId: orderId, currency: 'KRW', storeId, amountKrw };
+          },
+        });
+      }
+      assert.ok(lookedUp);
+    };
+    await recover('wrong-store');
+    assert.equal((await read(winner)).order.status, 'confirming');
+    await recover(process.env.PORTONE_STORE_ID!);
+    assert.deepEqual((await read(winner)).order, { ...checking, status: 'paid' });
+    assert.equal((await checkout(winner, frames[index])).status, 409);
+    const mismatched = await service.createAuthenticitySubmission(db, {
+      user: winner, authorizedClosets: [a.defaultCloset], garmentId, paymentOrderId: order.orderId,
+      capturedAngles: frames[index], turnaroundTier: 'express',
+    });
+    assert.equal(mismatched.code, 'PAYMENT_ORDER_MISMATCH');
+    assert.equal((await submit(other, frames[1 - index], true)).status, 409);
+    const broken = frames[index].map(f => ({ ...f, possessionProofToken: '' }));
+    assert.equal((await submit(winner, broken, false)).ok, false);
+    assert.equal((await read(winner)).order.orderId, order.orderId);
+    const retry = await submit(winner, frames[index], false);
+    assert.equal(retry.ok, true);
+    assert.equal(retry.submission.paymentOrderId, order.orderId);
+    assert.equal((await checkout(other, frames[1 - index])).status, 409);
+    assert.equal((await paymentApi(winner, '/authenticity/orders/' + order.orderId + '/refund', {})).status, 409);
+    assert.equal((await db.prepare('SELECT * FROM authenticity_payment_orders WHERE garment_id = ?').all(garmentId)).length, 1);
+  });
+
+  it('[UPM-AUTHGUARD-01] races refund against hand-in, records one request and keeps unresolved orders through erasure', async () => {
+    const service = await import('../../server/authenticity/authenticityService.js');
+    const { retainPaymentOrdersOnAccountErasure } = await import('../../server/authenticity/paymentOrderRetention.js');
+    const user = await registerUser('order-refund@example.com', 'Refund');
+    const garmentId = await seedGarment(user, { category: 'bag' });
+    const capturedAngles = await bagAngles(user, garmentId, 'refund');
+    const insert = async (status: string) => {
+      const id = crypto.randomUUID();
+      await db.prepare(`INSERT INTO authenticity_payment_orders
+        (order_id, user_id, garment_id, partner_id, amount_krw, provider, status, payment_key, expires_at)
+        VALUES (?, ?, ?, 'legitgrails', 19000, 'sandbox', ?, ?, ?)`).run(id, user.id, garmentId, status, crypto.randomUUID(), new Date().toISOString());
+      return id;
+    };
+    const orderId = await insert('paid');
+    const [refund, handIn] = await Promise.all([
+      service.requestAuthenticityRefund(db, { userId: user.id, orderId }),
+      service.createAuthenticitySubmission(db, {
+        user, authorizedClosets: [user.defaultCloset], garmentId, paymentOrderId: orderId, capturedAngles,
+        env: { ...process.env, LEGITGRAILS_API_KEY: crypto.randomUUID() },
+        fetchImpl: async () => Response.json({ order_id: crypto.randomUUID() }),
+      }),
+    ]);
+    assert.equal(Number(refund.ok) + Number(handIn.ok), 1);
+    const target = refund.ok ? orderId : await insert('paid');
+    const request = () => paymentApi(user, '/authenticity/orders/' + target + '/refund', {});
+    assert.equal((await request()).status, 200);
+    assert.equal((await request()).status, 200);
+    assert.equal((await db.prepare('SELECT event_id FROM payment_events WHERE order_id = ?').all(target)).length, 1);
+    const refundList = await service.listAuthenticityReview(db, Date.now() + 49 * 3600000);
+    assert.ok(refundList.some(r => r.number === target && r.status === 'refund_pending' && r.over48Hours));
+    const confirming = await insert('confirming');
+    const duplicate = await insert('confirming');
+    await service.ensureAuthenticityTables(db);
+    const duplicates = await service.listAuthenticityReview(db);
+    assert.ok([confirming, duplicate].every(id => duplicates.some(r => r.number === id && r.status === 'payment_review')));
+    await retainPaymentOrdersOnAccountErasure((q: string, ...args: unknown[]) => db.prepare(q).run(...args), user.id, new Date().toISOString());
+    for (const id of [target, confirming, duplicate]) {
+      const row = await db.prepare('SELECT * FROM authenticity_payment_orders WHERE order_id = ?').get(id);
+      assert.equal(row.user_id, 0);
+      assert.equal(row.garment_id, 0);
+      assert.ok(row.account_erased_at);
+      assert.equal(row.status, id === target ? 'refund_pending' : 'confirming');
+    }
+  });
+
+  it('[UPM-AUTHGUARD-01] lists uncertain checks at 48h, excludes photo waits, stops once and keeps late signed verdicts private', async () => {
+    const service = await import('../../server/authenticity/authenticityService.js');
+    const { assignUserRole } = await import('../../server/rbac.js');
+    const user = await registerUser('waiting@example.com', 'Waiting', true);
+    const operator = await registerUser('review@example.com', 'Review');
+    await assignUserRole(db, operator.id, 'admin');
+    const hour = 3600000;
+    const start = Date.now() - 49 * hour;
+    const since = new Date(start).toISOString();
+    const create = async (method: string, status: string) => {
+      const gid = await seedGarment(user);
+      const uid = crypto.randomUUID();
+      const order = method === 'paid_order' ? crypto.randomUUID() : null;
+      const result = await db.prepare(`INSERT INTO authenticity_submissions
+        (submission_uid, user_id, garment_id, closet_owner, partner_id, partner_mode, payment_method, payment_order_id,
+         charged_krw, period_ym, status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 'kr_atelier_partner', 'live', ?, ?, ?, '2026-12', ?, ?, ?)`)
+        .run(uid, user.id, gid, user.defaultCloset, method, order, order ? 19000 : 0, status, since, since);
+      const id = Number(result.lastInsertRowid);
+      await db.prepare("UPDATE garments SET authenticity_status = 'pending', authenticity_submission_id = ? WHERE id = ?").run(id, gid);
+      if (order) await db.prepare(`INSERT INTO authenticity_payment_orders
+        (order_id, user_id, garment_id, partner_id, amount_krw, status, payment_key, submission_id, expires_at, paid_at)
+        VALUES (?, ?, ?, 'kr_atelier_partner', 19000, 'paid', ?, ?, ?, ?)`)
+        .run(order, user.id, gid, crypto.randomUUID(), id, since, since);
+      else await db.prepare("INSERT INTO authenticity_credit_ledger(user_id,period_ym,delta,reason,submission_id) VALUES (?, '2026-12', -1, 'authenticity_submission', ?)").run(user.id, id);
+      return { gid, uid, id, order };
+    };
+    const paid = await create('paid_order', 'submitted');
+    const credit = await create('pro_monthly_credit', 'in_review');
+    // The member has 1 monthly credit; use a paid order for the photo-wait case so stopping `credit` restores it.
+    const photos = await create('paid_order', 'additional_photos_needed');
+    const review = '/admin/authenticity/review';
+    assert.equal((await paymentApi(user, review)).status, 403);
+    const list = async () => {
+      const res = await paymentApi(operator, review);
+      assert.equal(res.status, 200);
+      const { items } = await res.json();
+      for (const row of items) {
+        assert.ok(Object.keys(row).every(k => ['number', 'status', 'since', 'over48Hours', 'verdict'].includes(k)));
+      }
+      return items as Array<{ number: string; status: string; since: string; over48Hours: boolean; verdict?: string }>;
+    };
+    const before = await service.listAuthenticityReview(db, start + 48 * hour - 1);
+    assert.ok(!before.some((r) => r.number === paid.uid));
+    const exact = await service.listAuthenticityReview(db, start + 48 * hour);
+    assert.ok(exact.some((r) => r.number === paid.uid && !r.over48Hours));
+    const waiting = await list();
+    assert.ok(waiting.some(r => r.number === paid.uid && r.status === 'needs_person' && r.over48Hours));
+    assert.ok(!waiting.some(r => r.number === photos.uid));
+    const stop = (id: number, owner = user) => paymentApi(owner, '/authenticity/submissions/' + id + '/stop-waiting', {});
+    assert.equal((await stop(photos.id)).status, 409);
+    assert.equal((await stop(paid.id, operator)).status, 404);
+    const early = await service.stopWaitingForAuthenticity(db, { userId: user.id, submissionId: paid.id, nowMs: start + 48 * hour - 1 });
+    assert.equal(early.status, 409);
+    for (const sub of [paid, credit]) {
+      const detail = await paymentApi(user, '/authenticity/submissions/' + sub.id);
+      assert.equal((await detail.json()).submission.needsPerson, true);
+      for (let i = 0; i < 2; i++) {
+        const result = await stop(sub.id);
+        assert.equal(result.status, 200);
+        const { submission } = await result.json();
+        assert.equal(submission.status, 'cancelled');
+        if (sub.order) assert.equal(submission.paymentStatus, 'refund_pending');
+      }
+      assert.equal((await db.prepare('SELECT authenticity_submission_id FROM garments WHERE id = ?').get(sub.gid)).authenticity_submission_id, null);
+    }
+    assert.equal((await db.prepare('SELECT id FROM authenticity_credit_ledger WHERE submission_id = ? AND delta = 1').all(credit.id)).length, 1);
+    const raw = JSON.stringify({ external_reference_id: paid.uid, event_id: crypto.randomUUID(), verdict: '정품' });
+    const signed = crypto.createHmac('sha256', KR_WEBHOOK_SECRET).update(raw).digest('hex');
+    for (let i = 0; i < 2; i++) {
+      const res = await fetch(baseUrl + '/api/authenticity/webhooks/kr_atelier_partner', {
+        method: 'POST', body: raw, headers: { 'Content-Type': 'application/json', 'X-Authenticity-Signature': signed },
+      });
+      assert.equal(res.status, 200);
+    }
+    const after = await list();
+    assert.deepEqual(after.map(r => r.since), after.map(r => r.since).sort());
+    assert.equal(after.filter(r => r.number === paid.uid && r.status === 'late_verdict' && r.verdict === 'authentic').length, 1);
+    assert.ok(after.some(r => r.number === paid.order && r.status === 'refund_pending' && !r.over48Hours));
+    const check = await db.prepare('SELECT * FROM authenticity_submissions WHERE id = ?').get(paid.id);
+    assert.equal(check.status, 'cancelled');
+    assert.equal(check.certificate_code, null);
+    assert.equal((await db.prepare('SELECT authenticity_status FROM garments WHERE id = ?').get(paid.gid)).authenticity_status, 'unverified');
+    assert.equal((await db.prepare('SELECT * FROM payment_events WHERE order_id = ?').all(paid.order)).length, 1);
+    const cancelled = await paymentApi(user, '/authenticity/submissions/' + paid.id);
+    const record = (await cancelled.json()).submission;
+    assert.equal(record.paymentStatus, 'refund_pending');
+    assert.equal(record.verdictConfidence, null);
+    assert.ok(!Object.hasOwn(record, 'verdict') && !Object.hasOwn(record, 'paymentKey'));
+    await db.prepare("UPDATE authenticity_payment_orders SET status = 'refunded' WHERE order_id = ?").run(paid.order);
+    const confirmed = await paymentApi(user, '/authenticity/submissions/' + paid.id);
+    assert.equal((await confirmed.json()).submission.paymentStatus, 'refunded');
+    assert.ok(!(await list()).some(r => r.number === paid.order));
+    const captures = await Promise.all(['front_overall', 'brand_neck_label', 'care_wash_tag', 'stitching_hardware']
+      .map(key => mintFreshLiveProof(user, paid.gid, key, 'authenticity_check', 'after-stop')));
+    const next = await paymentApi(user, '/authenticity/submissions', {
+      garmentId: paid.gid, capturedAngles: captures, useProCredit: true,
+    });
+    assert.equal(next.status, 201);
+    const nextId = (await next.json()).submission.id;
+    assert.equal((await stop(paid.id)).status, 200);
+    assert.equal((await db.prepare('SELECT authenticity_submission_id FROM garments WHERE id = ?').get(paid.gid)).authenticity_submission_id, nextId);
+    const noScore = await service.applyAuthenticityVerdict(db, { submissionId: nextId, verdict: 'authentic' });
+    assert.equal(noScore.submission.verdictConfidence, null);
+  });
+
+  it('[UPM-AUTHGUARD-01] starts safely on legacy SQLite and Postgres DBs with duplicate open checks and orders without deleting rows', async () => {
+    const [{ createDatabaseAdapter, createPostgresAdapterFromPool }, service] = await Promise.all([
+      import('../../server/dbAdapter.js'),
+      import('../../server/authenticity/authenticityService.js'),
+    ]);
+    const legacyDbPath = path.join(tmpDir, 'legacy-duplicates.db');
+    const { db: legacyDb, closeAndFlush } = await createDatabaseAdapter({
+      dbPath: legacyDbPath,
+      forceSqlJs: true,
+    });
+    try {
+      await legacyDb.exec(`
+        CREATE TABLE users (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          username TEXT NOT NULL UNIQUE,
+          default_closet TEXT DEFAULT 'closet_legacy',
+          subscription_tier TEXT NOT NULL DEFAULT 'free',
+          role TEXT NOT NULL DEFAULT 'member'
+        );
+        CREATE TABLE closets (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          closet_key TEXT UNIQUE NOT NULL,
+          closet_type TEXT NOT NULL DEFAULT 'personal',
+          name TEXT NOT NULL,
+          created_by_user_id INTEGER DEFAULT NULL
+        );
+        CREATE TABLE closet_members (
+          closet_id INTEGER NOT NULL,
+          user_id INTEGER NOT NULL,
+          role TEXT NOT NULL DEFAULT 'editor',
+          PRIMARY KEY (closet_id, user_id)
+        );
+        CREATE TABLE garments (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          closet_owner TEXT NOT NULL,
+          name TEXT NOT NULL DEFAULT 'Legacy Bag',
+          category TEXT NOT NULL DEFAULT 'bag',
+          subcategory TEXT NOT NULL DEFAULT 'bag',
+          authenticity_status TEXT DEFAULT 'unverified',
+          authenticity_partner TEXT DEFAULT NULL,
+          authenticity_submission_id INTEGER DEFAULT NULL
+        );
+        CREATE TABLE authenticity_submissions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          submission_uid TEXT NOT NULL UNIQUE,
+          user_id INTEGER NOT NULL,
+          garment_id INTEGER NOT NULL,
+          closet_owner TEXT NOT NULL,
+          partner_id TEXT NOT NULL,
+          partner_mode TEXT NOT NULL DEFAULT 'sandbox',
+          partner_order_id TEXT DEFAULT NULL,
+          turnaround_tier TEXT NOT NULL DEFAULT 'standard',
+          payment_method TEXT NOT NULL DEFAULT 'sandbox_preview',
+          charged_krw INTEGER NOT NULL DEFAULT 0,
+          discount_krw INTEGER NOT NULL DEFAULT 0,
+          period_ym TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'submitted',
+          verdict_confidence INTEGER DEFAULT NULL,
+          verdict_notes TEXT DEFAULT NULL,
+          certificate_code TEXT DEFAULT NULL,
+          certificate_sha256 TEXT DEFAULT NULL,
+          captured_angles_json TEXT NOT NULL DEFAULT '[]',
+          possession_proof_ids_json TEXT NOT NULL DEFAULT '[]',
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          completed_at TEXT DEFAULT NULL,
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE TABLE authenticity_payment_orders (
+          order_id TEXT PRIMARY KEY,
+          user_id INTEGER NOT NULL,
+          garment_id INTEGER NOT NULL,
+          partner_id TEXT NOT NULL,
+          turnaround_tier TEXT NOT NULL DEFAULT 'standard',
+          amount_krw INTEGER NOT NULL DEFAULT 0,
+          discount_krw INTEGER NOT NULL DEFAULT 0,
+          perk_applied TEXT DEFAULT NULL,
+          provider TEXT NOT NULL DEFAULT 'toss_portone',
+          status TEXT NOT NULL DEFAULT 'pending',
+          payment_key TEXT DEFAULT NULL,
+          provider_payment_id TEXT DEFAULT NULL,
+          submission_id INTEGER DEFAULT NULL,
+          expires_at TEXT NOT NULL,
+          paid_at TEXT DEFAULT NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+      `);
+      const userRes = await legacyDb
+        .prepare("INSERT INTO users (username, default_closet, subscription_tier, role) VALUES ('legacy_u', 'closet_legacy', 'premium', 'member')")
+        .run();
+      const userId = Number(userRes.lastInsertRowid);
+      const closetRes = await legacyDb
+        .prepare("INSERT INTO closets (closet_key, closet_type, name, created_by_user_id) VALUES ('closet_legacy', 'personal', 'Legacy', ?)")
+        .run(userId);
+      await legacyDb
+        .prepare("INSERT INTO closet_members (closet_id, user_id, role) VALUES (?, ?, 'owner')")
+        .run(Number(closetRes.lastInsertRowid), userId);
+      const garmentRes = await legacyDb
+        .prepare("INSERT INTO garments (closet_owner) VALUES ('closet_legacy')")
+        .run();
+      const garmentId = Number(garmentRes.lastInsertRowid);
+      const nowIso = new Date().toISOString();
+      await legacyDb
+        .prepare(
+          `INSERT INTO authenticity_submissions (submission_uid, user_id, garment_id, closet_owner, partner_id, period_ym, status, created_at, updated_at)
+           VALUES ('legacy_sub_1', ?, ?, 'closet_legacy', 'legitgrails', '2026-12', 'submitted', ?, ?),
+                  ('legacy_sub_2', ?, ?, 'closet_legacy', 'legitgrails', '2026-12', 'in_review', ?, ?)`
+        )
+        .run(userId, garmentId, nowIso, nowIso, userId, garmentId, nowIso, nowIso);
+      await legacyDb
+        .prepare(
+          `INSERT INTO authenticity_payment_orders (order_id, user_id, garment_id, partner_id, amount_krw, status, expires_at, created_at)
+           VALUES ('legacy_ord_1', ?, ?, 'legitgrails', 19000, 'confirming', ?, ?),
+                  ('legacy_ord_2', ?, ?, 'legitgrails', 19000, 'confirming', ?, ?)`
+        )
+        .run(userId, garmentId, nowIso, nowIso, userId, garmentId, nowIso, nowIso);
+
+      await service.ensureAuthenticityTables(legacyDb);
+      await service.ensureAuthenticityTables(legacyDb);
+
+      const subCount = await legacyDb
+        .prepare('SELECT COUNT(*) AS cnt FROM authenticity_submissions WHERE garment_id = ?')
+        .get(garmentId);
+      const ordCount = await legacyDb
+        .prepare('SELECT COUNT(*) AS cnt FROM authenticity_payment_orders WHERE garment_id = ?')
+        .get(garmentId);
+      assert.equal(Number(subCount?.cnt), 2);
+      assert.equal(Number(ordCount?.cnt), 2);
+
+      const uniqueIdx = await legacyDb
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_auth_submissions_active_garment'")
+        .get();
+      assert.equal(uniqueIdx, undefined);
+
+      // Writes still enforce one open check / one open payment order per garment without the unique index.
+      const blockedBySub = await service.createAuthenticityCheckoutOrder(legacyDb, {
+        user: { id: userId, role: 'member', defaultCloset: 'closet_legacy' },
+        authorizedClosets: ['closet_legacy'],
+        garmentId,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'standard',
+        amountKrw: 19000,
+        capturedAngles: [],
+      });
+      assert.equal(blockedBySub.ok, false);
+      assert.equal(blockedBySub.status, 409);
+      assert.equal(blockedBySub.code, 'SUBMISSION_IN_PROGRESS');
+
+      await legacyDb
+        .prepare("UPDATE authenticity_submissions SET status = 'cancelled' WHERE garment_id = ?")
+        .run(garmentId);
+      const blockedByOrder = await service.createAuthenticityCheckoutOrder(legacyDb, {
+        user: { id: userId, role: 'member', defaultCloset: 'closet_legacy' },
+        authorizedClosets: ['closet_legacy'],
+        garmentId,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'standard',
+        amountKrw: 19000,
+        capturedAngles: [],
+      });
+      assert.equal(blockedByOrder.ok, false);
+      assert.equal(blockedByOrder.status, 409);
+      assert.equal(blockedByOrder.code, 'PAYMENT_IN_PROGRESS');
+
+      const review = await service.listAuthenticityReview(legacyDb);
+      assert.ok(
+        ['legacy_ord_1', 'legacy_ord_2'].every((id) =>
+          review.some((r) => r.number === id && r.status === 'payment_review')
+        )
+      );
+    } finally {
+      closeAndFlush();
+    }
+
+    const pgQueries: string[] = [];
+    const { db: fakePgDb } = createPostgresAdapterFromPool({
+      async query(sql: string) {
+        pgQueries.push(sql);
+        if (/HAVING\s+COUNT\(\*\)\s*>\s*1/i.test(sql)) {
+          return { rows: [{ dup: 1 }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+    });
+    await service.ensureAuthenticityTables(fakePgDb);
+    assert.ok(pgQueries.some((q) => /HAVING\s+COUNT\(\*\)\s*>\s*1/i.test(q)));
+    assert.ok(
+      !pgQueries.some((q) =>
+        /CREATE\s+UNIQUE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+idx_auth_submissions_active_garment/i.test(q)
+      )
+    );
+    assert.ok(!pgQueries.some((q) => /^\s*DELETE\b/i.test(q)));
+  });
+
+  it('[UPM-AUTHGUARD-01] marks paid orders for unattached or unfinished checks refund_pending on account erasure and leaves final checks paid', async () => {
+    const service = await import('../../server/authenticity/authenticityService.js');
+    const user = await registerUser('erase-paid@example.com', 'Erase Paid', true);
+    const nowIso = new Date().toISOString();
+    const insertOrder = async (garmentId: number, submissionId: number | null) => {
+      const id = `authpay_erase_${crypto.randomBytes(6).toString('hex')}`;
+      await db.prepare(`INSERT INTO authenticity_payment_orders
+        (order_id, user_id, garment_id, partner_id, amount_krw, provider, status, payment_key, submission_id, expires_at, paid_at, created_at)
+        VALUES (?, ?, ?, 'legitgrails', 19000, 'sandbox', 'paid', ?, ?, ?, ?, ?)`)
+        .run(id, user.id, garmentId, `pk_${id}`, submissionId, nowIso, nowIso, nowIso);
+      return id;
+    };
+    const insertSub = async (garmentId: number, status: string) => {
+      const uid = `auth_erase_${crypto.randomBytes(6).toString('hex')}`;
+      const res = await db.prepare(`INSERT INTO authenticity_submissions
+        (submission_uid, user_id, garment_id, closet_owner, partner_id, partner_mode, payment_method, charged_krw, period_ym, status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 'legitgrails', 'sandbox', 'paid_order', 19000, '2026-12', ?, ?, ?)`)
+        .run(uid, user.id, garmentId, user.defaultCloset, status, nowIso, nowIso);
+      return Number(res.lastInsertRowid);
+    };
+    const gUnattached = await seedGarment(user, { category: 'bag' });
+    const gInReview = await seedGarment(user, { category: 'bag' });
+    const gMorePhotos = await seedGarment(user, { category: 'bag' });
+    const gDangling = await seedGarment(user, { category: 'bag' });
+    const gFinal = await seedGarment(user, { category: 'bag' });
+    const unattachedId = await insertOrder(gUnattached, null);
+    const inReviewId = await insertOrder(gInReview, await insertSub(gInReview, 'in_review'));
+    const morePhotosId = await insertOrder(gMorePhotos, await insertSub(gMorePhotos, 'additional_photos_needed'));
+    const danglingId = await insertOrder(gDangling, 999999);
+    const finalId = await insertOrder(gFinal, await insertSub(gFinal, 'authentic'));
+
+    const delRes = await fetch(`${baseUrl}/api/auth/account`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmPermanentDelete: true }),
+    });
+    assert.equal(delRes.status, 200);
+
+    for (const orderId of [unattachedId, inReviewId, morePhotosId, danglingId]) {
+      const row = await db.prepare('SELECT * FROM authenticity_payment_orders WHERE order_id = ?').get(orderId);
+      assert.equal(row.status, 'refund_pending');
+      assert.equal(Number(row.user_id), 0);
+      assert.equal(Number(row.garment_id), 0);
+      assert.equal(row.submission_id, null);
+      assert.equal(row.check_finished_at, null);
+      assert.ok(row.account_erased_at);
+      const ev = await db.prepare('SELECT * FROM payment_events WHERE event_id = ?').get(`auth_refund_pending:${orderId}`);
+      assert.ok(ev);
+      assert.equal(ev.user_id, null);
+      assert.equal(ev.status, 'refund_pending');
+      assert.ok(ev.processed_at);
+      assert.equal(ev.payload_json, null);
+    }
+
+    const finalRow = await db.prepare('SELECT * FROM authenticity_payment_orders WHERE order_id = ?').get(finalId);
+    assert.equal(finalRow.status, 'paid');
+    assert.equal(Number(finalRow.user_id), 0);
+    assert.equal(Number(finalRow.garment_id), 0);
+    assert.equal(finalRow.submission_id, null);
+    assert.ok(finalRow.check_finished_at);
+    assert.equal(
+      await db.prepare('SELECT event_id FROM payment_events WHERE event_id = ?').get(`auth_refund_pending:${finalId}`),
+      undefined
+    );
+
+    const review = await service.listAuthenticityReview(db);
+    for (const orderId of [unattachedId, inReviewId, morePhotosId, danglingId]) {
+      assert.ok(review.some((r) => r.number === orderId && r.status === 'refund_pending' && r.since));
+    }
+    assert.ok(!review.some((r) => r.number === finalId));
+  });
+
+  it('[UPM-AUTHGUARD-01] locks orders on Postgres erasure, handles both confirming/erasure orderings, and surfaces erased paid orders missing check_finished_at', async () => {
+    const [{ createPostgresAdapterFromPool }, retentionMod, service] = await Promise.all([
+      import('../../server/dbAdapter.js'),
+      import('../../server/authenticity/paymentOrderRetention.js'),
+      import('../../server/authenticity/authenticityService.js'),
+    ]);
+
+    const pgQueries: string[] = [];
+    const { db: fakePgDb } = createPostgresAdapterFromPool({
+      async query(sql: string) {
+        pgQueries.push(sql);
+        return { rows: [], rowCount: 0 };
+      },
+    });
+    const nowIso = new Date().toISOString();
+    await retentionMod.retainPaymentOrdersOnAccountErasure(
+      (sql: string, ...params: unknown[]) => fakePgDb.prepare(sql).run(...params),
+      42,
+      nowIso,
+      { isPostgres: true }
+    );
+    assert.match(
+      pgQueries[0],
+      /SELECT\s+order_id\s+FROM\s+authenticity_payment_orders\s+WHERE\s+user_id\s*=\s*\$1\s+ORDER\s+BY\s+order_id\s+FOR\s+UPDATE/i
+    );
+    assert.ok(pgQueries.some((q) => /check_finished_at/i.test(q) && /THEN\s+'refund_pending'/i.test(q)));
+
+    const user = await registerUser('race-erasure@example.com', 'Race Erasure', true);
+    const oldCreated = new Date(Date.now() - 20 * 60_000).toISOString();
+    const insertConfirming = async (garmentId: number) => {
+      const id = `authpay_race_${crypto.randomBytes(6).toString('hex')}`;
+      await db.prepare(`INSERT INTO authenticity_payment_orders
+        (order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, discount_krw, provider, status, payment_key, confirm_claim_token, expires_at, created_at)
+        VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 0, 'toss_portone', 'confirming', ?, ?, ?, ?)`)
+        .run(id, user.id, garmentId, `pk_${id}`, `tok_${id}`, nowIso, oldCreated);
+      return id;
+    };
+
+    // Order A: erasure commits before confirming settles -> confirmation sees erased row and ends refund_pending.
+    const gA = await seedGarment(user, { category: 'bag' });
+    const ordA = await insertConfirming(gA);
+    await retentionMod.retainPaymentOrdersOnAccountErasure(
+      (sql: string, ...params: unknown[]) => db.prepare(sql).run(...params),
+      user.id,
+      nowIso
+    );
+    let settledA = false;
+    for (let pass = 0; pass < 5 && !settledA; pass += 1) {
+      await service.sweepStaleConfirmingPaymentOrders(db, {
+        nowMs: Date.now() + pass,
+        lookupPaymentImpl: async ({ orderId, amountKrw }) => {
+          if (orderId !== ordA) return { ok: false, uncertain: true };
+          settledA = true;
+          return { ok: true, state: 'paid', providerPaymentId: `pg_${orderId}`, amountKrw };
+        },
+      });
+    }
+    assert.equal(settledA, true);
+    const rowA = await db.prepare('SELECT status, user_id, account_erased_at, check_finished_at FROM authenticity_payment_orders WHERE order_id = ?').get(ordA);
+    assert.equal(rowA.status, 'refund_pending');
+    assert.equal(Number(rowA.user_id), 0);
+    assert.ok(rowA.account_erased_at);
+    assert.equal(rowA.check_finished_at, null);
+    assert.equal((await db.prepare('SELECT user_id FROM payment_events WHERE event_id = ?').get(`auth_order:${ordA}`)).user_id, null);
+    assert.equal((await db.prepare('SELECT user_id FROM payment_events WHERE event_id = ?').get(`auth_refund_pending:${ordA}`)).user_id, null);
+
+    // Order B: confirming commits paid before erasure runs -> erasure flags refund_pending and clears owner.
+    const userB = await registerUser('race-erasure-b@example.com', 'Race Erasure B', true);
+    const gB = await seedGarment(userB, { category: 'bag' });
+    const ordB = `authpay_raceb_${crypto.randomBytes(6).toString('hex')}`;
+    await db.prepare(`INSERT INTO authenticity_payment_orders
+      (order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, discount_krw, provider, status, payment_key, confirm_claim_token, expires_at, created_at)
+      VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 0, 'toss_portone', 'confirming', ?, ?, ?, ?)`)
+      .run(ordB, userB.id, gB, `pk_${ordB}`, `tok_${ordB}`, nowIso, new Date(Date.now() - 40 * 60_000).toISOString());
+    const origPrepare = db.prepare.bind(db);
+    let injectedB = false;
+    db.prepare = ((sql: string) => {
+      const stmt = origPrepare(sql);
+      if (!injectedB && sql.includes('SELECT id, authenticity_status FROM garments WHERE id = ?')) {
+        return {
+          ...stmt,
+          async get(...params: unknown[]) {
+            if (!injectedB && Number(params[0]) === gB) {
+              injectedB = true;
+              await retentionMod.retainPaymentOrdersOnAccountErasure(
+                (q: string, ...p: unknown[]) => origPrepare(q).run(...p),
+                userB.id,
+                nowIso
+              );
+              return undefined;
+            }
+            return stmt.get(...params);
+          },
+        };
+      }
+      return stmt;
+    }) as typeof db.prepare;
+    try {
+      let seenB = false;
+      for (let pass = 0; pass < 5 && !seenB; pass += 1) {
+        await service.sweepStaleConfirmingPaymentOrders(db, {
+          nowMs: Date.now() + 1000 + pass,
+          lookupPaymentImpl: async ({ orderId, amountKrw }) => {
+            if (orderId !== ordB) return { ok: false, uncertain: true };
+            seenB = true;
+            return { ok: true, state: 'paid', providerPaymentId: `pg_${orderId}`, amountKrw };
+          },
+        });
+      }
+      assert.equal(seenB, true);
+    } finally {
+      db.prepare = origPrepare;
+    }
+    assert.equal(injectedB, true);
+    const rowB = await db.prepare('SELECT status, user_id, garment_id, account_erased_at, check_finished_at FROM authenticity_payment_orders WHERE order_id = ?').get(ordB);
+    assert.equal(rowB.status, 'refund_pending');
+    assert.equal(Number(rowB.user_id), 0);
+    assert.equal(Number(rowB.garment_id), 0);
+    assert.ok(rowB.account_erased_at);
+    assert.equal(rowB.check_finished_at, null);
+
+    // Second net: an erased paid order with check_finished_at NULL still surfaces as payment_review; one with check_finished_at does not.
+    const erasedUnfinishedId = `authpay_erased_open_${crypto.randomBytes(6).toString('hex')}`;
+    const erasedFinishedId = `authpay_erased_done_${crypto.randomBytes(6).toString('hex')}`;
+    await db.prepare(`INSERT INTO authenticity_payment_orders
+      (order_id, user_id, garment_id, partner_id, amount_krw, provider, status, expires_at, paid_at, created_at, account_erased_at, check_finished_at)
+      VALUES (?, 0, 0, 'legitgrails', 19000, 'sandbox', 'paid', ?, ?, ?, ?, NULL),
+             (?, 0, 0, 'legitgrails', 19000, 'sandbox', 'paid', ?, ?, ?, ?, ?)`)
+      .run(erasedUnfinishedId, nowIso, nowIso, nowIso, nowIso, erasedFinishedId, nowIso, nowIso, nowIso, nowIso, nowIso);
+    const review = await service.listAuthenticityReview(db);
+    assert.ok(review.some((r) => r.number === erasedUnfinishedId && r.status === 'payment_review' && r.since === nowIso));
+    assert.ok(!review.some((r) => r.number === erasedFinishedId));
+  });
+
+  it('[UPM-AUTHGUARD-01] lists unattached paid orders as payment_review with paid_at when the garment is gone or payer left the closet', async () => {
+    const service = await import('../../server/authenticity/authenticityService.js');
+    const owner = await registerUser('orphan-owner@example.com', 'Orphan Owner');
+    const payer = await registerUser('orphan-payer@example.com', 'Orphan Payer');
+    await db.prepare("INSERT INTO closet_members (closet_id, user_id, role) SELECT id, ?, 'editor' FROM closets WHERE closet_key = ?")
+      .run(payer.id, owner.defaultCloset);
+    const gDeleted = await seedGarment(payer, { category: 'bag' });
+    const gLeft = await seedGarment(owner, { category: 'bag' });
+    const gStill = await seedGarment(payer, { category: 'bag' });
+    const nowMs = Date.now();
+    const deletedPaidAt = new Date(nowMs - 50 * 3600000).toISOString();
+    const leftPaidAt = new Date(nowMs - 10 * 3600000).toISOString();
+    const oldCreatedAt = new Date(nowMs - 50 * 3600000).toISOString();
+    const recentCreatedAt = new Date(nowMs - 1 * 3600000).toISOString();
+    const insertPaid = async (garmentId: number, paidAt: string, createdAt: string) => {
+      const id = `authpay_orphan_${crypto.randomBytes(6).toString('hex')}`;
+      await db.prepare(`INSERT INTO authenticity_payment_orders
+        (order_id, user_id, garment_id, partner_id, amount_krw, provider, status, payment_key, expires_at, paid_at, created_at)
+        VALUES (?, ?, ?, 'legitgrails', 19000, 'sandbox', 'paid', ?, ?, ?, ?)`)
+        .run(id, payer.id, garmentId, `pk_${id}`, recentCreatedAt, paidAt, createdAt);
+      return id;
+    };
+    const deletedOrderId = await insertPaid(gDeleted, deletedPaidAt, recentCreatedAt);
+    const leftOrderId = await insertPaid(gLeft, leftPaidAt, oldCreatedAt);
+    const stillOrderId = await insertPaid(gStill, recentCreatedAt, recentCreatedAt);
+
+    await db.prepare('DELETE FROM garments WHERE id = ?').run(gDeleted);
+    await db.prepare('DELETE FROM closet_members WHERE user_id = ? AND closet_id IN (SELECT id FROM closets WHERE closet_key = ?)')
+      .run(payer.id, owner.defaultCloset);
+
+    const review = await service.listAuthenticityReview(db, nowMs);
+    for (const row of review) {
+      assert.ok(Object.keys(row).every((k) => ['number', 'status', 'since', 'over48Hours', 'verdict'].includes(k)));
+    }
+    assert.ok(review.some((r) => r.number === deletedOrderId && r.status === 'payment_review' && r.since === deletedPaidAt && r.over48Hours));
+    assert.ok(review.some((r) => r.number === leftOrderId && r.status === 'payment_review' && r.since === leftPaidAt && !r.over48Hours));
+    assert.ok(!review.some((r) => r.number === stillOrderId));
+    for (const id of [deletedOrderId, leftOrderId, stillOrderId]) {
+      assert.equal((await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(id)).status, 'paid');
+    }
+  });
+
+  it('[UPM-AUTHGUARD-01] blocks mismatched test/store orders, shows unusable real orders until refunded, rejects sandbox in production, and unblocks live checkout past old test orders', async (t) => {
+    const service = await import('../../server/authenticity/authenticityService.js');
+    const user = await registerUser('mode-guard@example.com', 'Mode Guard', true);
+    const g1 = await seedGarment(user, { category: 'bag' });
+    const g2 = await seedGarment(user, { category: 'bag' });
+    const gToss = await seedGarment(user, { category: 'bag' });
+    const g1Angles = await bagAngles(user, g1, 'mode-g1');
+    const g2Angles = await bagAngles(user, g2, 'mode-g2');
+    const gTossAngles = await bagAngles(user, gToss, 'mode-gtoss');
+    const nowIso = new Date().toISOString();
+
+    const sbxOrderId = `authpay_sbx_${crypto.randomBytes(6).toString('hex')}`;
+    await db.prepare(`INSERT INTO authenticity_payment_orders
+      (order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, provider, store_id, status, payment_key, expires_at, paid_at, created_at)
+      VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 'sandbox', NULL, 'paid', ?, ?, ?, ?)`)
+      .run(sbxOrderId, user.id, g1, `pk_${sbxOrderId}`, nowIso, nowIso, nowIso);
+    const wrongStoreOrderId = `authpay_store_${crypto.randomBytes(6).toString('hex')}`;
+    await db.prepare(`INSERT INTO authenticity_payment_orders
+      (order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, provider, store_id, status, payment_key, expires_at, paid_at, created_at)
+      VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 'portone', 'store-other', 'paid', ?, ?, ?, ?)`)
+      .run(wrongStoreOrderId, user.id, g2, wrongStoreOrderId, nowIso, nowIso, nowIso);
+    const tossOrderId = `authpay_toss_${crypto.randomBytes(6).toString('hex')}`;
+    await db.prepare(`INSERT INTO authenticity_payment_orders
+      (order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, provider, store_id, status, payment_key, expires_at, paid_at, created_at)
+      VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 'toss_portone', 'store-live-1', 'paid', ?, ?, ?, ?)`)
+      .run(tossOrderId, user.id, gToss, `pk_${tossOrderId}`, nowIso, nowIso, nowIso);
+
+    // Outside live mode, the sandbox order is reusable and real mismatched orders stay visible as unusable.
+    assert.deepEqual(await service.getMemberCheckOrder(db, { userId: user.id, garmentId: g1 }), {
+      orderId: sbxOrderId, partnerId: 'legitgrails', turnaroundTier: 'standard', amountKrw: 19000, status: 'paid',
+    });
+    assert.deepEqual(await service.getMemberCheckOrder(db, { userId: user.id, garmentId: g2 }), {
+      orderId: wrongStoreOrderId, partnerId: 'legitgrails', turnaroundTier: 'standard', amountKrw: 19000, status: 'paid', unusable: true,
+    });
+    const sandboxReview = await service.listAuthenticityReview(db);
+    assert.ok(!sandboxReview.some((r) => r.number === sbxOrderId));
+    assert.ok(sandboxReview.some((r) => r.number === wrongStoreOrderId && r.status === 'payment_review' && r.since === nowIso));
+
+    const savedEnv: Record<string, string | undefined> = {};
+    for (const key of ['NODE_ENV', 'ALLOW_BILLING_SANDBOX', 'LEGITGRAILS_API_KEY', 'PORTONE_STORE_ID', 'PORTONE_API_SECRET', 'TOSS_SECRET_KEY']) {
+      savedEnv[key] = process.env[key];
+    }
+    t.after(() => {
+      for (const [key, val] of Object.entries(savedEnv)) {
+        if (val === undefined) delete process.env[key];
+        else process.env[key] = val;
+      }
+    });
+    delete process.env.TOSS_SECRET_KEY;
+    process.env.LEGITGRAILS_API_KEY = crypto.randomUUID();
+    process.env.PORTONE_STORE_ID = 'store-live-1';
+    process.env.PORTONE_API_SECRET = crypto.randomUUID();
+
+    // In live mode, old test orders stay hidden while mismatched real orders remain visible as unusable and listed for operators.
+    assert.equal(await service.getMemberCheckOrder(db, { userId: user.id, garmentId: g1 }), null);
+    assert.equal((await service.getMemberCheckOrder(db, { userId: user.id, garmentId: g2 }))?.unusable, true);
+    assert.equal((await service.getMemberCheckOrder(db, { userId: user.id, garmentId: gToss }))?.unusable, true);
+    const liveReview = await service.listAuthenticityReview(db);
+    assert.ok(!liveReview.some((r) => r.number === sbxOrderId));
+    assert.ok(liveReview.some((r) => r.number === wrongStoreOrderId && r.status === 'payment_review' && r.since === nowIso));
+    assert.ok(liveReview.some((r) => r.number === tossOrderId && r.status === 'payment_review' && r.since === nowIso));
+
+    for (const [gid, orderId, angles] of [
+      [g1, sbxOrderId, g1Angles],
+      [g2, wrongStoreOrderId, g2Angles],
+      [gToss, tossOrderId, gTossAngles],
+    ] as const) {
+      const denied = await service.createAuthenticitySubmission(db, {
+        user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
+        authorizedClosets: [user.defaultCloset],
+        garmentId: gid,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'standard',
+        useProCredit: false,
+        capturedAngles: angles,
+        paymentOrderId: orderId,
+      });
+      assert.equal(denied.ok, false);
+      assert.equal(denied.status, 409);
+      assert.equal(denied.code, 'PAYMENT_ORDER_MODE_MISMATCH');
+      assert.ok('error' in denied && denied.error && 'errorEn' in denied && denied.errorEn);
+      assert.doesNotMatch(String(denied.error) + ' ' + String(denied.errorEn), /자동 환불|auto.refund|refunded/i);
+      const row = await db.prepare('SELECT status, submission_id FROM authenticity_payment_orders WHERE order_id = ?').get(orderId);
+      assert.equal(row.status, 'paid');
+      assert.equal(row.submission_id, null);
+    }
+
+    // Mismatched real orders keep the garment blocked until a refund request is made.
+    const blockedG2 = await service.createAuthenticityCheckoutOrder(db, {
+      user: { id: user.id, role: 'member', defaultCloset: user.defaultCloset },
+      authorizedClosets: [user.defaultCloset],
+      garmentId: g2,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      amountKrw: 19000,
+      capturedAngles: g2Angles,
+    });
+    assert.equal(blockedG2.status, 409);
+    assert.equal(blockedG2.code, 'PAYMENT_IN_PROGRESS');
+    assert.equal((await service.requestAuthenticityRefund(db, { userId: user.id, orderId: wrongStoreOrderId })).status, 200);
+    const unblockedG2 = await service.createAuthenticityCheckoutOrder(db, {
+      user: { id: user.id, role: 'member', defaultCloset: user.defaultCloset },
+      authorizedClosets: [user.defaultCloset],
+      garmentId: g2,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      amountKrw: 19000,
+      capturedAngles: g2Angles,
+    });
+    assert.equal(unblockedG2.ok, true);
+    assert.equal(unblockedG2.status, 201);
+
+    // Confirming sandbox orders are also left untouched in live mode.
+    const g3 = await seedGarment(user, { category: 'bag' });
+    const sbxConfirmingId = `authpay_sbxc_${crypto.randomBytes(6).toString('hex')}`;
+    await db.prepare(`INSERT INTO authenticity_payment_orders
+      (order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, provider, store_id, status, payment_key, expires_at, created_at)
+      VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 'sandbox', NULL, 'confirming', ?, ?, ?)`)
+      .run(sbxConfirmingId, user.id, g3, `pk_${sbxConfirmingId}`, nowIso, nowIso);
+    const confirmingDenied = await service.createAuthenticitySubmission(db, {
+      user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
+      authorizedClosets: [user.defaultCloset],
+      garmentId: g3,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      useProCredit: false,
+      capturedAngles: [],
+      paymentOrderId: sbxConfirmingId,
+    });
+    assert.equal(confirmingDenied.status, 409);
+    assert.equal(confirmingDenied.code, 'PAYMENT_ORDER_MODE_MISMATCH');
+    assert.equal(
+      (await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(sbxConfirmingId)).status,
+      'confirming'
+    );
+
+    // In production without live payment settings and sandbox switched off, old test orders are unusable too.
+    delete process.env.PORTONE_STORE_ID;
+    delete process.env.PORTONE_API_SECRET;
+    delete process.env.ALLOW_BILLING_SANDBOX;
+    process.env.NODE_ENV = 'production';
+    assert.equal(await service.getMemberCheckOrder(db, { userId: user.id, garmentId: g1 }), null);
+    const prodSbxDenied = await service.createAuthenticitySubmission(db, {
+      user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
+      authorizedClosets: [user.defaultCloset],
+      garmentId: g1,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      useProCredit: false,
+      capturedAngles: g1Angles,
+      paymentOrderId: sbxOrderId,
+    });
+    assert.equal(prodSbxDenied.status, 409);
+    assert.equal(prodSbxDenied.code, 'PAYMENT_ORDER_MODE_MISMATCH');
+    assert.equal(
+      (await db.prepare('SELECT status, submission_id FROM authenticity_payment_orders WHERE order_id = ?').get(sbxOrderId)).status,
+      'paid'
+    );
+    const prodCheckout = await service.createAuthenticityCheckoutOrder(db, {
+      user: { id: user.id, role: 'member', defaultCloset: user.defaultCloset },
+      authorizedClosets: [user.defaultCloset],
+      garmentId: g1,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      amountKrw: 19000,
+      capturedAngles: g1Angles,
+    });
+    assert.equal(prodCheckout.status, 503);
+    assert.equal(prodCheckout.code, 'CHECKOUT_UNAVAILABLE');
+
+    // Back in live mode, an old sandbox order on g1 does not block opening a live PortOne checkout.
+    if (savedEnv.NODE_ENV === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = savedEnv.NODE_ENV;
+    process.env.PORTONE_STORE_ID = 'store-live-1';
+    process.env.PORTONE_API_SECRET = crypto.randomUUID();
+    const liveCheckout = await service.createAuthenticityCheckoutOrder(db, {
+      user: { id: user.id, role: 'member', defaultCloset: user.defaultCloset },
+      authorizedClosets: [user.defaultCloset],
+      garmentId: g1,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      amountKrw: 19000,
+      capturedAngles: g1Angles,
+    });
+    assert.equal(liveCheckout.ok, true);
+    assert.equal(liveCheckout.status, 201);
+    assert.equal(liveCheckout.checkout?.provider, 'portone');
+    assert.equal(liveCheckout.checkout?.portoneStoreId, 'store-live-1');
+  });
+
+  it('[UPM-AUTHGUARD-01] keeps late status-poll verdicts and late additional_photos_needed webhooks once per submission and verdict', async (t) => {
+    const service = await import('../../server/authenticity/authenticityService.js');
+    const user = await registerUser('late-poll@example.com', 'Late Poll', true);
+    const gPoll = await seedGarment(user, { category: 'bag' });
+    const gWebhook = await seedGarment(user, { category: 'bag' });
+    const nowIso = new Date().toISOString();
+    const pollUid = `auth_latepoll_${crypto.randomBytes(6).toString('hex')}`;
+    const pollOrderId = `lg_latepoll_${crypto.randomBytes(6).toString('hex')}`;
+    const pollSubId = Number(
+      (
+        await db.prepare(`INSERT INTO authenticity_submissions
+          (submission_uid, user_id, garment_id, closet_owner, partner_id, partner_mode, partner_order_id, payment_method, charged_krw, period_ym, status, created_at, updated_at)
+          VALUES (?, ?, ?, ?, 'legitgrails', 'live', ?, 'pro_monthly_credit', 0, '2026-12', 'cancelled', ?, ?)`)
+          .run(pollUid, user.id, gPoll, user.defaultCloset, pollOrderId, nowIso, nowIso)
+      ).lastInsertRowid
+    );
+    const whUid = `auth_latewh_${crypto.randomBytes(6).toString('hex')}`;
+    await db.prepare(`INSERT INTO authenticity_submissions
+      (submission_uid, user_id, garment_id, closet_owner, partner_id, partner_mode, payment_method, charged_krw, period_ym, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 'kr_atelier_partner', 'live', 'pro_monthly_credit', 0, '2026-12', 'cancelled', ?, ?)`)
+      .run(whUid, user.id, gWebhook, user.defaultCloset, nowIso, nowIso);
+
+    const prevLgKey = process.env.LEGITGRAILS_API_KEY;
+    process.env.LEGITGRAILS_API_KEY = crypto.randomUUID();
+    t.after(() => {
+      if (prevLgKey === undefined) delete process.env.LEGITGRAILS_API_KEY;
+      else process.env.LEGITGRAILS_API_KEY = prevLgKey;
+    });
+
+    for (let i = 0; i < 2; i += 1) {
+      const polled = await service.syncAuthenticitySubmissionStatus(db, {
+        userId: user.id,
+        submissionId: pollSubId,
+        fetchImpl: async () =>
+          Response.json({
+            order_id: pollOrderId,
+            verdict: 'authentic',
+            confidence: 99,
+            certificate_code: 'LATE-POLL-CERT',
+          }),
+      });
+      assert.equal(polled.ok, true);
+      assert.equal('unchanged' in polled && polled.unchanged, true);
+      assert.ok('submission' in polled && polled.submission);
+      assert.equal(polled.submission.status, 'cancelled');
+      assert.equal(polled.submission.certificateCode, null);
+      assert.equal('promotedRarity' in polled, false);
+      assert.equal('xpAward' in polled, false);
+    }
+    assert.equal(
+      (await db.prepare('SELECT authenticity_status FROM garments WHERE id = ?').get(gPoll)).authenticity_status,
+      'unverified'
+    );
+
+    for (let i = 0; i < 2; i += 1) {
+      const raw = JSON.stringify({
+        external_reference_id: whUid,
+        event_id: crypto.randomUUID(),
+        verdict: 'additional_photos_needed',
+        requested_angles: ['serial_date_code'],
+      });
+      const signed = crypto.createHmac('sha256', KR_WEBHOOK_SECRET).update(raw).digest('hex');
+      const res = await fetch(baseUrl + '/api/authenticity/webhooks/kr_atelier_partner', {
+        method: 'POST',
+        body: raw,
+        headers: { 'Content-Type': 'application/json', 'X-Authenticity-Signature': signed },
+      });
+      assert.equal(res.status, 200);
+    }
+    assert.equal(
+      (await db.prepare('SELECT authenticity_status FROM garments WHERE id = ?').get(gWebhook)).authenticity_status,
+      'unverified'
+    );
+
+    const review = await service.listAuthenticityReview(db);
+    assert.equal(
+      review.filter((r) => r.number === pollUid && r.status === 'late_verdict' && r.verdict === 'authentic').length,
+      1
+    );
+    assert.equal(
+      review.filter((r) => r.number === whUid && r.status === 'late_verdict' && r.verdict === 'additional_photos_needed').length,
+      1
+    );
   });
 });

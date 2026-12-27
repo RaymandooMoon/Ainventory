@@ -404,6 +404,13 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
       'DELETE FROM pickup_partner_test_jobs WHERE request_id IN (SELECT id FROM pickup_requests WHERE user_id = ?)',
       userId
     );
+    // Retain paid authenticity orders and flag unfinished checks before deleting authenticity_submissions.
+    await retainPaymentOrdersOnAccountErasure(
+      (sql, ...params) => deleteOptionalUserTableRow(db, sql, ...params),
+      userId,
+      new Date().toISOString(),
+      { isPostgres }
+    );
     for (const table of PIPA_OPTIONAL_USER_TABLES) {
       await deleteOptionalUserTableRow(db, `DELETE FROM ${table} WHERE user_id = ?`, userId);
     }
@@ -472,12 +479,6 @@ async function purgeExtendedComplianceTables(userId, userEmail) {
   const nowIso = new Date().toISOString();
   const cleanEmail = String(userEmail || '').trim().toLowerCase();
   const strUserId = String(userId);
-  // Paid authenticity orders stay 5 years (전자상거래법) without the person attached.
-  await retainPaymentOrdersOnAccountErasure(
-    (sql, ...params) => deleteOptionalUserTableRow(db, sql, ...params),
-    userId,
-    nowIso
-  );
   await deleteOptionalUserTableRow(
     db,
     `UPDATE payment_events SET payload_json = NULL, user_id = NULL
