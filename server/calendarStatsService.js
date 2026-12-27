@@ -82,6 +82,31 @@ function normalizeIsoDate(raw) {
 }
 
 /**
+ * The stored text without the garments that the reader may not see, in its own form.
+ * Text in an unknown form can't be filtered, so nothing of it is passed on.
+ * @param {unknown} raw
+ * @param {(garmentId: number) => boolean} isGarmentReadable
+ */
+export function filterCountedWearsByGarment(raw, isGarmentReadable) {
+  if (!raw) return raw;
+  let list = raw;
+  if (typeof raw === 'string') {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!Array.isArray(list)) return null;
+  const kept = list.filter((entry) => {
+    if (parseCountedWears([entry]).length === 0) return false;
+    const garmentId = Number(entry.g);
+    return !(Number.isSafeInteger(garmentId) && garmentId > 0) || isGarmentReadable(garmentId);
+  });
+  return kept.length === list.length ? raw : JSON.stringify(kept);
+}
+
+/**
  * Parses `wear_logs.counted_wears` JSON entries (`{"g": id, "d": "YYYY-MM-DD"}`
  * or `{"o": id, "d": "YYYY-MM-DD"}`).
  *

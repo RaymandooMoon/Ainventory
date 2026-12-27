@@ -421,7 +421,7 @@ describe('API: Wave 2 Hardening (M-01, H-07, H-08, M-11, M-14, L-04)', () => {
     assert.equal(prefs, undefined);
   });
 
-  it('computes full newsletter counts beyond LIMIT 500 and preserves consent_at on admin resubscribe (L-04)', async () => {
+  it('computes full newsletter counts beyond LIMIT 500 and blocks manual admin resubscribe (L-04, NL1)', async () => {
     const fixedConsent = '2025-01-15 09:30:00';
     await dbMod.default.transaction(async () => {
       for (let i = 0; i < 505; i += 1) {
@@ -469,9 +469,14 @@ describe('API: Wave 2 Hardening (M-01, H-07, H-08, M-11, M-14, L-04)', () => {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
       body: JSON.stringify({ status: 'subscribed' }),
     });
-    assert.equal(resubRes.status, 200);
-    const resubBody = (await resubRes.json()) as { subscriber?: { consent_at?: string } };
-    assert.equal(resubBody.subscriber?.consent_at, fixedConsent);
+    assert.equal(resubRes.status, 409);
+    const resubBody = (await resubRes.json()) as { code?: string };
+    assert.equal(resubBody.code, 'NEWSLETTER_CONFIRMATION_REQUIRED');
+    const rowAfter = (await dbMod.default
+      .prepare('SELECT status, consent_at FROM newsletter_subscribers WHERE id = ?')
+      .get(target.id)) as { status: string; consent_at: string };
+    assert.equal(rowAfter.status, 'unsubscribed');
+    assert.equal(rowAfter.consent_at, fixedConsent);
   });
 
   it('fails closed with 503 RBAC_UNAVAILABLE on proxy guard DB failure (H-06)', async () => {

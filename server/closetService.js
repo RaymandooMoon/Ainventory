@@ -29,6 +29,26 @@ export const GARMENT_WRITE_CONFLICT_MESSAGE_EN =
 export const WISHLIST_PROMOTE_CONFLICT_CODE = 'WISHLIST_PROMOTE_CONFLICT';
 export const WISHLIST_PROMOTE_CONFLICT_MESSAGE_KO =
   '이미 구매 완료로 이동된 아이템입니다.';
+
+/**
+ * Checks whether a garment already left this member's wishlist into a real closet they may read.
+ * @param {any} garment
+ * @param {number | string} userId
+ * @param {string} myWishlistKey
+ * @param {string[]} realClosets
+ * @returns {boolean}
+ */
+export function isAlreadyPromotedMemberGarment(garment, userId, myWishlistKey, realClosets) {
+  const ownerCloset = String(garment?.closet_owner || '').trim();
+  if (!ownerCloset || ownerCloset === myWishlistKey || ownerCloset === 'sample') return false;
+  if (isWishlistClosetKey(ownerCloset)) return false;
+  if (!Array.isArray(realClosets) || !realClosets.includes(ownerCloset)) return false;
+  const ownerUserId = Number(garment?.owner_user_id);
+  return Number.isInteger(ownerUserId) && ownerUserId > 0 && ownerUserId === Number(userId);
+}
+export const OUTFIT_MOVE_CHOICE_NEEDED_CODE = 'OUTFIT_MOVE_CHOICE_NEEDED';
+export const OUTFIT_MOVE_CHOICE_NEEDED_MESSAGE_KO =
+  '이 옷이 들어 있는 코디를 공유 옷장으로 함께 옮길지 선택해 주세요.';
 const INVITE_EMAIL_MISMATCH_CODE = 'INVITE_EMAIL_MISMATCH';
 const INVITE_EMAIL_MISMATCH_MESSAGE_KO =
   '이 초대는 다른 이메일 주소로 보낸 초대입니다. 초대받은 이메일로 만든 계정으로 로그인하거나, 초대한 분께 새 링크를 요청해 주세요.';
@@ -2604,6 +2624,13 @@ export async function removeClosetMember(db, actorRow, closetKey, targetUserId) 
   return { ok: false, status: 409, error: '옷장 정보가 바뀌고 있어요. 잠시 후 다시 시도해 주세요.' };
 }
 
+class ProofReplayRollbackError extends Error {
+  constructor() {
+    super('POSSESSION_PROOF_REPLAYED');
+    this.name = 'ProofReplayRollbackError';
+  }
+}
+
 /**
  * Promotes a garment from the user's private wishlist closet into one of their
  * authorized real closets (`personal` or `shared`), setting owner metadata.
@@ -2617,6 +2644,8 @@ export async function removeClosetMember(db, actorRow, closetKey, targetUserId) 
  *   purchaseStore?: string;
  *   ownershipProof?: any;
  *   storedPhotoUrls?: string[];
+ *   outfitsToo?: boolean;
+ *   pendingProofConsume?: { challengeId: string; imageSha256: string } | null;
  * }} options
  */
 export async function promoteWishlistGarmentToCloset(
@@ -2630,6 +2659,8 @@ export async function promoteWishlistGarmentToCloset(
     purchaseStore = '',
     ownershipProof = null,
     storedPhotoUrls = [],
+    outfitsToo = undefined,
+    pendingProofConsume = null,
   }
 ) {
   const userId = Number(userRow.id);
@@ -2642,11 +2673,19 @@ export async function promoteWishlistGarmentToCloset(
   if (!garment) {
     return { ok: false, status: 404, error: '아이템을 찾을 수 없습니다.' };
   }
+  const auth = await getAuthorizedClosetsForUser(db, userRow);
   if (garment.closet_owner !== myWishlistKey) {
+    if (isAlreadyPromotedMemberGarment(garment, userId, myWishlistKey, auth.realClosets)) {
+      return {
+        ok: false,
+        status: 409,
+        code: WISHLIST_PROMOTE_CONFLICT_CODE,
+        error: WISHLIST_PROMOTE_CONFLICT_MESSAGE_KO,
+      };
+    }
     return { ok: false, status: 400, error: '사고 싶은 옷에 담긴 아이템만 구매 완료로 옮길 수 있습니다.' };
   }
 
-  const auth = await getAuthorizedClosetsForUser(db, userRow);
   const resolvedTarget = String(targetClosetKey || userRow.default_closet || '').trim();
   if (
     !resolvedTarget ||
@@ -2711,6 +2750,100 @@ export async function promoteWishlistGarmentToCloset(
           return { ok: false, status: 403, error: '다른 사용자의 업로드 이미지를 참조할 수 없습니다.' };
         }
 
+        // Check in this same transaction which of this member's outfits would lose their last wish item.
+        const candidateOutfits = await conn
+          .prepare(
+            'SELECT id, title, item_ids FROM outfits WHERE closet_owner = ? AND includes_wishlist = 1 ORDER BY id ASC'
+          )
+          .all(myWishlistKey);
+
+        const movingOutfits = [];
+        for (const outfit of candidateOutfits) {
+          let ids = [];
+          try {
+            ids = JSON.parse(outfit.item_ids || '[]').map(Number).filter(Boolean);
+          } catch {
+            ids = [];
+          }
+          if (!ids.includes(Number(garment.id))) continue;
+          const remainingWishIds = ids.filter((id) => id !== Number(garment.id));
+          let hasOtherWish = false;
+          if (remainingWishIds.length > 0) {
+            const placeholders = remainingWishIds.map(() => '?').join(', ');
+            const remainingWish = await conn
+              .prepare(
+                `SELECT COUNT(*) AS cnt FROM garments
+                 WHERE id IN (${placeholders}) AND closet_owner = ?`
+              )
+              .get(...remainingWishIds, myWishlistKey);
+            hasOtherWish = Number(remainingWish?.cnt || 0) > 0;
+          }
+          if (!hasOtherWish) {
+            movingOutfits.push({
+              id: outfit.id,
+              title: String(outfit.title || '').trim(),
+              itemIds: ids,
+            });
+          }
+        }
+
+        let targetHasOtherMembers = false;
+        if (movingOutfits.length > 0) {
+          const activeMemberRow = await conn
+            .prepare(
+              `SELECT COUNT(DISTINCT cm.user_id) AS cnt
+               FROM closet_members cm
+               JOIN closets c ON c.id = cm.closet_id
+               JOIN users u ON u.id = cm.user_id
+               WHERE c.closet_key = ?`
+            )
+            .get(resolvedTarget);
+          targetHasOtherMembers = Number(activeMemberRow?.cnt || 0) > 1;
+        }
+
+        const hasOutfitsChoice = typeof outfitsToo === 'boolean';
+        if (targetHasOtherMembers && movingOutfits.length > 0 && !hasOutfitsChoice) {
+          const otherItemIds = new Set();
+          for (const outfit of movingOutfits) {
+            for (const id of outfit.itemIds) {
+              if (id !== Number(garment.id)) otherItemIds.add(id);
+            }
+          }
+          let privateItemCount = 0;
+          const otherIdList = Array.from(otherItemIds);
+          for (let i = 0; i < otherIdList.length; i += 200) {
+            const chunk = otherIdList.slice(i, i + 200);
+            const placeholders = chunk.map(() => '?').join(', ');
+            const privateRow = await conn
+              .prepare(
+                `SELECT COUNT(*) AS cnt FROM garments
+                 WHERE id IN (${placeholders}) AND closet_owner != ?`
+              )
+              .get(...chunk, resolvedTarget);
+            privateItemCount += Number(privateRow?.cnt || 0);
+          }
+          return {
+            ok: false,
+            status: 409,
+            code: OUTFIT_MOVE_CHOICE_NEEDED_CODE,
+            error: OUTFIT_MOVE_CHOICE_NEEDED_MESSAGE_KO,
+            outfitCount: movingOutfits.length,
+            outfitTitles: movingOutfits.map((o) => o.title),
+            privateItemCount,
+          };
+        }
+
+        let outfitTargetCloset = resolvedTarget;
+        if (targetHasOtherMembers && outfitsToo === false && movingOutfits.length > 0) {
+          const privateCloset = await findPrivateDestinationCloset(
+            conn,
+            userId,
+            resolvedTarget,
+            userRow.default_closet
+          );
+          outfitTargetCloset = privateCloset ? privateCloset.closet_key : myWishlistKey;
+        }
+
         const moveRes = await conn
           .prepare(
             `UPDATE garments
@@ -2760,37 +2893,33 @@ export async function promoteWishlistGarmentToCloset(
           };
         }
 
+        // Consume deferred live proof only after the garment update succeeds so a 409 choice prompt never burns it.
+        if (pendingProofConsume?.challengeId) {
+          const consumedAt = new Date().toISOString();
+          const consumeRes = await conn
+            .prepare(
+              "UPDATE capture_proof_challenges SET status = 'consumed', consumed_at = ? WHERE challenge_id = ? AND status = 'verified' AND image_sha256 = ?"
+            )
+            .run(
+              consumedAt,
+              pendingProofConsume.challengeId,
+              String(pendingProofConsume.imageSha256 || '')
+            );
+          if (Number(consumeRes?.changes || 0) === 0) {
+            throw new ProofReplayRollbackError();
+          }
+        }
+
         await clearNonMemberLifeEventDetails(conn, [Number(garment.id)], resolvedTarget, {
           fallbackMemberIds: [userId],
         });
 
-        // Recompute includes_wishlist on any saved outfits referencing this item
-        const candidateOutfits = await conn
-          .prepare('SELECT id, item_ids FROM outfits WHERE closet_owner = ? AND includes_wishlist = 1')
-          .all(myWishlistKey);
-
-        for (const outfit of candidateOutfits) {
-          let ids = [];
-          try {
-            ids = JSON.parse(outfit.item_ids || '[]').map(Number).filter(Boolean);
-          } catch {
-            ids = [];
-          }
-          if (!ids.includes(Number(garment.id))) continue;
-          const placeholders = ids.map(() => '?').join(', ');
-          const remainingWish = await conn
+        for (const outfit of movingOutfits) {
+          await conn
             .prepare(
-              `SELECT COUNT(*) AS cnt FROM garments
-               WHERE id IN (${placeholders}) AND closet_owner = ?`
+              'UPDATE outfits SET includes_wishlist = 0, closet_owner = ? WHERE id = ? AND closet_owner = ? AND includes_wishlist = 1'
             )
-            .get(...ids, myWishlistKey);
-          if (Number(remainingWish?.cnt || 0) === 0) {
-            await conn
-              .prepare(
-                'UPDATE outfits SET includes_wishlist = 0, closet_owner = ? WHERE id = ? AND closet_owner = ?'
-              )
-              .run(resolvedTarget, outfit.id, myWishlistKey);
-          }
+            .run(outfitTargetCloset, outfit.id, myWishlistKey);
         }
         const updated = await conn
           .prepare('SELECT * FROM garments WHERE id = ? AND closet_owner = ?')
@@ -2799,6 +2928,14 @@ export async function promoteWishlistGarmentToCloset(
       }
     );
   } catch (err) {
+    if (err instanceof ProofReplayRollbackError) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'POSSESSION_PROOF_REPLAYED',
+        error: '이미 사용된 실물 인증 토큰입니다. 새로 촬영해 주세요.',
+      };
+    }
     if (isClosetAccessRevokedError(err)) {
       return { ok: false, status: 403, code: err.code, error: err.message };
     }

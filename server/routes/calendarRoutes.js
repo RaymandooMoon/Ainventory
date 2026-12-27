@@ -24,6 +24,7 @@ import {
 import { isActiveClosetGarment } from '../../src/shared/garmentStatus.js';
 import {
   dedupePositiveIntIds,
+  filterCountedWearsByGarment,
   parseCountedWears,
   reconcileCalendarMutationStatsInTx,
 } from '../calendarStatsService.js';
@@ -59,7 +60,7 @@ export function registerCalendarRoutes(router, deps) {
     const garmentRows = await db
       .prepare(`SELECT * FROM garments WHERE ${garmentInSpec.clause}`)
       .all(...garmentInSpec.params);
-    return new Map(garmentRows.map((g) => [g.id, parseGarmentRow(g)]));
+    return new Map(garmentRows.map((g) => [Number(g.id), parseGarmentRow(g)]));
   }
 
   async function loadAuthorizedGarmentMap(req, authz) {
@@ -286,13 +287,59 @@ export function registerCalendarRoutes(router, deps) {
     return { ok: true, validIds };
   }
 
-  function formatCalendarLogRow(log, garmentMap) {
+
+  async function loadSharedClosetKeySet(conn, closetKeys) {
+    const uniqueKeys = Array.from(
+      new Set((closetKeys || []).map((k) => String(k || '').trim()).filter(Boolean))
+    );
+    const sharedSet = new Set();
+    for (let i = 0; i < uniqueKeys.length; i += 200) {
+      const chunk = uniqueKeys.slice(i, i + 200);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = await conn
+        .prepare(
+          `SELECT c.closet_key, COUNT(DISTINCT cm.user_id) AS cnt
+           FROM closet_members cm
+           JOIN closets c ON c.id = cm.closet_id
+           JOIN users u ON u.id = cm.user_id
+           WHERE c.closet_key IN (${placeholders})
+           GROUP BY c.closet_key`
+        )
+        .all(...chunk);
+      for (const row of rows) {
+        if (Number(row?.cnt || 0) > 1) {
+          sharedSet.add(String(row.closet_key || '').trim());
+        }
+      }
+    }
+    return sharedSet;
+  }
+
+  function formatCalendarLogRow(log, garmentMap, isSharedCloset = false) {
     const ids = safeParseJsonArray(log.item_ids, []).map(Number).filter(Boolean);
+    const readableIds = ids.filter((id) => garmentMap.has(id));
+    if (!isSharedCloset) {
+      return {
+        ...log,
+        status: log.status || 'worn',
+        item_ids: ids,
+        items: readableIds.map((id) => garmentMap.get(id)),
+        missing_item_count: ids.length - readableIds.length,
+      };
+    }
     return {
       ...log,
       status: log.status || 'worn',
-      item_ids: ids,
-      items: ids.map((id) => garmentMap.get(id)).filter(Boolean),
+      item_ids: readableIds,
+      items: readableIds.map((id) => garmentMap.get(id)),
+      missing_item_count: ids.length - readableIds.length,
+      ...(log.counted_wears
+        ? {
+            counted_wears: filterCountedWearsByGarment(log.counted_wears, (gid) =>
+              garmentMap.has(gid)
+            ),
+          }
+        : {}),
     };
   }
 
@@ -380,8 +427,17 @@ export function registerCalendarRoutes(router, deps) {
       .get(...inSpec.params);
     const totalCount = Number(totalRow?.cnt ?? 0);
 
-    const garmentMap = await loadAuthorizedGarmentMap(req, authz);
-    const logs = rows.map((log) => formatCalendarLogRow(log, garmentMap));
+    const [garmentMap, sharedClosetSet] = await Promise.all([
+      loadAuthorizedGarmentMap(req, authz),
+      loadSharedClosetKeySet(db, rows.map((log) => log.closet_owner)),
+    ]);
+    const logs = rows.map((log) =>
+      formatCalendarLogRow(
+        log,
+        garmentMap,
+        sharedClosetSet.has(String(log.closet_owner || '').trim())
+      )
+    );
 
     res.json({ logs, truncated, oldestDate, totalCount });
   });
@@ -876,18 +932,33 @@ export function registerCalendarRoutes(router, deps) {
       });
     }
     if (txOutcome.alreadyLogged) {
-      const garmentMap = await loadAuthorizedGarmentMap(req, authz);
+      const [garmentMap, sharedClosetSet] = await Promise.all([
+        loadAuthorizedGarmentMap(req, authz),
+        loadSharedClosetKeySet(db, [txOutcome.existingRow.closet_owner]),
+      ]);
       return res.status(409).json({
         ok: false,
         error: 'ALREADY_LOGGED',
-        log: formatCalendarLogRow(txOutcome.existingRow, garmentMap),
+        log: formatCalendarLogRow(
+          txOutcome.existingRow,
+          garmentMap,
+          sharedClosetSet.has(String(txOutcome.existingRow.closet_owner || '').trim())
+        ),
       });
     }
     const insertedId = txOutcome.insertedId;
-    const createdLog =
-      onlyIfNoWornLog && txOutcome.insertedRow
-        ? formatCalendarLogRow(txOutcome.insertedRow, await loadAuthorizedGarmentMap(req, authz))
-        : null;
+    let createdLog = null;
+    if (onlyIfNoWornLog && txOutcome.insertedRow) {
+      const [garmentMap, sharedClosetSet] = await Promise.all([
+        loadAuthorizedGarmentMap(req, authz),
+        loadSharedClosetKeySet(db, [txOutcome.insertedRow.closet_owner]),
+      ]);
+      createdLog = formatCalendarLogRow(
+        txOutcome.insertedRow,
+        garmentMap,
+        sharedClosetSet.has(String(txOutcome.insertedRow.closet_owner || '').trim())
+      );
+    }
 
     let xpAward = null;
     if (
@@ -1239,9 +1310,47 @@ export function registerCalendarRoutes(router, deps) {
           const rawUpdated = await conn.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
           if (!rawUpdated) return null;
           const parsedItemIds = dedupePositiveIntIds(safeParseJsonArray(rawUpdated.item_ids, []));
+          const sharedClosetSet = await loadSharedClosetKeySet(conn, [rawUpdated.closet_owner]);
+          if (!sharedClosetSet.has(String(rawUpdated.closet_owner || '').trim())) {
+            return {
+              status: nextStatus,
+              log: { ...rawUpdated, item_ids: parsedItemIds },
+              skippedInactiveIds,
+              wearCountSkipped: Boolean(statsOutcome.wearCountSkipped),
+            };
+          }
+          const responseAllowedClosets = Array.from(
+            new Set([rawUpdated.closet_owner, ...(req.userClosetAuth?.realClosets || [])])
+          ).filter((c) => !isWishlistClosetKey(c));
+          const responseAllowedSet = new Set(responseAllowedClosets);
+          const responseCountedEntries = parseCountedWears(rawUpdated.counted_wears);
+          const responseIdsToCheck = dedupePositiveIntIds([
+            ...parsedItemIds,
+            ...responseCountedEntries.filter((e) => e.kind === 'g').map((e) => Number(e.id)),
+          ]);
+          const responseOwnerById = responseIdsToCheck.length
+            ? await loadGarmentOwnersByIds(conn, responseIdsToCheck)
+            : new Map();
+          const isReadableGarment = (gid) => {
+            const owner = responseOwnerById.get(gid);
+            return Boolean(owner && responseAllowedSet.has(owner));
+          };
+          const readableItemIds = parsedItemIds.filter(isReadableGarment);
           return {
             status: nextStatus,
-            log: { ...rawUpdated, item_ids: parsedItemIds },
+            log: {
+              ...rawUpdated,
+              item_ids: readableItemIds,
+              missing_item_count: parsedItemIds.length - readableItemIds.length,
+              ...(rawUpdated.counted_wears
+                ? {
+                    counted_wears: filterCountedWearsByGarment(
+                      rawUpdated.counted_wears,
+                      isReadableGarment
+                    ),
+                  }
+                : {}),
+            },
             skippedInactiveIds,
             wearCountSkipped: Boolean(statsOutcome.wearCountSkipped),
           };

@@ -112,6 +112,7 @@ import { registerPhase1Routes } from './phase1Router.js';
 import { registerPhase2Routes } from './phase2Router.js';
 import { registerPhase3PublicWebhooks, registerPhase3Routes } from './phase3Router.js';
 import { registerNewsletterRoutes } from './routes/newsletterRoutes.js';
+import { createNewsletterSupport } from './routes/newsletterSupport.js';
 import {
   ensureMinigameLeaderboardTable,
   registerMinigameRoutes,
@@ -1157,6 +1158,13 @@ export function createApiRouter(options = {}) {
   router.get('/sample-catalog', sendSampleCatalog);
   router.get('/garments/samples', sendSampleCatalog);
 
+  const newsletterSupport = createNewsletterSupport({
+    options,
+    checkRateLimit,
+    isDevOtpPreviewAllowed,
+    rateBuckets,
+  });
+
   registerNewsletterRoutes(router, {
     checkRateLimit,
     MAX_NEWSLETTER_SUBSCRIBES_PER_WINDOW,
@@ -1165,6 +1173,7 @@ export function createApiRouter(options = {}) {
     rateBuckets,
     options,
     isDevOtpPreviewAllowed,
+    newsletterSupport,
   });
 
   registerMinigameRoutes(router, {
@@ -2109,6 +2118,7 @@ export function createApiRouter(options = {}) {
     requireAdmin,
     requirePermission,
     sanitizeSafeSlug,
+    newsletterSupport,
     limits: {
       MIN_PASSWORD_LEN,
       MAX_PASSWORD_LEN,

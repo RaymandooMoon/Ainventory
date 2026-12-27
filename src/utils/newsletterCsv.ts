@@ -15,6 +15,7 @@ export interface NewsletterSubscriberRow {
   readonly created_at?: string | null;
   readonly updated_at?: string | null;
   readonly unsubscribed_at?: string | null;
+  readonly reconfirm_requested_at?: string | null;
 }
 
 const FORMULA_TRIGGER_RE = /^[\s\u0000-\u001f\u200b-\u200d]*[=+\-@\t\r]/;

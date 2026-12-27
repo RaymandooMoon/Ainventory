@@ -484,6 +484,7 @@ export async function promoteWishlistGarmentApi(
     captureProofToken?: string;
     originalFrontData?: string;
     receiptImageData?: string;
+    outfitsToo?: boolean;
   }
 ): Promise<{
   ok: boolean;

@@ -77,6 +77,7 @@ const storage = dbMod.storage as unknown as StorageLike;
 const {
   CLOSET_ACCESS_REVOKED_CODE,
   GARMENT_WRITE_CONFLICT_CODE,
+  OUTFIT_MOVE_CHOICE_NEEDED_CODE,
   WISHLIST_PROMOTE_CONFLICT_CODE,
   acceptClosetInvitation,
   leaveSharedCloset,
@@ -1433,5 +1434,562 @@ describe('Garment move races, lock ordering, invitations, upload cleanup, and wi
         assert.equal(row?.closet_owner, wishClosetKey);
       }
     );
+  });
+
+  it('MV1: asks before moving saved outfits into a shared closet, handles true/false/unshared, cleans up refused uploads, and keeps concurrent race as 200+409', async () => {
+    const wishClosetKey = `wishlist_u${owner.id}`;
+    const editorWishKey = `wishlist_u${editor.id}`;
+    const mvShared = await createSharedClosetWithEditor('MV1 Shared Closet');
+    const ownerPrivateGid = await createGarment(owner.defaultCloset, '개인 슬랙스', owner.token);
+
+    // 1) Shared target without outfitsToo -> 409 OUTFIT_MOVE_CHOICE_NEEDED, changes nothing, cleans up receipt upload, keeps live proof unconsumed.
+    const wishGid1 = await createGarment(wishClosetKey, '위시 셔츠 1', owner.token);
+    const otherWishGid = await createGarment(wishClosetKey, '남은 위시 셔츠', owner.token);
+    const movingOutfit1 = await origPrepare(
+      `INSERT INTO outfits (closet_owner, title, memo, item_ids, includes_wishlist)
+       VALUES (?, '비밀 출근 코디', '개인 메모', ?, 1)`
+    ).run(wishClosetKey, JSON.stringify([ownerPrivateGid, wishGid1]));
+    const movingOutfit1Id = Number(movingOutfit1.lastInsertRowid);
+    const partialOutfit = await origPrepare(
+      `INSERT INTO outfits (closet_owner, title, item_ids, includes_wishlist)
+       VALUES (?, '위시 남은 코디', ?, 1)`
+    ).run(wishClosetKey, JSON.stringify([wishGid1, otherWishGid]));
+    const partialOutfitId = Number(partialOutfit.lastInsertRowid);
+    const editorOutfit = await origPrepare(
+      `INSERT INTO outfits (closet_owner, title, item_ids, includes_wishlist)
+       VALUES (?, '다른 멤버 코디', ?, 1)`
+    ).run(editorWishKey, JSON.stringify([wishGid1]));
+    const editorOutfitId = Number(editorOutfit.lastInsertRowid);
+
+    let lastUploadedUrl = '';
+    storage.putUpload = async (filename, buffer, contentType) => {
+      const stored = await origPutUpload(filename, buffer, contentType);
+      if (stored?.url) {
+        uploadedUrls.add(stored.url);
+        lastUploadedUrl = stored.url;
+      }
+      return stored;
+    };
+    try {
+      const askRes = await api('POST', `/garments/${wishGid1}/promote-to-closet`, owner.token, {
+        targetClosetKey: mvShared.key,
+        receipt_image_data: TINY_PNG_DATA_URL,
+      });
+      assert.equal(askRes.status, 409);
+      assert.equal(askRes.json.code, OUTFIT_MOVE_CHOICE_NEEDED_CODE);
+      assert.equal(askRes.json.outfitCount, 1);
+      assert.deepEqual(askRes.json.outfitTitles, ['비밀 출근 코디']);
+      assert.equal(askRes.json.privateItemCount, 1);
+      assert.ok(lastUploadedUrl, 'expected receipt upload before 409 choice response');
+      await assertPendingDeletionFor(lastUploadedUrl);
+
+      // Non-boolean outfitsToo is treated as missing.
+      const invalidFlagRes = await api('POST', `/garments/${wishGid1}/promote-to-closet`, owner.token, {
+        targetClosetKey: mvShared.key,
+        receipt_image_data: TINY_PNG_DATA_URL,
+        outfitsToo: 'true',
+      });
+      assert.equal(invalidFlagRes.status, 409);
+      assert.equal(invalidFlagRes.json.code, OUTFIT_MOVE_CHOICE_NEEDED_CODE);
+
+      const untouchedGarment = await origPrepare('SELECT closet_owner FROM garments WHERE id = ?').get(wishGid1);
+      assert.equal(untouchedGarment?.closet_owner, wishClosetKey);
+      const untouchedOutfit = await origPrepare(
+        'SELECT closet_owner, includes_wishlist FROM outfits WHERE id = ?'
+      ).get(movingOutfit1Id);
+      assert.equal(untouchedOutfit?.closet_owner, wishClosetKey);
+      assert.equal(Number(untouchedOutfit?.includes_wishlist), 1);
+
+      // Live proof token is not consumed on 409 OUTFIT_MOVE_CHOICE_NEEDED and can be sent again with the choice.
+      const liveProof1 = await mintVerifiedProof(owner.id, 'possession_verify', wishGid1);
+      const liveAskRes = await api('POST', `/garments/${wishGid1}/promote-to-closet`, owner.token, {
+        targetClosetKey: mvShared.key,
+        captureProofToken: liveProof1.token,
+        original_front_data: TINY_PNG_DATA_URL,
+      });
+      assert.equal(liveAskRes.status, 409);
+      assert.equal(liveAskRes.json.code, OUTFIT_MOVE_CHOICE_NEEDED_CODE);
+      const proofAfter409 = await origPrepare(
+        'SELECT status FROM capture_proof_challenges WHERE challenge_id = ?'
+      ).get(liveProof1.challengeId);
+      assert.equal(proofAfter409?.status, 'verified');
+
+      // 2) outfitsToo: false (with unshared personal closet) -> garment moves to shared, outfit moves to personal closet.
+      const keepPrivateRes = await api('POST', `/garments/${wishGid1}/promote-to-closet`, owner.token, {
+        targetClosetKey: mvShared.key,
+        captureProofToken: liveProof1.token,
+        original_front_data: TINY_PNG_DATA_URL,
+        outfitsToo: false,
+      });
+      assert.equal(keepPrivateRes.status, 200);
+      const proofAfter200 = await origPrepare(
+        'SELECT status FROM capture_proof_challenges WHERE challenge_id = ?'
+      ).get(liveProof1.challengeId);
+      assert.equal(proofAfter200?.status, 'consumed');
+      const movedGarment1 = await origPrepare('SELECT closet_owner FROM garments WHERE id = ?').get(wishGid1);
+      assert.equal(movedGarment1?.closet_owner, mvShared.key);
+      const privateOutfitRow = await origPrepare(
+        'SELECT closet_owner, includes_wishlist FROM outfits WHERE id = ?'
+      ).get(movingOutfit1Id);
+      assert.equal(privateOutfitRow?.closet_owner, owner.defaultCloset);
+      assert.equal(Number(privateOutfitRow?.includes_wishlist), 0);
+
+      const ownerPersonalOutfits = await api(
+        'GET',
+        `/outfits?closet=${encodeURIComponent(owner.defaultCloset)}`,
+        owner.token
+      );
+      assert.equal(ownerPersonalOutfits.status, 200);
+      assert.equal(
+        (ownerPersonalOutfits.json.outfits as Array<{ id: number }>).some(
+          (o) => Number(o.id) === movingOutfit1Id
+        ),
+        true
+      );
+      const editorSharedOutfits = await api(
+        'GET',
+        `/outfits?closet=${encodeURIComponent(mvShared.key)}`,
+        editor.token
+      );
+      assert.equal(editorSharedOutfits.status, 200);
+      assert.equal(
+        (editorSharedOutfits.json.outfits as Array<{ id: number }>).some(
+          (o) => Number(o.id) === movingOutfit1Id
+        ),
+        false
+      );
+
+      // Outfit keeping another wish item and another member's outfit both stay untouched.
+      const partialRow = await origPrepare(
+        'SELECT closet_owner, includes_wishlist FROM outfits WHERE id = ?'
+      ).get(partialOutfitId);
+      assert.equal(partialRow?.closet_owner, wishClosetKey);
+      assert.equal(Number(partialRow?.includes_wishlist), 1);
+      const editorOutfitRow = await origPrepare(
+        'SELECT closet_owner, includes_wishlist FROM outfits WHERE id = ?'
+      ).get(editorOutfitId);
+      assert.equal(editorOutfitRow?.closet_owner, editorWishKey);
+      assert.equal(Number(editorOutfitRow?.includes_wishlist), 1);
+
+      // 3) outfitsToo: false when the member has NO unshared personal closet -> stays in wishlist closet with includes_wishlist = 0, still visible to member and hidden from other member.
+      const soloUser = await createUser('mv1_no_personal');
+      const soloInvRes = await api('POST', '/closets/invitations', soloUser.token, {
+        closetKey: soloUser.defaultCloset,
+        mode: 'invite',
+        channel: 'link',
+      });
+      assert.equal(soloInvRes.status, 201);
+      const soloInvToken = decodeURIComponent(
+        String(soloInvRes.json.invitePath || '').split('/invite/')[1] || ''
+      );
+      const soloAccRes = await api('POST', `/closets/invitations/${soloInvToken}/accept`, editor.token);
+      assert.equal(soloAccRes.status, 200);
+      const soloWishKey = `wishlist_u${soloUser.id}`;
+      const soloWishGid = await createGarment(soloWishKey, '위시 니트', soloUser.token);
+      const soloOutfitRes = await origPrepare(
+        `INSERT INTO outfits (closet_owner, title, memo, item_ids, includes_wishlist)
+         VALUES (?, '나만의 코디', '비공개 메모', ?, 1)`
+      ).run(soloWishKey, JSON.stringify([soloWishGid]));
+      const soloOutfitId = Number(soloOutfitRes.lastInsertRowid);
+
+      const soloAskRes = await api('POST', `/garments/${soloWishGid}/promote-to-closet`, soloUser.token, {
+        targetClosetKey: soloUser.defaultCloset,
+        receipt_image_data: TINY_PNG_DATA_URL,
+      });
+      assert.equal(soloAskRes.status, 409);
+      assert.equal(soloAskRes.json.code, OUTFIT_MOVE_CHOICE_NEEDED_CODE);
+      assert.equal(soloAskRes.json.privateItemCount, 0);
+
+      const soloKeepRes = await api('POST', `/garments/${soloWishGid}/promote-to-closet`, soloUser.token, {
+        targetClosetKey: soloUser.defaultCloset,
+        receipt_image_data: TINY_PNG_DATA_URL,
+        outfitsToo: false,
+      });
+      assert.equal(soloKeepRes.status, 200);
+      const soloOutfitRow = await origPrepare(
+        'SELECT closet_owner, includes_wishlist FROM outfits WHERE id = ?'
+      ).get(soloOutfitId);
+      assert.equal(soloOutfitRow?.closet_owner, soloWishKey);
+      assert.equal(Number(soloOutfitRow?.includes_wishlist), 0);
+
+      const soloListRes = await api(
+        'GET',
+        `/outfits?closet=${encodeURIComponent(soloUser.defaultCloset)}`,
+        soloUser.token
+      );
+      assert.equal(soloListRes.status, 200);
+      const soloListedOutfit = (
+        soloListRes.json.outfits as Array<{ id: number; includes_wishlist: boolean; item_ids: number[] }>
+      ).find((o) => Number(o.id) === soloOutfitId);
+      assert.ok(soloListedOutfit);
+      assert.equal(soloListedOutfit.includes_wishlist, false);
+      assert.deepEqual(soloListedOutfit.item_ids, [soloWishGid]);
+
+      const otherListRes = await api(
+        'GET',
+        `/outfits?closet=${encodeURIComponent(soloUser.defaultCloset)}`,
+        editor.token
+      );
+      assert.equal(otherListRes.status, 200);
+      assert.equal(
+        (otherListRes.json.outfits as Array<{ id: number }>).some((o) => Number(o.id) === soloOutfitId),
+        false
+      );
+
+      // 4) Shared target with outfitsToo: true -> moves both garment and outfit.
+      const wishGid2 = await createGarment(wishClosetKey, '위시 자켓 2', owner.token);
+      const movingOutfit2 = await origPrepare(
+        `INSERT INTO outfits (closet_owner, title, memo, item_ids, includes_wishlist)
+         VALUES (?, '같이 옮길 코디', '공유 메모', ?, 1)`
+      ).run(wishClosetKey, JSON.stringify([wishGid2]));
+      const movingOutfit2Id = Number(movingOutfit2.lastInsertRowid);
+      const moveBothRes = await api('POST', `/garments/${wishGid2}/promote-to-closet`, owner.token, {
+        targetClosetKey: mvShared.key,
+        receipt_image_data: TINY_PNG_DATA_URL,
+        outfitsToo: true,
+      });
+      assert.equal(moveBothRes.status, 200);
+      const movedGarment2 = await origPrepare('SELECT closet_owner FROM garments WHERE id = ?').get(wishGid2);
+      assert.equal(movedGarment2?.closet_owner, mvShared.key);
+      const movedOutfit2 = await origPrepare(
+        'SELECT closet_owner, includes_wishlist FROM outfits WHERE id = ?'
+      ).get(movingOutfit2Id);
+      assert.equal(movedOutfit2?.closet_owner, mvShared.key);
+      assert.equal(Number(movedOutfit2?.includes_wishlist), 0);
+      const editorSeesSharedOutfit = await api(
+        'GET',
+        `/outfits?closet=${encodeURIComponent(mvShared.key)}`,
+        editor.token
+      );
+      assert.equal(editorSeesSharedOutfit.status, 200);
+      assert.equal(
+        (editorSeesSharedOutfit.json.outfits as Array<{ id: number }>).some(
+          (o) => Number(o.id) === movingOutfit2Id
+        ),
+        true
+      );
+
+      // 5) Unshared target asks nothing and moves both as before.
+      const wishGid3 = await createGarment(wishClosetKey, '개인 옷장 위시', owner.token);
+      const personalOutfit = await origPrepare(
+        `INSERT INTO outfits (closet_owner, title, item_ids, includes_wishlist)
+         VALUES (?, '개인 코디', ?, 1)`
+      ).run(wishClosetKey, JSON.stringify([wishGid3]));
+      const personalOutfitId = Number(personalOutfit.lastInsertRowid);
+      const unsharedRes = await api('POST', `/garments/${wishGid3}/promote-to-closet`, owner.token, {
+        targetClosetKey: owner.defaultCloset,
+        receipt_image_data: TINY_PNG_DATA_URL,
+      });
+      assert.equal(unsharedRes.status, 200);
+      const unsharedOutfitRow = await origPrepare(
+        'SELECT closet_owner, includes_wishlist FROM outfits WHERE id = ?'
+      ).get(personalOutfitId);
+      assert.equal(unsharedOutfitRow?.closet_owner, owner.defaultCloset);
+      assert.equal(Number(unsharedOutfitRow?.includes_wishlist), 0);
+
+      // 6) Two concurrent requests still end with one 200 and one 409.
+      const wishGid4 = await createGarment(wishClosetKey, '동시 구매 위시', owner.token);
+      await origPrepare(
+        `INSERT INTO outfits (closet_owner, title, item_ids, includes_wishlist)
+         VALUES (?, '동시 구매 코디', ?, 1)`
+      ).run(wishClosetKey, JSON.stringify([wishGid4]));
+      const [raceA, raceB] = await Promise.all([
+        api('POST', `/garments/${wishGid4}/promote-to-closet`, owner.token, {
+          targetClosetKey: mvShared.key,
+          receipt_image_data: TINY_PNG_DATA_URL,
+          outfitsToo: true,
+        }),
+        api('POST', `/garments/${wishGid4}/promote-to-closet`, owner.token, {
+          targetClosetKey: mvShared.key,
+          receipt_image_data: TINY_PNG_DATA_URL,
+          outfitsToo: true,
+        }),
+      ]);
+      const statuses = [raceA.status, raceB.status].sort((a, b) => a - b);
+      assert.deepEqual(statuses, [200, 409]);
+      const conflictResp = [raceA, raceB].find((r) => r.status === 409);
+      assert.equal(conflictResp?.json.code, WISHLIST_PROMOTE_CONFLICT_CODE);
+
+      // Early pre-transaction check returns 409 for the owner's already-moved item and 400 for others.
+      const repeatRouteRes = await api('POST', `/garments/${wishGid4}/promote-to-closet`, owner.token, {
+        targetClosetKey: mvShared.key,
+        receipt_image_data: TINY_PNG_DATA_URL,
+      });
+      assert.equal(repeatRouteRes.status, 409);
+      assert.equal(repeatRouteRes.json.code, WISHLIST_PROMOTE_CONFLICT_CODE);
+
+      const repeatServiceRes = await promoteWishlistGarmentToCloset(db, owner.row, wishGid4, {
+        targetClosetKey: mvShared.key,
+      });
+      assert.equal(repeatServiceRes.ok, false);
+      assert.equal(repeatServiceRes.status, 409);
+      assert.equal(repeatServiceRes.code, WISHLIST_PROMOTE_CONFLICT_CODE);
+
+      const otherMemberRouteRes = await api('POST', `/garments/${wishGid4}/promote-to-closet`, editor.token, {
+        targetClosetKey: mvShared.key,
+        receipt_image_data: TINY_PNG_DATA_URL,
+      });
+      assert.equal(otherMemberRouteRes.status, 400);
+
+      const otherMemberServiceRes = await promoteWishlistGarmentToCloset(db, editor.row, wishGid4, {
+        targetClosetKey: mvShared.key,
+      });
+      assert.equal(otherMemberServiceRes.ok, false);
+      assert.equal(otherMemberServiceRes.status, 400);
+
+      const foreignWishGid = await createGarment(editorWishKey, '다른 멤버 위시', editor.token);
+      const foreignWishRouteRes = await api('POST', `/garments/${foreignWishGid}/promote-to-closet`, owner.token, {
+        targetClosetKey: mvShared.key,
+        receipt_image_data: TINY_PNG_DATA_URL,
+      });
+      assert.equal(foreignWishRouteRes.status, 400);
+
+      // 7) Second-member view: moved outfit/wear_log with a private garment hides its id, name, image, and counted_wears entry.
+      const privatePhotoName = '비밀 개인 코트';
+      const privatePhotoImg = '/uploads/private-owner-coat.png';
+      const privatePhotoGid = await createGarment(owner.defaultCloset, privatePhotoName, owner.token);
+      await origPrepare('UPDATE garments SET image_url = ? WHERE id = ?').run(privatePhotoImg, privatePhotoGid);
+
+      const sharedHostUser = await createUser('mv2_shared_host');
+      const hostInvRes = await api('POST', '/closets/invitations', sharedHostUser.token, {
+        closetKey: sharedHostUser.defaultCloset,
+        mode: 'invite',
+        channel: 'link',
+      });
+      assert.equal(hostInvRes.status, 201);
+      const hostInvToken = decodeURIComponent(
+        String(hostInvRes.json.invitePath || '').split('/invite/')[1] || ''
+      );
+      const hostAccRes = await api('POST', `/closets/invitations/${hostInvToken}/accept`, owner.token);
+      assert.equal(hostAccRes.status, 200);
+
+      const mv2WishGid = await createGarment(wishClosetKey, '공유로 옮긴 셔츠', owner.token);
+      const mv2OutfitRes = await origPrepare(
+        `INSERT INTO outfits (closet_owner, title, memo, item_ids, includes_wishlist)
+         VALUES (?, 'MV2 공유 코디', '함께 보는 메모', ?, 1)`
+      ).run(wishClosetKey, JSON.stringify([privatePhotoGid, mv2WishGid]));
+      const mv2OutfitId = Number(mv2OutfitRes.lastInsertRowid);
+
+      const mv2AskRes = await api('POST', `/garments/${mv2WishGid}/promote-to-closet`, owner.token, {
+        targetClosetKey: sharedHostUser.defaultCloset,
+        receipt_image_data: TINY_PNG_DATA_URL,
+      });
+      assert.equal(mv2AskRes.status, 409);
+      assert.equal(mv2AskRes.json.code, OUTFIT_MOVE_CHOICE_NEEDED_CODE);
+      assert.equal(mv2AskRes.json.privateItemCount, 1);
+
+      const mv2MoveRes = await api('POST', `/garments/${mv2WishGid}/promote-to-closet`, owner.token, {
+        targetClosetKey: sharedHostUser.defaultCloset,
+        receipt_image_data: TINY_PNG_DATA_URL,
+        outfitsToo: true,
+      });
+      assert.equal(mv2MoveRes.status, 200);
+
+      const secondOutfitRes = await api(
+        'GET',
+        `/outfits?closet=${encodeURIComponent(sharedHostUser.defaultCloset)}`,
+        sharedHostUser.token
+      );
+      assert.equal(secondOutfitRes.status, 200);
+      const secondOutfit = (
+        secondOutfitRes.json.outfits as Array<{
+          id: number;
+          item_ids: number[];
+          items: Array<{ id: number; name?: string; image_url?: string }>;
+          missing_item_count: number;
+        }>
+      ).find((o) => Number(o.id) === mv2OutfitId);
+      assert.ok(secondOutfit);
+      assert.deepEqual(secondOutfit.item_ids, [mv2WishGid]);
+      assert.equal(secondOutfit.missing_item_count, 1);
+      assert.ok(!JSON.stringify(secondOutfit).includes(privatePhotoName));
+      assert.ok(!JSON.stringify(secondOutfit).includes(privatePhotoImg));
+      assert.ok(!JSON.stringify(secondOutfit.items).includes(String(privatePhotoGid)));
+
+      // Seed a wear_log in the shared default closet referencing both the private garment and the moved garment.
+      const mv2LogIns = await origPrepare(
+        `INSERT INTO wear_logs (closet_owner, worn_date, outfit_id, item_ids, counted_wears, note, status)
+         VALUES (?, '2026-12-20', ?, ?, ?, '초기 메모', 'worn')`
+      ).run(
+        sharedHostUser.defaultCloset,
+        mv2OutfitId,
+        JSON.stringify([privatePhotoGid, mv2WishGid]),
+        JSON.stringify([
+          { g: privatePhotoGid, d: '2026-12-20' },
+          { g: mv2WishGid, d: '2026-12-20' },
+          { o: mv2OutfitId, d: '2026-12-20' },
+        ])
+      );
+      const mv2LogId = Number(mv2LogIns.lastInsertRowid);
+
+      const secondCalRes = await api(
+        'GET',
+        `/calendar?closet=${encodeURIComponent(sharedHostUser.defaultCloset)}`,
+        sharedHostUser.token
+      );
+      assert.equal(secondCalRes.status, 200);
+      const secondLog = (
+        secondCalRes.json.logs as Array<{
+          id: number;
+          item_ids: number[];
+          items: Array<{ id: number }>;
+          missing_item_count: number;
+          counted_wears?: string;
+        }>
+      ).find((l) => Number(l.id) === mv2LogId);
+      assert.ok(secondLog);
+      assert.deepEqual(secondLog.item_ids, [mv2WishGid]);
+      assert.equal(secondLog.missing_item_count, 1);
+      assert.ok(!JSON.stringify(secondLog).includes(privatePhotoName));
+      assert.ok(!JSON.stringify(secondLog).includes(privatePhotoImg));
+      // Compared by id: a plain text search also finds the digits inside a date.
+      const secondCounted = JSON.parse(String(secondLog.counted_wears || '[]')) as Array<{ g?: number }>;
+      assert.ok(!secondCounted.some((w) => Number(w.g) === privatePhotoGid));
+      assert.ok(secondCounted.some((w) => Number(w.g) === mv2WishGid));
+
+      const secondPatchRes = await api(
+        'PATCH',
+        `/calendar/${mv2LogId}`,
+        sharedHostUser.token,
+        { note: '수정된 메모' }
+      );
+      assert.equal(secondPatchRes.status, 200);
+      const patchedLog = secondPatchRes.json.log as {
+        item_ids: number[];
+        missing_item_count: number;
+        counted_wears?: string;
+      };
+      assert.deepEqual(patchedLog.item_ids, [mv2WishGid]);
+      assert.equal(patchedLog.missing_item_count, 1);
+      assert.ok(!(JSON.parse(String(patchedLog.counted_wears || '[]')) as Array<{ g?: number }>).some((w) => Number(w.g) === privatePhotoGid));
+
+      const storedLog = await origPrepare('SELECT item_ids FROM wear_logs WHERE id = ?').get(mv2LogId);
+      assert.deepEqual(JSON.parse(String(storedLog?.item_ids || '[]')), [privatePhotoGid, mv2WishGid]);
+
+      const exportRes = await api('GET', '/account/export', sharedHostUser.token);
+      assert.equal(exportRes.status, 200);
+      const backup = exportRes.json.backup as {
+        outfits: Array<{ id: number; item_ids: number[]; missing_item_count: number }>;
+        wearLogs: Array<{ id: number; item_ids: number[]; missing_item_count: number; counted_wears?: string }>;
+        garments: Array<{ id: number }>;
+      };
+      assert.ok(!backup.garments.some((g) => Number(g.id) === privatePhotoGid));
+      const exportedOutfit = backup.outfits.find((o) => Number(o.id) === mv2OutfitId);
+      assert.ok(exportedOutfit);
+      assert.deepEqual(exportedOutfit.item_ids, [mv2WishGid]);
+      assert.equal(exportedOutfit.missing_item_count, 1);
+      const exportedLog = backup.wearLogs.find((l) => Number(l.id) === mv2LogId);
+      assert.ok(exportedLog);
+      assert.deepEqual(exportedLog.item_ids, [mv2WishGid]);
+      assert.equal(exportedLog.missing_item_count, 1);
+      assert.ok(!(JSON.parse(String(exportedLog.counted_wears || '[]')) as Array<{ g?: number }>).some((w) => Number(w.g) === privatePhotoGid));
+      assert.ok(!JSON.stringify(backup).includes(privatePhotoName));
+      assert.ok(!JSON.stringify(backup).includes(privatePhotoImg));
+
+      // Shared edit with keep_unreadable_items preserves hidden garment in DB while hiding it in response.
+      const keepPatchRes = await api(
+        'PATCH',
+        `/calendar/${mv2LogId}`,
+        sharedHostUser.token,
+        { item_ids: [mv2WishGid], keep_unreadable_items: true }
+      );
+      assert.equal(keepPatchRes.status, 200);
+      const keepPatchedLog = keepPatchRes.json.log as {
+        item_ids: number[];
+        missing_item_count: number;
+        counted_wears?: string;
+      };
+      assert.deepEqual(keepPatchedLog.item_ids, [mv2WishGid]);
+      assert.equal(keepPatchedLog.missing_item_count, 1);
+      assert.ok(
+        !(JSON.parse(String(keepPatchedLog.counted_wears || '[]')) as Array<{ g?: number }>).some(
+          (w) => Number(w.g) === privatePhotoGid
+        )
+      );
+      const storedAfterKeep = await origPrepare('SELECT item_ids FROM wear_logs WHERE id = ?').get(mv2LogId);
+      const storedAfterKeepIds = JSON.parse(String(storedAfterKeep?.item_ids || '[]')) as number[];
+      assert.ok(storedAfterKeepIds.includes(privatePhotoGid));
+      assert.ok(storedAfterKeepIds.includes(mv2WishGid));
+
+      // Unshared personal closet keeps item_ids and counted_wears (while items still excludes unreadable garments).
+      const diaryUser = await createUser('mv4_diary_unshared');
+      const diaryOwnGid = await createGarment(diaryUser.defaultCloset, '개인 가디건', diaryUser.token);
+      const diaryOutfitRes = await origPrepare(
+        `INSERT INTO outfits (closet_owner, title, memo, item_ids, includes_wishlist)
+         VALUES (?, '개인 코디 기록', '개인 메모', ?, 0)`
+      ).run(diaryUser.defaultCloset, JSON.stringify([privatePhotoGid, diaryOwnGid]));
+      const diaryOutfitId = Number(diaryOutfitRes.lastInsertRowid);
+      const diaryCountedRaw = JSON.stringify([
+        { g: privatePhotoGid, d: '2026-12-19' },
+        { g: diaryOwnGid, d: '2026-12-19' },
+      ]);
+      const diaryLogIns = await origPrepare(
+        `INSERT INTO wear_logs (closet_owner, worn_date, outfit_id, item_ids, counted_wears, note, status)
+         VALUES (?, '2026-12-19', ?, ?, ?, '개인 일기', 'worn')`
+      ).run(
+        diaryUser.defaultCloset,
+        diaryOutfitId,
+        JSON.stringify([privatePhotoGid, diaryOwnGid]),
+        diaryCountedRaw
+      );
+      const diaryLogId = Number(diaryLogIns.lastInsertRowid);
+
+      const diaryCalRes = await api(
+        'GET',
+        `/calendar?closet=${encodeURIComponent(diaryUser.defaultCloset)}`,
+        diaryUser.token
+      );
+      assert.equal(diaryCalRes.status, 200);
+      const diaryLog = (
+        diaryCalRes.json.logs as Array<{
+          id: number;
+          item_ids: number[];
+          items: Array<{ id: number }>;
+          missing_item_count: number;
+          counted_wears?: string;
+        }>
+      ).find((l) => Number(l.id) === diaryLogId);
+      assert.ok(diaryLog);
+      assert.deepEqual(diaryLog.item_ids, [privatePhotoGid, diaryOwnGid]);
+      assert.deepEqual(diaryLog.items.map((it) => Number(it.id)), [diaryOwnGid]);
+      assert.equal(diaryLog.missing_item_count, 1);
+      assert.equal(diaryLog.counted_wears, diaryCountedRaw);
+
+      const diaryPatchRes = await api(
+        'PATCH',
+        `/calendar/${diaryLogId}`,
+        diaryUser.token,
+        { note: '개인 일기 수정' }
+      );
+      assert.equal(diaryPatchRes.status, 200);
+      const diaryPatched = diaryPatchRes.json.log as {
+        item_ids: number[];
+        counted_wears?: string;
+      };
+      assert.deepEqual(diaryPatched.item_ids, [privatePhotoGid, diaryOwnGid]);
+      assert.equal(diaryPatched.counted_wears, diaryCountedRaw);
+
+      const diaryExportRes = await api('GET', '/account/export', diaryUser.token);
+      assert.equal(diaryExportRes.status, 200);
+      const diaryBackup = diaryExportRes.json.backup as {
+        garments: Array<{ id: number }>;
+        outfits: Array<{ id: number; item_ids: number[] }>;
+        wearLogs: Array<{ id: number; item_ids: number[]; counted_wears?: string }>;
+      };
+      assert.ok(!diaryBackup.garments.some((g) => Number(g.id) === privatePhotoGid));
+      assert.deepEqual(
+        diaryBackup.outfits.find((o) => Number(o.id) === diaryOutfitId)?.item_ids,
+        [privatePhotoGid, diaryOwnGid]
+      );
+      const diaryExportLog = diaryBackup.wearLogs.find((l) => Number(l.id) === diaryLogId);
+      assert.deepEqual(diaryExportLog?.item_ids, [privatePhotoGid, diaryOwnGid]);
+      assert.equal(diaryExportLog?.counted_wears, diaryCountedRaw);
+    } finally {
+      storage.putUpload = async (filename, buffer, contentType) => {
+        const stored = await origPutUpload(filename, buffer, contentType);
+        if (stored?.url) uploadedUrls.add(stored.url);
+        return stored;
+      };
+    }
   });
 });

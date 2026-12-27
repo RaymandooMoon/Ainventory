@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Check, Download, Mail, RotateCcw, Search, Trash2, X } from 'lucide-react';
+import { Download, Mail, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import { tx } from '../../utils/i18n.ts';
 import type { NewsletterSubscriberRow } from '../../utils/newsletterCsv.ts';
 
@@ -20,7 +20,11 @@ interface AdminNewsletterPanelProps {
   readonly busyKey?: string;
   readonly onToggleStatus: (
     subscriber: NewsletterSubscriberRow,
-    nextStatus: 'subscribed' | 'unsubscribed'
+    nextStatus: 'unsubscribed'
+  ) => void | Promise<void>;
+  readonly onSendConfirmation: (
+    subscriber: NewsletterSubscriberRow,
+    options?: { requestedByPerson?: boolean }
   ) => void | Promise<void>;
   readonly onDelete: (subscriber: NewsletterSubscriberRow) => void | Promise<void>;
   readonly onExportCsv: (rows: readonly NewsletterSubscriberRow[]) => void;
@@ -64,12 +68,14 @@ export default function AdminNewsletterPanel({
   errorMsg = '',
   busyKey = '',
   onToggleStatus,
+  onSendConfirmation,
   onDelete,
   onExportCsv,
 }: AdminNewsletterPanelProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<FilterStatus>('all');
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [confirmResubId, setConfirmResubId] = useState<number | null>(null);
 
   const filteredSubscribers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -238,8 +244,12 @@ export default function AdminNewsletterPanel({
             const isSubscribed = sub.status === 'subscribed';
             const isPending = sub.status === 'pending';
             const subId = Number(sub.id || 0);
-            const rowBusy = busyKey === `nl:${subId}` || busyKey === `nl-del:${subId}`;
+            const rowBusy =
+              busyKey === `nl:${subId}` ||
+              busyKey === `nl-confirm:${subId}` ||
+              busyKey === `nl-del:${subId}`;
             const confirmingDelete = confirmDeleteId === subId;
+            const confirmingResub = confirmResubId === subId;
 
             return (
               <div
@@ -288,30 +298,109 @@ export default function AdminNewsletterPanel({
                         </span>
                       </>
                     )}
+                    {sub.reconfirm_requested_at && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className="admin-console-nl-date"
+                          data-admin-nl-reconfirm-requested={sub.reconfirm_requested_at}
+                        >
+                          {tx(lang, '다시 받겠다고 한 날', 'Re-requested')}{' '}
+                          {formatDateCompact(sub.reconfirm_requested_at)}
+                        </span>
+                      </>
+                    )}
                   </div>
                 </div>
 
                 <div className="admin-console-nl-actions">
-                  <button
-                    type="button"
-                    disabled={rowBusy || !subId}
-                    onClick={() => {
-                      setConfirmDeleteId(null);
-                      onToggleStatus(sub, isSubscribed ? 'unsubscribed' : 'subscribed');
-                    }}
-                    className={`admin-console-perm-pill admin-console-nl-action-btn ${
-                      isSubscribed ? 'is-denied' : 'is-allowed'
-                    }`}
-                  >
-                    {isSubscribed ? <X size={12} aria-hidden="true" /> : <Check size={12} aria-hidden="true" />}
-                    <span>
-                      {isSubscribed
-                        ? tx(lang, '수신 거부 처리', 'Unsubscribe')
-                        : isPending
-                          ? tx(lang, '수동 승인', 'Approve')
-                          : tx(lang, '구독 복원', 'Restore')}
-                    </span>
-                  </button>
+                  {isSubscribed ? (
+                    <button
+                      type="button"
+                      disabled={rowBusy || !subId}
+                      onClick={() => {
+                        setConfirmDeleteId(null);
+                        setConfirmResubId(null);
+                        onToggleStatus(sub, 'unsubscribed');
+                      }}
+                      className="admin-console-perm-pill admin-console-nl-action-btn is-denied"
+                    >
+                      <X size={12} aria-hidden="true" />
+                      <span>{tx(lang, '수신 거부 처리', 'Unsubscribe')}</span>
+                    </button>
+                  ) : isPending ? (
+                    <button
+                      type="button"
+                      disabled={rowBusy || !subId}
+                      data-admin-nl-send-confirm="pending"
+                      onClick={() => {
+                        setConfirmDeleteId(null);
+                        setConfirmResubId(null);
+                        onSendConfirmation(sub, { requestedByPerson: false });
+                      }}
+                      className="admin-console-perm-pill admin-console-nl-action-btn is-allowed"
+                    >
+                      <Mail size={12} aria-hidden="true" />
+                      <span>{tx(lang, '확인 메일 보내기', 'Send confirmation email')}</span>
+                    </button>
+                  ) : confirmingResub ? (
+                    <div
+                      role="group"
+                      data-admin-nl-resub-confirm="true"
+                      className="admin-console-nl-confirm-group"
+                      style={{ flexWrap: 'wrap', alignItems: 'center' }}
+                    >
+                      <span style={{ fontSize: 12, fontWeight: 500 }}>
+                        {tx(
+                          lang,
+                          '이 분이 다시 받고 싶다고 직접 말했나요?',
+                          'Did this person directly ask to receive it again?'
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={rowBusy || !subId}
+                        data-admin-nl-resub-confirm-yes="true"
+                        onClick={() => {
+                          setConfirmResubId(null);
+                          onSendConfirmation(sub, { requestedByPerson: true });
+                        }}
+                        className="admin-console-perm-pill admin-console-nl-action-btn is-allowed"
+                      >
+                        <Mail size={12} aria-hidden="true" />
+                        <span>{tx(lang, '네, 보낼게요', 'Yes, send it')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={rowBusy}
+                        data-admin-nl-resub-confirm-cancel="true"
+                        onClick={() => setConfirmResubId(null)}
+                        className="admin-console-outline-btn admin-console-nl-action-btn"
+                      >
+                        <span>{tx(lang, '취소', 'Cancel')}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={rowBusy || !subId}
+                      data-admin-nl-send-confirm="unsubscribed"
+                      onClick={() => {
+                        setConfirmDeleteId(null);
+                        setConfirmResubId(subId);
+                      }}
+                      className="admin-console-perm-pill admin-console-nl-action-btn is-allowed"
+                    >
+                      <Mail size={12} aria-hidden="true" />
+                      <span>
+                        {tx(
+                          lang,
+                          '다시 받겠다고 한 분께 확인 메일 보내기',
+                          'Send confirmation to person who asked to rejoin'
+                        )}
+                      </span>
+                    </button>
+                  )}
 
                   {confirmingDelete ? (
                     <div className="admin-console-nl-confirm-group">
@@ -341,7 +430,10 @@ export default function AdminNewsletterPanel({
                     <button
                       type="button"
                       disabled={rowBusy || !subId}
-                      onClick={() => setConfirmDeleteId(subId)}
+                      onClick={() => {
+                        setConfirmResubId(null);
+                        setConfirmDeleteId(subId);
+                      }}
                       className="admin-console-outline-btn admin-console-nl-action-btn"
                       aria-label={tx(lang, `${sub.email} 영구 삭제`, `Delete ${sub.email}`)}
                     >
