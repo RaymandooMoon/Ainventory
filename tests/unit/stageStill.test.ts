@@ -153,7 +153,9 @@ describe('stage still software renderer detection', () => {
     const doc = createMockDocument(failingGl);
 
     withGlobalOverride('document', doc.mockDocument, () => {
-      assert.equal(probeStageStillSoftwareWebGl(), true);
+      // Unknown is not "software": the stage moves, and nothing is kept.
+      assert.equal(probeStageStillSoftwareWebGl(), false);
+      assert.equal(peekCachedStageStill(), null);
       assert.equal(peekCachedSoftwareWebGl(), null);
     });
 

@@ -110,41 +110,30 @@ export function detectSoftwareWebGl(): boolean {
  * without mutating cachedIsSoftwareGl, and releases the probe context immediately.
  */
 export function probeStageStillSoftwareWebGl(): boolean {
-  if (cachedStageStillSoftwareGl !== null) {
-    return cachedStageStillSoftwareGl;
-  }
-  if (typeof document === 'undefined') {
-    cachedStageStillSoftwareGl = true;
-    return true;
+  if (cachedStageStillSoftwareGl !== null) return cachedStageStillSoftwareGl;
+  if (typeof document === 'undefined') return false;
+  let probeCanvas: HTMLCanvasElement | null = null;
+  let gl: WebGLRenderingContext | WebGL2RenderingContext | null = null;
+  try {
+    probeCanvas = document.createElement('canvas');
+    gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl') || null;
+    const ext = gl?.getExtension('WEBGL_debug_renderer_info');
+    const gpu = String(gl?.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || '');
+    // Only a name counts. A context that could not be made says nothing about the chip.
+    if (gpu) cachedStageStillSoftwareGl = SOFTWARE_WEBGL_RENDERER_RE.test(gpu);
+  } catch {
+    // Unknown: the stage moves as usual.
   }
   try {
-    const probeCanvas = document.createElement('canvas');
-    const gl =
-      probeCanvas.getContext('webgl2') ||
-      probeCanvas.getContext('webgl') ||
-      null;
-    if (!gl) {
-      cachedStageStillSoftwareGl = true;
-      return true;
-    }
-    let detected = true;
-    try {
-      detected = isSoftwareGlContext(gl);
-    } finally {
-      try {
-        gl.getExtension('WEBGL_lose_context')?.loseContext();
-      } catch {
-        // Ignore context-loss errors during probe teardown.
-      }
-      probeCanvas.width = 0;
-      probeCanvas.height = 0;
-    }
-    cachedStageStillSoftwareGl = detected;
-    return detected;
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
   } catch {
-    cachedStageStillSoftwareGl = true;
-    return true;
+    // Ignore context-loss errors during probe teardown.
   }
+  if (probeCanvas) {
+    probeCanvas.width = 0;
+    probeCanvas.height = 0;
+  }
+  return cachedStageStillSoftwareGl === true;
 }
 
 export function isStageStillImmediate(): boolean {
