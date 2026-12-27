@@ -65,3 +65,25 @@ test.describe('[UPM-CAL-02] sample closet calendar export', () => {
     expect(serverCalendarWrites, 'sample entries stay in the browser').toEqual([]);
   });
 });
+
+for (const [path, mode] of [
+  ['/stats', 'direct'],
+  ['/app/stats', 'demo login'],
+  ['/app/stats', 'local fallback'],
+]) {
+  test(`a fresh visitor follows the ${path} sample link once with ${mode}`, async ({ page }) => {
+    if (mode === 'local fallback') {
+      await page.route('**/api/auth/site-demo', (route) => route.fulfill({ status: 503 }));
+    }
+    await page.route('**/sample-origin', (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<p>Start</p>' })
+    );
+    await page.goto('/sample-origin');
+    await page.goto(`${path}?try=sample&lang=en&theme=dark`, { waitUntil: 'domcontentloaded' });
+
+    await expect(page.locator('[data-stats-mindful-bento="true"]')).toBeVisible({ timeout: 30_000 });
+    await expect(page).toHaveURL(`${path}?lang=en&theme=dark`);
+    await page.goBack();
+    await expect(page).toHaveURL('/sample-origin');
+  });
+}

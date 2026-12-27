@@ -30,6 +30,7 @@ import {
   detectInAppBrowser,
   formatOAuthErrorMessage,
   isMountedUnderAppRoute,
+  resolveSampleLink,
 } from '../utils/appRouter.ts';
 import { localizeApiMessage, tr } from '../utils/i18n.ts';
 import { openExternalOAuthUrl, triggerHaptic } from '../utils/nativeBridge.ts';
@@ -47,7 +48,7 @@ import {
   isGoogleSignInConfigured,
   requestGoogleIdToken,
 } from '../services/googleIdentity.ts';
-import { isSampleDemoRequest, resolveInitialAuthStage } from '../utils/authStage.ts';
+import { resolveInitialAuthStage } from '../utils/authStage.ts';
 import { capturePendingLogoFlight } from '../utils/logoTransition.ts';
 import './auth/loginAtelier.css';
 
@@ -575,7 +576,7 @@ export default function LoginView({
     };
   }, [isEmbedMode]);
 
-  const handleEnterSampleDemo = async () => {
+  const enterSampleDemo = async (sampleLink = null) => {
     if (loading) return;
     setError('');
     setFieldErrors({});
@@ -605,7 +606,7 @@ export default function LoginView({
       if (data && typeof data === 'object' && data.token && data.user) {
         setStoredToken(String(data.token));
         capturePendingLogoFlight(brandLogoRef.current);
-        onLoginSuccess(data.user);
+        onLoginSuccess(data.user, sampleLink);
         return;
       }
 
@@ -616,7 +617,7 @@ export default function LoginView({
         return;
       }
       capturePendingLogoFlight(brandLogoRef.current);
-      onEnterSampleDemo?.();
+      onEnterSampleDemo?.(sampleLink);
     } catch {
       if (deadlineId) window.clearTimeout(deadlineId);
       if (isEmbedMode) {
@@ -626,23 +627,25 @@ export default function LoginView({
         return;
       }
       capturePendingLogoFlight(brandLogoRef.current);
-      onEnterSampleDemo?.();
+      onEnterSampleDemo?.(sampleLink);
     } finally {
       setLoadingAction(null);
     }
   };
 
-  const enterInitialSampleDemo = useEffectEvent(handleEnterSampleDemo);
+  const handleEnterSampleDemo = () => enterSampleDemo();
+  const enterInitialSampleDemo = useEffectEvent(enterSampleDemo);
   useEffect(() => {
-    if (!isSampleDemoRequest(window.location.search)) return undefined;
+    const sampleLink = resolveSampleLink(window.location);
+    if (!sampleLink) return undefined;
     const timer = window.setTimeout(() => {
-      void enterInitialSampleDemo();
+      void enterInitialSampleDemo(isEmbedMode ? null : sampleLink);
       const url = new URL(window.location.href);
       url.searchParams.delete('try');
       window.history.replaceState(window.history.state, '', url);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [isEmbedMode]);
 
   // One-tap onboarding demo: a shared account reset to onboarding step 1 on every entry.
   const handleEnterOnboardingDemo = async () => {

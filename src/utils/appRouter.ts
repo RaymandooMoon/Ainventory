@@ -1,3 +1,6 @@
+import { isSampleDemoRequest } from './authStage.ts';
+import { getPathForTab, resolveInitialTabFromPath } from './logoTransition.ts';
+
 const APP_ROUTE_BASE = '/app';
 const GH_PAGES_BASE = '/Ainventory';
 
@@ -49,6 +52,23 @@ export function stripAppBasePath(pathname?: string, basePath?: string): string {
     return stripped.startsWith('/') ? stripped : `/${stripped}`;
   }
   return raw.startsWith('/') ? raw : `/${raw}`;
+}
+
+export function resolveSampleLink({ pathname, search, hash = '' }: {
+  pathname: string;
+  search: string;
+  hash?: string;
+}) {
+  if (!isSampleDemoRequest(search)) return null;
+  const base = detectAppBasePath(pathname);
+  const subPath = stripAppBasePath(pathname, base).replace(/\/$/, '');
+  const tab = subPath === '/closet' || subPath === '/calendar' || subPath === '/stats'
+    ? resolveInitialTabFromPath(subPath)
+    : 'outfits';
+  const params = new URLSearchParams(search);
+  params.delete('try');
+  const query = params.toString();
+  return { tab, path: getPathForTab(tab, base) + (query ? `?${query}` : '') + hash };
 }
 
 /**

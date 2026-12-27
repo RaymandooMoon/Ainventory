@@ -238,8 +238,7 @@ export interface ResolveOutdoorSkyPhaseParams {
  * keeping the outdoor stage sky in 100% lockstep with:
  * 1. Explicit `?tod=` / `__AINVENTORY_TOD_OVERRIDE__` overrides
  * 2. Weather Dynamic Island scenario previews (e.g. `golden_hour`, `winter_cold`)
- * 3. Live weather surface state (`golden_hour` / `clear_night`)
- * 4. Real astronomical Open-Meteo / NOAA `sunriseMs` and `sunsetMs` ephemeris
+ * 3. The live place's sunrise and sunset, independent of shared weather effects
  */
 export function resolveOutdoorSkyPhase(params: ResolveOutdoorSkyPhaseParams): TimeOfDayPhase {
   if (
@@ -272,22 +271,6 @@ export function resolveOutdoorSkyPhase(params: ResolveOutdoorSkyPhaseParams): Ti
   }
 
   const { sunriseMs, sunsetMs } = params.solar;
-  const distToSunrise = Math.abs(nowMs - sunriseMs);
-  const distToSunset = Math.abs(nowMs - sunsetMs);
-
-  // Sync live Weather Surface golden_hour / clear_night immediately so HUD glass & sky never conflict
-  if (ws && !ws.disabled) {
-    if (ws.surface === 'golden_hour' || ws.timePhase === 'golden') {
-      return distToSunrise < distToSunset ? 'sunrise' : 'sunset';
-    }
-    if (ws.surface === 'clear_night' || ws.timePhase === 'night') {
-      // Allow evening twilight sunset window (up to 28m after sunset) to stay sunset before deepening into night
-      if (nowMs >= sunsetMs - 52 * MIN_MS && nowMs <= sunsetMs + 28 * MIN_MS) {
-        return 'sunset';
-      }
-      return 'night';
-    }
-  }
 
   // Real astronomical sunrise / sunset / night windows anchored to Open-Meteo or NOAA ephemeris
   if (nowMs >= sunriseMs - 32 * MIN_MS && nowMs <= sunriseMs + 48 * MIN_MS) {

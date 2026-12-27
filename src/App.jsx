@@ -90,6 +90,7 @@ import {
   isMountedUnderAppRoute,
   parseInviteTokenFromPath,
   parseOAuthCallbackParams,
+  resolveSampleLink,
   stripAppBasePath,
   toAppPath,
 } from './utils/appRouter.ts';
@@ -316,6 +317,20 @@ function parseAppLocation() {
       itemId: null,
       inviteToken: null,
       showAuth: true,
+      authResult,
+      authError,
+    };
+  }
+
+  const sampleLink = resolveSampleLink(window.location);
+  if (sampleLink) {
+    return {
+      basePath,
+      tab: sampleLink.tab,
+      sampleLink,
+      itemId: null,
+      inviteToken: null,
+      showAuth: false,
       authResult,
       authError,
     };
@@ -902,6 +917,10 @@ export default function App() {
   // Boot session -> Verify Bearer token OR HttpOnly cookie session via `/auth/me`
   useEffect(() => {
     if (!shouldProbeSession) {
+      // The root mount already has a local sample session and skips LoginView.
+      if (!isEmbedMode && initialLoc.sampleLink) {
+        window.history.replaceState(window.history.state, '', initialLoc.sampleLink.path);
+      }
       if (!isAppRouteMount && !(isEmbedMode && initialLoc.showAuth)) {
         syncAccountToAvatar(DEFAULT_LOCAL_USER);
       }
@@ -1074,6 +1093,7 @@ export default function App() {
     initialLoc.authResult,
     initialLoc.inviteToken,
     initialLoc.showAuth,
+    initialLoc.sampleLink,
     isAppRouteMount,
     isEmbedMode,
     resetPurgedMemberStates,
@@ -3017,7 +3037,7 @@ export default function App() {
     syncAntiGravityExternalPause(antiGravityStateRef, antiGravityModalPaused);
   }, [antiGravityEnabled, antiGravityModalPaused]);
 
-  const handleEnterSampleCloset = useCallback(() => {
+  const handleEnterSampleCloset = useCallback((sampleLink = null) => {
     authClaimSeqRef.current += 1;
     pendingPurgeResetRef.current = false;
     setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
@@ -3045,15 +3065,15 @@ export default function App() {
         setGarmentsLoading(false);
       }
       setSelectedItemId(null);
-      setActiveTab('outfits');
+      setActiveTab(sampleLink?.tab ?? 'outfits');
       if (!isEmbedMode && typeof window !== 'undefined') {
-        window.history.replaceState({}, '', toAppPath('/', appBasePath));
+        window.history.replaceState({}, '', sampleLink?.path ?? toAppPath('/', appBasePath));
       }
     });
   }, [appBasePath, isEmbedMode, startLoginPortalTransition, syncAccountToAvatar]);
 
   const handleLoginSuccess = useCallback(
-    async (loggedInUser) => {
+    async (loggedInUser, sampleLink = null) => {
       const realMember = isRealMemberAccount(loggedInUser);
       const claimSeq = ++authClaimSeqRef.current;
       let purged = false;
@@ -3122,7 +3142,7 @@ export default function App() {
           setFaceHydrationTarget(null);
         }
         setSelectedItemId(null);
-        setActiveTab(activePendingInvite ? 'closet' : 'outfits');
+        setActiveTab(activePendingInvite ? 'closet' : sampleLink?.tab ?? 'outfits');
         if (shouldAutoOnboard) {
           onboardingAutoPromptedRef.current = true;
           setOnboardingStep(
@@ -3132,7 +3152,7 @@ export default function App() {
         }
         setRefreshKey((k) => k + 1);
         if (!isEmbedMode && typeof window !== 'undefined' && !activePendingInvite) {
-          window.history.replaceState({}, '', toAppPath('/', appBasePath));
+          window.history.replaceState({}, '', sampleLink?.path ?? toAppPath('/', appBasePath));
         }
       };
 
