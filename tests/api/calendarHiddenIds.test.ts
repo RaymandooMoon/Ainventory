@@ -634,6 +634,7 @@ describe('Calendar hidden garment ids in shared closets', () => {
         id: number;
         items_json: string;
         items: Array<{ key?: string; garment_id?: number; name: string; image_url?: string | null }>;
+        missing_item_count?: number;
       }>;
     };
 
@@ -644,14 +645,14 @@ describe('Calendar hidden garment ids in shared closets', () => {
 
     const exportedPacking = backup.packingLists.find((p) => Number(p.id) === packingId);
     assert.ok(exportedPacking);
+    assert.equal(exportedPacking.missing_item_count, 1);
     const checkItems = (
       items: Array<{ key?: string; garment_id?: number; name: string; image_url?: string | null }>
     ) => {
-      const reclaimedItem = items.find((it) => it.name === '돌려받는 자켓');
-      assert.ok(reclaimedItem);
-      assert.equal('garment_id' in reclaimedItem, false);
-      assert.equal(reclaimedItem.image_url, null);
-      assert.ok(!String(reclaimedItem.key || '').includes(String(guestPieceId)));
+      assert.equal(
+        items.some((it) => it.name === '돌려받는 자켓' || Number(it.garment_id) === guestPieceId),
+        false
+      );
       const keptItem = items.find((it) => it.name === '남은 셔츠');
       assert.ok(keptItem);
       assert.equal(Number(keptItem.garment_id), hostPieceId);

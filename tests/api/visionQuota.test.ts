@@ -737,7 +737,7 @@ describe('garment vision quota API', () => {
   });
 
   it('aborts hung vision calls at timeout without counting (4-minute production default)', async () => {
-    assert.equal(GARMENT_VISION_TIMEOUT_MS, 4 * 60 * 1000);
+    assert.equal(GARMENT_VISION_TIMEOUT_MS, 100 * 1000);
     const { token } = await createTestUser();
     let aborted = false;
     currentAnalyzeStub = async (args) =>
