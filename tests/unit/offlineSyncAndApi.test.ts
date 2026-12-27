@@ -2138,9 +2138,11 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
       });
       t.mock.timers.setTime(neverBase + 100 * DAY);
       const ownOnlyMixed = await readCachedResponse<{ garments?: Array<{ id: number }> }>('/garments?closet=all');
+      // An old copy of all closets can't tell an own row without a key from one of a closet that was left:
+      // it stays hidden until the server answers again. The server always sends the key.
       assert.deepEqual(
         ownOnlyMixed?.garments?.map((g) => g.id),
-        [801, 802]
+        [801]
       );
       const ownOnlySearch = await readCachedResponse<{ results?: Array<{ id: number }> }>('/search?q=knit');
       assert.deepEqual(
