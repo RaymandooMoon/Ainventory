@@ -64,6 +64,7 @@ export {
 } from './vton2d/profile.ts';
 export {
   buildAiVtonCacheKey,
+  resolveFittingBodyEstimated,
   trackFlatLayComboVisit,
   peekMemoryAiVtonSlice,
   readCachedAiVtonSlice,
