@@ -1654,6 +1654,13 @@ export async function initDb() {
     }
     await ensureGarmentLifeEventTable(targetDb);
     await targetDb.exec(`
+      CREATE TABLE IF NOT EXISTS garment_label_uploads (
+        id INTEGER PRIMARY KEY REFERENCES garments(id) ON DELETE CASCADE,
+        closet_id INTEGER NOT NULL REFERENCES closets(id) ON DELETE CASCADE,
+        upload_url TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_garment_label_upload_url ON garment_label_uploads(upload_url);
+
       CREATE TABLE IF NOT EXISTS schema_migrations (
         version TEXT PRIMARY KEY,
         description TEXT NOT NULL,
@@ -1667,6 +1674,7 @@ export async function initDb() {
       ['20261201_004_wave4_push_scale', 'Wave 4 push_subscriptions, notification_prefs & rate_limit_buckets'],
       ['20261222_005_pickup_requests', 'Doorstep pickup requests & consent tables'],
       ['20261224_006_garment_life_events', 'Garment wash and repair life event history'],
+      ['20261227_007_garment_label_uploads', 'Verified care label references retained at account closure'],
     ];
     const nowIso = new Date().toISOString();
     const recordMigration = targetDb.prepare(

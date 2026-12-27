@@ -25,6 +25,41 @@ export function careLabelUploadFromDetails(raw) {
   }
 }
 
+// The source rows are locked for account closure. Before locking lists, bind
+// only surviving labels in the SAME closet to a previously readable photo.
+// Neither another label nor the filename prefix can establish that authority.
+export async function preserveCareLabelAccess(conn, removed, removedIds) {
+  const photos = new Map();
+  for (const row of removed) {
+    if (!row.closet_id) continue;
+    for (const column of GARMENT_PHOTO_COLUMNS) {
+      const url = row[column];
+      if (!isCareLabelUpload(url)) continue;
+      if (!photos.has(row.closet_id)) photos.set(row.closet_id, new Set());
+      photos.get(row.closet_id).add(url);
+    }
+  }
+  if (!photos.size) return;
+  const save = conn.prepare(
+    `INSERT INTO garment_label_uploads (id, closet_id, upload_url) VALUES (?, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET closet_id = excluded.closet_id, upload_url = excluded.upload_url`
+  );
+  const lock = conn.dialect === 'postgres' ? ' FOR SHARE OF g' : '';
+  const labels = conn.prepare(
+    `SELECT g.id, g.garment_details_json FROM garments g
+     JOIN closets c ON c.closet_key = g.closet_owner
+     WHERE c.id = ? AND g.garment_details_json LIKE '%/uploads/%'
+     ORDER BY g.id${lock}`
+  );
+  for (const [closetId, urls] of photos) {
+    for (const row of await labels.all(closetId)) {
+      if (removedIds.has(Number(row.id))) continue;
+      const url = careLabelUploadFromDetails(row.garment_details_json);
+      if (urls.has(url)) await save.run(row.id, closetId, url);
+    }
+  }
+}
+
 export async function isUploadStillReferenced(conn, imageUrl) {
   const usesPhoto = GARMENT_PHOTO_COLUMNS.map((column) => `${column} = ?`).join(' OR ');
   const garment = await conn.prepare(`SELECT 1 FROM garments WHERE ${usesPhoto} LIMIT 1`)
@@ -51,6 +86,7 @@ export async function isUploadStillReferenced(conn, imageUrl) {
  * @param {string} uploadUrl
  * @param {string[]} [columns]
  * @param {boolean} [reuse] Keep the source row stable while saving a new reference.
+ * @param {boolean} [download] Allow a verified label only when serving the file.
  * @returns {Promise<any>} the garment or shopping check that allows it, or null
  */
 export async function findReadableUploadRow(
@@ -58,7 +94,8 @@ export async function findReadableUploadRow(
   closets,
   uploadUrl,
   columns = GARMENT_PHOTO_COLUMNS,
-  reuse = false
+  reuse = false,
+  download = false
 ) {
   const keys = (closets || []).map((key) => String(key || '')).filter(Boolean);
   if (keys.length === 0 || !uploadUrl) return null;
@@ -71,6 +108,22 @@ export async function findReadableUploadRow(
       .prepare(`SELECT id FROM garments WHERE ${inClosets} AND ${usesPicture} LIMIT 1${lock}`)
       .get(...keys, ...urls);
     if (garment) return garment;
+    if (isCareLabelUpload(uploadUrl)) {
+      // Recheck both the current closet and exact JSON field. An old shopping
+      // check elsewhere must not reopen a file protected by a surviving label.
+      const labels = await conn.prepare(
+        `SELECT g.id, g.closet_owner, g.garment_details_json FROM garment_label_uploads l
+         JOIN closets c ON c.id = l.closet_id
+         JOIN garments g ON g.id = l.id AND g.closet_owner = c.closet_key
+         WHERE l.upload_url = ?`
+      ).all(uploadUrl);
+      const active = labels.filter((row) => careLabelUploadFromDetails(row.garment_details_json) === uploadUrl);
+      if (active.length) {
+        const allowed = active.find((row) => keys.includes(row.closet_owner));
+        if (!allowed) return null;
+        if (download) return { id: allowed.id };
+      }
+    }
     return (
       (await conn
         .prepare(
@@ -91,9 +144,14 @@ export async function findReadableUploadRow(
       closets,
       uploadUrl,
       columns.filter((column) => column !== 'receipt_image_url'),
-      reuse
+      reuse,
+      download
     );
   }
+}
+
+export function findDownloadableUploadRow(conn, closets, uploadUrl) {
+  return findReadableUploadRow(conn, closets, uploadUrl, GARMENT_PHOTO_COLUMNS, false, true);
 }
 
 /**

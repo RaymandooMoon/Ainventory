@@ -13,7 +13,7 @@ import { createVtonRouter } from './vtonRouter.js';
 import { sweepExpiredVtonJobResults } from './vtonJobService.js';
 import { sweepPendingStorageDeletions } from './pendingStorageDeletionService.js';
 import { sessionTokenLookupKeys } from './sessionTokenStore.js';
-import { findReadableUploadRow, releaseDepartedCheckPictures } from './uploadAccess.js';
+import { findDownloadableUploadRow, releaseDepartedCheckPictures } from './uploadAccess.js';
 import { missingAppleRevocationSettings } from './appleTokenRevocation.js';
 import { sweepExpiredRetainedPaymentOrders } from './authenticity/paymentOrderRetention.js';
 import { sweepStaleConfirmingPaymentOrders } from './authenticity/authenticityService.js';
@@ -241,7 +241,7 @@ export function createGcsUploadHandler({
         return;
       }
       const uploadUrl = `/uploads/${filename}`;
-      const readableRow = await findReadableUploadRow(targetDb, allowedClosets, uploadUrl);
+      const readableRow = await findDownloadableUploadRow(targetDb, allowedClosets, uploadUrl);
 
       if (!readableRow) {
         res.status(404).type('text/plain').send('Not Found');

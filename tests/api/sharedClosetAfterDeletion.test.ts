@@ -126,6 +126,8 @@ describe('Account deletion across shared closets', () => {
   before(async () => {
     const app = express();
     app.disable('x-powered-by');
+    const { createGcsUploadHandler } = await import('../../server/start.js');
+    app.use('/uploads', createGcsUploadHandler({ db, storage: dbMod.storage }));
     app.use(
       '/api',
       createApiRouter({
@@ -336,6 +338,16 @@ describe('Account deletion across shared closets', () => {
     assert.deepEqual(JSON.parse(trip.items_json), [packed]);
   });
 
+  async function expectPhotoAccess(user: TestUser, url: string, status: number) {
+    const direct = await fetch(`${baseUrl}${url}`, { headers: { Authorization: `Bearer ${user.token}` } });
+    const signed = await request(user, 'GET', `/uploads/signed-url/${path.basename(url)}`);
+    assert.deepEqual([direct.status, signed.status], [status, status]);
+    if (status === 200) {
+      assert.ok((await direct.arrayBuffer()).byteLength > 0);
+      assert.equal((await signed.json()).url, url);
+    }
+  }
+
   it('retains files referenced only by a surviving care label and erases label-only uploads once', async () => {
     const closing = await registerEmailUser('labels@example.test', 'Label owner');
     const staying = await registerEmailUser('labels-kept@example.test', 'Label keeper');
@@ -356,6 +368,18 @@ describe('Account deletion across shared closets', () => {
     const row = await db.prepare('SELECT garment_details_json FROM garments WHERE id = ?').get(kept.id);
     assert.equal(JSON.parse(row.garment_details_json).care_profile.careLabelImageUrl, mine.image_url);
 
+    const outsider = remainingEditor;
+    const foreign = await createGarment(outsider.token, outsider.defaultCloset, 'Foreign label');
+    const forged = await createGarment(staying.token, key, 'Unverified label');
+    // Historical label strings were not checked at save time. Neither direction
+    // of a cross-closet reference may grant access.
+    const setLabel = db.prepare('UPDATE garments SET garment_details_json = ? WHERE id = ?');
+    await setLabel.run(JSON.stringify(label(mine.image_url).garment_details), foreign.id);
+    await setLabel.run(JSON.stringify(label(foreign.image_url).garment_details), forged.id);
+    await expectPhotoAccess(staying, mine.image_url, 200);
+    await expectPhotoAccess(outsider, mine.image_url, 404);
+    await expectPhotoAccess(staying, foreign.image_url, 404);
+
     const { confirmation } = await deletionPreview(baseUrl, closing.token);
     const original = dbMod.storage.deleteUpload.bind(dbMod.storage);
     const deleted: string[] = [];
@@ -370,6 +394,22 @@ describe('Account deletion across shared closets', () => {
     }
     assert.ok(!deleted.includes(path.basename(mine.image_url)));
     assert.ok(await dbMod.storage.readUploadBuffer(path.basename(mine.image_url)));
+    await expectPhotoAccess(staying, mine.image_url, 200);
+    await expectPhotoAccess(outsider, mine.image_url, 404);
+    await expectPhotoAccess(staying, foreign.image_url, 404);
+    // A verified label cannot carry its grant to another closet or another file.
+    await db.prepare('UPDATE garments SET closet_owner = ? WHERE id = ?').run(outsider.defaultCloset, kept.id);
+    await expectPhotoAccess(outsider, mine.image_url, 404);
+    await expectPhotoAccess(staying, mine.image_url, 404);
+    await db.prepare('UPDATE garments SET closet_owner = ? WHERE id = ?').run(key, kept.id);
+    await setLabel.run(JSON.stringify(label(foreign.image_url).garment_details), kept.id);
+    await expectPhotoAccess(staying, foreign.image_url, 404);
+    await expectPhotoAccess(staying, mine.image_url, 404);
+    await setLabel.run(JSON.stringify(label(mine.image_url).garment_details), kept.id);
+    const replaced = await request(staying, 'PATCH', `/garments/${kept.id}`, label(TINY_PNG_DATA_URL));
+    assert.equal(replaced.status, 200);
+    assert.deepEqual(await db.prepare('SELECT id FROM garment_label_uploads WHERE id = ?').all(kept.id), []);
+    await expectPhotoAccess(staying, mine.image_url, 404);
     const stale = await request(staying, 'PATCH', `/garments/${unrelated.id}`, label(duplicate.image_url));
     assert.equal(stale.status, 403);
     for (const name of [only, path.basename(duplicate.image_url)]) {

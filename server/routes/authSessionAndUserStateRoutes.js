@@ -14,7 +14,7 @@ import {
 } from '../closetService.js';
 import db, { storage } from '../db.js';
 import { SITE_DEMO_ROLE_CODE } from '../rbac.js';
-import { findReadableUploadRow } from '../uploadAccess.js';
+import { findDownloadableUploadRow } from '../uploadAccess.js';
 import {
   AGE_GROUPS,
   BODY_SHAPE_OPTIONS,
@@ -170,7 +170,7 @@ async function handleGetSignedUploadUrl(req, res, deps) {
   );
   const owner =
     readableClosets.length > 0
-      ? await findReadableUploadRow(
+      ? await findDownloadableUploadRow(
           db,
           readableClosets,
           `/uploads/${filename}`

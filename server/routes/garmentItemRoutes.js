@@ -355,9 +355,10 @@ export function registerGarmentItemRoutes(router, deps) {
             body.garment_details !== undefined
               ? JSON.stringify(mergedDetails(fresh, body.garment_details, sanitizeGarmentDetailsInput))
               : fresh.garment_details_json || '{}';
+          const oldLabel = careLabelUploadFromDetails(fresh.garment_details_json);
           const nextLabel = careLabelUploadFromDetails(nextDetailsJson);
           if (
-            nextLabel && nextLabel !== careLabelUploadFromDetails(fresh.garment_details_json) &&
+            nextLabel && nextLabel !== oldLabel &&
             !(await areUploadsUsableInCloset(conn, closetOwner, [nextLabel]))
           ) {
             throw createClosetAccessRevokedError('다른 사용자의 업로드 이미지를 참조할 수 없습니다.');
@@ -511,6 +512,9 @@ export function registerGarmentItemRoutes(router, deps) {
             throw createGarmentMovedRetryError();
           }
 
+          if (oldLabel && nextLabel !== oldLabel) {
+            await conn.prepare('DELETE FROM garment_label_uploads WHERE id = ?').run(id);
+          }
           const updated = await conn
             .prepare(
               `SELECT g.*, u.display_name AS owner_display_name

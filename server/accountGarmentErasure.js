@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { closePendingGarmentChecks } from './authenticity/authenticityService.js';
-import { careLabelUploadFromDetails } from './uploadAccess.js';
+import { careLabelUploadFromDetails, preserveCareLabelAccess } from './uploadAccess.js';
 import { extractPackingKeyGarmentId } from './routes/packingListRoutes.js';
 
 // Membership controls disclosure only. A former shared closet may now be personal.
@@ -105,6 +105,7 @@ async function removeSavedReferences(db, ids, busy) {
 export async function eraseDeletionGarments(db, userId, rows, optional, busy) {
   if (!rows.length) return [];
   const ids = new Set(rows.map((row) => Number(row.id)));
+  await preserveCareLabelAccess(db, rows, ids);
   await removeSavedReferences(db, ids, busy);
   for (let i = 0; i < rows.length; i += 250) {
     const chunk = rows.slice(i, i + 250);
