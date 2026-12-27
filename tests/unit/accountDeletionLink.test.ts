@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { ACCOUNT_CHANGED } from '../../src/shared/memberConfirmation.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 
 const {
@@ -107,7 +108,7 @@ describe('accountDeletionLink', () => {
 
 function createDeleteHandlerHarness(
   lang: 'ko' | 'en',
-  apiFetchImpl: () => Promise<unknown>,
+  apiFetchImpl: (path: string, options: { body: string }) => Promise<unknown>,
   purgeImpl?: (opts?: { isTarget?: () => boolean }) => Promise<{ finished: boolean }>
 ) {
   const src = fs.readFileSync(
@@ -129,12 +130,14 @@ function createDeleteHandlerHarness(
     `${src.slice(start, end)}\nhandleImmediatePermanentDelete`,
     {
       setDeleting: (v: boolean) => deletingStates.push(v),
+      setConfirmDeleteStep: (value: boolean) => assert.equal(value, false),
       user: { id: 12, isSampleDemo: false },
       apiFetch: apiFetchImpl,
       captureOfflineAuthContext,
       getStoredToken,
       isOfflineAuthContextSameMember,
       ACCOUNT_DELETE_UNCONFIRMED_MESSAGE,
+      ACCOUNT_CHANGED,
       purgeAllLocalUserData: async (opts?: { isTarget?: () => boolean }) => {
         lastPurgeOptions = opts;
         purged += 1;
@@ -163,6 +166,29 @@ function createDeleteHandlerHarness(
 }
 
 describe('account deletion confirmation', () => {
+  let originalMember: string;
+  beforeEach(() => {
+    originalMember = getCurrentDeviceMemberId();
+    setCurrentDeviceMemberId('12');
+  });
+  afterEach(() => { setCurrentDeviceMemberId(originalMember); });
+
+  it('uses the displayed member and requests a reload without local cleanup on a change', async () => {
+    let sent = 0;
+    const harness = createDeleteHandlerHarness('en', async (_, options) => {
+      sent++;
+      assert.deepEqual(JSON.parse(options.body), { confirmPermanentDelete: true, expectedMemberId: 12 });
+      throw new ApiError('Conflict', { status: 409, data: { code: 'ACCOUNT_CHANGED' } });
+    });
+    await harness.handler();
+    setCurrentDeviceMemberId('99');
+    await harness.handler();
+    assert.equal(sent, 1);
+    assert.deepEqual(harness.capsules, Array(2).fill('Your account changed. Please reload the page.'));
+    assert.equal(harness.getPurged(), 0);
+    assert.equal(harness.getSignedOut(), 0);
+  });
+
   it('accepts only 200 { ok: true, purged: true } from DELETE /auth/account in apiFetch', async () => {
     const prevFetch = globalThis.fetch;
     const prevLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');

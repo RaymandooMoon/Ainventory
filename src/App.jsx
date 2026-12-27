@@ -2180,6 +2180,7 @@ export default function App() {
             const profileRes = await apiFetch('/auth/profile', {
               method: 'POST',
               body: JSON.stringify({
+                expectedMemberId: Number(user.id),
                 personal_color: candidateSkin.personalColor,
                 skin_tone_hex: candidateSkin.skinToneHex,
                 ...(resolvedGender ? { gender: resolvedGender } : {}),
@@ -2372,7 +2373,7 @@ export default function App() {
             /** @type {{ user?: typeof user, offlineQueued?: boolean, _fromOfflineCache?: boolean }} */
             const profileRes = await apiFetch('/auth/profile', {
               method: 'POST',
-              body: JSON.stringify(profilePatch),
+              body: JSON.stringify({ ...profilePatch, expectedMemberId: Number(user.id) }),
             });
             if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
             if (

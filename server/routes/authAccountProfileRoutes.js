@@ -8,6 +8,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { ACCOUNT_CHANGED, matchesMember } from '../../src/shared/memberConfirmation.js';
 import db, {
   OUTBOX_DIR,
   getServerProfileConfig,
@@ -244,6 +245,9 @@ async function handleSaveProfileConfig(req, res, deps) {
     return res.status(400).json({ error: "유효하지 않은 손잡이(handedness) 설정입니다. ('right' 또는 'left'만 허용)" });
   }
   const userId = resolveEffectiveProfileUserId(req);
+  if (body.expectedMemberId !== undefined && !matchesMember(body.expectedMemberId, userId)) {
+    return res.status(409).json(ACCOUNT_CHANGED);
+  }
   const rawProfileKey = req.headers['x-profile-key'] || body.profileKey || body.profile_key || null;
   const config = await saveServerProfileConfig({ userId, profileKey: rawProfileKey, handedness: rawHandedness });
   res.setHeader('Cache-Control', 'private, no-store');
@@ -319,7 +323,15 @@ async function runAccountPurgeWithRetry(runAttempt) {
   throw createAccountBusyError();
 }
 
-async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEmail, sanitizeOwnerPrefix) {
+function requireConfirmedMember(expectedMemberId, userId) {
+  if (!matchesMember(expectedMemberId, userId)) {
+    throw Object.assign(new Error(ACCOUNT_CHANGED.error), { code: ACCOUNT_CHANGED.code });
+  }
+}
+
+async function purgeAccountTransactional(
+  userId, closetKey, wishlistKey, userEmail, sanitizeOwnerPrefix, expectedMemberId
+) {
   return db.transaction(async () => {
     // Lock order: closets -> users -> members -> garments.
     const isPostgres = db?.dialect === 'postgres';
@@ -341,9 +353,10 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
         .filter((id) => Number.isInteger(id) && id > 0)
     );
 
-    await db
+    const lockedUser = await db
       .prepare(`SELECT id FROM users WHERE id = ?${isPostgres ? ' FOR UPDATE' : ''}`)
       .get(userId);
+    requireConfirmedMember(expectedMemberId, lockedUser?.id);
 
     const currentSharedClosets = await db
       .prepare(
@@ -562,7 +575,7 @@ async function cleanupAccountOutboxAndTokens(userRow, userId, rateBuckets, sanit
  * Erases one account and everything it owns (the same steps as the user's own "delete my
  * account"). Shared by the delete endpoint and the onboarding demo visitor sweep.
  */
-async function purgeUserAccountData(userRow, deps) {
+async function purgeUserAccountData(userRow, deps, expectedMemberId) {
   const userId = Number(userRow.id);
   // Child profiles may never have been created (feature flag off); make the purge's delete safe.
   await ensureChildProfilesTable(db);
@@ -577,7 +590,8 @@ async function purgeUserAccountData(userRow, deps) {
       closetKey,
       buildWishlistClosetKey(userId),
       userRow.email,
-      deps.sanitizeOwnerPrefix
+      deps.sanitizeOwnerPrefix,
+      expectedMemberId
     )
   );
   // 커밋 직후 파일 삭제를 시도하고 실패한 키는 재시도 테이블에 남긴다.
@@ -612,7 +626,7 @@ export async function purgeExpiredOnboardingDemoVisitors(deps, nowMs = Date.now(
       if (!(String(row.created_at || '') < cutoffIso)) continue;
       const linked = await db.prepare('SELECT 1 AS x FROM user_identities WHERE user_id = ?').get(row.id);
       if (linked) continue;
-      await purgeUserAccountData(row, deps);
+      await purgeUserAccountData(row, deps, Number(listed.id));
       deleted += 1;
     } catch (err) {
       console.warn('[OnboardingDemo] Could not delete an expired visitor account:', err?.message || err);
@@ -628,20 +642,34 @@ async function handleDeleteAccount(req, res, deps) {
       code: 'CONFIRMATION_REQUIRED',
     });
   }
-  const userId = req.user.id;
-  const userRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
-  if (!userRow) return res.status(404).json({ error: '계정을 찾을 수 없습니다.' });
-  if (userRow.username === 'admin' || userRow.username === 'husband' || userRow.username === 'wife') {
-    return res.status(400).json({ error: '기본 시스템 데모 계정은 삭제할 수 없습니다.' });
-  }
-  if (userRow.username === ONBOARDING_DEMO_USERNAME) {
-    return resetSharedOnboardingDemoOnDelete(req, res, deps, userRow);
+  const { expectedMemberId } = req.body;
+  if (expectedMemberId === undefined) {
+    const errorEn = 'To delete your account, update the app or visit ainvtry.com/app/account/delete.';
+    return res.status(400).json({
+      code: 'MEMBER_CONFIRMATION_REQUIRED',
+      error: req.acceptsLanguages('en', 'ko') === 'ko'
+        ? '계정을 삭제하려면 앱을 업데이트하거나 ainvtry.com/app/account/delete에서 로그인해 주세요.'
+        : errorEn,
+      errorEn,
+    });
   }
 
   let purgeResult;
   try {
-    purgeResult = await purgeUserAccountData(userRow, deps);
+    // Check before demo reset or Apple revocation, then again under the transaction lock.
+    const userId = req.user.id;
+    requireConfirmedMember(expectedMemberId, userId);
+    const userRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+    if (!userRow) return res.status(404).json({ error: '계정을 찾을 수 없습니다.' });
+    if (userRow.username === 'admin' || userRow.username === 'husband' || userRow.username === 'wife') {
+      return res.status(400).json({ error: '기본 시스템 데모 계정은 삭제할 수 없습니다.' });
+    }
+    if (userRow.username === ONBOARDING_DEMO_USERNAME) {
+      return await resetSharedOnboardingDemoOnDelete(req, res, deps, userRow);
+    }
+    purgeResult = await purgeUserAccountData(userRow, deps, expectedMemberId);
   } catch (err) {
+    if (err?.code === ACCOUNT_CHANGED.code) return res.status(409).json(ACCOUNT_CHANGED);
     if (err?.code === 'ACCOUNT_BUSY') {
       return res.status(409).json({
         ok: false,
@@ -676,6 +704,7 @@ async function resetSharedOnboardingDemoOnDelete(req, res, deps, userRow) {
   await ensureChildProfilesTable(db);
   await ensurePendingStorageDeletionsTable(db);
   const storageKeysToDelete = await db.transaction(async () => {
+    requireConfirmedMember(req.body.expectedMemberId, userId);
     const uploadUrlsToCleanup = await collectClosetUploadUrls([closetKey]);
     const vtonCacheKeysToCleanup = await collectUserVtonCacheKeys(userId);
     await deleteGarmentLifeEventsForClosets(db, [closetKey]);
@@ -965,6 +994,10 @@ async function updateProfileTransactional(req, parsed, regenerateWardrobe, canWr
         ? 'SELECT * FROM users WHERE id = ? FOR UPDATE'
         : 'SELECT * FROM users WHERE id = ?';
       const prevRow = (await db.prepare(userLockSql).get(req.user.id)) || {};
+      const { expectedMemberId } = parsed.body;
+      if (expectedMemberId !== undefined && !matchesMember(expectedMemberId, prevRow.id)) {
+        return { errorStatus: 409, ...ACCOUNT_CHANGED };
+      }
       const merged = mergeNextProfileFields(prevRow, parsed);
       if (merged.errorStatus) return merged;
 
@@ -1064,6 +1097,14 @@ async function handleProfileSetup(req, res, deps) {
   if (regenerateWardrobe) {
     const guard = checkWardrobeRegenGuard(req, deps);
     if (!guard.ok) return res.status(guard.status).json(guard.body);
+    if (body.expectedMemberId === undefined) {
+      return res.status(400).json({
+        code: 'MEMBER_CONFIRMATION_REQUIRED',
+        error: req.acceptsLanguages('en', 'ko') === 'ko'
+          ? '옷장을 다시 만들려면 앱을 업데이트해 주세요.'
+          : 'Update the app to rebuild your wardrobe.',
+      });
+    }
   }
 
   const parsed = parseAndValidateProfileBody(req);
@@ -1077,7 +1118,8 @@ async function handleProfileSetup(req, res, deps) {
 
   const txResult = await updateProfileTransactional(req, parsed, regenerateWardrobe, deps.canWriteClosetOwner);
   if (txResult.errorStatus) {
-    return res.status(txResult.errorStatus).json({ ok: false, error: txResult.error, code: txResult.code });
+    const { errorStatus, error, errorEn, code } = txResult;
+    return res.status(errorStatus).json({ ok: false, error, errorEn, code });
   }
   for (const url of txResult.ownedUploadsToRemove || []) {
     await deps.unlinkUploadIfUnreferenced(url);
