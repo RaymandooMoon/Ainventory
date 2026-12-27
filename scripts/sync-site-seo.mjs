@@ -189,7 +189,8 @@ export async function collectSiteSeoSnapshot(repoRoot = REPO_ROOT) {
       siteUrl,
       appUrl,
       logoUrl,
-      shareImageUrl: `https://${SITE_META.domain}/assets/og/og-en.png`,
+      // New filename forces chat apps to drop the cached og-en.png preview.
+      shareImageUrl: `https://${SITE_META.domain}/assets/og/og-en-v2.png`,
       contactEmail: SITE_META.contactEmail,
       founderName: SITE_META.founderName,
       location: SITE_META.location,
