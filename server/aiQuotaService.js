@@ -24,6 +24,12 @@ import crypto from 'node:crypto';
 
 export const QUOTA_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const MONTHLY_QUOTA_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+export const PENDING_QUOTA_TTL_MS = 5 * 60 * 1000;
+export const IDEMPOTENCY_REPLAY_WINDOW_MS = 10 * 60 * 1000;
+export const MAX_IDEMPOTENCY_FREE_REPEATS = 2;
+export const MAX_AI_QUOTA_REQUEST_ID_LEN = 128;
+export const AI_USAGE_RETENTION_DAYS = 40;
+export const AI_USAGE_RETENTION_MS = AI_USAGE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
 export const DEFAULT_FEATURE_LIMITS = Object.freeze({
   vton_synthesize: 25,
@@ -229,9 +235,27 @@ export async function ensureAiQuotaTable(db) {
       feature TEXT NOT NULL,
       units INTEGER NOT NULL DEFAULT 1,
       status TEXT NOT NULL DEFAULT 'consumed',
+      replay_count INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     )
+  `);
+
+  try {
+    await db.exec(
+      'ALTER TABLE ai_quota_reservations ADD COLUMN replay_count INTEGER NOT NULL DEFAULT 0'
+    );
+  } catch (err) {
+    const code = String(err?.code || '');
+    const msg = String(err?.message || '');
+    if (code !== '42701' && !/duplicate column/i.test(msg)) {
+      throw err;
+    }
+  }
+
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_ai_quota_reservations_created_at
+      ON ai_quota_reservations (created_at)
   `);
 
   initializedDbs.add(db);
@@ -257,7 +281,7 @@ function serializeMeta(meta) {
   }
 }
 
-const MAX_REQUEST_ID_LEN = 128;
+const MAX_REQUEST_ID_LEN = MAX_AI_QUOTA_REQUEST_ID_LEN;
 
 function normalizeRequestId(requestId) {
   if (requestId === undefined || requestId === null) return null;
@@ -267,6 +291,10 @@ function normalizeRequestId(requestId) {
     throw new TypeError('AI quota requestId must be 1-128 chars of [A-Za-z0-9._:-]');
   }
   return clean;
+}
+
+export function normalizeAiQuotaRequestId(requestId) {
+  return normalizeRequestId(requestId);
 }
 
 function buildRequestKey(userId, feature, requestId) {
@@ -305,6 +333,102 @@ async function readNetUsage(txDb, userId, feature, sinceIso) {
          AND created_at >= ?`
     )
     .get(userId, feature, sinceIso);
+}
+
+async function readActiveUsage(txDb, userId, feature, sinceIso, pendingCutoffIso) {
+  return txDb
+    .prepare(
+      `SELECT
+         COALESCE(SUM(
+           CASE
+             WHEN status = 'ok' THEN units
+             WHEN status = 'pending' AND created_at >= ? THEN units
+             WHEN status = 'refunded' THEN -ABS(units)
+             ELSE 0
+           END
+         ), 0) AS used_units,
+         COALESCE(SUM(
+           CASE
+             WHEN status = 'ok' THEN units
+             WHEN status = 'refunded' THEN -ABS(units)
+             ELSE 0
+           END
+         ), 0) AS settled_units,
+         COALESCE(SUM(CASE WHEN status = 'refunded' THEN ABS(units) ELSE 0 END), 0) AS refunded_units,
+         MIN(
+           CASE
+             WHEN status = 'ok' THEN created_at
+             WHEN status = 'pending' AND created_at >= ? THEN created_at
+             ELSE NULL
+           END
+         ) AS oldest_created_at,
+         MIN(
+           CASE
+             WHEN status = 'pending' AND created_at >= ? THEN created_at
+             ELSE NULL
+           END
+         ) AS oldest_pending_at
+       FROM ai_usage_logs
+       WHERE user_id = ?
+         AND feature = ?
+         AND status IN ('ok', 'pending', 'refunded')
+         AND created_at >= ?`
+    )
+    .get(pendingCutoffIso, pendingCutoffIso, pendingCutoffIso, userId, feature, sinceIso);
+}
+
+function computeQuotaResetAtIso({
+  settledUnits,
+  usedUnits,
+  limit,
+  oldestCreatedAt,
+  oldestPendingAt,
+  nowMs,
+  windowMs,
+}) {
+  if (usedUnits >= limit && settledUnits < limit && oldestPendingAt) {
+    return computeResetAtIso(oldestPendingAt, nowMs, PENDING_QUOTA_TTL_MS);
+  }
+  return computeResetAtIso(oldestCreatedAt, nowMs, windowMs);
+}
+
+function formatResetClock(resetAtIso, locale) {
+  const resetMs = resetAtIso ? Date.parse(resetAtIso) : Number.NaN;
+  if (!Number.isFinite(resetMs)) return '';
+  return new Intl.DateTimeFormat(locale, {
+    timeZone: 'Asia/Seoul',
+    month: locale === 'en-US' ? 'short' : 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(resetMs));
+}
+
+export function formatVisionQuotaExceededPayload(quota, lang = 'ko') {
+  const limit = Number(quota?.limit ?? 0);
+  const isMonthly = quota?.period === 'monthly';
+  const windowKo = isMonthly ? '최근 30일' : '최근 24시간';
+  const windowEn = isMonthly ? 'last 30 days' : 'last 24 hours';
+  const resetKo = formatResetClock(quota?.resetAtIso, 'ko-KR');
+  const resetEn = formatResetClock(quota?.resetAtIso, 'en-US');
+  const message = resetKo
+    ? `${windowKo}에 옷 사진 자동 분석 ${limit}회를 모두 썼어요. ${resetKo} 이후에 다시 할 수 있고, 지금은 직접 적어서 등록할 수 있어요.`
+    : `${windowKo}에 옷 사진 자동 분석 ${limit}회를 모두 썼어요. 지금은 직접 적어서 등록할 수 있어요.`;
+  const messageEn = resetEn
+    ? `You used all ${limit} automatic garment photo analyses in the ${windowEn}. You can try again after ${resetEn}, or enter the details by hand now.`
+    : `You used all ${limit} automatic garment photo analyses in the ${windowEn}. You can enter the details by hand now.`;
+  return {
+    error: lang === 'en' ? messageEn : message,
+    message,
+    messageEn,
+    code: 'VISION_QUOTA_EXCEEDED',
+    used: Number(quota?.used ?? 0),
+    limit,
+    remaining: Number(quota?.remaining ?? 0),
+    period: isMonthly ? 'monthly' : 'daily',
+    tier: quota?.tier === 'pro' ? 'pro' : 'free',
+    resetAtIso: quota?.resetAtIso || null,
+  };
 }
 
 function computeResetAtIso(oldestCreatedAt, nowMs, windowMs = QUOTA_WINDOW_MS) {
@@ -737,28 +861,26 @@ export async function getUserAiQuotaSnapshot(
       ? requestedTier
       : 'free';
   const currentMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const pendingCutoffIso = new Date(currentMs - PENDING_QUOTA_TTL_MS).toISOString();
 
   const readFeature = async (feature) => {
     const policy = resolveTierQuotaPolicy(feature, effectiveTier);
     const sinceIso = new Date(currentMs - policy.windowMs).toISOString();
-    const row = await db
-      .prepare(
-        `SELECT
-           COALESCE(SUM(CASE WHEN status = 'ok' THEN units WHEN status = 'refunded' THEN -ABS(units) ELSE 0 END), 0) AS used_units,
-           COALESCE(SUM(CASE WHEN status = 'refunded' THEN ABS(units) ELSE 0 END), 0) AS refunded_units,
-           MIN(CASE WHEN status = 'ok' THEN created_at ELSE NULL END) AS oldest_created_at
-         FROM ai_usage_logs
-         WHERE user_id = ?
-           AND feature = ?
-           AND status IN ('ok', 'refunded')
-           AND created_at >= ?`
-      )
-      .get(normalizedUserId, feature, sinceIso);
+    const row = await readActiveUsage(db, normalizedUserId, feature, sinceIso, pendingCutoffIso);
 
     const used = Math.max(0, Number(row?.used_units ?? 0));
+    const settledUnits = Math.max(0, Number(row?.settled_units ?? 0));
     const refunded = Math.max(0, Number(row?.refunded_units ?? 0));
     const remaining = isAdmin ? policy.limit : Math.max(0, policy.limit - used);
-    const resetAtIso = computeResetAtIso(row?.oldest_created_at, currentMs, policy.windowMs);
+    const resetAtIso = computeQuotaResetAtIso({
+      settledUnits,
+      usedUnits: used,
+      limit: policy.limit,
+      oldestCreatedAt: row?.oldest_created_at,
+      oldestPendingAt: row?.oldest_pending_at,
+      nowMs: currentMs,
+      windowMs: policy.windowMs,
+    });
 
     return {
       feature,
@@ -851,5 +973,515 @@ export async function getAiUsageDailySummary(db, { sinceIso } = {}) {
     totalUnits,
     byFeature,
     uniqueUsers: Math.max(0, Number(uniqueRow?.unique_users ?? 0)),
+  };
+}
+
+function isWithinMsWindow(createdAtIso, currentMs, windowMs) {
+  if (typeof createdAtIso !== 'string' || !createdAtIso.trim()) return false;
+  const parsed = Date.parse(createdAtIso);
+  return Number.isFinite(parsed) && parsed >= currentMs - windowMs;
+}
+
+function parseRealMemberUserId(normalizedUserId) {
+  if (!/^[1-9]\d*$/.test(normalizedUserId)) return null;
+  const numericId = Number(normalizedUserId);
+  return Number.isSafeInteger(numericId) && numericId > 0 ? numericId : null;
+}
+
+async function checkMemberExistsForQuota(txDb, normalizedUserId) {
+  const memberId = parseRealMemberUserId(normalizedUserId);
+  if (memberId === null) return true;
+  // Lock order with account purge: quota locks advisory -> users FOR KEY SHARE; purge locks closets -> users FOR UPDATE.
+  const lockClause = txDb?.dialect === 'postgres' ? ' FOR KEY SHARE' : '';
+  const row = await txDb
+    .prepare(`SELECT id FROM users WHERE id = ?${lockClause}`)
+    .get(memberId);
+  return Boolean(row);
+}
+
+/**
+ * Reserves one pending AI quota slot inside a transaction with the member/feature lock.
+ * Unsettled pending rows expire after `PENDING_QUOTA_TTL_MS` (5 minutes).
+ * Repeated request keys within `IDEMPOTENCY_REPLAY_WINDOW_MS` (10 minutes) skip counting
+ * at most `maxFreeReplays` times (default 2); from the next repeat on, each call counts.
+ * No image or garment payload is stored in quota rows.
+ *
+ * @param {any} db
+ * @param {{
+ *   userId: string | number;
+ *   role?: string | null;
+ *   subscriptionTier?: string | null;
+ *   feature: string;
+ *   units?: number;
+ *   requestId?: string | null;
+ *   maxFreeReplays?: number;
+ *   nowMs?: number;
+ * }} params
+ * @returns {Promise<{
+ *   allowed: boolean;
+ *   inProgress?: boolean;
+ *   userDeleted?: boolean;
+ *   idempotentReplay: boolean;
+ *   replayCount: number;
+ *   usageLogId: number | null;
+ *   reservedAtIso: string | null;
+ *   used: number;
+ *   limit: number;
+ *   remaining: number;
+ *   period: 'daily' | 'monthly';
+ *   tier: 'free' | 'pro';
+ *   resetAtIso: string;
+ *   requestId: string | null;
+ * }>}
+ */
+export async function reserveAiQuotaSlot(
+  db,
+  {
+    userId,
+    role = 'member',
+    subscriptionTier = null,
+    feature,
+    units = 1,
+    requestId = null,
+    maxFreeReplays = MAX_IDEMPOTENCY_FREE_REPEATS,
+    nowMs = Date.now(),
+  }
+) {
+  await ensureAiQuotaTableLazy(db);
+
+  const normalizedUserId = String(userId ?? '').trim();
+  const normalizedFeature = String(feature || '').trim();
+  const normalizedRequestId = normalizeRequestId(requestId);
+  if (!normalizedUserId) {
+    throw new Error('reserveAiQuotaSlot requires a non-empty userId');
+  }
+  if (!normalizedFeature) {
+    throw new Error('reserveAiQuotaSlot requires a non-empty feature');
+  }
+
+  const normalizedUnits = Math.max(1, Math.floor(Number(units) || 1));
+  const allowedFreeReplays = Math.max(0, Math.floor(Number(maxFreeReplays) || 0));
+  const isAdmin = String(role || '').trim().toLowerCase() === 'admin';
+  const policy = resolveTierQuotaPolicy(normalizedFeature, subscriptionTier);
+  const { limit, windowMs, period, tier } = policy;
+  const currentMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const nowIso = new Date(currentMs).toISOString();
+  const sinceIso = new Date(currentMs - windowMs).toISOString();
+  const pendingCutoffIso = new Date(currentMs - PENDING_QUOTA_TTL_MS).toISOString();
+  const requestKey = normalizedRequestId
+    ? buildRequestKey(normalizedUserId, normalizedFeature, normalizedRequestId)
+    : null;
+
+  return runInTransaction(db, async (txDb) => {
+    await lockUserFeature(txDb, normalizedUserId, normalizedFeature);
+    const memberExists = await checkMemberExistsForQuota(txDb, normalizedUserId);
+    if (!memberExists) {
+      return {
+        allowed: false,
+        userDeleted: true,
+        idempotentReplay: false,
+        replayCount: 0,
+        usageLogId: null,
+        reservedAtIso: null,
+        used: 0,
+        limit,
+        remaining: 0,
+        period,
+        tier,
+        resetAtIso: nowIso,
+        requestId: normalizedRequestId,
+      };
+    }
+    const usageRow = await readActiveUsage(
+      txDb,
+      normalizedUserId,
+      normalizedFeature,
+      sinceIso,
+      pendingCutoffIso
+    );
+    const usedBefore = Math.max(0, Number(usageRow?.used_units ?? 0));
+    const settledBefore = Math.max(0, Number(usageRow?.settled_units ?? 0));
+    const resetAtIso = computeQuotaResetAtIso({
+      settledUnits: settledBefore,
+      usedUnits: usedBefore,
+      limit,
+      oldestCreatedAt: usageRow?.oldest_created_at,
+      oldestPendingAt: usageRow?.oldest_pending_at,
+      nowMs: currentMs,
+      windowMs,
+    });
+
+    const existingReservation = requestKey
+      ? await txDb
+          .prepare(
+            'SELECT status, units, replay_count, created_at FROM ai_quota_reservations WHERE request_key = ?'
+          )
+          .get(requestKey)
+      : null;
+
+    const isWithinReplayWindow = Boolean(
+      existingReservation &&
+        isWithinMsWindow(existingReservation.created_at, currentMs, IDEMPOTENCY_REPLAY_WINDOW_MS)
+    );
+    const isActiveConsumedWindow = Boolean(
+      existingReservation && existingReservation.status === 'consumed' && isWithinReplayWindow
+    );
+    const isActivePendingWindow = Boolean(
+      existingReservation &&
+        existingReservation.status === 'pending' &&
+        isWithinMsWindow(existingReservation.created_at, currentMs, PENDING_QUOTA_TTL_MS)
+    );
+    // Repeat count survives releases/re-reservations inside the same 10-minute window.
+    const priorReplayCount = isWithinReplayWindow
+      ? Math.max(0, Number(existingReservation?.replay_count ?? 0))
+      : 0;
+
+    if (isActivePendingWindow) {
+      return {
+        allowed: false,
+        inProgress: true,
+        idempotentReplay: false,
+        replayCount: priorReplayCount,
+        usageLogId: null,
+        reservedAtIso: existingReservation.created_at,
+        used: usedBefore,
+        limit,
+        remaining: isAdmin ? limit : Math.max(0, limit - usedBefore),
+        period,
+        tier,
+        resetAtIso,
+        requestId: normalizedRequestId,
+      };
+    }
+
+    if (isActiveConsumedWindow && priorReplayCount < allowedFreeReplays) {
+      const nextReplayCount = priorReplayCount + 1;
+      await txDb
+        .prepare(
+          `UPDATE ai_quota_reservations
+           SET replay_count = ?, updated_at = ?
+           WHERE request_key = ?`
+        )
+        .run(nextReplayCount, nowIso, requestKey);
+      return {
+        allowed: true,
+        idempotentReplay: true,
+        replayCount: nextReplayCount,
+        usageLogId: null,
+        reservedAtIso: existingReservation.created_at,
+        used: usedBefore,
+        limit,
+        remaining: isAdmin ? limit : Math.max(0, limit - usedBefore),
+        period,
+        tier,
+        resetAtIso,
+        requestId: normalizedRequestId,
+      };
+    }
+
+    if (!isAdmin && usedBefore + normalizedUnits > limit) {
+      return {
+        allowed: false,
+        idempotentReplay: false,
+        replayCount: priorReplayCount,
+        usageLogId: null,
+        reservedAtIso: null,
+        used: usedBefore,
+        limit,
+        remaining: Math.max(0, limit - usedBefore),
+        period,
+        tier,
+        resetAtIso,
+        requestId: normalizedRequestId,
+      };
+    }
+
+    const insertRes = await txDb
+      .prepare(
+        `INSERT INTO ai_usage_logs (user_id, feature, units, status, meta_json, created_at)
+         VALUES (?, ?, ?, 'pending', NULL, ?)`
+      )
+      .run(normalizedUserId, normalizedFeature, normalizedUnits, nowIso);
+    const usageLogId = Number(insertRes?.lastInsertRowid ?? 0);
+
+    const nextStoredReplayCount = priorReplayCount;
+
+    if (requestKey && existingReservation) {
+      await txDb
+        .prepare(
+          `UPDATE ai_quota_reservations
+           SET status = 'pending', units = ?, replay_count = ?, created_at = ?, updated_at = ?
+           WHERE request_key = ?`
+        )
+        .run(normalizedUnits, nextStoredReplayCount, nowIso, nowIso, requestKey);
+    } else if (requestKey) {
+      await txDb
+        .prepare(
+          `INSERT INTO ai_quota_reservations (request_key, user_id, feature, units, status, replay_count, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'pending', 0, ?, ?)`
+        )
+        .run(requestKey, normalizedUserId, normalizedFeature, normalizedUnits, nowIso, nowIso);
+    }
+
+    const usedAfter = usedBefore + normalizedUnits;
+    const effectiveResetAtIso = computeQuotaResetAtIso({
+      settledUnits: settledBefore,
+      usedUnits: usedAfter,
+      limit,
+      oldestCreatedAt: usageRow?.oldest_created_at || nowIso,
+      oldestPendingAt: usageRow?.oldest_pending_at || nowIso,
+      nowMs: currentMs,
+      windowMs,
+    });
+
+    return {
+      allowed: true,
+      idempotentReplay: false,
+      replayCount: nextStoredReplayCount,
+      usageLogId,
+      reservedAtIso: nowIso,
+      used: usedAfter,
+      limit,
+      remaining: isAdmin ? limit : Math.max(0, limit - usedAfter),
+      period,
+      tier,
+      resetAtIso: effectiveResetAtIso,
+      requestId: normalizedRequestId,
+    };
+  });
+}
+
+/**
+ * Transitions a pending reservation to completed (`status = 'ok'` / `'consumed'`).
+ * If the 5-minute pending place already expired (or was released/missing), still records
+ * one `'ok'` row so a delivered analysis is always counted even if it exceeds the limit by 1.
+ *
+ * @param {any} db
+ * @param {{
+ *   userId: string | number;
+ *   role?: string | null;
+ *   subscriptionTier?: string | null;
+ *   feature: string;
+ *   usageLogId: number | null | undefined;
+ *   requestId?: string | null;
+ *   reservedAtIso?: string | null;
+ *   nowMs?: number;
+ * }} params
+ */
+export async function settleAiQuotaSlot(
+  db,
+  {
+    userId,
+    role = 'member',
+    subscriptionTier = null,
+    feature,
+    usageLogId,
+    requestId = null,
+    reservedAtIso = null,
+    nowMs = Date.now(),
+  }
+) {
+  await ensureAiQuotaTableLazy(db);
+  const normalizedUserId = String(userId ?? '').trim();
+  const normalizedFeature = String(feature || '').trim();
+  const normalizedRequestId = normalizeRequestId(requestId);
+  const logId = Number(usageLogId || 0);
+  if (!normalizedUserId || !normalizedFeature || !(logId > 0)) {
+    return { settled: false };
+  }
+
+  const isAdmin = String(role || '').trim().toLowerCase() === 'admin';
+  const policy = resolveTierQuotaPolicy(normalizedFeature, subscriptionTier);
+  const currentMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const nowIso = new Date(currentMs).toISOString();
+  const sinceIso = new Date(currentMs - policy.windowMs).toISOString();
+  const pendingCutoffIso = new Date(currentMs - PENDING_QUOTA_TTL_MS).toISOString();
+  const requestKey = normalizedRequestId
+    ? buildRequestKey(normalizedUserId, normalizedFeature, normalizedRequestId)
+    : null;
+
+  return runInTransaction(db, async (txDb) => {
+    await lockUserFeature(txDb, normalizedUserId, normalizedFeature);
+    const memberExists = await checkMemberExistsForQuota(txDb, normalizedUserId);
+    if (!memberExists) {
+      return { settled: false, userDeleted: true };
+    }
+    const flip = await txDb
+      .prepare(
+        `UPDATE ai_usage_logs
+         SET status = 'ok'
+         WHERE id = ? AND user_id = ? AND feature = ? AND status = 'pending'`
+      )
+      .run(logId, normalizedUserId, normalizedFeature);
+
+    let settled = Number(flip?.changes ?? 0) > 0;
+    if (!settled) {
+      const existingLog = await txDb
+        .prepare('SELECT status FROM ai_usage_logs WHERE id = ? AND user_id = ? AND feature = ?')
+        .get(logId, normalizedUserId, normalizedFeature);
+      if (existingLog?.status !== 'ok') {
+        await txDb
+          .prepare(
+            `INSERT INTO ai_usage_logs (user_id, feature, units, status, meta_json, created_at)
+             VALUES (?, ?, 1, 'ok', NULL, ?)`
+          )
+          .run(normalizedUserId, normalizedFeature, nowIso);
+        settled = true;
+      }
+    }
+
+    if (settled && requestKey) {
+      if (reservedAtIso) {
+        await txDb
+          .prepare(
+            `UPDATE ai_quota_reservations
+             SET status = 'consumed', updated_at = ?
+             WHERE request_key = ? AND status IN ('pending', 'released') AND created_at = ?`
+          )
+          .run(nowIso, requestKey, reservedAtIso);
+      } else {
+        await txDb
+          .prepare(
+            `UPDATE ai_quota_reservations
+             SET status = 'consumed', updated_at = ?
+             WHERE request_key = ? AND status = 'pending'`
+          )
+          .run(nowIso, requestKey);
+      }
+    }
+
+    const usageRow = await readActiveUsage(
+      txDb,
+      normalizedUserId,
+      normalizedFeature,
+      sinceIso,
+      pendingCutoffIso
+    );
+    const used = Math.max(0, Number(usageRow?.used_units ?? 0));
+    const settledUnits = Math.max(0, Number(usageRow?.settled_units ?? 0));
+    return {
+      settled,
+      used,
+      limit: policy.limit,
+      remaining: isAdmin ? policy.limit : Math.max(0, policy.limit - used),
+      period: policy.period,
+      tier: policy.tier,
+      resetAtIso: computeQuotaResetAtIso({
+        settledUnits,
+        usedUnits: used,
+        limit: policy.limit,
+        oldestCreatedAt: usageRow?.oldest_created_at,
+        oldestPendingAt: usageRow?.oldest_pending_at,
+        nowMs: currentMs,
+        windowMs: policy.windowMs,
+      }),
+    };
+  });
+}
+
+/**
+ * Releases a pending slot after failure, refusal, or timeout so it counts as 0.
+ *
+ * @param {any} db
+ * @param {{
+ *   userId: string | number;
+ *   feature: string;
+ *   usageLogId: number | null | undefined;
+ *   requestId?: string | null;
+ *   reservedAtIso?: string | null;
+ *   nowMs?: number;
+ * }} params
+ */
+export async function releaseAiQuotaSlot(
+  db,
+  {
+    userId,
+    feature,
+    usageLogId,
+    requestId = null,
+    reservedAtIso = null,
+    nowMs = Date.now(),
+  }
+) {
+  await ensureAiQuotaTableLazy(db);
+  const normalizedUserId = String(userId ?? '').trim();
+  const normalizedFeature = String(feature || '').trim();
+  const normalizedRequestId = normalizeRequestId(requestId);
+  const logId = Number(usageLogId || 0);
+  if (!normalizedUserId || !normalizedFeature || !(logId > 0)) {
+    return { released: false };
+  }
+
+  const currentMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const nowIso = new Date(currentMs).toISOString();
+  const requestKey = normalizedRequestId
+    ? buildRequestKey(normalizedUserId, normalizedFeature, normalizedRequestId)
+    : null;
+
+  return runInTransaction(db, async (txDb) => {
+    await lockUserFeature(txDb, normalizedUserId, normalizedFeature);
+    const memberExists = await checkMemberExistsForQuota(txDb, normalizedUserId);
+    if (!memberExists) {
+      return { released: false, userDeleted: true };
+    }
+    const flip = await txDb
+      .prepare(
+        `UPDATE ai_usage_logs
+         SET status = 'released'
+         WHERE id = ? AND user_id = ? AND feature = ? AND status = 'pending'`
+      )
+      .run(logId, normalizedUserId, normalizedFeature);
+
+    if (requestKey) {
+      if (reservedAtIso) {
+        await txDb
+          .prepare(
+            `UPDATE ai_quota_reservations
+             SET status = 'released', updated_at = ?
+             WHERE request_key = ? AND status = 'pending' AND created_at = ?`
+          )
+          .run(nowIso, requestKey, reservedAtIso);
+      } else {
+        await txDb
+          .prepare(
+            `UPDATE ai_quota_reservations
+             SET status = 'released', updated_at = ?
+             WHERE request_key = ? AND status = 'pending'`
+          )
+          .run(nowIso, requestKey);
+      }
+    }
+
+    return { released: Number(flip?.changes ?? 0) > 0 };
+  });
+}
+
+/**
+ * Deletes `garment_vision` usage and reservation rows older than `retentionDays` (default 40 days).
+ * Leaves other features (e.g. `vton_synthesize`, telemetry rows) untouched.
+ *
+ * @param {any} db
+ * @param {number} [nowMs]
+ * @param {number} [retentionDays]
+ */
+export async function sweepExpiredAiUsageRows(
+  db,
+  nowMs = Date.now(),
+  retentionDays = AI_USAGE_RETENTION_DAYS
+) {
+  await ensureAiQuotaTableLazy(db);
+  const currentMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const days = Math.max(1, Math.floor(Number(retentionDays) || AI_USAGE_RETENTION_DAYS));
+  const cutoffIso = new Date(currentMs - days * 24 * 60 * 60 * 1000).toISOString();
+  const usageRes = await db
+    .prepare("DELETE FROM ai_usage_logs WHERE feature = 'garment_vision' AND created_at < ?")
+    .run(cutoffIso);
+  const reservationRes = await db
+    .prepare("DELETE FROM ai_quota_reservations WHERE feature = 'garment_vision' AND created_at < ?")
+    .run(cutoffIso);
+  return {
+    deletedUsageRows: Number(usageRes?.changes ?? 0),
+    deletedReservations: Number(reservationRes?.changes ?? 0),
+    cutoffIso,
   };
 }

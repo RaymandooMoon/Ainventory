@@ -11,8 +11,21 @@
  * CBT autonomous runner policy: EDITABLE domain router (scripts/cbt-approved-dev-runner.mjs).
  */
 
+import crypto from 'node:crypto';
 import { resolveManifestSlotAndGlb } from '../../src/shared/garmentTaxonomy.js';
-import { resolveQuotaUserIdForUser } from '../onboardingDemoAccount.js';
+import {
+  MAX_AI_QUOTA_REQUEST_ID_LEN,
+  formatVisionQuotaExceededPayload,
+  normalizeAiQuotaRequestId,
+  releaseAiQuotaSlot,
+  reserveAiQuotaSlot,
+  settleAiQuotaSlot,
+} from '../aiQuotaService.js';
+import { resolveEffectiveSubscription } from '../billingService.js';
+import {
+  resolveQuotaTierForUser,
+  resolveQuotaUserIdForUser,
+} from '../onboardingDemoAccount.js';
 import {
   buildClosetWriteOptions,
   createClosetAccessRevokedError,
@@ -29,6 +42,7 @@ import {
 import db from '../db.js';
 import { analyzeShoppingCandidate } from '../engine.js';
 import {
+  GARMENT_VISION_TIMEOUT_MS,
   analyzeGarmentPhotos,
   generateStudioCutoutImage,
   lookupOfficialGarmentOnWeb,
@@ -38,6 +52,25 @@ import {
   ingestOnlineScreenshots,
   inspectGarmentTagAndLookup,
 } from '../officialAcquisitionService.js';
+
+function buildVisionReservationRequestId(requestId, { frontImage, backImage, tagImages }) {
+  if (!requestId) return null;
+  const tags = Array.isArray(tagImages)
+    ? tagImages.map((item) => (typeof item === 'string' ? item : ''))
+    : [];
+  const digest = crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify([
+        requestId,
+        typeof frontImage === 'string' ? frontImage : '',
+        typeof backImage === 'string' ? backImage : '',
+        tags,
+      ])
+    )
+    .digest('hex');
+  return digest.slice(0, MAX_AI_QUOTA_REQUEST_ID_LEN);
+}
 
 function toSafeIngestErrorMessage(err, status, fallback) {
   return status >= 400 &&
@@ -178,10 +211,14 @@ export function registerGarmentIngestRoutes(router, deps) {
     parseGarmentRow,
     checkRateLimit,
     MAX_GARMENT_WRITES_PER_WINDOW,
+    db: injectedDb,
+    analyzeGarmentPhotosImpl = analyzeGarmentPhotos,
+    visionTimeoutMs = GARMENT_VISION_TIMEOUT_MS,
   } = deps;
+  const targetDb = injectedDb || db;
 
   const requireLiveAiConsent = async (req, res, next) => {
-    if (!(await hasLiveAiProcessingConsent(db, req.user?.id))) {
+    if (!(await hasLiveAiProcessingConsent(targetDb, req.user?.id))) {
       res.setHeader('Cache-Control', 'no-store');
       return res.status(AI_CONSENT_REQUIRED_STATUS).json(buildAiConsentRequiredBody());
     }
@@ -307,28 +344,201 @@ export function registerGarmentIngestRoutes(router, deps) {
         code: 'RATE_LIMITED',
       });
     }
+    const { front_image, back_image = null, tag_images = [], lang = 'ko' } = req.body || {};
+    const reqLang = lang === 'en' ? 'en' : 'ko';
+    const rawRequestId =
+      req.get?.('x-idempotency-key') ||
+      req.headers?.['x-idempotency-key'] ||
+      req.body?.request_id ||
+      req.body?.requestId ||
+      null;
+    let requestId = null;
     try {
-      const { front_image, back_image = null, tag_images = [], lang = 'ko' } = req.body || {};
-      const analysis = await analyzeGarmentPhotos({
-        frontImage: front_image,
-        backImage: back_image,
-        tagImages: tag_images,
-        lang: lang === 'en' ? 'en' : 'ko',
+      requestId = normalizeAiQuotaRequestId(rawRequestId);
+    } catch {
+      return res.status(400).json({
+        error:
+          reqLang === 'en'
+            ? 'Invalid request identifier format.'
+            : '요청 식별자 형식이 올바르지 않아요.',
+        code: 'INVALID_REQUEST_ID',
       });
+    }
+
+    const reservationRequestId = buildVisionReservationRequestId(requestId, {
+      frontImage: front_image,
+      backImage: back_image,
+      tagImages: tag_images,
+    });
+
+    const userRow =
+      req.user?.id !== undefined && req.user?.id !== null
+        ? await targetDb
+            .prepare(
+              'SELECT id, username, auth_provider, role, subscription_tier, subscription_source, premium_upgraded_at, subscription_expires_at FROM users WHERE id = ?'
+            )
+            .get(req.user.id)
+        : null;
+    const quotaSubject = {
+      ...(userRow || req.user || {}),
+      role: req.user?.role || userRow?.role || 'member',
+    };
+    const effectiveSub = await resolveEffectiveSubscription(targetDb, quotaSubject);
+    const quotaUserId = resolveQuotaUserIdForUser(quotaSubject, req.user?.id);
+    const quotaTier = resolveQuotaTierForUser(quotaSubject, effectiveSub.tier);
+    const quotaRole = quotaSubject.role;
+
+    const reservation = await reserveAiQuotaSlot(targetDb, {
+      userId: quotaUserId,
+      role: quotaRole,
+      subscriptionTier: quotaTier,
+      feature: 'garment_vision',
+      units: 1,
+      requestId: reservationRequestId,
+    });
+    if (reservation.userDeleted) {
+      return res.status(401).json({ error: '정식 로그인 계정에서만 사용할 수 있는 기능입니다.' });
+    }
+    if (reservation.inProgress) {
+      return res.status(409).json({
+        ok: false,
+        code: 'ANALYSIS_IN_PROGRESS',
+        error:
+          reqLang === 'en'
+            ? 'This photo analysis is already running.'
+            : '같은 사진 분석을 아직 진행하고 있어요.',
+      });
+    }
+    if (!reservation.allowed) {
+      return res.status(429).json(formatVisionQuotaExceededPayload(reservation, reqLang));
+    }
+
+    const abortController = new AbortController();
+    let timeoutTimer = null;
+    let clientDisconnected = false;
+    let pendingReleased = false;
+    /** @type {((err: Error) => void) | null} */
+    let rejectDisconnect = null;
+
+    const releasePendingOnce = async () => {
+      if (pendingReleased || reservation.idempotentReplay || !reservation.usageLogId) return;
+      pendingReleased = true;
+      try {
+        await releaseAiQuotaSlot(targetDb, {
+          userId: quotaUserId,
+          feature: 'garment_vision',
+          usageLogId: reservation.usageLogId,
+          requestId: reservation.requestId,
+          reservedAtIso: reservation.reservedAtIso,
+        });
+      } catch (releaseErr) {
+        console.warn(
+          '[garmentVision] Failed to release pending quota slot:',
+          releaseErr instanceof Error ? releaseErr.message : String(releaseErr)
+        );
+      }
+    };
+
+    const disconnectPromise = new Promise((_, reject) => {
+      rejectDisconnect = reject;
+    });
+    // Prevent unhandled rejection when analysis finishes before disconnect.
+    disconnectPromise.catch(() => {});
+
+    const onResponseClose = () => {
+      if (res.writableEnded) return;
+      clientDisconnected = true;
+      abortController.abort();
+      rejectDisconnect?.(
+        Object.assign(new Error('Client disconnected before analysis completed.'), {
+          code: 'CLIENT_DISCONNECTED',
+        })
+      );
+    };
+    res.once('close', onResponseClose);
+
+    try {
+      if (res.destroyed && !res.writableEnded) {
+        onResponseClose();
+      }
+      const timeoutPromise = new Promise((_, reject) => {
+        timeoutTimer = setTimeout(() => {
+          abortController.abort();
+          reject(
+            Object.assign(
+              new Error(
+                reqLang === 'en'
+                  ? 'Photo analysis timed out. Please try again or enter the details by hand.'
+                  : 'AI 의류 분석 시간이 초과되었어요. 잠시 후 다시 시도하거나 직접 입력해 주세요.'
+              ),
+              { status: 504, code: 'VISION_ANALYSIS_TIMEOUT', clientSafe: true }
+            )
+          );
+        }, visionTimeoutMs);
+        if (typeof timeoutTimer.unref === 'function') timeoutTimer.unref();
+      });
+      const analysis = await Promise.race([
+        analyzeGarmentPhotosImpl({
+          frontImage: front_image,
+          backImage: back_image,
+          tagImages: tag_images,
+          lang: reqLang,
+          signal: abortController.signal,
+          timeoutMs: visionTimeoutMs,
+        }),
+        timeoutPromise,
+        disconnectPromise,
+      ]);
+      if (clientDisconnected || (res.destroyed && !res.writableEnded)) {
+        await releasePendingOnce();
+        return;
+      }
+      const settled =
+        !reservation.idempotentReplay && reservation.usageLogId
+          ? await settleAiQuotaSlot(targetDb, {
+              userId: quotaUserId,
+              role: quotaRole,
+              subscriptionTier: quotaTier,
+              feature: 'garment_vision',
+              usageLogId: reservation.usageLogId,
+              requestId: reservation.requestId,
+              reservedAtIso: reservation.reservedAtIso,
+            })
+          : null;
+      if (settled && 'userDeleted' in settled && settled.userDeleted) {
+        return res.status(401).json({ error: '정식 로그인 계정에서만 사용할 수 있는 기능입니다.' });
+      }
+      const quotaSummary = {
+        used: settled?.used ?? reservation.used,
+        limit: settled?.limit ?? reservation.limit,
+        remaining: settled?.remaining ?? reservation.remaining,
+        period: settled?.period ?? reservation.period,
+        tier: settled?.tier ?? reservation.tier,
+        resetAtIso: settled?.resetAtIso ?? reservation.resetAtIso,
+      };
       res.json({
         ok: true,
         analysis,
         missing_fields: Array.isArray(analysis?.missing_fields) ? analysis.missing_fields : [],
+        quota: quotaSummary,
       });
     } catch (err) {
+      await releasePendingOnce();
+      if (clientDisconnected || res.writableEnded || res.headersSent) {
+        return;
+      }
       const status = Number(err?.status) || 500;
       res.status(status).json({
+        ...(err?.code ? { code: err.code } : {}),
         error: toSafeIngestErrorMessage(
           err,
           status,
           'AI 의류 분석 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.'
         ),
       });
+    } finally {
+      if (timeoutTimer !== null) clearTimeout(timeoutTimer);
+      res.removeListener('close', onResponseClose);
     }
   });
 

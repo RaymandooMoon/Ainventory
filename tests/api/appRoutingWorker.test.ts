@@ -428,3 +428,36 @@ describe('Cloudflare Worker — ainvtry.com/app SPA, OAuth Reverse Proxy & Sandb
   });
 });
 
+
+it('waits longer than the server for a photo analysis and keeps 45 s for the other AI answers', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const flush = async () => {
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+  };
+  const run = async (path: string, ms: number) => {
+    const handler = createWorkerHandler((async (_url: unknown, init?: RequestInit) => {
+      return await new Promise<Response>((resolve, reject) => {
+        const answer = setTimeout(() => resolve(Response.json({ ok: true })), 60_000);
+        init?.signal?.addEventListener('abort', () => {
+          clearTimeout(answer);
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        });
+      });
+    }) as typeof fetch);
+    const pending = handler.fetch(
+      new Request(`https://ainvtry.com${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      }),
+      { API_UPSTREAM_ORIGIN: 'https://api.example.test' } as never,
+      { waitUntil() {}, passThroughOnException() {} } as never
+    );
+    await flush();
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(ms);
+    return (await pending).status;
+  };
+  assert.equal(await run('/api/garments/vision-analyze', 60_000), 200);
+  assert.equal(await run('/api/shopping/analyze', 45_000), 504);
+});

@@ -5819,8 +5819,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                         <span>{isEn ? '360° Swipe' : '360° 회전'}</span>
                         <span>·</span>
                         <span>{isEn ? 'Saved' : '보관됨'}</span>
-                        {!isShowingSampleModel &&
-                          !isDemoAccount &&
+                        {!isDemoAccount &&
                           resolveFittingBodyEstimated({
                             pictureAvatarConfigHash: item.avatarConfigHash,
                             presentAvatarConfigHash: resolvedAvatarHash,

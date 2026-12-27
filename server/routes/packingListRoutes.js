@@ -765,11 +765,18 @@ export function registerPackingListRoutes(router, deps) {
           .filter((gid) => Number.isSafeInteger(gid) && gid > 0)
       )
     );
-    if (garmentIds.length > 0) {
-      const placeholders = garmentIds.map(() => '?').join(', ');
+    // Rows may name a piece only by key; its closet is checked too.
+    const checkedIds = Array.from(
+      new Set([
+        ...garmentIds,
+        ...rawItems.map((it) => extractPackingKeyGarmentId(it?.key)).filter((gid) => gid !== null),
+      ])
+    );
+    if (checkedIds.length > 0) {
+      const placeholders = checkedIds.map(() => '?').join(', ');
       const gRows = await db
         .prepare(`SELECT id, closet_owner FROM garments WHERE id IN (${placeholders})`)
-        .all(...garmentIds);
+        .all(...checkedIds);
       const foundIds = new Set();
       const extraClosets = new Set();
       for (const g of gRows) {

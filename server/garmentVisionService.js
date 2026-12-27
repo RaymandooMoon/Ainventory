@@ -388,6 +388,9 @@ export {
   parseJsonLoose,
 };
 
+// The host ends a request after 120 seconds; stopping earlier keeps an undelivered analysis from being counted.
+export const GARMENT_VISION_TIMEOUT_MS = 100 * 1000;
+
 /**
  * 1) Multimodal Front + Back + Optional Neck/Care Tag Garment Analysis via Gemini 4 Hydrogen
  */
@@ -396,6 +399,8 @@ export async function analyzeGarmentPhotos({
   backImage = null,
   tagImages = [],
   lang = 'ko',
+  signal = null,
+  timeoutMs = GARMENT_VISION_TIMEOUT_MS,
 }) {
   const ai = getServerGeminiClient();
   if (!ai) {
@@ -493,10 +498,38 @@ export async function analyzeGarmentPhotos({
   }
 
   const visionModel = resolveGarmentVisionModel();
-  const response = await ai.models.generateContent({
-    model: visionModel,
-    contents: { parts },
-    config: {
+  const effectiveTimeoutMs =
+    Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0
+      ? Number(timeoutMs)
+      : GARMENT_VISION_TIMEOUT_MS;
+  const timeoutController = new AbortController();
+  const onOuterAbort = () => timeoutController.abort();
+  if (signal?.aborted) {
+    timeoutController.abort();
+  } else if (signal && typeof signal.addEventListener === 'function') {
+    signal.addEventListener('abort', onOuterAbort, { once: true });
+  }
+  let timeoutTimer = null;
+  let response;
+  try {
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutTimer = setTimeout(() => {
+        timeoutController.abort();
+        reject(
+          Object.assign(
+            new Error(
+              lang === 'en'
+                ? 'Photo analysis timed out. Please try again or enter the details by hand.'
+                : 'AI 의류 분석 시간이 초과되었어요. 잠시 후 다시 시도하거나 직접 입력해 주세요.'
+            ),
+            { status: 504, code: 'VISION_ANALYSIS_TIMEOUT', clientSafe: true }
+          )
+        );
+      }, effectiveTimeoutMs);
+      if (typeof timeoutTimer.unref === 'function') timeoutTimer.unref();
+    });
+    const contentConfig = {
+      abortSignal: timeoutController.signal,
       thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       responseMimeType: 'application/json',
       responseSchema: {
@@ -628,8 +661,21 @@ export async function analyzeGarmentPhotos({
           'thickness',
         ],
       },
-    },
-  });
+    };
+    response = await Promise.race([
+      ai.models.generateContent({
+        model: visionModel,
+        contents: { parts },
+        config: contentConfig,
+      }),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (timeoutTimer !== null) clearTimeout(timeoutTimer);
+    if (signal && typeof signal.removeEventListener === 'function') {
+      signal.removeEventListener('abort', onOuterAbort);
+    }
+  }
 
   recordGeminiUsage({ feature: 'garment_vision_analyze', model: visionModel, response });
   const parsed = parseJsonLoose(response.text);

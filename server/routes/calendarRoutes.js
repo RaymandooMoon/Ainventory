@@ -1061,6 +1061,13 @@ export function registerCalendarRoutes(router, deps) {
       }
       if (parsedOutfitId.id === null) {
         validatedOutfitId = null;
+      } else if (parsedOutfitId.id === normalizeStoredOutfitId(preCheck.outfit_id)) {
+        // Sending back the outfit id already stored in the entry stays unchanged even if unreadable now.
+        validatedOutfitId = parsedOutfitId.id;
+        const outfitRow = await db.prepare('SELECT * FROM outfits WHERE id = ?').get(parsedOutfitId.id);
+        if (outfitRow && canWriteClosetOwner(req, outfitRow.closet_owner)) {
+          validatedOutfitRow = outfitRow;
+        }
       } else {
         const outfitRow = await db.prepare('SELECT * FROM outfits WHERE id = ?').get(parsedOutfitId.id);
         if (!outfitRow) return res.status(404).json({ error: '선택한 코디를 찾을 수 없습니다.' });
@@ -1160,6 +1167,15 @@ export function registerCalendarRoutes(router, deps) {
           let writableClosets;
           const prevOutfitId = normalizeStoredOutfitId(existing.outfit_id);
           let effectiveOutfitChanged = touchedOutfit && nextOutfitId !== prevOutfitId;
+          if (effectiveOutfitChanged && nextOutfitId !== null && !validatedOutfitRow) {
+            return {
+              validationError: {
+                status: 403,
+                code: null,
+                error: '다른 사용자의 코디는 연결할 수 없습니다.',
+              },
+            };
+          }
           if (touchedItems || touchedOutfit || touchedStatus || checkAllForInactive) {
             const allowedOutfitClosets = new Set([
               existing.closet_owner,
@@ -1168,7 +1184,10 @@ export function registerCalendarRoutes(router, deps) {
             ]);
             let prevOutfitRow = null;
             let keptUnreadableOutfit = false;
-            if (prevOutfitId !== null && (validatedOutfitId === null || !touchedOutfit)) {
+            if (
+              prevOutfitId !== null &&
+              (validatedOutfitId === null || !touchedOutfit || validatedOutfitId === prevOutfitId)
+            ) {
               prevOutfitRow = await conn
                 .prepare('SELECT id, closet_owner, item_ids FROM outfits WHERE id = ?')
                 .get(prevOutfitId);

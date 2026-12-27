@@ -39,6 +39,13 @@ import {
 import { AI_CONSENT_REFUSED_COPY } from './common/aiConsentCopy.ts';
 import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import { apiFetch } from '../utils/api.ts';
+import {
+  buildVisionRequestId,
+  emitAiQuotaUpdated,
+  getVisionQuotaExceededMessage,
+  isVisionQuotaExceededError,
+  runVisionAnalyzeWithInProgressRetry,
+} from '../utils/visionQuotaNotice.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import { isSupportedBatchImageFile } from '../utils/batchImageFile.ts';
 import { pushBackHandler, triggerHaptic } from '../utils/nativeBridge.ts';
@@ -61,6 +68,10 @@ export interface BatchGarmentUploadSheetProps {
 }
 
 const CUTOUT_DEADLINE_MS = 9500;
+const BATCH_QUOTA_LEFTOVER_COPY = {
+  ko: '자동 분석 횟수를 다 써서 남겨 두었어요. 종류를 직접 골라 주세요.',
+  en: 'Left for manual review because the analysis limit was reached. Pick a type by hand.',
+} as const;
 
 export default function BatchGarmentUploadSheet({
   open,
@@ -86,6 +97,9 @@ export default function BatchGarmentUploadSheet({
   );
   const [items, setItems] = useState<BatchUploadQueueItem[]>([]);
   const [bgKeptOriginalMap, setBgKeptOriginalMap] = useState<Record<string, boolean>>({});
+  const [quotaSkippedMap, setQuotaSkippedMap] = useState<Record<string, boolean>>({});
+  const [visionQuotaNotice, setVisionQuotaNotice] = useState<string>('');
+  const visionQuotaExceededRef = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const savedIdsRef = useRef(new Set<string>());
@@ -132,6 +146,9 @@ export default function BatchGarmentUploadSheet({
       rowAttemptsRef.current = createBatchRowAttemptStore();
       setItems([]);
       setBgKeptOriginalMap({});
+      setQuotaSkippedMap({});
+      setVisionQuotaNotice('');
+      visionQuotaExceededRef.current = false;
     } else {
       // Aborted analysis rows must leave "processing" so the member can retry or pick a category.
       setItems((prev) => {
@@ -216,6 +233,13 @@ export default function BatchGarmentUploadSheet({
   useModalA11y({ open, containerRef: dialogRef, onClose, closeDisabled: submitting });
 
   useEffect(() => {
+    if (!open) return;
+    visionQuotaExceededRef.current = false;
+    setVisionQuotaNotice('');
+    setQuotaSkippedMap({});
+  }, [open]);
+
+  useEffect(() => {
     if (!open) return undefined;
     return pushBackHandler(() => {
       if (!submitting) onClose();
@@ -230,43 +254,83 @@ export default function BatchGarmentUploadSheet({
       signal: AbortSignal,
       epoch: number
     ) => {
+      if (!mountedRef.current || queueEpochRef.current !== epoch || signal.aborted) return;
       let analysis: VisionGarmentAnalysis | null = null;
       let consentRefused = false;
-      try {
-        const visionRes = await apiFetch<{
-          analysis?: VisionGarmentAnalysis;
-        }>('/garments/vision-analyze', {
-          method: 'POST',
-          headers: { 'X-Silent-Permission-Check': '1' },
-          signal,
-          body: JSON.stringify({
-            front_image: cutoutUrl,
-            back_image: null,
-            tag_images: [],
-            lang,
-          }),
+      let quotaSkipped = visionQuotaExceededRef.current;
+      if (!quotaSkipped) {
+        const requestId = buildVisionRequestId({
+          frontImage: cutoutUrl,
+          backImage: null,
+          tagImages: [],
         });
-        analysis = visionRes?.analysis ?? null;
-      } catch (err) {
-        if (isAiConsentRequiredError(err)) consentRefused = true;
-        analysis = null;
+        try {
+          const visionRes = await runVisionAnalyzeWithInProgressRetry(
+            () =>
+              apiFetch<{
+                analysis?: VisionGarmentAnalysis;
+              }>('/garments/vision-analyze', {
+                method: 'POST',
+                headers: {
+                  'X-Silent-Permission-Check': '1',
+                  'X-Idempotency-Key': requestId,
+                },
+                signal,
+                body: JSON.stringify({
+                  front_image: cutoutUrl,
+                  back_image: null,
+                  tag_images: [],
+                  lang,
+                }),
+              }),
+            { signal }
+          );
+          if (!mountedRef.current || queueEpochRef.current !== epoch || signal.aborted) return;
+          emitAiQuotaUpdated();
+          analysis = visionRes?.analysis ?? null;
+        } catch (err) {
+          if (!mountedRef.current || queueEpochRef.current !== epoch || signal.aborted) return;
+          if (isAiConsentRequiredError(err)) {
+            consentRefused = true;
+          } else if (isVisionQuotaExceededError(err)) {
+            quotaSkipped = true;
+            visionQuotaExceededRef.current = true;
+            emitAiQuotaUpdated();
+            setVisionQuotaNotice((prev) => prev || getVisionQuotaExceededMessage(err, lang));
+          }
+          analysis = null;
+        }
       }
 
       if (!mountedRef.current || queueEpochRef.current !== epoch || signal.aborted) return;
+      if (quotaSkipped) {
+        setQuotaSkippedMap((curr) => (curr[entryId] ? curr : { ...curr, [entryId]: true }));
+      }
       setItems((prev) =>
         prev.map((it) => {
           if (it.id !== entryId) return it;
           const next = applyVisionAnalysisResult(it, { cutoutUrl, analysis, lang });
-          return consentRefused && next.status === 'needs_review'
-            ? {
-                ...next,
-                errorMessage: tx(
-                  lang,
-                  AI_CONSENT_REFUSED_COPY.garmentManual.ko,
-                  AI_CONSENT_REFUSED_COPY.garmentManual.en
-                ),
-              }
-            : next;
+          if (consentRefused && next.status === 'needs_review') {
+            return {
+              ...next,
+              errorMessage: tx(
+                lang,
+                AI_CONSENT_REFUSED_COPY.garmentManual.ko,
+                AI_CONSENT_REFUSED_COPY.garmentManual.en
+              ),
+            };
+          }
+          if (quotaSkipped && next.status === 'needs_review') {
+            return {
+              ...next,
+              errorMessage: tx(
+                lang,
+                BATCH_QUOTA_LEFTOVER_COPY.ko,
+                BATCH_QUOTA_LEFTOVER_COPY.en
+              ),
+            };
+          }
+          return next;
         })
       );
     },
@@ -358,7 +422,7 @@ export default function BatchGarmentUploadSheet({
   );
 
   const handleRetryAnalysis = (id: string) => {
-    if (submittingRef.current) return;
+    if (submittingRef.current || visionQuotaExceededRef.current) return;
     const target = items.find((it) => it.id === id);
     const imageUrl = target?.cutoutUrl || target?.previewUrl || '';
     if (
@@ -482,6 +546,12 @@ export default function BatchGarmentUploadSheet({
     rowAttemptsRef.current.frozen.delete(id);
     rowAttemptsRef.current.nextAttempt.delete(id);
     setItems((prev) => prev.filter((it) => it.id !== id));
+    setQuotaSkippedMap((curr) => {
+      if (!curr[id]) return curr;
+      const next = { ...curr };
+      delete next[id];
+      return next;
+    });
   };
 
   const handleSelectCategory = (id: string, category: WardrobeCategoryKey) => {
@@ -862,6 +932,15 @@ export default function BatchGarmentUploadSheet({
         />
 
         <div className="batch-upload-body">
+          {visionQuotaNotice ? (
+            <div
+              className="batch-upload-quota-notice"
+              role="status"
+              data-batch-vision-quota-notice="true"
+            >
+              {visionQuotaNotice}
+            </div>
+          ) : null}
           <div className="batch-upload-grid">
             {items.map((item, idx) => {
               const catMeta = item.category ? getBatchCategoryMeta(item.category) : null;
@@ -973,16 +1052,18 @@ export default function BatchGarmentUploadSheet({
                           </button>
                         ))}
                       </div>
-                      <button
-                        type="button"
-                        className="batch-upload-retry-btn"
-                        data-batch-retry-analysis-btn="true"
-                        disabled={submitting}
-                        onClick={() => handleRetryAnalysis(item.id)}
-                      >
-                        <RotateCcw size={14} aria-hidden="true" />
-                        <span>{tx(lang, '다시 시도', 'Try again')}</span>
-                      </button>
+                      {!visionQuotaNotice && !quotaSkippedMap[item.id] ? (
+                        <button
+                          type="button"
+                          className="batch-upload-retry-btn"
+                          data-batch-retry-analysis-btn="true"
+                          disabled={submitting}
+                          onClick={() => handleRetryAnalysis(item.id)}
+                        >
+                          <RotateCcw size={14} aria-hidden="true" />
+                          <span>{tx(lang, '다시 시도', 'Try again')}</span>
+                        </button>
+                      ) : null}
                     </div>
                   ) : item.status === 'error' ? (
                     <div className="batch-upload-error-line">

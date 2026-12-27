@@ -180,7 +180,7 @@ describe('P0 Frontend Stability, Privacy, PWA, CORS & Spec Hygiene', () => {
 
     const cutoutIdx = modalSrc.indexOf('await runOnDeviceMlCutout(frontPreview');
     const backCutoutIdx = modalSrc.indexOf('await runOnDeviceMlCutout(backPreview');
-    const visionIdx = modalSrc.indexOf("await apiFetch('/garments/vision-analyze'", cutoutIdx);
+    const visionIdx = modalSrc.indexOf("apiFetch('/garments/vision-analyze'", cutoutIdx);
 
     assert.ok(cutoutIdx > 0, 'Expected front on-device cutout call');
     assert.ok(backCutoutIdx > cutoutIdx, 'Expected back on-device cutout call after front');
@@ -193,7 +193,8 @@ describe('P0 Frontend Stability, Privacy, PWA, CORS & Spec Hygiene', () => {
     assert.match(modalSrc, /const visionBackImage = backCutoutPreview \|\| backPreview;/);
     assert.match(modalSrc, /front_image:\s*visionFrontImage/);
     assert.match(modalSrc, /back_image:\s*visionBackImage/);
-    assert.match(modalSrc, /front_image:\s*frontCutout\?\.cutoutDataUrl \|\| frontPreview \|\| null/);
+    assert.match(modalSrc, /const labelFrontImage = frontCutout\?\.cutoutDataUrl \|\| frontPreview \|\| null;/);
+    assert.match(modalSrc, /front_image:\s*labelFrontImage/);
   });
 
   it('externalizes Google Maps mapId away from hardcoded DEMO_MAP_ID in StageStreetViewMapSheet and NearbyCareMapModal', () => {
@@ -415,7 +416,7 @@ it('allows map gestures and ignores late care shop results and errors', async ()
 
 it('requests silent permission checks for batch vision analysis', () => {
   const batch = readText('src/components/BatchGarmentUploadSheet.tsx');
-  assert.match(batch, /'\/garments\/vision-analyze', \{\s*method: 'POST',\s*headers: \{ 'X-Silent-Permission-Check': '1' \}/);
+  assert.match(batch, /'\/garments\/vision-analyze', \{\s*method: 'POST',\s*headers: \{\s*'X-Silent-Permission-Check': '1',\s*'X-Idempotency-Key': requestId,\s*\}/);
 });
 
 it('checks profile and outfit permissions before committing changes', () => {
