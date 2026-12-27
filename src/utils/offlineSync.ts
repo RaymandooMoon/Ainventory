@@ -71,6 +71,36 @@ export function getSharedClosetOfflineExpiredMessage(lang = readStoredLangForSyn
   );
 }
 
+export const ONLINE_ONLY_GARMENT_PHOTO_OFFLINE_MESSAGE =
+  '연결되면 다시 시도해 주세요. 사진은 아직 저장되지 않았어요.';
+
+export function isOnlineOnlyGarmentPhotoPatch(
+  path: string,
+  method: string,
+  rawBody?: unknown
+): boolean {
+  if (String(method || 'GET').toUpperCase() !== 'PATCH') return false;
+  const pathname = String(path || '').split('?')[0].split('#')[0].replace(/\/+$/, '');
+  if (!/^\/garments\/-?\d+$/.test(pathname)) return false;
+  let bodyObj: Record<string, unknown> | null = null;
+  if (typeof rawBody === 'string' && rawBody.trim()) {
+    try {
+      const parsed = JSON.parse(rawBody);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        bodyObj = parsed as Record<string, unknown>;
+      }
+    } catch {
+      return false;
+    }
+  } else if (rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody)) {
+    bodyObj = rawBody as Record<string, unknown>;
+  }
+  if (!bodyObj) return false;
+  return ['image_data', 'back_image_data', 'original_front_data'].some(
+    (key) => typeof bodyObj?.[key] === 'string' && String(bodyObj[key]).trim().length > 0
+  );
+}
+
 export interface OfflineAuthContext {
   memberId: string;
   userScope: string;
@@ -4434,6 +4464,9 @@ export async function applyOptimisticLocalMutation(
   const body = parseBodyRecord(rawBody);
   if (isOnlineOnlyCalendarRequest(path, upperMethod, body)) {
     throw new Error('연결된 뒤에 기록할 수 있어요.');
+  }
+  if (shouldQueue && isOnlineOnlyGarmentPhotoPatch(path, upperMethod, body)) {
+    throw new Error(ONLINE_ONLY_GARMENT_PHOTO_OFFLINE_MESSAGE);
   }
   const isDemo = !shouldQueue;
   const localToday = getLocalTodayIso();

@@ -15,6 +15,7 @@ import {
   hasDemoOutfitOnlyWearLogs,
   withDemoWearLogs,
 } from '../services/demoCalendarStore.ts';
+import { isWishlistClosetKey } from '../services/closetService.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import {
   localizeApiMessage,
@@ -908,8 +909,29 @@ export default function CalendarView({
 
   const resolvedGarments = useMemo(() => {
     if (!needsOwnGarments) return garments;
-    return ownGarmentsState.closet === activeCloset ? ownGarmentsState.list : [];
-  }, [needsOwnGarments, garments, ownGarmentsState, activeCloset]);
+    const ownList = ownGarmentsState.closet === activeCloset ? ownGarmentsState.list : [];
+    if (!garmentsCloset || garmentsCloset === 'sample' || isWishlistClosetKey(garmentsCloset)) {
+      return ownList;
+    }
+    const merged = [...ownList];
+    const seenIds = new Set(
+      ownList
+        .map((g) => Number(g?.id))
+        .filter((id) => Number.isFinite(id) && id > 0)
+    );
+    for (const item of Array.isArray(garments) ? garments : []) {
+      if (!item || item.is_wishlist) continue;
+      const owner = String(item.closet_owner || garmentsCloset).trim();
+      if (!owner || owner === 'sample' || isWishlistClosetKey(owner)) continue;
+      const id = Number(item.id);
+      if (Number.isFinite(id) && id > 0) {
+        if (seenIds.has(id)) continue;
+        seenIds.add(id);
+      }
+      merged.push(item);
+    }
+    return merged;
+  }, [needsOwnGarments, garments, ownGarmentsState, activeCloset, garmentsCloset]);
 
   const activeGarments = useMemo(
     () => filterActiveClosetGarments(resolvedGarments),

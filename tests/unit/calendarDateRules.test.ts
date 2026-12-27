@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   FUTURE_WORN_ERROR_KO,
@@ -37,6 +39,7 @@ import {
   isWearLoggedEventCounted,
   parsePropsJsonSafe,
 } from '../../server/productAnalyticsService.js';
+import { resolveCalendarClosetOwner } from '../../src/utils/calendarClosetOwner.ts';
 
 function withMockLocalStorage<T>(fn: (store: Map<string, string>) => T): T {
   const prevDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -723,5 +726,63 @@ describe('Calendar Date, Weather, Selection & Analytics Rules', () => {
     assert.equal(isWearLoggedEventCounted('wear_logged', null), true);
     assert.equal(isWearLoggedEventCounted('first_wear_log', '{"status":"planned"}'), true);
     assert.equal(isWearLoggedEventCounted('garment_added', '{"status":"worn"}'), false);
+  });
+
+  it('stores studio calendar entries under defaultCloset for members and merges screen wearable garments into calendar picker', () => {
+    assert.equal(
+      resolveCalendarClosetOwner({ id: 7, defaultCloset: 'closet_u7' }, 'shared_abc', false),
+      'closet_u7'
+    );
+    assert.equal(
+      resolveCalendarClosetOwner({ id: 7, defaultCloset: '' }, 'shared_abc', false),
+      'shared_abc'
+    );
+    assert.equal(
+      resolveCalendarClosetOwner({ id: 7, defaultCloset: null }, 'shared_abc', false),
+      'shared_abc'
+    );
+    assert.equal(
+      resolveCalendarClosetOwner({ id: 0, defaultCloset: 'closet_x' }, 'sample', false),
+      'sample'
+    );
+    assert.equal(
+      resolveCalendarClosetOwner(
+        { id: 7, isSampleDemo: true, defaultCloset: 'closet_u7' },
+        'sample',
+        false
+      ),
+      'sample'
+    );
+    assert.equal(
+      resolveCalendarClosetOwner({ id: 7, defaultCloset: 'closet_u7' }, 'sample', true),
+      'sample'
+    );
+    assert.equal(resolveCalendarClosetOwner(null, '', false), 'sample');
+
+    const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+    const studioSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/OutfitStudioView.jsx'),
+      'utf8'
+    );
+    assert.match(studioSrc, /resolveCalendarClosetOwner\(/);
+    assert.equal(
+      /apiFetch\('\/calendar',[\s\S]{0,160}closet_owner:\s*activeCloset/.test(studioSrc),
+      false
+    );
+
+    const calendarSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/CalendarView.jsx'),
+      'utf8'
+    );
+    assert.match(calendarSrc, /import \{ isWishlistClosetKey \} from '\.\.\/services\/closetService\.ts';/);
+    const resolvedBlockStart = calendarSrc.indexOf('const resolvedGarments = useMemo(() => {');
+    const resolvedBlockEnd = calendarSrc.indexOf('const activeGarments = useMemo(', resolvedBlockStart);
+    assert.ok(resolvedBlockStart > 0 && resolvedBlockEnd > resolvedBlockStart);
+    const resolvedBlock = calendarSrc.slice(resolvedBlockStart, resolvedBlockEnd);
+    assert.match(resolvedBlock, /garmentsCloset === 'sample' \|\| isWishlistClosetKey\(garmentsCloset\)/);
+    assert.match(resolvedBlock, /if \(!item \|\| item\.is_wishlist\) continue;/);
+    assert.match(resolvedBlock, /owner === 'sample' \|\| isWishlistClosetKey\(owner\)/);
+    assert.match(resolvedBlock, /seenIds\.has\(id\)/);
+    assert.match(resolvedBlock, /merged\.push\(item\)/);
   });
 });

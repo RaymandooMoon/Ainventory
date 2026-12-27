@@ -220,6 +220,7 @@ function AccountSettingsContent({
   const [googleOAuthCodeFlowEnabled, setGoogleOAuthCodeFlowEnabled] = useState(false);
   const [confirmUnlinkGoogle, setConfirmUnlinkGoogle] = useState(false);
   const [unlinkingGoogle, setUnlinkingGoogle] = useState(false);
+  const [notifRetryNonce, setNotifRetryNonce] = useState(0);
   const [notifPrefs, setNotifPrefs] = useState(() => ({
     loaded: false,
     prefsKnown: false,
@@ -279,8 +280,18 @@ function AccountSettingsContent({
     let active = true;
     apiFetch('/notifications/prefs', { timeoutMs: 3500 })
       .then((res) => {
-        if (!active || !res || typeof res !== 'object') return;
-        const p = res.prefs || {};
+        if (!active) return;
+        if (
+          !res ||
+          typeof res !== 'object' ||
+          res._fromOfflineCache ||
+          !res.prefs ||
+          typeof res.prefs !== 'object'
+        ) {
+          setNotifPrefs((prev) => ({ ...prev, loaded: true, prefsKnown: false }));
+          return;
+        }
+        const p = res.prefs;
         setNotifPrefs({
           loaded: true,
           prefsKnown: true,
@@ -294,12 +305,12 @@ function AccountSettingsContent({
         });
       })
       .catch(() => {
-        if (active) setNotifPrefs((prev) => ({ ...prev, loaded: true }));
+        if (active) setNotifPrefs((prev) => ({ ...prev, loaded: true, prefsKnown: false }));
       });
     return () => {
       active = false;
     };
-  }, [showNotificationSettings]);
+  }, [showNotificationSettings, notifRetryNonce]);
 
   const registerWebPushIfAvailable = async (vapidPublicKey) => {
     if (typeof window === 'undefined' || !('Notification' in window)) return false;
@@ -359,7 +370,13 @@ function AccountSettingsContent({
   };
 
   const handleToggleNotification = async (field) => {
-    if (notifPrefs.saving) return;
+    if (
+      notifPrefs.saving ||
+      !notifPrefs.prefsKnown ||
+      (field !== 'daily_weather' && field !== 'sleeper_weekly')
+    ) {
+      return;
+    }
     const nextDaily =
       field === 'daily_weather' ? !notifPrefs.dailyWeatherEnabled : notifPrefs.dailyWeatherEnabled;
     const nextSleeper =
@@ -406,12 +423,13 @@ function AccountSettingsContent({
       if (enabling && notifPrefs.vapidPublicKey) {
         pushRegistered = await registerWebPushIfAvailable(notifPrefs.vapidPublicKey);
       }
+      const patchBody =
+        field === 'daily_weather'
+          ? { dailyWeatherEnabled: nextDaily }
+          : { sleeperWeeklyEnabled: nextSleeper };
       const res = await apiFetch('/notifications/prefs', {
         method: 'PUT',
-        body: JSON.stringify({
-          dailyWeatherEnabled: nextDaily,
-          sleeperWeeklyEnabled: nextSleeper,
-        }),
+        body: JSON.stringify(patchBody),
       });
       if (res?.offlineQueued) {
         revertNotifPrefs();
@@ -1556,7 +1574,7 @@ function AccountSettingsContent({
                   aria-checked={item.checked}
                   aria-label={item.title}
                   data-notif-toggle={item.field}
-                  disabled={notifPrefs.saving}
+                  disabled={notifPrefs.saving || !notifPrefs.prefsKnown}
                   onClick={() => void handleToggleNotification(item.field)}
                   style={{
                     position: 'relative',
@@ -1573,7 +1591,12 @@ function AccountSettingsContent({
                         : 'rgba(0,0,0,0.08)',
                     padding: 0,
                     flexShrink: 0,
-                    cursor: notifPrefs.saving ? 'wait' : 'pointer',
+                    opacity: !notifPrefs.prefsKnown ? 0.55 : 1,
+                    cursor: notifPrefs.saving
+                      ? 'wait'
+                      : !notifPrefs.prefsKnown
+                        ? 'not-allowed'
+                        : 'pointer',
                     transition: 'background-color 180ms ease',
                   }}
                 >
@@ -1601,6 +1624,34 @@ function AccountSettingsContent({
               </div>
             ))}
           </div>
+          {notifPrefs.loaded && !notifPrefs.prefsKnown && (
+            <div
+              className="hig-sheet-row-between"
+              data-notif-load-error="true"
+              style={{ marginTop: 10, gap: 10, alignItems: 'center' }}
+            >
+              <span className="hig-caption" style={{ wordBreak: 'keep-all' }}>
+                {tx(
+                  lang,
+                  '알림 설정을 불러오지 못했어요.',
+                  'Could not load notification settings.'
+                )}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                data-notif-retry-btn="true"
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setNotifPrefs((prev) => ({ ...prev, loaded: false, prefsKnown: false }));
+                  setNotifRetryNonce((n) => n + 1);
+                }}
+              >
+                <RefreshCw size={13} aria-hidden="true" />
+                <span>{tx(lang, '다시 불러오기', 'Reload')}</span>
+              </button>
+            </div>
+          )}
           {notifPrefs.loaded &&
             notifPrefs.prefsKnown &&
             !notifPrefs.saving &&
@@ -2025,8 +2076,8 @@ function AccountSettingsContent({
             <p className="hig-caption" data-account-delete-shared-notice="true">
               {tx(
                 lang,
-                '공유 옷장에 올린 옷과 사진은 남은 멤버에게 계속 보여요. 지우려면 탈퇴 전에 옷장에서 옷을 빼 주세요. 옷 사진(앞·뒤·원본·영수증), 메모, 가격은 남고, 올린 사람 이름과 직접 남긴 세탁·수선 기록은 지워져요.',
-                'Items and photos you added to a shared closet stay visible to remaining members. Remove them before deleting your account if you want them gone. Garment photos (front, back, original, receipt), notes, and prices stay; your name and the wash or repair records you added are deleted.'
+                '공유 옷장에 올린 옷과 사진은 남은 멤버에게 계속 보여요. 지우려면 탈퇴 전에 옷장에서 옷을 빼 주세요. 옷 사진(앞·뒤·원본·영수증), 메모, 가격은 남고, 올린 사람 이름과 직접 남긴 세탁·수선 기록은 지워져요. 공유 옷장의 저장된 코디, 캘린더 기록, 여행 짐 목록, 쇼핑 확인 기록도 지워지지 않고 남은 멤버에게 남아요.',
+                'Items and photos you added to a shared closet stay visible to remaining members. Remove them before deleting your account if you want them gone. Garment photos (front, back, original, receipt), notes, and prices stay; your name and the wash or repair records you added are deleted. Saved outfits, calendar records, packing lists, and shopping checks in a shared closet are not deleted and stay with the remaining members.'
               )}
             </p>
           )}

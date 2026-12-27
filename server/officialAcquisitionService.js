@@ -1803,7 +1803,8 @@ export function isAcceptableScreenshotExtraction(parsed) {
     parsed &&
       parsed.found === true &&
       parsed.confidence !== 'low' &&
-      (parsed.official_name || parsed.brand || parsed.category)
+      String(parsed.official_name || '').trim() &&
+      String(parsed.category || '').trim()
   );
 }
 
@@ -1922,6 +1923,39 @@ export async function ingestOnlineScreenshots({
 
   const parsed = parseJsonLoose(resp.text);
   if (!isAcceptableScreenshotExtraction(parsed)) {
+    const hasPartialIdentity = Boolean(
+      parsed &&
+        parsed.found === true &&
+        parsed.confidence !== 'low' &&
+        (String(parsed.official_name || '').trim() ||
+          String(parsed.brand || '').trim() ||
+          String(parsed.category || '').trim())
+    );
+    if (hasPartialIdentity) {
+      const sources = safeSourceUrl
+        ? [{ uri: safeSourceUrl, title: parsed.purchase_store || new URL(safeSourceUrl).hostname }]
+        : [];
+      const unconfirmedSnapshot = normalizeSnapshotPayload(parsed, {
+        acquisitionType: 'new_online_capture',
+        officialLocked: false,
+        officialSourceUrl: safeSourceUrl,
+        frontImageData: null,
+        backImageData: null,
+        cutoutSource: '',
+        sources,
+      });
+      return {
+        found: true,
+        confirmed: false,
+        confidence: parsed?.confidence || 'medium',
+        reason:
+          lang === 'en'
+            ? 'Could not confirm both product name and category from the screenshots. Review and edit the fields before saving.'
+            : '캡처에서 상품명과 카테고리를 모두 확인하지 못해 잠그지 않았어요. 내용을 확인하고 수정한 뒤 저장해 주세요.',
+        official_lookup_token: null,
+        snapshot: unconfirmedSnapshot,
+      };
+    }
     return {
       found: false,
       confidence: parsed?.confidence || 'low',
@@ -2021,8 +2055,12 @@ export function buildAuthoritativeOfficialGarmentData(snapshot, selectedSizeRaw,
     }
   }
 
+  const hasLockableIdentity = Boolean(
+    String(snapshot.official_name || '').trim() && String(snapshot.category || '').trim()
+  );
+  const shouldLockOfficial = snapshot.official_locked !== false && hasLockableIdentity;
   const isOfficialSize =
-    snapshot.official_locked !== false && sizeSource === 'official' && Boolean(matchedOfficial);
+    shouldLockOfficial && sizeSource === 'official' && Boolean(matchedOfficial);
   const sizeMetrics = isOfficialSize
     ? extractSizeMeasurements(snapshot.size_chart || {}, selectedSize)
     : {};
@@ -2062,7 +2100,7 @@ export function buildAuthoritativeOfficialGarmentData(snapshot, selectedSizeRaw,
   };
   /** @type {string[] | null} */
   let lockedFields = null;
-  if (snapshot.official_locked === false) {
+  if (!shouldLockOfficial) {
     lockedFields = [];
   } else if (hasExplicitLockedList) {
     const mapped = new Set();
@@ -2101,7 +2139,7 @@ export function buildAuthoritativeOfficialGarmentData(snapshot, selectedSizeRaw,
 
   return {
     acquisition_type: normalizeAcquisitionType(snapshot.acquisition_type),
-    official_locked: snapshot.official_locked === false ? 0 : 1,
+    official_locked: shouldLockOfficial ? 1 : 0,
     locked_fields: lockedFields,
     missing_fields: missingFields,
     size_source: sizeSource,

@@ -30,6 +30,7 @@ import {
   isSaggingEligibleBottom,
 } from '../shared/underwearStylingEngine.js';
 import { apiFetch, isDemoVtonAccount, isSiteDemoUser } from '../utils/api.ts';
+import { resolveCalendarClosetOwner } from '../utils/calendarClosetOwner.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { lazyWithChunkRetry } from '../utils/lazyWithChunkRetry.ts';
 import { fetchDirectOpenMeteoWeather, hasPlaceDayPassed } from '../utils/liveWeatherClient.ts';
@@ -1934,6 +1935,12 @@ export default function OutfitStudioView({
     });
   };
 
+  const calendarClosetOwner = resolveCalendarClosetOwner(
+    user,
+    activeCloset,
+    isSiteDemoUser(user)
+  );
+
   const handleLogTomorrowCalendar = async () => {
     if (!guardUserPermission(user, 'btn:calendar:log_wear')) return;
     const ownedEquipped = equippedItems.filter((g) => !g.is_wishlist && Number(g.id) > 0);
@@ -1968,10 +1975,15 @@ export default function OutfitStudioView({
         (weather_summary || temp_c !== null) && knownTemps.min !== null && knownTemps.max !== null
           ? ` (${knownTemps.min}°/${knownTemps.max}°)`
           : '';
+      // Kept inline so standalone handler tests without module imports still work.
+      const targetCalendarCloset =
+        user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user) && user.defaultCloset
+          ? user.defaultCloset
+          : activeCloset || 'sample';
       await apiFetch('/calendar', {
         method: 'POST',
         body: JSON.stringify({
-          closet_owner: activeCloset || 'sample',
+          closet_owner: targetCalendarCloset,
           worn_date: targetDate,
           outfit_id: null,
           item_ids: ownedEquipped.map((g) => g.id),
@@ -2089,7 +2101,7 @@ export default function OutfitStudioView({
           await apiFetch('/calendar', {
             method: 'POST',
             body: JSON.stringify({
-              closet_owner: activeCloset || 'sample',
+              closet_owner: calendarClosetOwner,
               worn_date: targetDate,
               outfit_id: savedOutfitRes?.id ?? null,
               item_ids: ownedForCalendar.map((g) => g.id),
@@ -2199,7 +2211,7 @@ export default function OutfitStudioView({
       await apiFetch('/calendar', {
         method: 'POST',
         body: JSON.stringify({
-          closet_owner: activeCloset || 'sample',
+          closet_owner: calendarClosetOwner,
           worn_date: todayKey,
           outfit_id: null,
           item_ids: ownedEquipped.map((g) => g.id),

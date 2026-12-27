@@ -46,7 +46,13 @@ import AuthenticityGuardModal from './authenticity/AuthenticityGuardModal.tsx';
 import AuthenticityCertificateSheet from './authenticity/AuthenticityCertificateSheet.tsx';
 import { isDefiniteClientRefusal, isOfflineQueuedGarmentResponse } from '../services/batchUploadRows.ts';
 import { apiFetch, getConfiguredApiBaseUrl, getStoredToken, isSiteDemoUser } from '../utils/api.ts';
-import { generateClientMutationId } from '../utils/offlineSync.ts';
+import {
+  AUTH_CONTEXT_CHANGED_MESSAGE,
+  ONLINE_ONLY_GARMENT_PHOTO_OFFLINE_MESSAGE,
+  captureOfflineAuthContext,
+  generateClientMutationId,
+  isOfflineAuthContextCurrent,
+} from '../utils/offlineSync.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import {
   formatCareSummaryTokens,
@@ -412,9 +418,71 @@ function ItemDetailContent({
   const [deleting, setDeleting] = useState(false);
   const savingRef = useRef(false);
   const deletingRef = useRef(false);
+  const photoUploadInputRef = useRef(null);
   const saveIdempotencyKeyRef = useRef('');
   const deleteIdempotencyKeyRef = useRef('');
   const [refiningStudio, setRefiningStudio] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoUnconfirmed, setPhotoUnconfirmed] = useState(false);
+  const mountedRef = useRef(true);
+  const activeGarmentIdRef = useRef(garment.id);
+  const onUpdatedRef = useRef(onUpdated);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    activeGarmentIdRef.current = garment.id;
+  }, [garment.id]);
+  useEffect(() => {
+    onUpdatedRef.current = onUpdated;
+  }, [onUpdated]);
+  useEffect(() => {
+    if (!photoUnconfirmed) return undefined;
+    let cancelled = false;
+    const startGarmentId = garment.id;
+    const startClosetOwner = String(
+      garment.closet_owner || activeRealClosetKey || user?.defaultCloset || ''
+    ).trim();
+    const startAuthContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
+    const reloadGarment = async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      try {
+        const query = startClosetOwner
+          ? `closet=${encodeURIComponent(startClosetOwner)}&include_inactive=1`
+          : 'include_inactive=1';
+        const res = await apiFetch(`/garments?${query}`);
+        if (
+          cancelled ||
+          !mountedRef.current ||
+          activeGarmentIdRef.current !== startGarmentId ||
+          !isOfflineAuthContextCurrent(startAuthContext) ||
+          res?._fromOfflineCache
+        ) {
+          return;
+        }
+        const list = Array.isArray(res?.garments) ? res.garments : null;
+        if (!list) return;
+        const fresh = list.find((item) => Number(item?.id) === Number(startGarmentId));
+        if (fresh) {
+          onUpdatedRef.current?.(fresh);
+        }
+        setPhotoUnconfirmed(false);
+      } catch (err) {
+        const status = Number(err?.status || 0);
+        if (!cancelled && (status === 401 || status === 403 || status === 404)) {
+          setPhotoUnconfirmed(false);
+        }
+      }
+    };
+    window.addEventListener('online', reloadGarment);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('online', reloadGarment);
+    };
+  }, [photoUnconfirmed, garment.id, garment.closet_owner, activeRealClosetKey, user?.defaultCloset]);
 
   const updateCareProfile = (buildPatch) => {
     if (isCareLocked) return;
@@ -464,6 +532,122 @@ function ItemDetailContent({
   const isBagItem = initialBagSpec.isBag;
   const hasBackImage = Boolean(garment.back_image_url);
   const hasOriginalFront = Boolean(garment.original_front_url);
+  const rawFrontImageUrl = typeof garment.image_url === 'string' ? garment.image_url.trim() : '';
+  const hasNoRealPicture =
+    !hasOriginalFront &&
+    (!rawFrontImageUrl || (!isSampleItem && rawFrontImageUrl.startsWith('/seed/')));
+
+  const handleAddGarmentPhoto = async (file) => {
+    if (!file || uploadingPhoto) return;
+    if (!guardUserPermission(user, 'closet:write')) return;
+    const offlinePhotoMessage = () =>
+      tx(
+        lang,
+        '연결되면 다시 시도해 주세요. 사진은 아직 저장되지 않았어요.',
+        'Please try again once connected. Your photo has not been saved yet.'
+      );
+    const unconfirmedPhotoMessage = () =>
+      tx(
+        lang,
+        '사진이 저장됐는지 확인하지 못했어요. 연결되면 이 옷을 다시 열어 확인해 주세요.',
+        'We could not confirm whether your photo was saved. Once connected, please reopen this item to check.'
+      );
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      showToast?.(offlinePhotoMessage());
+      return;
+    }
+    const startGarmentId = garment.id;
+    const startAuthContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
+    const isSameSessionAndGarment = () =>
+      mountedRef.current &&
+      activeGarmentIdRef.current === startGarmentId &&
+      isOfflineAuthContextCurrent(startAuthContext);
+    setUploadingPhoto(true);
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error(tx(lang, '이미지 파일을 읽지 못했어요.', 'Could not read image file.')));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error(tx(lang, '지원하지 않는 이미지 형식이에요.', 'Unsupported image format.')));
+          img.onload = () => {
+            const maxEdge = 1280;
+            const scale = Math.min(1, maxEdge / Math.max(img.width, img.height, 1));
+            const width = Math.max(1, Math.round(img.width * scale));
+            const height = Math.max(1, Math.round(img.height * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              resolve(String(reader.result || ''));
+              return;
+            }
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, width, height);
+            ctx.drawImage(img, 0, 0, width, height);
+            resolve(canvas.toDataURL('image/jpeg', 0.88));
+          };
+          img.src = String(reader.result || '');
+        };
+        reader.readAsDataURL(file);
+      });
+      if (!isSameSessionAndGarment()) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        showToast?.(offlinePhotoMessage());
+        return;
+      }
+      const saved = await apiFetch(`/garments/${startGarmentId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          image_data: dataUrl,
+          cutout_source: 'local',
+        }),
+      });
+      if (!isSameSessionAndGarment()) return;
+      if (isOfflineQueuedGarmentResponse(saved)) {
+        showToast?.(offlinePhotoMessage());
+        return;
+      }
+      const savedGarment = saved?.garment;
+      if (
+        !savedGarment ||
+        typeof savedGarment !== 'object' ||
+        Array.isArray(savedGarment) ||
+        !('id' in savedGarment) ||
+        !savedGarment.id
+      ) {
+        setPhotoUnconfirmed(true);
+        showToast?.(unconfirmedPhotoMessage());
+        return;
+      }
+      setPhotoUnconfirmed(false);
+      onUpdated?.(savedGarment);
+      setViewMode('front');
+      triggerHaptic('medium');
+      showToast?.(tx(lang, '사진을 추가했어요.', 'Photo added.'));
+    } catch (err) {
+      if (!isSameSessionAndGarment()) return;
+      if (err?.message === ONLINE_ONLY_GARMENT_PHOTO_OFFLINE_MESSAGE) {
+        showToast?.(offlinePhotoMessage());
+        return;
+      }
+      if (err?.message === AUTH_CONTEXT_CHANGED_MESSAGE) {
+        return;
+      }
+      if (err?.isBackendUnavailable || err?.status === 0) {
+        setPhotoUnconfirmed(true);
+        showToast?.(unconfirmedPhotoMessage());
+        return;
+      }
+      showToast?.(
+        localizeApiMessage(err?.message, lang) ||
+          tx(lang, '사진을 저장하지 못했어요.', 'Could not save the photo.')
+      );
+    } finally {
+      if (mountedRef.current) setUploadingPhoto(false);
+    }
+  };
 
   const handleReRefineStudioCutout = async () => {
     if (refiningStudio || isFieldLocked('image_url')) return;
@@ -1467,7 +1651,43 @@ function ItemDetailContent({
         </span>
       </button>
 
-      {!isWishlistItem && !isOfficialLocked && (
+      {hasNoRealPicture && (
+        <>
+          <input
+            ref={photoUploadInputRef}
+            type="file"
+            accept="image/*"
+            hidden
+            data-item-add-photo-input="true"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) void handleAddGarmentPhoto(f);
+            }}
+          />
+          <button
+            type="button"
+            className="sc-secondary-pill"
+            data-item-add-photo-btn="true"
+            disabled={uploadingPhoto}
+            style={{ width: '100%', justifyContent: 'center', marginTop: 8 }}
+            onClick={() => photoUploadInputRef.current?.click()}
+          >
+            {uploadingPhoto ? (
+              <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+            ) : (
+              <Camera size={15} aria-hidden="true" />
+            )}
+            <span>
+              {uploadingPhoto
+                ? tx(lang, '사진 저장 중...', 'Saving photo...')
+                : tx(lang, '사진 추가', 'Add Photo')}
+            </span>
+          </button>
+        </>
+      )}
+
+      {!isWishlistItem && !isOfficialLocked && !hasNoRealPicture && (
         <button
           type="button"
           className="sc-secondary-pill"

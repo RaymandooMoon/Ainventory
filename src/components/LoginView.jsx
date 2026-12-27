@@ -523,7 +523,14 @@ export default function LoginView({
       capturePendingLogoFlight(brandLogoRef.current);
       onLoginSuccess(data.user);
     } catch (err) {
-      setError(localizeApiMessage(err.message, lang));
+      const msg = localizeApiMessage(err.message, lang);
+      const errCode = String(err?.data?.code || err?.code || '');
+      if (errCode.startsWith('CBT_INVITE_')) {
+        setFieldErrors({ cbtInviteCode: msg });
+        cbtInviteCodeRef.current?.focus();
+      } else {
+        setError(msg);
+      }
       triggerValidationShake();
     } finally {
       setLoadingAction(null);
@@ -1153,12 +1160,6 @@ export default function LoginView({
       }
     }
 
-    if (cbtGateStatus.gateEnabled && cbtGateStatus.required && !trimmedInviteCode) {
-      nextErrors.cbtInviteCode = isEn
-        ? 'Please enter your CBT invite code.'
-        : 'CBT 초대 코드를 입력해 주세요.';
-    }
-
     if (regPassword.length < 6) {
       nextErrors.regPassword = isEn
         ? 'Password must be at least 6 characters.'
@@ -1205,7 +1206,14 @@ export default function LoginView({
       capturePendingLogoFlight(brandLogoRef.current);
       onLoginSuccess(data.user);
     } catch (err) {
-      setError(localizeApiMessage(err.message, lang));
+      const msg = localizeApiMessage(err.message, lang);
+      const errCode = String(err?.data?.code || err?.code || '');
+      if (errCode.startsWith('CBT_INVITE_')) {
+        setFieldErrors({ cbtInviteCode: msg });
+        cbtInviteCodeRef.current?.focus();
+      } else {
+        setError(msg);
+      }
       triggerValidationShake();
     } finally {
       setLoadingAction(null);
@@ -2247,10 +2255,10 @@ export default function LoginView({
                     placeholder={
                       isEn
                         ? cbtGateStatus.required
-                          ? 'CBT Invite Code'
+                          ? 'CBT Invite Code (optional if allowlisted)'
                           : 'CBT Invite Code (optional)'
                         : cbtGateStatus.required
-                          ? 'CBT 초대 코드'
+                          ? 'CBT 초대 코드 (사전 승인 이메일은 생략 가능)'
                           : 'CBT 초대 코드 (선택)'
                     }
                     aria-label={isEn ? 'CBT Invite Code' : 'CBT 초대 코드'}

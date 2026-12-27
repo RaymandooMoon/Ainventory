@@ -3913,6 +3913,16 @@ export default function App() {
               setShowAuthScreen(true);
             }}
             onAccepted={handleInviteAccepted}
+            onOpenCloset={(closetKey) => {
+              clearPendingInviteToken();
+              setPendingInviteToken(null);
+              handleSelectRealCloset(closetKey);
+              setActiveTab('closet');
+              setRefreshKey((k) => k + 1);
+              if (!isEmbedMode && typeof window !== 'undefined') {
+                window.history.replaceState({}, '', toAppPath('/closet', appBasePath));
+              }
+            }}
             onDismiss={() => {
               clearPendingInviteToken();
               setPendingInviteToken(null);
