@@ -742,27 +742,49 @@ export default function StatsView({
               <strong className="hig-stats-skin-title">{diagnosisLabel}</strong>
               <span className="hig-stats-skin-sub tabular-nums">
                 {swatchHex}
-                {bodySpec ? ` · ${bodySpec.heightCm}cm · ${bodySpec.weightKg}kg` : ''}
+                {bodySpec
+                  ? (() => {
+                      const isReal = Boolean(user && !user.isSampleDemo);
+                      const hasMeasured = (v) =>
+                        v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) && Number(v) > 0;
+                      const hEst = isReal && !hasMeasured(user.heightCm);
+                      const wEst = isReal && !hasMeasured(user.weightKg);
+                      const est = tx(lang, '추정', 'estimated');
+                      return ` · ${bodySpec.heightCm}cm${hEst ? ` ${est}` : ''} · ${bodySpec.weightKg}kg${wEst ? ` ${est}` : ''}`;
+                    })()
+                  : ''}
               </span>
             </div>
           </div>
 
-          {bodySpec && (
-            <div className="stats-profile-specs">
-              <span className="stats-spec-chip">{bodySpec.heightCm} cm</span>
-              <span className="stats-spec-chip">{bodySpec.weightKg} kg</span>
-              {bodySpec.chestCm ? (
+          {bodySpec && (() => {
+            const isReal = Boolean(user && !user.isSampleDemo);
+            const hasMeasured = (v) =>
+              v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) && Number(v) > 0;
+            const hEst = isReal && !hasMeasured(user.heightCm);
+            const wEst = isReal && !hasMeasured(user.weightKg);
+            const est = tx(lang, '추정', 'estimated');
+            return (
+              <div className="stats-profile-specs">
                 <span className="stats-spec-chip">
-                  {tx(lang, `가슴 ${bodySpec.chestCm}`, `Chest ${bodySpec.chestCm}`)}
+                  {bodySpec.heightCm} cm{hEst ? ` ${est}` : ''}
                 </span>
-              ) : null}
-              {bodySpec.waistCm ? (
                 <span className="stats-spec-chip">
-                  {tx(lang, `허리 ${bodySpec.waistCm}`, `Waist ${bodySpec.waistCm}`)}
+                  {bodySpec.weightKg} kg{wEst ? ` ${est}` : ''}
                 </span>
-              ) : null}
-            </div>
-          )}
+                {bodySpec.chestCm ? (
+                  <span className="stats-spec-chip">
+                    {tx(lang, `가슴 ${bodySpec.chestCm}`, `Chest ${bodySpec.chestCm}`)}
+                  </span>
+                ) : null}
+                {bodySpec.waistCm ? (
+                  <span className="stats-spec-chip">
+                    {tx(lang, `허리 ${bodySpec.waistCm}`, `Waist ${bodySpec.waistCm}`)}
+                  </span>
+                ) : null}
+              </div>
+            );
+          })()}
 
           <div className="hig-stats-skin-actions">
             <button

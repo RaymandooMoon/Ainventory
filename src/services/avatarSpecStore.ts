@@ -10,6 +10,8 @@ import {
   normalizeMstUndertone,
 } from './monkSkinTone.ts';
 import {
+  BODY_MEASUREMENT_LIMITS,
+  FIGURE_DRAWING_LIMITS,
   type BodyMorphSpec,
   type BodyShapeKey,
   getConfirmedBodyGender,
@@ -25,10 +27,12 @@ import {
   normalizeSeasonKey,
 } from './skinProfileStore.ts';
 
+import { BODY_LIMITS, formatBodyLimitMessage } from '../shared/bodyLimits.js';
+
 export const AVATAR_SPEC_STORAGE_KEY = 'ainventory_avatar_spec_v2';
 
-export const MIN_AVATAR_HEIGHT_CM = 100;
-export const MAX_AVATAR_HEIGHT_CM = 230;
+export const MIN_AVATAR_HEIGHT_CM = BODY_LIMITS.heightCm.min;
+export const MAX_AVATAR_HEIGHT_CM = BODY_LIMITS.heightCm.max;
 
 export type HeightValidationResult =
   | { valid: true; heightCm: number }
@@ -50,9 +54,7 @@ export function validateHeightCmInput(
       valid: false,
       reason: 'empty',
       title: isEn ? 'Height Input Required' : '신장(키) 입력 오류',
-      message: isEn
-        ? 'Please enter your height in cm (valid range: 100cm – 230cm).'
-        : '신장(키) 값을 입력해 주세요. (입력 가능 범위: 100cm ~ 230cm)',
+      message: formatBodyLimitMessage('heightCm', lang),
     };
   }
 
@@ -78,8 +80,8 @@ export function validateHeightCmInput(
       reason: 'out_of_range',
       title: isEn ? 'Height Out of Range' : '신장(키) 허용 범위 초과',
       message: isEn
-        ? `Entered height (${trimmed}cm) is outside the valid range (100cm – 230cm). Please enter a value between 100 and 230.`
-        : `입력하신 신장(${trimmed}cm)이 허용 범위(100cm ~ 230cm)를 벗어났습니다. 100에서 230 사이의 값을 입력해 주세요.`,
+        ? `Entered height (${trimmed}cm) is outside the valid range (${MIN_AVATAR_HEIGHT_CM}cm - ${MAX_AVATAR_HEIGHT_CM}cm). Please enter a value between ${MIN_AVATAR_HEIGHT_CM} and ${MAX_AVATAR_HEIGHT_CM}.`
+        : `입력하신 신장(${trimmed}cm)이 허용 범위(${MIN_AVATAR_HEIGHT_CM}cm ~ ${MAX_AVATAR_HEIGHT_CM}cm)를 벗어났습니다. ${MIN_AVATAR_HEIGHT_CM}에서 ${MAX_AVATAR_HEIGHT_CM} 사이의 값을 입력해 주세요.`,
     };
   }
 
@@ -141,6 +143,10 @@ export const DEFAULT_ISO_VIEW_ANGLE: AvatarViewAngleDeg = 45;
 export interface AvatarAnthropometrics {
   heightCm: number;
   weightKg: number;
+  heightEstimated?: boolean;
+  weightEstimated?: boolean;
+  heightEdited?: boolean;
+  weightEdited?: boolean;
   shoulderScale: number;
   chestScale: number;
   chestForm: ChestContourForm;
@@ -1103,16 +1109,29 @@ export function sanitizeAvatarSpec(raw?: unknown): AvatarSpec {
       ? (obj.anthropometrics as Record<string, unknown>)
       : {};
 
-  const heightCm = Math.round(
-    sanitizeFiniteNumber(rawAnthro.heightCm ?? obj.heightCm, base.anthropometrics.heightCm, 100, 230, 0)
-  );
-  const weightKg = Math.round(
-    sanitizeFiniteNumber(rawAnthro.weightKg ?? obj.weightKg, base.anthropometrics.weightKg, 35, 160, 0)
-  );
+  // Preserve stored positive values even outside BODY_LIMITS; drawing clamps in resolveCoupledBodyMetrics.
+  const rawHeightCandidate = Number(rawAnthro.heightCm ?? obj.heightCm);
+  const heightCm =
+    Number.isFinite(rawHeightCandidate) && rawHeightCandidate > 0
+      ? Math.round(rawHeightCandidate)
+      : base.anthropometrics.heightCm;
+  const rawWeightCandidate = Number(rawAnthro.weightKg ?? obj.weightKg);
+  const weightKg =
+    Number.isFinite(rawWeightCandidate) && rawWeightCandidate > 0
+      ? Math.round(rawWeightCandidate)
+      : base.anthropometrics.weightKg;
+  const heightEstimated = rawAnthro.heightEstimated === true;
+  const weightEstimated = rawAnthro.weightEstimated === true;
+  const heightEdited = rawAnthro.heightEdited === true;
+  const weightEdited = rawAnthro.weightEdited === true;
 
   const anthropometrics: AvatarAnthropometrics = {
     heightCm,
     weightKg,
+    ...(heightEstimated ? { heightEstimated: true } : {}),
+    ...(weightEstimated ? { weightEstimated: true } : {}),
+    ...(heightEdited ? { heightEdited: true } : {}),
+    ...(weightEdited ? { weightEdited: true } : {}),
     shoulderScale: sanitizeFiniteNumber(rawAnthro.shoulderScale, 1, 0.75, 1.35, 2),
     chestScale: sanitizeFiniteNumber(rawAnthro.chestScale, 1, 0.75, 1.4, 2),
     chestForm: normalizeChestForm(rawAnthro.chestForm, base.anthropometrics.chestForm),
@@ -1251,6 +1270,7 @@ export function computeAvatarConfigHash(spec: AvatarSpec): string {
     `dh:${s.dominantHand}`,
     `h:${a.heightCm}`,
     `w:${a.weightKg}`,
+    // Keep estimated/edited metadata flags out of the visual hash so modal and stage match.
     `sh:${a.shoulderScale.toFixed(2)}`,
     `ch:${a.chestScale.toFixed(2)}`,
     `cf:${a.chestForm}`,
@@ -1572,7 +1592,19 @@ export function resolveCoupledBodyMetrics(spec: AvatarSpec): CoupledBodyMetrics 
 
   const heightM = anthro.heightCm / 100;
   const bmi = roundTo(anthro.weightKg / Math.max(0.5, heightM * heightM), 2);
-  const bmiSoftIndex = computeBmiSoftIndex(bmi);
+  const drawnHeightCm = clamp(
+    anthro.heightCm,
+    FIGURE_DRAWING_LIMITS.heightCm.min,
+    FIGURE_DRAWING_LIMITS.heightCm.max
+  );
+  const drawnWeightKg = clamp(
+    anthro.weightKg,
+    FIGURE_DRAWING_LIMITS.weightKg.min,
+    FIGURE_DRAWING_LIMITS.weightKg.max
+  );
+  const drawnHeightM = drawnHeightCm / 100;
+  const drawnBmi = drawnWeightKg / Math.max(0.5, drawnHeightM * drawnHeightM);
+  const bmiSoftIndex = computeBmiSoftIndex(drawnBmi);
   const coupledS = soft.autoCoupleWithBmi ? bmiSoftIndex : 0;
   const posS = Math.max(0, coupledS);
   const negS = Math.min(0, coupledS);
@@ -1583,7 +1615,7 @@ export function resolveCoupledBodyMetrics(spec: AvatarSpec): CoupledBodyMetrics 
   const chestMod = CHEST_FORM_PROJECTION[anthro.chestForm];
   const muscle = anthro.muscleDefinition;
 
-  const heightScale = roundTo(anthro.heightCm / 170, 4);
+  const heightScale = roundTo(drawnHeightCm / 170, 4);
 
   // 1. Head & Neck (coupled cheek pads, jawline softening, submental under-jaw fullness, and neck circumference)
   const faceS = coupledS + arch.softBonus * 0.5 + soft.faceSoftnessBias;
@@ -1838,13 +1870,126 @@ export function resolveCoupledBodyMetrics(spec: AvatarSpec): CoupledBodyMetrics 
   };
 }
 
+export function shouldCommitSliderValue(
+  startValue: number,
+  nextValue: number,
+  cancelled = false
+): boolean {
+  if (cancelled) return false;
+  if (!Number.isFinite(startValue) || !Number.isFinite(nextValue)) return false;
+  return nextValue !== startValue;
+}
+
+export interface ProfileBodySavePatchInput {
+  nextSpec?: {
+    heightCm?: unknown;
+    weightKg?: unknown;
+    bodyShape?: unknown;
+    heightEstimated?: unknown;
+    weightEstimated?: unknown;
+    heightEdited?: unknown;
+    weightEdited?: unknown;
+  } | null;
+  user?: {
+    gender?: string | null;
+    genderLocked?: boolean;
+    heightCm?: number | null;
+    weightKg?: number | null;
+    bodyShape?: string | null;
+    handedness?: string | null;
+  } | null;
+  bodySpec?: {
+    bodyShape?: string | null;
+  } | null;
+  resolvedGender?: 'male' | 'female' | null;
+  shouldMarkConfirmed?: boolean;
+  handedness?: 'right' | 'left' | string | null;
+}
+
+export function resolveProfileBodySavePatch(input: ProfileBodySavePatchInput): {
+  gender?: 'male' | 'female';
+  height_cm?: number;
+  weight_kg?: number;
+  body_shape?: string;
+  handedness?: 'right' | 'left';
+} {
+  const spec = input.nextSpec || {};
+  const user = input.user || null;
+  const patch: {
+    gender?: 'male' | 'female';
+    height_cm?: number;
+    weight_kg?: number;
+    body_shape?: string;
+    handedness?: 'right' | 'left';
+  } = {};
+
+  if (
+    input.resolvedGender &&
+    (input.resolvedGender !== user?.gender || (input.shouldMarkConfirmed && !user?.genderLocked))
+  ) {
+    patch.gender = input.resolvedGender;
+  }
+
+  const rawHeight = Number(spec.heightCm);
+  const heightValid =
+    Number.isFinite(rawHeight) &&
+    rawHeight >= BODY_MEASUREMENT_LIMITS.heightCm.min &&
+    rawHeight <= BODY_MEASUREMENT_LIMITS.heightCm.max;
+  const heightEdited = spec.heightEdited;
+  const heightEstimated = spec.heightEstimated === true;
+  if (!heightEstimated && heightValid) {
+    if (heightEdited === true) {
+      patch.height_cm = Math.round(rawHeight);
+    } else if (heightEdited === undefined && Math.round(rawHeight) !== user?.heightCm) {
+      patch.height_cm = Math.round(rawHeight);
+    }
+  }
+
+  const rawWeight = Number(spec.weightKg);
+  const weightValid =
+    Number.isFinite(rawWeight) &&
+    rawWeight >= BODY_MEASUREMENT_LIMITS.weightKg.min &&
+    rawWeight <= BODY_MEASUREMENT_LIMITS.weightKg.max;
+  const weightEdited = spec.weightEdited;
+  const weightEstimated = spec.weightEstimated === true;
+  if (!weightEstimated && weightValid) {
+    if (weightEdited === true) {
+      patch.weight_kg = Math.round(rawWeight);
+    } else if (weightEdited === undefined && Math.round(rawWeight) !== user?.weightKg) {
+      patch.weight_kg = Math.round(rawWeight);
+    }
+  }
+
+  const rawBodyShape = spec.bodyShape;
+  if (rawBodyShape !== undefined && rawBodyShape !== null && String(rawBodyShape).trim() !== '') {
+    const nextShape = normalizeBodyShape(String(rawBodyShape));
+    const prevShape = input.bodySpec?.bodyShape
+      ? normalizeBodyShape(input.bodySpec.bodyShape)
+      : null;
+    if (!prevShape || nextShape !== prevShape) {
+      patch.body_shape = nextShape;
+    }
+  }
+
+  if (input.handedness === 'right' || input.handedness === 'left') {
+    patch.handedness = input.handedness;
+  }
+
+  return patch;
+}
+
 /**
  * Maps an `AvatarSpec` back into a legacy `BodyMorphSpec` for backward-compatible consumers.
  */
 export function avatarSpecToLegacyBodySpec(
   spec: AvatarSpec,
   fallbackGender: 'male' | 'female' | null = 'male'
-): BodyMorphSpec {
+): BodyMorphSpec & {
+  heightEstimated?: boolean;
+  weightEstimated?: boolean;
+  heightEdited?: boolean;
+  weightEdited?: boolean;
+} {
   const s = sanitizeAvatarSpec(spec);
   const archMeta = AVATAR_ARCHETYPE_OPTIONS.find((item) => item.key === s.archetypePreset);
   const legacyBodyShape: BodyShapeKey = archMeta ? archMeta.legacyBodyShape : 'standard_balanced';
@@ -1858,15 +2003,21 @@ export function avatarSpecToLegacyBodySpec(
           ? 'female'
           : 'male';
 
-  return sanitizeBodySpec({
-    gender,
-    heightCm: s.anthropometrics.heightCm,
-    weightKg: s.anthropometrics.weightKg,
-    bodyShape: legacyBodyShape,
-    shoulderScale: s.anthropometrics.shoulderScale,
-    waistScale: s.anthropometrics.waistScale,
-    hipScale: s.anthropometrics.hipScale,
-  });
+  return {
+    ...sanitizeBodySpec({
+      gender,
+      heightCm: s.anthropometrics.heightCm,
+      weightKg: s.anthropometrics.weightKg,
+      bodyShape: legacyBodyShape,
+      shoulderScale: s.anthropometrics.shoulderScale,
+      waistScale: s.anthropometrics.waistScale,
+      hipScale: s.anthropometrics.hipScale,
+    }),
+    ...(s.anthropometrics.heightEstimated ? { heightEstimated: true } : {}),
+    ...(s.anthropometrics.weightEstimated ? { weightEstimated: true } : {}),
+    heightEdited: Boolean(s.anthropometrics.heightEdited),
+    weightEdited: Boolean(s.anthropometrics.weightEdited),
+  };
 }
 
 // ============================================================================
@@ -2366,26 +2517,53 @@ export function bridgeLegacyPropsToAvatarSpec(
     }
   }
 
-  // 3. Height & Weight resolution
-  const propHeightRaw = bodySpec?.heightCm ?? realUser?.heightCm;
+  // 3. Height & Weight resolution (never clamp stored positive values when displaying)
+  const realUserHeight =
+    realUser?.heightCm !== null &&
+    realUser?.heightCm !== undefined &&
+    Number(realUser.heightCm) > 0 &&
+    Number.isFinite(Number(realUser.heightCm))
+      ? Math.round(Number(realUser.heightCm))
+      : null;
+  const realUserWeight =
+    realUser?.weightKg !== null &&
+    realUser?.weightKg !== undefined &&
+    Number(realUser.weightKg) > 0 &&
+    Number.isFinite(Number(realUser.weightKg))
+      ? Math.round(Number(realUser.weightKg))
+      : null;
+
+  const propHeightRaw = realUser ? realUserHeight ?? bodySpec?.heightCm : bodySpec?.heightCm;
   const propHeight =
-    propHeightRaw !== null && propHeightRaw !== undefined && Number.isFinite(Number(propHeightRaw))
-      ? clamp(Math.round(Number(propHeightRaw)), 100, 230)
+    propHeightRaw !== null &&
+    propHeightRaw !== undefined &&
+    Number.isFinite(Number(propHeightRaw)) &&
+    Number(propHeightRaw) > 0
+      ? Math.round(Number(propHeightRaw))
       : null;
   const heightCm =
     propHeight !== null && (!baseline || propHeight !== baseline.heightCm)
       ? propHeight
       : stored.anthropometrics.heightCm;
+  const heightEstimated = realUser
+    ? realUserHeight === null
+    : Boolean(stored.anthropometrics.heightEstimated);
 
-  const propWeightRaw = bodySpec?.weightKg ?? realUser?.weightKg;
+  const propWeightRaw = realUser ? realUserWeight ?? bodySpec?.weightKg : bodySpec?.weightKg;
   const propWeight =
-    propWeightRaw !== null && propWeightRaw !== undefined && Number.isFinite(Number(propWeightRaw))
-      ? clamp(Math.round(Number(propWeightRaw)), 35, 160)
+    propWeightRaw !== null &&
+    propWeightRaw !== undefined &&
+    Number.isFinite(Number(propWeightRaw)) &&
+    Number(propWeightRaw) > 0
+      ? Math.round(Number(propWeightRaw))
       : null;
   const weightKg =
     propWeight !== null && (!baseline || propWeight !== baseline.weightKg)
       ? propWeight
       : stored.anthropometrics.weightKg;
+  const weightEstimated = realUser
+    ? realUserWeight === null
+    : Boolean(stored.anthropometrics.weightEstimated);
 
   // 4. Archetype / Legacy BodyShape resolution (preserve many-to-one V2 archetypes when compatible)
   let archetypePreset = stored.archetypePreset;
@@ -2455,6 +2633,10 @@ export function bridgeLegacyPropsToAvatarSpec(
       ...stored.anthropometrics,
       heightCm,
       weightKg,
+      heightEstimated,
+      weightEstimated,
+      heightEdited: false,
+      weightEdited: false,
       shoulderScale,
       waistScale,
       hipScale,
@@ -2474,7 +2656,14 @@ export function bridgeLegacyPropsToAvatarSpec(
   });
 
   const mergedHash = computeAvatarConfigHash(mergedSpec);
-  if (mergedHash === baseSnapshot.avatarConfigHash) {
+  const baseAnthro = baseSnapshot.spec.anthropometrics;
+  const mergedAnthro = mergedSpec.anthropometrics;
+  const metaFlagsUnchanged =
+    Boolean(baseAnthro.heightEstimated) === Boolean(mergedAnthro.heightEstimated) &&
+    Boolean(baseAnthro.weightEstimated) === Boolean(mergedAnthro.weightEstimated) &&
+    Boolean(baseAnthro.heightEdited) === Boolean(mergedAnthro.heightEdited) &&
+    Boolean(baseAnthro.weightEdited) === Boolean(mergedAnthro.weightEdited);
+  if (mergedHash === baseSnapshot.avatarConfigHash && metaFlagsUnchanged) {
     return baseSnapshot;
   }
 

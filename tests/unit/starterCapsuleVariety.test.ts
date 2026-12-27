@@ -109,7 +109,7 @@ describe('Starter capsule profile selection', () => {
     assert.equal(buckets({ gender: 'Female', heightCm: 167.96 }).heightBucket, 'tall');
     assert.equal(buckets({ heightCm: 95 }).heightBucket, 'regular');
     assert.equal(buckets({ heightCm: 230.01 }).heightBucket, 'regular');
-    assert.equal(buckets({ heightCm: 170, weightKg: 180.01 }).frame, 'balanced');
+    assert.equal(buckets({ heightCm: 170, weightKg: 200.01 }).frame, 'balanced');
     assert.equal(buckets({ heightCm: 200, weightKg: 107.96 }).frame, 'soft');
     assert.equal(buckets({ ageGroup: ' UNDER_10 ' }).ageBucket, 'young');
     for (const ageGroup of ['70s', '80s', '90S_PLUS']) {
