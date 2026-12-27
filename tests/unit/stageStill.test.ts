@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, it } from 'node:test';
 import {
   detectSoftwareWebGlFromContext,
   isStageStillImmediate,
+  markSoftwareDraw,
   peekCachedSoftwareWebGl,
   peekCachedStageStill,
   probeStageStillSoftwareWebGl,
@@ -39,7 +41,9 @@ function createMockGl(
 function createMockDocument(gl: WebGLRenderingContext | null) {
   let createCanvasCount = 0;
   let lastCanvas: { width: number; height: number } | null = null;
+  const dataset: Record<string, string | undefined> = {};
   const mockDocument = {
+    documentElement: { dataset },
     createElement: () => {
       createCanvasCount += 1;
       const canvas = {
@@ -53,6 +57,7 @@ function createMockDocument(gl: WebGLRenderingContext | null) {
   };
   return {
     mockDocument,
+    dataset,
     getCreateCanvasCount: () => createCanvasCount,
     getLastCanvas: () => lastCanvas,
   };
@@ -93,20 +98,22 @@ describe('stage still software renderer detection', () => {
       'Microsoft Basic Render Driver',
     ]) {
       resetStageStillStateForTests();
-      const { mockDocument } = createMockDocument(createMockGl(swName));
+      const { mockDocument, dataset } = createMockDocument(createMockGl(swName));
       withGlobalOverride('document', mockDocument, () => {
         assert.equal(probeStageStillSoftwareWebGl(), true);
         assert.equal(peekCachedStageStill(), true);
         assert.equal(isStageStillImmediate(), true);
+        assert.equal(dataset.softwareDraw, 'true');
       });
     }
 
     resetStageStillStateForTests();
-    const { mockDocument } = createMockDocument(createMockGl('Apple M3 Pro'));
+    const { mockDocument, dataset } = createMockDocument(createMockGl('Apple M3 Pro'));
     withGlobalOverride('document', mockDocument, () => {
       assert.equal(probeStageStillSoftwareWebGl(), false);
       assert.equal(peekCachedStageStill(), false);
       assert.equal(isStageStillImmediate(), false);
+      assert.equal(dataset.softwareDraw, undefined);
     });
   });
 
@@ -157,12 +164,26 @@ describe('stage still software renderer detection', () => {
       assert.equal(probeStageStillSoftwareWebGl(), false);
       assert.equal(peekCachedStageStill(), null);
       assert.equal(peekCachedSoftwareWebGl(), null);
+      assert.equal(doc.dataset.softwareDraw, undefined);
     });
 
     assert.equal(doc.getCreateCanvasCount(), 1);
     assert.equal(loseContextCount, 1);
     assert.equal(doc.getLastCanvas()?.width, 0);
     assert.equal(doc.getLastCanvas()?.height, 0);
+  });
+
+  it('keeps data-software-draw unset for empty renderer names and handles missing document safely', () => {
+    const emptyDoc = createMockDocument(createMockGl(''));
+    withGlobalOverride('document', emptyDoc.mockDocument, () => {
+      assert.equal(probeStageStillSoftwareWebGl(), false);
+      assert.equal(peekCachedStageStill(), null);
+      assert.equal(emptyDoc.dataset.softwareDraw, undefined);
+    });
+
+    withGlobalOverride('document', undefined, () => {
+      assert.doesNotThrow(() => markSoftwareDraw());
+    });
   });
 
   it('never marks a stage still by low core count, memory, or sessionStorage', () => {
@@ -314,5 +335,65 @@ describe('parallax rig and relight canvas gating under still stage', () => {
       }),
       true
     );
+  });
+});
+
+function readCssRules(relPath: string): Array<{ selectors: string[]; body: string }> {
+  const raw = readFileSync(new URL(`../../${relPath}`, import.meta.url), 'utf8');
+  const css = raw.replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules: Array<{ selectors: string[]; body: string }> = [];
+  const ruleRe = /([^;{}@]+)\{([^{}]*)\}/g;
+  let match: RegExpExecArray | null;
+  while ((match = ruleRe.exec(css)) !== null) {
+    const selectors = match[1]
+      .split(',')
+      .map((s) => s.replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    rules.push({ selectors, body: match[2].trim() });
+  }
+  return rules;
+}
+
+describe('software-draw CSS animation overrides', () => {
+  it('turns off each endless decoration keyframe under html[data-software-draw]', () => {
+    const checks = [
+      { file: 'src/index.css', keyframe: 'higShimmerSweep' },
+      { file: 'src/components/CbtFloatingCloudWidget.css', keyframe: 'cbtCloudFloat' },
+      { file: 'src/components/CbtFloatingCloudWidget.css', keyframe: 'cbtCloudBlink' },
+      { file: 'src/components/Studio2DFittingViewer.css', keyframe: 'storeBubblePulse' },
+      { file: 'src/styles/weatherGlassSurface.css', keyframe: 'wgSunbeamSweep' },
+    ];
+
+    for (const { file, keyframe } of checks) {
+      const rules = readCssRules(file);
+      const animRe = new RegExp(`\\banimation\\s*:[^;]*\\b${keyframe}\\b`);
+      const animSelectors = rules
+        .filter((rule) => animRe.test(rule.body))
+        .flatMap((rule) => rule.selectors);
+      assert.ok(animSelectors.length > 0, `expected ${keyframe} rule in ${file}`);
+
+      for (const selector of animSelectors) {
+        const expected = `html[data-software-draw='true'] ${selector}`;
+        const override = rules.find(
+          (rule) => rule.selectors.includes(expected) && /\banimation\s*:\s*none\b/.test(rule.body)
+        );
+        assert.ok(override, `expected "${expected}" with animation: none in ${file}`);
+        if (keyframe === 'wgSunbeamSweep') {
+          assert.match(override.body, /\bopacity\s*:\s*0(?![.\d])/);
+        }
+      }
+    }
+  });
+
+  it('keeps the skeleton visible under html[data-software-draw]', () => {
+    const rules = readCssRules('src/index.css');
+    const hideRe = /\b(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?![.\d]))/i;
+    const skeletonRules = rules.filter((rule) =>
+      rule.selectors.some((s) => s.includes('data-software-draw') && s.includes('.hig-skeleton'))
+    );
+    assert.ok(skeletonRules.length > 0, 'expected data-software-draw rule for .hig-skeleton');
+    for (const rule of skeletonRules) {
+      assert.equal(hideRe.test(rule.body), false, `skeleton rule must not hide it: ${rule.body}`);
+    }
   });
 });

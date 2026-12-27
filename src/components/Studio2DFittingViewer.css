@@ -8848,6 +8848,10 @@ html[data-vibrancy-fallback='solid']
   animation: storeBubblePulse 2.4s ease-in-out infinite;
 }
 
+html[data-software-draw='true'] .store-free-draw-bubble {
+  animation: none;
+}
+
 .store-free-draw-bubble::before {
   content: '';
   position: absolute;

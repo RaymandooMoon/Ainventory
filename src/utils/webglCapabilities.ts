@@ -105,6 +105,13 @@ export function detectSoftwareWebGl(): boolean {
   }
 }
 
+export function markSoftwareDraw(): void {
+  if (typeof document === 'undefined') return;
+  const dataset = document.documentElement?.dataset;
+  if (!dataset || dataset.softwareDraw === 'true') return;
+  dataset.softwareDraw = 'true';
+}
+
 /**
  * Probes software WebGL once per page load into the separate still-stage cache
  * without mutating cachedIsSoftwareGl, and releases the probe context immediately.
@@ -133,6 +140,7 @@ export function probeStageStillSoftwareWebGl(): boolean {
     probeCanvas.width = 0;
     probeCanvas.height = 0;
   }
+  if (cachedStageStillSoftwareGl === true) markSoftwareDraw();
   return cachedStageStillSoftwareGl === true;
 }
 
@@ -148,11 +156,14 @@ export function useStageStill(active = true): boolean {
   useEffect(() => {
     if (!active || typeof window === 'undefined') return undefined;
     if (cachedStageStillSoftwareGl !== null) {
+      if (cachedStageStillSoftwareGl) markSoftwareDraw();
       setIsStill(cachedStageStillSoftwareGl);
       return undefined;
     }
     return scheduleAfterFirstPaint(() => {
-      setIsStill(probeStageStillSoftwareWebGl());
+      const still = probeStageStillSoftwareWebGl();
+      if (still) markSoftwareDraw();
+      setIsStill(still);
     });
   }, [active]);
 
