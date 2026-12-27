@@ -104,6 +104,9 @@ export async function applyEconomyLedgerTransaction(db, userId, txInput = {}) {
   return applyEconomyLedgerTxImpl(db, userId, txInput);
 }
 
+const MAX_PG_INT4 = 2_147_483_647;
+const GARMENT_LOOKUP_CHUNK_SIZE = 200;
+
 export async function getClosetLaundryBasket(db, closetOwner) {
   await ensureLazy(db);
   const cleanCloset = String(closetOwner || '').trim();
@@ -132,6 +135,25 @@ export async function getClosetLaundryBasket(db, closetOwner) {
       .get(cleanCloset),
   ]);
 
+  const candidateIds = [];
+  for (const row of rows) {
+    const gid = Number(row.garment_id);
+    if (Number.isFinite(gid) && gid > 0) candidateIds.push(gid);
+  }
+  // Pieces that moved to another closet stay stored but are no longer sent to this one.
+  const movedAwayIds = new Set();
+  for (let i = 0; i < candidateIds.length; i += GARMENT_LOOKUP_CHUNK_SIZE) {
+    const chunk = candidateIds.slice(i, i + GARMENT_LOOKUP_CHUNK_SIZE);
+    if (chunk.length === 0) continue;
+    const placeholders = chunk.map(() => '?').join(', ');
+    const found = await db
+      .prepare(`SELECT id FROM garments WHERE closet_owner <> ? AND id IN (${placeholders})`)
+      .all(cleanCloset, ...chunk);
+    for (const row of found) {
+      movedAwayIds.add(Number(row.id));
+    }
+  }
+
   const garmentIds = [];
   const lastWashedByGarmentId = {};
   let latestUpdated = metaRow?.updated_at ? String(metaRow.updated_at) : null;
@@ -139,8 +161,10 @@ export async function getClosetLaundryBasket(db, closetOwner) {
   for (const row of rows) {
     const gid = Number(row.garment_id);
     if (!Number.isFinite(gid) || gid <= 0) continue;
-    if (Number(row.in_basket) === 1) garmentIds.push(gid);
-    if (row.last_washed_date) lastWashedByGarmentId[String(gid)] = String(row.last_washed_date);
+    if (!movedAwayIds.has(gid)) {
+      if (Number(row.in_basket) === 1) garmentIds.push(gid);
+      if (row.last_washed_date) lastWashedByGarmentId[String(gid)] = String(row.last_washed_date);
+    }
     if (row.updated_at && (!latestUpdated || String(row.updated_at) > latestUpdated)) {
       latestUpdated = String(row.updated_at);
     }
@@ -157,8 +181,6 @@ export async function getClosetLaundryBasket(db, closetOwner) {
   };
 }
 
-const MAX_PG_INT4 = 2_147_483_647;
-const GARMENT_LOOKUP_CHUNK_SIZE = 200;
 const COMPLETION_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export const MAX_LAUNDRY_BASKET_IDS = 1000;
 export const MAX_LAUNDRY_WASH_HISTORY_ENTRIES = 2000;

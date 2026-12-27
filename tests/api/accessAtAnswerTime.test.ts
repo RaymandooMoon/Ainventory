@@ -721,11 +721,26 @@ describe('Access checked when the answer is given', () => {
     assert.equal(patchTodayInactiveAfterLeave.json.wearCountSkipped, true);
     await db.prepare('UPDATE garments SET status = ? WHERE id = ?').run('active', statsGarmentId);
 
-    // Explicitly changing item_ids to an out-of-reach garment stays refused
+    // Explicitly changing item_ids to an out-of-reach garment not in the row stays refused
+    const foreignWearBefore = Number((await readGarment(ownerSharedGarmentId)).wear_count);
     const setForeignItemAfterLeave = await api('PATCH', `/calendar/${entryToSwap.json.id}`, member.token, {
-      item_ids: [statsGarmentId],
+      item_ids: [ownerSharedGarmentId],
     });
     assert.equal(setForeignItemAfterLeave.status, 403);
+    assert.equal(Number((await readGarment(ownerSharedGarmentId)).wear_count), foreignWearBefore);
+
+    // A cached older client sending back an out-of-reach garment already in the row keeps it without error
+    const resendStoredHiddenAfterLeave = await api('PATCH', `/calendar/${entryToSwap.json.id}`, member.token, {
+      item_ids: [statsGarmentId],
+    });
+    assert.equal(resendStoredHiddenAfterLeave.status, 200);
+    const resendStoredLog = resendStoredHiddenAfterLeave.json.log as {
+      item_ids: number[];
+      hidden_item_count?: number;
+    };
+    assert.deepEqual(resendStoredLog.item_ids, []);
+    assert.equal(resendStoredLog.hidden_item_count, 1);
+    assert.deepEqual(await readStoredItemIds(), [statsGarmentId]);
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 5);
 
     // Changing accessible selection with keep_unreadable_items preserves the out-of-reach garment without touching its count

@@ -69,6 +69,7 @@ import {
   getCalendarMonthRangeByKey,
   getHiddenItemCount,
   getVisibleCalendarRange,
+  isHiddenOutfit,
   isUsableLiveWeather,
   mergeCalendarLogsById,
   mergeReloadedCalendarLogs,
@@ -1029,6 +1030,7 @@ export default function CalendarView({
       Number(hiddenItemCount) || 0,
       getHiddenItemCount(existingEntry)
     );
+    const hasHiddenOutfit = Boolean(existingEntry && isHiddenOutfit(existingEntry));
     const hasPreservedUnreadable = Boolean(
       existingEntry &&
         ((keepUnreadableItems && unreadableItemCount > 0) || entryHiddenItemCount > 0)
@@ -1037,6 +1039,7 @@ export default function CalendarView({
       rawSelectedItemIds.length === 0 &&
       !hasOutfit &&
       !hasPreservedUnreadable &&
+      !hasHiddenOutfit &&
       !(existingEntry && !hasSelectionChanged && !hasOutfitChanged)
     ) {
       setDrawerError(
