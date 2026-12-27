@@ -34,6 +34,7 @@
     "verify:full": "npm run verify && npm run test:e2e",
     "ir:sync": "node --experimental-strip-types scripts/sync-ir-deck.mjs",
     "ir:sync:check": "node --experimental-strip-types scripts/sync-ir-deck.mjs --check",
+    "previews:capture": "node scripts/capture-previews.mjs",
     "site:seo:sync": "node --experimental-strip-types scripts/sync-site-seo.mjs",
     "site:seo:check": "node --experimental-strip-types scripts/sync-site-seo.mjs --check",
     "megascans:init": "python3 scripts/sync-megascans.py --init-inbox",

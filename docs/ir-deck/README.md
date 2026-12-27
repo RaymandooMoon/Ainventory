@@ -12,6 +12,13 @@
   - [`scripts/sync-ir-deck.mjs`](../../scripts/sync-ir-deck.mjs)가 실제 코드베이스(`package.json`, `src/data/content.ts`, `tests/**`, `site/public/assets/**`)를 읽어 [`ir-deck.data.json`](./ir-deck.data.json)과 [`index.html`](./index.html)의 `data-ir-bind` 슬롯을 비파괴 자동 갱신하고 `site/public/ir/`에 미러링합니다.
   - 로컬 수동 배치: `npm run ir:sync` (동기화 실행) / `npm run ir:sync:check` (드리프트 검증)
   - 자동 CI 배치([`.github/workflows/ir-deck-sync.yml`](../../.github/workflows/ir-deck-sync.yml)): `main` 브랜치에 앱/웹 변경사항 푸시 시 자동 실행 + 매주 월요일 09:00 KST 정기 배치 + GitHub Actions 수동 1클릭 실행 지원
+- **미리보기 이미지 수동 재촬영 ([`scripts/capture-previews.mjs`](../../scripts/capture-previews.mjs))**:
+  - 이미 실행 중인 앱·사이트 서버를 열어 `site/public/assets/previews/*.webp` 및 `/ceo`용 `p-clos-*.webp`, `p-fitt-*.webp`와 동일한 파일명·크기로 `--out` 디렉터리에만 저장합니다(서버는 직접 띄우지 않으며, 지정한 두 서버 외 외부 요청은 차단하고 서울 맑은 저녁 고정 날씨·위치 응답을 사용합니다).
+  - 전체 촬영: `npm run previews:capture -- --app http://127.0.0.1:4173 --site http://127.0.0.1:4174 --out /tmp/previews`
+  - 일부 선택 촬영: `npm run previews:capture -- --app http://127.0.0.1:4173 --site http://127.0.0.1:4174 --out /tmp/previews --only app-closet,site-hero,p-clos`
+  - `--only`에는 기본 이름(`app-closet`, `app-fitting-live`, `app-weather`, `app-stats`, `app-calendar`, `app-profile`, `site-hero`, `site-about-loop`, `site-specs-pillars`, `site-live-studio`, `p-clos`, `p-fitt`) 또는 `.webp`를 뺀 전체 파일명을 쉼표로 구분해 넘길 수 있습니다.
+  - WebP 인코딩은 설치된 `sharp`를 우선 사용하고, 없을 때만 브라우저 캔버스(`image/webp`, quality `0.82`)로 대체합니다. 파일별 크기(KB)와 해상도를 한 줄씩 출력하며, 촬영 실패 또는 해상도 불일치 시 오류 메시지와 함께 0이 아닌 코드로 종료합니다.
+  - 촬영 결과를 실제 경로로 옮기는 작업과 `npm run ir:sync` 실행은 수동으로 확인한 뒤 진행합니다.
 - **공식 홈페이지 · 메인페이지 4종 실크 테마(구슬 제외)**: [`src/components/auth/loginThreeScenes.ts`](../../src/components/auth/loginThreeScenes.ts)의 Three.js 3D 실크 셰이더에서 구슬(`uMarbleOpacity=0`)을 제외한 4종 배경(`assets/bg/silk-{luxury,aurora}-{light,dark}.webp`)과 프로스티드 글래스 카드를 적용했습니다.
 - **듀얼 비율 네이티브 전환**: 상단 툴바 또는 URL 쿼리(`?ratio=16-9` / `?ratio=4-3`)로 `16:9` (`1280×720`)와 `4:3` (`1024×768`)을 즉시 전환합니다.
 
