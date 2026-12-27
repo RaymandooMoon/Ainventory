@@ -604,12 +604,24 @@ function ItemDetailContent({
         }),
       });
       if (!isSameSessionAndGarment()) return;
-      if (isOfflineQueuedGarmentResponse(saved) || !saved?.garment) {
+      if (isOfflineQueuedGarmentResponse(saved)) {
         showToast?.(offlinePhotoMessage());
         return;
       }
+      const savedGarment = saved?.garment;
+      if (
+        !savedGarment ||
+        typeof savedGarment !== 'object' ||
+        Array.isArray(savedGarment) ||
+        !('id' in savedGarment) ||
+        !savedGarment.id
+      ) {
+        setPhotoUnconfirmed(true);
+        showToast?.(unconfirmedPhotoMessage());
+        return;
+      }
       setPhotoUnconfirmed(false);
-      onUpdated?.(saved.garment);
+      onUpdated?.(savedGarment);
       setViewMode('front');
       triggerHaptic('medium');
       showToast?.(tx(lang, '사진을 추가했어요.', 'Photo added.'));

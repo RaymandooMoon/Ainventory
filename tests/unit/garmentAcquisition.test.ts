@@ -1227,5 +1227,24 @@ describe('Express API live enforcement for Official-Locked Wishlist Acquisition'
       false
     );
     assert.deepEqual(unconfirmedRun.photoUnconfirmedCalls, [true]);
+
+    // 7) 200 response with empty/unusable garment body (e.g., truncated JSON parsed as {}): says unconfirmed and marks photo unconfirmed.
+    for (const badBody of [{}, { garment: {} }]) {
+      const badBodyRun = runHandler({
+        online: true,
+        apiFetchImpl: async () => badBody,
+      });
+      await badBodyRun.fn({ name: 'shirt.jpg' });
+      assert.equal(badBodyRun.apiCalls.length, 1);
+      assert.equal(badBodyRun.updated.length, 0);
+      assert.deepEqual(badBodyRun.toasts, [
+        '사진이 저장됐는지 확인하지 못했어요. 연결되면 이 옷을 다시 열어 확인해 주세요.',
+      ]);
+      assert.equal(
+        badBodyRun.toasts.some((msg) => msg.includes('아직 저장되지 않았어요')),
+        false
+      );
+      assert.deepEqual(badBodyRun.photoUnconfirmedCalls, [true]);
+    }
   });
 });
