@@ -678,7 +678,16 @@ describe('Access checked when the answer is given', () => {
     });
     assert.equal(patchNoteAfterLeave.status, 200);
     assert.equal((patchNoteAfterLeave.json.log as { note: string }).note, '퇴장 후 메모 수정');
-    assert.deepEqual((patchNoteAfterLeave.json.log as { item_ids: number[] }).item_ids, [statsGarmentId]);
+    // The garment stays on the entry, but its id is no longer sent to a member who can't open it.
+    assert.deepEqual((patchNoteAfterLeave.json.log as { item_ids: number[] }).item_ids, []);
+    assert.equal((patchNoteAfterLeave.json.log as { hidden_item_count?: number }).hidden_item_count, 1);
+    const readStoredItemIds = async () =>
+      JSON.parse(
+        ((await db
+          .prepare('SELECT item_ids FROM wear_logs WHERE id = ?')
+          .get(entryToSwap.json.id)) as { item_ids: string }).item_ids
+      ) as number[];
+    assert.deepEqual(await readStoredItemIds(), [statsGarmentId]);
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 5);
 
     const patchDateAfterLeave = await api('PATCH', `/calendar/${entryToSwap.json.id}`, member.token, {
@@ -725,9 +734,12 @@ describe('Access checked when the answer is given', () => {
       keep_unreadable_items: true,
     });
     assert.equal(addOwnKeepUnreadable.status, 200);
-    const keptIds = (addOwnKeepUnreadable.json.log as { item_ids: number[] }).item_ids;
-    assert.equal(keptIds.includes(memberOwnGarmentId), true);
-    assert.equal(keptIds.includes(statsGarmentId), true);
+    const keptLog = addOwnKeepUnreadable.json.log as { item_ids: number[]; hidden_item_count?: number };
+    assert.deepEqual(keptLog.item_ids, [memberOwnGarmentId]);
+    assert.equal(keptLog.hidden_item_count, 1);
+    const storedKeptIds = await readStoredItemIds();
+    assert.equal(storedKeptIds.includes(memberOwnGarmentId), true);
+    assert.equal(storedKeptIds.includes(statsGarmentId), true);
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 5);
 
     // Keeping unreadable items with empty accessible selection also succeeds
@@ -736,7 +748,8 @@ describe('Access checked when the answer is given', () => {
       keep_unreadable_items: true,
     });
     assert.equal(emptyKeepUnreadable.status, 200);
-    assert.deepEqual((emptyKeepUnreadable.json.log as { item_ids: number[] }).item_ids, [statsGarmentId]);
+    assert.deepEqual((emptyKeepUnreadable.json.log as { item_ids: number[] }).item_ids, []);
+    assert.deepEqual(await readStoredItemIds(), [statsGarmentId]);
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 5);
 
     // Outfit-only entry stays editable and deletable after leaving without touching outfit stats

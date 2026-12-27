@@ -24,6 +24,7 @@ import {
   upsertPushSubscription,
 } from './pushNotificationService.js';
 import { getUserAiQuotaSnapshot } from './aiQuotaService.js';
+import { dedupePositiveIntIds, parseCountedWears } from './calendarStatsService.js';
 import { isChildProfilesEnabled, listChildProfiles } from './childProfileService.js';
 import { isWishlistClosetKey } from './closetService.js';
 import { listGarmentLifeEventsForClosets } from './garmentLifeEventService.js';
@@ -34,6 +35,138 @@ import {
   resolveQuotaUserIdForUser,
 } from './onboardingDemoAccount.js';
 import { findReadableUploadRow } from './uploadAccess.js';
+
+async function sanitizeExportWearLogs(
+  db,
+  {
+    userId,
+    defaultCloset,
+    isDefaultClosetShared,
+    ownedClosets,
+    wRows,
+    buildClosetInClause,
+    safeParseJsonArray,
+  }
+) {
+  if (!Array.isArray(wRows) || wRows.length === 0) return [];
+  const garmentIds = dedupePositiveIntIds(
+    wRows.flatMap((w) => [
+      ...safeParseJsonArray(w.item_ids, []),
+      ...parseCountedWears(w.counted_wears)
+        .filter((entry) => entry.kind === 'g')
+        .map((entry) => entry.id),
+    ])
+  );
+  const outfitIds = dedupePositiveIntIds(
+    wRows.flatMap((w) =>
+      parseCountedWears(w.counted_wears)
+        .filter((entry) => entry.kind === 'o')
+        .map((entry) => entry.id)
+    )
+  );
+  const readableGarmentIds = new Set();
+  const realOwnedCloset =
+    defaultCloset && !isWishlistClosetKey(defaultCloset) ? defaultCloset : '';
+  const chunkSize = 200;
+  for (let i = 0; i < garmentIds.length; i += chunkSize) {
+    const chunk = garmentIds.slice(i, i + chunkSize);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const params = [...chunk];
+    const clauses = [];
+    if (realOwnedCloset) {
+      if (isDefaultClosetShared) {
+        clauses.push('(g.closet_owner = ? AND (g.owner_user_id IS NULL OR g.owner_user_id = ?))');
+        params.push(realOwnedCloset, userId);
+      } else {
+        clauses.push('g.closet_owner = ?');
+        params.push(realOwnedCloset);
+      }
+    }
+    // Check live shared membership inside the query so a member who left cannot keep seeing ids.
+    clauses.push(
+      `(g.closet_owner != 'sample'${realOwnedCloset ? ' AND g.closet_owner != ?' : ''} AND EXISTS (
+         SELECT 1
+         FROM closets c
+         JOIN closet_members cm ON cm.closet_id = c.id
+         WHERE c.closet_key = g.closet_owner
+           AND c.closet_type = 'shared'
+           AND cm.user_id = ?
+       ))`
+    );
+    if (realOwnedCloset) params.push(realOwnedCloset);
+    params.push(userId);
+    const rows = await db
+      .prepare(
+        `SELECT g.id, g.closet_owner FROM garments g WHERE g.id IN (${placeholders}) AND (${clauses.join(' OR ')})`
+      )
+      .all(...params);
+    for (const row of rows) {
+      if (!isWishlistClosetKey(String(row.closet_owner || '').trim())) {
+        readableGarmentIds.add(Number(row.id));
+      }
+    }
+  }
+
+  const readableOutfitIds = new Set();
+  const nonSampleOwned = ownedClosets.filter((key) => key && key !== 'sample');
+  for (let i = 0; i < outfitIds.length; i += chunkSize) {
+    const chunk = outfitIds.slice(i, i + chunkSize);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const params = [...chunk];
+    const clauses = [];
+    if (nonSampleOwned.length > 0) {
+      const ownedSpec = buildClosetInClause(nonSampleOwned, 'o.closet_owner');
+      clauses.push(ownedSpec.clause);
+      params.push(...ownedSpec.params);
+    }
+    clauses.push(
+      `(o.closet_owner != 'sample' AND EXISTS (
+         SELECT 1
+         FROM closets c
+         JOIN closet_members cm ON cm.closet_id = c.id
+         WHERE c.closet_key = o.closet_owner
+           AND c.closet_type = 'shared'
+           AND cm.user_id = ?
+       ))`
+    );
+    params.push(userId);
+    const rows = await db
+      .prepare(
+        `SELECT o.id FROM outfits o WHERE o.id IN (${placeholders}) AND (${clauses.join(' OR ')})`
+      )
+      .all(...params);
+    for (const row of rows) {
+      readableOutfitIds.add(Number(row.id));
+    }
+  }
+
+  return wRows.map((w) => {
+    const rawIds = dedupePositiveIntIds(safeParseJsonArray(w.item_ids, []));
+    const visibleIds = rawIds.filter((id) => readableGarmentIds.has(id));
+    const hiddenItemCount = rawIds.length - visibleIds.length;
+    const rawCounted = w.counted_wears;
+    const countedWears =
+      rawCounted === null || rawCounted === undefined
+        ? rawCounted
+        : JSON.stringify(
+            parseCountedWears(rawCounted)
+              .filter((entry) =>
+                entry.kind === 'g'
+                  ? readableGarmentIds.has(entry.id)
+                  : readableOutfitIds.has(entry.id)
+              )
+              .map((entry) =>
+                entry.kind === 'g' ? { g: entry.id, d: entry.date } : { o: entry.id, d: entry.date }
+              )
+          );
+    return {
+      ...w,
+      item_ids: visibleIds,
+      counted_wears: countedWears,
+      ...(hiddenItemCount > 0 ? { hidden_item_count: hiddenItemCount } : {}),
+    };
+  });
+}
 
 async function sanitizeExportPackingLists(db, pRows, readableUploadClosets, safeParseJsonArray) {
   const readabilityCache = new Map();
@@ -292,10 +425,15 @@ export function registerBillingAndAccountRoutes(
         ...o,
         item_ids: safeParseJsonArray(o.item_ids, []),
       }));
-      wearLogs = wRows.map((w) => ({
-        ...w,
-        item_ids: safeParseJsonArray(w.item_ids, []),
-      }));
+      wearLogs = await sanitizeExportWearLogs(db, {
+        userId,
+        defaultCloset,
+        isDefaultClosetShared,
+        ownedClosets,
+        wRows,
+        buildClosetInClause,
+        safeParseJsonArray,
+      });
       packingLists = await sanitizeExportPackingLists(
         db,
         pRows,
