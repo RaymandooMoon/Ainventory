@@ -246,10 +246,73 @@ function areBothSameChromaticStudioKey(
   return false;
 }
 
+export interface WebGpuNavigatorLike {
+  userAgent?: unknown;
+  maxTouchPoints?: unknown;
+  userAgentData?: { mobile?: unknown } | null;
+  gpu?: { requestAdapter?: () => Promise<unknown | null> } | null;
+}
+
+export interface WebGpuWindowLike {
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+    getPlatform?: () => string;
+  } | null;
+}
+
+export function isDesktopForWebGpu(
+  nav?: WebGpuNavigatorLike | null,
+  win?: WebGpuWindowLike | null
+): boolean {
+  if (!nav || typeof nav !== 'object' || !win || typeof win !== 'object') {
+    return false;
+  }
+  const uaData = nav.userAgentData;
+  if (
+    uaData &&
+    typeof uaData === 'object' &&
+    'mobile' in uaData &&
+    uaData.mobile !== undefined &&
+    uaData.mobile !== false
+  ) {
+    return false;
+  }
+  if (typeof nav.userAgent !== 'string' || !nav.userAgent.trim()) {
+    return false;
+  }
+  const ua = nav.userAgent;
+  if (/iphone|ipad|ipod|android|mobile/i.test(ua)) {
+    return false;
+  }
+  if (
+    /macintosh/i.test(ua) &&
+    (typeof nav.maxTouchPoints !== 'number' ||
+      !Number.isFinite(nav.maxTouchPoints) ||
+      nav.maxTouchPoints > 1)
+  ) {
+    return false;
+  }
+  const cap = win.Capacitor;
+  if (cap && typeof cap === 'object') {
+    try {
+      const isNativeFn = typeof cap.isNativePlatform === 'function' ? cap.isNativePlatform : null;
+      const getPlatformFn = typeof cap.getPlatform === 'function' ? cap.getPlatform : null;
+      if (isNativeFn && isNativeFn.call(cap)) return false;
+      if (getPlatformFn && getPlatformFn.call(cap) !== 'web') return false;
+      if (!isNativeFn && !getPlatformFn) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function resolvePreferredImglyDevice(options?: {
   hasWebGpu?: boolean;
   webGpuBroken?: boolean;
+  isDesktop?: boolean;
 }): 'gpu' | 'cpu' {
+  if (options?.isDesktop === false) return 'cpu';
   const webGpuBroken = options?.webGpuBroken ?? imglyWebGpuCircuitBroken;
   if (webGpuBroken) return 'cpu';
   if (typeof options?.hasWebGpu === 'boolean') {
@@ -3112,29 +3175,180 @@ export async function cornerBfsFloodFillCutout(
   }
 }
 
-async function probeImglyWebGpuAvailable(): Promise<boolean> {
-  if (imglyWebGpuProbeResult !== null) return imglyWebGpuProbeResult;
-  if (typeof navigator === 'undefined') {
-    imglyWebGpuProbeResult = false;
+const IMGLY_GPU_TIMEOUT_MS = 3200;
+
+export async function probeImglyWebGpuAdapter(
+  nav?: WebGpuNavigatorLike | null,
+  win?: WebGpuWindowLike | null
+): Promise<boolean> {
+  if (!isDesktopForWebGpu(nav, win)) {
     return false;
   }
-  const gpuNav = (navigator as unknown as {
-    gpu?: { requestAdapter?: () => Promise<unknown | null> };
-  }).gpu;
+  const gpuNav = nav?.gpu;
   if (!gpuNav || typeof gpuNav.requestAdapter !== 'function') {
-    imglyWebGpuProbeResult = false;
     return false;
   }
+  let probeTimer: ReturnType<typeof setTimeout> | null = null;
   try {
     const adapter = await Promise.race([
       gpuNav.requestAdapter(),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 500)),
+      new Promise<null>((resolve) => {
+        probeTimer = setTimeout(() => resolve(null), 500);
+      }),
     ]);
-    imglyWebGpuProbeResult = Boolean(adapter);
+    return Boolean(adapter);
   } catch {
-    imglyWebGpuProbeResult = false;
+    return false;
+  } finally {
+    if (probeTimer !== null) {
+      clearTimeout(probeTimer);
+    }
   }
+}
+
+async function probeImglyWebGpuAvailable(): Promise<boolean> {
+  if (imglyWebGpuProbeResult !== null) return imglyWebGpuProbeResult;
+  const nav =
+    typeof navigator !== 'undefined' ? (navigator as unknown as WebGpuNavigatorLike) : null;
+  const win = typeof window !== 'undefined' ? (window as unknown as WebGpuWindowLike) : null;
+  imglyWebGpuProbeResult = await probeImglyWebGpuAdapter(nav, win);
   return imglyWebGpuProbeResult;
+}
+
+export interface ImglyInferenceRunnerParams {
+  inputBlob: Blob;
+  removeFn: (blob: Blob, cfg: Record<string, unknown>) => Promise<Blob>;
+  preloadFn?: (cfg: Record<string, unknown>) => Promise<void>;
+  publicPath?: string;
+  preferredDevice: 'gpu' | 'cpu';
+  totalSignal: AbortSignal;
+  callerSignal?: AbortSignal;
+  gpuTimeoutMs?: number;
+}
+
+export interface ImglyInferenceRunnerResult {
+  status: 'ok' | 'aborted' | 'unavailable';
+  blob?: Blob;
+  gpuTimedOut: boolean;
+  sawCpuError: boolean;
+  gpuBroken: boolean;
+}
+
+export async function runImglyInferenceWithPreload(
+  params: ImglyInferenceRunnerParams
+): Promise<ImglyInferenceRunnerResult> {
+  const {
+    inputBlob,
+    removeFn,
+    preloadFn,
+    publicPath,
+    preferredDevice,
+    totalSignal,
+    callerSignal,
+    gpuTimeoutMs = IMGLY_GPU_TIMEOUT_MS,
+  } = params;
+
+  if (totalSignal.aborted || callerSignal?.aborted) {
+    return { status: 'aborted', gpuTimedOut: false, sawCpuError: false, gpuBroken: false };
+  }
+
+  let gpuBroken = false;
+  if (preferredDevice === 'gpu') {
+    let preloadOk = true;
+    if (typeof preloadFn === 'function') {
+      try {
+        await preloadFn({
+          model: 'isnet_fp16',
+          device: 'gpu',
+          fetchArgs: { signal: totalSignal },
+          ...(publicPath ? { publicPath } : {}),
+        });
+      } catch {
+        if (callerSignal?.aborted || totalSignal.aborted) {
+          return { status: 'aborted', gpuTimedOut: false, sawCpuError: false, gpuBroken: false };
+        }
+        // A download error is not a GPU failure, so keep WebGPU enabled and fall back to CPU.
+        preloadOk = false;
+      }
+      if (callerSignal?.aborted || totalSignal.aborted) {
+        return { status: 'aborted', gpuTimedOut: false, sawCpuError: false, gpuBroken: false };
+      }
+    }
+
+    if (preloadOk) {
+      const gpuLinked = createLinkedAbortController(totalSignal, gpuTimeoutMs);
+      try {
+        const gpuBlob = await removeFn(inputBlob, {
+          model: 'isnet_fp16',
+          device: 'gpu',
+          fetchArgs: { signal: gpuLinked.controller.signal },
+          ...(publicPath ? { publicPath } : {}),
+          output: {
+            format: 'image/png',
+            quality: 0.92,
+          },
+        });
+        if (callerSignal?.aborted) {
+          return { status: 'aborted', gpuTimedOut: false, sawCpuError: false, gpuBroken };
+        }
+        if (totalSignal.aborted) {
+          if (gpuLinked.timedOut()) gpuBroken = true;
+          return { status: 'unavailable', gpuTimedOut: true, sawCpuError: false, gpuBroken };
+        }
+        if (gpuBlob && gpuBlob.size > 0) {
+          return { status: 'ok', blob: gpuBlob, gpuTimedOut: false, sawCpuError: false, gpuBroken };
+        }
+      } catch {
+        if (callerSignal?.aborted) {
+          return { status: 'aborted', gpuTimedOut: false, sawCpuError: false, gpuBroken };
+        }
+        if (gpuLinked.timedOut()) {
+          // Trip WebGPU-only circuit breaker; skip CPU if GPU timed out and may still be running.
+          gpuBroken = true;
+          return { status: 'unavailable', gpuTimedOut: true, sawCpuError: false, gpuBroken };
+        }
+        if (totalSignal.aborted) {
+          // Total budget expired before the GPU timer: skip CPU without blaming WebGPU.
+          return { status: 'unavailable', gpuTimedOut: true, sawCpuError: false, gpuBroken };
+        }
+        gpuBroken = true;
+      } finally {
+        gpuLinked.cleanup();
+      }
+      if (gpuLinked.timedOut()) {
+        gpuBroken = true;
+        return { status: 'unavailable', gpuTimedOut: true, sawCpuError: false, gpuBroken };
+      }
+      if (totalSignal.aborted) {
+        return { status: 'unavailable', gpuTimedOut: true, sawCpuError: false, gpuBroken };
+      }
+    }
+  }
+
+  try {
+    const cpuBlob = await removeFn(inputBlob, {
+      model: 'isnet_fp16',
+      device: 'cpu',
+      fetchArgs: { signal: totalSignal },
+      ...(publicPath ? { publicPath } : {}),
+      output: {
+        format: 'image/png',
+        quality: 0.92,
+      },
+    });
+    if (callerSignal?.aborted || totalSignal.aborted) {
+      return { status: 'aborted', gpuTimedOut: false, sawCpuError: false, gpuBroken };
+    }
+    if (cpuBlob && cpuBlob.size > 0) {
+      return { status: 'ok', blob: cpuBlob, gpuTimedOut: false, sawCpuError: false, gpuBroken };
+    }
+    return { status: 'unavailable', gpuTimedOut: false, sawCpuError: false, gpuBroken };
+  } catch {
+    if (callerSignal?.aborted) {
+      return { status: 'aborted', gpuTimedOut: false, sawCpuError: false, gpuBroken };
+    }
+    return { status: 'unavailable', gpuTimedOut: false, sawCpuError: true, gpuBroken };
+  }
 }
 
 type ImglySemanticResult =
@@ -3178,74 +3392,38 @@ async function tryImglySemanticCutout(
       if (typeof removeFn !== 'function') {
         throw new Error('removeBackground export missing');
       }
+      const preloadFn = mod.preload as unknown as
+        | ((cfg: Record<string, unknown>) => Promise<void>)
+        | undefined;
 
-      // Option C: Prefer WebGPU (`device: 'gpu'`) when adapter is available, with safe CPU fallback.
-      const hasWebGpu = await probeImglyWebGpuAvailable();
+      // Option C: Prefer WebGPU (`device: 'gpu'`) on desktop when adapter is available, with safe CPU fallback.
+      const hasWebGpu = imglyWebGpuCircuitBroken ? false : await probeImglyWebGpuAvailable();
       if (linked.controller.signal.aborted) return { status: 'aborted' };
       const preferredDevice = resolvePreferredImglyDevice({ hasWebGpu });
-      if (preferredDevice === 'gpu') {
-        const gpuLinked = createLinkedAbortController(
-          linked.controller.signal,
-          Math.min(timeoutMs, 3200)
-        );
-        try {
-          const gpuBlob = await removeFn(inputBlob, {
-            model: 'isnet_fp16',
-            device: 'gpu',
-            fetchArgs: { signal: gpuLinked.controller.signal },
-            ...(publicPath ? { publicPath } : {}),
-            output: {
-              format: 'image/png',
-              quality: 0.92,
-            },
-          });
-          if (linked.controller.signal.aborted) return { status: 'aborted' };
-          if (gpuBlob && gpuBlob.size > 0) {
-            imglyFailureCount = 0;
-            imglyCircuitOpenUntil = 0;
-            return { status: 'ok', blob: gpuBlob };
-          }
-        } catch {
-          if (signal?.aborted) return { status: 'aborted' };
-          // Trip WebGPU-only circuit breaker; skip CPU if GPU timed out and may still be running.
-          imglyWebGpuCircuitBroken = true;
-          if (gpuLinked.timedOut() || linked.controller.signal.aborted) {
-            gpuTimedOut = true;
-            return { status: 'unavailable' };
-          }
-        } finally {
-          gpuLinked.cleanup();
-        }
-        if (gpuLinked.timedOut() || linked.controller.signal.aborted) {
-          imglyWebGpuCircuitBroken = true;
-          gpuTimedOut = true;
-          return { status: 'unavailable' };
-        }
+      const runRes = await runImglyInferenceWithPreload({
+        inputBlob,
+        removeFn,
+        preloadFn,
+        publicPath,
+        preferredDevice,
+        totalSignal: linked.controller.signal,
+        callerSignal: signal,
+      });
+      if (runRes.gpuBroken) {
+        imglyWebGpuCircuitBroken = true;
       }
-
-      try {
-        const cpuBlob = await removeFn(inputBlob, {
-          model: 'isnet_fp16',
-          device: 'cpu',
-          fetchArgs: { signal: linked.controller.signal },
-          ...(publicPath ? { publicPath } : {}),
-          output: {
-            format: 'image/png',
-            quality: 0.92,
-          },
-        });
-        if (linked.controller.signal.aborted) return { status: 'aborted' };
-        if (cpuBlob && cpuBlob.size > 0) {
-          imglyFailureCount = 0;
-          imglyCircuitOpenUntil = 0;
-          return { status: 'ok', blob: cpuBlob };
-        }
-        return { status: 'unavailable' };
-      } catch {
-        if (signal?.aborted) return { status: 'aborted' };
+      if (runRes.gpuTimedOut) {
+        gpuTimedOut = true;
+      }
+      if (runRes.sawCpuError) {
         sawCpuError = true;
-        return { status: 'unavailable' };
       }
+      if (runRes.status === 'ok' && runRes.blob) {
+        imglyFailureCount = 0;
+        imglyCircuitOpenUntil = 0;
+        return { status: 'ok', blob: runRes.blob };
+      }
+      return { status: runRes.status === 'aborted' ? 'aborted' : 'unavailable' };
     }, linked.controller.signal);
 
     if (signal?.aborted) return { status: 'aborted' };
