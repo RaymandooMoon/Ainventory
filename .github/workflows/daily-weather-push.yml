@@ -17,6 +17,12 @@ on:
         options:
           - 'daily_weather'
           - 'sleeper_weekly'
+      audience:
+        description: 'Target audience (manual runs only target owner)'
+        type: choice
+        default: 'owner'
+        options:
+          - 'owner'
 
 permissions:
   contents: read
@@ -24,6 +30,7 @@ permissions:
 jobs:
   dispatch-reminders:
     name: Dispatch Daily Weather / Weekly Sleeper Reminders
+    if: github.event_name == 'workflow_dispatch' || vars.PUSH_SCHEDULE_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -37,15 +44,32 @@ jobs:
 
       - name: Run daily reminder batch
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_SCHEDULE_ENABLED: ${{ vars.PUSH_SCHEDULE_ENABLED }}
+          PUSH_TEST_RECIPIENT_EMAIL: ${{ secrets.PUSH_TEST_RECIPIENT_EMAIL }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_KIND: ${{ inputs.kind }}
           CBT_API_BASE_URL: ${{ vars.CBT_API_BASE_URL || 'https://ainvtry.com' }}
           CBT_BATCH_API_TOKEN: ${{ secrets.CBT_BATCH_API_TOKEN }}
           VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
-          VAPID_SUBJECT: ${{ vars.VAPID_SUBJECT || 'mailto:raymond@ainvtry.com' }}
+          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT || vars.VAPID_SUBJECT || 'mailto:raymond@ainvtry.com' }}
         run: |
-          KIND="${{ inputs.kind || 'daily_weather' }}"
-          FLAGS="--kind ${KIND}"
-          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
-            FLAGS="${FLAGS} --dry-run"
+          KIND="${INPUT_KIND:-daily_weather}"
+          if [[ "${EVENT_NAME}" == "schedule" ]]; then
+            # Actions expressions compare strings case-insensitively; enforce exact 'true'.
+            if [[ "${PUSH_SCHEDULE_ENABLED}" != "true" ]]; then
+              echo "Scheduled run skipped: PUSH_SCHEDULE_ENABLED must be exactly 'true'."
+              exit 0
+            fi
+            AUDIENCE="all"
+            DRY_RUN="false"
+          else
+            AUDIENCE="owner"
+            DRY_RUN="${INPUT_DRY_RUN:-true}"
           fi
-          node scripts/send-daily-reminders.mjs ${FLAGS}
+          FLAGS=(--kind "${KIND}" --audience "${AUDIENCE}")
+          if [[ "${DRY_RUN}" == "true" ]]; then
+            FLAGS+=(--dry-run)
+          fi
+          node scripts/send-daily-reminders.mjs "${FLAGS[@]}"
