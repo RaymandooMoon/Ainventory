@@ -64,6 +64,7 @@ function createTestGarmentPngBuffer(): Buffer {
 }
 
 test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
+  test.describe.configure({ mode: 'parallel' });
   test.beforeEach(async ({ page }) => {
     await mockOpenMeteo(page);
   });

@@ -1362,9 +1362,9 @@ function ItemDetailContent({
           onSubmitted={(submission) => {
             onUpdated?.({
               ...garment,
-              authenticity_status: 'pending',
-              authenticity_partner: submission.partnerId,
-              authenticity_submission_id: submission.id,
+              authenticity_status: submission.status === 'cancelled' ? 'unverified' : submission.status,
+              authenticity_partner: submission.status === 'cancelled' ? null : submission.partnerId,
+              authenticity_submission_id: submission.status === 'cancelled' ? null : submission.id,
               possession_verified: true,
             });
             setAuthCertOpen(true);
@@ -1385,10 +1385,10 @@ function ItemDetailContent({
           onVerdictApplied={({ submission, promotedRarity, xpAward }) => {
             onUpdated?.({
               ...garment,
-              authenticity_status: submission.status,
-              authenticity_partner: submission.partnerId,
-              authenticity_submission_id: submission.id,
-              authenticity_verified_at: submission.completedAt,
+              authenticity_status: submission.status === 'cancelled' ? 'unverified' : submission.status,
+              authenticity_partner: submission.status === 'cancelled' ? null : submission.partnerId,
+              authenticity_submission_id: submission.status === 'cancelled' ? null : submission.id,
+              authenticity_verified_at: submission.status === 'authentic' ? submission.completedAt : garment.authenticity_verified_at,
               inventory_grade: promotedRarity?.tier || garment.inventory_grade,
               rarity: promotedRarity || garment.rarity,
             });
