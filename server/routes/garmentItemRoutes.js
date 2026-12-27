@@ -42,7 +42,7 @@ import {
   getSeoulTodayIso,
 } from '../garmentLifeEventService.js';
 import { createIdempotencyMiddleware } from '../idempotencyStore.js';
-import { areUploadsUsableInCloset } from '../uploadAccess.js';
+import { areUploadsUsableInCloset, careLabelUploadFromDetails } from '../uploadAccess.js';
 
 const DEFAULT_SUB_MAP = {
   top: 'knit',
@@ -355,6 +355,13 @@ export function registerGarmentItemRoutes(router, deps) {
             body.garment_details !== undefined
               ? JSON.stringify(mergedDetails(fresh, body.garment_details, sanitizeGarmentDetailsInput))
               : fresh.garment_details_json || '{}';
+          const nextLabel = careLabelUploadFromDetails(nextDetailsJson);
+          if (
+            nextLabel && nextLabel !== careLabelUploadFromDetails(fresh.garment_details_json) &&
+            !(await areUploadsUsableInCloset(conn, closetOwner, [nextLabel]))
+          ) {
+            throw createClosetAccessRevokedError('다른 사용자의 업로드 이미지를 참조할 수 없습니다.');
+          }
           const nextOfficialUrl =
             body.official_source_url !== undefined
               ? sanitizeSafeHttpsUrl(body.official_source_url)

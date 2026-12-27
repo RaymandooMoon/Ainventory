@@ -16,6 +16,7 @@ import {
   buildWishlistClosetKey,
   isClosetAccessRevokedError,
   isWishlistClosetKey,
+  lockGarmentReferences,
   withClosetWrite,
 } from '../closetService.js';
 import db from '../db.js';
@@ -188,9 +189,12 @@ export function registerOutfitRoutes(router, deps) {
     try {
       result = await withClosetWrite(
         db,
-        buildClosetWriteOptions(req, storageCloset, 'editor'),
-        (conn) =>
-          conn
+        // Verify the source membership even when saving privately to the wishlist.
+        buildClosetWriteOptions(req, targetCloset, 'editor'),
+        async (conn) => {
+          const locked = await lockGarmentReferences(conn, cleanIds, candidateClosets);
+          if (cleanIds.some((id) => locked.get(id) !== allowedClosetById.get(id))) return null;
+          return conn
             .prepare(`
               INSERT INTO outfits (closet_owner, title, occasion, season, item_ids, memo, includes_wishlist)
               VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -203,7 +207,8 @@ export function registerOutfitRoutes(router, deps) {
               JSON.stringify(cleanIds),
               String(memo || '').trim().slice(0, 500),
               includesWishlist ? 1 : 0
-            )
+            );
+        }
       );
     } catch (err) {
       if (isClosetAccessRevokedError(err)) {
@@ -212,6 +217,9 @@ export function registerOutfitRoutes(router, deps) {
       throw err;
     }
 
+    if (!result) {
+      return res.status(409).json({ error: '선택한 옷이 변경됐어요. 다시 선택해 주세요.', code: 'GARMENT_CHANGED' });
+    }
     res.status(201).json({
       id: result.lastInsertRowid,
       includes_wishlist: includesWishlist,

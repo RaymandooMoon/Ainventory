@@ -9,7 +9,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import db, { storage } from './db.js';
-import { findReadableUploadRow } from './uploadAccess.js';
+import { findReadableUploadRow, isCareLabelUpload, isUploadStillReferenced } from './uploadAccess.js';
 import { sanitizeCareLabelText } from '../src/shared/careLabelText.js';
 import { costPerWear } from '../src/shared/costPerWear.js';
 import {
@@ -230,17 +230,7 @@ export async function unlinkUploadIfUnreferenced(imageUrl) {
   const safeBase = path.basename(imageUrl);
   if (imageUrl !== `/uploads/${safeBase}`) return;
 
-  const stillReferencedByGarment = await db
-    .prepare(
-      'SELECT 1 FROM garments WHERE image_url = ? OR back_image_url = ? OR original_front_url = ? OR receipt_image_url = ? LIMIT 1'
-    )
-    .get(imageUrl, imageUrl, imageUrl, imageUrl);
-  if (stillReferencedByGarment) return;
-
-  const stillReferencedByCheck = await db
-    .prepare('SELECT 1 FROM shopping_checks WHERE image_url = ? AND picture_released = 0 LIMIT 1')
-    .get(imageUrl);
-  if (stillReferencedByCheck) return;
+  if (await isUploadStillReferenced(db, imageUrl)) return;
 
   try {
     await storage.deleteUpload(safeBase);
@@ -260,7 +250,7 @@ function sanitizeCareProfileInput(cp) {
     typeof cp.careLabelImageUrl === 'string' &&
     cp.careLabelImageUrl.length <= 120000 &&
     (/^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(cp.careLabelImageUrl) ||
-      /^\/uploads\/[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp)$/i.test(cp.careLabelImageUrl))
+      isCareLabelUpload(cp.careLabelImageUrl))
       ? cp.careLabelImageUrl
       : null;
   const normalizedSource = cp.source ? String(cp.source).trim().slice(0, 32) : '';

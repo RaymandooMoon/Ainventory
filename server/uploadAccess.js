@@ -8,6 +8,43 @@
 
 const GARMENT_PHOTO_COLUMNS = ['image_url', 'back_image_url', 'original_front_url', 'receipt_image_url'];
 
+export function isCareLabelUpload(url) {
+  return typeof url === 'string' && url.length <= 120000 &&
+    /^\/uploads\/[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp)$/i.test(url);
+}
+
+// Stored garment details are JSON text. Never treat arbitrary text or inline images
+// as storage keys, or use a label field on its own to grant access to an upload.
+export function careLabelUploadFromDetails(raw) {
+  if (typeof raw !== 'string') return null;
+  try {
+    const url = JSON.parse(raw)?.care_profile?.careLabelImageUrl;
+    return isCareLabelUpload(url) && url.startsWith('/uploads/') ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function isUploadStillReferenced(conn, imageUrl) {
+  const usesPhoto = GARMENT_PHOTO_COLUMNS.map((column) => `${column} = ?`).join(' OR ');
+  const garment = await conn.prepare(`SELECT 1 FROM garments WHERE ${usesPhoto} LIMIT 1`)
+    .get(...GARMENT_PHOTO_COLUMNS.map(() => imageUrl));
+  if (garment) return true;
+  const check = await conn
+    .prepare('SELECT 1 FROM shopping_checks WHERE image_url = ? AND picture_released = 0 LIMIT 1')
+    .get(imageUrl);
+  if (check) return true;
+  if (!isCareLabelUpload(imageUrl)) return false;
+
+  // JSON.stringify leaves upload paths literal. Prefilter without LIKE wildcards,
+  // then verify the exact field and value, including on SQLite without JSON1.
+  const position = conn.dialect === 'postgres' ? 'strpos' : 'instr';
+  const rows = await conn.prepare(
+    `SELECT garment_details_json FROM garments WHERE ${position}(garment_details_json, ?) > 0`
+  ).all(imageUrl);
+  return rows.some((row) => careLabelUploadFromDetails(row.garment_details_json) === imageUrl);
+}
+
 /**
  * @param {any} conn
  * @param {string[]} closets

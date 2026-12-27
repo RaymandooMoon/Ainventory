@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { closePendingGarmentChecks } from './authenticity/authenticityService.js';
+import { careLabelUploadFromDetails } from './uploadAccess.js';
 import { extractPackingKeyGarmentId } from './routes/packingListRoutes.js';
 
 // Membership controls disclosure only. A former shared closet may now be personal.
@@ -9,10 +10,14 @@ export async function readDeletionGarments(db, userId, privateKeys, lock = false
   const legacy = keys.length
     ? `OR (g.owner_user_id IS NULL AND g.closet_owner IN (${keys.map(() => '?').join(', ')}))`
     : '';
+  // Leave inline label images out of the locked result and all media out of the preview.
+  const photos = lock
+    ? `, g.image_url, g.back_image_url, g.original_front_url, g.receipt_image_url,
+         CASE WHEN g.garment_details_json LIKE '%/uploads/%' THEN g.garment_details_json END AS details`
+    : '';
   return db.prepare(
     `SELECT g.id, g.owner_user_id, g.closet_owner, c.id AS closet_id,
-            CASE WHEN cm.user_id IS NOT NULL THEN c.name END AS visible_name
-            ${lock ? ', g.image_url, g.back_image_url, g.original_front_url, g.receipt_image_url' : ''}
+            CASE WHEN cm.user_id IS NOT NULL THEN c.name END AS visible_name${photos}
        FROM garments g
        LEFT JOIN closets c ON c.closet_key = g.closet_owner
        LEFT JOIN closet_members cm ON cm.closet_id = c.id AND cm.user_id = ?
@@ -124,5 +129,6 @@ export async function eraseDeletionGarments(db, userId, rows, optional, busy) {
   }
   return rows.flatMap((row) => [
     row.image_url, row.back_image_url, row.original_front_url, row.receipt_image_url,
+    careLabelUploadFromDetails(row.details),
   ]).filter((url) => typeof url === 'string' && url.startsWith('/uploads/'));
 }

@@ -336,6 +336,127 @@ describe('Account deletion across shared closets', () => {
     assert.deepEqual(JSON.parse(trip.items_json), [packed]);
   });
 
+  it('retains files referenced only by a surviving care label and erases label-only uploads once', async () => {
+    const closing = await registerEmailUser('labels@example.test', 'Label owner');
+    const staying = await registerEmailUser('labels-kept@example.test', 'Label keeper');
+    const key = await createSharedWithMembers(staying, [closing]);
+    const label = (careLabelImageUrl: string) => ({ garment_details: { care_profile: { careLabelImageUrl } } });
+    const only = `${key}_care.png`;
+    files.add(only);
+    await dbMod.storage.putUpload(only, Buffer.from(TINY_PNG_DATA_URL.split(',')[1], 'base64'), 'image/png');
+    const mine = await createGarment(closing.token, key, 'Shared file');
+    const duplicate = await createGarment(closing.token, key, 'Second label');
+    // Existing label-only references need no readable front or receipt photo.
+    await db.prepare('UPDATE garments SET garment_details_json = ? WHERE id IN (?, ?)')
+      .run(JSON.stringify(label(`/uploads/${only}`).garment_details), mine.id, duplicate.id);
+    const kept = await createGarment(staying.token, key, 'Keep label', label(mine.image_url));
+    const unrelated = await createGarment(staying.token, key, 'Unrelated details');
+    await db.prepare('UPDATE garments SET garment_details_json = ? WHERE id = ?')
+      .run(JSON.stringify({ care_profile: { careLabelImageUrl: TINY_PNG_DATA_URL, note: duplicate.image_url } }), unrelated.id);
+    const row = await db.prepare('SELECT garment_details_json FROM garments WHERE id = ?').get(kept.id);
+    assert.equal(JSON.parse(row.garment_details_json).care_profile.careLabelImageUrl, mine.image_url);
+
+    const { confirmation } = await deletionPreview(baseUrl, closing.token);
+    const original = dbMod.storage.deleteUpload.bind(dbMod.storage);
+    const deleted: string[] = [];
+    dbMod.storage.deleteUpload = async (name: string) => {
+      deleted.push(name);
+      return original(name);
+    };
+    try {
+      assert.equal((await close(closing, confirmation)).status, 200);
+    } finally {
+      dbMod.storage.deleteUpload = original;
+    }
+    assert.ok(!deleted.includes(path.basename(mine.image_url)));
+    assert.ok(await dbMod.storage.readUploadBuffer(path.basename(mine.image_url)));
+    const stale = await request(staying, 'PATCH', `/garments/${unrelated.id}`, label(duplicate.image_url));
+    assert.equal(stale.status, 403);
+    for (const name of [only, path.basename(duplicate.image_url)]) {
+      assert.equal(deleted.filter((file) => file === name).length, 1);
+      assert.equal(await dbMod.storage.readUploadBuffer(name), null);
+    }
+  });
+
+  let remainingEditor: TestUser;
+  before(async () => {
+    remainingEditor = await registerEmailUser('remaining-editor@example.test', 'Remaining editor');
+  });
+
+  for (const route of ['outfits', 'packing-lists']) {
+    it(`does not save stale references in POST /${route} after closure commits`, async () => {
+      const closing = await registerEmailUser(`${route}-closing@example.test`, 'Leaving editor');
+      const staying = remainingEditor;
+      const key = await createSharedWithMembers(staying, [closing]);
+      const mine = await createGarment(closing.token, key, 'Closing coat');
+      const { confirmation } = await deletionPreview(baseUrl, closing.token);
+      const preflight = route === 'outfits'
+        ? 'SELECT id, closet_owner FROM garments WHERE closet_owner IN'
+        : 'SELECT * FROM garments WHERE closet_owner = ?';
+      const original = db.prepare;
+      let closed = false;
+      db.prepare = (sql: string) => {
+        const stmt = original.call(db, sql);
+        if (!sql.includes(preflight)) return stmt;
+        return { ...stmt, all: async (...args: unknown[]) => {
+          const rows = await stmt.all(...args);
+          if (!closed && args.includes(key)) {
+            db.prepare = original;
+            closed = (await close(closing, confirmation)).status === 200;
+          }
+          return rows;
+        } };
+      };
+      try {
+        const result = await request(staying, 'POST', `/${route}`, {
+          closet_owner: key, title: 'Concurrent save', item_ids: [mine.id],
+          items: [{ garment_id: mine.id, key: `g-${mine.id}`, name: 'Coat' }],
+        });
+        assert.ok(closed);
+        assert.equal(result.status, 409);
+      } finally {
+        db.prepare = original;
+      }
+      const table = route === 'outfits' ? 'outfits' : 'packing_lists';
+      assert.deepEqual(await db.prepare(`SELECT id FROM ${table} WHERE closet_owner = ?`).all(key), []);
+    });
+  }
+
+  if (db.dialect === 'postgres') {
+    it('does not add a deleted garment to a packing list while its deletion commits', async () => {
+      const writer = remainingEditor;
+      const key = writer.defaultCloset;
+      const garment = await createGarment(writer.token, key, 'Packed coat');
+      const list = await request(writer, 'POST', '/packing-lists', { closet_owner: key, items: [] });
+      assert.equal(list.status, 201);
+      const { list: { id } } = await list.json();
+      let patch: Promise<Response> | undefined;
+      let finished = false;
+      await db.transaction(async () => {
+        // Other connections can still see the old garment until this transaction commits.
+        await db.prepare('DELETE FROM garments WHERE id = ?').run(garment.id);
+        patch = request(writer, 'PATCH', `/packing-lists/${id}`, {
+          items: [{ key: `g-${garment.id}`, garment_id: garment.id, name: 'Packed coat' }],
+        }).finally(() => { finished = true; });
+        const waiter = db.prepare(
+          'SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))'
+        );
+        const deadline = Date.now() + 10000;
+        while (!finished && !(await waiter.get())) {
+          assert.ok(Date.now() < deadline);
+          await delay(20);
+        }
+      });
+      assert.ok(patch);
+      assert.equal((await patch).status, 200);
+      const row = await db.prepare('SELECT items_json FROM packing_lists WHERE id = ?').get(id);
+      const [item] = JSON.parse(row.items_json);
+      assert.equal(item.garment_id, null);
+      assert.equal(item.image_url, null);
+      assert.notEqual(item.key, `g-${garment.id}`);
+    });
+  }
+
   async function transferDuringConfirmation(user: TestUser, confirmation: string, garmentId: number, recipientId: number) {
     const transfer = () => db.prepare('UPDATE garments SET owner_user_id = ? WHERE id = ?').run(recipientId, garmentId);
     if (db.dialect !== 'postgres') {

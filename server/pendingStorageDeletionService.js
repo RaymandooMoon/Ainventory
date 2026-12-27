@@ -5,6 +5,7 @@
  * Compatible with both SQLite (`node:sqlite` / `sql.js`) and PostgreSQL via `dbAdapter.js`.
  */
 import path from 'node:path';
+import { isUploadStillReferenced } from './uploadAccess.js';
 import { storage as defaultStorage } from './db.js';
 import {
   invalidateVtonCacheByOwnerPrefix,
@@ -182,21 +183,6 @@ function isAlreadyMissingError(err) {
   return code === 'ENOENT' || code === 404 || String(code || '') === '404';
 }
 
-async function isUploadStillReferenced(db, filename) {
-  const imageUrl = `/uploads/${filename}`;
-  const garmentRef = await db
-    .prepare(
-      'SELECT 1 FROM garments WHERE image_url = ? OR back_image_url = ? OR original_front_url = ? OR receipt_image_url = ? LIMIT 1'
-    )
-    .get(imageUrl, imageUrl, imageUrl, imageUrl);
-  if (garmentRef) return true;
-
-  const checkRef = await db
-    .prepare('SELECT 1 FROM shopping_checks WHERE image_url = ? AND picture_released = 0 LIMIT 1')
-    .get(imageUrl);
-  return Boolean(checkRef);
-}
-
 // The immediate cleanup and hourly worker can see the same upload. Claim it
 // with an expiring retry time, then do storage I/O outside the transaction.
 // A referenced key is retired under the same row lock so a last-reference
@@ -209,7 +195,7 @@ async function claimUpload(db, key, nowMs) {
        WHERE storage_key = ? AND next_retry_at <= ?`
     ).run(new Date(nowMs + STORAGE_DELETION_BASE_BACKOFF_MS).toISOString(), key, new Date(nowMs).toISOString());
     if (!result.changes) return false;
-    if (!(await isUploadStillReferenced(db, path.basename(key)))) return true;
+    if (!(await isUploadStillReferenced(db, `/${key}`))) return true;
     await db.prepare('DELETE FROM pending_storage_deletions WHERE storage_key = ?').run(key);
     return false;
   });
@@ -222,7 +208,7 @@ async function deleteStorageKeyOnce(db, targetStorage, storageKey) {
   if (key.startsWith('uploads/')) {
     const filename = path.basename(key.slice('uploads/'.length));
     if (!filename || key !== `uploads/${filename}`) return;
-    if (await isUploadStillReferenced(db, filename)) return;
+    if (await isUploadStillReferenced(db, `/${key}`)) return;
     try {
       await targetStorage.deleteUpload?.(filename);
     } catch (err) {

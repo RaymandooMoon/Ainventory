@@ -194,6 +194,26 @@ export function buildClosetWriteOptions(req, closetKey, need = 'editor', extra =
   };
 }
 
+// Called inside the write transaction, after membership checks and before
+// locking or inserting the saved list. A concurrent erasure either finishes
+// first or sees the saved references when it acquires the garment locks.
+export async function lockGarmentReferences(conn, ids, closets) {
+  const found = new Map();
+  const ordered = [...new Set(ids)].sort((a, b) => a - b);
+  if (!closets.length) return found;
+  const scope = closets.map(() => '?').join(', ');
+  const lock = conn.dialect === 'postgres' ? ' FOR SHARE' : '';
+  for (let i = 0; i < ordered.length; i += 200) {
+    const batch = ordered.slice(i, i + 200);
+    const rows = await conn.prepare(
+      `SELECT id, closet_owner FROM garments WHERE id IN (${batch.map(() => '?').join(', ')})
+       AND closet_owner IN (${scope}) ORDER BY id${lock}`
+    ).all(...batch, ...closets);
+    for (const row of rows) found.set(Number(row.id), row.closet_owner);
+  }
+  return found;
+}
+
 // Lock order in this file: closets -> closet_invitations -> closet_members -> garments.
 // withClosetWrite and withGarmentWrite keep member before garment and need no closet lock.
 async function verifyClosetMembershipForWrite(
