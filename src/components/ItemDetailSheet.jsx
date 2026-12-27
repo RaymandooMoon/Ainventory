@@ -411,9 +411,11 @@ function ItemDetailContent({
   const [deleting, setDeleting] = useState(false);
   const savingRef = useRef(false);
   const deletingRef = useRef(false);
+  const photoUploadInputRef = useRef(null);
   const saveIdempotencyKeyRef = useRef('');
   const deleteIdempotencyKeyRef = useRef('');
   const [refiningStudio, setRefiningStudio] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   const updateCareProfile = (buildPatch) => {
     if (isCareLocked) return;
@@ -463,6 +465,68 @@ function ItemDetailContent({
   const isBagItem = initialBagSpec.isBag;
   const hasBackImage = Boolean(garment.back_image_url);
   const hasOriginalFront = Boolean(garment.original_front_url);
+  const rawFrontImageUrl = typeof garment.image_url === 'string' ? garment.image_url.trim() : '';
+  const hasNoRealPicture =
+    !hasOriginalFront &&
+    (!rawFrontImageUrl || (!isSampleItem && rawFrontImageUrl.startsWith('/seed/')));
+
+  const handleAddGarmentPhoto = async (file) => {
+    if (!file || uploadingPhoto) return;
+    if (!guardUserPermission(user, 'closet:write')) return;
+    setUploadingPhoto(true);
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error(tx(lang, '이미지 파일을 읽지 못했어요.', 'Could not read image file.')));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error(tx(lang, '지원하지 않는 이미지 형식이에요.', 'Unsupported image format.')));
+          img.onload = () => {
+            const maxEdge = 1280;
+            const scale = Math.min(1, maxEdge / Math.max(img.width, img.height, 1));
+            const width = Math.max(1, Math.round(img.width * scale));
+            const height = Math.max(1, Math.round(img.height * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              resolve(String(reader.result || ''));
+              return;
+            }
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, width, height);
+            ctx.drawImage(img, 0, 0, width, height);
+            resolve(canvas.toDataURL('image/jpeg', 0.88));
+          };
+          img.src = String(reader.result || '');
+        };
+        reader.readAsDataURL(file);
+      });
+      const saved = await apiFetch(`/garments/${garment.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          image_data: dataUrl,
+          cutout_source: 'local',
+        }),
+      });
+      if (saved?.garment) {
+        onUpdated?.(saved.garment);
+      } else {
+        onUpdated?.({ ...garment, image_url: dataUrl, cutout_source: 'local' });
+      }
+      setViewMode('front');
+      triggerHaptic('medium');
+      showToast?.(tx(lang, '사진을 추가했어요.', 'Photo added.'));
+    } catch (err) {
+      showToast?.(
+        localizeApiMessage(err?.message, lang) ||
+          tx(lang, '사진을 저장하지 못했어요.', 'Could not save the photo.')
+      );
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
 
   const handleReRefineStudioCutout = async () => {
     if (refiningStudio || isFieldLocked('image_url')) return;
@@ -1440,7 +1504,43 @@ function ItemDetailContent({
         </span>
       </button>
 
-      {!isWishlistItem && !isOfficialLocked && (
+      {hasNoRealPicture && (
+        <>
+          <input
+            ref={photoUploadInputRef}
+            type="file"
+            accept="image/*"
+            hidden
+            data-item-add-photo-input="true"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) void handleAddGarmentPhoto(f);
+            }}
+          />
+          <button
+            type="button"
+            className="sc-secondary-pill"
+            data-item-add-photo-btn="true"
+            disabled={uploadingPhoto}
+            style={{ width: '100%', justifyContent: 'center', marginTop: 8 }}
+            onClick={() => photoUploadInputRef.current?.click()}
+          >
+            {uploadingPhoto ? (
+              <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+            ) : (
+              <Camera size={15} aria-hidden="true" />
+            )}
+            <span>
+              {uploadingPhoto
+                ? tx(lang, '사진 저장 중...', 'Saving photo...')
+                : tx(lang, '사진 추가', 'Add Photo')}
+            </span>
+          </button>
+        </>
+      )}
+
+      {!isWishlistItem && !isOfficialLocked && !hasNoRealPicture && (
         <button
           type="button"
           className="sc-secondary-pill"

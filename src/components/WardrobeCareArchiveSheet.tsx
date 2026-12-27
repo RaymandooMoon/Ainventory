@@ -234,7 +234,11 @@ export default function WardrobeCareArchiveSheet({
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
       triggerBrowserDownload(blob, `invtry-wardrobe-${dateStamp}.csv`);
       trackProductEvent('wardrobe_data_exported', { format: 'csv' });
-      const msg = tx(lang, '옷장 목록 표(CSV)를 저장했어요', 'Saved wardrobe list (CSV)');
+      const msg = tx(
+        lang,
+        '지금 보는 옷장 목록 표(CSV)를 저장했어요',
+        'Saved current closet list (CSV)'
+      );
       emitStatusCapsule(msg);
       showToast?.(msg);
     } finally {
@@ -256,7 +260,11 @@ export default function WardrobeCareArchiveSheet({
         const dateStamp = new Date().toISOString().slice(0, 10);
         triggerBrowserDownload(dataUrl, `invtry-seasonal-lookbook-${dateStamp}.png`);
         trackProductEvent('wardrobe_data_exported', { format: 'lookbook_png' });
-        const msg = tx(lang, '시즌 룩북 카드를 저장했어요', 'Saved seasonal lookbook card');
+        const msg = tx(
+          lang,
+          '지금 보는 옷장의 시즌 룩북 카드를 저장했어요',
+          'Saved current closet seasonal lookbook card'
+        );
         emitStatusCapsule(msg);
         showToast?.(msg);
       }
@@ -481,7 +489,7 @@ export default function WardrobeCareArchiveSheet({
                   {tx(lang, '내 옷장 데이터 백업 · 룩북', 'Wardrobe Backup & Lookbook')}
                 </span>
                 <span className="care-progress-pill">
-                  {tx(lang, `의류 ${garments.length}벌`, `${garments.length} items`)}
+                  {tx(lang, `지금 보는 옷장 · ${garments.length}벌`, `Current closet · ${garments.length} items`)}
                 </span>
               </div>
 
@@ -569,7 +577,7 @@ export default function WardrobeCareArchiveSheet({
                   <FileSpreadsheet size={18} aria-hidden="true" />
                   <span>
                     <strong style={{ display: 'block', fontSize: 13.5 }}>
-                      {tx(lang, '옷장 목록 표 (CSV)', 'Wardrobe Spreadsheet (CSV)')}
+                      {tx(lang, '지금 보는 옷장 목록 표 (CSV)', 'Current Closet Spreadsheet (CSV)')}
                     </strong>
                     <span style={{ display: 'block', fontSize: 11.5, opacity: 0.7, wordBreak: 'keep-all' }}>
                       {tx(
@@ -594,7 +602,7 @@ export default function WardrobeCareArchiveSheet({
                   <ImageIcon size={18} aria-hidden="true" />
                   <span>
                     <strong style={{ display: 'block', fontSize: 13.5 }}>
-                      {tx(lang, '시즌 룩북 카드 저장 (PNG)', 'Seasonal Lookbook Card (PNG)')}
+                      {tx(lang, '지금 보는 옷장 시즌 룩북 카드 (PNG)', 'Current Closet Seasonal Lookbook Card (PNG)')}
                     </strong>
                     <span style={{ display: 'block', fontSize: 11.5, opacity: 0.7, wordBreak: 'keep-all' }}>
                       {tx(

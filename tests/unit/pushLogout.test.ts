@@ -16,6 +16,7 @@ import {
   type PushFetchFn,
   type PushSubscriptionLike,
 } from '../../src/services/pushSubscription.ts';
+import { listDispatchCandidates } from '../../server/pushNotificationService.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
 const SAMPLE_ENDPOINT = 'https://fcm.googleapis.com/fcm/send/shared-device-endpoint';
@@ -1254,4 +1255,166 @@ describe('signed-out push suppression marker and service worker', () => {
       assert.equal(normal.options.body, 'Member Private Body');
     });
   }
+});
+
+describe('Sleeper push candidates across member closets and notification prefs guard', () => {
+  it('checks member-owned garments across all joined closets and never names another member or unknown-owner garment in a shared closet', async () => {
+    const nowMs = Date.parse('2026-12-26T03:00:00.000Z');
+    const executedSql: string[] = [];
+    const closets = [
+      { id: 1, closet_key: 'closet_u1', closet_type: 'personal' },
+      { id: 2, closet_key: 'closet_u2', closet_type: 'personal' },
+      { id: 3, closet_key: 'closet_u3', closet_type: 'personal' },
+      { id: 10, closet_key: 'shared_1', closet_type: 'shared' },
+    ];
+    const memberships = [
+      { closet_id: 1, user_id: 1 },
+      { closet_id: 2, user_id: 2 },
+      { closet_id: 3, user_id: 3 },
+      { closet_id: 10, user_id: 1 },
+      { closet_id: 10, user_id: 2 },
+      { closet_id: 10, user_id: 3 },
+    ];
+    const garments = [
+      {
+        id: 11,
+        closet_owner: 'shared_1',
+        owner_user_id: 2,
+        name: 'Partner Wool Coat',
+        status: 'active',
+        wear_count: 0,
+        last_worn_date: '2026-01-01',
+        created_at: '2025-12-01',
+      },
+      {
+        id: 12,
+        closet_owner: 'shared_1',
+        owner_user_id: null,
+        name: 'Unknown Owner Shirt',
+        status: 'active',
+        wear_count: 0,
+        last_worn_date: '2026-01-01',
+        created_at: '2025-12-01',
+      },
+      {
+        id: 13,
+        closet_owner: 'shared_1',
+        owner_user_id: 1,
+        name: 'Member One Knit',
+        status: 'active',
+        wear_count: 0,
+        last_worn_date: '2026-01-01',
+        created_at: '2025-12-01',
+      },
+      {
+        id: 14,
+        closet_owner: 'closet_u3',
+        owner_user_id: null,
+        name: 'Personal Legacy Jacket',
+        status: 'active',
+        wear_count: 0,
+        last_worn_date: '2026-01-01',
+        created_at: '2025-12-01',
+      },
+    ];
+    const mockDb = {
+      async exec() {},
+      prepare(sql: string) {
+        const normalized = sql.replace(/\s+/g, ' ').trim();
+        executedSql.push(normalized);
+        return {
+          async get(...params: unknown[]) {
+            if (normalized === 'SELECT closet_type FROM closets WHERE closet_key = ?') {
+              return closets.find((c) => c.closet_key === params[0]);
+            }
+            return undefined;
+          },
+          async all(...params: unknown[]) {
+            if (normalized.includes('FROM notification_prefs p')) {
+              return [1, 2, 3].map((uid) => ({
+                user_id: uid,
+                display_name: `User ${uid}`,
+                default_closet: `closet_u${uid}`,
+                daily_weather_hour_kst: 7,
+                endpoint: `https://push.example/u${uid}`,
+                p256dh: 'p',
+                auth: 'a',
+                platform: 'web',
+                native_token: null,
+              }));
+            }
+            if (normalized.includes('SELECT c.closet_key, c.closet_type FROM closet_members cm')) {
+              const uid = Number(params[0]);
+              return memberships
+                .filter((m) => m.user_id === uid)
+                .map((m) => closets.find((c) => c.id === m.closet_id))
+                .filter((c): c is { id: number; closet_key: string; closet_type: string } =>
+                  Boolean(c && c.closet_type !== 'wishlist' && c.closet_key !== 'sample')
+                )
+                .map((c) => ({ closet_key: c.closet_key, closet_type: c.closet_type }));
+            }
+            if (normalized.includes('FROM garments') && normalized.includes('AND owner_user_id = ?')) {
+              const uid = Number(params[params.length - 1]);
+              const keys = new Set(params.slice(0, -1).map(String));
+              return garments
+                .filter((g) => keys.has(g.closet_owner) && g.owner_user_id === uid && g.status === 'active')
+                .map((g) => ({ ...g }));
+            }
+            if (normalized.includes('FROM garments') && normalized.includes('owner_user_id IS NULL')) {
+              const uid = Number(params[params.length - 1]);
+              const keys = new Set(params.slice(0, -2).map(String));
+              return garments
+                .filter((g) => {
+                  if (!keys.has(g.closet_owner) || g.status !== 'active') return false;
+                  if (g.owner_user_id === uid) return true;
+                  if (g.owner_user_id === null) {
+                    const closet = closets.find((c) => c.closet_key === g.closet_owner);
+                    if (!closet) return true;
+                    return !memberships.some((m) => m.closet_id === closet.id && m.user_id !== uid);
+                  }
+                  return false;
+                })
+                .map((g) => ({ ...g }));
+            }
+            return [];
+          },
+        };
+      },
+    };
+
+    const candidates = await listDispatchCandidates(mockDb, {
+      kind: 'sleeper_weekly',
+      nowMs,
+    });
+    const byUser = new Map(
+      candidates.map((c: { userId: number; sleeperGarmentName?: string | null }) => [
+        c.userId,
+        c.sleeperGarmentName,
+      ])
+    );
+    assert.equal(byUser.get(1), 'Member One Knit');
+    assert.equal(byUser.get(2), 'Partner Wool Coat');
+    assert.equal(byUser.get(3), 'Personal Legacy Jacket');
+    assert.equal(
+      executedSql.some((q) => q.includes('FROM garments') && q.includes('AND owner_user_id = ?')),
+      true
+    );
+  });
+
+  it('disables notification switches on load failure, offers reload, and sends only the changed switch in AccountSettingsSheet', () => {
+    const src = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/components/AccountSettingsSheet.jsx'),
+      'utf8'
+    );
+    assert.match(src, /const \[notifRetryNonce, setNotifRetryNonce\] = useState\(0\);/);
+    assert.match(src, /disabled=\{notifPrefs\.saving \|\| !notifPrefs\.prefsKnown\}/);
+    assert.match(src, /data-notif-load-error="true"/);
+    assert.match(src, /data-notif-retry-btn="true"/);
+    assert.ok(src.includes("tx(lang, '다시 불러오기', 'Reload')"));
+    assert.match(
+      src,
+      /const patchBody =\s*field === 'daily_weather'\s*\?\s*\{ dailyWeatherEnabled: nextDaily \}\s*:\s*\{ sleeperWeeklyEnabled: nextSleeper \};/
+    );
+    assert.match(src, /body:\s*JSON\.stringify\(patchBody\)/);
+  });
 });

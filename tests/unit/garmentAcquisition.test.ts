@@ -29,6 +29,7 @@ const {
   clearOfficialSnapshotStoreForTests,
   detectBlockedStorefrontAccess,
   extractStructuredProductFromHtml,
+  isAcceptableScreenshotExtraction,
   issueOfficialSnapshotToken,
   resolveOfficialSnapshotForUser,
 } = await import('../../server/officialAcquisitionService.js');
@@ -301,6 +302,7 @@ describe('Express API live enforcement for Official-Locked Wishlist Acquisition'
   let userPersonalCloset = '';
   let userWishlistCloset = '';
   let closeDbFn: (() => void) | null = null;
+  let testDb: { prepare: (sql: string) => { get: (id: unknown) => Promise<unknown> } } | null = null;
 
   before(async () => {
     const dbMod = await import('../../server/db.js');
@@ -311,6 +313,7 @@ describe('Express API live enforcement for Official-Locked Wishlist Acquisition'
     await dbMod.initDb();
 
     const db = dbMod.default;
+    testDb = db;
     const createTestUser = async (username: string, email: string, tokenVal: string) => {
       const pw = dbMod.hashPassword('TestPassword!123');
       const res = await db
@@ -447,6 +450,11 @@ describe('Express API live enforcement for Official-Locked Wishlist Acquisition'
     assert.equal(created.brand, 'LEMAIRE');
     assert.equal(created.fabric, 'Cotton');
     assert.equal(created.size, 'L');
+    assert.ok(testDb);
+    const storedCreatedRow = (await testDb
+      .prepare('SELECT image_url FROM garments WHERE id = ?')
+      .get(created.id)) as { image_url: string } | undefined;
+    assert.equal(storedCreatedRow?.image_url, '');
     assert.equal(created.barcode, '8800011223344');
     assert.equal(created.fit_note, '매장에서 L 사이즈 시착 완료');
     assert.deepEqual(
@@ -586,6 +594,7 @@ describe('Express API live enforcement for Official-Locked Wishlist Acquisition'
     ];
     for (const tc of cases) {
       const candidate = buildSnapshotDuplicateCandidate(tc.snapshot);
+      assert.ok(candidate, tc.name);
       assert.equal(candidate.color_hex, tc.expectedHex, tc.name);
       const analysis = analyzeShoppingCandidate(candidate, closet, []);
       assert.equal(analysis.compatibleCount, tc.expectedCompatible, tc.name);
@@ -606,5 +615,250 @@ describe('Express API live enforcement for Official-Locked Wishlist Acquisition'
       const text = fs.readFileSync(path.resolve(import.meta.dirname, '../../', rel), 'utf8');
       assert.equal(text.includes('누끼'), false, `Found disallowed term in ${rel}`);
     }
+  });
+
+  it('stores no sample image for official lookup or unconfirmed suggestion without a photo, and allows adding a photo later', async () => {
+    const token = issueOfficialSnapshotToken(userId, {
+      acquisition_type: 'new_online_capture',
+      official_name: '사진 없는 공식 니트',
+      brand: 'STUDIO',
+      category: 'top',
+      subcategory: 'knit',
+      available_sizes: ['M'],
+      locked_fields: ['official_name', 'brand', 'category'],
+      front_image_data: null,
+      back_image_data: null,
+    });
+    const officialRes = await fetch(`${baseUrl}/garments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${userToken}`,
+      },
+      body: JSON.stringify({
+        closet_owner: userWishlistCloset,
+        official_lookup_token: token,
+        size: 'M',
+      }),
+    });
+    assert.equal(officialRes.status, 201);
+    const officialCreated = ((await officialRes.json()) as { garment: Record<string, unknown> }).garment;
+    assert.ok(testDb);
+    const storedOfficialRow = (await testDb
+      .prepare('SELECT image_url FROM garments WHERE id = ?')
+      .get(officialCreated.id)) as { image_url: string } | undefined;
+    assert.equal(storedOfficialRow?.image_url, '');
+    assert.equal(officialCreated.official_locked, true);
+
+    const png1x1 =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const addPhotoRes = await fetch(`${baseUrl}/garments/${officialCreated.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${userToken}`,
+      },
+      body: JSON.stringify({ image_data: png1x1, cutout_source: 'local' }),
+    });
+    assert.equal(addPhotoRes.status, 200);
+    const updatedOfficial = ((await addPhotoRes.json()) as { garment: Record<string, unknown> }).garment;
+    assert.ok(String(updatedOfficial.image_url || '').startsWith('/uploads/'));
+
+    const suggestionRes = await fetch(`${baseUrl}/garments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${userToken}`,
+      },
+      body: JSON.stringify({
+        closet_owner: userPersonalCloset,
+        unconfirmed_suggestion: true,
+        name: '확인 전 제안 셔츠',
+        category: 'top',
+      }),
+    });
+    assert.equal(suggestionRes.status, 201);
+    const suggestionCreated = ((await suggestionRes.json()) as { garment: Record<string, unknown> }).garment;
+    assert.ok(testDb);
+    const storedSuggestionRow = (await testDb
+      .prepare('SELECT image_url FROM garments WHERE id = ?')
+      .get(suggestionCreated.id)) as { image_url: string } | undefined;
+    assert.equal(storedSuggestionRow?.image_url, '');
+  });
+
+  it('requires both official_name and category before locking screenshot extractions', () => {
+    assert.equal(
+      isAcceptableScreenshotExtraction({ found: true, confidence: 'high', brand: 'COS' }),
+      false
+    );
+    assert.equal(
+      isAcceptableScreenshotExtraction({ found: true, confidence: 'high', official_name: '니트' }),
+      false
+    );
+    assert.equal(
+      isAcceptableScreenshotExtraction({ found: true, confidence: 'high', category: 'top' }),
+      false
+    );
+    assert.equal(
+      isAcceptableScreenshotExtraction({
+        found: true,
+        confidence: 'high',
+        official_name: '  ',
+        category: 'top',
+      }),
+      false
+    );
+    assert.equal(
+      isAcceptableScreenshotExtraction({
+        found: true,
+        confidence: 'high',
+        official_name: '울 니트',
+        category: 'top',
+      }),
+      true
+    );
+
+    const brandOnly = buildAuthoritativeOfficialGarmentData(
+      { acquisition_type: 'new_online_capture', official_name: '', brand: 'COS', category: '' },
+      '',
+      { sizeSource: 'none' }
+    );
+    assert.equal(brandOnly.official_locked, 0);
+    assert.deepEqual(brandOnly.locked_fields, []);
+
+    const nameOnly = buildAuthoritativeOfficialGarmentData(
+      { acquisition_type: 'new_online_capture', official_name: '울 니트', category: '' },
+      '',
+      { sizeSource: 'none' }
+    );
+    assert.equal(nameOnly.official_locked, 0);
+    assert.deepEqual(nameOnly.locked_fields, []);
+
+    const complete = buildAuthoritativeOfficialGarmentData(
+      { acquisition_type: 'new_online_capture', official_name: '울 니트', category: 'top' },
+      '',
+      { sizeSource: 'none' }
+    );
+    assert.equal(complete.official_locked, 1);
+
+    const serviceSrc = fs.readFileSync(
+      path.resolve(import.meta.dirname, '../../server/officialAcquisitionService.js'),
+      'utf8'
+    );
+    assert.match(serviceSrc, /hasPartialIdentity/);
+    assert.match(serviceSrc, /official_lookup_token: null/);
+  });
+
+  it('skips duplicate comparison without a category and ignores non-active garments', () => {
+    assert.equal(buildSnapshotDuplicateCandidate({ official_name: '브랜드만 있음', brand: 'COS' }), null);
+    assert.equal(buildSnapshotDuplicateCandidate({ official_name: '공백', category: '   ' }), null);
+    const noSub = buildSnapshotDuplicateCandidate({ official_name: '니트', category: 'top' });
+    assert.ok(noSub);
+    assert.equal(noSub.subcategory, '');
+
+    const mixedCloset = [
+      {
+        id: 10,
+        name: '판매된 네이비 셔츠',
+        category: 'top',
+        subcategory: 'shirt',
+        color_name: '네이비',
+        color_hex: '#1F2A44',
+        wear_count: 1,
+        price: 80000,
+        status: 'sold',
+      },
+      {
+        id: 11,
+        name: '보관 중인 네이비 셔츠',
+        category: 'top',
+        subcategory: 'shirt',
+        color_name: '네이비',
+        color_hex: '#1F2A44',
+        wear_count: 1,
+        price: 80000,
+        status: 'archived',
+      },
+      {
+        id: 12,
+        name: '입는 화이트 슬랙스',
+        category: 'bottom',
+        subcategory: 'slacks',
+        color_name: '화이트',
+        color_hex: '#F5F5F5',
+        wear_count: 3,
+        price: 110000,
+        status: 'active',
+      },
+    ];
+    const emptyCategoryResult = analyzeShoppingCandidate(
+      { name: '미분류 아이템', category: '' },
+      mixedCloset,
+      []
+    );
+    assert.equal(emptyCategoryResult.verdict, 'unknown');
+    assert.equal(emptyCategoryResult.similarCount, 0);
+    assert.equal(emptyCategoryResult.similarItems.length, 0);
+    assert.equal(emptyCategoryResult.pairingOutfits.length, 0);
+
+    const activeOnlyResult = analyzeShoppingCandidate(
+      {
+        name: '새 네이비 셔츠',
+        category: 'top',
+        subcategory: 'shirt',
+        color_name: '네이비',
+        color_hex: '#1F2A44',
+      },
+      mixedCloset,
+      []
+    );
+    assert.equal(activeOnlyResult.similarCount, 0);
+    assert.equal(activeOnlyResult.maxSimilarity, 0);
+    assert.equal(activeOnlyResult.similarItems.length, 0);
+    assert.equal(activeOnlyResult.verdict, 'buy');
+
+    const ingestSrc = fs.readFileSync(
+      path.resolve(import.meta.dirname, '../../server/routes/garmentIngestRoutes.js'),
+      'utf8'
+    );
+    assert.match(ingestSrc, /resolveAuthorizedClosets\(req, requestedRaw, \{ mode: 'read' \}\)/);
+    assert.match(ingestSrc, /COALESCE\(NULLIF\(LOWER\(TRIM\(status\)\), ''\), 'active'\) = 'active'/);
+  });
+
+  it('wires MF2 guards across LoginView, AppUI, AddGarmentModal, NewAcquisitionWizard, and ItemDetailSheet', () => {
+    const read = (rel: string) =>
+      fs.readFileSync(path.resolve(import.meta.dirname, '../../', rel), 'utf8');
+
+    const loginSrc = read('src/components/LoginView.jsx');
+    const regStart = loginSrc.indexOf('const executeRegister = async () => {');
+    const regEnd = loginSrc.indexOf('const handleCompleteRegister =', regStart);
+    assert.ok(regStart >= 0 && regEnd > regStart);
+    const regBody = loginSrc.slice(regStart, regEnd);
+    assert.doesNotMatch(regBody, /cbtGateStatus\.required && !trimmedInviteCode/);
+    assert.match(regBody, /CBT_INVITE_/);
+    assert.match(regBody, /setFieldErrors\(\{ cbtInviteCode: msg \}\)/);
+
+    const appUiSrc = read('src/components/common/AppUI.jsx');
+    assert.match(appUiSrc, /closeDisabled = false/);
+    assert.match(appUiSrc, /if \(closeDisabledRef\.current\) return true;/);
+    assert.match(appUiSrc, /if \(closeDisabledRef\.current\) return;/);
+
+    const addModalSrc = read('src/components/AddGarmentModal.jsx');
+    assert.match(addModalSrc, /closeDisabled=\{isSaving\}/);
+    assert.match(addModalSrc, /if \(isSavingRef\.current && !registeredJustNowRef\.current\) return;/);
+    assert.match(addModalSrc, /initialDraft\?\.submitIdempotencyKey/);
+    assert.match(addModalSrc, /submitIdempotencyKey,/);
+
+    const wizardSrc = read('src/components/NewAcquisitionWizard.jsx');
+    assert.match(wizardSrc, /data-official-no-photo-notice="true"/);
+    assert.match(wizardSrc, /if \(savingRef\.current\) return;/);
+    assert.match(wizardSrc, /'X-Idempotency-Key': idempotencyKey/);
+    assert.match(wizardSrc, /onSavingChangeRef\.current\?\.\(false\)/);
+    assert.match(wizardSrc, /res\?\.inspectionMode === 'consent_missing'/);
+    assert.match(wizardSrc, /source_url: captureSourceUrl \|\| ''/);
+
+    const detailSrc = read('src/components/ItemDetailSheet.jsx');
+    assert.match(detailSrc, /data-item-add-photo-btn="true"/);
+    assert.match(detailSrc, /\{hasNoRealPicture && \(/);
   });
 });

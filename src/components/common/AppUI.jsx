@@ -127,6 +127,7 @@ export function KpiMetricStrip({ items = [] }) {
  *   onExpandedChange?: (expanded: boolean) => void,
  *   peekThrough?: boolean,
  *   dragDismissFromHandleOnly?: boolean,
+ *   closeDisabled?: boolean,
  *   children?: import('react').ReactNode,
  *   footer?: import('react').ReactNode
  * }} props
@@ -145,6 +146,7 @@ export function ResponsiveSheetModal({
   onExpandedChange,
   peekThrough = false,
   dragDismissFromHandleOnly = false,
+  closeDisabled = false,
   children,
   footer,
 }) {
@@ -184,10 +186,15 @@ export function ResponsiveSheetModal({
   const headingId = useId();
   const modalStackKey = useId();
   const peekThroughRef = useRef(Boolean(peekThrough));
+  const closeDisabledRef = useRef(Boolean(closeDisabled));
 
   useEffect(() => {
     peekThroughRef.current = Boolean(peekThrough);
   }, [peekThrough]);
+
+  useEffect(() => {
+    closeDisabledRef.current = Boolean(closeDisabled);
+  }, [closeDisabled]);
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -243,12 +250,13 @@ export function ResponsiveSheetModal({
           })
         : null;
     const popBack = pushBackHandler(() => {
+      if (closeDisabledRef.current) return true;
       onCloseRef.current?.();
       return true;
     });
 
     const triggerSmoothDismiss = () => {
-      if (isDismissingRef.current) return;
+      if (isDismissingRef.current || closeDisabledRef.current) return;
       isDismissingRef.current = true;
       setIsDismissing(true);
       triggerHaptic('selection');
@@ -283,6 +291,7 @@ export function ResponsiveSheetModal({
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation?.();
+        if (closeDisabledRef.current) return;
         onCloseRef.current?.();
         return;
       }
@@ -497,7 +506,7 @@ export function ResponsiveSheetModal({
   };
 
   const beginSheetGesture = (e, fromHandle) => {
-    if (isDismissingRef.current || gestureRef.current.active) return;
+    if (isDismissingRef.current || closeDisabledRef.current || gestureRef.current.active) return;
     if (!fromHandle && dragDismissFromHandleOnlyRef.current) return;
     if (e.type === 'pointerdown' && e.pointerType === 'mouse' && e.button !== 0) return;
 
@@ -582,7 +591,7 @@ export function ResponsiveSheetModal({
       className={`modal-backdrop ui-sheet-backdrop ${peekThrough ? 'is-peek-through' : ''}`.trim()}
       data-sheet-peek={peekThrough ? 'true' : undefined}
       onClick={() => {
-        if (suppressBackdropClickRef.current || isDismissingRef.current) return;
+        if (suppressBackdropClickRef.current || isDismissingRef.current || closeDisabledRef.current) return;
         onCloseRef.current?.();
       }}
     >
@@ -672,7 +681,11 @@ export function ResponsiveSheetModal({
               <button
                 type="button"
                 className="icon-btn"
-                onClick={() => onCloseRef.current?.()}
+                disabled={closeDisabled}
+                onClick={() => {
+                  if (closeDisabledRef.current) return;
+                  onCloseRef.current?.();
+                }}
                 aria-label={tx(lang, '닫기', 'Close')}
               >
                 <X size={18} />

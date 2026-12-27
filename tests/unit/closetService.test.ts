@@ -6,6 +6,7 @@ import {
   buildWishlistClosetKey,
   generateInviteToken,
   getAuthorizedClosetsForUser,
+  getInvitationPreviewByToken,
   getUserClosetOverview,
   hashInviteToken,
   isSharedClosetKey,
@@ -866,5 +867,141 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
     assert.ok(publicHtml.includes(expectedKo));
     assert.ok(publicHtml.includes(expectedEn));
     assert.equal(publicHtml.includes('—'), false);
+  });
+
+  it('includes shared-scope and record-move leave notices and shared outfit/calendar account-deletion notice', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+    const modalSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/SharedClosetModal.tsx'),
+      'utf8'
+    );
+    const sharedScopeMatches = modalSrc.match(
+      /'함께 입는 옷'으로 표시한 옷은 공유 옷장에 남아요\./g
+    );
+    assert.equal(sharedScopeMatches?.length, 2);
+    assert.match(modalSrc, /activeCloset\.memberCount > 1/);
+    assert.match(modalSrc, /남은 저장된 코디와 착용 기록도 "\$\{leaveDestLabel\}" 옷장으로 옮겨져요\./);
+    assert.match(modalSrc, /남은 저장된 코디와 착용 기록도 내 개인 옷장으로 옮겨져요\./);
+
+    const sheetSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/AccountSettingsSheet.jsx'),
+      'utf8'
+    );
+    assert.ok(
+      sheetSrc.includes(
+        '공유 옷장의 저장된 코디, 캘린더 기록, 여행 짐 목록, 쇼핑 확인 기록도 지워지지 않고 남은 멤버에게 남아요.'
+      )
+    );
+    assert.ok(
+      sheetSrc.includes(
+        'Saved outfits, calendar records, packing lists, and shopping checks in a shared closet are not deleted and stay with the remaining members.'
+      )
+    );
+  });
+
+  it('returns closetKey in invitation preview only to signed-in active members and wires Open Closet', async () => {
+    const rawToken = 'activeMemberPreviewToken12345';
+    const tokenHash = hashInviteToken(rawToken);
+    const memberIds = new Set([1, 2]);
+    const mockDb = {
+      prepare(sql: string) {
+        const normalized = sql.replace(/\s+/g, ' ').trim();
+        return {
+          async get(...params: unknown[]) {
+            if (normalized.includes('FROM closet_invitations inv')) {
+              if (params[0] !== tokenHash) return undefined;
+              return {
+                id: 50,
+                closet_id: 10,
+                inviter_user_id: 1,
+                mode: 'invite',
+                channel: 'link',
+                invitee_email: null,
+                shared_closet_name: null,
+                status: 'pending',
+                expires_at: '2099-01-01T00:00:00.000Z',
+                closet_key: 'shared_abc123',
+                closet_type: 'shared',
+                closet_name: '우리 옷장',
+                inviter_role: 'member',
+                inviter_default_closet: 'closet_u1',
+                inviter_display_name: '회원1',
+                inviter_username: 'member1',
+              };
+            }
+            if (normalized.includes('SELECT cm.closet_id, cm.user_id, cm.role')) {
+              const uid = Number(params[1]);
+              if (params[0] === 'shared_abc123' && memberIds.has(uid)) {
+                return {
+                  closet_id: 10,
+                  user_id: uid,
+                  role: uid === 1 ? 'owner' : 'editor',
+                  closet_type: 'shared',
+                  created_by_user_id: 1,
+                };
+              }
+              return undefined;
+            }
+            if (normalized === 'SELECT 1 FROM closet_members WHERE closet_id = ? AND user_id = ?') {
+              return params[0] === 10 && memberIds.has(Number(params[1])) ? { 1: 1 } : undefined;
+            }
+            if (normalized.startsWith('SELECT COUNT(*) AS cnt FROM garments')) {
+              return { cnt: 3 };
+            }
+            return undefined;
+          },
+        };
+      },
+    };
+
+    const guestPreview = await getInvitationPreviewByToken(mockDb, rawToken, null);
+    assert.equal(guestPreview.ok, true);
+    assert.ok(guestPreview.invitation);
+    assert.equal(guestPreview.invitation.valid, true);
+    assert.equal('closetKey' in guestPreview.invitation, false);
+
+    const outsiderPreview = await getInvitationPreviewByToken(mockDb, rawToken, {
+      id: 3,
+      role: 'member',
+      default_closet: 'closet_u3',
+    });
+    assert.equal(outsiderPreview.ok, true);
+    assert.ok(outsiderPreview.invitation);
+    assert.equal(outsiderPreview.invitation.alreadyMember, false);
+    assert.equal('closetKey' in outsiderPreview.invitation, false);
+
+    const demoPreview = await getInvitationPreviewByToken(mockDb, rawToken, {
+      id: 2,
+      role: 'site_demo',
+      default_closet: 'sample',
+    });
+    assert.equal(demoPreview.ok, true);
+    assert.ok(demoPreview.invitation);
+    assert.equal('closetKey' in demoPreview.invitation, false);
+
+    const memberPreview = await getInvitationPreviewByToken(mockDb, rawToken, {
+      id: 2,
+      role: 'member',
+      default_closet: 'closet_u2',
+    });
+    assert.equal(memberPreview.ok, true);
+    assert.ok(memberPreview.invitation);
+    assert.equal(memberPreview.invitation.alreadyMember, true);
+    assert.equal(memberPreview.invitation.closetKey, 'shared_abc123');
+
+    const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+    const overlaySrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/InviteLandingOverlay.tsx'),
+      'utf8'
+    );
+    assert.match(overlaySrc, /data-invite-open-closet-btn="true"/);
+    assert.match(overlaySrc, /if \(targetKey && onOpenCloset\)/);
+    assert.match(overlaySrc, /onOpenCloset\(targetKey\);/);
+
+    const appSrc = fs.readFileSync(path.join(repoRoot, 'src/App.jsx'), 'utf8');
+    assert.match(
+      appSrc,
+      /<InviteLandingOverlay[\s\S]*?onOpenCloset=\{\(closetKey\) => \{[\s\S]*?handleSelectRealCloset\(closetKey\);[\s\S]*?setActiveTab\('closet'\);/
+    );
   });
 });

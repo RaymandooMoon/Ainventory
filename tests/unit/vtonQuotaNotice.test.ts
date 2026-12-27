@@ -8,8 +8,8 @@ import {
 
 const KO_REFUNDED = '이번 시도는 횟수에서 빼지 않았어요.';
 const EN_REFUNDED = 'This try was not counted.';
-const KO_CAP = '오늘 돌려드릴 수 있는 횟수를 다 써서 이번 시도는 횟수에 포함됐어요.';
-const EN_CAP = 'The daily limit for returned tries is used up, so this try was counted.';
+const KO_CAP = '최근 24시간 돌려드릴 수 있는 횟수를 다 써서 이번 시도는 횟수에 포함됐어요.';
+const EN_CAP = 'The limit for returned tries in the last 24 hours is used up, so this try was counted.';
 const KO_COUNTED = '이번 시도는 횟수에 포함됐어요.';
 const EN_COUNTED = 'This try was counted.';
 

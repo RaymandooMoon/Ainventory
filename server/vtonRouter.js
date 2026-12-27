@@ -909,6 +909,16 @@ export function createVtonRouter(options = {}) {
       });
       if (!quota.allowed) {
         await settleVtonAsk(req, { release: true });
+        const resetMs = quota.resetAtIso ? Date.parse(quota.resetAtIso) : Number.NaN;
+        const resetText = Number.isFinite(resetMs)
+          ? new Intl.DateTimeFormat('ko-KR', {
+              timeZone: 'Asia/Seoul',
+              month: 'numeric',
+              day: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+            }).format(new Date(resetMs))
+          : '';
         return res.status(429).json({
           error: 'DAILY_VTON_QUOTA_EXCEEDED',
           code: 'DAILY_VTON_QUOTA_EXCEEDED',
@@ -920,8 +930,12 @@ export function createVtonRouter(options = {}) {
           resetAtIso: quota.resetAtIso,
           message:
             quota.period === 'monthly'
-              ? '이번 달 AI 피팅 이용 한도에 도달했습니다.'
-              : '오늘 AI 피팅 이용 한도에 도달했습니다. 내일 다시 이용해 주세요.',
+              ? resetText
+                ? `최근 30일 AI 피팅 이용 한도에 도달했어요. ${resetText}부터 다시 이용할 수 있어요.`
+                : '최근 30일 AI 피팅 이용 한도에 도달했어요.'
+              : resetText
+                ? `최근 24시간 AI 피팅 이용 한도에 도달했어요. ${resetText}부터 다시 이용할 수 있어요.`
+                : '최근 24시간 AI 피팅 이용 한도에 도달했어요.',
         });
       }
       req.vtonQuota = quota;

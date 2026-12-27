@@ -710,16 +710,37 @@ function isColorHarmonious(colorA, colorB) {
 export function analyzeShoppingCandidate(candidate, closetGarments, partnerGarments = []) {
   const {
     name = '오프라인 매장 촬영 아이템',
-    category = 'top',
+    category = '',
     subcategory = '',
     color_name = '',
     color_hex = '',
     price = 0,
-  } = candidate;
+  } = candidate || {};
+  const cleanCategory = String(category || '').trim();
   const cleanSubcategory = String(subcategory || '').trim();
   const cleanColorName = String(color_name || '').trim();
+  const activeCloset = (Array.isArray(closetGarments) ? closetGarments : []).filter(
+    (g) => g && g.status === 'active'
+  );
 
-  const sameCategoryItems = closetGarments.filter((g) => g.category === category);
+  if (!cleanCategory) {
+    return {
+      verdict: 'unknown',
+      confidenceLabel: '',
+      headline: '',
+      summary: '',
+      similarCount: 0,
+      maxSimilarity: 0,
+      similarItems: [],
+      closestOtherItems: [],
+      compatibleCount: 0,
+      pairingOutfits: [],
+      partnerInsight: null,
+      estimatedCpw10Wears: price > 0 ? Math.round(price / 10) : null,
+    };
+  }
+
+  const sameCategoryItems = activeCloset.filter((g) => g.category === cleanCategory);
 
   const scored = sameCategoryItems
     .map((item) => {
@@ -778,8 +799,8 @@ export function analyzeShoppingCandidate(candidate, closetGarments, partnerGarme
           ? ` '${similarItems[0].name}'(유사도 ${similarItems[0].similarity}%)과 색감·카테고리가 크게 겹쳐 구매 보류를 지지합니다.`
           : ` '${similarItems[0].name}'(유사도 ${similarItems[0].similarity}%)과 카테고리가 크게 겹쳐 구매 보류를 지지합니다.`;
     summary = primaryCompared
-      ? `촬영하신 ${cleanColorName} 톤 ${getCategoryLabel(category)} 아이템은 이미 옷장에 충분한 대안이 있습니다.${sleepingText}`
-      : `촬영하신 ${getCategoryLabel(category)} 아이템은 이미 옷장에 충분한 대안이 있습니다.${sleepingText}`;
+      ? `촬영하신 ${cleanColorName} 톤 ${getCategoryLabel(cleanCategory)} 아이템은 이미 옷장에 충분한 대안이 있습니다.${sleepingText}`
+      : `촬영하신 ${getCategoryLabel(cleanCategory)} 아이템은 이미 옷장에 충분한 대안이 있습니다.${sleepingText}`;
   } else if (nearDuplicates.length === 1 || similarItems.length >= 1) {
     const match = similarItems[0];
     const matchColorCompared = Boolean(match?.colorCompared);
@@ -810,15 +831,14 @@ export function analyzeShoppingCandidate(candidate, closetGarments, partnerGarme
     verdict = 'buy';
     confidenceLabel = '옷장 빈틈 채우기 · 구매 적극 지지';
     headline = '내 옷장에 비슷한 옷이 없습니다. 사셔도 좋습니다!';
-    const targetKindLabel = getSubcategoryLabel(cleanSubcategory) || getCategoryLabel(category);
+    const targetKindLabel = getSubcategoryLabel(cleanSubcategory) || getCategoryLabel(cleanCategory);
     summary = cleanColorName
       ? `현재 옷장에 ${cleanColorName} 계열의 ${targetKindLabel} 아이템이 0벌입니다. 중복 걱정 없이 옷장 스펙트럼을 넓혀주는 현명한 소비입니다.`
       : `현재 옷장에 ${targetKindLabel} 아이템이 0벌입니다. 중복 걱정 없이 옷장 스펙트럼을 넓혀주는 현명한 소비입니다.`;
   }
 
-  const activeCloset = closetGarments.filter((g) => g.status === 'active');
   const pairingOutfits = buildCandidatePairings(
-    { name, category, subcategory: cleanSubcategory, color_name: cleanColorName, color_hex },
+    { name, category: cleanCategory, subcategory: cleanSubcategory, color_name: cleanColorName, color_hex },
     activeCloset
   );
 
@@ -832,7 +852,7 @@ export function analyzeShoppingCandidate(candidate, closetGarments, partnerGarme
   }
 
   const complementaryItems = activeCloset.filter((g) => {
-    if (g.category === category) return false;
+    if (g.category === cleanCategory) return false;
     const score = isColorHarmonious(cleanColorName, g.color_name);
     return score !== null && score >= 0.78;
   });
