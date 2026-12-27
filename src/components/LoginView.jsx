@@ -14,6 +14,7 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
+import { BODY_LIMITS } from '../shared/bodyLimits.js';
 import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
 import {
   apiFetch,
@@ -177,8 +178,8 @@ export default function LoginView({
   const [regClosetName] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regGender, setRegGender] = useState(null);
-  const [regHeightCm, setRegHeightCm] = useState('176');
-  const [regWeightKg, setRegWeightKg] = useState('70');
+  const [regHeightCm, setRegHeightCm] = useState('');
+  const [regWeightKg, setRegWeightKg] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [devPreviewCode, setDevPreviewCode] = useState('');
@@ -475,14 +476,6 @@ export default function LoginView({
     const g = nextGender === 'female' ? 'female' : nextGender === 'male' ? 'male' : null;
     const resolved = regGender === g ? null : g;
     setRegGender(resolved);
-    if (resolved) {
-      setRegHeightCm((prev) =>
-        prev === '176' || prev === '164' || !prev ? (resolved === 'female' ? '164' : '176') : prev
-      );
-      setRegWeightKg((prev) =>
-        prev === '70' || prev === '52' || !prev ? (resolved === 'female' ? '52' : '70') : prev
-      );
-    }
   };
 
   const executeLogin = async () => {
@@ -1186,6 +1179,10 @@ export default function LoginView({
     setLoadingAction('register');
     try {
       const resolvedName = regDisplayName.trim() || regEmail.trim().split('@')[0];
+      const trimmedHeight = regHeightCm.trim();
+      const trimmedWeight = regWeightKg.trim();
+      const parsedHeight = trimmedHeight ? Number(trimmedHeight) : Number.NaN;
+      const parsedWeight = trimmedWeight ? Number(trimmedWeight) : Number.NaN;
       const data = await apiFetch('/auth/register-email', {
         method: 'POST',
         body: JSON.stringify({
@@ -1196,8 +1193,8 @@ export default function LoginView({
           closetName:
             regClosetName.trim() || (isEn ? `${resolvedName}'s Closet` : `${resolvedName}의 옷장`),
           ...(regGender ? { gender: regGender } : {}),
-          heightCm: Number(regHeightCm) || undefined,
-          weightKg: Number(regWeightKg) || undefined,
+          ...(Number.isFinite(parsedHeight) && parsedHeight > 0 ? { heightCm: parsedHeight } : {}),
+          ...(Number.isFinite(parsedWeight) && parsedWeight > 0 ? { weightKg: parsedWeight } : {}),
           ...(trimmedInviteCode ? { inviteCode: trimmedInviteCode } : {}),
         }),
       });
@@ -2193,15 +2190,15 @@ export default function LoginView({
                   <AuthFieldInput
                     id="register-height-input"
                     type="number"
-                    min={145}
-                    max={200}
+                    min={BODY_LIMITS.heightCm.min}
+                    max={BODY_LIMITS.heightCm.max}
                     clearable={false}
                     tabular
                     unitSuffix="cm"
                     value={regHeightCm}
                     onValueChange={setRegHeightCm}
                     lang={lang}
-                    placeholder="176"
+                    placeholder={regGender === 'female' ? '164' : '176'}
                     aria-label={isEn ? 'Height (cm)' : '신장 (cm)'}
                     disabled={loading}
                   />
@@ -2209,15 +2206,15 @@ export default function LoginView({
                   <AuthFieldInput
                     id="register-weight-input"
                     type="number"
-                    min={38}
-                    max={130}
+                    min={BODY_LIMITS.weightKg.min}
+                    max={BODY_LIMITS.weightKg.max}
                     clearable={false}
                     tabular
                     unitSuffix="kg"
                     value={regWeightKg}
                     onValueChange={setRegWeightKg}
                     lang={lang}
-                    placeholder="70"
+                    placeholder={regGender === 'female' ? '52' : '70'}
                     aria-label={isEn ? 'Weight (kg)' : '체중 (kg)'}
                     disabled={loading}
                   />

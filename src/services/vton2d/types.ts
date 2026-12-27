@@ -62,6 +62,7 @@ export interface NormalizedVtonProfile {
   subTypeLabelKo: string;
   heightCm: number;
   weightKg: number;
+  bodyEstimated?: boolean;
   bodyFatPct?: number | null;
   inbodyType?: string | null;
   bodyShape: BodyShapeKey;
@@ -91,6 +92,7 @@ export interface GenderNeutralProfileInput extends PortraitLookupSources {
   personalColor?: string | null;
   heightCm?: number | null;
   weightKg?: number | null;
+  bodyEstimated?: boolean;
   bodyFatPct?: number | null;
   inbodyType?: string | null;
   bodyShape?: string | null;
@@ -137,6 +139,7 @@ export interface CachedAiVtonSlice {
   garmentLabels?: string[];
   slotGarmentIds?: Record<string, number | string>;
   equippedCount?: number;
+  bodyEstimated?: boolean;
   model: string;
   updatedAt: number;
 }
@@ -151,6 +154,7 @@ export interface AiVtonHistoryEntry {
   garmentLabels: string[];
   slotGarmentIds?: Record<string, number | string>;
   equippedCount: number;
+  bodyEstimated?: boolean;
   thumbnailUrl: string;
   sheetImageUrl?: string | null;
   angleSlices: Partial<Record<TurnaroundAngleDeg, string>>;
@@ -190,6 +194,7 @@ export interface AiVtonSynthesisOutcome {
   angleSlices: Partial<Record<TurnaroundAngleDeg, string>>;
   equippedCount: number;
   equippedSlotKeys: string[];
+  bodyEstimated?: boolean;
   profile: NormalizedVtonProfile;
   handedness?: AvatarDominantHand;
   bagAssetMirrored?: boolean;
@@ -249,6 +254,7 @@ export interface ProgressiveAngleReadyPayload {
   elapsedMs: number;
   allSlices: Partial<Record<TurnaroundAngleDeg, string>>;
   fromCache: boolean;
+  bodyEstimated?: boolean;
   serverLatencyMs?: number;
 }
 

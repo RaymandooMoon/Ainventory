@@ -54,6 +54,7 @@ export async function repairSingleVtonAngle(
   imageUrl: string | null;
   model: string | null;
   reason: string | null;
+  bodyEstimated?: boolean;
   quotaRefunded?: boolean;
   quotaRefundSkippedReason?: string | null;
   quotaUnknown?: true;
@@ -279,6 +280,7 @@ export async function repairSingleVtonAngle(
           garmentLabels,
           slotGarmentIds,
           equippedCount: equippedGarments.length,
+          bodyEstimated: Boolean(profile.bodyEstimated),
           model: modelName,
           updatedAt: Date.now(),
         },
@@ -295,6 +297,7 @@ export async function repairSingleVtonAngle(
       imageUrl: finalUrl,
       model: modelName,
       reason: null,
+      bodyEstimated: Boolean(profile.bodyEstimated),
     };
   } catch (err) {
     return {

@@ -23,7 +23,7 @@ import {
   normalizeVtonStyleMode,
   resolve360AngleRenderSpec,
 } from '../services/vton2DService.ts';
-import { getStoredLang, localizeGarmentName } from '../utils/i18n.ts';
+import { getStoredLang, localizeGarmentName, tx } from '../utils/i18n.ts';
 import { isIosSafariRuntime } from '../utils/iosSafariCompat.ts';
 import { scheduleIdleTask } from '../utils/resourcePriority.ts';
 import {
@@ -574,7 +574,7 @@ const CuratorialSpecSheet = memo(function CuratorialSpecSheet({
  * ② 100% Gemini Multimodal Multi-Angle Virtual Try-On Stage (`0°..315°` 360° swipe rotation,
  *    velocity-sensitive `±45°` step vs `180°` fast flick, full-body floor baseline contact).
  */
-const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
+const EditorialFlatLayBoard = memo(/** @param {Record<string, any>} props */ function EditorialFlatLayBoard({
   slots = null,
   layers: explicitLayers = null,
   activeSlotKey = null,
@@ -620,6 +620,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   postLoginProgress = 0,
   onUserInteractFlatLay,
   saggingFit = false,
+  pictureBodyEstimated = false,
   legacyMode,
   lang,
   outfitSaveBar = null,
@@ -2078,8 +2079,14 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
             </span>
             <span
               className={`studio-2d-compare-tag is-after ${safeSplit > 86 ? 'is-muted' : ''}`}
+              data-compare-estimated={
+                hasAiImage && pictureBodyEstimated === true ? 'true' : undefined
+              }
             >
               {hasAiImage ? (isEn ? 'AI VTON' : 'AI 피팅') : isEn ? 'LOOKBOOK' : '룩북'}
+              {hasAiImage && pictureBodyEstimated === true
+                ? ` · ${tx(resolvedLang, '추정', 'estimated')}`
+                : ''}
             </span>
           </div>
         </>
