@@ -36,6 +36,7 @@ import {
   buildCalendarPickerGarments,
   getHiddenItemCount,
   inferWeatherKey,
+  isHiddenOutfit,
   parseIsoDateLocal,
   resolveDefaultWeatherFields,
   resolveEntryItems,
@@ -197,6 +198,7 @@ function SlideOverDrawerSession({
   const [selectedItemIds, setSelectedItemIds] = useState(initialState.selectedItemIds);
   const [unreadableItemIds, setUnreadableItemIds] = useState(initialState.unreadableItemIds);
   const [hiddenItemCount, setHiddenItemCount] = useState(initialState.hiddenItemCount || 0);
+  const [hiddenOutfit, setHiddenOutfit] = useState(Boolean(initialState.hiddenOutfit));
   const [keepUnreadableItems, setKeepUnreadableItems] = useState(
     initialState.unreadableItemIds.length > 0 || (initialState.hiddenItemCount || 0) > 0
   );
@@ -248,6 +250,7 @@ function SlideOverDrawerSession({
     setSelectedItemIds(resolvedItems.map((g) => Number(g.id)));
     setUnreadableItemIds(nextUnreadable);
     setHiddenItemCount(nextHiddenCount);
+    setHiddenOutfit(isHiddenOutfit(entry));
     setKeepUnreadableItems(nextUnreadable.length > 0 || nextHiddenCount > 0);
     setSelectionChanged(false);
     setOutfitChanged(false);
@@ -278,6 +281,7 @@ function SlideOverDrawerSession({
     setSelectedItemIds(selection.selectedItemIds);
     setUnreadableItemIds([]);
     setHiddenItemCount(0);
+    setHiddenOutfit(false);
     setKeepUnreadableItems(false);
     setSelectionChanged(false);
     setOutfitChanged(false);
@@ -292,6 +296,7 @@ function SlideOverDrawerSession({
       keepInactive: Boolean(activeEntry),
     });
     setSelectedItemIds(ownedIds);
+    setHiddenOutfit(false);
     setSelectionChanged(true);
     setOutfitChanged(true);
     setIsStudioLookPreselection(false);
@@ -321,7 +326,7 @@ function SlideOverDrawerSession({
       prev.includes(numId) ? prev.filter((id) => id !== numId) : [...prev, numId]
     );
     setSelectionChanged(true);
-    setOutfitChanged(true);
+    setOutfitChanged(!hiddenOutfit);
     setIsStudioLookPreselection(false);
   };
 
@@ -485,6 +490,18 @@ function SlideOverDrawerSession({
               )}
             </span>
           </div>
+
+          {hiddenOutfit && (
+            <div className="cal-ed-future-hint" data-calendar-hidden-outfit="true">
+              <span>
+                {tx(
+                  lang,
+                  '보이지 않는 코디가 함께 연결되어 있어요',
+                  'A hidden outfit is linked to this entry'
+                )}
+              </span>
+            </div>
+          )}
 
           {hiddenItemCount > 0 && (
             <div className="cal-ed-future-hint" data-calendar-hidden-items="true">

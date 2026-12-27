@@ -1809,7 +1809,7 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     assert.match(viewerSrc, /data-vton-history-estimated="true"/);
     assert.match(viewerSrc, /pictureBodyEstimated=\{activePictureBodyEstimated\}/);
     assert.match(viewerSrc, /storedBodyEstimated: pinnedHistoryItem\.bodyEstimated/);
-    assert.match(viewerSrc, /item\.bodyEstimated === true/);
+    assert.match(viewerSrc, /storedBodyEstimated: item\.bodyEstimated,/);
     assert.match(viewerSrc, /activePictureBodyEstimated === true/);
 
     const boardSrc = fs.readFileSync(

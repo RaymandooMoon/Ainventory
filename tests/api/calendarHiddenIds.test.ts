@@ -52,6 +52,8 @@ interface CalendarLogResp {
   id: number;
   closet_owner: string;
   worn_date: string;
+  outfit_id?: number | null;
+  hidden_outfit?: boolean;
   item_ids: number[];
   items?: Array<{ id: number; name?: string; image_url?: string }>;
   counted_wears?: string | null;
@@ -413,9 +415,25 @@ describe('Calendar hidden garment ids in shared closets', () => {
       .get(logId);
     assert.deepEqual(JSON.parse(String(storedAfterRemoveAll?.item_ids || '[]')), [ownerPrivateId]);
 
-    // Explicitly sending the hidden id in item_ids from the second member is refused.
-    const spoofPatch = await api('PATCH', `/calendar/${logId}`, secondMember.token, {
+    // A cached older client sending back an already-stored hidden id keeps it without error.
+    const resendStoredHidden = await api('PATCH', `/calendar/${logId}`, secondMember.token, {
       item_ids: [sharedVisibleId, ownerPrivateId],
+    });
+    assert.equal(resendStoredHidden.status, 200);
+    const resendStoredLog = resendStoredHidden.json.log as CalendarLogResp;
+    assert.deepEqual(resendStoredLog.item_ids, [sharedVisibleId]);
+    assert.equal(resendStoredLog.hidden_item_count, 1);
+    const storedAfterResend = await db
+      .prepare('SELECT item_ids FROM wear_logs WHERE id = ?')
+      .get(logId);
+    assert.ok(
+      (JSON.parse(String(storedAfterResend?.item_ids || '[]')) as number[]).includes(ownerPrivateId)
+    );
+
+    // Explicitly sending an out-of-reach id that is NOT in the row is still refused.
+    const otherPrivateId = await createGarment(owner.defaultCloset, '다른 개인 니트', owner.token);
+    const spoofPatch = await api('PATCH', `/calendar/${logId}`, secondMember.token, {
+      item_ids: [sharedVisibleId, otherPrivateId],
     });
     assert.equal(spoofPatch.status, 403);
 
@@ -544,5 +562,327 @@ describe('Calendar hidden garment ids in shared closets', () => {
       .prepare('SELECT item_ids FROM wear_logs WHERE id = ?')
       .get(logId);
     assert.deepEqual(JSON.parse(String(storedAfterEdit?.item_ids || '[]')), [survivingId]);
+  });
+
+  it('strips reclaimed piece ids from exported outfits, packing lists, and laundry basket without deleting stored rows', async () => {
+    const reclaimHost = await createUser('cal_hid_reclaim_host');
+    const reclaimGuest = await createUser('cal_hid_reclaim_guest');
+    await inviteAndAccept(reclaimHost, reclaimGuest, reclaimHost.defaultCloset);
+
+    const hostPieceId = await createGarment(reclaimHost.defaultCloset, '남은 셔츠', reclaimHost.token);
+    const guestRes = await api('POST', '/garments', reclaimGuest.token, {
+      closet_owner: reclaimHost.defaultCloset,
+      name: '돌려받는 자켓',
+      category: 'outer',
+      subcategory: 'jacket',
+      color_name: '네이비',
+      color_hex: '#1C2538',
+      ownership_scope: 'personal',
+    });
+    assert.equal(guestRes.status, 201);
+    const guestPieceId = Number((guestRes.json.garment as { id: number }).id);
+    const guestImg = '/uploads/cal-hid-reclaimed-guest.png';
+    await db.prepare('UPDATE garments SET image_url = ? WHERE id = ?').run(guestImg, guestPieceId);
+
+    const outfitIns = await db
+      .prepare(
+        `INSERT INTO outfits (closet_owner, title, item_ids, includes_wishlist)
+         VALUES (?, '반납 전 코디', ?, 0)`
+      )
+      .run(reclaimHost.defaultCloset, JSON.stringify([hostPieceId, guestPieceId]));
+    const outfitId = Number(outfitIns.lastInsertRowid);
+
+    const packingItems = [
+      { key: `g-${guestPieceId}`, garment_id: guestPieceId, name: '돌려받는 자켓', image_url: guestImg, qty: 1 },
+      { key: `g-${hostPieceId}`, garment_id: hostPieceId, name: '남은 셔츠', qty: 1 },
+    ];
+    const packIns = await db
+      .prepare(
+        `INSERT INTO packing_lists (closet_owner, title, destination, start_date, end_date, climate, items_json)
+         VALUES (?, '출장 목록', '부산', '2026-12-20', '2026-12-22', 'cool', ?)`
+      )
+      .run(reclaimHost.defaultCloset, JSON.stringify(packingItems));
+    const packingId = Number(packIns.lastInsertRowid);
+
+    const putBasket = await api('PUT', '/laundry-basket', reclaimHost.token, {
+      closet_owner: reclaimHost.defaultCloset,
+      garmentIds: [hostPieceId, guestPieceId],
+      lastWashedByGarmentId: {
+        [String(hostPieceId)]: '2026-12-08',
+        [String(guestPieceId)]: '2026-12-09',
+      },
+    });
+    assert.equal(putBasket.status, 200);
+
+    const leaveRes = await api(
+      'POST',
+      `/closets/${encodeURIComponent(reclaimHost.defaultCloset)}/leave`,
+      reclaimGuest.token,
+      { reclaimOwnedItems: true }
+    );
+    assert.equal(leaveRes.status, 200);
+    const movedRow = await db
+      .prepare('SELECT closet_owner FROM garments WHERE id = ?')
+      .get(guestPieceId);
+    assert.equal(movedRow?.closet_owner, reclaimGuest.defaultCloset);
+
+    const exportRes = await api('GET', '/account/export', reclaimHost.token);
+    assert.equal(exportRes.status, 200);
+    const backup = exportRes.json.backup as {
+      outfits: Array<{ id: number; item_ids: number[]; hidden_item_count?: number }>;
+      packingLists: Array<{
+        id: number;
+        items_json: string;
+        items: Array<{ key?: string; garment_id?: number; name: string; image_url?: string | null }>;
+      }>;
+    };
+
+    const exportedOutfit = backup.outfits.find((o) => Number(o.id) === outfitId);
+    assert.ok(exportedOutfit);
+    assert.deepEqual(exportedOutfit.item_ids, [hostPieceId]);
+    assert.equal(exportedOutfit.hidden_item_count, 1);
+
+    const exportedPacking = backup.packingLists.find((p) => Number(p.id) === packingId);
+    assert.ok(exportedPacking);
+    const checkItems = (
+      items: Array<{ key?: string; garment_id?: number; name: string; image_url?: string | null }>
+    ) => {
+      const reclaimedItem = items.find((it) => it.name === '돌려받는 자켓');
+      assert.ok(reclaimedItem);
+      assert.equal('garment_id' in reclaimedItem, false);
+      assert.equal(reclaimedItem.image_url, null);
+      assert.ok(!String(reclaimedItem.key || '').includes(String(guestPieceId)));
+      const keptItem = items.find((it) => it.name === '남은 셔츠');
+      assert.ok(keptItem);
+      assert.equal(Number(keptItem.garment_id), hostPieceId);
+      assert.equal(keptItem.key, `g-${hostPieceId}`);
+    };
+    checkItems(exportedPacking.items);
+    checkItems(
+      JSON.parse(exportedPacking.items_json) as Array<{
+        key?: string;
+        garment_id?: number;
+        name: string;
+        image_url?: string | null;
+      }>
+    );
+
+    const basketRes = await api(
+      'GET',
+      `/laundry-basket?closet=${encodeURIComponent(reclaimHost.defaultCloset)}`,
+      reclaimHost.token
+    );
+    assert.equal(basketRes.status, 200);
+    const basket = basketRes.json.basket as {
+      garmentIds: number[];
+      lastWashedByGarmentId: Record<string, string>;
+    };
+    assert.deepEqual(basket.garmentIds, [hostPieceId]);
+    assert.deepEqual(basket.lastWashedByGarmentId, { [String(hostPieceId)]: '2026-12-08' });
+
+    const storedBasketRow = await db
+      .prepare('SELECT garment_id FROM laundry_basket_items WHERE closet_owner = ? AND garment_id = ?')
+      .get(reclaimHost.defaultCloset, guestPieceId);
+    assert.equal(Number(storedBasketRow?.garment_id), guestPieceId);
+  });
+
+  it('hides unreadable outfit ids in calendar and export, preserves them on PATCH, and replaces when another outfit is chosen', async () => {
+    const sharedKey = await createSharedCloset(owner, secondMember, 'Hidden Outfit Shared');
+    const visibleId = await createGarment(sharedKey, '코디 테스트 셔츠', owner.token);
+    const privOutfitIns = await db
+      .prepare(
+        `INSERT INTO outfits (closet_owner, title, item_ids, includes_wishlist)
+         VALUES (?, '비밀 개인 코디', '[]', 0)`
+      )
+      .run(owner.defaultCloset);
+    const privOutfitId = Number(privOutfitIns.lastInsertRowid);
+    const sharedOutfitIns = await db
+      .prepare(
+        `INSERT INTO outfits (closet_owner, title, item_ids, includes_wishlist)
+         VALUES (?, '함께 쓰는 코디', ?, 0)`
+      )
+      .run(sharedKey, JSON.stringify([visibleId]));
+    const sharedOutfitId = Number(sharedOutfitIns.lastInsertRowid);
+
+    const logIns = await db
+      .prepare(
+        `INSERT INTO wear_logs (closet_owner, worn_date, outfit_id, item_ids, counted_wears, note, status)
+         VALUES (?, '2026-12-15', ?, ?, ?, '코디 숨김 기록', 'worn')`
+      )
+      .run(
+        sharedKey,
+        privOutfitId,
+        JSON.stringify([visibleId]),
+        JSON.stringify([
+          { g: visibleId, d: '2026-12-15' },
+          { o: privOutfitId, d: '2026-12-15' },
+        ])
+      );
+    const logId = Number(logIns.lastInsertRowid);
+
+    const ownerCal = await api('GET', `/calendar?closet=${encodeURIComponent(sharedKey)}`, owner.token);
+    assert.equal(ownerCal.status, 200);
+    const ownerLog = (ownerCal.json.logs as CalendarLogResp[]).find((l) => l.id === logId);
+    assert.ok(ownerLog);
+    assert.equal(ownerLog.outfit_id, privOutfitId);
+    assert.equal(ownerLog.hidden_outfit, undefined);
+
+    const memberCal = await api(
+      'GET',
+      `/calendar?closet=${encodeURIComponent(sharedKey)}`,
+      secondMember.token
+    );
+    assert.equal(memberCal.status, 200);
+    const memberLog = (memberCal.json.logs as CalendarLogResp[]).find((l) => l.id === logId);
+    assert.ok(memberLog);
+    assert.equal(memberLog.outfit_id, null);
+    assert.equal(memberLog.hidden_outfit, true);
+
+    // Export in a shared default closet also hides the private outfit id.
+    const exportHost = await createUser('cal_hid_outfit_host');
+    await inviteAndAccept(exportHost, owner, exportHost.defaultCloset);
+    const exportLogIns = await db
+      .prepare(
+        `INSERT INTO wear_logs (closet_owner, worn_date, outfit_id, item_ids, counted_wears, note, status)
+         VALUES (?, '2026-12-16', ?, '[]', ?, '코디 내보내기', 'worn')`
+      )
+      .run(
+        exportHost.defaultCloset,
+        privOutfitId,
+        JSON.stringify([{ o: privOutfitId, d: '2026-12-16' }])
+      );
+    const exportLogId = Number(exportLogIns.lastInsertRowid);
+    const exportRes = await api('GET', '/account/export', exportHost.token);
+    assert.equal(exportRes.status, 200);
+    const exportedLog = (
+      (exportRes.json.backup as { wearLogs: CalendarLogResp[] }).wearLogs || []
+    ).find((l) => l.id === exportLogId);
+    assert.ok(exportedLog);
+    assert.equal(exportedLog.outfit_id, null);
+    assert.equal(exportedLog.hidden_outfit, true);
+
+    // PATCH without outfit_id keeps the private outfit.
+    const patchNote = await api('PATCH', `/calendar/${logId}`, secondMember.token, {
+      note: '메모만 바꿈',
+    });
+    assert.equal(patchNote.status, 200);
+    assert.equal((patchNote.json.log as CalendarLogResp).outfit_id, null);
+    assert.equal((patchNote.json.log as CalendarLogResp).hidden_outfit, true);
+    assert.equal(
+      Number((await db.prepare('SELECT outfit_id FROM wear_logs WHERE id = ?').get(logId))?.outfit_id),
+      privOutfitId
+    );
+
+    // PATCH with outfit_id: null and empty item_ids keeps the private outfit.
+    const patchNullOutfit = await api('PATCH', `/calendar/${logId}`, secondMember.token, {
+      outfit_id: null,
+      item_ids: [],
+      note: '빈 코디 전송',
+    });
+    assert.equal(patchNullOutfit.status, 200);
+    assert.equal((patchNullOutfit.json.log as CalendarLogResp).outfit_id, null);
+    assert.equal((patchNullOutfit.json.log as CalendarLogResp).hidden_outfit, true);
+    assert.equal(
+      Number((await db.prepare('SELECT outfit_id FROM wear_logs WHERE id = ?').get(logId))?.outfit_id),
+      privOutfitId
+    );
+
+    // PATCH choosing another readable outfit replaces the private outfit.
+    const patchReplace = await api('PATCH', `/calendar/${logId}`, secondMember.token, {
+      outfit_id: sharedOutfitId,
+      item_ids: [visibleId],
+    });
+    assert.equal(patchReplace.status, 200);
+    assert.equal((patchReplace.json.log as CalendarLogResp).outfit_id, sharedOutfitId);
+    assert.equal((patchReplace.json.log as CalendarLogResp).hidden_outfit, undefined);
+    assert.equal(
+      Number((await db.prepare('SELECT outfit_id FROM wear_logs WHERE id = ?').get(logId))?.outfit_id),
+      sharedOutfitId
+    );
+  });
+
+  it('compares conditional DELETE against visible item_ids, outfit_id, and hidden_item_count', async () => {
+    const sharedKey = await createSharedCloset(owner, secondMember, 'Conditional Delete Shared');
+    const visibleId = await createGarment(sharedKey, '삭제 비교 셔츠', owner.token);
+    const hiddenId = await createGarment(owner.defaultCloset, '삭제 비교 비공개 옷', owner.token);
+    const privOutfitIns = await db
+      .prepare(
+        `INSERT INTO outfits (closet_owner, title, item_ids, includes_wishlist)
+         VALUES (?, '삭제 비교 코디', '[]', 0)`
+      )
+      .run(owner.defaultCloset);
+    const privOutfitId = Number(privOutfitIns.lastInsertRowid);
+
+    const logIns = await db
+      .prepare(
+        `INSERT INTO wear_logs (closet_owner, worn_date, outfit_id, item_ids, weather_summary, temp_c, note, status)
+         VALUES (?, '2026-12-17', ?, ?, '맑음', 10, '조건 삭제', 'worn')`
+      )
+      .run(sharedKey, privOutfitId, JSON.stringify([visibleId, hiddenId]));
+    const logId = Number(logIns.lastInsertRowid);
+
+    const wrongZero = await api('DELETE', `/calendar/${logId}`, secondMember.token, {
+      expect: {
+        worn_date: '2026-12-17',
+        status: 'worn',
+        item_ids: [visibleId],
+        outfit_id: null,
+        hidden_item_count: 0,
+        note: '조건 삭제',
+        weather_summary: '맑음',
+        temp_c: 10,
+      },
+    });
+    assert.equal(wrongZero.status, 409);
+
+    const wrongTwo = await api('DELETE', `/calendar/${logId}`, secondMember.token, {
+      expect: {
+        worn_date: '2026-12-17',
+        status: 'worn',
+        item_ids: [visibleId],
+        outfit_id: null,
+        hidden_item_count: 2,
+        note: '조건 삭제',
+        weather_summary: '맑음',
+        temp_c: 10,
+      },
+    });
+    assert.equal(wrongTwo.status, 409);
+
+    const matching = await api('DELETE', `/calendar/${logId}`, secondMember.token, {
+      expect: {
+        worn_date: '2026-12-17',
+        status: 'worn',
+        item_ids: [visibleId],
+        outfit_id: null,
+        hidden_item_count: 1,
+        note: '조건 삭제',
+        weather_summary: '맑음',
+        temp_c: 10,
+      },
+    });
+    assert.equal(matching.status, 200);
+    assert.equal(await db.prepare('SELECT id FROM wear_logs WHERE id = ?').get(logId), undefined);
+
+    const logInsNoCount = await db
+      .prepare(
+        `INSERT INTO wear_logs (closet_owner, worn_date, outfit_id, item_ids, weather_summary, temp_c, note, status)
+         VALUES (?, '2026-12-18', ?, ?, '', NULL, '카운트 생략 삭제', 'worn')`
+      )
+      .run(sharedKey, privOutfitId, JSON.stringify([visibleId, hiddenId]));
+    const logId2 = Number(logInsNoCount.lastInsertRowid);
+    const matchingWithoutCount = await api('DELETE', `/calendar/${logId2}`, secondMember.token, {
+      expect: {
+        worn_date: '2026-12-18',
+        status: 'worn',
+        item_ids: [visibleId],
+        outfit_id: null,
+        note: '카운트 생략 삭제',
+        weather_summary: '',
+        temp_c: null,
+      },
+    });
+    assert.equal(matchingWithoutCount.status, 200);
+    assert.equal(await db.prepare('SELECT id FROM wear_logs WHERE id = ?').get(logId2), undefined);
   });
 });

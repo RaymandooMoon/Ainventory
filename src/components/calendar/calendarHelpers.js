@@ -583,6 +583,16 @@ export function getHiddenItemCount(entry) {
   return Number.isSafeInteger(count) && count > 0 ? count : 0;
 }
 
+/**
+ * True when the server hid an unreadable outfit linked to this entry.
+ *
+ * @param {Record<string, any> | null | undefined} entry
+ * @returns {boolean}
+ */
+export function isHiddenOutfit(entry) {
+  return entry?.hidden_outfit === true;
+}
+
 export function resolveEntryItems(entry, outfits, garmentMap) {
   if (!entry) return [];
   const matchedOutfit = outfits.find((o) => Number(o.id) === Number(entry.outfit_id));
@@ -913,6 +923,7 @@ export function resolveNewCalendarEntrySelection({
  *   selectedItemIds: number[],
  *   unreadableItemIds: number[],
  *   hiddenItemCount: number,
+ *   hiddenOutfit: boolean,
  *   pickerTab: 'outfits' | 'pieces',
  *   fromStudioLook: boolean,
  * }}
@@ -950,6 +961,7 @@ export function buildCalendarDrawerInitialState({
     const resolvedItems = resolveEntryItems(targetEntry, safeOutfits, resolvedMap);
     const unreadableItemIds = resolveUnreadableEntryItemIds(targetEntry, safeOutfits, resolvedMap);
     const hiddenItemCount = getHiddenItemCount(targetEntry);
+    const hiddenOutfit = isHiddenOutfit(targetEntry);
     return {
       activeEntryKey: String(targetEntry.id),
       status: targetEntry.status === 'planned' ? 'planned' : 'worn',
@@ -965,6 +977,7 @@ export function buildCalendarDrawerInitialState({
       selectedItemIds: resolvedItems.map((g) => Number(g.id)),
       unreadableItemIds,
       hiddenItemCount,
+      hiddenOutfit,
       pickerTab: outId || safeOutfits.length > 0 ? 'outfits' : 'pieces',
       fromStudioLook: false,
     };
@@ -991,6 +1004,7 @@ export function buildCalendarDrawerInitialState({
     selectedItemIds: selection.selectedItemIds,
     unreadableItemIds: [],
     hiddenItemCount: 0,
+    hiddenOutfit: false,
     pickerTab: selection.pickerTab,
     fromStudioLook: selection.fromStudioLook,
   };
