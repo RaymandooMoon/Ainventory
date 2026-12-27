@@ -48,6 +48,7 @@ import { apiFetch } from '../utils/api.ts';
 import {
   emitAiQuotaUpdated,
   getVisionQuotaExceededMessage,
+  isAnalysisInProgressError,
   isVisionQuotaExceededError,
 } from '../utils/visionQuotaNotice.ts';
 import { generateClientMutationId } from '../utils/offlineSync.ts';
@@ -984,6 +985,9 @@ function AddGarmentForm({
 
       await triggerWebLookup(lookupPayload, { openModalOnMatch: true });
     } catch (err) {
+      if (isAnalysisInProgressError(err)) {
+        return;
+      }
       if (isAiConsentRequiredError(err)) {
         if (mountedRef.current && photoSeqRef.current === photoSeq) {
           if (frontPreview) {
@@ -1350,7 +1354,7 @@ function AddGarmentForm({
           });
         }
       } catch (err) {
-        if (isStale()) return;
+        if (isStale() || isAnalysisInProgressError(err)) return;
         setAnalysisStatus('fallback');
         if (isAiConsentRequiredError(err)) {
           setAnalysisNote(

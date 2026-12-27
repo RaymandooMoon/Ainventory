@@ -42,6 +42,7 @@ import { apiFetch } from '../utils/api.ts';
 import {
   emitAiQuotaUpdated,
   getVisionQuotaExceededMessage,
+  isAnalysisInProgressError,
   isVisionQuotaExceededError,
 } from '../utils/visionQuotaNotice.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
@@ -252,6 +253,7 @@ export default function BatchGarmentUploadSheet({
       signal: AbortSignal,
       epoch: number
     ) => {
+      if (!mountedRef.current || queueEpochRef.current !== epoch || signal.aborted) return;
       let analysis: VisionGarmentAnalysis | null = null;
       let consentRefused = false;
       let quotaSkipped = visionQuotaExceededRef.current;
@@ -270,18 +272,21 @@ export default function BatchGarmentUploadSheet({
               lang,
             }),
           });
+          if (!mountedRef.current || queueEpochRef.current !== epoch || signal.aborted) return;
           emitAiQuotaUpdated();
           analysis = visionRes?.analysis ?? null;
         } catch (err) {
+          if (isAnalysisInProgressError(err)) {
+            return;
+          }
+          if (!mountedRef.current || queueEpochRef.current !== epoch || signal.aborted) return;
           if (isAiConsentRequiredError(err)) {
             consentRefused = true;
           } else if (isVisionQuotaExceededError(err)) {
             quotaSkipped = true;
             visionQuotaExceededRef.current = true;
             emitAiQuotaUpdated();
-            if (mountedRef.current && queueEpochRef.current === epoch && !signal.aborted) {
-              setVisionQuotaNotice((prev) => prev || getVisionQuotaExceededMessage(err, lang));
-            }
+            setVisionQuotaNotice((prev) => prev || getVisionQuotaExceededMessage(err, lang));
           }
           analysis = null;
         }

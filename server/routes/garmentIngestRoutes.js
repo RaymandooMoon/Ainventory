@@ -42,6 +42,7 @@ import {
 import db from '../db.js';
 import { analyzeShoppingCandidate } from '../engine.js';
 import {
+  GARMENT_VISION_TIMEOUT_MS,
   analyzeGarmentPhotos,
   generateStudioCutoutImage,
   lookupOfficialGarmentOnWeb,
@@ -212,6 +213,7 @@ export function registerGarmentIngestRoutes(router, deps) {
     MAX_GARMENT_WRITES_PER_WINDOW,
     db: injectedDb,
     analyzeGarmentPhotosImpl = analyzeGarmentPhotos,
+    visionTimeoutMs = GARMENT_VISION_TIMEOUT_MS,
   } = deps;
   const targetDb = injectedDb || db;
 
@@ -394,17 +396,50 @@ export function registerGarmentIngestRoutes(router, deps) {
       units: 1,
       requestId: reservationRequestId,
     });
+    if (reservation.inProgress) {
+      return res.status(409).json({
+        ok: false,
+        code: 'ANALYSIS_IN_PROGRESS',
+        error:
+          reqLang === 'en'
+            ? 'This photo analysis is already running.'
+            : '같은 사진 분석을 아직 진행하고 있어요.',
+      });
+    }
     if (!reservation.allowed) {
       return res.status(429).json(formatVisionQuotaExceededPayload(reservation, reqLang));
     }
 
+    const abortController = new AbortController();
+    let timeoutTimer = null;
     try {
-      const analysis = await analyzeGarmentPhotosImpl({
-        frontImage: front_image,
-        backImage: back_image,
-        tagImages: tag_images,
-        lang: reqLang,
+      const timeoutPromise = new Promise((_, reject) => {
+        timeoutTimer = setTimeout(() => {
+          abortController.abort();
+          reject(
+            Object.assign(
+              new Error(
+                reqLang === 'en'
+                  ? 'Photo analysis timed out. Please try again or enter the details by hand.'
+                  : 'AI 의류 분석 시간이 초과되었어요. 잠시 후 다시 시도하거나 직접 입력해 주세요.'
+              ),
+              { status: 504, code: 'VISION_ANALYSIS_TIMEOUT', clientSafe: true }
+            )
+          );
+        }, visionTimeoutMs);
+        if (typeof timeoutTimer.unref === 'function') timeoutTimer.unref();
       });
+      const analysis = await Promise.race([
+        analyzeGarmentPhotosImpl({
+          frontImage: front_image,
+          backImage: back_image,
+          tagImages: tag_images,
+          lang: reqLang,
+          signal: abortController.signal,
+          timeoutMs: visionTimeoutMs,
+        }),
+        timeoutPromise,
+      ]);
       const settled =
         !reservation.idempotentReplay && reservation.usageLogId
           ? await settleAiQuotaSlot(targetDb, {
@@ -450,12 +485,15 @@ export function registerGarmentIngestRoutes(router, deps) {
       }
       const status = Number(err?.status) || 500;
       res.status(status).json({
+        ...(err?.code ? { code: err.code } : {}),
         error: toSafeIngestErrorMessage(
           err,
           status,
           'AI 의류 분석 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.'
         ),
       });
+    } finally {
+      if (timeoutTimer !== null) clearTimeout(timeoutTimer);
     }
   });
 

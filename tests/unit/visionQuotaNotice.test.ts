@@ -6,9 +6,11 @@ import { describe, it } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import {
   AI_QUOTA_UPDATED_EVENT,
+  ANALYSIS_IN_PROGRESS_CODE,
   VISION_QUOTA_EXCEEDED_CODE,
   emitAiQuotaUpdated,
   getVisionQuotaExceededMessage,
+  isAnalysisInProgressError,
   isVisionQuotaExceededError,
 } from '../../src/utils/visionQuotaNotice.ts';
 
@@ -34,6 +36,22 @@ describe('visionQuotaNotice helpers', () => {
     );
     assert.equal(
       isVisionQuotaExceededError({ status: 500, data: { code: VISION_QUOTA_EXCEEDED_CODE } }),
+      false
+    );
+    assert.equal(
+      isAnalysisInProgressError({ status: 409, data: { code: ANALYSIS_IN_PROGRESS_CODE } }),
+      true
+    );
+    assert.equal(
+      isAnalysisInProgressError({ status: 409, code: ANALYSIS_IN_PROGRESS_CODE }),
+      true
+    );
+    assert.equal(
+      isAnalysisInProgressError({ status: 409, data: { code: 'OTHER' } }),
+      false
+    );
+    assert.equal(
+      isAnalysisInProgressError({ status: 429, data: { code: ANALYSIS_IN_PROGRESS_CODE } }),
       false
     );
     assert.equal(isVisionQuotaExceededError(null), false);
@@ -140,7 +158,8 @@ describe('vision quota client handling', () => {
     );
     assert.match(src, /let quotaSkipped = visionQuotaExceededRef\.current;/);
     assert.match(src, /if \(!quotaSkipped\) \{[\s\S]*?\/garments\/vision-analyze/);
-    assert.match(src, /else if \(isVisionQuotaExceededError\(err\)\) \{[\s\S]*?visionQuotaExceededRef\.current = true;[\s\S]*?emitAiQuotaUpdated\(\);[\s\S]*?setVisionQuotaNotice\(\(prev\) => prev \|\| getVisionQuotaExceededMessage\(err, lang\)\);/);
+    assert.match(src, /if \(isAnalysisInProgressError\(err\)\) \{[\s\S]*?return;[\s\S]*?\}/);
+    assert.match(src, /if \(!mountedRef\.current \|\| queueEpochRef\.current !== epoch \|\| signal\.aborted\) return;[\s\S]*?else if \(isVisionQuotaExceededError\(err\)\) \{[\s\S]*?visionQuotaExceededRef\.current = true;[\s\S]*?emitAiQuotaUpdated\(\);[\s\S]*?setVisionQuotaNotice\(\(prev\) => prev \|\| getVisionQuotaExceededMessage\(err, lang\)\);/);
     assert.match(src, /BATCH_QUOTA_LEFTOVER_COPY\.ko/);
     assert.match(src, /data-batch-vision-quota-notice="true"/);
     assert.match(src, /if \(submittingRef\.current \|\| visionQuotaExceededRef\.current\) return;/);
@@ -188,6 +207,7 @@ describe('vision quota client handling', () => {
         analysisControllers: { current: controllers },
         visionQuotaExceededRef: quotaRef,
         isAiConsentRequiredError: () => false,
+        isAnalysisInProgressError,
         isVisionQuotaExceededError,
         getVisionQuotaExceededMessage,
         emitAiQuotaUpdated() {},
@@ -245,6 +265,100 @@ describe('vision quota client handling', () => {
 
     handleRetryAnalysis('r2');
     assert.equal(apiCalls, 1);
+  });
+
+  it('BatchGarmentUploadSheet ignores late 429 from an earlier run and ignores 409 ANALYSIS_IN_PROGRESS', async () => {
+    const src = fs.readFileSync(
+      path.join(repoRoot, 'src/components/BatchGarmentUploadSheet.tsx'),
+      'utf8'
+    );
+    const handler = src.slice(
+      src.indexOf('const runVisionAnalysisForRow'),
+      src.indexOf('const processBatchEntries')
+    );
+    const rows = await import('../../src/services/batchUploadRows.ts');
+    const queueEpochRef = { current: 1 };
+    const quotaRef = { current: false };
+    let notice = '';
+    let emitted = 0;
+    let items = [rows.createEmptyBatchRow({ id: 'r1', fileName: '1.jpg', preparingLabel: 'p' })];
+    let rejectOld!: (err: unknown) => void;
+    let apiMode: 'late429' | 'inProgress' = 'late429';
+
+    const { runVisionAnalysisForRow } = runInNewContext(
+      stripTypeScriptTypes(handler) + '\n;({ runVisionAnalysisForRow })',
+      {
+        ...rows,
+        BATCH_QUOTA_LEFTOVER_COPY: { ko: '남김', en: 'left' },
+        AI_CONSENT_REFUSED_COPY: { garmentManual: { ko: '동의', en: 'consent' } },
+        useCallback: (fn: unknown) => fn,
+        lang: 'ko',
+        mountedRef: { current: true },
+        queueEpochRef,
+        visionQuotaExceededRef: quotaRef,
+        isAiConsentRequiredError: () => false,
+        isAnalysisInProgressError,
+        isVisionQuotaExceededError,
+        getVisionQuotaExceededMessage,
+        emitAiQuotaUpdated() {
+          emitted += 1;
+        },
+        tx: (_lang: string, ko: string, en: string) => (_lang === 'en' ? en : ko),
+        setQuotaSkippedMap() {},
+        setVisionQuotaNotice: (next: string | ((prev: string) => string)) => {
+          notice = typeof next === 'function' ? next(notice) : next;
+        },
+        setItems: (updater: (prev: typeof items) => typeof items) => {
+          items = updater(items);
+        },
+        apiFetch: () =>
+          apiMode === 'late429'
+            ? new Promise((_resolve, reject) => {
+                rejectOld = reject;
+              })
+            : Promise.reject(
+                Object.assign(new Error('running'), {
+                  status: 409,
+                  data: { code: ANALYSIS_IN_PROGRESS_CODE },
+                })
+              ),
+      }
+    ) as {
+      runVisionAnalysisForRow: (id: string, url: string, signal: AbortSignal, epoch: number) => Promise<void>;
+    };
+
+    const staleCtrl = new AbortController();
+    const staleRun = runVisionAnalysisForRow('r1', 'cut', staleCtrl.signal, 1);
+    queueEpochRef.current = 2; // new run or new member started
+    rejectOld(
+      Object.assign(new Error('limit'), {
+        status: 429,
+        data: { code: VISION_QUOTA_EXCEEDED_CODE, limit: 15, period: 'daily' },
+      })
+    );
+    await staleRun;
+    assert.equal(quotaRef.current, false);
+    assert.equal(notice, '');
+    assert.equal(emitted, 0);
+
+    apiMode = 'inProgress';
+    const currentCtrl = new AbortController();
+    await runVisionAnalysisForRow('r1', 'cut', currentCtrl.signal, 2);
+    assert.equal(items[0].status, 'processing');
+    assert.equal(quotaRef.current, false);
+    assert.equal(notice, '');
+  });
+
+  it('Studio2DFittingViewer saved fittings mark no longer depends on isShowingSampleModel', () => {
+    const src = fs.readFileSync(
+      path.join(repoRoot, 'src/components/Studio2DFittingViewer.jsx'),
+      'utf8'
+    );
+    const marker = src.indexOf('data-vton-history-estimated="true"');
+    assert.ok(marker > 0);
+    const historyBlock = src.slice(Math.max(0, marker - 700), marker + 80);
+    assert.match(historyBlock, /!isDemoAccount &&/);
+    assert.doesNotMatch(historyBlock, /!isShowingSampleModel/);
   });
 
   it('NewAcquisitionWizard surfaces VISION_QUOTA_EXCEEDED without mangling copy', () => {

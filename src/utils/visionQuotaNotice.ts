@@ -1,6 +1,7 @@
 import { tx } from './i18n.ts';
 
 export const VISION_QUOTA_EXCEEDED_CODE = 'VISION_QUOTA_EXCEEDED';
+export const ANALYSIS_IN_PROGRESS_CODE = 'ANALYSIS_IN_PROGRESS';
 export const AI_QUOTA_UPDATED_EVENT = 'ainventory:ai-quota-updated';
 
 interface VisionQuotaErrorPayload {
@@ -35,6 +36,18 @@ function formatVisionResetClock(resetAtIso: unknown, lang: string | null | undef
   } catch {
     return '';
   }
+}
+
+export function isAnalysisInProgressError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as VisionQuotaErrorLike;
+  if (Number(e.status || 0) !== 409) return false;
+  const data = e.data && typeof e.data === 'object' ? e.data : null;
+  return (
+    e.code === ANALYSIS_IN_PROGRESS_CODE ||
+    data?.code === ANALYSIS_IN_PROGRESS_CODE ||
+    data?.error === ANALYSIS_IN_PROGRESS_CODE
+  );
 }
 
 export function isVisionQuotaExceededError(err: unknown): boolean {

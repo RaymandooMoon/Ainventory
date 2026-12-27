@@ -181,6 +181,7 @@ it('skips removed photos during preparation and aborts only the removed request'
   const {
     emitAiQuotaUpdated,
     getVisionQuotaExceededMessage,
+    isAnalysisInProgressError,
     isVisionQuotaExceededError,
   } = await import('../../src/utils/visionQuotaNotice.ts');
   const ref = <T,>(current: T) => ({ current });
@@ -191,6 +192,7 @@ it('skips removed photos during preparation and aborts only the removed request'
       isSupportedBatchImageFile,
       emitAiQuotaUpdated,
       getVisionQuotaExceededMessage,
+      isAnalysisInProgressError,
       isVisionQuotaExceededError,
       BATCH_QUOTA_LEFTOVER_COPY: { ko: '', en: '' },
       visionQuotaExceededRef: ref(false),

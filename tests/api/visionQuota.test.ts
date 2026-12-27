@@ -14,8 +14,15 @@ const dbMod = await import('../../server/db.js');
 const { default: db, initDb, closeAndFlushDatabase } = dbMod;
 const { ensureBillingTables } = await import('../../server/billingService.js');
 const { ensureCbtGateTables } = await import('../../server/cbtGateService.js');
-const { ensureAiQuotaTable, reserveAiQuotaSlot, settleAiQuotaSlot, sweepExpiredAiUsageRows, getUserAiQuotaSnapshot } =
-  await import('../../server/aiQuotaService.js');
+const {
+  ensureAiQuotaTable,
+  reserveAiQuotaSlot,
+  settleAiQuotaSlot,
+  sweepExpiredAiUsageRows,
+  getUserAiQuotaSnapshot,
+  PENDING_QUOTA_TTL_MS,
+} = await import('../../server/aiQuotaService.js');
+const { GARMENT_VISION_TIMEOUT_MS } = await import('../../server/garmentVisionService.js');
 const { registerGarmentIngestRoutes } = await import('../../server/routes/garmentIngestRoutes.js');
 const { registerBillingAndAccountRoutes } = await import('../../server/billingAndAccountRouter.js');
 const { registerAuthAccountProfileRoutes } = await import('../../server/routes/authAccountProfileRoutes.js');
@@ -217,6 +224,22 @@ before(async () => {
     MAX_GARMENT_WRITES_PER_WINDOW: 1000,
     analyzeGarmentPhotosImpl: (args: Record<string, unknown>) => currentAnalyzeStub(args),
   });
+
+  const timeoutRouter = express.Router();
+  registerGarmentIngestRoutes(timeoutRouter, {
+    db,
+    requireStrictUserAuth,
+    requirePermission: () => allowAll,
+    resolveAuthorizedClosets: () => ({ ok: true, closets: [], primaryCloset: 'sample' }),
+    SAMPLE_CAPSULE_CATALOG: [],
+    LEGACY_SAMPLE_KEY_ALIASES: {},
+    parseGarmentRow: (row: unknown) => row,
+    checkRateLimit: () => ({ allowed: true, retryAfterSec: 0 }),
+    MAX_GARMENT_WRITES_PER_WINDOW: 1000,
+    visionTimeoutMs: 40,
+    analyzeGarmentPhotosImpl: (args: Record<string, unknown>) => currentAnalyzeStub(args),
+  });
+  app.use('/api-timeout', timeoutRouter);
 
   registerBillingAndAccountRoutes(router, {
     db,
@@ -564,9 +587,84 @@ describe('garment vision quota API', () => {
     assert.equal(expiredKey.status, 429);
   });
 
-  it('frees unsettled pending slots after 5 minutes and refuses to resurrect them on late settle', async () => {
+  it('returns 409 ANALYSIS_IN_PROGRESS without a second AI call when the same key and pictures are running', async () => {
+    const { token } = await createTestUser();
+    let releaseFirst!: () => void;
+    let markEntered!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve;
+    });
+    let calls = 0;
+    currentAnalyzeStub = async () => {
+      calls += 1;
+      if (calls === 1) markEntered();
+      await gate;
+      return { category: 'top', missing_fields: [] };
+    };
+    const body = { front_image: 'data:image/webp;base64,INPROG', lang: 'ko' };
+    const firstPromise = callApi('POST', '/api/garments/vision-analyze', token, {
+      headers: { 'X-Idempotency-Key': 'in-progress-key-1' },
+      body,
+    });
+    await entered;
+    const second = await callApi('POST', '/api/garments/vision-analyze', token, {
+      headers: { 'X-Idempotency-Key': 'in-progress-key-1' },
+      body,
+    });
+    releaseFirst();
+    const first = await firstPromise;
+
+    assert.equal(first.status, 200);
+    assert.equal(second.status, 409);
+    assert.equal(second.json.code, 'ANALYSIS_IN_PROGRESS');
+    assert.equal(calls, 1);
+  });
+
+  it('keeps repeat count across release and re-reservation, and counts success after failure', async () => {
+    const { token, user } = await createTestUser();
+    const keyHeaders = { 'X-Idempotency-Key': 'survive-release-key-1' };
+    const body = { front_image: 'data:image/webp;base64,RETRY_SURVIVE', lang: 'ko' };
+
+    // Original fails -> 0 counted.
+    currentAnalyzeStub = async () => {
+      throw Object.assign(new Error('fail'), { status: 502 });
+    };
+    assert.equal((await callApi('POST', '/api/garments/vision-analyze', token, { headers: keyHeaders, body })).status, 502);
+    assert.equal(((await callApi('GET', '/api/auth/quota', token)).json.vision as { used: number }).used, 0);
+
+    // Retry after failure succeeds -> 1 counted.
+    currentAnalyzeStub = async () => ({ category: 'top', missing_fields: [] });
+    assert.equal((await callApi('POST', '/api/garments/vision-analyze', token, { headers: keyHeaders, body })).status, 200);
+    assert.equal(((await callApi('GET', '/api/auth/quota', token)).json.vision as { used: number }).used, 1);
+
+    // Two free repeats after success -> still 1 counted.
+    assert.equal((await callApi('POST', '/api/garments/vision-analyze', token, { headers: keyHeaders, body })).status, 200);
+    assert.equal((await callApi('POST', '/api/garments/vision-analyze', token, { headers: keyHeaders, body })).status, 200);
+    assert.equal(((await callApi('GET', '/api/auth/quota', token)).json.vision as { used: number }).used, 1);
+
+    // 3rd repeat fails and releases -> replay_count stays 2 so 4th repeat MUST still count.
+    currentAnalyzeStub = async () => {
+      throw Object.assign(new Error('fail again'), { status: 503 });
+    };
+    assert.equal((await callApi('POST', '/api/garments/vision-analyze', token, { headers: keyHeaders, body })).status, 503);
+    const resRow = await db
+      .prepare('SELECT replay_count, status FROM ai_quota_reservations WHERE user_id = ?')
+      .get(String(user.id));
+    assert.equal(Number(resRow.replay_count), 2);
+    assert.equal(resRow.status, 'released');
+
+    currentAnalyzeStub = async () => ({ category: 'top', missing_fields: [] });
+    assert.equal((await callApi('POST', '/api/garments/vision-analyze', token, { headers: keyHeaders, body })).status, 200);
+    assert.equal(((await callApi('GET', '/api/auth/quota', token)).json.vision as { used: number }).used, 2);
+  });
+
+  it('frees unsettled pending slots after 5 minutes, counts late success even 1 over limit, and reports pending reset time', async () => {
     const { user } = await createTestUser();
     const t0 = Date.now();
+    await seedUsageRows(String(user.id), 14, new Date(t0 - 60 * 60 * 1000).toISOString(), 'ok');
     const slot = await reserveAiQuotaSlot(db, {
       userId: user.id,
       subscriptionTier: 'free',
@@ -576,21 +674,54 @@ describe('garment vision quota API', () => {
       nowMs: t0,
     });
     assert.equal(slot.allowed, true);
-    assert.equal(slot.used, 1);
+    assert.equal(slot.used, 15);
+
+    // Full only because of the active pending slot -> reset time is t0 + 5 minutes.
+    const blockedByPending = await reserveAiQuotaSlot(db, {
+      userId: user.id,
+      subscriptionTier: 'free',
+      feature: 'garment_vision',
+      units: 1,
+      requestId: 'other-key-blocked',
+      nowMs: t0 + 10_000,
+    });
+    assert.equal(blockedByPending.allowed, false);
+    assert.equal(blockedByPending.resetAtIso, new Date(t0 + PENDING_QUOTA_TTL_MS).toISOString());
 
     const afterFourMin = await getUserAiQuotaSnapshot(db, {
       userId: user.id,
       subscriptionTier: 'free',
       nowMs: t0 + 4 * 60 * 1000,
     });
-    assert.equal(afterFourMin.vision.used, 1);
+    assert.equal(afterFourMin.vision.used, 15);
+    assert.equal(afterFourMin.vision.resetAtIso, new Date(t0 + PENDING_QUOTA_TTL_MS).toISOString());
 
     const afterSixMin = await getUserAiQuotaSnapshot(db, {
       userId: user.id,
       subscriptionTier: 'free',
       nowMs: t0 + 6 * 60 * 1000,
     });
-    assert.equal(afterSixMin.vision.used, 0);
+    assert.equal(afterSixMin.vision.used, 14);
+
+    // Another call takes the 15th slot after expiry; the late success still settles (16/15).
+    const replacement = await reserveAiQuotaSlot(db, {
+      userId: user.id,
+      subscriptionTier: 'free',
+      feature: 'garment_vision',
+      units: 1,
+      requestId: 'replacement-key',
+      nowMs: t0 + 6 * 60 * 1000,
+    });
+    assert.equal(replacement.allowed, true);
+    await settleAiQuotaSlot(db, {
+      userId: user.id,
+      subscriptionTier: 'free',
+      feature: 'garment_vision',
+      usageLogId: replacement.usageLogId,
+      requestId: 'replacement-key',
+      reservedAtIso: replacement.reservedAtIso,
+      nowMs: t0 + 6 * 60 * 1000 + 1000,
+    });
 
     const lateSettle = await settleAiQuotaSlot(db, {
       userId: user.id,
@@ -599,10 +730,101 @@ describe('garment vision quota API', () => {
       usageLogId: slot.usageLogId,
       requestId: 'stale-pending-1',
       reservedAtIso: slot.reservedAtIso,
-      nowMs: t0 + 6 * 60 * 1000,
+      nowMs: t0 + 6 * 60 * 1000 + 2000,
     });
-    assert.equal(lateSettle.settled, false);
-    assert.equal(lateSettle.used, 0);
+    assert.equal(lateSettle.settled, true);
+    assert.equal(lateSettle.used, 16);
+  });
+
+  it('aborts hung vision calls at timeout without counting (4-minute production default)', async () => {
+    assert.equal(GARMENT_VISION_TIMEOUT_MS, 4 * 60 * 1000);
+    const { token } = await createTestUser();
+    let aborted = false;
+    currentAnalyzeStub = async (args) =>
+      new Promise((_resolve, reject) => {
+        const signal = args.signal as AbortSignal | undefined;
+        signal?.addEventListener('abort', () => {
+          aborted = true;
+          reject(new Error('aborted'));
+        });
+      });
+
+    const res = await fetch(`${baseUrl}/api-timeout/garments/vision-analyze`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ front_image: 'data:image/webp;base64,HANG', lang: 'ko' }),
+    });
+    const json = (await res.json()) as Record<string, unknown>;
+    assert.equal(res.status, 504);
+    assert.equal(json.code, 'VISION_ANALYSIS_TIMEOUT');
+    assert.equal(aborted, true);
+    assert.equal(((await callApi('GET', '/api/auth/quota', token)).json.vision as { used: number }).used, 0);
+  });
+
+  it('keeps own wishlist garment ids in export and hides unreadable packing items like GET /packing-lists', async () => {
+    const { token, user } = await createTestUser();
+    const other = await createTestUser();
+    const wishKey = buildWishlistClosetKey(user.id) as string;
+    const nowIso = new Date().toISOString();
+
+    const insertGarment = async (closetOwner: string, ownerId: number, name: string, img: string) => {
+      const r = await db
+        .prepare(
+          `INSERT INTO garments (
+             closet_owner, owner_user_id, name, category, subcategory, color_name, color_hex,
+             seasons, min_temp, max_temp, water_resistant, formality,
+             brand, price, wear_count, status, image_url, notes,
+             fabric, slot_key, base_glb, physics_preset, custom_texture, created_at
+           ) VALUES (?, ?, ?, 'top', 'shirt', 'white', '#FFFFFF', '[]', 10, 25, 0, 'smart',
+                     'Brand', 10000, 0, 'active', ?, '', 'cotton', 'top', 'top_shirt', 'drape', 0, ?)`
+        )
+        .run(closetOwner, ownerId, name, img, nowIso);
+      return Number(r.lastInsertRowid);
+    };
+    const ownWishId = await insertGarment(wishKey, user.id, 'My Wish Shirt', '/seed/wish.webp');
+    const foreignId = await insertGarment(other.user.default_closet, other.user.id, 'Secret Coat', '/uploads/secret.webp');
+
+    await db
+      .prepare("INSERT INTO outfits (closet_owner, title, occasion, season, item_ids, memo) VALUES (?, 'Wish Look', 'daily', 'all', ?, '')")
+      .run(wishKey, JSON.stringify([ownWishId, foreignId]));
+    await db
+      .prepare("INSERT INTO wear_logs (closet_owner, worn_date, item_ids, status, counted_wears) VALUES (?, '2026-12-20', ?, 'worn', ?)")
+      .run(user.default_closet, JSON.stringify([ownWishId, foreignId]), JSON.stringify([{ g: ownWishId, d: '2026-12-20' }, { g: foreignId, d: '2026-12-20' }]));
+    await db
+      .prepare("INSERT INTO packing_lists (closet_owner, title, destination, start_date, end_date, climate, items_json) VALUES (?, 'Trip', 'Seoul', '2026-12-28', '2026-12-29', 'cold', ?)")
+      .run(
+        user.default_closet,
+        JSON.stringify([
+          { key: `g-${ownWishId}`, garment_id: ownWishId, name: 'My Wish Shirt', category: 'top', image_url: '/seed/wish.webp', qty: 1 },
+          { key: `g-${foreignId}`, garment_id: foreignId, name: 'Secret Coat', category: 'outer', image_url: '/uploads/secret.webp', qty: 1 },
+          { key: 'item-plain', garment_id: null, name: 'Toothbrush', qty: 1 },
+        ])
+      );
+
+    const exported = await callApi('GET', '/api/account/export', token);
+    assert.equal(exported.status, 200);
+    const backup = exported.json.backup as {
+      outfits: Array<{ item_ids: number[]; hidden_item_count?: number }>;
+      wearLogs: Array<{ item_ids: number[]; hidden_item_count?: number }>;
+      packingLists: Array<{ items_json: string; items: Array<Record<string, unknown>>; missing_item_count?: number }>;
+    };
+    assert.deepEqual(backup.outfits[0].item_ids, [ownWishId]);
+    assert.equal(backup.outfits[0].hidden_item_count, 1);
+    assert.deepEqual(backup.wearLogs[0].item_ids, [ownWishId]);
+    assert.equal(backup.wearLogs[0].hidden_item_count, 1);
+
+    const list = backup.packingLists[0];
+    assert.equal(list.missing_item_count, 1);
+    assert.equal(list.items.length, 2);
+    assert.equal(list.items_json.includes('Secret Coat'), false);
+    assert.equal(list.items_json.includes('secret.webp'), false);
+    assert.equal(list.items_json.includes(String(foreignId)), false);
+    assert.deepEqual(JSON.parse(list.items_json), list.items);
+    assert.equal(list.items[0].garment_id, ownWishId);
+    assert.equal(list.items[1].name, 'Toothbrush');
   });
 
   it('keeps the shared pool limit for onboarding demo visitor accounts', async () => {
