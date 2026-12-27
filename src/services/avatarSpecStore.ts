@@ -27,10 +27,12 @@ import {
   normalizeSeasonKey,
 } from './skinProfileStore.ts';
 
+import { BODY_LIMITS, formatBodyLimitMessage } from '../shared/bodyLimits.js';
+
 export const AVATAR_SPEC_STORAGE_KEY = 'ainventory_avatar_spec_v2';
 
-export const MIN_AVATAR_HEIGHT_CM = 100;
-export const MAX_AVATAR_HEIGHT_CM = 230;
+export const MIN_AVATAR_HEIGHT_CM = BODY_LIMITS.heightCm.min;
+export const MAX_AVATAR_HEIGHT_CM = BODY_LIMITS.heightCm.max;
 
 export type HeightValidationResult =
   | { valid: true; heightCm: number }
@@ -52,9 +54,7 @@ export function validateHeightCmInput(
       valid: false,
       reason: 'empty',
       title: isEn ? 'Height Input Required' : '신장(키) 입력 오류',
-      message: isEn
-        ? 'Please enter your height in cm (valid range: 100cm – 230cm).'
-        : '신장(키) 값을 입력해 주세요. (입력 가능 범위: 100cm ~ 230cm)',
+      message: formatBodyLimitMessage('heightCm', lang),
     };
   }
 
@@ -80,8 +80,8 @@ export function validateHeightCmInput(
       reason: 'out_of_range',
       title: isEn ? 'Height Out of Range' : '신장(키) 허용 범위 초과',
       message: isEn
-        ? `Entered height (${trimmed}cm) is outside the valid range (100cm – 230cm). Please enter a value between 100 and 230.`
-        : `입력하신 신장(${trimmed}cm)이 허용 범위(100cm ~ 230cm)를 벗어났습니다. 100에서 230 사이의 값을 입력해 주세요.`,
+        ? `Entered height (${trimmed}cm) is outside the valid range (${MIN_AVATAR_HEIGHT_CM}cm - ${MAX_AVATAR_HEIGHT_CM}cm). Please enter a value between ${MIN_AVATAR_HEIGHT_CM} and ${MAX_AVATAR_HEIGHT_CM}.`
+        : `입력하신 신장(${trimmed}cm)이 허용 범위(${MIN_AVATAR_HEIGHT_CM}cm ~ ${MAX_AVATAR_HEIGHT_CM}cm)를 벗어났습니다. ${MIN_AVATAR_HEIGHT_CM}에서 ${MAX_AVATAR_HEIGHT_CM} 사이의 값을 입력해 주세요.`,
     };
   }
 
@@ -1109,24 +1109,17 @@ export function sanitizeAvatarSpec(raw?: unknown): AvatarSpec {
       ? (obj.anthropometrics as Record<string, unknown>)
       : {};
 
-  const heightCm = Math.round(
-    sanitizeFiniteNumber(
-      rawAnthro.heightCm ?? obj.heightCm,
-      base.anthropometrics.heightCm,
-      BODY_MEASUREMENT_LIMITS.heightCm.min,
-      BODY_MEASUREMENT_LIMITS.heightCm.max,
-      0
-    )
-  );
-  const weightKg = Math.round(
-    sanitizeFiniteNumber(
-      rawAnthro.weightKg ?? obj.weightKg,
-      base.anthropometrics.weightKg,
-      BODY_MEASUREMENT_LIMITS.weightKg.min,
-      BODY_MEASUREMENT_LIMITS.weightKg.max,
-      0
-    )
-  );
+  // Preserve stored positive values even outside BODY_LIMITS; drawing clamps in resolveCoupledBodyMetrics.
+  const rawHeightCandidate = Number(rawAnthro.heightCm ?? obj.heightCm);
+  const heightCm =
+    Number.isFinite(rawHeightCandidate) && rawHeightCandidate > 0
+      ? Math.round(rawHeightCandidate)
+      : base.anthropometrics.heightCm;
+  const rawWeightCandidate = Number(rawAnthro.weightKg ?? obj.weightKg);
+  const weightKg =
+    Number.isFinite(rawWeightCandidate) && rawWeightCandidate > 0
+      ? Math.round(rawWeightCandidate)
+      : base.anthropometrics.weightKg;
   const heightEstimated = rawAnthro.heightEstimated === true;
   const weightEstimated = rawAnthro.weightEstimated === true;
   const heightEdited = rawAnthro.heightEdited === true;
@@ -1941,7 +1934,10 @@ export function resolveProfileBodySavePatch(input: ProfileBodySavePatchInput): {
   }
 
   const rawHeight = Number(spec.heightCm);
-  const heightValid = Number.isFinite(rawHeight) && rawHeight >= 100 && rawHeight <= 230;
+  const heightValid =
+    Number.isFinite(rawHeight) &&
+    rawHeight >= BODY_MEASUREMENT_LIMITS.heightCm.min &&
+    rawHeight <= BODY_MEASUREMENT_LIMITS.heightCm.max;
   const heightEdited = spec.heightEdited;
   const heightEstimated = spec.heightEstimated === true;
   if (!heightEstimated && heightValid) {
@@ -1953,7 +1949,10 @@ export function resolveProfileBodySavePatch(input: ProfileBodySavePatchInput): {
   }
 
   const rawWeight = Number(spec.weightKg);
-  const weightValid = Number.isFinite(rawWeight) && rawWeight >= 30 && rawWeight <= 180;
+  const weightValid =
+    Number.isFinite(rawWeight) &&
+    rawWeight >= BODY_MEASUREMENT_LIMITS.weightKg.min &&
+    rawWeight <= BODY_MEASUREMENT_LIMITS.weightKg.max;
   const weightEdited = spec.weightEdited;
   const weightEstimated = spec.weightEstimated === true;
   if (!weightEstimated && weightValid) {
@@ -2521,38 +2520,29 @@ export function bridgeLegacyPropsToAvatarSpec(
     }
   }
 
-  // 3. Height & Weight resolution
+  // 3. Height & Weight resolution (never clamp stored positive values when displaying)
   const realUserHeight =
     realUser?.heightCm !== null &&
     realUser?.heightCm !== undefined &&
     Number(realUser.heightCm) > 0 &&
     Number.isFinite(Number(realUser.heightCm))
-      ? clamp(
-          Math.round(Number(realUser.heightCm)),
-          BODY_MEASUREMENT_LIMITS.heightCm.min,
-          BODY_MEASUREMENT_LIMITS.heightCm.max
-        )
+      ? Math.round(Number(realUser.heightCm))
       : null;
   const realUserWeight =
     realUser?.weightKg !== null &&
     realUser?.weightKg !== undefined &&
     Number(realUser.weightKg) > 0 &&
     Number.isFinite(Number(realUser.weightKg))
-      ? clamp(
-          Math.round(Number(realUser.weightKg)),
-          BODY_MEASUREMENT_LIMITS.weightKg.min,
-          BODY_MEASUREMENT_LIMITS.weightKg.max
-        )
+      ? Math.round(Number(realUser.weightKg))
       : null;
 
   const propHeightRaw = realUser ? realUserHeight ?? bodySpec?.heightCm : bodySpec?.heightCm;
   const propHeight =
-    propHeightRaw !== null && propHeightRaw !== undefined && Number.isFinite(Number(propHeightRaw))
-      ? clamp(
-          Math.round(Number(propHeightRaw)),
-          BODY_MEASUREMENT_LIMITS.heightCm.min,
-          BODY_MEASUREMENT_LIMITS.heightCm.max
-        )
+    propHeightRaw !== null &&
+    propHeightRaw !== undefined &&
+    Number.isFinite(Number(propHeightRaw)) &&
+    Number(propHeightRaw) > 0
+      ? Math.round(Number(propHeightRaw))
       : null;
   const heightCm =
     propHeight !== null && (!baseline || propHeight !== baseline.heightCm)
@@ -2564,12 +2554,11 @@ export function bridgeLegacyPropsToAvatarSpec(
 
   const propWeightRaw = realUser ? realUserWeight ?? bodySpec?.weightKg : bodySpec?.weightKg;
   const propWeight =
-    propWeightRaw !== null && propWeightRaw !== undefined && Number.isFinite(Number(propWeightRaw))
-      ? clamp(
-          Math.round(Number(propWeightRaw)),
-          BODY_MEASUREMENT_LIMITS.weightKg.min,
-          BODY_MEASUREMENT_LIMITS.weightKg.max
-        )
+    propWeightRaw !== null &&
+    propWeightRaw !== undefined &&
+    Number.isFinite(Number(propWeightRaw)) &&
+    Number(propWeightRaw) > 0
+      ? Math.round(Number(propWeightRaw))
       : null;
   const weightKg =
     propWeight !== null && (!baseline || propWeight !== baseline.weightKg)

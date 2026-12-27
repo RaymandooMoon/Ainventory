@@ -304,7 +304,7 @@ export function BufferedAtelierSlider({
 
 /**
  * Reusable 3 Primary White-Track / Circular-Handle Sliders:
- * 1) 신장 (cm) — Direct Input [100..230cm] + Slider [BODY_MEASUREMENT_LIMITS.heightCm]
+ * 1) 신장 (cm) — Direct Input + Slider [BODY_MEASUREMENT_LIMITS.heightCm]
  * 2) 몸무게 (kg) [BODY_MEASUREMENT_LIMITS.weightKg]
  * 3) 체형 슬라이더 [0..100] with exact `50% === 1.00x` piecewise interpolation
  */
@@ -460,7 +460,13 @@ export function PrimaryBodyAtelierSliders({
     }
   };
 
-  const isHeightTextInvalid = !validateHeightCmInput(effectiveHeightText, lang).valid;
+  const isStoredUntouchedHeight =
+    !anthro.heightEdited &&
+    effectiveHeightText.trim() !== '' &&
+    Number(effectiveHeightText.trim()) === currentHeightCm &&
+    currentHeightCm > 0;
+  const isHeightTextInvalid =
+    !isStoredUntouchedHeight && !validateHeightCmInput(effectiveHeightText, lang).valid;
 
   const heightDirectInputSlot = (
     <div className="atelier-height-direct-field">
@@ -472,8 +478,8 @@ export function PrimaryBodyAtelierSliders({
         aria-invalid={isHeightTextInvalid ? 'true' : 'false'}
         aria-label={tx(
           lang,
-          '신장 직접 입력 (100~230cm)',
-          'Direct height input (100 to 230 cm)'
+          `신장 직접 입력 (${BODY_MEASUREMENT_LIMITS.heightCm.min}~${BODY_MEASUREMENT_LIMITS.heightCm.max}cm)`,
+          `Direct height input (${BODY_MEASUREMENT_LIMITS.heightCm.min} to ${BODY_MEASUREMENT_LIMITS.heightCm.max} cm)`
         )}
         placeholder="170"
         value={effectiveHeightText}

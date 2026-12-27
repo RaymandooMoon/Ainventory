@@ -14,6 +14,7 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
+import { BODY_LIMITS } from '../shared/bodyLimits.js';
 import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
 import {
   apiFetch,
@@ -2181,8 +2182,8 @@ export default function LoginView({
                   <AuthFieldInput
                     id="register-height-input"
                     type="number"
-                    min={145}
-                    max={200}
+                    min={BODY_LIMITS.heightCm.min}
+                    max={BODY_LIMITS.heightCm.max}
                     clearable={false}
                     tabular
                     unitSuffix="cm"
@@ -2197,8 +2198,8 @@ export default function LoginView({
                   <AuthFieldInput
                     id="register-weight-input"
                     type="number"
-                    min={38}
-                    max={130}
+                    min={BODY_LIMITS.weightKg.min}
+                    max={BODY_LIMITS.weightKg.max}
                     clearable={false}
                     tabular
                     unitSuffix="kg"

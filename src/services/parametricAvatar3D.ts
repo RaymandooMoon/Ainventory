@@ -1,13 +1,11 @@
 import type { GarmentRecord, WearSlotKey } from '../contracts/carbonDesignContract.ts';
+import { BODY_LIMITS } from '../shared/bodyLimits.js';
 import { MAX_FRAMING_HEIGHT_CM, MIN_FRAMING_HEIGHT_CM } from '../utils/stageFramingEngine.ts';
 import type { FittingSlotAssignments } from './fittingRenderer.ts';
 import { isGuestOnMemberDevice } from './deviceOwner.ts';
 
-/** Shared slider and body-spec storage limits. */
-export const BODY_MEASUREMENT_LIMITS = {
-  heightCm: { min: 120, max: 220 },
-  weightKg: { min: 30, max: 200 },
-} as const;
+/** Shared slider and body-spec limits (single source in src/shared/bodyLimits.js). */
+export const BODY_MEASUREMENT_LIMITS = BODY_LIMITS;
 
 /** Real drawing limits applied by avatar math and stage framing. */
 export const FIGURE_DRAWING_LIMITS = {
@@ -188,14 +186,9 @@ export function sanitizeBodySpec(partial?: Partial<BodyMorphSpec> | null): BodyM
   return {
     gender,
     ...(genderConfirmed ? { genderConfirmed: true } : {}),
-    heightCm:
-      Number.isFinite(h) && h > 0
-        ? clamp(Math.round(h), BODY_MEASUREMENT_LIMITS.heightCm.min, BODY_MEASUREMENT_LIMITS.heightCm.max)
-        : def.heightCm,
-    weightKg:
-      Number.isFinite(w) && w > 0
-        ? clamp(Math.round(w), BODY_MEASUREMENT_LIMITS.weightKg.min, BODY_MEASUREMENT_LIMITS.weightKg.max)
-        : def.weightKg,
+    // Preserve stored positive values even when outside BODY_LIMITS so displaying never alters them.
+    heightCm: Number.isFinite(h) && h > 0 ? Math.round(h) : def.heightCm,
+    weightKg: Number.isFinite(w) && w > 0 ? Math.round(w) : def.weightKg,
     bodyShape: normalizeBodyShape(partial?.bodyShape),
     bodyFatPct: Number.isFinite(bf) && bf >= 4 && bf <= 55 ? Number(bf.toFixed(1)) : null,
     inbodyType,

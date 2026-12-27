@@ -26,6 +26,7 @@ import {
 import { sendVerificationOtpEmail } from '../mailer.js';
 import { assignUserRole } from '../rbac.js';
 import { normalizeBodyShapeKey } from '../wardrobeStatsAndGenerator.js';
+import { validateBodyMeasurementInput } from '../../src/shared/bodyLimits.js';
 
 const INSERT_EMAIL_MEMBER_SQL = `
   INSERT INTO users (
@@ -41,14 +42,6 @@ function createHttpError(status, message, code) {
   err.status = status;
   err.code = code;
   return err;
-}
-
-function parseSignupNumber(value, min, max) {
-  if (value === null || value === undefined || value === '') return null;
-  if (typeof value === 'string' && !value.trim()) return null;
-  const n = Number(value);
-  if (!Number.isFinite(n) || n <= 0) return null;
-  return Number(Math.max(min, Math.min(max, n)).toFixed(1));
 }
 
 async function allocateUniqueUsername(cleanEmail, sanitizeSafeSlug) {
@@ -67,19 +60,34 @@ async function allocateUniqueUsername(cleanEmail, sanitizeSafeSlug) {
 }
 
 function parseEmailSignupProfile(body, cleanUsername) {
+  const heightCheck = validateBodyMeasurementInput('heightCm', body?.heightCm ?? body?.height_cm);
+  if (!heightCheck.ok) {
+    return {
+      ok: false,
+      status: 400,
+      body: { error: heightCheck.message, errorEn: heightCheck.messageEn, code: heightCheck.code },
+    };
+  }
+  const weightCheck = validateBodyMeasurementInput('weightKg', body?.weightKg ?? body?.weight_kg);
+  if (!weightCheck.ok) {
+    return {
+      ok: false,
+      status: 400,
+      body: { error: weightCheck.message, errorEn: weightCheck.messageEn, code: weightCheck.code },
+    };
+  }
   const cleanGender =
     body?.gender === 'female' ? 'female' : body?.gender === 'male' ? 'male' : null;
-  const cleanHeightCm = parseSignupNumber(body?.heightCm ?? body?.height_cm, 120, 220);
-  const cleanWeightKg = parseSignupNumber(body?.weightKg ?? body?.weight_kg, 30, 180);
   const cleanBodyShape = normalizeBodyShapeKey(body?.bodyShape ?? body?.body_shape);
   const cleanDisplayName = String(body?.displayName || cleanUsername).trim().slice(0, 60);
   const cleanClosetName = String(body?.closetName || `${cleanDisplayName}의 옷장`)
     .trim()
     .slice(0, 80);
   return {
+    ok: true,
     cleanGender,
-    cleanHeightCm,
-    cleanWeightKg,
+    cleanHeightCm: heightCheck.value,
+    cleanWeightKg: weightCheck.value,
     cleanBodyShape,
     cleanDisplayName,
     cleanClosetName,
@@ -404,6 +412,7 @@ async function handleRegisterEmail(req, res, deps) {
 
   const cleanUsername = await allocateUniqueUsername(checked.cleanEmail, deps.sanitizeSafeSlug);
   const profile = parseEmailSignupProfile(checked.body, cleanUsername);
+  if (!profile.ok) return res.status(profile.status).json(profile.body);
   const passwordHash = hashPassword(checked.pwStr);
 
   let createdUser;

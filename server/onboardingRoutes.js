@@ -1,3 +1,4 @@
+import { BODY_LIMITS, validateBodyMeasurementInput } from '../src/shared/bodyLimits.js';
 import { starterMeasurement } from '../src/shared/starterStyleCatalog.js';
 import {
   classifyInBodyType,
@@ -33,10 +34,10 @@ const PHOTO_DATA_URL_RE = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0
 const ONBOARDING_PHOTO_RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 const ONBOARDING_PHOTO_RATE_MAX = 10;
 const MAX_ONBOARDING_RATE_BUCKETS = 2048;
-export const BODY_ESTIMATE_HEIGHT_MIN_CM = 120;
-export const BODY_ESTIMATE_HEIGHT_MAX_CM = 220;
-export const BODY_ESTIMATE_WEIGHT_MIN_KG = 30;
-export const BODY_ESTIMATE_WEIGHT_MAX_KG = 200;
+export const BODY_ESTIMATE_HEIGHT_MIN_CM = BODY_LIMITS.heightCm.min;
+export const BODY_ESTIMATE_HEIGHT_MAX_CM = BODY_LIMITS.heightCm.max;
+export const BODY_ESTIMATE_WEIGHT_MIN_KG = BODY_LIMITS.weightKg.min;
+export const BODY_ESTIMATE_WEIGHT_MAX_KG = BODY_LIMITS.weightKg.max;
 export const BODY_ESTIMATE_MIN_CONFIDENCE = 0.6;
 
 function parseBoundedNumber(raw, min, max) {
@@ -100,7 +101,7 @@ function confidenceScoreToLabel(score) {
 /**
  * Validates a Gemini height/weight estimate from an onboarding photo.
  * Returns `{ heightCm, weightKg, confidence }` only when the photo shows the full body,
- * confidence meets the threshold, and values fall within sane bounds (120-220 cm, 30-200 kg).
+ * confidence meets the threshold, and values fall within BODY_LIMITS (100-230 cm, 30-200 kg).
  *
  * @param {any} raw
  * @returns {{ heightCm: number; weightKg: number; confidence: number } | null}
@@ -135,11 +136,19 @@ export function sanitizeBodyMeasurementEstimate(raw) {
 function starterBodyProfile(input, userRow) {
   return {
     heightCm:
-      starterMeasurement(input.heightCm ?? input.height_cm, 100, 230) ??
-      starterMeasurement(userRow.height_cm, 100, 230),
+      starterMeasurement(
+        input.heightCm ?? input.height_cm,
+        BODY_LIMITS.heightCm.min,
+        BODY_LIMITS.heightCm.max
+      ) ??
+      starterMeasurement(userRow.height_cm, BODY_LIMITS.heightCm.min, BODY_LIMITS.heightCm.max),
     weightKg:
-      starterMeasurement(input.weightKg ?? input.weight_kg, 30, 200) ??
-      starterMeasurement(userRow.weight_kg, 30, 200),
+      starterMeasurement(
+        input.weightKg ?? input.weight_kg,
+        BODY_LIMITS.weightKg.min,
+        BODY_LIMITS.weightKg.max
+      ) ??
+      starterMeasurement(userRow.weight_kg, BODY_LIMITS.weightKg.min, BODY_LIMITS.weightKg.max),
     bodyShape:
       normalizeBodyShapeKey(input.bodyShape ?? input.body_shape) ?? normalizeBodyShapeKey(userRow.body_shape),
   };
@@ -240,7 +249,7 @@ async function analyzeOnboardingPhotoWithGemini({ mimeType, base64Data, hintGend
     '  "summaryEn": "1 short neutral English tailoring sentence (under 70 chars, respectful)"',
     '}',
     'Guidelines:',
-    '- Estimate heightCm (120-220) and weightKg (30-200) ONLY when the full body is visible (photoScope="full_body").',
+    `- Estimate heightCm (${BODY_LIMITS.heightCm.min}-${BODY_LIMITS.heightCm.max}) and weightKg (${BODY_LIMITS.weightKg.min}-${BODY_LIMITS.weightKg.max}) ONLY when the full body is visible (photoScope="full_body").`,
     '- If the photo is upper-body only, a passport/ID-style head shot, face-only close-up, heavily occluded, blurry, or no body is visible, set photoScope="upper_body" / "face_only" / "no_person" accordingly, heightCm=null, weightKg=null, and confidence<=0.3. Never invent demographic averages.',
     '- Set confidence as a decimal from 0.0 to 1.0 reflecting how reliably heightCm and weightKg can be estimated from visible full-body proportions (>=0.75 clear full-body, 0.6-0.75 mostly clear full-body, <0.5 upper-body/cropped/face-only/ambiguous).',
     '- Male InBody bodyFatPct bands: <10% very low, 10-15% low/athletic, 15-20% balanced, >=20% higher.',
@@ -600,8 +609,32 @@ export function mountOnboardingRoutes(
         body.age
       );
       const incomingAge = parseBoundedNumber(body.age, 8, 105);
-      const incomingHeight = parseBoundedNumber(body.heightCm ?? body.height_cm, 100, 230);
-      const incomingWeight = parseBoundedNumber(body.weightKg ?? body.weight_kg, 30, 200);
+      const heightCheck = validateBodyMeasurementInput(
+        'heightCm',
+        body.heightCm ?? body.height_cm
+      );
+      if (!heightCheck.ok) {
+        return res.status(400).json({
+          ok: false,
+          error: heightCheck.message,
+          errorEn: heightCheck.messageEn,
+          code: heightCheck.code,
+        });
+      }
+      const weightCheck = validateBodyMeasurementInput(
+        'weightKg',
+        body.weightKg ?? body.weight_kg
+      );
+      if (!weightCheck.ok) {
+        return res.status(400).json({
+          ok: false,
+          error: weightCheck.message,
+          errorEn: weightCheck.messageEn,
+          code: weightCheck.code,
+        });
+      }
+      const incomingHeight = heightCheck.value;
+      const incomingWeight = weightCheck.value;
       const incomingBodyFatPct = parseBoundedNumber(body.bodyFatPct ?? body.body_fat_pct, 4, 55);
       const incomingInbodyKey = normalizeInBodyTypeKey(body.inbodyType ?? body.inbody_type);
       const rawBodyShape = body.bodyShape ?? body.body_shape;

@@ -14,7 +14,6 @@ import {
   sanitizeAvatarSpec,
 } from '../avatarSpecStore.ts';
 import {
-  BODY_MEASUREMENT_LIMITS,
   getConfirmedBodyGender,
   getStoredBodySpec,
   normalizeBodyShape,
@@ -183,34 +182,30 @@ export function normalizeGenderNeutralProfile(
       closestPreset.personalColor
   );
 
-  const heightCm = clamp(
-    Math.round(
-      Number(
-        input?.heightCm ??
-          input?.profile?.heightCm ??
-          input?.bodySpec?.heightCm ??
-          baseSpec.anthropometrics.heightCm ??
-          input?.user?.heightCm ??
-          172
-      ) || 172
-    ),
-    BODY_MEASUREMENT_LIMITS.heightCm.min,
-    BODY_MEASUREMENT_LIMITS.heightCm.max
+  const rawHeightCandidate = Number(
+    input?.heightCm ??
+      input?.profile?.heightCm ??
+      input?.bodySpec?.heightCm ??
+      baseSpec.anthropometrics.heightCm ??
+      input?.user?.heightCm ??
+      172
   );
-  const weightKg = clamp(
-    Math.round(
-      Number(
-        input?.weightKg ??
-          input?.profile?.weightKg ??
-          input?.bodySpec?.weightKg ??
-          baseSpec.anthropometrics.weightKg ??
-          input?.user?.weightKg ??
-          64
-      ) || 64
-    ),
-    BODY_MEASUREMENT_LIMITS.weightKg.min,
-    BODY_MEASUREMENT_LIMITS.weightKg.max
+  const heightCm =
+    Number.isFinite(rawHeightCandidate) && rawHeightCandidate > 0
+      ? Math.round(rawHeightCandidate)
+      : 172;
+  const rawWeightCandidate = Number(
+    input?.weightKg ??
+      input?.profile?.weightKg ??
+      input?.bodySpec?.weightKg ??
+      baseSpec.anthropometrics.weightKg ??
+      input?.user?.weightKg ??
+      64
   );
+  const weightKg =
+    Number.isFinite(rawWeightCandidate) && rawWeightCandidate > 0
+      ? Math.round(rawWeightCandidate)
+      : 64;
   const hasPositiveFinite = (v: unknown): boolean =>
     v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) && Number(v) > 0;
   const specAnthro = input?.avatarSpec?.anthropometrics ?? null;

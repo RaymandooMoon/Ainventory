@@ -12,6 +12,7 @@ import {
   Sun,
 } from 'lucide-react';
 import type { UserProfile } from '../../contracts/carbonDesignContract.ts';
+import { formatBodyLimitMessage } from '../../shared/bodyLimits.js';
 import {
   classifyInBodyType,
   getDefaultBodyFatPctForDemographic,
@@ -748,18 +749,15 @@ export default function OnboardingWizardModal({
         const parsed = parseOnboardingBodyFields(bodyFields);
         const hasHeightInput = bodyFields.heightInput.trim().length > 0;
         const hasWeightInput = bodyFields.weightInput.trim().length > 0;
-        if (
-          (hasHeightInput && parsed.heightCm === null) ||
-          (hasWeightInput && parsed.weightKg === null)
-        ) {
+        const invalidNewHeight = hasHeightInput && heightTouched && parsed.heightCm === null;
+        const invalidNewWeight = hasWeightInput && weightTouched && parsed.weightKg === null;
+        if (invalidNewHeight || invalidNewWeight) {
           setErrorMsg(
-            tx(
-              lang,
-              '키(100~230cm)와 몸무게(30~200kg) 범위를 확인해 주세요.',
-              'Please check height (100-230 cm) and weight (30-200 kg).'
-            )
+            invalidNewHeight
+              ? formatBodyLimitMessage('heightCm', lang)
+              : formatBodyLimitMessage('weightKg', lang)
           );
-          if (hasHeightInput && parsed.heightCm === null) {
+          if (invalidNewHeight) {
             heightInputRef.current?.focus();
           } else {
             weightInputRef.current?.focus();

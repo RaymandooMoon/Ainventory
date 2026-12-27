@@ -1,12 +1,13 @@
+import { BODY_LIMITS } from '../../shared/bodyLimits.js';
 import type {
   OnboardingBodyMeasurementEstimate,
   OnboardingPhotoEstimate,
 } from '../../services/onboardingService.ts';
 
-export const ONBOARDING_MANUAL_HEIGHT_MIN_CM = 100;
-export const ONBOARDING_MANUAL_HEIGHT_MAX_CM = 230;
-export const ONBOARDING_MANUAL_WEIGHT_MIN_KG = 30;
-export const ONBOARDING_MANUAL_WEIGHT_MAX_KG = 200;
+export const ONBOARDING_MANUAL_HEIGHT_MIN_CM = BODY_LIMITS.heightCm.min;
+export const ONBOARDING_MANUAL_HEIGHT_MAX_CM = BODY_LIMITS.heightCm.max;
+export const ONBOARDING_MANUAL_WEIGHT_MIN_KG = BODY_LIMITS.weightKg.min;
+export const ONBOARDING_MANUAL_WEIGHT_MAX_KG = BODY_LIMITS.weightKg.max;
 export const ONBOARDING_BODY_ESTIMATE_MIN_CONFIDENCE = 0.6;
 
 export const BODY_ESTIMATE_FIELD_COPY = {
@@ -101,18 +102,13 @@ export function createInitialBodyFieldsState(
   defaults?: { heightCm: number; weightKg: number }
 ): OnboardingBodyFieldsState {
   void defaults;
+  // Keep any positive saved measurement as-is even when outside BODY_LIMITS.
   const validSavedHeight =
-    typeof savedHeightCm === 'number' &&
-    Number.isFinite(savedHeightCm) &&
-    savedHeightCm >= ONBOARDING_MANUAL_HEIGHT_MIN_CM &&
-    savedHeightCm <= ONBOARDING_MANUAL_HEIGHT_MAX_CM
+    typeof savedHeightCm === 'number' && Number.isFinite(savedHeightCm) && savedHeightCm > 0
       ? Math.round(savedHeightCm)
       : null;
   const validSavedWeight =
-    typeof savedWeightKg === 'number' &&
-    Number.isFinite(savedWeightKg) &&
-    savedWeightKg >= ONBOARDING_MANUAL_WEIGHT_MIN_KG &&
-    savedWeightKg <= ONBOARDING_MANUAL_WEIGHT_MAX_KG
+    typeof savedWeightKg === 'number' && Number.isFinite(savedWeightKg) && savedWeightKg > 0
       ? Math.round(savedWeightKg)
       : null;
 
@@ -149,10 +145,10 @@ export function isAcceptedPhotoBodyEstimate(
   return (
     estimate.confidence >= ONBOARDING_BODY_ESTIMATE_MIN_CONFIDENCE &&
     estimate.confidence <= 1 &&
-    estimate.heightCm >= 120 &&
-    estimate.heightCm <= 220 &&
-    estimate.weightKg >= 30 &&
-    estimate.weightKg <= 200
+    estimate.heightCm >= BODY_LIMITS.heightCm.min &&
+    estimate.heightCm <= BODY_LIMITS.heightCm.max &&
+    estimate.weightKg >= BODY_LIMITS.weightKg.min &&
+    estimate.weightKg <= BODY_LIMITS.weightKg.max
   );
 }
 

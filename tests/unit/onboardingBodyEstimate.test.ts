@@ -51,7 +51,9 @@ import {
   resolveProfileBodySavePatch,
   sanitizeAvatarSpec,
   shouldCommitSliderValue,
+  validateHeightCmInput,
 } from '../../src/services/avatarSpecStore.ts';
+import { BODY_LIMITS, validateBodyMeasurementInput } from '../../src/shared/bodyLimits.js';
 import {
   BODY_MEASUREMENT_LIMITS,
   FIGURE_DRAWING_LIMITS,
@@ -70,7 +72,7 @@ import { AI_CONSENT_COPY } from '../../src/components/common/aiConsentCopy.ts';
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 
 describe('Onboarding photo height/weight estimation bounds, confidence & editable prefill', () => {
-  it('accepts valid full-body estimates within 120-220 cm and 30-200 kg above threshold', () => {
+  it('accepts valid full-body estimates within 100-230 cm and 30-200 kg above threshold', () => {
     assert.deepEqual(
       sanitizeBodyMeasurementEstimate({
         heightCm: 174.4,
@@ -87,7 +89,7 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
         confidence: BODY_ESTIMATE_MIN_CONFIDENCE,
         photoScope: 'full_body',
       }),
-      { heightCm: 120, weightKg: 30, confidence: 0.6 }
+      { heightCm: 100, weightKg: 30, confidence: 0.6 }
     );
     assert.deepEqual(
       sanitizeBodyMeasurementEstimate({
@@ -96,7 +98,7 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
         confidence: 'high',
         photoScope: 'full_body',
       }),
-      { heightCm: 220, weightKg: 200, confidence: 0.85 }
+      { heightCm: 230, weightKg: 200, confidence: 0.85 }
     );
   });
 
@@ -104,8 +106,8 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     const cases = [
       null,
       {},
-      { heightCm: 119, weightKg: 65, confidence: 0.9, photoScope: 'full_body' },
-      { heightCm: 221, weightKg: 65, confidence: 0.9, photoScope: 'full_body' },
+      { heightCm: 99, weightKg: 65, confidence: 0.9, photoScope: 'full_body' },
+      { heightCm: 231, weightKg: 65, confidence: 0.9, photoScope: 'full_body' },
       { heightCm: 172, weightKg: 29, confidence: 0.9, photoScope: 'full_body' },
       { heightCm: 172, weightKg: 201, confidence: 0.9, photoScope: 'full_body' },
       { heightCm: 172, weightKg: 65, confidence: 0.59, photoScope: 'full_body' },
@@ -303,7 +305,7 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     assert.equal(isAcceptedPhotoBodyEstimate(validBody, 'face_only'), false);
     assert.equal(isAcceptedPhotoBodyEstimate(validBody, null), false);
     assert.equal(isAcceptedPhotoBodyEstimate({ heightCm: 176, weightKg: 70, confidence: 0.59 }, 'full_body'), false);
-    assert.equal(isAcceptedPhotoBodyEstimate({ heightCm: 230, weightKg: 70, confidence: 0.9 }, 'full_body'), false);
+    assert.equal(isAcceptedPhotoBodyEstimate({ heightCm: 231, weightKg: 70, confidence: 0.9 }, 'full_body'), false);
 
     const defaultFields = createInitialBodyFieldsState(null, null, { heightCm: 162, weightKg: 56 });
     assert.deepEqual(applyPhotoBodyEstimate(validBody, defaultFields, 'upper_body'), {
@@ -1584,8 +1586,9 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
   });
 
   it('uses shared height/weight limits, preserves stored 180 kg, limits figure drawing, and exposes the notice', () => {
+    assert.deepEqual(BODY_MEASUREMENT_LIMITS, BODY_LIMITS);
     assert.deepEqual(BODY_MEASUREMENT_LIMITS, {
-      heightCm: { min: 120, max: 220 },
+      heightCm: { min: 100, max: 230 },
       weightKg: { min: 30, max: 200 },
     });
     assert.deepEqual(FIGURE_DRAWING_LIMITS, {
@@ -1594,10 +1597,11 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     });
 
     assert.equal(sanitizeBodySpec({ gender: 'male', heightCm: 180, weightKg: 180 }).weightKg, 180);
-    assert.equal(sanitizeBodySpec({ gender: 'male', heightCm: 110, weightKg: 20 }).heightCm, 120);
-    assert.equal(sanitizeBodySpec({ gender: 'male', heightCm: 110, weightKg: 20 }).weightKg, 30);
-    assert.equal(sanitizeBodySpec({ gender: 'male', heightCm: 230, weightKg: 210 }).heightCm, 220);
-    assert.equal(sanitizeBodySpec({ gender: 'male', heightCm: 230, weightKg: 210 }).weightKg, 200);
+    // Stored values outside BODY_LIMITS stay intact when displayed.
+    assert.equal(sanitizeBodySpec({ gender: 'male', heightCm: 95, weightKg: 20 }).heightCm, 95);
+    assert.equal(sanitizeBodySpec({ gender: 'male', heightCm: 95, weightKg: 20 }).weightKg, 20);
+    assert.equal(sanitizeBodySpec({ gender: 'male', heightCm: 240, weightKg: 210 }).heightCm, 240);
+    assert.equal(sanitizeBodySpec({ gender: 'male', heightCm: 240, weightKg: 210 }).weightKg, 210);
 
     resetAvatarSpecMemorySnapshot();
     const bridged = bridgeLegacyPropsToAvatarSpec({
@@ -1809,5 +1813,311 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     );
     assert.match(boardSrc, /data-compare-estimated=/);
     assert.match(boardSrc, /pictureBodyEstimated === true/);
+  });
+
+  it('stores 110 cm and 190 kg, refuses 240 cm with limit text, and keeps stored 95 cm untouched across saves', async () => {
+    // 1. Client validation and save patch accept 110 cm and 190 kg and refuse 240 cm with limit text.
+    assert.deepEqual(validateHeightCmInput('110', 'ko'), { valid: true, heightCm: 110 });
+    const rejected240Ko = validateHeightCmInput('240', 'ko');
+    assert.equal(rejected240Ko.valid, false);
+    if (!rejected240Ko.valid) {
+      assert.match(rejected240Ko.message, /100/);
+      assert.match(rejected240Ko.message, /230/);
+    }
+    const rejected240En = validateHeightCmInput('240', 'en');
+    assert.equal(rejected240En.valid, false);
+    if (!rejected240En.valid) {
+      assert.match(rejected240En.message, /100/);
+      assert.match(rejected240En.message, /230/);
+    }
+
+    const shared240 = validateBodyMeasurementInput('heightCm', 240);
+    assert.equal(shared240.ok, false);
+    if (!shared240.ok) {
+      assert.match(shared240.message, /100/);
+      assert.match(shared240.message, /230/);
+      assert.match(shared240.messageEn, /100/);
+      assert.match(shared240.messageEn, /230/);
+    }
+
+    const acceptPatch = resolveProfileBodySavePatch({
+      nextSpec: {
+        heightCm: 110,
+        weightKg: 190,
+        heightEdited: true,
+        weightEdited: true,
+      },
+      user: { gender: 'male', genderLocked: true, heightCm: 170, weightKg: 70 },
+      bodySpec: { bodyShape: 'standard_balanced' },
+      resolvedGender: 'male',
+      shouldMarkConfirmed: false,
+      handedness: undefined,
+    });
+    assert.deepEqual(acceptPatch, { height_cm: 110, weight_kg: 190 });
+
+    // 2. Stored 95 cm stays 95 everywhere on screen and is omitted when saving another field.
+    resetAvatarSpecMemorySnapshot();
+    assert.equal(sanitizeBodySpec({ gender: 'male', heightCm: 95, weightKg: 70 }).heightCm, 95);
+    assert.equal(
+      sanitizeAvatarSpec({
+        ...getDefaultAvatarSpec('masculine'),
+        anthropometrics: { ...getDefaultAvatarSpec('masculine').anthropometrics, heightCm: 95, weightKg: 70 },
+      }).anthropometrics.heightCm,
+      95
+    );
+    const bridged95 = bridgeLegacyPropsToAvatarSpec({
+      user: { gender: 'male', heightCm: 95, weightKg: 70, isSampleDemo: false },
+    });
+    assert.equal(bridged95.spec.anthropometrics.heightCm, 95);
+    assert.equal(bridged95.spec.anthropometrics.heightEstimated, undefined);
+    assert.equal(
+      normalizeGenderNeutralProfile({
+        user: { id: 9, gender: 'male', heightCm: 95, weightKg: 70, isSampleDemo: false },
+        avatarSpec: bridged95.spec,
+      }).heightCm,
+      95
+    );
+    assert.equal(createInitialBodyFieldsState(95, 70).heightInput, '95');
+    assert.equal(
+      getFigureDrawingLimitNotice('heightCm', 95, 'ko'),
+      '그림은 150cm부터만 반영돼요'
+    );
+
+    const saveOtherWith95Patch = resolveProfileBodySavePatch({
+      nextSpec: {
+        heightCm: 95,
+        weightKg: 190,
+        heightEdited: false,
+        weightEdited: true,
+      },
+      user: { gender: 'male', genderLocked: true, heightCm: 95, weightKg: 70 },
+      bodySpec: { bodyShape: 'standard_balanced' },
+      resolvedGender: 'male',
+      shouldMarkConfirmed: false,
+      handedness: undefined,
+    });
+    assert.deepEqual(saveOtherWith95Patch, { weight_kg: 190 });
+    assert.equal('height_cm' in saveOtherWith95Patch, false);
+
+    // 3. PATCH /auth/onboarding preserves stored 95 cm, accepts 110 cm / 190 kg, and refuses 240 cm.
+    const row: Record<string, unknown> = {
+      id: 95,
+      role: 'member',
+      gender: 'male',
+      gender_locked: 1,
+      age_group: '30s',
+      age: null,
+      height_cm: 95,
+      weight_kg: 70,
+      body_shape: 'standard_balanced',
+      body_fat_pct: null,
+      personal_color: 'autumn_warm',
+      skin_tone_hex: '#DFBA9B',
+      handedness: 'right',
+      onboarding_status: 'in_progress',
+      onboarding_step: 'identity_body',
+      onboarding_steps_json: '{}',
+    };
+    type PatchHandler = (
+      req: { user: { id: number }; headers: Record<string, string>; body: Record<string, unknown> },
+      res: { statusCode: number; payload: unknown; status(c: number): unknown; json(b: unknown): unknown }
+    ) => Promise<unknown>;
+    const patchHandlers = new Map<string, PatchHandler>();
+    mountOnboardingRoutes(
+      {
+        get() {},
+        post() {},
+        delete() {},
+        patch(routePath: string, ...handlers: unknown[]) {
+          patchHandlers.set(routePath, handlers[handlers.length - 1] as PatchHandler);
+        },
+      },
+      {
+        db: {
+          async transaction<T>(fn: () => Promise<T>): Promise<T> {
+            return fn();
+          },
+          prepare(sql: string) {
+            return {
+              async get() {
+                return { ...row };
+              },
+              async run(...args: unknown[]) {
+                if (sql.includes('UPDATE users')) {
+                  row.height_cm = args[4];
+                  row.weight_kg = args[5];
+                }
+                return { changes: 1 };
+              },
+            };
+          },
+        },
+        saveServerProfileConfig: async () => ({}),
+        formatUserPayload: async (u: unknown) => u,
+        requireStrictUserAuth: (_req: unknown, _res: unknown, next: () => void) => next(),
+        requirePermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+        resolveAuthorizedClosets: () => ({ ok: true, primaryCloset: 'closet_u' }),
+        resolveManifestSlotAndGlb: () => ({}),
+        parseGarmentRow: (g: unknown) => g,
+      }
+    );
+    const patchHandler = patchHandlers.get('/auth/onboarding');
+    assert.ok(patchHandler);
+    const runPatch = async (body: Record<string, unknown>) => {
+      const res: { statusCode: number; payload: { error?: string } | null; status(c: number): unknown; json(b: unknown): unknown } = {
+        statusCode: 200,
+        payload: null,
+        status(c: number) {
+          this.statusCode = c;
+          return this;
+        },
+        json(b: unknown) {
+          this.payload = b as { error?: string };
+          return this;
+        },
+      };
+      await patchHandler({ user: { id: 95 }, headers: {}, body }, res);
+      return res;
+    };
+
+    const keep95Res = await runPatch({ weightKg: 190 });
+    assert.equal(keep95Res.statusCode, 200);
+    assert.equal(row.height_cm, 95);
+    assert.equal(row.weight_kg, 190);
+
+    const refuse240Res = await runPatch({ heightCm: 240 });
+    assert.equal(refuse240Res.statusCode, 400);
+    assert.match(String(refuse240Res.payload?.error || ''), /100/);
+    assert.match(String(refuse240Res.payload?.error || ''), /230/);
+    assert.equal(row.height_cm, 95);
+
+    const save110Res = await runPatch({ heightCm: 110 });
+    assert.equal(save110Res.statusCode, 200);
+    assert.equal(row.height_cm, 110);
+
+    // 4. POST /auth/profile and POST /auth/register-email share the same limits in an isolated DB.
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainvtry-body-limits-'));
+    const tmpDbPath = path.join(tmpDir, 'test.db');
+    const resultPath = path.join(tmpDir, 'result.json');
+    const dbUrl = pathToFileURL(path.join(ROOT, 'server/db.js')).href;
+    const cbtUrl = pathToFileURL(path.join(ROOT, 'server/cbtGateService.js')).href;
+    const profileRouteUrl = pathToFileURL(path.join(ROOT, 'server/routes/authAccountProfileRoutes.js')).href;
+    const signupRouteUrl = pathToFileURL(path.join(ROOT, 'server/routes/authEmailSignupRoutes.js')).href;
+
+    const script = [
+      "import fs from 'node:fs';",
+      `const dbMod = await import(${JSON.stringify(dbUrl)});`,
+      `const cbtMod = await import(${JSON.stringify(cbtUrl)});`,
+      `const profileMod = await import(${JSON.stringify(profileRouteUrl)});`,
+      `const signupMod = await import(${JSON.stringify(signupRouteUrl)});`,
+      'await dbMod.initDb();',
+      'await cbtMod.ensureCbtGateTables(dbMod.default);',
+      "await dbMod.default.prepare(\"INSERT INTO users (username, email, password_hash, display_name, role, default_closet, closet_name, gender, height_cm, weight_kg, profile_completed) VALUES ('legacy95', 'legacy95@example.com', 'x', 'Legacy 95', 'member', 'closet_legacy95', 'Legacy', 'male', 95, 70, 1)\").run();",
+      "const u = await dbMod.default.prepare(\"SELECT id FROM users WHERE username = 'legacy95'\").get();",
+      'const profileHandlers = new Map();',
+      'const noop = (_req, _res, next) => next();',
+      'profileMod.registerAuthAccountProfileRoutes({ post(p, ...hs) { profileHandlers.set(p, hs[hs.length - 1]); }, put() {}, patch() {}, get() {}, delete() {} }, {',
+      '  requireStrictUserAuth: noop,',
+      '  requirePermission: () => noop,',
+      '  canWriteClosetOwner: () => false,',
+      '  checkRateLimit: () => ({ allowed: true, remaining: 5, retryAfterSec: 0 }),',
+      '  unlinkUploadIfUnreferenced: async () => {},',
+      '  formatUserPayload: async (r) => ({ id: r.id, heightCm: r.height_cm, weightKg: r.weight_kg }),',
+      '  limits: { MIN_PASSWORD_LEN: 6, MAX_PASSWORD_LEN: 128, MAX_WARDROBE_REGEN_PER_WINDOW: 5 },',
+      '});',
+      'const callProfile = async (body) => {',
+      '  const res = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(p) { this.body = p; return this; } };',
+      "  await profileHandlers.get('/auth/profile')({ path: '/auth/profile', user: { id: u.id, role: 'member' }, headers: {}, ip: '127.0.0.1', body }, res);",
+      '  return res;',
+      '};',
+      'const keep95 = await callProfile({ weight_kg: 190 });',
+      "const afterKeep95 = await dbMod.default.prepare('SELECT height_cm, weight_kg FROM users WHERE id = ?').get(u.id);",
+      'const refuse240 = await callProfile({ height_cm: 240 });',
+      "const afterRefuse240 = await dbMod.default.prepare('SELECT height_cm, weight_kg FROM users WHERE id = ?').get(u.id);",
+      'const save110 = await callProfile({ height_cm: 110 });',
+      "const afterSave110 = await dbMod.default.prepare('SELECT height_cm, weight_kg FROM users WHERE id = ?').get(u.id);",
+      'const signupHandlers = new Map();',
+      'signupMod.registerAuthEmailSignupRoutes({ post(p, h) { signupHandlers.set(p, h); } }, {',
+      '  checkRateLimit: () => ({ allowed: true, remaining: 5, retryAfterSec: 0 }),',
+      '  checkDistributedRateLimit: async () => ({ allowed: true, remaining: 5, retryAfterSec: 0 }),',
+      '  peekRateLimitBlocked: () => ({ blocked: false, retryAfterSec: 0 }),',
+      '  rateBuckets: new Map(),',
+      "  sanitizeSafeSlug: (raw, fb = 'member') => String(raw || fb).toLowerCase().replace(/[^a-z0-9]/g, '') || fb,",
+      '  isDevOtpPreviewAllowed: () => false,',
+      "  extractInviteCode: () => '',",
+      '  mailerOptions: {},',
+      "  issueUserSession: async () => 'test-token',",
+      '  formatUserPayload: async (r) => ({ id: r.id, heightCm: r.height_cm, weightKg: r.weight_kg }),',
+      '  limits: { MAX_DISPATCH_PER_WINDOW: 5, MAX_VERIFY_FAILS_PER_WINDOW: 5, MIN_PASSWORD_LEN: 6, MAX_PASSWORD_LEN: 128, OTP_TTL_MS: 600000, RESEND_COOLDOWN_MS: 60000 },',
+      '});',
+      "const badEmail = 'badheight@example.com';",
+      "const badOtp = await cbtMod.createEmailOtp(dbMod.default, { email: badEmail, purpose: 'register' });",
+      'const signup240 = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(p) { this.body = p; return this; } };',
+      "await signupHandlers.get('/auth/register-email')({ ip: '127.0.0.1', headers: {}, body: { email: badEmail, code: badOtp.code, password: 'secret123', heightCm: 240 } }, signup240);",
+      "const badRow = await dbMod.default.prepare('SELECT id FROM users WHERE lower(email) = ?').get(badEmail);",
+      "const okEmail = 'limits110@example.com';",
+      "const okOtp = await cbtMod.createEmailOtp(dbMod.default, { email: okEmail, purpose: 'register' });",
+      'const signup110 = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(p) { this.body = p; return this; } };',
+      "await signupHandlers.get('/auth/register-email')({ ip: '127.0.0.1', headers: {}, body: { email: okEmail, code: okOtp.code, password: 'secret123', heightCm: 110, weightKg: 190 } }, signup110);",
+      "const okRow = await dbMod.default.prepare('SELECT height_cm, weight_kg FROM users WHERE lower(email) = ?').get(okEmail);",
+      'dbMod.closeAndFlushDatabase();',
+      `fs.writeFileSync(${JSON.stringify(resultPath)}, JSON.stringify({ keep95: keep95.statusCode, afterKeep95, refuse240Status: refuse240.statusCode, refuse240Error: refuse240.body?.error, afterRefuse240, save110: save110.statusCode, afterSave110, signup240Status: signup240.statusCode, signup240Error: signup240.body?.error, badRow: badRow ?? null, signup110Status: signup110.statusCode, okRow }));`,
+    ].join('\n');
+
+    try {
+      execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          AINVENTORY_DB_PATH: tmpDbPath,
+          FORCE_SQLJS: '1',
+          DATABASE_URL: '',
+          CBT_INVITE_GATE_ENABLED: 'false',
+          NODE_ENV: 'test',
+        },
+      });
+      const result = JSON.parse(fs.readFileSync(resultPath, 'utf8')) as {
+        keep95: number;
+        afterKeep95: { height_cm: number; weight_kg: number };
+        refuse240Status: number;
+        refuse240Error?: string;
+        afterRefuse240: { height_cm: number; weight_kg: number };
+        save110: number;
+        afterSave110: { height_cm: number; weight_kg: number };
+        signup240Status: number;
+        signup240Error?: string;
+        badRow: unknown;
+        signup110Status: number;
+        okRow: { height_cm: number; weight_kg: number };
+      };
+      assert.equal(result.keep95, 200);
+      assert.deepEqual(result.afterKeep95, { height_cm: 95, weight_kg: 190 });
+      assert.equal(result.refuse240Status, 400);
+      assert.match(String(result.refuse240Error || ''), /100/);
+      assert.match(String(result.refuse240Error || ''), /230/);
+      assert.deepEqual(result.afterRefuse240, { height_cm: 95, weight_kg: 190 });
+      assert.equal(result.save110, 200);
+      assert.deepEqual(result.afterSave110, { height_cm: 110, weight_kg: 190 });
+      assert.equal(result.signup240Status, 400);
+      assert.match(String(result.signup240Error || ''), /100/);
+      assert.match(String(result.signup240Error || ''), /230/);
+      assert.equal(result.badRow, null);
+      assert.equal(result.signup110Status, 201);
+      assert.deepEqual(result.okRow, { height_cm: 110, weight_kg: 190 });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    const modalSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/SkinToneAnalysisModal.jsx'),
+      'utf8'
+    );
+    assert.match(modalSrc, /isUntouchedStoredHeight/);
+    const sliderSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/AvatarStudioControls.jsx'),
+      'utf8'
+    );
+    assert.match(sliderSrc, /isStoredUntouchedHeight/);
   });
 });
