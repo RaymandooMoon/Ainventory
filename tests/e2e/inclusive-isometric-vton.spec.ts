@@ -408,6 +408,7 @@ async function selectWeatherScenarioViaCapsulePopup(
 }
 
 test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal Multi-Angle VTON', () => {
+  test.describe.configure({ mode: 'parallel' });
   test('1. Decluttered Outfits Stage: zero procedural drawing, Character Simulation default without photo, removed Outfits title/mode rail/stage toggles, and symmetrical [-180..0..+180] bottom angle scrollbar + 360° swipe sync', async ({
     page,
   }) => {

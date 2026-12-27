@@ -6,10 +6,12 @@ import {
   saveGarmentRunewordInscription,
   simulateSandboxAuthenticityVerdict,
   submitAdditionalAuthenticityPhotos,
+  stopWaitingForCheck,
   syncAuthenticitySubmissionStatus,
   type AuthenticitySubmissionRecord,
   type CapturedLiveAnglePayload,
 } from '../../services/authenticityGuardService.ts';
+import { checkWaitMessage, formatCheckPrice, paymentMessage } from './authenticityAction.ts';
 import { localizeApiMessage, tx } from '../../utils/i18n.ts';
 import { emitStatusCapsule, triggerHaptic } from '../../utils/nativeBridge.ts';
 import LivePossessionCamera, { type LivePossessionCaptureResult } from '../camera/LivePossessionCamera.tsx';
@@ -69,11 +71,12 @@ export default function AuthenticityCertificateSheet({
       setRunewordUnlocked(Boolean(partnerRes?.perks?.runewordForging));
       setSandboxSimulationAllowed(Boolean(partnerRes?.sandboxSimulationAllowed));
     } catch {
-      // non-fatal
+      setSubmission(null);
+      setActionError(tx(lang, '감정 상태를 확인하지 못했어요.', 'Could not check the request status.'));
     } finally {
       setLoading(false);
     }
-  }, [garment.id]);
+  }, [garment.id, lang]);
 
   useEffect(() => {
     if (!open) return;
@@ -107,6 +110,26 @@ export default function AuthenticityCertificateSheet({
     }
   };
 
+  const handleStopWaiting = async () => {
+    if (!submission?.needsPerson || busy || syncing) return;
+    setBusy(true);
+    setActionError(null);
+    try {
+      const result = await stopWaitingForCheck(submission.id);
+      if (result.ok && result.submission?.status === 'cancelled') {
+        setSubmission(result.submission);
+        onVerdictApplied?.(result);
+      } else {
+        await loadData();
+      }
+    } catch {
+      await loadData();
+      setActionError(tx(lang, '감정 취소 여부를 확인해 주세요.', 'Please check whether the request was cancelled.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSyncStatus = async () => {
     if (!submission || syncing) return;
     setSyncing(true);
@@ -116,7 +139,7 @@ export default function AuthenticityCertificateSheet({
       if (res?.ok === true && res.submission && !(res as { offlineQueued?: boolean }).offlineQueued) {
         setSubmission(res.submission);
         if (res.unchanged) {
-          emitStatusCapsule(tx(lang, '아직 감정 심사 중입니다', 'Still under partner review'));
+          emitStatusCapsule(tx(lang, '상태가 바뀌지 않았어요.', 'No change in status.'));
         } else {
           triggerHaptic('medium');
           emitStatusCapsule(tx(lang, '최신 감정 상태를 반영했습니다', 'Updated with latest partner status'));
@@ -319,6 +342,8 @@ export default function AuthenticityCertificateSheet({
           <div className="ag-body">
             {loading ? (
               <p className="ag-desc">{tx(lang, '인증서 정보를 확인하는 중…', 'Loading certificate…')}</p>
+            ) : actionError && !submission ? (
+              <button type="button" className="ag-ghost-btn" onClick={loadData}>{tx(lang, '다시 확인', 'Retry')}</button>
             ) : !submission ? (
               <p className="ag-desc">
                 {tx(lang, '아직 등록된 정가품 검사 내역이 없습니다.', 'No authenticity check recorded for this item yet.')}
@@ -383,15 +408,18 @@ export default function AuthenticityCertificateSheet({
               <div className="ag-cert-card" data-auth-cert-pending="true">
                 <div className="ag-row-between">
                   <span className="ag-partner-name">{garment.name}</span>
-                  <span className="ag-pill is-gold">{tx(lang, '감정 진행 중', 'In Review')}</span>
+                  <span className="ag-pill is-gold">
+                    {submission.needsPerson ? tx(lang, '담당자 확인 필요', 'Needs a person')
+                      : submission.status === 'submitted' ? tx(lang, '접수 확인 중', 'Checking receipt')
+                        : tx(lang, '감정 중', 'Under review')}
+                  </span>
                 </div>
-                <p className="ag-desc">
-                  {tx(
-                    lang,
-                    `${partnerLabel}에 라이브 카메라 사진이 정상 접수되었습니다. 판정이 완료되면 희귀도 테두리와 경험치가 자동 반영됩니다.`,
-                    `Live camera angles were submitted to ${partnerLabel}. Rarity frames and Atelier XP will update automatically once verified.`
-                  )}
-                </p>
+                <p className="ag-desc">{checkWaitMessage(submission.status, Boolean(submission.needsPerson), lang)}</p>
+                {submission.needsPerson && (
+                  <button type="button" className="ag-ghost-btn" disabled={busy || syncing} onClick={handleStopWaiting}>
+                    {tx(lang, '대기 종료 및 감정 취소', 'Stop waiting and cancel the check')}
+                  </button>
+                )}
                 <div className="ag-row-between">
                   <div className="ag-cert-field">
                     <span className="ag-cert-key">{tx(lang, '접수 번호', 'Order Reference')}</span>
@@ -400,7 +428,7 @@ export default function AuthenticityCertificateSheet({
                   <button
                     type="button"
                     className="ag-ghost-btn"
-                    disabled={syncing}
+                    disabled={syncing || busy}
                     data-auth-sync-status-btn="true"
                     onClick={() => void handleSyncStatus()}
                   >
@@ -527,7 +555,7 @@ export default function AuthenticityCertificateSheet({
                   <div className="ag-cert-field">
                     <span className="ag-cert-key">{tx(lang, '신뢰도', 'Confidence')}</span>
                     <span className="ag-cert-val tabular-nums">
-                      {submission.verdictConfidence != null ? `${submission.verdictConfidence}%` : '—'}
+                      {submission.verdictConfidence != null ? `${submission.verdictConfidence}%` : '–'}
                     </span>
                   </div>
                 </div>
@@ -569,6 +597,12 @@ export default function AuthenticityCertificateSheet({
                     </div>
                   </>
                 )}
+              </div>
+            )}
+            {!loading && submission?.paymentStatus && (
+              <div className="ag-cert-card" role="status">
+                <span className="ag-cert-mono">{submission.paymentOrderId} · {formatCheckPrice(submission.chargedKrw)}</span>
+                <p className="ag-desc">{paymentMessage(submission.paymentStatus, lang, true)}</p>
               </div>
             )}
             {actionError && (
