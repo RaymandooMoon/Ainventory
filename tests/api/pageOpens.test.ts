@@ -9,7 +9,7 @@ const headers = {
   'User-Agent': 'Example Mobile/123',
   Cookie: 'other=ignored; ainventory_token=private',
   'CF-Connecting-IP': '192.0.2.1',
-  Referer: 'https://News.example:8080/private?x=secret',
+  Referer: 'https://News.example.com:8080/private?x=secret',
 };
 
 function setup(enabled = true, upstream: typeof fetch = async () => new Response(null, { status: 403 })) {
@@ -46,9 +46,31 @@ test('only normalized fields are stored, with unique per-open keys and absolute 
     assert.ok(Math.abs(Date.now() - time) < 5000);
     assert.match(String(key), /^opens:\d+:[0-9a-f-]{36}$/);
     assert.deepEqual(write, [key, '', { expiration: Math.floor(time / 1000) + 90 * 86400, metadata: {
-      time, page: i === 1 ? 'intro' : 'home', country: 'KR', referrer: i ? null : 'news.example',
+      time, page: i === 1 ? 'intro' : 'home', country: 'KR', referrer: i ? null : 'example.com',
       device: i === 1 ? 'PC' : 'phone', source: ['linkedin', 'other', null][i],
     } }]);
+  }
+});
+
+test('referrers retain only the ICANN registrable domain, including on private hosts', async () => {
+  for (const [host, expected] of [
+    ['user-123.example.com', 'example.com'],
+    ['user-123.news.example.co.uk.', 'example.co.uk'],
+    ['user-123.github.io', 'github.io'],
+    ['user-123.bücher.de', 'xn--bcher-kva.de'],
+    ['192.0.2.1', null],
+    ['[2001:db8::1]', null],
+    ['user-123.example.invalid', null],
+    ['co.uk', null],
+    ['localhost', null],
+    ['bad_host.example.com', null],
+  ] as const) {
+    const { visit, tasks, writes } = setup();
+    await visit('/', { headers: { ...headers, Referer: 'https://' + host + '/user-123?id=user-123' } });
+    await Promise.all(tasks);
+    assert.equal(writes.length, 1);
+    assert.doesNotMatch(JSON.stringify(writes), /user-123/);
+    assert.equal((writes[0][2] as { metadata: { referrer: string | null } }).metadata.referrer, expected, host);
   }
 });
 

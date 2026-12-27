@@ -1,3 +1,4 @@
+import { parse } from 'tldts';
 import { isAllowedPublicLandingVerifier, isBlockedAiScraper } from './investorShield.js';
 
 const PREFIX = 'opens:';
@@ -11,7 +12,10 @@ function domain(value) {
     const host = url.hostname.replace(/\.$/, '');
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password ||
         host.length > 253 || !/\.[a-z][a-z0-9-]+$/.test(host)) return null;
-    return host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) ? host : null;
+    if (!host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return null;
+    // Tenant and visitor labels on private hosting services must also be discarded.
+    const parsed = parse(host, { extractHostname: false, allowPrivateDomains: false });
+    return parsed.isIcann ? parsed.domain : null;
   } catch {
     return null;
   }

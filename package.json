@@ -78,6 +78,7 @@
     "sql.js": "^1.15.2",
     "tailwindcss": "^4.3.5",
     "three": "^0.187.0",
+    "tldts": "7.6.10",
     "web-push": "^4.0.0"
   },
   "devDependencies": {
