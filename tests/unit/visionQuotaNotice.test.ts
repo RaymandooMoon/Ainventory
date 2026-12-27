@@ -7,11 +7,15 @@ import { runInNewContext } from 'node:vm';
 import {
   AI_QUOTA_UPDATED_EVENT,
   ANALYSIS_IN_PROGRESS_CODE,
+  VISION_IN_PROGRESS_RETRY_DELAY_MS,
+  VISION_IN_PROGRESS_RETRY_LIMIT_MS,
   VISION_QUOTA_EXCEEDED_CODE,
+  buildVisionRequestId,
   emitAiQuotaUpdated,
   getVisionQuotaExceededMessage,
   isAnalysisInProgressError,
   isVisionQuotaExceededError,
+  runVisionAnalyzeWithInProgressRetry,
 } from '../../src/utils/visionQuotaNotice.ts';
 
 const PAYMENT_PUSH_RE = /결제|구독|업그레이드|유료|\bPro\b|\bpay\b|\bupgrade\b|\bsubscribe\b|\bpricing\b/i;
@@ -56,6 +60,129 @@ describe('visionQuotaNotice helpers', () => {
     );
     assert.equal(isVisionQuotaExceededError(null), false);
     assert.equal(isVisionQuotaExceededError(new Error('network')), false);
+  });
+
+  it('builds a stable valid request id per picture set and changes it with any picture', () => {
+    const idA = buildVisionRequestId({
+      frontImage: 'data:image/webp;base64,FRONT_A',
+      backImage: 'data:image/webp;base64,BACK_A',
+      tagImages: ['data:image/webp;base64,TAG_1', 'data:image/webp;base64,TAG_2'],
+    });
+    const idARepeat = buildVisionRequestId({
+      frontImage: 'data:image/webp;base64,FRONT_A',
+      backImage: 'data:image/webp;base64,BACK_A',
+      tagImages: ['data:image/webp;base64,TAG_1', 'data:image/webp;base64,TAG_2'],
+    });
+    assert.equal(idA, idARepeat);
+    assert.match(idA, /^[A-Za-z0-9._:-]+$/);
+    assert.ok(idA.length >= 1 && idA.length <= 128);
+
+    const diffFront = buildVisionRequestId({
+      frontImage: 'data:image/webp;base64,FRONT_B',
+      backImage: 'data:image/webp;base64,BACK_A',
+      tagImages: ['data:image/webp;base64,TAG_1', 'data:image/webp;base64,TAG_2'],
+    });
+    const diffBack = buildVisionRequestId({
+      frontImage: 'data:image/webp;base64,FRONT_A',
+      backImage: 'data:image/webp;base64,BACK_B',
+      tagImages: ['data:image/webp;base64,TAG_1', 'data:image/webp;base64,TAG_2'],
+    });
+    const diffTag = buildVisionRequestId({
+      frontImage: 'data:image/webp;base64,FRONT_A',
+      backImage: 'data:image/webp;base64,BACK_A',
+      tagImages: ['data:image/webp;base64,TAG_1', 'data:image/webp;base64,TAG_3'],
+    });
+    const splitA = buildVisionRequestId({ frontImage: 'ab', backImage: 'c', tagImages: [] });
+    const splitB = buildVisionRequestId({ frontImage: 'a', backImage: 'bc', tagImages: [] });
+
+    assert.notEqual(idA, diffFront);
+    assert.notEqual(idA, diffBack);
+    assert.notEqual(idA, diffTag);
+    assert.notEqual(splitA, splitB);
+  });
+
+  it('retries 409 ANALYSIS_IN_PROGRESS every 8 s, gives up at 120 s, and stops on abort', async () => {
+    assert.equal(VISION_IN_PROGRESS_RETRY_DELAY_MS, 8_000);
+    assert.equal(VISION_IN_PROGRESS_RETRY_LIMIT_MS, 120_000);
+
+    const inProgressErr = Object.assign(new Error('running'), {
+      status: 409,
+      data: { code: ANALYSIS_IN_PROGRESS_CODE },
+    });
+
+    let nowMs = 0;
+    const waits: number[] = [];
+    let calls = 0;
+    const okResult = await runVisionAnalyzeWithInProgressRetry(
+      async () => {
+        calls += 1;
+        if (calls < 3) throw inProgressErr;
+        return { ok: true };
+      },
+      {
+        nowFn: () => nowMs,
+        waitFn: async (ms) => {
+          waits.push(ms);
+          nowMs += ms;
+        },
+      }
+    );
+    assert.deepEqual(okResult, { ok: true });
+    assert.deepEqual(waits, [8_000, 8_000]);
+    assert.equal(calls, 3);
+
+    nowMs = 0;
+    waits.length = 0;
+    calls = 0;
+    await assert.rejects(
+      runVisionAnalyzeWithInProgressRetry(
+        async () => {
+          calls += 1;
+          throw inProgressErr;
+        },
+        {
+          nowFn: () => nowMs,
+          waitFn: async (ms) => {
+            waits.push(ms);
+            nowMs += ms;
+          },
+        }
+      ),
+      (err: unknown) => isAnalysisInProgressError(err)
+    );
+    assert.equal(waits.length, 15);
+    assert.equal(calls, 16);
+    assert.ok(waits.every((ms) => ms === 8_000));
+
+    let nonRetryCalls = 0;
+    await assert.rejects(
+      runVisionAnalyzeWithInProgressRetry(
+        async () => {
+          nonRetryCalls += 1;
+          throw Object.assign(new Error('limit'), {
+            status: 429,
+            data: { code: VISION_QUOTA_EXCEEDED_CODE },
+          });
+        },
+        { waitFn: async () => assert.fail('must not retry 429') }
+      )
+    );
+    assert.equal(nonRetryCalls, 1);
+
+    const abortCtrl = new AbortController();
+    let abortCalls = 0;
+    const startedAt = Date.now();
+    const pending = runVisionAnalyzeWithInProgressRetry(
+      async () => {
+        abortCalls += 1;
+        throw inProgressErr;
+      },
+      { signal: abortCtrl.signal }
+    );
+    setTimeout(() => abortCtrl.abort(), 15);
+    await assert.rejects(pending, (err: unknown) => (err as { name?: string })?.name === 'AbortError');
+    assert.equal(abortCalls, 1);
+    assert.ok(Date.now() - startedAt < 2_000);
   });
 
   it('returns bilingual 24h and 30d messages without payment-push wording', () => {
@@ -143,12 +270,138 @@ describe('vision quota client handling', () => {
     const labelBody = src.slice(labelStart, flowStart);
     const flowBody = src.slice(flowStart, refineStart);
 
+    assert.match(labelBody, /buildVisionRequestId/);
+    assert.match(labelBody, /'X-Idempotency-Key': labelRequestId/);
+    assert.match(labelBody, /runVisionAnalyzeWithInProgressRetry/);
+    assert.doesNotMatch(labelBody, /if \(isAnalysisInProgressError\(err\)\)/);
     assert.match(labelBody, /emitAiQuotaUpdated\(\);/);
     assert.match(labelBody, /if \(isVisionQuotaExceededError\(err\)\)/);
     assert.match(labelBody, /if \(frontPreview\) \{[\s\S]*?setAnalysisNote\(quotaMsg\);[\s\S]*?\} else \{[\s\S]*?showToast\?\.\(quotaMsg\);/);
 
+    assert.match(flowBody, /buildVisionRequestId/);
+    assert.match(flowBody, /'X-Idempotency-Key': visionRequestId/);
+    assert.match(flowBody, /runVisionAnalyzeWithInProgressRetry/);
+    assert.doesNotMatch(flowBody, /isAnalysisInProgressError\(err\)/);
     assert.match(flowBody, /emitAiQuotaUpdated\(\);/);
     assert.match(flowBody, /if \(isVisionQuotaExceededError\(err\)\) \{[\s\S]*?emitAiQuotaUpdated\(\);[\s\S]*?setAnalysisNote\(getVisionQuotaExceededMessage\(err, lang\)\);[\s\S]*?return;/);
+  });
+
+  it('AddGarmentModal leaves the working state and keeps form data when 409 ANALYSIS_IN_PROGRESS gives up', async () => {
+    const src = fs.readFileSync(
+      path.join(repoRoot, 'src/components/AddGarmentModal.jsx'),
+      'utf8'
+    );
+    const labelSrc = src.slice(
+      src.indexOf('const handleLabelBrandDbSearch = async'),
+      src.indexOf('// Start Privacy-First On-Device Cutout Queue')
+    );
+    const flowSrc = src.slice(
+      src.indexOf('const startAnalysisAndGuidedFlow = () =>'),
+      src.indexOf('const handleRunStudioRefinement = async')
+    );
+
+    const inProgressErr = Object.assign(new Error('같은 사진 분석을 아직 진행하고 있어요.'), {
+      status: 409,
+      data: { code: ANALYSIS_IN_PROGRESS_CODE },
+    });
+    const toasts: string[] = [];
+    let labelSearchBusy = false;
+    let analysisStatus = 'idle';
+    let analysisNote = '';
+    const name = 'Kept Name';
+    const brand = 'Kept Brand';
+    const seenHeaders: Array<string | undefined> = [];
+    let resolveFlow!: () => void;
+    const flowDone = new Promise<void>((resolve) => {
+      resolveFlow = resolve;
+    });
+
+    const commonSandbox = {
+      AbortController,
+      buildVisionRequestId,
+      emitAiQuotaUpdated() {},
+      getVisionQuotaExceededMessage,
+      isVisionQuotaExceededError,
+      isAiConsentRequiredError: () => false,
+      AI_CONSENT_REFUSED_COPY: { garmentManual: { ko: '동의', en: 'consent' }, garmentLabelNoFront: { ko: '동의', en: 'consent' } },
+      runVisionAnalyzeWithInProgressRetry: <T,>(
+        fn: () => Promise<T>,
+        opts?: Parameters<typeof runVisionAnalyzeWithInProgressRetry>[1]
+      ) => runVisionAnalyzeWithInProgressRetry(fn, { ...(opts || {}), delayMs: 0, maxWaitMs: 0 }),
+      clearAiConsentDeclineCooldown() {},
+      triggerHaptic() {},
+      tx: (_lang: string, ko: string, en: string) => (_lang === 'en' ? en : ko),
+      localizeApiMessage: (msg: string) => msg,
+      sanitizeAnalysisErrorMessage: (msg: string, localized: string) => localized || msg || 'fallback',
+      showToast: (msg: string) => toasts.push(msg),
+      lang: 'ko',
+      frontPreview: 'data:image/webp;base64,FRONT_KEEP',
+      backPreview: null,
+      frontCutout: null,
+      backCutout: null,
+      tagPreviews: ['data:image/webp;base64,TAG_KEEP'],
+      isWishlistTarget: false,
+      productCode: '',
+      name,
+      brand,
+      category: '',
+      colorName: '',
+      material: '',
+      labelSearchBusy: false,
+      webLookupStatus: 'idle',
+      mountedRef: { current: true },
+      photoSeqRef: { current: 1 },
+      cutoutRunIdRef: { current: 0 },
+      cutoutAbortRef: { current: null },
+      dirtyFieldsRef: { current: new Set<string>() },
+      setLabelSearchBusy: (v: boolean) => {
+        labelSearchBusy = v;
+      },
+      setStep() {},
+      setActivePreviewSide() {},
+      setShowOriginal() {},
+      setAnalysisStatus: (next: string | ((prev: string) => string)) => {
+        analysisStatus = typeof next === 'function' ? next(analysisStatus) : next;
+        if (analysisStatus === 'fallback') resolveFlow();
+      },
+      setAnalysisNote: (v: string) => {
+        analysisNote = v;
+      },
+      setCutoutStatusFront() {},
+      setCutoutStatusBack() {},
+      setFrontCutout() {},
+      setBackCutout() {},
+      setCutoutSource() {},
+      setNeedsStudioFront() {},
+      setNeedsStudioBack() {},
+      runOnDeviceMlCutout: async () => ({ cutoutDataUrl: 'data:image/webp;base64,CUT_KEEP', providerId: 'test', quality: {} }),
+      triggerWebLookup: async () => assert.fail('must not call web lookup after 409 timeout'),
+      apiFetch: async (_path: string, init?: { headers?: Record<string, string> }) => {
+        seenHeaders.push(init?.headers?.['X-Idempotency-Key']);
+        throw inProgressErr;
+      },
+    };
+
+    const { handleLabelBrandDbSearch, startAnalysisAndGuidedFlow } = runInNewContext(
+      `${labelSrc}\n${flowSrc}\n;({ handleLabelBrandDbSearch, startAnalysisAndGuidedFlow })`,
+      commonSandbox
+    ) as {
+      handleLabelBrandDbSearch: () => Promise<void>;
+      startAnalysisAndGuidedFlow: () => void;
+    };
+
+    await handleLabelBrandDbSearch();
+    assert.equal(labelSearchBusy, false);
+    assert.equal(toasts.length, 1);
+    assert.match(String(seenHeaders[0] || ''), /^vg-/);
+
+    startAnalysisAndGuidedFlow();
+    await flowDone;
+    assert.equal(analysisStatus, 'fallback');
+    assert.ok(analysisNote.length > 0);
+    assert.equal(name, 'Kept Name');
+    assert.equal(brand, 'Kept Brand');
+    assert.match(String(seenHeaders[1] || ''), /^vg-/);
   });
 
   it('BatchGarmentUploadSheet shows quota notice once, skips remaining rows, hides retry, and refreshes quota', () => {
@@ -157,8 +410,9 @@ describe('vision quota client handling', () => {
       'utf8'
     );
     assert.match(src, /let quotaSkipped = visionQuotaExceededRef\.current;/);
-    assert.match(src, /if \(!quotaSkipped\) \{[\s\S]*?\/garments\/vision-analyze/);
-    assert.match(src, /if \(isAnalysisInProgressError\(err\)\) \{[\s\S]*?return;[\s\S]*?\}/);
+    assert.match(src, /if \(!quotaSkipped\) \{[\s\S]*?buildVisionRequestId[\s\S]*?runVisionAnalyzeWithInProgressRetry[\s\S]*?\/garments\/vision-analyze/);
+    assert.match(src, /'X-Idempotency-Key': requestId/);
+    assert.doesNotMatch(src, /if \(isAnalysisInProgressError\(err\)\)/);
     assert.match(src, /if \(!mountedRef\.current \|\| queueEpochRef\.current !== epoch \|\| signal\.aborted\) return;[\s\S]*?else if \(isVisionQuotaExceededError\(err\)\) \{[\s\S]*?visionQuotaExceededRef\.current = true;[\s\S]*?emitAiQuotaUpdated\(\);[\s\S]*?setVisionQuotaNotice\(\(prev\) => prev \|\| getVisionQuotaExceededMessage\(err, lang\)\);/);
     assert.match(src, /BATCH_QUOTA_LEFTOVER_COPY\.ko/);
     assert.match(src, /data-batch-vision-quota-notice="true"/);
@@ -207,7 +461,8 @@ describe('vision quota client handling', () => {
         analysisControllers: { current: controllers },
         visionQuotaExceededRef: quotaRef,
         isAiConsentRequiredError: () => false,
-        isAnalysisInProgressError,
+        buildVisionRequestId,
+        runVisionAnalyzeWithInProgressRetry,
         isVisionQuotaExceededError,
         getVisionQuotaExceededMessage,
         emitAiQuotaUpdated() {},
@@ -267,7 +522,7 @@ describe('vision quota client handling', () => {
     assert.equal(apiCalls, 1);
   });
 
-  it('BatchGarmentUploadSheet ignores late 429 from an earlier run and ignores 409 ANALYSIS_IN_PROGRESS', async () => {
+  it('BatchGarmentUploadSheet ignores late 429 from an earlier run and leaves processing on 409 timeout', async () => {
     const src = fs.readFileSync(
       path.join(repoRoot, 'src/components/BatchGarmentUploadSheet.tsx'),
       'utf8'
@@ -281,9 +536,12 @@ describe('vision quota client handling', () => {
     const quotaRef = { current: false };
     let notice = '';
     let emitted = 0;
-    let items = [rows.createEmptyBatchRow({ id: 'r1', fileName: '1.jpg', preparingLabel: 'p' })];
+    let items = [
+      { ...rows.createEmptyBatchRow({ id: 'r1', fileName: '1.jpg', preparingLabel: 'p' }), name: 'Keep Coat', nameEdited: true },
+    ];
     let rejectOld!: (err: unknown) => void;
     let apiMode: 'late429' | 'inProgress' = 'late429';
+    const seenKeys: Array<string | undefined> = [];
 
     const { runVisionAnalysisForRow } = runInNewContext(
       stripTypeScriptTypes(handler) + '\n;({ runVisionAnalysisForRow })',
@@ -297,7 +555,11 @@ describe('vision quota client handling', () => {
         queueEpochRef,
         visionQuotaExceededRef: quotaRef,
         isAiConsentRequiredError: () => false,
-        isAnalysisInProgressError,
+        buildVisionRequestId,
+        runVisionAnalyzeWithInProgressRetry: <T,>(
+          fn: () => Promise<T>,
+          opts?: Parameters<typeof runVisionAnalyzeWithInProgressRetry>[1]
+        ) => runVisionAnalyzeWithInProgressRetry(fn, { ...(opts || {}), delayMs: 0, maxWaitMs: 0 }),
         isVisionQuotaExceededError,
         getVisionQuotaExceededMessage,
         emitAiQuotaUpdated() {
@@ -311,8 +573,9 @@ describe('vision quota client handling', () => {
         setItems: (updater: (prev: typeof items) => typeof items) => {
           items = updater(items);
         },
-        apiFetch: () =>
-          apiMode === 'late429'
+        apiFetch: (_path: string, init?: { headers?: Record<string, string> }) => {
+          seenKeys.push(init?.headers?.['X-Idempotency-Key']);
+          return apiMode === 'late429'
             ? new Promise((_resolve, reject) => {
                 rejectOld = reject;
               })
@@ -321,7 +584,8 @@ describe('vision quota client handling', () => {
                   status: 409,
                   data: { code: ANALYSIS_IN_PROGRESS_CODE },
                 })
-              ),
+              );
+        },
       }
     ) as {
       runVisionAnalysisForRow: (id: string, url: string, signal: AbortSignal, epoch: number) => Promise<void>;
@@ -344,9 +608,13 @@ describe('vision quota client handling', () => {
     apiMode = 'inProgress';
     const currentCtrl = new AbortController();
     await runVisionAnalysisForRow('r1', 'cut', currentCtrl.signal, 2);
-    assert.equal(items[0].status, 'processing');
+    assert.equal(items[0].status, 'needs_review');
+    assert.equal(items[0].cutoutUrl, 'cut');
+    assert.equal(items[0].name, 'Keep Coat');
     assert.equal(quotaRef.current, false);
     assert.equal(notice, '');
+    assert.match(String(seenKeys[0] || ''), /^vg-/);
+    assert.equal(seenKeys[0], seenKeys[1]);
   });
 
   it('Studio2DFittingViewer saved fittings mark no longer depends on isShowingSampleModel', () => {
@@ -380,9 +648,24 @@ describe('vision quota client handling', () => {
     assert.match(src, /removeEventListener\(AI_QUOTA_UPDATED_EVENT, handleQuotaUpdated\)/);
   });
 
-  it('api client does not retry 429 or fall back offline on /garments/vision-analyze', () => {
+  it('api client waits 125 s for /garments/vision-analyze, leaves other paths unchanged, and does not retry 429', () => {
     const src = fs.readFileSync(path.join(repoRoot, 'src/utils/api.ts'), 'utf8');
     assert.match(src, /'\/garments\/vision-analyze'/);
     assert.doesNotMatch(src, /VISION_QUOTA_EXCEEDED[\s\S]{0,120}retry/);
+
+    const match = src.match(/const defaultTimeoutMs =[\s\S]*?: 15_000;/);
+    assert.ok(match, 'Expected defaultTimeoutMs expression in src/utils/api.ts');
+    const resolveTimeout = (normalizedPath: string) =>
+      runInNewContext(`${match[0]}\ndefaultTimeoutMs;`, {
+        normalizedPath,
+        SERVER_ONLY_LOOKUP_PATHS: new Set(['/garments/web-lookup', '/garments/tag-inspect']),
+      }) as number;
+
+    assert.equal(resolveTimeout('/garments/vision-analyze'), 125_000);
+    assert.equal(resolveTimeout('/vton/synthesize'), 120_000);
+    assert.equal(resolveTimeout('/auth/onboarding/analyze-photo'), 45_000);
+    assert.equal(resolveTimeout('/shopping/analyze'), 45_000);
+    assert.equal(resolveTimeout('/garments/web-lookup'), 45_000);
+    assert.equal(resolveTimeout('/garments'), 15_000);
   });
 });

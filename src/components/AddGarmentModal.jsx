@@ -46,10 +46,11 @@ import {
 } from '../services/aiConsentGate.ts';
 import { apiFetch } from '../utils/api.ts';
 import {
+  buildVisionRequestId,
   emitAiQuotaUpdated,
   getVisionQuotaExceededMessage,
-  isAnalysisInProgressError,
   isVisionQuotaExceededError,
+  runVisionAnalyzeWithInProgressRetry,
 } from '../utils/visionQuotaNotice.ts';
 import { generateClientMutationId } from '../utils/offlineSync.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
@@ -948,15 +949,29 @@ function AddGarmentForm({
       };
 
       if (tagPreviews.length > 0) {
-        const visionRes = await apiFetch('/garments/vision-analyze', {
-          method: 'POST',
-          body: JSON.stringify({
-            front_image: frontCutout?.cutoutDataUrl || frontPreview || null,
-            back_image: backCutout?.cutoutDataUrl || backPreview || null,
-            tag_images: tagPreviews,
-            lang,
-          }),
+        const labelFrontImage = frontCutout?.cutoutDataUrl || frontPreview || null;
+        const labelBackImage = backCutout?.cutoutDataUrl || backPreview || null;
+        const labelRequestId = buildVisionRequestId({
+          frontImage: labelFrontImage,
+          backImage: labelBackImage,
+          tagImages: tagPreviews,
         });
+        const visionRes = await runVisionAnalyzeWithInProgressRetry(
+          () =>
+            apiFetch('/garments/vision-analyze', {
+              method: 'POST',
+              headers: { 'X-Idempotency-Key': labelRequestId },
+              body: JSON.stringify({
+                front_image: labelFrontImage,
+                back_image: labelBackImage,
+                tag_images: tagPreviews,
+                lang,
+              }),
+            }),
+          {
+            shouldStop: () => !mountedRef.current || photoSeqRef.current !== photoSeq,
+          }
+        );
         if (!mountedRef.current || photoSeqRef.current !== photoSeq) return;
         emitAiQuotaUpdated();
         const a = visionRes?.analysis;
@@ -985,9 +1000,6 @@ function AddGarmentForm({
 
       await triggerWebLookup(lookupPayload, { openModalOnMatch: true });
     } catch (err) {
-      if (isAnalysisInProgressError(err)) {
-        return;
-      }
       if (isAiConsentRequiredError(err)) {
         if (mountedRef.current && photoSeqRef.current === photoSeq) {
           if (frontPreview) {
@@ -1130,16 +1142,27 @@ function AddGarmentForm({
       // Track A: Server-side Vision analysis prefers on-device cutout WebP to avoid uploading room backgrounds
       const visionFrontImage = frontCutoutPreview || frontPreview;
       const visionBackImage = backCutoutPreview || backPreview;
+      const visionRequestId = buildVisionRequestId({
+        frontImage: visionFrontImage,
+        backImage: visionBackImage,
+        tagImages: tagPreviews,
+      });
       try {
-        const res = await apiFetch('/garments/vision-analyze', {
-          method: 'POST',
-          body: JSON.stringify({
-            front_image: visionFrontImage,
-            back_image: visionBackImage,
-            tag_images: tagPreviews,
-            lang,
-          }),
-        });
+        const res = await runVisionAnalyzeWithInProgressRetry(
+          () =>
+            apiFetch('/garments/vision-analyze', {
+              method: 'POST',
+              headers: { 'X-Idempotency-Key': visionRequestId },
+              signal: cutoutController.signal,
+              body: JSON.stringify({
+                front_image: visionFrontImage,
+                back_image: visionBackImage,
+                tag_images: tagPreviews,
+                lang,
+              }),
+            }),
+          { signal: cutoutController.signal, shouldStop: isStale }
+        );
         if (isStale()) return;
         emitAiQuotaUpdated();
         const a = /** @type {Record<string, any> | null | undefined} */ (res?.analysis);
@@ -1354,7 +1377,7 @@ function AddGarmentForm({
           });
         }
       } catch (err) {
-        if (isStale() || isAnalysisInProgressError(err)) return;
+        if (isStale()) return;
         setAnalysisStatus('fallback');
         if (isAiConsentRequiredError(err)) {
           setAnalysisNote(

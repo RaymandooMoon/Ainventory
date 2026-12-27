@@ -927,6 +927,140 @@ describe('garment vision quota API', () => {
     );
   });
 
+  it('aborts, releases, and counts 0 when the client disconnects before analysis ends', async () => {
+    const { token, user } = await createTestUser();
+    let markEntered!: () => void;
+    let markAborted!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve;
+    });
+    const abortedPromise = new Promise<void>((resolve) => {
+      markAborted = resolve;
+    });
+    let aborted = false;
+    currentAnalyzeStub = async (args) =>
+      new Promise((_resolve, reject) => {
+        const signal = args.signal as AbortSignal | undefined;
+        signal?.addEventListener('abort', () => {
+          aborted = true;
+          markAborted();
+          reject(new Error('aborted'));
+        });
+        markEntered();
+      });
+
+    const parsed = new URL(`${baseUrl}/api/garments/vision-analyze`);
+    const body = JSON.stringify({ front_image: 'data:image/webp;base64,GONE1', lang: 'ko' });
+    const req = http.request({
+      hostname: parsed.hostname,
+      port: parsed.port,
+      path: parsed.pathname,
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body),
+        'X-Idempotency-Key': 'client-gone-key-1',
+      },
+    });
+    req.on('error', () => {
+      // Expected after req.destroy() simulates client disconnect.
+    });
+    req.write(body);
+    req.end();
+
+    await entered;
+    req.destroy();
+    await abortedPromise;
+
+    let usageRow: { status?: string } | undefined;
+    let resRow: { status?: string } | undefined;
+    for (let i = 0; i < 100; i += 1) {
+      usageRow = (await db
+        .prepare("SELECT status FROM ai_usage_logs WHERE user_id = ? AND feature = 'garment_vision'")
+        .get(String(user.id))) as { status?: string } | undefined;
+      resRow = (await db
+        .prepare("SELECT status FROM ai_quota_reservations WHERE user_id = ? AND feature = 'garment_vision'")
+        .get(String(user.id))) as { status?: string } | undefined;
+      if (usageRow?.status === 'released' && resRow?.status === 'released') break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    assert.equal(aborted, true);
+    assert.equal(usageRow?.status, 'released');
+    assert.equal(resRow?.status, 'released');
+    assert.equal(((await callApi('GET', '/api/auth/quota', token)).json.vision as { used: number }).used, 0);
+  });
+
+  it('writes no rows when the account is deleted while analysis runs or before reserve', async () => {
+    const { token, user } = await createTestUser();
+    let markEntered!: () => void;
+    let releaseAnalysis!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      releaseAnalysis = resolve;
+    });
+    currentAnalyzeStub = async () => {
+      markEntered();
+      await gate;
+      return { category: 'top', missing_fields: [] };
+    };
+
+    const firstPromise = callApi('POST', '/api/garments/vision-analyze', token, {
+      headers: { 'X-Idempotency-Key': 'delete-mid-run-1' },
+      body: { front_image: 'data:image/webp;base64,DELMID', lang: 'ko' },
+    });
+    await entered;
+
+    const delRes = await callApi('DELETE', '/api/auth/account', token, {
+      body: { confirmPermanentDelete: true },
+    });
+    assert.equal(delRes.status, 200);
+    assert.equal(delRes.json.purged, true);
+
+    releaseAnalysis();
+    const firstRes = await firstPromise;
+    assert.equal(firstRes.status, 401);
+    assert.equal(firstRes.json.error, '정식 로그인 계정에서만 사용할 수 있는 기능입니다.');
+
+    const usageAfterSettle = (await db
+      .prepare('SELECT COUNT(*) AS cnt FROM ai_usage_logs WHERE user_id = ?')
+      .get(String(user.id))) as { cnt?: number } | undefined;
+    const resAfterSettle = (await db
+      .prepare('SELECT COUNT(*) AS cnt FROM ai_quota_reservations WHERE user_id = ?')
+      .get(String(user.id))) as { cnt?: number } | undefined;
+    assert.equal(Number(usageAfterSettle?.cnt ?? 0), 0);
+    assert.equal(Number(resAfterSettle?.cnt ?? 0), 0);
+
+    const lateReserve = await reserveAiQuotaSlot(db, {
+      userId: user.id,
+      subscriptionTier: 'free',
+      feature: 'garment_vision',
+      units: 1,
+      requestId: 'after-delete-1',
+    });
+    assert.equal(lateReserve.allowed, false);
+    assert.equal(lateReserve.userDeleted, true);
+
+    const lateRoute = await callApi('POST', '/api/garments/vision-analyze', token, {
+      headers: { 'X-Idempotency-Key': 'after-delete-route-1' },
+      body: { front_image: 'data:image/webp;base64,DELAFTER', lang: 'ko' },
+    });
+    // The member's AI consent went with the account, so the consent check answers first.
+    assert.equal(lateRoute.status, 428);
+
+    const usageAfterRoute = (await db
+      .prepare('SELECT COUNT(*) AS cnt FROM ai_usage_logs WHERE user_id = ?')
+      .get(String(user.id))) as { cnt?: number } | undefined;
+    const resAfterRoute = (await db
+      .prepare('SELECT COUNT(*) AS cnt FROM ai_quota_reservations WHERE user_id = ?')
+      .get(String(user.id))) as { cnt?: number } | undefined;
+    assert.equal(Number(usageAfterRoute?.cnt ?? 0), 0);
+    assert.equal(Number(resAfterRoute?.cnt ?? 0), 0);
+  });
+
   it('removes ai_usage_logs and ai_quota_reservations rows when an account is deleted', async () => {
     const { token, user } = await createTestUser();
     currentAnalyzeStub = async () => ({ category: 'top', missing_fields: [] });

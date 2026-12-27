@@ -982,6 +982,23 @@ function isWithinMsWindow(createdAtIso, currentMs, windowMs) {
   return Number.isFinite(parsed) && parsed >= currentMs - windowMs;
 }
 
+function parseRealMemberUserId(normalizedUserId) {
+  if (!/^[1-9]\d*$/.test(normalizedUserId)) return null;
+  const numericId = Number(normalizedUserId);
+  return Number.isSafeInteger(numericId) && numericId > 0 ? numericId : null;
+}
+
+async function checkMemberExistsForQuota(txDb, normalizedUserId) {
+  const memberId = parseRealMemberUserId(normalizedUserId);
+  if (memberId === null) return true;
+  // Lock order with account purge: quota locks advisory -> users FOR KEY SHARE; purge locks closets -> users FOR UPDATE.
+  const lockClause = txDb?.dialect === 'postgres' ? ' FOR KEY SHARE' : '';
+  const row = await txDb
+    .prepare(`SELECT id FROM users WHERE id = ?${lockClause}`)
+    .get(memberId);
+  return Boolean(row);
+}
+
 /**
  * Reserves one pending AI quota slot inside a transaction with the member/feature lock.
  * Unsettled pending rows expire after `PENDING_QUOTA_TTL_MS` (5 minutes).
@@ -1003,6 +1020,7 @@ function isWithinMsWindow(createdAtIso, currentMs, windowMs) {
  * @returns {Promise<{
  *   allowed: boolean;
  *   inProgress?: boolean;
+ *   userDeleted?: boolean;
  *   idempotentReplay: boolean;
  *   replayCount: number;
  *   usageLogId: number | null;
@@ -1056,6 +1074,24 @@ export async function reserveAiQuotaSlot(
 
   return runInTransaction(db, async (txDb) => {
     await lockUserFeature(txDb, normalizedUserId, normalizedFeature);
+    const memberExists = await checkMemberExistsForQuota(txDb, normalizedUserId);
+    if (!memberExists) {
+      return {
+        allowed: false,
+        userDeleted: true,
+        idempotentReplay: false,
+        replayCount: 0,
+        usageLogId: null,
+        reservedAtIso: null,
+        used: 0,
+        limit,
+        remaining: 0,
+        period,
+        tier,
+        resetAtIso: nowIso,
+        requestId: normalizedRequestId,
+      };
+    }
     const usageRow = await readActiveUsage(
       txDb,
       normalizedUserId,
@@ -1266,6 +1302,10 @@ export async function settleAiQuotaSlot(
 
   return runInTransaction(db, async (txDb) => {
     await lockUserFeature(txDb, normalizedUserId, normalizedFeature);
+    const memberExists = await checkMemberExistsForQuota(txDb, normalizedUserId);
+    if (!memberExists) {
+      return { settled: false, userDeleted: true };
+    }
     const flip = await txDb
       .prepare(
         `UPDATE ai_usage_logs
@@ -1380,6 +1420,10 @@ export async function releaseAiQuotaSlot(
 
   return runInTransaction(db, async (txDb) => {
     await lockUserFeature(txDb, normalizedUserId, normalizedFeature);
+    const memberExists = await checkMemberExistsForQuota(txDb, normalizedUserId);
+    if (!memberExists) {
+      return { released: false, userDeleted: true };
+    }
     const flip = await txDb
       .prepare(
         `UPDATE ai_usage_logs

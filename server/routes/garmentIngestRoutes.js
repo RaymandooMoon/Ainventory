@@ -396,6 +396,9 @@ export function registerGarmentIngestRoutes(router, deps) {
       units: 1,
       requestId: reservationRequestId,
     });
+    if (reservation.userDeleted) {
+      return res.status(401).json({ error: '정식 로그인 계정에서만 사용할 수 있는 기능입니다.' });
+    }
     if (reservation.inProgress) {
       return res.status(409).json({
         ok: false,
@@ -412,7 +415,52 @@ export function registerGarmentIngestRoutes(router, deps) {
 
     const abortController = new AbortController();
     let timeoutTimer = null;
+    let clientDisconnected = false;
+    let pendingReleased = false;
+    /** @type {((err: Error) => void) | null} */
+    let rejectDisconnect = null;
+
+    const releasePendingOnce = async () => {
+      if (pendingReleased || reservation.idempotentReplay || !reservation.usageLogId) return;
+      pendingReleased = true;
+      try {
+        await releaseAiQuotaSlot(targetDb, {
+          userId: quotaUserId,
+          feature: 'garment_vision',
+          usageLogId: reservation.usageLogId,
+          requestId: reservation.requestId,
+          reservedAtIso: reservation.reservedAtIso,
+        });
+      } catch (releaseErr) {
+        console.warn(
+          '[garmentVision] Failed to release pending quota slot:',
+          releaseErr instanceof Error ? releaseErr.message : String(releaseErr)
+        );
+      }
+    };
+
+    const disconnectPromise = new Promise((_, reject) => {
+      rejectDisconnect = reject;
+    });
+    // Prevent unhandled rejection when analysis finishes before disconnect.
+    disconnectPromise.catch(() => {});
+
+    const onResponseClose = () => {
+      if (res.writableEnded) return;
+      clientDisconnected = true;
+      abortController.abort();
+      rejectDisconnect?.(
+        Object.assign(new Error('Client disconnected before analysis completed.'), {
+          code: 'CLIENT_DISCONNECTED',
+        })
+      );
+    };
+    res.once('close', onResponseClose);
+
     try {
+      if (res.destroyed && !res.writableEnded) {
+        onResponseClose();
+      }
       const timeoutPromise = new Promise((_, reject) => {
         timeoutTimer = setTimeout(() => {
           abortController.abort();
@@ -439,7 +487,12 @@ export function registerGarmentIngestRoutes(router, deps) {
           timeoutMs: visionTimeoutMs,
         }),
         timeoutPromise,
+        disconnectPromise,
       ]);
+      if (clientDisconnected || (res.destroyed && !res.writableEnded)) {
+        await releasePendingOnce();
+        return;
+      }
       const settled =
         !reservation.idempotentReplay && reservation.usageLogId
           ? await settleAiQuotaSlot(targetDb, {
@@ -452,6 +505,9 @@ export function registerGarmentIngestRoutes(router, deps) {
               reservedAtIso: reservation.reservedAtIso,
             })
           : null;
+      if (settled && 'userDeleted' in settled && settled.userDeleted) {
+        return res.status(401).json({ error: '정식 로그인 계정에서만 사용할 수 있는 기능입니다.' });
+      }
       const quotaSummary = {
         used: settled?.used ?? reservation.used,
         limit: settled?.limit ?? reservation.limit,
@@ -467,21 +523,9 @@ export function registerGarmentIngestRoutes(router, deps) {
         quota: quotaSummary,
       });
     } catch (err) {
-      if (!reservation.idempotentReplay && reservation.usageLogId) {
-        try {
-          await releaseAiQuotaSlot(targetDb, {
-            userId: quotaUserId,
-            feature: 'garment_vision',
-            usageLogId: reservation.usageLogId,
-            requestId: reservation.requestId,
-            reservedAtIso: reservation.reservedAtIso,
-          });
-        } catch (releaseErr) {
-          console.warn(
-            '[garmentVision] Failed to release pending quota slot:',
-            releaseErr instanceof Error ? releaseErr.message : String(releaseErr)
-          );
-        }
+      await releasePendingOnce();
+      if (clientDisconnected || res.writableEnded || res.headersSent) {
+        return;
       }
       const status = Number(err?.status) || 500;
       res.status(status).json({
@@ -494,6 +538,7 @@ export function registerGarmentIngestRoutes(router, deps) {
       });
     } finally {
       if (timeoutTimer !== null) clearTimeout(timeoutTimer);
+      res.removeListener('close', onResponseClose);
     }
   });
 

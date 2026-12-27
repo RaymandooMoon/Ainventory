@@ -105,6 +105,134 @@ export function getVisionQuotaExceededMessage(
       );
 }
 
+export const VISION_IN_PROGRESS_RETRY_DELAY_MS = 8_000;
+export const VISION_IN_PROGRESS_RETRY_LIMIT_MS = 120_000;
+
+const VISION_HASH_SEEDS = [0x811c9dc5, 0x9e3779b1, 0x85ebca6b, 0xc2b2ae35] as const;
+const VISION_HASH_PRIMES = [0x01000193, 0x27d4eb2d, 0x165667b1, 0x9e3779b9] as const;
+
+function mixHash32(value: number): number {
+  let h = value | 0;
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
+/** Builds a stable request id for a picture set; changes when any picture changes. */
+export function buildVisionRequestId(input: {
+  frontImage?: string | null;
+  backImage?: string | null;
+  tagImages?: readonly (string | null | undefined)[] | null;
+}): string {
+  const parts = [
+    String(input?.frontImage ?? ''),
+    String(input?.backImage ?? ''),
+    ...(Array.isArray(input?.tagImages) ? input.tagImages.map((img) => String(img ?? '')) : []),
+  ];
+  const lanes = [
+    VISION_HASH_SEEDS[0] >>> 0,
+    VISION_HASH_SEEDS[1] >>> 0,
+    VISION_HASH_SEEDS[2] >>> 0,
+    VISION_HASH_SEEDS[3] >>> 0,
+  ];
+  let totalLen = 0;
+  const feedCodeUnit = (code: number) => {
+    for (let i = 0; i < 4; i += 1) {
+      lanes[i] = Math.imul((lanes[i] ^ (code + i * 31)) >>> 0, VISION_HASH_PRIMES[i]) >>> 0;
+    }
+  };
+  for (let p = 0; p < parts.length; p += 1) {
+    const part = parts[p];
+    totalLen += part.length;
+    const header = `${p}:${part.length}|`;
+    for (let j = 0; j < header.length; j += 1) feedCodeUnit(header.charCodeAt(j));
+    for (let j = 0; j < part.length; j += 1) feedCodeUnit(part.charCodeAt(j));
+  }
+  const hex = lanes
+    .map((lane, i) => mixHash32(lane ^ (totalLen + i)).toString(16).padStart(8, '0'))
+    .join('');
+  return `vg-${hex}-${totalLen.toString(36)}-${parts.length}`;
+}
+
+function createAbortError(): Error {
+  const err = new Error('aborted') as Error & { name: string };
+  err.name = 'AbortError';
+  return err;
+}
+
+function waitWithAbort(delayMs: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(createAbortError());
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (cb: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (signal) signal.removeEventListener('abort', onAbort);
+      cb();
+    };
+    const timer = setTimeout(() => finish(resolve), Math.max(0, delayMs));
+    const onAbort = () => {
+      clearTimeout(timer);
+      finish(() => reject(createAbortError()));
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
+export interface VisionInProgressRetryOptions {
+  signal?: AbortSignal;
+  delayMs?: number;
+  maxWaitMs?: number;
+  nowFn?: () => number;
+  waitFn?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  shouldStop?: () => boolean;
+}
+
+/** Retries 409 ANALYSIS_IN_PROGRESS every 8 s up to 120 s from the first 409. */
+export async function runVisionAnalyzeWithInProgressRetry<T>(
+  runAttempt: () => Promise<T>,
+  options: VisionInProgressRetryOptions = {}
+): Promise<T> {
+  const {
+    signal,
+    delayMs = VISION_IN_PROGRESS_RETRY_DELAY_MS,
+    maxWaitMs = VISION_IN_PROGRESS_RETRY_LIMIT_MS,
+    nowFn = () => Date.now(),
+    waitFn = waitWithAbort,
+    shouldStop,
+  } = options;
+
+  let firstInProgressAt: number | null = null;
+  while (true) {
+    if (signal?.aborted || shouldStop?.()) {
+      throw createAbortError();
+    }
+    try {
+      return await runAttempt();
+    } catch (err) {
+      if (!isAnalysisInProgressError(err)) {
+        throw err;
+      }
+      if (signal?.aborted || shouldStop?.()) {
+        throw createAbortError();
+      }
+      const nowMs = nowFn();
+      if (firstInProgressAt === null) {
+        firstInProgressAt = nowMs;
+      }
+      if (nowMs - firstInProgressAt >= maxWaitMs) {
+        throw err;
+      }
+      await waitFn(delayMs, signal);
+    }
+  }
+}
+
 export function emitAiQuotaUpdated(): void {
   if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
   window.dispatchEvent(new CustomEvent(AI_QUOTA_UPDATED_EVENT));

@@ -40,10 +40,11 @@ import { AI_CONSENT_REFUSED_COPY } from './common/aiConsentCopy.ts';
 import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import { apiFetch } from '../utils/api.ts';
 import {
+  buildVisionRequestId,
   emitAiQuotaUpdated,
   getVisionQuotaExceededMessage,
-  isAnalysisInProgressError,
   isVisionQuotaExceededError,
+  runVisionAnalyzeWithInProgressRetry,
 } from '../utils/visionQuotaNotice.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import { isSupportedBatchImageFile } from '../utils/batchImageFile.ts';
@@ -258,27 +259,36 @@ export default function BatchGarmentUploadSheet({
       let consentRefused = false;
       let quotaSkipped = visionQuotaExceededRef.current;
       if (!quotaSkipped) {
+        const requestId = buildVisionRequestId({
+          frontImage: cutoutUrl,
+          backImage: null,
+          tagImages: [],
+        });
         try {
-          const visionRes = await apiFetch<{
-            analysis?: VisionGarmentAnalysis;
-          }>('/garments/vision-analyze', {
-            method: 'POST',
-            headers: { 'X-Silent-Permission-Check': '1' },
-            signal,
-            body: JSON.stringify({
-              front_image: cutoutUrl,
-              back_image: null,
-              tag_images: [],
-              lang,
-            }),
-          });
+          const visionRes = await runVisionAnalyzeWithInProgressRetry(
+            () =>
+              apiFetch<{
+                analysis?: VisionGarmentAnalysis;
+              }>('/garments/vision-analyze', {
+                method: 'POST',
+                headers: {
+                  'X-Silent-Permission-Check': '1',
+                  'X-Idempotency-Key': requestId,
+                },
+                signal,
+                body: JSON.stringify({
+                  front_image: cutoutUrl,
+                  back_image: null,
+                  tag_images: [],
+                  lang,
+                }),
+              }),
+            { signal }
+          );
           if (!mountedRef.current || queueEpochRef.current !== epoch || signal.aborted) return;
           emitAiQuotaUpdated();
           analysis = visionRes?.analysis ?? null;
         } catch (err) {
-          if (isAnalysisInProgressError(err)) {
-            return;
-          }
           if (!mountedRef.current || queueEpochRef.current !== epoch || signal.aborted) return;
           if (isAiConsentRequiredError(err)) {
             consentRefused = true;
