@@ -439,19 +439,55 @@ describe('the workflow', () => {
     );
   });
 
-  it('splits first-screen-pictures across every ios-notch E2E shard and keeps both runs enforced', () => {
+  it('splits the three slow spec files across every E2E shard and keeps every run enforced', () => {
     const e2eStep = job('web-e2e')
       .split(`      - name: ${TEST_STEPS['Playwright E2E']}\n`)[1]
       .split('\n      - ')[0];
+    const grepMatch = e2eStep.match(
+      /npx playwright test[\s\S]*?--project="\$\{\{ matrix\.project \}\}"[\s\S]*?--shard="\$\{\{ matrix\.shard \}\}"[\s\S]*?--grep-invert '([^']+)' \|\| other_status=\$\?/
+    );
+    assert.ok(grepMatch, 'expected first Playwright command with --grep-invert');
+    const firstCmd = e2eStep.slice(0, (grepMatch.index ?? 0) + grepMatch[0].length);
+    assert.doesNotMatch(firstCmd, /--pass-with-no-tests/);
+    assert.match(e2eStep, /echo "exit code \(other\): \$\{other_status\}"/);
+
+    const listMatch = e2eStep.match(/slow_specs=\(([\s\S]*?)\)/);
+    assert.ok(listMatch, 'expected slow_specs list');
+    const slowSpecs = listMatch[1]
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0 && !line.startsWith('#'));
+    assert.ok(slowSpecs.length >= 3, 'expected all three slow spec files in slow_specs');
+
     assert.match(
       e2eStep,
-      /npx playwright test --project="\$\{\{ matrix\.project \}\}" --shard="\$\{\{ matrix\.shard \}\}" --grep-invert 'First-screen pictures & layout rules' \|\| status_all=\$\?/
+      /for spec in "\$\{slow_specs\[@\]\}"; do[\s\S]*?if \[\[ "\$\{spec\}" == "tests\/e2e\/first-screen-pictures\.spec\.ts" && "\$\{\{ matrix\.project \}\}" == "android-foldable" \]\]; then[\s\S]*?continue[\s\S]*?fi[\s\S]*?npx playwright test "\$\{spec\}"[\s\S]*?--project="\$\{\{ matrix\.project \}\}"[\s\S]*?--shard="\$\{\{ matrix\.shard \}\}"[\s\S]*?--output="test-results\/pw-\$\{spec_name\}"[\s\S]*?--pass-with-no-tests \|\| spec_status=\$\?[\s\S]*?echo "exit code \(\$\{spec\}\): \$\{spec_status\}"[\s\S]*?done/
     );
-    assert.match(
-      e2eStep,
-      /if \[\[ "\$\{\{ matrix\.project \}\}" != "android-foldable" \]\]; then\n\s+npx playwright test tests\/e2e\/first-screen-pictures\.spec\.ts --project="\$\{\{ matrix\.project \}\}" --shard="\$\{\{ matrix\.shard \}\}" --output=test-results\/pw-first-screen \|\| status_fs=\$\?\n\s+fi/
+    assert.match(e2eStep, /if \(\( failed != 0 \)\); then\n\s+exit 1\n\s+fi/);
+
+    const escapeRegExp = (raw: string) => raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const rawInvertParts = grepMatch[1].split('|');
+    const invertRegex = new RegExp(grepMatch[1]);
+    assert.equal(
+      rawInvertParts.length,
+      slowSpecs.length,
+      'each --grep-invert entry must match one slow spec'
     );
-    assert.match(e2eStep, /if \(\( status_all != 0 \|\| status_fs != 0 \)\); then[\s\S]*?exit 1/);
+    for (const spec of slowSpecs) {
+      assert.match(spec, /^tests\/e2e\/.+\.spec\.ts$/);
+      assert.ok(fs.existsSync(spec), `missing slow spec: ${spec}`);
+      const specSrc = fs.readFileSync(spec, 'utf8');
+      const describeMatch = specSrc.match(/^test\.describe\('([^']+)'/m);
+      assert.ok(describeMatch, `missing test.describe title in ${spec}`);
+      const title = describeMatch[1];
+      const escapedTitle = escapeRegExp(title);
+      assert.equal(
+        rawInvertParts.filter((part) => part === escapedTitle).length,
+        1,
+        `expected escaped "${escapedTitle}" in --grep-invert exactly once`
+      );
+      assert.ok(invertRegex.test(title), `--grep-invert must match "${title}"`);
+    }
   });
 
   it('has the testing steps by the names that a reuse looks for, with no condition on the step or on the event', () => {

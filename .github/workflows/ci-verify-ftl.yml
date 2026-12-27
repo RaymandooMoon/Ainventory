@@ -231,16 +231,42 @@ jobs:
           else
             PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=20000 npx playwright install chromium
           fi
-          status_all=0
-          npx playwright test --project="${{ matrix.project }}" --shard="${{ matrix.shard }}" --grep-invert 'First-screen pictures & layout rules' || status_all=$?
-          status_fs=0
-          # Skip this file on android-foldable, where every test calls test.skip().
-          # Separate --output keeps Playwright from wiping test-results/weather-states/ from the first run.
-          if [[ "${{ matrix.project }}" != "android-foldable" ]]; then
-            npx playwright test tests/e2e/first-screen-pictures.spec.ts --project="${{ matrix.project }}" --shard="${{ matrix.shard }}" --output=test-results/pw-first-screen || status_fs=$?
+          failed=0
+          other_status=0
+          # The first command must hold tests: an empty main suite fails here.
+          npx playwright test \
+            --project="${{ matrix.project }}" \
+            --shard="${{ matrix.shard }}" \
+            --grep-invert 'First-screen pictures & layout rules \(FS2\)|Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal Multi-Angle VTON|Apple HIG Inventory-First IA & 2\.5D Pipeline E2E' || other_status=$?
+          echo "exit code (other): ${other_status}"
+          if (( other_status != 0 )); then
+            failed=1
           fi
-          if (( status_all != 0 || status_fs != 0 )); then
-            echo "Playwright E2E failed (other=${status_all}, first-screen-pictures=${status_fs})" >&2
+          slow_specs=(
+            tests/e2e/first-screen-pictures.spec.ts
+            tests/e2e/inclusive-isometric-vton.spec.ts
+            tests/e2e/mobile-flows.spec.ts
+          )
+          for spec in "${slow_specs[@]}"; do
+            # Skip first-screen-pictures on android-foldable, where every test calls test.skip().
+            if [[ "${spec}" == "tests/e2e/first-screen-pictures.spec.ts" && "${{ matrix.project }}" == "android-foldable" ]]; then
+              echo "exit code (${spec}): skipped (android-foldable)"
+              continue
+            fi
+            spec_name="$(basename "${spec}" .spec.ts)"
+            spec_status=0
+            # Separate --output keeps Playwright from wiping artifacts from earlier runs.
+            npx playwright test "${spec}" \
+              --project="${{ matrix.project }}" \
+              --shard="${{ matrix.shard }}" \
+              --output="test-results/pw-${spec_name}" \
+              --pass-with-no-tests || spec_status=$?
+            echo "exit code (${spec}): ${spec_status}"
+            if (( spec_status != 0 )); then
+              failed=1
+            fi
+          done
+          if (( failed != 0 )); then
             exit 1
           fi
 

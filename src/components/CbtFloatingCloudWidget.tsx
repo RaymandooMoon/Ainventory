@@ -705,7 +705,8 @@ export default function CbtFloatingCloudWidget({
   useEffect(() => {
     if (isEmbedded) return undefined;
 
-    let scheduledRaf = 0;
+    let scheduledRaf: number | null = null;
+    let scheduledTimer: number | null = null;
     // A late font or picture changes the stage and the guide card without touching the page itself.
     const sizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => scheduleSync()) : null;
     const watched = new Set<Element>();
@@ -738,12 +739,35 @@ export default function CbtFloatingCloudWidget({
       }
     };
 
+    const cancelScheduledSync = () => {
+      if (scheduledRaf !== null) {
+        window.cancelAnimationFrame(scheduledRaf);
+        scheduledRaf = null;
+      }
+      if (scheduledTimer !== null) {
+        window.clearTimeout(scheduledTimer);
+        scheduledTimer = null;
+      }
+    };
+
     const scheduleSync = () => {
-      if (scheduledRaf) return;
+      if (scheduledRaf !== null || scheduledTimer !== null) return;
       scheduledRaf = window.requestAnimationFrame(() => {
-        scheduledRaf = 0;
+        scheduledRaf = null;
+        if (scheduledTimer !== null) {
+          window.clearTimeout(scheduledTimer);
+          scheduledTimer = null;
+        }
         syncPositionToViewport();
       });
+      scheduledTimer = window.setTimeout(() => {
+        scheduledTimer = null;
+        if (scheduledRaf !== null) {
+          window.cancelAnimationFrame(scheduledRaf);
+          scheduledRaf = null;
+        }
+        syncPositionToViewport();
+      }, 200);
     };
 
     scheduleSync();
@@ -793,7 +817,7 @@ export default function CbtFloatingCloudWidget({
     }
 
     return () => {
-      if (scheduledRaf) window.cancelAnimationFrame(scheduledRaf);
+      cancelScheduledSync();
       window.clearInterval(guideTimer);
       window.removeEventListener('resize', scheduleSync);
       window.removeEventListener('scroll', scheduleSync);
