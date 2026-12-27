@@ -33,7 +33,7 @@ Raymond Moon, an individual developer ("we"), runs Mooncrew (the "Service") unde
 
 | Data | Kept for |
 |---|---|
-| Account (including the time you confirmed your age), workspaces, AI settings (including the chosen character) and last reported status, per-AI activity totals (task count and day streak), keys you added | Deleted from the Service immediately when you delete your account |
+| Account (including the time you confirmed your age), workspaces, AI settings (including the chosen character) and last reported status, per-AI activity totals (task count and day streak), keys you added | Deleted from the Service immediately when you delete your account. A key added before 4 January 2027 in someone else’s office stays there, because we have no record of who added it; that office’s admins can remove it |
 | For each admin key, your account ID and the time you confirmed you were 16 or older | Deleted from the Service immediately when the key is removed or replaced, or when you delete your account |
 | Usage, approval requests, activity log | 7 days (during the beta) |
 | Past work logs reported by each AI (note, start and end times, end status, and the AI's own result text) | 90 days from the end, or from the start if no end was reported. Logs of workspaces you own are in your account export and are deleted from the Service immediately with your account; logs of a workspace someone else owns stay there |
