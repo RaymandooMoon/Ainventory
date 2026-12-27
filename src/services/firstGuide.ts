@@ -78,6 +78,7 @@ export interface BilingualText {
 export interface CalendarEntryWearLike {
   status?: string | null;
   item_ids?: readonly (number | string)[] | null;
+  hidden_item_count?: number | null;
   outfit_id?: number | string | null;
 }
 
@@ -190,7 +191,8 @@ export function isWornCalendarEntryWithActivity(
 ): boolean {
   if (!entry || typeof entry !== 'object') return false;
   if (String(entry.status ?? '').trim().toLowerCase() !== 'worn') return false;
-  const hasGarment = sanitizeGuideItemIds(entry.item_ids).length > 0;
+  const hasGarment =
+    sanitizeGuideItemIds(entry.item_ids).length > 0 || Number(entry.hidden_item_count ?? 0) > 0;
   const rawOutfitId = entry.outfit_id;
   const outfitId =
     rawOutfitId === null ||

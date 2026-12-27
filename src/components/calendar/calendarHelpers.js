@@ -571,6 +571,18 @@ export function resolveWeatherVisual(entry, lang = 'ko') {
   };
 }
 
+/**
+ * Returns the server-reported count of garments removed from `entry.item_ids`
+ * because the current reader cannot open them (or they were deleted).
+ *
+ * @param {Record<string, any> | null | undefined} entry
+ * @returns {number}
+ */
+export function getHiddenItemCount(entry) {
+  const count = Number(entry?.hidden_item_count);
+  return Number.isSafeInteger(count) && count > 0 ? count : 0;
+}
+
 export function resolveEntryItems(entry, outfits, garmentMap) {
   if (!entry) return [];
   const matchedOutfit = outfits.find((o) => Number(o.id) === Number(entry.outfit_id));
@@ -583,7 +595,7 @@ export function resolveEntryItems(entry, outfits, garmentMap) {
       .map((item) => [Number(item.id), item])
   );
   const rawIds =
-    Array.isArray(entry.item_ids) && entry.item_ids.length > 0
+    Array.isArray(entry.item_ids) && (entry.item_ids.length > 0 || getHiddenItemCount(entry) > 0)
       ? entry.item_ids
       : Array.isArray(matchedOutfit?.item_ids)
         ? matchedOutfit.item_ids
@@ -900,6 +912,7 @@ export function resolveNewCalendarEntrySelection({
  *   selectedOutfitId: string,
  *   selectedItemIds: number[],
  *   unreadableItemIds: number[],
+ *   hiddenItemCount: number,
  *   pickerTab: 'outfits' | 'pieces',
  *   fromStudioLook: boolean,
  * }}
@@ -936,6 +949,7 @@ export function buildCalendarDrawerInitialState({
     const outId = targetEntry.outfit_id ? String(targetEntry.outfit_id) : '';
     const resolvedItems = resolveEntryItems(targetEntry, safeOutfits, resolvedMap);
     const unreadableItemIds = resolveUnreadableEntryItemIds(targetEntry, safeOutfits, resolvedMap);
+    const hiddenItemCount = getHiddenItemCount(targetEntry);
     return {
       activeEntryKey: String(targetEntry.id),
       status: targetEntry.status === 'planned' ? 'planned' : 'worn',
@@ -950,6 +964,7 @@ export function buildCalendarDrawerInitialState({
       selectedOutfitId: outId,
       selectedItemIds: resolvedItems.map((g) => Number(g.id)),
       unreadableItemIds,
+      hiddenItemCount,
       pickerTab: outId || safeOutfits.length > 0 ? 'outfits' : 'pieces',
       fromStudioLook: false,
     };
@@ -975,6 +990,7 @@ export function buildCalendarDrawerInitialState({
     selectedOutfitId: selection.selectedOutfitId,
     selectedItemIds: selection.selectedItemIds,
     unreadableItemIds: [],
+    hiddenItemCount: 0,
     pickerTab: selection.pickerTab,
     fromStudioLook: selection.fromStudioLook,
   };

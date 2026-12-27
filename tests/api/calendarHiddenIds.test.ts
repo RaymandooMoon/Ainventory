@@ -1,0 +1,548 @@
+// API tests for hiding unreadable calendar garment ids across reads, edits, export, and departures.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { after, before, describe, it } from 'node:test';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-calendar-hidden-ids-test-'));
+process.env.AINVENTORY_DB_PATH = path.join(tmpDir, 'test-calendar-hidden-ids.db');
+process.env.NODE_ENV = 'test';
+delete process.env.ADMIN_INITIAL_PASSWORD;
+delete process.env.SITE_DEMO_PASSWORD;
+
+const [{ default: express }, { createApiRouter }, dbMod, closetServiceMod] = await Promise.all([
+  import('express'),
+  import('../../server/api.js'),
+  import('../../server/db.js'),
+  import('../../server/closetService.js'),
+]);
+
+interface UserCtx {
+  id: number;
+  username: string;
+  token: string;
+  defaultCloset: string;
+  row: Record<string, unknown>;
+}
+
+interface DbStatement {
+  get: (...params: unknown[]) => Promise<Record<string, unknown> | undefined>;
+  all: (...params: unknown[]) => Promise<Array<Record<string, unknown>>>;
+  run: (...params: unknown[]) => Promise<{ changes: number; lastInsertRowid: number }>;
+}
+
+interface DbLike {
+  prepare: (sql: string) => DbStatement;
+}
+
+interface ApiResp {
+  status: number;
+  json: Record<string, unknown>;
+}
+
+interface CountedWearEntry {
+  g?: number;
+  o?: number;
+  d: string;
+}
+
+interface CalendarLogResp {
+  id: number;
+  closet_owner: string;
+  worn_date: string;
+  item_ids: number[];
+  items?: Array<{ id: number; name?: string; image_url?: string }>;
+  counted_wears?: string | null;
+  hidden_item_count?: number;
+  note?: string;
+  status?: string;
+}
+
+const db = dbMod.default as unknown as DbLike;
+const { leaveSharedCloset } = closetServiceMod;
+
+function parseCounted(raw: string | null | undefined): CountedWearEntry[] {
+  if (!raw) return [];
+  return JSON.parse(raw) as CountedWearEntry[];
+}
+
+describe('Calendar hidden garment ids in shared closets', () => {
+  let baseUrl = '';
+  let server: ReturnType<ReturnType<typeof express>['listen']> | null = null;
+  let adminToken = '';
+  let owner!: UserCtx;
+  let secondMember!: UserCtx;
+  let soloHost!: UserCtx;
+  let departedMember!: UserCtx;
+
+  async function api(
+    method: string,
+    url: string,
+    token?: string,
+    body?: unknown
+  ): Promise<ApiResp> {
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const res = await fetch(`${baseUrl}/api${url}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    return { status: res.status, json };
+  }
+
+  async function createUser(username: string): Promise<UserCtx> {
+    const password = 'CalHiddenUser123!';
+    const created = await api('POST', '/admin/users', adminToken, {
+      username,
+      password,
+      displayName: username,
+      role: 'member',
+    });
+    assert.equal(created.status, 201);
+    const login = await api('POST', '/auth/login', undefined, { username, password });
+    assert.equal(login.status, 200);
+    const user = login.json.user as { id: number; defaultCloset: string };
+    const row = await db.prepare('SELECT * FROM users WHERE id = ?').get(Number(user.id));
+    assert.ok(row);
+    return {
+      id: Number(user.id),
+      username,
+      token: String(login.json.token || ''),
+      defaultCloset: user.defaultCloset,
+      row,
+    };
+  }
+
+  async function inviteAndAccept(
+    host: UserCtx,
+    guest: UserCtx,
+    closetKey: string
+  ): Promise<void> {
+    const invite = await api('POST', '/closets/invitations', host.token, {
+      closetKey,
+      mode: 'invite',
+      channel: 'link',
+    });
+    assert.equal(invite.status, 201);
+    const rawToken = decodeURIComponent(
+      String(invite.json.invitePath || '').split('/invite/')[1] || ''
+    );
+    const accept = await api('POST', `/closets/invitations/${rawToken}/accept`, guest.token);
+    assert.equal(accept.status, 200);
+  }
+
+  async function createSharedCloset(host: UserCtx, guest: UserCtx, name: string): Promise<string> {
+    const created = await api('POST', '/closets', host.token, { name });
+    assert.equal(created.status, 201);
+    const closetKey = String((created.json.closet as { closetKey: string }).closetKey);
+    await inviteAndAccept(host, guest, closetKey);
+    return closetKey;
+  }
+
+  async function createGarment(
+    closetOwner: string,
+    name: string,
+    token: string
+  ): Promise<number> {
+    const res = await api('POST', '/garments', token, {
+      closet_owner: closetOwner,
+      name,
+      category: 'top',
+      subcategory: 'shirt',
+      color_name: '화이트',
+      color_hex: '#F2F1EC',
+      fabric: 'cotton',
+    });
+    assert.equal(res.status, 201);
+    return Number((res.json.garment as { id: number }).id);
+  }
+
+  async function getGarmentWearStats(
+    garmentId: number
+  ): Promise<{ wearCount: number; lastWornDate: string | null }> {
+    const row = await db
+      .prepare('SELECT wear_count, last_worn_date FROM garments WHERE id = ?')
+      .get(garmentId);
+    assert.ok(row);
+    return {
+      wearCount: Number(row.wear_count || 0),
+      lastWornDate: row.last_worn_date ? String(row.last_worn_date) : null,
+    };
+  }
+
+  before(async () => {
+    const app = express();
+    app.disable('x-powered-by');
+    app.use('/api', createApiRouter());
+    await new Promise<void>((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        const addr = server?.address() as AddressInfo;
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+    });
+
+    const adminLogin = await api('POST', '/auth/login', undefined, {
+      username: 'admin',
+      password: 'admin',
+    });
+    assert.equal(adminLogin.status, 200);
+    adminToken = String(adminLogin.json.token || '');
+
+    owner = await createUser('cal_hid_owner');
+    secondMember = await createUser('cal_hid_member');
+    soloHost = await createUser('cal_hid_solo_host');
+    departedMember = await createUser('cal_hid_departed');
+  });
+
+  after(async () => {
+    if (server) await new Promise<void>((resolve) => server?.close(() => resolve()));
+    if (typeof (dbMod as Record<string, unknown>).closeAndFlushDatabase === 'function') {
+      (dbMod as { closeAndFlushDatabase: () => void }).closeAndFlushDatabase();
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('hides private garment ids in calendar, export, and statistics while keeping owner reads and wear counts intact', async () => {
+    const sharedKey = await createSharedCloset(owner, secondMember, 'Shared Calendar Closet');
+    const privateName = '비밀 개인 자켓';
+    const privateImg = '/uploads/cal-hid-owner-private.png';
+    const ownerPrivateId = await createGarment(owner.defaultCloset, privateName, owner.token);
+    await db.prepare('UPDATE garments SET image_url = ? WHERE id = ?').run(privateImg, ownerPrivateId);
+
+    const sharedVisibleId = await createGarment(sharedKey, '함께 보는 셔츠', owner.token);
+    const secondVisibleId = await createGarment(sharedKey, '추가할 니트', secondMember.token);
+
+    const ownerOutfitIns = await db
+      .prepare(
+        `INSERT INTO outfits (closet_owner, title, item_ids, includes_wishlist)
+         VALUES (?, '개인 코디', ?, 0)`
+      )
+      .run(owner.defaultCloset, JSON.stringify([ownerPrivateId]));
+    const ownerOutfitId = Number(ownerOutfitIns.lastInsertRowid);
+
+    const createLog = await api('POST', '/calendar', owner.token, {
+      closet_owner: sharedKey,
+      worn_date: '2026-12-10',
+      item_ids: [sharedVisibleId, ownerPrivateId],
+      status: 'worn',
+      note: '함께 기록한 날',
+    });
+    assert.equal(createLog.status, 201);
+    const logId = Number(createLog.json.id);
+
+    // Attach an owner-only outfit credit to verify {o, d} entries are also filtered.
+    const existingCounted = parseCounted(
+      String(
+        (await db.prepare('SELECT counted_wears FROM wear_logs WHERE id = ?').get(logId))
+          ?.counted_wears || '[]'
+      )
+    );
+    existingCounted.push({ o: ownerOutfitId, d: '2026-12-10' });
+    await db
+      .prepare('UPDATE wear_logs SET counted_wears = ? WHERE id = ?')
+      .run(JSON.stringify(existingCounted), logId);
+
+    const initialOwnerStats = await getGarmentWearStats(ownerPrivateId);
+    assert.equal(initialOwnerStats.wearCount, 1);
+    assert.equal(initialOwnerStats.lastWornDate, '2026-12-10');
+
+    // Owner sees all ids and no hidden_item_count.
+    const ownerCalRes = await api(
+      'GET',
+      `/calendar?closet=${encodeURIComponent(sharedKey)}`,
+      owner.token
+    );
+    assert.equal(ownerCalRes.status, 200);
+    const ownerLog = (ownerCalRes.json.logs as CalendarLogResp[]).find((l) => l.id === logId);
+    assert.ok(ownerLog);
+    assert.deepEqual([...ownerLog.item_ids].sort((a, b) => a - b), [
+      ownerPrivateId,
+      sharedVisibleId,
+    ].sort((a, b) => a - b));
+    assert.equal(ownerLog.hidden_item_count, undefined);
+    const ownerCounted = parseCounted(ownerLog.counted_wears);
+    assert.ok(ownerCounted.some((c) => c.g === ownerPrivateId));
+    assert.ok(ownerCounted.some((c) => c.g === sharedVisibleId));
+    assert.ok(ownerCounted.some((c) => c.o === ownerOutfitId));
+
+    // Second member sees none of the private ids in calendar and gets hidden_item_count: 1.
+    const memberCalRes = await api(
+      'GET',
+      `/calendar?closet=${encodeURIComponent(sharedKey)}`,
+      secondMember.token
+    );
+    assert.equal(memberCalRes.status, 200);
+    const memberLog = (memberCalRes.json.logs as CalendarLogResp[]).find((l) => l.id === logId);
+    assert.ok(memberLog);
+    assert.deepEqual(memberLog.item_ids, [sharedVisibleId]);
+    assert.equal(memberLog.hidden_item_count, 1);
+    assert.ok(!(memberLog.items || []).some((it) => Number(it.id) === ownerPrivateId));
+    const memberCounted = parseCounted(memberLog.counted_wears);
+    assert.ok(!memberCounted.some((c) => c.g === ownerPrivateId));
+    assert.ok(!memberCounted.some((c) => c.o === ownerOutfitId));
+    assert.ok(memberCounted.some((c) => c.g === sharedVisibleId));
+    assert.ok(!JSON.stringify(memberLog).includes(privateName));
+    assert.ok(!JSON.stringify(memberLog).includes(privateImg));
+
+    // Second member sees no private ids in statistics or garment life summary.
+    const analyticsRes = await api(
+      'GET',
+      `/analytics?closet=${encodeURIComponent(sharedKey)}`,
+      secondMember.token
+    );
+    assert.equal(analyticsRes.status, 200);
+    const rankedIds = [
+      ...((analyticsRes.json.cpwRanking as Array<{ id: number }>) || []),
+      ...((analyticsRes.json.bestValueItems as Array<{ id: number }>) || []),
+      ...((analyticsRes.json.sleepingItems as Array<{ id: number }>) || []),
+      ...((analyticsRes.json.sleepingGarments as Array<{ id: number }>) || []),
+    ].map((g) => Number(g.id));
+    assert.ok(!rankedIds.includes(ownerPrivateId));
+
+    const lifeRes = await api('GET', `/garments/${sharedVisibleId}/life`, secondMember.token);
+    assert.equal(lifeRes.status, 200);
+    assert.deepEqual(Object.keys((lifeRes.json.wear as Record<string, unknown>) || {}).sort(), [
+      'days',
+      'firstDate',
+      'lastDate',
+      'logs',
+    ]);
+
+    // Second member export omits private garment ids from wearLogs (including shared default closet case).
+    const sharedDefaultHost = await createUser('cal_hid_def_host');
+    await inviteAndAccept(sharedDefaultHost, owner, sharedDefaultHost.defaultCloset);
+    const ownerMovedInHostDefault = await createGarment(
+      sharedDefaultHost.defaultCloset,
+      '상대 소유 공유 옷',
+      owner.token
+    );
+    const exportLogIns = await db
+      .prepare(
+        `INSERT INTO wear_logs (closet_owner, worn_date, item_ids, counted_wears, note, status)
+         VALUES (?, '2026-12-11', ?, ?, '내보내기 확인', 'worn')`
+      )
+      .run(
+        sharedDefaultHost.defaultCloset,
+        JSON.stringify([ownerPrivateId, ownerMovedInHostDefault]),
+        JSON.stringify([
+          { g: ownerPrivateId, d: '2026-12-11' },
+          { g: ownerMovedInHostDefault, d: '2026-12-11' },
+        ])
+      );
+    const exportLogId = Number(exportLogIns.lastInsertRowid);
+
+    const memberExportRes = await api('GET', '/account/export', secondMember.token);
+    assert.equal(memberExportRes.status, 200);
+    const memberBackup = memberExportRes.json.backup as {
+      wearLogs: CalendarLogResp[];
+      garments: Array<{ id: number }>;
+    };
+    assert.ok(!memberBackup.garments.some((g) => Number(g.id) === ownerPrivateId));
+    assert.ok(!memberBackup.wearLogs.some((l) => l.item_ids.includes(ownerPrivateId)));
+
+    const hostExportRes = await api('GET', '/account/export', sharedDefaultHost.token);
+    assert.equal(hostExportRes.status, 200);
+    const hostBackup = hostExportRes.json.backup as { wearLogs: CalendarLogResp[] };
+    const hostExportLog = hostBackup.wearLogs.find((l) => l.id === exportLogId);
+    assert.ok(hostExportLog);
+    assert.deepEqual(hostExportLog.item_ids, []);
+    assert.equal(hostExportLog.hidden_item_count, 2);
+    assert.deepEqual(parseCounted(hostExportLog.counted_wears), []);
+
+    // Second member edits note only (no item_ids).
+    const notePatch = await api('PATCH', `/calendar/${logId}`, secondMember.token, {
+      note: '메모만 수정',
+    });
+    assert.equal(notePatch.status, 200);
+    const notePatchLog = notePatch.json.log as CalendarLogResp;
+    assert.deepEqual(notePatchLog.item_ids, [sharedVisibleId]);
+    assert.equal(notePatchLog.hidden_item_count, 1);
+    assert.ok(!parseCounted(notePatchLog.counted_wears).some((c) => c.g === ownerPrivateId));
+
+    // Old client without keep_unreadable_items adds a visible piece.
+    const oldClientAdd = await api('PATCH', `/calendar/${logId}`, secondMember.token, {
+      item_ids: [sharedVisibleId, secondVisibleId],
+    });
+    assert.equal(oldClientAdd.status, 200);
+    const addLog = oldClientAdd.json.log as CalendarLogResp;
+    assert.deepEqual([...addLog.item_ids].sort((a, b) => a - b), [
+      secondVisibleId,
+      sharedVisibleId,
+    ].sort((a, b) => a - b));
+    assert.equal(addLog.hidden_item_count, 1);
+    assert.ok(!parseCounted(addLog.counted_wears).some((c) => c.g === ownerPrivateId));
+    const storedAfterAdd = await db
+      .prepare('SELECT item_ids FROM wear_logs WHERE id = ?')
+      .get(logId);
+    assert.ok((JSON.parse(String(storedAfterAdd?.item_ids || '[]')) as number[]).includes(ownerPrivateId));
+
+    // Old client without keep_unreadable_items removes one visible piece.
+    const oldClientRemoveOne = await api('PATCH', `/calendar/${logId}`, secondMember.token, {
+      item_ids: [sharedVisibleId],
+    });
+    assert.equal(oldClientRemoveOne.status, 200);
+    const removeOneLog = oldClientRemoveOne.json.log as CalendarLogResp;
+    assert.deepEqual(removeOneLog.item_ids, [sharedVisibleId]);
+    assert.equal(removeOneLog.hidden_item_count, 1);
+    const storedAfterRemoveOne = await db
+      .prepare('SELECT item_ids FROM wear_logs WHERE id = ?')
+      .get(logId);
+    assert.ok(
+      (JSON.parse(String(storedAfterRemoveOne?.item_ids || '[]')) as number[]).includes(
+        ownerPrivateId
+      )
+    );
+
+    // Old client without keep_unreadable_items removes all visible pieces; hidden id stays.
+    const oldClientRemoveAll = await api('PATCH', `/calendar/${logId}`, secondMember.token, {
+      item_ids: [],
+    });
+    assert.equal(oldClientRemoveAll.status, 200);
+    const removeAllLog = oldClientRemoveAll.json.log as CalendarLogResp;
+    assert.deepEqual(removeAllLog.item_ids, []);
+    assert.equal(removeAllLog.hidden_item_count, 1);
+    assert.ok(!parseCounted(removeAllLog.counted_wears).some((c) => c.g === ownerPrivateId));
+    const storedAfterRemoveAll = await db
+      .prepare('SELECT item_ids FROM wear_logs WHERE id = ?')
+      .get(logId);
+    assert.deepEqual(JSON.parse(String(storedAfterRemoveAll?.item_ids || '[]')), [ownerPrivateId]);
+
+    // Explicitly sending the hidden id in item_ids from the second member is refused.
+    const spoofPatch = await api('PATCH', `/calendar/${logId}`, secondMember.token, {
+      item_ids: [sharedVisibleId, ownerPrivateId],
+    });
+    assert.equal(spoofPatch.status, 403);
+
+    // Owner wear counts stay unchanged across all second-member reads and edits.
+    const statsAfterMemberEdits = await getGarmentWearStats(ownerPrivateId);
+    assert.deepEqual(statsAfterMemberEdits, initialOwnerStats);
+
+    // Owner removes the hidden private garment from the entry.
+    const ownerRemove = await api('PATCH', `/calendar/${logId}`, owner.token, {
+      item_ids: [sharedVisibleId],
+    });
+    assert.equal(ownerRemove.status, 200);
+    const storedAfterOwnerRemove = await db
+      .prepare('SELECT item_ids, counted_wears FROM wear_logs WHERE id = ?')
+      .get(logId);
+    assert.deepEqual(JSON.parse(String(storedAfterOwnerRemove?.item_ids || '[]')), [
+      sharedVisibleId,
+    ]);
+    assert.ok(
+      !parseCounted(String(storedAfterOwnerRemove?.counted_wears || '[]')).some(
+        (c) => c.g === ownerPrivateId
+      )
+    );
+    const statsAfterOwnerRemove = await getGarmentWearStats(ownerPrivateId);
+    assert.equal(statsAfterOwnerRemove.wearCount, 0);
+    assert.equal(statsAfterOwnerRemove.lastWornDate, null);
+  });
+
+  it('keeps departed member private ids hidden when the remaining member is alone', async () => {
+    const soloSharedKey = await createSharedCloset(soloHost, departedMember, 'Solo After Leave');
+    const soloVisibleId = await createGarment(soloSharedKey, '남은 멤버 옷', soloHost.token);
+    const departedPrivateId = await createGarment(
+      departedMember.defaultCloset,
+      '떠난 멤버 개인 옷',
+      departedMember.token
+    );
+
+    const logRes = await api('POST', '/calendar', departedMember.token, {
+      closet_owner: soloSharedKey,
+      worn_date: '2026-12-14',
+      item_ids: [soloVisibleId, departedPrivateId],
+      status: 'worn',
+      note: '떠나기 전 기록',
+    });
+    assert.equal(logRes.status, 201);
+    const logId = Number(logRes.json.id);
+
+    const leaveRes = await leaveSharedCloset(db, departedMember.row, soloSharedKey);
+    assert.equal(leaveRes.ok, true);
+
+    const soloCalRes = await api(
+      'GET',
+      `/calendar?closet=${encodeURIComponent(soloSharedKey)}`,
+      soloHost.token
+    );
+    assert.equal(soloCalRes.status, 200);
+    const soloLog = (soloCalRes.json.logs as CalendarLogResp[]).find((l) => l.id === logId);
+    assert.ok(soloLog);
+    assert.deepEqual(soloLog.item_ids, [soloVisibleId]);
+    assert.equal(soloLog.hidden_item_count, 1);
+    assert.ok(!parseCounted(soloLog.counted_wears).some((c) => c.g === departedPrivateId));
+
+    const soloPatch = await api('PATCH', `/calendar/${logId}`, soloHost.token, {
+      item_ids: [soloVisibleId],
+    });
+    assert.equal(soloPatch.status, 200);
+    const soloPatchLog = soloPatch.json.log as CalendarLogResp;
+    assert.deepEqual(soloPatchLog.item_ids, [soloVisibleId]);
+    assert.equal(soloPatchLog.hidden_item_count, 1);
+    const storedAfterSoloPatch = await db
+      .prepare('SELECT item_ids FROM wear_logs WHERE id = ?')
+      .get(logId);
+    assert.ok(
+      (JSON.parse(String(storedAfterSoloPatch?.item_ids || '[]')) as number[]).includes(
+        departedPrivateId
+      )
+    );
+    const departedStats = await getGarmentWearStats(departedPrivateId);
+    assert.equal(departedStats.wearCount, 1);
+    assert.equal(departedStats.lastWornDate, '2026-12-14');
+  });
+
+  it('drops deleted garment ids for everyone while keeping surviving owner wear counts right', async () => {
+    const survivingId = await createGarment(owner.defaultCloset, '남아 있는 셔츠', owner.token);
+    const deletedId = await createGarment(owner.defaultCloset, '삭제할 바지', owner.token);
+
+    const createRes = await api('POST', '/calendar', owner.token, {
+      closet_owner: owner.defaultCloset,
+      worn_date: '2026-12-12',
+      item_ids: [survivingId, deletedId],
+      status: 'worn',
+      note: '삭제 테스트 기록',
+    });
+    assert.equal(createRes.status, 201);
+    const logId = Number(createRes.json.id);
+
+    const beforeDel = await getGarmentWearStats(survivingId);
+    assert.equal(beforeDel.wearCount, 1);
+    assert.equal(beforeDel.lastWornDate, '2026-12-12');
+
+    const delRes = await api('DELETE', `/garments/${deletedId}`, owner.token);
+    assert.equal(delRes.status, 200);
+
+    const ownerCalRes = await api(
+      'GET',
+      `/calendar?closet=${encodeURIComponent(owner.defaultCloset)}`,
+      owner.token
+    );
+    assert.equal(ownerCalRes.status, 200);
+    const ownerLog = (ownerCalRes.json.logs as CalendarLogResp[]).find((l) => l.id === logId);
+    assert.ok(ownerLog);
+    assert.deepEqual(ownerLog.item_ids, [survivingId]);
+    assert.equal(ownerLog.hidden_item_count, 1);
+    assert.ok(!parseCounted(ownerLog.counted_wears).some((c) => c.g === deletedId));
+    assert.ok(parseCounted(ownerLog.counted_wears).some((c) => c.g === survivingId));
+
+    const ownerEditRes = await api('PATCH', `/calendar/${logId}`, owner.token, {
+      item_ids: [survivingId],
+      note: '삭제 후 수정',
+    });
+    assert.equal(ownerEditRes.status, 200);
+    const afterEditStats = await getGarmentWearStats(survivingId);
+    assert.equal(afterEditStats.wearCount, 1);
+    assert.equal(afterEditStats.lastWornDate, '2026-12-12');
+    const storedAfterEdit = await db
+      .prepare('SELECT item_ids FROM wear_logs WHERE id = ?')
+      .get(logId);
+    assert.deepEqual(JSON.parse(String(storedAfterEdit?.item_ids || '[]')), [survivingId]);
+  });
+});
