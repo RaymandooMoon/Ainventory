@@ -1022,4 +1022,106 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       assert.ok(effectStart > 0 && guardStart > effectStart);
     });
   });
+
+  describe('viewport sync frame fallback', () => {
+    it('runs syncPositionToViewport after 200ms when no animation frame fires, cancels the rival wait, and cancels both on cleanup', () => {
+      const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
+      const start = widgetSrc.indexOf('let scheduledRaf: number | null = null;');
+      const declBlock = 'let scheduledRaf: number | null = null;\n    let scheduledTimer: number | null = null;';
+      const cancelStart = widgetSrc.indexOf('const cancelScheduledSync = () => {');
+      const cancelEnd = widgetSrc.indexOf('const scheduleSync = () => {', cancelStart);
+      const scheduleEnd = widgetSrc.indexOf('\n    };\n', cancelEnd) + '\n    };'.length;
+      const cleanupStart = widgetSrc.indexOf('return () => {', scheduleEnd);
+      const cleanupEnd = widgetSrc.indexOf('window.clearInterval(guideTimer);', cleanupStart);
+      assert.ok(
+        start > 0 &&
+          cancelStart > start &&
+          cancelEnd > cancelStart &&
+          scheduleEnd > cancelEnd &&
+          cleanupStart > scheduleEnd &&
+          cleanupEnd > cleanupStart
+      );
+
+      const snippet = [
+        widgetSrc.slice(start, start + declBlock.length),
+        widgetSrc.slice(cancelStart, scheduleEnd),
+      ]
+        .join('\n')
+        .replaceAll(': number | null', '');
+      const cleanupBody = widgetSrc.slice(cleanupStart + 'return () => {'.length, cleanupEnd);
+      assert.match(cleanupBody, /cancelScheduledSync\(\);/);
+
+      let nextId = 1;
+      let syncCalls = 0;
+      const frames = new Map<number, () => void>();
+      const timers = new Map<number, { fn: () => void; ms: number }>();
+      const cancelledFrames: number[] = [];
+      const clearedTimers: number[] = [];
+      const mockWindow = {
+        requestAnimationFrame(fn: () => void) {
+          const id = nextId++;
+          frames.set(id, fn);
+          return id;
+        },
+        cancelAnimationFrame(id: number) {
+          cancelledFrames.push(id);
+          frames.delete(id);
+        },
+        setTimeout(fn: () => void, ms: number) {
+          const id = nextId++;
+          timers.set(id, { fn, ms });
+          return id;
+        },
+        clearTimeout(id: number) {
+          clearedTimers.push(id);
+          timers.delete(id);
+        },
+      };
+
+      const { scheduleSync, cancelScheduledSync } = new Function(
+        'window',
+        'syncPositionToViewport',
+        `${snippet}\nreturn { scheduleSync, cancelScheduledSync };`
+      )(mockWindow, () => {
+        syncCalls += 1;
+      }) as { scheduleSync: () => void; cancelScheduledSync: () => void };
+
+      // No frames fire: duplicate calls coalesce, then the 200ms timer places the button and cancels rAF.
+      scheduleSync();
+      scheduleSync();
+      assert.equal(frames.size, 1);
+      assert.equal(timers.size, 1);
+      const [[timerId, timer]] = [...timers.entries()];
+      const [[rafId]] = [...frames.entries()];
+      assert.equal(timer.ms, 200);
+      assert.equal(syncCalls, 0);
+
+      timer.fn();
+      timers.delete(timerId);
+      assert.equal(syncCalls, 1);
+      assert.deepEqual(cancelledFrames, [rafId]);
+      assert.equal(frames.size, 0);
+
+      // When a frame fires first, it places the button and cancels the pending 200ms timer.
+      scheduleSync();
+      const [[rafId2, frameFn2]] = [...frames.entries()];
+      const [[timerId2]] = [...timers.entries()];
+      frameFn2();
+      frames.delete(rafId2);
+      assert.equal(syncCalls, 2);
+      assert.deepEqual(clearedTimers, [timerId2]);
+      assert.equal(timers.size, 0);
+
+      // Cleanup cancels both pending waits without running sync.
+      scheduleSync();
+      const [[rafId3]] = [...frames.entries()];
+      const [[timerId3]] = [...timers.entries()];
+      cancelScheduledSync();
+      assert.equal(syncCalls, 2);
+      assert.equal(frames.size, 0);
+      assert.equal(timers.size, 0);
+      assert.ok(cancelledFrames.includes(rafId3));
+      assert.ok(clearedTimers.includes(timerId3));
+    });
+  });
 });
