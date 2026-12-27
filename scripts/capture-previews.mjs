@@ -34,6 +34,9 @@ const CHROMIUM_CANDIDATES = [
 ].filter(Boolean);
 
 const SWIFTSHADER_WEBGL_ARGS = [
+  // 브라우저가 이 컴퓨터 밖의 주소는 아예 찾지 못하게 해요. 바깥으로 넘기는 응답이 와도 요청이 나가지 않아요.
+  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost, EXCLUDE ::1',
+  '--no-proxy-server',
   '--no-sandbox',
   '--disable-dev-shm-usage',
   '--ignore-certificate-errors',
