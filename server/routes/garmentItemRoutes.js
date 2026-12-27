@@ -15,7 +15,7 @@ import {
   detectOfficialLockedPatchViolations,
   isGarmentFieldLocked,
 } from '../../src/shared/garmentAcquisition.js';
-import { safeParseJsonObject } from '../garmentMediaHelpers.js';
+import { prepareGarmentDetails, safeParseJsonObject } from '../garmentMediaHelpers.js';
 import { mergeGarmentDetails } from '../../src/shared/garmentEditPatch.js';
 import { normalizeGarmentStatus } from '../../src/shared/garmentStatus.js';
 import {
@@ -196,6 +196,9 @@ export function registerGarmentItemRoutes(router, deps) {
       validatedStatus = normalizedStatus;
     }
 
+    const prepared = await prepareGarmentDetails(body.garment_details);
+    if (!prepared.ok) return res.status(prepared.status).json({ error: prepared.error });
+
     let uploadedImageUrl = null;
     let newlyUploadedUrl = null;
     const trimmedCutoutSource =
@@ -353,7 +356,7 @@ export function registerGarmentItemRoutes(router, deps) {
               : fresh.fit_note || '';
           const nextDetailsJson =
             body.garment_details !== undefined
-              ? JSON.stringify(mergedDetails(fresh, body.garment_details, sanitizeGarmentDetailsInput))
+              ? JSON.stringify(mergedDetails(fresh, prepared.details, sanitizeGarmentDetailsInput))
               : fresh.garment_details_json || '{}';
           const nextOfficialUrl =
             body.official_source_url !== undefined

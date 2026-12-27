@@ -667,7 +667,7 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
   it('enforces live camera or receipt proof for official_lookup_token owned closet saves and allows batch_existing_photo', async () => {
     const user = await registerEmailUser('official-closet@example.com', '직접저장테스터');
     const samplePng =
-      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0X8AAAAASUVORK5CYII=';
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAD0lEQVQImWP4//9/AwgDACDrBvvdapRmAAAAAElFTkSuQmCC';
 
     const issueSnap = (name: string) =>
       officialAcqMod.issueOfficialSnapshotToken(user.id, {
@@ -1170,7 +1170,7 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
       },
     };
     const samplePng =
-      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0X8AAAAASUVORK5CYII=';
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAD0lEQVQImWP4//9/AwgDACDrBvvdapRmAAAAAElFTkSuQmCC';
 
     const noKey = await validateAndInspectReceipt({
       receiptImageData: samplePng,

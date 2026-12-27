@@ -8,6 +8,7 @@
  */
 import crypto from 'node:crypto';
 import path from 'node:path';
+import sharp from 'sharp';
 import db, { storage } from './db.js';
 import { findReadableUploadRow } from './uploadAccess.js';
 import { sanitizeCareLabelText } from '../src/shared/careLabelText.js';
@@ -183,8 +184,52 @@ async function resolveOwnedUploadUrl(trimmed, ownerPrefix) {
   return { ok: true, url: trimmed };
 }
 
+const MAX_IMAGE_PIXELS = 50_000_000;
+const MAX_IMAGE_SIDE = 16_384;
+const MAX_LABEL_CHARS = 120000;
+
+async function encodeUpload(url) {
+  const input = validateAndDecodeDataUrl(url);
+  if (!input.ok) return input;
+  const tooLarge = { ok: false, status: 413, error: '이미지 크기가 허용 범위를 초과했습니다.' };
+  const invalid = { ok: false, status: 400, error: '유효하지 않은 이미지입니다.' };
+  try {
+    const image = sharp(input.buffer, { limitInputPixels: MAX_IMAGE_PIXELS, failOn: 'warning' });
+    const { format, width, height, pages } = await image.metadata();
+    if (format !== (input.ext === 'jpg' ? 'jpeg' : input.ext) || pages > 1) return invalid;
+    if (width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE) return tooLarge;
+
+    // Sharp strips metadata by default. Apply orientation before discarding EXIF.
+    image.autoOrient();
+    if (format === 'jpeg') image.jpeg({ quality: 90 });
+    else if (format === 'webp') image.webp({ quality: 90 });
+    else image.png();
+    const buffer = await image.toBuffer();
+    if (buffer.length > MAX_UPLOAD_BYTES) return tooLarge;
+    return { ok: true, buffer, ext: input.ext };
+  } catch (err) {
+    return /pixel limit/i.test(err.message) ? tooLarge : invalid;
+  }
+}
+
+// Only process incoming fields, before merging a partial edit with stored details.
+export async function prepareGarmentDetails(raw) {
+  const details = safeParseJsonObject(raw);
+  const profile = details.care_profile;
+  const url = profile?.careLabelImageUrl;
+  if (typeof url !== 'string' || !/^data:/i.test(url.trimStart())) return { ok: true, details };
+  const tooLarge = { ok: false, status: 413, error: '세탁 라벨 이미지가 너무 큽니다.' };
+  if (url.length > MAX_LABEL_CHARS) return tooLarge;
+  const encoded = await encodeUpload(url.trim());
+  if (!encoded.ok) return encoded;
+  const type = encoded.ext === 'jpg' ? 'jpeg' : encoded.ext;
+  const careLabelImageUrl = `data:image/${type};base64,${encoded.buffer.toString('base64')}`;
+  if (careLabelImageUrl.length > MAX_LABEL_CHARS) return tooLarge;
+  return { ok: true, details: { ...details, care_profile: { ...profile, careLabelImageUrl } } };
+}
+
 async function persistDataUrlUpload(trimmed, safeOwner, fallbackUrl, persistToDisk) {
-  const decoded = validateAndDecodeDataUrl(trimmed);
+  const decoded = await encodeUpload(trimmed);
   if (!decoded.ok) return decoded;
   if (!persistToDisk) return { ok: true, url: fallbackUrl };
 
@@ -258,7 +303,7 @@ export async function unlinkUploadIfUnreferenced(imageUrl) {
 function sanitizeCareProfileInput(cp) {
   const safeCareLabelUrl =
     typeof cp.careLabelImageUrl === 'string' &&
-    cp.careLabelImageUrl.length <= 120000 &&
+    cp.careLabelImageUrl.length <= MAX_LABEL_CHARS &&
     (/^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(cp.careLabelImageUrl) ||
       /^\/uploads\/[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp)$/i.test(cp.careLabelImageUrl))
       ? cp.careLabelImageUrl
