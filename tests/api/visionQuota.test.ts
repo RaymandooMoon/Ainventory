@@ -13,6 +13,7 @@ process.env.AINVENTORY_DB_PATH = dbFile;
 const dbMod = await import('../../server/db.js');
 const { default: db, initDb, closeAndFlushDatabase } = dbMod;
 const { ensureBillingTables } = await import('../../server/billingService.js');
+const { ensureCbtGateTables } = await import('../../server/cbtGateService.js');
 const { ensureAiQuotaTable, reserveAiQuotaSlot, settleAiQuotaSlot, sweepExpiredAiUsageRows, getUserAiQuotaSnapshot } =
   await import('../../server/aiQuotaService.js');
 const { registerGarmentIngestRoutes } = await import('../../server/routes/garmentIngestRoutes.js');
@@ -169,6 +170,7 @@ before(async () => {
   await initDb();
   await ensureUserColumns();
   await ensureBillingTables(db);
+  await ensureCbtGateTables(db);
   await ensureAiQuotaTable(db);
 
   const app = express();
