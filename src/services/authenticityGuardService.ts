@@ -59,7 +59,6 @@ export interface AuthenticityCheckoutOrder {
   currency: string;
   provider: string;
   mode: 'live' | 'sandbox';
-  tossClientKey: string | null;
   portoneStoreId: string | null;
   expiresAt: string;
 }
@@ -82,7 +81,18 @@ export interface AuthenticityPartnersResponse {
   };
 }
 
+export interface MemberCheckOrder {
+  orderId: string;
+  partnerId: string;
+  turnaroundTier: 'standard' | 'express';
+  amountKrw: number | null;
+  status: string;
+  unusable?: boolean;
+}
+
 export interface AuthenticitySubmissionRecord {
+  paymentStatus?: string | null;
+  needsPerson?: boolean;
   id: number;
   submissionUid: string;
   garmentId: number;
@@ -93,7 +103,7 @@ export interface AuthenticitySubmissionRecord {
   paymentMethod: string;
   paymentOrderId?: string | null;
   paymentProvider?: string | null;
-  chargedKrw: number;
+  chargedKrw: number | null;
   discountKrw: number;
   status:
     | 'submitted'
@@ -144,7 +154,8 @@ export async function createAuthenticityCheckout(payload: {
   garmentId: number;
   partnerId: string;
   turnaroundTier: 'standard' | 'express';
-  provider?: string;
+  amountKrw: number;
+  capturedAngles: CapturedLiveAnglePayload[];
 }): Promise<{ ok: boolean; checkout: AuthenticityCheckoutOrder }> {
   return apiFetch('/authenticity/checkout', {
     method: 'POST',
@@ -154,12 +165,26 @@ export async function createAuthenticityCheckout(payload: {
 
 export async function fetchAuthenticitySubmissions(
   garmentId?: number | string
-): Promise<{ ok: boolean; submissions: AuthenticitySubmissionRecord[] }> {
+): Promise<{ ok: boolean; order: MemberCheckOrder | null; submissions: AuthenticitySubmissionRecord[] }> {
   const qs = garmentId != null ? `?garmentId=${encodeURIComponent(String(garmentId))}` : '';
-  return apiFetch(`/authenticity/submissions${qs}`, { method: 'GET' }) as Promise<{
+  const result = await apiFetch<{
+    _fromOfflineCache?: boolean;
     ok: boolean;
+    order: MemberCheckOrder | null;
     submissions: AuthenticitySubmissionRecord[];
-  }>;
+  }>(`/authenticity/submissions${qs}`, { method: 'GET' });
+  if (result._fromOfflineCache || !result.ok) throw new Error('AUTHENTICITY_STATUS_UNAVAILABLE');
+  return result;
+}
+
+export async function requestCheckRefund(orderId: string) {
+  return apiFetch(`/authenticity/orders/${encodeURIComponent(orderId)}/refund`, { method: 'POST' }) as
+    Promise<{ ok: boolean; paymentStatus: string }>;
+}
+
+export async function stopWaitingForCheck(id: number) {
+  return apiFetch(`/authenticity/submissions/${id}/stop-waiting`, { method: 'POST' }) as
+    Promise<{ ok: boolean; submission: AuthenticitySubmissionRecord }>;
 }
 
 export async function submitAuthenticityOrder(payload: {

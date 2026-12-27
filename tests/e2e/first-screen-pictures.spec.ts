@@ -279,6 +279,23 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     );
     expect(legacyValue, 'Legacy v1 feedback position key must be removed on boot').toBeNull();
 
+    // The button makes room for the guide card, which can still grow on a slow machine: the widget looks once a second.
+    let lastY = Number.NaN;
+    let steadySince = 0;
+    await expect
+      .poll(
+        async () => {
+          const y = (await fab.boundingBox())?.y ?? Number.NaN;
+          if (!(Math.abs(y - lastY) <= 1)) {
+            lastY = y;
+            steadySince = Date.now();
+          }
+          return Date.now() - steadySince;
+        },
+        { message: 'Feedback button must come to rest before the swipe', timeout: 20000, intervals: [200] }
+      )
+      .toBeGreaterThan(2200);
+
     const stage = page.locator('#studio-25d-canvas');
     const stageBox = await stage.boundingBox();
     expect(stageBox, 'Stage bounding box missing').not.toBeNull();
