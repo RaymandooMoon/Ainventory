@@ -1,7 +1,31 @@
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { installWeatherMocks } from './helpers/firstScreenChecks.ts';
 import { test } from './helpers/sceneClock.ts';
 
+/** Says in the log how busy the page is: a box is only read between two frames. */
+async function logStagePace(page: Page, name: string): Promise<void> {
+  const frames = await page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        let count = 0;
+        const end = performance.now() + 1000;
+        const tick = () => {
+          count += 1;
+          if (performance.now() < end) requestAnimationFrame(tick);
+          else resolve(count);
+        };
+        requestAnimationFrame(tick);
+      })
+  );
+  console.log(`[stage pace] ${name}: ${frames} frames in one second`);
+}
+
 test.describe('First guide bar', () => {
+  // The real forecast of the moment (rain, snow) would change how much the stage has to draw.
+  test.beforeEach(async ({ page }) => {
+    await installWeatherMocks(page, 'first-run', 'cold');
+  });
+
   test('[UPM-STUDIO-01] on a PC window the guide bar covers neither the 360 slider nor the tab bar', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 813 });
     await page.goto('/outfits?try=sample');
@@ -28,6 +52,7 @@ test.describe('First guide bar', () => {
     const feedback = page.locator('[data-testid="cbt-cloud-fab"]');
     const account = page.getByRole('button', { name: '계정 설정' });
     await expect(card).toBeVisible({ timeout: 20_000 });
+    await logStagePace(page, 'guide card');
 
     for (const [width, height] of [
       [390, 844],
@@ -88,6 +113,8 @@ test.describe('First guide bar', () => {
     for (const btn of leftButtons) {
       await expect(btn.locator, `${btn.label} visible`).toBeVisible({ timeout: 20_000 });
     }
+
+    await logStagePace(page, 'short stage');
 
     type Box = { x: number; y: number; width: number; height: number };
     const fmt = (b: Box) =>
