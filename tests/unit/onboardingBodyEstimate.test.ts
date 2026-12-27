@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, it } from 'node:test';
 import {
   BODY_ESTIMATE_HEIGHT_MAX_CM,
@@ -8,6 +11,7 @@ import {
   BODY_ESTIMATE_MIN_CONFIDENCE,
   BODY_ESTIMATE_WEIGHT_MAX_KG,
   BODY_ESTIMATE_WEIGHT_MIN_KG,
+  mountOnboardingRoutes,
   sanitizeBodyMeasurementEstimate,
   sanitizeOnboardingErrorMessage,
 } from '../../server/onboardingRoutes.js';
@@ -22,6 +26,7 @@ import {
   applyPhotoBodyEstimate,
   applyUnverifiedConsentBodyState,
   applyWithdrawnConsentBodyState,
+  buildOnboardingIdentityPatch,
   buildOnboardingPhotoHintGender,
   createInitialBodyFieldsState,
   editHeightInput,
@@ -35,6 +40,15 @@ import {
   resolveOnboardingGenderPatch,
   resolveOnboardingSeasonPatch,
 } from '../../src/components/onboarding/onboardingBodyEstimate.ts';
+import { resolveInitialOnboardingStep } from '../../src/services/onboardingService.ts';
+import {
+  avatarSpecToLegacyBodySpec,
+  bridgeLegacyPropsToAvatarSpec,
+  computeAvatarConfigHash,
+  getDefaultAvatarSpec,
+  resetAvatarSpecMemorySnapshot,
+  sanitizeAvatarSpec,
+} from '../../src/services/avatarSpecStore.ts';
 import { AI_CONSENT_COPY } from '../../src/components/common/aiConsentCopy.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
@@ -121,6 +135,8 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
   it('prefills height/weight from a photo estimate and keeps both fields editable without snapping back', () => {
     let state = createInitialBodyFieldsState(null, null, { heightCm: 174, weightKg: 75 });
     assert.equal(state.source, 'default');
+    assert.equal(state.heightInput, '');
+    assert.equal(state.weightInput, '');
 
     state = applyPhotoBodyEstimate({ heightCm: 168, weightKg: 58, confidence: 0.84 });
     assert.equal(state.source, 'photo_estimate');
@@ -221,7 +237,7 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     assert.doesNotMatch(manualSub.ko, /평균/);
     assert.doesNotMatch(manualSub.en, /demographic average/i);
     assert.match(defaultSub.ko, /평균/);
-    assert.match(defaultSub.en, /demographic average/i);
+    assert.match(defaultSub.en, /estimated average/i);
     assert.doesNotMatch(withdrawnSub.en, /only checked skin tone on your device/i);
   });
 
@@ -545,5 +561,464 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
       wizardSrc,
       /const \[genderConfirmed, setGenderConfirmed\] = useState<boolean>\(Boolean\(prefilledGender\)\);/
     );
+  });
+
+  it('keeps untouched onboarding fields empty, builds minimal patches, and advances past optional body step', () => {
+    const empty = createInitialBodyFieldsState(null, null, { heightCm: 174, weightKg: 75 });
+    assert.deepEqual(empty, { heightInput: '', weightInput: '', source: 'default' });
+    assert.deepEqual(
+      applyDemographicDefaultBodyFields(empty, { heightCm: 161, weightKg: 56 }),
+      empty
+    );
+
+    const onlyHeightSaved = createInitialBodyFieldsState(170, null, { heightCm: 174, weightKg: 75 });
+    assert.deepEqual(onlyHeightSaved, { heightInput: '170', weightInput: '', source: 'saved' });
+    const onlyWeightSaved = createInitialBodyFieldsState(null, 64, { heightCm: 174, weightKg: 75 });
+    assert.deepEqual(onlyWeightSaved, { heightInput: '', weightInput: '64', source: 'saved' });
+
+    const untouchedPatch = buildOnboardingIdentityPatch({
+      genderPatch: { gender: 'female', lockGender: true },
+      ageGroup: null,
+      ageGroupTouched: false,
+      bodyFields: empty,
+      bodyFatPct: 25,
+      bodyFatTouched: false,
+      heightTouched: false,
+      weightTouched: false,
+      canonicalBodyShape: 'standard_balanced',
+      inbodyKey: 'balanced',
+    });
+    assert.deepEqual(untouchedPatch, { gender: 'female', lockGender: true });
+
+    const savedUntouchedPatch = buildOnboardingIdentityPatch({
+      genderPatch: { gender: 'male', lockGender: true },
+      ageGroup: '30s',
+      ageGroupTouched: false,
+      bodyFields: createInitialBodyFieldsState(178, 72, { heightCm: 174, weightKg: 75 }),
+      bodyFatPct: 17.5,
+      bodyFatTouched: false,
+      heightTouched: false,
+      weightTouched: false,
+      canonicalBodyShape: 'standard_balanced',
+      inbodyKey: 'balanced',
+    });
+    assert.deepEqual(savedUntouchedPatch, { gender: 'male', lockGender: true });
+
+    const partialPatch = buildOnboardingIdentityPatch({
+      genderPatch: { gender: 'male', lockGender: true },
+      ageGroup: null,
+      ageGroupTouched: false,
+      bodyFields: editHeightInput(empty, '180'),
+      bodyFatPct: 17.5,
+      bodyFatTouched: false,
+      heightTouched: true,
+      weightTouched: false,
+      canonicalBodyShape: 'standard_balanced',
+      inbodyKey: 'balanced',
+    });
+    assert.deepEqual(partialPatch, {
+      gender: 'male',
+      lockGender: true,
+      heightCm: 180,
+      inbodyType: 'balanced',
+      bodyShape: 'standard_balanced',
+    });
+
+    const ageOnlyPatch = buildOnboardingIdentityPatch({
+      genderPatch: { gender: 'female', lockGender: true },
+      ageGroup: '20s',
+      ageGroupTouched: true,
+      bodyFields: empty,
+      bodyFatPct: 23.5,
+      bodyFatTouched: false,
+      heightTouched: false,
+      weightTouched: false,
+      canonicalBodyShape: 'standard_balanced',
+      inbodyKey: 'balanced',
+    });
+    assert.deepEqual(ageOnlyPatch, {
+      gender: 'female',
+      lockGender: true,
+      ageGroup: '20s',
+    });
+
+    const photoPatch = buildOnboardingIdentityPatch({
+      genderPatch: { gender: 'female', lockGender: true },
+      ageGroup: '20s',
+      ageGroupTouched: false,
+      bodyFields: { heightInput: '166', weightInput: '55', source: 'photo_estimate' },
+      bodyFatPct: 23.1,
+      bodyFatTouched: false,
+      heightTouched: false,
+      weightTouched: false,
+      canonicalBodyShape: 'slim_lean',
+      inbodyKey: 'slim',
+    });
+    assert.deepEqual(photoPatch, {
+      gender: 'female',
+      lockGender: true,
+      ageGroup: '20s',
+      heightCm: 166,
+      weightKg: 55,
+      bodyFatPct: 23.1,
+      inbodyType: 'slim',
+      bodyShape: 'slim_lean',
+    });
+
+    assert.equal(
+      resolveInitialOnboardingStep(
+        {
+          id: 1,
+          username: 'newmember',
+          displayName: 'New Member',
+          role: 'member',
+          defaultCloset: 'closet_newmember',
+          genderLocked: true,
+          ageGroup: null,
+          heightCm: null,
+          garmentCount: 0,
+          onboarding: {
+            status: 'deferred',
+            currentStep: 'closet_seed',
+            steps: { photo_capture: 'manual', identity_body: true },
+            completedCount: 2,
+            totalSteps: 4,
+          },
+        },
+        0
+      ),
+      'closet_seed'
+    );
+    assert.equal(
+      resolveInitialOnboardingStep(
+        {
+          id: 2,
+          username: 'skippedbody',
+          displayName: 'Skipped Body',
+          role: 'member',
+          defaultCloset: 'closet_skippedbody',
+          genderLocked: true,
+          ageGroup: null,
+          heightCm: null,
+          garmentCount: 0,
+          onboarding: {
+            status: 'not_started',
+            currentStep: 'photo_capture',
+            steps: { photo_capture: 'manual', identity_body: true },
+            completedCount: 2,
+            totalSteps: 4,
+          },
+        },
+        0
+      ),
+      'closet_seed'
+    );
+  });
+
+  it('keeps omitted body fields null for new members and preserves stored values for existing members in PATCH /auth/onboarding', async () => {
+    type UserRow = Record<string, unknown>;
+    let row: UserRow = {
+      id: 11,
+      username: 'new_user',
+      role: 'member',
+      gender: null,
+      gender_locked: 0,
+      age_group: null,
+      age: null,
+      height_cm: null,
+      weight_kg: null,
+      body_shape: null,
+      body_fat_pct: null,
+      personal_color: null,
+      skin_tone_hex: null,
+      handedness: 'right',
+      onboarding_status: 'not_started',
+      onboarding_step: 'identity_body',
+      onboarding_steps_json: '{}',
+    };
+
+    const fakeDb = {
+      async transaction<T>(fn: () => Promise<T>): Promise<T> {
+        return fn();
+      },
+      prepare(sql: string) {
+        return {
+          async get() {
+            return { ...row };
+          },
+          async run(...params: unknown[]) {
+            if (sql.includes('UPDATE users')) {
+              row = {
+                ...row,
+                gender: params[0],
+                gender_locked: params[1],
+                age_group: params[2],
+                age: params[3],
+                height_cm: params[4],
+                weight_kg: params[5],
+                body_shape: params[6],
+                body_fat_pct: params[7],
+                personal_color: params[8],
+                skin_tone_hex: params[9],
+                handedness: params[10],
+                onboarding_status: params[11],
+                onboarding_step: params[12],
+                onboarding_steps_json: params[13],
+              };
+            }
+            return { changes: 1 };
+          },
+        };
+      },
+    };
+
+    let patchHandler:
+      | ((
+          req: { user: { id: number }; headers: Record<string, string>; body: Record<string, unknown> },
+          res: {
+            statusCode: number;
+            payload: unknown;
+            status(code: number): unknown;
+            json(body: unknown): unknown;
+          }
+        ) => Promise<unknown>)
+      | null = null;
+    const fakeRouter = {
+      get() {},
+      post() {},
+      delete() {},
+      patch(routePath: string, ...handlers: unknown[]) {
+        if (routePath === '/auth/onboarding') {
+          patchHandler = handlers[handlers.length - 1] as typeof patchHandler;
+        }
+      },
+    };
+
+    mountOnboardingRoutes(fakeRouter, {
+      db: fakeDb,
+      saveServerProfileConfig: async () => ({}),
+      formatUserPayload: async (u: UserRow) => u,
+      requireStrictUserAuth: (_req: unknown, _res: unknown, next: () => void) => next(),
+      requirePermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+      resolveAuthorizedClosets: () => ({ ok: true, primaryCloset: 'closet_new_user' }),
+      resolveManifestSlotAndGlb: () => ({}),
+      parseGarmentRow: (g: unknown) => g,
+    });
+    assert.ok(patchHandler);
+
+    const callPatch = async (body: Record<string, unknown>) => {
+      const res = {
+        statusCode: 200,
+        payload: null as unknown,
+        status(code: number) {
+          this.statusCode = code;
+          return this;
+        },
+        json(data: unknown) {
+          this.payload = data;
+          return this;
+        },
+      };
+      await patchHandler!({ user: { id: 11 }, headers: {}, body }, res);
+      return res;
+    };
+
+    const skippedRes = await callPatch({
+      status: 'in_progress',
+      currentStep: 'closet_seed',
+      gender: 'female',
+      lockGender: true,
+      stepsPatch: { identity_body: true },
+    });
+    assert.equal(skippedRes.statusCode, 200);
+    assert.equal(row.gender, 'female');
+    assert.equal(row.gender_locked, 1);
+    assert.equal(row.age_group, null);
+    assert.equal(row.age, null);
+    assert.equal(row.height_cm, null);
+    assert.equal(row.weight_kg, null);
+    assert.equal(row.body_shape, null);
+    assert.equal(row.body_fat_pct, null);
+
+    // Body fat alone without height/weight must not invent body_shape from fallback numbers.
+    const bfOnlyRes = await callPatch({ bodyFatPct: 24.5 });
+    assert.equal(bfOnlyRes.statusCode, 200);
+    assert.equal(row.body_fat_pct, 24.5);
+    assert.equal(row.height_cm, null);
+    assert.equal(row.weight_kg, null);
+    assert.equal(row.body_shape, null);
+
+    // Explicit measurements save normally.
+    const withFieldsRes = await callPatch({
+      ageGroup: '20s',
+      heightCm: 165,
+      weightKg: 54,
+      bodyFatPct: 23.0,
+    });
+    assert.equal(withFieldsRes.statusCode, 200);
+    assert.equal(row.age_group, '20s');
+    assert.equal(row.height_cm, 165);
+    assert.equal(row.weight_kg, 54);
+    assert.equal(row.body_fat_pct, 23.0);
+    assert.ok(row.body_shape);
+
+    // Omitting fields later preserves everything already stored.
+    const prevShape = row.body_shape;
+    const preserveRes = await callPatch({
+      status: 'in_progress',
+      currentStep: 'closet_seed',
+    });
+    assert.equal(preserveRes.statusCode, 200);
+    assert.equal(row.age_group, '20s');
+    assert.equal(row.height_cm, 165);
+    assert.equal(row.weight_kg, 54);
+    assert.equal(row.body_fat_pct, 23.0);
+    assert.equal(row.body_shape, prevShape);
+  });
+
+  it('stores null height and weight when POST /auth/register-email receives empty fields', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainvtry-empty-signup-'));
+    const tmpDbPath = path.join(tmpDir, 'test.db');
+    const resultPath = path.join(tmpDir, 'result.json');
+    const dbUrl = pathToFileURL(path.join(ROOT, 'server/db.js')).href;
+    const cbtUrl = pathToFileURL(path.join(ROOT, 'server/cbtGateService.js')).href;
+    const routeUrl = pathToFileURL(path.join(ROOT, 'server/routes/authEmailSignupRoutes.js')).href;
+
+    const script = [
+      "import fs from 'node:fs';",
+      `const dbMod = await import(${JSON.stringify(dbUrl)});`,
+      `const cbtMod = await import(${JSON.stringify(cbtUrl)});`,
+      `const routeMod = await import(${JSON.stringify(routeUrl)});`,
+      'await dbMod.initDb();',
+      'await cbtMod.ensureCbtGateTables(dbMod.default);',
+      "const email = 'emptybody@example.com';",
+      "const otp = await cbtMod.createEmailOtp(dbMod.default, { email, purpose: 'register' });",
+      'const handlers = new Map();',
+      'routeMod.registerAuthEmailSignupRoutes({ post(p, h) { handlers.set(p, h); } }, {',
+      '  checkRateLimit: () => ({ allowed: true, remaining: 5, retryAfterSec: 0 }),',
+      '  checkDistributedRateLimit: async () => ({ allowed: true, remaining: 5, retryAfterSec: 0 }),',
+      '  peekRateLimitBlocked: () => ({ blocked: false, retryAfterSec: 0 }),',
+      '  rateBuckets: new Map(),',
+      "  sanitizeSafeSlug: (raw, fb = 'member') => String(raw || fb).toLowerCase().replace(/[^a-z0-9]/g, '') || fb,",
+      '  isDevOtpPreviewAllowed: () => false,',
+      "  extractInviteCode: () => '',",
+      '  mailerOptions: {},',
+      "  issueUserSession: async () => 'test-token',",
+      '  formatUserPayload: async (u) => ({ id: u.id, heightCm: u.height_cm, weightKg: u.weight_kg, gender: u.gender }),',
+      '  limits: { MAX_DISPATCH_PER_WINDOW: 5, MAX_VERIFY_FAILS_PER_WINDOW: 5, MIN_PASSWORD_LEN: 6, MAX_PASSWORD_LEN: 128, OTP_TTL_MS: 600000, RESEND_COOLDOWN_MS: 60000 },',
+      '});',
+      'const res = {',
+      '  statusCode: 200,',
+      '  body: null,',
+      '  status(code) { this.statusCode = code; return this; },',
+      '  json(payload) { this.body = payload; return this; },',
+      '};',
+      "await handlers.get('/auth/register-email')({ ip: '127.0.0.1', headers: {}, body: { email, code: otp.code, password: 'secret123', displayName: 'Empty Body', heightCm: '', weightKg: '' } }, res);",
+      "const saved = await dbMod.default.prepare('SELECT gender, height_cm, weight_kg FROM users WHERE lower(email) = ?').get(email);",
+      'dbMod.closeAndFlushDatabase();',
+      `fs.writeFileSync(${JSON.stringify(resultPath)}, JSON.stringify({ statusCode: res.statusCode, saved, user: res.body?.user }));`,
+    ].join('\n');
+
+    try {
+      execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          AINVENTORY_DB_PATH: tmpDbPath,
+          FORCE_SQLJS: '1',
+          DATABASE_URL: '',
+          CBT_INVITE_GATE_ENABLED: 'false',
+          NODE_ENV: 'test',
+        },
+      });
+      const result = JSON.parse(fs.readFileSync(resultPath, 'utf8')) as {
+        statusCode: number;
+        saved: { gender: string | null; height_cm: number | null; weight_kg: number | null };
+        user: { gender: string | null; heightCm: number | null; weightKg: number | null };
+      };
+      assert.equal(result.statusCode, 201);
+      assert.deepEqual(result.saved, { gender: null, height_cm: null, weight_kg: null });
+      assert.equal(result.user.heightCm, null);
+      assert.equal(result.user.weightKg, null);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('marks average fitting values as estimated and prevents writing them back to the account', () => {
+    resetAvatarSpecMemorySnapshot();
+    const base = getDefaultAvatarSpec('masculine');
+    const marked = sanitizeAvatarSpec({
+      ...base,
+      anthropometrics: { ...base.anthropometrics, heightEstimated: true, weightEstimated: true },
+    });
+    assert.equal(marked.anthropometrics.heightEstimated, true);
+    assert.equal(marked.anthropometrics.weightEstimated, true);
+    assert.notEqual(computeAvatarConfigHash(marked), computeAvatarConfigHash(base));
+
+    const clearedHeight = sanitizeAvatarSpec({
+      ...marked,
+      anthropometrics: { ...marked.anthropometrics, heightEstimated: false },
+    });
+    assert.equal(clearedHeight.anthropometrics.heightEstimated, undefined);
+    assert.equal(clearedHeight.anthropometrics.weightEstimated, true);
+
+    const bridgedMissing = bridgeLegacyPropsToAvatarSpec({
+      user: { gender: 'male', heightCm: null, weightKg: null },
+      bodySpec: { gender: 'male', heightCm: 176, weightKg: 70 },
+    }).spec;
+    assert.equal(bridgedMissing.anthropometrics.heightCm, 176);
+    assert.equal(bridgedMissing.anthropometrics.weightKg, 70);
+    assert.equal(bridgedMissing.anthropometrics.heightEstimated, true);
+    assert.equal(bridgedMissing.anthropometrics.weightEstimated, true);
+    const legacyFromMissing = avatarSpecToLegacyBodySpec(bridgedMissing, 'male');
+    assert.equal(legacyFromMissing.heightEstimated, true);
+    assert.equal(legacyFromMissing.weightEstimated, true);
+
+    const bridgedPartial = bridgeLegacyPropsToAvatarSpec({
+      user: { gender: 'male', heightCm: 180, weightKg: null },
+      bodySpec: { gender: 'male', heightCm: 180, weightKg: 70 },
+    }).spec;
+    assert.equal(bridgedPartial.anthropometrics.heightEstimated, undefined);
+    assert.equal(bridgedPartial.anthropometrics.weightEstimated, true);
+
+    const bridgedSaved = bridgeLegacyPropsToAvatarSpec({
+      user: { gender: 'male', heightCm: 180, weightKg: 74 },
+      bodySpec: { gender: 'male', heightCm: 180, weightKg: 74 },
+    }).spec;
+    assert.equal(bridgedSaved.anthropometrics.heightEstimated, undefined);
+    assert.equal(bridgedSaved.anthropometrics.weightEstimated, undefined);
+
+    const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.jsx'), 'utf8');
+    assert.match(appSrc, /\.\.\.\(shouldSendHeight \? \{ height_cm: candidateBody\.heightCm \} : \{\}\),/);
+    assert.match(appSrc, /\.\.\.\(shouldSendWeight \? \{ weight_kg: candidateBody\.weightKg \} : \{\}\),/);
+    assert.match(appSrc, /heightEstimated: !hasAccountHeight/);
+    assert.match(appSrc, /weightEstimated: !hasAccountWeight/);
+
+    const loginSrc = fs.readFileSync(path.join(ROOT, 'src/components/LoginView.jsx'), 'utf8');
+    assert.match(loginSrc, /const \[regHeightCm, setRegHeightCm\] = useState\(''\);/);
+    assert.match(loginSrc, /const \[regWeightKg, setRegWeightKg\] = useState\(''\);/);
+    assert.doesNotMatch(loginSrc, /heightCm:\s*Number\(regHeightCm\) \|\| undefined/);
+    assert.doesNotMatch(loginSrc, /weightKg:\s*Number\(regWeightKg\) \|\| undefined/);
+
+    const controlsSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/AvatarStudioControls.jsx'),
+      'utf8'
+    );
+    assert.match(
+      controlsSrc,
+      /키와 몸무게를 아직 안 적어서 평균으로 그렸어요\. 적으면 내 몸에 맞춰요\./
+    );
+    assert.match(controlsSrc, /tx\(lang, '추정', 'estimated'\)/);
+
+    const statsSrc = fs.readFileSync(path.join(ROOT, 'src/components/StatsView.jsx'), 'utf8');
+    assert.match(statsSrc, /tx\(lang, '추정', 'estimated'\)/);
+
+    const settingsSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/AccountSettingsSheet.jsx'),
+      'utf8'
+    );
+    assert.match(settingsSrc, /tx\(lang, '추정', 'estimated'\)/);
   });
 });

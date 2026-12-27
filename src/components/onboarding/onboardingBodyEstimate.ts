@@ -98,8 +98,9 @@ export interface OnboardingBodyFieldsState {
 export function createInitialBodyFieldsState(
   savedHeightCm: number | null | undefined,
   savedWeightKg: number | null | undefined,
-  defaults: { heightCm: number; weightKg: number }
+  defaults?: { heightCm: number; weightKg: number }
 ): OnboardingBodyFieldsState {
+  void defaults;
   const validSavedHeight =
     typeof savedHeightCm === 'number' &&
     Number.isFinite(savedHeightCm) &&
@@ -115,17 +116,17 @@ export function createInitialBodyFieldsState(
       ? Math.round(savedWeightKg)
       : null;
 
-  if (validSavedHeight !== null && validSavedWeight !== null) {
+  if (validSavedHeight !== null || validSavedWeight !== null) {
     return {
-      heightInput: String(validSavedHeight),
-      weightInput: String(validSavedWeight),
+      heightInput: validSavedHeight !== null ? String(validSavedHeight) : '',
+      weightInput: validSavedWeight !== null ? String(validSavedWeight) : '',
       source: 'saved',
     };
   }
 
   return {
-    heightInput: String(validSavedHeight ?? Math.round(defaults.heightCm)),
-    weightInput: String(validSavedWeight ?? Math.round(defaults.weightKg)),
+    heightInput: '',
+    weightInput: '',
     source: 'default',
   };
 }
@@ -365,23 +366,67 @@ export function getOnboardingBodyStepSubtitle(
       };
     case 'default':
       return {
-        ko: '성별·연령대 평균 체형이 기본으로 채워져 있어요. 인바디 차트와 수치를 직접 수정할 수 있어요.',
-        en: 'Starts with demographic averages. Tap any InBody cell or edit the values below.',
+        ko: '키와 몸무게를 비워 두면 평균으로 추정해 그려요. 직접 적으면 내 몸에 맞춰요.',
+        en: 'Leave height and weight blank to preview with an estimated average. Enter yours to match your body.',
       };
   }
 }
 
 export function applyDemographicDefaultBodyFields(
   prev: OnboardingBodyFieldsState,
-  defaults: { heightCm: number; weightKg: number }
+  defaults?: { heightCm: number; weightKg: number }
 ): OnboardingBodyFieldsState {
-  if (prev.source !== 'default') {
-    return prev;
-  }
+  // Keep untouched inputs empty so averages are shown only as placeholders.
+  void defaults;
+  return prev;
+}
+
+export interface OnboardingIdentityPatchInput {
+  genderPatch: { gender: 'male' | 'female'; lockGender: true };
+  ageGroup: string | null;
+  ageGroupTouched: boolean;
+  bodyFields: OnboardingBodyFieldsState;
+  bodyFatPct: number | null;
+  bodyFatTouched: boolean;
+  heightTouched: boolean;
+  weightTouched: boolean;
+  canonicalBodyShape?: string;
+  inbodyKey?: string;
+}
+
+export function buildOnboardingIdentityPatch(input: OnboardingIdentityPatchInput): {
+  gender: 'male' | 'female';
+  lockGender: true;
+  ageGroup?: string;
+  heightCm?: number;
+  weightKg?: number;
+  bodyFatPct?: number;
+  inbodyType?: string;
+  bodyShape?: string;
+} {
+  const parsed = parseOnboardingBodyFields(input.bodyFields);
+  const fromPhoto = input.bodyFields.source === 'photo_estimate';
+  const sendAgeGroup = Boolean(input.ageGroup && (input.ageGroupTouched || fromPhoto));
+  const sendHeight = parsed.heightCm !== null && (input.heightTouched || fromPhoto);
+  const sendWeight = parsed.weightKg !== null && (input.weightTouched || fromPhoto);
+  const sendBodyFat =
+    typeof input.bodyFatPct === 'number' &&
+    Number.isFinite(input.bodyFatPct) &&
+    (input.bodyFatTouched || fromPhoto);
+  const sendDerivedShape = sendHeight || sendWeight || sendBodyFat;
+
   return {
-    heightInput: String(Math.round(defaults.heightCm)),
-    weightInput: String(Math.round(defaults.weightKg)),
-    source: 'default',
+    ...input.genderPatch,
+    ...(sendAgeGroup && input.ageGroup ? { ageGroup: input.ageGroup } : {}),
+    ...(sendHeight && parsed.heightCm !== null ? { heightCm: parsed.heightCm } : {}),
+    ...(sendWeight && parsed.weightKg !== null ? { weightKg: parsed.weightKg } : {}),
+    ...(sendBodyFat && typeof input.bodyFatPct === 'number'
+      ? { bodyFatPct: input.bodyFatPct }
+      : {}),
+    ...(sendDerivedShape && input.inbodyKey ? { inbodyType: input.inbodyKey } : {}),
+    ...(sendDerivedShape && input.canonicalBodyShape
+      ? { bodyShape: input.canonicalBodyShape }
+      : {}),
   };
 }
 

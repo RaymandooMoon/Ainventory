@@ -754,6 +754,18 @@ export default function App() {
     setBodySpec(syncedBody);
 
     // 프로필·설정·스타일 노트가 같은 사람을 가리키도록 아바타 스펙을 함께 맞춥니다.
+    const hasAccountHeight =
+      isSampleAccount ||
+      (accountUser.heightCm !== null &&
+        accountUser.heightCm !== undefined &&
+        Number.isFinite(Number(accountUser.heightCm)) &&
+        Number(accountUser.heightCm) > 0);
+    const hasAccountWeight =
+      isSampleAccount ||
+      (accountUser.weightKg !== null &&
+        accountUser.weightKg !== undefined &&
+        Number.isFinite(Number(accountUser.weightKg)) &&
+        Number(accountUser.weightKg) > 0);
     const avatarPatch = {
       framePreset: accountFramePreset,
       ...(accountUser.bodyShape
@@ -767,6 +779,8 @@ export default function App() {
       anthropometrics: {
         heightCm: syncedBody.heightCm,
         weightKg: syncedBody.weightKg,
+        heightEstimated: !hasAccountHeight,
+        weightEstimated: !hasAccountWeight,
       },
       appearance: {
         skinToneHex: syncedSkin.skinToneHex,
@@ -2230,8 +2244,22 @@ export default function App() {
       const {
         gender: _ignoredSpecGender,
         genderConfirmed: _ignoredSpecConfirmed,
+        heightEstimated: rawHeightEstimated,
+        weightEstimated: rawWeightEstimated,
         ...specRest
       } = nextSpec || {};
+      const shouldSendHeight =
+        rawHeightEstimated !== true &&
+        specRest.heightCm !== undefined &&
+        specRest.heightCm !== null &&
+        Number.isFinite(Number(specRest.heightCm)) &&
+        Number(specRest.heightCm) > 0;
+      const shouldSendWeight =
+        rawWeightEstimated !== true &&
+        specRest.weightKg !== undefined &&
+        specRest.weightKg !== null &&
+        Number.isFinite(Number(specRest.weightKg)) &&
+        Number(specRest.weightKg) > 0;
 
       const canWriteAccountProfile =
         isRealMember &&
@@ -2268,8 +2296,8 @@ export default function App() {
               method: 'POST',
               body: JSON.stringify({
                 ...(resolvedGender ? { gender: resolvedGender } : {}),
-                height_cm: candidateBody.heightCm,
-                weight_kg: candidateBody.weightKg,
+                ...(shouldSendHeight ? { height_cm: candidateBody.heightCm } : {}),
+                ...(shouldSendWeight ? { weight_kg: candidateBody.weightKg } : {}),
                 body_shape: candidateBody.bodyShape,
                 handedness: options?.handedness ?? getAvatarSpecSnapshot().spec.dominantHand,
               }),
@@ -2343,8 +2371,8 @@ export default function App() {
           return {
             ...prev,
             ...(resolvedGender ? { gender: resolvedGender } : {}),
-            heightCm: savedBody.heightCm,
-            weightKg: savedBody.weightKg,
+            ...(shouldSendHeight ? { heightCm: savedBody.heightCm } : {}),
+            ...(shouldSendWeight ? { weightKg: savedBody.weightKg } : {}),
             bodyShape: savedBody.bodyShape,
             ...(serverUser || {}),
           };

@@ -254,6 +254,29 @@ export function PrimaryBodyAtelierSliders({
   heightInputRef,
 }) {
   const anthro = draftSpec.anthropometrics;
+  const heightEstimated = Boolean(anthro.heightEstimated);
+  const weightEstimated = Boolean(anthro.weightEstimated);
+  const estLabel = tx(lang, '추정', 'estimated');
+  const estimatedNote =
+    heightEstimated && weightEstimated
+      ? tx(
+          lang,
+          '키와 몸무게를 아직 안 적어서 평균으로 그렸어요. 적으면 내 몸에 맞춰요.',
+          'Height and weight are not set yet, so the figure uses estimated averages. Enter yours to match your body.'
+        )
+      : heightEstimated
+        ? tx(
+            lang,
+            '키를 아직 안 적어서 평균으로 그렸어요. 적으면 내 몸에 맞춰요.',
+            'Height is not set yet, so it uses an estimated average. Enter yours to match your body.'
+          )
+        : weightEstimated
+          ? tx(
+              lang,
+              '몸무게를 아직 안 적어서 평균으로 그렸어요. 적으면 내 몸에 맞춰요.',
+              'Weight is not set yet, so it uses an estimated average. Enter yours to match your body.'
+            )
+          : '';
   const currentHeightCm = Math.min(
     MAX_AVATAR_HEIGHT_CM,
     Math.max(MIN_AVATAR_HEIGHT_CM, Math.round(anthro.heightCm || 170))
@@ -294,6 +317,7 @@ export function PrimaryBodyAtelierSliders({
           anthropometrics: {
             ...prev.anthropometrics,
             heightCm: rounded,
+            heightEstimated: false,
           },
         })
       );
@@ -312,6 +336,7 @@ export function PrimaryBodyAtelierSliders({
           anthropometrics: {
             ...prev.anthropometrics,
             heightCm: check.heightCm,
+            heightEstimated: false,
           },
         })
       );
@@ -336,6 +361,7 @@ export function PrimaryBodyAtelierSliders({
           anthropometrics: {
             ...prev.anthropometrics,
             heightCm: check.heightCm,
+            heightEstimated: false,
           },
         })
       );
@@ -374,7 +400,9 @@ export function PrimaryBodyAtelierSliders({
         onChange={handleDirectHeightChange}
         onKeyDown={handleDirectHeightKeyDown}
       />
-      <span className="atelier-height-cm-unit">cm</span>
+      <span className="atelier-height-cm-unit">
+        cm{heightEstimated ? ` ${estLabel}` : ''}
+      </span>
     </div>
   );
 
@@ -386,6 +414,7 @@ export function PrimaryBodyAtelierSliders({
           anthropometrics: {
             ...prev.anthropometrics,
             weightKg: Math.round(nextWeight),
+            weightEstimated: false,
           },
         })
       );
@@ -413,7 +442,12 @@ export function PrimaryBodyAtelierSliders({
   );
 
   return (
-    <div className="atelier-primary-sliders-stack">
+    <div className="avatar-studio-stack atelier-primary-sliders-stack">
+      {estimatedNote && (
+        <p className="avatar-studio-hint" data-body-estimated-note="true">
+          {estimatedNote}
+        </p>
+      )}
       <BufferedAtelierSlider
         variant="editorial"
         sliderKey="heightCm"
@@ -423,7 +457,9 @@ export function PrimaryBodyAtelierSliders({
         max={200}
         step={1}
         value={clampedSliderHeightCm}
-        formatValue={(val) => `${Math.round(val)} cm`}
+        formatValue={(val) =>
+          heightEstimated ? `${Math.round(val)} cm ${estLabel}` : `${Math.round(val)} cm`
+        }
         headerRightSlot={heightDirectInputSlot}
         onCommit={handleCommitHeight}
       />
@@ -436,7 +472,9 @@ export function PrimaryBodyAtelierSliders({
         max={150}
         step={1}
         value={clampedWeightKg}
-        formatValue={(val) => `${Math.round(val)} kg`}
+        formatValue={(val) =>
+          weightEstimated ? `${Math.round(val)} kg ${estLabel}` : `${Math.round(val)} kg`
+        }
         onCommit={handleCommitWeight}
       />
       <BufferedAtelierSlider

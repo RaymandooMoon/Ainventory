@@ -45,8 +45,9 @@ function createHttpError(status, message, code) {
 
 function parseSignupNumber(value, min, max) {
   if (value === null || value === undefined || value === '') return null;
+  if (typeof value === 'string' && !value.trim()) return null;
   const n = Number(value);
-  if (Number.isNaN(n) || n <= 0) return null;
+  if (!Number.isFinite(n) || n <= 0) return null;
   return Number(Math.max(min, Math.min(max, n)).toFixed(1));
 }
 

@@ -159,10 +159,7 @@ export function resolveInitialOnboardingStep(
   if (!steps.photo_capture && !steps.skin_face) return 'photo_capture';
 
   const hasLockedOrCompleteBody =
-    Boolean(steps.identity_body) &&
-    Boolean(user?.genderLocked) &&
-    Boolean(user?.ageGroup && user.ageGroup !== 'unspecified') &&
-    Number(user?.heightCm || 0) >= 100;
+    Boolean(steps.identity_body) && Boolean(user?.genderLocked);
   if (!hasLockedOrCompleteBody) return 'identity_body';
 
   const count =
