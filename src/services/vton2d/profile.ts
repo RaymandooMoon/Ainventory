@@ -14,6 +14,7 @@ import {
   sanitizeAvatarSpec,
 } from '../avatarSpecStore.ts';
 import {
+  BODY_MEASUREMENT_LIMITS,
   getConfirmedBodyGender,
   getStoredBodySpec,
   normalizeBodyShape,
@@ -193,8 +194,8 @@ export function normalizeGenderNeutralProfile(
           172
       ) || 172
     ),
-    100,
-    230
+    BODY_MEASUREMENT_LIMITS.heightCm.min,
+    BODY_MEASUREMENT_LIMITS.heightCm.max
   );
   const weightKg = clamp(
     Math.round(
@@ -207,9 +208,32 @@ export function normalizeGenderNeutralProfile(
           64
       ) || 64
     ),
-    35,
-    160
+    BODY_MEASUREMENT_LIMITS.weightKg.min,
+    BODY_MEASUREMENT_LIMITS.weightKg.max
   );
+  const hasPositiveFinite = (v: unknown): boolean =>
+    v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) && Number(v) > 0;
+  const specAnthro = input?.avatarSpec?.anthropometrics ?? null;
+  const bodyEstimated =
+    typeof input?.bodyEstimated === 'boolean'
+      ? input.bodyEstimated
+      : isSignedInMember
+        ? specAnthro
+          ? Boolean(
+              specAnthro.heightEstimated === true ||
+                specAnthro.weightEstimated === true ||
+                (!hasPositiveFinite(input?.user?.heightCm) &&
+                  specAnthro.heightEstimated !== false) ||
+                (!hasPositiveFinite(input?.user?.weightKg) &&
+                  specAnthro.weightEstimated !== false)
+            )
+          : input?.bodySpec &&
+              (input.bodySpec.heightEstimated !== undefined ||
+                input.bodySpec.weightEstimated !== undefined)
+            ? Boolean(input.bodySpec.heightEstimated || input.bodySpec.weightEstimated)
+            : !hasPositiveFinite(input?.user?.heightCm) ||
+              !hasPositiveFinite(input?.user?.weightKg)
+        : false;
   const bodyShape = normalizeBodyShape(
     input?.bodyShape ??
       input?.profile?.bodyShape ??
@@ -322,6 +346,7 @@ export function normalizeGenderNeutralProfile(
     subTypeLabelKo: closestPreset.subTypeLabelKo,
     heightCm,
     weightKg,
+    bodyEstimated,
     bodyFatPct: parsedBodyFat,
     inbodyType,
     bodyShape,

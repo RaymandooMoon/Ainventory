@@ -10,6 +10,8 @@ import {
   normalizeMstUndertone,
 } from './monkSkinTone.ts';
 import {
+  BODY_MEASUREMENT_LIMITS,
+  FIGURE_DRAWING_LIMITS,
   type BodyMorphSpec,
   type BodyShapeKey,
   getConfirmedBodyGender,
@@ -1108,10 +1110,22 @@ export function sanitizeAvatarSpec(raw?: unknown): AvatarSpec {
       : {};
 
   const heightCm = Math.round(
-    sanitizeFiniteNumber(rawAnthro.heightCm ?? obj.heightCm, base.anthropometrics.heightCm, 100, 230, 0)
+    sanitizeFiniteNumber(
+      rawAnthro.heightCm ?? obj.heightCm,
+      base.anthropometrics.heightCm,
+      BODY_MEASUREMENT_LIMITS.heightCm.min,
+      BODY_MEASUREMENT_LIMITS.heightCm.max,
+      0
+    )
   );
   const weightKg = Math.round(
-    sanitizeFiniteNumber(rawAnthro.weightKg ?? obj.weightKg, base.anthropometrics.weightKg, 35, 160, 0)
+    sanitizeFiniteNumber(
+      rawAnthro.weightKg ?? obj.weightKg,
+      base.anthropometrics.weightKg,
+      BODY_MEASUREMENT_LIMITS.weightKg.min,
+      BODY_MEASUREMENT_LIMITS.weightKg.max,
+      0
+    )
   );
   const heightEstimated = rawAnthro.heightEstimated === true;
   const weightEstimated = rawAnthro.weightEstimated === true;
@@ -1588,7 +1602,19 @@ export function resolveCoupledBodyMetrics(spec: AvatarSpec): CoupledBodyMetrics 
 
   const heightM = anthro.heightCm / 100;
   const bmi = roundTo(anthro.weightKg / Math.max(0.5, heightM * heightM), 2);
-  const bmiSoftIndex = computeBmiSoftIndex(bmi);
+  const drawnHeightCm = clamp(
+    anthro.heightCm,
+    FIGURE_DRAWING_LIMITS.heightCm.min,
+    FIGURE_DRAWING_LIMITS.heightCm.max
+  );
+  const drawnWeightKg = clamp(
+    anthro.weightKg,
+    FIGURE_DRAWING_LIMITS.weightKg.min,
+    FIGURE_DRAWING_LIMITS.weightKg.max
+  );
+  const drawnHeightM = drawnHeightCm / 100;
+  const drawnBmi = drawnWeightKg / Math.max(0.5, drawnHeightM * drawnHeightM);
+  const bmiSoftIndex = computeBmiSoftIndex(drawnBmi);
   const coupledS = soft.autoCoupleWithBmi ? bmiSoftIndex : 0;
   const posS = Math.max(0, coupledS);
   const negS = Math.min(0, coupledS);
@@ -1599,7 +1625,7 @@ export function resolveCoupledBodyMetrics(spec: AvatarSpec): CoupledBodyMetrics 
   const chestMod = CHEST_FORM_PROJECTION[anthro.chestForm];
   const muscle = anthro.muscleDefinition;
 
-  const heightScale = roundTo(anthro.heightCm / 170, 4);
+  const heightScale = roundTo(drawnHeightCm / 170, 4);
 
   // 1. Head & Neck (coupled cheek pads, jawline softening, submental under-jaw fullness, and neck circumference)
   const faceS = coupledS + arch.softBonus * 0.5 + soft.faceSoftnessBias;
@@ -2501,20 +2527,32 @@ export function bridgeLegacyPropsToAvatarSpec(
     realUser?.heightCm !== undefined &&
     Number(realUser.heightCm) > 0 &&
     Number.isFinite(Number(realUser.heightCm))
-      ? clamp(Math.round(Number(realUser.heightCm)), 100, 230)
+      ? clamp(
+          Math.round(Number(realUser.heightCm)),
+          BODY_MEASUREMENT_LIMITS.heightCm.min,
+          BODY_MEASUREMENT_LIMITS.heightCm.max
+        )
       : null;
   const realUserWeight =
     realUser?.weightKg !== null &&
     realUser?.weightKg !== undefined &&
     Number(realUser.weightKg) > 0 &&
     Number.isFinite(Number(realUser.weightKg))
-      ? clamp(Math.round(Number(realUser.weightKg)), 35, 160)
+      ? clamp(
+          Math.round(Number(realUser.weightKg)),
+          BODY_MEASUREMENT_LIMITS.weightKg.min,
+          BODY_MEASUREMENT_LIMITS.weightKg.max
+        )
       : null;
 
   const propHeightRaw = realUser ? realUserHeight ?? bodySpec?.heightCm : bodySpec?.heightCm;
   const propHeight =
     propHeightRaw !== null && propHeightRaw !== undefined && Number.isFinite(Number(propHeightRaw))
-      ? clamp(Math.round(Number(propHeightRaw)), 100, 230)
+      ? clamp(
+          Math.round(Number(propHeightRaw)),
+          BODY_MEASUREMENT_LIMITS.heightCm.min,
+          BODY_MEASUREMENT_LIMITS.heightCm.max
+        )
       : null;
   const heightCm =
     propHeight !== null && (!baseline || propHeight !== baseline.heightCm)
@@ -2527,7 +2565,11 @@ export function bridgeLegacyPropsToAvatarSpec(
   const propWeightRaw = realUser ? realUserWeight ?? bodySpec?.weightKg : bodySpec?.weightKg;
   const propWeight =
     propWeightRaw !== null && propWeightRaw !== undefined && Number.isFinite(Number(propWeightRaw))
-      ? clamp(Math.round(Number(propWeightRaw)), 35, 160)
+      ? clamp(
+          Math.round(Number(propWeightRaw)),
+          BODY_MEASUREMENT_LIMITS.weightKg.min,
+          BODY_MEASUREMENT_LIMITS.weightKg.max
+        )
       : null;
   const weightKg =
     propWeight !== null && (!baseline || propWeight !== baseline.weightKg)

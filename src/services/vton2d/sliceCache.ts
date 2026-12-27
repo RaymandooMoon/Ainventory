@@ -453,6 +453,7 @@ export async function listCachedAiVtonOutfits(limit = 120): Promise<AiVtonHistor
         garmentLabels: labels,
         ...(rec.slotGarmentIds ? { slotGarmentIds: { ...rec.slotGarmentIds } } : {}),
         equippedCount: rec.equippedCount || labels.length || 1,
+        ...(typeof rec.bodyEstimated === 'boolean' ? { bodyEstimated: rec.bodyEstimated } : {}),
         thumbnailUrl: rec.imageUrl,
         sheetImageUrl: rec.sheetImageUrl || null,
         angleSlices: {},
@@ -481,6 +482,9 @@ export async function listCachedAiVtonOutfits(limit = 120): Promise<AiVtonHistor
       }
       if (rec.slotGarmentIds && Object.keys(rec.slotGarmentIds).length > 0) {
         group.slotGarmentIds = { ...rec.slotGarmentIds };
+      }
+      if (typeof rec.bodyEstimated === 'boolean') {
+        group.bodyEstimated = rec.bodyEstimated;
       }
     }
     group.thumbnailUrl =

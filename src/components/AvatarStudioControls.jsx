@@ -9,14 +9,16 @@ import {
   HAIR_COLOR_SWATCHES,
   HAIR_STYLE_OPTIONS,
   HEAD_SHAPE_OPTIONS,
-  MAX_AVATAR_HEIGHT_CM,
-  MIN_AVATAR_HEIGHT_CM,
   MST_UNDERTONE_OPTIONS,
   resolveCoupledBodyMetrics,
   sanitizeAvatarSpec,
   shouldCommitSliderValue,
   validateHeightCmInput,
 } from '../services/avatarSpecStore.ts';
+import {
+  BODY_MEASUREMENT_LIMITS,
+  getFigureDrawingLimitNotice,
+} from '../services/parametricAvatar3D.ts';
 import { MST_BASE_LEVELS, getMstSwatch } from '../services/monkSkinTone.ts';
 import { tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
@@ -99,10 +101,12 @@ export function BufferedAtelierSlider({
   max,
   step = 1,
   value,
+  displayValue = undefined,
   formatValue,
   onCommit,
   variant = 'default',
   headerRightSlot = null,
+  footerNote = '',
 }) {
   const numericProp = Number(value);
   const safePropVal = Math.min(
@@ -253,9 +257,10 @@ export function BufferedAtelierSlider({
   };
 
   const displayVal = isDraggingUI ? localVal : safePropVal;
+  const shownReadoutVal = isDraggingUI ? localVal : (displayValue ?? safePropVal);
   const span = Math.max(1e-6, max - min);
   const fillPct = Math.max(0, Math.min(100, ((displayVal - min) / span) * 100));
-  const formattedReadout = formatValue ? formatValue(displayVal) : String(displayVal);
+  const formattedReadout = formatValue ? formatValue(shownReadoutVal) : String(shownReadoutVal);
   const RootTag = headerRightSlot ? 'div' : 'label';
 
   return (
@@ -288,14 +293,19 @@ export function BufferedAtelierSlider({
         onKeyUp={handlePointerFinish}
         onChange={handleChange}
       />
+      {footerNote && (
+        <p className="avatar-studio-hint" data-body-limit-note={sliderKey}>
+          {footerNote}
+        </p>
+      )}
     </RootTag>
   );
 }
 
 /**
  * Reusable 3 Primary White-Track / Circular-Handle Sliders:
- * 1) 신장 (cm) — Direct Input [100..230cm] + Slider [140..200cm]
- * 2) 몸무게 (kg) [35..150]
+ * 1) 신장 (cm) — Direct Input [100..230cm] + Slider [BODY_MEASUREMENT_LIMITS.heightCm]
+ * 2) 몸무게 (kg) [BODY_MEASUREMENT_LIMITS.weightKg]
  * 3) 체형 슬라이더 [0..100] with exact `50% === 1.00x` piecewise interpolation
  */
 export function PrimaryBodyAtelierSliders({
@@ -331,12 +341,18 @@ export function PrimaryBodyAtelierSliders({
               'Weight is not set yet, so it uses an estimated average. Enter yours to match your body.'
             )
           : '';
-  const currentHeightCm = Math.min(
-    MAX_AVATAR_HEIGHT_CM,
-    Math.max(MIN_AVATAR_HEIGHT_CM, Math.round(anthro.heightCm || 170))
+  const currentHeightCm = Math.round(anthro.heightCm || 170);
+  const currentWeightKg = Math.round(anthro.weightKg || 64);
+  const clampedSliderHeightCm = Math.min(
+    BODY_MEASUREMENT_LIMITS.heightCm.max,
+    Math.max(BODY_MEASUREMENT_LIMITS.heightCm.min, currentHeightCm)
   );
-  const clampedSliderHeightCm = Math.min(200, Math.max(140, currentHeightCm));
-  const clampedWeightKg = Math.min(150, Math.max(35, Math.round(anthro.weightKg || 64)));
+  const clampedWeightKg = Math.min(
+    BODY_MEASUREMENT_LIMITS.weightKg.max,
+    Math.max(BODY_MEASUREMENT_LIMITS.weightKg.min, currentWeightKg)
+  );
+  const heightLimitNote = getFigureDrawingLimitNotice('heightCm', currentHeightCm, lang);
+  const weightLimitNote = getFigureDrawingLimitNotice('weightKg', currentWeightKg, lang);
 
   const [fallbackHeightText, setFallbackHeightText] = useState(() => String(currentHeightCm));
   const isControlledHeightText = typeof heightInputText === 'string';
@@ -526,14 +542,16 @@ export function PrimaryBodyAtelierSliders({
         sliderKey="heightCm"
         label={tx(lang, '신장 (cm)', 'Height (cm)')}
         ariaLabel={tx(lang, '신장 (cm)', 'Height cm')}
-        min={140}
-        max={200}
+        min={BODY_MEASUREMENT_LIMITS.heightCm.min}
+        max={BODY_MEASUREMENT_LIMITS.heightCm.max}
         step={1}
         value={clampedSliderHeightCm}
+        displayValue={currentHeightCm}
         formatValue={(val) =>
           heightEstimated ? `${Math.round(val)} cm ${estLabel}` : `${Math.round(val)} cm`
         }
         headerRightSlot={heightDirectInputSlot}
+        footerNote={heightLimitNote}
         onCommit={handleCommitHeight}
       />
       <BufferedAtelierSlider
@@ -541,13 +559,15 @@ export function PrimaryBodyAtelierSliders({
         sliderKey="weightKg"
         label={tx(lang, '몸무게 (kg)', 'Weight (kg)')}
         ariaLabel={tx(lang, '몸무게 kg', 'Weight kg')}
-        min={35}
-        max={150}
+        min={BODY_MEASUREMENT_LIMITS.weightKg.min}
+        max={BODY_MEASUREMENT_LIMITS.weightKg.max}
         step={1}
         value={clampedWeightKg}
+        displayValue={currentWeightKg}
         formatValue={(val) =>
           weightEstimated ? `${Math.round(val)} kg ${estLabel}` : `${Math.round(val)} kg`
         }
+        footerNote={weightLimitNote}
         onCommit={handleCommitWeight}
       />
       <BufferedAtelierSlider

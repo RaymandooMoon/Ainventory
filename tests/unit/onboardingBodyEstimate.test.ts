@@ -47,10 +47,24 @@ import {
   computeAvatarConfigHash,
   getDefaultAvatarSpec,
   resetAvatarSpecMemorySnapshot,
+  resolveCoupledBodyMetrics,
   resolveProfileBodySavePatch,
   sanitizeAvatarSpec,
   shouldCommitSliderValue,
 } from '../../src/services/avatarSpecStore.ts';
+import {
+  BODY_MEASUREMENT_LIMITS,
+  FIGURE_DRAWING_LIMITS,
+  getFigureDrawingLimitNotice,
+  sanitizeBodySpec,
+} from '../../src/services/parametricAvatar3D.ts';
+import { normalizeGenderNeutralProfile } from '../../src/services/vton2d/profile.ts';
+import {
+  buildAiVtonCacheKey,
+  clearAllCachedAiVtonSlices,
+  listCachedAiVtonOutfits,
+  persistAiVtonSlices,
+} from '../../src/services/vton2d/sliceCache.ts';
 import { AI_CONSENT_COPY } from '../../src/components/common/aiConsentCopy.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
@@ -1483,7 +1497,7 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     assert.equal(shouldCommitSliderValue(70, 70, true), false);
     assert.equal(shouldCommitSliderValue(70, 74, false), true);
 
-    // Stored 180 kg is clamped to 160 kg in the fitting spec; saving another field must NOT send 160.
+    // Stored 180 kg stays 180 kg in the fitting spec; saving another field must NOT send weight_kg.
     const clampedSpec = sanitizeAvatarSpec({
       ...getDefaultAvatarSpec('masculine'),
       archetypePreset: 'athletic',
@@ -1493,7 +1507,7 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
         weightKg: 180,
       },
     });
-    assert.equal(clampedSpec.anthropometrics.weightKg, 160);
+    assert.equal(clampedSpec.anthropometrics.weightKg, 180);
     const legacyFromClamped = avatarSpecToLegacyBodySpec(clampedSpec, 'male');
     assert.equal(legacyFromClamped.heightEdited, false);
     assert.equal(legacyFromClamped.weightEdited, false);
@@ -1567,5 +1581,233 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
       handedness: undefined,
     });
     assert.deepEqual(estPatch, {});
+  });
+
+  it('uses shared height/weight limits, preserves stored 180 kg, limits figure drawing, and exposes the notice', () => {
+    assert.deepEqual(BODY_MEASUREMENT_LIMITS, {
+      heightCm: { min: 120, max: 220 },
+      weightKg: { min: 30, max: 200 },
+    });
+    assert.deepEqual(FIGURE_DRAWING_LIMITS, {
+      heightCm: { min: 150, max: 198 },
+      weightKg: { min: 35, max: 160 },
+    });
+
+    assert.equal(sanitizeBodySpec({ gender: 'male', heightCm: 180, weightKg: 180 }).weightKg, 180);
+    assert.equal(sanitizeBodySpec({ gender: 'male', heightCm: 110, weightKg: 20 }).heightCm, 120);
+    assert.equal(sanitizeBodySpec({ gender: 'male', heightCm: 110, weightKg: 20 }).weightKg, 30);
+    assert.equal(sanitizeBodySpec({ gender: 'male', heightCm: 230, weightKg: 210 }).heightCm, 220);
+    assert.equal(sanitizeBodySpec({ gender: 'male', heightCm: 230, weightKg: 210 }).weightKg, 200);
+
+    resetAvatarSpecMemorySnapshot();
+    const bridged = bridgeLegacyPropsToAvatarSpec({
+      user: { gender: 'male', heightCm: 180, weightKg: 180, isSampleDemo: false },
+    });
+    assert.equal(bridged.spec.anthropometrics.weightKg, 180);
+    assert.equal(
+      normalizeGenderNeutralProfile({
+        user: { id: 1, gender: 'male', heightCm: 180, weightKg: 180, isSampleDemo: false },
+        avatarSpec: bridged.spec,
+      }).weightKg,
+      180
+    );
+
+    const specAt160 = sanitizeAvatarSpec({
+      ...getDefaultAvatarSpec('masculine'),
+      anthropometrics: {
+        ...getDefaultAvatarSpec('masculine').anthropometrics,
+        heightCm: 220,
+        weightKg: 160,
+      },
+    });
+    const specAt180 = sanitizeAvatarSpec({
+      ...specAt160,
+      anthropometrics: {
+        ...specAt160.anthropometrics,
+        heightCm: 220,
+        weightKg: 180,
+      },
+    });
+    const m160 = resolveCoupledBodyMetrics(specAt160);
+    const m180 = resolveCoupledBodyMetrics(specAt180);
+    assert.equal(m180.bmiSoftIndex, m160.bmiSoftIndex);
+    assert.equal(m180.waistHalfWidth, m160.waistHalfWidth);
+    assert.equal(m180.shoulderHalfWidth, m160.shoulderHalfWidth);
+    assert.equal(m180.thighRadius, m160.thighRadius);
+    assert.equal(m180.heightScale, m160.heightScale);
+    assert.ok(m180.bmi > m160.bmi);
+
+    for (const [h, w] of [
+      [120, 30],
+      [120, 200],
+      [220, 30],
+      [220, 200],
+    ] as const) {
+      const m = resolveCoupledBodyMetrics(
+        sanitizeAvatarSpec({
+          ...getDefaultAvatarSpec('androgynous'),
+          anthropometrics: {
+            ...getDefaultAvatarSpec('androgynous').anthropometrics,
+            heightCm: h,
+            weightKg: w,
+          },
+        })
+      );
+      assert.ok(Number.isFinite(m.waistHalfWidth) && m.waistHalfWidth > 0);
+      assert.ok(Number.isFinite(m.shoulderHalfWidth) && m.shoulderHalfWidth > 0);
+      assert.ok(Number.isFinite(m.thighRadius) && m.thighRadius > 0);
+      assert.ok(Number.isFinite(m.footLength) && m.footLength > 0);
+    }
+
+    assert.equal(
+      getFigureDrawingLimitNotice('weightKg', 180, 'ko'),
+      '그림은 160kg까지만 반영돼요'
+    );
+    assert.equal(
+      getFigureDrawingLimitNotice('weightKg', 180, 'en'),
+      'The figure only goes up to 160 kg'
+    );
+    assert.equal(getFigureDrawingLimitNotice('weightKg', 160, 'ko'), '');
+    assert.equal(
+      getFigureDrawingLimitNotice('heightCm', 210, 'ko'),
+      '그림은 198cm까지만 반영돼요'
+    );
+    assert.equal(
+      getFigureDrawingLimitNotice('heightCm', 140, 'en'),
+      'The figure only goes down to 150 cm'
+    );
+
+    const sliderSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/AvatarStudioControls.jsx'),
+      'utf8'
+    );
+    assert.match(sliderSrc, /BODY_MEASUREMENT_LIMITS\.weightKg\.max/);
+    assert.match(sliderSrc, /BODY_MEASUREMENT_LIMITS\.heightCm\.max/);
+    assert.match(sliderSrc, /displayValue=\{currentWeightKg\}/);
+    assert.match(sliderSrc, /footerNote=\{weightLimitNote\}/);
+    assert.match(sliderSrc, /data-body-limit-note=\{sliderKey\}/);
+  });
+
+  it('persists bodyEstimated with fitting slices so archive and comparison keep the fact after account edits', async () => {
+    const imgUrl = 'data:image/png;base64,iVBORw0KGgo=';
+    const estProfile = normalizeGenderNeutralProfile({
+      user: { id: 42, gender: 'male', heightCm: null, weightKg: null, isSampleDemo: false },
+    });
+    assert.equal(estProfile.bodyEstimated, true);
+
+    const measuredProfile = normalizeGenderNeutralProfile({
+      user: { id: 42, gender: 'male', heightCm: 178, weightKg: 74, isSampleDemo: false },
+    });
+    assert.equal(measuredProfile.bodyEstimated, false);
+
+    try {
+      await clearAllCachedAiVtonSlices();
+      const keyEst = buildAiVtonCacheKey({
+        avatarConfigHash: 'av_est_test',
+        outfitComboId: 'outfit_est_1',
+        styleMode: 'photorealistic',
+        effectiveWeather: 'clear',
+        angleDeg: 0,
+      });
+      const keyKnown = buildAiVtonCacheKey({
+        avatarConfigHash: 'av_known_test',
+        outfitComboId: 'outfit_known_1',
+        styleMode: 'photorealistic',
+        effectiveWeather: 'clear',
+        angleDeg: 0,
+      });
+      const keyLegacy = buildAiVtonCacheKey({
+        avatarConfigHash: 'av_legacy_test',
+        outfitComboId: 'outfit_legacy_1',
+        styleMode: 'photorealistic',
+        effectiveWeather: 'clear',
+        angleDeg: 0,
+      });
+
+      await persistAiVtonSlices([
+        {
+          cacheKey: keyEst,
+          avatarConfigHash: 'av_est_test',
+          outfitComboId: 'outfit_est_1',
+          styleMode: 'photorealistic',
+          angleDeg: 0,
+          weatherMood: 'clear',
+          effectiveWeather: 'clear',
+          imageUrl: imgUrl,
+          outfitLabel: 'Estimated look',
+          garmentLabels: ['Coat'],
+          equippedCount: 1,
+          bodyEstimated: estProfile.bodyEstimated,
+          model: 'test-model',
+          updatedAt: 3000,
+        },
+        {
+          cacheKey: keyKnown,
+          avatarConfigHash: 'av_known_test',
+          outfitComboId: 'outfit_known_1',
+          styleMode: 'photorealistic',
+          angleDeg: 0,
+          weatherMood: 'clear',
+          effectiveWeather: 'clear',
+          imageUrl: imgUrl,
+          outfitLabel: 'Measured look',
+          garmentLabels: ['Shirt'],
+          equippedCount: 1,
+          bodyEstimated: measuredProfile.bodyEstimated,
+          model: 'test-model',
+          updatedAt: 2000,
+        },
+        {
+          cacheKey: keyLegacy,
+          avatarConfigHash: 'av_legacy_test',
+          outfitComboId: 'outfit_legacy_1',
+          styleMode: 'photorealistic',
+          angleDeg: 0,
+          weatherMood: 'clear',
+          effectiveWeather: 'clear',
+          imageUrl: imgUrl,
+          outfitLabel: 'Legacy look',
+          garmentLabels: ['Jacket'],
+          equippedCount: 1,
+          model: 'test-model',
+          updatedAt: 1000,
+        },
+      ]);
+
+      // Even after the member later fills in real measurements, stored entries keep their own fact.
+      const updatedAccountProfile = normalizeGenderNeutralProfile({
+        user: { id: 42, gender: 'male', heightCm: 180, weightKg: 75, isSampleDemo: false },
+      });
+      assert.equal(updatedAccountProfile.bodyEstimated, false);
+
+      const history = await listCachedAiVtonOutfits(20);
+      const estEntry = history.find((it) => it.outfitComboId === 'outfit_est_1');
+      const knownEntry = history.find((it) => it.outfitComboId === 'outfit_known_1');
+      const legacyEntry = history.find((it) => it.outfitComboId === 'outfit_legacy_1');
+
+      assert.equal(estEntry?.bodyEstimated, true);
+      assert.equal(knownEntry?.bodyEstimated, false);
+      assert.equal(legacyEntry?.bodyEstimated, undefined);
+    } finally {
+      await clearAllCachedAiVtonSlices();
+    }
+
+    const viewerSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/Studio2DFittingViewer.jsx'),
+      'utf8'
+    );
+    assert.match(viewerSrc, /data-vton-pinned-estimated="true"/);
+    assert.match(viewerSrc, /data-vton-history-estimated="true"/);
+    assert.match(viewerSrc, /pictureBodyEstimated=\{activePictureBodyEstimated\}/);
+    assert.match(viewerSrc, /pinnedHistoryItem\.bodyEstimated === true/);
+    assert.match(viewerSrc, /item\.bodyEstimated === true/);
+    assert.match(viewerSrc, /activePictureBodyEstimated === true/);
+
+    const boardSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/EditorialFlatLayBoard.jsx'),
+      'utf8'
+    );
+    assert.match(boardSrc, /data-compare-estimated=/);
+    assert.match(boardSrc, /pictureBodyEstimated === true/);
   });
 });

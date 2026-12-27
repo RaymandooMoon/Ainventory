@@ -352,6 +352,7 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
               garmentLabels,
               slotGarmentIds,
               equippedCount: equippedGarments.length,
+              bodyEstimated: Boolean(profile.bodyEstimated),
               model: modelName,
               updatedAt: now,
             });
@@ -520,6 +521,7 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
             garmentLabels,
             slotGarmentIds,
             equippedCount: equippedGarments.length,
+            bodyEstimated: Boolean(profile.bodyEstimated),
             model: modelName,
             updatedAt: now,
           });
@@ -555,6 +557,7 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
           garmentLabels,
           slotGarmentIds,
           equippedCount: equippedGarments.length,
+          bodyEstimated: Boolean(profile.bodyEstimated),
           model: modelName,
           updatedAt: now,
         });
@@ -718,6 +721,7 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
       angleSlices: passedSlices,
       equippedCount: equippedGarments.length,
       equippedSlotKeys,
+      bodyEstimated: Boolean(profile.bodyEstimated),
       profile,
       handedness: profile.dominantHand,
       bagAssetMirrored,

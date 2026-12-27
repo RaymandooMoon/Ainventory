@@ -135,17 +135,26 @@ export async function synthesizeProgressiveMultiAngleVton(
           effectiveWeather,
           angleDeg: a,
         });
-        return [a, hit?.slice?.imageUrl || null, hit?.slice?.sheetImageUrl || null] as const;
+        return [
+          a,
+          hit?.slice?.imageUrl || null,
+          hit?.slice?.sheetImageUrl || null,
+          typeof hit?.slice?.bodyEstimated === 'boolean' ? hit.slice.bodyEstimated : undefined,
+        ] as const;
       })
     );
     if (request.signal?.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) {
       return buildEmptyOutcome('aborted');
     }
     let cachedSheetImageUrl: string | null = null;
-    for (const [a, url, sheetUrl] of cachedHits) {
+    let cachedBodyEstimated: boolean | undefined = undefined;
+    for (const [a, url, sheetUrl, estFlag] of cachedHits) {
       if (url) collectedSlices[a] = url;
       if (sheetUrl && (a === 0 || !cachedSheetImageUrl)) {
         cachedSheetImageUrl = sheetUrl;
+      }
+      if (typeof estFlag === 'boolean' && (a === 0 || cachedBodyEstimated === undefined)) {
+        cachedBodyEstimated = estFlag;
       }
     }
     if (collectedSlices[0]) {
@@ -158,6 +167,9 @@ export async function synthesizeProgressiveMultiAngleVton(
         elapsedMs: Date.now() - startedAt,
         allSlices: { ...collectedSlices },
         fromCache: true,
+        ...(typeof cachedBodyEstimated === 'boolean'
+          ? { bodyEstimated: cachedBodyEstimated }
+          : {}),
       });
       if (getReadyAnglesList().length === TURNAROUND_ANGLES.length) {
         return {
@@ -181,6 +193,9 @@ export async function synthesizeProgressiveMultiAngleVton(
           angleSlices: { ...collectedSlices },
           equippedCount: equippedGarments.length,
           equippedSlotKeys,
+          ...(typeof cachedBodyEstimated === 'boolean'
+            ? { bodyEstimated: cachedBodyEstimated }
+            : {}),
           profile,
           handedness: profile.dominantHand,
           bagAssetMirrored,

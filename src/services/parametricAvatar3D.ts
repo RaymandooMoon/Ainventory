@@ -1,6 +1,43 @@
 import type { GarmentRecord, WearSlotKey } from '../contracts/carbonDesignContract.ts';
+import { MAX_FRAMING_HEIGHT_CM, MIN_FRAMING_HEIGHT_CM } from '../utils/stageFramingEngine.ts';
 import type { FittingSlotAssignments } from './fittingRenderer.ts';
 import { isGuestOnMemberDevice } from './deviceOwner.ts';
+
+/** Shared slider and body-spec storage limits. */
+export const BODY_MEASUREMENT_LIMITS = {
+  heightCm: { min: 120, max: 220 },
+  weightKg: { min: 30, max: 200 },
+} as const;
+
+/** Real drawing limits applied by avatar math and stage framing. */
+export const FIGURE_DRAWING_LIMITS = {
+  heightCm: { min: MIN_FRAMING_HEIGHT_CM, max: MAX_FRAMING_HEIGHT_CM },
+  weightKg: { min: 35, max: 160 },
+} as const;
+
+export function getFigureDrawingLimitNotice(
+  field: 'heightCm' | 'weightKg',
+  value: number,
+  lang: string = 'ko'
+): string {
+  const isEn = lang === 'en';
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '';
+  const limits = FIGURE_DRAWING_LIMITS[field];
+  const unitKo = field === 'heightCm' ? 'cm' : 'kg';
+  const unitEn = field === 'heightCm' ? ' cm' : ' kg';
+  if (num > limits.max) {
+    return isEn
+      ? `The figure only goes up to ${limits.max}${unitEn}`
+      : `그림은 ${limits.max}${unitKo}까지만 반영돼요`;
+  }
+  if (num < limits.min) {
+    return isEn
+      ? `The figure only goes down to ${limits.min}${unitEn}`
+      : `그림은 ${limits.min}${unitKo}부터만 반영돼요`;
+  }
+  return '';
+}
 
 export type BodyShapeKey =
   | 'slim'
@@ -151,8 +188,14 @@ export function sanitizeBodySpec(partial?: Partial<BodyMorphSpec> | null): BodyM
   return {
     gender,
     ...(genderConfirmed ? { genderConfirmed: true } : {}),
-    heightCm: Number.isFinite(h) && h > 0 ? clamp(Math.round(h), 100, 230) : def.heightCm,
-    weightKg: Number.isFinite(w) && w > 0 ? clamp(Math.round(w), 35, 160) : def.weightKg,
+    heightCm:
+      Number.isFinite(h) && h > 0
+        ? clamp(Math.round(h), BODY_MEASUREMENT_LIMITS.heightCm.min, BODY_MEASUREMENT_LIMITS.heightCm.max)
+        : def.heightCm,
+    weightKg:
+      Number.isFinite(w) && w > 0
+        ? clamp(Math.round(w), BODY_MEASUREMENT_LIMITS.weightKg.min, BODY_MEASUREMENT_LIMITS.weightKg.max)
+        : def.weightKg,
     bodyShape: normalizeBodyShape(partial?.bodyShape),
     bodyFatPct: Number.isFinite(bf) && bf >= 4 && bf <= 55 ? Number(bf.toFixed(1)) : null,
     inbodyType,
