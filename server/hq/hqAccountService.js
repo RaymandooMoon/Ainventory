@@ -132,8 +132,8 @@ export async function deleteHqAccount(db, userId, env = process.env) {
       }
       await tx.prepare('DELETE FROM hq_workspaces WHERE id = ?').run(id);
     }
-    // An admin's answer goes with their account, even when the workspace and key remain.
-    await tx.prepare('UPDATE hq_connector_credentials SET age_confirmed_at = NULL, age_confirmed_by = NULL WHERE age_confirmed_by = ?').run(userId);
+    // The policy promises that keys a member registered go with the account, also those in another office.
+    await tx.prepare('DELETE FROM hq_connector_credentials WHERE age_confirmed_by = ?').run(userId);
     await tx.prepare('DELETE FROM hq_members WHERE user_id = ?').run(userId);
     await tx.prepare('DELETE FROM hq_sessions WHERE user_id = ?').run(userId);
     await tx.prepare('DELETE FROM hq_users WHERE id = ?').run(userId);

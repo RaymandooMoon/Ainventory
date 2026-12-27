@@ -9,6 +9,8 @@ import { decryptCredentialSecret, encryptCredentialSecret, maskApiKeyPrefix } fr
 import { appendHqAudit } from './hqAuditLog.js';
 import { ensureHqSchema } from './hqSchema.js';
 import { HqError, lockHqWorkspace } from './hqWorkspaceService.js';
+import { HQ_POLICY_FROM, isNewHqPolicyInForce } from '../../src/shared/hqPolicyDate.js';
+import { isProductionRuntime } from './hqConfig.js';
 
 export const HQ_CONNECTOR_PROVIDERS = Object.freeze(['openai', 'anthropic']);
 const PAUSE_UNCONFIRMED_KEYS = false;
@@ -34,6 +36,9 @@ function toConnector(row) {
   };
 }
 
+/** The question and the stored time start with the policy that names them, as at sign-up. */
+const asksAge = (env, now) => isNewHqPolicyInForce(now.getTime(), (!isProductionRuntime(env) && env.HQ_AGE_GATE_FROM) || HQ_POLICY_FROM);
+
 function requireAge16(answer) {
   if (answer !== true) throw new HqError('HQ_CONNECTOR_AGE_REQUIRED', 400);
 }
@@ -47,7 +52,8 @@ function requireAge16(answer) {
  * @param {{ auditActor?: string | null }} [options]
  */
 export async function saveHqConnector(db, workspaceId, { provider, adminKey, age16Confirmed }, env = process.env, now = new Date(), { auditActor = null } = {}) {
-  requireAge16(age16Confirmed);
+  const ageAsked = asksAge(env, now);
+  if (ageAsked) requireAge16(age16Confirmed);
   if (!HQ_CONNECTOR_PROVIDERS.includes(provider)) throw new HqError('HQ_CONNECTOR_PROVIDER_INVALID', 400);
   const key = String(adminKey || '').trim();
   if (!KEY_SHAPES[provider].test(key)) throw new HqError('HQ_CONNECTOR_KEY_INVALID', 400);
@@ -69,7 +75,7 @@ export async function saveHqConnector(db, workspaceId, { provider, adminKey, age
     await tx.prepare('DELETE FROM hq_connector_credentials WHERE workspace_id = ? AND provider = ?').run(workspaceId, provider);
     await tx
       .prepare('INSERT INTO hq_connector_credentials (id, workspace_id, provider, ciphertext, masked_prefix, created_at, age_confirmed_at, age_confirmed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, workspaceId, provider, ciphertext, maskApiKeyPrefix(key), now.toISOString(), now.toISOString(), auditActor);
+      .run(id, workspaceId, provider, ciphertext, maskApiKeyPrefix(key), now.toISOString(), ageAsked ? now.toISOString() : null, ageAsked ? auditActor : null);
     const connector = toConnector(await tx.prepare('SELECT * FROM hq_connector_credentials WHERE id = ?').get(id));
     if (auditActor) {
       await appendHqAudit(
@@ -83,7 +89,8 @@ export async function saveHqConnector(db, workspaceId, { provider, adminKey, age
   });
 }
 
-export async function confirmHqConnectorAge(db, workspaceId, connectorId, userId, age16Confirmed, now = new Date()) {
+export async function confirmHqConnectorAge(db, workspaceId, connectorId, userId, age16Confirmed, env = process.env, now = new Date()) {
+  if (!asksAge(env, now)) throw new HqError('HQ_CONNECTOR_NOT_FOUND', 404);
   requireAge16(age16Confirmed);
   await ensureHqSchema(db);
   await db.transaction(async (tx) => {

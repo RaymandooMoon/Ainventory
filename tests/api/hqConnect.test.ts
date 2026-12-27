@@ -249,7 +249,7 @@ test('[UPM-HQ-02] connector admin keys are stored encrypted and only a masked pr
 });
 
 const testKey = (provider: string) => [...(provider === 'openai' ? ['sk', 'admin'] : ['sk', 'ant', 'admin']), randomBytes(16).toString('hex')].join('-');
-const connectorEnv = () => ({ ...HQ_TEST_ENV, HQ_CREDENTIAL_ENC_KEY: randomBytes(32).toString('hex') });
+const connectorEnv = (from = '2026-01-01T00:00:00Z') => ({ ...HQ_TEST_ENV, HQ_AGE_GATE_FROM: from, HQ_CREDENTIAL_ENC_KEY: randomBytes(32).toString('hex') });
 
 test('[UPM-HQ-02] saving and replacing each provider key requires a fresh boolean age answer', async () => {
   const env = connectorEnv();
@@ -279,6 +279,24 @@ test('[UPM-HQ-02] saving and replacing each provider key requires a fresh boolea
       assert.equal(next.status, 201);
       assert.notEqual(next.json.connector.id, id);
       assert.equal(next.json.connector.ageConfirmed, true);
+    }
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-02] before the new policy starts, no key asks for an age and no time is stored', async () => {
+  const hq = await startHqServer(connectorEnv('2999-01-01T00:00:00Z'));
+  try {
+    const { call, wsId } = await setupAgent(hq.base);
+    const path = `/workspaces/${wsId}/connectors`;
+    for (const body of [{}, { age16Confirmed: true }]) {
+      const saved = await call('POST', path, { provider: 'openai', adminKey: testKey('openai'), ...body });
+      assert.equal(saved.status, 201);
+      const { id } = saved.json.connector;
+      const row = await hq.db.prepare('SELECT age_confirmed_at, age_confirmed_by FROM hq_connector_credentials WHERE id = ?').get(id);
+      assert.deepEqual([row.age_confirmed_at, row.age_confirmed_by], [null, null]);
+      assert.equal((await call('POST', `${path}/${id}/confirm-age`, { age16Confirmed: true })).status, 404);
     }
   } finally {
     await hq.close();
@@ -324,7 +342,7 @@ test('[UPM-HQ-02] only the owner can confirm a legacy key, once, without replaci
   }
 });
 
-test('[UPM-HQ-02] an admin adding a key in another office exports and erases only their own confirmation', async () => {
+test('[UPM-HQ-02] a key that an admin added in another office goes when that admin closes the account', async () => {
   const hq = await startHqServer(connectorEnv());
   try {
     const { call, wsId } = await setupAgent(hq.base);
@@ -332,15 +350,14 @@ test('[UPM-HQ-02] an admin adding a key in another office exports and erases onl
     const { user } = (await admin('POST', '/auth/mock', { subject: 'admin' })).json;
     await hq.db.prepare('INSERT INTO hq_members (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)').run(wsId, user.id, 'admin', new Date().toISOString());
     const path = `/workspaces/${wsId}/connectors`;
+    const own = (await call('POST', path, { provider: 'openai', adminKey: testKey('openai'), age16Confirmed: true })).json.connector.id;
     const saved = await admin('POST', path, { provider: 'anthropic', adminKey: testKey('anthropic'), age16Confirmed: true });
     assert.equal(saved.status, 201);
     const data = (await admin('GET', '/account/export')).json;
     assert.ok(Date.parse(data.user.otherWorkspaceKeyConfirmations[0].age_confirmed_at));
-    assert.equal((await call('GET', '/account/export')).json.workspaces[0].connectors[0].age_confirmed_at, null);
+    assert.equal((await call('GET', '/account/export')).json.workspaces[0].connectors.find((c: Json) => c.provider === 'anthropic').age_confirmed_at, null);
     assert.equal((await deleteOwnAccount(admin)).status, 200);
-    const row = await hq.db.prepare('SELECT age_confirmed_by, age_confirmed_at FROM hq_connector_credentials WHERE id = ?').get(saved.json.connector.id);
-    assert.equal(row.age_confirmed_by, null);
-    assert.equal(row.age_confirmed_at, null);
+    assert.deepEqual((await call('GET', path)).json.connectors.map((c: Json) => c.id), [own]);
   } finally {
     await hq.close();
   }

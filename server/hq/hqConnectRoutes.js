@@ -110,7 +110,7 @@ function registerConnectorRoutes(router, { db, env }) {
   }));
   router.post('/workspaces/:workspaceId/connectors/:connectorId/confirm-age', asyncRoute(async (req, res) => {
     const ws = await loadWorkspace(db, req, { manage: true });
-    await confirmHqConnectorAge(db, ws.id, req.params.connectorId, req.hqUser.id, req.body?.age16Confirmed);
+    await confirmHqConnectorAge(db, ws.id, req.params.connectorId, req.hqUser.id, req.body?.age16Confirmed, env);
     res.json({ ok: true });
   }));
   router.delete('/workspaces/:workspaceId/connectors/:connectorId', asyncRoute(async (req, res) => {

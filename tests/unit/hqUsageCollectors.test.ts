@@ -113,7 +113,7 @@ test('[UPM-HQ-02] two workspaces on the same provider keep separate usage rows (
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hq-col2-'));
   const handle = await createDatabaseAdapter({ dbPath: path.join(dir, 'c.db') });
   const db = handle.db;
-  const env = { HQ_CREDENTIAL_ENC_KEY: 'd'.repeat(64), NODE_ENV: 'test' };
+  const env = { HQ_AGE_GATE_FROM: '2000-01-01', HQ_CREDENTIAL_ENC_KEY: 'd'.repeat(64), NODE_ENV: 'test' };
   try {
     await seedWorkspaces(db);
     const key = (c: string) => ['sk', 'admin', c.repeat(30)].join('-');
