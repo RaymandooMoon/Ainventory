@@ -9,13 +9,16 @@ import {
   HAIR_COLOR_SWATCHES,
   HAIR_STYLE_OPTIONS,
   HEAD_SHAPE_OPTIONS,
-  MAX_AVATAR_HEIGHT_CM,
-  MIN_AVATAR_HEIGHT_CM,
   MST_UNDERTONE_OPTIONS,
   resolveCoupledBodyMetrics,
   sanitizeAvatarSpec,
+  shouldCommitSliderValue,
   validateHeightCmInput,
 } from '../services/avatarSpecStore.ts';
+import {
+  BODY_MEASUREMENT_LIMITS,
+  getFigureDrawingLimitNotice,
+} from '../services/parametricAvatar3D.ts';
 import { MST_BASE_LEVELS, getMstSwatch } from '../services/monkSkinTone.ts';
 import { tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
@@ -98,10 +101,12 @@ export function BufferedAtelierSlider({
   max,
   step = 1,
   value,
+  displayValue = undefined,
   formatValue,
   onCommit,
   variant = 'default',
   headerRightSlot = null,
+  footerNote = '',
 }) {
   const numericProp = Number(value);
   const safePropVal = Math.min(
@@ -113,6 +118,8 @@ export function BufferedAtelierSlider({
   const [isDraggingUI, setIsDraggingUI] = useState(false);
 
   const isPointerDraggingRef = useRef(false);
+  const dragStartValRef = useRef(safePropVal);
+  const hasValueChangedRef = useRef(false);
   const latestValRef = useRef(safePropVal);
   const timerRef = useRef(null);
   const onCommitRef = useRef(onCommit);
@@ -139,37 +146,74 @@ export function BufferedAtelierSlider({
 
   const handlePointerStart = useCallback(() => {
     isPointerDraggingRef.current = true;
+    dragStartValRef.current = safePropVal;
+    hasValueChangedRef.current = false;
     latestValRef.current = safePropVal;
     setLocalVal(safePropVal);
     setIsDraggingUI(true);
   }, [safePropVal]);
 
+  const handlePointerCancel = useCallback(() => {
+    if (!isPointerDraggingRef.current && timerRef.current === null) return;
+    clearPendingTimer();
+    isPointerDraggingRef.current = false;
+    hasValueChangedRef.current = false;
+    latestValRef.current = safePropVal;
+    setLocalVal(safePropVal);
+    setIsDraggingUI(false);
+  }, [clearPendingTimer, safePropVal]);
+
   const handlePointerFinish = useCallback(() => {
     if (!isPointerDraggingRef.current && timerRef.current === null) return;
+    const changed =
+      hasValueChangedRef.current &&
+      shouldCommitSliderValue(dragStartValRef.current, latestValRef.current, false);
+    const nextVal = latestValRef.current;
     isPointerDraggingRef.current = false;
+    hasValueChangedRef.current = false;
     setIsDraggingUI(false);
-    flushCommit(latestValRef.current);
-  }, [flushCommit]);
+    if (changed) {
+      flushCommit(nextVal);
+    } else {
+      clearPendingTimer();
+      latestValRef.current = safePropVal;
+      setLocalVal(safePropVal);
+    }
+  }, [clearPendingTimer, flushCommit, safePropVal]);
 
   useEffect(() => {
     if (!isDraggingUI) return undefined;
     const onGlobalRelease = () => {
       if (!isPointerDraggingRef.current && timerRef.current === null) return;
+      const changed =
+        hasValueChangedRef.current &&
+        shouldCommitSliderValue(dragStartValRef.current, latestValRef.current, false);
+      const nextVal = latestValRef.current;
       isPointerDraggingRef.current = false;
+      hasValueChangedRef.current = false;
       setIsDraggingUI(false);
-      flushCommit(latestValRef.current);
+      if (changed) {
+        flushCommit(nextVal);
+      } else {
+        clearPendingTimer();
+        latestValRef.current = safePropVal;
+        setLocalVal(safePropVal);
+      }
+    };
+    const onGlobalCancel = () => {
+      handlePointerCancel();
     };
     window.addEventListener('pointerup', onGlobalRelease);
-    window.addEventListener('pointercancel', onGlobalRelease);
+    window.addEventListener('pointercancel', onGlobalCancel);
     window.addEventListener('mouseup', onGlobalRelease);
     window.addEventListener('touchend', onGlobalRelease);
     return () => {
       window.removeEventListener('pointerup', onGlobalRelease);
-      window.removeEventListener('pointercancel', onGlobalRelease);
+      window.removeEventListener('pointercancel', onGlobalCancel);
       window.removeEventListener('mouseup', onGlobalRelease);
       window.removeEventListener('touchend', onGlobalRelease);
     };
-  }, [isDraggingUI, flushCommit]);
+  }, [clearPendingTimer, handlePointerCancel, isDraggingUI, flushCommit, safePropVal]);
 
   useEffect(() => {
     return () => {
@@ -187,21 +231,36 @@ export function BufferedAtelierSlider({
     setLocalVal(clamped);
 
     if (!isPointerDraggingRef.current) {
-      flushCommit(clamped);
+      if (shouldCommitSliderValue(safePropVal, clamped, false)) {
+        flushCommit(clamped);
+      }
       return;
     }
 
+    if (!shouldCommitSliderValue(dragStartValRef.current, clamped, false)) {
+      clearPendingTimer();
+      hasValueChangedRef.current = false;
+      return;
+    }
+
+    hasValueChangedRef.current = true;
     clearPendingTimer();
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
-      onCommitRef.current?.(latestValRef.current);
+      if (
+        hasValueChangedRef.current &&
+        shouldCommitSliderValue(dragStartValRef.current, latestValRef.current, false)
+      ) {
+        onCommitRef.current?.(latestValRef.current);
+      }
     }, 150);
   };
 
   const displayVal = isDraggingUI ? localVal : safePropVal;
+  const shownReadoutVal = isDraggingUI ? localVal : (displayValue ?? safePropVal);
   const span = Math.max(1e-6, max - min);
   const fillPct = Math.max(0, Math.min(100, ((displayVal - min) / span) * 100));
-  const formattedReadout = formatValue ? formatValue(displayVal) : String(displayVal);
+  const formattedReadout = formatValue ? formatValue(shownReadoutVal) : String(shownReadoutVal);
   const RootTag = headerRightSlot ? 'div' : 'label';
 
   return (
@@ -227,21 +286,26 @@ export function BufferedAtelierSlider({
         onMouseDown={handlePointerStart}
         onTouchStart={handlePointerStart}
         onPointerUp={handlePointerFinish}
-        onPointerCancel={handlePointerFinish}
+        onPointerCancel={handlePointerCancel}
         onMouseUp={handlePointerFinish}
         onTouchEnd={handlePointerFinish}
         onBlur={handlePointerFinish}
         onKeyUp={handlePointerFinish}
         onChange={handleChange}
       />
+      {footerNote && (
+        <p className="avatar-studio-hint" data-body-limit-note={sliderKey}>
+          {footerNote}
+        </p>
+      )}
     </RootTag>
   );
 }
 
 /**
  * Reusable 3 Primary White-Track / Circular-Handle Sliders:
- * 1) 신장 (cm) — Direct Input [100..230cm] + Slider [140..200cm]
- * 2) 몸무게 (kg) [35..150]
+ * 1) 신장 (cm) — Direct Input + Slider [BODY_MEASUREMENT_LIMITS.heightCm]
+ * 2) 몸무게 (kg) [BODY_MEASUREMENT_LIMITS.weightKg]
  * 3) 체형 슬라이더 [0..100] with exact `50% === 1.00x` piecewise interpolation
  */
 export function PrimaryBodyAtelierSliders({
@@ -254,12 +318,41 @@ export function PrimaryBodyAtelierSliders({
   heightInputRef,
 }) {
   const anthro = draftSpec.anthropometrics;
-  const currentHeightCm = Math.min(
-    MAX_AVATAR_HEIGHT_CM,
-    Math.max(MIN_AVATAR_HEIGHT_CM, Math.round(anthro.heightCm || 170))
+  const heightEstimated = Boolean(anthro.heightEstimated);
+  const weightEstimated = Boolean(anthro.weightEstimated);
+  const estLabel = tx(lang, '추정', 'estimated');
+  const estimatedNote =
+    heightEstimated && weightEstimated
+      ? tx(
+          lang,
+          '키와 몸무게를 아직 안 적어서 평균으로 그렸어요. 적으면 내 몸에 맞춰요.',
+          'Height and weight are not set yet, so the figure uses estimated averages. Enter yours to match your body.'
+        )
+      : heightEstimated
+        ? tx(
+            lang,
+            '키를 아직 안 적어서 평균으로 그렸어요. 적으면 내 몸에 맞춰요.',
+            'Height is not set yet, so it uses an estimated average. Enter yours to match your body.'
+          )
+        : weightEstimated
+          ? tx(
+              lang,
+              '몸무게를 아직 안 적어서 평균으로 그렸어요. 적으면 내 몸에 맞춰요.',
+              'Weight is not set yet, so it uses an estimated average. Enter yours to match your body.'
+            )
+          : '';
+  const currentHeightCm = Math.round(anthro.heightCm || 170);
+  const currentWeightKg = Math.round(anthro.weightKg || 64);
+  const clampedSliderHeightCm = Math.min(
+    BODY_MEASUREMENT_LIMITS.heightCm.max,
+    Math.max(BODY_MEASUREMENT_LIMITS.heightCm.min, currentHeightCm)
   );
-  const clampedSliderHeightCm = Math.min(200, Math.max(140, currentHeightCm));
-  const clampedWeightKg = Math.min(150, Math.max(35, Math.round(anthro.weightKg || 64)));
+  const clampedWeightKg = Math.min(
+    BODY_MEASUREMENT_LIMITS.weightKg.max,
+    Math.max(BODY_MEASUREMENT_LIMITS.weightKg.min, currentWeightKg)
+  );
+  const heightLimitNote = getFigureDrawingLimitNotice('heightCm', currentHeightCm, lang);
+  const weightLimitNote = getFigureDrawingLimitNotice('weightKg', currentWeightKg, lang);
 
   const [fallbackHeightText, setFallbackHeightText] = useState(() => String(currentHeightCm));
   const isControlledHeightText = typeof heightInputText === 'string';
@@ -287,18 +380,24 @@ export function PrimaryBodyAtelierSliders({
   const handleCommitHeight = useCallback(
     (nextHeight) => {
       const rounded = Math.round(nextHeight);
+      if (!shouldCommitSliderValue(Math.round(anthro.heightCm || 170), rounded, false)) return;
       updateHeightText(String(rounded));
-      onChangeDraftSpec((prev) =>
-        sanitizeAvatarSpec({
+      onChangeDraftSpec((prev) => {
+        if (!shouldCommitSliderValue(Math.round(prev.anthropometrics.heightCm), rounded, false)) {
+          return prev;
+        }
+        return sanitizeAvatarSpec({
           ...prev,
           anthropometrics: {
             ...prev.anthropometrics,
             heightCm: rounded,
+            heightEstimated: false,
+            heightEdited: true,
           },
-        })
-      );
+        });
+      });
     },
-    [onChangeDraftSpec, updateHeightText]
+    [anthro.heightCm, onChangeDraftSpec, updateHeightText]
   );
 
   const handleDirectHeightChange = (e) => {
@@ -306,15 +405,20 @@ export function PrimaryBodyAtelierSliders({
     updateHeightText(raw);
     const check = validateHeightCmInput(raw, lang);
     if (check.valid) {
-      onChangeDraftSpec((prev) =>
-        sanitizeAvatarSpec({
+      onChangeDraftSpec((prev) => {
+        if (!shouldCommitSliderValue(Math.round(prev.anthropometrics.heightCm), check.heightCm, false)) {
+          return prev;
+        }
+        return sanitizeAvatarSpec({
           ...prev,
           anthropometrics: {
             ...prev.anthropometrics,
             heightCm: check.heightCm,
+            heightEstimated: false,
+            heightEdited: true,
           },
-        })
-      );
+        });
+      });
     }
   };
 
@@ -330,15 +434,20 @@ export function PrimaryBodyAtelierSliders({
       if (rawValue !== normalized) {
         updateHeightText(normalized);
       }
-      onChangeDraftSpec((prev) =>
-        sanitizeAvatarSpec({
+      onChangeDraftSpec((prev) => {
+        if (!shouldCommitSliderValue(Math.round(prev.anthropometrics.heightCm), check.heightCm, false)) {
+          return prev;
+        }
+        return sanitizeAvatarSpec({
           ...prev,
           anthropometrics: {
             ...prev.anthropometrics,
             heightCm: check.heightCm,
+            heightEstimated: false,
+            heightEdited: true,
           },
-        })
-      );
+        });
+      });
       return true;
     },
     [lang, onChangeDraftSpec, onHeightValidationError, updateHeightText]
@@ -351,7 +460,13 @@ export function PrimaryBodyAtelierSliders({
     }
   };
 
-  const isHeightTextInvalid = !validateHeightCmInput(effectiveHeightText, lang).valid;
+  const isStoredUntouchedHeight =
+    !anthro.heightEdited &&
+    effectiveHeightText.trim() !== '' &&
+    Number(effectiveHeightText.trim()) === currentHeightCm &&
+    currentHeightCm > 0;
+  const isHeightTextInvalid =
+    !isStoredUntouchedHeight && !validateHeightCmInput(effectiveHeightText, lang).valid;
 
   const heightDirectInputSlot = (
     <div className="atelier-height-direct-field">
@@ -363,8 +478,8 @@ export function PrimaryBodyAtelierSliders({
         aria-invalid={isHeightTextInvalid ? 'true' : 'false'}
         aria-label={tx(
           lang,
-          '신장 직접 입력 (100~230cm)',
-          'Direct height input (100 to 230 cm)'
+          `신장 직접 입력 (${BODY_MEASUREMENT_LIMITS.heightCm.min}~${BODY_MEASUREMENT_LIMITS.heightCm.max}cm)`,
+          `Direct height input (${BODY_MEASUREMENT_LIMITS.heightCm.min} to ${BODY_MEASUREMENT_LIMITS.heightCm.max} cm)`
         )}
         placeholder="170"
         value={effectiveHeightText}
@@ -374,23 +489,32 @@ export function PrimaryBodyAtelierSliders({
         onChange={handleDirectHeightChange}
         onKeyDown={handleDirectHeightKeyDown}
       />
-      <span className="atelier-height-cm-unit">cm</span>
+      <span className="atelier-height-cm-unit">
+        cm{heightEstimated ? ` ${estLabel}` : ''}
+      </span>
     </div>
   );
 
   const handleCommitWeight = useCallback(
     (nextWeight) => {
-      onChangeDraftSpec((prev) =>
-        sanitizeAvatarSpec({
+      const rounded = Math.round(nextWeight);
+      if (!shouldCommitSliderValue(Math.round(anthro.weightKg || 64), rounded, false)) return;
+      onChangeDraftSpec((prev) => {
+        if (!shouldCommitSliderValue(Math.round(prev.anthropometrics.weightKg), rounded, false)) {
+          return prev;
+        }
+        return sanitizeAvatarSpec({
           ...prev,
           anthropometrics: {
             ...prev.anthropometrics,
-            weightKg: Math.round(nextWeight),
+            weightKg: rounded,
+            weightEstimated: false,
+            weightEdited: true,
           },
-        })
-      );
+        });
+      });
     },
-    [onChangeDraftSpec]
+    [anthro.weightKg, onChangeDraftSpec]
   );
 
   const handleCommitBodyVolume = useCallback(
@@ -413,18 +537,27 @@ export function PrimaryBodyAtelierSliders({
   );
 
   return (
-    <div className="atelier-primary-sliders-stack">
+    <div className="avatar-studio-stack atelier-primary-sliders-stack">
+      {estimatedNote && (
+        <p className="avatar-studio-hint" data-body-estimated-note="true">
+          {estimatedNote}
+        </p>
+      )}
       <BufferedAtelierSlider
         variant="editorial"
         sliderKey="heightCm"
         label={tx(lang, '신장 (cm)', 'Height (cm)')}
         ariaLabel={tx(lang, '신장 (cm)', 'Height cm')}
-        min={140}
-        max={200}
+        min={BODY_MEASUREMENT_LIMITS.heightCm.min}
+        max={BODY_MEASUREMENT_LIMITS.heightCm.max}
         step={1}
         value={clampedSliderHeightCm}
-        formatValue={(val) => `${Math.round(val)} cm`}
+        displayValue={currentHeightCm}
+        formatValue={(val) =>
+          heightEstimated ? `${Math.round(val)} cm ${estLabel}` : `${Math.round(val)} cm`
+        }
         headerRightSlot={heightDirectInputSlot}
+        footerNote={heightLimitNote}
         onCommit={handleCommitHeight}
       />
       <BufferedAtelierSlider
@@ -432,11 +565,15 @@ export function PrimaryBodyAtelierSliders({
         sliderKey="weightKg"
         label={tx(lang, '몸무게 (kg)', 'Weight (kg)')}
         ariaLabel={tx(lang, '몸무게 kg', 'Weight kg')}
-        min={35}
-        max={150}
+        min={BODY_MEASUREMENT_LIMITS.weightKg.min}
+        max={BODY_MEASUREMENT_LIMITS.weightKg.max}
         step={1}
         value={clampedWeightKg}
-        formatValue={(val) => `${Math.round(val)} kg`}
+        displayValue={currentWeightKg}
+        formatValue={(val) =>
+          weightEstimated ? `${Math.round(val)} kg ${estLabel}` : `${Math.round(val)} kg`
+        }
+        footerNote={weightLimitNote}
         onCommit={handleCommitWeight}
       />
       <BufferedAtelierSlider
