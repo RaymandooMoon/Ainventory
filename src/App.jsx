@@ -1529,7 +1529,9 @@ export default function App() {
   const applySharedClosetOfflineExpired = useCallback((closetKey) => {
     const cleanKey = String(closetKey || '').trim();
     if (!cleanKey || cleanKey === 'sample') return;
+    garmentsMutationSeqRef.current += 1;
     setGarments([]);
+    setGarmentsLoading(false);
     setPreEquippedGarment((prev) =>
       prev && String(prev.closet_owner || '') === cleanKey ? null : prev
     );
@@ -1554,13 +1556,14 @@ export default function App() {
       const activeKey = activeRealClosetKeyRef.current;
       const defaultKey = String(activeUserRef.current?.defaultCloset || '').trim();
       const meta = closetsOverviewRef.current.realClosets.find((c) => c.closetKey === activeKey);
-      return Boolean(
-        activeKey &&
-          activeKey !== 'sample' &&
-          activeKey !== defaultKey &&
-          !meta?.isDefaultPersonal &&
-          (!meta || meta.closetType === 'shared')
-      );
+      if (!activeKey || activeKey === 'sample') return false;
+      if (!meta) return activeKey !== defaultKey;
+      const hasMultipleMembers =
+        (typeof meta.memberCount === 'number' && meta.memberCount > 1) ||
+        (Array.isArray(meta.members) && meta.members.length > 1);
+      if (hasMultipleMembers) return true;
+      if (typeof meta.memberCount === 'number' && meta.memberCount <= 1) return false;
+      return meta.closetType === 'shared';
     };
     /** @param {{ onlyIfLost?: boolean }} [options] */
     const checkClosetAccess = ({ onlyIfLost = false } = {}) => {

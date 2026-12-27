@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
+import vm from 'node:vm';
 import type { BodyShapeKey } from '../../src/contracts/carbonDesignContract.ts';
 import { getCurrentDeviceMemberId, setCurrentDeviceMemberId } from '../../src/services/deviceOwner.ts';
 import { normalizeBodyShape } from '../../src/services/parametricAvatar3D.ts';
@@ -28,6 +31,7 @@ import {
   getSharedClosetExpiryState,
   purgeAllLocalUserData,
   readCachedResponse,
+  readCachedResponseWithStatus,
   setOfflineDefaultClosetKey,
   setOfflineUserScope,
   subscribeOfflineSync,
@@ -1341,6 +1345,7 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
       }
       return state;
     };
+    let onBeforeReadwriteGetAll: (() => void) | null = null;
     const makeFakeDb = (state: { version: number; stores: Map<string, FakeStore> }) => ({
       objectStoreNames: { contains: (name: string) => state.stores.has(name) },
       createObjectStore: (name: string, opts?: { keyPath?: string; autoIncrement?: boolean }) => {
@@ -1355,7 +1360,7 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
           indexNames: { contains: () => false },
         };
       },
-      transaction: (_names: string | string[], _mode?: string) => {
+      transaction: (_names: string | string[], mode?: string) => {
         let pendingOps = 0;
         let completeScheduled = false;
         const tx: {
@@ -1391,7 +1396,14 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
                 const hit = store.records.get(key);
                 return hit ? { ...hit } : undefined;
               }),
-              getAll: () => runReq(() => Array.from(store.records.values()).map((r) => ({ ...r }))),
+              getAll: () => runReq(() => {
+                if (mode === 'readwrite' && onBeforeReadwriteGetAll) {
+                  const hook = onBeforeReadwriteGetAll;
+                  onBeforeReadwriteGetAll = null;
+                  hook();
+                }
+                return Array.from(store.records.values()).map((r) => ({ ...r }));
+              }),
               put: (val: Record<string, unknown>) =>
                 runReq(() => {
                   const key = val[store.keyPath];
@@ -1829,19 +1841,7 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
       );
       assert.equal(kvStore.has('/garments/602'), false);
 
-      // OC4 #4: /garments/:id/life ignores ?closet= and decides by answer closet_owner, stored garment rows, else shared.
-      kvStore.set('/garments?closet=personal_7', {
-        key: '/garments?closet=personal_7',
-        data: { garments: [{ id: 301, closet_owner: 'personal_7', name: 'Own Coat' }] },
-        userScope: 'scope_oc1',
-        updatedAt: mixedTime,
-      });
-      kvStore.set('/garments?closet=shared_1', {
-        key: '/garments?closet=shared_1',
-        data: { garments: [{ id: 901, closet_owner: 'shared_1', name: 'Shared History Coat' }] },
-        userScope: 'scope_oc1',
-        updatedAt: mixedTime,
-      });
+      // OC6 #1 & #4: /garments/:id/life ignores ?closet= (including sample) and decides only by closet_owner in the answer.
       // (a) answer says shared_1 even though query says personal_7 -> expired
       kvStore.set('/garments/901/life?closet=personal_7', {
         key: '/garments/901/life?closet=personal_7',
@@ -1850,41 +1850,249 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
         updatedAt: mixedTime,
       });
       assert.equal(await readCachedResponse('/garments/901/life?closet=personal_7'), null);
-      // (b) re-seed shared_1 list (step a purged it); no closet_owner in answer -> found in stored shared_1 rows -> expired & purged
-      kvStore.set('/garments?closet=shared_1', {
-        key: '/garments?closet=shared_1',
-        data: { garments: [{ id: 901, closet_owner: 'shared_1', name: 'Shared History Coat' }] },
+      // (b) ?closet=sample on /garments/:id/life does NOT skip expiry
+      kvStore.set('/garments/901/life?closet=sample', {
+        key: '/garments/901/life?closet=sample',
+        data: { closet_owner: 'shared_1', events: [{ id: 2 }] },
         userScope: 'scope_oc1',
         updatedAt: mixedTime,
       });
-      kvStore.set('/garments/901/life?closet=personal_7', {
-        key: '/garments/901/life?closet=personal_7',
-        data: { events: [{ id: 2 }] },
-        userScope: 'scope_oc1',
-        updatedAt: mixedTime,
-      });
-      assert.equal(await readCachedResponse('/garments/901/life?closet=personal_7'), null);
-      assert.equal(kvStore.has('/garments?closet=shared_1'), false);
-      // (c) no closet_owner in answer, not found anywhere -> treated as shared -> expired
-      kvStore.set('/garments/999/life?closet=personal_7', {
-        key: '/garments/999/life?closet=personal_7',
+      assert.equal(await readCachedResponse('/garments/901/life?closet=sample'), null);
+      assert.equal(kvStore.has('/garments/901/life?closet=sample'), false);
+      // (c) no closet_owner in answer counts as shared even when /garments?closet=personal_7 holds 301
+      kvStore.set('/garments/301/life?closet=personal_7', {
+        key: '/garments/301/life?closet=personal_7',
         data: { events: [{ id: 3 }] },
         userScope: 'scope_oc1',
         updatedAt: mixedTime,
       });
-      assert.equal(await readCachedResponse('/garments/999/life?closet=personal_7'), null);
-      assert.equal(kvStore.has('/garments/999/life?closet=personal_7'), false);
-      // (d) own garment history never expires (100 days)
+      assert.equal(await readCachedResponse('/garments/301/life?closet=personal_7'), null);
+      assert.equal(kvStore.has('/garments/301/life?closet=personal_7'), false);
+      // (d) own garment history with closet_owner in answer never expires (100 days)
       kvStore.set('/garments/301/life?closet=shared_1', {
         key: '/garments/301/life?closet=shared_1',
-        data: { events: [{ id: 4 }] },
+        data: { closet_owner: 'personal_7', events: [{ id: 4 }] },
         userScope: 'scope_oc1',
         updatedAt: mixedTime,
       });
       t.mock.timers.setTime(mixedTime + 100 * DAY);
       assert.deepEqual(await readCachedResponse('/garments/301/life?closet=shared_1'), {
+        closet_owner: 'personal_7',
         events: [{ id: 4 }],
       });
+
+      // OC6 #3: Unknown-owner rows hidden while member had a shared closet stay hidden past day 7 until server answers again.
+      const stickyBase = BASE_TIME + 260 * DAY;
+      t.mock.timers.setTime(stickyBase);
+      setOnline(true);
+      globalThis.fetch = (async () => Response.json(overviewWithBoth)) as typeof fetch;
+      await apiFetch('/closets');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      await writeCachedResponse(
+        '/garments?closet=all',
+        {
+          garments: [
+            { id: 621, closet_owner: 'personal_7', name: 'Own Sticky Item' },
+            { id: 622, name: 'Unknown Owner Item' },
+          ],
+        },
+        { fromServer: true }
+      );
+      assert.equal(kvStore.get('/garments?closet=all')?.hideUnknownOwnerRows, true);
+      // Leave shared_1 via live overview and advance past 7 days (day 8 and day 100).
+      globalThis.fetch = (async () => Response.json(ownOnlyOverview)) as typeof fetch;
+      await apiFetch('/closets');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      setOnline(false);
+      t.mock.timers.setTime(stickyBase + 8 * DAY);
+      assert.deepEqual(
+        (await readCachedResponse<{ garments?: Array<{ id: number }> }>('/garments?closet=all'))
+          ?.garments?.map((g) => g.id),
+        [621]
+      );
+      t.mock.timers.setTime(stickyBase + 100 * DAY);
+      assert.deepEqual(
+        (await readCachedResponse<{ garments?: Array<{ id: number }> }>('/garments?closet=all'))
+          ?.garments?.map((g) => g.id),
+        [621]
+      );
+      // Fresh server answer after leaving replaces the copy and clears hideUnknownOwnerRows.
+      await writeCachedResponse(
+        '/garments?closet=all',
+        {
+          garments: [
+            { id: 621, closet_owner: 'personal_7', name: 'Own Sticky Item' },
+            { id: 623, name: 'Fresh Post-Leave Item' },
+          ],
+        },
+        { fromServer: true }
+      );
+      assert.equal(kvStore.get('/garments?closet=all')?.hideUnknownOwnerRows, undefined);
+      assert.deepEqual(
+        (await readCachedResponse<{ garments?: Array<{ id: number }> }>('/garments?closet=all'))
+          ?.garments?.map((g) => g.id),
+        [621, 623]
+      );
+
+      // OC6 #3 (legacy row): row without flag read within 7d of leaving stamps hideUnknownOwnerRows and stays hidden on day 8+.
+      const legacyStickyBase = BASE_TIME + 380 * DAY;
+      t.mock.timers.setTime(legacyStickyBase);
+      setOnline(true);
+      globalThis.fetch = (async () => Response.json(overviewWithBoth)) as typeof fetch;
+      await apiFetch('/closets');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      t.mock.timers.setTime(legacyStickyBase + 2 * DAY);
+      globalThis.fetch = (async () => Response.json(ownOnlyOverview)) as typeof fetch;
+      await apiFetch('/closets');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      setOnline(false);
+      kvStore.set('/garments?closet=all', {
+        key: '/garments?closet=all',
+        data: {
+          garments: [
+            { id: 631, closet_owner: 'personal_7', name: 'Own Legacy' },
+            { id: 632, name: 'Legacy Unknown' },
+          ],
+        },
+        userScope: 'scope_oc1',
+        updatedAt: legacyStickyBase,
+      });
+      assert.deepEqual(
+        (await readCachedResponse<{ garments?: Array<{ id: number }> }>('/garments?closet=all'))
+          ?.garments?.map((g) => g.id),
+        [631]
+      );
+      assert.equal(kvStore.get('/garments?closet=all')?.hideUnknownOwnerRows, true);
+      t.mock.timers.setTime(legacyStickyBase + 10 * DAY);
+      assert.deepEqual(
+        (await readCachedResponse<{ garments?: Array<{ id: number }> }>('/garments?closet=all'))
+          ?.garments?.map((g) => g.id),
+        [631]
+      );
+
+      // OC6 #5: Fresh server answer arriving right before purge prevents expired report and re-reads the fresh copy.
+      const raceBase = BASE_TIME + 410 * DAY;
+      t.mock.timers.setTime(raceBase);
+      setOnline(true);
+      globalThis.fetch = (async (url: string | URL | Request) => {
+        if (String(url).includes('/garments?closet=shared_1')) {
+          return Response.json({ garments: [{ id: 101, name: 'Shared Coat' }] });
+        }
+        return Response.json(overviewWithBoth);
+      }) as typeof fetch;
+      await apiFetch('/garments?closet=shared_1');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      setOnline(false);
+      t.mock.timers.setTime(raceBase + 8 * DAY);
+      const freshMetaKey = '__closet_freshness_meta__:m%3A7';
+      const simulateConcurrentServerRenew = () => {
+        const cur = kvStore.get(freshMetaKey);
+        const curData = (cur?.data as Record<string, unknown> | undefined) ?? {};
+        const prevAnswered = (curData.lastAnsweredAt as Record<string, number> | undefined) ?? {};
+        const prevShared = (curData.sharedByKey as Record<string, boolean> | undefined) ?? {};
+        const renewAt = raceBase + 8 * DAY;
+        kvStore.set(freshMetaKey, {
+          key: freshMetaKey,
+          data: {
+            lastAnsweredAt: { ...prevAnswered, shared_1: renewAt },
+            sharedByKey: { ...prevShared, shared_1: true },
+            lastSeenAt: renewAt,
+            lastSharedAt: renewAt,
+            updatedAt: renewAt,
+          },
+          userScope: 'system',
+          updatedAt: renewAt,
+        });
+      };
+      onBeforeReadwriteGetAll = simulateConcurrentServerRenew;
+      const raceExpiry = await getSharedClosetExpiryState('shared_1');
+      assert.equal(raceExpiry.expired, false);
+      assert.equal(raceExpiry.expiresAt, raceBase + 15 * DAY);
+      assert.equal(kvStore.has('/garments?closet=shared_1'), true);
+
+      // Same race on readCachedResponseWithStatus: returns hit instead of expired_shared or miss.
+      t.mock.timers.setTime(raceBase + 16 * DAY);
+      onBeforeReadwriteGetAll = () => {
+        const cur = kvStore.get(freshMetaKey);
+        const curData = (cur?.data as Record<string, unknown> | undefined) ?? {};
+        const prevAnswered = (curData.lastAnsweredAt as Record<string, number> | undefined) ?? {};
+        const prevShared = (curData.sharedByKey as Record<string, boolean> | undefined) ?? {};
+        const renewAt = raceBase + 16 * DAY;
+        kvStore.set(freshMetaKey, {
+          key: freshMetaKey,
+          data: {
+            lastAnsweredAt: { ...prevAnswered, shared_1: renewAt },
+            sharedByKey: { ...prevShared, shared_1: true },
+            lastSeenAt: renewAt,
+            lastSharedAt: renewAt,
+            updatedAt: renewAt,
+          },
+          userScope: 'system',
+          updatedAt: renewAt,
+        });
+      };
+      const raceRead = await readCachedResponseWithStatus<{ garments?: Array<{ id: number }> }>(
+        '/garments?closet=shared_1'
+      );
+      assert.equal(raceRead.status, 'hit');
+      if (raceRead.status === 'hit') {
+        assert.equal(raceRead.data.garments?.[0]?.id, 101);
+      }
+
+      // OC6 #2: Default closet with >1 active member counts as shared in App.jsx, and expiry bumps garmentsMutationSeqRef.
+      const repoRoot = path.resolve(import.meta.dirname, '../..');
+      const appSrc = fs.readFileSync(path.join(repoRoot, 'src/App.jsx'), 'utf8');
+      const sharedStart = appSrc.indexOf('    const isSharedClosetOnScreen = () => {');
+      const sharedEnd = appSrc.indexOf('\n    /** @param {{ onlyIfLost?: boolean }}', sharedStart);
+      assert.ok(sharedStart > 0 && sharedEnd > sharedStart);
+      const checkSharedDefault = (realClosets: Array<Record<string, unknown>>) =>
+        vm.runInNewContext(`${appSrc.slice(sharedStart, sharedEnd)}\nisSharedClosetOnScreen()`, {
+          activeRealClosetKeyRef: { current: 'personal_7' },
+          activeUserRef: { current: { defaultCloset: 'personal_7' } },
+          closetsOverviewRef: { current: { realClosets } },
+        });
+      assert.equal(
+        checkSharedDefault([
+          { closetKey: 'personal_7', closetType: 'personal', isDefaultPersonal: true, memberCount: 2 },
+        ]),
+        true
+      );
+      assert.equal(
+        checkSharedDefault([
+          { closetKey: 'personal_7', closetType: 'personal', isDefaultPersonal: true, memberCount: 1 },
+        ]),
+        false
+      );
+      const applyStart = appSrc.indexOf('  const applySharedClosetOfflineExpired = useCallback(');
+      const applyEnd = appSrc.indexOf('\n  // 앱이 다시 전면으로 올라올 때', applyStart);
+      assert.ok(applyStart > 0 && applyEnd > applyStart);
+      const seqRef = { current: 5 };
+      let loadingState: boolean | null = true;
+      const applyExpired = vm.runInNewContext(
+        `${appSrc.slice(applyStart, applyEnd)}\napplySharedClosetOfflineExpired`,
+        {
+          useCallback: (fn: unknown) => fn,
+          garmentsMutationSeqRef: seqRef,
+          setGarments: () => {},
+          setGarmentsLoading: (val: boolean) => { loadingState = val; },
+          setPreEquippedGarment: () => {},
+          setExpiredSharedCloset: () => {},
+          langRef: { current: 'ko' },
+          tx: (_lang: string, ko: string) => ko,
+        }
+      ) as (key: string) => void;
+      applyExpired('personal_7');
+      assert.equal(seqRef.current, 6);
+      assert.equal(loadingState, false);
+
+      // OC6 #4: Server garment life route returns closet_owner only after authorization passes.
+      const lifeRouteSrc = fs.readFileSync(
+        path.join(repoRoot, 'server/routes/garmentLifeRoutes.js'),
+        'utf8'
+      );
+      const failIdx = lifeRouteSrc.indexOf('if (snapshot.ok === false)');
+      const ownerIdx = lifeRouteSrc.indexOf('closet_owner: snapshot.closetOwner');
+      assert.ok(failIdx > 0 && ownerIdx > failIdx);
 
       // OC2: Copy whose rows carry no closet key is hidden after 7 days when the member has had a shared closet.
       kvStore.set('/search?q=coat', {
