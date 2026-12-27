@@ -242,6 +242,15 @@ jobs:
           if (( other_status != 0 )); then
             failed=1
           fi
+          shard_index="${{ matrix.shard }}"
+          shard_index="${shard_index%/*}"
+          shard_total="${{ matrix.shard }}"
+          shard_total="${shard_total#*/}"
+          if [[ ! "${shard_index}" =~ ^[1-4]$ || "${shard_total}" != "4" ]]; then
+            echo "Expected matrix.shard to be 1/4..4/4, got '${{ matrix.shard }}'" >&2
+            exit 1
+          fi
+          shares=("${shard_index}" "$((9 - shard_index))")
           slow_specs=(
             tests/e2e/first-screen-pictures.spec.ts
             tests/e2e/inclusive-isometric-vton.spec.ts
@@ -254,17 +263,20 @@ jobs:
               continue
             fi
             spec_name="$(basename "${spec}" .spec.ts)"
-            spec_status=0
-            # Separate --output keeps Playwright from wiping artifacts from earlier runs.
-            npx playwright test "${spec}" \
-              --project="${{ matrix.project }}" \
-              --shard="${{ matrix.shard }}" \
-              --output="test-results/pw-${spec_name}" \
-              --pass-with-no-tests || spec_status=$?
-            echo "exit code (${spec}): ${spec_status}"
-            if (( spec_status != 0 )); then
-              failed=1
-            fi
+            for share in "${shares[@]}"; do
+              spec_status=0
+              # Separate --output keeps Playwright from wiping artifacts from earlier runs.
+              # Pair shares k and 9-k out of 8 so neighbouring slow tests do not pile into one group.
+              npx playwright test "${spec}" \
+                --project="${{ matrix.project }}" \
+                --shard="${share}/8" \
+                --output="test-results/pw-${spec_name}-s${share}" \
+                --pass-with-no-tests || spec_status=$?
+              echo "exit code (${spec} ${share}/8): ${spec_status}"
+              if (( spec_status != 0 )); then
+                failed=1
+              fi
+            done
           done
           if (( failed != 0 )); then
             exit 1
