@@ -1,4 +1,5 @@
 // UPM-AUTH-01 UPM-AUTH-02 UPM-AUTH-03 UPM-CLOSET-05 UPM-ACCT-01 UPM-ACCT-04 — Wave 3 API TDD regression tests: B1/B3/B4 billing, A1 OTP concurrency, A2 resend masking, A3 login/CBT, Media/Telemetry/Laundry, PIPA erasure, Google race
+import { deletionBody } from './accountDeletionPreview.ts';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -467,7 +468,7 @@ describe('API: Wave 3 Hardening (Billing B1-B4, Auth A1-A3, Signed URL, Telemetr
     const delRes = await fetch(`${baseUrl}/api/auth/account`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${member.token}` },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify(await deletionBody(baseUrl, member.token)),
     });
     assert.equal(delRes.status, 200);
 

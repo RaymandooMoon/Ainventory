@@ -1,3 +1,4 @@
+import { deletionBody } from './accountDeletionPreview.ts';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -162,7 +163,7 @@ describe('API: transactional storage deletion queue and hourly retry sweep', () 
           'Content-Type': 'application/json',
           Authorization: `Bearer ${member.token}`,
         },
-        body: JSON.stringify({ confirmPermanentDelete: true }),
+        body: JSON.stringify(await deletionBody(baseUrl, member.token)),
       });
       assert.equal(delRes.status, 200);
     } finally {
@@ -285,6 +286,31 @@ describe('API: transactional storage deletion queue and hourly retry sweep', () 
     });
     assert.deepEqual(run2, { scanned: 5, deleted: 5, failed: 0 });
     assert.equal(deletedByMock.length, 25);
+  });
+
+  it('claims an upload once across overlapping immediate and scheduled cleanup, then resumes an expired claim', async () => {
+    const key = 'uploads/overlap.webp';
+    const nowMs = Date.now();
+    await retryMod.enqueuePendingStorageDeletions(db, [key], new Date(nowMs).toISOString());
+    const calls: string[] = [];
+    const storage = {
+      async deleteUpload(filename: string) {
+        calls.push(filename);
+        await retryMod.sweepPendingStorageDeletions(db, { nowMs, storage: {
+          async deleteUpload(other: string) { calls.push(other); },
+        } });
+      },
+    };
+    await retryMod.processPendingStorageDeletionKeys(db, [key, key], { nowMs, storage });
+    assert.deepEqual(calls, ['overlap.webp']);
+    const retryAt = nowMs + retryMod.STORAGE_DELETION_BASE_BACKOFF_MS;
+    await retryMod.enqueuePendingStorageDeletions(db, ['uploads/interrupted.webp'], new Date(nowMs).toISOString());
+    await db.prepare('UPDATE pending_storage_deletions SET next_retry_at = ? WHERE storage_key = ?')
+      .run(new Date(retryAt).toISOString(), 'uploads/interrupted.webp');
+    await retryMod.sweepPendingStorageDeletions(db, { nowMs: retryAt - 1, storage });
+    assert.equal(calls.length, 1);
+    await retryMod.sweepPendingStorageDeletions(db, { nowMs: retryAt, storage });
+    assert.deepEqual(calls, ['overlap.webp', 'interrupted.webp']);
   });
 
   it('generates PostgreSQL-compatible SQL and is wired into the hourly sweep in server/start.js', async () => {

@@ -1,3 +1,4 @@
+import { deletionBody } from './accountDeletionPreview.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -534,7 +535,7 @@ describe('Last member leaving a shared closet', () => {
     );
   });
 
-  it('keeps the closet as personal when the last member has no private default closet, and preserves account-deletion purge', async () => {
+  it('keeps the closet as personal when the last member has no private default closet, and protects another member’s garment on account closure', async () => {
     const db = dbMod.default;
     const former = await registerEmailUser('nodef_former@example.com', '이전멤버');
     const noDef = await registerEmailUser('nodef_last@example.com', '기본없음');
@@ -664,7 +665,7 @@ describe('Last member leaving a shared closet', () => {
     });
     assert.equal(ownerRead.status, 200);
 
-    // Account deletion as the last member keeps purging the emptied shared closet and its uploads.
+    // Closing the last account must not erase an item still owned by a former member.
     const leaver = await registerEmailUser('del_last_former@example.com', '먼저탈퇴전');
     const lastAccount = await registerEmailUser('del_last_owner@example.com', '마지막탈퇴');
     const emptiedKey = await createSharedWithMembers(lastAccount, [leaver], '삭제될 공유 옷장');
@@ -681,12 +682,14 @@ describe('Last member leaving a shared closet', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${lastAccount.token}`,
       },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify(await deletionBody(baseUrl, lastAccount.token)),
     });
     assert.equal(delRes.status, 200);
-    assert.equal(await db.prepare('SELECT id FROM closets WHERE closet_key = ?').get(emptiedKey), undefined);
-    assert.equal(await db.prepare('SELECT id FROM garments WHERE id = ?').get(leftBehindId), undefined);
-    assert.equal(await dbMod.storage.readUploadBuffer(path.basename(leftBehindImage)), null);
+    assert.ok(await db.prepare('SELECT id FROM closets WHERE closet_key = ?').get(emptiedKey));
+    const retained = await db.prepare('SELECT owner_user_id, image_url FROM garments WHERE id = ?').get(leftBehindId);
+    assert.equal(Number(retained?.owner_user_id), leaver.id);
+    assert.equal(retained?.image_url, leftBehindImage);
+    assert.ok(await dbMod.storage.readUploadBuffer(path.basename(leftBehindImage)));
   });
 
   it('keeps the closet when the closet being left is the sole member default closet', async () => {

@@ -283,7 +283,7 @@ export function registerGarmentCrudRoutes(router, deps) {
       try {
         insertedCount = await withClosetWrite(
           db,
-          buildClosetWriteOptions(req, targetCloset, 'editor'),
+          buildClosetWriteOptions(req, targetCloset, 'editor', { createsGarment: true }),
           runSeedInserts
         );
       } catch (err) {
@@ -806,7 +806,7 @@ export function registerGarmentCrudRoutes(router, deps) {
 
       txResult = await withClosetWrite(
         db,
-        buildClosetWriteOptions(req, targetCloset, 'editor'),
+        buildClosetWriteOptions(req, targetCloset, 'editor', { createsGarment: true }),
         async (txDb) => {
           const conn = txDb || db;
           if (pendingProof) {
@@ -827,9 +827,10 @@ export function registerGarmentCrudRoutes(router, deps) {
             !(await areUploadsUsableInCloset(
               conn,
               targetCloset,
-              [savedUrl, savedBackUrl, savedOriginalFrontUrl, savedReceiptUrl].filter(
-                (url) => !newlyUploadedUrls.includes(url)
-              )
+              [
+                savedUrl, savedBackUrl, savedOriginalFrontUrl, savedReceiptUrl,
+                cleanDetails.care_profile?.careLabelImageUrl,
+              ].filter((url) => !newlyUploadedUrls.includes(url))
             ))
           ) {
             throw createClosetAccessRevokedError('다른 사용자의 업로드 이미지를 참조할 수 없습니다.');

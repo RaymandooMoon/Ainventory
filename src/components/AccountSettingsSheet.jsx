@@ -41,7 +41,7 @@ import {
   toAppPath,
 } from '../utils/appRouter.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
-import { ACCOUNT_DELETE_CARD_SELECTOR } from '../utils/accountDeletionLink.ts';
+import { ACCOUNT_DELETE_CARD_SELECTOR, readDeletionPreview } from '../utils/accountDeletionLink.ts';
 import { localizeApiMessage, localizeUserName, tx } from '../utils/i18n.ts';
 import {
   applyThemePreference,
@@ -117,7 +117,10 @@ function AccountSettingsContent({
   const [weatherSurface, setWeatherSurface] = useState(() => getCurrentWeatherSurfaceState());
   const [queueCount, setQueueCount] = useState(0);
   const [confirmDeleteStep, setConfirmDeleteStep] = useState(false);
-  const [hasSharedClosetGarments, setHasSharedClosetGarments] = useState(false);
+  const [deletionPreview, setDeletionPreview] = useState(undefined);
+  const [previewRequest, setPreviewRequest] = useState(0);
+  const standaloneAccount = getStoredToken().startsWith('standalone');
+  const canConfirmDeletion = standaloneAccount || Boolean(deletionPreview);
   const [deleting, setDeleting] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const canToggleWeatherGlass = canDisableWeatherGlass(user);
@@ -234,32 +237,25 @@ function AccountSettingsContent({
   }));
 
   useEffect(() => {
-    if (!canDeleteAccount || !user || !(Number(user?.id) > 0)) {
-      setHasSharedClosetGarments(false);
-      return undefined;
-    }
+    if (!canDeleteAccount || standaloneAccount || !(Number(user?.id) > 0)) return undefined;
     let active = true;
-    setHasSharedClosetGarments(false);
-    apiFetch('/closets', { timeoutMs: 3500 })
-      .then((res) => {
-        if (!active || !res || typeof res !== 'object') return;
-        const found =
-          Array.isArray(res.realClosets) &&
-          res.realClosets.some(
-            (c) =>
-              c?.closetType === 'shared' &&
-              Number(c?.memberCount || 0) > 1 &&
-              Number(c?.myItemCount || 0) > 0
-          );
-        setHasSharedClosetGarments(Boolean(found));
+    apiFetch('/auth/account/deletion-preview', { timeoutMs: 6000 })
+      .then((data) => {
+        if (active) setDeletionPreview(readDeletionPreview(data, Number(user.id)));
       })
       .catch(() => {
-        if (active) setHasSharedClosetGarments(false);
+        if (active) setDeletionPreview(null);
       });
     return () => {
       active = false;
     };
-  }, [canDeleteAccount, user?.id]);
+  }, [canDeleteAccount, standaloneAccount, user?.id, previewRequest]);
+
+  const refreshDeletionPreview = () => {
+    setConfirmDeleteStep(false);
+    setDeletionPreview(undefined);
+    setPreviewRequest((n) => n + 1);
+  };
 
   useEffect(() => {
     let active = true;
@@ -770,13 +766,17 @@ function AccountSettingsContent({
   };
 
   const handleImmediatePermanentDelete = async () => {
+    if (!standaloneAccount && deletionPreview?.userId !== Number(user?.id)) return;
     const deleteAuthContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
     setDeleting(true);
     try {
       if (!user?.isSampleDemo) {
         const res = await apiFetch('/auth/account', {
           method: 'DELETE',
-          body: JSON.stringify({ confirmPermanentDelete: true }),
+          body: JSON.stringify({
+            confirmPermanentDelete: true,
+            confirmation: deletionPreview?.confirmation,
+          }),
         });
         if (res?.ok !== true || res?.purged !== true) {
           if (!isOfflineAuthContextSameMember(deleteAuthContext)) return;
@@ -805,6 +805,13 @@ function AccountSettingsContent({
       onAccountDeleted?.();
     } catch (err) {
       if (!isOfflineAuthContextSameMember(deleteAuthContext)) return;
+      if (err?.status === 409 && err.data?.code === 'ACCOUNT_PREVIEW_CHANGED') {
+        refreshDeletionPreview();
+        emitStatusCapsule(
+          tx(lang, '탈퇴하기 전에 삭제할 옷을 다시 확인해 주세요.', 'Please review the items again before deleting your account.')
+        );
+        return;
+      }
       emitStatusCapsule(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '계정 삭제 오류', 'Failed to delete account')
@@ -2070,11 +2077,47 @@ function AccountSettingsContent({
           <div className="hig-caption" style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>
             {tx(lang, '회원 탈퇴', 'Delete account')}
           </div>
+          <div className="hig-caption tabular-nums" aria-live="polite">
+            <strong>
+              {tx(lang, '삭제할 내 옷', 'Items to be deleted')}{' '}
+              <span data-account-delete-count="true">{deletionPreview?.garmentCount ?? '–'}</span>
+            </strong>
+            {deletionPreview?.closets.map((closet, index) => (
+              <div key={index} style={{ overflowWrap: 'anywhere' }}>
+                <bdi>{closet.name}</bdi> · {closet.garmentCount}
+              </div>
+            ))}
+            {deletionPreview?.otherCount > 0 && (
+              <div>{tx(lang, '그 밖의 옷장', 'Other closets')} · {deletionPreview.otherCount}</div>
+            )}
+            {deletionPreview === null && (
+              <div>
+                {tx(lang, '옷 수를 확인하지 못했어요.', 'Couldn’t load the item count.')}{' '}
+                <button type="button" className="btn btn-secondary btn-sm" onClick={refreshDeletionPreview}>
+                  {tx(lang, '다시 확인', 'Retry count')}
+                </button>
+              </div>
+            )}
+          </div>
           <p className="hig-caption">
             {tx(
               lang,
-              '탈퇴하면 서버의 옷, 프로필, 코디 기록, 캘린더 기록을 바로 삭제하며 복구할 수 없습니다. 사진 파일은 바로 삭제하고, 실패하면 정기적으로 다시 시도합니다. 이 기기에 저장된 앱 데이터도 삭제를 시도합니다.',
-              'Deleting your account erases your garments, profile, outfits and calendar logs from our servers right away, and this cannot be undone. Photo files are deleted right away and, if that fails, retried regularly. We also try to clear the app data saved on this device.'
+              '탈퇴하면 내 프로필과 개인 옷장 기록이 바로 삭제돼요. 복구할 수 없어요. 이 기기에 저장된 앱 데이터도 삭제를 시도해요.',
+              'Your profile and private closet records are deleted immediately. You can’t undo this. We also try to clear app data on this device.'
+            )}
+          </p>
+          <p className="hig-caption" data-account-delete-shared-notice="true">
+            {tx(
+              lang,
+              '내 소유의 옷과 사진은 공유 옷장에서도 삭제돼요. 이미 나간 옷장도 포함돼요. 다른 멤버의 옷과 사진은 남아요. 저장된 코디에서는 내 옷만 빠져요. 다른 옷에도 쓰는 사진은 남기고, 사진 삭제에 실패하면 주기적으로 다시 시도해요.',
+              'We delete the items you own and their photos, including those in shared closets you’ve left. Other members keep their items and photos. Their saved outfits stay, with your items removed. We keep photos used by other items and retry failed photo deletions regularly.'
+            )}
+          </p>
+          <p className="hig-caption">
+            {tx(
+              lang,
+              '옷을 남기려면 탈퇴 전에 소유권을 넘겨야 해요. 지금은 앱에서 소유권을 넘길 수 없어요. ‘함께 입는 옷’으로 표시해도 소유자는 바뀌지 않아요.',
+              'The only way to keep your items in a shared closet is to transfer ownership first. The app doesn’t offer ownership transfers. Marking an item as shared doesn’t change who owns it.'
             )}
           </p>
           <p className="hig-caption" data-account-delete-backup-notice="true">
@@ -2084,19 +2127,10 @@ function AccountSettingsContent({
               "Our cloud provider's backups may hold a copy until they expire."
             )}
           </p>
-          {hasSharedClosetGarments && (
-            <p className="hig-caption" data-account-delete-shared-notice="true">
-              {tx(
-                lang,
-                '공유 옷장에 올린 옷과 사진은 남은 멤버에게 계속 보여요. 지우려면 탈퇴 전에 옷장에서 옷을 빼 주세요. 옷 사진(앞·뒤·원본·영수증), 메모, 가격은 남고, 올린 사람 이름과 직접 남긴 세탁·수선 기록은 지워져요. 공유 옷장의 저장된 코디, 캘린더 기록, 여행 짐 목록, 쇼핑 확인 기록도 지워지지 않고 남은 멤버에게 남아요.',
-                'Items and photos you added to a shared closet stay visible to remaining members. Remove them before deleting your account if you want them gone. Garment photos (front, back, original, receipt), notes, and prices stay; your name and the wash or repair records you added are deleted. Saved outfits, calendar records, packing lists, and shopping checks in a shared closet are not deleted and stay with the remaining members.'
-              )}
-            </p>
-          )}
-
           {!confirmDeleteStep ? (
             <button
               id={CARBON_DOM_CONTRACT.initiateDeleteAccountBtnId}
+              disabled={!canConfirmDeletion}
               type="button"
               className="hig-danger-outline-btn"
               style={{ alignSelf: 'flex-start' }}
@@ -2119,6 +2153,7 @@ function AccountSettingsContent({
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
+                disabled={deleting}
                 onClick={() => setConfirmDeleteStep(false)}
               >
                 {tx(lang, '취소', 'Cancel')}
@@ -2127,7 +2162,7 @@ function AccountSettingsContent({
                 id={CARBON_DOM_CONTRACT.confirmPermanentDeleteBtnId}
                 type="button"
                 className="btn btn-primary btn-sm"
-                disabled={deleting}
+                disabled={deleting || !canConfirmDeletion}
                 onClick={handleImmediatePermanentDelete}
               >
                 <Trash2 size={14} />
@@ -2192,6 +2227,7 @@ export default function AccountSettingsSheet({
       >
         {open && (
           <AccountSettingsContent
+            key={user?.id}
             onClose={onClose}
             user={user}
             skinProfile={skinProfile}

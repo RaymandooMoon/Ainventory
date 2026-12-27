@@ -1,4 +1,5 @@
 // UPM-ACCT-04 — API regression tests for shared-closet account deletion safety (H-03) and profile closet:write guard (H-04)
+import { deletionBody } from './accountDeletionPreview.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -128,7 +129,7 @@ describe('API: Shared Closet Account Deletion Safety (H-03) & Profile Wardrobe M
         'Content-Type': 'application/json',
         Authorization: `Bearer ${partner.token}`,
       },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify(await deletionBody(baseUrl, partner.token)),
     });
     assert.equal(delRes.status, 200);
 
@@ -312,7 +313,7 @@ describe('API: Shared Closet Account Deletion Safety (H-03) & Profile Wardrobe M
         'Content-Type': 'application/json',
         Authorization: `Bearer ${creator.token}`,
       },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify(await deletionBody(baseUrl, creator.token)),
     });
     assert.equal(creatorDel.status, 200);
 

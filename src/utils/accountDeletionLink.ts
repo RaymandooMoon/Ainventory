@@ -52,3 +52,21 @@ export function consumePendingAccountDeletion(): boolean {
 export function canOpenAccountDeletion(user: { id?: number; isSampleDemo?: boolean } | null | undefined): boolean {
   return Boolean(user && Number(user.id) > 0 && !user.isSampleDemo);
 }
+
+// A failed or partial preview must never look like an empty closet.
+export function readDeletionPreview(data: Record<string, unknown> | null, userId: number) {
+  if (!data || data._fromOfflineCache || data.userId !== userId ||
+      typeof data.confirmation !== 'string' || !data.confirmation.trim() ||
+      typeof data.garmentCount !== 'number' || !Number.isSafeInteger(data.garmentCount) ||
+      !Array.isArray(data.closets)) return null;
+  const closets: Array<{ name: string; garmentCount: number }> = [];
+  let otherCount = data.garmentCount;
+  for (const row of data.closets) {
+    if (typeof row?.name !== 'string' || !Number.isSafeInteger(row.garmentCount) ||
+        row.garmentCount < 0) return null;
+    closets.push({ name: row.name, garmentCount: row.garmentCount });
+    otherCount -= row.garmentCount;
+  }
+  if (otherCount < 0) return null;
+  return { userId, confirmation: data.confirmation, garmentCount: data.garmentCount, closets, otherCount };
+}

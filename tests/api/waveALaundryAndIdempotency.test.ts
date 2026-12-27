@@ -1,3 +1,4 @@
+import { deletionBody } from './accountDeletionPreview.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -400,7 +401,7 @@ describe('Wave A API: Laundry 200+ Wash History, Optimistic Locking & Write Idem
         Authorization: `Bearer ${userA.token}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ password: 'WaveAPass123!', confirmPermanentDelete: true }),
+      body: JSON.stringify(await deletionBody(baseUrl, userA.token)),
     });
     assert.equal(delRes.status, 200);
     const remKeys = await db

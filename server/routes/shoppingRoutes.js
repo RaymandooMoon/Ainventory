@@ -440,7 +440,7 @@ export function registerShoppingRoutes(router, deps) {
     try {
       decisionOutcome = await withClosetWrite(
         db,
-        buildClosetWriteOptions(req, check.closet_owner, 'editor'),
+        buildClosetWriteOptions(req, check.closet_owner, 'editor', { createsGarment: true }),
         async (conn) => {
           const checkLockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
           const freshCheck = await conn
@@ -483,14 +483,15 @@ export function registerShoppingRoutes(router, deps) {
           const spec = resolveManifestSlotAndGlb(freshCheck.category, freshCheck.subcategory);
           const insert = await conn
             .prepare(`
-              INSERT INTO garments (
+              INSERT INTO garments (owner_user_id,
                 closet_owner, name, category, subcategory, color_name, color_hex,
                 seasons, min_temp, max_temp, water_resistant, formality,
                 brand, price, wear_count, status, image_url, notes,
                 fabric, slot_key, base_glb, physics_preset, custom_texture
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'smart', ?, ?, 0, 'active', ?, '오프라인 쇼핑 판독 후 구매 등록', 'cotton', ?, ?, ?, ?)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'smart', ?, ?, 0, 'active', ?, '오프라인 쇼핑 판독 후 구매 등록', 'cotton', ?, ?, ?, ?)
             `)
             .run(
+              req.user.id,
               freshCheck.closet_owner,
               freshCheck.candidate_name,
               freshCheck.category,

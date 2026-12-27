@@ -1,3 +1,4 @@
+import { deletionBody } from './accountDeletionPreview.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -555,7 +556,7 @@ describe('[UPM-CLOSET-07] [UPM-CLOSET-08] Phase 1 API Integration: Proof of Phys
         'Content-Type': 'application/json',
         Authorization: `Bearer ${user.token}`,
       },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify(await deletionBody(baseUrl, user.token)),
     });
     assert.equal(deleteRes.status, 200);
 
@@ -640,7 +641,7 @@ describe('[UPM-CLOSET-07] [UPM-CLOSET-08] Phase 1 API Integration: Proof of Phys
           }),
         });
 
-      const fakeEnv = { NODE_ENV: 'production', GEMINI_API_KEY: 'test-capture-check-key' };
+      const fakeEnv = { NODE_ENV: 'production', GEMINI_API_KEY: '<fixture-provider-1>' };
       const failureCases: Array<{
         name: string;
         checker: typeof activeChecker;
@@ -958,7 +959,7 @@ describe('[UPM-CLOSET-07] [UPM-CLOSET-08] Phase 1 API Integration: Proof of Phys
 
       // no -> capture still passes and stores motion_not_seen
       const noSess = await createSession();
-      const fakeEnv = { NODE_ENV: 'production', GEMINI_API_KEY: 'test-motion-check-key' };
+      const fakeEnv = { NODE_ENV: 'production', GEMINI_API_KEY: '<fixture-provider-2>' };
       activeChecker = antiSpoofMod.createGeminiAntiSpoofChecker({
         env: fakeEnv,
         fetchImpl: async () =>

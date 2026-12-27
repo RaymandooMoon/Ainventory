@@ -846,17 +846,18 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
       path.join(repoRoot, 'src/components/AccountSettingsSheet.jsx'),
       'utf8'
     );
-    assert.match(
-      sheetSrc,
-      /c\?\.closetType === 'shared' &&\s*Number\(c\?\.memberCount \|\| 0\) > 1 &&\s*Number\(c\?\.myItemCount \|\| 0\) > 0/
-    );
+    assert.ok(sheetSrc.includes("apiFetch('/auth/account/deletion-preview'"));
     assert.ok(sheetSrc.includes('data-account-delete-shared-notice="true"'));
+    assert.ok(sheetSrc.includes('지금은 앱에서 소유권을 넘길 수 없어요.'));
+    assert.ok(sheetSrc.includes('The app doesn’t offer ownership transfers.'));
+
+    // The published page stays unchanged pending notice and an effective date.
     const expectedKo =
       '공유 옷장에 올린 옷과 사진은 남은 멤버에게 계속 보여요. 지우려면 탈퇴 전에 옷장에서 옷을 빼 주세요. 옷 사진(앞·뒤·원본·영수증), 메모, 가격은 남고, 올린 사람 이름과 직접 남긴 세탁·수선 기록은 지워져요.';
     const expectedEn =
       'Items and photos you added to a shared closet stay visible to remaining members. Remove them before deleting your account if you want them gone. Garment photos (front, back, original, receipt), notes, and prices stay; your name and the wash or repair records you added are deleted.';
-    assert.ok(sheetSrc.includes(expectedKo));
-    assert.ok(sheetSrc.includes(expectedEn));
+    assert.ok(!sheetSrc.includes(expectedKo));
+    assert.ok(!sheetSrc.includes(expectedEn));
     assert.equal(expectedKo.includes('—'), false);
     assert.equal(expectedEn.includes('—'), false);
 
@@ -869,7 +870,7 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
     assert.equal(publicHtml.includes('—'), false);
   });
 
-  it('includes shared-scope and record-move leave notices and shared outfit/calendar account-deletion notice', () => {
+  it('includes shared-scope and record-move leave notices and shared outfit account-deletion notice', () => {
     const repoRoot = path.resolve(import.meta.dirname, '..', '..');
     const modalSrc = fs.readFileSync(
       path.join(repoRoot, 'src/components/SharedClosetModal.tsx'),
@@ -889,12 +890,12 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
     );
     assert.ok(
       sheetSrc.includes(
-        '공유 옷장의 저장된 코디, 캘린더 기록, 여행 짐 목록, 쇼핑 확인 기록도 지워지지 않고 남은 멤버에게 남아요.'
+        '다른 멤버의 옷과 사진은 남아요. 저장된 코디에서는 내 옷만 빠져요.'
       )
     );
     assert.ok(
       sheetSrc.includes(
-        'Saved outfits, calendar records, packing lists, and shopping checks in a shared closet are not deleted and stay with the remaining members.'
+        'Other members keep their items and photos. Their saved outfits stay, with your items removed.'
       )
     );
   });

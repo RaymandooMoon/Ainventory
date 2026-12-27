@@ -1,3 +1,4 @@
+import { deletionBody } from './accountDeletionPreview.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -555,9 +556,7 @@ describe('[UPM-STUDIO-04][UPM-CAL-02] Wave C API: Server-authoritative economy l
         'Content-Type': 'application/json',
         Authorization: `Bearer ${member.token}`,
       },
-      body: JSON.stringify({
-        confirmPermanentDelete: true,
-      }),
+      body: JSON.stringify(await deletionBody(baseUrl, member.token)),
     });
     assert.equal(eraseRes.status, 200);
 

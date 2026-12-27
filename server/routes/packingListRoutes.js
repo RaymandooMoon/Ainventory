@@ -28,6 +28,7 @@ import {
   isClosetAccessRevokedError,
   isSharedClosetKey,
   isWishlistClosetKey,
+  lockGarmentReferences,
   withClosetWrite,
 } from '../closetService.js';
 import db from '../db.js';
@@ -274,8 +275,10 @@ export function registerPackingListRoutes(router, deps) {
             : 1;
         const defaultKey = safeGarmentId ? `g-${safeGarmentId}` : `item-${idx}`;
 
+        const key = sanitizeSafeToken(it.key, defaultKey, 64);
+        const keyId = extractPackingKeyGarmentId(key);
         return {
-          key: sanitizeSafeToken(it.key, defaultKey, 64),
+          key: keyId && !ownedGarmentMap.has(keyId) ? defaultKey : key,
           garment_id: safeGarmentId,
           name: resolvedName,
           ...(resolvedCategory ? { category: resolvedCategory } : {}),
@@ -286,6 +289,13 @@ export function registerPackingListRoutes(router, deps) {
           packed: isPacked,
         };
       });
+  }
+
+  function packingGarmentIds(items) {
+    return items.flatMap((item) => [
+      parsePositiveGarmentId(item?.garment_id),
+      extractPackingKeyGarmentId(sanitizeSafeToken(item?.key, '', 64)),
+    ]).filter(Boolean);
   }
 
   function parsePositiveGarmentId(raw) {
@@ -881,6 +891,9 @@ export function registerPackingListRoutes(router, deps) {
           db,
           buildClosetWriteOptions(req, targetCloset, 'editor'),
           async (conn) => {
+            const ids = packingGarmentIds(finalItems);
+            const locked = await lockGarmentReferences(conn, ids, [targetCloset]);
+            if (ids.some((id) => !locked.has(id))) return null;
             const r = await conn
               .prepare(`
                 INSERT INTO packing_lists (closet_owner, title, destination, start_date, end_date, climate, items_json)
@@ -903,6 +916,9 @@ export function registerPackingListRoutes(router, deps) {
           return res.status(403).json({ error: err.message, code: err.code });
         }
         throw err;
+      }
+      if (!created) {
+        return res.status(409).json({ error: '선택한 옷이 변경됐어요. 다시 선택해 주세요.', code: 'GARMENT_CHANGED' });
       }
       const reqLang = String(lang || 'ko').toLowerCase() === 'en' ? 'en' : 'ko';
       res.status(201).json({
@@ -942,6 +958,11 @@ export function registerPackingListRoutes(router, deps) {
               req,
               targetCloset
             );
+            // A new reference is invisible to an erasure scanning the old list.
+            // Stabilize the incoming garments before taking the list row lock.
+            if (Array.isArray(req.body?.items)) {
+              await lockGarmentReferences(txConn, packingGarmentIds(req.body.items), lockedClosetKeys);
+            }
             const packingLockClause = txConn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
             const fresh = await txConn
               .prepare(`SELECT * FROM packing_lists WHERE id = ?${packingLockClause}`)

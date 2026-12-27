@@ -1,4 +1,5 @@
 // API tests for feature-flagged in-app doorstep pickup requests (docs/PICKUP_REQUEST_DESIGN.md)
+import { deletionBody } from './accountDeletionPreview.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -809,9 +810,7 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
     await db
       .prepare("INSERT INTO pickup_requests (id, user_id, service, status) VALUES (?, ?, 'laundry', 'submitted')")
       .run(`survivor-${memberB.id}`, memberB.id);
-    const delRes = await api('DELETE', '/auth/account', memberDelete.token, {
-      confirmPermanentDelete: true,
-    });
+    const delRes = await api('DELETE', '/auth/account', memberDelete.token, await deletionBody(baseUrl, memberDelete.token));
     assert.equal(delRes.status, 200);
 
     const leftReq = (await db

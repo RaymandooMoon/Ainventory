@@ -5,15 +5,18 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { after, describe, it } from 'node:test';
-import { encodeRgbaToPngDataUrl } from '../../server/vtonQcMiddleware.js';
+import { hashSessionToken } from '../../server/sessionTokenStore.js';
 import type { NextFunction, Request, Response } from 'express';
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-p0-sec-storage-'));
 const isolatedDbPath = path.join(tmpRoot, 'p0-test.db');
 process.env.AINVENTORY_DB_PATH = isolatedDbPath;
+delete process.env.DATABASE_URL;
 
+// vtonQcMiddleware imports db.js, so load it only after selecting the temporary DB.
 const [
   { default: express },
+  { encodeRgbaToPngDataUrl },
   {
     QUOTA_WINDOW_MS,
     checkAndConsumeAiQuota,
@@ -42,6 +45,7 @@ const [
   dbMod,
 ] = await Promise.all([
   import('express'),
+  import('../../server/vtonQcMiddleware.js'),
   import('../../server/aiQuotaService.js'),
   import('../../server/dbAdapter.js'),
   import('../../server/storageAdapter.js'),
@@ -217,29 +221,25 @@ describe('P0 #1 — server/aiQuotaService.js (DB-Backed Daily AI Quota & Summary
 
 describe('P0 #2 — server/start.js GCS Upload Serving Contract (Raw Binary Buffer)', () => {
   it('destructures { buffer, contentType } from storage.readUploadBuffer and serves raw bytes on GET and empty body on HEAD', async () => {
-    const gcsTestDbPath = path.join(tmpRoot, 'gcs-upload-test.db');
-    const { db, closeAndFlush } = await createDatabaseAdapter({ dbPath: gcsTestDbPath });
-
-    await db.exec(`
-      CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT, default_closet TEXT);
-      CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id INTEGER, expires_at TEXT);
-      CREATE TABLE garments (id INTEGER PRIMARY KEY AUTOINCREMENT, closet_owner TEXT, image_url TEXT, back_image_url TEXT, original_front_url TEXT);
-      CREATE TABLE shopping_checks (id INTEGER PRIMARY KEY AUTOINCREMENT, closet_owner TEXT, image_url TEXT, picture_released INTEGER NOT NULL DEFAULT 0);
-    `);
-
+    // start.js imports api.js, which awaits initDb() before mounting the upload handler.
+    // Use the initialized schema instead of duplicating the authorization tables here.
+    assert.equal(dbMod.DB_PATH, isolatedDbPath);
+    const db = dbMod.default;
     const futureIso = new Date(Date.now() + 3600_000).toISOString();
+    const member = await db
+      .prepare(`INSERT INTO users (username, password_hash, display_name, role, default_closet)
+                VALUES ('upload_fixture', '!disabled', 'Upload fixture', 'member', 'closet_u1')`)
+      .run();
+    const session = crypto.randomBytes(32).toString('hex');
     await db
-      .prepare('INSERT INTO users (id, role, default_closet) VALUES (1, ?, ?)')
-      .run('member', 'closet_u1');
-    await db
-      .prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, 1, ?)')
-      .run('valid-gcs-session-token', futureIso);
-    await db
-      .prepare('INSERT INTO garments (closet_owner, image_url) VALUES (?, ?)')
-      .run('closet_u1', '/uploads/closet_u1-coat.webp');
-    await db
-      .prepare('INSERT INTO garments (closet_owner, image_url) VALUES (?, ?)')
-      .run('closet_other', '/uploads/closet_other-secret.webp');
+      .prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)')
+      .run(hashSessionToken(session), member.lastInsertRowid, futureIso);
+    const addCoat = db.prepare(
+      `INSERT INTO garments (closet_owner, name, category, subcategory, color_name, color_hex, image_url)
+       VALUES (?, 'Test coat', 'outer', 'coat', 'Blue', '#0000FF', ?)`
+    );
+    await addCoat.run('closet_u1', '/uploads/closet_u1-coat.webp');
+    await addCoat.run('closet_other', '/uploads/closet_other-secret.webp');
 
     const rawWebpBytes = Buffer.from([
       0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38,
@@ -298,13 +298,13 @@ describe('P0 #2 — server/start.js GCS Upload Serving Contract (Raw Binary Buff
 
       // 2) Cross-tenant garment -> 404
       const otherRes = await fetch(`${srv.baseUrl}/uploads/closet_other-secret.webp`, {
-        headers: { Authorization: 'Bearer valid-gcs-session-token' },
+        headers: { Authorization: `Bearer ${session}` },
       });
       assert.equal(otherRes.status, 404);
 
       // 3) Authorized GET -> raw binary WebP bytes with accurate Content-Type & Content-Length (NOT JSON!)
       const getRes = await fetch(`${srv.baseUrl}/uploads/closet_u1-coat.webp`, {
-        headers: { Authorization: 'Bearer valid-gcs-session-token' },
+        headers: { Authorization: `Bearer ${session}` },
       });
       assert.equal(getRes.status, 200);
       assert.equal(getRes.headers.get('content-type'), 'image/webp');
@@ -315,7 +315,7 @@ describe('P0 #2 — server/start.js GCS Upload Serving Contract (Raw Binary Buff
       // 4) Authorized HEAD -> 200 with Content-Length and empty body
       const headRes = await fetch(`${srv.baseUrl}/uploads/closet_u1-coat.webp`, {
         method: 'HEAD',
-        headers: { Authorization: 'Bearer valid-gcs-session-token' },
+        headers: { Authorization: `Bearer ${session}` },
       });
       assert.equal(headRes.status, 200);
       assert.equal(headRes.headers.get('content-type'), 'image/webp');
@@ -326,12 +326,11 @@ describe('P0 #2 — server/start.js GCS Upload Serving Contract (Raw Binary Buff
       // 5) Missing object in GCS even if DB row exists -> 404
       savedObjects.delete('test-private/uploads/closet_u1-coat.webp');
       const missingRes = await fetch(`${srv.baseUrl}/uploads/closet_u1-coat.webp`, {
-        headers: { Authorization: 'Bearer valid-gcs-session-token' },
+        headers: { Authorization: `Bearer ${session}` },
       });
       assert.equal(missingRes.status, 404);
     } finally {
       await srv.close();
-      closeAndFlush();
     }
   });
 });

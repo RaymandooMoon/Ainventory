@@ -139,23 +139,29 @@ export async function storeAppleRefreshTokenFromCode(db, userId, code, options =
   }
 }
 
-/**
- * Deletion hook: revokes the stored Apple token, if any, before the account rows go.
- * Never throws; returns 'revoked' | 'failed' | 'none' | 'not_configured'.
- */
-export async function revokeStoredAppleTokenForUser(db, userId, options = {}) {
+// Capture only the encrypted value before the identity disappears. A stale
+// confirmation or a rolled-back transaction must not revoke an active login.
+export async function prepareAppleTokenRevocation(db, userId, options = {}) {
+  const env = options.env || process.env;
+  if (!resolveAppleRevocationConfig(env).configured) return async () => 'not_configured';
+  let row;
   try {
-    if (!resolveAppleRevocationConfig(options.env || process.env).configured) return 'not_configured';
-    const row = await db
+    row = await db.transaction(() => db
       .prepare("SELECT refresh_token_enc FROM user_identities WHERE user_id = ? AND provider = 'apple'")
-      .get(userId);
-    const refreshToken = row?.refresh_token_enc
-      ? decryptCredentialSecret(row.refresh_token_enc, options.env || process.env, refreshTokenAad(userId))
-      : null;
-    if (!refreshToken) return 'none';
-    return (await revokeAppleRefreshToken(refreshToken, options)) ? 'revoked' : 'failed';
-  } catch (err) {
-    console.warn('[AppleAuth] token revocation error:', err?.message || err);
-    return 'failed';
+      .get(userId));
+  } catch {
+    // Best effort even on older schemas without the encrypted token column.
+    return async () => 'failed';
   }
+  return async () => {
+    try {
+      if (!row?.refresh_token_enc) return 'none';
+      const token = decryptCredentialSecret(row.refresh_token_enc, env, refreshTokenAad(userId));
+      if (!token) return 'none';
+      return (await revokeAppleRefreshToken(token, options)) ? 'revoked' : 'failed';
+    } catch {
+      console.warn('[AppleAuth] token revocation failed');
+      return 'failed';
+    }
+  };
 }
