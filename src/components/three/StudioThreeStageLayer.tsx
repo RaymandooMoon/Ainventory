@@ -74,12 +74,14 @@ export interface StudioThreeStageLayerProps {
   bottomRatio?: number | null;
   heightCm?: number;
   mirrorX?: boolean;
+  stageStill?: boolean;
   onWebGlAvailabilityChange?: (available: boolean) => void;
 }
 
 const PRECIP_COUNT = 260;
 const RIPPLE_COUNT = 26;
 const MOTE_COUNT = 34;
+const STILL_WEATHER_FRAME_INTERVAL_MS = 100;
 
 const GOBO_KINDS: readonly WindowApertureKind[] = [
   'overhead-skylight',
@@ -413,6 +415,7 @@ export default function StudioThreeStageLayer({
   bottomRatio = null,
   heightCm = 172,
   mirrorX = false,
+  stageStill = false,
   suppressWeatherEffects = false,
   onWebGlAvailabilityChange,
 }: StudioThreeStageLayerProps) {
@@ -473,6 +476,7 @@ export default function StudioThreeStageLayer({
     topRatio,
     bottomRatio,
     mirrorX,
+    stageStill,
   });
   propsRef.current = {
     stageBackgroundId,
@@ -493,6 +497,7 @@ export default function StudioThreeStageLayer({
     topRatio,
     bottomRatio,
     mirrorX,
+    stageStill,
   };
 
   const triggerWakeRef = useRef<(() => void) | null>(null);
@@ -858,6 +863,7 @@ export default function StudioThreeStageLayer({
         const lf = p.lightingFrame;
         const isDark = p.theme === 'dark';
         const prefersReduced = reducedMotion;
+        const isStageStill = Boolean(p.stageStill);
 
         const weatherEffectsOff = Boolean(p.suppressWeatherEffects);
         const liveSurface =
@@ -879,7 +885,11 @@ export default function StudioThreeStageLayer({
           !weatherEffectsOff &&
           (p.weatherMode === 'thunderstorm' || liveSurface === 'thunderstorm' || isDisasterTyphoon);
         const hasLightningEvent =
-          p.isOutdoor && !isSoftwareGl && !prefersReduced && (isThunder || isDryLightning);
+          p.isOutdoor &&
+          !isSoftwareGl &&
+          !isStageStill &&
+          !prefersReduced &&
+          (isThunder || isDryLightning);
         const lightningFlash = hasLightningEvent ? evalStudioLightningFlash(nowSec) : 0;
 
         _targetKeyColor.setHex(lf.keyHex);
@@ -893,7 +903,7 @@ export default function StudioThreeStageLayer({
         _targetHazeColor.setHex(lf.hazeHex);
         _targetGoboColor.setHex(lf.goboHex);
 
-        const snapImmediate = isSoftwareGl || prefersReduced;
+        const snapImmediate = isSoftwareGl || isStageStill || prefersReduced;
         const blend = snapImmediate ? 1 : 1 - Math.exp(-6.5 * dt);
         keyLight.color.lerp(_targetKeyColor, blend);
         baseKeyIntensity = snapImmediate
@@ -931,7 +941,7 @@ export default function StudioThreeStageLayer({
           THREE.MathUtils.clamp(p.angleScrollDeg || 0, -180, 180) * 0.12
         );
         currentYawRad =
-          isSoftwareGl || prefersReduced
+          isSoftwareGl || isStageStill || prefersReduced
             ? targetYawRad
             : THREE.MathUtils.damp(currentYawRad, targetYawRad, 7.5, dt);
         const camPosZ = 4.55;
@@ -942,7 +952,7 @@ export default function StudioThreeStageLayer({
           cameraPosZ: camPosZ,
           fovDeg: camera.fov,
         });
-        if (isDisasterQuake && !isSoftwareGl && !prefersReduced) {
+        if (isDisasterQuake && !isSoftwareGl && !isStageStill && !prefersReduced) {
           evalStudioSeismicJitter(nowSec, _seismicScratch);
         } else {
           _seismicScratch.x = 0;
@@ -1246,7 +1256,7 @@ export default function StudioThreeStageLayer({
           rimLight.intensity = 1.05 * lf.rimScale;
         } else {
           // S / S+ luxury gold volumetric stage aura
-          const shimmerWave = 0.92 + Math.sin(nowSec * 1.9) * 0.08;
+          const shimmerWave = isStageStill ? 1 : 0.92 + Math.sin(nowSec * 1.9) * 0.08;
           floorAuraMesh.visible = !p.isOutdoor && lf.intensityScale > 0.05;
           backAuraMesh.visible = lf.intensityScale > 0.05;
           trimRing.visible = !p.isOutdoor;
@@ -1376,7 +1386,7 @@ export default function StudioThreeStageLayer({
         if (showMotes) {
           const geo = moteMesh.geometry as THREE.InstancedBufferGeometry;
           geo.instanceCount = isTierS ? MOTE_COUNT : Math.min(16, MOTE_COUNT);
-          moteUniforms.uTime.value = prefersReduced ? 0 : nowSec;
+          moteUniforms.uTime.value = prefersReduced || isStageStill ? 0 : nowSec;
           moteUniforms.uColor.value.copy(_targetAuraColor);
           moteUniforms.uScaleBoost.value = isTierS ? 1.0 : 0.8;
           moteUniforms.uOpacity.value =
@@ -1385,6 +1395,9 @@ export default function StudioThreeStageLayer({
 
         if (isSoftwareGl || prefersReduced) {
           return false;
+        }
+        if (isStageStill) {
+          return !p.paused && (showPrecip || showRipples);
         }
         const yawSettled = Math.abs(targetYawRad - currentYawRad) < 0.0015;
         const lightingSettled =
@@ -1408,6 +1421,20 @@ export default function StudioThreeStageLayer({
         );
       };
 
+      const scheduleNextWeatherTick = (cb: () => void) => {
+        if (isSoftwareGl) {
+          scheduleAfterSoftwareDraw(renderer, cb, swTimerRef);
+        } else if (propsRef.current.stageStill) {
+          if (swTimerRef.current) window.clearTimeout(swTimerRef.current);
+          swTimerRef.current = window.setTimeout(() => {
+            swTimerRef.current = 0;
+            cb();
+          }, STILL_WEATHER_FRAME_INTERVAL_MS);
+        } else {
+          rafId = requestAnimationFrame(cb);
+        }
+      };
+
       const tickLoop = () => {
         if (disposed || contextLost || propsRef.current.paused || docHidden || reducedMotion) {
           loopRunning = false;
@@ -1420,11 +1447,7 @@ export default function StudioThreeStageLayer({
           loopRunning = false;
           return;
         }
-        if (isSoftwareGl) {
-          scheduleAfterSoftwareDraw(renderer, tickLoop, swTimerRef);
-        } else {
-          rafId = requestAnimationFrame(tickLoop);
-        }
+        scheduleNextWeatherTick(tickLoop);
       };
 
       const requestRender = () => {
@@ -1454,11 +1477,7 @@ export default function StudioThreeStageLayer({
             if (disposed || contextLost || propsRef.current.paused || docHidden) return;
             if (shouldLoop) {
               loopRunning = true;
-              if (isSoftwareGl) {
-                scheduleAfterSoftwareDraw(renderer, tickLoop, swTimerRef);
-              } else {
-                rafId = requestAnimationFrame(tickLoop);
-              }
+              scheduleNextWeatherTick(tickLoop);
             } else if (renderDirty) {
               requestRender();
             }
@@ -1725,6 +1744,7 @@ export default function StudioThreeStageLayer({
     topRatio,
     bottomRatio,
     mirrorX,
+    stageStill,
   ]);
 
   useEffect(() => subscribeWeatherSurface(() => {

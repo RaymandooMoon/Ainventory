@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { isIosSafariRuntime } from '../../utils/iosSafariCompat.ts';
+import { detectSoftwareWebGl } from '../../utils/webglCapabilities.ts';
 import type { StageLightingFrame } from '../../utils/stageLightingEngine.ts';
 import {
   MORPH_FLOW_H,
@@ -86,35 +87,7 @@ const _colorAmbient = new THREE.Color();
 const _colorFloor = new THREE.Color();
 const _keyDir = new THREE.Vector3();
 
-let cachedIsSoftwareGl: boolean | null = null;
 let sharedScanCanvas: HTMLCanvasElement | null = null;
-
-function detectSoftwareWebGl(): boolean {
-  if (cachedIsSoftwareGl !== null) return cachedIsSoftwareGl;
-  if (typeof document === 'undefined') {
-    cachedIsSoftwareGl = true;
-    return true;
-  }
-  try {
-    const probeCanvas = document.createElement('canvas');
-    const gl =
-      (probeCanvas.getContext('webgl2') as WebGL2RenderingContext | null) ||
-      (probeCanvas.getContext('webgl') as WebGLRenderingContext | null);
-    if (!gl) {
-      cachedIsSoftwareGl = true;
-      return true;
-    }
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param) || '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    cachedIsSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-    return cachedIsSoftwareGl;
-  } catch {
-    cachedIsSoftwareGl = true;
-    return true;
-  }
-}
 
 /**
  * Single-pass offscreen 48×72 scan producing Spine-X/Sole-Y anchor, 64-band smoothed silhouette

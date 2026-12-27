@@ -12308,3 +12308,54 @@ html[data-ios-safari='true'] .studio-2d-vton-viewer :is(
     position: static;
   }
 }
+
+/* Still stage mode: software WebGL or sustained <12 FPS */
+.studio-2d-vton-viewer[data-stage-still='true'] .atelier-stage-camera-rig,
+.studio-2d-vton-viewer[data-stage-still='true'] .atelier-parallax-plane,
+.studio-2d-vton-viewer[data-stage-still='true'] .studio-25d-rain-layer::before,
+.studio-2d-vton-viewer[data-stage-still='true'] .studio-25d-rain-layer::after,
+.studio-2d-vton-viewer[data-stage-still='true'] .studio-2d-layer,
+.studio-2d-vton-viewer[data-stage-still='true'] .studio-2d-layer-before,
+.studio-2d-vton-viewer[data-stage-still='true'] .studio-floor-contact-shadow,
+.studio-2d-vton-viewer[data-stage-still='true'] .studio-2d-media-el,
+.studio-2d-vton-viewer[data-stage-still='true'] .studio-vton-turnaround-stack.is-kinetic-blur,
+.studio-2d-vton-viewer[data-stage-still='true'] .studio-character-relight-host,
+.studio-2d-vton-viewer[data-stage-still='true'] .editorial-ai-vton-img,
+.studio-2d-vton-viewer[data-stage-still='true'] .studio-ground-wet-reflection-camera,
+.studio-2d-vton-viewer[data-stage-still='true'] [data-maps-place-backdrop='true'] img {
+  will-change: auto !important;
+}
+
+.studio-2d-vton-viewer[data-stage-still='true'] .atelier-parallax-plane--l0.is-active,
+.studio-2d-vton-viewer[data-stage-still='true'] .atelier-parallax-plane--l1.is-active,
+.studio-2d-vton-viewer[data-stage-still='true'] .atelier-parallax-plane--l2.is-active {
+  transform: none !important;
+}
+
+.studio-2d-vton-viewer[data-stage-still='true'] .atelier-celestial-star,
+.studio-2d-vton-viewer[data-stage-still='true'] .atelier-celestial-star.is-twinkle-1,
+.studio-2d-vton-viewer[data-stage-still='true'] .atelier-celestial-star.is-twinkle-2,
+.studio-2d-vton-viewer[data-stage-still='true'] .atelier-celestial-star.is-twinkle-3,
+.studio-2d-vton-viewer[data-stage-still='true'] .studio-stage-aura,
+.studio-2d-vton-viewer[data-stage-still='true'] .studio-stage-aura[data-aura-tier='S'],
+.studio-2d-vton-viewer[data-stage-still='true'] .editorial-vton-shimmer-overlay::after,
+.studio-2d-vton-viewer[data-stage-still='true'] .editorial-vton-shimmer-icon,
+.studio-2d-vton-viewer[data-stage-still='true'][data-vton-loading='true']::after,
+.studio-2d-vton-viewer[data-stage-still='true'] .studio-vton-progress-fill.is-indeterminate,
+.studio-2d-vton-viewer[data-stage-still='true'] .atelier-weather-capsule-hint-dot {
+  animation: none !important;
+}
+
+.studio-2d-vton-viewer[data-stage-still='true'] .atelier-stage-fixtures-glow-rig,
+.studio-2d-vton-viewer[data-stage-still='true'] .atelier-fixture-emitter,
+.studio-2d-vton-viewer[data-stage-still='true'] .atelier-celestial-sky-grade,
+.studio-2d-vton-viewer[data-stage-still='true'] .atelier-celestial-horizon-bloom,
+.studio-2d-vton-viewer[data-stage-still='true'] .atelier-celestial-stars-svg,
+.studio-2d-vton-viewer[data-stage-still='true'] .atelier-celestial-sunbeams,
+.studio-2d-vton-viewer[data-stage-still='true'] .atelier-celestial-orb,
+.studio-2d-vton-viewer[data-stage-still='true'] .atelier-celestial-ground-bounce,
+.studio-2d-vton-viewer[data-stage-still='true'] .studio-stage-aura {
+  animation: none !important;
+  transition: none !important;
+  will-change: auto !important;
+}

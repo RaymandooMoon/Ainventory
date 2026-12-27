@@ -25,6 +25,7 @@ import {
 } from '../services/vton2DService.ts';
 import { getStoredLang, localizeGarmentName } from '../utils/i18n.ts';
 import { isIosSafariRuntime } from '../utils/iosSafariCompat.ts';
+import { shouldMountCharacterRelightCanvas } from '../utils/webglCapabilities.ts';
 import { scheduleIdleTask } from '../utils/resourcePriority.ts';
 import {
   computeCrossfadeBridgeState,
@@ -574,7 +575,7 @@ const CuratorialSpecSheet = memo(function CuratorialSpecSheet({
  * ② 100% Gemini Multimodal Multi-Angle Virtual Try-On Stage (`0°..315°` 360° swipe rotation,
  *    velocity-sensitive `±45°` step vs `180°` fast flick, full-body floor baseline contact).
  */
-const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
+const EditorialFlatLayBoard = memo(/** @param {Record<string, any>} props */ function EditorialFlatLayBoard({
   slots = null,
   layers: explicitLayers = null,
   activeSlotKey = null,
@@ -620,6 +621,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   postLoginProgress = 0,
   onUserInteractFlatLay,
   saggingFit = false,
+  stageStill = false,
   legacyMode,
   lang,
   outfitSaveBar = null,
@@ -713,7 +715,12 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   const [embedVisible, setEmbedVisible] = useState(() =>
     typeof window !== 'undefined' ? window.__AINVTRY_EMBED_VISIBLE__ !== false : true
   );
-  const shouldMountRelightCanvas = relightMountReady && (embedVisible || !isIosSafariRuntime());
+  const shouldMountRelightCanvas = shouldMountCharacterRelightCanvas({
+    stageStill: Boolean(stageStill),
+    relightMountReady,
+    embedVisible,
+    isIosSafari: isIosSafariRuntime(),
+  });
   const isRelightCanvasActive = Boolean(
     hasAiImage && relightCanvasReady && shouldMountRelightCanvas
   );
@@ -745,11 +752,16 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   }, [hasAiImage, aiImageUrl]);
 
   useEffect(() => {
+    if (stageStill) {
+      setRelightMountReady(false);
+      setRelightCanvasReady(false);
+      return undefined;
+    }
     if (!hasAiImage || !aiPrimaryPainted || relightMountReady) return undefined;
     return scheduleIdleTask(() => {
       setRelightMountReady(true);
     }, 320);
-  }, [hasAiImage, aiPrimaryPainted, relightMountReady]);
+  }, [stageStill, hasAiImage, aiPrimaryPainted, relightMountReady]);
 
   const stageRef = useRef(null);
   const aiImgRef = useRef(null);
