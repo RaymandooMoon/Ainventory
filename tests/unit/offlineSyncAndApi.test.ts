@@ -18,6 +18,7 @@ import { normalizeBodyShapeKey } from '../../src/utils/bodyAnthropometrics.js';
 import { pushBackHandler } from '../../src/utils/nativeBridge.ts';
 import {
   AUTH_CONTEXT_CHANGED_MESSAGE,
+  SHARED_CLOSET_OFFLINE_EXPIRED_CODE,
   applyOptimisticLocalMutation,
   captureOfflineAuthContext,
   enqueueOfflineMutation,
@@ -26,6 +27,7 @@ import {
   getQueuedMutationCount,
   purgeAllLocalUserData,
   readCachedResponse,
+  setOfflineDefaultClosetKey,
   setOfflineUserScope,
   subscribeOfflineSync,
   writeCachedResponse,
@@ -1309,6 +1311,509 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
         Object.defineProperty(globalThis, 'navigator', origNavDesc);
       } else {
         delete (globalThis as { navigator?: Navigator }).navigator;
+      }
+    }
+  });
+
+  it('expires shared closet offline copies after 7 days while keeping own closets, renewals, queue, legacy rows, and clock rollbacks safe', async (t) => {
+    const HOUR = 60 * 60 * 1000;
+    const DAY = 24 * HOUR;
+    const MINUTE = 60 * 1000;
+    const EXPIRED_KO =
+      '공유 옷장은 7일 넘게 연결되지 않으면 오프라인에서 볼 수 없어요. 인터넷에 연결하면 바로 다시 보여요.';
+    const EXPIRED_EN =
+      "Shared closets can't be viewed offline after more than 7 days without connecting. Connect to the internet to see it again right away.";
+    const BASE_TIME = Date.parse('2026-12-01T00:00:00Z');
+
+    type FakeStore = {
+      keyPath: string;
+      autoIncrement: boolean;
+      nextId: number;
+      records: Map<unknown, Record<string, unknown>>;
+    };
+    const dbs = new Map<string, { version: number; stores: Map<string, FakeStore> }>();
+    const getDbState = (name: string) => {
+      let state = dbs.get(name);
+      if (!state) {
+        state = { version: 0, stores: new Map<string, FakeStore>() };
+        dbs.set(name, state);
+      }
+      return state;
+    };
+    const makeFakeDb = (state: { version: number; stores: Map<string, FakeStore> }) => ({
+      objectStoreNames: { contains: (name: string) => state.stores.has(name) },
+      createObjectStore: (name: string, opts?: { keyPath?: string; autoIncrement?: boolean }) => {
+        state.stores.set(name, {
+          keyPath: opts?.keyPath || 'key',
+          autoIncrement: Boolean(opts?.autoIncrement),
+          nextId: 1,
+          records: new Map<unknown, Record<string, unknown>>(),
+        });
+        return {
+          createIndex: () => ({}),
+          indexNames: { contains: () => false },
+        };
+      },
+      transaction: (_names: string | string[], _mode?: string) => {
+        let pendingOps = 0;
+        let completeScheduled = false;
+        const tx: {
+          objectStore: (name: string) => Record<string, unknown>;
+          oncomplete: (() => void) | null;
+          onerror: (() => void) | null;
+          onabort: (() => void) | null;
+        } = {
+          objectStore: (name: string) => {
+            const store = state.stores.get(name);
+            if (!store) throw new Error(`Missing object store: ${name}`);
+            const runReq = (fn: () => unknown) => {
+              pendingOps += 1;
+              const req: { result?: unknown; onsuccess: (() => void) | null; onerror: (() => void) | null } = {
+                onsuccess: null,
+                onerror: null,
+              };
+              queueMicrotask(() => {
+                req.result = fn();
+                req.onsuccess?.();
+                pendingOps -= 1;
+                if (pendingOps === 0 && !completeScheduled) {
+                  completeScheduled = true;
+                  queueMicrotask(() => {
+                    if (pendingOps === 0) tx.oncomplete?.();
+                  });
+                }
+              });
+              return req;
+            };
+            return {
+              get: (key: unknown) => runReq(() => {
+                const hit = store.records.get(key);
+                return hit ? { ...hit } : undefined;
+              }),
+              getAll: () => runReq(() => Array.from(store.records.values()).map((r) => ({ ...r }))),
+              put: (val: Record<string, unknown>) =>
+                runReq(() => {
+                  const key = val[store.keyPath];
+                  store.records.set(key, { ...val });
+                  return key;
+                }),
+              add: (val: Record<string, unknown>) =>
+                runReq(() => {
+                  let key = val[store.keyPath];
+                  if (store.autoIncrement && key === undefined) {
+                    key = store.nextId;
+                    store.nextId += 1;
+                    val = { ...val, [store.keyPath]: key };
+                  }
+                  store.records.set(key, { ...val });
+                  return key;
+                }),
+              delete: (key: unknown) =>
+                runReq(() => {
+                  store.records.delete(key);
+                  return undefined;
+                }),
+              clear: () =>
+                runReq(() => {
+                  store.records.clear();
+                  return undefined;
+                }),
+            };
+          },
+          oncomplete: null,
+          onerror: null,
+          onabort: null,
+        };
+        return tx;
+      },
+      close: () => {},
+    });
+    const fakeIndexedDb = {
+      open: (name: string, version = 1) => {
+        const req: {
+          result?: ReturnType<typeof makeFakeDb>;
+          onupgradeneeded: (() => void) | null;
+          onsuccess: (() => void) | null;
+          onerror: (() => void) | null;
+          onblocked: (() => void) | null;
+        } = {
+          onupgradeneeded: null,
+          onsuccess: null,
+          onerror: null,
+          onblocked: null,
+        };
+        queueMicrotask(() => {
+          const state = getDbState(name);
+          req.result = makeFakeDb(state);
+          if (version > state.version) {
+            state.version = version;
+            req.onupgradeneeded?.();
+          }
+          req.onsuccess?.();
+        });
+        return req;
+      },
+      deleteDatabase: (name: string) => {
+        dbs.delete(name);
+        const req: { onsuccess: (() => void) | null; onerror: (() => void) | null; onblocked: (() => void) | null } = {
+          onsuccess: null,
+          onerror: null,
+          onblocked: null,
+        };
+        queueMicrotask(() => req.onsuccess?.());
+        return req;
+      },
+    };
+    const createMemoryStorage = (): Storage => {
+      const map = new Map<string, string>();
+      return {
+        get length() {
+          return map.size;
+        },
+        clear: () => map.clear(),
+        getItem: (k: string) => (map.has(k) ? (map.get(k) as string) : null),
+        key: (i: number) => Array.from(map.keys())[i] ?? null,
+        removeItem: (k: string) => void map.delete(k),
+        setItem: (k: string, v: string) => void map.set(k, String(v)),
+      };
+    };
+
+    const prevIndexedDb = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+    const prevLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const prevMemberId = getCurrentDeviceMemberId();
+    const prevScope = getOfflineUserScope();
+    const storage = createMemoryStorage();
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: fakeIndexedDb as unknown as IDBFactory,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: storage,
+      configurable: true,
+      writable: true,
+    });
+    const setOnline = (online: boolean) => {
+      Object.defineProperty(globalThis, 'navigator', {
+        value: { onLine: online },
+        configurable: true,
+        writable: true,
+      });
+    };
+    t.mock.timers.enable({ apis: ['Date'], now: BASE_TIME });
+
+    try {
+      setSampleDemoMode(false);
+      setCurrentDeviceMemberId('7');
+      setOfflineUserScope('scope_oc1');
+      setOfflineDefaultClosetKey('personal_7');
+      setOnline(true);
+
+      const overviewWithBoth = {
+        realClosets: [
+          {
+            id: 1,
+            closetKey: 'personal_7',
+            closetType: 'personal',
+            isDefaultPersonal: true,
+            memberCount: 1,
+            members: [{ userId: 7, isMe: true }],
+          },
+          {
+            id: 2,
+            closetKey: 'shared_1',
+            closetType: 'shared',
+            isDefaultPersonal: false,
+            memberCount: 2,
+            members: [
+              { userId: 7, isMe: true },
+              { userId: 8, isMe: false },
+            ],
+          },
+        ],
+      };
+
+      globalThis.fetch = (async (url: string | URL | Request) => {
+        const u = String(url);
+        if (u.endsWith('/closets')) return Response.json(overviewWithBoth);
+        if (u.includes('/garments?closet=shared_1')) {
+          return Response.json({ garments: [{ id: 101, name: 'Shared Coat' }] });
+        }
+        if (u.includes('/outfits?closet=shared_1')) {
+          return Response.json({ outfits: [{ id: 201, title: 'Shared Look' }] });
+        }
+        if (u.includes('/garments?closet=personal_7')) {
+          return Response.json({ garments: [{ id: 301, name: 'Own Coat' }] });
+        }
+        return Response.json({});
+      }) as typeof fetch;
+
+      await apiFetch('/closets');
+      await apiFetch('/garments?closet=shared_1');
+      await apiFetch('/outfits?closet=shared_1');
+      await apiFetch('/garments?closet=personal_7');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+
+      // Offline edit and queued mutation must NOT extend the 7-day limit and queue must survive purge.
+      setOnline(false);
+      t.mock.timers.setTime(BASE_TIME + 5 * DAY);
+      await applyOptimisticLocalMutation('/garments/101', 'PATCH', { memo: 'Offline note' }, true);
+      assert.equal(await getQueuedMutationCount(), 1);
+
+      // 6 days 23 hours: shared closet is still shown.
+      t.mock.timers.setTime(BASE_TIME + 6 * DAY + 23 * HOUR);
+      const almostExpired = await apiFetch<{ garments?: Array<{ id: number; memo?: string }>; _fromOfflineCache?: boolean }>(
+        '/garments?closet=shared_1'
+      );
+      assert.equal(almostExpired._fromOfflineCache, true);
+      assert.equal(almostExpired.garments?.[0]?.id, 101);
+      assert.equal(almostExpired.garments?.[0]?.memo, 'Offline note');
+
+      // 7 days 1 minute: shared closet is hidden (Ko message), purged from IDB, queue survives.
+      t.mock.timers.setTime(BASE_TIME + 7 * DAY + MINUTE);
+      await assert.rejects(
+        () => apiFetch('/garments?closet=shared_1'),
+        (err: unknown) =>
+          err instanceof ApiError &&
+          err.data?.code === SHARED_CLOSET_OFFLINE_EXPIRED_CODE &&
+          err.message === EXPIRED_KO
+      );
+      const kvAfterExpiry = dbs.get('ainventory_offline_v1')?.stores.get('kv_cache')?.records;
+      assert.ok(kvAfterExpiry);
+      assert.equal(kvAfterExpiry.has('/garments?closet=shared_1'), false);
+      assert.equal(kvAfterExpiry.has('/outfits?closet=shared_1'), false);
+      assert.equal(await getQueuedMutationCount(), 1);
+
+      // Repeat offline read keeps returning the English message when language is 'en'.
+      storage.setItem('ainventory_lang', 'en');
+      await assert.rejects(
+        () => apiFetch('/garments?closet=shared_1'),
+        (err: unknown) =>
+          err instanceof ApiError &&
+          err.data?.code === SHARED_CLOSET_OFFLINE_EXPIRED_CODE &&
+          err.message === EXPIRED_EN
+      );
+      storage.removeItem('ainventory_lang');
+
+      // Reconnecting works right away (expiry never marks the closet as denied).
+      setOnline(true);
+      await apiFetch('/garments?closet=shared_1');
+      await apiFetch('/outfits?closet=shared_1');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+
+      // Overview response that still lists shared_1 renews all copies of shared_1.
+      const RENEW_TIME = BASE_TIME + 12 * DAY;
+      t.mock.timers.setTime(RENEW_TIME);
+      await apiFetch('/closets');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+
+      // Error or timeout on overview does NOT renew.
+      t.mock.timers.setTime(RENEW_TIME + 6 * DAY);
+      globalThis.fetch = (async () =>
+        Response.json({ error: 'Boom' }, { status: 500 })) as typeof fetch;
+      await assert.rejects(() => apiFetch('/closets'));
+
+      // 6d 23h after renewal (11d 23h after garment fetch): still shown.
+      setOnline(false);
+      t.mock.timers.setTime(RENEW_TIME + 6 * DAY + 23 * HOUR);
+      const renewedOutfits = await apiFetch<{ outfits?: Array<{ id: number }>; _fromOfflineCache?: boolean }>(
+        '/outfits?closet=shared_1'
+      );
+      assert.equal(renewedOutfits._fromOfflineCache, true);
+      assert.equal(renewedOutfits.outfits?.[0]?.id, 201);
+
+      // 7d 1m after renewal: expired again.
+      t.mock.timers.setTime(RENEW_TIME + 7 * DAY + MINUTE);
+      assert.equal(await readCachedResponse('/outfits?closet=shared_1'), null);
+
+      // Own closet stays visible after 100 days offline.
+      t.mock.timers.setTime(BASE_TIME + 100 * DAY);
+      const own = await apiFetch<{ garments?: Array<{ id: number }>; _fromOfflineCache?: boolean }>(
+        '/garments?closet=personal_7'
+      );
+      assert.equal(own._fromOfflineCache, true);
+      assert.equal(own.garments?.[0]?.id, 301);
+
+      // Old row without updatedAt: unknown closet treated as shared, stamped once on first read.
+      const legacyStart = BASE_TIME + 110 * DAY;
+      t.mock.timers.setTime(legacyStart);
+      const kvStore = dbs.get('ainventory_offline_v1')?.stores.get('kv_cache')?.records;
+      assert.ok(kvStore);
+      kvStore.set('/garments?closet=unknown_legacy', {
+        key: '/garments?closet=unknown_legacy',
+        data: { garments: [{ id: 401, name: 'Legacy Shared Item' }] },
+        userScope: 'scope_oc1',
+      });
+      const legacyFirst = await readCachedResponse<{ garments?: Array<{ id: number }> }>(
+        '/garments?closet=unknown_legacy'
+      );
+      assert.equal(legacyFirst?.garments?.[0]?.id, 401);
+      assert.equal(kvStore.get('/garments?closet=unknown_legacy')?.updatedAt, legacyStart);
+
+      t.mock.timers.setTime(legacyStart + 6 * DAY + 23 * HOUR);
+      assert.equal(
+        (await readCachedResponse<{ garments?: Array<{ id: number }> }>('/garments?closet=unknown_legacy'))
+          ?.garments?.[0]?.id,
+        401
+      );
+      t.mock.timers.setTime(legacyStart + 7 * DAY + MINUTE);
+      assert.equal(await readCachedResponse('/garments?closet=unknown_legacy'), null);
+      assert.equal(kvStore.has('/garments?closet=unknown_legacy'), false);
+
+      // Phone clock set back: future timestamp counts as now and is clamped so rollback cannot extend 7 days.
+      const futureWriteTime = BASE_TIME + 130 * DAY;
+      t.mock.timers.setTime(futureWriteTime);
+      kvStore.set('/garments?closet=clock_test', {
+        key: '/garments?closet=clock_test',
+        data: { garments: [{ id: 501, name: 'Clock Test Item' }] },
+        userScope: 'scope_oc1',
+        updatedAt: futureWriteTime + 10 * DAY,
+      });
+      assert.equal(
+        (await readCachedResponse<{ garments?: Array<{ id: number }> }>('/garments?closet=clock_test'))
+          ?.garments?.[0]?.id,
+        501
+      );
+      assert.equal(kvStore.get('/garments?closet=clock_test')?.updatedAt, futureWriteTime);
+      t.mock.timers.setTime(futureWriteTime + 7 * DAY + MINUTE);
+      assert.equal(await readCachedResponse('/garments?closet=clock_test'), null);
+      assert.equal(kvStore.has('/garments?closet=clock_test'), false);
+
+      // OC2: Mixed copy with one own and one expired shared garment returns only the own one.
+      const mixedTime = BASE_TIME + 140 * DAY;
+      t.mock.timers.setTime(mixedTime);
+      kvStore.set('/closets', {
+        key: '/closets',
+        data: overviewWithBoth,
+        userScope: 'scope_oc1',
+        updatedAt: mixedTime,
+      });
+      kvStore.set('/garments?closet=all', {
+        key: '/garments?closet=all',
+        data: {
+          garments: [
+            { id: 601, closet_owner: 'personal_7', name: 'Own Mixed Coat' },
+            { id: 602, closet_owner: 'shared_1', name: 'Expired Shared Coat' },
+          ],
+        },
+        userScope: 'scope_oc1',
+        updatedAt: mixedTime,
+      });
+      setOnline(false);
+      t.mock.timers.setTime(mixedTime + 8 * DAY);
+      const mixedOffline = await apiFetch<{ garments?: Array<{ id: number }>; _fromOfflineCache?: boolean }>(
+        '/garments?closet=all'
+      );
+      assert.equal(mixedOffline._fromOfflineCache, true);
+      assert.deepEqual(
+        mixedOffline.garments?.map((g) => g.id),
+        [601]
+      );
+      // Overview copy also omits the expired shared closet without deleting the stored overview.
+      const overviewOffline = await apiFetch<{ realClosets?: Array<{ closetKey: string }> }>('/closets');
+      assert.deepEqual(
+        overviewOffline.realClosets?.map((c) => c.closetKey),
+        ['personal_7']
+      );
+      assert.equal(
+        ((kvStore.get('/closets')?.data as { realClosets?: unknown[] })?.realClosets || []).length,
+        2
+      );
+
+      // OC2: Single expired garment copy is refused with the same code and message.
+      kvStore.set('/garments/602', {
+        key: '/garments/602',
+        data: { garment: { id: 602, closet_owner: 'shared_1', name: 'Expired Shared Coat' } },
+        userScope: 'scope_oc1',
+        updatedAt: mixedTime,
+      });
+      await assert.rejects(
+        () => apiFetch('/garments/602'),
+        (err: unknown) =>
+          err instanceof ApiError &&
+          err.data?.code === SHARED_CLOSET_OFFLINE_EXPIRED_CODE &&
+          err.message === EXPIRED_KO
+      );
+      assert.equal(kvStore.has('/garments/602'), false);
+
+      // OC2: Copy whose rows carry no closet key is hidden after 7 days while a shared closet exists.
+      kvStore.set('/search?q=coat', {
+        key: '/search?q=coat',
+        data: { results: [{ id: 701, name: 'Unscoped Search Item' }] },
+        userScope: 'scope_oc1',
+        updatedAt: mixedTime,
+      });
+      assert.equal(await readCachedResponse('/search?q=coat'), null);
+      assert.equal(kvStore.has('/search?q=coat'), false);
+
+      // OC2: When the last overview has no shared closet, nothing is left out even after 100 days.
+      const ownOnlyOverview = {
+        realClosets: [
+          {
+            id: 1,
+            closetKey: 'personal_7',
+            closetType: 'personal',
+            isDefaultPersonal: true,
+            memberCount: 1,
+            members: [{ userId: 7, isMe: true }],
+          },
+        ],
+      };
+      kvStore.set('/closets', {
+        key: '/closets',
+        data: ownOnlyOverview,
+        userScope: 'scope_oc1',
+        updatedAt: mixedTime,
+      });
+      kvStore.set('/garments?closet=all', {
+        key: '/garments?closet=all',
+        data: {
+          garments: [
+            { id: 801, closet_owner: 'personal_7', name: 'Own Item' },
+            { id: 802, name: 'No Closet Key Item' },
+          ],
+        },
+        userScope: 'scope_oc1',
+        updatedAt: mixedTime,
+      });
+      kvStore.set('/search?q=knit', {
+        key: '/search?q=knit',
+        data: { results: [{ id: 803, name: 'Unscoped Own Search' }] },
+        userScope: 'scope_oc1',
+        updatedAt: mixedTime,
+      });
+      t.mock.timers.setTime(mixedTime + 100 * DAY);
+      const ownOnlyMixed = await readCachedResponse<{ garments?: Array<{ id: number }> }>('/garments?closet=all');
+      assert.deepEqual(
+        ownOnlyMixed?.garments?.map((g) => g.id),
+        [801, 802]
+      );
+      const ownOnlySearch = await readCachedResponse<{ results?: Array<{ id: number }> }>('/search?q=knit');
+      assert.deepEqual(
+        ownOnlySearch?.results?.map((r) => r.id),
+        [803]
+      );
+    } finally {
+      t.mock.timers.reset();
+      await purgeAllLocalUserData();
+      setSampleDemoMode(false);
+      setCurrentDeviceMemberId(prevMemberId);
+      setOfflineUserScope(prevScope === 'default' ? null : prevScope);
+      if (prevIndexedDb) {
+        Object.defineProperty(globalThis, 'indexedDB', prevIndexedDb);
+      } else {
+        delete (globalThis as unknown as Record<string, unknown>).indexedDB;
+      }
+      if (prevLocalStorage) {
+        Object.defineProperty(globalThis, 'localStorage', prevLocalStorage);
+      } else {
+        delete (globalThis as unknown as Record<string, unknown>).localStorage;
+      }
+      if (prevNav) {
+        Object.defineProperty(globalThis, 'navigator', prevNav);
+      } else {
+        delete (globalThis as unknown as Record<string, unknown>).navigator;
       }
     }
   });

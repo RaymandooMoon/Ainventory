@@ -8,6 +8,10 @@ import {
   isStaticStandaloneWithoutApi,
 } from '../utils/api.ts';
 import { detectAppBasePath } from '../utils/appRouter.ts';
+import {
+  captureOfflineAuthContext,
+  recordClosetsOverviewFromServer,
+} from '../utils/offlineSync.ts';
 
 export type ClosetInviteMode = 'invite' | 'merge';
 export type ClosetInviteChannel = 'email' | 'message' | 'link';
@@ -187,10 +191,19 @@ export async function fetchClosetsOverview(): Promise<ClosetsOverview> {
 }
 
 export async function createSharedClosetApi(name: string): Promise<ClosetsOverview & { closet: { closetKey: string; name: string } }> {
-  return apiFetch('/closets', {
-    method: 'POST',
-    body: JSON.stringify({ name }),
-  });
+  const authContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
+  const res = await apiFetch<ClosetsOverview & { closet: { closetKey: string; name: string } }>(
+    '/closets',
+    {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }
+  );
+  await recordClosetsOverviewFromServer(res, {
+    authContext,
+    allowSameMemberRefresh: true,
+  }).catch(() => {});
+  return res;
 }
 
 export const CLOSET_OFFLINE_CODE = 'CLOSET_OFFLINE';
@@ -345,17 +358,24 @@ export function assertLiveClosetsOverview<T extends ClosetsOverview>(
 }
 
 export async function renameClosetApi(closetKey: string, name: string): Promise<ClosetsOverview> {
+  const authContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
   const res = await fetchClosetOnlineOnly<unknown>(`/closets/${encodeURIComponent(closetKey)}`, {
     method: 'PATCH',
     body: JSON.stringify({ name }),
   });
-  return assertLiveClosetsOverview<ClosetsOverview>(res);
+  const overview = assertLiveClosetsOverview<ClosetsOverview>(res);
+  await recordClosetsOverviewFromServer(overview, {
+    authContext,
+    allowSameMemberRefresh: true,
+  }).catch(() => {});
+  return overview;
 }
 
 export async function leaveSharedClosetApi(
   closetKey: string,
   reclaimOwnedItems = true
 ): Promise<ClosetsOverview & { reclaimedCount: number }> {
+  const authContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
   const res = await fetchClosetOnlineOnly<unknown>(
     `/closets/${encodeURIComponent(closetKey)}/leave`,
     {
@@ -363,22 +383,33 @@ export async function leaveSharedClosetApi(
       body: JSON.stringify({ reclaimOwnedItems }),
     }
   );
-  return assertLiveClosetsOverview<ClosetsOverview & { reclaimedCount: number }>(res, {
+  const overview = assertLiveClosetsOverview<ClosetsOverview & { reclaimedCount: number }>(res, {
     requireReclaimedCount: true,
   });
+  await recordClosetsOverviewFromServer(overview, {
+    authContext,
+    allowSameMemberRefresh: true,
+  }).catch(() => {});
+  return overview;
 }
 
 export async function removeClosetMemberApi(
   closetKey: string,
   userId: number
 ): Promise<ClosetsOverview & { reclaimedCount: number }> {
+  const authContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
   const res = await fetchClosetOnlineOnly<unknown>(
     `/closets/${encodeURIComponent(closetKey)}/members/${encodeURIComponent(String(userId))}`,
     { method: 'DELETE' }
   );
-  return assertLiveClosetsOverview<ClosetsOverview & { reclaimedCount: number }>(res, {
+  const overview = assertLiveClosetsOverview<ClosetsOverview & { reclaimedCount: number }>(res, {
     requireReclaimedCount: true,
   });
+  await recordClosetsOverviewFromServer(overview, {
+    authContext,
+    allowSameMemberRefresh: true,
+  }).catch(() => {});
+  return overview;
 }
 
 export async function createClosetInvitationApi(params: {
@@ -389,6 +420,7 @@ export async function createClosetInvitationApi(params: {
   sharedClosetName?: string;
   lang?: string;
 }): Promise<CreateInvitationResponse> {
+  const authContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
   const basePath = detectAppBasePath();
   const res = await fetchClosetOnlineOnly<unknown>('/closets/invitations', {
     method: 'POST',
@@ -397,7 +429,12 @@ export async function createClosetInvitationApi(params: {
       basePath: basePath === '/app' ? '/app' : '',
     }),
   });
-  return assertLiveCreatedInvitation(res);
+  const created = assertLiveCreatedInvitation(res);
+  await recordClosetsOverviewFromServer(created, {
+    authContext,
+    allowSameMemberRefresh: true,
+  }).catch(() => {});
+  return created;
 }
 
 export const INVITE_PREVIEW_OFFLINE_CODE = 'INVITE_PREVIEW_OFFLINE';
@@ -459,19 +496,31 @@ export async function acceptClosetInvitationApi(token: string): Promise<AcceptIn
       '연결된 뒤에 초대를 수락할 수 있어요.'
     );
   }
+  const authContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
   const res = await apiFetch<unknown>(`/closets/invitations/${encodeURIComponent(token)}/accept`, {
     method: 'POST',
     body: JSON.stringify({}),
   });
-  return assertLiveInvitationAccept(res);
+  const accepted = assertLiveInvitationAccept(res);
+  await recordClosetsOverviewFromServer(accepted, {
+    authContext,
+    allowSameMemberRefresh: true,
+  }).catch(() => {});
+  return accepted;
 }
 
 export async function revokeClosetInvitationApi(invitationId: number): Promise<ClosetsOverview> {
+  const authContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
   const res = await fetchClosetOnlineOnly<unknown>(
     `/closets/invitations/${encodeURIComponent(String(invitationId))}`,
     { method: 'DELETE' }
   );
-  return assertLiveClosetsOverview<ClosetsOverview>(res);
+  const overview = assertLiveClosetsOverview<ClosetsOverview>(res);
+  await recordClosetsOverviewFromServer(overview, {
+    authContext,
+    allowSameMemberRefresh: true,
+  }).catch(() => {});
+  return overview;
 }
 
 export async function promoteWishlistGarmentApi(
