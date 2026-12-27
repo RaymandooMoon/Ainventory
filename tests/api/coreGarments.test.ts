@@ -405,6 +405,66 @@ describe('core garment registration flows', () => {
     }
   });
 
+  function syntheticLabel(width: number, height: number) {
+    const pixels = Buffer.alloc(width * height * 3);
+    let seed = 1;
+    for (let i = 0; i < pixels.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      pixels[i] = seed >>> 24;
+    }
+    return sharp(pixels, { raw: { width, height, channels: 3 } }).withMetadata({ orientation: 6 });
+  }
+
+  for (const format of ['jpeg', 'webp'] as const) {
+    it(`fits a compressed ${format} care label within the inline budget`, async () => {
+      const input = await syntheticLabel(480, 360).toFormat(format, { quality: format === 'jpeg' ? 54 : 45 }).toBuffer();
+      const prefix = `data:image/${format};base64,`;
+      const url = prefix + input.toString('base64');
+      assert.ok(url.length <= 120000);
+      const first = await sharp(input).autoOrient().toFormat(format, { quality: 90 }).toBuffer();
+      assert.ok(prefix.length + first.toString('base64').length > 120000);
+      const result = await ctx.request('POST', '/api/garments', {
+        token: alice.token, body: baseGarment(alice.defaultCloset, {
+          garment_details: { care_profile: { careLabelImageUrl: url } },
+        }),
+      });
+      assert.equal(result.status, 201);
+      const saved = result.body.garment.garment_details.care_profile.careLabelImageUrl;
+      assert.ok(saved.startsWith(prefix) && saved.length <= 120000);
+      assert.ok(!JSON.stringify(result.body).includes(url));
+      const info = await sharp(Buffer.from(saved.slice(prefix.length), 'base64')).metadata();
+      assert.equal(info.format, format);
+      assert.ok(info.height > info.width && !info.exif && !info.orientation && !info.icc);
+    });
+  }
+
+  it('preserves an echoed official care profile while editing notes', async () => {
+    const input = await syntheticLabel(100, 80).jpeg().toBuffer();
+    const created = await ctx.request('POST', '/api/garments', {
+      token: alice.token, body: baseGarment(alice.defaultCloset, {
+        garment_details: { care_profile: { careLabelImageUrl: 'data:image/jpeg;base64,' + input.toString('base64') } },
+      }),
+    });
+    assert.equal(created.status, 201);
+    const { id, garment_details } = created.body.garment;
+    for (const field of ['care_profile', 'garment_details']) {
+      await ctx.db.prepare('UPDATE garments SET official_locked = 1, locked_fields_json = ? WHERE id = ?')
+        .run(JSON.stringify([field]), id);
+      const result = await ctx.request('PATCH', `/api/garments/${id}`, {
+        token: alice.token, body: { notes: field, garment_details },
+      });
+      assert.equal(result.status, 200);
+      assert.equal(result.body.garment.notes, field);
+      const row = await ctx.db.prepare('SELECT garment_details_json FROM garments WHERE id = ?').get(id);
+      assert.ok(JSON.parse(String(row?.garment_details_json)).care_profile.careLabelImageUrl ===
+        garment_details.care_profile.careLabelImageUrl);
+      const changed = await ctx.request('PATCH', `/api/garments/${id}`, {
+        token: alice.token, body: { garment_details: { care_profile: { careLabelImageUrl: null } } },
+      });
+      assert.equal(changed.status, 403);
+    }
+  });
+
   it('rejects unreadable and oversized photos before writing uploads', async (t) => {
     const writes = t.mock.method(ctx.storage, 'putUpload');
     const wide = await sharp({ create: { width: 16385, height: 1, channels: 3, background: 'red' } }).png().toBuffer();

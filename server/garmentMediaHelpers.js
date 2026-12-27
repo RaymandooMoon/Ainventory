@@ -188,7 +188,7 @@ const MAX_IMAGE_PIXELS = 50_000_000;
 const MAX_IMAGE_SIDE = 16_384;
 const MAX_LABEL_CHARS = 120000;
 
-async function encodeUpload(url) {
+async function encodeUpload(url, inlineLabel = false) {
   const input = validateAndDecodeDataUrl(url);
   if (!input.ok) return input;
   const tooLarge = { ok: false, status: 413, error: '이미지 크기가 허용 범위를 초과했습니다.' };
@@ -200,13 +200,25 @@ async function encodeUpload(url) {
     if (width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE) return tooLarge;
 
     // Sharp strips metadata by default. Apply orientation before discarding EXIF.
-    image.autoOrient();
-    if (format === 'jpeg') image.jpeg({ quality: 90 });
-    else if (format === 'webp') image.webp({ quality: 90 });
-    else image.png();
-    const buffer = await image.toBuffer();
-    if (buffer.length > MAX_UPLOAD_BYTES) return tooLarge;
-    return { ok: true, buffer, ext: input.ext };
+    const prefix = `data:image/${format};base64,`;
+    const attempts = [{ quality: 90, side: 0 }];
+    if (inlineLabel) {
+      if (format !== 'png') attempts.push({ quality: 78, side: 960 }, { quality: 62, side: 640 });
+      attempts.push({ quality: 60, side: 360 }, { quality: 75, side: 144 });
+    }
+    for (const { quality, side } of attempts) {
+      // Start from the validated source each time to avoid cumulative compression.
+      const output = image.clone().autoOrient();
+      if (side) output.resize(side, side, { fit: 'inside', withoutEnlargement: true });
+      if (format === 'jpeg') output.jpeg({ quality });
+      else if (format === 'webp') output.webp({ quality });
+      else output.png();
+      const buffer = await output.toBuffer();
+      if (inlineLabel && prefix.length + 4 * Math.ceil(buffer.length / 3) > MAX_LABEL_CHARS) continue;
+      if (buffer.length > MAX_UPLOAD_BYTES) return tooLarge;
+      return { ok: true, buffer, ext: input.ext };
+    }
+    return tooLarge;
   } catch (err) {
     return /pixel limit/i.test(err.message) ? tooLarge : invalid;
   }
@@ -220,7 +232,7 @@ export async function prepareGarmentDetails(raw) {
   if (typeof url !== 'string' || !/^data:/i.test(url.trimStart())) return { ok: true, details };
   const tooLarge = { ok: false, status: 413, error: '세탁 라벨 이미지가 너무 큽니다.' };
   if (url.length > MAX_LABEL_CHARS) return tooLarge;
-  const encoded = await encodeUpload(url.trim());
+  const encoded = await encodeUpload(url.trim(), true);
   if (!encoded.ok) return encoded;
   const type = encoded.ext === 'jpg' ? 'jpeg' : encoded.ext;
   const careLabelImageUrl = `data:image/${type};base64,${encoded.buffer.toString('base64')}`;

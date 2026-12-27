@@ -105,6 +105,8 @@ function mergedDetails(row, input, sanitize) {
     changes.care_profile = changedOrSent(before.care_profile, clean.care_profile, patch.care_profile);
     if (clean.care_profile.rawLabelText) changes.care_profile.rawLabelText = clean.care_profile.rawLabelText;
   }
+  // A lock may have been added since the initial read.
+  if (isGarmentFieldLocked(row, 'care_profile')) delete changes.care_profile;
   return mergeGarmentDetails(current, changes);
 }
 
@@ -196,7 +198,12 @@ export function registerGarmentItemRoutes(router, deps) {
       validatedStatus = normalizedStatus;
     }
 
-    const prepared = await prepareGarmentDetails(body.garment_details);
+    // The lock check already verified any echoed values. Skip processing their photos.
+    const detailsPatch = { ...safeParseJsonObject(body.garment_details) };
+    if (isGarmentFieldLocked(existing, 'care_profile') || isGarmentFieldLocked(existing, 'garment_details')) {
+      delete detailsPatch.care_profile;
+    }
+    const prepared = await prepareGarmentDetails(detailsPatch);
     if (!prepared.ok) return res.status(prepared.status).json({ error: prepared.error });
 
     let uploadedImageUrl = null;
@@ -355,7 +362,7 @@ export function registerGarmentItemRoutes(router, deps) {
               ? String(body.fit_note).trim().slice(0, 300)
               : fresh.fit_note || '';
           const nextDetailsJson =
-            body.garment_details !== undefined
+            body.garment_details !== undefined && !isGarmentFieldLocked(fresh, 'garment_details')
               ? JSON.stringify(mergedDetails(fresh, prepared.details, sanitizeGarmentDetailsInput))
               : fresh.garment_details_json || '{}';
           const nextOfficialUrl =
