@@ -4,7 +4,7 @@
  * ---------------------------------------------------------------------------
  * Daily 07:30 KST Weather Outfit & Weekly Sleeper Garment Web Push Dispatcher.
  *
- * - Queries opted-in subscriptions via `/api/admin/notifications/candidates`
+ * - Queries opted-in subscriptions via `/api/admin/notifications/audience-candidates`
  *   using `CBT_BATCH_API_TOKEN`.
  * - Fetches live Seoul morning temperature & condition from Open-Meteo for
  *   personalized `daily_weather` copy (graceful fallback when offline).
@@ -49,10 +49,50 @@ export async function fetchMorningWeatherSummary(fetchImpl = fetch) {
   }
 }
 
+const ALLOWED_SKIP_REASONS = new Set([
+  'missing_api_base_or_batch_token',
+  'broadcast_disabled',
+  'test_recipient_missing',
+  'audience_not_confirmed',
+  'test_recipient_not_found',
+  'owner_audience_has_more_than_one_member',
+]);
+
+function normalizeAudience(value) {
+  return value === 'all' ? 'all' : 'owner';
+}
+
+function toSafeCount(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+}
+
+export function toPublicSummary(result = {}) {
+  const skipReason =
+    typeof result?.skipReason === 'string' && ALLOWED_SKIP_REASONS.has(result.skipReason)
+      ? result.skipReason
+      : null;
+  return {
+    ok: Boolean(result?.ok),
+    skipped: Boolean(result?.skipped),
+    skipReason,
+    kind: result?.kind === 'sleeper_weekly' ? 'sleeper_weekly' : 'daily_weather',
+    dryRun: Boolean(result?.dryRun),
+    audience: normalizeAudience(result?.audience),
+    vapidConfigured: Boolean(result?.vapidConfigured),
+    candidates: toSafeCount(result?.candidates),
+    receivers: toSafeCount(result?.receivers),
+    dispatched: toSafeCount(result?.dispatched),
+    failed: toSafeCount(result?.failed),
+    pruned: toSafeCount(result?.pruned),
+  };
+}
+
 export function parseReminderArgs(argv = []) {
   const args = {
     dryRun: false,
     kind: 'daily_weather',
+    audience: 'owner',
   };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
@@ -60,6 +100,15 @@ export function parseReminderArgs(argv = []) {
     else if (a === '--kind' && argv[i + 1]) {
       args.kind = argv[i + 1] === 'sleeper_weekly' ? 'sleeper_weekly' : 'daily_weather';
       i += 1;
+    } else if (a === '--audience') {
+      if (argv[i + 1] && !String(argv[i + 1]).startsWith('--')) {
+        args.audience = normalizeAudience(argv[i + 1]);
+        i += 1;
+      } else {
+        args.audience = 'owner';
+      }
+    } else if (typeof a === 'string' && a.startsWith('--audience=')) {
+      args.audience = normalizeAudience(a.slice('--audience='.length));
     }
   }
   return args;
@@ -69,6 +118,7 @@ export async function runDailyReminderBatch(options = {}) {
   const env = process.env;
   const dryRun = Boolean(options.dryRun);
   const kind = options.kind === 'sleeper_weekly' ? 'sleeper_weekly' : 'daily_weather';
+  const audience = normalizeAudience(options.audience);
   const apiBaseUrl = String(options.apiBaseUrl ?? env.CBT_API_BASE_URL ?? '')
     .trim()
     .replace(/\/+$/, '');
@@ -79,6 +129,11 @@ export async function runDailyReminderBatch(options = {}) {
     String(options.vapidSubject ?? env.VAPID_SUBJECT ?? 'mailto:raymond@ainvtry.com').trim() ||
     'mailto:raymond@ainvtry.com';
   const vapidConfigured = Boolean(vapidPublicKey && vapidPrivateKey);
+  const testRecipientEmail = String(
+    options.testRecipientEmail ?? env.PUSH_TEST_RECIPIENT_EMAIL ?? ''
+  )
+    .trim()
+    .toLowerCase();
   const fetchImpl = options.fetchImpl || fetch;
 
   if (!apiBaseUrl || !batchToken) {
@@ -87,28 +142,136 @@ export async function runDailyReminderBatch(options = {}) {
       skipped: true,
       skipReason: 'missing_api_base_or_batch_token',
       kind,
+      dryRun,
+      audience,
+      vapidConfigured,
       candidates: 0,
+      receivers: 0,
       dispatched: 0,
       failed: 0,
       pruned: 0,
-      dryRun,
     };
   }
 
+  if (audience === 'all' && env.PUSH_SCHEDULE_ENABLED !== 'true') {
+    return {
+      ok: false,
+      skipped: true,
+      skipReason: 'broadcast_disabled',
+      kind,
+      dryRun,
+      audience,
+      vapidConfigured,
+      candidates: 0,
+      receivers: 0,
+      dispatched: 0,
+      failed: 0,
+      pruned: 0,
+    };
+  }
+
+  if (audience === 'owner' && (!testRecipientEmail || !testRecipientEmail.includes('@'))) {
+    return {
+      ok: false,
+      skipped: true,
+      skipReason: 'test_recipient_missing',
+      kind,
+      dryRun,
+      audience,
+      vapidConfigured,
+      candidates: 0,
+      receivers: 0,
+      dispatched: 0,
+      failed: 0,
+      pruned: 0,
+    };
+  }
+
+  const requestHeaders = {
+    Authorization: `Bearer ${batchToken}`,
+    ...(audience === 'owner'
+      ? { 'X-Push-Test-Recipient': testRecipientEmail }
+      : { 'X-Push-Broadcast': 'enabled' }),
+  };
+
   const res = await fetchImpl(
-    `${apiBaseUrl}/api/admin/notifications/candidates?kind=${encodeURIComponent(kind)}`,
+    `${apiBaseUrl}/api/admin/notifications/audience-candidates?kind=${encodeURIComponent(kind)}&audience=${encodeURIComponent(audience)}`,
     {
-      headers: { Authorization: `Bearer ${batchToken}` },
+      headers: requestHeaders,
       signal: AbortSignal.timeout(12_000),
     }
   );
 
   if (!res.ok) {
-    throw new Error(`Failed to fetch notification candidates (HTTP ${res.status})`);
+    const httpStatus = Number(res.status) || 0;
+    const err = new Error(`Failed to fetch notification candidates (HTTP ${httpStatus})`);
+    err.httpStatus = httpStatus;
+    throw err;
   }
 
   const body = await res.json();
+  // Fail closed when talking to an older server or mismatched audience response.
+  if (body?.audience !== audience) {
+    return {
+      ok: false,
+      skipped: true,
+      skipReason: 'audience_not_confirmed',
+      kind,
+      dryRun,
+      audience,
+      vapidConfigured,
+      candidates: 0,
+      receivers: 0,
+      dispatched: 0,
+      failed: 0,
+      pruned: 0,
+    };
+  }
+
+  if (audience === 'owner' && body?.recipientMatched !== true) {
+    return {
+      ok: false,
+      skipped: true,
+      skipReason: 'test_recipient_not_found',
+      kind,
+      dryRun,
+      audience,
+      vapidConfigured,
+      candidates: 0,
+      receivers: 0,
+      dispatched: 0,
+      failed: 0,
+      pruned: 0,
+    };
+  }
+
   const candidates = Array.isArray(body?.candidates) ? body.candidates : [];
+  const receiverKeys = new Set(
+    candidates.map((c, idx) =>
+      c?.userId === undefined || c?.userId === null || c?.userId === ''
+        ? `__unknown_${idx}`
+        : String(c.userId)
+    )
+  );
+  const receivers = receiverKeys.size;
+
+  // Fail closed in owner mode if the server ever returns more than one member.
+  if (audience === 'owner' && receivers > 1) {
+    return {
+      ok: false,
+      skipped: true,
+      skipReason: 'owner_audience_has_more_than_one_member',
+      kind,
+      dryRun,
+      audience,
+      vapidConfigured,
+      candidates: candidates.length,
+      receivers,
+      dispatched: 0,
+      failed: 0,
+      pruned: 0,
+    };
+  }
 
   let weatherText = String(options.weatherText || '').trim();
   if (!weatherText && kind === 'daily_weather' && !options.skipWeatherFetch && candidates.length > 0) {
@@ -183,11 +346,14 @@ export async function runDailyReminderBatch(options = {}) {
   return {
     ok: true,
     skipped: false,
+    skipReason: null,
     kind,
     dryRun,
+    audience,
     vapidConfigured,
     weatherText: weatherText || null,
     candidates: candidates.length,
+    receivers,
     dispatched,
     failed,
     pruned,
@@ -198,12 +364,20 @@ export async function runDailyReminderBatch(options = {}) {
 async function main() {
   const args = parseReminderArgs(process.argv.slice(2));
   const result = await runDailyReminderBatch(args);
-  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify(toPublicSummary(result), null, 2)}\n`);
+  if (!result.ok) {
+    process.exitCode = 1;
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   main().catch((err) => {
-    process.stderr.write(`[daily-reminders] ERROR: ${err?.message || String(err)}\n`);
-    process.exit(1);
+    const status = Number(err?.httpStatus || err?.statusCode || err?.status || 0);
+    const safeDetail =
+      Number.isInteger(status) && status >= 100 && status <= 599
+        ? `HTTP ${status}`
+        : 'unexpected_error';
+    process.stderr.write(`[daily-reminders] ERROR: ${safeDetail}\n`);
+    process.exitCode = 1;
   });
 }
