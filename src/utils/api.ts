@@ -10,6 +10,7 @@ import {
 } from '../shared/garmentTaxonomy.js';
 import {
   AUTH_CONTEXT_CHANGED_MESSAGE,
+  ONLINE_ONLY_GARMENT_PHOTO_OFFLINE_MESSAGE,
   applyOptimisticLocalMutation,
   bumpOfflineAuthGeneration,
   canRetryUnknownClosetAccess,
@@ -25,6 +26,7 @@ import {
   isOfflineAuthContextSameMember,
   waitForLocalPurge,
   isOnlineOnlyCalendarRequest,
+  isOnlineOnlyGarmentPhotoPatch,
   readCachedResponse,
   setOfflineUserScope,
   waitForOfflineSyncSettled,
@@ -1180,6 +1182,35 @@ async function sendApiRequest<T = Record<string, unknown>>(
         const candidateTimeout =
           err && typeof err === 'object' && Boolean((err as { isTimeout?: unknown }).isTimeout);
         throw new ApiError(ONLINE_ONLY_CALENDAR_OFFLINE_MESSAGE, {
+          status: candidateStatus,
+          isBackendUnavailable: true,
+          ...(candidateTimeout ? { isTimeout: true } : {}),
+        });
+      }
+      throw err;
+    }
+  }
+  if (isOnlineOnlyGarmentPhotoPatch(path, method, options.body)) {
+    if (isEffectivelyOffline()) {
+      throw new ApiError(ONLINE_ONLY_GARMENT_PHOTO_OFFLINE_MESSAGE, {
+        status: 0,
+        isBackendUnavailable: true,
+      });
+    }
+    try {
+      return coerceApiPayload<T>(await fetchForSameMember(path, options, true));
+    } catch (err) {
+      if (isAuthContextChangedError(err) || options.signal?.aborted) {
+        throw err;
+      }
+      if (isNetworkOrBackendUnavailable(err)) {
+        const candidateStatus =
+          err && typeof err === 'object' && typeof (err as { status?: unknown }).status === 'number'
+            ? (err as { status: number }).status
+            : 0;
+        const candidateTimeout =
+          err && typeof err === 'object' && Boolean((err as { isTimeout?: unknown }).isTimeout);
+        throw new ApiError(ONLINE_ONLY_GARMENT_PHOTO_OFFLINE_MESSAGE, {
           status: candidateStatus,
           isBackendUnavailable: true,
           ...(candidateTimeout ? { isTimeout: true } : {}),

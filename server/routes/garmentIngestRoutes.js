@@ -61,6 +61,92 @@ export function buildSnapshotDuplicateCandidate(snapshot) {
 }
 
 /**
+ * Re-checks the member's live closet access in the database right before querying garments
+ * for duplicate comparison, so a member removed during the AI lookup never receives items
+ * from that closet and never silently falls back to their personal closet.
+ */
+export async function evaluateSnapshotDuplicatesWithLiveAccess({
+  dbConn,
+  req,
+  snapshot,
+  targetClosetRaw = '',
+  resolveAuthorizedClosets,
+  parseGarmentRow,
+}) {
+  if (!snapshot) {
+    return { duplicateCheck: null, compared: false, reason: 'no_snapshot' };
+  }
+  const candidate = buildSnapshotDuplicateCandidate(snapshot);
+  if (!candidate) {
+    return { duplicateCheck: null, compared: false, reason: 'missing_category' };
+  }
+  const explicitRequested = String(
+    targetClosetRaw || req?.body?.closet_owner || req?.body?.target_closet || ''
+  ).trim();
+  const requestedRaw =
+    explicitRequested ||
+    req?.userClosetAuth?.personalCloset ||
+    req?.user?.defaultCloset ||
+    '';
+  if (!requestedRaw) {
+    return { duplicateCheck: null, compared: false, reason: 'no_target_closet' };
+  }
+  if (requestedRaw === 'all' || isWishlistClosetKey(requestedRaw)) {
+    return { duplicateCheck: null, compared: false, reason: 'not_comparable' };
+  }
+
+  const requestedAuthz = resolveAuthorizedClosets(req, requestedRaw, { mode: 'read' });
+  if (!requestedAuthz?.ok) {
+    return { duplicateCheck: null, compared: false, reason: 'closet_access_revoked' };
+  }
+  const targetClosetKey = requestedAuthz.primaryCloset || requestedAuthz.closets?.[0] || '';
+  if (!targetClosetKey || targetClosetKey === 'all' || isWishlistClosetKey(targetClosetKey)) {
+    return { duplicateCheck: null, compared: false, reason: 'not_comparable' };
+  }
+
+  try {
+    const ownedRows = await withClosetWrite(
+      dbConn,
+      buildClosetWriteOptions(req, targetClosetKey, 'viewer', { skipMembershipCheck: false }),
+      (conn) =>
+        conn
+          .prepare(
+            "SELECT * FROM garments WHERE closet_owner = ? AND COALESCE(NULLIF(LOWER(TRIM(status)), ''), 'active') = 'active'"
+          )
+          .all(targetClosetKey)
+    );
+    const ownedItems = (Array.isArray(ownedRows) ? ownedRows : []).map(parseGarmentRow);
+    const analysis = analyzeShoppingCandidate(candidate, ownedItems, []);
+    const similarItemsRaw = Array.isArray(analysis.similarItems)
+      ? analysis.similarItems
+      : Array.isArray(analysis.similar_items)
+        ? analysis.similar_items
+        : [];
+    return {
+      compared: true,
+      duplicateCheck: {
+        verdict: analysis.verdict,
+        similar_count: Number(analysis.similarCount ?? analysis.similar_count ?? similarItemsRaw.length ?? 0),
+        max_similarity: Number(analysis.maxSimilarity ?? analysis.max_similarity ?? 0),
+        similar_items: similarItemsRaw.slice(0, 3).map((item) => ({
+          id: item.id,
+          name: item.name,
+          brand: item.brand || '',
+          color_name: item.color_name || '',
+          color_hex: item.color_hex || '',
+          similarity: item.similarity,
+        })),
+      },
+    };
+  } catch (err) {
+    if (isClosetAccessRevokedError(err)) {
+      return { duplicateCheck: null, compared: false, reason: 'closet_access_revoked' };
+    }
+    return { duplicateCheck: null, compared: false, reason: 'unavailable' };
+  }
+}
+
+/**
  * @param {import('express').Router} router
  * @param {Record<string, any>} deps
  */
@@ -320,64 +406,26 @@ export function registerGarmentIngestRoutes(router, deps) {
     }
   });
 
-  async function evaluateSnapshotDuplicatesForUser(req, snapshot, targetClosetRaw = '') {
-    if (!snapshot) return null;
-    const candidate = buildSnapshotDuplicateCandidate(snapshot);
-    if (!candidate) return null;
-    try {
-      const requestedRaw =
-        String(targetClosetRaw || req.body?.closet_owner || req.body?.target_closet || '').trim() ||
-        req.userClosetAuth?.personalCloset ||
-        req.user?.defaultCloset ||
-        null;
-      if (!requestedRaw) return null;
-      let targetClosetKey = null;
-      const requestedAuthz = resolveAuthorizedClosets(req, requestedRaw, { mode: 'read' });
-      if (requestedAuthz.ok) {
-        const resolved = requestedAuthz.primaryCloset || requestedAuthz.closets?.[0] || null;
-        if (resolved && resolved !== 'all' && !isWishlistClosetKey(resolved)) {
-          targetClosetKey = resolved;
-        }
-      }
-      if (!targetClosetKey) {
-        const personalClosetKey =
-          req.userClosetAuth?.personalCloset || req.user?.defaultCloset || null;
-        if (personalClosetKey && !isWishlistClosetKey(personalClosetKey)) {
-          const personalAuthz = resolveAuthorizedClosets(req, personalClosetKey, { mode: 'read' });
-          if (personalAuthz.ok) {
-            targetClosetKey = personalAuthz.primaryCloset || personalClosetKey;
-          }
-        }
-      }
-      if (!targetClosetKey || isWishlistClosetKey(targetClosetKey)) return null;
-      const ownedRows = await db
-        .prepare(
-          "SELECT * FROM garments WHERE closet_owner = ? AND COALESCE(NULLIF(LOWER(TRIM(status)), ''), 'active') = 'active'"
-        )
-        .all(targetClosetKey);
-      const ownedItems = ownedRows.map(parseGarmentRow);
-      const analysis = analyzeShoppingCandidate(candidate, ownedItems, []);
-      const similarItemsRaw = Array.isArray(analysis.similarItems)
-        ? analysis.similarItems
-        : Array.isArray(analysis.similar_items)
-          ? analysis.similar_items
-          : [];
-      return {
-        verdict: analysis.verdict,
-        similar_count: Number(analysis.similarCount ?? analysis.similar_count ?? similarItemsRaw.length ?? 0),
-        max_similarity: Number(analysis.maxSimilarity ?? analysis.max_similarity ?? 0),
-        similar_items: similarItemsRaw.slice(0, 3).map((item) => ({
-          id: item.id,
-          name: item.name,
-          brand: item.brand || '',
-          color_name: item.color_name || '',
-          color_hex: item.color_hex || '',
-          similarity: item.similarity,
-        })),
-      };
-    } catch {
-      return null;
+  function evaluateSnapshotDuplicatesForUser(req, snapshot, targetClosetRaw = '') {
+    return evaluateSnapshotDuplicatesWithLiveAccess({
+      dbConn: db,
+      req,
+      snapshot,
+      targetClosetRaw,
+      resolveAuthorizedClosets,
+      parseGarmentRow,
+    });
+  }
+
+  function formatDuplicateCheckFields(dupOutcome) {
+    if (!dupOutcome) {
+      return { duplicate_check: null, duplicate_check_compared: false };
     }
+    return {
+      duplicate_check: dupOutcome.duplicateCheck ?? null,
+      duplicate_check_compared: Boolean(dupOutcome.compared),
+      ...(dupOutcome.reason ? { duplicate_check_skipped_reason: dupOutcome.reason } : {}),
+    };
   }
 
   // Offline New Acquisition: Hang Tag / Barcode OCR + Official Web Catalog Lookup
@@ -411,14 +459,14 @@ export function registerGarmentIngestRoutes(router, deps) {
           manualQuery: manual_query,
           lang: lang === 'en' ? 'en' : 'ko',
         });
-        const duplicateCheck = result?.found
+        const dupOutcome = result?.found
           ? await evaluateSnapshotDuplicatesForUser(
               req,
               result.snapshot,
               req.body?.closet_owner || req.body?.target_closet || ''
             )
           : null;
-        res.json({ ok: true, ...result, duplicate_check: duplicateCheck });
+        res.json({ ok: true, ...result, ...formatDuplicateCheckFields(dupOutcome) });
       } catch (err) {
         const status = Number(err?.status) || 500;
         res.status(status).json({
@@ -452,7 +500,7 @@ export function registerGarmentIngestRoutes(router, deps) {
           url,
           lang: lang === 'en' ? 'en' : 'ko',
         });
-        const duplicateCheck =
+        const dupOutcome =
           result?.status === 'ready' && result?.snapshot
             ? await evaluateSnapshotDuplicatesForUser(
                 req,
@@ -460,7 +508,7 @@ export function registerGarmentIngestRoutes(router, deps) {
                 req.body?.closet_owner || req.body?.target_closet || ''
               )
             : null;
-        res.json({ ok: true, ...result, duplicate_check: duplicateCheck });
+        res.json({ ok: true, ...result, ...formatDuplicateCheckFields(dupOutcome) });
       } catch (err) {
         const status = Number(err?.status) || 500;
         res.status(status).json({
@@ -495,7 +543,7 @@ export function registerGarmentIngestRoutes(router, deps) {
           sourceUrl: source_url,
           lang: lang === 'en' ? 'en' : 'ko',
         });
-        const duplicateCheck =
+        const dupOutcome =
           result?.found && result?.snapshot
             ? await evaluateSnapshotDuplicatesForUser(
                 req,
@@ -503,7 +551,7 @@ export function registerGarmentIngestRoutes(router, deps) {
                 req.body?.closet_owner || req.body?.target_closet || ''
               )
             : null;
-        res.json({ ok: true, ...result, duplicate_check: duplicateCheck });
+        res.json({ ok: true, ...result, ...formatDuplicateCheckFields(dupOutcome) });
       } catch (err) {
         const status = Number(err?.status) || 500;
         res.status(status).json({

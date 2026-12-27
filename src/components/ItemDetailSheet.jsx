@@ -46,7 +46,11 @@ import AuthenticityGuardModal from './authenticity/AuthenticityGuardModal.tsx';
 import AuthenticityCertificateSheet from './authenticity/AuthenticityCertificateSheet.tsx';
 import { isDefiniteClientRefusal, isOfflineQueuedGarmentResponse } from '../services/batchUploadRows.ts';
 import { apiFetch, getConfiguredApiBaseUrl, getStoredToken, isSiteDemoUser } from '../utils/api.ts';
-import { generateClientMutationId } from '../utils/offlineSync.ts';
+import {
+  captureOfflineAuthContext,
+  generateClientMutationId,
+  isOfflineAuthContextCurrent,
+} from '../utils/offlineSync.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import {
   formatCareSummaryTokens,
@@ -416,6 +420,17 @@ function ItemDetailContent({
   const deleteIdempotencyKeyRef = useRef('');
   const [refiningStudio, setRefiningStudio] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const mountedRef = useRef(true);
+  const activeGarmentIdRef = useRef(garment.id);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    activeGarmentIdRef.current = garment.id;
+  }, [garment.id]);
 
   const updateCareProfile = (buildPatch) => {
     if (isCareLocked) return;
@@ -473,6 +488,22 @@ function ItemDetailContent({
   const handleAddGarmentPhoto = async (file) => {
     if (!file || uploadingPhoto) return;
     if (!guardUserPermission(user, 'closet:write')) return;
+    const offlinePhotoMessage = () =>
+      tx(
+        lang,
+        '연결되면 다시 시도해 주세요. 사진은 아직 저장되지 않았어요.',
+        'Please try again once connected. Your photo has not been saved yet.'
+      );
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      showToast?.(offlinePhotoMessage());
+      return;
+    }
+    const startGarmentId = garment.id;
+    const startAuthContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
+    const isSameSessionAndGarment = () =>
+      mountedRef.current &&
+      activeGarmentIdRef.current === startGarmentId &&
+      isOfflineAuthContextCurrent(startAuthContext);
     setUploadingPhoto(true);
     try {
       const dataUrl = await new Promise((resolve, reject) => {
@@ -503,28 +534,39 @@ function ItemDetailContent({
         };
         reader.readAsDataURL(file);
       });
-      const saved = await apiFetch(`/garments/${garment.id}`, {
+      if (!isSameSessionAndGarment()) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        showToast?.(offlinePhotoMessage());
+        return;
+      }
+      const saved = await apiFetch(`/garments/${startGarmentId}`, {
         method: 'PATCH',
         body: JSON.stringify({
           image_data: dataUrl,
           cutout_source: 'local',
         }),
       });
-      if (saved?.garment) {
-        onUpdated?.(saved.garment);
-      } else {
-        onUpdated?.({ ...garment, image_url: dataUrl, cutout_source: 'local' });
+      if (!isSameSessionAndGarment()) return;
+      if (isOfflineQueuedGarmentResponse(saved) || !saved?.garment) {
+        showToast?.(offlinePhotoMessage());
+        return;
       }
+      onUpdated?.(saved.garment);
       setViewMode('front');
       triggerHaptic('medium');
       showToast?.(tx(lang, '사진을 추가했어요.', 'Photo added.'));
     } catch (err) {
+      if (!isSameSessionAndGarment()) return;
+      if (err?.isBackendUnavailable || err?.status === 0) {
+        showToast?.(offlinePhotoMessage());
+        return;
+      }
       showToast?.(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '사진을 저장하지 못했어요.', 'Could not save the photo.')
       );
     } finally {
-      setUploadingPhoto(false);
+      if (mountedRef.current) setUploadingPhoto(false);
     }
   };
 
