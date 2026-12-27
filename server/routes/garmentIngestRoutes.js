@@ -11,8 +11,21 @@
  * CBT autonomous runner policy: EDITABLE domain router (scripts/cbt-approved-dev-runner.mjs).
  */
 
+import crypto from 'node:crypto';
 import { resolveManifestSlotAndGlb } from '../../src/shared/garmentTaxonomy.js';
-import { resolveQuotaUserIdForUser } from '../onboardingDemoAccount.js';
+import {
+  MAX_AI_QUOTA_REQUEST_ID_LEN,
+  formatVisionQuotaExceededPayload,
+  normalizeAiQuotaRequestId,
+  releaseAiQuotaSlot,
+  reserveAiQuotaSlot,
+  settleAiQuotaSlot,
+} from '../aiQuotaService.js';
+import { resolveEffectiveSubscription } from '../billingService.js';
+import {
+  resolveQuotaTierForUser,
+  resolveQuotaUserIdForUser,
+} from '../onboardingDemoAccount.js';
 import {
   buildClosetWriteOptions,
   createClosetAccessRevokedError,
@@ -38,6 +51,25 @@ import {
   ingestOnlineScreenshots,
   inspectGarmentTagAndLookup,
 } from '../officialAcquisitionService.js';
+
+function buildVisionReservationRequestId(requestId, { frontImage, backImage, tagImages }) {
+  if (!requestId) return null;
+  const tags = Array.isArray(tagImages)
+    ? tagImages.map((item) => (typeof item === 'string' ? item : ''))
+    : [];
+  const digest = crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify([
+        requestId,
+        typeof frontImage === 'string' ? frontImage : '',
+        typeof backImage === 'string' ? backImage : '',
+        tags,
+      ])
+    )
+    .digest('hex');
+  return digest.slice(0, MAX_AI_QUOTA_REQUEST_ID_LEN);
+}
 
 function toSafeIngestErrorMessage(err, status, fallback) {
   return status >= 400 &&
@@ -178,10 +210,13 @@ export function registerGarmentIngestRoutes(router, deps) {
     parseGarmentRow,
     checkRateLimit,
     MAX_GARMENT_WRITES_PER_WINDOW,
+    db: injectedDb,
+    analyzeGarmentPhotosImpl = analyzeGarmentPhotos,
   } = deps;
+  const targetDb = injectedDb || db;
 
   const requireLiveAiConsent = async (req, res, next) => {
-    if (!(await hasLiveAiProcessingConsent(db, req.user?.id))) {
+    if (!(await hasLiveAiProcessingConsent(targetDb, req.user?.id))) {
       res.setHeader('Cache-Control', 'no-store');
       return res.status(AI_CONSENT_REQUIRED_STATUS).json(buildAiConsentRequiredBody());
     }
@@ -307,20 +342,112 @@ export function registerGarmentIngestRoutes(router, deps) {
         code: 'RATE_LIMITED',
       });
     }
+    const { front_image, back_image = null, tag_images = [], lang = 'ko' } = req.body || {};
+    const reqLang = lang === 'en' ? 'en' : 'ko';
+    const rawRequestId =
+      req.get?.('x-idempotency-key') ||
+      req.headers?.['x-idempotency-key'] ||
+      req.body?.request_id ||
+      req.body?.requestId ||
+      null;
+    let requestId = null;
     try {
-      const { front_image, back_image = null, tag_images = [], lang = 'ko' } = req.body || {};
-      const analysis = await analyzeGarmentPhotos({
+      requestId = normalizeAiQuotaRequestId(rawRequestId);
+    } catch {
+      return res.status(400).json({
+        error:
+          reqLang === 'en'
+            ? 'Invalid request identifier format.'
+            : '요청 식별자 형식이 올바르지 않아요.',
+        code: 'INVALID_REQUEST_ID',
+      });
+    }
+
+    const reservationRequestId = buildVisionReservationRequestId(requestId, {
+      frontImage: front_image,
+      backImage: back_image,
+      tagImages: tag_images,
+    });
+
+    const userRow =
+      req.user?.id !== undefined && req.user?.id !== null
+        ? await targetDb
+            .prepare(
+              'SELECT id, username, auth_provider, role, subscription_tier, subscription_source, premium_upgraded_at, subscription_expires_at FROM users WHERE id = ?'
+            )
+            .get(req.user.id)
+        : null;
+    const quotaSubject = {
+      ...(userRow || req.user || {}),
+      role: req.user?.role || userRow?.role || 'member',
+    };
+    const effectiveSub = await resolveEffectiveSubscription(targetDb, quotaSubject);
+    const quotaUserId = resolveQuotaUserIdForUser(quotaSubject, req.user?.id);
+    const quotaTier = resolveQuotaTierForUser(quotaSubject, effectiveSub.tier);
+    const quotaRole = quotaSubject.role;
+
+    const reservation = await reserveAiQuotaSlot(targetDb, {
+      userId: quotaUserId,
+      role: quotaRole,
+      subscriptionTier: quotaTier,
+      feature: 'garment_vision',
+      units: 1,
+      requestId: reservationRequestId,
+    });
+    if (!reservation.allowed) {
+      return res.status(429).json(formatVisionQuotaExceededPayload(reservation, reqLang));
+    }
+
+    try {
+      const analysis = await analyzeGarmentPhotosImpl({
         frontImage: front_image,
         backImage: back_image,
         tagImages: tag_images,
-        lang: lang === 'en' ? 'en' : 'ko',
+        lang: reqLang,
       });
+      const settled =
+        !reservation.idempotentReplay && reservation.usageLogId
+          ? await settleAiQuotaSlot(targetDb, {
+              userId: quotaUserId,
+              role: quotaRole,
+              subscriptionTier: quotaTier,
+              feature: 'garment_vision',
+              usageLogId: reservation.usageLogId,
+              requestId: reservation.requestId,
+              reservedAtIso: reservation.reservedAtIso,
+            })
+          : null;
+      const quotaSummary = {
+        used: settled?.used ?? reservation.used,
+        limit: settled?.limit ?? reservation.limit,
+        remaining: settled?.remaining ?? reservation.remaining,
+        period: settled?.period ?? reservation.period,
+        tier: settled?.tier ?? reservation.tier,
+        resetAtIso: settled?.resetAtIso ?? reservation.resetAtIso,
+      };
       res.json({
         ok: true,
         analysis,
         missing_fields: Array.isArray(analysis?.missing_fields) ? analysis.missing_fields : [],
+        quota: quotaSummary,
       });
     } catch (err) {
+      if (!reservation.idempotentReplay && reservation.usageLogId) {
+        try {
+          await releaseAiQuotaSlot(targetDb, {
+            userId: quotaUserId,
+            feature: 'garment_vision',
+            usageLogId: reservation.usageLogId,
+            requestId: reservation.requestId,
+            reservedAtIso: reservation.reservedAtIso,
+          });
+        } catch (releaseErr) {
+          console.warn(
+            '[garmentVision] Failed to release pending quota slot:',
+            releaseErr instanceof Error ? releaseErr.message : String(releaseErr)
+          );
+        }
+      }
       const status = Number(err?.status) || 500;
       res.status(status).json({
         error: toSafeIngestErrorMessage(

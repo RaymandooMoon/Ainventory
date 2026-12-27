@@ -45,6 +45,11 @@ import {
   isAiConsentRequiredError,
 } from '../services/aiConsentGate.ts';
 import { apiFetch } from '../utils/api.ts';
+import {
+  emitAiQuotaUpdated,
+  getVisionQuotaExceededMessage,
+  isVisionQuotaExceededError,
+} from '../utils/visionQuotaNotice.ts';
 import { generateClientMutationId } from '../utils/offlineSync.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
@@ -952,6 +957,7 @@ function AddGarmentForm({
           }),
         });
         if (!mountedRef.current || photoSeqRef.current !== photoSeq) return;
+        emitAiQuotaUpdated();
         const a = visionRes?.analysis;
         if (a) {
           if (a.brand && !dirtyFieldsRef.current.has('brand')) setBrand(a.brand);
@@ -998,6 +1004,20 @@ function AddGarmentForm({
                 AI_CONSENT_REFUSED_COPY.garmentLabelNoFront.en
               )
             );
+          }
+        }
+        return;
+      }
+      if (isVisionQuotaExceededError(err)) {
+        emitAiQuotaUpdated();
+        if (mountedRef.current && photoSeqRef.current === photoSeq) {
+          const quotaMsg = getVisionQuotaExceededMessage(err, lang);
+          if (frontPreview) {
+            setAnalysisStatus((prev) => (prev === 'ready' ? prev : 'fallback'));
+            setAnalysisNote(quotaMsg);
+            setStep(1);
+          } else {
+            showToast?.(quotaMsg);
           }
         }
         return;
@@ -1117,6 +1137,7 @@ function AddGarmentForm({
           }),
         });
         if (isStale()) return;
+        emitAiQuotaUpdated();
         const a = /** @type {Record<string, any> | null | undefined} */ (res?.analysis);
         if (!a) {
           setAnalysisStatus('fallback');
@@ -1339,6 +1360,11 @@ function AddGarmentForm({
               AI_CONSENT_REFUSED_COPY.garmentManual.en
             )
           );
+          return;
+        }
+        if (isVisionQuotaExceededError(err)) {
+          emitAiQuotaUpdated();
+          setAnalysisNote(getVisionQuotaExceededMessage(err, lang));
           return;
         }
         setAnalysisNote(

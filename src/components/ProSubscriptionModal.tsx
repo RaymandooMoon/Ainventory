@@ -13,6 +13,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { apiFetch } from '../utils/api.ts';
+import { AI_QUOTA_UPDATED_EVENT } from '../utils/visionQuotaNotice.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import {
   isNativeCapacitorApp,
@@ -144,6 +145,17 @@ export default function ProSubscriptionModal({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return undefined;
+    const handleQuotaUpdated = () => {
+      void loadSnapshot();
+    };
+    window.addEventListener(AI_QUOTA_UPDATED_EVENT, handleQuotaUpdated);
+    return () => {
+      window.removeEventListener(AI_QUOTA_UPDATED_EVENT, handleQuotaUpdated);
+    };
+  }, [open, loadSnapshot]);
 
   const sheetRef = useRef<HTMLElement>(null);
   useModalA11y({ open, containerRef: sheetRef, onClose, closeDisabled: Boolean(busyAction) });
