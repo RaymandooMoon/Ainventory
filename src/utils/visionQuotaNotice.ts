@@ -225,7 +225,7 @@ export async function runVisionAnalyzeWithInProgressRetry<T>(
       if (firstInProgressAt === null) {
         firstInProgressAt = nowMs;
       }
-      if (nowMs - firstInProgressAt >= maxWaitMs) {
+      if (nowMs + delayMs - firstInProgressAt >= maxWaitMs) {
         throw err;
       }
       await waitFn(delayMs, signal);

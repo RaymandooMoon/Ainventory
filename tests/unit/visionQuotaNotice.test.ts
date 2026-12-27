@@ -150,8 +150,8 @@ describe('visionQuotaNotice helpers', () => {
       ),
       (err: unknown) => isAnalysisInProgressError(err)
     );
-    assert.equal(waits.length, 15);
-    assert.equal(calls, 16);
+    assert.equal(waits.length, 14);
+    assert.equal(calls, 15);
     assert.ok(waits.every((ms) => ms === 8_000));
 
     let nonRetryCalls = 0;
