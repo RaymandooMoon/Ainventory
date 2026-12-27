@@ -283,7 +283,7 @@ export function registerGarmentCrudRoutes(router, deps) {
       try {
         insertedCount = await withClosetWrite(
           db,
-          buildClosetWriteOptions(req, targetCloset, 'editor'),
+          buildClosetWriteOptions(req, targetCloset, 'editor', { createsGarment: true }),
           runSeedInserts
         );
       } catch (err) {
@@ -806,7 +806,7 @@ export function registerGarmentCrudRoutes(router, deps) {
 
       txResult = await withClosetWrite(
         db,
-        buildClosetWriteOptions(req, targetCloset, 'editor'),
+        buildClosetWriteOptions(req, targetCloset, 'editor', { createsGarment: true }),
         async (txDb) => {
           const conn = txDb || db;
           if (pendingProof) {

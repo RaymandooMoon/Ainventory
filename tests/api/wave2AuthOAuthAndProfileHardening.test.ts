@@ -1,4 +1,5 @@
 // UPM-AUTH-02 UPM-STATS-04 UPM-ACCT-04 UPM-OPS-02 — Wave 2 API security & extraction regression tests
+import { deletionBody } from './accountDeletionPreview.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -405,7 +406,7 @@ describe('API: Wave 2 Hardening (M-01, H-07, H-08, M-11, M-14, L-04)', () => {
     const delRes = await fetch(`${baseUrl}/api/auth/account`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${member.token}` },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify(await deletionBody(baseUrl, member.token)),
     });
     assert.equal(delRes.status, 200);
 

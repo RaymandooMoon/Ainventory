@@ -252,22 +252,23 @@ export function registerGarmentIngestRoutes(router, deps) {
     try {
       imported = await withClosetWrite(
         db,
-        buildClosetWriteOptions(req, closetOwner, 'editor'),
+        buildClosetWriteOptions(req, closetOwner, 'editor', { createsGarment: true }),
         async (txDb) => {
           const conn = txDb || db;
           const insertStmt = conn.prepare(`
-            INSERT INTO garments (
+            INSERT INTO garments (owner_user_id,
               closet_owner, name, category, subcategory, color_name, color_hex,
               seasons, min_temp, max_temp, water_resistant, formality,
               brand, price, wear_count, status, image_url, notes,
               fabric, slot_key, base_glb, physics_preset, custom_texture
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'active', ?, '샘플 캡슐에서 가져온 아이템', ?, ?, ?, ?, 0)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'active', ?, '샘플 캡슐에서 가져온 아이템', ?, ?, ?, ?, 0)
           `);
 
           const rows = [];
           for (const item of selected) {
             const spec = resolveManifestSlotAndGlb(item.category, item.subcategory);
             const r = await insertStmt.run(
+              req.user.id,
               closetOwner,
               item.name,
               item.category,

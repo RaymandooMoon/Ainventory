@@ -1152,6 +1152,10 @@ async function sendApiRequest<T = Record<string, unknown>>(
     return data;
   };
   const requestPathname = normalizeRequestPathname(path);
+  // A deletion confirmation belongs to one member and one live server snapshot.
+  if (method === 'GET' && requestPathname === '/auth/account/deletion-preview') {
+    return coerceApiPayload<T>(await fetchForSameMember(path, { ...options, cache: 'no-store' }, true));
+  }
   const isClosetsWrite =
     method !== 'GET' &&
     (requestPathname === '/closets' || requestPathname.startsWith('/closets/'));

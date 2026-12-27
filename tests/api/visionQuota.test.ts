@@ -1,3 +1,5 @@
+import { hashSessionToken } from '../../server/sessionTokenStore.js';
+import { deletionBody } from './accountDeletionPreview.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -134,6 +136,9 @@ async function createTestUser(opts: {
     subscription_expires_at: subscriptionExpiresAt,
     ai_processing_consent_at: consentAt,
   };
+  // The closure transaction verifies the session again after acquiring the user lock.
+  await db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)')
+    .run(hashSessionToken(token), id, new Date(Date.now() + 3_600_000).toISOString());
   usersByToken.set(token, user);
   return { token, user };
 }
@@ -1015,7 +1020,7 @@ describe('garment vision quota API', () => {
     await entered;
 
     const delRes = await callApi('DELETE', '/api/auth/account', token, {
-      body: { confirmPermanentDelete: true },
+      body: await deletionBody(baseUrl, token),
     });
     assert.equal(delRes.status, 200);
     assert.equal(delRes.json.purged, true);
@@ -1072,7 +1077,7 @@ describe('garment vision quota API', () => {
     assert.equal(analyzeRes.status, 200);
 
     const delRes = await callApi('DELETE', '/api/auth/account', token, {
-      body: { confirmPermanentDelete: true },
+      body: await deletionBody(baseUrl, token),
     });
     assert.equal(delRes.status, 200);
     assert.equal(delRes.json.purged, true);

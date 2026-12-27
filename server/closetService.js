@@ -293,6 +293,7 @@ async function verifyClosetMembershipForWrite(
  *   role?: string | null;
  *   defaultCloset?: string | null;
  *   skipMembershipCheck?: boolean;
+ *   createsGarment?: boolean;
  * }} options
  * @param {(tx: any) => Promise<any> | any} run
  */
@@ -317,6 +318,13 @@ export async function withClosetWrite(db, options, run) {
   const executeWithConn = async (conn, state) => {
     if (!cleanCloset || !Number.isInteger(uid) || uid <= 0) {
       throw createClosetAccessRevokedError();
+    }
+    // Even wishlist and personal writes can arrive with a stale authenticated
+    // request. Serialize inserts with deletion before taking a membership lock.
+    if (options.createsGarment) {
+      const lock = conn.dialect === 'postgres' ? ' FOR KEY SHARE' : '';
+      const owner = await conn.prepare(`SELECT id FROM users WHERE id = ?${lock}`).get(uid);
+      if (!owner) throw createClosetAccessRevokedError();
     }
     if (isWishlistClosetKey(cleanCloset)) {
       if (cleanCloset !== buildWishlistClosetKey(uid)) {
@@ -587,6 +595,8 @@ export async function ensureClosetSchemaAndBackfill(db) {
       // Column already exists
     }
   }
+
+  await db.exec('CREATE INDEX IF NOT EXISTS idx_garments_owner_user ON garments (owner_user_id, id)');
 
   // Idempotent backfill for existing users
   const allUsers = await db

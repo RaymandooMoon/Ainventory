@@ -1,3 +1,4 @@
+import { deletionBody } from './accountDeletionPreview.ts';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -408,7 +409,7 @@ describe('[UPM-AI-01] [UPM-AI-02] Phase 2 API Integration: OpenRouter PKCE, Mana
 
       // 2. GOOGLE_API_KEY fallback (same lookup order as server/geminiClient.js) calls AI and debits 1 credit
       process.env.NODE_ENV = 'development';
-      process.env.GOOGLE_API_KEY = 'synthetic-google-api-key';
+      process.env.GOOGLE_API_KEY = '<fixture-provider-1>';
       const aiRes = await fetch(`${baseUrl}/api/ai/closet-chat`, {
         method: 'POST',
         headers: {
@@ -434,7 +435,7 @@ describe('[UPM-AI-01] [UPM-AI-02] Phase 2 API Integration: OpenRouter PKCE, Mana
 
       // 3. Upstream failure with GOOGLE_GENAI_API_KEY falls back to rules and refunds the credit
       delete process.env.GOOGLE_API_KEY;
-      process.env.GOOGLE_GENAI_API_KEY = 'synthetic-genai-api-key';
+      process.env.GOOGLE_GENAI_API_KEY = '<fixture-provider-2>';
       geminiFailNext = true;
       const failRes = await fetch(`${baseUrl}/api/ai/closet-chat`, {
         method: 'POST',
@@ -528,7 +529,7 @@ describe('[UPM-AI-01] [UPM-AI-02] Phase 2 API Integration: OpenRouter PKCE, Mana
     const prevGeminiKey = process.env.GEMINI_API_KEY;
     try {
       process.env.NODE_ENV = 'development';
-      process.env.GEMINI_API_KEY = 'synthetic-active-filter-key';
+      process.env.GEMINI_API_KEY = '<fixture-provider-3>';
       lastGeminiSystemPrompt = '';
       lastGeminiReplyText = `Active Navy Coat [#${activeId}] 추천해요.`;
       geminiFailNext = false;
@@ -948,7 +949,7 @@ describe('[UPM-AI-01] [UPM-AI-02] Phase 2 API Integration: OpenRouter PKCE, Mana
     let parallelResponses: Response[];
     try {
       process.env.NODE_ENV = 'development';
-      process.env.GEMINI_API_KEY = 'synthetic-race-key';
+      process.env.GEMINI_API_KEY = '<fixture-provider-4>';
       geminiFailNext = false;
       geminiDelayMs = 25;
       lastGeminiReplyText = 'Private A Coat 조합을 추천합니다.';
@@ -1249,7 +1250,7 @@ describe('[UPM-AI-01] [UPM-AI-02] Phase 2 API Integration: OpenRouter PKCE, Mana
     const eraseRes = await fetch(`${baseUrl}/api/auth/account`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${owner.token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify(await deletionBody(baseUrl, owner.token)),
     });
     assert.equal(eraseRes.status, 200);
 

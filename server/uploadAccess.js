@@ -13,22 +13,25 @@ const GARMENT_PHOTO_COLUMNS = ['image_url', 'back_image_url', 'original_front_ur
  * @param {string[]} closets
  * @param {string} uploadUrl
  * @param {string[]} [columns]
+ * @param {boolean} [reuse] Keep the source row stable while saving a new reference.
  * @returns {Promise<any>} the garment or shopping check that allows it, or null
  */
 export async function findReadableUploadRow(
   conn,
   closets,
   uploadUrl,
-  columns = GARMENT_PHOTO_COLUMNS
+  columns = GARMENT_PHOTO_COLUMNS,
+  reuse = false
 ) {
   const keys = (closets || []).map((key) => String(key || '')).filter(Boolean);
   if (keys.length === 0 || !uploadUrl) return null;
   const inClosets = `closet_owner IN (${keys.map(() => '?').join(', ')})`;
   const usesPicture = `(${columns.map((column) => `${column} = ?`).join(' OR ')})`;
   const urls = columns.map(() => uploadUrl);
+  const lock = reuse && conn.dialect === 'postgres' ? ' FOR SHARE' : '';
   try {
     const garment = await conn
-      .prepare(`SELECT id FROM garments WHERE ${inClosets} AND ${usesPicture} LIMIT 1`)
+      .prepare(`SELECT id FROM garments WHERE ${inClosets} AND ${usesPicture} LIMIT 1${lock}`)
       .get(...keys, ...urls);
     if (garment) return garment;
     return (
@@ -37,7 +40,7 @@ export async function findReadableUploadRow(
           `SELECT id FROM shopping_checks
            WHERE ${inClosets} AND image_url = ? AND picture_released = 0
              AND NOT EXISTS (SELECT 1 FROM garments WHERE ${usesPicture})
-           LIMIT 1`
+           LIMIT 1${lock}`
         )
         .get(...keys, uploadUrl, ...urls)) || null
     );
@@ -50,7 +53,8 @@ export async function findReadableUploadRow(
       conn,
       closets,
       uploadUrl,
-      columns.filter((column) => column !== 'receipt_image_url')
+      columns.filter((column) => column !== 'receipt_image_url'),
+      reuse
     );
   }
 }
@@ -67,7 +71,7 @@ export async function findReadableUploadRow(
 export async function areUploadsUsableInCloset(conn, closetKey, urls) {
   for (const url of urls) {
     if (!String(url || '').startsWith('/uploads/')) continue;
-    if (!(await findReadableUploadRow(conn, [closetKey], String(url)))) return false;
+    if (!(await findReadableUploadRow(conn, [closetKey], String(url), GARMENT_PHOTO_COLUMNS, true))) return false;
   }
   return true;
 }

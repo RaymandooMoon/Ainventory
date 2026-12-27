@@ -1,4 +1,5 @@
 // API tests for shared-closet ownership transfer and purge on account deletion.
+import { deletionBody } from './accountDeletionPreview.ts';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -197,14 +198,14 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
     return body.garment;
   }
 
-  async function deleteAccountViaApi(token: string) {
+  async function deleteAccountViaApi(token: string, body?: Awaited<ReturnType<typeof deletionBody>>) {
     const res = await fetch(`${baseUrl}/api/auth/account`, {
       method: 'DELETE',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify(body ?? await deletionBody(baseUrl, token)),
     });
     assert.equal(res.status, 200);
     return (await res.json()) as { ok: boolean; deletedCloset: string | null };
@@ -311,7 +312,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
     const wearLogs = (await dbMod.default
       .prepare('SELECT worn_date FROM wear_logs WHERE closet_owner = ?')
       .all(sharedKey)) as Array<{ worn_date: string }>;
-    assert.deepEqual(garments.map((g: { name: string }) => g.name), ['Shared Trench']);
+    assert.deepEqual(garments, []);
     assert.deepEqual(outfits.map((o: { title: string }) => o.title), ['Owner Transfer Outfit']);
     assert.deepEqual(wearLogs.map((w: { worn_date: string }) => w.worn_date), ['2026-12-20']);
 
@@ -629,7 +630,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
     const garments = (await dbMod.default
       .prepare('SELECT name FROM garments WHERE closet_owner = ?')
       .all(sharedKey)) as Array<{ name: string }>;
-    assert.deepEqual(garments.map((g: { name: string }) => g.name), ['Protected Default Coat']);
+    assert.deepEqual(garments, []);
   });
 
   it('locks closets then users before dedicated check and deletes on postgres, and aborts with 409 ACCOUNT_BUSY when a new shared closet appears', async () => {
@@ -640,6 +641,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
     await inviteAndAccept(owner.token, sharedKey, member.token);
     await createGarmentViaApi(owner.token, sharedKey, 'Lock Guard Coat');
 
+    const confirmed = await deletionBody(baseUrl, owner.token);
     const origDialect = dbMod.default.dialect;
     const origPrepare = dbMod.default.prepare;
     const seenSql: string[] = [];
@@ -672,7 +674,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
           'Content-Type': 'application/json',
           Authorization: `Bearer ${owner.token}`,
         },
-        body: JSON.stringify({ confirmPermanentDelete: true }),
+        body: JSON.stringify(confirmed),
       });
       assert.equal(busyRes.status, 409);
       const busyBody = (await busyRes.json()) as { code?: string; error?: string };
@@ -690,7 +692,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
 
       seenSql.length = 0;
       simulateExtraSharedCloset = false;
-      await deleteAccountViaApi(owner.token);
+      await deleteAccountViaApi(owner.token, confirmed);
 
       const lockClosetsIdx = seenSql.findIndex(
         (s: string) =>
@@ -699,7 +701,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
           s.includes('closet_key = ?')
       );
       const lockUserIdx = seenSql.findIndex((s: string) =>
-        s.includes('SELECT id FROM users WHERE id = ? FOR UPDATE')
+        s.includes('SELECT id, default_closet, email FROM users WHERE id = ? FOR UPDATE')
       );
       const recheckIdx = seenSql.findIndex(
         (s: string) =>
@@ -712,6 +714,9 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
       const lockMemberIdx = seenSql.findIndex(
         (s: string) => s.includes('SELECT cm.user_id') && s.includes('FOR UPDATE OF cm')
       );
+      const lockGarmentIdx = seenSql.findIndex(
+        (s: string) => s.includes('FROM garments g') && s.includes('FOR UPDATE OF g')
+      );
       const firstDeleteIdx = seenSql.findIndex((s: string) => /^\s*DELETE\s+FROM\b/i.test(s));
 
       assert.ok(lockClosetsIdx >= 0, 'Expected single ascending closets FOR UPDATE query');
@@ -719,14 +724,15 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
       assert.ok(recheckIdx > lockUserIdx, 'Expected shared-closet recheck after users lock');
       assert.ok(dedicatedIdx > recheckIdx, 'Expected dedicated check after recheck');
       assert.ok(lockMemberIdx > dedicatedIdx, 'Expected member lock after dedicated check');
-      assert.ok(firstDeleteIdx > lockMemberIdx, 'Expected all DELETEs after locks');
+      assert.ok(lockGarmentIdx > lockMemberIdx, 'Expected the locked recount after member locks');
+      assert.ok(firstDeleteIdx > lockGarmentIdx, 'Expected all DELETEs after the locked recount');
     } finally {
       dbMod.default.dialect = origDialect;
       dbMod.default.prepare = origPrepare;
     }
   });
 
-  it('preserves closet, clothes, and outfits with B as owner when B accepts A invitation to A own closet and A deletes the account', async () => {
+  it('preserves the closet and outfit for the successor but removes the departing member’s garment', async () => {
     const userA = await seedMember('t7_owner_a', 't7_owner_a@example.com', 'UserA');
     const userB = await seedMember('t7_member_b', 't7_member_b@example.com', 'UserB');
     const ownClosetKey = userA.defaultCloset;
@@ -771,10 +777,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
     const garmentsBody = (await garmentsRes.json()) as {
       garments?: Array<{ name?: string }>;
     };
-    assert.deepEqual(
-      (garmentsBody.garments || []).map((g: { name?: string }) => g.name),
-      ['User A Own Coat']
-    );
+    assert.deepEqual(garmentsBody.garments, []);
 
     const outfitsRes = await fetch(
       `${baseUrl}/api/outfits?closet=${encodeURIComponent(ownClosetKey)}`,
@@ -782,8 +785,9 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
     );
     assert.equal(outfitsRes.status, 200);
     const outfitsBody = (await outfitsRes.json()) as {
-      outfits?: Array<{ title?: string }>;
+      outfits?: Array<{ title?: string; item_ids: number[] }>;
     };
+    assert.deepEqual(outfitsBody.outfits?.[0].item_ids, []);
     assert.deepEqual(
       (outfitsBody.outfits || []).map((o: { title?: string }) => o.title),
       ['User A Own Outfit']
@@ -797,6 +801,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
     const sharedKey = closet.closetKey;
     await inviteAndAccept(owner.token, sharedKey, member.token);
 
+    const confirmed = await deletionBody(baseUrl, owner.token);
     const origTransaction = dbMod.default.transaction;
     let outerTxCalls = 0;
     let depth = 0;
@@ -816,7 +821,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
     };
 
     try {
-      await deleteAccountViaApi(owner.token);
+      await deleteAccountViaApi(owner.token, confirmed);
       assert.equal(outerTxCalls, 2);
 
       const deletedOwner = await dbMod.default
@@ -842,6 +847,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
     const sharedKey = closet.closetKey;
     await inviteAndAccept(owner.token, sharedKey, member.token);
 
+    const confirmed = await deletionBody(baseUrl, owner.token);
     const origDialect = dbMod.default.dialect;
     const origPrepare = dbMod.default.prepare;
     const stripRowLocks = (sql: string) =>
@@ -870,7 +876,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
     };
 
     try {
-      await deleteAccountViaApi(owner.token);
+      await deleteAccountViaApi(owner.token, confirmed);
       assert.equal(busyCount, 2);
 
       const deletedOwner = await origPrepare
@@ -898,6 +904,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
     await inviteAndAccept(owner.token, sharedKey, member.token);
     await createGarmentViaApi(owner.token, sharedKey, 'Busy Guard Coat');
 
+    const confirmed = await deletionBody(baseUrl, owner.token);
     const origDialect = dbMod.default.dialect;
     const origPrepare = dbMod.default.prepare;
     const stripRowLocks = (sql: string) =>
@@ -929,7 +936,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
           'Content-Type': 'application/json',
           Authorization: `Bearer ${owner.token}`,
         },
-        body: JSON.stringify({ confirmPermanentDelete: true }),
+        body: JSON.stringify(confirmed),
       });
       assert.equal(res.status, 409);
       const body = (await res.json()) as { code?: string; error?: string };

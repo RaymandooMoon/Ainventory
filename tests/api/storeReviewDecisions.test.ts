@@ -1,6 +1,7 @@
 // UPM-ACCT-04 — Store-review decisions (2026-12-21): hashed session tokens, shared onboarding
 // demo cannot be deleted (reset instead), paid authenticity orders kept 5 years without the
 // person, and Apple token revocation on deletion.
+import { deletionBody } from './accountDeletionPreview.ts';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -52,11 +53,11 @@ describe('API: store-review decisions (sessions, shared demo, payment retention)
   }
 
   const me = (token: string) => fetch(`${baseUrl}/api/auth/me`, { headers: { Authorization: `Bearer ${token}` } });
-  const deleteAccount = (token: string) =>
+  const deleteAccount = async (token: string, sharedDemo = false) =>
     fetch(`${baseUrl}/api/auth/account`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify(sharedDemo ? { confirmPermanentDelete: true } : await deletionBody(baseUrl, token)),
     });
 
   before(async () => {
@@ -154,7 +155,7 @@ describe('API: store-review decisions (sessions, shared demo, payment retention)
     const second = await login();
     const demoId = first.user.id;
 
-    const res = await deleteAccount(first.token);
+    const res = await deleteAccount(first.token, true);
     assert.equal(res.status, 200);
     const body = (await res.json()) as { purged?: boolean; demoReset?: boolean };
     assert.equal(body.purged, true);

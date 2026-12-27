@@ -1,3 +1,4 @@
+import { deletionBody } from './accountDeletionPreview.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -164,7 +165,7 @@ describe('Server API Security, JSON Error Envelope & Persistence', () => {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify(await deletionBody(baseUrl, token)),
     });
     assert.equal(confirmedRes.status, 200);
     const purgeBody = (await confirmedRes.json()) as { ok?: boolean; purged?: boolean };

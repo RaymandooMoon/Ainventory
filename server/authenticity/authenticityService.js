@@ -134,6 +134,40 @@ async function markPaidOrderRefundPending(
   return true;
 }
 
+// An editor can start a check for another member's garment. Close only the
+// unfinished work for the deleted garment, keeping the payer and finished
+// checks intact. A confirming payment still needs its provider reconciliation.
+export async function closePendingGarmentChecks(db, userId, garmentIds) {
+  const slots = garmentIds.map(() => '?').join(', ');
+  const pending = "status IN ('submitted', 'in_review', 'additional_photos_needed')";
+  const scope = `user_id <> ? AND garment_id IN (${slots})`;
+  const args = [userId, ...garmentIds];
+  const lock = db.dialect === 'postgres' ? ' FOR UPDATE' : '';
+  const orders = await db.prepare(
+    `SELECT order_id, provider, amount_krw, submission_id, status FROM authenticity_payment_orders
+     WHERE ${scope} AND status IN ('pending', 'paid')
+       AND (submission_id IS NULL OR submission_id IN
+         (SELECT id FROM authenticity_submissions WHERE ${pending}))
+     ORDER BY order_id${lock}`
+  ).all(...args);
+  for (const order of orders) {
+    if (order.status === 'pending') {
+      await db.prepare(
+        "DELETE FROM authenticity_payment_orders WHERE order_id = ? AND status = 'pending' AND paid_at IS NULL"
+      ).run(order.order_id);
+      continue;
+    }
+    await markPaidOrderRefundPending(db, {
+      orderId: order.order_id, provider: order.provider, amountKrw: order.amount_krw,
+      submissionId: order.submission_id, reason: 'GARMENT_NOT_FOUND', nowIso: new Date().toISOString(),
+    });
+    await db.prepare(
+      "UPDATE authenticity_payment_orders SET submission_id = NULL, garment_id = 0 WHERE order_id = ? AND status = 'refund_pending'"
+    ).run(order.order_id);
+  }
+  await db.prepare(`DELETE FROM authenticity_submissions WHERE ${scope} AND ${pending}`).run(...args);
+}
+
 const PAYMENT_CONFIRM_DELAYED_KO = '결제 확인이 늦어지고 있어요. 다시 결제하지 마세요.';
 const PAYMENT_CONFIRM_DELAYED_EN = 'Payment confirmation is delayed. Please do not pay again.';
 const CONFIRMING_SWEEP_MIN_AGE_MS = 10 * 60 * 1000;

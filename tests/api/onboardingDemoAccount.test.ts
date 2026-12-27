@@ -1,3 +1,4 @@
+import { deletionBody } from './accountDeletionPreview.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -231,7 +232,7 @@ describe('onboarding demo: one temporary account per visitor (POST /api/auth/onb
     const res = await fetch(`${baseUrl}/api/auth/account`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${a.token}` },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify(await deletionBody(baseUrl, a.token)),
     });
     assert.equal(res.status, 200);
     const body = (await res.json()) as { purged?: boolean; demoReset?: boolean };

@@ -36,6 +36,7 @@ const {
   consumePendingAccountDeletion,
   isAccountDeletionPath,
   markPendingAccountDeletion,
+  readDeletionPreview,
 } = await import('../../src/utils/accountDeletionLink.ts');
 const {
   ECONOMY_STORAGE_KEY,
@@ -128,6 +129,8 @@ function createDeleteHandlerHarness(
   const handler = vm.runInNewContext(
     `${src.slice(start, end)}\nhandleImmediatePermanentDelete`,
     {
+      deletionPreview: { confirmation: 'fixture', userId: 12 },
+      standaloneAccount: false,
       setDeleting: (v: boolean) => deletingStates.push(v),
       user: { id: 12, isSampleDemo: false },
       apiFetch: apiFetchImpl,
@@ -163,6 +166,21 @@ function createDeleteHandlerHarness(
 }
 
 describe('account deletion confirmation', () => {
+  it('requires a complete current preview for this account and groups undisclosed closets', () => {
+    const preview = {
+      userId: 12, garmentCount: 5, confirmation: 'fixture',
+      closets: [{ name: 'Current', garmentCount: 2 }],
+    };
+    assert.equal(readDeletionPreview(preview, 12)?.otherCount, 3);
+    assert.equal(readDeletionPreview(preview, 13), null);
+    assert.equal(readDeletionPreview({ ...preview, garmentCount: 1 }, 12), null);
+    assert.equal(readDeletionPreview({ ...preview, garmentCount: null }, 12), null);
+    assert.equal(readDeletionPreview({ ...preview, confirmation: '' }, 12), null);
+    assert.equal(readDeletionPreview({ ...preview, _fromOfflineCache: true }, 12), null);
+    assert.equal(readDeletionPreview({ ...preview, closets: [null] }, 12), null);
+    assert.equal(readDeletionPreview({ ...preview, closets: [], garmentCount: 0 }, 12)?.garmentCount, 0);
+  });
+
   it('accepts only 200 { ok: true, purged: true } from DELETE /auth/account in apiFetch', async () => {
     const prevFetch = globalThis.fetch;
     const prevLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -201,7 +219,7 @@ describe('account deletion confirmation', () => {
           () =>
             apiFetch('/auth/account', {
               method: 'DELETE',
-              body: JSON.stringify({ confirmPermanentDelete: true }),
+              body: JSON.stringify({ confirmPermanentDelete: true, confirmation: 'fixture' }),
             }),
           (err: unknown) =>
             err instanceof ApiError &&
@@ -218,7 +236,7 @@ describe('account deletion confirmation', () => {
 
       const confirmed = await apiFetch<{ ok: boolean; purged: boolean }>('/auth/account', {
         method: 'DELETE',
-        body: JSON.stringify({ confirmPermanentDelete: true }),
+        body: JSON.stringify({ confirmPermanentDelete: true, confirmation: 'fixture' }),
       });
       assert.equal(confirmed.ok, true);
       assert.equal(confirmed.purged, true);

@@ -1,4 +1,5 @@
 // API tests for per-garment wash & repair history ("이 옷의 시작과 끝")
+import { deletionBody } from './accountDeletionPreview.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -526,9 +527,7 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
     assert.equal(bEventRes.status, 201);
     const bEventId = (bEventRes.json.event as LifeEventDto).id;
 
-    const delRes = await api('DELETE', '/auth/account', member.token, {
-      confirmPermanentDelete: true,
-    });
+    const delRes = await api('DELETE', '/auth/account', member.token, await deletionBody(baseUrl, member.token));
     assert.equal(delRes.status, 200);
 
     const goneCount = (await db
@@ -1067,9 +1066,7 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
       })
     ).json.event as LifeEventDto;
 
-    const deletedAccount = await api('DELETE', '/auth/account', leaveUser.token, {
-      confirmPermanentDelete: true,
-    });
+    const deletedAccount = await api('DELETE', '/auth/account', leaveUser.token, await deletionBody(baseUrl, leaveUser.token));
     assert.equal(deletedAccount.status, 200);
 
     const deletedLeaverRow = await db

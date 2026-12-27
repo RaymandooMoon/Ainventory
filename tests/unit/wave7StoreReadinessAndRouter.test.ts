@@ -134,7 +134,7 @@ describe('Wave 7: Native Store Branding, IAP Guideline 3.1.1 Guard, Bundle Prelo
     const upm = fs.readFileSync(path.join(ROOT, 'src/contracts/userProcessMap.ts'), 'utf8');
     assert.equal(upm.includes('7일 청약철회'), false);
     assert.ok(upm.includes('자동 갱신 없음'));
-    assert.ok(upm.includes('raymond@ainvtry.com'));
+    assert.ok(upm.includes('지원 이메일로 환불 요청 안내'));
 
     const e2eSpec = fs.readFileSync(
       path.join(ROOT, 'tests/e2e/wave-commercial-flows.spec.ts'),

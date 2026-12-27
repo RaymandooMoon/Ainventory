@@ -1,5 +1,6 @@
 // API tests verifying access checks at answer time for idempotency replays,
 // calendar wear statistics, and newsletter unsubscribe requests.
+import { deletionBody } from './accountDeletionPreview.ts';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -935,9 +936,7 @@ describe('Access checked when the answer is given', () => {
          VALUES (?, NULL, '2026-12-10', 1)`
       )
       .run(gBId);
-    const delAccount = await api('DELETE', '/auth/account', tempMember.token, {
-      confirmPermanentDelete: true,
-    });
+    const delAccount = await api('DELETE', '/auth/account', tempMember.token, await deletionBody(baseUrl, tempMember.token));
     assert.equal(delAccount.status, 200);
 
     const personalCreditsAfterDel = (await db
@@ -1109,9 +1108,7 @@ describe('Access checked when the answer is given', () => {
       reclaimOwnedItems: false,
     });
     assert.equal(loggerLeave.status, 200);
-    const purgeOwner = await api('DELETE', '/auth/account', tempOwner.token, {
-      confirmPermanentDelete: true,
-    });
+    const purgeOwner = await api('DELETE', '/auth/account', tempOwner.token, await deletionBody(baseUrl, tempOwner.token));
     assert.equal(purgeOwner.status, 200);
 
     // Purging the old closet deletes the outfit that stayed behind (and cascades its credit),

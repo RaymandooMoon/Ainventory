@@ -1,5 +1,6 @@
 // UPM-ACCT-04 — Store-readiness erasure gaps: daily director cache, invitations addressed to the user,
 // content-addressed VTON render cache named by the user's jobs, and in-memory VTON telemetry.
+import { deletionBody } from './accountDeletionPreview.ts';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -90,7 +91,7 @@ describe('API: account deletion covers store-review erasure gaps (UPM-ACCT-04)',
     return fetch(`${baseUrl}/api/auth/account`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify(await deletionBody(baseUrl, token)),
     });
   }
 
