@@ -34,7 +34,11 @@ import {
   resolveQuotaTierForUser,
   resolveQuotaUserIdForUser,
 } from './onboardingDemoAccount.js';
-import { classifyStoredPackingItems } from './routes/packingListRoutes.js';
+import {
+  canReadPackingUpload,
+  classifyStoredPackingItems,
+  extractPackingKeyGarmentId,
+} from './routes/packingListRoutes.js';
 
 function parsePositiveIntId(raw) {
   if (
@@ -199,14 +203,29 @@ async function sanitizeExportPackingLists(
         readabilityCache,
         db
       );
-      if (hiddenRaw.length === 0) {
-        return { ...p, items: visibleRaw };
+      // A row of the member's own piece may still hold an older picture of another closet.
+      let pictureRemoved = false;
+      const items = await Promise.all(
+        visibleRaw.map(async (item) => {
+          if (
+            typeof item.image_url !== 'string' ||
+            !/^\/uploads\//i.test(item.image_url.trim()) ||
+            (await canReadPackingUpload(item.image_url, readableUploadClosets, readabilityCache, db))
+          ) {
+            return item;
+          }
+          pictureRemoved = true;
+          return { ...item, image_url: null };
+        })
+      );
+      if (hiddenRaw.length === 0 && !pictureRemoved) {
+        return { ...p, items };
       }
       return {
         ...p,
-        items_json: JSON.stringify(visibleRaw),
-        items: visibleRaw,
-        missing_item_count: hiddenRaw.length,
+        items_json: JSON.stringify(items),
+        items,
+        ...(hiddenRaw.length > 0 ? { missing_item_count: hiddenRaw.length } : {}),
       };
     })
   );
@@ -436,7 +455,7 @@ export function registerBillingAndAccountRoutes(
         ...pRows.flatMap((p) =>
           safeParseJsonArray(p.items_json, []).flatMap((item) => {
             if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
-            return [item.garment_id];
+            return [item.garment_id, extractPackingKeyGarmentId(item.key)];
           })
         ),
       ]);

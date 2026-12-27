@@ -275,6 +275,11 @@ describe('Wave 6 API: GET /api/account/export & Wave 6 Telemetry Events', () => 
       .run(buildWishlistClosetKey(exporter.id));
     const ownWishId = Number(wishRes.lastInsertRowid);
 
+    const foreignRow = (await dbMod.default
+      .prepare('SELECT id FROM garments WHERE image_url = ?')
+      .get(otherImageUrl)) as { id: number };
+    const foreignId = Number(foreignRow.id);
+
     const rawItems = [
       { key: 'owned', name: '내 코트', image_url: ownedImageUrl, checked: false },
       { key: 'other', name: '떠난 코트', image_url: otherImageUrl, checked: false },
@@ -286,6 +291,14 @@ describe('Wave 6 API: GET /api/account/export & Wave 6 Telemetry Events', () => 
         garment_id: ownWishId,
         name: '내 위시 셔츠',
         image_url: '/seed/wish.webp',
+        checked: false,
+      },
+      { key: `g-${foreignId}`, garment_id: null, name: '돌려받은 코트', image_url: null, checked: false },
+      {
+        key: 'old-picture',
+        garment_id: ownWishId,
+        name: '옛 사진 셔츠',
+        image_url: otherImageUrl,
         checked: false,
       },
     ];
@@ -327,8 +340,11 @@ describe('Wave 6 API: GET /api/account/export & Wave 6 Telemetry Events', () => 
       { key: 'owned', name: '내 코트', image_url: ownedImageUrl },
       { key: 'seed', name: '샘플 아우터', image_url: seedImageUrl },
       { key: `g-${ownWishId}`, name: '내 위시 셔츠', image_url: '/seed/wish.webp' },
+      { key: 'old-picture', name: '옛 사진 셔츠', image_url: null },
     ];
-    assert.equal(exported.missing_item_count, 3);
+    assert.equal(exported.missing_item_count, 4);
+    assert.equal(exported.items_json.includes('돌려받은 코트'), false);
+    assert.equal(exported.items_json.includes(`g-${foreignId}`), false);
     assert.equal(exported.items_json.includes('떠난 코트'), false);
     assert.equal(exported.items_json.includes(otherImageUrl), false);
 

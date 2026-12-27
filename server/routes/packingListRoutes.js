@@ -105,6 +105,32 @@ function parseIsoDateField(raw) {
 }
 
 /**
+ * Garment id named by a stored row's key (`g-123`, `garment_123`), or null.
+ *
+ * @param {unknown} rawKey
+ */
+export function extractPackingKeyGarmentId(rawKey) {
+  if (typeof rawKey !== 'string') return null;
+  const match = rawKey.trim().match(/^(?:g|garment)[-_:](\d+)$/i);
+  const id = match ? Number(match[1]) : 0;
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+/** Whether the closets given may open this stored `/uploads/` address (cached per path). */
+export function canReadPackingUpload(rawUrl, readableUploadClosets, uploadCache, conn = db) {
+  const uploadPath = rawUrl.trim().split(/[?#]/)[0];
+  if (!uploadCache.has(uploadPath)) {
+    uploadCache.set(
+      uploadPath,
+      readableUploadClosets.length > 0
+        ? findReadableUploadRow(conn, readableUploadClosets, uploadPath).then(Boolean)
+        : Promise.resolve(false)
+    );
+  }
+  return uploadCache.get(uploadPath);
+}
+
+/**
  * Splits stored packing list items into visible and hidden rows using the same
  * readability rule as GET /packing-lists (no hidden item details leave the server).
  *
@@ -136,19 +162,18 @@ export async function classifyStoredPackingItems(
         hiddenRaw.push(it);
         continue;
       }
+    }
+    const keyGid = extractPackingKeyGarmentId(it.key);
+    if (keyGid !== null && !readableGarmentMap.has(keyGid)) {
+      hiddenRaw.push(it);
+      continue;
+    }
+    if (hasGarmentRef) {
       visibleRaw.push(it);
       continue;
     }
     if (typeof it.image_url === 'string' && /^\/uploads\//i.test(it.image_url.trim())) {
-      const uploadPath = it.image_url.trim().split(/[?#]/)[0];
-      if (!uploadCache.has(uploadPath)) {
-        const check =
-          readableUploadClosets.length > 0
-            ? findReadableUploadRow(conn, readableUploadClosets, uploadPath).then(Boolean)
-            : Promise.resolve(false);
-        uploadCache.set(uploadPath, check);
-      }
-      if (!(await uploadCache.get(uploadPath))) {
+      if (!(await canReadPackingUpload(it.image_url, readableUploadClosets, uploadCache, conn))) {
         hiddenRaw.push(it);
         continue;
       }
