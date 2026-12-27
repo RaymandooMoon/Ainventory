@@ -407,6 +407,22 @@ describe('V5 Bidirectional AI×Chroma Hybrid Matting, Universal Despill & WebGPU
         win: {},
       },
       {
+        label: 'Android tablet requesting desktop site',
+        ...makeNav('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36', {
+          maxTouchPoints: 5,
+          userAgentData: { mobile: false },
+        }),
+        win: {},
+      },
+      {
+        label: 'Unknown platform with touch points',
+        ...makeNav('Mozilla/5.0 (X11; CustomOS x86_64) AppleWebKit/537.36', {
+          maxTouchPoints: 2,
+          userAgentData: { mobile: false },
+        }),
+        win: {},
+      },
+      {
         label: 'Capacitor native app',
         ...makeNav('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0'),
         win: { Capacitor: { isNativePlatform: () => true } },
@@ -450,6 +466,22 @@ describe('V5 Bidirectional AI×Chroma Hybrid Matting, Universal Despill & WebGPU
     assert.equal(isDesktopForWebGpu(winDesktop.nav, {}), true);
     assert.equal(await probeImglyWebGpuAdapter(winDesktop.nav, {}), true);
     assert.equal(winDesktop.getAdapterRequests(), 1);
+
+    const linuxDesktop = makeNav('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36', {
+      maxTouchPoints: 0,
+      userAgentData: { mobile: false },
+    });
+    assert.equal(isDesktopForWebGpu(linuxDesktop.nav, {}), true);
+    assert.equal(await probeImglyWebGpuAdapter(linuxDesktop.nav, {}), true);
+    assert.equal(linuxDesktop.getAdapterRequests(), 1);
+
+    const crosDesktop = makeNav('Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36', {
+      maxTouchPoints: 10,
+      userAgentData: { mobile: false },
+    });
+    assert.equal(isDesktopForWebGpu(crosDesktop.nav, {}), true);
+    assert.equal(await probeImglyWebGpuAdapter(crosDesktop.nav, {}), true);
+    assert.equal(crosDesktop.getAdapterRequests(), 1);
   });
 
   it('keeps WebGPU healthy on slow or timed-out preload and falls back to CPU only when GPU errors without timing out', async () => {
@@ -457,10 +489,14 @@ describe('V5 Bidirectional AI×Chroma Hybrid Matting, Universal Despill & WebGPU
     const gpuBlob = new Blob(['gpu'], { type: 'image/png' });
     const cpuBlob = new Blob(['cpu'], { type: 'image/png' });
 
-    // 1) Preload takes longer than gpuTimeoutMs but completes inside total budget: GPU timer starts after preload.
+    // 1) Preload takes longer than gpuTimeoutMs but completes inside total budget: GPU timer starts after preload,
+    //    and both preload and removeBackground receive the exact same settings object (equal JSON.stringify).
     {
       const calls: string[] = [];
-      const captured: { preloadCfg: Record<string, unknown> | null } = { preloadCfg: null };
+      const captured: {
+        preloadCfg: Record<string, unknown> | null;
+        removeCfg: Record<string, unknown> | null;
+      } = { preloadCfg: null, removeCfg: null };
       const totalController = new AbortController();
       const totalTimer = setTimeout(() => totalController.abort('timeout'), 500);
       try {
@@ -477,6 +513,7 @@ describe('V5 Bidirectional AI×Chroma Hybrid Matting, Universal Despill & WebGPU
           },
           removeFn: async (_blob, cfg) => {
             calls.push(`remove:${String(cfg.device)}`);
+            captured.removeCfg = cfg;
             assert.equal(cfg.model, 'isnet_fp16');
             assert.equal(cfg.publicPath, 'https://example.com/models/');
             return gpuBlob;
@@ -487,10 +524,14 @@ describe('V5 Bidirectional AI×Chroma Hybrid Matting, Universal Despill & WebGPU
         assert.equal(res.gpuBroken, false);
         assert.deepEqual(calls, ['preload', 'remove:gpu']);
         assert.ok(captured.preloadCfg);
+        assert.ok(captured.removeCfg);
+        assert.equal(captured.preloadCfg, captured.removeCfg);
+        assert.equal(JSON.stringify(captured.preloadCfg), JSON.stringify(captured.removeCfg));
         assert.equal(captured.preloadCfg.model, 'isnet_fp16');
         assert.equal(captured.preloadCfg.device, 'gpu');
         assert.equal(captured.preloadCfg.publicPath, 'https://example.com/models/');
         assert.deepEqual(captured.preloadCfg.fetchArgs, { signal: totalController.signal });
+        assert.deepEqual(captured.preloadCfg.output, { format: 'image/png', quality: 0.92 });
       } finally {
         clearTimeout(totalTimer);
       }
@@ -609,6 +650,7 @@ describe('V5 Bidirectional AI×Chroma Hybrid Matting, Universal Despill & WebGPU
           removeFn: async (_blob, cfg) => {
             calls.push(`remove:${String(cfg.device)}`);
             const sig = (cfg.fetchArgs as { signal: AbortSignal }).signal;
+            assert.equal(sig, totalController.signal);
             await new Promise<void>((_resolve, reject) => {
               sig.addEventListener('abort', () => reject(new Error('gpu timeout')), { once: true });
             });
@@ -619,6 +661,65 @@ describe('V5 Bidirectional AI×Chroma Hybrid Matting, Universal Despill & WebGPU
         assert.equal(res.gpuTimedOut, true);
         assert.equal(res.gpuBroken, true);
         assert.deepEqual(calls, ['preload', 'remove:gpu']);
+      } finally {
+        clearTimeout(totalTimer);
+      }
+    }
+
+    // 6) Preload throws a network error: keep WebGPU enabled and fall back to CPU.
+    {
+      const calls: string[] = [];
+      const totalController = new AbortController();
+      const totalTimer = setTimeout(() => totalController.abort('timeout'), 500);
+      try {
+        const res = await runImglyInferenceWithPreload({
+          inputBlob,
+          preferredDevice: 'gpu',
+          totalSignal: totalController.signal,
+          gpuTimeoutMs: 200,
+          preloadFn: async () => {
+            calls.push('preload');
+            throw new TypeError('Failed to fetch');
+          },
+          removeFn: async (_blob, cfg) => {
+            calls.push(`remove:${String(cfg.device)}`);
+            return cpuBlob;
+          },
+        });
+        assert.equal(res.status, 'ok');
+        assert.equal(res.blob, cpuBlob);
+        assert.equal(res.gpuBroken, false);
+        assert.deepEqual(calls, ['preload', 'remove:cpu']);
+      } finally {
+        clearTimeout(totalTimer);
+      }
+    }
+
+    // 7) Preload throws a non-abort, non-network error: mark WebGPU broken and fall back to CPU in remaining time.
+    {
+      const calls: string[] = [];
+      const totalController = new AbortController();
+      const totalTimer = setTimeout(() => totalController.abort('timeout'), 500);
+      try {
+        const res = await runImglyInferenceWithPreload({
+          inputBlob,
+          preferredDevice: 'gpu',
+          totalSignal: totalController.signal,
+          gpuTimeoutMs: 200,
+          preloadFn: async () => {
+            calls.push('preload');
+            throw new Error('Failed to create ONNX session');
+          },
+          removeFn: async (_blob, cfg) => {
+            calls.push(`remove:${String(cfg.device)}`);
+            assert.deepEqual(cfg.fetchArgs, { signal: totalController.signal });
+            return cpuBlob;
+          },
+        });
+        assert.equal(res.status, 'ok');
+        assert.equal(res.blob, cpuBlob);
+        assert.equal(res.gpuBroken, true);
+        assert.deepEqual(calls, ['preload', 'remove:cpu']);
       } finally {
         clearTimeout(totalTimer);
       }
