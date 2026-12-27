@@ -73,6 +73,7 @@ export function registerGarmentLifeRoutes(router, deps) {
 
     return res.json({
       garmentId: snapshot.garmentId,
+      closet_owner: snapshot.closetOwner,
       events: snapshot.events,
       wear: snapshot.wear,
       lastWashedDate: snapshot.lastWashedDate,

@@ -127,9 +127,11 @@ import {
   triggerHaptic,
 } from './utils/nativeBridge.ts';
 import {
+  SHARED_CLOSET_OFFLINE_EXPIRED_CODE,
   closetAccessGeneration,
   confirmClosetMembershipFromServer,
   filterDeniedClosets,
+  getSharedClosetExpiryState,
   purgeDeniedClosetOfflineCache,
   purgeLostClosetsOfflineCache,
   resolveLostClosetBucketKey,
@@ -486,6 +488,9 @@ export default function App() {
   const [wishlistGarments, setWishlistGarments] = useState([]);
   const [garmentsLoading, setGarmentsLoading] = useState(
     () => !(getPrefetchedSampleGarments()?.length > 0)
+  );
+  const [expiredSharedCloset, setExpiredSharedCloset] = useState(
+    /** @type {{ closetKey: string, message: string } | null} */ (null)
   );
   const [refreshKey, setRefreshKey] = useState(0);
   const garmentsMutationSeqRef = useRef(0);
@@ -1495,6 +1500,7 @@ export default function App() {
 
       garmentsMutationSeqRef.current += 1;
       setGarments([]);
+      setExpiredSharedCloset(null);
       setGarmentsLoading(true);
       setPreEquippedGarment((prev) =>
         prev && String(prev.closet_owner || '') === lostClosetKey ? null : prev
@@ -1535,6 +1541,25 @@ export default function App() {
     [appBasePath, isAuthenticatedMember, isEmbedMode, showToast]
   );
 
+  const applySharedClosetOfflineExpired = useCallback((closetKey) => {
+    const cleanKey = String(closetKey || '').trim();
+    if (!cleanKey || cleanKey === 'sample') return;
+    garmentsMutationSeqRef.current += 1;
+    setGarments([]);
+    setGarmentsLoading(false);
+    setPreEquippedGarment((prev) =>
+      prev && String(prev.closet_owner || '') === cleanKey ? null : prev
+    );
+    setExpiredSharedCloset({
+      closetKey: cleanKey,
+      message: tx(
+        langRef.current,
+        '공유 옷장은 7일 넘게 연결되지 않으면 오프라인에서 볼 수 없어요. 인터넷에 연결하면 바로 다시 보여요.',
+        "Shared closets can't be viewed offline after more than 7 days without connecting. Connect to the internet to see it again right away."
+      ),
+    });
+  }, []);
+
   // 앱이 다시 전면으로 올라올 때, 그리고 공유 옷장이 열려 있는 동안 1분마다 권한 해제를 확인합니다.
   useEffect(() => {
     if (!authReady || !isAuthenticatedMember || typeof document === 'undefined') {
@@ -1546,13 +1571,14 @@ export default function App() {
       const activeKey = activeRealClosetKeyRef.current;
       const defaultKey = String(activeUserRef.current?.defaultCloset || '').trim();
       const meta = closetsOverviewRef.current.realClosets.find((c) => c.closetKey === activeKey);
-      return Boolean(
-        activeKey &&
-          activeKey !== 'sample' &&
-          activeKey !== defaultKey &&
-          !meta?.isDefaultPersonal &&
-          (!meta || meta.closetType === 'shared')
-      );
+      if (!activeKey || activeKey === 'sample') return false;
+      if (!meta) return activeKey !== defaultKey;
+      const hasMultipleMembers =
+        (typeof meta.memberCount === 'number' && meta.memberCount > 1) ||
+        (Array.isArray(meta.members) && meta.members.length > 1);
+      if (hasMultipleMembers) return true;
+      if (typeof meta.memberCount === 'number' && meta.memberCount <= 1) return false;
+      return meta.closetType === 'shared';
     };
     /** @param {{ onlyIfLost?: boolean }} [options] */
     const checkClosetAccess = ({ onlyIfLost = false } = {}) => {
@@ -1601,16 +1627,54 @@ export default function App() {
     const timer = window.setInterval(() => {
       if (isSharedClosetOnScreen()) checkClosetAccess({ onlyIfLost: true });
     }, 60_000);
+    const MAX_EXPIRY_TIMER_MS = 24 * 60 * 60 * 1000;
+    /** @type {number | null} */
+    let expiryTimerId = null;
+    const clearExpiryTimer = () => {
+      if (expiryTimerId !== null) {
+        window.clearTimeout(expiryTimerId);
+        expiryTimerId = null;
+      }
+    };
+    const checkSharedClosetExpiry = () => {
+      clearExpiryTimer();
+      if (cancelled || !isSharedClosetOnScreen()) return;
+      const targetKey = activeRealClosetKeyRef.current;
+      void getSharedClosetExpiryState(targetKey).then((state) => {
+        if (cancelled || activeRealClosetKeyRef.current !== targetKey) return;
+        if (state.expired) {
+          applySharedClosetOfflineExpired(targetKey);
+          return;
+        }
+        if (typeof state.expiresAt === 'number') {
+          const remaining = Math.max(0, state.expiresAt - Date.now());
+          const delay = Math.min(remaining + 1, MAX_EXPIRY_TIMER_MS);
+          expiryTimerId = window.setTimeout(checkSharedClosetExpiry, delay);
+        }
+      });
+    };
+    checkSharedClosetExpiry();
+    document.addEventListener('visibilitychange', checkSharedClosetExpiry);
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', checkSharedClosetExpiry);
+    window.addEventListener('pageshow', checkSharedClosetExpiry);
     return () => {
       cancelled = true;
+      clearExpiryTimer();
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', checkSharedClosetExpiry);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', checkSharedClosetExpiry);
+      window.removeEventListener('pageshow', checkSharedClosetExpiry);
     };
   }, [
     authReady,
     isAuthenticatedMember,
     user?.id,
+    activeRealClosetKey,
+    closetsOverview,
+    refreshKey,
+    applySharedClosetOfflineExpired,
     handleSharedClosetAccessLost,
     purgeLostClosetsFromOverview,
   ]);
@@ -1717,10 +1781,15 @@ export default function App() {
         if (Array.isArray(res?.wishlistGarments)) {
           setWishlistGarments(res.wishlistGarments);
         }
+        setExpiredSharedCloset(null);
       })
       .catch((err) => {
         if (!cancelled && garmentsMutationSeqRef.current === seqAtStart) {
           settled = true;
+          if (err?.data?.code === SHARED_CLOSET_OFFLINE_EXPIRED_CODE) {
+            applySharedClosetOfflineExpired(activeCloset);
+            return;
+          }
           if (!isEffectivelyOffline() && isClosetAccessLost(err)) {
             if (handleSharedClosetAccessLost(activeCloset)) {
               return;
@@ -1751,6 +1820,7 @@ export default function App() {
     };
   }, [
     activeCloset,
+    applySharedClosetOfflineExpired,
     authReady,
     handleSharedClosetAccessLost,
     isAuthenticatedMember,
@@ -3541,12 +3611,26 @@ export default function App() {
       accessLossHandledClosetRef.current = '';
       lastRecoveryTargetClosetRef.current = '';
       activeRealClosetKeyRef.current = nextKey;
+      setExpiredSharedCloset(null);
       setActiveRealClosetKey(nextKey);
       saveStoredRealClosetKey(user?.id, nextKey);
       setWardrobeMode('real');
     },
     [user?.id]
   );
+
+  const handleViewOwnClosetFromExpired = useCallback(() => {
+    const ownKey =
+      String(user?.defaultCloset || '').trim() ||
+      closetsOverviewRef.current.realClosets.find((c) => c.isDefaultPersonal && c.closetKey)?.closetKey ||
+      '';
+    if (!ownKey) return;
+    setGarmentsLoading(true);
+    handleSelectRealCloset(ownKey);
+    if (activeTab !== 'closet') {
+      navigateTab('closet');
+    }
+  }, [activeTab, handleSelectRealCloset, navigateTab, user?.defaultCloset]);
 
   const handleClosetsOverviewUpdated = useCallback(
     async (nextOverview, switchToClosetKey, expectedGeneration) => {
@@ -4059,7 +4143,97 @@ export default function App() {
             );
           })()}
 
-          {activeTab === 'closet' && (
+          {activeTab === 'closet' && expiredSharedCloset?.closetKey === activeCloset && (
+            <section
+              className="hig-screen-container"
+              role="status"
+              data-shared-closet-expired="true"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '16px',
+                minHeight: '60vh',
+                padding: '24px',
+                textAlign: 'center',
+              }}
+            >
+              <p
+                style={{
+                  maxWidth: '360px',
+                  margin: 0,
+                  fontSize: '0.95rem',
+                  lineHeight: 1.55,
+                  color: 'var(--hig-text-primary, #1d1d1f)',
+                }}
+              >
+                {expiredSharedCloset.message}
+              </p>
+              <button
+                type="button"
+                onClick={handleViewOwnClosetFromExpired}
+                style={{
+                  minHeight: '44px',
+                  padding: '0 20px',
+                  borderRadius: '999px',
+                  border: '1px solid var(--hig-border-strong, rgba(29, 29, 31, 0.2))',
+                  background: 'var(--hig-text-primary, #1d1d1f)',
+                  color: 'var(--hig-bg-elevated, #ffffff)',
+                  fontSize: '0.9rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                {tx(lang, '내 옷장 보기', 'View my closet')}
+              </button>
+            </section>
+          )}
+
+          {activeTab !== 'closet' &&
+            activeTab !== 'calendar' &&
+            activeTab !== 'admin' &&
+            expiredSharedCloset?.closetKey === activeCloset && (
+              <div
+                role="status"
+                data-shared-closet-expired="true"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  margin: '12px 16px 0',
+                  padding: '12px 16px',
+                  borderRadius: '14px',
+                  border: '1px solid var(--hig-border-subtle, rgba(29, 29, 31, 0.12))',
+                  background: 'var(--hig-bg-elevated, #ffffff)',
+                  color: 'var(--hig-text-primary, #1d1d1f)',
+                  fontSize: '0.85rem',
+                }}
+              >
+                <span>{expiredSharedCloset.message}</span>
+                <button
+                  type="button"
+                  onClick={handleViewOwnClosetFromExpired}
+                  style={{
+                    flexShrink: 0,
+                    minHeight: '36px',
+                    padding: '0 14px',
+                    borderRadius: '999px',
+                    border: '1px solid var(--hig-border-strong, rgba(29, 29, 31, 0.2))',
+                    background: 'var(--hig-text-primary, #1d1d1f)',
+                    color: 'var(--hig-bg-elevated, #ffffff)',
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {tx(lang, '내 옷장 보기', 'View my closet')}
+                </button>
+              </div>
+            )}
+
+          {activeTab === 'closet' && expiredSharedCloset?.closetKey !== activeCloset && (
             <WardrobeView
               user={user}
               activeCloset={activeCloset}
