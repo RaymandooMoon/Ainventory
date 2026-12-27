@@ -76,7 +76,7 @@ export function registerNewsletterRoutes(router, deps) {
     parseSqliteUtcMs,
     hashNewsletterSecret,
     newsletterFetchImpl,
-  } = createNewsletterSupport(deps);
+  } = deps.newsletterSupport || createNewsletterSupport(deps);
 
 
   router.get('/newsletter/health', (_req, res) => {
@@ -273,7 +273,10 @@ export function registerNewsletterRoutes(router, deps) {
         });
       }
 
-      if (row.status !== 'pending' || (!row.verification_code_hash && !row.verification_token_hash)) {
+      // Accept both pending sign-ups and unsubscribed rows that received a fresh confirmation mail.
+      const allowedStatus =
+        row.status === 'pending' || row.status === 'unsubscribed' ? row.status : null;
+      if (!allowedStatus || (!row.verification_code_hash && !row.verification_token_hash)) {
         return res.status(400).json({
           ok: false,
           error: '진행 중인 이메일 인증 내역이 없습니다. 인증코드를 먼저 요청해 주세요.',
@@ -281,7 +284,7 @@ export function registerNewsletterRoutes(router, deps) {
         });
       }
 
-      // Every change below applies only while this exact code is still the one waiting.
+      // Every change below applies only while this exact code and status are still the ones waiting.
       const challenge = [row.verification_code_hash || '', row.verification_token_hash || ''];
       const expiresMs = parseSqliteUtcMs(row.verification_expires_at);
       if (!expiresMs || Date.now() > expiresMs) {
@@ -289,10 +292,10 @@ export function registerNewsletterRoutes(router, deps) {
           .prepare(
             `UPDATE newsletter_subscribers
              SET verification_code_hash = NULL, verification_token_hash = NULL, updated_at = datetime('now')
-             WHERE id = ? AND status = 'pending'
+             WHERE id = ? AND status = ?
                AND COALESCE(verification_code_hash, '') = ? AND COALESCE(verification_token_hash, '') = ?`
           )
-          .run(row.id, ...challenge);
+          .run(row.id, allowedStatus, ...challenge);
         return res.status(400).json({
           ok: false,
           error: '인증 유효시간(10분)이 만료되었습니다. 인증코드를 다시 요청해 주세요.',
@@ -306,10 +309,10 @@ export function registerNewsletterRoutes(router, deps) {
           .prepare(
             `UPDATE newsletter_subscribers
              SET verification_code_hash = NULL, verification_token_hash = NULL, updated_at = datetime('now')
-             WHERE id = ? AND status = 'pending'
+             WHERE id = ? AND status = ?
                AND COALESCE(verification_code_hash, '') = ? AND COALESCE(verification_token_hash, '') = ?`
           )
-          .run(row.id, ...challenge);
+          .run(row.id, allowedStatus, ...challenge);
         return res.status(429).json({
           ok: false,
           error: `인증 시도 횟수(${NEWSLETTER_MAX_VERIFY_FAILS}회)를 초과했습니다. 인증코드를 다시 발송해 주세요.`,
@@ -334,10 +337,10 @@ export function registerNewsletterRoutes(router, deps) {
             .prepare(
               `UPDATE newsletter_subscribers
                SET verification_fail_count = ?, verification_code_hash = NULL, verification_token_hash = NULL, updated_at = datetime('now')
-               WHERE id = ? AND status = 'pending'
+               WHERE id = ? AND status = ?
                AND COALESCE(verification_code_hash, '') = ? AND COALESCE(verification_token_hash, '') = ?`
             )
-            .run(nextFails, row.id, ...challenge);
+            .run(nextFails, row.id, allowedStatus, ...challenge);
           return res.status(429).json({
             ok: false,
             error: `인증 시도 횟수(${NEWSLETTER_MAX_VERIFY_FAILS}회)를 초과했습니다. 인증코드를 다시 발송해 주세요.`,
@@ -347,10 +350,10 @@ export function registerNewsletterRoutes(router, deps) {
         }
         await db
           .prepare(
-            `UPDATE newsletter_subscribers SET verification_fail_count = ?, updated_at = datetime('now') WHERE id = ? AND status = 'pending'
+            `UPDATE newsletter_subscribers SET verification_fail_count = ?, updated_at = datetime('now') WHERE id = ? AND status = ?
                AND COALESCE(verification_code_hash, '') = ? AND COALESCE(verification_token_hash, '') = ?`
           )
-          .run(nextFails, row.id, ...challenge);
+          .run(nextFails, row.id, allowedStatus, ...challenge);
         const remainingAttempts = Math.max(0, NEWSLETTER_MAX_VERIFY_FAILS - nextFails);
         return res.status(400).json({
           ok: false,
@@ -373,10 +376,10 @@ export function registerNewsletterRoutes(router, deps) {
                verification_expires_at = NULL,
                verification_fail_count = 0,
                updated_at = datetime('now')
-           WHERE id = ? AND status = 'pending'
+           WHERE id = ? AND status = ?
                AND COALESCE(verification_code_hash, '') = ? AND COALESCE(verification_token_hash, '') = ?`
         )
-        .run(row.id, ...challenge);
+        .run(row.id, allowedStatus, ...challenge);
       if (Number(confirmed?.changes || 0) === 0) {
         // Another request confirmed, unsubscribed or asked for a new code in the meantime.
         const latest = await db
@@ -659,18 +662,36 @@ export function registerNewsletterRoutes(router, deps) {
     const notifyHandledAtEdge = String(req.headers['x-newsletter-notify-handled'] || '') === '1';
 
     try {
-      const updated = await db
-        .prepare(
-          `UPDATE newsletter_subscribers
-           SET status = 'unsubscribed',
-               unsubscribed_at = datetime('now'),
-               verification_code_hash = NULL,
-               verification_token_hash = NULL,
-               updated_at = datetime('now')
-           WHERE email = ? AND status <> 'unsubscribed'`
-        )
-        .run(email);
-      if (!notifyHandledAtEdge && Number(updated?.changes || 0) > 0) {
+      const statusChanged = await db.transaction(async (tx) => {
+        // Lock the row on Postgres so reading the prior status and clearing it stay atomic.
+        const lockClause = DB_DIALECT === 'postgres' ? ' FOR UPDATE' : '';
+        const previous = await tx
+          .prepare(`SELECT status FROM newsletter_subscribers WHERE email = ?${lockClause}`)
+          .get(email);
+        const updated = await tx
+          .prepare(
+            `UPDATE newsletter_subscribers
+             SET status = 'unsubscribed',
+                 unsubscribed_at = CASE WHEN status <> 'unsubscribed' THEN datetime('now') ELSE unsubscribed_at END,
+                 reconfirm_requested_at = NULL,
+                 verification_code_hash = NULL,
+                 verification_token_hash = NULL,
+                 verification_expires_at = NULL,
+                 updated_at = datetime('now')
+             WHERE email = ?
+               AND (
+                 status <> 'unsubscribed'
+                 OR verification_code_hash IS NOT NULL
+                 OR verification_token_hash IS NOT NULL
+                 OR verification_expires_at IS NOT NULL
+                 OR reconfirm_requested_at IS NOT NULL
+               )`
+          )
+          .run(email);
+        if (Number(updated?.changes || 0) === 0) return false;
+        return previous ? previous.status !== 'unsubscribed' : true;
+      });
+      if (!notifyHandledAtEdge && statusChanged) {
         void dispatchNewsletterNotifications(
           {
             type: 'unsubscribed',

@@ -986,4 +986,855 @@ describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () =
     assert.ok(!logBlob.includes('Invalid reply_to'));
     assert.ok(!logBlob.includes('RESEND_HTTP_422'));
   });
+
+  it('NL1: blocks manual admin approval, sends confirmation mail for pending and requested unsubscribed rows, enforces limits and 503, and verifies unsubscribed confirmation links', async (t) => {
+    const [{ registerNewsletterRoutes }, { createNewsletterSupport }, { registerAdminCoreRoutes }, { resolveNewsletterUnsubSecret, signNewsletterUnsubscribe }, cryptoMod] =
+      await Promise.all([
+        import('../../server/routes/newsletterRoutes.js'),
+        import('../../server/routes/newsletterSupport.js'),
+        import('../../server/routes/adminCoreRoutes.js'),
+        import('../../server/newsletterNotifications.js'),
+        import('node:crypto'),
+      ]);
+
+    const prevResendKey = process.env.RESEND_API_KEY;
+    const prevDevPreview = process.env.ALLOW_DEV_OTP_PREVIEW;
+    delete process.env.RESEND_API_KEY;
+    process.env.ALLOW_DEV_OTP_PREVIEW = 'true';
+
+    let nextFetchStatus = 200;
+    const sentPayloads: Array<{ to?: string[]; subject?: string; text?: string; html?: string }> = [];
+    const fakeFetch: typeof fetch = async (_input, init) => {
+      if (nextFetchStatus !== 200) {
+        return new Response(JSON.stringify({ message: 'simulated mail failure' }), { status: nextFetchStatus });
+      }
+      sentPayloads.push(JSON.parse(String(init?.body || '{}')) as {
+        to?: string[];
+        subject?: string;
+        text?: string;
+        html?: string;
+      });
+      return new Response(JSON.stringify({ id: `mock_nl1_${sentPayloads.length}` }), { status: 200 });
+    };
+
+    const localBuckets = new Map<string, { windowStart: number; count: number; lastAt: number; windowMs: number }>();
+    const localRateLimit = (bucketKey: string, maxCount: number) => {
+      const now = Date.now();
+      const entry = localBuckets.get(bucketKey);
+      if (!entry || now - entry.windowStart > 600_000) {
+        localBuckets.set(bucketKey, { windowStart: now, count: 1, lastAt: now, windowMs: 600_000 });
+        return { allowed: true, remaining: maxCount - 1, retryAfterSec: 0 };
+      }
+      if (entry.count >= maxCount) {
+        return { allowed: false, remaining: 0, retryAfterSec: 60 };
+      }
+      entry.count += 1;
+      entry.lastAt = now;
+      return { allowed: true, remaining: maxCount - entry.count, retryAfterSec: 0 };
+    };
+    const support = createNewsletterSupport({
+      options: { newsletterFetchImpl: fakeFetch },
+      checkRateLimit: localRateLimit,
+      isDevOtpPreviewAllowed: () => process.env.ALLOW_DEV_OTP_PREVIEW === 'true',
+      rateBuckets: localBuckets,
+    });
+
+    const isolatedApp = express();
+    isolatedApp.use(express.json());
+    const isolatedRouter = express.Router();
+    registerNewsletterRoutes(isolatedRouter, {
+      checkRateLimit: localRateLimit,
+      MAX_NEWSLETTER_SUBSCRIBES_PER_WINDOW: 30,
+      peekRateLimitBlocked: () => ({ blocked: false, retryAfterSec: 0 }),
+      timingSafeStringEquals: (a: string, b: string) => {
+        const bufA = Buffer.from(a, 'utf8');
+        const bufB = Buffer.from(b, 'utf8');
+        return bufA.length > 0 && bufA.length === bufB.length && cryptoMod.timingSafeEqual(bufA, bufB);
+      },
+      rateBuckets: localBuckets,
+      isDevOtpPreviewAllowed: () => process.env.ALLOW_DEV_OTP_PREVIEW === 'true',
+      options: { newsletterFetchImpl: fakeFetch },
+      newsletterSupport: support,
+    });
+    registerAdminCoreRoutes(isolatedRouter, {
+      requireStrictUserAuth: (
+        req: { headers: Record<string, unknown> },
+        res: { status: (code: number) => { json: (body: unknown) => unknown } },
+        next: () => void
+      ) => {
+        if (!req.headers['x-test-role']) {
+          return res.status(401).json({ error: 'auth required' });
+        }
+        next();
+      },
+      requireAdmin: (
+        req: { headers: Record<string, unknown> },
+        res: { status: (code: number) => { json: (body: unknown) => unknown } },
+        next: () => void
+      ) => {
+        if (req.headers['x-test-role'] !== 'admin') {
+          return res.status(403).json({ error: 'admin required' });
+        }
+        next();
+      },
+      requirePermission:
+        () => (_req: unknown, _res: unknown, next: () => void) => next(),
+      sanitizeSafeSlug: (raw: unknown) => String(raw || '').trim(),
+      newsletterSupport: support,
+      limits: { MIN_PASSWORD_LEN: 6, MAX_PASSWORD_LEN: 128 },
+    });
+    isolatedApp.use('/api', isolatedRouter);
+
+    let isolatedServer: ReturnType<typeof isolatedApp.listen> | null = null;
+    let isolatedUrl = '';
+    await new Promise<void>((resolve) => {
+      const srv = isolatedApp.listen(0, '127.0.0.1', () => {
+        const addr = srv.address() as AddressInfo;
+        isolatedUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+      isolatedServer = srv;
+    });
+
+    const pendingEmail = 'nl1-pending@example.com';
+    const unsubEmail = 'nl1-unsub@example.com';
+    const subscribedEmail = 'nl1-subscribed@example.com';
+    const limitEmail = 'nl1-limit@example.com';
+    const futureUnsubEmail = 'nl1-future-unsub@example.com';
+    const raceUnsubEmail = 'nl1-race-unsub@example.com';
+
+    t.after(async () => {
+      if (prevResendKey === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = prevResendKey;
+      if (prevDevPreview === undefined) delete process.env.ALLOW_DEV_OTP_PREVIEW;
+      else process.env.ALLOW_DEV_OTP_PREVIEW = prevDevPreview;
+      for (const addr of [pendingEmail, unsubEmail, subscribedEmail, limitEmail, futureUnsubEmail, raceUnsubEmail]) {
+        await dbMod.default.prepare('DELETE FROM newsletter_subscribers WHERE email = ?').run(addr);
+      }
+      if (isolatedServer) {
+        await new Promise<void>((resolve) => isolatedServer?.close(() => resolve()));
+      }
+    });
+
+    const pendingIns = await dbMod.default
+      .prepare(
+        `INSERT INTO newsletter_subscribers (email, lang, source, status, consent_at)
+         VALUES (?, 'ko', 'site_modal', 'pending', '2026-01-01 00:00:00')`
+      )
+      .run(pendingEmail);
+    const pendingId = Number(pendingIns.lastInsertRowid);
+
+    const unsubIns = await dbMod.default
+      .prepare(
+        `INSERT INTO newsletter_subscribers (email, lang, source, status, verified_at, unsubscribed_at, consent_at)
+         VALUES (?, 'en', 'site_footer', 'unsubscribed', '2026-01-01 00:00:00', '2026-01-05 00:00:00', '2026-01-01 00:00:00')`
+      )
+      .run(unsubEmail);
+    const unsubId = Number(unsubIns.lastInsertRowid);
+
+    const subIns = await dbMod.default
+      .prepare(
+        `INSERT INTO newsletter_subscribers (email, lang, source, status, verified_at)
+         VALUES (?, 'ko', 'site_modal', 'subscribed', '2026-01-01 00:00:00')`
+      )
+      .run(subscribedEmail);
+    const subId = Number(subIns.lastInsertRowid);
+
+    const limitIns = await dbMod.default
+      .prepare(
+        `INSERT INTO newsletter_subscribers (email, lang, source, status, consent_at)
+         VALUES (?, 'ko', 'site_modal', 'pending', '2026-01-01 00:00:00')`
+      )
+      .run(limitEmail);
+    const limitId = Number(limitIns.lastInsertRowid);
+
+    const futureUnsubIns = await dbMod.default
+      .prepare(
+        `INSERT INTO newsletter_subscribers (email, lang, source, status, verified_at, unsubscribed_at, consent_at)
+         VALUES (?, 'ko', 'site_footer', 'unsubscribed', '2026-01-01 00:00:00', '2099-01-01 00:00:00', '2026-01-01 00:00:00')`
+      )
+      .run(futureUnsubEmail);
+    const futureUnsubId = Number(futureUnsubIns.lastInsertRowid);
+
+    const raceUnsubIns = await dbMod.default
+      .prepare(
+        `INSERT INTO newsletter_subscribers (email, lang, source, status, verified_at, unsubscribed_at, consent_at)
+         VALUES (?, 'ko', 'site_footer', 'unsubscribed', '2026-01-01 00:00:00', '2026-01-05 00:00:00', '2026-01-01 00:00:00')`
+      )
+      .run(raceUnsubEmail);
+    const raceUnsubId = Number(raceUnsubIns.lastInsertRowid);
+
+    const callJson = async (
+      method: string,
+      pathname: string,
+      payload?: Record<string, unknown>,
+      role?: string
+    ) => {
+      const headers: Record<string, string> = {};
+      if (payload !== undefined) headers['Content-Type'] = 'application/json';
+      if (role) headers['x-test-role'] = role;
+      const res = await fetch(`${isolatedUrl}${pathname}`, {
+        method,
+        headers,
+        body: payload === undefined ? undefined : JSON.stringify(payload),
+      });
+      return {
+        status: res.status,
+        headers: res.headers,
+        body: (await res.json()) as Record<string, unknown>,
+      };
+    };
+
+    // Auth guard matches neighbours.
+    assert.equal(
+      (await callJson('POST', `/api/admin/newsletter/subscribers/${pendingId}/send-confirmation`, {})).status,
+      401
+    );
+    assert.equal(
+      (await callJson('POST', `/api/admin/newsletter/subscribers/${pendingId}/send-confirmation`, {}, 'member')).status,
+      403
+    );
+
+    // PATCH only accepts unsubscribed; subscribed returns 409 and changes nothing.
+    for (const targetId of [pendingId, unsubId]) {
+      const blocked = await callJson(
+        'PATCH',
+        `/api/admin/newsletter/subscribers/${targetId}`,
+        { status: 'subscribed' },
+        'admin'
+      );
+      assert.equal(blocked.status, 409);
+      assert.equal(blocked.body.code, 'NEWSLETTER_CONFIRMATION_REQUIRED');
+    }
+    const invalidPatch = await callJson(
+      'PATCH',
+      `/api/admin/newsletter/subscribers/${pendingId}`,
+      { status: 'pending' },
+      'admin'
+    );
+    assert.equal(invalidPatch.status, 400);
+    assert.equal(invalidPatch.body.code, 'INVALID_STATUS');
+
+    // Missing RESEND_API_KEY returns 503 and changes nothing even with ALLOW_DEV_OTP_PREVIEW=true.
+    const unconfRes = await callJson(
+      'POST',
+      `/api/admin/newsletter/subscribers/${pendingId}/send-confirmation`,
+      {},
+      'admin'
+    );
+    assert.equal(unconfRes.status, 503);
+    assert.equal(unconfRes.body.code, 'EMAIL_DELIVERY_NOT_CONFIGURED');
+    const pendingUntouched = (await dbMod.default
+      .prepare('SELECT status, verification_sent_at, verification_token_hash FROM newsletter_subscribers WHERE id = ?')
+      .get(pendingId)) as { status: string; verification_sent_at: string | null; verification_token_hash: string | null };
+    assert.deepEqual({ ...pendingUntouched }, {
+      status: 'pending',
+      verification_sent_at: null,
+      verification_token_hash: null,
+    });
+
+    process.env.RESEND_API_KEY = ['stub', 'nl1', 'mail', '01'].join('-');
+
+    // Subscribed row returns 409 and sends no mail.
+    const alreadySubRes = await callJson(
+      'POST',
+      `/api/admin/newsletter/subscribers/${subId}/send-confirmation`,
+      { requestedByPerson: true },
+      'admin'
+    );
+    assert.equal(alreadySubRes.status, 409);
+    assert.equal(sentPayloads.length, 0);
+
+    // Unsubscribed row without requestedByPerson === true returns 400 REQUEST_NOT_CONFIRMED.
+    for (const body of [{}, { requestedByPerson: false }, { requestedByPerson: 'true' }]) {
+      const missingConfirm = await callJson(
+        'POST',
+        `/api/admin/newsletter/subscribers/${unsubId}/send-confirmation`,
+        body,
+        'admin'
+      );
+      assert.equal(missingConfirm.status, 400);
+      assert.equal(missingConfirm.body.code, 'REQUEST_NOT_CONFIRMED');
+    }
+    assert.equal(sentPayloads.length, 0);
+
+    // Pending row sends confirmation without changing status or leaking preview tokens.
+    const pendingSend = await callJson(
+      'POST',
+      `/api/admin/newsletter/subscribers/${pendingId}/send-confirmation`,
+      {},
+      'admin'
+    );
+    assert.equal(pendingSend.status, 202);
+    assert.equal(pendingSend.body.status, 'pending');
+    assert.equal(pendingSend.body.devPreviewCode, undefined);
+    assert.equal(pendingSend.body.devVerifyToken, undefined);
+    assert.equal(sentPayloads.length, 1);
+
+    // Cooldown returns 429 with Retry-After and sends no second mail.
+    const coolingSend = await callJson(
+      'POST',
+      `/api/admin/newsletter/subscribers/${pendingId}/send-confirmation`,
+      {},
+      'admin'
+    );
+    assert.equal(coolingSend.status, 429);
+    assert.equal(coolingSend.body.code, 'RESEND_COOLDOWN');
+    assert.ok(coolingSend.headers.get('retry-after'));
+    assert.equal(sentPayloads.length, 1);
+
+    // Per-address 5/window limit holds even after clearing cooldown.
+    for (let i = 0; i < 5; i += 1) {
+      await dbMod.default
+        .prepare('UPDATE newsletter_subscribers SET verification_sent_at = NULL WHERE id = ?')
+        .run(limitId);
+      const okSend = await callJson(
+        'POST',
+        `/api/admin/newsletter/subscribers/${limitId}/send-confirmation`,
+        {},
+        'admin'
+      );
+      assert.equal(okSend.status, 202);
+    }
+    await dbMod.default
+      .prepare('UPDATE newsletter_subscribers SET verification_sent_at = NULL WHERE id = ?')
+      .run(limitId);
+    const overLimit = await callJson(
+      'POST',
+      `/api/admin/newsletter/subscribers/${limitId}/send-confirmation`,
+      {},
+      'admin'
+    );
+    assert.equal(overLimit.status, 429);
+    assert.equal(overLimit.body.code, 'RATE_LIMITED');
+    assert.ok(overLimit.headers.get('retry-after'));
+
+    // Unsubscribed row with requestedByPerson: true sends confirmation only and stays unsubscribed.
+    const beforeUnsubCount = sentPayloads.length;
+    const unsubSend = await callJson(
+      'POST',
+      `/api/admin/newsletter/subscribers/${unsubId}/send-confirmation`,
+      { requestedByPerson: true },
+      'admin'
+    );
+    assert.equal(unsubSend.status, 202);
+    assert.equal(unsubSend.body.status, 'unsubscribed');
+    assert.equal(unsubSend.body.devPreviewCode, undefined);
+    assert.equal(unsubSend.body.devVerifyToken, undefined);
+    assert.equal(typeof unsubSend.body.reconfirm_requested_at, 'string');
+    assert.ok(
+      Date.parse(String(unsubSend.body.reconfirm_requested_at)) > Date.parse('2026-01-05T00:00:00Z')
+    );
+    assert.equal(sentPayloads.length, beforeUnsubCount + 1);
+
+    const listAfterUnsubSend = await callJson('GET', '/api/admin/newsletter/subscribers', undefined, 'admin');
+    assert.equal(listAfterUnsubSend.status, 200);
+    const listedUnsub = (
+      listAfterUnsubSend.body.subscribers as Array<{ id: number; reconfirm_requested_at: string | null }>
+    ).find((s) => Number(s.id) === unsubId);
+    assert.equal(listedUnsub?.reconfirm_requested_at, unsubSend.body.reconfirm_requested_at);
+
+    const confirmationMail = sentPayloads[sentPayloads.length - 1];
+    assert.deepEqual(confirmationMail.to, [unsubEmail]);
+    assert.match(String(confirmationMail.subject || ''), /verification code/i);
+    assert.ok(!String(confirmationMail.subject || '').includes('Welcome'));
+    assert.ok(!String(confirmationMail.html || '').includes('You are on the list'));
+    const tokenMatch = String(confirmationMail.text || '').match(/nl_verify=([a-f0-9]+)/i);
+    assert.ok(tokenMatch?.[1], 'Expected verification token link in confirmation email');
+
+    const stillUnsub = (await dbMod.default
+      .prepare('SELECT status, unsubscribed_at, reconfirm_requested_at FROM newsletter_subscribers WHERE id = ?')
+      .get(unsubId)) as {
+      status: string;
+      unsubscribed_at: string | null;
+      reconfirm_requested_at: string | null;
+    };
+    assert.equal(stillUnsub.status, 'unsubscribed');
+    assert.equal(stillUnsub.unsubscribed_at, '2026-01-05 00:00:00');
+    assert.equal(stillUnsub.reconfirm_requested_at, unsubSend.body.reconfirm_requested_at);
+
+    // Public verify accepts the unsubscribed row's confirmation token, marks subscribed, and clears unsubscribed_at.
+    const verifyRes = await callJson('POST', '/api/newsletter/verify', {
+      email: unsubEmail,
+      token: tokenMatch[1],
+    });
+    assert.equal(verifyRes.status, 200);
+    assert.equal(verifyRes.body.status, 'subscribed');
+    assert.equal(verifyRes.body.verified, true);
+    assert.equal(verifyRes.body.resubscribed, true);
+
+    const verifiedRow = (await dbMod.default
+      .prepare('SELECT status, unsubscribed_at, verified_at, reconfirm_requested_at FROM newsletter_subscribers WHERE id = ?')
+      .get(unsubId)) as {
+      status: string;
+      unsubscribed_at: string | null;
+      verified_at: string | null;
+      reconfirm_requested_at: string | null;
+    };
+    assert.equal(verifiedRow.status, 'subscribed');
+    assert.equal(verifiedRow.unsubscribed_at, null);
+    assert.ok(verifiedRow.verified_at);
+    assert.equal(verifiedRow.reconfirm_requested_at, unsubSend.body.reconfirm_requested_at);
+
+    // MV2.3: unsubscribing again via signed public endpoint clears reconfirm_requested_at.
+    const unsubSecret = resolveNewsletterUnsubSecret(process.env);
+    const unsubSig = signNewsletterUnsubscribe(unsubEmail, unsubSecret);
+    const publicUnsubRes = await callJson('POST', '/api/newsletter/unsubscribe', {
+      email: unsubEmail,
+      sig: unsubSig,
+    });
+    assert.equal(publicUnsubRes.status, 200);
+    const reUnsubRow = (await dbMod.default
+      .prepare('SELECT status, reconfirm_requested_at FROM newsletter_subscribers WHERE id = ?')
+      .get(unsubId)) as { status: string; reconfirm_requested_at: string | null };
+    assert.equal(reUnsubRow.status, 'unsubscribed');
+    assert.equal(reUnsubRow.reconfirm_requested_at, null);
+
+    // MV2.3: unsubscribed_at newer than or equal to request time refuses sending and writes nothing.
+    const beforeFutureCount = sentPayloads.length;
+    const futureRefused = await callJson(
+      'POST',
+      `/api/admin/newsletter/subscribers/${futureUnsubId}/send-confirmation`,
+      { requestedByPerson: true },
+      'admin'
+    );
+    assert.equal(futureRefused.status, 409);
+    assert.equal(futureRefused.body.code, 'RECONFIRM_NOT_NEWER_THAN_UNSUBSCRIBE');
+    assert.equal(sentPayloads.length, beforeFutureCount);
+    const futureRow = (await dbMod.default
+      .prepare('SELECT reconfirm_requested_at FROM newsletter_subscribers WHERE id = ?')
+      .get(futureUnsubId)) as { reconfirm_requested_at: string | null };
+    assert.equal(futureRow.reconfirm_requested_at, null);
+
+    // MV2.3: concurrent requests send at most one mail for one request.
+    const beforeRaceCount = sentPayloads.length;
+    const [raceResA, raceResB] = await Promise.all([
+      callJson(
+        'POST',
+        `/api/admin/newsletter/subscribers/${raceUnsubId}/send-confirmation`,
+        { requestedByPerson: true },
+        'admin'
+      ),
+      callJson(
+        'POST',
+        `/api/admin/newsletter/subscribers/${raceUnsubId}/send-confirmation`,
+        { requestedByPerson: true },
+        'admin'
+      ),
+    ]);
+    const raceStatuses = [raceResA.status, raceResB.status].sort((a, b) => a - b);
+    assert.deepEqual(raceStatuses, [202, 429]);
+    const raceWin = [raceResA, raceResB].find((r) => r.status === 202);
+    const raceLose = [raceResA, raceResB].find((r) => r.status === 429);
+    assert.equal(raceLose?.body.code, 'RESEND_COOLDOWN');
+    assert.equal(sentPayloads.length, beforeRaceCount + 1);
+    const firstReconfirmAt = String(raceWin?.body.reconfirm_requested_at || '');
+    assert.ok(firstReconfirmAt);
+
+    // MV2.3: after cooldown, sending again requires a new requestedByPerson confirmation, and failed send restores prior timestamp.
+    await dbMod.default
+      .prepare('UPDATE newsletter_subscribers SET verification_sent_at = NULL WHERE id = ?')
+      .run(raceUnsubId);
+    const noNewReq = await callJson(
+      'POST',
+      `/api/admin/newsletter/subscribers/${raceUnsubId}/send-confirmation`,
+      {},
+      'admin'
+    );
+    assert.equal(noNewReq.status, 400);
+    assert.equal(noNewReq.body.code, 'REQUEST_NOT_CONFIRMED');
+    assert.equal(sentPayloads.length, beforeRaceCount + 1);
+
+    nextFetchStatus = 500;
+    const failedSend = await callJson(
+      'POST',
+      `/api/admin/newsletter/subscribers/${raceUnsubId}/send-confirmation`,
+      { requestedByPerson: true },
+      'admin'
+    );
+    nextFetchStatus = 200;
+    assert.equal(failedSend.status, 502);
+    assert.equal(failedSend.body.code, 'EMAIL_SEND_FAILED');
+    const afterFailedRow = (await dbMod.default
+      .prepare('SELECT reconfirm_requested_at FROM newsletter_subscribers WHERE id = ?')
+      .get(raceUnsubId)) as { reconfirm_requested_at: string | null };
+    assert.equal(afterFailedRow.reconfirm_requested_at, firstReconfirmAt);
+
+    // Wait 2ms so the new request timestamp is distinct, then verify old unsubscribe link cancels waiting confirmation.
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const secondSend = await callJson(
+      'POST',
+      `/api/admin/newsletter/subscribers/${raceUnsubId}/send-confirmation`,
+      { requestedByPerson: true },
+      'admin'
+    );
+    assert.equal(secondSend.status, 202);
+    assert.equal(sentPayloads.length, beforeRaceCount + 2);
+    assert.ok(String(secondSend.body.reconfirm_requested_at || '') > firstReconfirmAt);
+    const raceMail1 = sentPayloads[sentPayloads.length - 1];
+    const raceToken1 = String(raceMail1.text || '').match(/nl_verify=([a-f0-9]+)/i)?.[1];
+    assert.ok(raceToken1, 'Expected verification token link in reconfirmation email');
+
+    const raceUnsubSig = signNewsletterUnsubscribe(raceUnsubEmail, unsubSecret);
+    const oldLinkUnsubRes = await callJson('POST', '/api/newsletter/unsubscribe', {
+      email: raceUnsubEmail,
+      sig: raceUnsubSig,
+    });
+    assert.equal(oldLinkUnsubRes.status, 200);
+    const clearedByOldLink = (await dbMod.default
+      .prepare(
+        `SELECT status, verification_code_hash, verification_token_hash, verification_expires_at, reconfirm_requested_at
+         FROM newsletter_subscribers WHERE id = ?`
+      )
+      .get(raceUnsubId)) as {
+      status: string;
+      verification_code_hash: string | null;
+      verification_token_hash: string | null;
+      verification_expires_at: string | null;
+      reconfirm_requested_at: string | null;
+    };
+    assert.deepEqual({ ...clearedByOldLink }, {
+      status: 'unsubscribed',
+      verification_code_hash: null,
+      verification_token_hash: null,
+      verification_expires_at: null,
+      reconfirm_requested_at: null,
+    });
+    const refusedVerifyAfterOldUnsub = await callJson('POST', '/api/newsletter/verify', {
+      email: raceUnsubEmail,
+      token: raceToken1,
+    });
+    assert.equal(refusedVerifyAfterOldUnsub.status, 400);
+    assert.equal(refusedVerifyAfterOldUnsub.body.code, 'NO_PENDING_VERIFICATION');
+
+    // Admin unsubscribe on an already-unsubscribed row with a waiting confirmation also clears it and blocks verify.
+    await dbMod.default
+      .prepare('UPDATE newsletter_subscribers SET verification_sent_at = NULL WHERE id = ?')
+      .run(raceUnsubId);
+    const thirdSend = await callJson(
+      'POST',
+      `/api/admin/newsletter/subscribers/${raceUnsubId}/send-confirmation`,
+      { requestedByPerson: true },
+      'admin'
+    );
+    assert.equal(thirdSend.status, 202);
+    const raceToken2 = String(sentPayloads[sentPayloads.length - 1].text || '').match(/nl_verify=([a-f0-9]+)/i)?.[1];
+    assert.ok(raceToken2, 'Expected verification token link in third reconfirmation email');
+
+    const adminUnsubRes = await callJson(
+      'PATCH',
+      `/api/admin/newsletter/subscribers/${raceUnsubId}`,
+      { status: 'unsubscribed' },
+      'admin'
+    );
+    assert.equal(adminUnsubRes.status, 200);
+    assert.equal((adminUnsubRes.body.subscriber as { reconfirm_requested_at: string | null }).reconfirm_requested_at, null);
+    const afterAdminUnsub = (await dbMod.default
+      .prepare(
+        `SELECT status, verification_code_hash, verification_token_hash, verification_expires_at, reconfirm_requested_at
+         FROM newsletter_subscribers WHERE id = ?`
+      )
+      .get(raceUnsubId)) as {
+      status: string;
+      verification_code_hash: string | null;
+      verification_token_hash: string | null;
+      verification_expires_at: string | null;
+      reconfirm_requested_at: string | null;
+    };
+    assert.deepEqual({ ...afterAdminUnsub }, {
+      status: 'unsubscribed',
+      verification_code_hash: null,
+      verification_token_hash: null,
+      verification_expires_at: null,
+      reconfirm_requested_at: null,
+    });
+    const refusedVerifyAfterAdminUnsub = await callJson('POST', '/api/newsletter/verify', {
+      email: raceUnsubEmail,
+      token: raceToken2,
+    });
+    assert.equal(refusedVerifyAfterAdminUnsub.status, 400);
+    assert.equal(refusedVerifyAfterAdminUnsub.body.code, 'NO_PENDING_VERIFICATION');
+  });
+
+  it('MV6: keeps the row unsubscribed when confirm and unsubscribe race in either order', async (t) => {
+    const [{ registerNewsletterRoutes }, { createNewsletterSupport }, cryptoMod] =
+      await Promise.all([
+        import('../../server/routes/newsletterRoutes.js'),
+        import('../../server/routes/newsletterSupport.js'),
+        import('node:crypto'),
+      ]);
+
+    const prevResendKey = process.env.RESEND_API_KEY;
+    const prevWebhookUrl = process.env.NEWSLETTER_WEBHOOK_URL;
+    delete process.env.RESEND_API_KEY;
+    process.env.NEWSLETTER_WEBHOOK_URL = 'https://hooks.slack.com/services/T1/B2/C3';
+
+    const webhookCalls: Array<{ event?: string; email?: string }> = [];
+    const fakeFetch: typeof fetch = async (_input, init) => {
+      try {
+        webhookCalls.push(JSON.parse(String(init?.body || '{}')) as { event?: string; email?: string });
+      } catch {
+        webhookCalls.push({});
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+
+    const localBuckets = new Map<string, unknown>();
+    const support = createNewsletterSupport({
+      options: { newsletterFetchImpl: fakeFetch },
+      checkRateLimit: () => ({ allowed: true, remaining: 99, retryAfterSec: 0 }),
+      isDevOtpPreviewAllowed: () => false,
+      rateBuckets: localBuckets,
+    });
+
+    const isolatedApp = express();
+    isolatedApp.use(express.json());
+    const isolatedRouter = express.Router();
+    registerNewsletterRoutes(isolatedRouter, {
+      checkRateLimit: () => ({ allowed: true, remaining: 99, retryAfterSec: 0 }),
+      MAX_NEWSLETTER_SUBSCRIBES_PER_WINDOW: 30,
+      peekRateLimitBlocked: () => ({ blocked: false, retryAfterSec: 0 }),
+      timingSafeStringEquals: (a: string, b: string) => {
+        const bufA = Buffer.from(a, 'utf8');
+        const bufB = Buffer.from(b, 'utf8');
+        return bufA.length > 0 && bufA.length === bufB.length && cryptoMod.timingSafeEqual(bufA, bufB);
+      },
+      rateBuckets: localBuckets,
+      isDevOtpPreviewAllowed: () => false,
+      options: { newsletterFetchImpl: fakeFetch },
+      newsletterSupport: support,
+    });
+    isolatedApp.use('/api', isolatedRouter);
+
+    let isolatedServer: ReturnType<typeof isolatedApp.listen> | null = null;
+    let isolatedUrl = '';
+    await new Promise<void>((resolve) => {
+      const srv = isolatedApp.listen(0, '127.0.0.1', () => {
+        const addr = srv.address() as AddressInfo;
+        isolatedUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+      isolatedServer = srv;
+    });
+
+    const mutableDb = dbMod.default as unknown as {
+      prepare: (sql: string) => {
+        get: (...args: unknown[]) => Promise<unknown>;
+        all: (...args: unknown[]) => Promise<unknown[]>;
+        run: (...args: unknown[]) => Promise<{ changes: number; lastInsertRowid: number }>;
+      };
+      transaction: <T>(fn: (tx: typeof dbMod.default) => Promise<T>) => Promise<T>;
+    };
+    const origPrepare = mutableDb.prepare.bind(mutableDb);
+    const origTransaction = mutableDb.transaction.bind(mutableDb);
+    let inTxDepth = 0;
+    let onVerifyUpdate: (() => Promise<void>) | null = null;
+    let onUnsubStart: (() => Promise<void>) | null = null;
+    let countUnsubUpdates = false;
+    let unsubUpdateCount = 0;
+
+    mutableDb.transaction = (async (fn: (tx: typeof dbMod.default) => Promise<unknown>) => {
+      if (onUnsubStart) {
+        const hook = onUnsubStart;
+        onUnsubStart = null;
+        await hook();
+      }
+      inTxDepth += 1;
+      try {
+        return await origTransaction(fn);
+      } finally {
+        inTxDepth -= 1;
+      }
+    }) as typeof mutableDb.transaction;
+
+    mutableDb.prepare = (sql: string) => {
+      const stmt = origPrepare(sql);
+      if (countUnsubUpdates && inTxDepth > 0 && /UPDATE\s+newsletter_subscribers/i.test(sql)) {
+        unsubUpdateCount += 1;
+      }
+      if (onVerifyUpdate && /SET\s+status\s*=\s*'subscribed'/i.test(sql)) {
+        return {
+          ...stmt,
+          run: async (...args: unknown[]) => {
+            const hook = onVerifyUpdate;
+            onVerifyUpdate = null;
+            if (hook) await hook();
+            return stmt.run(...args);
+          },
+        };
+      }
+      return stmt;
+    };
+
+    const unsubFirstEmail = 'mv6-unsub-first@example.com';
+    const confirmFirstEmail = 'mv6-confirm-first@example.com';
+    const parallelEmail = 'mv6-parallel@example.com';
+    const unsubSecret = nlNotifyMod.resolveNewsletterUnsubSecret(process.env);
+
+    t.after(async () => {
+      mutableDb.prepare = origPrepare;
+      mutableDb.transaction = origTransaction;
+      if (prevResendKey === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = prevResendKey;
+      if (prevWebhookUrl === undefined) delete process.env.NEWSLETTER_WEBHOOK_URL;
+      else process.env.NEWSLETTER_WEBHOOK_URL = prevWebhookUrl;
+      for (const email of [unsubFirstEmail, confirmFirstEmail, parallelEmail]) {
+        await origPrepare('DELETE FROM newsletter_subscribers WHERE email = ?').run(email);
+      }
+      if (isolatedServer) {
+        await new Promise<void>((resolve) => isolatedServer?.close(() => resolve()));
+      }
+    });
+
+    const postJson = async (pathname: string, payload: Record<string, unknown>) => {
+      const res = await fetch(`${isolatedUrl}${pathname}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    };
+
+    const seedWaitingUnsub = async (email: string) => {
+      const code = '654321';
+      const token = cryptoMod.randomBytes(24).toString('hex');
+      const expiresIso = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+      await origPrepare(
+        `INSERT INTO newsletter_subscribers (
+           email, lang, source, status, consent_at, verified_at, unsubscribed_at,
+           reconfirm_requested_at, verification_code_hash, verification_token_hash,
+           verification_expires_at, verification_sent_at, verification_fail_count
+         ) VALUES (?, 'ko', 'site_footer', 'unsubscribed', '2026-01-01 00:00:00',
+                   '2026-01-01 00:00:00', '2026-01-05 00:00:00', '2026-02-01T00:00:00.000Z',
+                   ?, ?, ?, NULL, 0)`
+      ).run(
+        email,
+        support.hashNewsletterSecret(email, code),
+        support.hashNewsletterSecret(email, token),
+        expiresIso
+      );
+      return { code, token, sig: nlNotifyMod.signNewsletterUnsubscribe(email, unsubSecret) };
+    };
+
+    const readState = async (email: string) =>
+      (await origPrepare(
+        `SELECT status, unsubscribed_at, verification_code_hash, verification_token_hash,
+                verification_expires_at, reconfirm_requested_at
+         FROM newsletter_subscribers WHERE email = ?`
+      ).get(email)) as {
+        status: string;
+        unsubscribed_at: string | null;
+        verification_code_hash: string | null;
+        verification_token_hash: string | null;
+        verification_expires_at: string | null;
+        reconfirm_requested_at: string | null;
+      };
+
+    const unsubNoticeCount = (email: string) =>
+      webhookCalls.filter((c) => c.event === 'newsletter.unsubscribed' && c.email === email).length;
+
+    // 1. Unsubscribe finishes with 200 while confirm is paused between SELECT and UPDATE.
+    const s1 = await seedWaitingUnsub(unsubFirstEmail);
+    const unsubResults1: Array<{ status: number; body: Record<string, unknown> }> = [];
+    onVerifyUpdate = async () => {
+      countUnsubUpdates = true;
+      unsubUpdateCount = 0;
+      try {
+        unsubResults1.push(
+          await postJson('/api/newsletter/unsubscribe', {
+            email: unsubFirstEmail,
+            sig: s1.sig,
+          })
+        );
+      } finally {
+        countUnsubUpdates = false;
+      }
+    };
+    const verifyRes1 = await postJson('/api/newsletter/verify', {
+      email: unsubFirstEmail,
+      code: s1.code,
+    });
+    const unsubRes1 = unsubResults1[0];
+    assert.ok(unsubRes1);
+    assert.equal(unsubRes1.status, 200);
+    assert.deepEqual(unsubRes1.body, { ok: true, status: 'unsubscribed' });
+    assert.equal(unsubUpdateCount, 1);
+    assert.equal(verifyRes1.status, 400);
+    assert.equal(verifyRes1.body.code, 'NO_PENDING_VERIFICATION');
+    assert.deepEqual({ ...(await readState(unsubFirstEmail)) }, {
+      status: 'unsubscribed',
+      unsubscribed_at: '2026-01-05 00:00:00',
+      verification_code_hash: null,
+      verification_token_hash: null,
+      verification_expires_at: null,
+      reconfirm_requested_at: null,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    assert.equal(unsubNoticeCount(unsubFirstEmail), 0);
+
+    // 2. Confirm finishes with 200 first while unsubscribe is in flight; unsubscribe answers 200 later.
+    const s2 = await seedWaitingUnsub(confirmFirstEmail);
+    let resolveConfirmDone!: () => void;
+    const confirmDone = new Promise<void>((resolve) => {
+      resolveConfirmDone = resolve;
+    });
+    const order: string[] = [];
+    countUnsubUpdates = true;
+    unsubUpdateCount = 0;
+    onUnsubStart = async () => {
+      await confirmDone;
+    };
+    const unsubPromise2 = postJson('/api/newsletter/unsubscribe', {
+      email: confirmFirstEmail,
+      sig: s2.sig,
+    }).then((r) => {
+      order.push('unsub');
+      return r;
+    });
+    const verifyPromise2 = postJson('/api/newsletter/verify', {
+      email: confirmFirstEmail,
+      code: s2.code,
+    })
+      .then((r) => {
+        order.push('confirm');
+        return r;
+      })
+      .finally(resolveConfirmDone);
+    const [verifyRes2, unsubRes2] = await Promise.all([verifyPromise2, unsubPromise2]);
+    countUnsubUpdates = false;
+    assert.deepEqual(order, ['confirm', 'unsub']);
+    assert.equal(verifyRes2.status, 200);
+    assert.equal(verifyRes2.body.status, 'subscribed');
+    assert.equal(unsubRes2.status, 200);
+    assert.deepEqual(unsubRes2.body, { ok: true, status: 'unsubscribed' });
+    assert.equal(unsubUpdateCount, 1);
+    const state2 = await readState(confirmFirstEmail);
+    assert.equal(state2.status, 'unsubscribed');
+    assert.ok(state2.unsubscribed_at && state2.unsubscribed_at !== '2026-01-05 00:00:00');
+    assert.equal(state2.verification_code_hash, null);
+    assert.equal(state2.verification_token_hash, null);
+    assert.equal(state2.verification_expires_at, null);
+    assert.equal(state2.reconfirm_requested_at, null);
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    assert.equal(unsubNoticeCount(confirmFirstEmail), 1);
+
+    // 3. Unhooked concurrent confirm and unsubscribe always end unsubscribed with no waiting code.
+    const s3 = await seedWaitingUnsub(parallelEmail);
+    const [verifyRes3, unsubRes3] = await Promise.all([
+      postJson('/api/newsletter/verify', { email: parallelEmail, token: s3.token }),
+      postJson('/api/newsletter/unsubscribe', { email: parallelEmail, sig: s3.sig }),
+    ]);
+    assert.equal(unsubRes3.status, 200);
+    assert.deepEqual(unsubRes3.body, { ok: true, status: 'unsubscribed' });
+    assert.ok(verifyRes3.status === 200 || verifyRes3.status === 400);
+    const state3 = await readState(parallelEmail);
+    assert.equal(state3.status, 'unsubscribed');
+    assert.ok(state3.unsubscribed_at);
+    assert.equal(state3.verification_code_hash, null);
+    assert.equal(state3.verification_token_hash, null);
+    assert.equal(state3.verification_expires_at, null);
+    assert.equal(state3.reconfirm_requested_at, null);
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    assert.equal(unsubNoticeCount(parallelEmail), verifyRes3.status === 200 ? 1 : 0);
+  });
 });

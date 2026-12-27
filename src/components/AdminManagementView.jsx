@@ -363,15 +363,15 @@ export default function AdminManagementView({
   };
 
   const handleToggleSubscriberStatus = async (subscriber, nextStatus) => {
-    if (!subscriber?.id || savingKey) return;
+    if (!subscriber?.id || savingKey || nextStatus !== 'unsubscribed') return;
     setSavingKey(`nl:${subscriber.id}`);
     triggerHaptic('selection');
     try {
       const res = await apiFetch(`/admin/newsletter/subscribers/${subscriber.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: nextStatus }),
+        body: JSON.stringify({ status: 'unsubscribed' }),
       });
-      const updatedRow = res?.subscriber || { ...subscriber, status: nextStatus };
+      const updatedRow = res?.subscriber || { ...subscriber, status: 'unsubscribed' };
       setNewsletterData((prev) => {
         const nextList = prev.subscribers.map((row) =>
           row.id === subscriber.id ? updatedRow : row
@@ -389,22 +389,52 @@ export default function AdminManagementView({
         };
       });
       showToast?.(
-        nextStatus === 'unsubscribed'
-          ? tx(
-              lang,
-              `${subscriber.email} 주소를 수신 거부 처리했습니다.`,
-              `Unsubscribed ${subscriber.email}.`
-            )
-          : tx(
-              lang,
-              `${subscriber.email} 주소의 구독을 복원했습니다.`,
-              `Restored subscription for ${subscriber.email}.`
-            )
+        tx(
+          lang,
+          `${subscriber.email} 주소를 수신 거부 처리했습니다.`,
+          `Unsubscribed ${subscriber.email}.`
+        )
       );
     } catch (err) {
       showToast?.(
         err?.message ||
           tx(lang, '구독 상태 변경에 실패했습니다.', 'Failed to update subscriber status.')
+      );
+    } finally {
+      setSavingKey('');
+    }
+  };
+
+  const handleSendSubscriberConfirmation = async (subscriber, { requestedByPerson = false } = {}) => {
+    if (!subscriber?.id || savingKey) return;
+    setSavingKey(`nl-confirm:${subscriber.id}`);
+    triggerHaptic('selection');
+    try {
+      const res = await apiFetch(`/admin/newsletter/subscribers/${subscriber.id}/send-confirmation`, {
+        method: 'POST',
+        body: JSON.stringify(requestedByPerson ? { requestedByPerson: true } : {}),
+      });
+      if (res?.reconfirm_requested_at) {
+        setNewsletterData((prev) => ({
+          ...prev,
+          subscribers: prev.subscribers.map((row) =>
+            row.id === subscriber.id
+              ? { ...row, reconfirm_requested_at: res.reconfirm_requested_at }
+              : row
+          ),
+        }));
+      }
+      showToast?.(
+        tx(
+          lang,
+          '확인 메일을 보냈어요. 본인이 누르면 구독이 시작돼요.',
+          'Confirmation email sent. Subscription starts once they confirm.'
+        )
+      );
+    } catch (err) {
+      showToast?.(
+        err?.message ||
+          tx(lang, '확인 메일을 보내지 못했어요.', 'Could not send the confirmation email.')
       );
     } finally {
       setSavingKey('');
@@ -1001,6 +1031,7 @@ export default function AdminManagementView({
             errorMsg={newsletterError}
             busyKey={savingKey}
             onToggleStatus={handleToggleSubscriberStatus}
+            onSendConfirmation={handleSendSubscriberConfirmation}
             onDelete={handleDeleteSubscriber}
             onExportCsv={handleExportSubscribersCsv}
           />

@@ -386,7 +386,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     steps: [
       '상품 URL·바코드·캡처 업로드 -> POST /api/garments/url-ingest, POST /api/garments/screenshot-ingest 또는 POST /api/garments/tag-inspect',
       '공식 브랜드·가격·실측 메타 확인 후 기본 위시리스트(미보유) 저장 또는 라이브 카메라 1회 실물 촬영(pop1) / 구매 영수증 첨부로 내 옷장 직접 저장(POST /api/garments)',
-      '위시리스트 보관 아이템을 내 옷장으로 승격(POST /api/garments/:id/promote-to-closet)할 때도 라이브 1회 실물 촬영 또는 구매 영수증 검증 필수',
+      '위시리스트 보관 아이템을 내 옷장으로 승격(POST /api/garments/:id/promote-to-closet)할 때도 라이브 1회 실물 촬영 또는 구매 영수증 검증 필수이며, 공유 옷장으로 옮길 때 함께 옮겨질 코디가 있으면 먼저 나만 볼지 함께 옮길지 물어봄',
     ],
     exit: {
       outcomeKo: '공식 메타데이터가 잠금 보존된 의류 레코드 생성 및 그리드 반영',

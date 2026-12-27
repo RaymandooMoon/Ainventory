@@ -1349,7 +1349,8 @@ export async function initDb() {
       verification_fail_count INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-      unsubscribed_at TEXT DEFAULT NULL
+      unsubscribed_at TEXT DEFAULT NULL,
+      reconfirm_requested_at TEXT DEFAULT NULL
     );
 
     CREATE TABLE IF NOT EXISTS daily_outfit_director_cache (
@@ -1454,6 +1455,7 @@ export async function initDb() {
     'ALTER TABLE newsletter_subscribers ADD COLUMN verification_expires_at TEXT DEFAULT NULL',
     'ALTER TABLE newsletter_subscribers ADD COLUMN verification_sent_at TEXT DEFAULT NULL',
     'ALTER TABLE newsletter_subscribers ADD COLUMN verification_fail_count INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE newsletter_subscribers ADD COLUMN reconfirm_requested_at TEXT DEFAULT NULL',
   ];
 
   for (const stmt of alterStatements) {
