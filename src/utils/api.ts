@@ -1477,8 +1477,11 @@ async function sendApiRequest<T = Record<string, unknown>>(
       }
       const isOverviewGet =
         !sampleDemo && !isAuthEndpoint && requestPathname === '/closets';
+      const isGarmentDetailOrSub = /^\/garments\/-?\d+(?:\/|$)/.test(requestPathname);
       const singleClosetKey =
-        !sampleDemo && !isAuthEndpoint ? extractClosetKeyFromCacheKey(cacheKey) : '';
+        !sampleDemo && !isAuthEndpoint && !isGarmentDetailOrSub
+          ? extractClosetKeyFromCacheKey(cacheKey)
+          : '';
       if (shouldPreservePendingCache) {
         if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
           throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });

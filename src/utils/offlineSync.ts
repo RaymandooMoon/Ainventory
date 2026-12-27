@@ -59,6 +59,8 @@ const AUTH_TOKEN_STORAGE_KEY = 'ainventory_auth_token';
 const MAX_MUTATION_RETRIES = 5;
 export const AUTH_CONTEXT_CHANGED_MESSAGE = '계정이 바뀌어 저장을 중단했어요.';
 export const SHARED_CLOSET_OFFLINE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const CLOCK_ROLLBACK_TOLERANCE_MS = 5 * 60 * 1000;
+const GARMENT_SUB_PATH_RE = /^\/garments\/(-?\d+)(?:\/|$)/;
 export const SHARED_CLOSET_OFFLINE_EXPIRED_CODE = 'SHARED_CLOSET_OFFLINE_EXPIRED';
 
 export function getSharedClosetOfflineExpiredMessage(lang = readStoredLangForSync()): string {
@@ -117,6 +119,8 @@ interface CacheRow {
 interface ClosetFreshnessState {
   lastAnsweredAt: Record<string, number>;
   sharedByKey: Record<string, boolean>;
+  lastSeenAt?: number;
+  lastSharedAt?: number;
 }
 
 export type OfflineQueueWriteFailureReason = 'aborted' | 'error' | 'timeout' | 'storage_error';
@@ -324,7 +328,12 @@ function validTs(raw: unknown): number | null {
 function parseFreshness(raw: unknown): ClosetFreshnessState {
   const state: ClosetFreshnessState = { lastAnsweredAt: {}, sharedByKey: {} };
   if (!raw || typeof raw !== 'object') return state;
-  const parsed = raw as { lastAnsweredAt?: unknown; sharedByKey?: unknown };
+  const parsed = raw as {
+    lastAnsweredAt?: unknown;
+    sharedByKey?: unknown;
+    lastSeenAt?: unknown;
+    lastSharedAt?: unknown;
+  };
   if (parsed.lastAnsweredAt && typeof parsed.lastAnsweredAt === 'object') {
     for (const [k, v] of Object.entries(parsed.lastAnsweredAt as Record<string, unknown>)) {
       const clean = k.trim();
@@ -342,13 +351,21 @@ function parseFreshness(raw: unknown): ClosetFreshnessState {
       }
     }
   }
+  const seen = validTs(parsed.lastSeenAt);
+  if (seen !== null) state.lastSeenAt = seen;
+  const lastShared = validTs(parsed.lastSharedAt);
+  if (lastShared !== null) state.lastSharedAt = lastShared;
   return state;
 }
 
 function cloneFreshness(state?: ClosetFreshnessState | null): ClosetFreshnessState {
+  const seen = validTs(state?.lastSeenAt);
+  const lastShared = validTs(state?.lastSharedAt);
   return {
     lastAnsweredAt: { ...(state?.lastAnsweredAt ?? {}) },
     sharedByKey: { ...(state?.sharedByKey ?? {}) },
+    ...(seen !== null ? { lastSeenAt: seen } : {}),
+    ...(lastShared !== null ? { lastSharedAt: lastShared } : {}),
   };
 }
 
@@ -356,7 +373,13 @@ function freshnessRow(bucketKey: string, state: ClosetFreshnessState): CacheRow 
   const now = Date.now();
   return {
     key: buildClosetFreshnessMetaKey(bucketKey),
-    data: { lastAnsweredAt: { ...state.lastAnsweredAt }, sharedByKey: { ...state.sharedByKey }, updatedAt: now },
+    data: {
+      lastAnsweredAt: { ...state.lastAnsweredAt },
+      sharedByKey: { ...state.sharedByKey },
+      ...(validTs(state.lastSeenAt) !== null ? { lastSeenAt: state.lastSeenAt } : {}),
+      ...(validTs(state.lastSharedAt) !== null ? { lastSharedAt: state.lastSharedAt } : {}),
+      updatedAt: now,
+    },
     userScope: 'system',
     updatedAt: now,
   };
@@ -399,15 +422,37 @@ function overviewSharedFlag(
   return null;
 }
 
-function memberHasNoSharedCloset(
+function hasSharedNow(
   freshness: ClosetFreshnessState,
   overview: Record<string, unknown> | null | undefined
 ): boolean {
   if (overview && Array.isArray(overview.realClosets) && overview.realClosets.length > 0) {
-    return overview.realClosets.every((entry) => entrySharedFlag(entry) === false);
+    if (overview.realClosets.some((entry) => entrySharedFlag(entry) === true)) return true;
+  }
+  return Object.values(freshness.sharedByKey).some(Boolean);
+}
+
+function hasSharedNowOrRecent(
+  freshness: ClosetFreshnessState,
+  overview: Record<string, unknown> | null | undefined,
+  now: number
+): boolean {
+  if (hasSharedNow(freshness, overview)) return true;
+  const lastShared = validTs(freshness.lastSharedAt);
+  if (lastShared === null) return false;
+  return now < lastShared || now - lastShared <= SHARED_CLOSET_OFFLINE_MAX_AGE_MS;
+}
+
+function hasEverHadShared(
+  freshness: ClosetFreshnessState,
+  overview: Record<string, unknown> | null | undefined
+): boolean {
+  if (hasSharedNow(freshness, overview) || validTs(freshness.lastSharedAt) !== null) return true;
+  if (overview && Array.isArray(overview.realClosets) && overview.realClosets.length > 0) {
+    return !overview.realClosets.every((entry) => entrySharedFlag(entry) === false);
   }
   const flags = Object.values(freshness.sharedByKey);
-  return flags.length > 0 && flags.every((flag) => flag === false);
+  return !(flags.length > 0 && flags.every((flag) => flag === false));
 }
 
 function isClosetShared(
@@ -432,62 +477,87 @@ function rowClosetKey(item: unknown): string {
   return '';
 }
 
-function resolveExpiryTimestamp(
-  row: CacheRow,
-  metaTs: number | null,
-  now: number
-): { effectiveTs: number; needsStamp: boolean; isFuture: boolean; expired: boolean } {
-  const rowServerTs = validTs(row.serverAnsweredAt);
-  const rowUpdatedTs = validTs(row.updatedAt);
-  const hasServerTs = metaTs !== null || rowServerTs !== null;
-  const rawTs = hasServerTs ? Math.max(metaTs ?? 0, rowServerTs ?? 0) : rowUpdatedTs;
-  const needsStamp = rawTs === null;
-  const timestamp = rawTs ?? now;
-  const isFuture = timestamp > now;
-  const effectiveTs = isFuture ? now : timestamp;
-  return {
-    effectiveTs,
-    needsStamp,
-    isFuture,
-    expired: now - effectiveTs > SHARED_CLOSET_OFFLINE_MAX_AGE_MS,
-  };
+function findGarmentOwnerInRows(
+  rows: Iterable<CacheRow>,
+  garmentId: number,
+  liveScope: string
+): string {
+  for (const r of rows) {
+    const k = String(r?.key || '');
+    if (isSystemCacheKey(k)) continue;
+    if (r.userScope && r.userScope !== 'default' && r.userScope !== liveScope) continue;
+    const pathname = k.split('?')[0].split('#')[0];
+    if (pathname === '/garments') {
+      const keyOwner = extractClosetKeyFromCacheKey(k);
+      const singleKeyOwner =
+        keyOwner && keyOwner !== 'all' && keyOwner !== 'sample' ? keyOwner : '';
+      const lists: Array<[unknown, boolean]> = [
+        [r.data?.garments, true],
+        [r.data?.wishlistGarments, false],
+      ];
+      for (const [rawList, allowKeyOwner] of lists) {
+        if (!Array.isArray(rawList)) continue;
+        for (const item of rawList) {
+          if (Number((item as { id?: unknown } | null)?.id) === garmentId) {
+            const owner = rowClosetKey(item) || (allowKeyOwner ? singleKeyOwner : '');
+            if (owner) return owner;
+          }
+        }
+      }
+    } else if (pathname === `/garments/${garmentId}`) {
+      const owner = rowClosetKey(r.data?.garment) || rowClosetKey(r.data);
+      if (owner) return owner;
+    }
+  }
+  return '';
 }
 
-function clampRowTimestamps(
-  row: CacheRow,
-  needsStamp: boolean,
-  isFuture: boolean,
-  now: number
-): CacheRow | null {
-  const rowServerTs = validTs(row.serverAnsweredAt);
-  const rowUpdatedTs = validTs(row.updatedAt);
-  if (needsStamp && rowUpdatedTs === null && rowServerTs === null) {
-    return { ...row, updatedAt: now };
+type RowAccess = 'keep' | 'stamp' | 'expired' | 'clock_back';
+
+function decideRowAccess(
+  closetKey: string,
+  row: CacheRow | undefined,
+  bucketKey: string,
+  freshness: ClosetFreshnessState,
+  overview: Record<string, unknown> | null,
+  now: number,
+  unknownIsShared = false
+): { access: RowAccess; effectiveTs: number; expiresAt: number | null } {
+  const isShared = closetKey
+    ? isClosetShared(closetKey, bucketKey, freshness, overview)
+    : unknownIsShared;
+  if (!isShared) return { access: 'keep', effectiveTs: now, expiresAt: null };
+  const metaTs = closetKey ? validTs(freshness.lastAnsweredAt[closetKey]) : null;
+  const rowServerTs = row ? validTs(row.serverAnsweredAt) : null;
+  const rowUpdatedTs = row ? validTs(row.updatedAt) : null;
+  const rawTs =
+    metaTs !== null || rowServerTs !== null ? Math.max(metaTs ?? 0, rowServerTs ?? 0) : rowUpdatedTs;
+  const lastSeen = validTs(freshness.lastSeenAt);
+  if (
+    (lastSeen !== null && now < lastSeen - CLOCK_ROLLBACK_TOLERANCE_MS) ||
+    (rawTs !== null && now < rawTs - CLOCK_ROLLBACK_TOLERANCE_MS)
+  ) {
+    return { access: 'clock_back', effectiveTs: rawTs ?? now, expiresAt: now };
   }
-  if (!isFuture) return null;
-  const nextServerAt = rowServerTs !== null && rowServerTs > now ? now : row.serverAnsweredAt;
-  const nextUpdatedAt = rowUpdatedTs !== null && rowUpdatedTs > now ? now : row.updatedAt;
-  if (nextServerAt === row.serverAnsweredAt && nextUpdatedAt === row.updatedAt) return null;
-  return {
-    ...row,
-    updatedAt: nextUpdatedAt,
-    ...(nextServerAt !== undefined ? { serverAnsweredAt: nextServerAt } : {}),
-  };
+  if (rawTs === null) return { access: 'stamp', effectiveTs: now, expiresAt: null };
+  const expiresAt = rawTs + SHARED_CLOSET_OFFLINE_MAX_AGE_MS;
+  return now > expiresAt
+    ? { access: 'expired', effectiveTs: rawTs, expiresAt }
+    : { access: 'keep', effectiveTs: rawTs, expiresAt };
+}
+
+function stampMissingRowTime(row: CacheRow, now: number): CacheRow | null {
+  return validTs(row.updatedAt) === null && validTs(row.serverAnsweredAt) === null
+    ? { ...row, updatedAt: now }
+    : null;
 }
 
 const SINGLE_COPY_CONTAINERS = ['garment', 'outfit', 'log', 'list'] as const;
 
 type ExpiryDecision =
-  | { action: 'hit'; data?: Record<string, unknown> }
-  | { action: 'miss' }
-  | {
-      action: 'stamp_or_clamp';
-      clampClosetKey: string;
-      needsStamp: boolean;
-      isFuture: boolean;
-      now: number;
-      data?: Record<string, unknown>;
-    }
+  | { action: 'hit'; data?: Record<string, unknown>; bumpSeenAt: number | null }
+  | { action: 'miss'; bumpSeenAt: number | null }
+  | { action: 'stamp'; now: number; data?: Record<string, unknown>; bumpSeenAt: number | null }
   | {
       action: 'expired_shared';
       purgeClosetKey: string;
@@ -503,29 +573,28 @@ function filterMixedObject(
   freshness: ClosetFreshnessState,
   overview: Record<string, unknown> | null,
   now: number,
-  state: { sawClosetKey: boolean; isFuture: boolean; clampClosetKey: string },
+  state: { sawClosetKey: boolean },
   depth: number
 ): { value: Record<string, unknown>; changed: boolean } {
   let next: Record<string, unknown> | null = null;
+  const dropKeyless = hasSharedNowOrRecent(freshness, overview, now);
   for (const [field, entry] of Object.entries(value)) {
     if (Array.isArray(entry)) {
+      const hasKeyedRow = entry.some((el) => Boolean(rowClosetKey(el)));
+      if (hasKeyedRow) state.sawClosetKey = true;
       let arrChanged = false;
       const kept: unknown[] = [];
       for (const el of entry) {
         const ck = rowClosetKey(el);
         if (ck) {
-          state.sawClosetKey = true;
-          if (isClosetShared(ck, bucketKey, freshness, overview)) {
-            const check = resolveExpiryTimestamp(row, validTs(freshness.lastAnsweredAt[ck]), now);
-            if (check.expired) {
-              arrChanged = true;
-              continue;
-            }
-            if (check.isFuture) {
-              state.isFuture = true;
-              state.clampClosetKey = state.clampClosetKey || ck;
-            }
+          const d = decideRowAccess(ck, row, bucketKey, freshness, overview, now);
+          if (d.access === 'expired' || d.access === 'clock_back') {
+            arrChanged = true;
+            continue;
           }
+        } else if (hasKeyedRow && dropKeyless && el && typeof el === 'object' && !Array.isArray(el)) {
+          arrChanged = true;
+          continue;
         }
         if (depth < 2 && el && typeof el === 'object' && !Array.isArray(el)) {
           const nested = filterMixedObject(
@@ -571,66 +640,56 @@ function filterMixedObject(
 function evaluateCacheRead(
   row: CacheRow | undefined,
   singleKey: string,
+  garmentId: number | null,
+  garmentLookupOwner: string,
   bucketKey: string,
   freshness: ClosetFreshnessState,
   overview: Record<string, unknown> | null,
   now: number
 ): ExpiryDecision {
-  if (singleKey) {
-    if (!isClosetShared(singleKey, bucketKey, freshness, overview)) {
-      return { action: row ? 'hit' : 'miss' };
+  const lastSeen = validTs(freshness.lastSeenAt);
+  const clockRolledBack = lastSeen !== null && now < lastSeen - CLOCK_ROLLBACK_TOLERANCE_MS;
+  const bumpSeenAt = !clockRolledBack && (lastSeen === null || now > lastSeen) ? now : null;
+  const settleSingle = (owner: string, deleteSelfKey: boolean, unknownIsShared = false): ExpiryDecision => {
+    const d = decideRowAccess(owner, row, bucketKey, freshness, overview, now, unknownIsShared);
+    if (d.access === 'clock_back') {
+      return { action: 'expired_shared', purgeClosetKey: '', deleteSelfKey: false, expiredAt: d.effectiveTs, now };
     }
-    const metaTs = validTs(freshness.lastAnsweredAt[singleKey]);
-    if (!row) {
-      if (metaTs !== null && metaTs <= now && now - metaTs > SHARED_CLOSET_OFFLINE_MAX_AGE_MS) {
-        return { action: 'expired_shared', purgeClosetKey: singleKey, deleteSelfKey: false, expiredAt: metaTs, now };
-      }
-      if (metaTs !== null && metaTs > now) {
-        return { action: 'stamp_or_clamp', clampClosetKey: singleKey, needsStamp: false, isFuture: true, now };
-      }
-      return { action: 'miss' };
+    if (d.access === 'expired') {
+      return {
+        action: 'expired_shared',
+        purgeClosetKey: row ? owner : '',
+        deleteSelfKey: Boolean(row && deleteSelfKey),
+        expiredAt: d.effectiveTs,
+        now,
+      };
     }
-    const check = resolveExpiryTimestamp(row, metaTs, now);
-    if (check.expired) {
-      return { action: 'expired_shared', purgeClosetKey: singleKey, deleteSelfKey: false, expiredAt: check.effectiveTs, now };
-    }
-    return check.needsStamp || check.isFuture
-      ? { action: 'stamp_or_clamp', clampClosetKey: singleKey, needsStamp: check.needsStamp, isFuture: check.isFuture, now }
-      : { action: 'hit' };
-  }
-  if (!row) return { action: 'miss' };
-  if (memberHasNoSharedCloset(freshness, overview)) return { action: 'hit' };
+    if (!row) return { action: 'miss', bumpSeenAt };
+    return d.access === 'stamp'
+      ? { action: 'stamp', now, bumpSeenAt }
+      : { action: 'hit', bumpSeenAt };
+  };
+
+  if (singleKey) return settleSingle(singleKey, false);
+  if (!row) return { action: 'miss', bumpSeenAt };
 
   const singleObj =
     SINGLE_COPY_CONTAINERS.map((k) => row.data[k]).find((v) => rowClosetKey(v)) ??
     (rowClosetKey(row.data) ? row.data : null);
-  if (singleObj) {
-    const ck = rowClosetKey(singleObj);
-    if (!isClosetShared(ck, bucketKey, freshness, overview)) return { action: 'hit' };
-    const check = resolveExpiryTimestamp(row, validTs(freshness.lastAnsweredAt[ck]), now);
-    if (check.expired) {
-      return { action: 'expired_shared', purgeClosetKey: ck, deleteSelfKey: true, expiredAt: check.effectiveTs, now };
-    }
-    return check.needsStamp || check.isFuture
-      ? { action: 'stamp_or_clamp', clampClosetKey: ck, needsStamp: check.needsStamp, isFuture: check.isFuture, now }
-      : { action: 'hit' };
+  if (garmentId !== null) {
+    const owner = (singleObj ? rowClosetKey(singleObj) : '') || garmentLookupOwner;
+    return settleSingle(owner, true, true);
   }
+  if (singleObj) return settleSingle(rowClosetKey(singleObj), true);
 
-  const state = { sawClosetKey: false, isFuture: false, clampClosetKey: '' };
+  const state = { sawClosetKey: false };
   const filtered = filterMixedObject(row.data, row, bucketKey, freshness, overview, now, state, 0);
   if (state.sawClosetKey) {
-    const outData = filtered.changed ? filtered.value : row.data;
-    return state.isFuture
-      ? { action: 'stamp_or_clamp', clampClosetKey: state.clampClosetKey, needsStamp: false, isFuture: true, now, data: outData }
-      : { action: 'hit', data: outData };
+    return { action: 'hit', data: filtered.changed ? filtered.value : row.data, bumpSeenAt };
   }
-  const ownCheck = resolveExpiryTimestamp(row, null, now);
-  if (ownCheck.expired) {
-    return { action: 'expired_shared', purgeClosetKey: '', deleteSelfKey: true, expiredAt: ownCheck.effectiveTs, now };
-  }
-  return ownCheck.needsStamp || ownCheck.isFuture
-    ? { action: 'stamp_or_clamp', clampClosetKey: '', needsStamp: ownCheck.needsStamp, isFuture: ownCheck.isFuture, now }
-    : { action: 'hit' };
+  return hasEverHadShared(freshness, overview)
+    ? settleSingle('', true, true)
+    : { action: 'hit', data: row.data, bumpSeenAt };
 }
 
 function readClosetGenFromStorage(bucketKey: string): number | null {
@@ -1505,7 +1564,7 @@ async function writeClosetFreshness(
   }, undefined);
 }
 
-/** Renews the 7-day offline window for all cached copies of one closet key. */
+/** Renews the 7-day offline window for all cached copies of one closet key and sets seen time to now. */
 export async function recordClosetServerAnswer(
   closetKey: string,
   options?: Pick<WriteCachedResponseOptions, 'authContext' | 'allowSameMemberRefresh'>
@@ -1514,13 +1573,20 @@ export async function recordClosetServerAnswer(
   if (!cleanKey || cleanKey === 'all' || cleanKey === 'sample') return;
   const now = Date.now();
   await writeClosetFreshness(options, (state) => {
-    if (state.lastAnsweredAt[cleanKey] === now) return false;
-    state.lastAnsweredAt[cleanKey] = now;
-    return true;
+    let changed = false;
+    if (state.lastAnsweredAt[cleanKey] !== now) {
+      state.lastAnsweredAt[cleanKey] = now;
+      changed = true;
+    }
+    if (state.lastSeenAt !== now) {
+      state.lastSeenAt = now;
+      changed = true;
+    }
+    return changed;
   });
 }
 
-/** Renews listed closets and saves whether each has another active member from a live overview. */
+/** Renews listed closets, tracks shared history, and sets seen time to now from a live overview. */
 export async function recordClosetsOverviewFromServer(
   overview: unknown,
   options?: Pick<WriteCachedResponseOptions, 'authContext' | 'allowSameMemberRefresh'>
@@ -1531,14 +1597,18 @@ export async function recordClosetsOverviewFromServer(
   const now = Date.now();
   await writeClosetFreshness(options, (state) => {
     let changed = false;
+    const listedKeys = new Set<string>();
+    let sawShared = false;
     for (const entry of rec.realClosets as unknown[]) {
       const key = String((entry as { closetKey?: unknown } | null)?.closetKey || '').trim();
       if (!key || key === 'all' || key === 'sample') continue;
+      listedKeys.add(key);
       if (state.lastAnsweredAt[key] !== now) {
         state.lastAnsweredAt[key] = now;
         changed = true;
       }
       const shared = entrySharedFlag(entry);
+      if (shared === true) sawShared = true;
       if (shared !== null) {
         if (state.sharedByKey[key] !== shared) {
           state.sharedByKey[key] = shared;
@@ -1546,6 +1616,12 @@ export async function recordClosetsOverviewFromServer(
         }
       } else if (Object.hasOwn(state.sharedByKey, key)) {
         delete state.sharedByKey[key];
+        changed = true;
+      }
+    }
+    for (const existingKey of Object.keys(state.sharedByKey)) {
+      if (!listedKeys.has(existingKey) && state.sharedByKey[existingKey]) {
+        delete state.sharedByKey[existingKey];
         changed = true;
       }
     }
@@ -1561,36 +1637,155 @@ export async function recordClosetsOverviewFromServer(
         changed = true;
       }
     }
+    if (sawShared && state.lastSharedAt !== now) {
+      state.lastSharedAt = now;
+      changed = true;
+    }
+    if (state.lastSeenAt !== now) {
+      state.lastSeenAt = now;
+      changed = true;
+    }
     return changed;
   });
 }
 
-async function stampOrClampRow(
+/** Checks expiry for a shared closet currently open on screen without issuing a request. */
+export async function getSharedClosetExpiryState(
+  closetKey: string
+): Promise<{ expired: boolean; expiresAt: number | null; message?: string }> {
+  const cleanKey = String(closetKey || '').trim();
+  if (!cleanKey || cleanKey === 'sample' || cleanKey === 'all') {
+    return { expired: false, expiresAt: null };
+  }
+  const activeScope = getOfflineUserScope();
+  const bucketKey = resolveLostClosetBucketKey(activeScope);
+  const idb = await openOfflineDb();
+  const garmentKey = `/garments?closet=${encodeURIComponent(cleanKey)}`;
+  const now = Date.now();
+  let row: CacheRow | undefined;
+  let freshness: ClosetFreshnessState = { lastAnsweredAt: {}, sharedByKey: {} };
+  let overview: Record<string, unknown> | null = null;
+  if (!idb) {
+    row = memoryCacheStore.get(garmentKey);
+    freshness = memoryClosetFreshnessByBucket.get(bucketKey) ?? freshness;
+    const ovRow = memoryCacheStore.get('/closets');
+    overview = ovRow && !isCacheKeyBlockedByLostClosets('/closets', activeScope) ? ovRow.data : null;
+  } else if (hasObjectStore(idb, STORE_CACHE)) {
+    const loaded = await withIdbTimeout<{
+      row?: CacheRow;
+      fresh?: CacheRow;
+      ov?: CacheRow;
+      meta?: CacheRow;
+      metaFailed: boolean;
+    }>((finish) => {
+      const tx = idb.transaction(STORE_CACHE, 'readonly');
+      const store = tx.objectStore(STORE_CACHE);
+      const out: { row?: CacheRow; fresh?: CacheRow; ov?: CacheRow; meta?: CacheRow; metaFailed: boolean } = {
+        metaFailed: false,
+      };
+      let ready = 0;
+      const done = () => {
+        ready += 1;
+        if (ready >= 4) finish(out);
+      };
+      const r1 = store.get(garmentKey);
+      r1.onsuccess = () => {
+        try {
+          out.row = r1.result as CacheRow | undefined;
+        } finally {
+          done();
+        }
+      };
+      r1.onerror = done;
+      const r2 = store.get(buildClosetFreshnessMetaKey(bucketKey));
+      r2.onsuccess = () => {
+        try {
+          out.fresh = r2.result as CacheRow | undefined;
+        } finally {
+          done();
+        }
+      };
+      r2.onerror = done;
+      const r3 = store.get('/closets');
+      r3.onsuccess = () => {
+        try {
+          out.ov = r3.result as CacheRow | undefined;
+        } finally {
+          done();
+        }
+      };
+      r3.onerror = done;
+      const r4 = store.get(buildLostClosetsMetaKey(bucketKey));
+      r4.onsuccess = () => {
+        try {
+          const loadedMeta = r4.result as CacheRow | undefined;
+          if (!isValidClosetMetaRow(loadedMeta)) out.metaFailed = true;
+          else out.meta = loadedMeta;
+        } catch {
+          out.metaFailed = true;
+        } finally {
+          done();
+        }
+      };
+      r4.onerror = () => { out.metaFailed = true; done(); };
+      tx.onerror = () => finish(out);
+      tx.onabort = () => finish(out);
+    }, { metaFailed: false });
+    row = loaded.row;
+    freshness = parseFreshness(loaded.fresh?.data);
+    overview =
+      loaded.ov && !isCacheKeyBlockedByLostClosets('/closets', activeScope, loaded.meta?.data, loaded.metaFailed)
+        ? loaded.ov.data
+        : null;
+  }
+  if (getOfflineUserScope() !== activeScope || resolveLostClosetBucketKey(getOfflineUserScope()) !== bucketKey) {
+    return { expired: false, expiresAt: null };
+  }
+  const d = decideRowAccess(cleanKey, row, bucketKey, freshness, overview, now);
+  const lastSeen = validTs(freshness.lastSeenAt);
+  if (d.access !== 'clock_back' && (lastSeen === null || now > lastSeen)) {
+    await stampOrBumpRow(idb, garmentKey, activeScope, bucketKey, false, now, now);
+  }
+  if (d.access === 'clock_back') {
+    return { expired: true, expiresAt: now, message: getSharedClosetOfflineExpiredMessage() };
+  }
+  if (d.access === 'expired') {
+    await purgeClosetOfflineCache(cleanKey, { markDenied: false, expiredAt: d.effectiveTs, expiryCheckNow: now });
+    return { expired: true, expiresAt: d.expiresAt, message: getSharedClosetOfflineExpiredMessage() };
+  }
+  return { expired: false, expiresAt: d.expiresAt };
+}
+
+async function stampOrBumpRow(
   idb: IDBDatabase | null,
   key: string,
-  clampClosetKey: string,
   liveScope: string,
   liveBucket: string,
   needsStamp: boolean,
-  isFuture: boolean,
-  now: number
+  stampNow: number,
+  bumpSeenAt: number | null
 ): Promise<void> {
+  if (!needsStamp && bumpSeenAt === null) return;
   const isScopeLive = () =>
     getOfflineUserScope() === liveScope && resolveLostClosetBucketKey(getOfflineUserScope()) === liveBucket;
   const shouldTouch = (row: CacheRow | undefined): row is CacheRow =>
     Boolean(row && (!row.userScope || row.userScope === 'default' || row.userScope === liveScope));
   if (!idb) {
-    const row = memoryCacheStore.get(key);
-    if (shouldTouch(row)) {
-      const next = clampRowTimestamps(row, needsStamp, isFuture, now);
-      if (next) memoryCacheStore.set(key, next);
+    if (needsStamp) {
+      const row = memoryCacheStore.get(key);
+      if (shouldTouch(row)) {
+        const next = stampMissingRowTime(row, stampNow);
+        if (next) memoryCacheStore.set(key, next);
+      }
     }
-    const mem = isFuture && clampClosetKey ? memoryClosetFreshnessByBucket.get(liveBucket) : undefined;
-    const prevTs = mem ? validTs(mem.lastAnsweredAt[clampClosetKey]) : null;
-    if (mem && prevTs !== null && prevTs > now) {
-      const next = cloneFreshness(mem);
-      next.lastAnsweredAt[clampClosetKey] = now;
-      memoryClosetFreshnessByBucket.set(liveBucket, next);
+    if (bumpSeenAt !== null) {
+      const mem = memoryClosetFreshnessByBucket.get(liveBucket);
+      const prevSeen = mem ? validTs(mem.lastSeenAt) : null;
+      if (prevSeen === null || bumpSeenAt > prevSeen) {
+        const next = cloneFreshness(mem);
+        next.lastSeenAt = bumpSeenAt;
+        memoryClosetFreshnessByBucket.set(liveBucket, next);
+      }
     }
     return;
   }
@@ -1598,48 +1793,48 @@ async function stampOrClampRow(
   await withIdbTimeout<void>((finish) => {
     const tx = idb.transaction(STORE_CACHE, 'readwrite');
     const store = tx.objectStore(STORE_CACHE);
-    const readFresh = isFuture && Boolean(clampClosetKey);
-    let pending = 1 + (readFresh ? 1 : 0);
+    const readFresh = bumpSeenAt !== null;
+    let pending = (needsStamp ? 1 : 0) + (readFresh ? 1 : 0);
     let wrote = false;
     let pendingFresh: ClosetFreshnessState | null = null;
     const doneOne = () => {
       pending -= 1;
       if (pending === 0 && !wrote) finish();
     };
-    const rowReq = store.get(key);
-    rowReq.onsuccess = () => {
-      try {
-        if (isScopeLive()) {
-          const row = rowReq.result as CacheRow | undefined;
-          if (shouldTouch(row)) {
-            const next = clampRowTimestamps(row, needsStamp, isFuture, now);
-            if (next && typeof store.put === 'function') {
-              wrote = true;
-              store.put(next);
+    if (needsStamp) {
+      const rowReq = store.get(key);
+      rowReq.onsuccess = () => {
+        try {
+          if (isScopeLive()) {
+            const row = rowReq.result as CacheRow | undefined;
+            if (shouldTouch(row)) {
+              const next = stampMissingRowTime(row, stampNow);
+              if (next && typeof store.put === 'function') {
+                wrote = true;
+                store.put(next);
+              }
             }
           }
+          doneOne();
+        } catch {
+          finish();
         }
-        doneOne();
-      } catch {
-        finish();
-      }
-    };
-    rowReq.onerror = () => finish();
+      };
+      rowReq.onerror = () => finish();
+    }
     if (readFresh) {
       const freshReq = store.get(buildClosetFreshnessMetaKey(liveBucket));
       freshReq.onsuccess = () => {
         try {
           if (isScopeLive()) {
             const loaded = freshReq.result as CacheRow | undefined;
-            if (loaded) {
-              const next = parseFreshness(loaded.data);
-              const prevTs = validTs(next.lastAnsweredAt[clampClosetKey]);
-              if (prevTs !== null && prevTs > now && typeof store.put === 'function') {
-                next.lastAnsweredAt[clampClosetKey] = now;
-                pendingFresh = cloneFreshness(next);
-                wrote = true;
-                store.put(freshnessRow(liveBucket, next));
-              }
+            const next = parseFreshness(loaded?.data);
+            const prevSeen = validTs(next.lastSeenAt);
+            if ((prevSeen === null || bumpSeenAt > prevSeen) && typeof store.put === 'function') {
+              next.lastSeenAt = bumpSeenAt;
+              pendingFresh = cloneFreshness(next);
+              wrote = true;
+              store.put(freshnessRow(liveBucket, next));
             }
           }
           doneOne();
@@ -1662,9 +1857,13 @@ export async function readCachedResponseWithStatus<T = Record<string, unknown>>(
   key: string
 ): Promise<CachedResponseReadResult<T>> {
   const isSystem = isSystemCacheKey(key);
+  const pathname = key.split('?')[0].split('#')[0].replace(/\/+$/, '');
+  const garmentMatch = !isSystem ? GARMENT_SUB_PATH_RE.exec(pathname) : null;
+  const garmentId = garmentMatch ? Number(garmentMatch[1]) : null;
   const rawSingleKey = isSystem ? '' : extractClosetKeyFromCacheKey(key);
   const checkExpiry = !isSystem && rawSingleKey !== 'sample';
-  const singleKey = checkExpiry ? rawSingleKey : '';
+  // Ignore ?closet= on /garments/:id and /garments/:id/* because the query does not prove ownership.
+  const singleKey = checkExpiry && garmentId === null ? rawSingleKey : '';
   const initialScope = getOfflineUserScope();
   const initialBucket = resolveLostClosetBucketKey(initialScope);
   if (!isSystem && (offlineCacheDisabledBuckets.has(initialBucket) || isCacheKeyBlockedByLostClosets(key, initialScope))) {
@@ -1676,7 +1875,7 @@ export async function readCachedResponseWithStatus<T = Record<string, unknown>>(
   if (!isSystem && (offlineCacheDisabledBuckets.has(activeBucket) || isCacheKeyBlockedByLostClosets(key, activeScope))) {
     return { status: 'miss' };
   }
-  const isOverviewSelf = key.split('?')[0].split('#')[0].replace(/\/+$/, '') === '/closets';
+  const isOverviewSelf = pathname === '/closets';
 
   const settleDecision = async (
     rowData: T | undefined,
@@ -1684,9 +1883,14 @@ export async function readCachedResponseWithStatus<T = Record<string, unknown>>(
     liveBucket: string,
     decision: ExpiryDecision
   ): Promise<CachedResponseReadResult<T>> => {
-    if (decision.action === 'miss') return { status: 'miss' };
-    if (decision.action === 'stamp_or_clamp') {
-      await stampOrClampRow(idb, key, decision.clampClosetKey, liveScope, liveBucket, decision.needsStamp, decision.isFuture, decision.now);
+    if (decision.action === 'miss') {
+      if (decision.bumpSeenAt !== null) {
+        await stampOrBumpRow(idb, key, liveScope, liveBucket, false, decision.bumpSeenAt, decision.bumpSeenAt);
+      }
+      return { status: 'miss' };
+    }
+    if (decision.action === 'stamp') {
+      await stampOrBumpRow(idb, key, liveScope, liveBucket, true, decision.now, decision.bumpSeenAt);
       const out = (decision.data ?? rowData) as T | undefined;
       return out !== undefined ? { status: 'hit', data: out } : { status: 'miss' };
     }
@@ -1712,6 +1916,9 @@ export async function readCachedResponseWithStatus<T = Record<string, unknown>>(
         message: getSharedClosetOfflineExpiredMessage(),
       };
     }
+    if (decision.bumpSeenAt !== null) {
+      await stampOrBumpRow(idb, key, liveScope, liveBucket, false, decision.bumpSeenAt, decision.bumpSeenAt);
+    }
     const out = (decision.data ?? rowData) as T | undefined;
     return out !== undefined ? { status: 'hit', data: out } : { status: 'miss' };
   };
@@ -1734,9 +1941,13 @@ export async function readCachedResponseWithStatus<T = Record<string, unknown>>(
         (!ovRow.userScope || ovRow.userScope === 'default' || ovRow.userScope === activeScope) &&
         !isCacheKeyBlockedByLostClosets('/closets', activeScope)
     );
+    const lookupOwner =
+      garmentId !== null ? findGarmentOwnerInRows(memoryCacheStore.values(), garmentId, activeScope) : '';
     const decision = evaluateCacheRead(
       scopedRow,
       singleKey,
+      garmentId,
+      lookupOwner,
       activeBucket,
       memoryClosetFreshnessByBucket.get(activeBucket) ?? { lastAnsweredAt: {}, sharedByKey: {} },
       ovAllowed && ovRow ? ovRow.data : null,
@@ -1755,13 +1966,15 @@ export async function readCachedResponseWithStatus<T = Record<string, unknown>>(
     const tx = idb.transaction(STORE_CACHE, 'readonly');
     const store = tx.objectStore(STORE_CACHE);
     const readOverview = checkExpiry && !isOverviewSelf;
+    const readAllForGarment = checkExpiry && garmentId !== null && typeof store.getAll === 'function';
     let ready = 0;
-    const needed = 1 + (isSystem ? 0 : 1) + (checkExpiry ? 1 : 0) + (readOverview ? 1 : 0);
+    const needed = 1 + (isSystem ? 0 : 1) + (checkExpiry ? 1 : 0) + (readOverview ? 1 : 0) + (readAllForGarment ? 1 : 0);
     let metaReadFailed = false;
     let rowResult: CacheRow | undefined;
     let metaResult: CacheRow | undefined;
     let freshResult: CacheRow | undefined;
     let ovResult: CacheRow | undefined;
+    let allRowsResult: CacheRow[] = [];
     const maybeFinish = () => {
       if (ready < needed) return;
       const activeRow = rowResult && rowResult.data !== undefined ? rowResult : undefined;
@@ -1792,9 +2005,13 @@ export async function readCachedResponseWithStatus<T = Record<string, unknown>>(
           (!ovSource.userScope || ovSource.userScope === 'default' || ovSource.userScope === liveScope) &&
           !isCacheKeyBlockedByLostClosets('/closets', liveScope, metaResult?.data, metaReadFailed)
       );
+      const lookupOwner =
+        garmentId !== null ? findGarmentOwnerInRows(allRowsResult, garmentId, liveScope) : '';
       const decision = evaluateCacheRead(
         scopedRow,
         singleKey,
+        garmentId,
+        lookupOwner,
         liveBucket,
         parseFreshness(freshResult?.data),
         ovAllowed && ovSource ? ovSource.data : null,
@@ -1867,6 +2084,23 @@ export async function readCachedResponseWithStatus<T = Record<string, unknown>>(
         }
       };
       ovReq.onerror = () => {
+        ready += 1;
+        maybeFinish();
+      };
+    }
+    if (readAllForGarment) {
+      const allReq = store.getAll();
+      allReq.onsuccess = () => {
+        try {
+          allRowsResult = (Array.isArray(allReq.result) ? allReq.result : []) as CacheRow[];
+          ready += 1;
+          maybeFinish();
+        } catch {
+          ready += 1;
+          maybeFinish();
+        }
+      };
+      allReq.onerror = () => {
         ready += 1;
         maybeFinish();
       };

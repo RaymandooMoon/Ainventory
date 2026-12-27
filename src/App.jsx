@@ -130,6 +130,7 @@ import {
   closetAccessGeneration,
   confirmClosetMembershipFromServer,
   filterDeniedClosets,
+  getSharedClosetExpiryState,
   purgeDeniedClosetOfflineCache,
   purgeLostClosetsOfflineCache,
   resolveLostClosetBucketKey,
@@ -1525,6 +1526,23 @@ export default function App() {
     [appBasePath, isAuthenticatedMember, isEmbedMode, showToast]
   );
 
+  const applySharedClosetOfflineExpired = useCallback((closetKey) => {
+    const cleanKey = String(closetKey || '').trim();
+    if (!cleanKey || cleanKey === 'sample') return;
+    setGarments([]);
+    setPreEquippedGarment((prev) =>
+      prev && String(prev.closet_owner || '') === cleanKey ? null : prev
+    );
+    setExpiredSharedCloset({
+      closetKey: cleanKey,
+      message: tx(
+        langRef.current,
+        '공유 옷장은 7일 넘게 연결되지 않으면 오프라인에서 볼 수 없어요. 인터넷에 연결하면 바로 다시 보여요.',
+        "Shared closets can't be viewed offline after more than 7 days without connecting. Connect to the internet to see it again right away."
+      ),
+    });
+  }, []);
+
   // 앱이 다시 전면으로 올라올 때, 그리고 공유 옷장이 열려 있는 동안 1분마다 권한 해제를 확인합니다.
   useEffect(() => {
     if (!authReady || !isAuthenticatedMember || typeof document === 'undefined') {
@@ -1591,16 +1609,54 @@ export default function App() {
     const timer = window.setInterval(() => {
       if (isSharedClosetOnScreen()) checkClosetAccess({ onlyIfLost: true });
     }, 60_000);
+    const MAX_EXPIRY_TIMER_MS = 24 * 60 * 60 * 1000;
+    /** @type {number | null} */
+    let expiryTimerId = null;
+    const clearExpiryTimer = () => {
+      if (expiryTimerId !== null) {
+        window.clearTimeout(expiryTimerId);
+        expiryTimerId = null;
+      }
+    };
+    const checkSharedClosetExpiry = () => {
+      clearExpiryTimer();
+      if (cancelled || !isSharedClosetOnScreen()) return;
+      const targetKey = activeRealClosetKeyRef.current;
+      void getSharedClosetExpiryState(targetKey).then((state) => {
+        if (cancelled || activeRealClosetKeyRef.current !== targetKey) return;
+        if (state.expired) {
+          applySharedClosetOfflineExpired(targetKey);
+          return;
+        }
+        if (typeof state.expiresAt === 'number') {
+          const remaining = Math.max(0, state.expiresAt - Date.now());
+          const delay = Math.min(remaining + 1, MAX_EXPIRY_TIMER_MS);
+          expiryTimerId = window.setTimeout(checkSharedClosetExpiry, delay);
+        }
+      });
+    };
+    checkSharedClosetExpiry();
+    document.addEventListener('visibilitychange', checkSharedClosetExpiry);
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', checkSharedClosetExpiry);
+    window.addEventListener('pageshow', checkSharedClosetExpiry);
     return () => {
       cancelled = true;
+      clearExpiryTimer();
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', checkSharedClosetExpiry);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', checkSharedClosetExpiry);
+      window.removeEventListener('pageshow', checkSharedClosetExpiry);
     };
   }, [
     authReady,
     isAuthenticatedMember,
     user?.id,
+    activeRealClosetKey,
+    closetsOverview,
+    refreshKey,
+    applySharedClosetOfflineExpired,
     handleSharedClosetAccessLost,
     purgeLostClosetsFromOverview,
   ]);
@@ -1713,18 +1769,7 @@ export default function App() {
         if (!cancelled && garmentsMutationSeqRef.current === seqAtStart) {
           settled = true;
           if (err?.data?.code === SHARED_CLOSET_OFFLINE_EXPIRED_CODE) {
-            setGarments([]);
-            setPreEquippedGarment((prev) =>
-              prev && String(prev.closet_owner || '') === activeCloset ? null : prev
-            );
-            setExpiredSharedCloset({
-              closetKey: activeCloset,
-              message: tx(
-                langRef.current,
-                '공유 옷장은 7일 넘게 연결되지 않으면 오프라인에서 볼 수 없어요. 인터넷에 연결하면 바로 다시 보여요.',
-                "Shared closets can't be viewed offline after more than 7 days without connecting. Connect to the internet to see it again right away."
-              ),
-            });
+            applySharedClosetOfflineExpired(activeCloset);
             return;
           }
           if (!isEffectivelyOffline() && isClosetAccessLost(err)) {
@@ -1757,6 +1802,7 @@ export default function App() {
     };
   }, [
     activeCloset,
+    applySharedClosetOfflineExpired,
     authReady,
     handleSharedClosetAccessLost,
     isAuthenticatedMember,

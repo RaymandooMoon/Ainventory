@@ -25,6 +25,7 @@ import {
   flushOfflineQueue,
   getOfflineUserScope,
   getQueuedMutationCount,
+  getSharedClosetExpiryState,
   purgeAllLocalUserData,
   readCachedResponse,
   setOfflineDefaultClosetKey,
@@ -1661,47 +1662,112 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
       assert.equal(await readCachedResponse('/garments?closet=unknown_legacy'), null);
       assert.equal(kvStore.has('/garments?closet=unknown_legacy'), false);
 
-      // Phone clock set back: future timestamp counts as now and is clamped so rollback cannot extend 7 days.
-      const futureWriteTime = BASE_TIME + 130 * DAY;
-      t.mock.timers.setTime(futureWriteTime);
-      kvStore.set('/garments?closet=clock_test', {
-        key: '/garments?closet=clock_test',
-        data: { garments: [{ id: 501, name: 'Clock Test Item' }] },
-        userScope: 'scope_oc1',
-        updatedAt: futureWriteTime + 10 * DAY,
-      });
+      // OC4 #2: Clock rolled back more than 5 minutes blocks shared copies without changing stored times;
+      // a server answer resets lastSeenAt to the present clock.
+      const beforeRollback = BASE_TIME + 130 * DAY;
+      t.mock.timers.setTime(beforeRollback);
+      setOnline(true);
+      globalThis.fetch = (async (url: string | URL | Request) => {
+        if (String(url).includes('/garments?closet=clock_test')) {
+          return Response.json({ garments: [{ id: 501, name: 'Clock Test Item' }] });
+        }
+        if (String(url).includes('/closets')) return Response.json(overviewWithBoth);
+        return Response.json({});
+      }) as typeof fetch;
+      await apiFetch('/garments?closet=clock_test');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const savedClockTs = kvStore.get('/garments?closet=clock_test')?.updatedAt;
+
+      setOnline(false);
+      // Roll back by 6 minutes (> 5 min tolerance): refused, stored timestamps unchanged.
+      t.mock.timers.setTime(beforeRollback - 6 * MINUTE);
+      assert.equal(await readCachedResponse('/garments?closet=clock_test'), null);
+      assert.equal(kvStore.get('/garments?closet=clock_test')?.updatedAt, savedClockTs);
+      assert.equal(kvStore.has('/garments?closet=clock_test'), true);
+      // Repeating rollback still refuses shared copies, keeps lastSeenAt rising only, and shows own closet.
+      t.mock.timers.setTime(beforeRollback - 2 * DAY);
+      assert.equal(await readCachedResponse('/garments?closet=clock_test'), null);
+      assert.equal(
+        (kvStore.get('__closet_freshness_meta__:m%3A7')?.data as { lastSeenAt?: number } | undefined)?.lastSeenAt,
+        beforeRollback
+      );
+      assert.equal((await readCachedResponse<{ garments?: Array<{ id: number }> }>('/garments?closet=personal_7'))?.garments?.[0]?.id, 301);
+
+      // Server answer resets lastSeenAt to the present clock.
+      setOnline(true);
+      await apiFetch('/garments?closet=clock_test');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      setOnline(false);
       assert.equal(
         (await readCachedResponse<{ garments?: Array<{ id: number }> }>('/garments?closet=clock_test'))
           ?.garments?.[0]?.id,
         501
       );
-      assert.equal(kvStore.get('/garments?closet=clock_test')?.updatedAt, futureWriteTime);
-      t.mock.timers.setTime(futureWriteTime + 7 * DAY + MINUTE);
-      assert.equal(await readCachedResponse('/garments?closet=clock_test'), null);
-      assert.equal(kvStore.has('/garments?closet=clock_test'), false);
 
-      // OC2: Mixed copy with one own and one expired shared garment returns only the own one.
-      const mixedTime = BASE_TIME + 140 * DAY;
+      // OC4 #1: getSharedClosetExpiryState reports expiry time before day 7 and expires + purges after day 7.
+      const expiryBase = BASE_TIME + 140 * DAY;
+      t.mock.timers.setTime(expiryBase);
+      setOnline(true);
+      globalThis.fetch = (async (url: string | URL | Request) => {
+        if (String(url).includes('/garments?closet=shared_1')) {
+          return Response.json({ garments: [{ id: 101, name: 'Shared Coat' }] });
+        }
+        return Response.json(overviewWithBoth);
+      }) as typeof fetch;
+      await apiFetch('/garments?closet=shared_1');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      setOnline(false);
+      t.mock.timers.setTime(expiryBase + 6 * DAY);
+      const beforeExp = await getSharedClosetExpiryState('shared_1');
+      assert.equal(beforeExp.expired, false);
+      assert.equal(beforeExp.expiresAt, expiryBase + 7 * DAY);
+      t.mock.timers.setTime(expiryBase + 7 * DAY + MINUTE);
+      const afterExp = await getSharedClosetExpiryState('shared_1');
+      assert.equal(afterExp.expired, true);
+      assert.equal(kvStore.has('/garments?closet=shared_1'), false);
+
+      // OC4 #3: Mixed copy uses each row's own closet key even if overview lists no shared closet;
+      // keyless rows inside a keyed mixed copy are dropped while belonging to or within 7d of a shared closet.
+      const mixedTime = BASE_TIME + 150 * DAY;
       t.mock.timers.setTime(mixedTime);
-      kvStore.set('/closets', {
-        key: '/closets',
-        data: overviewWithBoth,
-        userScope: 'scope_oc1',
-        updatedAt: mixedTime,
-      });
+      setOnline(true);
+      globalThis.fetch = (async () => Response.json(overviewWithBoth)) as typeof fetch;
+      await apiFetch('/closets');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      setOnline(false);
+
+      const ownOnlyOverview = {
+        realClosets: [
+          {
+            id: 1,
+            closetKey: 'personal_7',
+            closetType: 'personal',
+            isDefaultPersonal: true,
+            memberCount: 1,
+            members: [{ userId: 7, isMe: true }],
+          },
+        ],
+      };
+      // Switch overview to personal-only via live server answer (member belonged to shared_1 within last 7 days).
+      t.mock.timers.setTime(mixedTime + 2 * DAY);
+      setOnline(true);
+      globalThis.fetch = (async () => Response.json(ownOnlyOverview)) as typeof fetch;
+      await apiFetch('/closets');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      setOnline(false);
+
       kvStore.set('/garments?closet=all', {
         key: '/garments?closet=all',
         data: {
           garments: [
             { id: 601, closet_owner: 'personal_7', name: 'Own Mixed Coat' },
-            { id: 602, closet_owner: 'shared_1', name: 'Expired Shared Coat' },
+            { id: 602, closet_owner: 'shared_old', name: 'Expired Shared Coat' },
+            { id: 603, name: 'Keyless Row During Recent Shared Window' },
           ],
         },
         userScope: 'scope_oc1',
-        updatedAt: mixedTime,
+        updatedAt: mixedTime - 8 * DAY,
       });
-      setOnline(false);
-      t.mock.timers.setTime(mixedTime + 8 * DAY);
       const mixedOffline = await apiFetch<{ garments?: Array<{ id: number }>; _fromOfflineCache?: boolean }>(
         '/garments?closet=all'
       );
@@ -1710,7 +1776,33 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
         mixedOffline.garments?.map((g) => g.id),
         [601]
       );
-      // Overview copy also omits the expired shared closet without deleting the stored overview.
+
+      // Even with a fresh own-only overview, a row with a non-own closet key past 7d is dropped.
+      kvStore.set('/garments?closet=all', {
+        key: '/garments?closet=all',
+        data: {
+          garments: [
+            { id: 611, closet_owner: 'personal_7', name: 'Own Coat' },
+            { id: 612, closet_owner: 'other_unlisted', name: 'Unlisted Shared Coat' },
+          ],
+        },
+        userScope: 'scope_oc1',
+        updatedAt: mixedTime - 8 * DAY,
+      });
+      assert.deepEqual(
+        (await readCachedResponse<{ garments?: Array<{ id: number }> }>('/garments?closet=all'))
+          ?.garments?.map((g) => g.id),
+        [611]
+      );
+
+      // OC2/OC4: Overview copy omits expired shared closet without deleting stored overview.
+      kvStore.set('/closets', {
+        key: '/closets',
+        data: overviewWithBoth,
+        userScope: 'scope_oc1',
+        updatedAt: mixedTime,
+      });
+      t.mock.timers.setTime(mixedTime + 8 * DAY);
       const overviewOffline = await apiFetch<{ realClosets?: Array<{ closetKey: string }> }>('/closets');
       assert.deepEqual(
         overviewOffline.realClosets?.map((c) => c.closetKey),
@@ -1737,7 +1829,64 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
       );
       assert.equal(kvStore.has('/garments/602'), false);
 
-      // OC2: Copy whose rows carry no closet key is hidden after 7 days while a shared closet exists.
+      // OC4 #4: /garments/:id/life ignores ?closet= and decides by answer closet_owner, stored garment rows, else shared.
+      kvStore.set('/garments?closet=personal_7', {
+        key: '/garments?closet=personal_7',
+        data: { garments: [{ id: 301, closet_owner: 'personal_7', name: 'Own Coat' }] },
+        userScope: 'scope_oc1',
+        updatedAt: mixedTime,
+      });
+      kvStore.set('/garments?closet=shared_1', {
+        key: '/garments?closet=shared_1',
+        data: { garments: [{ id: 901, closet_owner: 'shared_1', name: 'Shared History Coat' }] },
+        userScope: 'scope_oc1',
+        updatedAt: mixedTime,
+      });
+      // (a) answer says shared_1 even though query says personal_7 -> expired
+      kvStore.set('/garments/901/life?closet=personal_7', {
+        key: '/garments/901/life?closet=personal_7',
+        data: { closet_owner: 'shared_1', events: [{ id: 1 }] },
+        userScope: 'scope_oc1',
+        updatedAt: mixedTime,
+      });
+      assert.equal(await readCachedResponse('/garments/901/life?closet=personal_7'), null);
+      // (b) re-seed shared_1 list (step a purged it); no closet_owner in answer -> found in stored shared_1 rows -> expired & purged
+      kvStore.set('/garments?closet=shared_1', {
+        key: '/garments?closet=shared_1',
+        data: { garments: [{ id: 901, closet_owner: 'shared_1', name: 'Shared History Coat' }] },
+        userScope: 'scope_oc1',
+        updatedAt: mixedTime,
+      });
+      kvStore.set('/garments/901/life?closet=personal_7', {
+        key: '/garments/901/life?closet=personal_7',
+        data: { events: [{ id: 2 }] },
+        userScope: 'scope_oc1',
+        updatedAt: mixedTime,
+      });
+      assert.equal(await readCachedResponse('/garments/901/life?closet=personal_7'), null);
+      assert.equal(kvStore.has('/garments?closet=shared_1'), false);
+      // (c) no closet_owner in answer, not found anywhere -> treated as shared -> expired
+      kvStore.set('/garments/999/life?closet=personal_7', {
+        key: '/garments/999/life?closet=personal_7',
+        data: { events: [{ id: 3 }] },
+        userScope: 'scope_oc1',
+        updatedAt: mixedTime,
+      });
+      assert.equal(await readCachedResponse('/garments/999/life?closet=personal_7'), null);
+      assert.equal(kvStore.has('/garments/999/life?closet=personal_7'), false);
+      // (d) own garment history never expires (100 days)
+      kvStore.set('/garments/301/life?closet=shared_1', {
+        key: '/garments/301/life?closet=shared_1',
+        data: { events: [{ id: 4 }] },
+        userScope: 'scope_oc1',
+        updatedAt: mixedTime,
+      });
+      t.mock.timers.setTime(mixedTime + 100 * DAY);
+      assert.deepEqual(await readCachedResponse('/garments/301/life?closet=shared_1'), {
+        events: [{ id: 4 }],
+      });
+
+      // OC2: Copy whose rows carry no closet key is hidden after 7 days when the member has had a shared closet.
       kvStore.set('/search?q=coat', {
         key: '/search?q=coat',
         data: { results: [{ id: 701, name: 'Unscoped Search Item' }] },
@@ -1747,26 +1896,22 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
       assert.equal(await readCachedResponse('/search?q=coat'), null);
       assert.equal(kvStore.has('/search?q=coat'), false);
 
-      // OC2: When the last overview has no shared closet, nothing is left out even after 100 days.
-      const ownOnlyOverview = {
-        realClosets: [
-          {
-            id: 1,
-            closetKey: 'personal_7',
-            closetType: 'personal',
-            isDefaultPersonal: true,
-            memberCount: 1,
-            members: [{ userId: 7, isMe: true }],
-          },
-        ],
-      };
-      kvStore.set('/closets', {
+      // OC4 #3: Only when the member has NEVER had a shared closet nothing is left out after 100 days.
+      await purgeAllLocalUserData();
+      setCurrentDeviceMemberId('7');
+      setOfflineUserScope('scope_oc1');
+      setOfflineDefaultClosetKey('personal_7');
+      const neverBase = BASE_TIME + 300 * DAY;
+      t.mock.timers.setTime(neverBase);
+      const neverKv = dbs.get('ainventory_offline_v1')?.stores.get('kv_cache')?.records;
+      assert.ok(neverKv);
+      neverKv.set('/closets', {
         key: '/closets',
         data: ownOnlyOverview,
         userScope: 'scope_oc1',
-        updatedAt: mixedTime,
+        updatedAt: neverBase,
       });
-      kvStore.set('/garments?closet=all', {
+      neverKv.set('/garments?closet=all', {
         key: '/garments?closet=all',
         data: {
           garments: [
@@ -1775,15 +1920,15 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
           ],
         },
         userScope: 'scope_oc1',
-        updatedAt: mixedTime,
+        updatedAt: neverBase,
       });
-      kvStore.set('/search?q=knit', {
+      neverKv.set('/search?q=knit', {
         key: '/search?q=knit',
         data: { results: [{ id: 803, name: 'Unscoped Own Search' }] },
         userScope: 'scope_oc1',
-        updatedAt: mixedTime,
+        updatedAt: neverBase,
       });
-      t.mock.timers.setTime(mixedTime + 100 * DAY);
+      t.mock.timers.setTime(neverBase + 100 * DAY);
       const ownOnlyMixed = await readCachedResponse<{ garments?: Array<{ id: number }> }>('/garments?closet=all');
       assert.deepEqual(
         ownOnlyMixed?.garments?.map((g) => g.id),
