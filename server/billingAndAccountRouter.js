@@ -34,7 +34,7 @@ import {
   resolveQuotaTierForUser,
   resolveQuotaUserIdForUser,
 } from './onboardingDemoAccount.js';
-import { findReadableUploadRow } from './uploadAccess.js';
+import { classifyStoredPackingItems } from './routes/packingListRoutes.js';
 
 function parsePositiveIntId(raw) {
   if (
@@ -55,6 +55,7 @@ async function loadExportVisibility(
   {
     userId,
     defaultCloset,
+    wishlistKey = null,
     isDefaultClosetShared,
     ownedClosets,
     garmentIds,
@@ -65,6 +66,8 @@ async function loadExportVisibility(
   const readableGarmentIds = new Set();
   const realOwnedCloset =
     defaultCloset && !isWishlistClosetKey(defaultCloset) ? defaultCloset : '';
+  const ownWishlistCloset =
+    wishlistKey && isWishlistClosetKey(wishlistKey) ? wishlistKey : '';
   const chunkSize = 200;
   for (let i = 0; i < garmentIds.length; i += chunkSize) {
     const chunk = garmentIds.slice(i, i + chunkSize);
@@ -79,6 +82,10 @@ async function loadExportVisibility(
         clauses.push('g.closet_owner = ?');
         params.push(realOwnedCloset);
       }
+    }
+    if (ownWishlistCloset) {
+      clauses.push('g.closet_owner = ?');
+      params.push(ownWishlistCloset);
     }
     // Check live shared membership inside the query so a member who left cannot keep seeing ids.
     clauses.push(
@@ -99,7 +106,8 @@ async function loadExportVisibility(
       )
       .all(...params);
     for (const row of rows) {
-      if (!isWishlistClosetKey(String(row.closet_owner || '').trim())) {
+      const owner = String(row.closet_owner || '').trim();
+      if (!isWishlistClosetKey(owner) || (ownWishlistCloset && owner === ownWishlistCloset)) {
         readableGarmentIds.add(Number(row.id));
       }
     }
@@ -173,23 +181,6 @@ function sanitizeExportWearLogs(wRows, { readableGarmentIds, readableOutfitIds, 
   });
 }
 
-function extractPackingKeyGarmentId(rawKey) {
-  if (typeof rawKey !== 'string') return null;
-  const match = rawKey.trim().match(/^(?:g|garment)[-_:](\d+)$/i);
-  return match ? parsePositiveIntId(match[1]) : null;
-}
-
-function allocatePlainPackingKey(usedKeys, idx) {
-  let candidate = `item-${idx}`;
-  let suffix = 1;
-  while (usedKeys.has(candidate)) {
-    candidate = `item-${idx}-${suffix}`;
-    suffix += 1;
-  }
-  usedKeys.add(candidate);
-  return candidate;
-}
-
 async function sanitizeExportPackingLists(
   db,
   pRows,
@@ -198,86 +189,24 @@ async function sanitizeExportPackingLists(
   safeParseJsonArray
 ) {
   const readabilityCache = new Map();
-  const canReadUpload = (rawUrl) => {
-    const uploadPath = rawUrl.trim().split(/[?#]/)[0];
-    if (!readabilityCache.has(uploadPath)) {
-      const check =
-        readableUploadClosets.length > 0
-          ? findReadableUploadRow(db, readableUploadClosets, uploadPath).then(Boolean)
-          : Promise.resolve(false);
-      readabilityCache.set(uploadPath, check);
-    }
-    return readabilityCache.get(uploadPath);
-  };
   return Promise.all(
     pRows.map(async (p) => {
       const rawItems = safeParseJsonArray(p.items_json, []);
-      const usedKeys = new Set();
-      for (const item of rawItems) {
-        if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-        const hasGarmentRef =
-          item.garment_id !== undefined &&
-          item.garment_id !== null &&
-          String(item.garment_id).trim() !== '';
-        const rawGid = hasGarmentRef ? parsePositiveIntId(item.garment_id) : null;
-        const keyGid = extractPackingKeyGarmentId(item.key);
-        const losesKey =
-          (hasGarmentRef && (rawGid === null || !readableGarmentIds.has(rawGid))) ||
-          (keyGid !== null && !readableGarmentIds.has(keyGid));
-        if (!losesKey && typeof item.key === 'string' && item.key.trim()) {
-          usedKeys.add(item.key.trim());
-        }
-      }
-      let changed = false;
-      const items = await Promise.all(
-        rawItems.map(async (item, idx) => {
-          if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
-          const hasGarmentRef =
-            item.garment_id !== undefined &&
-            item.garment_id !== null &&
-            String(item.garment_id).trim() !== '';
-          const rawGid = hasGarmentRef ? parsePositiveIntId(item.garment_id) : null;
-          const keyGid = extractPackingKeyGarmentId(item.key);
-          const unreadableGarmentRef =
-            hasGarmentRef && (rawGid === null || !readableGarmentIds.has(rawGid));
-          const unreadableKeyRef = keyGid !== null && !readableGarmentIds.has(keyGid);
-          let nextItem = item;
-          let itemChanged = false;
-          if (unreadableGarmentRef || unreadableKeyRef) {
-            nextItem = { ...item };
-            if (unreadableGarmentRef) {
-              delete nextItem.garment_id;
-            }
-            nextItem.key = allocatePlainPackingKey(usedKeys, idx);
-            if (
-              unreadableGarmentRef &&
-              typeof nextItem.image_url === 'string' &&
-              /^\/uploads\//i.test(nextItem.image_url.trim())
-            ) {
-              nextItem.image_url = null;
-            }
-            itemChanged = true;
-          }
-          if (
-            typeof nextItem.image_url === 'string' &&
-            /^\/uploads\//i.test(nextItem.image_url.trim()) &&
-            !(await canReadUpload(nextItem.image_url))
-          ) {
-            if (!itemChanged) nextItem = { ...nextItem };
-            nextItem.image_url = null;
-            itemChanged = true;
-          }
-          if (itemChanged) changed = true;
-          return nextItem;
-        })
+      const { visibleRaw, hiddenRaw } = await classifyStoredPackingItems(
+        rawItems,
+        readableGarmentIds,
+        readableUploadClosets,
+        readabilityCache,
+        db
       );
-      if (!changed) {
-        return { ...p, items };
+      if (hiddenRaw.length === 0) {
+        return { ...p, items: visibleRaw };
       }
       return {
         ...p,
-        items_json: JSON.stringify(items),
-        items,
+        items_json: JSON.stringify(visibleRaw),
+        items: visibleRaw,
+        missing_item_count: hiddenRaw.length,
       };
     })
   );
@@ -507,7 +436,7 @@ export function registerBillingAndAccountRoutes(
         ...pRows.flatMap((p) =>
           safeParseJsonArray(p.items_json, []).flatMap((item) => {
             if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
-            return [item.garment_id, extractPackingKeyGarmentId(item.key)];
+            return [item.garment_id];
           })
         ),
       ]);
@@ -522,6 +451,7 @@ export function registerBillingAndAccountRoutes(
       const { readableGarmentIds, readableOutfitIds } = await loadExportVisibility(db, {
         userId,
         defaultCloset,
+        wishlistKey,
         isDefaultClosetShared,
         ownedClosets,
         garmentIds: exportGarmentIds,

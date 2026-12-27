@@ -105,6 +105,60 @@ function parseIsoDateField(raw) {
 }
 
 /**
+ * Splits stored packing list items into visible and hidden rows using the same
+ * readability rule as GET /packing-lists (no hidden item details leave the server).
+ *
+ * @param {any[]} rawList
+ * @param {Pick<Set<number> | Map<number, any>, 'has'>} readableGarmentMap
+ * @param {string[]} readableUploadClosets
+ * @param {Map<string, Promise<boolean>>} uploadCache
+ * @param {any} [conn]
+ */
+export async function classifyStoredPackingItems(
+  rawList,
+  readableGarmentMap,
+  readableUploadClosets,
+  uploadCache,
+  conn = db
+) {
+  if (!Array.isArray(rawList)) return { visibleRaw: [], hiddenRaw: [] };
+  const visibleRaw = [];
+  const hiddenRaw = [];
+  for (const it of rawList) {
+    if (!it || typeof it !== 'object' || Array.isArray(it)) continue;
+    const hasGarmentRef =
+      it.garment_id !== undefined &&
+      it.garment_id !== null &&
+      String(it.garment_id).trim() !== '';
+    if (hasGarmentRef) {
+      const gid = Number(it.garment_id);
+      if (!Number.isSafeInteger(gid) || gid <= 0 || !readableGarmentMap.has(gid)) {
+        hiddenRaw.push(it);
+        continue;
+      }
+      visibleRaw.push(it);
+      continue;
+    }
+    if (typeof it.image_url === 'string' && /^\/uploads\//i.test(it.image_url.trim())) {
+      const uploadPath = it.image_url.trim().split(/[?#]/)[0];
+      if (!uploadCache.has(uploadPath)) {
+        const check =
+          readableUploadClosets.length > 0
+            ? findReadableUploadRow(conn, readableUploadClosets, uploadPath).then(Boolean)
+            : Promise.resolve(false);
+        uploadCache.set(uploadPath, check);
+      }
+      if (!(await uploadCache.get(uploadPath))) {
+        hiddenRaw.push(it);
+        continue;
+      }
+    }
+    visibleRaw.push(it);
+  }
+  return { visibleRaw, hiddenRaw };
+}
+
+/**
  * @param {import('express').Router} router
  * @param {Record<string, any>} deps
  */
@@ -540,50 +594,6 @@ export function registerPackingListRoutes(router, deps) {
       readableGarmentRows.map((g) => [Number(g.id), parseGarmentRow(g)])
     );
     return { readableGarmentMap, readableUploadClosets };
-  }
-
-  async function classifyStoredPackingItems(
-    rawList,
-    readableGarmentMap,
-    readableUploadClosets,
-    uploadCache,
-    conn = db
-  ) {
-    if (!Array.isArray(rawList)) return { visibleRaw: [], hiddenRaw: [] };
-    const visibleRaw = [];
-    const hiddenRaw = [];
-    for (const it of rawList) {
-      if (!it || typeof it !== 'object' || Array.isArray(it)) continue;
-      const hasGarmentRef =
-        it.garment_id !== undefined &&
-        it.garment_id !== null &&
-        String(it.garment_id).trim() !== '';
-      if (hasGarmentRef) {
-        const gid = Number(it.garment_id);
-        if (!Number.isSafeInteger(gid) || gid <= 0 || !readableGarmentMap.has(gid)) {
-          hiddenRaw.push(it);
-          continue;
-        }
-        visibleRaw.push(it);
-        continue;
-      }
-      if (typeof it.image_url === 'string' && /^\/uploads\//i.test(it.image_url.trim())) {
-        const uploadPath = it.image_url.trim().split(/[?#]/)[0];
-        if (!uploadCache.has(uploadPath)) {
-          const check =
-            readableUploadClosets.length > 0
-              ? findReadableUploadRow(conn, readableUploadClosets, uploadPath).then(Boolean)
-              : Promise.resolve(false);
-          uploadCache.set(uploadPath, check);
-        }
-        if (!(await uploadCache.get(uploadPath))) {
-          hiddenRaw.push(it);
-          continue;
-        }
-      }
-      visibleRaw.push(it);
-    }
-    return { visibleRaw, hiddenRaw };
   }
 
   async function filterReadablePackingItems(

@@ -17,6 +17,7 @@ const [{ default: express }, { createApiRouter }, dbMod] = await Promise.all([
   import('../../server/api.js'),
   import('../../server/db.js'),
 ]);
+const { buildWishlistClosetKey } = await import('../../server/closetService.js');
 
 interface TestUser {
   id: number;
@@ -203,7 +204,7 @@ describe('Wave 6 API: GET /api/account/export & Wave 6 Telemetry Events', () => 
     assert.equal(data.inserted ?? data.accepted, 3);
   });
 
-  it('replaces unreadable packing list upload image_url values with null in exported items and items_json without altering stored rows', async () => {
+  it('leaves packing rows the member cannot open out of the export like GET /packing-lists, without altering stored rows', async () => {
     const exporter = await registerUser('wave6.packing.export@example.com', 'Export Owner');
     const other = await registerUser('wave6.packing.other@example.com', 'Other Member');
     const ownedPngDataUrl =
@@ -266,12 +267,27 @@ describe('Wave 6 API: GET /api/account/export & Wave 6 Telemetry Events', () => 
       )
       .run(exporter.defaultCloset, otherImageUrl, '떠난 코트');
 
+    const wishRes = await dbMod.default
+      .prepare(
+        `INSERT INTO garments (closet_owner, name, category, subcategory, color_name, color_hex, image_url, status)
+         VALUES (?, '내 위시 셔츠', 'top', 'shirt', '화이트', '#FFFFFF', '/seed/wish.webp', 'active')`
+      )
+      .run(buildWishlistClosetKey(exporter.id));
+    const ownWishId = Number(wishRes.lastInsertRowid);
+
     const rawItems = [
       { key: 'owned', name: '내 코트', image_url: ownedImageUrl, checked: false },
       { key: 'other', name: '떠난 코트', image_url: otherImageUrl, checked: false },
       { key: 'deleted', name: '삭제된 니트', image_url: deletedImageUrl, checked: true },
       { key: 'query', name: '쿼리 사진 코트', image_url: queryImageUrl, checked: false },
       { key: 'seed', name: '샘플 아우터', image_url: seedImageUrl, checked: false },
+      {
+        key: `g-${ownWishId}`,
+        garment_id: ownWishId,
+        name: '내 위시 셔츠',
+        image_url: '/seed/wish.webp',
+        checked: false,
+      },
     ];
     const rawItemsJson = JSON.stringify(rawItems);
     const insertRes = await dbMod.default
@@ -300,6 +316,7 @@ describe('Wave 6 API: GET /api/account/export & Wave 6 Telemetry Events', () => 
           id: number;
           items_json: string;
           items: Array<{ key: string; name: string; image_url: string | null }>;
+          missing_item_count?: number;
         }>;
       };
     };
@@ -308,11 +325,12 @@ describe('Wave 6 API: GET /api/account/export & Wave 6 Telemetry Events', () => 
 
     const expected = [
       { key: 'owned', name: '내 코트', image_url: ownedImageUrl },
-      { key: 'other', name: '떠난 코트', image_url: null },
-      { key: 'deleted', name: '삭제된 니트', image_url: null },
-      { key: 'query', name: '쿼리 사진 코트', image_url: null },
       { key: 'seed', name: '샘플 아우터', image_url: seedImageUrl },
+      { key: `g-${ownWishId}`, name: '내 위시 셔츠', image_url: '/seed/wish.webp' },
     ];
+    assert.equal(exported.missing_item_count, 3);
+    assert.equal(exported.items_json.includes('떠난 코트'), false);
+    assert.equal(exported.items_json.includes(otherImageUrl), false);
 
     const parsedItemsJson = JSON.parse(exported.items_json) as Array<{
       key: string;
