@@ -52,6 +52,28 @@ import type {
 
 export const inFlightAiRequests = new Map<string, InFlightAiEntry>();
 
+export function isFatalGeminiSynthesisReason(reason?: string | null): boolean {
+  return (
+    reason === 'aborted' ||
+    reason === 'gemini_api_key_not_configured' ||
+    reason === 'gemini_invalid_api_key' ||
+    reason === 'gemini_leaked_key' ||
+    reason === 'gemini_billing_required' ||
+    reason === 'daily_vton_quota_exceeded'
+  );
+}
+
+export function isDailyVtonQuotaExceededError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const candidate = err as {
+    status?: unknown;
+    data?: { code?: unknown; error?: unknown } | null;
+  };
+  if (Number(candidate.status) !== 429) return false;
+  const code = String(candidate.data?.code || candidate.data?.error || '').trim();
+  return code === 'DAILY_VTON_QUOTA_EXCEEDED';
+}
+
 /** Runs one de-duplicated Gemini synthesis flight (hoisted verbatim from the former in-function async IIFE). */
 export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext): Promise<AiVtonSynthesisOutcome> {
   const {
@@ -119,12 +141,7 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
         ? `${garmentLabels.slice(0, 2).join(' · ')} 외 ${garmentLabels.length - 2}`
         : garmentLabels.join(' · ') || '저장된 AI 피팅';
 
-    const isFatalReason = (reason?: string | null): boolean =>
-      reason === 'aborted' ||
-      reason === 'gemini_api_key_not_configured' ||
-      reason === 'gemini_invalid_api_key' ||
-      reason === 'gemini_leaked_key' ||
-      reason === 'gemini_billing_required';
+    const isFatalReason = isFatalGeminiSynthesisReason;
 
     const maxQcAttempts = useTurnaroundSheet ? 1 : 3;
     const serializedWeatherPayload =
@@ -255,13 +272,15 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
               ? 'aborted'
               : isAiConsentRequiredError(serverErr)
                 ? AI_CONSENT_DECLINED_REASON
-                : isServerTimeout
-                ? 'vton_timeout'
-                : serverStatus === 413
-                  ? 'payload_too_large'
-                  : serverStatus > 0
-                    ? `http_${serverStatus}`
-                    : 'backend_unavailable',
+                : isDailyVtonQuotaExceededError(serverErr)
+                  ? 'daily_vton_quota_exceeded'
+                  : isServerTimeout
+                    ? 'vton_timeout'
+                    : serverStatus === 413
+                      ? 'payload_too_large'
+                      : serverStatus > 0
+                        ? `http_${serverStatus}`
+                        : 'backend_unavailable',
             compositeImageUrl: null,
           };
           rawComposite = null;
@@ -733,11 +752,13 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
         : 0;
     const reason = isAbort
       ? 'aborted'
-      : status === 413
-        ? 'payload_too_large'
-        : status > 0
-          ? `http_${status}`
-          : 'network_or_runtime_error';
+      : isDailyVtonQuotaExceededError(err)
+        ? 'daily_vton_quota_exceeded'
+        : status === 413
+          ? 'payload_too_large'
+          : status > 0
+            ? `http_${status}`
+            : 'network_or_runtime_error';
     return {
       ok: false,
       fallbackToFlatLay: true,

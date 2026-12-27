@@ -111,8 +111,8 @@ export function vtonQuotaNotice(
   if (fields.quotaRefundSkippedReason === DAILY_REFUND_LIMIT_EXCEEDED_REASON) {
     return tx(
       lang,
-      '오늘 돌려드릴 수 있는 횟수를 다 써서 이번 시도는 횟수에 포함됐어요.',
-      'The daily limit for returned tries is used up, so this try was counted.'
+      '최근 24시간 돌려드릴 수 있는 횟수를 다 써서 이번 시도는 횟수에 포함됐어요.',
+      'The limit for returned tries in the last 24 hours is used up, so this try was counted.'
     );
   }
   return tx(lang, '이번 시도는 횟수에 포함됐어요.', 'This try was counted.');

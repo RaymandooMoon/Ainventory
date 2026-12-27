@@ -40,6 +40,7 @@ import { AI_CONSENT_REFUSED_COPY } from './common/aiConsentCopy.ts';
 import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import { apiFetch } from '../utils/api.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
+import { isSupportedBatchImageFile } from '../utils/batchImageFile.ts';
 import { pushBackHandler, triggerHaptic } from '../utils/nativeBridge.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
 import './BatchGarmentUploadSheet.css';
@@ -84,6 +85,7 @@ export default function BatchGarmentUploadSheet({
     defaultTarget === 'wishlist' && wishlistClosetKey ? 'wishlist' : 'closet'
   );
   const [items, setItems] = useState<BatchUploadQueueItem[]>([]);
+  const [bgKeptOriginalMap, setBgKeptOriginalMap] = useState<Record<string, boolean>>({});
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const savedIdsRef = useRef(new Set<string>());
@@ -129,6 +131,7 @@ export default function BatchGarmentUploadSheet({
       inFlightIdsRef.current = new Set<string>();
       rowAttemptsRef.current = createBatchRowAttemptStore();
       setItems([]);
+      setBgKeptOriginalMap({});
     } else {
       // Aborted analysis rows must leave "processing" so the member can retry or pick a category.
       setItems((prev) => {
@@ -193,6 +196,19 @@ export default function BatchGarmentUploadSheet({
     }
     if (kept.length !== prev.length || kept.some((item, idx) => item !== prev[idx])) {
       setItems(kept);
+      if (clearedIds.length > 0) {
+        setBgKeptOriginalMap((curr) => {
+          const next = { ...curr };
+          let changed = false;
+          for (const id of clearedIds) {
+            if (next[id]) {
+              delete next[id];
+              changed = true;
+            }
+          }
+          return changed ? next : curr;
+        });
+      }
     }
   }, [open]);
 
@@ -297,9 +313,13 @@ export default function BatchGarmentUploadSheet({
               signal
             );
             const cutoutUrl = cutout?.cutoutDataUrl || previewUrl;
+            const bgKeptOriginal = !cutout?.cutoutDataUrl;
             if (!mountedRef.current || queueEpochRef.current !== epoch) return;
             if (signal.aborted) continue;
 
+            if (bgKeptOriginal) {
+              setBgKeptOriginalMap((prev) => (prev[entry.id] ? prev : { ...prev, [entry.id]: true }));
+            }
             setItems((prev) =>
               prev.map((it) =>
                 it.id === entry.id
@@ -380,8 +400,29 @@ export default function BatchGarmentUploadSheet({
   };
 
   const handleSelectFiles = (e: ChangeEvent<HTMLInputElement>) => {
-    const picked = Array.from(e.target.files || []).filter((f) => f.type.startsWith('image/'));
+    const selectedFiles = Array.from(e.target.files || []);
     e.target.value = '';
+    const picked: File[] = [];
+    const skippedNames: string[] = [];
+    for (const f of selectedFiles) {
+      if (isSupportedBatchImageFile(f)) {
+        picked.push(f);
+      } else {
+        skippedNames.push(f.name || tx(lang, '이름 없는 파일', 'unnamed file'));
+      }
+    }
+    if (skippedNames.length > 0) {
+      const previewNames = skippedNames.slice(0, 3).join(', ');
+      const suffixKo = skippedNames.length > 3 ? ` 외 ${skippedNames.length - 3}개` : '';
+      const suffixEn = skippedNames.length > 3 ? ` and ${skippedNames.length - 3} more` : '';
+      showToast?.(
+        tx(
+          lang,
+          `사진이 아닌 파일은 제외했어요: ${previewNames}${suffixKo}`,
+          `Left out non-image file(s): ${previewNames}${suffixEn}`
+        )
+      );
+    }
     if (picked.length === 0) return;
 
     const remainingSlots = getRemainingBatchSlots(
@@ -679,6 +720,7 @@ export default function BatchGarmentUploadSheet({
           attemptStore.frozen.clear();
           attemptStore.nextAttempt.clear();
           setItems([]);
+          setBgKeptOriginalMap({});
           onClose();
         }
       }
@@ -901,6 +943,11 @@ export default function BatchGarmentUploadSheet({
                     disabled={isLocked}
                     onChange={(e) => handleRenameItem(item.id, e.target.value)}
                   />
+                  {bgKeptOriginalMap[item.id] ? (
+                    <div className="batch-upload-meta-line" data-batch-bg-kept="true">
+                      {tx(lang, '배경은 그대로예요', 'Background kept as is')}
+                    </div>
+                  ) : null}
                   {isNeedsReview ? (
                     <div className="batch-upload-review-panel" data-batch-review-panel="true">
                       <p className="batch-upload-review-copy">

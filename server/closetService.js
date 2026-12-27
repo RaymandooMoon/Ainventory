@@ -1245,6 +1245,26 @@ function isInvitationForUser(inv, userRow) {
  * @param {any} db
  * @param {string} rawToken
  * @param {any} [currentUserRow]
+ * @returns {Promise<{
+ *   ok: boolean,
+ *   status?: number,
+ *   code?: string,
+ *   error?: string,
+ *   invitation?: {
+ *     valid: boolean,
+ *     status: string,
+ *     emailMismatch?: boolean,
+ *     mode?: 'merge' | 'invite',
+ *     inviterName?: string,
+ *     closetName?: string,
+ *     inviterItemCount?: number,
+ *     myPersonalItemCount?: number,
+ *     alreadyMember?: boolean,
+ *     closetKey?: string,
+ *     isInviterSelf?: boolean,
+ *     expiresAt?: string | null,
+ *   },
+ * }>}
  */
 export async function getInvitationPreviewByToken(db, rawToken, currentUserRow = null) {
   const tokenStr = String(rawToken || '').trim();
@@ -1344,6 +1364,14 @@ export async function getInvitationPreviewByToken(db, rawToken, currentUserRow =
     .prepare('SELECT COUNT(*) AS cnt FROM garments WHERE closet_owner = ?')
     .get(row.closet_key);
 
+  const isActiveMember = Boolean(
+    alreadyMember &&
+      currentUserRow &&
+      Number(currentUserRow.id) > 0 &&
+      currentUserRow.role !== SITE_DEMO_ROLE_CODE &&
+      row.closet_type !== 'wishlist'
+  );
+
   return {
     ok: true,
     invitation: {
@@ -1356,6 +1384,7 @@ export async function getInvitationPreviewByToken(db, rawToken, currentUserRow =
       inviterItemCount: Number(inviterCountRow?.cnt || 0),
       myPersonalItemCount,
       alreadyMember,
+      ...(isActiveMember ? { closetKey: String(row.closet_key || '').trim() } : {}),
       isInviterSelf,
       expiresAt: row.expires_at,
     },

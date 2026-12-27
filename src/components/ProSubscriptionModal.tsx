@@ -38,6 +38,22 @@ interface QuotaSnapshotResponse {
   totalRefunded?: number;
 }
 
+function formatQuotaResetTime(resetAtIso: string | undefined, lang: string): string {
+  if (!resetAtIso) return '';
+  const parsed = Date.parse(resetAtIso);
+  if (!Number.isFinite(parsed)) return '';
+  try {
+    return new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'ko-KR', {
+      month: 'numeric',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(parsed));
+  } catch {
+    return '';
+  }
+}
+
 interface BillingStatusResponse {
   ok?: boolean;
   providerConfig?: {
@@ -284,8 +300,8 @@ export default function ProSubscriptionModal({
       const msg = confirmRes?.sandbox
         ? tx(
             lang,
-            'iNVTRY Pro 테스트 결제가 완료되어 월 60회 피팅 한도가 열렸어요.',
-            'iNVTRY Pro sandbox checkout complete. 60 monthly try-on credits unlocked.'
+            'iNVTRY Pro 테스트 결제가 완료되어 최근 30일 60회 피팅 한도가 열렸어요.',
+            'iNVTRY Pro sandbox checkout complete. 60 try-on credits per 30 days unlocked.'
           )
         : tx(
             lang,
@@ -398,6 +414,10 @@ export default function ProSubscriptionModal({
   const vtonPct = vtonQuota.limit > 0 ? Math.min(100, Math.round((vtonQuota.remaining / vtonQuota.limit) * 100)) : 0;
   const visionPct =
     visionQuota.limit > 0 ? Math.min(100, Math.round((visionQuota.remaining / visionQuota.limit) * 100)) : 0;
+  const vtonResetLabel =
+    !loading && vtonQuota.used > 0 ? formatQuotaResetTime(vtonQuota.resetAtIso, lang) : '';
+  const visionResetLabel =
+    !loading && visionQuota.used > 0 ? formatQuotaResetTime(visionQuota.resetAtIso, lang) : '';
 
   const modalNode = (
     <div
@@ -444,8 +464,8 @@ export default function ProSubscriptionModal({
           <div className="pro-usage-top">
             <span className="pro-usage-heading">
               {vtonQuota.period === 'monthly'
-                ? tx(lang, '이번 달 남은 AI 횟수', 'Monthly AI credits left')
-                : tx(lang, '오늘 남은 AI 횟수', 'Daily AI credits left')}
+                ? tx(lang, '최근 30일 남은 AI 횟수', 'AI credits left (last 30 days)')
+                : tx(lang, '최근 24시간 남은 AI 횟수', 'AI credits left (last 24 hours)')}
             </span>
             <span className="pro-usage-status-pill">
               {isPro
@@ -472,6 +492,14 @@ export default function ProSubscriptionModal({
             <div className="pro-meter-track">
               <div className="pro-meter-fill" style={{ width: `${vtonPct}%` }} />
             </div>
+            {vtonResetLabel ? (
+              <div
+                data-pro-vton-reset="true"
+                style={{ fontSize: 11, opacity: 0.68, marginTop: 4 }}
+              >
+                {tx(lang, `다음 회복 예정: ${vtonResetLabel}`, `Next reset: ${vtonResetLabel}`)}
+              </div>
+            ) : null}
           </div>
 
           <div className="pro-meter-block">
@@ -490,6 +518,14 @@ export default function ProSubscriptionModal({
             <div className="pro-meter-track">
               <div className="pro-meter-fill" style={{ width: `${visionPct}%` }} />
             </div>
+            {visionResetLabel ? (
+              <div
+                data-pro-vision-reset="true"
+                style={{ fontSize: 11, opacity: 0.68, marginTop: 4 }}
+              >
+                {tx(lang, `다음 회복 예정: ${visionResetLabel}`, `Next reset: ${visionResetLabel}`)}
+              </div>
+            ) : null}
           </div>
 
           <div className="pro-usage-refund-note">
@@ -540,11 +576,11 @@ export default function ProSubscriptionModal({
             <ul className="pro-plan-list">
               <li>
                 <Check size={14} aria-hidden="true" />
-                <span>{tx(lang, '360° 8각도 피팅 일 3회', '3 360° try-ons / day')}</span>
+                <span>{tx(lang, '360° 8각도 피팅 최근 24시간 3회', '3 360° try-ons / 24h')}</span>
               </li>
               <li>
                 <Check size={14} aria-hidden="true" />
-                <span>{tx(lang, '의류 분석 일 15회', '15 garment scans / day')}</span>
+                <span>{tx(lang, '의류 분석 최근 24시간 15회', '15 garment scans / 24h')}</span>
               </li>
               <li>
                 <Check size={14} aria-hidden="true" />
@@ -569,11 +605,11 @@ export default function ProSubscriptionModal({
             <ul className="pro-plan-list">
               <li>
                 <Check size={14} aria-hidden="true" />
-                <span>{tx(lang, '360° 8각도 피팅 월 60회', '60 360° try-ons / mo')}</span>
+                <span>{tx(lang, '360° 8각도 피팅 최근 30일 60회', '60 360° try-ons / 30 days')}</span>
               </li>
               <li>
                 <Check size={14} aria-hidden="true" />
-                <span>{tx(lang, '의류 자동 분석 월 300회', '300 auto scans / mo')}</span>
+                <span>{tx(lang, '의류 자동 분석 최근 30일 300회', '300 auto scans / 30 days')}</span>
               </li>
               <li>
                 <Check size={14} aria-hidden="true" />

@@ -38,6 +38,7 @@ interface InviteLandingOverlayProps {
   lang?: string;
   onRequireAuth: (authMode: 'register' | 'login') => void;
   onAccepted: (res: AcceptInvitationResponse, expectedGeneration?: number) => void;
+  onOpenCloset?: (closetKey: string) => void;
   onDismiss: () => void;
 }
 
@@ -53,6 +54,7 @@ export default function InviteLandingOverlay({
   lang = 'ko',
   onRequireAuth,
   onAccepted,
+  onOpenCloset,
   onDismiss,
 }: InviteLandingOverlayProps) {
   const [previewState, setPreviewState] = useState<{
@@ -350,7 +352,21 @@ export default function InviteLandingOverlay({
                   </button>
                 </div>
               ) : preview.alreadyMember ? (
-                <button type="button" className="sc-primary-pill" onClick={handleClose}>
+                <button
+                  type="button"
+                  className="sc-primary-pill"
+                  data-invite-open-closet-btn="true"
+                  onClick={() => {
+                    const targetKey =
+                      typeof preview.closetKey === 'string' ? preview.closetKey.trim() : '';
+                    if (targetKey && onOpenCloset) {
+                      clearPendingInviteToken();
+                      onOpenCloset(targetKey);
+                      return;
+                    }
+                    handleClose();
+                  }}
+                >
                   {tx(lang, '이미 참여 중인 옷장이에요 · 열기', 'Already a member · Open closet')}
                 </button>
               ) : (

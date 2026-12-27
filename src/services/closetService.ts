@@ -81,6 +81,7 @@ export type InvitationPreview =
       inviterItemCount: number;
       myPersonalItemCount: number;
       alreadyMember: boolean;
+      closetKey?: string;
       isInviterSelf: boolean;
       expiresAt: string;
     };
