@@ -67,7 +67,9 @@ import {
   fetchCalendarRangePages,
   formatIsoDateLocal,
   getCalendarMonthRangeByKey,
+  getHiddenItemCount,
   getVisibleCalendarRange,
+  isHiddenOutfit,
   isUsableLiveWeather,
   mergeCalendarLogsById,
   mergeReloadedCalendarLogs,
@@ -1011,6 +1013,7 @@ export default function CalendarView({
     outfitChanged = true,
     keepUnreadableItems = false,
     unreadableItemCount = 0,
+    hiddenItemCount = 0,
     status,
     weather_summary,
     temp_c,
@@ -1023,13 +1026,20 @@ export default function CalendarView({
     const hasOutfit = Number.isFinite(Number(outfit_id)) && Number(outfit_id) > 0;
     const hasSelectionChanged = existingEntry ? Boolean(selectionChanged) : true;
     const hasOutfitChanged = existingEntry ? Boolean(outfitChanged) : true;
+    const entryHiddenItemCount = Math.max(
+      Number(hiddenItemCount) || 0,
+      getHiddenItemCount(existingEntry)
+    );
+    const hasHiddenOutfit = Boolean(existingEntry && isHiddenOutfit(existingEntry));
     const hasPreservedUnreadable = Boolean(
-      existingEntry && keepUnreadableItems && unreadableItemCount > 0
+      existingEntry &&
+        ((keepUnreadableItems && unreadableItemCount > 0) || entryHiddenItemCount > 0)
     );
     if (
       rawSelectedItemIds.length === 0 &&
       !hasOutfit &&
       !hasPreservedUnreadable &&
+      !hasHiddenOutfit &&
       !(existingEntry && !hasSelectionChanged && !hasOutfitChanged)
     ) {
       setDrawerError(
@@ -1223,12 +1233,8 @@ export default function CalendarView({
             temp_c,
             note,
             ...(hasOutfitChanged ? { outfit_id: hasOutfit ? Number(outfit_id) : null } : {}),
-            ...(hasSelectionChanged
-              ? {
-                  item_ids: selectedItemIds,
-                  ...(hasPreservedUnreadable ? { keep_unreadable_items: true } : {}),
-                }
-              : {}),
+            ...(hasSelectionChanged ? { item_ids: selectedItemIds } : {}),
+            ...(hasPreservedUnreadable ? { keep_unreadable_items: true } : {}),
           }),
         });
         if (Array.isArray(patchRes?.skipped_inactive_ids)) {

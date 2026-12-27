@@ -72,6 +72,7 @@ import {
   repairSingleVtonAngle,
   resolve360AngleRenderSpec,
   resolveEffectiveVtonStyleMode,
+  resolveFittingBodyEstimated,
   resolveSignedAngleScrollState,
   synthesizeProgressiveMultiAngleVton,
   trackFlatLayComboVisit,
@@ -1721,7 +1722,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         angleSlices: nextSlices,
         frontOnlyDegraded: Boolean(meta?.frontOnlyDegraded),
         notificationPopup: meta?.frontOnlyDegraded ? meta.notificationPopup || null : null,
-        ...(typeof meta?.bodyEstimated === 'boolean'
+        ...(typeof meta?.bodyEstimated === 'boolean' &&
+        (angleDeg === 0 || typeof prev.bodyEstimated !== 'boolean')
           ? { bodyEstimated: meta.bodyEstimated }
           : typeof prev.bodyEstimated === 'boolean'
             ? { bodyEstimated: prev.bodyEstimated }
@@ -4320,60 +4322,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     isShowingPinnedHistory && !effectiveCompareActive && !historyOpen
   );
 
-  // An on-screen picture shows only its own stored bodyEstimated flag (never guessing from old entries
-  // or reading the account's current values). Before a picture is rendered, reflect the account itself.
-  const activePictureBodyEstimated = useMemo(() => {
-    void scenarioSnapEpoch;
-    if (isShowingSampleModel || isDemoAccount) return false;
-    if (isShowingPinnedHistory && pinnedHistoryItem) {
-      return pinnedHistoryItem.bodyEstimated === true;
-    }
-    const snapEntry = scenarioVtonSnapshotsRef.current[scenarioVtonKey];
-    if (typeof snapEntry?.bodyEstimated === 'boolean') {
-      return snapEntry.bodyEstimated;
-    }
-    if (typeof memorySlice?.bodyEstimated === 'boolean') {
-      return memorySlice.bodyEstimated;
-    }
-    if (typeof fallbackSameComboMemorySlice?.bodyEstimated === 'boolean') {
-      return fallbackSameComboMemorySlice.bodyEstimated;
-    }
-    if (
-      aiState &&
-      aiState.cacheKey === currentAiCacheKey &&
-      typeof aiState.bodyEstimated === 'boolean'
-    ) {
-      return aiState.bodyEstimated;
-    }
-    const matchingHistory = historyItems.find(
-      (it) =>
-        it.outfitComboId === outfitComboId &&
-        it.avatarConfigHash === resolvedAvatarHash &&
-        it.styleMode === styleMode &&
-        (!it.effectiveWeather || it.effectiveWeather === vtonEffectiveWeather)
-    );
-    if (typeof matchingHistory?.bodyEstimated === 'boolean') {
-      return matchingHistory.bodyEstimated;
-    }
-    return undefined;
-  }, [
-    isShowingSampleModel,
-    isDemoAccount,
-    isShowingPinnedHistory,
-    pinnedHistoryItem,
-    scenarioVtonKey,
-    scenarioSnapEpoch,
-    memorySlice,
-    fallbackSameComboMemorySlice,
-    aiState,
-    currentAiCacheKey,
-    historyItems,
-    outfitComboId,
-    resolvedAvatarHash,
-    styleMode,
-    vtonEffectiveWeather,
-  ]);
-
   const isAccountBodyEstimated = Boolean(
     user &&
       !user.isSampleDemo &&
@@ -4393,6 +4341,71 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           Number(user.weightKg) > 0
         ))
   );
+
+  // A fitting for the present figure follows the profile's current bodyEstimated flag;
+  // an archived fitting for another figure keeps the flag stored with that picture.
+  const activePictureBodyEstimated = useMemo(() => {
+    void scenarioSnapEpoch;
+    if (isShowingSampleModel || isDemoAccount) return false;
+    if (isShowingPinnedHistory && pinnedHistoryItem) {
+      return resolveFittingBodyEstimated({
+        pictureAvatarConfigHash: pinnedHistoryItem.avatarConfigHash,
+        presentAvatarConfigHash: resolvedAvatarHash,
+        presentBodyEstimated: isAccountBodyEstimated,
+        storedBodyEstimated: pinnedHistoryItem.bodyEstimated,
+      });
+    }
+    /** @type {boolean | undefined} */
+    let storedBodyEstimated;
+    const snapEntry = scenarioVtonSnapshotsRef.current[scenarioVtonKey];
+    if (typeof snapEntry?.bodyEstimated === 'boolean') {
+      storedBodyEstimated = snapEntry.bodyEstimated;
+    } else if (typeof memorySlice?.bodyEstimated === 'boolean') {
+      storedBodyEstimated = memorySlice.bodyEstimated;
+    } else if (typeof fallbackSameComboMemorySlice?.bodyEstimated === 'boolean') {
+      storedBodyEstimated = fallbackSameComboMemorySlice.bodyEstimated;
+    } else if (
+      aiState &&
+      aiState.cacheKey === currentAiCacheKey &&
+      typeof aiState.bodyEstimated === 'boolean'
+    ) {
+      storedBodyEstimated = aiState.bodyEstimated;
+    } else {
+      const matchingHistory = historyItems.find(
+        (it) =>
+          it.outfitComboId === outfitComboId &&
+          it.avatarConfigHash === resolvedAvatarHash &&
+          it.styleMode === styleMode &&
+          (!it.effectiveWeather || it.effectiveWeather === vtonEffectiveWeather)
+      );
+      if (typeof matchingHistory?.bodyEstimated === 'boolean') {
+        storedBodyEstimated = matchingHistory.bodyEstimated;
+      }
+    }
+    return resolveFittingBodyEstimated({
+      pictureAvatarConfigHash: resolvedAvatarHash,
+      presentAvatarConfigHash: resolvedAvatarHash,
+      presentBodyEstimated: isAccountBodyEstimated,
+      storedBodyEstimated,
+    });
+  }, [
+    isShowingSampleModel,
+    isDemoAccount,
+    isShowingPinnedHistory,
+    pinnedHistoryItem,
+    isAccountBodyEstimated,
+    scenarioVtonKey,
+    scenarioSnapEpoch,
+    memorySlice,
+    fallbackSameComboMemorySlice,
+    aiState,
+    currentAiCacheKey,
+    historyItems,
+    outfitComboId,
+    resolvedAvatarHash,
+    styleMode,
+    vtonEffectiveWeather,
+  ]);
 
   const showEstimatedSizeBanner = Boolean(
     !isShowingSampleModel &&
@@ -5538,7 +5551,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                 ? `Saved fit: ${pinnedHistoryItem.outfitLabel}`
                 : `보관함 피팅: ${pinnedHistoryItem.outfitLabel}`}
             </span>
-            {pinnedHistoryItem.bodyEstimated === true && (
+            {activePictureBodyEstimated === true && (
               <span
                 className="studio-vton-pinned-label"
                 data-vton-pinned-estimated="true"
@@ -5806,14 +5819,21 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                         <span>{isEn ? '360° Swipe' : '360° 회전'}</span>
                         <span>·</span>
                         <span>{isEn ? 'Saved' : '보관됨'}</span>
-                        {item.bodyEstimated === true && (
-                          <>
-                            <span>·</span>
-                            <span data-vton-history-estimated="true">
-                              {tx(resolvedLang, '추정', 'estimated')}
-                            </span>
-                          </>
-                        )}
+                        {!isShowingSampleModel &&
+                          !isDemoAccount &&
+                          resolveFittingBodyEstimated({
+                            pictureAvatarConfigHash: item.avatarConfigHash,
+                            presentAvatarConfigHash: resolvedAvatarHash,
+                            presentBodyEstimated: isAccountBodyEstimated,
+                            storedBodyEstimated: item.bodyEstimated,
+                          }) && (
+                            <>
+                              <span>·</span>
+                              <span data-vton-history-estimated="true">
+                                {tx(resolvedLang, '추정', 'estimated')}
+                              </span>
+                            </>
+                          )}
                       </span>
                     </div>
                     <button

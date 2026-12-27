@@ -41,6 +41,30 @@ let vtonDbPromise: Promise<IDBDatabase | null> | null = null;
 let vtonDbOwnerIndexedDb: IDBFactory | null = null;
 
 /**
+ * Resolves whether to show the "estimated" mark for a fitting picture.
+ * Same figure hash follows the present profile; another figure keeps its stored flag.
+ */
+export function resolveFittingBodyEstimated(params: {
+  pictureAvatarConfigHash?: string | null;
+  presentAvatarConfigHash?: string | null;
+  presentBodyEstimated: boolean;
+  storedBodyEstimated?: boolean | null;
+}): boolean {
+  const pictureHash =
+    typeof params.pictureAvatarConfigHash === 'string'
+      ? params.pictureAvatarConfigHash.trim()
+      : '';
+  const presentHash =
+    typeof params.presentAvatarConfigHash === 'string'
+      ? params.presentAvatarConfigHash.trim()
+      : '';
+  if (pictureHash && presentHash && pictureHash === presentHash) {
+    return Boolean(params.presentBodyEstimated);
+  }
+  return params.storedBodyEstimated === true;
+}
+
+/**
  * Deterministic IndexedDB cache key per 3-Layer Weather + RGBA Cutout specification:
  * `(CUTOUT_PIPELINE_VERSION + avatarConfigHash + outfitComboId + styleMode + effectiveWeather + angleDeg)`
  */
@@ -435,11 +459,13 @@ export async function listCachedAiVtonOutfits(limit = 120): Promise<AiVtonHistor
   allRecords.sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0));
 
   const grouped = new Map<string, AiVtonHistoryEntry>();
+  const groupFrontMeta = new Map<string, { hasFront: boolean }>();
   for (const rec of allRecords) {
     const ew: EffectiveWeatherMode = rec.effectiveWeather || 'clear';
     const groupKey = `${rec.avatarConfigHash}::${rec.outfitComboId}::${rec.styleMode}::${ew}`;
     let group = grouped.get(groupKey);
-    if (!group) {
+    let frontMeta = groupFrontMeta.get(groupKey);
+    if (!group || !frontMeta) {
       const labels = Array.isArray(rec.garmentLabels) ? rec.garmentLabels.filter(Boolean) : [];
       group = {
         groupKey,
@@ -460,7 +486,18 @@ export async function listCachedAiVtonOutfits(limit = 120): Promise<AiVtonHistor
         availableAngles: [],
         updatedAt: rec.updatedAt || 0,
       };
+      frontMeta = { hasFront: false };
       grouped.set(groupKey, group);
+      groupFrontMeta.set(groupKey, frontMeta);
+    }
+
+    if (rec.angleDeg === 0) {
+      frontMeta.hasFront = true;
+      if (typeof rec.bodyEstimated === 'boolean') {
+        group.bodyEstimated = rec.bodyEstimated;
+      } else {
+        delete group.bodyEstimated;
+      }
     }
 
     group.angleSlices[rec.angleDeg] = rec.imageUrl;
@@ -483,7 +520,7 @@ export async function listCachedAiVtonOutfits(limit = 120): Promise<AiVtonHistor
       if (rec.slotGarmentIds && Object.keys(rec.slotGarmentIds).length > 0) {
         group.slotGarmentIds = { ...rec.slotGarmentIds };
       }
-      if (typeof rec.bodyEstimated === 'boolean') {
+      if (!frontMeta.hasFront && typeof rec.bodyEstimated === 'boolean') {
         group.bodyEstimated = rec.bodyEstimated;
       }
     }
