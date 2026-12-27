@@ -47,7 +47,9 @@ import {
   computeAvatarConfigHash,
   getDefaultAvatarSpec,
   resetAvatarSpecMemorySnapshot,
+  resolveProfileBodySavePatch,
   sanitizeAvatarSpec,
+  shouldCommitSliderValue,
 } from '../../src/services/avatarSpecStore.ts';
 import { AI_CONSENT_COPY } from '../../src/components/common/aiConsentCopy.ts';
 
@@ -645,12 +647,12 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     const photoPatch = buildOnboardingIdentityPatch({
       genderPatch: { gender: 'female', lockGender: true },
       ageGroup: '20s',
-      ageGroupTouched: false,
+      ageGroupTouched: true,
       bodyFields: { heightInput: '166', weightInput: '55', source: 'photo_estimate' },
       bodyFatPct: 23.1,
-      bodyFatTouched: false,
-      heightTouched: false,
-      weightTouched: false,
+      bodyFatTouched: true,
+      heightTouched: true,
+      weightTouched: true,
       canonicalBodyShape: 'slim_lean',
       inbodyKey: 'slim',
     });
@@ -664,6 +666,115 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
       inbodyType: 'slim',
       bodyShape: 'slim_lean',
     });
+
+    // When a photo only estimated height and weight (no age group or body fat),
+    // untouched demographic placeholders must never be sent.
+    const partialPhotoApplied = applyOnboardingPhotoEstimate({
+      estimate: {
+        gender: 'female',
+        ageGroup: null,
+        bodyFatPct: null,
+        photoScope: 'full_body',
+        estimatedFields: {
+          gender: true,
+          ageGroup: false,
+          heightCm: true,
+          weightKg: true,
+          bodyFatPct: false,
+        },
+      },
+      bodyEstimate: { heightCm: 166, weightKg: 55, confidence: 0.85 },
+      prevGender: null,
+      prevAgeGroup: '',
+      prevBodyFields: empty,
+      prevBodyFatPct: 25,
+      genderLocked: false,
+    });
+    assert.equal(partialPhotoApplied.accepted, true);
+    assert.equal(partialPhotoApplied.ageGroup, '');
+    assert.equal(partialPhotoApplied.bodyFatPct, 25);
+    assert.deepEqual(partialPhotoApplied.estimatedFields, {
+      ageGroup: false,
+      heightCm: true,
+      weightKg: true,
+      bodyFatPct: false,
+    });
+    const partialPhotoPatch = buildOnboardingIdentityPatch({
+      genderPatch: { gender: 'female', lockGender: true },
+      ageGroup: partialPhotoApplied.ageGroup || null,
+      ageGroupTouched: partialPhotoApplied.estimatedFields.ageGroup,
+      bodyFields: partialPhotoApplied.bodyFields,
+      bodyFatPct: partialPhotoApplied.bodyFatPct,
+      bodyFatTouched: partialPhotoApplied.estimatedFields.bodyFatPct,
+      heightTouched: partialPhotoApplied.estimatedFields.heightCm,
+      weightTouched: partialPhotoApplied.estimatedFields.weightKg,
+      canonicalBodyShape: 'slim_lean',
+      inbodyKey: 'slim',
+    });
+    assert.deepEqual(partialPhotoPatch, {
+      gender: 'female',
+      lockGender: true,
+      heightCm: 166,
+      weightKg: 55,
+      inbodyType: 'slim',
+      bodyShape: 'slim_lean',
+    });
+
+    // Account or manually chosen age group must never be replaced by a photo estimate,
+    // while an assistant-only placeholder age group can still be replaced.
+    const preserveAgeApplied = applyOnboardingPhotoEstimate({
+      estimate: {
+        gender: 'female',
+        ageGroup: '20s',
+        bodyFatPct: 22.0,
+        photoScope: 'full_body',
+        estimatedFields: {
+          gender: true,
+          ageGroup: true,
+          heightCm: true,
+          weightKg: true,
+          bodyFatPct: true,
+        },
+      },
+      bodyEstimate: { heightCm: 166, weightKg: 55, confidence: 0.85 },
+      prevGender: 'female',
+      prevAgeGroup: '40s',
+      prevBodyFields: empty,
+      prevBodyFatPct: 26,
+      genderLocked: true,
+      ageGroupLocked: true,
+    });
+    assert.equal(preserveAgeApplied.ageGroup, '40s');
+    assert.equal(preserveAgeApplied.estimatedFields.ageGroup, false);
+    assert.equal(preserveAgeApplied.bodyFatPct, 22.0);
+    assert.equal(preserveAgeApplied.estimatedFields.bodyFatPct, true);
+
+    const replaceAssistantAgeApplied = applyOnboardingPhotoEstimate({
+      estimate: {
+        gender: 'female',
+        ageGroup: '20s',
+        bodyFatPct: 22.0,
+        photoScope: 'full_body',
+        estimatedFields: {
+          gender: true,
+          ageGroup: true,
+          heightCm: true,
+          weightKg: true,
+          bodyFatPct: true,
+        },
+      },
+      bodyEstimate: { heightCm: 166, weightKg: 55, confidence: 0.85 },
+      prevGender: 'female',
+      prevAgeGroup: '40s',
+      prevBodyFields: empty,
+      prevBodyFatPct: 26,
+      genderLocked: true,
+      ageGroupLocked: false,
+    });
+    assert.equal(replaceAssistantAgeApplied.ageGroup, '20s');
+    assert.equal(replaceAssistantAgeApplied.estimatedFields.ageGroup, true);
+    assert.equal(replaceAssistantAgeApplied.bodyFatPct, 22.0);
+    assert.equal(replaceAssistantAgeApplied.estimatedFields.bodyFatPct, true);
 
     assert.equal(
       resolveInitialOnboardingStep(
@@ -991,8 +1102,7 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     assert.equal(bridgedSaved.anthropometrics.weightEstimated, undefined);
 
     const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.jsx'), 'utf8');
-    assert.match(appSrc, /\.\.\.\(shouldSendHeight \? \{ height_cm: candidateBody\.heightCm \} : \{\}\),/);
-    assert.match(appSrc, /\.\.\.\(shouldSendWeight \? \{ weight_kg: candidateBody\.weightKg \} : \{\}\),/);
+    assert.match(appSrc, /resolveProfileBodySavePatch\(/);
     assert.match(appSrc, /heightEstimated: !hasAccountHeight/);
     assert.match(appSrc, /weightEstimated: !hasAccountWeight/);
 
@@ -1011,6 +1121,8 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
       /키와 몸무게를 아직 안 적어서 평균으로 그렸어요\. 적으면 내 몸에 맞춰요\./
     );
     assert.match(controlsSrc, /tx\(lang, '추정', 'estimated'\)/);
+    assert.match(controlsSrc, /onPointerCancel=\{handlePointerCancel\}/);
+    assert.match(controlsSrc, /shouldCommitSliderValue\(/);
 
     const statsSrc = fs.readFileSync(path.join(ROOT, 'src/components/StatsView.jsx'), 'utf8');
     assert.match(statsSrc, /tx\(lang, '추정', 'estimated'\)/);
@@ -1020,5 +1132,329 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
       'utf8'
     );
     assert.match(settingsSrc, /tx\(lang, '추정', 'estimated'\)/);
+
+    const viewerSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/Studio2DFittingViewer.jsx'),
+      'utf8'
+    );
+    assert.match(viewerSrc, /평균 키와 몸무게로 그린 추정 그림이에요/);
+    assert.match(viewerSrc, /Drawn with average height and weight \(estimated\)/);
+    assert.match(viewerSrc, /data-vton-estimated-size-banner="true"/);
+
+    const modalSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/SkinToneAnalysisModal.jsx'),
+      'utf8'
+    );
+    assert.match(modalSrc, /draftSpec\.anthropometrics\.heightEstimated \?/);
+    assert.match(modalSrc, /draftSpec\.anthropometrics\.weightEstimated \?/);
+  });
+
+  it('returns null per unestimated field from POST /auth/onboarding/analyze-photo', async () => {
+    type AnalyzePayload = {
+      estimate: {
+        gender: string | null;
+        ageGroup: string | null;
+        heightCm: number | null;
+        weightKg: number | null;
+        bodyFatPct: number | null;
+        estimatedFields: Record<string, boolean>;
+      };
+    };
+    type AnalyzeHandler = (
+      req: {
+        user: { id: number; role: string };
+        ip: string;
+        headers: Record<string, string>;
+        body: Record<string, unknown>;
+      },
+      res: {
+        statusCode: number;
+        payload: AnalyzePayload | null;
+        setHeader(): void;
+        status(code: number): unknown;
+        json(body: unknown): unknown;
+      }
+    ) => Promise<unknown>;
+
+    const analyzeHandlers = new Map<string, AnalyzeHandler>();
+    const fakeRouter = {
+      get() {},
+      patch() {},
+      delete() {},
+      post(routePath: string, ...handlers: unknown[]) {
+        if (routePath === '/auth/onboarding/analyze-photo') {
+          analyzeHandlers.set(routePath, handlers[handlers.length - 1] as AnalyzeHandler);
+        }
+      },
+    };
+
+    const fakeDb = {
+      prepare() {
+        return {
+          async get() {
+            return {
+              id: 7,
+              role: 'member',
+              gender: null,
+              gender_locked: 0,
+              age_group: null,
+              age: null,
+              ai_processing_consent_at: null,
+            };
+          },
+          async run() {
+            return { changes: 0 };
+          },
+        };
+      },
+    };
+
+    mountOnboardingRoutes(fakeRouter, {
+      db: fakeDb,
+      saveServerProfileConfig: async () => ({}),
+      formatUserPayload: async (u: unknown) => u,
+      requireStrictUserAuth: (_req: unknown, _res: unknown, next: () => void) => next(),
+      requirePermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+      resolveAuthorizedClosets: () => ({ ok: true, primaryCloset: 'closet_u' }),
+      resolveManifestSlotAndGlb: () => ({}),
+      parseGarmentRow: (g: unknown) => g,
+    });
+    const analyzeHandler = analyzeHandlers.get('/auth/onboarding/analyze-photo');
+    assert.ok(analyzeHandler);
+
+    const res: {
+      statusCode: number;
+      payload: AnalyzePayload | null;
+      setHeader(): void;
+      status(code: number): unknown;
+      json(data: unknown): unknown;
+    } = {
+      statusCode: 200,
+      payload: null,
+      setHeader() {},
+      status(code: number) {
+        this.statusCode = code;
+        return this;
+      },
+      json(data: unknown) {
+        this.payload = data as AnalyzePayload;
+        return this;
+      },
+    };
+
+    await analyzeHandler(
+      {
+        user: { id: 7, role: 'member' },
+        ip: '127.0.0.1',
+        headers: {},
+        body: { imageDataUrl: 'data:image/png;base64,AA==' },
+      },
+      res
+    );
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.payload?.estimate.ageGroup, null);
+    assert.equal(res.payload?.estimate.heightCm, null);
+    assert.equal(res.payload?.estimate.weightKg, null);
+    assert.equal(res.payload?.estimate.bodyFatPct, null);
+    assert.deepEqual(res.payload?.estimate.estimatedFields, {
+      gender: false,
+      ageGroup: false,
+      heightCm: false,
+      weightKg: false,
+      bodyFatPct: false,
+    });
+
+    // When AI returns height/weight only (no ageGroup, no estimatedBodyFatPct),
+    // the server must keep ageGroup and bodyFatPct null instead of filling 30s or average body fat.
+    const analyzeAiHandlers = new Map<string, AnalyzeHandler>();
+    const fakeAiRouter = {
+      get() {},
+      patch() {},
+      delete() {},
+      post(routePath: string, ...handlers: unknown[]) {
+        if (routePath === '/auth/onboarding/analyze-photo') {
+          analyzeAiHandlers.set(routePath, handlers[handlers.length - 1] as AnalyzeHandler);
+        }
+      },
+    };
+    const consentedDb = {
+      prepare(sql: string) {
+        return {
+          async get() {
+            if (sql.includes('FROM users')) {
+              return {
+                id: 8,
+                role: 'member',
+                gender: null,
+                gender_locked: 0,
+                age_group: null,
+                age: null,
+                ai_processing_consent_at: '2026-12-27T00:00:00.000Z',
+              };
+            }
+            return { used_units: 0 };
+          },
+          async run() {
+            return { changes: 1 };
+          },
+        };
+      },
+      async exec() {},
+    };
+    mountOnboardingRoutes(fakeAiRouter, {
+      db: consentedDb,
+      saveServerProfileConfig: async () => ({}),
+      formatUserPayload: async (u: unknown) => u,
+      requireStrictUserAuth: (_req: unknown, _res: unknown, next: () => void) => next(),
+      requirePermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+      resolveAuthorizedClosets: () => ({ ok: true, primaryCloset: 'closet_u' }),
+      resolveManifestSlotAndGlb: () => ({}),
+      parseGarmentRow: (g: unknown) => g,
+      onboardingPhotoAnalyzer: async () => ({
+        gender: 'female',
+        ageGroup: null,
+        heightCm: 165,
+        weightKg: 54,
+        estimatedBodyFatPct: null,
+        photoScope: 'full_body',
+        confidence: 0.85,
+      }),
+    });
+    const analyzeWithAiHandler = analyzeAiHandlers.get('/auth/onboarding/analyze-photo');
+    assert.ok(analyzeWithAiHandler);
+    const aiRes: {
+      statusCode: number;
+      payload: AnalyzePayload | null;
+      setHeader(): void;
+      status(code: number): unknown;
+      json(data: unknown): unknown;
+    } = {
+      statusCode: 200,
+      payload: null,
+      setHeader() {},
+      status(code: number) {
+        this.statusCode = code;
+        return this;
+      },
+      json(data: unknown) {
+        this.payload = data as AnalyzePayload;
+        return this;
+      },
+    };
+    await analyzeWithAiHandler(
+      {
+        user: { id: 8, role: 'member' },
+        ip: '127.0.0.1',
+        headers: {},
+        body: { imageDataUrl: 'data:image/png;base64,AA==' },
+      },
+      aiRes
+    );
+    assert.equal(aiRes.statusCode, 200);
+    assert.equal(aiRes.payload?.estimate.gender, 'female');
+    assert.equal(aiRes.payload?.estimate.heightCm, 165);
+    assert.equal(aiRes.payload?.estimate.weightKg, 54);
+    assert.equal(aiRes.payload?.estimate.ageGroup, null);
+    assert.equal(aiRes.payload?.estimate.bodyFatPct, null);
+    assert.deepEqual(aiRes.payload?.estimate.estimatedFields, {
+      gender: true,
+      ageGroup: false,
+      heightCm: true,
+      weightKg: true,
+      bodyFatPct: false,
+    });
+  });
+
+  it('ignores unchanged presses and pointercancel, and never clamps an unedited stored 180 kg weight', () => {
+    // Press without change and pointercancel while scrolling must never commit.
+    assert.equal(shouldCommitSliderValue(70, 70, false), false);
+    assert.equal(shouldCommitSliderValue(70, 74, true), false);
+    assert.equal(shouldCommitSliderValue(70, 70, true), false);
+    assert.equal(shouldCommitSliderValue(70, 74, false), true);
+
+    // Stored 180 kg is clamped to 160 kg in the fitting spec; saving another field must NOT send 160.
+    const clampedSpec = sanitizeAvatarSpec({
+      ...getDefaultAvatarSpec('masculine'),
+      archetypePreset: 'athletic',
+      anthropometrics: {
+        ...getDefaultAvatarSpec('masculine').anthropometrics,
+        heightCm: 180,
+        weightKg: 180,
+      },
+    });
+    assert.equal(clampedSpec.anthropometrics.weightKg, 160);
+    const legacyFromClamped = avatarSpecToLegacyBodySpec(clampedSpec, 'male');
+    assert.equal(legacyFromClamped.heightEdited, false);
+    assert.equal(legacyFromClamped.weightEdited, false);
+
+    const shapeOnlyPatch = resolveProfileBodySavePatch({
+      nextSpec: legacyFromClamped,
+      user: {
+        gender: 'male',
+        genderLocked: true,
+        heightCm: 180,
+        weightKg: 180,
+        bodyShape: 'standard_balanced',
+        handedness: 'right',
+      },
+      bodySpec: { bodyShape: 'standard_balanced' },
+      resolvedGender: 'male',
+      shouldMarkConfirmed: false,
+      handedness: undefined,
+    });
+    assert.deepEqual(shapeOnlyPatch, { body_shape: 'muscular' });
+    assert.equal('weight_kg' in shapeOnlyPatch, false);
+    assert.equal('height_cm' in shapeOnlyPatch, false);
+
+    // Editing only height sends height_cm and still leaves stored 180 kg untouched.
+    const heightOnlySpec = sanitizeAvatarSpec({
+      ...clampedSpec,
+      anthropometrics: {
+        ...clampedSpec.anthropometrics,
+        heightCm: 182,
+        heightEdited: true,
+      },
+    });
+    const heightOnlyPatch = resolveProfileBodySavePatch({
+      nextSpec: avatarSpecToLegacyBodySpec(heightOnlySpec, 'male'),
+      user: {
+        gender: 'male',
+        genderLocked: true,
+        heightCm: 180,
+        weightKg: 180,
+        bodyShape: 'muscular',
+      },
+      bodySpec: { bodyShape: 'muscular' },
+      resolvedGender: 'male',
+      shouldMarkConfirmed: false,
+      handedness: undefined,
+    });
+    assert.deepEqual(heightOnlyPatch, { height_cm: 182 });
+    assert.equal('weight_kg' in heightOnlyPatch, false);
+
+    // Estimated untouched averages never write to the account.
+    const estSpec = sanitizeAvatarSpec({
+      ...getDefaultAvatarSpec('masculine'),
+      anthropometrics: {
+        ...getDefaultAvatarSpec('masculine').anthropometrics,
+        heightEstimated: true,
+        weightEstimated: true,
+      },
+    });
+    const estPatch = resolveProfileBodySavePatch({
+      nextSpec: avatarSpecToLegacyBodySpec(estSpec, 'male'),
+      user: {
+        gender: 'male',
+        genderLocked: true,
+        heightCm: null,
+        weightKg: null,
+        bodyShape: null,
+      },
+      bodySpec: { bodyShape: 'standard_balanced' },
+      resolvedGender: 'male',
+      shouldMarkConfirmed: false,
+      handedness: undefined,
+    });
+    assert.deepEqual(estPatch, {});
   });
 });

@@ -2729,7 +2729,10 @@ function ProfileModalContent({
 
               {activeTab === 'body' && (
                 <span className="atelier-body-metrics-pill tabular-nums">
-                  {draftSpec.anthropometrics.heightCm}cm · {draftSpec.anthropometrics.weightKg}kg ·
+                  {draftSpec.anthropometrics.heightCm}cm
+                  {draftSpec.anthropometrics.heightEstimated ? ` ${tx(lang, '추정', 'estimated')}` : ''} ·{' '}
+                  {draftSpec.anthropometrics.weightKg}kg
+                  {draftSpec.anthropometrics.weightEstimated ? ` ${tx(lang, '추정', 'estimated')}` : ''} ·
                   BMI {liveBodyMetrics.bmi.toFixed(1)}
                 </span>
               )}

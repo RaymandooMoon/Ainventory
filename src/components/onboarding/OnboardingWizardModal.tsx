@@ -200,6 +200,8 @@ export default function OnboardingWizardModal({
   const displayGender: 'male' | 'female' = gender ?? 'male';
   const [ageGroup, setAgeGroup] = useState<string | null>(initialAgeGroup);
   const [ageGroupTouched, setAgeGroupTouched] = useState<boolean>(false);
+  const [ageGroupManuallySet, setAgeGroupManuallySet] = useState<boolean>(Boolean(initialAgeGroup));
+  const ageGroupLocked = Boolean(initialAgeGroup) || ageGroupManuallySet;
   const displayAgeGroup: string = ageGroup ?? '30s';
   const [bodyFields, setBodyFields] = useState<OnboardingBodyFieldsState>(() =>
     createInitialBodyFieldsState(user.heightCm, user.weightKg, demographicDefaults)
@@ -359,6 +361,7 @@ export default function OnboardingWizardModal({
     triggerHaptic('selection');
     setAgeGroup(nextAgeGroup);
     setAgeGroupTouched(true);
+    setAgeGroupManuallySet(true);
     const defaults = getDefaultBodyStatsForDemographic(displayGender, nextAgeGroup);
     setBodyFields((prev) => applyDemographicDefaultBodyFields(prev, defaults));
     if (!bodyFatTouched && !hasInitialBodyFat) {
@@ -536,6 +539,7 @@ export default function OnboardingWizardModal({
             prevBodyFields: bodyFields,
             prevBodyFatPct: bodyFatPct,
             genderLocked,
+            ageGroupLocked,
           });
           setAiEstimate(applied.aiEstimate);
           if (applied.gender !== gender) {
@@ -544,38 +548,25 @@ export default function OnboardingWizardModal({
             setGenderConfirmed(false);
           }
           if (applied.accepted) {
-            if (
-              typeof aiOutcome.value.estimate.ageGroup === 'string' &&
-              aiOutcome.value.estimate.ageGroup.trim()
-            ) {
+            if (applied.estimatedFields.ageGroup) {
               setAgeGroup(applied.ageGroup);
               setAgeGroupTouched(true);
             }
-            if (
-              applied.bodyFields.heightInput.trim().length > 0 &&
-              (applied.bodyFields.source === 'photo_estimate' ||
-                applied.bodyFields.heightInput !== bodyFields.heightInput)
-            ) {
+            if (applied.estimatedFields.heightCm) {
               setHeightTouched(true);
             }
-            if (
-              applied.bodyFields.weightInput.trim().length > 0 &&
-              (applied.bodyFields.source === 'photo_estimate' ||
-                applied.bodyFields.weightInput !== bodyFields.weightInput)
-            ) {
+            if (applied.estimatedFields.weightKg) {
               setWeightTouched(true);
             }
-            if (
-              typeof aiOutcome.value.estimate.bodyFatPct === 'number' &&
-              Number.isFinite(aiOutcome.value.estimate.bodyFatPct) &&
-              (applied.bodyFields.source === 'photo_estimate' ||
-                applied.bodyFatPct !== bodyFatPct)
-            ) {
+            if (applied.estimatedFields.bodyFatPct && !hasInitialBodyFat) {
               setBodyFatTouched(true);
             }
           }
           setBodyFields(applied.bodyFields);
-          if (applied.bodyFatPct !== bodyFatPct) {
+          if (
+            applied.bodyFatPct !== bodyFatPct &&
+            !(applied.accepted && hasInitialBodyFat && applied.estimatedFields.bodyFatPct)
+          ) {
             setBodyFatPct(applied.bodyFatPct);
           }
         } else if (aiOutcome.status === 'rejected') {

@@ -201,6 +201,13 @@ export interface OnboardingPhotoEstimateLike {
   ageGroup?: string | null;
   bodyFatPct?: number | null;
   photoScope?: OnboardingPhotoEstimate['photoScope'] | string | null;
+  estimatedFields?: {
+    gender?: boolean;
+    ageGroup?: boolean;
+    heightCm?: boolean;
+    weightKg?: boolean;
+    bodyFatPct?: boolean;
+  } | null;
 }
 
 export interface OnboardingPhotoProfileApplyResult<T extends OnboardingPhotoEstimateLike> {
@@ -210,6 +217,12 @@ export interface OnboardingPhotoProfileApplyResult<T extends OnboardingPhotoEsti
   ageGroup: string;
   bodyFields: OnboardingBodyFieldsState;
   bodyFatPct: number;
+  estimatedFields: {
+    ageGroup: boolean;
+    heightCm: boolean;
+    weightKg: boolean;
+    bodyFatPct: boolean;
+  };
 }
 
 export function applyOnboardingPhotoEstimate<T extends OnboardingPhotoEstimateLike>(params: {
@@ -220,6 +233,7 @@ export function applyOnboardingPhotoEstimate<T extends OnboardingPhotoEstimateLi
   prevBodyFields: OnboardingBodyFieldsState;
   prevBodyFatPct: number;
   genderLocked: boolean;
+  ageGroupLocked?: boolean;
 }): OnboardingPhotoProfileApplyResult<T> {
   const {
     estimate,
@@ -229,6 +243,7 @@ export function applyOnboardingPhotoEstimate<T extends OnboardingPhotoEstimateLi
     prevBodyFields,
     prevBodyFatPct,
     genderLocked,
+    ageGroupLocked = false,
   } = params;
 
   const accepted = Boolean(
@@ -242,28 +257,47 @@ export function applyOnboardingPhotoEstimate<T extends OnboardingPhotoEstimateLi
       ageGroup: prevAgeGroup,
       bodyFields: applyPhotoBodyEstimate(null, prevBodyFields),
       bodyFatPct: prevBodyFatPct,
+      estimatedFields: {
+        ageGroup: false,
+        heightCm: false,
+        weightKg: false,
+        bodyFatPct: false,
+      },
     };
   }
 
-  const preserveUserBody =
-    (prevBodyFields.source === 'saved' || prevBodyFields.source === 'manual') &&
-    Boolean(prevBodyFields.heightInput.trim() || prevBodyFields.weightInput.trim());
+  const isUserOwnedBody = prevBodyFields.source === 'saved' || prevBodyFields.source === 'manual';
+  const prevHasHeight = isUserOwnedBody && Boolean(prevBodyFields.heightInput.trim());
+  const prevHasWeight = isUserOwnedBody && Boolean(prevBodyFields.weightInput.trim());
+  const preserveUserBody = prevHasHeight || prevHasWeight;
   const nextGender =
     !genderLocked && (estimate.gender === 'male' || estimate.gender === 'female')
       ? estimate.gender
       : prevGender;
-  const nextAgeGroup =
-    typeof estimate.ageGroup === 'string' && estimate.ageGroup.trim()
-      ? estimate.ageGroup
-      : prevAgeGroup;
+  const ageGroupEstimated =
+    !ageGroupLocked &&
+    estimate.estimatedFields?.ageGroup !== false &&
+    typeof estimate.ageGroup === 'string' &&
+    estimate.ageGroup.trim().length > 0;
+  const nextAgeGroup = ageGroupEstimated ? estimate.ageGroup!.trim() : prevAgeGroup;
   const nextBodyFields = applyPhotoBodyEstimate(bodyEstimate, prevBodyFields, estimate.photoScope);
-  const nextBodyFatPct =
+  const heightEstimated =
+    !prevHasHeight &&
+    estimate.estimatedFields?.heightCm !== false &&
+    nextBodyFields.heightInput.trim().length > 0;
+  const weightEstimated =
+    !prevHasWeight &&
+    estimate.estimatedFields?.weightKg !== false &&
+    nextBodyFields.weightInput.trim().length > 0;
+  const bodyFatEstimated =
+    !preserveUserBody &&
+    estimate.estimatedFields?.bodyFatPct !== false &&
     typeof estimate.bodyFatPct === 'number' &&
     Number.isFinite(estimate.bodyFatPct) &&
-    estimate.bodyFatPct >= 5 &&
-    !preserveUserBody
-      ? Number(estimate.bodyFatPct.toFixed(1))
-      : prevBodyFatPct;
+    estimate.bodyFatPct >= 5;
+  const nextBodyFatPct = bodyFatEstimated
+    ? Number(estimate.bodyFatPct!.toFixed(1))
+    : prevBodyFatPct;
 
   return {
     accepted: true,
@@ -272,6 +306,12 @@ export function applyOnboardingPhotoEstimate<T extends OnboardingPhotoEstimateLi
     ageGroup: nextAgeGroup,
     bodyFields: nextBodyFields,
     bodyFatPct: nextBodyFatPct,
+    estimatedFields: {
+      ageGroup: ageGroupEstimated,
+      heightCm: heightEstimated,
+      weightKg: weightEstimated,
+      bodyFatPct: bodyFatEstimated,
+    },
   };
 }
 
@@ -405,14 +445,13 @@ export function buildOnboardingIdentityPatch(input: OnboardingIdentityPatchInput
   bodyShape?: string;
 } {
   const parsed = parseOnboardingBodyFields(input.bodyFields);
-  const fromPhoto = input.bodyFields.source === 'photo_estimate';
-  const sendAgeGroup = Boolean(input.ageGroup && (input.ageGroupTouched || fromPhoto));
-  const sendHeight = parsed.heightCm !== null && (input.heightTouched || fromPhoto);
-  const sendWeight = parsed.weightKg !== null && (input.weightTouched || fromPhoto);
+  const sendAgeGroup = Boolean(input.ageGroup && input.ageGroupTouched);
+  const sendHeight = parsed.heightCm !== null && input.heightTouched;
+  const sendWeight = parsed.weightKg !== null && input.weightTouched;
   const sendBodyFat =
     typeof input.bodyFatPct === 'number' &&
     Number.isFinite(input.bodyFatPct) &&
-    (input.bodyFatTouched || fromPhoto);
+    input.bodyFatTouched;
   const sendDerivedShape = sendHeight || sendWeight || sendBodyFat;
 
   return {

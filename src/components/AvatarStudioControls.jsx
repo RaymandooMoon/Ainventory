@@ -14,6 +14,7 @@ import {
   MST_UNDERTONE_OPTIONS,
   resolveCoupledBodyMetrics,
   sanitizeAvatarSpec,
+  shouldCommitSliderValue,
   validateHeightCmInput,
 } from '../services/avatarSpecStore.ts';
 import { MST_BASE_LEVELS, getMstSwatch } from '../services/monkSkinTone.ts';
@@ -113,6 +114,8 @@ export function BufferedAtelierSlider({
   const [isDraggingUI, setIsDraggingUI] = useState(false);
 
   const isPointerDraggingRef = useRef(false);
+  const dragStartValRef = useRef(safePropVal);
+  const hasValueChangedRef = useRef(false);
   const latestValRef = useRef(safePropVal);
   const timerRef = useRef(null);
   const onCommitRef = useRef(onCommit);
@@ -139,37 +142,74 @@ export function BufferedAtelierSlider({
 
   const handlePointerStart = useCallback(() => {
     isPointerDraggingRef.current = true;
+    dragStartValRef.current = safePropVal;
+    hasValueChangedRef.current = false;
     latestValRef.current = safePropVal;
     setLocalVal(safePropVal);
     setIsDraggingUI(true);
   }, [safePropVal]);
 
+  const handlePointerCancel = useCallback(() => {
+    if (!isPointerDraggingRef.current && timerRef.current === null) return;
+    clearPendingTimer();
+    isPointerDraggingRef.current = false;
+    hasValueChangedRef.current = false;
+    latestValRef.current = safePropVal;
+    setLocalVal(safePropVal);
+    setIsDraggingUI(false);
+  }, [clearPendingTimer, safePropVal]);
+
   const handlePointerFinish = useCallback(() => {
     if (!isPointerDraggingRef.current && timerRef.current === null) return;
+    const changed =
+      hasValueChangedRef.current &&
+      shouldCommitSliderValue(dragStartValRef.current, latestValRef.current, false);
+    const nextVal = latestValRef.current;
     isPointerDraggingRef.current = false;
+    hasValueChangedRef.current = false;
     setIsDraggingUI(false);
-    flushCommit(latestValRef.current);
-  }, [flushCommit]);
+    if (changed) {
+      flushCommit(nextVal);
+    } else {
+      clearPendingTimer();
+      latestValRef.current = safePropVal;
+      setLocalVal(safePropVal);
+    }
+  }, [clearPendingTimer, flushCommit, safePropVal]);
 
   useEffect(() => {
     if (!isDraggingUI) return undefined;
     const onGlobalRelease = () => {
       if (!isPointerDraggingRef.current && timerRef.current === null) return;
+      const changed =
+        hasValueChangedRef.current &&
+        shouldCommitSliderValue(dragStartValRef.current, latestValRef.current, false);
+      const nextVal = latestValRef.current;
       isPointerDraggingRef.current = false;
+      hasValueChangedRef.current = false;
       setIsDraggingUI(false);
-      flushCommit(latestValRef.current);
+      if (changed) {
+        flushCommit(nextVal);
+      } else {
+        clearPendingTimer();
+        latestValRef.current = safePropVal;
+        setLocalVal(safePropVal);
+      }
+    };
+    const onGlobalCancel = () => {
+      handlePointerCancel();
     };
     window.addEventListener('pointerup', onGlobalRelease);
-    window.addEventListener('pointercancel', onGlobalRelease);
+    window.addEventListener('pointercancel', onGlobalCancel);
     window.addEventListener('mouseup', onGlobalRelease);
     window.addEventListener('touchend', onGlobalRelease);
     return () => {
       window.removeEventListener('pointerup', onGlobalRelease);
-      window.removeEventListener('pointercancel', onGlobalRelease);
+      window.removeEventListener('pointercancel', onGlobalCancel);
       window.removeEventListener('mouseup', onGlobalRelease);
       window.removeEventListener('touchend', onGlobalRelease);
     };
-  }, [isDraggingUI, flushCommit]);
+  }, [clearPendingTimer, handlePointerCancel, isDraggingUI, flushCommit, safePropVal]);
 
   useEffect(() => {
     return () => {
@@ -187,14 +227,28 @@ export function BufferedAtelierSlider({
     setLocalVal(clamped);
 
     if (!isPointerDraggingRef.current) {
-      flushCommit(clamped);
+      if (shouldCommitSliderValue(safePropVal, clamped, false)) {
+        flushCommit(clamped);
+      }
       return;
     }
 
+    if (!shouldCommitSliderValue(dragStartValRef.current, clamped, false)) {
+      clearPendingTimer();
+      hasValueChangedRef.current = false;
+      return;
+    }
+
+    hasValueChangedRef.current = true;
     clearPendingTimer();
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
-      onCommitRef.current?.(latestValRef.current);
+      if (
+        hasValueChangedRef.current &&
+        shouldCommitSliderValue(dragStartValRef.current, latestValRef.current, false)
+      ) {
+        onCommitRef.current?.(latestValRef.current);
+      }
     }, 150);
   };
 
@@ -227,7 +281,7 @@ export function BufferedAtelierSlider({
         onMouseDown={handlePointerStart}
         onTouchStart={handlePointerStart}
         onPointerUp={handlePointerFinish}
-        onPointerCancel={handlePointerFinish}
+        onPointerCancel={handlePointerCancel}
         onMouseUp={handlePointerFinish}
         onTouchEnd={handlePointerFinish}
         onBlur={handlePointerFinish}
@@ -310,19 +364,24 @@ export function PrimaryBodyAtelierSliders({
   const handleCommitHeight = useCallback(
     (nextHeight) => {
       const rounded = Math.round(nextHeight);
+      if (!shouldCommitSliderValue(Math.round(anthro.heightCm || 170), rounded, false)) return;
       updateHeightText(String(rounded));
-      onChangeDraftSpec((prev) =>
-        sanitizeAvatarSpec({
+      onChangeDraftSpec((prev) => {
+        if (!shouldCommitSliderValue(Math.round(prev.anthropometrics.heightCm), rounded, false)) {
+          return prev;
+        }
+        return sanitizeAvatarSpec({
           ...prev,
           anthropometrics: {
             ...prev.anthropometrics,
             heightCm: rounded,
             heightEstimated: false,
+            heightEdited: true,
           },
-        })
-      );
+        });
+      });
     },
-    [onChangeDraftSpec, updateHeightText]
+    [anthro.heightCm, onChangeDraftSpec, updateHeightText]
   );
 
   const handleDirectHeightChange = (e) => {
@@ -330,16 +389,20 @@ export function PrimaryBodyAtelierSliders({
     updateHeightText(raw);
     const check = validateHeightCmInput(raw, lang);
     if (check.valid) {
-      onChangeDraftSpec((prev) =>
-        sanitizeAvatarSpec({
+      onChangeDraftSpec((prev) => {
+        if (!shouldCommitSliderValue(Math.round(prev.anthropometrics.heightCm), check.heightCm, false)) {
+          return prev;
+        }
+        return sanitizeAvatarSpec({
           ...prev,
           anthropometrics: {
             ...prev.anthropometrics,
             heightCm: check.heightCm,
             heightEstimated: false,
+            heightEdited: true,
           },
-        })
-      );
+        });
+      });
     }
   };
 
@@ -355,16 +418,20 @@ export function PrimaryBodyAtelierSliders({
       if (rawValue !== normalized) {
         updateHeightText(normalized);
       }
-      onChangeDraftSpec((prev) =>
-        sanitizeAvatarSpec({
+      onChangeDraftSpec((prev) => {
+        if (!shouldCommitSliderValue(Math.round(prev.anthropometrics.heightCm), check.heightCm, false)) {
+          return prev;
+        }
+        return sanitizeAvatarSpec({
           ...prev,
           anthropometrics: {
             ...prev.anthropometrics,
             heightCm: check.heightCm,
             heightEstimated: false,
+            heightEdited: true,
           },
-        })
-      );
+        });
+      });
       return true;
     },
     [lang, onChangeDraftSpec, onHeightValidationError, updateHeightText]
@@ -408,18 +475,24 @@ export function PrimaryBodyAtelierSliders({
 
   const handleCommitWeight = useCallback(
     (nextWeight) => {
-      onChangeDraftSpec((prev) =>
-        sanitizeAvatarSpec({
+      const rounded = Math.round(nextWeight);
+      if (!shouldCommitSliderValue(Math.round(anthro.weightKg || 64), rounded, false)) return;
+      onChangeDraftSpec((prev) => {
+        if (!shouldCommitSliderValue(Math.round(prev.anthropometrics.weightKg), rounded, false)) {
+          return prev;
+        }
+        return sanitizeAvatarSpec({
           ...prev,
           anthropometrics: {
             ...prev.anthropometrics,
-            weightKg: Math.round(nextWeight),
+            weightKg: rounded,
             weightEstimated: false,
+            weightEdited: true,
           },
-        })
-      );
+        });
+      });
     },
-    [onChangeDraftSpec]
+    [anthro.weightKg, onChangeDraftSpec]
   );
 
   const handleCommitBodyVolume = useCallback(

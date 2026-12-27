@@ -501,27 +501,23 @@ export function mountOnboardingRoutes(
       const analyzedByAi = Boolean(aiRaw && typeof aiRaw === 'object');
       const bodyEstimate = analyzedByAi ? sanitizeBodyMeasurementEstimate(aiRaw) : null;
 
-      const resolvedGender =
-        lockedGender ||
-        (bodyEstimate ? normalizeBinaryGender(aiRaw?.gender) : null) ||
-        hintGender ||
-        'male';
-      const resolvedAgeGroup =
-        (bodyEstimate ? normalizeOnboardingAgeGroup(aiRaw?.ageGroup) : null) ||
-        hintAgeGroup ||
-        '30s';
+      const aiGender = bodyEstimate ? normalizeBinaryGender(aiRaw?.gender) : null;
+      const aiAgeGroup = bodyEstimate ? normalizeOnboardingAgeGroup(aiRaw?.ageGroup) : null;
+      const aiBodyFatPct = bodyEstimate ? parseBoundedNumber(aiRaw?.estimatedBodyFatPct, 6, 44) : null;
+
+      const resolvedGender = lockedGender || aiGender || hintGender || 'male';
+      const resolvedAgeGroup = aiAgeGroup || hintAgeGroup || '30s';
       const demoDefaults = getDefaultBodyStatsForDemographic(resolvedGender, resolvedAgeGroup);
       const defaultBf = getDefaultBodyFatPctForDemographic(resolvedGender, resolvedAgeGroup);
 
-      const estimatedBodyFatPct =
-        (bodyEstimate ? parseBoundedNumber(aiRaw?.estimatedBodyFatPct, 6, 44) : null) ?? defaultBf;
+      const previewBodyFatPct = aiBodyFatPct ?? defaultBf;
       const explicitInbody = bodyEstimate ? normalizeInBodyTypeKey(aiRaw?.inbodyType) : null;
 
       const inbody = classifyInBodyType({
         gender: resolvedGender,
         heightCm: bodyEstimate?.heightCm ?? demoDefaults.heightCm,
         weightKg: bodyEstimate?.weightKg ?? demoDefaults.weightKg,
-        bodyFatPct: estimatedBodyFatPct,
+        bodyFatPct: previewBodyFatPct,
         ageGroup: resolvedAgeGroup,
         explicitInBodyKey: explicitInbody,
       });
@@ -546,12 +542,12 @@ export function mountOnboardingRoutes(
         ...(consentGiven ? {} : { aiSkippedReason: AI_CONSENT_REQUIRED_CODE }),
         bodyEstimate,
         estimate: {
-          gender: resolvedGender,
+          gender: lockedGender || aiGender || hintGender || null,
           genderLocked: Boolean(lockedGender),
-          ageGroup: resolvedAgeGroup,
+          ageGroup: aiAgeGroup,
           heightCm: bodyEstimate ? bodyEstimate.heightCm : null,
           weightKg: bodyEstimate ? bodyEstimate.weightKg : null,
-          bodyFatPct: inbody.bodyFatPct,
+          bodyFatPct: aiBodyFatPct,
           bmi: inbody.bmi,
           inbodyType: inbody.key,
           inbodyCellId: inbody.cellId,
@@ -561,6 +557,13 @@ export function mountOnboardingRoutes(
           photoScope,
           confidence,
           confidenceScore: bodyEstimate ? bodyEstimate.confidence : (rawConfidenceScore ?? 0),
+          estimatedFields: {
+            gender: Boolean(aiGender),
+            ageGroup: Boolean(aiAgeGroup),
+            heightCm: Boolean(bodyEstimate),
+            weightKg: Boolean(bodyEstimate),
+            bodyFatPct: aiBodyFatPct !== null,
+          },
           summaryKo:
             bodyEstimate && typeof aiRaw?.summaryKo === 'string' && aiRaw.summaryKo.trim()
               ? aiRaw.summaryKo.trim().slice(0, 80)

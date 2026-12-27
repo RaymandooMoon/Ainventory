@@ -5438,6 +5438,57 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           </div>
         )}
 
+      {Boolean(
+        user &&
+          !user.isSampleDemo &&
+          !isDemoAccount &&
+          (!(
+            user.heightCm !== null &&
+            user.heightCm !== undefined &&
+            user.heightCm !== '' &&
+            Number.isFinite(Number(user.heightCm)) &&
+            Number(user.heightCm) > 0
+          ) ||
+            !(
+              user.weightKg !== null &&
+              user.weightKg !== undefined &&
+              user.weightKg !== '' &&
+              Number.isFinite(Number(user.weightKg)) &&
+              Number(user.weightKg) > 0
+            ))
+      ) &&
+        !isShowingSampleModel &&
+        !hasPinnedBannerVisible &&
+        !effectiveCompareActive &&
+        !historyOpen && (
+          <button
+            type="button"
+            className="studio-vton-pinned-banner"
+            data-vton-estimated-size-banner="true"
+            style={{ appearance: 'none', cursor: 'pointer', font: 'inherit', textAlign: 'center' }}
+            title={tx(resolvedLang, '체형 설정 열기', 'Open size settings')}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (typeof _legacyOpenBodyModal === 'function') {
+                _legacyOpenBodyModal();
+              } else {
+                _legacyOpenSkinToneModal?.('body');
+              }
+            }}
+          >
+            <span
+              className="studio-vton-pinned-label"
+              style={{ maxWidth: 'min(260px, calc(100vw - 56px))' }}
+            >
+              {tx(
+                resolvedLang,
+                '평균 키와 몸무게로 그린 추정 그림이에요',
+                'Drawn with average height and weight (estimated)'
+              )}
+            </span>
+          </button>
+        )}
+
       {/* Slim Studio Status Capsule (bottom HUD rail) — calm, single-line, one primary inline action.
           Replaces the former red-dot alert box so AI model fitting reads as a studio feature. */}
       {!effectiveCompareActive &&

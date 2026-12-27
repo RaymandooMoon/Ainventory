@@ -143,6 +143,8 @@ export interface AvatarAnthropometrics {
   weightKg: number;
   heightEstimated?: boolean;
   weightEstimated?: boolean;
+  heightEdited?: boolean;
+  weightEdited?: boolean;
   shoulderScale: number;
   chestScale: number;
   chestForm: ChestContourForm;
@@ -1113,12 +1115,16 @@ export function sanitizeAvatarSpec(raw?: unknown): AvatarSpec {
   );
   const heightEstimated = rawAnthro.heightEstimated === true;
   const weightEstimated = rawAnthro.weightEstimated === true;
+  const heightEdited = rawAnthro.heightEdited === true;
+  const weightEdited = rawAnthro.weightEdited === true;
 
   const anthropometrics: AvatarAnthropometrics = {
     heightCm,
     weightKg,
     ...(heightEstimated ? { heightEstimated: true } : {}),
     ...(weightEstimated ? { weightEstimated: true } : {}),
+    ...(heightEdited ? { heightEdited: true } : {}),
+    ...(weightEdited ? { weightEdited: true } : {}),
     shoulderScale: sanitizeFiniteNumber(rawAnthro.shoulderScale, 1, 0.75, 1.35, 2),
     chestScale: sanitizeFiniteNumber(rawAnthro.chestScale, 1, 0.75, 1.4, 2),
     chestForm: normalizeChestForm(rawAnthro.chestForm, base.anthropometrics.chestForm),
@@ -1259,6 +1265,8 @@ export function computeAvatarConfigHash(spec: AvatarSpec): string {
     `w:${a.weightKg}`,
     ...(a.heightEstimated ? ['he:1'] : []),
     ...(a.weightEstimated ? ['we:1'] : []),
+    ...(a.heightEdited ? ['hd:1'] : []),
+    ...(a.weightEdited ? ['wd:1'] : []),
     `sh:${a.shoulderScale.toFixed(2)}`,
     `ch:${a.chestScale.toFixed(2)}`,
     `cf:${a.chestForm}`,
@@ -1846,13 +1854,120 @@ export function resolveCoupledBodyMetrics(spec: AvatarSpec): CoupledBodyMetrics 
   };
 }
 
+export function shouldCommitSliderValue(
+  startValue: number,
+  nextValue: number,
+  cancelled = false
+): boolean {
+  if (cancelled) return false;
+  if (!Number.isFinite(startValue) || !Number.isFinite(nextValue)) return false;
+  return nextValue !== startValue;
+}
+
+export interface ProfileBodySavePatchInput {
+  nextSpec?: {
+    heightCm?: unknown;
+    weightKg?: unknown;
+    bodyShape?: unknown;
+    heightEstimated?: unknown;
+    weightEstimated?: unknown;
+    heightEdited?: unknown;
+    weightEdited?: unknown;
+  } | null;
+  user?: {
+    gender?: string | null;
+    genderLocked?: boolean;
+    heightCm?: number | null;
+    weightKg?: number | null;
+    bodyShape?: string | null;
+    handedness?: string | null;
+  } | null;
+  bodySpec?: {
+    bodyShape?: string | null;
+  } | null;
+  resolvedGender?: 'male' | 'female' | null;
+  shouldMarkConfirmed?: boolean;
+  handedness?: 'right' | 'left' | string | null;
+}
+
+export function resolveProfileBodySavePatch(input: ProfileBodySavePatchInput): {
+  gender?: 'male' | 'female';
+  height_cm?: number;
+  weight_kg?: number;
+  body_shape?: string;
+  handedness?: 'right' | 'left';
+} {
+  const spec = input.nextSpec || {};
+  const user = input.user || null;
+  const patch: {
+    gender?: 'male' | 'female';
+    height_cm?: number;
+    weight_kg?: number;
+    body_shape?: string;
+    handedness?: 'right' | 'left';
+  } = {};
+
+  if (
+    input.resolvedGender &&
+    (input.resolvedGender !== user?.gender || (input.shouldMarkConfirmed && !user?.genderLocked))
+  ) {
+    patch.gender = input.resolvedGender;
+  }
+
+  const rawHeight = Number(spec.heightCm);
+  const heightValid = Number.isFinite(rawHeight) && rawHeight >= 100 && rawHeight <= 230;
+  const heightEdited = spec.heightEdited;
+  const heightEstimated = spec.heightEstimated === true;
+  if (!heightEstimated && heightValid) {
+    if (heightEdited === true) {
+      patch.height_cm = Math.round(rawHeight);
+    } else if (heightEdited === undefined && Math.round(rawHeight) !== user?.heightCm) {
+      patch.height_cm = Math.round(rawHeight);
+    }
+  }
+
+  const rawWeight = Number(spec.weightKg);
+  const weightValid = Number.isFinite(rawWeight) && rawWeight >= 30 && rawWeight <= 180;
+  const weightEdited = spec.weightEdited;
+  const weightEstimated = spec.weightEstimated === true;
+  if (!weightEstimated && weightValid) {
+    if (weightEdited === true) {
+      patch.weight_kg = Math.round(rawWeight);
+    } else if (weightEdited === undefined && Math.round(rawWeight) !== user?.weightKg) {
+      patch.weight_kg = Math.round(rawWeight);
+    }
+  }
+
+  const rawBodyShape = spec.bodyShape;
+  if (rawBodyShape !== undefined && rawBodyShape !== null && String(rawBodyShape).trim() !== '') {
+    const nextShape = normalizeBodyShape(String(rawBodyShape));
+    const prevShape = input.bodySpec?.bodyShape
+      ? normalizeBodyShape(input.bodySpec.bodyShape)
+      : null;
+    if (!prevShape || nextShape !== prevShape) {
+      patch.body_shape = nextShape;
+    }
+  }
+
+  if (input.handedness === 'right' || input.handedness === 'left') {
+    patch.handedness = input.handedness;
+  }
+
+  return patch;
+}
+
 /**
  * Maps an `AvatarSpec` back into a legacy `BodyMorphSpec` for backward-compatible consumers.
  */
 export function avatarSpecToLegacyBodySpec(
   spec: AvatarSpec,
   fallbackGender: 'male' | 'female' | null = 'male'
-): BodyMorphSpec & { heightEstimated?: boolean; weightEstimated?: boolean } {
+): BodyMorphSpec & {
+  heightEstimated?: boolean;
+  weightEstimated?: boolean;
+  heightEdited?: boolean;
+  weightEdited?: boolean;
+} {
   const s = sanitizeAvatarSpec(spec);
   const archMeta = AVATAR_ARCHETYPE_OPTIONS.find((item) => item.key === s.archetypePreset);
   const legacyBodyShape: BodyShapeKey = archMeta ? archMeta.legacyBodyShape : 'standard_balanced';
@@ -1878,6 +1993,8 @@ export function avatarSpecToLegacyBodySpec(
     }),
     ...(s.anthropometrics.heightEstimated ? { heightEstimated: true } : {}),
     ...(s.anthropometrics.weightEstimated ? { weightEstimated: true } : {}),
+    heightEdited: Boolean(s.anthropometrics.heightEdited),
+    weightEdited: Boolean(s.anthropometrics.weightEdited),
   };
 }
 
@@ -2490,6 +2607,8 @@ export function bridgeLegacyPropsToAvatarSpec(
       weightKg,
       heightEstimated,
       weightEstimated,
+      heightEdited: false,
+      weightEdited: false,
       shoulderScale,
       waistScale,
       hipScale,

@@ -24,6 +24,7 @@ import {
   patchAvatarSpec,
   resetAvatarSpec,
   resetAvatarSpecMemorySnapshot,
+  resolveProfileBodySavePatch,
 } from './services/avatarSpecStore.ts';
 import {
   deriveBodySpecFromUser,
@@ -2246,20 +2247,10 @@ export default function App() {
         genderConfirmed: _ignoredSpecConfirmed,
         heightEstimated: rawHeightEstimated,
         weightEstimated: rawWeightEstimated,
+        heightEdited: rawHeightEdited,
+        weightEdited: rawWeightEdited,
         ...specRest
       } = nextSpec || {};
-      const shouldSendHeight =
-        rawHeightEstimated !== true &&
-        specRest.heightCm !== undefined &&
-        specRest.heightCm !== null &&
-        Number.isFinite(Number(specRest.heightCm)) &&
-        Number(specRest.heightCm) > 0;
-      const shouldSendWeight =
-        rawWeightEstimated !== true &&
-        specRest.weightKg !== undefined &&
-        specRest.weightKg !== null &&
-        Number.isFinite(Number(specRest.weightKg)) &&
-        Number(specRest.weightKg) > 0;
 
       const canWriteAccountProfile =
         isRealMember &&
@@ -2280,27 +2271,38 @@ export default function App() {
         return;
       }
 
-      const candidateBody = sanitizeBodySpec({
-        ...specRest,
-        ...(resolvedGender ? { gender: resolvedGender } : {}),
+      const currentHandedness = getAvatarSpecSnapshot().spec.dominantHand;
+      const requestedHandedness =
+        options?.handedness !== undefined
+          ? options.handedness
+          : currentHandedness !== user?.handedness
+            ? currentHandedness
+            : undefined;
+      const profilePatch = resolveProfileBodySavePatch({
+        nextSpec: {
+          ...specRest,
+          ...(rawHeightEstimated !== undefined ? { heightEstimated: rawHeightEstimated } : {}),
+          ...(rawWeightEstimated !== undefined ? { weightEstimated: rawWeightEstimated } : {}),
+          ...(rawHeightEdited !== undefined ? { heightEdited: rawHeightEdited } : {}),
+          ...(rawWeightEdited !== undefined ? { weightEdited: rawWeightEdited } : {}),
+        },
+        user,
+        bodySpec,
+        resolvedGender,
+        shouldMarkConfirmed,
+        handedness: requestedHandedness,
       });
 
       const runSave = async () => {
         if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
         let serverUser = null;
-        if (canWriteAccountProfile) {
+        if (canWriteAccountProfile && Object.keys(profilePatch).length > 0) {
           bumpMemberProfileRevision(expectedOwnerId);
           try {
             /** @type {{ user?: typeof user, offlineQueued?: boolean, _fromOfflineCache?: boolean }} */
             const profileRes = await apiFetch('/auth/profile', {
               method: 'POST',
-              body: JSON.stringify({
-                ...(resolvedGender ? { gender: resolvedGender } : {}),
-                ...(shouldSendHeight ? { height_cm: candidateBody.heightCm } : {}),
-                ...(shouldSendWeight ? { weight_kg: candidateBody.weightKg } : {}),
-                body_shape: candidateBody.bodyShape,
-                handedness: options?.handedness ?? getAvatarSpecSnapshot().spec.dominantHand,
-              }),
+              body: JSON.stringify(profilePatch),
             });
             if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
             if (
@@ -2370,10 +2372,10 @@ export default function App() {
           if (!prev) return serverUser || prev;
           return {
             ...prev,
-            ...(resolvedGender ? { gender: resolvedGender } : {}),
-            ...(shouldSendHeight ? { heightCm: savedBody.heightCm } : {}),
-            ...(shouldSendWeight ? { weightKg: savedBody.weightKg } : {}),
-            bodyShape: savedBody.bodyShape,
+            ...(profilePatch.gender !== undefined ? { gender: profilePatch.gender } : {}),
+            ...(profilePatch.height_cm !== undefined ? { heightCm: profilePatch.height_cm } : {}),
+            ...(profilePatch.weight_kg !== undefined ? { weightKg: profilePatch.weight_kg } : {}),
+            ...(profilePatch.body_shape !== undefined ? { bodyShape: profilePatch.body_shape } : {}),
             ...(serverUser || {}),
           };
         });

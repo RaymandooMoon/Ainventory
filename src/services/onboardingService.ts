@@ -26,12 +26,12 @@ export interface OnboardingBodyMeasurementEstimate {
 }
 
 export interface OnboardingPhotoEstimate {
-  gender: 'male' | 'female';
+  gender: 'male' | 'female' | null;
   genderLocked: boolean;
-  ageGroup: '10s' | '20s' | '30s' | '40s' | '50s' | '60s';
+  ageGroup: '10s' | '20s' | '30s' | '40s' | '50s' | '60s' | null;
   heightCm: number | null;
   weightKg: number | null;
-  bodyFatPct: number;
+  bodyFatPct: number | null;
   bmi: number;
   inbodyType: string;
   inbodyCellId: string;
@@ -41,6 +41,13 @@ export interface OnboardingPhotoEstimate {
   photoScope: 'face_only' | 'upper_body' | 'full_body' | 'no_person';
   confidence: 'high' | 'medium' | 'low';
   confidenceScore?: number;
+  estimatedFields?: {
+    gender?: boolean;
+    ageGroup?: boolean;
+    heightCm?: boolean;
+    weightKg?: boolean;
+    bodyFatPct?: boolean;
+  };
   summaryKo: string;
   summaryEn: string;
 }
