@@ -305,7 +305,7 @@ export default function AdminNewsletterPanel({
                           className="admin-console-nl-date"
                           data-admin-nl-reconfirm-requested={sub.reconfirm_requested_at}
                         >
-                          {tx(lang, '다시 받겠다고 한 날', 'Re-requested')}{' '}
+                          {tx(lang, '운영자가 확인한 날', 'Confirmed by operator on')}{' '}
                           {formatDateCompact(sub.reconfirm_requested_at)}
                         </span>
                       </>

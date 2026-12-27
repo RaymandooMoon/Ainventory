@@ -7,6 +7,7 @@
  * Autonomous runner policy: BLOCKED (^server/routes/(?:auth|admin|maps|newsletter)[A-Za-z0-9_-]*\.js$).
  */
 import fs from 'node:fs';
+import { listAuthenticityReview } from '../authenticity/authenticityService.js';
 import db, {
   DB_DIALECT,
   DB_PATH,
@@ -282,7 +283,8 @@ async function handleListNewsletterSubscribers(_req, res) {
 
 const NEWSLETTER_UNSUBSCRIBE_SQL = `UPDATE newsletter_subscribers
   SET status = 'unsubscribed', unsubscribed_at = datetime('now'), reconfirm_requested_at = NULL,
-      verification_code_hash = NULL, verification_token_hash = NULL, updated_at = datetime('now')
+      verification_code_hash = NULL, verification_token_hash = NULL, verification_expires_at = NULL,
+      updated_at = datetime('now')
   WHERE id = ?`;
 
 async function handlePatchNewsletterSubscriber(req, res) {
@@ -359,6 +361,10 @@ export function registerAdminCoreRoutes(router, deps) {
   ];
 
   router.get('/admin/overview', ...adminOnly, handleAdminOverview);
+  router.get('/admin/authenticity/review', ...adminOnly, async (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ items: await listAuthenticityReview(db) });
+  });
   router.post('/admin/users', ...adminOnly, (req, res) => handleAdminCreateUser(req, res, deps));
 
   router.get('/admin/roles', ...rbacManage, handleListRoles);

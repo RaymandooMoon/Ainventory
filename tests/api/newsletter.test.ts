@@ -1460,7 +1460,7 @@ describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () =
       .get(raceUnsubId)) as { reconfirm_requested_at: string | null };
     assert.equal(afterFailedRow.reconfirm_requested_at, firstReconfirmAt);
 
-    // Wait 2ms so the new request timestamp is distinct, then verify admin PATCH unsubscribe clears it.
+    // Wait 2ms so the new request timestamp is distinct, then verify old unsubscribe link cancels waiting confirmation.
     await new Promise((resolve) => setTimeout(resolve, 2));
     const secondSend = await callJson(
       'POST',
@@ -1471,6 +1471,55 @@ describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () =
     assert.equal(secondSend.status, 202);
     assert.equal(sentPayloads.length, beforeRaceCount + 2);
     assert.ok(String(secondSend.body.reconfirm_requested_at || '') > firstReconfirmAt);
+    const raceMail1 = sentPayloads[sentPayloads.length - 1];
+    const raceToken1 = String(raceMail1.text || '').match(/nl_verify=([a-f0-9]+)/i)?.[1];
+    assert.ok(raceToken1, 'Expected verification token link in reconfirmation email');
+
+    const raceUnsubSig = signNewsletterUnsubscribe(raceUnsubEmail, unsubSecret);
+    const oldLinkUnsubRes = await callJson('POST', '/api/newsletter/unsubscribe', {
+      email: raceUnsubEmail,
+      sig: raceUnsubSig,
+    });
+    assert.equal(oldLinkUnsubRes.status, 200);
+    const clearedByOldLink = (await dbMod.default
+      .prepare(
+        `SELECT status, verification_code_hash, verification_token_hash, verification_expires_at, reconfirm_requested_at
+         FROM newsletter_subscribers WHERE id = ?`
+      )
+      .get(raceUnsubId)) as {
+      status: string;
+      verification_code_hash: string | null;
+      verification_token_hash: string | null;
+      verification_expires_at: string | null;
+      reconfirm_requested_at: string | null;
+    };
+    assert.deepEqual({ ...clearedByOldLink }, {
+      status: 'unsubscribed',
+      verification_code_hash: null,
+      verification_token_hash: null,
+      verification_expires_at: null,
+      reconfirm_requested_at: null,
+    });
+    const refusedVerifyAfterOldUnsub = await callJson('POST', '/api/newsletter/verify', {
+      email: raceUnsubEmail,
+      token: raceToken1,
+    });
+    assert.equal(refusedVerifyAfterOldUnsub.status, 400);
+    assert.equal(refusedVerifyAfterOldUnsub.body.code, 'NO_PENDING_VERIFICATION');
+
+    // Admin unsubscribe on an already-unsubscribed row with a waiting confirmation also clears it and blocks verify.
+    await dbMod.default
+      .prepare('UPDATE newsletter_subscribers SET verification_sent_at = NULL WHERE id = ?')
+      .run(raceUnsubId);
+    const thirdSend = await callJson(
+      'POST',
+      `/api/admin/newsletter/subscribers/${raceUnsubId}/send-confirmation`,
+      { requestedByPerson: true },
+      'admin'
+    );
+    assert.equal(thirdSend.status, 202);
+    const raceToken2 = String(sentPayloads[sentPayloads.length - 1].text || '').match(/nl_verify=([a-f0-9]+)/i)?.[1];
+    assert.ok(raceToken2, 'Expected verification token link in third reconfirmation email');
 
     const adminUnsubRes = await callJson(
       'PATCH',
@@ -1481,8 +1530,29 @@ describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () =
     assert.equal(adminUnsubRes.status, 200);
     assert.equal((adminUnsubRes.body.subscriber as { reconfirm_requested_at: string | null }).reconfirm_requested_at, null);
     const afterAdminUnsub = (await dbMod.default
-      .prepare('SELECT reconfirm_requested_at FROM newsletter_subscribers WHERE id = ?')
-      .get(raceUnsubId)) as { reconfirm_requested_at: string | null };
-    assert.equal(afterAdminUnsub.reconfirm_requested_at, null);
+      .prepare(
+        `SELECT status, verification_code_hash, verification_token_hash, verification_expires_at, reconfirm_requested_at
+         FROM newsletter_subscribers WHERE id = ?`
+      )
+      .get(raceUnsubId)) as {
+      status: string;
+      verification_code_hash: string | null;
+      verification_token_hash: string | null;
+      verification_expires_at: string | null;
+      reconfirm_requested_at: string | null;
+    };
+    assert.deepEqual({ ...afterAdminUnsub }, {
+      status: 'unsubscribed',
+      verification_code_hash: null,
+      verification_token_hash: null,
+      verification_expires_at: null,
+      reconfirm_requested_at: null,
+    });
+    const refusedVerifyAfterAdminUnsub = await callJson('POST', '/api/newsletter/verify', {
+      email: raceUnsubEmail,
+      token: raceToken2,
+    });
+    assert.equal(refusedVerifyAfterAdminUnsub.status, 400);
+    assert.equal(refusedVerifyAfterAdminUnsub.body.code, 'NO_PENDING_VERIFICATION');
   });
 });

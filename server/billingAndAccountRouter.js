@@ -24,7 +24,6 @@ import {
   upsertPushSubscription,
 } from './pushNotificationService.js';
 import { getUserAiQuotaSnapshot } from './aiQuotaService.js';
-import { filterCountedWearsByGarment } from './calendarStatsService.js';
 import { isChildProfilesEnabled, listChildProfiles } from './childProfileService.js';
 import { isWishlistClosetKey } from './closetService.js';
 import { listGarmentLifeEventsForClosets } from './garmentLifeEventService.js';
@@ -35,34 +34,6 @@ import {
   resolveQuotaUserIdForUser,
 } from './onboardingDemoAccount.js';
 import { findReadableUploadRow } from './uploadAccess.js';
-
-
-async function loadSharedClosetKeySet(db, closetKeys) {
-  const uniqueKeys = Array.from(
-    new Set((closetKeys || []).map((k) => String(k || '').trim()).filter(Boolean))
-  );
-  const sharedSet = new Set();
-  for (let i = 0; i < uniqueKeys.length; i += 200) {
-    const chunk = uniqueKeys.slice(i, i + 200);
-    const placeholders = chunk.map(() => '?').join(', ');
-    const rows = await db
-      .prepare(
-        `SELECT c.closet_key, COUNT(DISTINCT cm.user_id) AS cnt
-         FROM closet_members cm
-         JOIN closets c ON c.id = cm.closet_id
-         JOIN users u ON u.id = cm.user_id
-         WHERE c.closet_key IN (${placeholders})
-         GROUP BY c.closet_key`
-      )
-      .all(...chunk);
-    for (const row of rows) {
-      if (Number(row?.cnt || 0) > 1) {
-        sharedSet.add(String(row.closet_key || '').trim());
-      }
-    }
-  }
-  return sharedSet;
-}
 
 async function sanitizeExportPackingLists(db, pRows, readableUploadClosets, safeParseJsonArray) {
   const readabilityCache = new Map();
@@ -316,60 +287,15 @@ export function registerBillingAndAccountRoutes(
           .prepare(`SELECT * FROM packing_lists WHERE ${inSpec.clause} ORDER BY id DESC`)
           .all(...inSpec.params),
       ]);
-      const sharedClosetSet = await loadSharedClosetKeySet(db, [
-        ...oRows.map((o) => o.closet_owner),
-        ...wRows.map((w) => w.closet_owner),
-      ]);
-      const readableGarmentIdSet =
-        sharedClosetSet.size > 0 && readableUploadClosets.length > 0
-          ? new Set(
-              (
-                await db
-                  .prepare(
-                    `SELECT id FROM garments WHERE ${buildClosetInClause(readableUploadClosets, 'closet_owner').clause}`
-                  )
-                  .all(...buildClosetInClause(readableUploadClosets, 'closet_owner').params)
-              ).map((row) => Number(row.id))
-            )
-          : new Set();
       ownedGarmentRows = gRows;
-      outfits = oRows.map((o) => {
-        if (!sharedClosetSet.has(String(o.closet_owner || '').trim())) {
-          return {
-            ...o,
-            item_ids: safeParseJsonArray(o.item_ids, []),
-          };
-        }
-        const rawIds = safeParseJsonArray(o.item_ids, []).map(Number).filter(Boolean);
-        const readableIds = rawIds.filter((id) => readableGarmentIdSet.has(id));
-        return {
-          ...o,
-          item_ids: readableIds,
-          missing_item_count: rawIds.length - readableIds.length,
-        };
-      });
-      wearLogs = wRows.map((w) => {
-        if (!sharedClosetSet.has(String(w.closet_owner || '').trim())) {
-          return {
-            ...w,
-            item_ids: safeParseJsonArray(w.item_ids, []),
-          };
-        }
-        const rawIds = safeParseJsonArray(w.item_ids, []).map(Number).filter(Boolean);
-        const readableIds = rawIds.filter((id) => readableGarmentIdSet.has(id));
-        return {
-          ...w,
-          item_ids: readableIds,
-          missing_item_count: rawIds.length - readableIds.length,
-          ...(w.counted_wears
-            ? {
-                counted_wears: filterCountedWearsByGarment(w.counted_wears, (gid) =>
-                  readableGarmentIdSet.has(gid)
-                ),
-              }
-            : {}),
-        };
-      });
+      outfits = oRows.map((o) => ({
+        ...o,
+        item_ids: safeParseJsonArray(o.item_ids, []),
+      }));
+      wearLogs = wRows.map((w) => ({
+        ...w,
+        item_ids: safeParseJsonArray(w.item_ids, []),
+      }));
       packingLists = await sanitizeExportPackingLists(
         db,
         pRows,

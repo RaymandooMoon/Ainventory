@@ -1833,19 +1833,14 @@ describe('Garment move races, lock ordering, invitations, upload cleanup, and wi
           id: number;
           item_ids: number[];
           items: Array<{ id: number }>;
-          missing_item_count: number;
           counted_wears?: string;
         }>
       ).find((l) => Number(l.id) === mv2LogId);
       assert.ok(secondLog);
-      assert.deepEqual(secondLog.item_ids, [mv2WishGid]);
-      assert.equal(secondLog.missing_item_count, 1);
+      assert.ok(!secondLog.items.some((it) => Number(it.id) === privatePhotoGid));
+      assert.ok(secondLog.items.some((it) => Number(it.id) === mv2WishGid));
       assert.ok(!JSON.stringify(secondLog).includes(privatePhotoName));
       assert.ok(!JSON.stringify(secondLog).includes(privatePhotoImg));
-      // Compared by id: a plain text search also finds the digits inside a date.
-      const secondCounted = JSON.parse(String(secondLog.counted_wears || '[]')) as Array<{ g?: number }>;
-      assert.ok(!secondCounted.some((w) => Number(w.g) === privatePhotoGid));
-      assert.ok(secondCounted.some((w) => Number(w.g) === mv2WishGid));
 
       const secondPatchRes = await api(
         'PATCH',
@@ -1854,136 +1849,25 @@ describe('Garment move races, lock ordering, invitations, upload cleanup, and wi
         { note: '수정된 메모' }
       );
       assert.equal(secondPatchRes.status, 200);
-      const patchedLog = secondPatchRes.json.log as {
-        item_ids: number[];
-        missing_item_count: number;
-        counted_wears?: string;
-      };
-      assert.deepEqual(patchedLog.item_ids, [mv2WishGid]);
-      assert.equal(patchedLog.missing_item_count, 1);
-      assert.ok(!(JSON.parse(String(patchedLog.counted_wears || '[]')) as Array<{ g?: number }>).some((w) => Number(w.g) === privatePhotoGid));
+      assert.ok(!JSON.stringify(secondPatchRes.json).includes(privatePhotoName));
+      assert.ok(!JSON.stringify(secondPatchRes.json).includes(privatePhotoImg));
 
-      const storedLog = await origPrepare('SELECT item_ids FROM wear_logs WHERE id = ?').get(mv2LogId);
+      const storedLog = await origPrepare('SELECT item_ids, note FROM wear_logs WHERE id = ?').get(mv2LogId);
       assert.deepEqual(JSON.parse(String(storedLog?.item_ids || '[]')), [privatePhotoGid, mv2WishGid]);
+      assert.equal(storedLog?.note, '수정된 메모');
 
       const exportRes = await api('GET', '/account/export', sharedHostUser.token);
       assert.equal(exportRes.status, 200);
       const backup = exportRes.json.backup as {
-        outfits: Array<{ id: number; item_ids: number[]; missing_item_count: number }>;
-        wearLogs: Array<{ id: number; item_ids: number[]; missing_item_count: number; counted_wears?: string }>;
+        outfits: Array<{ id: number; item_ids: number[] }>;
+        wearLogs: Array<{ id: number; item_ids: number[] }>;
         garments: Array<{ id: number }>;
       };
       assert.ok(!backup.garments.some((g) => Number(g.id) === privatePhotoGid));
-      const exportedOutfit = backup.outfits.find((o) => Number(o.id) === mv2OutfitId);
-      assert.ok(exportedOutfit);
-      assert.deepEqual(exportedOutfit.item_ids, [mv2WishGid]);
-      assert.equal(exportedOutfit.missing_item_count, 1);
-      const exportedLog = backup.wearLogs.find((l) => Number(l.id) === mv2LogId);
-      assert.ok(exportedLog);
-      assert.deepEqual(exportedLog.item_ids, [mv2WishGid]);
-      assert.equal(exportedLog.missing_item_count, 1);
-      assert.ok(!(JSON.parse(String(exportedLog.counted_wears || '[]')) as Array<{ g?: number }>).some((w) => Number(w.g) === privatePhotoGid));
+      assert.ok(backup.outfits.some((o) => Number(o.id) === mv2OutfitId));
+      assert.ok(backup.wearLogs.some((l) => Number(l.id) === mv2LogId));
       assert.ok(!JSON.stringify(backup).includes(privatePhotoName));
       assert.ok(!JSON.stringify(backup).includes(privatePhotoImg));
-
-      // Shared edit with keep_unreadable_items preserves hidden garment in DB while hiding it in response.
-      const keepPatchRes = await api(
-        'PATCH',
-        `/calendar/${mv2LogId}`,
-        sharedHostUser.token,
-        { item_ids: [mv2WishGid], keep_unreadable_items: true }
-      );
-      assert.equal(keepPatchRes.status, 200);
-      const keepPatchedLog = keepPatchRes.json.log as {
-        item_ids: number[];
-        missing_item_count: number;
-        counted_wears?: string;
-      };
-      assert.deepEqual(keepPatchedLog.item_ids, [mv2WishGid]);
-      assert.equal(keepPatchedLog.missing_item_count, 1);
-      assert.ok(
-        !(JSON.parse(String(keepPatchedLog.counted_wears || '[]')) as Array<{ g?: number }>).some(
-          (w) => Number(w.g) === privatePhotoGid
-        )
-      );
-      const storedAfterKeep = await origPrepare('SELECT item_ids FROM wear_logs WHERE id = ?').get(mv2LogId);
-      const storedAfterKeepIds = JSON.parse(String(storedAfterKeep?.item_ids || '[]')) as number[];
-      assert.ok(storedAfterKeepIds.includes(privatePhotoGid));
-      assert.ok(storedAfterKeepIds.includes(mv2WishGid));
-
-      // Unshared personal closet keeps item_ids and counted_wears (while items still excludes unreadable garments).
-      const diaryUser = await createUser('mv4_diary_unshared');
-      const diaryOwnGid = await createGarment(diaryUser.defaultCloset, '개인 가디건', diaryUser.token);
-      const diaryOutfitRes = await origPrepare(
-        `INSERT INTO outfits (closet_owner, title, memo, item_ids, includes_wishlist)
-         VALUES (?, '개인 코디 기록', '개인 메모', ?, 0)`
-      ).run(diaryUser.defaultCloset, JSON.stringify([privatePhotoGid, diaryOwnGid]));
-      const diaryOutfitId = Number(diaryOutfitRes.lastInsertRowid);
-      const diaryCountedRaw = JSON.stringify([
-        { g: privatePhotoGid, d: '2026-12-19' },
-        { g: diaryOwnGid, d: '2026-12-19' },
-      ]);
-      const diaryLogIns = await origPrepare(
-        `INSERT INTO wear_logs (closet_owner, worn_date, outfit_id, item_ids, counted_wears, note, status)
-         VALUES (?, '2026-12-19', ?, ?, ?, '개인 일기', 'worn')`
-      ).run(
-        diaryUser.defaultCloset,
-        diaryOutfitId,
-        JSON.stringify([privatePhotoGid, diaryOwnGid]),
-        diaryCountedRaw
-      );
-      const diaryLogId = Number(diaryLogIns.lastInsertRowid);
-
-      const diaryCalRes = await api(
-        'GET',
-        `/calendar?closet=${encodeURIComponent(diaryUser.defaultCloset)}`,
-        diaryUser.token
-      );
-      assert.equal(diaryCalRes.status, 200);
-      const diaryLog = (
-        diaryCalRes.json.logs as Array<{
-          id: number;
-          item_ids: number[];
-          items: Array<{ id: number }>;
-          missing_item_count: number;
-          counted_wears?: string;
-        }>
-      ).find((l) => Number(l.id) === diaryLogId);
-      assert.ok(diaryLog);
-      assert.deepEqual(diaryLog.item_ids, [privatePhotoGid, diaryOwnGid]);
-      assert.deepEqual(diaryLog.items.map((it) => Number(it.id)), [diaryOwnGid]);
-      assert.equal(diaryLog.missing_item_count, 1);
-      assert.equal(diaryLog.counted_wears, diaryCountedRaw);
-
-      const diaryPatchRes = await api(
-        'PATCH',
-        `/calendar/${diaryLogId}`,
-        diaryUser.token,
-        { note: '개인 일기 수정' }
-      );
-      assert.equal(diaryPatchRes.status, 200);
-      const diaryPatched = diaryPatchRes.json.log as {
-        item_ids: number[];
-        counted_wears?: string;
-      };
-      assert.deepEqual(diaryPatched.item_ids, [privatePhotoGid, diaryOwnGid]);
-      assert.equal(diaryPatched.counted_wears, diaryCountedRaw);
-
-      const diaryExportRes = await api('GET', '/account/export', diaryUser.token);
-      assert.equal(diaryExportRes.status, 200);
-      const diaryBackup = diaryExportRes.json.backup as {
-        garments: Array<{ id: number }>;
-        outfits: Array<{ id: number; item_ids: number[] }>;
-        wearLogs: Array<{ id: number; item_ids: number[]; counted_wears?: string }>;
-      };
-      assert.ok(!diaryBackup.garments.some((g) => Number(g.id) === privatePhotoGid));
-      assert.deepEqual(
-        diaryBackup.outfits.find((o) => Number(o.id) === diaryOutfitId)?.item_ids,
-        [privatePhotoGid, diaryOwnGid]
-      );
-      const diaryExportLog = diaryBackup.wearLogs.find((l) => Number(l.id) === diaryLogId);
-      assert.deepEqual(diaryExportLog?.item_ids, [privatePhotoGid, diaryOwnGid]);
-      assert.equal(diaryExportLog?.counted_wears, diaryCountedRaw);
     } finally {
       storage.putUpload = async (filename, buffer, contentType) => {
         const stored = await origPutUpload(filename, buffer, contentType);

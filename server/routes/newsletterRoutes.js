@@ -670,10 +670,32 @@ export function registerNewsletterRoutes(router, deps) {
                reconfirm_requested_at = NULL,
                verification_code_hash = NULL,
                verification_token_hash = NULL,
+               verification_expires_at = NULL,
                updated_at = datetime('now')
            WHERE email = ? AND status <> 'unsubscribed'`
         )
         .run(email);
+      if (Number(updated?.changes || 0) === 0) {
+        // Also clear any waiting confirmation when the address is already unsubscribed.
+        await db
+          .prepare(
+            `UPDATE newsletter_subscribers
+             SET reconfirm_requested_at = NULL,
+                 verification_code_hash = NULL,
+                 verification_token_hash = NULL,
+                 verification_expires_at = NULL,
+                 updated_at = datetime('now')
+             WHERE email = ?
+               AND status = 'unsubscribed'
+               AND (
+                 verification_code_hash IS NOT NULL
+                 OR verification_token_hash IS NOT NULL
+                 OR verification_expires_at IS NOT NULL
+                 OR reconfirm_requested_at IS NOT NULL
+               )`
+          )
+          .run(email);
+      }
       if (!notifyHandledAtEdge && Number(updated?.changes || 0) > 0) {
         void dispatchNewsletterNotifications(
           {

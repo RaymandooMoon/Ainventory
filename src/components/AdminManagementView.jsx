@@ -56,6 +56,7 @@ export default function AdminManagementView({
 }) {
   const isAdmin = hasUserPermission(user, 'admin:manage_roles');
   const [overview, setOverview] = useState(null);
+  const [checkReview, setCheckReview] = useState(null);
   const [newsletterData, setNewsletterData] = useState(EMPTY_NEWSLETTER_OVERVIEW);
   const [newsletterError, setNewsletterError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -83,10 +84,13 @@ export default function AdminManagementView({
     setErrorMsg('');
     setNewsletterError('');
     try {
-      const [rolesResult, newsletterResult] = await Promise.allSettled([
+      const [rolesResult, newsletterResult, reviewResult] = await Promise.allSettled([
         apiFetch('/admin/roles'),
         apiFetch('/admin/newsletter/subscribers'),
+        apiFetch('/admin/authenticity/review'),
       ]);
+      const review = reviewResult.status === 'fulfilled' ? reviewResult.value : null;
+      setCheckReview(!review?._fromOfflineCache && Array.isArray(review?.items) ? review.items : null);
 
       if (rolesResult.status === 'fulfilled') {
         const data = rolesResult.value;
@@ -517,8 +521,19 @@ export default function AdminManagementView({
     );
   }
 
-  const totalUsers = overview?.users?.length || 0;
-  const customizedUsers = (overview?.users || []).filter((u) => u.overrideCount > 0).length;
+  const reviewLabels = {
+    refund_pending: tx(lang, '환불 요청 접수', 'Refund requested'),
+    needs_person: tx(lang, '담당자 확인 필요', 'Needs a person'),
+    payment_review: tx(lang, '결제 확인 필요', 'Check payment'),
+    late_verdict: tx(lang, '취소 후 도착한 판정', 'Verdict after cancellation'),
+    authentic: tx(lang, '정품', 'Authentic'),
+    counterfeit: tx(lang, '가품', 'Counterfeit'),
+    inconclusive: tx(lang, '판정 불가', 'Inconclusive'),
+    cancelled: tx(lang, '감정 취소', 'Check cancelled'),
+    additional_photos_needed: tx(lang, '사진 추가 요청', 'More photos asked'),
+  };
+  const totalUsers = overview?.users?.length ?? '–';
+  const customizedUsers = overview?.users?.filter((u) => u.overrideCount > 0).length ?? '–';
 
   return (
     <section
@@ -675,6 +690,23 @@ export default function AdminManagementView({
             </span>
           </div>
         </div>
+
+        <section className="admin-console-panel">
+          <h2 className="admin-console-panel-title">
+            {tx(lang, '감정 및 결제 확인', 'Checks and payments to review')} · {checkReview?.length ?? '–'}
+          </h2>
+          {!loading && !checkReview && (
+            <p role="alert">{tx(lang, '확인할 목록을 불러오지 못했어요.', 'Could not load the review list.')}</p>
+          )}
+          {checkReview?.map((item) => (
+            <p key={`${item.number}-${item.since}-${item.verdict || item.status}`} className="tabular-nums">
+              <code>{item.number}</code> · {reviewLabels[item.status]}
+              {item.verdict && ` · ${reviewLabels[item.verdict]}`} · {' '}
+              <time dateTime={item.since || undefined}>{item.since ? new Date(item.since).toLocaleString(lang) : '–'}</time>
+              {item.over48Hours && <strong> · {tx(lang, '48시간 초과', 'Over 48 hours')}</strong>}
+            </p>
+          ))}
+        </section>
 
         {errorMsg && <div className="admin-console-error">{errorMsg}</div>}
 
