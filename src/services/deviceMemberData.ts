@@ -6,6 +6,7 @@ import {
   DEVICE_OWNER_STORAGE_KEY,
   GUEST_DEVICE_OWNER_ID,
   getCurrentDeviceMemberId,
+  matchesExpectedDeviceOwner,
   normalizeDeviceMemberId,
   setAdoptedLegacyDeviceOwnerId,
   setCurrentDeviceMemberId,
@@ -16,6 +17,14 @@ import {
 } from './faceMemoryStore.ts';
 import { clearAllFirstGuideStates } from './firstGuide.ts';
 import { clearAllGarmentDrafts } from './garmentDraftStore.ts';
+import {
+  type ManualSignOutLookAction,
+  clearLookAlbumSettings,
+  countAndBytes,
+  deleteAllLooks,
+  readLookAlbumSettings,
+  resolveManualSignOutAction,
+} from './lookAlbum/lookAlbumStore.ts';
 import { clearCharacterIdentityAnchors } from './vton2d/characterAnchor.ts';
 import { clearAllCachedAiVtonSlices } from './vton2d/sliceCache.ts';
 
@@ -105,12 +114,86 @@ export async function purgeDeviceMemberMedia(): Promise<void> {
   clearStoredAvatarFacePhoto();
   clearActiveFittingJobKey();
   clearAllFirstGuideStates();
+  // 피팅 사진첩은 자동 세션 만료·계정 전환 시 지우지 않고 소유자별로 격리 유지한다.
   await Promise.allSettled([
     clearMemorizedFaceIdentity(),
     clearAllGarmentDrafts(),
     clearAllCachedAiVtonSlices(),
     clearCharacterIdentityAnchors(),
   ]);
+}
+
+export interface ManualSignOutDecision {
+  action: ManualSignOutLookAction;
+  count: number;
+  keepAfterSignOut: boolean;
+}
+
+/**
+ * Checks whether a manual sign-out should ask before deleting kept fitting photos.
+ */
+export async function resolveManualSignOutDecision(
+  ownerId: string | number | null | undefined
+): Promise<ManualSignOutDecision> {
+  const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
+  if (
+    !normalizedOwnerId ||
+    normalizedOwnerId === GUEST_DEVICE_OWNER_ID ||
+    !matchesExpectedDeviceOwner(normalizedOwnerId)
+  ) {
+    return { action: 'proceed_keep', count: 0, keepAfterSignOut: false };
+  }
+  const settings = readLookAlbumSettings(normalizedOwnerId);
+  const summary = await countAndBytes(normalizedOwnerId);
+  return {
+    action: resolveManualSignOutAction(summary.count, settings.keepAfterSignOut),
+    count: summary.count,
+    keepAfterSignOut: settings.keepAfterSignOut,
+  };
+}
+
+/**
+ * Deletes kept fitting photos on manual sign-out unless the member chose to keep them.
+ */
+export async function finishManualSignOutLooks(
+  ownerId: string | number | null | undefined,
+  options?: { keepLookAlbum?: boolean }
+): Promise<{ deleted: number; kept: boolean }> {
+  const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
+  if (
+    !normalizedOwnerId ||
+    normalizedOwnerId === GUEST_DEVICE_OWNER_ID ||
+    !matchesExpectedDeviceOwner(normalizedOwnerId)
+  ) {
+    return { deleted: 0, kept: true };
+  }
+  const shouldKeep =
+    typeof options?.keepLookAlbum === 'boolean'
+      ? options.keepLookAlbum
+      : readLookAlbumSettings(normalizedOwnerId).keepAfterSignOut;
+  if (shouldKeep) {
+    return { deleted: 0, kept: true };
+  }
+  const deleted = await deleteAllLooks(normalizedOwnerId);
+  return { deleted, kept: false };
+}
+
+/**
+ * Deletes only the deleted member's fitting photos and settings on this device.
+ */
+export async function clearMemberLooksOnAccountDeletion(
+  ownerId: string | number | null | undefined
+): Promise<number> {
+  const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
+  if (
+    !normalizedOwnerId ||
+    normalizedOwnerId === GUEST_DEVICE_OWNER_ID ||
+    !matchesExpectedDeviceOwner(normalizedOwnerId)
+  ) {
+    return 0;
+  }
+  clearLookAlbumSettings(normalizedOwnerId);
+  return deleteAllLooks(normalizedOwnerId);
 }
 
 /**

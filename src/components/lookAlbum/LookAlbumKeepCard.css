@@ -1,0 +1,179 @@
+/* Non-modal "keep this fitting photo?" card styled after mock7/index.html first state card */
+.look-album-keep-card {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 62;
+  width: min(358px, calc(100% - 24px));
+  padding: 20px 18px 14px;
+  border-radius: 26px;
+  background-color: var(--bg-elevated, #ffffff);
+  color: var(--atelier-ink-on-light, #1d1d1f);
+  border: 1px solid rgba(29, 29, 31, 0.1);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-sizing: border-box;
+  pointer-events: auto;
+  font-family: var(--atelier-font-sans, inherit);
+}
+
+.look-album-keep-card.is-above-angle-dock {
+  bottom: 72px;
+}
+
+.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-card,
+[data-theme='dark'] .look-album-keep-card {
+  background-color: var(--atelier-obsidian-card, #161618);
+  color: var(--atelier-ink-on-dark, #f5f5f7);
+  border-color: rgba(245, 245, 247, 0.14);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.look-album-keep-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.look-album-keep-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: #f5f5f7;
+  border: 1px solid rgba(29, 29, 31, 0.1);
+  color: #1d1d1f;
+}
+
+.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-icon,
+[data-theme='dark'] .look-album-keep-icon {
+  background-color: #2c2c2e;
+  border-color: rgba(245, 245, 247, 0.14);
+  color: #f5f5f7;
+}
+
+.look-album-keep-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.look-album-keep-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.32;
+  letter-spacing: -0.025em;
+  word-break: keep-all;
+}
+
+.look-album-keep-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #515154;
+  word-break: keep-all;
+}
+
+.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-text,
+[data-theme='dark'] .look-album-keep-text {
+  color: #aeaeb2;
+}
+
+.look-album-keep-safari {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: #636366;
+  word-break: keep-all;
+}
+
+.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-safari,
+[data-theme='dark'] .look-album-keep-safari {
+  color: #98989d;
+}
+
+.look-album-keep-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.look-album-keep-btn-primary,
+.look-album-keep-btn-secondary,
+.look-album-keep-btn-quiet {
+  width: 100%;
+  border-radius: 9999px;
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.look-album-keep-btn-primary {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  background-color: #1d1d1f;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-btn-primary,
+[data-theme='dark'] .look-album-keep-btn-primary {
+  background-color: #f5f5f7;
+  color: #1d1d1f;
+}
+
+.look-album-keep-btn-secondary {
+  min-height: 44px;
+  padding: 0 16px;
+  background-color: transparent;
+  color: #1d1d1f;
+  border: 1px solid rgba(29, 29, 31, 0.22);
+  font-weight: 700;
+}
+
+.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-btn-secondary,
+[data-theme='dark'] .look-album-keep-btn-secondary {
+  color: #f5f5f7;
+  border-color: rgba(245, 245, 247, 0.28);
+}
+
+.look-album-keep-btn-quiet {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  background-color: transparent;
+  color: #636366;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-btn-quiet,
+[data-theme='dark'] .look-album-keep-btn-quiet {
+  color: #98989d;
+}
+
+.look-album-keep-btn-primary:focus-visible,
+.look-album-keep-btn-secondary:focus-visible,
+.look-album-keep-btn-quiet:focus-visible {
+  outline: 2px solid #1d1d1f;
+  outline-offset: 2px;
+}
+
+.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-btn-primary:focus-visible,
+.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-btn-secondary:focus-visible,
+.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-btn-quiet:focus-visible {
+  outline-color: #f5f5f7;
+}

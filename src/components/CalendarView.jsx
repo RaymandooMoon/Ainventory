@@ -1,5 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarPlus, Check, Coins, Download, Flame, Luggage, Plus } from 'lucide-react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CalendarPlus,
+  Check,
+  ChevronRight,
+  Cloud,
+  CloudRain,
+  CloudSun,
+  Coins,
+  Download,
+  Flame,
+  Luggage,
+  Plus,
+  Snowflake,
+  Sun,
+  Wind,
+} from 'lucide-react';
 import {
   apiFetch,
   getConfiguredApiBaseUrl,
@@ -39,7 +54,28 @@ import {
 import {
   getCurrentDeviceMemberId,
   matchesExpectedDeviceOwner,
+  normalizeDeviceMemberId,
 } from '../services/deviceOwner.ts';
+import {
+  countAndBytes,
+  findRemembered,
+  getLatestLookForDay,
+  listLookDaysInRange,
+} from '../services/lookAlbum/lookAlbumStore.ts';
+import {
+  buildLookDayKeySet,
+  formatLookDateWithWeekday,
+  formatLookPhotoAlt,
+  formatLookWeatherLabel,
+  formatMissingGarmentsNotice,
+  formatQuietRowText,
+  getLookAlbumCopy,
+  getRememberedLookTitle,
+  resolveLookWeatherIconKind,
+  resolveRewearGarments,
+} from '../services/lookAlbum/lookAlbumView.ts';
+import { lazyWithChunkRetry } from '../utils/lazyWithChunkRetry.ts';
+import { useLookObjectUrl } from './lookAlbum/useLookObjectUrl.ts';
 import { syncLiveWeatherSurface } from '../utils/weatherSurfaceTheme.ts';
 import {
   buildEconomyCloudPayload,
@@ -83,6 +119,80 @@ import TravelPackingSheet from './TravelPackingSheet.tsx';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
 import { TopRightUtilityActions } from './common/AppUI.jsx';
 import './calendar/calendarEditorial.css';
+
+const LookAlbumView = lazyWithChunkRetry(() => import('./lookAlbum/LookAlbumView.jsx'));
+
+function RememberedLookWeatherIcon({ weather }) {
+  const kind = resolveLookWeatherIconKind(weather);
+  if (kind === 'snow') return <Snowflake size={14} aria-hidden="true" />;
+  if (kind === 'rain') return <CloudRain size={14} aria-hidden="true" />;
+  if (kind === 'wind') return <Wind size={14} aria-hidden="true" />;
+  if (kind === 'partly') return <CloudSun size={14} aria-hidden="true" />;
+  if (kind === 'cloud') return <Cloud size={14} aria-hidden="true" />;
+  if (kind === 'sun') return <Sun size={14} aria-hidden="true" />;
+  return null;
+}
+
+function RememberedLookCard({ remembered, lang, onOpenAlbum, onRewear }) {
+  const url = useLookObjectUrl(remembered?.entry?.picture);
+  const copy = getLookAlbumCopy(lang);
+  if (!remembered?.entry) return null;
+  const { kind, entry } = remembered;
+  const title = getRememberedLookTitle(kind, lang);
+  const dateLabel = formatLookDateWithWeekday(entry.dayKey, lang);
+  const weatherLabel = formatLookWeatherLabel(entry.weather, lang);
+  const photoAlt = formatLookPhotoAlt(entry.dayKey, lang);
+
+  return (
+    <article
+      className="look-memory-card"
+      data-testid="look-remembered-card"
+      aria-label={`${title}, ${dateLabel}`}
+    >
+      <button
+        type="button"
+        className="look-memory-card-open-hit"
+        aria-label={`${title}, ${photoAlt}`}
+        onClick={(ev) => onOpenAlbum(entry.key, ev.currentTarget)}
+      />
+      <div className="look-memory-card-head">
+        <h2 className="look-memory-card-title">{title}</h2>
+        <span className="look-memory-card-date">{dateLabel}</span>
+      </div>
+      <div className="look-memory-card-body">
+        <div className="look-memory-photo">
+          {url ? <img src={url} alt={photoAlt} /> : null}
+        </div>
+        <div className="look-memory-details">
+          <div>
+            {entry.garments.length > 0 ? (
+              <ul className="look-memory-garment-list" aria-label={copy.garmentsAria}>
+                {entry.garments.slice(0, 4).map((g) => (
+                  <li key={String(g.id)} className="look-memory-garment-item">
+                    {localizeGarmentName(g.name, lang)}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {weatherLabel ? (
+              <div className="look-memory-weather-line" style={{ marginTop: 8 }}>
+                <RememberedLookWeatherIcon weather={entry.weather} />
+                <span>{weatherLabel}</span>
+              </div>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className="look-memory-rewear-btn"
+            onClick={() => onRewear(entry)}
+          >
+            {copy.rewearBtn}
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
 
 function escapeIcsField(value) {
   return String(value || '')
@@ -304,6 +414,7 @@ export default function CalendarView({
   consumedOpenTodayDrawerNonce = 0,
   onConsumedOpenTodayDrawer,
   onEntrySaved,
+  onTryLookInOutfits,
   preferredLookItemIds = null,
 }) {
   const [logs, setLogs] = useState([]);
@@ -346,6 +457,16 @@ export default function CalendarView({
   const [includeGoogleCalendarDetails, setIncludeGoogleCalendarDetails] = useState(false);
   const [liveWeather, setLiveWeather] = useState(null);
   const [economyState, setEconomyState] = useState(() => loadStoredEconomyState());
+  const [albumSummary, setAlbumSummary] = useState({ count: 0, bytes: 0 });
+  const [rememberedLook, setRememberedLook] = useState(null);
+  const [photoDayKeys, setPhotoDayKeys] = useState(() => new Set());
+  const [drawerLookEntry, setDrawerLookEntry] = useState(null);
+  const [albumOpen, setAlbumOpen] = useState(false);
+  const [albumInitialFocusKey, setAlbumInitialFocusKey] = useState(null);
+  const [albumRefreshNonce, setAlbumRefreshNonce] = useState(0);
+  const albumOpenerRef = useRef(null);
+  const albumHistoryActiveRef = useRef(false);
+  const prevAlbumOpenRef = useRef(false);
 
   const reloadSeqRef = useRef(0);
   const scopeEpochRef = useRef(0);
@@ -389,6 +510,7 @@ export default function CalendarView({
       user.role !== 'site_demo'
   );
   const memberKey = `${isMemberAccount}:${String(user?.id ?? '')}`;
+  const albumOwnerId = isMemberAccount ? normalizeDeviceMemberId(user?.id) : '';
   const [trackedMemberKey, setTrackedMemberKey] = useState(memberKey);
   if (trackedMemberKey !== memberKey) {
     setTrackedMemberKey(memberKey);
@@ -937,6 +1059,163 @@ export default function CalendarView({
     () => filterActiveClosetGarments(resolvedGarments),
     [resolvedGarments]
   );
+
+  // Load look-album metadata only after CalendarView mounts for a real signed-in member.
+  useEffect(() => {
+    if (!albumOwnerId || !matchesExpectedDeviceOwner(albumOwnerId)) {
+      setAlbumSummary({ count: 0, bytes: 0 });
+      setRememberedLook(null);
+      setPhotoDayKeys(new Set());
+      return undefined;
+    }
+    let cancelled = false;
+    Promise.all([
+      countAndBytes(albumOwnerId),
+      findRemembered(albumOwnerId, todayStr),
+      listLookDaysInRange(albumOwnerId, visibleRange.from, visibleRange.to),
+    ])
+      .then(([summary, remembered, days]) => {
+        if (cancelled || !matchesExpectedDeviceOwner(albumOwnerId)) return;
+        setAlbumSummary(summary);
+        setRememberedLook(remembered);
+        setPhotoDayKeys(buildLookDayKeySet(days));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAlbumSummary({ count: 0, bytes: 0 });
+          setRememberedLook(null);
+          setPhotoDayKeys(new Set());
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [albumOwnerId, todayStr, visibleRange.from, visibleRange.to, refreshKey, albumRefreshNonce]);
+
+  useEffect(() => {
+    if (!drawerOpen || !albumOwnerId || !matchesExpectedDeviceOwner(albumOwnerId)) {
+      setDrawerLookEntry(null);
+      return undefined;
+    }
+    let cancelled = false;
+    getLatestLookForDay(albumOwnerId, selectedDate)
+      .then((entry) => {
+        if (!cancelled && matchesExpectedDeviceOwner(albumOwnerId)) {
+          setDrawerLookEntry(entry);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setDrawerLookEntry(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [drawerOpen, albumOwnerId, selectedDate, albumRefreshNonce]);
+
+  useEffect(() => {
+    if (!albumOwnerId && albumOpen) {
+      albumHistoryActiveRef.current = false;
+      setAlbumOpen(false);
+      setAlbumInitialFocusKey(null);
+    }
+  }, [albumOwnerId, albumOpen]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onPopState = (ev) => {
+      if (!albumHistoryActiveRef.current) return;
+      if (ev?.state && ev.state.lookAlbumOpen) return;
+      albumHistoryActiveRef.current = false;
+      setAlbumOpen(false);
+      setAlbumInitialFocusKey(null);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (prevAlbumOpenRef.current && !albumOpen) {
+      const opener = albumOpenerRef.current;
+      albumOpenerRef.current = null;
+      if (opener && typeof opener.focus === 'function' && document.contains(opener)) {
+        opener.focus({ preventScroll: true });
+      }
+    }
+    prevAlbumOpenRef.current = albumOpen;
+  }, [albumOpen]);
+
+  const handleOpenLookAlbum = useCallback((focusKey = null, triggerEl = null) => {
+    if (!albumOwnerId || !matchesExpectedDeviceOwner(albumOwnerId)) return;
+    albumOpenerRef.current =
+      triggerEl ||
+      (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null);
+    setAlbumInitialFocusKey(focusKey || null);
+    if (typeof window !== 'undefined' && window.history && !albumHistoryActiveRef.current) {
+      const nextState = { ...(window.history.state || {}), lookAlbumOpen: true };
+      window.history.pushState(nextState, '');
+      albumHistoryActiveRef.current = true;
+    }
+    setAlbumOpen(true);
+  }, [albumOwnerId]);
+
+  const handleCloseLookAlbum = useCallback(() => {
+    if (typeof window !== 'undefined' && albumHistoryActiveRef.current) {
+      albumHistoryActiveRef.current = false;
+      window.history.back();
+      return;
+    }
+    setAlbumOpen(false);
+    setAlbumInitialFocusKey(null);
+  }, []);
+
+  const handleOpenLookAlbumFromDrawer = useCallback(
+    (entryKey) => {
+      const dayCell =
+        typeof document !== 'undefined'
+          ? document.querySelector(`[data-calendar-date="${selectedDate}"]`)
+          : null;
+      setDrawerOpen(false);
+      handleOpenLookAlbum(
+        entryKey,
+        dayCell instanceof HTMLElement ? dayCell : albumOpenerRef.current
+      );
+    },
+    [handleOpenLookAlbum, selectedDate]
+  );
+
+  const handleRewearLookEntry = useCallback(
+    (entry) => {
+      if (!entry) return;
+      const copy = getLookAlbumCopy(lang);
+      const resolved = resolveRewearGarments(entry.garments, activeGarments);
+      if (resolved.matchedIds.length === 0) {
+        triggerHaptic('warning');
+        showToast?.(copy.allMissingNotice);
+        return;
+      }
+      if (typeof window !== 'undefined' && albumHistoryActiveRef.current) {
+        albumHistoryActiveRef.current = false;
+        const cleanState = { ...(window.history.state || {}) };
+        delete cleanState.lookAlbumOpen;
+        window.history.replaceState(cleanState, '');
+      }
+      setAlbumOpen(false);
+      setAlbumInitialFocusKey(null);
+      const missingNotice = formatMissingGarmentsNotice(resolved.missingCount, lang);
+      onTryLookInOutfits?.(resolved.matchedIds, entry.outfitLabel || '', {
+        fallbackGarments: resolved.matchedGarments,
+        customToast: missingNotice || undefined,
+        emptyToast: copy.allMissingNotice,
+      });
+    },
+    [activeGarments, lang, onTryLookInOutfits, showToast]
+  );
+
+  const handleAlbumChanged = useCallback(() => {
+    setAlbumRefreshNonce((n) => n + 1);
+  }, []);
 
   const garmentMap = useMemo(
     () => buildCalendarGarmentMap({ garments: resolvedGarments, logs, outfits }),
@@ -1622,6 +1901,14 @@ export default function CalendarView({
                 )}
               </p>
             )}
+          {albumOwnerId && rememberedLook ? (
+            <RememberedLookCard
+              remembered={rememberedLook}
+              lang={lang}
+              onOpenAlbum={handleOpenLookAlbum}
+              onRewear={handleRewearLookEntry}
+            />
+          ) : null}
           <CalendarLookbookGrid
             logs={logs}
             outfits={outfits}
@@ -1633,6 +1920,23 @@ export default function CalendarView({
             selectedDate={selectedDate}
             todayStr={todayStr}
             attendanceDates={economyState.attendanceDates}
+            photoDayKeys={photoDayKeys}
+            belowGridSlot={
+              albumOwnerId ? (
+                <button
+                  type="button"
+                  data-testid="look-album-open"
+                  className={`look-quiet-row ${albumSummary.count === 0 ? 'is-empty' : ''}`.trim()}
+                  onClick={(ev) => {
+                    triggerHaptic('selection');
+                    handleOpenLookAlbum(null, ev.currentTarget);
+                  }}
+                >
+                  <span>{formatQuietRowText(albumSummary.count, lang)}</span>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </button>
+              ) : null
+            }
             onNavigatePeriod={handleNavigatePeriod}
             onJumpToday={handleJumpToday}
             onSelectDate={handleSelectDate}
@@ -1654,6 +1958,8 @@ export default function CalendarView({
         garmentMap={garmentMap}
         liveWeather={liveWeather}
         preferredLookItemIds={preferredLookItemIds}
+        dayLookEntry={drawerLookEntry}
+        onOpenLookAlbumAt={handleOpenLookAlbumFromDrawer}
         lang={lang}
         saving={saving}
         saveError={drawerError}
@@ -1669,6 +1975,20 @@ export default function CalendarView({
         lang={lang}
         showToast={showToast}
       />
+
+      {albumOpen && albumOwnerId ? (
+        <Suspense fallback={null}>
+          <LookAlbumView
+            ownerId={albumOwnerId}
+            todayStr={todayStr}
+            lang={lang}
+            initialFocusKey={albumInitialFocusKey}
+            onClose={handleCloseLookAlbum}
+            onRewearEntry={handleRewearLookEntry}
+            onAlbumChanged={handleAlbumChanged}
+          />
+        </Suspense>
+      ) : null}
     </section>
   );
 }

@@ -59,9 +59,11 @@ import {
   DEVICE_OWNER_STORAGE_KEY,
   GUEST_DEVICE_OWNER_ID,
   claimDeviceForMember,
+  finishManualSignOutLooks,
   getCurrentDeviceMemberId,
   setCurrentDeviceMemberId,
 } from './services/deviceMemberData.ts';
+import { normalizeDeviceMemberId } from './services/deviceOwner.ts';
 import {
   apiFetch,
   getConfiguredApiBaseUrl,
@@ -2808,11 +2810,19 @@ export default function App() {
   );
 
   const handleTryOutfitInOutfits = useCallback(
-    (garmentIds, outfitTitle) => {
+    (garmentIds, outfitTitle, options = null) => {
       if (!Array.isArray(garmentIds) || garmentIds.length === 0) return;
       const byId = new Map(
         (Array.isArray(garments) ? garments : []).map((g) => [Number(g?.id), g])
       );
+      if (Array.isArray(options?.fallbackGarments)) {
+        for (const g of options.fallbackGarments) {
+          const id = Number(g?.id);
+          if (Number.isFinite(id) && !byId.has(id)) {
+            byId.set(id, g);
+          }
+        }
+      }
       const resolved = [];
       const seen = new Set();
       for (const rawId of garmentIds) {
@@ -2823,7 +2833,10 @@ export default function App() {
           resolved.push(found);
         }
       }
-      if (resolved.length === 0) return;
+      if (resolved.length === 0) {
+        if (options?.emptyToast) showToast?.(options.emptyToast);
+        return;
+      }
 
       const primary = resolved[0];
       const bundled =
@@ -2834,19 +2847,23 @@ export default function App() {
       setSelectedItemId(null);
       setActiveTab('outfits');
       setClosetAiDockMode('minimized');
-      showToast?.(
-        outfitTitle
-          ? tx(
-              lang,
-              `'${outfitTitle}' 조합 ${resolved.length}벌을 스튜디오에 입혀보았어요.`,
-              `Loaded ${resolved.length} pieces from "${outfitTitle}" in Studio.`
-            )
-          : tx(
-              lang,
-              `추천 코디 ${resolved.length}벌을 스튜디오에 바로 입혀보았어요.`,
-              `Loaded ${resolved.length} recommended pieces in Fitting Studio.`
-            )
-      );
+      if (options?.customToast) {
+        showToast?.(options.customToast);
+      } else {
+        showToast?.(
+          outfitTitle
+            ? tx(
+                lang,
+                `'${outfitTitle}' 조합 ${resolved.length}벌을 스튜디오에 입혀보았어요.`,
+                `Loaded ${resolved.length} pieces from "${outfitTitle}" in Studio.`
+              )
+            : tx(
+                lang,
+                `추천 코디 ${resolved.length}벌을 스튜디오에 바로 입혀보았어요.`,
+                `Loaded ${resolved.length} recommended pieces in Fitting Studio.`
+              )
+        );
+      }
       if (!isEmbedMode && typeof window !== 'undefined') {
         window.history.pushState({}, '', toAppPath('/outfits', appBasePath));
       }
@@ -3402,9 +3419,23 @@ export default function App() {
     }
   }, [lang, showToast]);
 
-  const handleLogout = useCallback(async () => {
-    authClaimSeqRef.current += 1;
+  const handleLogout = useCallback(async (options = null) => {
+    const logoutSeq = ++authClaimSeqRef.current;
     pendingPurgeResetRef.current = false;
+    const isRealLogoutMember = Boolean(user && !user.isSampleDemo && !isSiteDemoUser(user));
+    const logoutOwnerId = isRealLogoutMember ? normalizeDeviceMemberId(user?.id) : '';
+    const explicitKeep =
+      options && typeof options === 'object' && typeof options.keepLookAlbum === 'boolean'
+        ? options.keepLookAlbum
+        : undefined;
+    if (logoutOwnerId) {
+      try {
+        await finishManualSignOutLooks(logoutOwnerId, { keepLookAlbum: explicitKeep });
+      } catch {
+        // Keep logout unblocked if on-device photo storage fails.
+      }
+      if (authClaimSeqRef.current !== logoutSeq) return;
+    }
     setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
     clearPortalTimers();
     setLoginPortal(null);
@@ -4278,6 +4309,8 @@ export default function App() {
               key={studioSessionKey}
               user={user}
               activeCloset={activeCloset}
+              isSharedCloset={activeRealClosetMeta?.closetType === 'shared'}
+              realClosets={closetsOverview.realClosets}
               garments={activeGarments}
               wishlistGarments={wishlistGarments}
               theme={resolvedTheme}
@@ -4334,6 +4367,7 @@ export default function App() {
               consumedOpenTodayDrawerNonce={consumedOpenTodayDrawerNonce}
               onConsumedOpenTodayDrawer={handleConsumedOpenTodayDrawer}
               onEntrySaved={handleCalendarEntrySaved}
+              onTryLookInOutfits={handleTryOutfitInOutfits}
               preferredLookItemIds={
                 personalCalendarCloset !== firstGuideClosetKey && activeLookItemIds.length > 0
                   ? activeLookItemIds

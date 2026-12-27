@@ -79,6 +79,9 @@ const Studio25DCanvas = memo(
   outfitSaveBar = null,
   isProvisionalInitialSlots = false,
   isDemoShowcaseOutfitEquipped = true,
+  isSharedCloset = false,
+  openableClosetKeys = null,
+  onLookAlbumNotice,
 }) {
   const normalizedMode = normalizeViewerMode(legacyMode ?? mode ?? viewMode ?? renderMode);
 
@@ -149,6 +152,9 @@ const Studio25DCanvas = memo(
       outfitSaveBar={outfitSaveBar}
       isProvisionalInitialSlots={isProvisionalInitialSlots}
       isDemoShowcaseOutfitEquipped={isDemoShowcaseOutfitEquipped}
+      isSharedCloset={isSharedCloset}
+      openableClosetKeys={openableClosetKeys}
+      onLookAlbumNotice={onLookAlbumNotice}
     />
   );
 });
