@@ -1,12 +1,13 @@
+import { BODY_LIMITS } from '../../shared/bodyLimits.js';
 import type {
   OnboardingBodyMeasurementEstimate,
   OnboardingPhotoEstimate,
 } from '../../services/onboardingService.ts';
 
-export const ONBOARDING_MANUAL_HEIGHT_MIN_CM = 100;
-export const ONBOARDING_MANUAL_HEIGHT_MAX_CM = 230;
-export const ONBOARDING_MANUAL_WEIGHT_MIN_KG = 30;
-export const ONBOARDING_MANUAL_WEIGHT_MAX_KG = 200;
+export const ONBOARDING_MANUAL_HEIGHT_MIN_CM = BODY_LIMITS.heightCm.min;
+export const ONBOARDING_MANUAL_HEIGHT_MAX_CM = BODY_LIMITS.heightCm.max;
+export const ONBOARDING_MANUAL_WEIGHT_MIN_KG = BODY_LIMITS.weightKg.min;
+export const ONBOARDING_MANUAL_WEIGHT_MAX_KG = BODY_LIMITS.weightKg.max;
 export const ONBOARDING_BODY_ESTIMATE_MIN_CONFIDENCE = 0.6;
 
 export const BODY_ESTIMATE_FIELD_COPY = {
@@ -98,34 +99,30 @@ export interface OnboardingBodyFieldsState {
 export function createInitialBodyFieldsState(
   savedHeightCm: number | null | undefined,
   savedWeightKg: number | null | undefined,
-  defaults: { heightCm: number; weightKg: number }
+  defaults?: { heightCm: number; weightKg: number }
 ): OnboardingBodyFieldsState {
+  void defaults;
+  // Keep any positive saved measurement as-is even when outside BODY_LIMITS.
   const validSavedHeight =
-    typeof savedHeightCm === 'number' &&
-    Number.isFinite(savedHeightCm) &&
-    savedHeightCm >= ONBOARDING_MANUAL_HEIGHT_MIN_CM &&
-    savedHeightCm <= ONBOARDING_MANUAL_HEIGHT_MAX_CM
+    typeof savedHeightCm === 'number' && Number.isFinite(savedHeightCm) && savedHeightCm > 0
       ? Math.round(savedHeightCm)
       : null;
   const validSavedWeight =
-    typeof savedWeightKg === 'number' &&
-    Number.isFinite(savedWeightKg) &&
-    savedWeightKg >= ONBOARDING_MANUAL_WEIGHT_MIN_KG &&
-    savedWeightKg <= ONBOARDING_MANUAL_WEIGHT_MAX_KG
+    typeof savedWeightKg === 'number' && Number.isFinite(savedWeightKg) && savedWeightKg > 0
       ? Math.round(savedWeightKg)
       : null;
 
-  if (validSavedHeight !== null && validSavedWeight !== null) {
+  if (validSavedHeight !== null || validSavedWeight !== null) {
     return {
-      heightInput: String(validSavedHeight),
-      weightInput: String(validSavedWeight),
+      heightInput: validSavedHeight !== null ? String(validSavedHeight) : '',
+      weightInput: validSavedWeight !== null ? String(validSavedWeight) : '',
       source: 'saved',
     };
   }
 
   return {
-    heightInput: String(validSavedHeight ?? Math.round(defaults.heightCm)),
-    weightInput: String(validSavedWeight ?? Math.round(defaults.weightKg)),
+    heightInput: '',
+    weightInput: '',
     source: 'default',
   };
 }
@@ -148,10 +145,10 @@ export function isAcceptedPhotoBodyEstimate(
   return (
     estimate.confidence >= ONBOARDING_BODY_ESTIMATE_MIN_CONFIDENCE &&
     estimate.confidence <= 1 &&
-    estimate.heightCm >= 120 &&
-    estimate.heightCm <= 220 &&
-    estimate.weightKg >= 30 &&
-    estimate.weightKg <= 200
+    estimate.heightCm >= BODY_LIMITS.heightCm.min &&
+    estimate.heightCm <= BODY_LIMITS.heightCm.max &&
+    estimate.weightKg >= BODY_LIMITS.weightKg.min &&
+    estimate.weightKg <= BODY_LIMITS.weightKg.max
   );
 }
 
@@ -200,6 +197,13 @@ export interface OnboardingPhotoEstimateLike {
   ageGroup?: string | null;
   bodyFatPct?: number | null;
   photoScope?: OnboardingPhotoEstimate['photoScope'] | string | null;
+  estimated?: {
+    gender?: boolean;
+    ageGroup?: boolean;
+    heightCm?: boolean;
+    weightKg?: boolean;
+    bodyFatPct?: boolean;
+  } | null;
 }
 
 export interface OnboardingPhotoProfileApplyResult<T extends OnboardingPhotoEstimateLike> {
@@ -209,6 +213,12 @@ export interface OnboardingPhotoProfileApplyResult<T extends OnboardingPhotoEsti
   ageGroup: string;
   bodyFields: OnboardingBodyFieldsState;
   bodyFatPct: number;
+  estimatedFields: {
+    ageGroup: boolean;
+    heightCm: boolean;
+    weightKg: boolean;
+    bodyFatPct: boolean;
+  };
 }
 
 export function applyOnboardingPhotoEstimate<T extends OnboardingPhotoEstimateLike>(params: {
@@ -219,6 +229,7 @@ export function applyOnboardingPhotoEstimate<T extends OnboardingPhotoEstimateLi
   prevBodyFields: OnboardingBodyFieldsState;
   prevBodyFatPct: number;
   genderLocked: boolean;
+  ageGroupLocked?: boolean;
 }): OnboardingPhotoProfileApplyResult<T> {
   const {
     estimate,
@@ -228,6 +239,7 @@ export function applyOnboardingPhotoEstimate<T extends OnboardingPhotoEstimateLi
     prevBodyFields,
     prevBodyFatPct,
     genderLocked,
+    ageGroupLocked = false,
   } = params;
 
   const accepted = Boolean(
@@ -241,36 +253,77 @@ export function applyOnboardingPhotoEstimate<T extends OnboardingPhotoEstimateLi
       ageGroup: prevAgeGroup,
       bodyFields: applyPhotoBodyEstimate(null, prevBodyFields),
       bodyFatPct: prevBodyFatPct,
+      estimatedFields: {
+        ageGroup: false,
+        heightCm: false,
+        weightKg: false,
+        bodyFatPct: false,
+      },
     };
   }
 
-  const preserveUserBody =
-    (prevBodyFields.source === 'saved' || prevBodyFields.source === 'manual') &&
-    Boolean(prevBodyFields.heightInput.trim() || prevBodyFields.weightInput.trim());
-  const nextGender =
-    !genderLocked && (estimate.gender === 'male' || estimate.gender === 'female')
-      ? estimate.gender
-      : prevGender;
-  const nextAgeGroup =
-    typeof estimate.ageGroup === 'string' && estimate.ageGroup.trim()
-      ? estimate.ageGroup
-      : prevAgeGroup;
-  const nextBodyFields = applyPhotoBodyEstimate(bodyEstimate, prevBodyFields, estimate.photoScope);
-  const nextBodyFatPct =
+  const estimated = estimate.estimated ?? null;
+  const isUserOwnedBody = prevBodyFields.source === 'saved' || prevBodyFields.source === 'manual';
+  const prevHasHeight = isUserOwnedBody && Boolean(prevBodyFields.heightInput.trim());
+  const prevHasWeight = isUserOwnedBody && Boolean(prevBodyFields.weightInput.trim());
+  const preserveUserBody = prevHasHeight || prevHasWeight;
+  const genderEstimated =
+    !genderLocked &&
+    estimated?.gender === true &&
+    (estimate.gender === 'male' || estimate.gender === 'female');
+  const nextGender = genderEstimated ? (estimate.gender as 'male' | 'female') : prevGender;
+  const ageGroupEstimated =
+    !ageGroupLocked &&
+    estimated?.ageGroup === true &&
+    typeof estimate.ageGroup === 'string' &&
+    estimate.ageGroup.trim().length > 0;
+  const nextAgeGroup = ageGroupEstimated ? estimate.ageGroup!.trim() : prevAgeGroup;
+  const heightEstimated = !prevHasHeight && estimated?.heightCm === true;
+  const weightEstimated = !prevHasWeight && estimated?.weightKg === true;
+  const hasAnyBodyFieldEstimated = heightEstimated || weightEstimated;
+  const nextBodyFields: OnboardingBodyFieldsState = hasAnyBodyFieldEstimated
+    ? (() => {
+        const appliedFields = applyPhotoBodyEstimate(bodyEstimate, prevBodyFields, estimate.photoScope);
+        return {
+          heightInput: heightEstimated ? appliedFields.heightInput : prevBodyFields.heightInput,
+          weightInput: weightEstimated ? appliedFields.weightInput : prevBodyFields.weightInput,
+          source: appliedFields.source,
+        };
+      })()
+    : prevBodyFields;
+  const finalHeightEstimated =
+    heightEstimated && nextBodyFields.heightInput.trim().length > 0;
+  const finalWeightEstimated =
+    weightEstimated && nextBodyFields.weightInput.trim().length > 0;
+  const bodyFatEstimated =
+    !preserveUserBody &&
+    estimated?.bodyFatPct === true &&
     typeof estimate.bodyFatPct === 'number' &&
     Number.isFinite(estimate.bodyFatPct) &&
-    estimate.bodyFatPct >= 5 &&
-    !preserveUserBody
-      ? Number(estimate.bodyFatPct.toFixed(1))
-      : prevBodyFatPct;
+    estimate.bodyFatPct >= 5;
+  const nextBodyFatPct = bodyFatEstimated
+    ? Number(estimate.bodyFatPct!.toFixed(1))
+    : prevBodyFatPct;
+  const hasAnyEstimated =
+    genderEstimated ||
+    ageGroupEstimated ||
+    finalHeightEstimated ||
+    finalWeightEstimated ||
+    bodyFatEstimated;
 
   return {
-    accepted: true,
-    aiEstimate: estimate,
+    accepted: hasAnyEstimated,
+    aiEstimate: hasAnyEstimated ? estimate : null,
     gender: nextGender,
     ageGroup: nextAgeGroup,
     bodyFields: nextBodyFields,
     bodyFatPct: nextBodyFatPct,
+    estimatedFields: {
+      ageGroup: ageGroupEstimated,
+      heightCm: finalHeightEstimated,
+      weightKg: finalWeightEstimated,
+      bodyFatPct: bodyFatEstimated,
+    },
   };
 }
 
@@ -365,23 +418,66 @@ export function getOnboardingBodyStepSubtitle(
       };
     case 'default':
       return {
-        ko: '성별·연령대 평균 체형이 기본으로 채워져 있어요. 인바디 차트와 수치를 직접 수정할 수 있어요.',
-        en: 'Starts with demographic averages. Tap any InBody cell or edit the values below.',
+        ko: '키와 몸무게를 비워 두면 평균으로 추정해 그려요. 직접 적으면 내 몸에 맞춰요.',
+        en: 'Leave height and weight blank to preview with an estimated average. Enter yours to match your body.',
       };
   }
 }
 
 export function applyDemographicDefaultBodyFields(
   prev: OnboardingBodyFieldsState,
-  defaults: { heightCm: number; weightKg: number }
+  defaults?: { heightCm: number; weightKg: number }
 ): OnboardingBodyFieldsState {
-  if (prev.source !== 'default') {
-    return prev;
-  }
+  // Keep untouched inputs empty so averages are shown only as placeholders.
+  void defaults;
+  return prev;
+}
+
+export interface OnboardingIdentityPatchInput {
+  genderPatch: { gender: 'male' | 'female'; lockGender: true };
+  ageGroup: string | null;
+  ageGroupTouched: boolean;
+  bodyFields: OnboardingBodyFieldsState;
+  bodyFatPct: number | null;
+  bodyFatTouched: boolean;
+  heightTouched: boolean;
+  weightTouched: boolean;
+  canonicalBodyShape?: string;
+  inbodyKey?: string;
+}
+
+export function buildOnboardingIdentityPatch(input: OnboardingIdentityPatchInput): {
+  gender: 'male' | 'female';
+  lockGender: true;
+  ageGroup?: string;
+  heightCm?: number;
+  weightKg?: number;
+  bodyFatPct?: number;
+  inbodyType?: string;
+  bodyShape?: string;
+} {
+  const parsed = parseOnboardingBodyFields(input.bodyFields);
+  const sendAgeGroup = Boolean(input.ageGroup && input.ageGroupTouched);
+  const sendHeight = parsed.heightCm !== null && input.heightTouched;
+  const sendWeight = parsed.weightKg !== null && input.weightTouched;
+  const sendBodyFat =
+    typeof input.bodyFatPct === 'number' &&
+    Number.isFinite(input.bodyFatPct) &&
+    input.bodyFatTouched;
+  const sendDerivedShape = sendHeight || sendWeight || sendBodyFat;
+
   return {
-    heightInput: String(Math.round(defaults.heightCm)),
-    weightInput: String(Math.round(defaults.weightKg)),
-    source: 'default',
+    ...input.genderPatch,
+    ...(sendAgeGroup && input.ageGroup ? { ageGroup: input.ageGroup } : {}),
+    ...(sendHeight && parsed.heightCm !== null ? { heightCm: parsed.heightCm } : {}),
+    ...(sendWeight && parsed.weightKg !== null ? { weightKg: parsed.weightKg } : {}),
+    ...(sendBodyFat && typeof input.bodyFatPct === 'number'
+      ? { bodyFatPct: input.bodyFatPct }
+      : {}),
+    ...(sendDerivedShape && input.inbodyKey ? { inbodyType: input.inbodyKey } : {}),
+    ...(sendDerivedShape && input.canonicalBodyShape
+      ? { bodyShape: input.canonicalBodyShape }
+      : {}),
   };
 }
 
