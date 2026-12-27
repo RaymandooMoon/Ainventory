@@ -290,7 +290,7 @@ async function settleConfirmingPaymentOrder(
         amountKrw: paidAmount,
         discountKrw: Number(orderRow.discount_krw || 0),
         paidAt: paidAtIso,
-        sandbox: Boolean(lookup.sandbox),
+        sandbox: resolvedProvider === 'sandbox' || Boolean(lookup.sandbox),
         reused: true,
       },
     };
@@ -393,7 +393,17 @@ export async function sweepStaleConfirmingPaymentOrders(
                 nowIso: checkedAtIso,
               })
             );
-            if (marked) refundPending += 1;
+            if (marked) {
+              refundPending += 1;
+            } else {
+              // Concurrent account erasure may have already flagged this newly paid order refund_pending.
+              const curOrder = await db
+                .prepare('SELECT status, account_erased_at FROM authenticity_payment_orders WHERE order_id = ?')
+                .get(String(orderRow.order_id));
+              if (curOrder?.status === 'refund_pending' && curOrder?.account_erased_at != null) {
+                refundPending += 1;
+              }
+            }
           } else {
             settledPaid += 1;
           }
@@ -865,6 +875,38 @@ function validateCheckPhotos({ garment, capturedAngles, uid, gid, env, nowMs }) 
 
 const OPEN_PAYMENT = "submission_id IS NULL AND status IN ('pending', 'confirming', 'paid')";
 
+/**
+ * Checks whether a payment order matches the currently configured billing mode.
+ * Sandbox orders are valid only outside live mode; live orders must match the
+ * configured live provider (`'portone'`) and `store_id`.
+ * @param {{ provider?: unknown; store_id?: unknown } | null | undefined} orderRow
+ * @param {{ mode?: unknown; portoneConfigured?: unknown; portoneStoreId?: unknown }} [billingConfig]
+ */
+export function isOrderAllowedInBillingMode(orderRow, billingConfig = getBillingProviderConfig()) {
+  const provider = String(orderRow?.provider || '').trim().toLowerCase();
+  if (billingConfig?.mode === 'live') {
+    const configuredStoreId = String(billingConfig?.portoneStoreId || '').trim();
+    const orderStoreId = String(orderRow?.store_id || '').trim();
+    return (
+      Boolean(billingConfig?.portoneConfigured) &&
+      provider === 'portone' &&
+      Boolean(configuredStoreId) &&
+      orderStoreId === configuredStoreId
+    );
+  }
+  return provider === 'sandbox';
+}
+
+function paymentModeMismatch() {
+  return {
+    ok: false,
+    status: 409,
+    code: 'PAYMENT_ORDER_MODE_MISMATCH',
+    error: '결제 방식이 현재 설정과 달라 이 주문을 사용할 수 없어요.',
+    errorEn: 'This payment order does not match the current payment mode and cannot be used.',
+  };
+}
+
 function paymentConflict() {
   return { ok: false, status: 409, code: 'PAYMENT_IN_PROGRESS',
     error: '이 옷에 진행 중인 결제가 있어요. 다시 결제하지 마세요.',
@@ -874,11 +916,23 @@ function paymentConflict() {
 export async function getMemberCheckOrder(db, { userId, garmentId }) {
   if (!parsePositiveInt(userId) || !parsePositiveInt(garmentId)) return null;
   await ensureLazy(db);
-  const row = await db.prepare(`SELECT order_id, partner_id, turnaround_tier, amount_krw, status
+  const rows = await db.prepare(`SELECT order_id, partner_id, turnaround_tier, amount_krw, status, provider, store_id
     FROM authenticity_payment_orders WHERE user_id = ? AND garment_id = ?
       AND ((${OPEN_PAYMENT}) OR status IN ('refund_pending', 'refunded'))
     ORDER BY CASE WHEN status IN ('pending', 'confirming') THEN 0 WHEN status = 'paid' THEN 1 ELSE 2 END,
-      created_at DESC, order_id LIMIT 1`).get(userId, garmentId);
+      created_at DESC, order_id`).all(userId, garmentId);
+  const billingConfig = getBillingProviderConfig();
+  const row = (rows || []).find((r) => {
+    if (r.status === 'paid') return isOrderAllowedInBillingMode(r, billingConfig);
+    if (
+      (r.status === 'pending' || r.status === 'confirming') &&
+      billingConfig.mode === 'live' &&
+      String(r.provider || '').trim().toLowerCase() === 'sandbox'
+    ) {
+      return false;
+    }
+    return true;
+  });
   return row ? {
     orderId: row.order_id, partnerId: row.partner_id, turnaroundTier: row.turnaround_tier,
     amountKrw: parsePositiveInt(row.amount_krw), status: row.status,
@@ -1035,8 +1089,11 @@ export async function createAuthenticityCheckoutOrder(
       const active = await conn.prepare(`SELECT id FROM authenticity_submissions WHERE garment_id = ?
         AND status IN ('submitted', 'in_review', 'additional_photos_needed') LIMIT 1`).get(gid);
       if (active) return { ok: false, status: 409, code: 'SUBMISSION_IN_PROGRESS' };
+      const openPaymentSql = billingConfig.mode === 'live'
+        ? `${OPEN_PAYMENT} AND provider <> 'sandbox'`
+        : OPEN_PAYMENT;
       const open = await conn.prepare(`SELECT order_id FROM authenticity_payment_orders
-        WHERE garment_id = ? AND ${OPEN_PAYMENT} LIMIT 1`).get(gid);
+        WHERE garment_id = ? AND ${openPaymentSql} LIMIT 1`).get(gid);
       if (open) return paymentConflict();
       const photos = validateCheckPhotos({ garment: fresh, capturedAngles, uid, gid, env, nowMs });
       if (!photos.ok) return photos;
@@ -1214,6 +1271,12 @@ export async function createAuthenticitySubmission(
       };
     }
     if (earlyOrderRow && String(earlyOrderRow.status) === 'confirming') {
+      if (
+        getBillingProviderConfig().mode === 'live' &&
+        String(earlyOrderRow.provider || '').trim().toLowerCase() === 'sandbox'
+      ) {
+        return paymentModeMismatch();
+      }
       let lookup = lookupPaymentImpl;
       // Only the sandbox simulates a first approval. Real checkouts always use read-only lookup.
       if (earlyOrderRow.provider === 'sandbox' && !earlyOrderRow.confirm_claim_token &&
@@ -1494,6 +1557,10 @@ export async function createAuthenticitySubmission(
         // Never authorize or reopen an old pending checkout from a browser-supplied reference.
         return paymentConflict();
       }
+      const reuseBillingConfig = getBillingProviderConfig();
+      if (!isOrderAllowedInBillingMode(orderRow, reuseBillingConfig)) {
+        return paymentModeMismatch();
+      }
       if (Number(orderRow.garment_id) !== gid || orderRow.partner_id !== adapter.meta.id ||
           orderRow.turnaround_tier !== cleanTier || !parsePositiveInt(orderRow.amount_krw)) {
         return { ok: false, status: 400, code: 'PAYMENT_ORDER_MISMATCH',
@@ -1552,7 +1619,7 @@ export async function createAuthenticitySubmission(
         amountKrw: Number(orderRow.amount_krw),
         discountKrw: Number(orderRow.discount_krw || 0),
         paidAt: orderRow.paid_at || nowIso,
-        sandbox: false,
+        sandbox: resolvedProvider === 'sandbox',
         reused: true,
       };
     }
@@ -1596,8 +1663,11 @@ export async function createAuthenticitySubmission(
         });
       }
 
+      const openPaymentSql = getBillingProviderConfig().mode === 'live'
+        ? `${OPEN_PAYMENT} AND provider <> 'sandbox'`
+        : OPEN_PAYMENT;
       const otherPayment = await conn.prepare(`SELECT order_id FROM authenticity_payment_orders
-        WHERE garment_id = ? AND ${OPEN_PAYMENT} AND order_id <> ? LIMIT 1`)
+        WHERE garment_id = ? AND ${openPaymentSql} AND order_id <> ? LIMIT 1`)
         .get(gid, verifiedPayment?.orderId || '');
       if (otherPayment) throw new RollbackOutcomeError(paymentConflict());
 
@@ -1726,14 +1796,61 @@ export async function createAuthenticitySubmission(
       const submissionId = Number(ins?.lastInsertRowid || 0);
 
       if (verifiedPayment) {
-        const attachRes = await conn
-          .prepare(
-            `UPDATE authenticity_payment_orders SET submission_id = ?
-             WHERE order_id = ? AND user_id = ? AND status = 'paid' AND submission_id IS NULL
-               AND garment_id = ? AND partner_id = ? AND turnaround_tier = ? AND amount_krw = ?`
-          )
-          .run(submissionId, verifiedPayment.orderId, uid, gid, adapter.meta.id, cleanTier, verifiedPayment.amountKrw);
+        const attachBillingConfig = getBillingProviderConfig();
+        const attachExpectedStoreId =
+          attachBillingConfig.mode === 'live' && attachBillingConfig.portoneConfigured
+            ? String(attachBillingConfig.portoneStoreId || '').trim()
+            : null;
+        if (attachBillingConfig.mode === 'live' && !attachExpectedStoreId) {
+          throw new RollbackOutcomeError(paymentModeMismatch());
+        }
+        const attachRes =
+          attachBillingConfig.mode === 'live'
+            ? await conn
+                .prepare(
+                  `UPDATE authenticity_payment_orders SET submission_id = ?
+                   WHERE order_id = ? AND user_id = ? AND status = 'paid' AND submission_id IS NULL
+                     AND garment_id = ? AND partner_id = ? AND turnaround_tier = ? AND amount_krw = ?
+                     AND provider = 'portone' AND store_id = ?`
+                )
+                .run(
+                  submissionId,
+                  verifiedPayment.orderId,
+                  uid,
+                  gid,
+                  adapter.meta.id,
+                  cleanTier,
+                  verifiedPayment.amountKrw,
+                  attachExpectedStoreId
+                )
+            : await conn
+                .prepare(
+                  `UPDATE authenticity_payment_orders SET submission_id = ?
+                   WHERE order_id = ? AND user_id = ? AND status = 'paid' AND submission_id IS NULL
+                     AND garment_id = ? AND partner_id = ? AND turnaround_tier = ? AND amount_krw = ?
+                     AND provider = 'sandbox'`
+                )
+                .run(
+                  submissionId,
+                  verifiedPayment.orderId,
+                  uid,
+                  gid,
+                  adapter.meta.id,
+                  cleanTier,
+                  verifiedPayment.amountKrw
+                );
         if (Number(attachRes?.changes ?? 0) === 0) {
+          const curOrder = await conn
+            .prepare('SELECT status, submission_id, provider, store_id FROM authenticity_payment_orders WHERE order_id = ?')
+            .get(verifiedPayment.orderId);
+          if (
+            curOrder &&
+            curOrder.status === 'paid' &&
+            curOrder.submission_id == null &&
+            !isOrderAllowedInBillingMode(curOrder, attachBillingConfig)
+          ) {
+            throw new RollbackOutcomeError(paymentModeMismatch());
+          }
           throw new RollbackOutcomeError({
             ok: false,
             status: 409,
@@ -2035,6 +2152,31 @@ export async function createAuthenticitySubmission(
 /** @returns {Promise<Array<{ number: string, status: string, since: string | null, over48Hours: boolean, verdict?: string }>>} */
 export async function listAuthenticityReview(db, nowMs = Date.now()) {
   await ensureLazy(db);
+  const orphanedPaidSql = `(
+    o.status = 'paid' AND o.submission_id IS NULL
+    AND NOT (o.account_erased_at IS NOT NULL AND o.user_id = ${ERASED_ACCOUNT_USER_ID})
+    AND (
+      g.id IS NULL
+      OR u.id IS NULL
+      OR COALESCE(u.role, '') = 'site_demo'
+      OR COALESCE(g.closet_owner, '') = ''
+      OR COALESCE(g.closet_owner, '') = 'sample'
+      OR (
+        COALESCE(g.closet_owner, '') != COALESCE(u.default_closet, '')
+        AND NOT (
+          g.closet_owner IN ('husband', 'wife')
+          AND (COALESCE(u.role, '') = 'admin' OR COALESCE(u.default_closet, '') IN ('husband', 'wife'))
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM closets c
+          JOIN closet_members cm ON cm.closet_id = c.id
+          WHERE c.closet_key = g.closet_owner
+            AND cm.user_id = o.user_id
+            AND c.closet_type != 'wishlist'
+        )
+      )
+    )
+  )`;
   const rows = await db.prepare(`
     SELECT o.order_id AS number, o.status, e.processed_at AS since, NULL AS verdict
     FROM authenticity_payment_orders o
@@ -2047,12 +2189,19 @@ export async function listAuthenticityReview(db, nowMs = Date.now()) {
     SELECT late_submission_uid, 'late_verdict', processed_at, verdict
     FROM authenticity_webhook_events WHERE late_submission_uid IS NOT NULL
     UNION ALL
-    SELECT order_id, 'payment_review', created_at, NULL FROM authenticity_payment_orders
-    WHERE status = 'pending' OR (status = 'confirming' AND (provider = 'toss_portone' OR created_at <= ?))
-      OR ((${OPEN_PAYMENT}) AND garment_id > 0 AND garment_id IN (
+    SELECT o.order_id, 'payment_review',
+      CASE WHEN ${orphanedPaidSql} THEN o.paid_at ELSE o.created_at END,
+      NULL
+    FROM authenticity_payment_orders o
+    LEFT JOIN garments g ON g.id = o.garment_id
+    LEFT JOIN users u ON u.id = o.user_id
+    WHERE o.status = 'pending'
+      OR (o.status = 'confirming' AND (o.provider = 'toss_portone' OR o.created_at <= ?))
+      OR ((o.submission_id IS NULL AND o.status IN ('pending', 'confirming', 'paid')) AND o.garment_id > 0 AND o.garment_id IN (
         SELECT garment_id FROM authenticity_payment_orders WHERE ${OPEN_PAYMENT}
         GROUP BY garment_id HAVING COUNT(*) > 1
-      ))`).all(new Date(nowMs - REVIEW_WAIT_MS).toISOString());
+      ))
+      OR ${orphanedPaidSql}`).all(new Date(nowMs - REVIEW_WAIT_MS).toISOString());
   return rows.flatMap((row) => {
     const ms = parseOrderCreatedMs(row.since);
     if (row.status === 'needs_person' && !(nowMs - ms >= REVIEW_WAIT_MS)) return [];
@@ -2098,6 +2247,7 @@ export async function stopWaitingForAuthenticity(db, { userId, submissionId, now
  *     externalOrderId: string;
  *     verdict?: string;
  *   } | null;
+ *   recordLateVerdict?: boolean;
  *   nowMs?: number;
  * }} params
  */
@@ -2115,6 +2265,7 @@ export async function applyAuthenticityVerdict(
     requestedAngles = [],
     webhookEvent = null,
     stopUserId = null,
+    recordLateVerdict = false,
     nowMs = Date.now(),
   }
 ) {
@@ -2195,12 +2346,33 @@ export async function applyAuthenticityVerdict(
         error: '지금은 대기를 끝낼 수 없어요.', errorEn: 'You cannot stop waiting for this check now.' };
     }
     const alreadyFinal = async (saved) => {
-      if (saved?.status === 'cancelled' && webhookEvent?.eventKey && cleanVerdict !== 'additional_photos_needed') {
-        await conn.prepare(`INSERT INTO authenticity_webhook_events
-          (event_key, partner_id, external_order_id, verdict, processed_at, late_submission_uid)
-          VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(event_key) DO NOTHING`)
-          .run(webhookEvent.eventKey, webhookEvent.partnerId, webhookEvent.externalOrderId,
-            cleanVerdict, nowIso, saved.submission_uid);
+      const lateKey =
+        webhookEvent?.eventKey ||
+        (recordLateVerdict ? `${saved.partner_id}:poll:${saved.submission_uid}:${cleanVerdict}` : '');
+      if (saved?.status === 'cancelled' && lateKey) {
+        const existingLate = await conn
+          .prepare(
+            `SELECT event_key FROM authenticity_webhook_events
+             WHERE late_submission_uid = ? AND verdict = ?
+             LIMIT 1`
+          )
+          .get(saved.submission_uid, cleanVerdict);
+        if (!existingLate) {
+          await conn
+            .prepare(
+              `INSERT INTO authenticity_webhook_events
+                 (event_key, partner_id, external_order_id, verdict, processed_at, late_submission_uid)
+               VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(event_key) DO NOTHING`
+            )
+            .run(
+              lateKey,
+              webhookEvent?.partnerId || saved.partner_id,
+              webhookEvent?.externalOrderId || cleanExternalOrderId || saved.partner_order_id || saved.submission_uid,
+              cleanVerdict,
+              nowIso,
+              saved.submission_uid
+            );
+        }
       }
       return { ok: true, alreadyFinalized: true, row: saved };
     };
@@ -2599,7 +2771,7 @@ export async function syncAuthenticitySubmissionStatus(
   if (!submission) {
     return { ok: false, status: 404, code: 'SUBMISSION_NOT_FOUND', error: '감정 신청 내역을 찾을 수 없습니다.' };
   }
-  if (!['submitted', 'in_review', 'additional_photos_needed'].includes(String(submission.status))) {
+  if (!['submitted', 'in_review', 'additional_photos_needed', 'cancelled'].includes(String(submission.status))) {
     return { ok: true, unchanged: true, submission };
   }
   if (!submission.partnerOrderId) {
@@ -2653,9 +2825,13 @@ export async function syncAuthenticitySubmissionStatus(
     notes: poll.notes || '',
     certificateCode: poll.certificateCode || null,
     requestedAngles: poll.requestedAngles || [],
+    recordLateVerdict: true,
     nowMs,
   });
   if (!applied.ok) return applied;
+  if (applied.alreadyFinalized) {
+    return { ok: true, unchanged: true, submission: applied.submission || submission };
+  }
   return { ...applied, unchanged: false };
 }
 

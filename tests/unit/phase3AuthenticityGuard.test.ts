@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { describe, it } from 'node:test';
 import { getAuthenticityAction } from '../../src/components/authenticity/authenticityAction.ts';
 
+import { isOrderAllowedInBillingMode } from '../../server/authenticity/authenticityService.js';
 import {
   computeAuthenticityPricing,
   getAuthenticityPartnerAdapter,
@@ -305,5 +306,23 @@ describe('[UPM-AUTHGUARD-01] Member payment and hand-in states', () => {
     assert.equal(checkouts, 0);
     await assert.rejects(resolveCheckPayment(async () => { throw new Error('offline'); }, open));
     assert.equal(checkouts, 0);
+  });
+
+  it('accepts sandbox orders only outside live mode and live portone orders only for the configured store', () => {
+    const sandboxCfg = { mode: 'sandbox', portoneConfigured: false, portoneStoreId: null };
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'sandbox', store_id: null }, sandboxCfg), true);
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'portone', store_id: 'store-a' }, sandboxCfg), false);
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'toss_portone', store_id: null }, sandboxCfg), false);
+
+    const livePortoneCfg = { mode: 'live', portoneConfigured: true, portoneStoreId: 'store-a' };
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'portone', store_id: 'store-a' }, livePortoneCfg), true);
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'portone', store_id: 'store-b' }, livePortoneCfg), false);
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'portone', store_id: null }, livePortoneCfg), false);
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'sandbox', store_id: null }, livePortoneCfg), false);
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'toss_portone', store_id: 'store-a' }, livePortoneCfg), false);
+
+    const liveNoPortoneCfg = { mode: 'live', portoneConfigured: false, portoneStoreId: null };
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'sandbox', store_id: null }, liveNoPortoneCfg), false);
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'portone', store_id: '' }, liveNoPortoneCfg), false);
   });
 });

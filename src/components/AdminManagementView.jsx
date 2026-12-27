@@ -500,6 +500,7 @@ export default function AdminManagementView({
     counterfeit: tx(lang, '가품', 'Counterfeit'),
     inconclusive: tx(lang, '판정 불가', 'Inconclusive'),
     cancelled: tx(lang, '감정 취소', 'Check cancelled'),
+    additional_photos_needed: tx(lang, '사진 추가 요청', 'More photos asked'),
   };
   const totalUsers = overview?.users?.length ?? '–';
   const customizedUsers = overview?.users?.filter((u) => u.overrideCount > 0).length ?? '–';
