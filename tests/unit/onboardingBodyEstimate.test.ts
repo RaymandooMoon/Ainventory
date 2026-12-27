@@ -357,7 +357,19 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     }
 
     const acceptedUnlocked = applyOnboardingPhotoEstimate({
-      estimate: { gender: 'male', ageGroup: '20s', bodyFatPct: 16.4, photoScope: 'full_body' },
+      estimate: {
+        gender: 'male',
+        ageGroup: '20s',
+        bodyFatPct: 16.4,
+        photoScope: 'full_body',
+        estimated: {
+          gender: true,
+          ageGroup: true,
+          heightCm: true,
+          weightKg: true,
+          bodyFatPct: true,
+        },
+      },
       bodyEstimate: validBody,
       prevGender: 'female',
       prevAgeGroup: '40s',
@@ -376,7 +388,19 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     });
 
     const acceptedLocked = applyOnboardingPhotoEstimate({
-      estimate: { gender: 'male', ageGroup: '20s', bodyFatPct: 16.4, photoScope: 'full_body' },
+      estimate: {
+        gender: 'male',
+        ageGroup: '20s',
+        bodyFatPct: 16.4,
+        photoScope: 'full_body',
+        estimated: {
+          gender: true,
+          ageGroup: true,
+          heightCm: true,
+          weightKg: true,
+          bodyFatPct: true,
+        },
+      },
       bodyEstimate: validBody,
       prevGender: 'female',
       prevAgeGroup: '40s',
@@ -495,7 +519,18 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     assert.equal(rejectedNullGender.gender, null);
 
     const acceptedWithoutGender = applyOnboardingPhotoEstimate({
-      estimate: { gender: null, ageGroup: '20s', photoScope: 'full_body' },
+      estimate: {
+        gender: null,
+        ageGroup: '20s',
+        photoScope: 'full_body',
+        estimated: {
+          gender: false,
+          ageGroup: true,
+          heightCm: true,
+          weightKg: true,
+          bodyFatPct: false,
+        },
+      },
       bodyEstimate: { heightCm: 170, weightKg: 62, confidence: 0.85 },
       prevGender: null,
       prevAgeGroup: '30s',
@@ -672,10 +707,10 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     const partialPhotoApplied = applyOnboardingPhotoEstimate({
       estimate: {
         gender: 'female',
-        ageGroup: null,
-        bodyFatPct: null,
+        ageGroup: '40s',
+        bodyFatPct: 25,
         photoScope: 'full_body',
-        estimatedFields: {
+        estimated: {
           gender: true,
           ageGroup: false,
           heightCm: true,
@@ -720,6 +755,34 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
       bodyShape: 'slim_lean',
     });
 
+    // Missing `estimated` object means nothing is treated as estimated.
+    const missingFlagsApplied = applyOnboardingPhotoEstimate({
+      estimate: {
+        gender: 'female',
+        ageGroup: '20s',
+        bodyFatPct: 22.0,
+        photoScope: 'full_body',
+      },
+      bodyEstimate: { heightCm: 166, weightKg: 55, confidence: 0.85 },
+      prevGender: null,
+      prevAgeGroup: '',
+      prevBodyFields: empty,
+      prevBodyFatPct: 26,
+      genderLocked: false,
+    });
+    assert.equal(missingFlagsApplied.accepted, false);
+    assert.equal(missingFlagsApplied.aiEstimate, null);
+    assert.equal(missingFlagsApplied.gender, null);
+    assert.equal(missingFlagsApplied.ageGroup, '');
+    assert.equal(missingFlagsApplied.bodyFatPct, 26);
+    assert.deepEqual(missingFlagsApplied.bodyFields, empty);
+    assert.deepEqual(missingFlagsApplied.estimatedFields, {
+      ageGroup: false,
+      heightCm: false,
+      weightKg: false,
+      bodyFatPct: false,
+    });
+
     // Account or manually chosen age group must never be replaced by a photo estimate,
     // while an assistant-only placeholder age group can still be replaced.
     const preserveAgeApplied = applyOnboardingPhotoEstimate({
@@ -728,7 +791,7 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
         ageGroup: '20s',
         bodyFatPct: 22.0,
         photoScope: 'full_body',
-        estimatedFields: {
+        estimated: {
           gender: true,
           ageGroup: true,
           heightCm: true,
@@ -755,7 +818,7 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
         ageGroup: '20s',
         bodyFatPct: 22.0,
         photoScope: 'full_body',
-        estimatedFields: {
+        estimated: {
           gender: true,
           ageGroup: true,
           heightCm: true,
@@ -1149,7 +1212,7 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     assert.match(modalSrc, /draftSpec\.anthropometrics\.weightEstimated \?/);
   });
 
-  it('returns null per unestimated field from POST /auth/onboarding/analyze-photo', async () => {
+  it('echoes request hints with estimated flags false and returns null without hints from POST /auth/onboarding/analyze-photo', async () => {
     type AnalyzePayload = {
       estimate: {
         gender: string | null;
@@ -1157,7 +1220,7 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
         heightCm: number | null;
         weightKg: number | null;
         bodyFatPct: number | null;
-        estimatedFields: Record<string, boolean>;
+        estimated: Record<string, boolean>;
       };
     };
     type AnalyzeHandler = (
@@ -1252,11 +1315,59 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
       res
     );
     assert.equal(res.statusCode, 200);
+    assert.equal(res.payload?.estimate.gender, null);
     assert.equal(res.payload?.estimate.ageGroup, null);
     assert.equal(res.payload?.estimate.heightCm, null);
     assert.equal(res.payload?.estimate.weightKg, null);
     assert.equal(res.payload?.estimate.bodyFatPct, null);
-    assert.deepEqual(res.payload?.estimate.estimatedFields, {
+    assert.deepEqual(res.payload?.estimate.estimated, {
+      gender: false,
+      ageGroup: false,
+      heightCm: false,
+      weightKg: false,
+      bodyFatPct: false,
+    });
+
+    const hintedRes: {
+      statusCode: number;
+      payload: AnalyzePayload | null;
+      setHeader(): void;
+      status(code: number): unknown;
+      json(data: unknown): unknown;
+    } = {
+      statusCode: 200,
+      payload: null,
+      setHeader() {},
+      status(code: number) {
+        this.statusCode = code;
+        return this;
+      },
+      json(data: unknown) {
+        this.payload = data as AnalyzePayload;
+        return this;
+      },
+    };
+    await analyzeHandler(
+      {
+        user: { id: 7, role: 'member' },
+        ip: '127.0.0.1',
+        headers: {},
+        body: {
+          imageDataUrl: 'data:image/png;base64,AA==',
+          hintGender: 'female',
+          hintAgeGroup: '40s',
+          hintBodyFatPct: 24.5,
+        },
+      },
+      hintedRes
+    );
+    assert.equal(hintedRes.statusCode, 200);
+    assert.equal(hintedRes.payload?.estimate.gender, 'female');
+    assert.equal(hintedRes.payload?.estimate.ageGroup, '40s');
+    assert.equal(hintedRes.payload?.estimate.bodyFatPct, 24.5);
+    assert.equal(hintedRes.payload?.estimate.heightCm, null);
+    assert.equal(hintedRes.payload?.estimate.weightKg, null);
+    assert.deepEqual(hintedRes.payload?.estimate.estimated, {
       gender: false,
       ageGroup: false,
       heightCm: false,
@@ -1346,7 +1457,7 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
         user: { id: 8, role: 'member' },
         ip: '127.0.0.1',
         headers: {},
-        body: { imageDataUrl: 'data:image/png;base64,AA==' },
+        body: { imageDataUrl: 'data:image/png;base64,AA==', hintAgeGroup: '40s' },
       },
       aiRes
     );
@@ -1354,9 +1465,9 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     assert.equal(aiRes.payload?.estimate.gender, 'female');
     assert.equal(aiRes.payload?.estimate.heightCm, 165);
     assert.equal(aiRes.payload?.estimate.weightKg, 54);
-    assert.equal(aiRes.payload?.estimate.ageGroup, null);
+    assert.equal(aiRes.payload?.estimate.ageGroup, '40s');
     assert.equal(aiRes.payload?.estimate.bodyFatPct, null);
-    assert.deepEqual(aiRes.payload?.estimate.estimatedFields, {
+    assert.deepEqual(aiRes.payload?.estimate.estimated, {
       gender: true,
       ageGroup: false,
       heightCm: true,

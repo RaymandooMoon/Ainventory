@@ -466,6 +466,9 @@ export function mountOnboardingRoutes(
       const hintAgeGroup =
         normalizeOnboardingAgeGroup(body.hintAgeGroup) ||
         normalizeOnboardingAgeGroup(userRow.age_group, userRow.age);
+      const hintBodyFatPct =
+        parseBoundedNumber(body.hintBodyFatPct ?? body.hint_body_fat_pct, 4, 55) ??
+        parseBoundedNumber(userRow.body_fat_pct, 4, 55);
 
       // Re-check live AI consent in the database right before the Gemini call so a
       // withdrawal after the initial read or quota reservation still stops the call.
@@ -535,6 +538,14 @@ export function mountOnboardingRoutes(
         : 0;
       const confidence = bodyEstimate ? confidenceScoreToLabel(rawConfidenceScore) : 'low';
 
+      const estimated = {
+        gender: Boolean(aiGender),
+        ageGroup: Boolean(aiAgeGroup),
+        heightCm: Boolean(bodyEstimate),
+        weightKg: Boolean(bodyEstimate),
+        bodyFatPct: aiBodyFatPct !== null,
+      };
+
       return res.json({
         ok: true,
         analyzedByAi,
@@ -544,10 +555,10 @@ export function mountOnboardingRoutes(
         estimate: {
           gender: lockedGender || aiGender || hintGender || null,
           genderLocked: Boolean(lockedGender),
-          ageGroup: aiAgeGroup,
+          ageGroup: aiAgeGroup ?? hintAgeGroup ?? null,
           heightCm: bodyEstimate ? bodyEstimate.heightCm : null,
           weightKg: bodyEstimate ? bodyEstimate.weightKg : null,
-          bodyFatPct: aiBodyFatPct,
+          bodyFatPct: aiBodyFatPct ?? hintBodyFatPct ?? null,
           bmi: inbody.bmi,
           inbodyType: inbody.key,
           inbodyCellId: inbody.cellId,
@@ -557,13 +568,7 @@ export function mountOnboardingRoutes(
           photoScope,
           confidence,
           confidenceScore: bodyEstimate ? bodyEstimate.confidence : (rawConfidenceScore ?? 0),
-          estimatedFields: {
-            gender: Boolean(aiGender),
-            ageGroup: Boolean(aiAgeGroup),
-            heightCm: Boolean(bodyEstimate),
-            weightKg: Boolean(bodyEstimate),
-            bodyFatPct: aiBodyFatPct !== null,
-          },
+          estimated,
           summaryKo:
             bodyEstimate && typeof aiRaw?.summaryKo === 'string' && aiRaw.summaryKo.trim()
               ? aiRaw.summaryKo.trim().slice(0, 80)

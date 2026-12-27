@@ -41,7 +41,7 @@ export interface OnboardingPhotoEstimate {
   photoScope: 'face_only' | 'upper_body' | 'full_body' | 'no_person';
   confidence: 'high' | 'medium' | 'low';
   confidenceScore?: number;
-  estimatedFields?: {
+  estimated?: {
     gender?: boolean;
     ageGroup?: boolean;
     heightCm?: boolean;
