@@ -239,9 +239,13 @@ describe('Wave 5 Production Wiring: Distributed VTON Locks, Real Web Push Dispat
       },
     };
 
+    // Sending to every member needs the switch that the schedule sets.
+    const previousSwitch = process.env.PUSH_SCHEDULE_ENABLED;
+    process.env.PUSH_SCHEDULE_ENABLED = 'true';
     const result = await reminderMod.runDailyReminderBatch({
       dryRun: false,
       kind: 'sleeper_weekly',
+      audience: 'all',
       apiBaseUrl: baseUrl,
       batchApiToken: 'wave5-batch-token-secret',
       vapidPublicKey: 'mock-vapid-pub',
@@ -249,6 +253,8 @@ describe('Wave 5 Production Wiring: Distributed VTON Locks, Real Web Push Dispat
       skipWeatherFetch: true,
       webPushImpl: mockWebPush,
     });
+    if (previousSwitch === undefined) delete process.env.PUSH_SCHEDULE_ENABLED;
+    else process.env.PUSH_SCHEDULE_ENABLED = previousSwitch;
 
     assert.equal(result.ok, true);
     assert.equal(vapidConfiguredCalls, 1);

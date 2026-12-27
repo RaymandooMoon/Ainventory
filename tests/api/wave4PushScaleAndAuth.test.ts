@@ -190,22 +190,43 @@ describe('Wave 4 Push Notifications, Apple JWKS Rotation, Distributed Scale Guar
     assert.equal(subBody.ok, true);
     assert.equal(subBody.prefs.subscriptionCount, 1);
 
-    // 5) Candidates route rejects anonymous caller
+    // 5) Candidates routes reject anonymous caller; retired route always returns 410 to authorized callers
     const unauthCand = await fetch(`${baseUrl}/api/admin/notifications/candidates?kind=daily_weather`);
     assert.equal(unauthCand.status, 401);
+    const unauthAudienceCand = await fetch(
+      `${baseUrl}/api/admin/notifications/audience-candidates?kind=daily_weather&audience=owner`
+    );
+    assert.equal(unauthAudienceCand.status, 401);
+    for (const qs of ['?kind=daily_weather', '?kind=daily_weather&audience=owner', '?kind=daily_weather&audience=all']) {
+      const legacyRes = await fetch(`${baseUrl}/api/admin/notifications/candidates${qs}`, {
+        headers: { Authorization: `Bearer ${process.env.CBT_BATCH_API_TOKEN}` },
+      });
+      assert.equal(legacyRes.status, 410);
+      const legacyBody = (await legacyRes.json()) as Record<string, unknown>;
+      assert.equal(legacyBody.code, 'USE_AUDIENCE_ROUTE');
+      assert.equal('candidates' in legacyBody, false);
+    }
 
     // 6) Candidates route succeeds with CBT_BATCH_API_TOKEN and integrates with reminder script dry-run
-    const batchResult = await reminderMod.runDailyReminderBatch({
-      dryRun: true,
-      kind: 'daily_weather',
-      apiBaseUrl: baseUrl,
-      batchApiToken: 'wave4-test-batch-token-secret',
-    });
-    assert.equal(batchResult.ok, true);
-    assert.equal(batchResult.skipped, false);
-    assert.equal(batchResult.candidates, 1);
-    assert.equal(batchResult.dispatched, 0);
-    assert.equal(batchResult.previews?.[0]?.userId, member.id);
+    const prevScheduleEnv = process.env.PUSH_SCHEDULE_ENABLED;
+    process.env.PUSH_SCHEDULE_ENABLED = 'true';
+    try {
+      const batchResult = await reminderMod.runDailyReminderBatch({
+        dryRun: true,
+        kind: 'daily_weather',
+        audience: 'all',
+        apiBaseUrl: baseUrl,
+        batchApiToken: 'wave4-test-batch-token-secret',
+      });
+      assert.equal(batchResult.ok, true);
+      assert.equal(batchResult.skipped, false);
+      assert.equal(batchResult.candidates, 1);
+      assert.equal(batchResult.dispatched, 0);
+      assert.equal(batchResult.previews?.[0]?.userId, member.id);
+    } finally {
+      if (prevScheduleEnv === undefined) delete process.env.PUSH_SCHEDULE_ENABLED;
+      else process.env.PUSH_SCHEDULE_ENABLED = prevScheduleEnv;
+    }
 
     // 7) Delete subscription cleanly
     const delRes = await fetch(`${baseUrl}/api/notifications/push/subscribe`, {
@@ -452,5 +473,553 @@ describe('Wave 4 Push Notifications, Apple JWKS Rotation, Distributed Scale Guar
         ?.sleeperGarmentName,
       'Seoul Cutoff Coat'
     );
+  });
+
+  it('scopes owner audience to the single verified recipient header and keeps the address out of summaries', async () => {
+    const db = dbMod.default;
+    const enableDaily = async (user: TestUser, endpoints: string[]) => {
+      const prefRes = await fetch(`${baseUrl}/api/notifications/prefs`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+        body: JSON.stringify({ dailyWeatherEnabled: true, sleeperWeeklyEnabled: false }),
+      });
+      assert.equal(prefRes.status, 200);
+      for (const endpoint of endpoints) {
+        const subRes = await fetch(`${baseUrl}/api/notifications/push/subscribe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+          body: JSON.stringify({
+            endpoint,
+            keys: { p256dh: 'test-owner-p256dh', auth: 'test-owner-auth' },
+            platform: 'web',
+          }),
+        });
+        assert.equal(subRes.status, 201);
+      }
+    };
+
+    const ownerEmail = 'wave4.owner.target@example.com';
+    const ownerHeaderValue = '  WAVE4.OWNER.TARGET@EXAMPLE.COM  ';
+    const unverifiedEmail = 'wave4.unverified@example.com';
+    const googleOnlyEmail = 'wave4.google.only@example.com';
+
+    const ownerUser = await registerUser(ownerEmail, 'OwnerSecretName');
+    const otherMember = await registerUser('wave4.other.member@example.com', 'OtherMemberSecretName');
+    const adminUser = await registerUser('wave4.admin.member@example.com', 'AdminSecretName');
+    const unverifiedUser = await registerUser(unverifiedEmail, 'UnverifiedSecretName');
+    const googleOnlyUser = await registerUser(googleOnlyEmail, 'GoogleOnlySecretName');
+
+    await db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(adminUser.id);
+    await db.prepare('UPDATE users SET verified_at = NULL WHERE id = ?').run(unverifiedUser.id);
+    await db.prepare('UPDATE users SET verified_at = NULL WHERE id = ?').run(googleOnlyUser.id);
+    await db
+      .prepare(
+        `INSERT INTO user_identities (user_id, provider, provider_sub, provider_email, email_verified)
+         VALUES (?, 'google', 'google-sub-wave4-owner-only', ?, 1)`
+      )
+      .run(googleOnlyUser.id, googleOnlyEmail);
+
+    const ownerEndpoints = [
+      'https://fcm.googleapis.com/fcm/send/wave4-owner-phone-a',
+      'https://fcm.googleapis.com/fcm/send/wave4-owner-phone-b',
+    ];
+    await enableDaily(ownerUser, ownerEndpoints);
+    await enableDaily(otherMember, ['https://fcm.googleapis.com/fcm/send/wave4-other-endpoint']);
+    await enableDaily(adminUser, ['https://fcm.googleapis.com/fcm/send/wave4-admin-endpoint']);
+    await enableDaily(unverifiedUser, ['https://fcm.googleapis.com/fcm/send/wave4-unverified-endpoint']);
+    await enableDaily(googleOnlyUser, ['https://fcm.googleapis.com/fcm/send/wave4-google-only-endpoint']);
+
+    for (const badQs of ['?kind=daily_weather', '?kind=daily_weather&audience=', '?kind=daily_weather&audience=invalid']) {
+      const badRes = await fetch(`${baseUrl}/api/admin/notifications/audience-candidates${badQs}`, {
+        headers: { Authorization: `Bearer ${process.env.CBT_BATCH_API_TOKEN}` },
+      });
+      assert.equal(badRes.status, 400);
+    }
+
+    for (const badHeaders of [
+      {},
+      { 'X-Push-Test-Recipient': '   ' },
+      { 'X-Push-Test-Recipient': 'not-an-email' },
+    ] as Array<Record<string, string>>) {
+      const missingHeaderRes = await fetch(
+        `${baseUrl}/api/admin/notifications/audience-candidates?kind=daily_weather&audience=owner`,
+        {
+          headers: {
+            Authorization: `Bearer ${process.env.CBT_BATCH_API_TOKEN}`,
+            ...badHeaders,
+          },
+        }
+      );
+      assert.equal(missingHeaderRes.status, 400);
+      const missingHeaderBody = (await missingHeaderRes.json()) as Record<string, unknown>;
+      assert.equal(missingHeaderBody.code, 'TEST_RECIPIENT_REQUIRED');
+      assert.equal('candidates' in missingHeaderBody, false);
+    }
+
+    const ownerRouteRes = await fetch(
+      `${baseUrl}/api/admin/notifications/audience-candidates?kind=daily_weather&audience=owner`,
+      {
+        headers: {
+          Authorization: `Bearer ${process.env.CBT_BATCH_API_TOKEN}`,
+          'X-Push-Test-Recipient': ownerHeaderValue,
+        },
+      }
+    );
+    assert.equal(ownerRouteRes.status, 200);
+    const ownerRouteBody = (await ownerRouteRes.json()) as Record<string, unknown> & {
+      audience: string;
+      recipientMatched: boolean;
+      candidates: Array<{ userId: number; endpoint: string }>;
+    };
+    assert.equal(ownerRouteBody.audience, 'owner');
+    assert.equal(ownerRouteBody.recipientMatched, true);
+    assert.equal('adminCount' in ownerRouteBody, false);
+    assert.equal(ownerRouteBody.candidates.length, 2);
+    assert.ok(ownerRouteBody.candidates.every((c) => c.userId === ownerUser.id));
+
+    const googleRouteRes = await fetch(
+      `${baseUrl}/api/admin/notifications/audience-candidates?kind=daily_weather&audience=owner`,
+      {
+        headers: {
+          Authorization: `Bearer ${process.env.CBT_BATCH_API_TOKEN}`,
+          'X-Push-Test-Recipient': googleOnlyEmail,
+        },
+      }
+    );
+    assert.equal(googleRouteRes.status, 200);
+    const googleRouteBody = (await googleRouteRes.json()) as {
+      recipientMatched: boolean;
+      candidates: Array<{ userId: number }>;
+    };
+    assert.equal(googleRouteBody.recipientMatched, true);
+    assert.deepEqual(googleRouteBody.candidates.map((c) => c.userId), [googleOnlyUser.id]);
+
+    const unverifiedRouteRes = await fetch(
+      `${baseUrl}/api/admin/notifications/audience-candidates?kind=daily_weather&audience=owner`,
+      {
+        headers: {
+          Authorization: `Bearer ${process.env.CBT_BATCH_API_TOKEN}`,
+          'X-Push-Test-Recipient': unverifiedEmail,
+        },
+      }
+    );
+    assert.equal(unverifiedRouteRes.status, 200);
+    const unverifiedRouteBody = (await unverifiedRouteRes.json()) as {
+      audience: string;
+      recipientMatched: boolean;
+      candidates: Array<{ userId: number }>;
+    };
+    assert.equal(unverifiedRouteBody.audience, 'owner');
+    assert.equal(unverifiedRouteBody.recipientMatched, false);
+    assert.deepEqual(unverifiedRouteBody.candidates, []);
+
+    const duplicateMatch = await pushMod.resolveUniqueVerifiedRecipientId(
+      {
+        prepare() {
+          return {
+            all() {
+              return [{ id: 1 }, { id: 2 }];
+            },
+          };
+        },
+      },
+      ownerEmail
+    );
+    assert.deepEqual(duplicateMatch, { matched: false, userId: null });
+
+    for (const badBroadcastHeaders of [
+      {},
+      { 'X-Push-Broadcast': 'true' },
+      { 'X-Push-Broadcast': 'ENABLED' },
+    ] as Array<Record<string, string>>) {
+      const blockedAllRes = await fetch(
+        `${baseUrl}/api/admin/notifications/audience-candidates?kind=daily_weather&audience=all`,
+        {
+          headers: {
+            Authorization: `Bearer ${process.env.CBT_BATCH_API_TOKEN}`,
+            ...badBroadcastHeaders,
+          },
+        }
+      );
+      assert.equal(blockedAllRes.status, 403);
+      const blockedAllBody = (await blockedAllRes.json()) as Record<string, unknown>;
+      assert.equal(blockedAllBody.code, 'BROADCAST_NOT_ENABLED');
+      assert.equal('candidates' in blockedAllBody, false);
+    }
+
+    const allRouteRes = await fetch(
+      `${baseUrl}/api/admin/notifications/audience-candidates?kind=daily_weather&audience=all`,
+      {
+        headers: {
+          Authorization: `Bearer ${process.env.CBT_BATCH_API_TOKEN}`,
+          'X-Push-Broadcast': 'enabled',
+        },
+      }
+    );
+    assert.equal(allRouteRes.status, 200);
+    const allRouteBody = (await allRouteRes.json()) as {
+      audience: string;
+      candidates: Array<{ userId: number }>;
+    };
+    assert.equal(allRouteBody.audience, 'all');
+    assert.equal(allRouteBody.candidates.some((c) => c.userId === otherMember.id), true);
+    assert.equal(allRouteBody.candidates.some((c) => c.userId === adminUser.id), true);
+
+    assert.deepEqual(reminderMod.parseReminderArgs([]), {
+      dryRun: false,
+      kind: 'daily_weather',
+      audience: 'owner',
+    });
+    assert.deepEqual(reminderMod.parseReminderArgs(['--audience', 'invalid', '--dry-run']), {
+      dryRun: true,
+      kind: 'daily_weather',
+      audience: 'owner',
+    });
+    assert.deepEqual(reminderMod.parseReminderArgs(['--audience', 'all']), {
+      dryRun: false,
+      kind: 'daily_weather',
+      audience: 'all',
+    });
+    assert.deepEqual(reminderMod.parseReminderArgs(['--audience', '--dry-run']), {
+      dryRun: true,
+      kind: 'daily_weather',
+      audience: 'owner',
+    });
+
+    const sentEndpoints: string[] = [];
+    let vapidCalls = 0;
+    const mockWebPush = {
+      setVapidDetails() {
+        vapidCalls += 1;
+      },
+      async sendNotification(sub: { endpoint: string }) {
+        sentEndpoints.push(sub.endpoint);
+      },
+    };
+
+    // No secret: stops before making any HTTP request.
+    let fetchCalls = 0;
+    const prevRecipientEnv = process.env.PUSH_TEST_RECIPIENT_EMAIL;
+    delete process.env.PUSH_TEST_RECIPIENT_EMAIL;
+    try {
+      for (const badSecret of ['', 'missing-at-sign']) {
+        const missingSecretBatch = await reminderMod.runDailyReminderBatch({
+          dryRun: false,
+          kind: 'daily_weather',
+          apiBaseUrl: 'https://push-test.invalid',
+          batchApiToken: 'wave4-test-batch-token-secret',
+          vapidPublicKey: 'test-vapid-public',
+          vapidPrivateKey: 'test-vapid-private',
+          testRecipientEmail: badSecret,
+          webPushImpl: mockWebPush,
+          skipWeatherFetch: true,
+          fetchImpl: async () => {
+            fetchCalls += 1;
+            throw new Error('should not fetch');
+          },
+        });
+        assert.equal(fetchCalls, 0);
+        assert.equal(sentEndpoints.length, 0);
+        assert.equal(vapidCalls, 0);
+        assert.equal(missingSecretBatch.ok, false);
+        assert.equal(missingSecretBatch.skipped, true);
+        assert.equal(missingSecretBatch.skipReason, 'test_recipient_missing');
+      }
+    } finally {
+      if (prevRecipientEnv !== undefined) {
+        process.env.PUSH_TEST_RECIPIENT_EMAIL = prevRecipientEnv;
+      }
+    }
+
+    // audience=all refuses to call the server unless PUSH_SCHEDULE_ENABLED is exactly 'true'.
+    let broadcastFetchCalls = 0;
+    const prevScheduleEnvAll = process.env.PUSH_SCHEDULE_ENABLED;
+    try {
+      for (const badFlag of [undefined, 'false', 'TRUE', '1', ' true ']) {
+        if (badFlag === undefined) delete process.env.PUSH_SCHEDULE_ENABLED;
+        else process.env.PUSH_SCHEDULE_ENABLED = badFlag;
+        const disabledBroadcast = await reminderMod.runDailyReminderBatch({
+          dryRun: false,
+          kind: 'daily_weather',
+          audience: 'all',
+          apiBaseUrl: 'https://push-test.invalid',
+          batchApiToken: 'wave4-test-batch-token-secret',
+          vapidPublicKey: 'test-vapid-public',
+          vapidPrivateKey: 'test-vapid-private',
+          webPushImpl: mockWebPush,
+          skipWeatherFetch: true,
+          fetchImpl: async () => {
+            broadcastFetchCalls += 1;
+            throw new Error('should not fetch');
+          },
+        });
+        assert.equal(broadcastFetchCalls, 0);
+        assert.equal(sentEndpoints.length, 0);
+        assert.equal(vapidCalls, 0);
+        assert.equal(disabledBroadcast.ok, false);
+        assert.equal(disabledBroadcast.skipped, true);
+        assert.equal(disabledBroadcast.skipReason, 'broadcast_disabled');
+        assert.equal(disabledBroadcast.candidates, 0);
+        assert.equal(disabledBroadcast.receivers, 0);
+        assert.equal(disabledBroadcast.dispatched, 0);
+      }
+    } finally {
+      if (prevScheduleEnvAll === undefined) delete process.env.PUSH_SCHEDULE_ENABLED;
+      else process.env.PUSH_SCHEDULE_ENABLED = prevScheduleEnvAll;
+    }
+
+    // Live owner run delivers strictly to the matched member; header only, never in URL, broadcast header, or output.
+    let capturedOwnerUrl = '';
+    let capturedOwnerHeader = '';
+    let ownerSawBroadcastHeader = false;
+    const prevScheduleEnvOwner = process.env.PUSH_SCHEDULE_ENABLED;
+    process.env.PUSH_SCHEDULE_ENABLED = 'true';
+    try {
+      const ownerBatch = await reminderMod.runDailyReminderBatch({
+        dryRun: false,
+        kind: 'daily_weather',
+        apiBaseUrl: baseUrl,
+        batchApiToken: 'wave4-test-batch-token-secret',
+        vapidPublicKey: 'test-vapid-public',
+        vapidPrivateKey: 'test-vapid-private',
+        testRecipientEmail: ownerHeaderValue,
+        webPushImpl: mockWebPush,
+        skipWeatherFetch: true,
+        fetchImpl: async (url: string, init?: RequestInit) => {
+          capturedOwnerUrl = url;
+          const headers = new Headers(init?.headers);
+          capturedOwnerHeader = headers.get('X-Push-Test-Recipient') || '';
+          ownerSawBroadcastHeader = headers.has('X-Push-Broadcast');
+          return fetch(url, init);
+        },
+      });
+      assert.equal(capturedOwnerUrl.toLowerCase().includes(ownerEmail), false);
+      assert.equal(capturedOwnerUrl.toLowerCase().includes(encodeURIComponent(ownerEmail)), false);
+      assert.equal(capturedOwnerHeader, ownerEmail);
+      assert.equal(ownerSawBroadcastHeader, false);
+      assert.deepEqual(sentEndpoints.sort(), [...ownerEndpoints].sort());
+      assert.equal(ownerBatch.ok, true);
+      assert.equal(ownerBatch.audience, 'owner');
+      assert.equal(ownerBatch.candidates, 2);
+      assert.equal(ownerBatch.receivers, 1);
+      assert.equal(ownerBatch.dispatched, 2);
+      assert.equal(JSON.stringify(ownerBatch).toLowerCase().includes(ownerEmail), false);
+      assert.equal(
+        JSON.stringify(reminderMod.toPublicSummary(ownerBatch)).toLowerCase().includes(ownerEmail),
+        false
+      );
+    } finally {
+      if (prevScheduleEnvOwner === undefined) delete process.env.PUSH_SCHEDULE_ENABLED;
+      else process.env.PUSH_SCHEDULE_ENABLED = prevScheduleEnvOwner;
+    }
+
+    // audience=all sends X-Push-Broadcast: enabled only after its env gate passes, and omits X-Push-Test-Recipient.
+    let allSawHeader = false;
+    let allBroadcastHeader = '';
+    const prevScheduleEnvEnabled = process.env.PUSH_SCHEDULE_ENABLED;
+    process.env.PUSH_SCHEDULE_ENABLED = 'true';
+    try {
+      await reminderMod.runDailyReminderBatch({
+        dryRun: true,
+        kind: 'daily_weather',
+        audience: 'all',
+        apiBaseUrl: baseUrl,
+        batchApiToken: 'wave4-test-batch-token-secret',
+        testRecipientEmail: ownerEmail,
+        skipWeatherFetch: true,
+        fetchImpl: async (url: string, init?: RequestInit) => {
+          const headers = new Headers(init?.headers);
+          allSawHeader = headers.has('X-Push-Test-Recipient');
+          allBroadcastHeader = headers.get('X-Push-Broadcast') || '';
+          return fetch(url, init);
+        },
+      });
+    } finally {
+      if (prevScheduleEnvEnabled === undefined) delete process.env.PUSH_SCHEDULE_ENABLED;
+      else process.env.PUSH_SCHEDULE_ENABLED = prevScheduleEnvEnabled;
+    }
+    assert.equal(allSawHeader, false);
+    assert.equal(allBroadcastHeader, 'enabled');
+
+    // Unverified email is refused with test_recipient_not_found and sends nothing.
+    const sentBeforeUnverified = sentEndpoints.length;
+    const vapidBeforeUnverified = vapidCalls;
+    const unverifiedBatch = await reminderMod.runDailyReminderBatch({
+      dryRun: false,
+      kind: 'daily_weather',
+      audience: 'owner',
+      apiBaseUrl: baseUrl,
+      batchApiToken: 'wave4-test-batch-token-secret',
+      vapidPublicKey: 'test-vapid-public',
+      vapidPrivateKey: 'test-vapid-private',
+      testRecipientEmail: unverifiedEmail,
+      webPushImpl: mockWebPush,
+      skipWeatherFetch: true,
+    });
+    assert.equal(sentEndpoints.length, sentBeforeUnverified);
+    assert.equal(vapidCalls, vapidBeforeUnverified);
+    assert.equal(unverifiedBatch.ok, false);
+    assert.equal(unverifiedBatch.skipped, true);
+    assert.equal(unverifiedBatch.skipReason, 'test_recipient_not_found');
+    assert.equal(unverifiedBatch.candidates, 0);
+    assert.equal(unverifiedBatch.receivers, 0);
+    assert.equal(unverifiedBatch.dispatched, 0);
+    assert.equal(JSON.stringify(unverifiedBatch).toLowerCase().includes(unverifiedEmail), false);
+    assert.equal(
+      JSON.stringify(reminderMod.toPublicSummary(unverifiedBatch)).toLowerCase().includes(unverifiedEmail),
+      false
+    );
+
+    // Simulated bug where server reports recipientMatched === true yet returns two members.
+    const sentBeforeTwo = sentEndpoints.length;
+    const vapidBeforeTwo = vapidCalls;
+    const twoMembersResult = await reminderMod.runDailyReminderBatch({
+      dryRun: false,
+      kind: 'daily_weather',
+      audience: 'owner',
+      apiBaseUrl: 'https://push-test.invalid',
+      batchApiToken: 'wave4-test-batch-token-secret',
+      vapidPublicKey: 'test-vapid-public',
+      vapidPrivateKey: 'test-vapid-private',
+      testRecipientEmail: ownerEmail,
+      webPushImpl: mockWebPush,
+      skipWeatherFetch: true,
+      fetchImpl: async (url: string) => {
+        assert.ok(url.includes('/api/admin/notifications/audience-candidates?'));
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            kind: 'daily_weather',
+            audience: 'owner',
+            recipientMatched: true,
+            candidates: [
+              { userId: 101, endpoint: 'https://push.example/101', hasWebPushKeys: true, p256dh: 'p1', auth: 'a1' },
+              { userId: 102, endpoint: 'https://push.example/102', hasWebPushKeys: true, p256dh: 'p2', auth: 'a2' },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      },
+    });
+    assert.equal(sentEndpoints.length, sentBeforeTwo);
+    assert.equal(vapidCalls, vapidBeforeTwo);
+    assert.equal(twoMembersResult.ok, false);
+    assert.equal(twoMembersResult.skipReason, 'owner_audience_has_more_than_one_member');
+    assert.equal(twoMembersResult.receivers, 2);
+
+    // Simulated old server that omits `audience` in its response (for owner, all, and mismatched audience).
+    const prevScheduleEnvOldServer = process.env.PUSH_SCHEDULE_ENABLED;
+    process.env.PUSH_SCHEDULE_ENABLED = 'true';
+    try {
+      for (const [requestedAudience, serverResponse] of [
+        ['owner', { ok: true, kind: 'daily_weather', candidates: [{ userId: 201, endpoint: 'https://push.example/201', hasWebPushKeys: true, p256dh: 'p', auth: 'a' }] }],
+        ['all', { ok: true, kind: 'daily_weather', candidates: [{ userId: 201, endpoint: 'https://push.example/201', hasWebPushKeys: true, p256dh: 'p', auth: 'a' }] }],
+        ['owner', { ok: true, kind: 'daily_weather', audience: 'all', recipientMatched: true, candidates: [{ userId: 201, endpoint: 'https://push.example/201', hasWebPushKeys: true, p256dh: 'p', auth: 'a' }] }],
+      ] as const) {
+        let calledUrl = '';
+        const sentBefore = sentEndpoints.length;
+        const vapidBefore = vapidCalls;
+        const unconfirmedResult = await reminderMod.runDailyReminderBatch({
+          dryRun: false,
+          kind: 'daily_weather',
+          audience: requestedAudience,
+          apiBaseUrl: 'https://push-test.invalid',
+          batchApiToken: 'wave4-test-batch-token-secret',
+          vapidPublicKey: 'test-vapid-public',
+          vapidPrivateKey: 'test-vapid-private',
+          testRecipientEmail: ownerEmail,
+          webPushImpl: mockWebPush,
+          skipWeatherFetch: true,
+          fetchImpl: async (url: string) => {
+            calledUrl = url;
+            return new Response(JSON.stringify(serverResponse), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          },
+        });
+        assert.ok(calledUrl.includes('/api/admin/notifications/audience-candidates?'));
+        assert.equal(sentEndpoints.length, sentBefore);
+        assert.equal(vapidCalls, vapidBefore);
+        assert.equal(unconfirmedResult.ok, false);
+        assert.equal(unconfirmedResult.skipped, true);
+        assert.equal(unconfirmedResult.skipReason, 'audience_not_confirmed');
+        assert.equal(unconfirmedResult.candidates, 0);
+        assert.equal(unconfirmedResult.receivers, 0);
+        assert.equal(unconfirmedResult.dispatched, 0);
+      }
+    } finally {
+      if (prevScheduleEnvOldServer === undefined) delete process.env.PUSH_SCHEDULE_ENABLED;
+      else process.env.PUSH_SCHEDULE_ENABLED = prevScheduleEnvOldServer;
+    }
+
+    const summary = reminderMod.toPublicSummary({
+      ...unverifiedBatch,
+      recipientMatched: true,
+      adminCount: 777777,
+      testRecipientEmail: ownerEmail,
+      email: ownerEmail,
+      userId: 987654,
+      displayName: 'PrivateMemberName',
+      sleeperGarmentName: 'SecretCashmereCoat',
+      endpoint: 'https://push.example/secret-endpoint',
+      p256dh: 'secret-p256dh',
+      auth: 'secret-auth',
+      weatherText: '서울 5°C PrivateMemberName',
+      previews: [
+        {
+          userId: 987654,
+          platform: 'web',
+          title: 'SecretCashmereCoat',
+          body: `PrivateMemberName ${ownerEmail} https://push.example/secret-endpoint`,
+        },
+      ],
+    });
+    assert.deepEqual(Object.keys(summary).sort(), [
+      'audience',
+      'candidates',
+      'dispatched',
+      'dryRun',
+      'failed',
+      'kind',
+      'ok',
+      'pruned',
+      'receivers',
+      'skipReason',
+      'skipped',
+      'vapidConfigured',
+    ]);
+    assert.equal(summary.skipReason, 'test_recipient_not_found');
+    assert.equal(reminderMod.toPublicSummary({ skipReason: 'broadcast_disabled' }).skipReason, 'broadcast_disabled');
+    assert.equal(reminderMod.toPublicSummary({ skipReason: 'test_recipient_missing' }).skipReason, 'test_recipient_missing');
+    assert.equal(reminderMod.toPublicSummary({ skipReason: 'audience_not_confirmed' }).skipReason, 'audience_not_confirmed');
+    assert.equal(
+      reminderMod.toPublicSummary({ skipReason: 'owner_audience_has_more_than_one_member' }).skipReason,
+      'owner_audience_has_more_than_one_member'
+    );
+    assert.equal(reminderMod.toPublicSummary({ skipReason: 'owner_not_unique' }).skipReason, null);
+    const serialized = JSON.stringify(summary);
+    for (const forbidden of [
+      'recipientMatched',
+      'adminCount',
+      '777777',
+      '987654',
+      ownerEmail,
+      'PrivateMemberName',
+      'SecretCashmereCoat',
+      'https://push.example/secret-endpoint',
+      'secret-p256dh',
+      'secret-auth',
+      '서울 5°C',
+      'previews',
+      'weatherText',
+    ]) {
+      assert.equal(serialized.includes(forbidden), false);
+    }
+
+    const sanitizedReason = reminderMod.toPublicSummary({
+      skipReason: `${ownerEmail} https://push.example/secret-endpoint`,
+    });
+    assert.equal(sanitizedReason.skipReason, null);
   });
 });

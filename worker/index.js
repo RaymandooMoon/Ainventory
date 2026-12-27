@@ -2173,6 +2173,9 @@ async function proxyApiRequest(request, env, fetchImpl) {
   const isOfficePlatformRoute = incomingUrl.pathname.startsWith('/api/office-platform/');
   const isHqRoute = incomingUrl.pathname.startsWith('/api/hq/');
   const isMcpOrOAuthRoute = MCP_AND_OAUTH_EXACT_PATHS.has(incomingUrl.pathname);
+  const isPushAudienceCandidatesGet =
+    request.method === 'GET' &&
+    incomingUrl.pathname === '/api/admin/notifications/audience-candidates';
   const allowedProxyHeaders = [
     'accept',
     'accept-language',
@@ -2188,6 +2191,7 @@ async function proxyApiRequest(request, env, fetchImpl) {
     'x-demo-mode',
     'x-profile-key',
     ...(isOpsOrAdminRoute ? ['x-cbt-batch-token', 'x-ops-token'] : []),
+    ...(isPushAudienceCandidatesGet ? ['x-push-test-recipient', 'x-push-broadcast'] : []),
     ...(isDevHqRoute ? ['x-chairman-token'] : []),
     ...(isOfficePlatformRoute
       ? ['x-dev-hq-worker-token', 'x-office-api-key', 'x-office-read-token', 'x-chairman-token']
