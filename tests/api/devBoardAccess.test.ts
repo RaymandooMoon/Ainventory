@@ -99,6 +99,14 @@ test('[UPM-OPS-06] only the chairman account Google verified opens the board; ot
     return { status: res.status, body: (await res.json()) as Record<string, unknown> };
   };
   try {
+    for (const user of ['someone', 'typedAddress', 'unverified', 'apple', 'chairman']) {
+      const check = await fetch(new URL('../page-opens', office.url + '/'), {
+        headers: { 'x-test-user': user, 'x-test-chairman': '1' }, // even a verified operator needs the owner account
+      });
+      assert.equal(check.status, user === 'chairman' ? 204 : 403);
+      assert.equal(check.headers.get('X-Page-Owner'), user === 'chairman' ? 'verified' : null);
+      assert.match(check.headers.get('Cache-Control')!, /no-store/);
+    }
     const refused = { ok: false, error: 'CHAIRMAN_SESSION_REQUIRED' };
     assert.deepEqual(await ask(), { status: 401, body: { ...refused, reason: 'NOT_SIGNED_IN', account: null } });
     assert.deepEqual(await ask('someone'), { status: 403, body: { ...refused, reason: 'NOT_CHAIRMAN_ACCOUNT', account: 'so***@mail.test' } });

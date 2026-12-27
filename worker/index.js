@@ -33,6 +33,7 @@ import {
   resetInvestorShieldForTests,
 } from './investorShield.js';
 import { handleCeoPage, isCeoPagePath } from './ceoPage.js';
+import { PAGE_OPENS_PATH, readOpens, recordOpen } from './pageOpens.js';
 import { ingestActivity } from './devBoardActivity.js';
 import { addDevBoardTasks, DEV_BOARD_PATH } from './devBoardTasks.js';
 
@@ -2412,7 +2413,10 @@ function handleSitePlaceRequest(request, env) {
   );
 }
 
-export function createWorkerHandler(fetchImpl = fetch) {
+// Keep off until the privacy notice is live and its advance notice period has elapsed.
+const COUNT_PAGE_OPENS = false;
+
+export function createWorkerHandler(fetchImpl = fetch, countOpens = COUNT_PAGE_OPENS) {
   return {
     /**
      * @param {Request} request
@@ -2446,6 +2450,9 @@ export function createWorkerHandler(fetchImpl = fetch) {
       }
 
       if (url.pathname.startsWith('/api/')) {
+        if (url.pathname === PAGE_OPENS_PATH) {
+          return readOpens(request, url, env, check => proxyApiRequest(check, env, fetchImpl));
+        }
         if (url.pathname === DEV_BOARD_PATH + '/activity') return ingestActivity(request, env);
         if (request.method === 'OPTIONS') {
           return buildJsonResponse({}, 204, request, env);
@@ -2677,7 +2684,9 @@ export function createWorkerHandler(fetchImpl = fetch) {
           });
         }
 
-        if (isCeoPagePath(url.pathname)) return handleCeoPage(request, url, env);
+        if (isCeoPagePath(url.pathname)) {
+          return handleCeoPage(request, url, env, countOpens ? ctx : null);
+        }
 
         // `/dev` is the executive suite; the former 16-person office lives on at `/dev-office`.
         const devHqEntry = /^\/(dev|dev-office)(?:\/|\/index\.html)?$/.exec(url.pathname);
@@ -2742,6 +2751,10 @@ export function createWorkerHandler(fetchImpl = fetch) {
             }
           }
           return buildNotFoundPlainResponse('Not Found');
+        }
+        if (countOpens && (url.pathname === '/' || url.pathname === '/index.html') &&
+            assetRes.status === 200 && assetRes.body && /^text\/html(?:;|$)/.test(contentType)) {
+          recordOpen(request, url, 'home', env, ctx);
         }
         if (
           isJsBundle ||

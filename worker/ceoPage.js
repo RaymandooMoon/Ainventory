@@ -1,3 +1,5 @@
+import { recordOpen } from './pageOpens.js';
+
 /**
  * The resume page at /ceo/.
  *
@@ -32,8 +34,8 @@ export function fillCeoPage(html, words) {
   return /\{\{[A-Z_]+\}\}/.test(page) ? null : page;
 }
 
-/** @param {Request} request @param {URL} url @param {any} env */
-export async function handleCeoPage(request, url, env) {
+/** @param {Request} request @param {URL} url @param {any} env @param {any} [countContext] */
+export async function handleCeoPage(request, url, env, countContext = null) {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
   }
@@ -64,5 +66,6 @@ export async function handleCeoPage(request, url, env) {
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   headers.set('Vary', 'User-Agent');
+  if (countContext) recordOpen(request, url, 'intro', env, countContext);
   return new Response(request.method === 'HEAD' ? null : page, { status: 200, headers });
 }
