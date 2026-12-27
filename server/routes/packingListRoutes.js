@@ -105,6 +105,85 @@ function parseIsoDateField(raw) {
 }
 
 /**
+ * Garment id named by a stored row's key (`g-123`, `garment_123`), or null.
+ *
+ * @param {unknown} rawKey
+ */
+export function extractPackingKeyGarmentId(rawKey) {
+  if (typeof rawKey !== 'string') return null;
+  const match = rawKey.trim().match(/^(?:g|garment)[-_:](\d+)$/i);
+  const id = match ? Number(match[1]) : 0;
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+/** Whether the closets given may open this stored `/uploads/` address (cached per path). */
+export function canReadPackingUpload(rawUrl, readableUploadClosets, uploadCache, conn = db) {
+  const uploadPath = rawUrl.trim().split(/[?#]/)[0];
+  if (!uploadCache.has(uploadPath)) {
+    uploadCache.set(
+      uploadPath,
+      readableUploadClosets.length > 0
+        ? findReadableUploadRow(conn, readableUploadClosets, uploadPath).then(Boolean)
+        : Promise.resolve(false)
+    );
+  }
+  return uploadCache.get(uploadPath);
+}
+
+/**
+ * Splits stored packing list items into visible and hidden rows using the same
+ * readability rule as GET /packing-lists (no hidden item details leave the server).
+ *
+ * @param {any[]} rawList
+ * @param {Pick<Set<number> | Map<number, any>, 'has'>} readableGarmentMap
+ * @param {string[]} readableUploadClosets
+ * @param {Map<string, Promise<boolean>>} uploadCache
+ * @param {any} [conn]
+ */
+export async function classifyStoredPackingItems(
+  rawList,
+  readableGarmentMap,
+  readableUploadClosets,
+  uploadCache,
+  conn = db
+) {
+  if (!Array.isArray(rawList)) return { visibleRaw: [], hiddenRaw: [] };
+  const visibleRaw = [];
+  const hiddenRaw = [];
+  for (const it of rawList) {
+    if (!it || typeof it !== 'object' || Array.isArray(it)) continue;
+    const hasGarmentRef =
+      it.garment_id !== undefined &&
+      it.garment_id !== null &&
+      String(it.garment_id).trim() !== '';
+    if (hasGarmentRef) {
+      const gid = Number(it.garment_id);
+      if (!Number.isSafeInteger(gid) || gid <= 0 || !readableGarmentMap.has(gid)) {
+        hiddenRaw.push(it);
+        continue;
+      }
+    }
+    const keyGid = extractPackingKeyGarmentId(it.key);
+    if (keyGid !== null && !readableGarmentMap.has(keyGid)) {
+      hiddenRaw.push(it);
+      continue;
+    }
+    if (hasGarmentRef) {
+      visibleRaw.push(it);
+      continue;
+    }
+    if (typeof it.image_url === 'string' && /^\/uploads\//i.test(it.image_url.trim())) {
+      if (!(await canReadPackingUpload(it.image_url, readableUploadClosets, uploadCache, conn))) {
+        hiddenRaw.push(it);
+        continue;
+      }
+    }
+    visibleRaw.push(it);
+  }
+  return { visibleRaw, hiddenRaw };
+}
+
+/**
  * @param {import('express').Router} router
  * @param {Record<string, any>} deps
  */
@@ -540,50 +619,6 @@ export function registerPackingListRoutes(router, deps) {
       readableGarmentRows.map((g) => [Number(g.id), parseGarmentRow(g)])
     );
     return { readableGarmentMap, readableUploadClosets };
-  }
-
-  async function classifyStoredPackingItems(
-    rawList,
-    readableGarmentMap,
-    readableUploadClosets,
-    uploadCache,
-    conn = db
-  ) {
-    if (!Array.isArray(rawList)) return { visibleRaw: [], hiddenRaw: [] };
-    const visibleRaw = [];
-    const hiddenRaw = [];
-    for (const it of rawList) {
-      if (!it || typeof it !== 'object' || Array.isArray(it)) continue;
-      const hasGarmentRef =
-        it.garment_id !== undefined &&
-        it.garment_id !== null &&
-        String(it.garment_id).trim() !== '';
-      if (hasGarmentRef) {
-        const gid = Number(it.garment_id);
-        if (!Number.isSafeInteger(gid) || gid <= 0 || !readableGarmentMap.has(gid)) {
-          hiddenRaw.push(it);
-          continue;
-        }
-        visibleRaw.push(it);
-        continue;
-      }
-      if (typeof it.image_url === 'string' && /^\/uploads\//i.test(it.image_url.trim())) {
-        const uploadPath = it.image_url.trim().split(/[?#]/)[0];
-        if (!uploadCache.has(uploadPath)) {
-          const check =
-            readableUploadClosets.length > 0
-              ? findReadableUploadRow(conn, readableUploadClosets, uploadPath).then(Boolean)
-              : Promise.resolve(false);
-          uploadCache.set(uploadPath, check);
-        }
-        if (!(await uploadCache.get(uploadPath))) {
-          hiddenRaw.push(it);
-          continue;
-        }
-      }
-      visibleRaw.push(it);
-    }
-    return { visibleRaw, hiddenRaw };
   }
 
   async function filterReadablePackingItems(
