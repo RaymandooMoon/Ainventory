@@ -4,7 +4,10 @@ import crypto from 'node:crypto';
 import { describe, it } from 'node:test';
 import { getAuthenticityAction } from '../../src/components/authenticity/authenticityAction.ts';
 
-import { isOrderAllowedInBillingMode } from '../../server/authenticity/authenticityService.js';
+import {
+  isOrderAllowedInBillingMode,
+  isSandboxOrderAllowed,
+} from '../../server/authenticity/authenticityService.js';
 import {
   computeAuthenticityPricing,
   getAuthenticityPartnerAdapter,
@@ -283,6 +286,9 @@ describe('[UPM-AUTHGUARD-01] Member payment and hand-in states', () => {
         assert.notEqual(message, confirmed);
         assert.doesNotMatch(message, /자동 환불|auto.refund|refunded/i);
       }
+      const unusablePaid = paymentMessage('paid', lang, false, true);
+      assert.match(unusablePaid, /환불|refund/i);
+      assert.doesNotMatch(unusablePaid, /자동 환불|auto.refund|refunded/i);
       assert.match(paymentMessage('confirming', lang), /다시 결제하지|do not pay again/i);
       assert.match(checkWaitMessage('submitted', false, lang), /접수.*확인|whether.*received/i);
       assert.match(checkWaitMessage('in_review', true, lang), /담당자|person/i);
@@ -306,23 +312,36 @@ describe('[UPM-AUTHGUARD-01] Member payment and hand-in states', () => {
     assert.equal(checkouts, 0);
     await assert.rejects(resolveCheckPayment(async () => { throw new Error('offline'); }, open));
     assert.equal(checkouts, 0);
+    const blockedUnusable = await resolveCheckPayment(
+      async () => ({
+        order: { status: 'paid', orderId: 'old-real', partnerId: 'legitgrails', turnaroundTier: 'standard' as const, amountKrw: 19000, unusable: true },
+        submissions: [],
+      }),
+      open
+    );
+    assert.equal(blockedUnusable.blocked, true);
+    assert.equal(checkouts, 0);
   });
 
-  it('accepts sandbox orders only outside live mode and live portone orders only for the configured store', () => {
+  it('accepts sandbox orders only outside live mode when sandbox is allowed and live portone orders only for the configured store', () => {
     const sandboxCfg = { mode: 'sandbox', portoneConfigured: false, portoneStoreId: null };
-    assert.equal(isOrderAllowedInBillingMode({ provider: 'sandbox', store_id: null }, sandboxCfg), true);
-    assert.equal(isOrderAllowedInBillingMode({ provider: 'portone', store_id: 'store-a' }, sandboxCfg), false);
-    assert.equal(isOrderAllowedInBillingMode({ provider: 'toss_portone', store_id: null }, sandboxCfg), false);
+    assert.equal(isSandboxOrderAllowed(sandboxCfg, true), true);
+    assert.equal(isSandboxOrderAllowed(sandboxCfg, false), false);
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'sandbox', store_id: null }, sandboxCfg, true), true);
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'sandbox', store_id: null }, sandboxCfg, false), false);
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'portone', store_id: 'store-a' }, sandboxCfg, true), false);
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'toss_portone', store_id: null }, sandboxCfg, true), false);
 
     const livePortoneCfg = { mode: 'live', portoneConfigured: true, portoneStoreId: 'store-a' };
-    assert.equal(isOrderAllowedInBillingMode({ provider: 'portone', store_id: 'store-a' }, livePortoneCfg), true);
-    assert.equal(isOrderAllowedInBillingMode({ provider: 'portone', store_id: 'store-b' }, livePortoneCfg), false);
-    assert.equal(isOrderAllowedInBillingMode({ provider: 'portone', store_id: null }, livePortoneCfg), false);
-    assert.equal(isOrderAllowedInBillingMode({ provider: 'sandbox', store_id: null }, livePortoneCfg), false);
-    assert.equal(isOrderAllowedInBillingMode({ provider: 'toss_portone', store_id: 'store-a' }, livePortoneCfg), false);
+    assert.equal(isSandboxOrderAllowed(livePortoneCfg, true), false);
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'portone', store_id: 'store-a' }, livePortoneCfg, true), true);
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'portone', store_id: 'store-b' }, livePortoneCfg, true), false);
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'portone', store_id: null }, livePortoneCfg, true), false);
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'sandbox', store_id: null }, livePortoneCfg, true), false);
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'toss_portone', store_id: 'store-a' }, livePortoneCfg, true), false);
 
     const liveNoPortoneCfg = { mode: 'live', portoneConfigured: false, portoneStoreId: null };
-    assert.equal(isOrderAllowedInBillingMode({ provider: 'sandbox', store_id: null }, liveNoPortoneCfg), false);
-    assert.equal(isOrderAllowedInBillingMode({ provider: 'portone', store_id: '' }, liveNoPortoneCfg), false);
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'sandbox', store_id: null }, liveNoPortoneCfg, true), false);
+    assert.equal(isOrderAllowedInBillingMode({ provider: 'portone', store_id: '' }, liveNoPortoneCfg, true), false);
   });
 });

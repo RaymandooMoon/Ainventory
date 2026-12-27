@@ -103,7 +103,7 @@ export default function AuthenticityGuardModal({
     setOrder(state.order);
     setActiveCheck(state.submissions.find(s =>
       ['submitted', 'in_review', 'additional_photos_needed'].includes(s.status)) || null);
-    if (state.order?.status === 'paid') {
+    if (state.order?.status === 'paid' && !state.order.unusable) {
       setSelectedPartnerId(state.order.partnerId);
       setTurnaroundTier(state.order.turnaroundTier);
     }
@@ -165,6 +165,7 @@ export default function AuthenticityGuardModal({
   const capturedCount = requiredAngles.filter((a) => Boolean(capturedByAngle[a.key])).length;
   const allAnglesCaptured = requiredAngles.length > 0 && capturedCount === requiredAngles.length;
   const paid = order?.status === 'paid';
+  const unusablePaid = paid && Boolean(order?.unusable);
   const confirming = order?.status === 'confirming' || order?.status === 'pending';
   const canApplyProCredit =
     !paid &&
@@ -222,7 +223,7 @@ export default function AuthenticityGuardModal({
   };
 
   const handleSubmit = async () => {
-    if (!allAnglesCaptured || !selectedPartner || submitting || confirming || activeCheck) return;
+    if (!allAnglesCaptured || !selectedPartner || submitting || confirming || activeCheck || unusablePaid) return;
     setSubmitting(true);
     setErrorMsg(null);
     const capturedAngles = requiredAngles.map((a) => capturedByAngle[a.key]);
@@ -341,14 +342,16 @@ export default function AuthenticityGuardModal({
 
             {!loading && order && (
               <div className="ag-cert-card" role="status">
-                <p className="ag-desc">{paymentMessage(order.status, lang)}</p>
+                <p className="ag-desc">{paymentMessage(order.status, lang, false, order.unusable)}</p>
                 <span className="ag-cert-mono">{order.orderId} · {formatCheckPrice(order.amountKrw)}</span>
                 {paid && (
                   <>
-                    <span>
-                      {(lang === 'en' ? selectedPartner?.nameEn : selectedPartner?.nameKo) || '–'} · {' '}
-                      {order.turnaroundTier === 'express' ? tx(lang, '긴급', 'Express') : tx(lang, '일반', 'Standard')}
-                    </span>
+                    {!unusablePaid && (
+                      <span>
+                        {(lang === 'en' ? selectedPartner?.nameEn : selectedPartner?.nameKo) || '–'} · {' '}
+                        {order.turnaroundTier === 'express' ? tx(lang, '긴급', 'Express') : tx(lang, '일반', 'Standard')}
+                      </span>
+                    )}
                     <button type="button" className="ag-ghost-btn" disabled={submitting} onClick={handleRefund}>
                       {tx(lang, '환불 요청', 'Request a refund')}
                     </button>
@@ -369,7 +372,7 @@ export default function AuthenticityGuardModal({
               <button type="button" className="ag-ghost-btn" disabled={submitting} onClick={loadCatalog}>
                 {tx(lang, '상태 새로고침', 'Refresh status')}
               </button>
-            ) : !activeCheck && (
+            ) : !activeCheck && !unusablePaid && (
               <>
                 {!paid && <div>
                   <div className="ag-section-label">{tx(lang, '감정기관 선택', 'Select Authentication Partner')}</div>
@@ -531,7 +534,7 @@ export default function AuthenticityGuardModal({
             )}
           </div>
 
-          {catalog && !loading && !confirming && !activeCheck && <footer className="ag-footer">
+          {catalog && !loading && !confirming && !activeCheck && !unusablePaid && <footer className="ag-footer">
             <button
               type="button"
               className="ag-submit-btn tabular-nums"

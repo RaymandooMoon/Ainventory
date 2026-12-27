@@ -408,7 +408,8 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
     await retainPaymentOrdersOnAccountErasure(
       (sql, ...params) => deleteOptionalUserTableRow(db, sql, ...params),
       userId,
-      new Date().toISOString()
+      new Date().toISOString(),
+      { isPostgres }
     );
     for (const table of PIPA_OPTIONAL_USER_TABLES) {
       await deleteOptionalUserTableRow(db, `DELETE FROM ${table} WHERE user_id = ?`, userId);

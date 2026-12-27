@@ -875,14 +875,36 @@ function validateCheckPhotos({ garment, capturedAngles, uid, gid, env, nowMs }) 
 
 const OPEN_PAYMENT = "submission_id IS NULL AND status IN ('pending', 'confirming', 'paid')";
 
+function isRealPaymentProvider(provider) {
+  const clean = String(provider || '').trim().toLowerCase();
+  return clean === 'portone' || clean === 'toss_portone';
+}
+
+/**
+ * Whether test/sandbox checkouts and orders are allowed under the current runtime settings.
+ * @param {{ mode?: unknown }} [billingConfig]
+ * @param {boolean} [sandboxAllowed]
+ */
+export function isSandboxOrderAllowed(
+  billingConfig = getBillingProviderConfig(),
+  sandboxAllowed = isBillingSandboxAllowed()
+) {
+  return billingConfig?.mode !== 'live' && Boolean(sandboxAllowed);
+}
+
 /**
  * Checks whether a payment order matches the currently configured billing mode.
- * Sandbox orders are valid only outside live mode; live orders must match the
- * configured live provider (`'portone'`) and `store_id`.
+ * Sandbox orders are valid only when sandbox payments are allowed outside live mode;
+ * live orders must match the configured live provider (`'portone'`) and `store_id`.
  * @param {{ provider?: unknown; store_id?: unknown } | null | undefined} orderRow
  * @param {{ mode?: unknown; portoneConfigured?: unknown; portoneStoreId?: unknown }} [billingConfig]
+ * @param {boolean} [sandboxAllowed]
  */
-export function isOrderAllowedInBillingMode(orderRow, billingConfig = getBillingProviderConfig()) {
+export function isOrderAllowedInBillingMode(
+  orderRow,
+  billingConfig = getBillingProviderConfig(),
+  sandboxAllowed = isBillingSandboxAllowed()
+) {
   const provider = String(orderRow?.provider || '').trim().toLowerCase();
   if (billingConfig?.mode === 'live') {
     const configuredStoreId = String(billingConfig?.portoneStoreId || '').trim();
@@ -894,7 +916,7 @@ export function isOrderAllowedInBillingMode(orderRow, billingConfig = getBilling
       orderStoreId === configuredStoreId
     );
   }
-  return provider === 'sandbox';
+  return provider === 'sandbox' && isSandboxOrderAllowed(billingConfig, sandboxAllowed);
 }
 
 function paymentModeMismatch() {
@@ -922,21 +944,27 @@ export async function getMemberCheckOrder(db, { userId, garmentId }) {
     ORDER BY CASE WHEN status IN ('pending', 'confirming') THEN 0 WHEN status = 'paid' THEN 1 ELSE 2 END,
       created_at DESC, order_id`).all(userId, garmentId);
   const billingConfig = getBillingProviderConfig();
+  const sandboxAllowed = isSandboxOrderAllowed(billingConfig);
   const row = (rows || []).find((r) => {
-    if (r.status === 'paid') return isOrderAllowedInBillingMode(r, billingConfig);
+    if (r.status === 'paid') {
+      return isOrderAllowedInBillingMode(r, billingConfig) || isRealPaymentProvider(r.provider);
+    }
     if (
       (r.status === 'pending' || r.status === 'confirming') &&
-      billingConfig.mode === 'live' &&
-      String(r.provider || '').trim().toLowerCase() === 'sandbox'
+      !isRealPaymentProvider(r.provider) &&
+      !sandboxAllowed
     ) {
       return false;
     }
     return true;
   });
-  return row ? {
+  if (!row) return null;
+  const unusable = row.status === 'paid' && !isOrderAllowedInBillingMode(row, billingConfig);
+  return {
     orderId: row.order_id, partnerId: row.partner_id, turnaroundTier: row.turnaround_tier,
     amountKrw: parsePositiveInt(row.amount_krw), status: row.status,
-  } : null;
+    ...(unusable ? { unusable: true } : {}),
+  };
 }
 
 export async function requestAuthenticityRefund(db, { userId, orderId }) {
@@ -1072,7 +1100,7 @@ export async function createAuthenticityCheckoutOrder(
   const billingConfig = getBillingProviderConfig();
   const checkoutAvailable = billingConfig.mode === 'live'
     ? billingConfig.portoneConfigured && adapter.meta.mode === 'live'
-    : isBillingSandboxAllowed();
+    : isSandboxOrderAllowed(billingConfig);
   if (!checkoutAvailable) {
     return { ok: false, status: 503, code: 'CHECKOUT_UNAVAILABLE',
       error: '지금은 결제할 수 없어요.', errorEn: 'Checkout is unavailable.' };
@@ -1089,9 +1117,9 @@ export async function createAuthenticityCheckoutOrder(
       const active = await conn.prepare(`SELECT id FROM authenticity_submissions WHERE garment_id = ?
         AND status IN ('submitted', 'in_review', 'additional_photos_needed') LIMIT 1`).get(gid);
       if (active) return { ok: false, status: 409, code: 'SUBMISSION_IN_PROGRESS' };
-      const openPaymentSql = billingConfig.mode === 'live'
-        ? `${OPEN_PAYMENT} AND provider <> 'sandbox'`
-        : OPEN_PAYMENT;
+      const openPaymentSql = isSandboxOrderAllowed(billingConfig)
+        ? OPEN_PAYMENT
+        : `${OPEN_PAYMENT} AND provider <> 'sandbox'`;
       const open = await conn.prepare(`SELECT order_id FROM authenticity_payment_orders
         WHERE garment_id = ? AND ${openPaymentSql} LIMIT 1`).get(gid);
       if (open) return paymentConflict();
@@ -1272,8 +1300,8 @@ export async function createAuthenticitySubmission(
     }
     if (earlyOrderRow && String(earlyOrderRow.status) === 'confirming') {
       if (
-        getBillingProviderConfig().mode === 'live' &&
-        String(earlyOrderRow.provider || '').trim().toLowerCase() === 'sandbox'
+        String(earlyOrderRow.provider || '').trim().toLowerCase() === 'sandbox' &&
+        !isSandboxOrderAllowed(getBillingProviderConfig())
       ) {
         return paymentModeMismatch();
       }
@@ -1663,9 +1691,9 @@ export async function createAuthenticitySubmission(
         });
       }
 
-      const openPaymentSql = getBillingProviderConfig().mode === 'live'
-        ? `${OPEN_PAYMENT} AND provider <> 'sandbox'`
-        : OPEN_PAYMENT;
+      const openPaymentSql = isSandboxOrderAllowed(getBillingProviderConfig())
+        ? OPEN_PAYMENT
+        : `${OPEN_PAYMENT} AND provider <> 'sandbox'`;
       const otherPayment = await conn.prepare(`SELECT order_id FROM authenticity_payment_orders
         WHERE garment_id = ? AND ${openPaymentSql} AND order_id <> ? LIMIT 1`)
         .get(gid, verifiedPayment?.orderId || '');
@@ -1797,11 +1825,12 @@ export async function createAuthenticitySubmission(
 
       if (verifiedPayment) {
         const attachBillingConfig = getBillingProviderConfig();
+        const attachSandboxAllowed = isSandboxOrderAllowed(attachBillingConfig);
         const attachExpectedStoreId =
           attachBillingConfig.mode === 'live' && attachBillingConfig.portoneConfigured
             ? String(attachBillingConfig.portoneStoreId || '').trim()
             : null;
-        if (attachBillingConfig.mode === 'live' && !attachExpectedStoreId) {
+        if (attachBillingConfig.mode === 'live' ? !attachExpectedStoreId : !attachSandboxAllowed) {
           throw new RollbackOutcomeError(paymentModeMismatch());
         }
         const attachRes =
@@ -2152,9 +2181,14 @@ export async function createAuthenticitySubmission(
 /** @returns {Promise<Array<{ number: string, status: string, since: string | null, over48Hours: boolean, verdict?: string }>>} */
 export async function listAuthenticityReview(db, nowMs = Date.now()) {
   await ensureLazy(db);
+  const billingConfig = getBillingProviderConfig();
+  const configuredLiveStoreId =
+    billingConfig.mode === 'live' && billingConfig.portoneConfigured
+      ? String(billingConfig.portoneStoreId || '').trim()
+      : '';
   const orphanedPaidSql = `(
     o.status = 'paid' AND o.submission_id IS NULL
-    AND NOT (o.account_erased_at IS NOT NULL AND o.user_id = ${ERASED_ACCOUNT_USER_ID})
+    AND NOT (o.account_erased_at IS NOT NULL AND o.user_id = ${ERASED_ACCOUNT_USER_ID} AND o.check_finished_at IS NOT NULL)
     AND (
       g.id IS NULL
       OR u.id IS NULL
@@ -2177,6 +2211,24 @@ export async function listAuthenticityReview(db, nowMs = Date.now()) {
       )
     )
   )`;
+  const mismatchedRealPaidSql =
+    billingConfig.mode === 'live' && configuredLiveStoreId
+      ? `(
+          o.status = 'paid' AND o.submission_id IS NULL
+          AND NOT (o.account_erased_at IS NOT NULL AND o.user_id = ${ERASED_ACCOUNT_USER_ID})
+          AND LOWER(COALESCE(o.provider, '')) IN ('portone', 'toss_portone')
+          AND NOT (LOWER(COALESCE(o.provider, '')) = 'portone' AND COALESCE(o.store_id, '') = ?)
+        )`
+      : `(
+          o.status = 'paid' AND o.submission_id IS NULL
+          AND NOT (o.account_erased_at IS NOT NULL AND o.user_id = ${ERASED_ACCOUNT_USER_ID})
+          AND LOWER(COALESCE(o.provider, '')) IN ('portone', 'toss_portone')
+        )`;
+  const reviewCutoffIso = new Date(nowMs - REVIEW_WAIT_MS).toISOString();
+  const reviewParams =
+    billingConfig.mode === 'live' && configuredLiveStoreId
+      ? [configuredLiveStoreId, reviewCutoffIso, configuredLiveStoreId]
+      : [reviewCutoffIso];
   const rows = await db.prepare(`
     SELECT o.order_id AS number, o.status, e.processed_at AS since, NULL AS verdict
     FROM authenticity_payment_orders o
@@ -2190,7 +2242,7 @@ export async function listAuthenticityReview(db, nowMs = Date.now()) {
     FROM authenticity_webhook_events WHERE late_submission_uid IS NOT NULL
     UNION ALL
     SELECT o.order_id, 'payment_review',
-      CASE WHEN ${orphanedPaidSql} THEN o.paid_at ELSE o.created_at END,
+      CASE WHEN ${orphanedPaidSql} OR ${mismatchedRealPaidSql} THEN o.paid_at ELSE o.created_at END,
       NULL
     FROM authenticity_payment_orders o
     LEFT JOIN garments g ON g.id = o.garment_id
@@ -2201,7 +2253,8 @@ export async function listAuthenticityReview(db, nowMs = Date.now()) {
         SELECT garment_id FROM authenticity_payment_orders WHERE ${OPEN_PAYMENT}
         GROUP BY garment_id HAVING COUNT(*) > 1
       ))
-      OR ${orphanedPaidSql}`).all(new Date(nowMs - REVIEW_WAIT_MS).toISOString());
+      OR ${orphanedPaidSql}
+      OR ${mismatchedRealPaidSql}`).all(...reviewParams);
   return rows.flatMap((row) => {
     const ms = parseOrderCreatedMs(row.since);
     if (row.status === 'needs_person' && !(nowMs - ms >= REVIEW_WAIT_MS)) return [];

@@ -40,12 +40,24 @@ export function formatCheckPrice(amount?: number | null) {
   return amount != null && Number.isFinite(amount) ? `₩${amount.toLocaleString()}` : '–';
 }
 
-export function paymentMessage(status: string | null | undefined, lang: string, attached = false) {
+export function paymentMessage(
+  status: string | null | undefined,
+  lang: string,
+  attached = false,
+  unusable = false
+) {
   switch (status) {
     case 'pending':
     case 'confirming':
       return tx(lang, '결제 확인 중입니다. 다시 결제하지 마세요.', 'Checking payment. Do not pay again.');
     case 'paid':
+      if (unusable) {
+        return tx(
+          lang,
+          '이 결제는 지금 설정과 달라 감정에 사용할 수 없어요. 환불을 요청해 주세요.',
+          'This payment can no longer be used for a check. Please request a refund.'
+        );
+      }
       return attached ? tx(lang, '결제 완료', 'Paid') :
         tx(lang, '결제 완료. 다시 결제할 필요가 없습니다.', 'Paid. No further payment needed.');
     case 'refund_pending':
@@ -82,6 +94,7 @@ export async function resolveCheckPayment(
   if (submissions.some(s => ['submitted', 'in_review', 'additional_photos_needed'].includes(s.status)) ||
       order?.status === 'confirming' || order?.status === 'pending') return { blocked: true };
   if (order?.status === 'paid') {
+    if (order.unusable) return { blocked: true };
     return { orderId: order.orderId, partnerId: order.partnerId, turnaroundTier: order.turnaroundTier };
   }
   return open();

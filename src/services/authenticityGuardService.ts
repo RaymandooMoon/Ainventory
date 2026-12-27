@@ -87,6 +87,7 @@ export interface MemberCheckOrder {
   turnaroundTier: 'standard' | 'express';
   amountKrw: number | null;
   status: string;
+  unusable?: boolean;
 }
 
 export interface AuthenticitySubmissionRecord {

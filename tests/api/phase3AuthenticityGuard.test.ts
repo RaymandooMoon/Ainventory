@@ -3800,10 +3800,12 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
     const gUnattached = await seedGarment(user, { category: 'bag' });
     const gInReview = await seedGarment(user, { category: 'bag' });
     const gMorePhotos = await seedGarment(user, { category: 'bag' });
+    const gDangling = await seedGarment(user, { category: 'bag' });
     const gFinal = await seedGarment(user, { category: 'bag' });
     const unattachedId = await insertOrder(gUnattached, null);
     const inReviewId = await insertOrder(gInReview, await insertSub(gInReview, 'in_review'));
     const morePhotosId = await insertOrder(gMorePhotos, await insertSub(gMorePhotos, 'additional_photos_needed'));
+    const danglingId = await insertOrder(gDangling, 999999);
     const finalId = await insertOrder(gFinal, await insertSub(gFinal, 'authentic'));
 
     const delRes = await fetch(`${baseUrl}/api/auth/account`, {
@@ -3813,12 +3815,13 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
     });
     assert.equal(delRes.status, 200);
 
-    for (const orderId of [unattachedId, inReviewId, morePhotosId]) {
+    for (const orderId of [unattachedId, inReviewId, morePhotosId, danglingId]) {
       const row = await db.prepare('SELECT * FROM authenticity_payment_orders WHERE order_id = ?').get(orderId);
       assert.equal(row.status, 'refund_pending');
       assert.equal(Number(row.user_id), 0);
       assert.equal(Number(row.garment_id), 0);
       assert.equal(row.submission_id, null);
+      assert.equal(row.check_finished_at, null);
       assert.ok(row.account_erased_at);
       const ev = await db.prepare('SELECT * FROM payment_events WHERE event_id = ?').get(`auth_refund_pending:${orderId}`);
       assert.ok(ev);
@@ -3833,16 +3836,151 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
     assert.equal(Number(finalRow.user_id), 0);
     assert.equal(Number(finalRow.garment_id), 0);
     assert.equal(finalRow.submission_id, null);
+    assert.ok(finalRow.check_finished_at);
     assert.equal(
       await db.prepare('SELECT event_id FROM payment_events WHERE event_id = ?').get(`auth_refund_pending:${finalId}`),
       undefined
     );
 
     const review = await service.listAuthenticityReview(db);
-    for (const orderId of [unattachedId, inReviewId, morePhotosId]) {
+    for (const orderId of [unattachedId, inReviewId, morePhotosId, danglingId]) {
       assert.ok(review.some((r) => r.number === orderId && r.status === 'refund_pending' && r.since));
     }
     assert.ok(!review.some((r) => r.number === finalId));
+  });
+
+  it('[UPM-AUTHGUARD-01] locks orders on Postgres erasure, handles both confirming/erasure orderings, and surfaces erased paid orders missing check_finished_at', async () => {
+    const [{ createPostgresAdapterFromPool }, retentionMod, service] = await Promise.all([
+      import('../../server/dbAdapter.js'),
+      import('../../server/authenticity/paymentOrderRetention.js'),
+      import('../../server/authenticity/authenticityService.js'),
+    ]);
+
+    const pgQueries: string[] = [];
+    const { db: fakePgDb } = createPostgresAdapterFromPool({
+      async query(sql: string) {
+        pgQueries.push(sql);
+        return { rows: [], rowCount: 0 };
+      },
+    });
+    const nowIso = new Date().toISOString();
+    await retentionMod.retainPaymentOrdersOnAccountErasure(
+      (sql: string, ...params: unknown[]) => fakePgDb.prepare(sql).run(...params),
+      42,
+      nowIso,
+      { isPostgres: true }
+    );
+    assert.match(
+      pgQueries[0],
+      /SELECT\s+order_id\s+FROM\s+authenticity_payment_orders\s+WHERE\s+user_id\s*=\s*\$1\s+ORDER\s+BY\s+order_id\s+FOR\s+UPDATE/i
+    );
+    assert.ok(pgQueries.some((q) => /check_finished_at/i.test(q) && /THEN\s+'refund_pending'/i.test(q)));
+
+    const user = await registerUser('race-erasure@example.com', 'Race Erasure', true);
+    const oldCreated = new Date(Date.now() - 20 * 60_000).toISOString();
+    const insertConfirming = async (garmentId: number) => {
+      const id = `authpay_race_${crypto.randomBytes(6).toString('hex')}`;
+      await db.prepare(`INSERT INTO authenticity_payment_orders
+        (order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, discount_krw, provider, status, payment_key, confirm_claim_token, expires_at, created_at)
+        VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 0, 'toss_portone', 'confirming', ?, ?, ?, ?)`)
+        .run(id, user.id, garmentId, `pk_${id}`, `tok_${id}`, nowIso, oldCreated);
+      return id;
+    };
+
+    // Order A: erasure commits before confirming settles -> confirmation sees erased row and ends refund_pending.
+    const gA = await seedGarment(user, { category: 'bag' });
+    const ordA = await insertConfirming(gA);
+    await retentionMod.retainPaymentOrdersOnAccountErasure(
+      (sql: string, ...params: unknown[]) => db.prepare(sql).run(...params),
+      user.id,
+      nowIso
+    );
+    let settledA = false;
+    for (let pass = 0; pass < 5 && !settledA; pass += 1) {
+      await service.sweepStaleConfirmingPaymentOrders(db, {
+        nowMs: Date.now() + pass,
+        lookupPaymentImpl: async ({ orderId, amountKrw }) => {
+          if (orderId !== ordA) return { ok: false, uncertain: true };
+          settledA = true;
+          return { ok: true, state: 'paid', providerPaymentId: `pg_${orderId}`, amountKrw };
+        },
+      });
+    }
+    assert.equal(settledA, true);
+    const rowA = await db.prepare('SELECT status, user_id, account_erased_at, check_finished_at FROM authenticity_payment_orders WHERE order_id = ?').get(ordA);
+    assert.equal(rowA.status, 'refund_pending');
+    assert.equal(Number(rowA.user_id), 0);
+    assert.ok(rowA.account_erased_at);
+    assert.equal(rowA.check_finished_at, null);
+    assert.equal((await db.prepare('SELECT user_id FROM payment_events WHERE event_id = ?').get(`auth_order:${ordA}`)).user_id, null);
+    assert.equal((await db.prepare('SELECT user_id FROM payment_events WHERE event_id = ?').get(`auth_refund_pending:${ordA}`)).user_id, null);
+
+    // Order B: confirming commits paid before erasure runs -> erasure flags refund_pending and clears owner.
+    const userB = await registerUser('race-erasure-b@example.com', 'Race Erasure B', true);
+    const gB = await seedGarment(userB, { category: 'bag' });
+    const ordB = `authpay_raceb_${crypto.randomBytes(6).toString('hex')}`;
+    await db.prepare(`INSERT INTO authenticity_payment_orders
+      (order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, discount_krw, provider, status, payment_key, confirm_claim_token, expires_at, created_at)
+      VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 0, 'toss_portone', 'confirming', ?, ?, ?, ?)`)
+      .run(ordB, userB.id, gB, `pk_${ordB}`, `tok_${ordB}`, nowIso, new Date(Date.now() - 40 * 60_000).toISOString());
+    const origPrepare = db.prepare.bind(db);
+    let injectedB = false;
+    db.prepare = ((sql: string) => {
+      const stmt = origPrepare(sql);
+      if (!injectedB && sql.includes('SELECT id, authenticity_status FROM garments WHERE id = ?')) {
+        return {
+          ...stmt,
+          async get(...params: unknown[]) {
+            if (!injectedB && Number(params[0]) === gB) {
+              injectedB = true;
+              await retentionMod.retainPaymentOrdersOnAccountErasure(
+                (q: string, ...p: unknown[]) => origPrepare(q).run(...p),
+                userB.id,
+                nowIso
+              );
+              return undefined;
+            }
+            return stmt.get(...params);
+          },
+        };
+      }
+      return stmt;
+    }) as typeof db.prepare;
+    try {
+      let seenB = false;
+      for (let pass = 0; pass < 5 && !seenB; pass += 1) {
+        await service.sweepStaleConfirmingPaymentOrders(db, {
+          nowMs: Date.now() + 1000 + pass,
+          lookupPaymentImpl: async ({ orderId, amountKrw }) => {
+            if (orderId !== ordB) return { ok: false, uncertain: true };
+            seenB = true;
+            return { ok: true, state: 'paid', providerPaymentId: `pg_${orderId}`, amountKrw };
+          },
+        });
+      }
+      assert.equal(seenB, true);
+    } finally {
+      db.prepare = origPrepare;
+    }
+    assert.equal(injectedB, true);
+    const rowB = await db.prepare('SELECT status, user_id, garment_id, account_erased_at, check_finished_at FROM authenticity_payment_orders WHERE order_id = ?').get(ordB);
+    assert.equal(rowB.status, 'refund_pending');
+    assert.equal(Number(rowB.user_id), 0);
+    assert.equal(Number(rowB.garment_id), 0);
+    assert.ok(rowB.account_erased_at);
+    assert.equal(rowB.check_finished_at, null);
+
+    // Second net: an erased paid order with check_finished_at NULL still surfaces as payment_review; one with check_finished_at does not.
+    const erasedUnfinishedId = `authpay_erased_open_${crypto.randomBytes(6).toString('hex')}`;
+    const erasedFinishedId = `authpay_erased_done_${crypto.randomBytes(6).toString('hex')}`;
+    await db.prepare(`INSERT INTO authenticity_payment_orders
+      (order_id, user_id, garment_id, partner_id, amount_krw, provider, status, expires_at, paid_at, created_at, account_erased_at, check_finished_at)
+      VALUES (?, 0, 0, 'legitgrails', 19000, 'sandbox', 'paid', ?, ?, ?, ?, NULL),
+             (?, 0, 0, 'legitgrails', 19000, 'sandbox', 'paid', ?, ?, ?, ?, ?)`)
+      .run(erasedUnfinishedId, nowIso, nowIso, nowIso, nowIso, erasedFinishedId, nowIso, nowIso, nowIso, nowIso, nowIso);
+    const review = await service.listAuthenticityReview(db);
+    assert.ok(review.some((r) => r.number === erasedUnfinishedId && r.status === 'payment_review' && r.since === nowIso));
+    assert.ok(!review.some((r) => r.number === erasedFinishedId));
   });
 
   it('[UPM-AUTHGUARD-01] lists unattached paid orders as payment_review with paid_at when the garment is gone or payer left the closet', async () => {
@@ -3887,13 +4025,15 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
     }
   });
 
-  it('[UPM-AUTHGUARD-01] blocks mismatched test/store orders from payment reuse and allows live checkout past old test orders', async (t) => {
+  it('[UPM-AUTHGUARD-01] blocks mismatched test/store orders, shows unusable real orders until refunded, rejects sandbox in production, and unblocks live checkout past old test orders', async (t) => {
     const service = await import('../../server/authenticity/authenticityService.js');
     const user = await registerUser('mode-guard@example.com', 'Mode Guard', true);
     const g1 = await seedGarment(user, { category: 'bag' });
     const g2 = await seedGarment(user, { category: 'bag' });
+    const gToss = await seedGarment(user, { category: 'bag' });
     const g1Angles = await bagAngles(user, g1, 'mode-g1');
     const g2Angles = await bagAngles(user, g2, 'mode-g2');
+    const gTossAngles = await bagAngles(user, gToss, 'mode-gtoss');
     const nowIso = new Date().toISOString();
 
     const sbxOrderId = `authpay_sbx_${crypto.randomBytes(6).toString('hex')}`;
@@ -3906,13 +4046,25 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       (order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, provider, store_id, status, payment_key, expires_at, paid_at, created_at)
       VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 'portone', 'store-other', 'paid', ?, ?, ?, ?)`)
       .run(wrongStoreOrderId, user.id, g2, wrongStoreOrderId, nowIso, nowIso, nowIso);
+    const tossOrderId = `authpay_toss_${crypto.randomBytes(6).toString('hex')}`;
+    await db.prepare(`INSERT INTO authenticity_payment_orders
+      (order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, provider, store_id, status, payment_key, expires_at, paid_at, created_at)
+      VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 'toss_portone', 'store-live-1', 'paid', ?, ?, ?, ?)`)
+      .run(tossOrderId, user.id, gToss, `pk_${tossOrderId}`, nowIso, nowIso, nowIso);
 
-    // Outside live mode, the sandbox order is offered and the live portone order is not.
-    assert.equal((await service.getMemberCheckOrder(db, { userId: user.id, garmentId: g1 }))?.orderId, sbxOrderId);
-    assert.equal(await service.getMemberCheckOrder(db, { userId: user.id, garmentId: g2 }), null);
+    // Outside live mode, the sandbox order is reusable and real mismatched orders stay visible as unusable.
+    assert.deepEqual(await service.getMemberCheckOrder(db, { userId: user.id, garmentId: g1 }), {
+      orderId: sbxOrderId, partnerId: 'legitgrails', turnaroundTier: 'standard', amountKrw: 19000, status: 'paid',
+    });
+    assert.deepEqual(await service.getMemberCheckOrder(db, { userId: user.id, garmentId: g2 }), {
+      orderId: wrongStoreOrderId, partnerId: 'legitgrails', turnaroundTier: 'standard', amountKrw: 19000, status: 'paid', unusable: true,
+    });
+    const sandboxReview = await service.listAuthenticityReview(db);
+    assert.ok(!sandboxReview.some((r) => r.number === sbxOrderId));
+    assert.ok(sandboxReview.some((r) => r.number === wrongStoreOrderId && r.status === 'payment_review' && r.since === nowIso));
 
     const savedEnv: Record<string, string | undefined> = {};
-    for (const key of ['LEGITGRAILS_API_KEY', 'PORTONE_STORE_ID', 'PORTONE_API_SECRET', 'TOSS_SECRET_KEY']) {
+    for (const key of ['NODE_ENV', 'ALLOW_BILLING_SANDBOX', 'LEGITGRAILS_API_KEY', 'PORTONE_STORE_ID', 'PORTONE_API_SECRET', 'TOSS_SECRET_KEY']) {
       savedEnv[key] = process.env[key];
     }
     t.after(() => {
@@ -3926,13 +4078,19 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
     process.env.PORTONE_STORE_ID = 'store-live-1';
     process.env.PORTONE_API_SECRET = crypto.randomUUID();
 
-    // In live mode, neither the sandbox order nor the wrong-store order is offered or reusable.
+    // In live mode, old test orders stay hidden while mismatched real orders remain visible as unusable and listed for operators.
     assert.equal(await service.getMemberCheckOrder(db, { userId: user.id, garmentId: g1 }), null);
-    assert.equal(await service.getMemberCheckOrder(db, { userId: user.id, garmentId: g2 }), null);
+    assert.equal((await service.getMemberCheckOrder(db, { userId: user.id, garmentId: g2 }))?.unusable, true);
+    assert.equal((await service.getMemberCheckOrder(db, { userId: user.id, garmentId: gToss }))?.unusable, true);
+    const liveReview = await service.listAuthenticityReview(db);
+    assert.ok(!liveReview.some((r) => r.number === sbxOrderId));
+    assert.ok(liveReview.some((r) => r.number === wrongStoreOrderId && r.status === 'payment_review' && r.since === nowIso));
+    assert.ok(liveReview.some((r) => r.number === tossOrderId && r.status === 'payment_review' && r.since === nowIso));
 
     for (const [gid, orderId, angles] of [
       [g1, sbxOrderId, g1Angles],
       [g2, wrongStoreOrderId, g2Angles],
+      [gToss, tossOrderId, gTossAngles],
     ] as const) {
       const denied = await service.createAuthenticitySubmission(db, {
         user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
@@ -3953,6 +4111,31 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       assert.equal(row.status, 'paid');
       assert.equal(row.submission_id, null);
     }
+
+    // Mismatched real orders keep the garment blocked until a refund request is made.
+    const blockedG2 = await service.createAuthenticityCheckoutOrder(db, {
+      user: { id: user.id, role: 'member', defaultCloset: user.defaultCloset },
+      authorizedClosets: [user.defaultCloset],
+      garmentId: g2,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      amountKrw: 19000,
+      capturedAngles: g2Angles,
+    });
+    assert.equal(blockedG2.status, 409);
+    assert.equal(blockedG2.code, 'PAYMENT_IN_PROGRESS');
+    assert.equal((await service.requestAuthenticityRefund(db, { userId: user.id, orderId: wrongStoreOrderId })).status, 200);
+    const unblockedG2 = await service.createAuthenticityCheckoutOrder(db, {
+      user: { id: user.id, role: 'member', defaultCloset: user.defaultCloset },
+      authorizedClosets: [user.defaultCloset],
+      garmentId: g2,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      amountKrw: 19000,
+      capturedAngles: g2Angles,
+    });
+    assert.equal(unblockedG2.ok, true);
+    assert.equal(unblockedG2.status, 201);
 
     // Confirming sandbox orders are also left untouched in live mode.
     const g3 = await seedGarment(user, { category: 'bag' });
@@ -3978,7 +4161,45 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       'confirming'
     );
 
-    // An old sandbox order on g1 does not block opening a live PortOne checkout.
+    // In production without live payment settings and sandbox switched off, old test orders are unusable too.
+    delete process.env.PORTONE_STORE_ID;
+    delete process.env.PORTONE_API_SECRET;
+    delete process.env.ALLOW_BILLING_SANDBOX;
+    process.env.NODE_ENV = 'production';
+    assert.equal(await service.getMemberCheckOrder(db, { userId: user.id, garmentId: g1 }), null);
+    const prodSbxDenied = await service.createAuthenticitySubmission(db, {
+      user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
+      authorizedClosets: [user.defaultCloset],
+      garmentId: g1,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      useProCredit: false,
+      capturedAngles: g1Angles,
+      paymentOrderId: sbxOrderId,
+    });
+    assert.equal(prodSbxDenied.status, 409);
+    assert.equal(prodSbxDenied.code, 'PAYMENT_ORDER_MODE_MISMATCH');
+    assert.equal(
+      (await db.prepare('SELECT status, submission_id FROM authenticity_payment_orders WHERE order_id = ?').get(sbxOrderId)).status,
+      'paid'
+    );
+    const prodCheckout = await service.createAuthenticityCheckoutOrder(db, {
+      user: { id: user.id, role: 'member', defaultCloset: user.defaultCloset },
+      authorizedClosets: [user.defaultCloset],
+      garmentId: g1,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      amountKrw: 19000,
+      capturedAngles: g1Angles,
+    });
+    assert.equal(prodCheckout.status, 503);
+    assert.equal(prodCheckout.code, 'CHECKOUT_UNAVAILABLE');
+
+    // Back in live mode, an old sandbox order on g1 does not block opening a live PortOne checkout.
+    if (savedEnv.NODE_ENV === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = savedEnv.NODE_ENV;
+    process.env.PORTONE_STORE_ID = 'store-live-1';
+    process.env.PORTONE_API_SECRET = crypto.randomUUID();
     const liveCheckout = await service.createAuthenticityCheckoutOrder(db, {
       user: { id: user.id, role: 'member', defaultCloset: user.defaultCloset },
       authorizedClosets: [user.defaultCloset],
