@@ -1849,16 +1849,14 @@ export async function getSharedClosetExpiryState(
   if (d.access === 'clock_back') {
     return { expired: true, expiresAt: now, message: getSharedClosetOfflineExpiredMessage() };
   }
-  if (missingTimeExpired) {
-    await purgeClosetOfflineCache(cleanKey, { markDenied: false });
-    return { expired: true, expiresAt: now, message: getSharedClosetOfflineExpiredMessage() };
-  }
-  if (d.access === 'expired') {
+  const shouldPurgeExpired = missingTimeExpired || d.access === 'expired';
+  if (shouldPurgeExpired) {
     let skippedRenewed = false;
     await purgeClosetOfflineCache(cleanKey, {
       markDenied: false,
-      expiredAt: d.effectiveTs,
+      ...(missingTimeExpired ? { checkRenewalOnly: true } : { expiredAt: d.effectiveTs }),
       expiryCheckNow: now,
+      expectedGarmentRowTimes: snapshotGarmentRowTimes(matchingRows),
       onSkippedRenewed: () => {
         skippedRenewed = true;
       },
@@ -1866,7 +1864,11 @@ export async function getSharedClosetExpiryState(
     if (skippedRenewed) {
       return _retried ? { expired: false, expiresAt: null } : getSharedClosetExpiryState(cleanKey, true);
     }
-    return { expired: true, expiresAt: d.expiresAt, message: getSharedClosetOfflineExpiredMessage() };
+    return {
+      expired: true,
+      expiresAt: missingTimeExpired ? now : d.expiresAt,
+      message: getSharedClosetOfflineExpiredMessage(),
+    };
   }
   return { expired: false, expiresAt: d.expiresAt };
 }
@@ -2678,11 +2680,29 @@ export async function clearUserSessionOfflineCache(specificScope?: string): Prom
   }, undefined);
 }
 
+interface ExpectedRowTimes {
+  serverAnsweredAt: number | null;
+  updatedAt: number | null;
+}
+
 export interface PurgeClosetCacheOptions {
   markDenied?: boolean;
   expiredAt?: number;
   expiryCheckNow?: number;
+  checkRenewalOnly?: boolean;
+  expectedGarmentRowTimes?: ReadonlyMap<string, ExpectedRowTimes>;
   onSkippedRenewed?: () => void;
+}
+
+function snapshotGarmentRowTimes(rows: readonly CacheRow[]): Map<string, ExpectedRowTimes> {
+  const snapshot = new Map<string, ExpectedRowTimes>();
+  for (const row of rows) {
+    snapshot.set(String(row.key || ''), {
+      serverAnsweredAt: validTs(row.serverAnsweredAt),
+      updatedAt: validTs(row.updatedAt),
+    });
+  }
+  return snapshot;
 }
 
 /**
@@ -2694,7 +2714,8 @@ function applyFreshnessOnPurge(
   cleanKey: string,
   markDenied: boolean,
   expiredAt: number | null,
-  expiryCheckNow: number
+  expiryCheckNow: number,
+  checkRenewalOnly = false
 ): 'skip_renewed' | 'changed' | 'unchanged' {
   if (markDenied) {
     if (!Object.hasOwn(state.lastAnsweredAt, cleanKey) && !Object.hasOwn(state.sharedByKey, cleanKey)) {
@@ -2704,14 +2725,88 @@ function applyFreshnessOnPurge(
     delete state.sharedByKey[cleanKey];
     return 'changed';
   }
-  if (expiredAt === null) return 'unchanged';
+  if (expiredAt === null && !checkRenewalOnly) return 'unchanged';
   const existingTs = validTs(state.lastAnsweredAt[cleanKey]);
   if (existingTs !== null && expiryCheckNow - existingTs <= SHARED_CLOSET_OFFLINE_MAX_AGE_MS) {
     return 'skip_renewed';
   }
+  if (checkRenewalOnly || expiredAt === null) return 'unchanged';
   if (existingTs !== null && expiredAt >= existingTs) return 'unchanged';
   state.lastAnsweredAt[cleanKey] = expiredAt;
   return 'changed';
+}
+
+function hasRenewedGarmentRow(
+  rows: readonly CacheRow[],
+  cleanKey: string,
+  matchesCurrentScope: (rowScope: string | undefined) => boolean,
+  expiryCheckNow: number,
+  checkRenewalOnly: boolean,
+  expectedGarmentRowTimes?: ReadonlyMap<string, ExpectedRowTimes>
+): boolean {
+  for (const row of rows) {
+    const k = String(row.key || '');
+    if (isSystemCacheKey(k) || !matchesCurrentScope(row.userScope) || !isGarmentsListCacheKeyForCloset(k, cleanKey)) {
+      continue;
+    }
+    if (row.data === undefined) continue;
+    const serverTs = validTs(row.serverAnsweredAt);
+    const updatedTs = validTs(row.updatedAt);
+    if (expectedGarmentRowTimes) {
+      const seen = expectedGarmentRowTimes.get(k);
+      if (!seen) {
+        if (serverTs !== null || (checkRenewalOnly && updatedTs !== null)) return true;
+        continue;
+      }
+      if (serverTs !== seen.serverAnsweredAt || (checkRenewalOnly && updatedTs !== seen.updatedAt)) {
+        return true;
+      }
+      continue;
+    }
+    if (serverTs !== null && expiryCheckNow - serverTs <= SHARED_CLOSET_OFFLINE_MAX_AGE_MS) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function shouldSkipExpiredPurge(
+  rows: readonly CacheRow[],
+  nextFresh: ClosetFreshnessState,
+  cleanKey: string,
+  markDenied: boolean,
+  expiredAt: number | null,
+  expiryCheckNow: number,
+  checkRenewalOnly: boolean,
+  matchesCurrentScope: (rowScope: string | undefined) => boolean,
+  expectedGarmentRowTimes?: ReadonlyMap<string, ExpectedRowTimes>
+): { skip: boolean; freshOutcome: 'skip_renewed' | 'changed' | 'unchanged' } {
+  const freshOutcome = applyFreshnessOnPurge(
+    nextFresh,
+    cleanKey,
+    markDenied,
+    expiredAt,
+    expiryCheckNow,
+    checkRenewalOnly
+  );
+  if (freshOutcome === 'skip_renewed') {
+    return { skip: true, freshOutcome };
+  }
+  if (
+    !markDenied &&
+    (expiredAt !== null || checkRenewalOnly) &&
+    hasRenewedGarmentRow(
+      rows,
+      cleanKey,
+      matchesCurrentScope,
+      expiryCheckNow,
+      checkRenewalOnly,
+      expectedGarmentRowTimes
+    )
+  ) {
+    return { skip: true, freshOutcome };
+  }
+  return { skip: false, freshOutcome };
 }
 
 export async function purgeClosetOfflineCache(
@@ -2722,6 +2817,7 @@ export async function purgeClosetOfflineCache(
   if (!cleanKey || cleanKey === 'all') return 0;
   const markDenied = options?.markDenied !== false;
   const expiredAt = validTs(options?.expiredAt);
+  const checkRenewalOnly = options?.checkRenewalOnly === true;
   const expiryCheckNow = validTs(options?.expiryCheckNow) ?? Date.now();
   const activeScope = getOfflineUserScope();
   const bucketKey = resolveLostClosetBucketKey(activeScope);
@@ -2739,8 +2835,18 @@ export async function purgeClosetOfflineCache(
     if (!idb) {
       const mem = memoryClosetFreshnessByBucket.get(bucketKey);
       const nextFresh = cloneFreshness(mem);
-      const freshOutcome = applyFreshnessOnPurge(nextFresh, cleanKey, markDenied, expiredAt, expiryCheckNow);
-      if (freshOutcome === 'skip_renewed') {
+      const { skip, freshOutcome } = shouldSkipExpiredPurge(
+        Array.from(memoryCacheStore.values()),
+        nextFresh,
+        cleanKey,
+        markDenied,
+        expiredAt,
+        expiryCheckNow,
+        checkRenewalOnly,
+        matchesCurrentScope,
+        options?.expectedGarmentRowTimes
+      );
+      if (skip) {
         options?.onSkippedRenewed?.();
         return 0;
       }
@@ -2781,8 +2887,18 @@ export async function purgeClosetOfflineCache(
               const rows = (Array.isArray(req.result) ? req.result : []) as CacheRow[];
               const freshMeta = rows.find((row) => String(row.key || '') === freshnessMetaKey);
               const nextFresh = parseFreshness(freshMeta?.data);
-              const freshOutcome = applyFreshnessOnPurge(nextFresh, cleanKey, markDenied, expiredAt, expiryCheckNow);
-              if (freshOutcome === 'skip_renewed') {
+              const { skip, freshOutcome } = shouldSkipExpiredPurge(
+                rows,
+                nextFresh,
+                cleanKey,
+                markDenied,
+                expiredAt,
+                expiryCheckNow,
+                checkRenewalOnly,
+                matchesCurrentScope,
+                options?.expectedGarmentRowTimes
+              );
+              if (skip) {
                 skippedRenewed = true;
                 return;
               }
