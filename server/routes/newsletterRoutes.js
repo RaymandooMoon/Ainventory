@@ -662,41 +662,36 @@ export function registerNewsletterRoutes(router, deps) {
     const notifyHandledAtEdge = String(req.headers['x-newsletter-notify-handled'] || '') === '1';
 
     try {
-      const updated = await db
-        .prepare(
-          `UPDATE newsletter_subscribers
-           SET status = 'unsubscribed',
-               unsubscribed_at = datetime('now'),
-               reconfirm_requested_at = NULL,
-               verification_code_hash = NULL,
-               verification_token_hash = NULL,
-               verification_expires_at = NULL,
-               updated_at = datetime('now')
-           WHERE email = ? AND status <> 'unsubscribed'`
-        )
-        .run(email);
-      if (Number(updated?.changes || 0) === 0) {
-        // Also clear any waiting confirmation when the address is already unsubscribed.
-        await db
+      const statusChanged = await db.transaction(async (tx) => {
+        // Lock the row on Postgres so reading the prior status and clearing it stay atomic.
+        const lockClause = DB_DIALECT === 'postgres' ? ' FOR UPDATE' : '';
+        const previous = await tx
+          .prepare(`SELECT status FROM newsletter_subscribers WHERE email = ?${lockClause}`)
+          .get(email);
+        const updated = await tx
           .prepare(
             `UPDATE newsletter_subscribers
-             SET reconfirm_requested_at = NULL,
+             SET status = 'unsubscribed',
+                 unsubscribed_at = CASE WHEN status <> 'unsubscribed' THEN datetime('now') ELSE unsubscribed_at END,
+                 reconfirm_requested_at = NULL,
                  verification_code_hash = NULL,
                  verification_token_hash = NULL,
                  verification_expires_at = NULL,
                  updated_at = datetime('now')
              WHERE email = ?
-               AND status = 'unsubscribed'
                AND (
-                 verification_code_hash IS NOT NULL
+                 status <> 'unsubscribed'
+                 OR verification_code_hash IS NOT NULL
                  OR verification_token_hash IS NOT NULL
                  OR verification_expires_at IS NOT NULL
                  OR reconfirm_requested_at IS NOT NULL
                )`
           )
           .run(email);
-      }
-      if (!notifyHandledAtEdge && Number(updated?.changes || 0) > 0) {
+        if (Number(updated?.changes || 0) === 0) return false;
+        return previous ? previous.status !== 'unsubscribed' : true;
+      });
+      if (!notifyHandledAtEdge && statusChanged) {
         void dispatchNewsletterNotifications(
           {
             type: 'unsubscribed',
