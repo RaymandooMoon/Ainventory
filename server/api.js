@@ -1875,6 +1875,13 @@ export function createApiRouter(options = {}) {
         candidates,
       });
     }
+    if (req.headers['x-push-broadcast'] !== 'enabled') {
+      return res.status(403).json({
+        ok: false,
+        code: 'BROADCAST_NOT_ENABLED',
+        error: "Header 'X-Push-Broadcast: enabled' is required for audience 'all'.",
+      });
+    }
     const candidates = await listDispatchCandidates(db, { kind, audience: 'all' });
     return res.json({
       ok: true,

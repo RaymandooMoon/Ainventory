@@ -208,18 +208,25 @@ describe('Wave 4 Push Notifications, Apple JWKS Rotation, Distributed Scale Guar
     }
 
     // 6) Candidates route succeeds with CBT_BATCH_API_TOKEN and integrates with reminder script dry-run
-    const batchResult = await reminderMod.runDailyReminderBatch({
-      dryRun: true,
-      kind: 'daily_weather',
-      audience: 'all',
-      apiBaseUrl: baseUrl,
-      batchApiToken: 'wave4-test-batch-token-secret',
-    });
-    assert.equal(batchResult.ok, true);
-    assert.equal(batchResult.skipped, false);
-    assert.equal(batchResult.candidates, 1);
-    assert.equal(batchResult.dispatched, 0);
-    assert.equal(batchResult.previews?.[0]?.userId, member.id);
+    const prevScheduleEnv = process.env.PUSH_SCHEDULE_ENABLED;
+    process.env.PUSH_SCHEDULE_ENABLED = 'true';
+    try {
+      const batchResult = await reminderMod.runDailyReminderBatch({
+        dryRun: true,
+        kind: 'daily_weather',
+        audience: 'all',
+        apiBaseUrl: baseUrl,
+        batchApiToken: 'wave4-test-batch-token-secret',
+      });
+      assert.equal(batchResult.ok, true);
+      assert.equal(batchResult.skipped, false);
+      assert.equal(batchResult.candidates, 1);
+      assert.equal(batchResult.dispatched, 0);
+      assert.equal(batchResult.previews?.[0]?.userId, member.id);
+    } finally {
+      if (prevScheduleEnv === undefined) delete process.env.PUSH_SCHEDULE_ENABLED;
+      else process.env.PUSH_SCHEDULE_ENABLED = prevScheduleEnv;
+    }
 
     // 7) Delete subscription cleanly
     const delRes = await fetch(`${baseUrl}/api/notifications/push/subscribe`, {
@@ -617,9 +624,34 @@ describe('Wave 4 Push Notifications, Apple JWKS Rotation, Distributed Scale Guar
     );
     assert.deepEqual(duplicateMatch, { matched: false, userId: null });
 
+    for (const badBroadcastHeaders of [
+      {},
+      { 'X-Push-Broadcast': 'true' },
+      { 'X-Push-Broadcast': 'ENABLED' },
+    ] as Array<Record<string, string>>) {
+      const blockedAllRes = await fetch(
+        `${baseUrl}/api/admin/notifications/audience-candidates?kind=daily_weather&audience=all`,
+        {
+          headers: {
+            Authorization: `Bearer ${process.env.CBT_BATCH_API_TOKEN}`,
+            ...badBroadcastHeaders,
+          },
+        }
+      );
+      assert.equal(blockedAllRes.status, 403);
+      const blockedAllBody = (await blockedAllRes.json()) as Record<string, unknown>;
+      assert.equal(blockedAllBody.code, 'BROADCAST_NOT_ENABLED');
+      assert.equal('candidates' in blockedAllBody, false);
+    }
+
     const allRouteRes = await fetch(
       `${baseUrl}/api/admin/notifications/audience-candidates?kind=daily_weather&audience=all`,
-      { headers: { Authorization: `Bearer ${process.env.CBT_BATCH_API_TOKEN}` } }
+      {
+        headers: {
+          Authorization: `Bearer ${process.env.CBT_BATCH_API_TOKEN}`,
+          'X-Push-Broadcast': 'enabled',
+        },
+      }
     );
     assert.equal(allRouteRes.status, 200);
     const allRouteBody = (await allRouteRes.json()) as {
@@ -696,58 +728,115 @@ describe('Wave 4 Push Notifications, Apple JWKS Rotation, Distributed Scale Guar
       }
     }
 
-    // Live owner run delivers strictly to the matched member; header only, never in URL or output.
+    // audience=all refuses to call the server unless PUSH_SCHEDULE_ENABLED is exactly 'true'.
+    let broadcastFetchCalls = 0;
+    const prevScheduleEnvAll = process.env.PUSH_SCHEDULE_ENABLED;
+    try {
+      for (const badFlag of [undefined, 'false', 'TRUE', '1', ' true ']) {
+        if (badFlag === undefined) delete process.env.PUSH_SCHEDULE_ENABLED;
+        else process.env.PUSH_SCHEDULE_ENABLED = badFlag;
+        const disabledBroadcast = await reminderMod.runDailyReminderBatch({
+          dryRun: false,
+          kind: 'daily_weather',
+          audience: 'all',
+          apiBaseUrl: 'https://push-test.invalid',
+          batchApiToken: 'wave4-test-batch-token-secret',
+          vapidPublicKey: 'test-vapid-public',
+          vapidPrivateKey: 'test-vapid-private',
+          webPushImpl: mockWebPush,
+          skipWeatherFetch: true,
+          fetchImpl: async () => {
+            broadcastFetchCalls += 1;
+            throw new Error('should not fetch');
+          },
+        });
+        assert.equal(broadcastFetchCalls, 0);
+        assert.equal(sentEndpoints.length, 0);
+        assert.equal(vapidCalls, 0);
+        assert.equal(disabledBroadcast.ok, false);
+        assert.equal(disabledBroadcast.skipped, true);
+        assert.equal(disabledBroadcast.skipReason, 'broadcast_disabled');
+        assert.equal(disabledBroadcast.candidates, 0);
+        assert.equal(disabledBroadcast.receivers, 0);
+        assert.equal(disabledBroadcast.dispatched, 0);
+      }
+    } finally {
+      if (prevScheduleEnvAll === undefined) delete process.env.PUSH_SCHEDULE_ENABLED;
+      else process.env.PUSH_SCHEDULE_ENABLED = prevScheduleEnvAll;
+    }
+
+    // Live owner run delivers strictly to the matched member; header only, never in URL, broadcast header, or output.
     let capturedOwnerUrl = '';
     let capturedOwnerHeader = '';
-    const ownerBatch = await reminderMod.runDailyReminderBatch({
-      dryRun: false,
-      kind: 'daily_weather',
-      apiBaseUrl: baseUrl,
-      batchApiToken: 'wave4-test-batch-token-secret',
-      vapidPublicKey: 'test-vapid-public',
-      vapidPrivateKey: 'test-vapid-private',
-      testRecipientEmail: ownerHeaderValue,
-      webPushImpl: mockWebPush,
-      skipWeatherFetch: true,
-      fetchImpl: async (url: string, init?: RequestInit) => {
-        capturedOwnerUrl = url;
-        const headers = new Headers(init?.headers);
-        capturedOwnerHeader = headers.get('X-Push-Test-Recipient') || '';
-        return fetch(url, init);
-      },
-    });
-    assert.equal(capturedOwnerUrl.toLowerCase().includes(ownerEmail), false);
-    assert.equal(capturedOwnerUrl.toLowerCase().includes(encodeURIComponent(ownerEmail)), false);
-    assert.equal(capturedOwnerHeader, ownerEmail);
-    assert.deepEqual(sentEndpoints.sort(), [...ownerEndpoints].sort());
-    assert.equal(ownerBatch.ok, true);
-    assert.equal(ownerBatch.audience, 'owner');
-    assert.equal(ownerBatch.candidates, 2);
-    assert.equal(ownerBatch.receivers, 1);
-    assert.equal(ownerBatch.dispatched, 2);
-    assert.equal(JSON.stringify(ownerBatch).toLowerCase().includes(ownerEmail), false);
-    assert.equal(
-      JSON.stringify(reminderMod.toPublicSummary(ownerBatch)).toLowerCase().includes(ownerEmail),
-      false
-    );
+    let ownerSawBroadcastHeader = false;
+    const prevScheduleEnvOwner = process.env.PUSH_SCHEDULE_ENABLED;
+    process.env.PUSH_SCHEDULE_ENABLED = 'true';
+    try {
+      const ownerBatch = await reminderMod.runDailyReminderBatch({
+        dryRun: false,
+        kind: 'daily_weather',
+        apiBaseUrl: baseUrl,
+        batchApiToken: 'wave4-test-batch-token-secret',
+        vapidPublicKey: 'test-vapid-public',
+        vapidPrivateKey: 'test-vapid-private',
+        testRecipientEmail: ownerHeaderValue,
+        webPushImpl: mockWebPush,
+        skipWeatherFetch: true,
+        fetchImpl: async (url: string, init?: RequestInit) => {
+          capturedOwnerUrl = url;
+          const headers = new Headers(init?.headers);
+          capturedOwnerHeader = headers.get('X-Push-Test-Recipient') || '';
+          ownerSawBroadcastHeader = headers.has('X-Push-Broadcast');
+          return fetch(url, init);
+        },
+      });
+      assert.equal(capturedOwnerUrl.toLowerCase().includes(ownerEmail), false);
+      assert.equal(capturedOwnerUrl.toLowerCase().includes(encodeURIComponent(ownerEmail)), false);
+      assert.equal(capturedOwnerHeader, ownerEmail);
+      assert.equal(ownerSawBroadcastHeader, false);
+      assert.deepEqual(sentEndpoints.sort(), [...ownerEndpoints].sort());
+      assert.equal(ownerBatch.ok, true);
+      assert.equal(ownerBatch.audience, 'owner');
+      assert.equal(ownerBatch.candidates, 2);
+      assert.equal(ownerBatch.receivers, 1);
+      assert.equal(ownerBatch.dispatched, 2);
+      assert.equal(JSON.stringify(ownerBatch).toLowerCase().includes(ownerEmail), false);
+      assert.equal(
+        JSON.stringify(reminderMod.toPublicSummary(ownerBatch)).toLowerCase().includes(ownerEmail),
+        false
+      );
+    } finally {
+      if (prevScheduleEnvOwner === undefined) delete process.env.PUSH_SCHEDULE_ENABLED;
+      else process.env.PUSH_SCHEDULE_ENABLED = prevScheduleEnvOwner;
+    }
 
-    // audience=all must not transmit X-Push-Test-Recipient.
+    // audience=all sends X-Push-Broadcast: enabled only after its env gate passes, and omits X-Push-Test-Recipient.
     let allSawHeader = false;
-    await reminderMod.runDailyReminderBatch({
-      dryRun: true,
-      kind: 'daily_weather',
-      audience: 'all',
-      apiBaseUrl: baseUrl,
-      batchApiToken: 'wave4-test-batch-token-secret',
-      testRecipientEmail: ownerEmail,
-      skipWeatherFetch: true,
-      fetchImpl: async (url: string, init?: RequestInit) => {
-        const headers = new Headers(init?.headers);
-        allSawHeader = headers.has('X-Push-Test-Recipient');
-        return fetch(url, init);
-      },
-    });
+    let allBroadcastHeader = '';
+    const prevScheduleEnvEnabled = process.env.PUSH_SCHEDULE_ENABLED;
+    process.env.PUSH_SCHEDULE_ENABLED = 'true';
+    try {
+      await reminderMod.runDailyReminderBatch({
+        dryRun: true,
+        kind: 'daily_weather',
+        audience: 'all',
+        apiBaseUrl: baseUrl,
+        batchApiToken: 'wave4-test-batch-token-secret',
+        testRecipientEmail: ownerEmail,
+        skipWeatherFetch: true,
+        fetchImpl: async (url: string, init?: RequestInit) => {
+          const headers = new Headers(init?.headers);
+          allSawHeader = headers.has('X-Push-Test-Recipient');
+          allBroadcastHeader = headers.get('X-Push-Broadcast') || '';
+          return fetch(url, init);
+        },
+      });
+    } finally {
+      if (prevScheduleEnvEnabled === undefined) delete process.env.PUSH_SCHEDULE_ENABLED;
+      else process.env.PUSH_SCHEDULE_ENABLED = prevScheduleEnvEnabled;
+    }
     assert.equal(allSawHeader, false);
+    assert.equal(allBroadcastHeader, 'enabled');
 
     // Unverified email is refused with test_recipient_not_found and sends nothing.
     const sentBeforeUnverified = sentEndpoints.length;
@@ -816,42 +905,49 @@ describe('Wave 4 Push Notifications, Apple JWKS Rotation, Distributed Scale Guar
     assert.equal(twoMembersResult.receivers, 2);
 
     // Simulated old server that omits `audience` in its response (for owner, all, and mismatched audience).
-    for (const [requestedAudience, serverResponse] of [
-      ['owner', { ok: true, kind: 'daily_weather', candidates: [{ userId: 201, endpoint: 'https://push.example/201', hasWebPushKeys: true, p256dh: 'p', auth: 'a' }] }],
-      ['all', { ok: true, kind: 'daily_weather', candidates: [{ userId: 201, endpoint: 'https://push.example/201', hasWebPushKeys: true, p256dh: 'p', auth: 'a' }] }],
-      ['owner', { ok: true, kind: 'daily_weather', audience: 'all', recipientMatched: true, candidates: [{ userId: 201, endpoint: 'https://push.example/201', hasWebPushKeys: true, p256dh: 'p', auth: 'a' }] }],
-    ] as const) {
-      let calledUrl = '';
-      const sentBefore = sentEndpoints.length;
-      const vapidBefore = vapidCalls;
-      const unconfirmedResult = await reminderMod.runDailyReminderBatch({
-        dryRun: false,
-        kind: 'daily_weather',
-        audience: requestedAudience,
-        apiBaseUrl: 'https://push-test.invalid',
-        batchApiToken: 'wave4-test-batch-token-secret',
-        vapidPublicKey: 'test-vapid-public',
-        vapidPrivateKey: 'test-vapid-private',
-        testRecipientEmail: ownerEmail,
-        webPushImpl: mockWebPush,
-        skipWeatherFetch: true,
-        fetchImpl: async (url: string) => {
-          calledUrl = url;
-          return new Response(JSON.stringify(serverResponse), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-          });
-        },
-      });
-      assert.ok(calledUrl.includes('/api/admin/notifications/audience-candidates?'));
-      assert.equal(sentEndpoints.length, sentBefore);
-      assert.equal(vapidCalls, vapidBefore);
-      assert.equal(unconfirmedResult.ok, false);
-      assert.equal(unconfirmedResult.skipped, true);
-      assert.equal(unconfirmedResult.skipReason, 'audience_not_confirmed');
-      assert.equal(unconfirmedResult.candidates, 0);
-      assert.equal(unconfirmedResult.receivers, 0);
-      assert.equal(unconfirmedResult.dispatched, 0);
+    const prevScheduleEnvOldServer = process.env.PUSH_SCHEDULE_ENABLED;
+    process.env.PUSH_SCHEDULE_ENABLED = 'true';
+    try {
+      for (const [requestedAudience, serverResponse] of [
+        ['owner', { ok: true, kind: 'daily_weather', candidates: [{ userId: 201, endpoint: 'https://push.example/201', hasWebPushKeys: true, p256dh: 'p', auth: 'a' }] }],
+        ['all', { ok: true, kind: 'daily_weather', candidates: [{ userId: 201, endpoint: 'https://push.example/201', hasWebPushKeys: true, p256dh: 'p', auth: 'a' }] }],
+        ['owner', { ok: true, kind: 'daily_weather', audience: 'all', recipientMatched: true, candidates: [{ userId: 201, endpoint: 'https://push.example/201', hasWebPushKeys: true, p256dh: 'p', auth: 'a' }] }],
+      ] as const) {
+        let calledUrl = '';
+        const sentBefore = sentEndpoints.length;
+        const vapidBefore = vapidCalls;
+        const unconfirmedResult = await reminderMod.runDailyReminderBatch({
+          dryRun: false,
+          kind: 'daily_weather',
+          audience: requestedAudience,
+          apiBaseUrl: 'https://push-test.invalid',
+          batchApiToken: 'wave4-test-batch-token-secret',
+          vapidPublicKey: 'test-vapid-public',
+          vapidPrivateKey: 'test-vapid-private',
+          testRecipientEmail: ownerEmail,
+          webPushImpl: mockWebPush,
+          skipWeatherFetch: true,
+          fetchImpl: async (url: string) => {
+            calledUrl = url;
+            return new Response(JSON.stringify(serverResponse), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          },
+        });
+        assert.ok(calledUrl.includes('/api/admin/notifications/audience-candidates?'));
+        assert.equal(sentEndpoints.length, sentBefore);
+        assert.equal(vapidCalls, vapidBefore);
+        assert.equal(unconfirmedResult.ok, false);
+        assert.equal(unconfirmedResult.skipped, true);
+        assert.equal(unconfirmedResult.skipReason, 'audience_not_confirmed');
+        assert.equal(unconfirmedResult.candidates, 0);
+        assert.equal(unconfirmedResult.receivers, 0);
+        assert.equal(unconfirmedResult.dispatched, 0);
+      }
+    } finally {
+      if (prevScheduleEnvOldServer === undefined) delete process.env.PUSH_SCHEDULE_ENABLED;
+      else process.env.PUSH_SCHEDULE_ENABLED = prevScheduleEnvOldServer;
     }
 
     const summary = reminderMod.toPublicSummary({
@@ -891,6 +987,7 @@ describe('Wave 4 Push Notifications, Apple JWKS Rotation, Distributed Scale Guar
       'vapidConfigured',
     ]);
     assert.equal(summary.skipReason, 'test_recipient_not_found');
+    assert.equal(reminderMod.toPublicSummary({ skipReason: 'broadcast_disabled' }).skipReason, 'broadcast_disabled');
     assert.equal(reminderMod.toPublicSummary({ skipReason: 'test_recipient_missing' }).skipReason, 'test_recipient_missing');
     assert.equal(reminderMod.toPublicSummary({ skipReason: 'audience_not_confirmed' }).skipReason, 'audience_not_confirmed');
     assert.equal(

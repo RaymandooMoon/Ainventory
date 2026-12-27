@@ -51,6 +51,7 @@ export async function fetchMorningWeatherSummary(fetchImpl = fetch) {
 
 const ALLOWED_SKIP_REASONS = new Set([
   'missing_api_base_or_batch_token',
+  'broadcast_disabled',
   'test_recipient_missing',
   'audience_not_confirmed',
   'test_recipient_not_found',
@@ -152,6 +153,23 @@ export async function runDailyReminderBatch(options = {}) {
     };
   }
 
+  if (audience === 'all' && env.PUSH_SCHEDULE_ENABLED !== 'true') {
+    return {
+      ok: false,
+      skipped: true,
+      skipReason: 'broadcast_disabled',
+      kind,
+      dryRun,
+      audience,
+      vapidConfigured,
+      candidates: 0,
+      receivers: 0,
+      dispatched: 0,
+      failed: 0,
+      pruned: 0,
+    };
+  }
+
   if (audience === 'owner' && (!testRecipientEmail || !testRecipientEmail.includes('@'))) {
     return {
       ok: false,
@@ -171,7 +189,9 @@ export async function runDailyReminderBatch(options = {}) {
 
   const requestHeaders = {
     Authorization: `Bearer ${batchToken}`,
-    ...(audience === 'owner' ? { 'X-Push-Test-Recipient': testRecipientEmail } : {}),
+    ...(audience === 'owner'
+      ? { 'X-Push-Test-Recipient': testRecipientEmail }
+      : { 'X-Push-Broadcast': 'enabled' }),
   };
 
   const res = await fetchImpl(
