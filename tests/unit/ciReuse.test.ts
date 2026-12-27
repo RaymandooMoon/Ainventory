@@ -461,7 +461,33 @@ describe('the workflow', () => {
 
     assert.match(
       e2eStep,
-      /for spec in "\$\{slow_specs\[@\]\}"; do[\s\S]*?if \[\[ "\$\{spec\}" == "tests\/e2e\/first-screen-pictures\.spec\.ts" && "\$\{\{ matrix\.project \}\}" == "android-foldable" \]\]; then[\s\S]*?continue[\s\S]*?fi[\s\S]*?npx playwright test "\$\{spec\}"[\s\S]*?--project="\$\{\{ matrix\.project \}\}"[\s\S]*?--shard="\$\{\{ matrix\.shard \}\}"[\s\S]*?--output="test-results\/pw-\$\{spec_name\}"[\s\S]*?--pass-with-no-tests \|\| spec_status=\$\?[\s\S]*?echo "exit code \(\$\{spec\}\): \$\{spec_status\}"[\s\S]*?done/
+      /if \[\[ ! "\$\{shard_index\}" =~ \^\[1-4\]\$ \|\| "\$\{shard_total\}" != "4" \]\]; then[\s\S]*?exit 1[\s\S]*?fi/
+    );
+    const sharesMatch = e2eStep.match(
+      /shares=\("\$\{shard_index\}" "\$\(\((\d+) - shard_index\)\)"\)/
+    );
+    assert.ok(sharesMatch, 'expected paired shares=(k, 9-k) computation from matrix.shard');
+    const shardDenomMatch = e2eStep.match(/--shard="\$\{share\}\/(\d+)"/);
+    assert.ok(shardDenomMatch, 'expected --shard="${share}/8" in slow spec loop');
+    const pairSum = Number(sharesMatch[1]);
+    const shareTotal = Number(shardDenomMatch[1]);
+    assert.equal(shareTotal, 8);
+    const shareCounts = new Map<number, number>();
+    for (let k = 1; k <= 4; k += 1) {
+      for (const share of [k, pairSum - k]) {
+        shareCounts.set(share, (shareCounts.get(share) ?? 0) + 1);
+      }
+    }
+    assert.equal(shareCounts.size, 8);
+    assert.deepEqual(
+      Array.from({ length: 8 }, (_, idx) => shareCounts.get(idx + 1)),
+      [1, 1, 1, 1, 1, 1, 1, 1],
+      'across groups 1..4, shares 1..8 must each run exactly once'
+    );
+
+    assert.match(
+      e2eStep,
+      /for spec in "\$\{slow_specs\[@\]\}"; do[\s\S]*?if \[\[ "\$\{spec\}" == "tests\/e2e\/first-screen-pictures\.spec\.ts" && "\$\{\{ matrix\.project \}\}" == "android-foldable" \]\]; then[\s\S]*?continue[\s\S]*?fi[\s\S]*?for share in "\$\{shares\[@\]\}"; do[\s\S]*?npx playwright test "\$\{spec\}"[\s\S]*?--project="\$\{\{ matrix\.project \}\}"[\s\S]*?--shard="\$\{share\}\/8"[\s\S]*?--output="test-results\/pw-\$\{spec_name\}-s\$\{share\}"[\s\S]*?--pass-with-no-tests \|\| spec_status=\$\?[\s\S]*?echo "exit code \(\$\{spec\} \$\{share\}\/8\): \$\{spec_status\}"[\s\S]*?if \(\( spec_status != 0 \)\); then\n\s+failed=1\n\s+fi[\s\S]*?done[\s\S]*?done/
     );
     assert.match(e2eStep, /if \(\( failed != 0 \)\); then\n\s+exit 1\n\s+fi/);
 
