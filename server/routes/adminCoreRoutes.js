@@ -249,7 +249,7 @@ async function handleListNewsletterSubscribers(_req, res) {
   const [rows, countRows] = await Promise.all([
     db
       .prepare(
-        `SELECT id, email, lang, source, status, consent_at, verified_at, created_at, updated_at, unsubscribed_at
+        `SELECT id, email, lang, source, status, consent_at, verified_at, created_at, updated_at, unsubscribed_at, reconfirm_requested_at
          FROM newsletter_subscribers
          ORDER BY created_at DESC, id DESC
          LIMIT 500`
@@ -282,14 +282,8 @@ async function handleListNewsletterSubscribers(_req, res) {
 }
 
 const NEWSLETTER_UNSUBSCRIBE_SQL = `UPDATE newsletter_subscribers
-  SET status = 'unsubscribed', unsubscribed_at = datetime('now'),
-      verification_code_hash = NULL, verification_token_hash = NULL, updated_at = datetime('now')
-  WHERE id = ?`;
-
-const NEWSLETTER_RESUBSCRIBE_SQL = `UPDATE newsletter_subscribers
-  SET status = 'subscribed',
-      verified_at = COALESCE(verified_at, datetime('now')),
-      unsubscribed_at = NULL, verification_code_hash = NULL, verification_token_hash = NULL,
+  SET status = 'unsubscribed', unsubscribed_at = datetime('now'), reconfirm_requested_at = NULL,
+      verification_code_hash = NULL, verification_token_hash = NULL, verification_expires_at = NULL,
       updated_at = datetime('now')
   WHERE id = ?`;
 
@@ -298,28 +292,54 @@ async function handlePatchNewsletterSubscriber(req, res) {
   const id = parsePositiveSubscriberId(req.params.id);
   if (!id) return res.status(400).json({ error: '유효하지 않은 구독자 ID입니다.', code: 'INVALID_ID' });
 
-  const nextStatus =
-    req.body?.status === 'unsubscribed'
-      ? 'unsubscribed'
-      : req.body?.status === 'subscribed'
-        ? 'subscribed'
-        : null;
-  if (!nextStatus) {
-    return res.status(400).json({ error: '상태 값은 subscribed 또는 unsubscribed여야 합니다.', code: 'INVALID_STATUS' });
+  if (req.body?.status === 'subscribed') {
+    return res.status(409).json({
+      error: '관리자가 직접 구독을 승인할 수 없어요. 확인 메일을 보내 본인이 눌러야 구독이 시작돼요.',
+      code: 'NEWSLETTER_CONFIRMATION_REQUIRED',
+    });
+  }
+  if (req.body?.status !== 'unsubscribed') {
+    return res.status(400).json({
+      error: '관리자는 수신 거부(unsubscribed) 상태로만 바꿀 수 있어요.',
+      code: 'INVALID_STATUS',
+    });
   }
   const existing = await db.prepare('SELECT id, email, status FROM newsletter_subscribers WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: '구독자를 찾을 수 없습니다.', code: 'NOT_FOUND' });
 
-  await db
-    .prepare(nextStatus === 'unsubscribed' ? NEWSLETTER_UNSUBSCRIBE_SQL : NEWSLETTER_RESUBSCRIBE_SQL)
-    .run(id);
+  await db.prepare(NEWSLETTER_UNSUBSCRIBE_SQL).run(id);
   const updated = await db
     .prepare(
-      `SELECT id, email, lang, source, status, consent_at, verified_at, created_at, updated_at, unsubscribed_at
+      `SELECT id, email, lang, source, status, consent_at, verified_at, created_at, updated_at, unsubscribed_at, reconfirm_requested_at
        FROM newsletter_subscribers WHERE id = ?`
     )
     .get(id);
   return res.json({ ok: true, subscriber: updated });
+}
+
+async function handleSendNewsletterConfirmation(req, res, deps) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const id = parsePositiveSubscriberId(req.params.id);
+  if (!id) {
+    return res.status(400).json({
+      ok: false,
+      error: '유효하지 않은 구독자 ID입니다.',
+      code: 'INVALID_ID',
+    });
+  }
+  try {
+    return await deps.newsletterSupport.sendAdminNewsletterConfirmation(req, res, {
+      subscriberId: id,
+      requestedByPerson: req.body?.requestedByPerson,
+    });
+  } catch (err) {
+    console.error('[Admin Newsletter] Confirmation mail failed:', err?.code || err?.name || 'error');
+    return res.status(500).json({
+      ok: false,
+      error: '확인 메일 발송 중 오류가 발생했습니다.',
+      code: 'NEWSLETTER_CONFIRMATION_SEND_FAILED',
+    });
+  }
 }
 
 async function handleDeleteNewsletterSubscriber(req, res) {
@@ -356,5 +376,10 @@ export function registerAdminCoreRoutes(router, deps) {
   router.post('/admin/reset-demo', ...adminOnly, handleResetDemo);
   router.get('/admin/newsletter/subscribers', ...adminOnly, handleListNewsletterSubscribers);
   router.patch('/admin/newsletter/subscribers/:id', ...adminOnly, handlePatchNewsletterSubscriber);
+  router.post(
+    '/admin/newsletter/subscribers/:id/send-confirmation',
+    ...adminOnly,
+    (req, res) => handleSendNewsletterConfirmation(req, res, deps)
+  );
   router.delete('/admin/newsletter/subscribers/:id', ...adminOnly, handleDeleteNewsletterSubscriber);
 }

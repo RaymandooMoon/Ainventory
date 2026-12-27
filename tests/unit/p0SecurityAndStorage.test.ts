@@ -519,6 +519,7 @@ describe('P0 #3 — server/vtonRouter.js Sample Spend Hole Closure & Daily Quota
         used?: number;
         limit?: number;
         remaining?: number;
+        period?: string;
         resetAtIso?: string;
         message?: string;
       };
@@ -527,9 +528,17 @@ describe('P0 #3 — server/vtonRouter.js Sample Spend Hole Closure & Daily Quota
       assert.equal(overQuotaBody.limit, 2);
       assert.equal(overQuotaBody.remaining, 0);
       assert.ok(overQuotaBody.resetAtIso && Number.isFinite(Date.parse(overQuotaBody.resetAtIso)));
+      const expectedResetText = new Intl.DateTimeFormat('ko-KR', {
+        timeZone: 'Asia/Seoul',
+        month: 'numeric',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(new Date(Date.parse(overQuotaBody.resetAtIso)));
+      const expectedWindowLabel = overQuotaBody.period === 'monthly' ? '최근 30일' : '최근 24시간';
       assert.equal(
         overQuotaBody.message,
-        '오늘 AI 피팅 이용 한도에 도달했습니다. 내일 다시 이용해 주세요.'
+        `${expectedWindowLabel} AI 피팅 이용 한도에 도달했어요. ${expectedResetText}부터 다시 이용할 수 있어요.`
       );
 
       // 7) Unified 360° 4x2 turnaround consumes 1 unit per call (2 calls OK under limit=2, 3rd returns 429)

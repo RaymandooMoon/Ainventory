@@ -257,6 +257,7 @@ function AddGarmentForm({
   lang = 'ko',
   initialDraft = null,
   onDraftChange,
+  onSavingChange,
   onClose,
   onRegistered,
   showToast,
@@ -270,6 +271,10 @@ function AddGarmentForm({
   const careLabelCameraRef = useRef(null);
 
   const mountedRef = useRef(true);
+  const onSavingChangeRef = useRef(onSavingChange);
+  useEffect(() => {
+    onSavingChangeRef.current = onSavingChange;
+  }, [onSavingChange]);
   const dirtyFieldsRef = useRef(
     new Set(Array.isArray(initialDraft?.dirtyFields) ? initialDraft.dirtyFields : [])
   );
@@ -285,6 +290,7 @@ function AddGarmentForm({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      onSavingChangeRef.current?.(false);
       cutoutRunIdRef.current += 1;
       cutoutAbortRef.current?.abort('closed');
     };
@@ -444,7 +450,10 @@ function AddGarmentForm({
   );
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
-  const submitIdempotencyKeyRef = useRef('');
+  const [submitIdempotencyKey, setSubmitIdempotencyKey] = useState(
+    () => initialDraft?.submitIdempotencyKey ?? ''
+  );
+  const submitIdempotencyKeyRef = useRef(initialDraft?.submitIdempotencyKey ?? '');
 
   const onDraftChangeRef = useRef(onDraftChange);
   useEffect(() => {
@@ -509,6 +518,7 @@ function AddGarmentForm({
       careFieldOrigins,
       legacyCareRetakeWarning,
       officialSourceUrl,
+      submitIdempotencyKey,
     });
   }, [
     submitting,
@@ -565,6 +575,7 @@ function AddGarmentForm({
     careFieldOrigins,
     legacyCareRetakeWarning,
     officialSourceUrl,
+    submitIdempotencyKey,
   ]);
 
   const markDirty = (field) => {
@@ -1628,8 +1639,10 @@ function AddGarmentForm({
     if (submittingRef.current) return;
     submittingRef.current = true;
     setSubmitting(true);
+    onSavingChangeRef.current?.(true);
     const idempotencyKey = submitIdempotencyKeyRef.current || generateClientMutationId();
     submitIdempotencyKeyRef.current = idempotencyKey;
+    setSubmitIdempotencyKey(idempotencyKey);
     try {
       const resolvedSubcategory = subcategory.trim();
       const targetOwner = !activeCloset || activeCloset === 'all' ? 'sample' : activeCloset;
@@ -1739,6 +1752,7 @@ function AddGarmentForm({
       });
 
       submitIdempotencyKeyRef.current = '';
+      setSubmitIdempotencyKey('');
       if (careLabelDropped) {
         showToast?.(
           tx(
@@ -1760,12 +1774,16 @@ function AddGarmentForm({
       if (isDefiniteClientRefusal(err)) {
         submitIdempotencyKeyRef.current = '';
       }
+      if (!submitIdempotencyKeyRef.current) {
+        setSubmitIdempotencyKey('');
+      }
       showToast?.(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '등록 중 오류가 발생했습니다.', 'Failed to save item.')
       );
     } finally {
       submittingRef.current = false;
+      onSavingChangeRef.current?.(false);
       if (mountedRef.current) setSubmitting(false);
     }
   };
@@ -3426,7 +3444,9 @@ function AddGarmentForm({
                   className="hig-guided-quicksave-btn"
                   disabled={submitting || !stepperState.canSave}
                 >
-                  {tx(lang, '바로 저장', 'Quick Save')}
+                  {submitting
+                    ? tx(lang, '저장 중...', 'Saving...')
+                    : tx(lang, '바로 저장', 'Quick Save')}
                 </button>
                 <button
                   type="button"
@@ -3499,8 +3519,16 @@ function AddGarmentModalContent({
     Boolean(getGarmentDraftSync(draftScopeKey))
   );
   const [formResetNonce, setFormResetNonce] = useState(0);
+  const [isSaving, setIsSaving] = useState(false);
+  const isSavingRef = useRef(false);
   const userTouchedModeRef = useRef(Boolean(getGarmentDraftSync(draftScopeKey)));
   const registeredJustNowRef = useRef(false);
+
+  const handleSavingChange = useCallback((next) => {
+    const flag = Boolean(next);
+    isSavingRef.current = flag;
+    setIsSaving(flag);
+  }, []);
 
   // Hydrate persisted IndexedDB draft after a mobile browser tab reload if memory was empty
   useEffect(() => {
@@ -3580,6 +3608,8 @@ function AddGarmentModalContent({
   const handleCompletedRegistration = useCallback(
     (created, savedToWish, xpAwards) => {
       registeredJustNowRef.current = true;
+      isSavingRef.current = false;
+      setIsSaving(false);
       clearGarmentDraft(draftScopeKey);
       setSavedDraft(null);
       setResumedBannerVisible(false);
@@ -3589,6 +3619,7 @@ function AddGarmentModalContent({
   );
 
   const handleSafeClose = useCallback(() => {
+    if (isSavingRef.current && !registeredJustNowRef.current) return;
     if (!registeredJustNowRef.current && hasMeaningfulGarmentDraft(getGarmentDraftSync(draftScopeKey))) {
       showToast?.(
         tx(
@@ -3617,6 +3648,7 @@ function AddGarmentModalContent({
     <ResponsiveSheetModal
       open
       onClose={handleSafeClose}
+      closeDisabled={isSaving}
       lang={lang}
       title={modalTitle}
       maxWidth={540}
@@ -3653,6 +3685,7 @@ function AddGarmentModalContent({
                   type="button"
                   className="acq-draft-action-btn"
                   data-garment-draft-discard="true"
+                  disabled={isSaving}
                   onClick={handleDiscardDraft}
                 >
                   {tx(lang, '삭제', 'Discard')}
@@ -3766,6 +3799,7 @@ function AddGarmentModalContent({
                   type="button"
                   className="acq-draft-action-btn"
                   data-garment-draft-discard="true"
+                  disabled={isSaving}
                   onClick={handleDiscardDraft}
                 >
                   {tx(lang, '새로 등록', 'Start fresh')}
@@ -3784,11 +3818,14 @@ function AddGarmentModalContent({
               savedDraft?.entryMode === 'new_acquisition' ? savedDraft.newAcquisition || null : null
             }
             onDraftChange={handleNewAcquisitionDraftChange}
+            onSavingChange={handleSavingChange}
             onBackToChoice={() => {
+              if (isSavingRef.current) return;
               triggerHaptic('selection');
               setEntryMode('choose');
             }}
             onSwitchToExisting={() => {
+              if (isSavingRef.current) return;
               triggerHaptic('selection');
               setResumedBannerVisible(savedDraft?.entryMode === 'existing');
               setEntryMode('existing');
@@ -3816,6 +3853,7 @@ function AddGarmentModalContent({
                   type="button"
                   className="acq-draft-action-btn"
                   data-garment-draft-discard="true"
+                  disabled={isSaving}
                   onClick={handleDiscardDraft}
                 >
                   {tx(lang, '새로 등록', 'Start fresh')}
@@ -3828,9 +3866,11 @@ function AddGarmentModalContent({
               type="button"
               className="acq-back-link"
               onClick={() => {
+                if (isSavingRef.current) return;
                 triggerHaptic('selection');
                 setEntryMode('choose');
               }}
+              disabled={isSaving}
             >
               <ChevronLeft size={15} aria-hidden="true" />
               <span>{tx(lang, '등록 방식 선택', 'Registration type')}</span>
@@ -3849,6 +3889,7 @@ function AddGarmentModalContent({
               savedDraft?.entryMode === 'existing' ? savedDraft.existing || null : null
             }
             onDraftChange={handleExistingDraftChange}
+            onSavingChange={handleSavingChange}
             onClose={handleSafeClose}
             onRegistered={(created, _savedToWish, xpAwards) =>
               handleCompletedRegistration(created, false, xpAwards)

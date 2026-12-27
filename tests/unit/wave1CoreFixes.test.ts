@@ -177,11 +177,13 @@ it('skips removed photos during preparation and aborts only the removed request'
   const controllers = new Map<string, AbortController>();
   const requests: AbortSignal[] = [];
   const rows = await import('../../src/services/batchUploadRows.ts');
+  const { isSupportedBatchImageFile } = await import('../../src/utils/batchImageFile.ts');
   const ref = <T,>(current: T) => ({ current });
   const { handleSelectFiles, handleRemoveItem } = runInNewContext(
     stripTypeScriptTypes(handlers) + '\n;({ handleSelectFiles, handleRemoveItem })',
     {
       ...rows,
+      isSupportedBatchImageFile,
       submittingRef: ref(false),
       savedIdsRef: ref(new Set()),
       queuedIdsRef: ref(new Set()),

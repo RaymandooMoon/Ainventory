@@ -73,7 +73,7 @@ describe('requestVtonViaAsyncQueue quota fields on completed jobs', () => {
     assert.equal(res.quotaRefundSkippedReason, 'daily_refund_limit_exceeded');
     assert.equal(
       vtonQuotaNotice(res, 'ko'),
-      '오늘 돌려드릴 수 있는 횟수를 다 써서 이번 시도는 횟수에 포함됐어요.'
+      '최근 24시간 돌려드릴 수 있는 횟수를 다 써서 이번 시도는 횟수에 포함됐어요.'
     );
   });
 

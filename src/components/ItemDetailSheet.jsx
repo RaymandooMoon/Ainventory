@@ -46,7 +46,13 @@ import AuthenticityGuardModal from './authenticity/AuthenticityGuardModal.tsx';
 import AuthenticityCertificateSheet from './authenticity/AuthenticityCertificateSheet.tsx';
 import { isDefiniteClientRefusal, isOfflineQueuedGarmentResponse } from '../services/batchUploadRows.ts';
 import { apiFetch, getConfiguredApiBaseUrl, getStoredToken, isSiteDemoUser } from '../utils/api.ts';
-import { generateClientMutationId } from '../utils/offlineSync.ts';
+import {
+  AUTH_CONTEXT_CHANGED_MESSAGE,
+  ONLINE_ONLY_GARMENT_PHOTO_OFFLINE_MESSAGE,
+  captureOfflineAuthContext,
+  generateClientMutationId,
+  isOfflineAuthContextCurrent,
+} from '../utils/offlineSync.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import {
   formatCareSummaryTokens,
@@ -367,6 +373,7 @@ function ItemDetailContent({
   const [promoteLiveCapture, setPromoteLiveCapture] = useState(null);
   const [promoteReceiptData, setPromoteReceiptData] = useState('');
   const promoteReceiptInputRef = useRef(null);
+  const [promoteOutfitChoice, setPromoteOutfitChoice] = useState(null);
   const [promoting, setPromoting] = useState(false);
   const [careMapOpen, setCareMapOpen] = useState(false);
   const [lifeSheetOpen, setLifeSheetOpen] = useState(false);
@@ -411,9 +418,71 @@ function ItemDetailContent({
   const [deleting, setDeleting] = useState(false);
   const savingRef = useRef(false);
   const deletingRef = useRef(false);
+  const photoUploadInputRef = useRef(null);
   const saveIdempotencyKeyRef = useRef('');
   const deleteIdempotencyKeyRef = useRef('');
   const [refiningStudio, setRefiningStudio] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoUnconfirmed, setPhotoUnconfirmed] = useState(false);
+  const mountedRef = useRef(true);
+  const activeGarmentIdRef = useRef(garment.id);
+  const onUpdatedRef = useRef(onUpdated);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    activeGarmentIdRef.current = garment.id;
+  }, [garment.id]);
+  useEffect(() => {
+    onUpdatedRef.current = onUpdated;
+  }, [onUpdated]);
+  useEffect(() => {
+    if (!photoUnconfirmed) return undefined;
+    let cancelled = false;
+    const startGarmentId = garment.id;
+    const startClosetOwner = String(
+      garment.closet_owner || activeRealClosetKey || user?.defaultCloset || ''
+    ).trim();
+    const startAuthContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
+    const reloadGarment = async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      try {
+        const query = startClosetOwner
+          ? `closet=${encodeURIComponent(startClosetOwner)}&include_inactive=1`
+          : 'include_inactive=1';
+        const res = await apiFetch(`/garments?${query}`);
+        if (
+          cancelled ||
+          !mountedRef.current ||
+          activeGarmentIdRef.current !== startGarmentId ||
+          !isOfflineAuthContextCurrent(startAuthContext) ||
+          res?._fromOfflineCache
+        ) {
+          return;
+        }
+        const list = Array.isArray(res?.garments) ? res.garments : null;
+        if (!list) return;
+        const fresh = list.find((item) => Number(item?.id) === Number(startGarmentId));
+        if (fresh) {
+          onUpdatedRef.current?.(fresh);
+        }
+        setPhotoUnconfirmed(false);
+      } catch (err) {
+        const status = Number(err?.status || 0);
+        if (!cancelled && (status === 401 || status === 403 || status === 404)) {
+          setPhotoUnconfirmed(false);
+        }
+      }
+    };
+    window.addEventListener('online', reloadGarment);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('online', reloadGarment);
+    };
+  }, [photoUnconfirmed, garment.id, garment.closet_owner, activeRealClosetKey, user?.defaultCloset]);
 
   const updateCareProfile = (buildPatch) => {
     if (isCareLocked) return;
@@ -463,6 +532,122 @@ function ItemDetailContent({
   const isBagItem = initialBagSpec.isBag;
   const hasBackImage = Boolean(garment.back_image_url);
   const hasOriginalFront = Boolean(garment.original_front_url);
+  const rawFrontImageUrl = typeof garment.image_url === 'string' ? garment.image_url.trim() : '';
+  const hasNoRealPicture =
+    !hasOriginalFront &&
+    (!rawFrontImageUrl || (!isSampleItem && rawFrontImageUrl.startsWith('/seed/')));
+
+  const handleAddGarmentPhoto = async (file) => {
+    if (!file || uploadingPhoto) return;
+    if (!guardUserPermission(user, 'closet:write')) return;
+    const offlinePhotoMessage = () =>
+      tx(
+        lang,
+        '연결되면 다시 시도해 주세요. 사진은 아직 저장되지 않았어요.',
+        'Please try again once connected. Your photo has not been saved yet.'
+      );
+    const unconfirmedPhotoMessage = () =>
+      tx(
+        lang,
+        '사진이 저장됐는지 확인하지 못했어요. 연결되면 이 옷을 다시 열어 확인해 주세요.',
+        'We could not confirm whether your photo was saved. Once connected, please reopen this item to check.'
+      );
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      showToast?.(offlinePhotoMessage());
+      return;
+    }
+    const startGarmentId = garment.id;
+    const startAuthContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
+    const isSameSessionAndGarment = () =>
+      mountedRef.current &&
+      activeGarmentIdRef.current === startGarmentId &&
+      isOfflineAuthContextCurrent(startAuthContext);
+    setUploadingPhoto(true);
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error(tx(lang, '이미지 파일을 읽지 못했어요.', 'Could not read image file.')));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error(tx(lang, '지원하지 않는 이미지 형식이에요.', 'Unsupported image format.')));
+          img.onload = () => {
+            const maxEdge = 1280;
+            const scale = Math.min(1, maxEdge / Math.max(img.width, img.height, 1));
+            const width = Math.max(1, Math.round(img.width * scale));
+            const height = Math.max(1, Math.round(img.height * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              resolve(String(reader.result || ''));
+              return;
+            }
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, width, height);
+            ctx.drawImage(img, 0, 0, width, height);
+            resolve(canvas.toDataURL('image/jpeg', 0.88));
+          };
+          img.src = String(reader.result || '');
+        };
+        reader.readAsDataURL(file);
+      });
+      if (!isSameSessionAndGarment()) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        showToast?.(offlinePhotoMessage());
+        return;
+      }
+      const saved = await apiFetch(`/garments/${startGarmentId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          image_data: dataUrl,
+          cutout_source: 'local',
+        }),
+      });
+      if (!isSameSessionAndGarment()) return;
+      if (isOfflineQueuedGarmentResponse(saved)) {
+        showToast?.(offlinePhotoMessage());
+        return;
+      }
+      const savedGarment = saved?.garment;
+      if (
+        !savedGarment ||
+        typeof savedGarment !== 'object' ||
+        Array.isArray(savedGarment) ||
+        !('id' in savedGarment) ||
+        !savedGarment.id
+      ) {
+        setPhotoUnconfirmed(true);
+        showToast?.(unconfirmedPhotoMessage());
+        return;
+      }
+      setPhotoUnconfirmed(false);
+      onUpdated?.(savedGarment);
+      setViewMode('front');
+      triggerHaptic('medium');
+      showToast?.(tx(lang, '사진을 추가했어요.', 'Photo added.'));
+    } catch (err) {
+      if (!isSameSessionAndGarment()) return;
+      if (err?.message === ONLINE_ONLY_GARMENT_PHOTO_OFFLINE_MESSAGE) {
+        showToast?.(offlinePhotoMessage());
+        return;
+      }
+      if (err?.message === AUTH_CONTEXT_CHANGED_MESSAGE) {
+        return;
+      }
+      if (err?.isBackendUnavailable || err?.status === 0) {
+        setPhotoUnconfirmed(true);
+        showToast?.(unconfirmedPhotoMessage());
+        return;
+      }
+      showToast?.(
+        localizeApiMessage(err?.message, lang) ||
+          tx(lang, '사진을 저장하지 못했어요.', 'Could not save the photo.')
+      );
+    } finally {
+      if (mountedRef.current) setUploadingPhoto(false);
+    }
+  };
 
   const handleReRefineStudioCutout = async () => {
     if (refiningStudio || isFieldLocked('image_url')) return;
@@ -692,7 +877,7 @@ function ItemDetailContent({
       ? Boolean(promoteLiveCapture?.captureProofToken)
       : Boolean(promoteReceiptData);
 
-  const handlePromoteToCloset = async () => {
+  const handlePromoteToCloset = async (outfitsToo) => {
     if (promoting || !promoteTargetKey) return;
     if (!hasPromoteOwnershipProof) {
       showToast?.(
@@ -727,7 +912,11 @@ function ItemDetailContent({
       } else if (promoteProofMode === 'receipt' && promoteReceiptData) {
         payload.receiptImageData = promoteReceiptData;
       }
+      if (typeof outfitsToo === 'boolean') {
+        payload.outfitsToo = outfitsToo;
+      }
       const res = await promoteWishlistGarmentApi(Number(garment.id), payload);
+      setPromoteOutfitChoice(null);
       triggerHaptic('medium');
       if (res.xpAward) onXpAwarded?.(res.xpAward);
       onPromotedToCloset?.(res.garment, promoteTargetKey);
@@ -746,6 +935,28 @@ function ItemDetailContent({
             )
       );
     } catch (err) {
+      if (err?.status === 409 && err?.data?.code === 'OUTFIT_MOVE_CHOICE_NEEDED') {
+        const titles = Array.isArray(err.data.outfitTitles)
+          ? err.data.outfitTitles.map((t) => String(t ?? '').trim())
+          : [];
+        const count = Math.max(
+          titles.length,
+          Number.isFinite(Number(err.data.outfitCount)) ? Number(err.data.outfitCount) : 0
+        );
+        const privateItemCount = Number.isFinite(Number(err.data.privateItemCount))
+          ? Math.max(0, Math.floor(Number(err.data.privateItemCount)))
+          : 0;
+        setPromoteOutfitChoice({ count, titles, privateItemCount });
+        triggerHaptic('selection');
+        return;
+      }
+      if (
+        err?.data?.code === 'POSSESSION_PROOF_REPLAYED' ||
+        err?.data?.code === 'POSSESSION_PROOF_INVALID' ||
+        err?.data?.code === 'OWNERSHIP_PROOF_REQUIRED'
+      ) {
+        setPromoteOutfitChoice(null);
+      }
       showToast?.(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '옷장으로 옮기지 못했어요.', 'Failed to move item to closet.')
@@ -1440,7 +1651,43 @@ function ItemDetailContent({
         </span>
       </button>
 
-      {!isWishlistItem && !isOfficialLocked && (
+      {hasNoRealPicture && (
+        <>
+          <input
+            ref={photoUploadInputRef}
+            type="file"
+            accept="image/*"
+            hidden
+            data-item-add-photo-input="true"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) void handleAddGarmentPhoto(f);
+            }}
+          />
+          <button
+            type="button"
+            className="sc-secondary-pill"
+            data-item-add-photo-btn="true"
+            disabled={uploadingPhoto}
+            style={{ width: '100%', justifyContent: 'center', marginTop: 8 }}
+            onClick={() => photoUploadInputRef.current?.click()}
+          >
+            {uploadingPhoto ? (
+              <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+            ) : (
+              <Camera size={15} aria-hidden="true" />
+            )}
+            <span>
+              {uploadingPhoto
+                ? tx(lang, '사진 저장 중...', 'Saving photo...')
+                : tx(lang, '사진 추가', 'Add Photo')}
+            </span>
+          </button>
+        </>
+      )}
+
+      {!isWishlistItem && !isOfficialLocked && !hasNoRealPicture && (
         <button
           type="button"
           className="sc-secondary-pill"
@@ -1658,176 +1905,263 @@ function ItemDetailContent({
 
           {promoteOpen && realClosets.length > 0 && (
             <div className="sc-card-box" data-wish-promote-panel="true">
-              <span className="sc-section-label">
-                {tx(lang, '어느 옷장으로 옮길까요?', 'Choose target closet')}
-              </span>
-              <div className="hig-quick-size-chips">
-                {realClosets.map((c) => (
-                  <button
-                    key={c.closetKey}
-                    type="button"
-                    className={`hig-mini-chip ${promoteTargetKey === c.closetKey ? 'active' : ''}`}
-                    onClick={() => setPromoteTargetKey(c.closetKey)}
+              {promoteOutfitChoice ? (() => {
+                const visibleTitles = promoteOutfitChoice.titles
+                  .slice(0, 3)
+                  .map((title) => title || tx(lang, '이름 없는 코디', 'Untitled outfit'));
+                const extraCount = Math.max(0, promoteOutfitChoice.count - visibleTitles.length);
+                return (
+                  <div
+                    role="group"
+                    aria-label={tx(lang, '함께 옮길 코디 선택', 'Choose whether to move outfits')}
+                    data-wish-promote-outfit-choice="true"
+                    style={{ display: 'grid', gap: 10 }}
                   >
-                    {c.name}
-                  </button>
-                ))}
-              </div>
-              {realClosets.find((c) => c.closetKey === promoteTargetKey)?.closetType === 'shared' && (
+                    <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5, fontWeight: 500 }}>
+                      {tx(
+                        lang,
+                        `이 옷이 들어 있는 코디 ${promoteOutfitChoice.count}개도 공유 옷장으로 옮길까요? 옮기면 함께 쓰는 사람이 코디 이름과 메모를 볼 수 있어요.${promoteOutfitChoice.privateItemCount > 0 ? ' 내 개인 옷은 보이지 않고 몇 벌인지만 보여요.' : ''}`,
+                        `${
+                          promoteOutfitChoice.count === 1
+                            ? 'Also move the 1 outfit containing this item to the shared closet? Members will be able to see its title and note.'
+                            : `Also move the ${promoteOutfitChoice.count} outfits containing this item to the shared closet? Members will be able to see their titles and notes.`
+                        }${
+                          promoteOutfitChoice.privateItemCount > 0
+                            ? ' Your private items will stay hidden, and only the count will be shown.'
+                            : ''
+                        }`
+                      )}
+                    </p>
+                    {visibleTitles.length > 0 && (
+                      <ul
+                        data-wish-promote-outfit-titles="true"
+                        style={{
+                          margin: 0,
+                          paddingLeft: 18,
+                          fontSize: 12.5,
+                          lineHeight: 1.5,
+                          opacity: 0.85,
+                        }}
+                      >
+                        {visibleTitles.map((title, idx) => (
+                          <li key={`${idx}-${title}`}>{title}</li>
+                        ))}
+                        {extraCount > 0 && (
+                          <li>{tx(lang, `외 ${extraCount}개`, `and ${extraCount} more`)}</li>
+                        )}
+                      </ul>
+                    )}
+                    <div className="sc-btn-row-2">
+                      <button
+                        type="button"
+                        disabled={promoting}
+                        className="sc-secondary-pill"
+                        data-wish-promote-outfits-private="true"
+                        style={{ minHeight: 44 }}
+                        onClick={() => void handlePromoteToCloset(false)}
+                      >
+                        {tx(lang, '나만 보기로 두기', 'Keep private')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={promoting}
+                        className="sc-secondary-pill"
+                        data-wish-promote-outfits-move="true"
+                        style={{ minHeight: 44 }}
+                        onClick={() => void handlePromoteToCloset(true)}
+                      >
+                        {tx(lang, '같이 옮기기', 'Move together')}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={promoting}
+                      className="hig-mini-chip"
+                      data-wish-promote-outfits-back="true"
+                      style={{ justifyContent: 'center', minHeight: 44 }}
+                      onClick={() => {
+                        triggerHaptic('selection');
+                        setPromoteOutfitChoice(null);
+                      }}
+                    >
+                      {tx(lang, '돌아가기', 'Back')}
+                    </button>
+                  </div>
+                );
+              })() : (
                 <>
                   <span className="sc-section-label">
-                    {tx(lang, '소유 구분', 'Ownership')}
+                    {tx(lang, '어느 옷장으로 옮길까요?', 'Choose target closet')}
+                  </span>
+                  <div className="hig-quick-size-chips">
+                    {realClosets.map((c) => (
+                      <button
+                        key={c.closetKey}
+                        type="button"
+                        className={`hig-mini-chip ${promoteTargetKey === c.closetKey ? 'active' : ''}`}
+                        onClick={() => setPromoteTargetKey(c.closetKey)}
+                      >
+                        {c.name}
+                      </button>
+                    ))}
+                  </div>
+                  {realClosets.find((c) => c.closetKey === promoteTargetKey)?.closetType === 'shared' && (
+                    <>
+                      <span className="sc-section-label">
+                        {tx(lang, '소유 구분', 'Ownership')}
+                      </span>
+                      <div className="hig-quick-size-chips">
+                        <button
+                          type="button"
+                          className={`hig-mini-chip ${promoteScope === 'personal' ? 'active' : ''}`}
+                          onClick={() => setPromoteScope('personal')}
+                        >
+                          {tx(lang, '내 옷', 'Mine')}
+                        </button>
+                        <button
+                          type="button"
+                          className={`hig-mini-chip ${promoteScope === 'shared' ? 'active' : ''}`}
+                          onClick={() => setPromoteScope('shared')}
+                        >
+                          {tx(lang, '함께 입는 옷', 'Shared')}
+                        </button>
+                      </div>
+                    </>
+                  )}
+
+                  <span className="sc-section-label">
+                    {tx(lang, '보유 확인 (택 1 필수)', 'Ownership check (Required)')}
                   </span>
                   <div className="hig-quick-size-chips">
                     <button
                       type="button"
-                      className={`hig-mini-chip ${promoteScope === 'personal' ? 'active' : ''}`}
-                      onClick={() => setPromoteScope('personal')}
-                    >
-                      {tx(lang, '내 옷', 'Mine')}
-                    </button>
-                    <button
-                      type="button"
-                      className={`hig-mini-chip ${promoteScope === 'shared' ? 'active' : ''}`}
-                      onClick={() => setPromoteScope('shared')}
-                    >
-                      {tx(lang, '함께 입는 옷', 'Shared')}
-                    </button>
-                  </div>
-                </>
-              )}
-
-              <span className="sc-section-label">
-                {tx(lang, '보유 확인 (택 1 필수)', 'Ownership check (Required)')}
-              </span>
-              <div className="hig-quick-size-chips">
-                <button
-                  type="button"
-                  data-wish-promote-proof="live_camera"
-                  className={`hig-mini-chip ${promoteProofMode === 'live_camera' ? 'active' : ''}`}
-                  onClick={() => {
-                    triggerHaptic('selection');
-                    setPromoteProofMode('live_camera');
-                  }}
-                >
-                  <Camera size={12} aria-hidden="true" style={{ marginRight: 4 }} />
-                  {tx(lang, '라이브 1회 촬영 (권장)', 'Live 1-shot (Recommended)')}
-                </button>
-                <button
-                  type="button"
-                  data-wish-promote-proof="receipt"
-                  className={`hig-mini-chip ${promoteProofMode === 'receipt' ? 'active' : ''}`}
-                  onClick={() => {
-                    triggerHaptic('selection');
-                    setPromoteProofMode('receipt');
-                  }}
-                >
-                  <ReceiptText size={12} aria-hidden="true" style={{ marginRight: 4 }} />
-                  {tx(lang, '구매 영수증', 'Receipt')}
-                </button>
-              </div>
-
-              {promoteProofMode === 'live_camera' ? (
-                <div style={{ display: 'grid', gap: 8 }}>
-                  {promoteLiveCapture ? (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <img
-                        src={promoteLiveCapture.frameADataUrl}
-                        alt={tx(lang, '실물 촬영본', 'Live capture')}
-                        style={{ width: 44, height: 44, borderRadius: 10, objectFit: 'cover' }}
-                      />
-                      <span style={{ flex: 1, fontSize: 12, fontWeight: 600 }}>
-                        {tx(lang, '실물 라이브 촬영 완료 (+40 XP)', 'Live verification ready (+40 XP)')}
-                      </span>
-                      <button
-                        type="button"
-                        className="hig-mini-chip"
-                        onClick={() => setPromoteLiveCamOpen(true)}
-                      >
-                        {tx(lang, '다시 찍기', 'Retake')}
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      className="hig-mini-chip active"
-                      data-wish-promote-open-camera="true"
-                      style={{ justifyContent: 'center', height: 36 }}
+                      data-wish-promote-proof="live_camera"
+                      className={`hig-mini-chip ${promoteProofMode === 'live_camera' ? 'active' : ''}`}
                       onClick={() => {
                         triggerHaptic('selection');
-                        setPromoteLiveCamOpen(true);
+                        setPromoteProofMode('live_camera');
                       }}
                     >
-                      <Camera size={13} aria-hidden="true" style={{ marginRight: 5 }} />
-                      <span>{tx(lang, '라이브 카메라로 1회 실물 촬영', 'Take 1 Live Verification Photo')}</span>
+                      <Camera size={12} aria-hidden="true" style={{ marginRight: 4 }} />
+                      {tx(lang, '라이브 1회 촬영 (권장)', 'Live 1-shot (Recommended)')}
                     </button>
-                  )}
-                </div>
-              ) : (
-                <div style={{ display: 'grid', gap: 8 }}>
-                  <input
-                    ref={promoteReceiptInputRef}
-                    type="file"
-                    accept="image/*"
-                    hidden
-                    data-wish-promote-receipt-input="true"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = '';
-                      if (f) handlePromoteReceiptFile(f);
-                    }}
-                  />
-                  {promoteReceiptData ? (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <img
-                        src={promoteReceiptData}
-                        alt={tx(lang, '영수증', 'Receipt')}
-                        style={{ width: 44, height: 44, borderRadius: 10, objectFit: 'cover' }}
-                      />
-                      <span style={{ flex: 1, fontSize: 12, fontWeight: 600 }}>
-                        {tx(lang, '구매 영수증 첨부 완료', 'Purchase receipt attached')}
-                      </span>
-                      <button
-                        type="button"
-                        className="hig-mini-chip"
-                        aria-label={tx(lang, '영수증 첨부 삭제', 'Remove receipt photo')}
-                        onClick={() => setPromoteReceiptData('')}
-                      >
-                        <X size={12} aria-hidden="true" />
-                      </button>
-                    </div>
-                  ) : (
                     <button
                       type="button"
-                      className="hig-mini-chip active"
-                      data-wish-promote-pick-receipt="true"
-                      style={{ justifyContent: 'center', height: 36 }}
-                      onClick={() => promoteReceiptInputRef.current?.click()}
+                      data-wish-promote-proof="receipt"
+                      className={`hig-mini-chip ${promoteProofMode === 'receipt' ? 'active' : ''}`}
+                      onClick={() => {
+                        triggerHaptic('selection');
+                        setPromoteProofMode('receipt');
+                      }}
                     >
-                      <ReceiptText size={13} aria-hidden="true" style={{ marginRight: 5 }} />
-                      <span>{tx(lang, '영수증 · 주문내역 사진 올리기', 'Attach Receipt or Order Screenshot')}</span>
+                      <ReceiptText size={12} aria-hidden="true" style={{ marginRight: 4 }} />
+                      {tx(lang, '구매 영수증', 'Receipt')}
                     </button>
-                  )}
-                  <p style={{ margin: 0, fontSize: 11.5, lineHeight: 1.45, opacity: 0.72 }}>
-                    {tx(
-                      lang,
-                      '영수증만으로는 구매 후 환불 여부를 자동 확인할 수 없어요(쇼핑몰 주문 연동 추후 예정). 실물 인증(매직) 등급은 라이브 촬영 시 적용됩니다.',
-                      'Post-purchase refunds are not tracked from receipts yet (store sync planned later). Live camera capture unlocks Magic verified grade.'
-                    )}
-                  </p>
-                </div>
-              )}
+                  </div>
 
-              <button
-                type="button"
-                disabled={promoting || !promoteTargetKey || !hasPromoteOwnershipProof}
-                className="sc-primary-pill"
-                data-wish-promote-confirm-btn="true"
-                onClick={() => void handlePromoteToCloset()}
-              >
-                {promoting ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
-                <span>{tx(lang, '구매 완료 · 옷장으로 옮기기', 'Confirm purchase & move')}</span>
-              </button>
+                  {promoteProofMode === 'live_camera' ? (
+                    <div style={{ display: 'grid', gap: 8 }}>
+                      {promoteLiveCapture ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <img
+                            src={promoteLiveCapture.frameADataUrl}
+                            alt={tx(lang, '실물 촬영본', 'Live capture')}
+                            style={{ width: 44, height: 44, borderRadius: 10, objectFit: 'cover' }}
+                          />
+                          <span style={{ flex: 1, fontSize: 12, fontWeight: 600 }}>
+                            {tx(lang, '실물 라이브 촬영 완료 (+40 XP)', 'Live verification ready (+40 XP)')}
+                          </span>
+                          <button
+                            type="button"
+                            className="hig-mini-chip"
+                            onClick={() => setPromoteLiveCamOpen(true)}
+                          >
+                            {tx(lang, '다시 찍기', 'Retake')}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="hig-mini-chip active"
+                          data-wish-promote-open-camera="true"
+                          style={{ justifyContent: 'center', height: 36 }}
+                          onClick={() => {
+                            triggerHaptic('selection');
+                            setPromoteLiveCamOpen(true);
+                          }}
+                        >
+                          <Camera size={13} aria-hidden="true" style={{ marginRight: 5 }} />
+                          <span>{tx(lang, '라이브 카메라로 1회 실물 촬영', 'Take 1 Live Verification Photo')}</span>
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div style={{ display: 'grid', gap: 8 }}>
+                      <input
+                        ref={promoteReceiptInputRef}
+                        type="file"
+                        accept="image/*"
+                        hidden
+                        data-wish-promote-receipt-input="true"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          if (f) handlePromoteReceiptFile(f);
+                        }}
+                      />
+                      {promoteReceiptData ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <img
+                            src={promoteReceiptData}
+                            alt={tx(lang, '영수증', 'Receipt')}
+                            style={{ width: 44, height: 44, borderRadius: 10, objectFit: 'cover' }}
+                          />
+                          <span style={{ flex: 1, fontSize: 12, fontWeight: 600 }}>
+                            {tx(lang, '구매 영수증 첨부 완료', 'Purchase receipt attached')}
+                          </span>
+                          <button
+                            type="button"
+                            className="hig-mini-chip"
+                            aria-label={tx(lang, '영수증 첨부 삭제', 'Remove receipt photo')}
+                            onClick={() => setPromoteReceiptData('')}
+                          >
+                            <X size={12} aria-hidden="true" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="hig-mini-chip active"
+                          data-wish-promote-pick-receipt="true"
+                          style={{ justifyContent: 'center', height: 36 }}
+                          onClick={() => promoteReceiptInputRef.current?.click()}
+                        >
+                          <ReceiptText size={13} aria-hidden="true" style={{ marginRight: 5 }} />
+                          <span>{tx(lang, '영수증 · 주문내역 사진 올리기', 'Attach Receipt or Order Screenshot')}</span>
+                        </button>
+                      )}
+                      <p style={{ margin: 0, fontSize: 11.5, lineHeight: 1.45, opacity: 0.72 }}>
+                        {tx(
+                          lang,
+                          '영수증만으로는 구매 후 환불 여부를 자동 확인할 수 없어요(쇼핑몰 주문 연동 추후 예정). 실물 인증(매직) 등급은 라이브 촬영 시 적용됩니다.',
+                          'Post-purchase refunds are not tracked from receipts yet (store sync planned later). Live camera capture unlocks Magic verified grade.'
+                        )}
+                      </p>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={promoting || !promoteTargetKey || !hasPromoteOwnershipProof}
+                    className="sc-primary-pill"
+                    data-wish-promote-confirm-btn="true"
+                    onClick={() => void handlePromoteToCloset()}
+                  >
+                    {promoting ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+                    <span>{tx(lang, '구매 완료 · 옷장으로 옮기기', 'Confirm purchase & move')}</span>
+                  </button>
+                </>
+              )}
             </div>
           )}
 

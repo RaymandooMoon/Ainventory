@@ -81,6 +81,7 @@ export type InvitationPreview =
       inviterItemCount: number;
       myPersonalItemCount: number;
       alreadyMember: boolean;
+      closetKey?: string;
       isInviterSelf: boolean;
       expiresAt: string;
     };
@@ -484,6 +485,7 @@ export async function promoteWishlistGarmentApi(
     captureProofToken?: string;
     originalFrontData?: string;
     receiptImageData?: string;
+    outfitsToo?: boolean;
   }
 ): Promise<{
   ok: boolean;

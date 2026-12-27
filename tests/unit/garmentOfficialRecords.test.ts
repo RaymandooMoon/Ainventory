@@ -818,12 +818,32 @@ describe('STEP 2 (5): NewAcquisitionWizard barcode clear, hidden link, and stale
     assert.ok(src.includes("clearSlotBarcode('primary');"));
     assert.ok(src.includes("clearSlotBarcode('secondary');"));
 
-    // Capture mode does not send hidden productUrl
+    // Capture mode does not send hidden productUrl; it only sends a link explicitly carried
+    // from a requires_capture response and displayed as a removable line.
     const shotStart = src.indexOf('const handleRunScreenshotIngest = async () => {');
     assert.ok(shotStart > -1);
     const shotBlock = src.slice(shotStart, src.indexOf('const selectedMeasurements =', shotStart));
     assert.equal(shotBlock.includes('productUrl.trim()'), false);
-    assert.ok(shotBlock.includes("source_url: '',"));
+    assert.ok(shotBlock.includes("source_url: captureSourceUrl || '',"));
+
+    const urlLookupStart = src.indexOf('const handleRunOnlineUrlLookup = async () => {');
+    const urlLookupEnd = src.indexOf('const handleScreenshotFile = async', urlLookupStart);
+    assert.ok(urlLookupStart > -1 && urlLookupEnd > urlLookupStart);
+    const urlLookupBlock = src.slice(urlLookupStart, urlLookupEnd);
+    const requiresIdx = urlLookupBlock.indexOf("else if (res?.status === 'requires_capture')");
+    const fallbackElseIdx = urlLookupBlock.indexOf('} else {', requiresIdx);
+    assert.ok(requiresIdx > -1 && fallbackElseIdx > requiresIdx);
+    assert.ok(
+      urlLookupBlock.slice(requiresIdx, fallbackElseIdx).includes('setCaptureSourceUrl(trimmed);')
+    );
+    assert.ok(urlLookupBlock.slice(fallbackElseIdx).includes("setCaptureSourceUrl('');"));
+    assert.equal(urlLookupBlock.slice(fallbackElseIdx).includes('setCaptureSourceUrl(trimmed);'), false);
+
+    const switchCaptureIdx = src.indexOf('data-acq-switch-capture="true"');
+    assert.ok(switchCaptureIdx > -1);
+    assert.ok(src.slice(switchCaptureIdx, switchCaptureIdx + 320).includes("setCaptureSourceUrl('');"));
+    assert.ok(src.includes('data-acq-capture-source-url="true"'));
+    assert.ok(src.includes('data-acq-capture-source-remove="true"'));
 
     // Stale lookup sequence guard across offline, online URL, and screenshot lookups
     assert.ok(src.includes('const lookupSeqRef = useRef(0);'));

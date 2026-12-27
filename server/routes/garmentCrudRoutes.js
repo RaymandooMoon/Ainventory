@@ -700,7 +700,16 @@ export function registerGarmentCrudRoutes(router, deps) {
         (officialAuthData ? officialAuthData.purchase_store : '');
       const finalPurchaseDate = String(purchase_date || '').trim() || receiptExtractedDate;
 
-      const fallbackSeed = getStudioSeedImageForGarment(resolvedCategory, resolvedSubcategory);
+      const isOfficialOrSuggestion = Boolean(
+        officialAuthData ||
+          req.body?.unconfirmed_suggestion === true ||
+          ((explicitSaveTarget === 'wishlist' || Boolean(String(official_source_url || '').trim())) &&
+            !image_data &&
+            !image_url)
+      );
+      const fallbackSeed = isOfficialOrSuggestion
+        ? ''
+        : getStudioSeedImageForGarment(resolvedCategory, resolvedSubcategory);
       const frontSourceInput = officialAuthData
         ? officialAuthData.front_image_data || ''
         : image_data || image_url;

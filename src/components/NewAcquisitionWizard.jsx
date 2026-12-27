@@ -24,7 +24,9 @@ import {
   clearAiConsentDeclineCooldown,
   isAiConsentRequiredError,
 } from '../services/aiConsentGate.ts';
+import { isDefiniteClientRefusal } from '../services/batchUploadRows.ts';
 import { apiFetch } from '../utils/api.ts';
+import { generateClientMutationId } from '../utils/offlineSync.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
 import { detectBarcodeFromImageDataUrl } from '../utils/barcodeScanner.ts';
@@ -82,6 +84,7 @@ export default function NewAcquisitionWizard({
   lang = 'ko',
   initialDraft = null,
   onDraftChange,
+  onSavingChange,
   onBackToChoice,
   onSwitchToExisting,
   onRegistered,
@@ -104,6 +107,9 @@ export default function NewAcquisitionWizard({
 
   // Online URL & capture state
   const [productUrl, setProductUrl] = useState(() => initialDraft?.productUrl ?? '');
+  const [captureSourceUrl, setCaptureSourceUrl] = useState(
+    () => initialDraft?.captureSourceUrl ?? ''
+  );
   const [captureNotice, setCaptureNotice] = useState(() => initialDraft?.captureNotice ?? '');
   const [screenshots, setScreenshots] = useState(() => ({
     main: initialDraft?.screenshots?.main ?? null,
@@ -170,6 +176,16 @@ export default function NewAcquisitionWizard({
     () => initialDraft?.receiptImageData ?? ''
   );
   const [saving, setSaving] = useState(false);
+  const [saveIdempotencyKey, setSaveIdempotencyKey] = useState(
+    () => initialDraft?.saveIdempotencyKey ?? ''
+  );
+  const savingRef = useRef(false);
+  const saveIdempotencyKeyRef = useRef(initialDraft?.saveIdempotencyKey ?? '');
+
+  const onSavingChangeRef = useRef(onSavingChange);
+  useEffect(() => {
+    onSavingChangeRef.current = onSavingChange;
+  }, [onSavingChange]);
 
   const onDraftChangeRef = useRef(onDraftChange);
   useEffect(() => {
@@ -186,6 +202,7 @@ export default function NewAcquisitionWizard({
       detectedBarcode,
       manualQuery,
       productUrl,
+      captureSourceUrl,
       captureNotice,
       screenshots,
       lookupToken,
@@ -200,6 +217,7 @@ export default function NewAcquisitionWizard({
       proofMode,
       liveCaptureProof,
       receiptImageData,
+      saveIdempotencyKey,
     });
   }, [
     saving,
@@ -210,6 +228,7 @@ export default function NewAcquisitionWizard({
     detectedBarcode,
     manualQuery,
     productUrl,
+    captureSourceUrl,
     captureNotice,
     screenshots,
     lookupToken,
@@ -224,6 +243,7 @@ export default function NewAcquisitionWizard({
     proofMode,
     liveCaptureProof,
     receiptImageData,
+    saveIdempotencyKey,
   ]);
 
   const tagPrimaryRef = useRef(null);
@@ -240,6 +260,7 @@ export default function NewAcquisitionWizard({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      onSavingChangeRef.current?.(false);
       lookupSeqRef.current += 1;
       tagPhotoSeqRef.current.primary += 1;
       tagPhotoSeqRef.current.secondary += 1;
@@ -271,6 +292,8 @@ export default function NewAcquisitionWizard({
 
   const resetResult = () => {
     invalidatePendingLookup();
+    saveIdempotencyKeyRef.current = '';
+    setSaveIdempotencyKey('');
     setLookupToken('');
     setSnapshot(null);
     setDuplicateCheck(null);
@@ -285,6 +308,8 @@ export default function NewAcquisitionWizard({
   };
 
   const applyLookupSuccess = (token, snap, dup) => {
+    saveIdempotencyKeyRef.current = '';
+    setSaveIdempotencyKey('');
     setLookupToken(token);
     setSnapshot(snap);
     setDuplicateCheck(dup || null);
@@ -311,6 +336,8 @@ export default function NewAcquisitionWizard({
   };
 
   const applyUnconfirmedSuggestion = (snap, dup, reason = '') => {
+    saveIdempotencyKeyRef.current = '';
+    setSaveIdempotencyKey('');
     setLookupToken('');
     setSnapshot(snap);
     setDuplicateCheck(dup || null);
@@ -400,6 +427,7 @@ export default function NewAcquisitionWizard({
       const res = await apiFetch('/garments/tag-inspect', {
         method: 'POST',
         body: JSON.stringify({
+          closet_owner: realClosetKey || fallbackClosetKey || undefined,
           tag_images: tagImages,
           detected_barcode: detectedBarcode.trim(),
           manual_query: manualQuery.trim(),
@@ -453,6 +481,7 @@ export default function NewAcquisitionWizard({
         const text = (await navigator.clipboard.readText()).trim();
         if (text) {
           invalidatePendingLookup();
+          setCaptureSourceUrl('');
           setProductUrl(text);
           triggerHaptic('selection');
           return;
@@ -484,16 +513,23 @@ export default function NewAcquisitionWizard({
     try {
       const res = await apiFetch('/garments/url-ingest', {
         method: 'POST',
-        body: JSON.stringify({ url: trimmed, lang }),
+        body: JSON.stringify({
+          closet_owner: realClosetKey || fallbackClosetKey || undefined,
+          url: trimmed,
+          lang,
+        }),
       });
       if (!mountedRef.current || lookupSeqRef.current !== seq) return;
       if (res?.status === 'ready' && res?.official_lookup_token && res?.snapshot && res?.confirmed !== false) {
+        setCaptureSourceUrl('');
         applyLookupSuccess(res.official_lookup_token, res.snapshot, res.duplicate_check);
         triggerHaptic('medium');
       } else if (res?.status === 'ready' && res?.snapshot && res?.confirmed === false) {
+        setCaptureSourceUrl('');
         applyUnconfirmedSuggestion(res.snapshot, res.duplicate_check, String(res.reason || ''));
         triggerHaptic('selection');
       } else if (res?.status === 'requires_capture') {
+        setCaptureSourceUrl(trimmed);
         setCaptureNotice(
           res.message ||
             tx(
@@ -504,6 +540,7 @@ export default function NewAcquisitionWizard({
         );
         setOnlineInputMode('capture');
       } else {
+        setCaptureSourceUrl('');
         setErrorMsg(
           tx(lang, '링크에서 정보를 읽지 못했어요. 화면 캡처로 올려주세요.', 'Could not read the link. Upload screenshots instead.')
         );
@@ -581,9 +618,9 @@ export default function NewAcquisitionWizard({
       const res = await apiFetch('/garments/screenshot-ingest', {
         method: 'POST',
         body: JSON.stringify({
+          closet_owner: realClosetKey || fallbackClosetKey || undefined,
           screenshots: orderedShots,
-          // Capture mode has no link input, so do not send a hidden URL from link mode.
-          source_url: '',
+          source_url: captureSourceUrl || '',
           lang,
         }),
       });
@@ -669,6 +706,7 @@ export default function NewAcquisitionWizard({
       : Boolean(receiptImageData);
 
   const handleSaveOfficialItem = async () => {
+    if (savingRef.current) return;
     if (!snapshot || (!lookupToken && !isUnconfirmedSuggestion)) return;
     if (isUnconfirmedSuggestion) {
       if (!suggestionName.trim()) {
@@ -709,8 +747,14 @@ export default function NewAcquisitionWizard({
       return;
     }
 
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
+    onSavingChangeRef.current?.(true);
     setErrorMsg('');
+    const idempotencyKey = saveIdempotencyKeyRef.current || generateClientMutationId();
+    saveIdempotencyKeyRef.current = idempotencyKey;
+    setSaveIdempotencyKey(idempotencyKey);
     try {
       const targetCloset = savingToWishlist
         ? wishlistClosetKey
@@ -725,6 +769,7 @@ export default function NewAcquisitionWizard({
         ? {
             closet_owner: targetCloset,
             save_target: savingToWishlist ? 'wishlist' : 'closet',
+            unconfirmed_suggestion: true,
             name: suggestionName.trim().slice(0, 120),
             brand: String(suggestionFields?.brand ?? snapshot.brand ?? '').trim().slice(0, 80),
             category: suggestionCategory.trim(),
@@ -784,8 +829,11 @@ export default function NewAcquisitionWizard({
 
       const res = await apiFetch('/garments', {
         method: 'POST',
+        headers: { 'X-Idempotency-Key': idempotencyKey },
         body: JSON.stringify(payload),
       });
+      saveIdempotencyKeyRef.current = '';
+      setSaveIdempotencyKey('');
       triggerHaptic('medium');
       if (savingToWishlist) {
         showToast?.(
@@ -811,6 +859,14 @@ export default function NewAcquisitionWizard({
             'Saved to your closet with live ownership proof. Magic verified grade unlocked.'
           )
         );
+      } else if (res?.inspectionMode === 'consent_missing') {
+        showToast?.(
+          tx(
+            lang,
+            '옷을 저장했어요. AI 처리에 동의하지 않아 영수증은 확인하지 않았어요.',
+            'Item saved. The receipt was not checked because AI processing consent is not granted.'
+          )
+        );
       } else {
         showToast?.(
           tx(
@@ -823,12 +879,18 @@ export default function NewAcquisitionWizard({
       onRegistered?.(res?.garment || null, savingToWishlist, res?.xpAwards || null);
       onClose?.();
     } catch (err) {
+      if (isDefiniteClientRefusal(err)) {
+        saveIdempotencyKeyRef.current = '';
+        setSaveIdempotencyKey('');
+      }
       setErrorMsg(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '저장에 실패했어요. 다시 시도해 주세요.', 'Failed to save item.')
       );
     } finally {
-      setSaving(false);
+      savingRef.current = false;
+      onSavingChangeRef.current?.(false);
+      if (mountedRef.current) setSaving(false);
     }
   };
 
@@ -921,6 +983,18 @@ export default function NewAcquisitionWizard({
             </div>
           </div>
         </div>
+
+        {!snapshot.front_image_data && (
+          <div className="acq-notice-box" role="status" data-official-no-photo-notice="true">
+            <span>
+              {tx(
+                lang,
+                '등록된 사진이 없어요. 저장한 뒤 상세 화면에서 사진을 추가할 수 있어요.',
+                'There is no photo yet. You can add one later from the item detail view.'
+              )}
+            </span>
+          </div>
+        )}
 
         {/* Size Selection (Required before saving) */}
         <div className="acq-panel" data-official-size-picker="true">
@@ -1840,6 +1914,7 @@ export default function NewAcquisitionWizard({
               value={productUrl}
               onChange={(e) => {
                 invalidatePendingLookup();
+                setCaptureSourceUrl('');
                 setProductUrl(e.target.value);
               }}
               placeholder="https://..."
@@ -1883,6 +1958,7 @@ export default function NewAcquisitionWizard({
             onClick={() => {
               triggerHaptic('selection');
               invalidatePendingLookup();
+              setCaptureSourceUrl('');
               setCaptureNotice('');
               setErrorMsg('');
               setConsentNotice(false);
@@ -1910,6 +1986,7 @@ export default function NewAcquisitionWizard({
               style={{ minHeight: 30, fontSize: 11.5 }}
               onClick={() => {
                 invalidatePendingLookup();
+                setCaptureSourceUrl('');
                 setOnlineInputMode('url');
                 setErrorMsg('');
                 setConsentNotice(false);
@@ -1924,6 +2001,47 @@ export default function NewAcquisitionWizard({
           {captureNotice && (
             <div className="acq-notice-box" data-acq-capture-notice="true">
               <span>{captureNotice}</span>
+            </div>
+          )}
+
+          {captureSourceUrl && (
+            <div
+              className="acq-notice-box"
+              data-acq-capture-source-url="true"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <span
+                style={{
+                  minWidth: 0,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  fontSize: 12,
+                }}
+                title={captureSourceUrl}
+              >
+                {tx(lang, `함께 보낼 링크: ${captureSourceUrl}`, `Link to include: ${captureSourceUrl}`)}
+              </span>
+              <button
+                type="button"
+                className="acq-back-link"
+                data-acq-capture-source-remove="true"
+                disabled={busy}
+                aria-label={tx(lang, '함께 보낼 링크 제거', 'Remove link')}
+                onClick={() => {
+                  invalidatePendingLookup();
+                  setCaptureSourceUrl('');
+                }}
+                style={{ minHeight: 28, flexShrink: 0 }}
+              >
+                <X size={13} aria-hidden="true" />
+                <span>{tx(lang, '제거', 'Remove')}</span>
+              </button>
             </div>
           )}
 

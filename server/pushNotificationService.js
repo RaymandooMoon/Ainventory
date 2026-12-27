@@ -311,28 +311,104 @@ export async function listDispatchCandidates(
     )
     .all(...params);
 
-  const sleeperByCloset = new Map();
+  const sleeperByUser = new Map();
   if (kind === 'sleeper_weekly' && Array.isArray(rows) && rows.length > 0) {
     const safeNowMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
     const cutoffSeoulDate = formatSeoulDateKey(safeNowMs - SLEEPER_NOTICE_DAYS * MS_PER_DAY);
-    const uniqueClosets = [...new Set(rows.map((r) => String(r.default_closet || '')).filter(Boolean))];
-    for (const closetKey of uniqueClosets) {
+    const defaultClosetByUser = new Map();
+    for (const row of rows) {
+      const uid = Number(row.user_id);
+      if (Number.isInteger(uid) && uid > 0 && !defaultClosetByUser.has(uid)) {
+        defaultClosetByUser.set(uid, String(row.default_closet || '').trim());
+      }
+    }
+    for (const [uid, defaultCloset] of defaultClosetByUser.entries()) {
       try {
-        const candidates = await db
+        const memberClosets = await db
           .prepare(
-            `SELECT name, last_worn_date, created_at
-             FROM garments
-             WHERE closet_owner = ?
-               AND COALESCE(status, 'active') = 'active'
-             ORDER BY COALESCE(wear_count, 0) ASC, id ASC`
+            `SELECT c.closet_key, c.closet_type
+             FROM closet_members cm
+             JOIN closets c ON c.id = cm.closet_id
+             WHERE cm.user_id = ?
+               AND c.closet_type != 'wishlist'
+               AND c.closet_key != 'sample'`
           )
-          .all(closetKey);
-        const sleeper = (candidates || []).find((g) => {
+          .all(uid);
+        /** @type {Set<string>} */
+        const sharedKeys = new Set();
+        /** @type {Set<string>} */
+        const personalKeys = new Set();
+        for (const mc of memberClosets || []) {
+          const key = String(mc?.closet_key || '').trim();
+          if (!key || key === 'sample' || /^wishlist_u\d+$/.test(key)) continue;
+          if (mc.closet_type === 'shared') {
+            sharedKeys.add(key);
+          } else {
+            personalKeys.add(key);
+          }
+        }
+        if (
+          defaultCloset &&
+          defaultCloset !== 'sample' &&
+          !/^wishlist_u\d+$/.test(defaultCloset) &&
+          !sharedKeys.has(defaultCloset) &&
+          !personalKeys.has(defaultCloset)
+        ) {
+          const dcRow = await db
+            .prepare('SELECT closet_type FROM closets WHERE closet_key = ?')
+            .get(defaultCloset);
+          if (!dcRow || dcRow.closet_type === 'personal') {
+            personalKeys.add(defaultCloset);
+          }
+        }
+
+        const candidateRows = [];
+        const sharedList = [...sharedKeys];
+        if (sharedList.length > 0) {
+          const ph = sharedList.map(() => '?').join(', ');
+          const sharedRows = await db
+            .prepare(
+              `SELECT id, name, wear_count, last_worn_date, created_at
+               FROM garments
+               WHERE closet_owner IN (${ph})
+                 AND owner_user_id = ?
+                 AND COALESCE(status, 'active') = 'active'
+               ORDER BY COALESCE(wear_count, 0) ASC, id ASC`
+            )
+            .all(...sharedList, uid);
+          if (Array.isArray(sharedRows)) candidateRows.push(...sharedRows);
+        }
+        const personalList = [...personalKeys];
+        if (personalList.length > 0) {
+          const ph = personalList.map(() => '?').join(', ');
+          const personalRows = await db
+            .prepare(
+              `SELECT id, name, wear_count, last_worn_date, created_at
+               FROM garments
+               WHERE closet_owner IN (${ph})
+                 AND (owner_user_id = ? OR (owner_user_id IS NULL AND NOT EXISTS (
+                   SELECT 1 FROM closet_members cm
+                   JOIN closets c ON c.id = cm.closet_id
+                   WHERE c.closet_key = garments.closet_owner AND cm.user_id != ?
+                 )))
+                 AND COALESCE(status, 'active') = 'active'
+               ORDER BY COALESCE(wear_count, 0) ASC, id ASC`
+            )
+            .all(...personalList, uid, uid);
+          if (Array.isArray(personalRows)) candidateRows.push(...personalRows);
+        }
+
+        candidateRows.sort(
+          (a, b) =>
+            (Number(a?.wear_count) || 0) - (Number(b?.wear_count) || 0) ||
+            (Number(a?.id) || 0) - (Number(b?.id) || 0)
+        );
+        const sleeper = candidateRows.find((g) => {
           const refDateKey = resolveGarmentRefSeoulDateKey(g);
           return Boolean(cutoffSeoulDate && refDateKey && refDateKey <= cutoffSeoulDate);
         });
         if (sleeper?.name) {
-          sleeperByCloset.set(closetKey, String(sleeper.name).trim());
+          sleeperByUser.set(uid, String(sleeper.name).trim());
         }
       } catch {
         // Non-fatal if garments lookup fails
@@ -341,12 +417,13 @@ export async function listDispatchCandidates(
   }
 
   const eligible = kind === 'sleeper_weekly'
-    ? (rows || []).filter((row) => sleeperByCloset.get(row.default_closet))
+    ? (rows || []).filter((row) => sleeperByUser.get(Number(row.user_id)))
     : rows || [];
   return eligible.map((r) => {
+    const userId = Number(r.user_id);
     const defaultCloset = r.default_closet || 'sample';
     return {
-      userId: Number(r.user_id),
+      userId,
       displayName: r.display_name || '사용자',
       defaultCloset,
       hourKst: Number(r.daily_weather_hour_kst ?? 7),
@@ -356,7 +433,7 @@ export async function listDispatchCandidates(
       nativeToken: r.native_token ? String(r.native_token) : null,
       platform: String(r.platform || 'web'),
       hasWebPushKeys: Boolean(r.p256dh && r.auth),
-      sleeperGarmentName: sleeperByCloset.get(defaultCloset) || null,
+      sleeperGarmentName: sleeperByUser.get(userId) || null,
     };
   });
 }

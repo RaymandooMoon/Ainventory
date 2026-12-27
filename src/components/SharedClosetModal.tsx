@@ -860,12 +860,30 @@ function SharedClosetModalContent({
                         `Leaving moves items owned by you to "${leaveDestLabel}" (your personal closet).`
                       )}
                     </p>
+                    {activeCloset.memberCount > 1 && (
+                      <p className="text-xs leading-relaxed" data-leave-shared-scope-notice="true">
+                        {tx(
+                          lang,
+                          "'함께 입는 옷'으로 표시한 옷은 공유 옷장에 남아요.",
+                          'Items marked "Shared" stay in the shared closet.'
+                        )}
+                      </p>
+                    )}
                     {activeCloset.memberCount === 1 && othersItemCount > 0 && (
                       <p className="text-xs leading-relaxed" data-leave-others-notice="true">
                         {tx(
                           lang,
                           `다른 사람이 두고 간 옷 ${othersItemCount}벌도 "${leaveDestLabel}" 옷장으로 옮겨요.`,
                           `${othersItemCount} item${othersItemCount === 1 ? '' : 's'} left by others will move to "${leaveDestLabel}" too.`
+                        )}
+                      </p>
+                    )}
+                    {activeCloset.memberCount === 1 && (
+                      <p className="text-xs leading-relaxed" data-leave-records-notice="true">
+                        {tx(
+                          lang,
+                          `남은 저장된 코디와 착용 기록도 "${leaveDestLabel}" 옷장으로 옮겨져요.`,
+                          `Remaining saved outfits and wear records will move to "${leaveDestLabel}" too.`
                         )}
                       </p>
                     )}
@@ -879,12 +897,30 @@ function SharedClosetModalContent({
                         'Leaving returns items owned by you back to your personal closet.'
                       )}
                     </p>
+                    {activeCloset.memberCount > 1 && (
+                      <p className="text-xs leading-relaxed" data-leave-shared-scope-notice="true">
+                        {tx(
+                          lang,
+                          "'함께 입는 옷'으로 표시한 옷은 공유 옷장에 남아요.",
+                          'Items marked "Shared" stay in the shared closet.'
+                        )}
+                      </p>
+                    )}
                     {activeCloset.memberCount === 1 && othersItemCount > 0 && (
                       <p className="text-xs leading-relaxed" data-leave-others-notice="true">
                         {tx(
                           lang,
                           `다른 사람이 두고 간 옷 ${othersItemCount}벌도 내 옷장으로 옮겨요.`,
                           `${othersItemCount} item${othersItemCount === 1 ? '' : 's'} left by others will move to your closet too.`
+                        )}
+                      </p>
+                    )}
+                    {activeCloset.memberCount === 1 && (
+                      <p className="text-xs leading-relaxed" data-leave-records-notice="true">
+                        {tx(
+                          lang,
+                          '남은 저장된 코디와 착용 기록도 내 개인 옷장으로 옮겨져요.',
+                          'Remaining saved outfits and wear records will move to your personal closet too.'
                         )}
                       </p>
                     )}

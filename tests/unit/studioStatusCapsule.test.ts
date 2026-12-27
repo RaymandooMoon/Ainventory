@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   formatStudioStatusMessage,
@@ -96,6 +98,32 @@ describe('Studio status capsule (DESIGN.md v3 calm AI model fitting copy)', () =
     const premKo = resolveStudioStatusCapsule('premium_required_360', 'ko');
     assert.equal(premKo.action, null);
     assert.match(premKo.message, /360°/);
+  });
+
+  it('maps 429 DAILY_VTON_QUOTA_EXCEEDED to fatal daily_vton_quota_exceeded in geminiSynthesisFlight without retries or rescue', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+    const flightSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/services/vton2d/geminiSynthesisFlight.ts'),
+      'utf8'
+    );
+    assert.match(
+      flightSrc,
+      /export function isFatalGeminiSynthesisReason[\s\S]*?reason === 'daily_vton_quota_exceeded'/
+    );
+    assert.match(
+      flightSrc,
+      /export function isDailyVtonQuotaExceededError[\s\S]*?Number\(candidate\.status\) !== 429[\s\S]*?code === 'DAILY_VTON_QUOTA_EXCEEDED'/
+    );
+    assert.match(
+      flightSrc,
+      /isDailyVtonQuotaExceededError\(serverErr\)\s*\?\s*'daily_vton_quota_exceeded'/
+    );
+    assert.match(
+      flightSrc,
+      /isDailyVtonQuotaExceededError\(err\)\s*\?\s*'daily_vton_quota_exceeded'/
+    );
+    assert.match(flightSrc, /const isFatalReason = isFatalGeminiSynthesisReason;/);
+    assert.match(flightSrc, /if \(isFatalReason\(lastFailureReason\)\) \{\s*break;\s*\}/);
   });
 });
 

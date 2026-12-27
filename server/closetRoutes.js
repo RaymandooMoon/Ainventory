@@ -10,6 +10,9 @@ import { AI_CONSENT_REQUIRED_CODE } from './aiProcessingConsent.js';
 import { sendClosetInviteEmail } from './closetInviteEmail.js';
 import {
   INVITATION_TTL_DAYS,
+  OUTFIT_MOVE_CHOICE_NEEDED_CODE,
+  WISHLIST_PROMOTE_CONFLICT_CODE,
+  WISHLIST_PROMOTE_CONFLICT_MESSAGE_KO,
   acceptClosetInvitation,
   buildWishlistClosetKey,
   createClosetInvitation,
@@ -17,6 +20,7 @@ import {
   getAuthorizedClosetsForUser,
   getUserClosetOverview,
   getInvitationPreviewByToken,
+  isAlreadyPromotedMemberGarment,
   isClosetAccessRevokedError,
   isWishlistClosetKey,
   leaveSharedCloset,
@@ -322,11 +326,25 @@ export function mountClosetRoutes(router, deps) {
       if (!existingGarment) {
         return res.status(404).json({ ok: false, error: '아이템을 찾을 수 없습니다.' });
       }
+      const auth = await getAuthorizedClosetsForUser(db, req.userRow);
       if (existingGarment.closet_owner !== myWishlistKey) {
+        if (
+          isAlreadyPromotedMemberGarment(
+            existingGarment,
+            req.user.id,
+            myWishlistKey,
+            auth.realClosets
+          )
+        ) {
+          return res.status(409).json({
+            ok: false,
+            code: WISHLIST_PROMOTE_CONFLICT_CODE,
+            error: WISHLIST_PROMOTE_CONFLICT_MESSAGE_KO,
+          });
+        }
         return res.status(400).json({ ok: false, error: '사고 싶은 옷에 담긴 아이템만 구매 완료로 옮길 수 있습니다.' });
       }
 
-      const auth = await getAuthorizedClosetsForUser(db, req.userRow);
       const resolvedTarget = String(
         req.body?.targetClosetKey || req.body?.target_closet_key || req.userRow.default_closet || ''
       ).trim();
@@ -355,6 +373,9 @@ export function mountClosetRoutes(router, deps) {
       }
 
       let ownershipProof = null;
+      let pendingProofConsume = null;
+      const rawOutfitsToo = req.body?.outfitsToo;
+      const outfitsToo = typeof rawOutfitsToo === 'boolean' ? rawOutfitsToo : undefined;
       let resolvedPurchaseDate = String(req.body?.purchaseDate || req.body?.purchase_date || '').trim();
       let resolvedPurchaseStore = String(req.body?.purchaseStore || req.body?.purchase_store || '').trim();
       let xpAward = null;
@@ -380,13 +401,14 @@ export function mountClosetRoutes(router, deps) {
             expectedImageSha256 = computeBufferSha256(decoded.buffer);
           }
 
-          // Accept either garment-bound `possession_verify` or fresh `closet_register` live proof
+          // Verify without consuming yet so a 409 outfit-move question does not burn the live token.
           let proof = await verifyAndConsumePossessionProof(db, {
             token: captureProofToken,
             userId: req.user.id,
             expectedPurpose: 'possession_verify',
             expectedGarmentId: garmentId,
             expectedImageSha256,
+            consume: false,
           });
           if (!proof.ok && proof.code === 'POSSESSION_PROOF_PURPOSE_MISMATCH') {
             proof = await verifyAndConsumePossessionProof(db, {
@@ -394,11 +416,16 @@ export function mountClosetRoutes(router, deps) {
               userId: req.user.id,
               expectedPurpose: 'closet_register',
               expectedImageSha256,
+              consume: false,
             });
           }
           if (!proof.ok) {
             return res.status(proof.status || 422).json(proof);
           }
+          pendingProofConsume = {
+            challengeId: proof.challengeId,
+            imageSha256: proof.imageSha256,
+          };
 
           let originalFrontUrl = null;
           if (rawOriginalFront && typeof saveDataUrlImage === 'function') {
@@ -491,6 +518,8 @@ export function mountClosetRoutes(router, deps) {
             storedPhotoUrls: [ownershipProof?.originalFrontUrl, ownershipProof?.receiptUrl].filter(
               (url) => url && !newlyUploadedUrls.includes(url)
             ),
+            outfitsToo,
+            pendingProofConsume,
           }
         );
       } catch (err) {
@@ -502,9 +531,17 @@ export function mountClosetRoutes(router, deps) {
       }
       if (!result.ok) {
         await enqueuePendingUploadUrls(db, newlyUploadedUrls);
-        return res
-          .status(result.status)
-          .json({ error: result.error, ...(result.code ? { code: result.code } : {}) });
+        return res.status(result.status).json({
+          error: result.error,
+          ...(result.code ? { code: result.code } : {}),
+          ...(result.code === OUTFIT_MOVE_CHOICE_NEEDED_CODE
+            ? {
+                outfitCount: result.outfitCount,
+                outfitTitles: result.outfitTitles,
+                privateItemCount: result.privateItemCount,
+              }
+            : {}),
+        });
       }
 
       if (ownershipProof?.method === 'live_camera') {
