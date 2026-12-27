@@ -368,6 +368,9 @@ describe('Wave 4 Push Notifications, Apple JWKS Rotation, Distributed Scale Guar
             if (closet === 'error') throw new Error('lookup failed');
             return closet === 'ready' ? [{ name: 'Coat', created_at: '2025-01-01' }] : [];
           },
+          get() {
+            return undefined;
+          },
         };
       },
     };
