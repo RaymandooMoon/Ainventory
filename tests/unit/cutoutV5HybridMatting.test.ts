@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   cutoutStudioBackdropToRgba,
+  isDesktopForWebGpu,
   parseStudioKeyHexToRgb,
+  probeImglyWebGpuAdapter,
   reconcileAiCutoutWithStudioBackdrop,
   resolvePreferredImglyDevice,
+  runImglyInferenceWithPreload,
 } from '../../src/services/cutoutService.ts';
 import { buildCutoutBackdropDirective } from '../../src/services/weatherPromptBuilder.ts';
 
@@ -334,5 +337,392 @@ describe('V5 Bidirectional AI×Chroma Hybrid Matting, Universal Despill & WebGPU
     cutoutStudioBackdropToRgba(umbBuf, w3, h3);
     assert.equal(umbBuf[(4 * w3 + 4) * 4 + 3], 0, 'Outer warm-stone backdrop must be transparent');
     assert.equal(umbBuf[(30 * w3 + 150) * 4 + 3], 255, 'Single-edge taupe umbrella canopy must remain 100% opaque');
+  });
+
+  it('uses WebGPU only on desktop without requesting an adapter on phones, iPad-as-Macintosh, or Capacitor', async () => {
+    const makeNav = (
+      userAgent: string,
+      extra?: {
+        maxTouchPoints?: number;
+        userAgentData?: { mobile?: boolean };
+      }
+    ) => {
+      let adapterRequests = 0;
+      const nav = {
+        userAgent,
+        maxTouchPoints: extra?.maxTouchPoints ?? 0,
+        ...(extra?.userAgentData ? { userAgentData: extra.userAgentData } : {}),
+        gpu: {
+          requestAdapter: async () => {
+            adapterRequests += 1;
+            return { name: 'mock-adapter' };
+          },
+        },
+      };
+      return { nav, getAdapterRequests: () => adapterRequests };
+    };
+
+    const nonDesktopCases = [
+      {
+        label: 'iPhone',
+        ...makeNav('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15'),
+        win: {},
+      },
+      {
+        label: 'Android phone',
+        ...makeNav('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/130.0.0.0'),
+        win: {},
+      },
+      {
+        label: 'userAgentData.mobile true',
+        ...makeNav('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130.0.0.0', {
+          userAgentData: { mobile: true },
+        }),
+        win: {},
+      },
+      {
+        label: 'iPad calling itself Macintosh',
+        ...makeNav('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15', {
+          maxTouchPoints: 5,
+        }),
+        win: {},
+      },
+      {
+        label: 'Macintosh with unknown maxTouchPoints',
+        ...(() => {
+          let adapterRequests = 0;
+          return {
+            nav: {
+              userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15',
+              gpu: {
+                requestAdapter: async () => {
+                  adapterRequests += 1;
+                  return { name: 'mock-adapter' };
+                },
+              },
+            },
+            getAdapterRequests: () => adapterRequests,
+          };
+        })(),
+        win: {},
+      },
+      {
+        label: 'Android tablet requesting desktop site',
+        ...makeNav('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36', {
+          maxTouchPoints: 5,
+          userAgentData: { mobile: false },
+        }),
+        win: {},
+      },
+      {
+        label: 'Unknown platform with touch points',
+        ...makeNav('Mozilla/5.0 (X11; CustomOS x86_64) AppleWebKit/537.36', {
+          maxTouchPoints: 2,
+          userAgentData: { mobile: false },
+        }),
+        win: {},
+      },
+      {
+        label: 'Capacitor native app',
+        ...makeNav('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0'),
+        win: { Capacitor: { isNativePlatform: () => true } },
+      },
+      {
+        label: 'Capacitor non-web platform',
+        ...makeNav('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0'),
+        win: { Capacitor: { getPlatform: () => 'ios' } },
+      },
+    ];
+
+    for (const c of nonDesktopCases) {
+      assert.equal(isDesktopForWebGpu(c.nav, c.win), false, `${c.label} must not be desktop`);
+      const hasWebGpu = await probeImglyWebGpuAdapter(c.nav, c.win);
+      assert.equal(hasWebGpu, false, `${c.label} must not get WebGPU`);
+      assert.equal(c.getAdapterRequests(), 0, `${c.label} must not call requestAdapter`);
+      assert.equal(
+        resolvePreferredImglyDevice({ hasWebGpu, webGpuBroken: false }),
+        'cpu',
+        `${c.label} must resolve to cpu`
+      );
+    }
+
+    assert.equal(isDesktopForWebGpu(undefined, undefined), false);
+    assert.equal(isDesktopForWebGpu({ userAgent: '' }, {}), false);
+
+    const macDesktop = makeNav('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15', {
+      maxTouchPoints: 0,
+    });
+    assert.equal(isDesktopForWebGpu(macDesktop.nav, {}), true);
+    assert.equal(isDesktopForWebGpu(macDesktop.nav, { Capacitor: { isNativePlatform: () => false, getPlatform: () => 'web' } }), true);
+    const macHasWebGpu = await probeImglyWebGpuAdapter(macDesktop.nav, {});
+    assert.equal(macHasWebGpu, true);
+    assert.equal(macDesktop.getAdapterRequests(), 1);
+    assert.equal(resolvePreferredImglyDevice({ hasWebGpu: macHasWebGpu, webGpuBroken: false }), 'gpu');
+
+    const winDesktop = makeNav('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0.0.0', {
+      maxTouchPoints: 10,
+      userAgentData: { mobile: false },
+    });
+    assert.equal(isDesktopForWebGpu(winDesktop.nav, {}), true);
+    assert.equal(await probeImglyWebGpuAdapter(winDesktop.nav, {}), true);
+    assert.equal(winDesktop.getAdapterRequests(), 1);
+
+    const linuxDesktop = makeNav('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36', {
+      maxTouchPoints: 0,
+      userAgentData: { mobile: false },
+    });
+    assert.equal(isDesktopForWebGpu(linuxDesktop.nav, {}), true);
+    assert.equal(await probeImglyWebGpuAdapter(linuxDesktop.nav, {}), true);
+    assert.equal(linuxDesktop.getAdapterRequests(), 1);
+
+    const crosDesktop = makeNav('Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36', {
+      maxTouchPoints: 10,
+      userAgentData: { mobile: false },
+    });
+    assert.equal(isDesktopForWebGpu(crosDesktop.nav, {}), true);
+    assert.equal(await probeImglyWebGpuAdapter(crosDesktop.nav, {}), true);
+    assert.equal(crosDesktop.getAdapterRequests(), 1);
+  });
+
+  it('keeps WebGPU healthy on slow or timed-out preload and falls back to CPU only when GPU errors without timing out', async () => {
+    const inputBlob = new Blob(['input'], { type: 'image/png' });
+    const gpuBlob = new Blob(['gpu'], { type: 'image/png' });
+    const cpuBlob = new Blob(['cpu'], { type: 'image/png' });
+
+    // 1) Preload takes longer than gpuTimeoutMs but completes inside total budget: GPU timer starts after preload,
+    //    and both preload and removeBackground receive the exact same settings object (equal JSON.stringify).
+    {
+      const calls: string[] = [];
+      const captured: {
+        preloadCfg: Record<string, unknown> | null;
+        removeCfg: Record<string, unknown> | null;
+      } = { preloadCfg: null, removeCfg: null };
+      const totalController = new AbortController();
+      const totalTimer = setTimeout(() => totalController.abort('timeout'), 500);
+      try {
+        const res = await runImglyInferenceWithPreload({
+          inputBlob,
+          publicPath: 'https://example.com/models/',
+          preferredDevice: 'gpu',
+          totalSignal: totalController.signal,
+          gpuTimeoutMs: 50,
+          preloadFn: async (cfg) => {
+            calls.push('preload');
+            captured.preloadCfg = cfg;
+            await new Promise((resolve) => setTimeout(resolve, 80));
+          },
+          removeFn: async (_blob, cfg) => {
+            calls.push(`remove:${String(cfg.device)}`);
+            captured.removeCfg = cfg;
+            assert.equal(cfg.model, 'isnet_fp16');
+            assert.equal(cfg.publicPath, 'https://example.com/models/');
+            return gpuBlob;
+          },
+        });
+        assert.equal(res.status, 'ok');
+        assert.equal(res.blob, gpuBlob);
+        assert.equal(res.gpuBroken, false);
+        assert.deepEqual(calls, ['preload', 'remove:gpu']);
+        assert.ok(captured.preloadCfg);
+        assert.ok(captured.removeCfg);
+        assert.equal(captured.preloadCfg, captured.removeCfg);
+        assert.equal(JSON.stringify(captured.preloadCfg), JSON.stringify(captured.removeCfg));
+        assert.equal(captured.preloadCfg.model, 'isnet_fp16');
+        assert.equal(captured.preloadCfg.device, 'gpu');
+        assert.equal(captured.preloadCfg.publicPath, 'https://example.com/models/');
+        assert.deepEqual(captured.preloadCfg.fetchArgs, { signal: totalController.signal });
+        assert.deepEqual(captured.preloadCfg.output, { format: 'image/png', quality: 0.92 });
+      } finally {
+        clearTimeout(totalTimer);
+      }
+    }
+
+    // 2) Preload itself times out under totalSignal: WebGPU is NOT marked broken and removeFn is never called.
+    {
+      const calls: string[] = [];
+      const totalController = new AbortController();
+      const totalTimer = setTimeout(() => totalController.abort('timeout'), 40);
+      try {
+        const res = await runImglyInferenceWithPreload({
+          inputBlob,
+          preferredDevice: 'gpu',
+          totalSignal: totalController.signal,
+          gpuTimeoutMs: 200,
+          preloadFn: async (cfg) => {
+            calls.push('preload');
+            const sig = (cfg.fetchArgs as { signal: AbortSignal }).signal;
+            await new Promise<void>((_resolve, reject) => {
+              sig.addEventListener('abort', () => reject(new Error('download timeout')), { once: true });
+            });
+          },
+          removeFn: async (_blob, cfg) => {
+            calls.push(`remove:${String(cfg.device)}`);
+            return gpuBlob;
+          },
+        });
+        assert.equal(res.status, 'aborted');
+        assert.equal(res.gpuBroken, false);
+        assert.deepEqual(calls, ['preload']);
+      } finally {
+        clearTimeout(totalTimer);
+      }
+    }
+
+    // 3) Total deadline expires during GPU calculation before gpuTimeoutMs: skip CPU without blaming WebGPU.
+    {
+      const calls: string[] = [];
+      const totalController = new AbortController();
+      const totalTimer = setTimeout(() => totalController.abort('timeout'), 40);
+      try {
+        const res = await runImglyInferenceWithPreload({
+          inputBlob,
+          preferredDevice: 'gpu',
+          totalSignal: totalController.signal,
+          gpuTimeoutMs: 500,
+          preloadFn: async () => {
+            calls.push('preload');
+          },
+          removeFn: async (_blob, cfg) => {
+            calls.push(`remove:${String(cfg.device)}`);
+            const sig = (cfg.fetchArgs as { signal: AbortSignal }).signal;
+            await new Promise<void>((_resolve, reject) => {
+              sig.addEventListener('abort', () => reject(new Error('total timeout')), { once: true });
+            });
+            return gpuBlob;
+          },
+        });
+        assert.equal(res.status, 'unavailable');
+        assert.equal(res.gpuTimedOut, true);
+        assert.equal(res.gpuBroken, false);
+        assert.deepEqual(calls, ['preload', 'remove:gpu']);
+      } finally {
+        clearTimeout(totalTimer);
+      }
+    }
+
+    // 4) GPU throws a runtime error: mark WebGPU broken and fall back to CPU in remaining time.
+    {
+      const calls: string[] = [];
+      const totalController = new AbortController();
+      const totalTimer = setTimeout(() => totalController.abort('timeout'), 500);
+      try {
+        const res = await runImglyInferenceWithPreload({
+          inputBlob,
+          preferredDevice: 'gpu',
+          totalSignal: totalController.signal,
+          gpuTimeoutMs: 200,
+          preloadFn: async () => {
+            calls.push('preload');
+          },
+          removeFn: async (_blob, cfg) => {
+            calls.push(`remove:${String(cfg.device)}`);
+            if (cfg.device === 'gpu') {
+              throw new Error('gpu error');
+            }
+            assert.deepEqual(cfg.fetchArgs, { signal: totalController.signal });
+            return cpuBlob;
+          },
+        });
+        assert.equal(res.status, 'ok');
+        assert.equal(res.blob, cpuBlob);
+        assert.equal(res.gpuBroken, true);
+        assert.equal(res.gpuTimedOut, false);
+        assert.deepEqual(calls, ['preload', 'remove:gpu', 'remove:cpu']);
+      } finally {
+        clearTimeout(totalTimer);
+      }
+    }
+
+    // 5) GPU calculation exceeds gpuTimeoutMs: mark WebGPU broken and do NOT start CPU.
+    {
+      const calls: string[] = [];
+      const totalController = new AbortController();
+      const totalTimer = setTimeout(() => totalController.abort('timeout'), 500);
+      try {
+        const res = await runImglyInferenceWithPreload({
+          inputBlob,
+          preferredDevice: 'gpu',
+          totalSignal: totalController.signal,
+          gpuTimeoutMs: 30,
+          preloadFn: async () => {
+            calls.push('preload');
+          },
+          removeFn: async (_blob, cfg) => {
+            calls.push(`remove:${String(cfg.device)}`);
+            const sig = (cfg.fetchArgs as { signal: AbortSignal }).signal;
+            assert.equal(sig, totalController.signal);
+            await new Promise<void>((_resolve, reject) => {
+              sig.addEventListener('abort', () => reject(new Error('gpu timeout')), { once: true });
+            });
+            return gpuBlob;
+          },
+        });
+        assert.equal(res.status, 'unavailable');
+        assert.equal(res.gpuTimedOut, true);
+        assert.equal(res.gpuBroken, true);
+        assert.deepEqual(calls, ['preload', 'remove:gpu']);
+      } finally {
+        clearTimeout(totalTimer);
+      }
+    }
+
+    // 6) Preload throws a network error: keep WebGPU enabled and fall back to CPU.
+    {
+      const calls: string[] = [];
+      const totalController = new AbortController();
+      const totalTimer = setTimeout(() => totalController.abort('timeout'), 500);
+      try {
+        const res = await runImglyInferenceWithPreload({
+          inputBlob,
+          preferredDevice: 'gpu',
+          totalSignal: totalController.signal,
+          gpuTimeoutMs: 200,
+          preloadFn: async () => {
+            calls.push('preload');
+            throw new TypeError('Failed to fetch');
+          },
+          removeFn: async (_blob, cfg) => {
+            calls.push(`remove:${String(cfg.device)}`);
+            return cpuBlob;
+          },
+        });
+        assert.equal(res.status, 'ok');
+        assert.equal(res.blob, cpuBlob);
+        assert.equal(res.gpuBroken, false);
+        assert.deepEqual(calls, ['preload', 'remove:cpu']);
+      } finally {
+        clearTimeout(totalTimer);
+      }
+    }
+
+    // 7) Preload throws a non-abort, non-network error: mark WebGPU broken and fall back to CPU in remaining time.
+    {
+      const calls: string[] = [];
+      const totalController = new AbortController();
+      const totalTimer = setTimeout(() => totalController.abort('timeout'), 500);
+      try {
+        const res = await runImglyInferenceWithPreload({
+          inputBlob,
+          preferredDevice: 'gpu',
+          totalSignal: totalController.signal,
+          gpuTimeoutMs: 200,
+          preloadFn: async () => {
+            calls.push('preload');
+            throw new Error('Failed to create ONNX session');
+          },
+          removeFn: async (_blob, cfg) => {
+            calls.push(`remove:${String(cfg.device)}`);
+            assert.deepEqual(cfg.fetchArgs, { signal: totalController.signal });
+            return cpuBlob;
+          },
+        });
+        assert.equal(res.status, 'ok');
+        assert.equal(res.blob, cpuBlob);
+        assert.equal(res.gpuBroken, true);
+        assert.deepEqual(calls, ['preload', 'remove:cpu']);
+      } finally {
+        clearTimeout(totalTimer);
+      }
+    }
   });
 });
