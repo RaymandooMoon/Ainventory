@@ -4,7 +4,7 @@
  * ---------------------------------------------------------------------------
  * Daily 07:30 KST Weather Outfit & Weekly Sleeper Garment Web Push Dispatcher.
  *
- * - Queries opted-in subscriptions via `/api/admin/notifications/candidates`
+ * - Queries opted-in subscriptions via `/api/admin/notifications/audience-candidates`
  *   using `CBT_BATCH_API_TOKEN`.
  * - Fetches live Seoul morning temperature & condition from Open-Meteo for
  *   personalized `daily_weather` copy (graceful fallback when offline).
@@ -51,6 +51,9 @@ export async function fetchMorningWeatherSummary(fetchImpl = fetch) {
 
 const ALLOWED_SKIP_REASONS = new Set([
   'missing_api_base_or_batch_token',
+  'test_recipient_missing',
+  'audience_not_confirmed',
+  'test_recipient_not_found',
   'owner_audience_has_more_than_one_member',
 ]);
 
@@ -125,6 +128,11 @@ export async function runDailyReminderBatch(options = {}) {
     String(options.vapidSubject ?? env.VAPID_SUBJECT ?? 'mailto:raymond@ainvtry.com').trim() ||
     'mailto:raymond@ainvtry.com';
   const vapidConfigured = Boolean(vapidPublicKey && vapidPrivateKey);
+  const testRecipientEmail = String(
+    options.testRecipientEmail ?? env.PUSH_TEST_RECIPIENT_EMAIL ?? ''
+  )
+    .trim()
+    .toLowerCase();
   const fetchImpl = options.fetchImpl || fetch;
 
   if (!apiBaseUrl || !batchToken) {
@@ -144,10 +152,32 @@ export async function runDailyReminderBatch(options = {}) {
     };
   }
 
+  if (audience === 'owner' && (!testRecipientEmail || !testRecipientEmail.includes('@'))) {
+    return {
+      ok: false,
+      skipped: true,
+      skipReason: 'test_recipient_missing',
+      kind,
+      dryRun,
+      audience,
+      vapidConfigured,
+      candidates: 0,
+      receivers: 0,
+      dispatched: 0,
+      failed: 0,
+      pruned: 0,
+    };
+  }
+
+  const requestHeaders = {
+    Authorization: `Bearer ${batchToken}`,
+    ...(audience === 'owner' ? { 'X-Push-Test-Recipient': testRecipientEmail } : {}),
+  };
+
   const res = await fetchImpl(
-    `${apiBaseUrl}/api/admin/notifications/candidates?kind=${encodeURIComponent(kind)}&audience=${encodeURIComponent(audience)}`,
+    `${apiBaseUrl}/api/admin/notifications/audience-candidates?kind=${encodeURIComponent(kind)}&audience=${encodeURIComponent(audience)}`,
     {
-      headers: { Authorization: `Bearer ${batchToken}` },
+      headers: requestHeaders,
       signal: AbortSignal.timeout(12_000),
     }
   );
@@ -160,6 +190,41 @@ export async function runDailyReminderBatch(options = {}) {
   }
 
   const body = await res.json();
+  // Fail closed when talking to an older server or mismatched audience response.
+  if (body?.audience !== audience) {
+    return {
+      ok: false,
+      skipped: true,
+      skipReason: 'audience_not_confirmed',
+      kind,
+      dryRun,
+      audience,
+      vapidConfigured,
+      candidates: 0,
+      receivers: 0,
+      dispatched: 0,
+      failed: 0,
+      pruned: 0,
+    };
+  }
+
+  if (audience === 'owner' && body?.recipientMatched !== true) {
+    return {
+      ok: false,
+      skipped: true,
+      skipReason: 'test_recipient_not_found',
+      kind,
+      dryRun,
+      audience,
+      vapidConfigured,
+      candidates: 0,
+      receivers: 0,
+      dispatched: 0,
+      failed: 0,
+      pruned: 0,
+    };
+  }
+
   const candidates = Array.isArray(body?.candidates) ? body.candidates : [];
   const receiverKeys = new Set(
     candidates.map((c, idx) =>

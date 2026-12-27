@@ -18,12 +18,11 @@ on:
           - 'daily_weather'
           - 'sleeper_weekly'
       audience:
-        description: 'Target audience (owner sends only to admin accounts and requires one member)'
+        description: 'Target audience (manual runs only target owner)'
         type: choice
         default: 'owner'
         options:
           - 'owner'
-          - 'all'
 
 permissions:
   contents: read
@@ -47,14 +46,14 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           PUSH_SCHEDULE_ENABLED: ${{ vars.PUSH_SCHEDULE_ENABLED }}
+          PUSH_TEST_RECIPIENT_EMAIL: ${{ secrets.PUSH_TEST_RECIPIENT_EMAIL }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_KIND: ${{ inputs.kind }}
-          INPUT_AUDIENCE: ${{ inputs.audience }}
           CBT_API_BASE_URL: ${{ vars.CBT_API_BASE_URL || 'https://ainvtry.com' }}
           CBT_BATCH_API_TOKEN: ${{ secrets.CBT_BATCH_API_TOKEN }}
           VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
-          VAPID_SUBJECT: ${{ vars.VAPID_SUBJECT || 'mailto:raymond@ainvtry.com' }}
+          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT || vars.VAPID_SUBJECT || 'mailto:raymond@ainvtry.com' }}
         run: |
           KIND="${INPUT_KIND:-daily_weather}"
           if [[ "${EVENT_NAME}" == "schedule" ]]; then
@@ -66,12 +65,8 @@ jobs:
             AUDIENCE="all"
             DRY_RUN="false"
           else
-            AUDIENCE="${INPUT_AUDIENCE:-owner}"
+            AUDIENCE="owner"
             DRY_RUN="${INPUT_DRY_RUN:-true}"
-          fi
-          if [[ "${EVENT_NAME}" == "workflow_dispatch" && "${AUDIENCE}" == "all" && "${DRY_RUN}" != "true" && "${PUSH_SCHEDULE_ENABLED}" != "true" ]]; then
-            echo "Refusing live push to audience 'all': set repository variable PUSH_SCHEDULE_ENABLED to 'true' first." >&2
-            exit 1
           fi
           FLAGS=(--kind "${KIND}" --audience "${AUDIENCE}")
           if [[ "${DRY_RUN}" == "true" ]]; then

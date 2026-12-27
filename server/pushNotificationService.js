@@ -245,15 +245,53 @@ export async function pruneExpiredPushSubscription(db, endpoint) {
   return { ok: true, pruned: Number(res?.changes || 0), endpoint: cleanEndpoint };
 }
 
+export async function resolveUniqueVerifiedRecipientId(db, rawEmail) {
+  const email = String(rawEmail || '').trim().toLowerCase();
+  if (!email || !email.includes('@')) {
+    return { matched: false, userId: null };
+  }
+  const rows = await db
+    .prepare(
+      `SELECT u.id
+       FROM users u
+       WHERE lower(TRIM(COALESCE(u.email, ''))) = ?
+         AND (
+           (u.verified_at IS NOT NULL AND TRIM(u.verified_at) != '')
+           OR EXISTS (
+             SELECT 1 FROM user_identities ui
+             WHERE ui.user_id = u.id
+               AND ui.provider = 'google'
+               AND ui.email_verified = 1
+               AND lower(TRIM(COALESCE(ui.provider_email, ''))) = ?
+           )
+         )
+       LIMIT 2`
+    )
+    .all(email, email);
+  if (!Array.isArray(rows) || rows.length !== 1) {
+    return { matched: false, userId: null };
+  }
+  const userId = Number(rows[0]?.id);
+  return Number.isFinite(userId) && userId > 0
+    ? { matched: true, userId }
+    : { matched: false, userId: null };
+}
+
 export async function listDispatchCandidates(
   db,
-  { kind = 'daily_weather', audience = 'all', nowMs = Date.now() } = {}
+  { kind = 'daily_weather', audience = 'all', recipientUserId = null, nowMs = Date.now() } = {}
 ) {
   await ensureLazy(db);
   const col = kind === 'sleeper_weekly' ? 'sleeper_weekly_enabled' : 'daily_weather_enabled';
   const ownerOnly = audience === 'owner';
-  const roleClause = ownerOnly ? ' AND u.role = ?' : '';
-  const params = ownerOnly ? ['admin'] : [];
+  if (ownerOnly) {
+    const uid = Number(recipientUserId);
+    if (!Number.isFinite(uid) || uid <= 0) {
+      return [];
+    }
+  }
+  const ownerClause = ownerOnly ? ' AND u.id = ?' : '';
+  const params = ownerOnly ? [Number(recipientUserId)] : [];
   const rows = await db
     .prepare(
       `SELECT
@@ -269,7 +307,7 @@ export async function listDispatchCandidates(
        FROM notification_prefs p
        JOIN users u ON u.id = p.user_id
        JOIN push_subscriptions s ON s.user_id = p.user_id
-       WHERE p.${col} = 1${roleClause}`
+       WHERE p.${col} = 1${ownerClause}`
     )
     .all(...params);
 

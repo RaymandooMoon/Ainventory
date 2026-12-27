@@ -47,29 +47,42 @@ describe('daily-weather-push.yml safety guards', () => {
     assert.match(workflowText, /PUSH_SCHEDULE_ENABLED:\s*\$\{\{\s*vars\.PUSH_SCHEDULE_ENABLED\s*\}\}/);
   });
 
-  it('defaults manual dispatch to dry_run true and audience owner with owner/all choices', () => {
+  it('defaults manual dispatch to dry_run true and owner-only audience without an all option', () => {
     assert.match(
       workflowText,
       /dry_run:[\s\S]*?type:\s*boolean[\s\S]*?default:\s*true/
     );
     assert.match(
       workflowText,
-      /audience:[\s\S]*?type:\s*choice[\s\S]*?default:\s*'owner'[\s\S]*?options:[\s\S]*?-\s*'owner'[\s\S]*?-\s*'all'/
+      /audience:[\s\S]*?type:\s*choice[\s\S]*?default:\s*'owner'[\s\S]*?options:\s*\n\s*-\s*'owner'(?!\s*\n\s*-\s*'all')/
     );
+    assert.equal(/-\s*'all'/.test(workflowText), false);
   });
 
-  it('passes inputs via env, blocks unapproved live all runs, and keeps ${{ inputs. out of run blocks', () => {
+  it('passes inputs via env, keeps manual runs on owner, reads VAPID_SUBJECT from secrets first, and keeps ${{ inputs. out of run blocks', () => {
     const runBlocks = extractRunBlocks(workflowText);
     assert.ok(runBlocks.length > 0);
     for (const block of runBlocks) {
       assert.equal(block.includes('${{ inputs.'), false);
+      assert.equal(block.includes('${{'), false);
     }
     const combinedRun = runBlocks.join('\n');
     assert.match(combinedRun, /AUDIENCE="all"/);
+    assert.match(combinedRun, /AUDIENCE="owner"/);
     assert.match(combinedRun, /PUSH_SCHEDULE_ENABLED.*!=.*"true"/);
     assert.match(combinedRun, /--audience "\$\{AUDIENCE\}"/);
+    assert.equal(workflowText.includes('INPUT_AUDIENCE'), false);
+    assert.equal(combinedRun.includes('INPUT_AUDIENCE'), false);
     assert.match(workflowText, /INPUT_DRY_RUN:\s*\$\{\{\s*inputs\.dry_run\s*\}\}/);
     assert.match(workflowText, /INPUT_KIND:\s*\$\{\{\s*inputs\.kind\s*\}\}/);
-    assert.match(workflowText, /INPUT_AUDIENCE:\s*\$\{\{\s*inputs\.audience\s*\}\}/);
+    assert.match(
+      workflowText,
+      /PUSH_TEST_RECIPIENT_EMAIL:\s*\$\{\{\s*secrets\.PUSH_TEST_RECIPIENT_EMAIL\s*\}\}/
+    );
+    assert.equal(combinedRun.includes('PUSH_TEST_RECIPIENT_EMAIL'), false);
+    assert.match(
+      workflowText,
+      /VAPID_SUBJECT:\s*\$\{\{\s*secrets\.VAPID_SUBJECT\s*\|\|\s*vars\.VAPID_SUBJECT\s*\|\|\s*'mailto:raymond@ainvtry\.com'\s*\}\}/
+    );
   });
 });
