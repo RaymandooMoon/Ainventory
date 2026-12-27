@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { HQ_BRAND } from './hqConfig.js';
 import { issueHqAgentToken } from './hqAgentTokens.js';
 import { decideHqApproval, listHqApprovals } from './hqApprovals.js';
-import { deleteHqConnector, listHqConnectors, saveHqConnector } from './hqConnectors.js';
+import { confirmHqConnectorAge, deleteHqConnector, listHqConnectors, saveHqConnector } from './hqConnectors.js';
 import { asyncRoute, loadWorkspace } from './hqHttp.js';
 import { listHqUsage } from './hqUsage.js';
 import { HqError, listAgents, setAgentAppearance } from './hqWorkspaceService.js';
@@ -104,8 +104,14 @@ function registerConnectorRoutes(router, { db, env }) {
   }));
   router.post('/workspaces/:workspaceId/connectors', asyncRoute(async (req, res) => {
     const ws = await loadWorkspace(db, req, { manage: true });
-    const connector = await saveHqConnector(db, ws.id, { provider: req.body?.provider, adminKey: req.body?.adminKey }, env, undefined, { auditActor: req.hqUser.id });
+    const { provider, adminKey, age16Confirmed } = req.body || {};
+    const connector = await saveHqConnector(db, ws.id, { provider, adminKey, age16Confirmed }, env, undefined, { auditActor: req.hqUser.id });
     res.status(201).json({ ok: true, connector });
+  }));
+  router.post('/workspaces/:workspaceId/connectors/:connectorId/confirm-age', asyncRoute(async (req, res) => {
+    const ws = await loadWorkspace(db, req, { manage: true });
+    await confirmHqConnectorAge(db, ws.id, req.params.connectorId, req.hqUser.id, req.body?.age16Confirmed);
+    res.json({ ok: true });
   }));
   router.delete('/workspaces/:workspaceId/connectors/:connectorId', asyncRoute(async (req, res) => {
     const ws = await loadWorkspace(db, req, { manage: true });

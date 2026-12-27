@@ -48,12 +48,27 @@ const views = registerHooks({
 const { ConnectOpeningStage } = await import('../../src/hq/connect/ConnectOpeningStage.tsx');
 const { DemoPage } = await import('../../src/hq/DemoPage.tsx');
 const { AccountPage } = await import('../../src/hq/account/AccountPage.tsx');
+const { AdminKeyCard } = await import('../../src/hq/account/AdminKeys.tsx');
 const { renderControlBar, renderPublicTopBar } = await import('../../src/dev-hq/exec-slice/execSliceTopBarsView.tsx');
 const { SaasOnboardingShareDrawer } = await import('../../src/dev-hq/exec-slice/SaasOnboardingShareDrawer.tsx');
 views.deregister();
 
 for (const lang of ['ko', 'en'] as const) {
   const en = lang === 'en';
+  it(`asks the owner for an unchecked age answer on keys that still need it (${lang})`, () => {
+    const props = { lang, workspaceId: 'ws', owner: true };
+    const existing = { id: 'id', maskedPrefix: '…', provider: 'openai' as const, ageConfirmed: false };
+    const pending = renderToStaticMarkup(createElement(AdminKeyCard, { ...props, connector: existing }));
+    const confirmed = renderToStaticMarkup(createElement(AdminKeyCard, { ...props, connector: { ...existing, ageConfirmed: true } }));
+    const admin = renderToStaticMarkup(createElement(AdminKeyCard, { ...props, owner: false, connector: existing }));
+    assert.equal(pending.match(/type="checkbox"/g)?.length, 1);
+    assert.doesNotMatch(pending, / checked/);
+    assert.ok(pending.includes(en ? 'I am 16 or older' : '만 16세 이상입니다'));
+    assert.ok(pending.includes(en ? 'Remove key' : '키 지우기'));
+    assert.match(pending, en ? /needs age confirmation/ : /나이 확인이 필요/);
+    assert.doesNotMatch(confirmed + admin, /type="checkbox"/);
+  });
+
   it(`exposes the example badge beside replay with either cast (${lang})`, () => {
     const agent = { id: 'test', displayName: 'Test AI', toolKind: 'test', appearance: null };
     for (const agents of [[], [agent]]) {

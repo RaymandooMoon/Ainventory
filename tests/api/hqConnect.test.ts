@@ -1,7 +1,7 @@
 // [UPM-HQ-02] HQ MCP agent tools (appearance, usage, approvals), connectors and usage (/api/hq/v1, flag-gated)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { setHqAgentCharacter } from '../../server/hq/hqAgentCharacter.js';
 import { recordHqAgentActivity } from '../../server/hq/hqAgentProgress.js';
 import { issueHqAgentToken } from '../../server/hq/hqAgentTokens.js';
@@ -11,7 +11,7 @@ import { createHqMcpHandler } from '../../server/hq/hqMcp.js';
 import { recordHqUsage } from '../../server/hq/hqUsage.js';
 import { setAgentAppearance } from '../../server/hq/hqWorkspaceService.js';
 import { runHqUsageCollection } from '../../server/hq/usageCollectors/runUsageCollection.js';
-import { HQ_TEST_ENV, hqClient, mcpClient, startHqServer, toolCall } from './hqTestHarness.ts';
+import { HQ_TEST_ENV, deleteOwnAccount, hqClient, mcpClient, startHqServer, toolCall } from './hqTestHarness.ts';
 import type { Json } from './hqTestHarness.ts';
 
 const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
@@ -230,9 +230,9 @@ test('[UPM-HQ-02] connector admin keys are stored encrypted and only a masked pr
   try {
     const { call, wsId } = await setupAgent(hq.base);
     const fakeKey = ['sk', 'admin', 'A'.repeat(30)].join('-');
-    assert.equal((await call('POST', `/workspaces/${wsId}/connectors`, { provider: 'openai', adminKey: 'nope' })).status, 400);
-    assert.equal((await call('POST', `/workspaces/${wsId}/connectors`, { provider: 'gemini', adminKey: fakeKey })).status, 400);
-    const saved = await call('POST', `/workspaces/${wsId}/connectors`, { provider: 'openai', adminKey: fakeKey });
+    assert.equal((await call('POST', `/workspaces/${wsId}/connectors`, { age16Confirmed: true, provider: 'openai', adminKey: 'nope' })).status, 400);
+    assert.equal((await call('POST', `/workspaces/${wsId}/connectors`, { age16Confirmed: true, provider: 'gemini', adminKey: fakeKey })).status, 400);
+    const saved = await call('POST', `/workspaces/${wsId}/connectors`, { age16Confirmed: true, provider: 'openai', adminKey: fakeKey });
     assert.equal(saved.status, 201);
     assert.ok(!JSON.stringify(saved.json).includes(fakeKey));
     const row = await hq.db.prepare('SELECT ciphertext FROM hq_connector_credentials WHERE workspace_id = ?').get(wsId);
@@ -243,6 +243,104 @@ test('[UPM-HQ-02] connector admin keys are stored encrypted and only a masked pr
     assert.ok(!JSON.stringify(exported.json).includes(String(row.ciphertext)));
     assert.equal((await call('DELETE', `/workspaces/${wsId}/connectors/${list[0].id}`)).status, 200);
     assert.equal((await call('DELETE', `/workspaces/${wsId}/connectors/${list[0].id}`)).status, 404);
+  } finally {
+    await hq.close();
+  }
+});
+
+const testKey = (provider: string) => [...(provider === 'openai' ? ['sk', 'admin'] : ['sk', 'ant', 'admin']), randomBytes(16).toString('hex')].join('-');
+const connectorEnv = () => ({ ...HQ_TEST_ENV, HQ_CREDENTIAL_ENC_KEY: randomBytes(32).toString('hex') });
+
+test('[UPM-HQ-02] saving and replacing each provider key requires a fresh boolean age answer', async () => {
+  const env = connectorEnv();
+  const hq = await startHqServer(env);
+  try {
+    const { call, wsId } = await setupAgent(hq.base);
+    const path = `/workspaces/${wsId}/connectors`;
+    for (const provider of ['openai', 'anthropic']) {
+      const input = { provider, adminKey: testKey(provider) };
+      await assert.rejects(saveHqConnector(hq.db, wsId, input, env), { code: 'HQ_CONNECTOR_AGE_REQUIRED' });
+      for (const age16Confirmed of [undefined, false, 1, 'true', [true]]) {
+        const refused = await call('POST', path, { ...input, age16Confirmed, age14: true, ageConfirmedAt: new Date().toISOString() });
+        assert.equal(refused.status, 400);
+        assert.equal(refused.json.error, 'HQ_CONNECTOR_AGE_REQUIRED');
+      }
+      const start = Date.now();
+      const saved = await call('POST', path, { ...input, age16Confirmed: true, ageConfirmedAt: '2000-01-01' });
+      assert.equal(saved.status, 201);
+      const { id, ageConfirmed } = saved.json.connector;
+      assert.equal(ageConfirmed, true);
+      const row = await hq.db.prepare('SELECT age_confirmed_at FROM hq_connector_credentials WHERE id = ?').get(id);
+      assert.ok(Date.parse(row.age_confirmed_at) >= start && Date.parse(row.age_confirmed_at) <= Date.now());
+      const replacement = { provider, adminKey: testKey(provider) };
+      assert.equal((await call('POST', path, replacement)).status, 400);
+      assert.ok((await call('GET', path)).json.connectors.some((c: Json) => c.id === id));
+      const next = await call('POST', path, { ...replacement, age16Confirmed: true });
+      assert.equal(next.status, 201);
+      assert.notEqual(next.json.connector.id, id);
+      assert.equal(next.json.connector.ageConfirmed, true);
+    }
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-02] only the owner can confirm a legacy key, once, without replacing it, and export and erase the time', async () => {
+  const hq = await startHqServer(connectorEnv());
+  try {
+    const { call, wsId } = await setupAgent(hq.base);
+    const path = `/workspaces/${wsId}/connectors`;
+    const { id } = (await call('POST', path, { provider: 'openai', adminKey: testKey('openai'), age16Confirmed: true })).json.connector;
+    await hq.db.prepare('UPDATE hq_connector_credentials SET age_confirmed_at = NULL, age_confirmed_by = NULL WHERE id = ?').run(id);
+    const read = () => hq.db.prepare('SELECT * FROM hq_connector_credentials WHERE id = ?').get(id);
+    const before = await read();
+    const confirm = `${path}/${id}/confirm-age`;
+    assert.equal((await call('GET', path)).json.connectors[0].ageConfirmed, false);
+    assert.equal((await call('POST', confirm, {})).status, 400);
+    const other = hqClient(hq.base);
+    const login = (await other('POST', '/auth/mock', { subject: 'other' })).json;
+    const answer = { age16Confirmed: true };
+    assert.equal((await other('POST', confirm, answer)).status, 404);
+    assert.equal((await other('POST', `/workspaces/${login.workspace.id}/connectors/${id}/confirm-age`, answer)).status, 404);
+    await hq.db.prepare('INSERT INTO hq_members (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)').run(wsId, login.user.id, 'admin', new Date().toISOString());
+    assert.equal((await other('POST', confirm, answer)).status, 403);
+    await hq.db.prepare("UPDATE hq_members SET role = 'viewer' WHERE workspace_id = ? AND user_id = ?").run(wsId, login.user.id);
+    assert.equal((await other('POST', confirm, answer)).status, 403);
+    assert.deepEqual(await read(), before);
+    assert.equal((await call('POST', confirm, answer)).status, 200);
+    const after = await read();
+    assert.equal(after.ciphertext, before.ciphertext);
+    assert.ok(Number.isFinite(Date.parse(after.age_confirmed_at)));
+    assert.equal((await call('GET', path)).json.connectors[0].ageConfirmed, true);
+    assert.equal((await call('POST', confirm, answer)).status, 200);
+    assert.deepEqual(await read(), after);
+    const data = (await call('GET', '/account/export')).json;
+    assert.equal(data.user.ageConfirmedAt, null);
+    assert.equal(data.workspaces[0].connectors[0].age_confirmed_at, after.age_confirmed_at);
+    assert.equal((await deleteOwnAccount(call)).status, 200);
+    assert.ok(!(await read()));
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-02] an admin adding a key in another office exports and erases only their own confirmation', async () => {
+  const hq = await startHqServer(connectorEnv());
+  try {
+    const { call, wsId } = await setupAgent(hq.base);
+    const admin = hqClient(hq.base);
+    const { user } = (await admin('POST', '/auth/mock', { subject: 'admin' })).json;
+    await hq.db.prepare('INSERT INTO hq_members (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)').run(wsId, user.id, 'admin', new Date().toISOString());
+    const path = `/workspaces/${wsId}/connectors`;
+    const saved = await admin('POST', path, { provider: 'anthropic', adminKey: testKey('anthropic'), age16Confirmed: true });
+    assert.equal(saved.status, 201);
+    const data = (await admin('GET', '/account/export')).json;
+    assert.ok(Date.parse(data.user.otherWorkspaceKeyConfirmations[0].age_confirmed_at));
+    assert.equal((await call('GET', '/account/export')).json.workspaces[0].connectors[0].age_confirmed_at, null);
+    assert.equal((await deleteOwnAccount(admin)).status, 200);
+    const row = await hq.db.prepare('SELECT age_confirmed_by, age_confirmed_at FROM hq_connector_credentials WHERE id = ?').get(saved.json.connector.id);
+    assert.equal(row.age_confirmed_by, null);
+    assert.equal(row.age_confirmed_at, null);
   } finally {
     await hq.close();
   }
@@ -632,6 +730,7 @@ test('[UPM-HQ-02] workspace writes lock entitlements first on PostgreSQL, refuse
   const pg = makePgMock({
     get: (sql, args) => {
       if (sql.includes('FROM hq_entitlements')) return hasEntitlement && args[0] === 'ws_1' ? { ...ent } : undefined;
+      if (sql.includes('FROM hq_users')) return args[0] === 'usr_1' ? { id: 'usr_1' } : undefined;
       if (sql.includes('FROM hq_agents')) return args[0] === 'agt_1' && args[1] === 'ws_1' ? { ...agent } : undefined;
       if (sql.includes('SELECT COUNT(*)')) {
         return { n: [...approvals.values()].filter((r) => r.workspace_id === args[0] && r.agent_id === args[1] && r.status === 'pending').length };
@@ -735,7 +834,7 @@ test('[UPM-HQ-02] workspace writes lock entitlements first on PostgreSQL, refuse
   const fakeKey = ['sk', 'admin', 'B'.repeat(30)].join('-');
   const encEnv: Record<string, string | undefined> = { HQ_CREDENTIAL_ENC_KEY: 'a'.repeat(64) };
   start = pg.ops.length;
-  const connector = await saveHqConnector(pg.db, 'ws_1', { provider: 'openai', adminKey: fakeKey }, encEnv, now, { auditActor: 'usr_1' });
+  const connector = await saveHqConnector(pg.db, 'ws_1', { age16Confirmed: true, provider: 'openai', adminKey: fakeKey }, encEnv, now, { auditActor: 'usr_1' });
   checkWriteTx(start, 'INSERT INTO hq_connector_credentials', 'connector.save');
 
   start = pg.ops.length;
@@ -755,7 +854,7 @@ test('[UPM-HQ-02] workspace writes lock entitlements first on PostgreSQL, refuse
   await assert.rejects(createHqApproval(pg.db, { workspaceId: 'ws_1', agentId: 'agt_1', title: 'Deploy', detail: 'Green' }, now), isWsNotFound);
   await assert.rejects(decideHqApproval(pg.db, 'ws_1', approval.id, { decision: 'approved', note: 'Go', actor: 'usr_1', auditActor: 'usr_1' }, now), isWsNotFound);
   await assert.rejects(setHqAgentCharacter(pg.db, 'ws_1', 'agt_1', 'pulse', now, { auditActor: 'usr_1' }), isWsNotFound);
-  await assert.rejects(saveHqConnector(pg.db, 'ws_1', { provider: 'openai', adminKey: fakeKey }, encEnv, now, { auditActor: 'usr_1' }), isWsNotFound);
+  await assert.rejects(saveHqConnector(pg.db, 'ws_1', { age16Confirmed: true, provider: 'openai', adminKey: fakeKey }, encEnv, now, { auditActor: 'usr_1' }), isWsNotFound);
   await assert.rejects(deleteHqConnector(pg.db, 'ws_1', 'con_missing', { auditActor: 'usr_1' }), isWsNotFound);
   assert.equal(pg.ops.slice(beforeMissing).some((op) => /^(INSERT|UPDATE|DELETE)\b/.test(op.sql)), false);
 });
@@ -965,8 +1064,8 @@ test('[UPM-HQ-02] MCP proposal, usage, approval, progress and collector writes l
 
   // Usage collector: outside call runs before any lock; deleted workspace or connector writes nothing and does not stop others.
   liveWorkspaces.add('ws_1');
-  const c1 = await saveHqConnector(pg.db, 'ws_1', { provider: 'openai', adminKey: fakeOpenAiKey }, encEnv, now);
-  const c2 = await saveHqConnector(pg.db, 'ws_2', { provider: 'anthropic', adminKey: fakeAnthropicKey }, encEnv, now);
+  const c1 = await saveHqConnector(pg.db, 'ws_1', { age16Confirmed: true, provider: 'openai', adminKey: fakeOpenAiKey }, encEnv, now);
+  const c2 = await saveHqConnector(pg.db, 'ws_2', { age16Confirmed: true, provider: 'anthropic', adminKey: fakeAnthropicKey }, encEnv, now);
   usageRows.clear();
   start = pg.ops.length;
   let sawLockBeforeOpenAiFetch = false;

@@ -391,7 +391,7 @@ test('[UPM-HQ-01] maintenance returns 500 and records alert state when a connect
   try {
     const { workspaceId } = await seedWorkspace(hq);
     const { saveHqConnector } = await import('../../server/hq/hqConnectors.js');
-    await saveHqConnector(hq.db, workspaceId, { provider: 'openai', adminKey: ['sk', 'admin', 'Q'.repeat(30)].join('-') }, keyEnv);
+    await saveHqConnector(hq.db, workspaceId, { age16Confirmed: true, provider: 'openai', adminKey: ['sk', 'admin', 'Q'.repeat(30)].join('-') }, keyEnv);
     await hq.db.prepare('UPDATE hq_connector_credentials SET ciphertext = ? WHERE workspace_id = ?').run('not-valid-ciphertext', workspaceId);
     const res = await fetch(`${hq.base}/internal/maintenance`, {
       method: 'POST',

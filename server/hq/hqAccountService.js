@@ -41,10 +41,11 @@ async function exportWorkspace(db, workspaceId, userId) {
     db.prepare('SELECT agent_id, day, source, tokens_in, tokens_out, cost_usd, errors FROM hq_usage_daily WHERE workspace_id = ?').all(workspaceId),
     db.prepare('SELECT actor, action, meta_json, at FROM hq_audit_log WHERE workspace_id = ? ORDER BY at ASC').all(workspaceId),
   ]);
-  // Connector credentials are listed by provider only; ciphertext never leaves the server.
+  // Export only this member's confirmation, never the ciphertext or another member's answer.
   const connectors = await db
-    .prepare('SELECT provider, masked_prefix, created_at FROM hq_connector_credentials WHERE workspace_id = ?')
-    .all(workspaceId);
+    .prepare(`SELECT provider, masked_prefix, created_at, CASE WHEN age_confirmed_by = ? THEN age_confirmed_at END AS age_confirmed_at
+              FROM hq_connector_credentials WHERE workspace_id = ?`)
+    .all(userId, workspaceId);
   const [agentStatus, agentCharacters, agentProgress, agentWorkLog, approvals, members] = await Promise.all([
     db.prepare('SELECT agent_id, status, note, updated_at FROM hq_agent_status WHERE workspace_id = ?').all(workspaceId),
     db.prepare('SELECT agent_id, character_key, updated_at FROM hq_agent_character WHERE workspace_id = ?').all(workspaceId),
@@ -97,7 +98,15 @@ export async function exportHqAccount(db, userId, now = new Date()) {
   for (const id of ids) {
     workspaces.push(await exportWorkspace(db, id, userId));
   }
-  return { format: 'hq-account-export/v1', exportedAt: now.toISOString(), user: { ...toPublicUser(user), ageConfirmedAt: user.age_confirmed_at ?? null }, workspaces };
+  const otherWorkspaceKeyConfirmations = await db
+    .prepare(`SELECT c.workspace_id, c.provider, c.age_confirmed_at FROM hq_connector_credentials c
+              JOIN hq_workspaces w ON w.id = c.workspace_id WHERE c.age_confirmed_by = ? AND w.owner_user_id <> ?`)
+    .all(userId, userId);
+  return {
+    format: 'hq-account-export/v1', exportedAt: now.toISOString(),
+    user: { ...toPublicUser(user), ageConfirmedAt: user.age_confirmed_at ?? null, otherWorkspaceKeyConfirmations },
+    workspaces,
+  };
 }
 
 export async function deleteHqAccount(db, userId, env = process.env) {
@@ -123,6 +132,8 @@ export async function deleteHqAccount(db, userId, env = process.env) {
       }
       await tx.prepare('DELETE FROM hq_workspaces WHERE id = ?').run(id);
     }
+    // An admin's answer goes with their account, even when the workspace and key remain.
+    await tx.prepare('UPDATE hq_connector_credentials SET age_confirmed_at = NULL, age_confirmed_by = NULL WHERE age_confirmed_by = ?').run(userId);
     await tx.prepare('DELETE FROM hq_members WHERE user_id = ?').run(userId);
     await tx.prepare('DELETE FROM hq_sessions WHERE user_id = ?').run(userId);
     await tx.prepare('DELETE FROM hq_users WHERE id = ?').run(userId);

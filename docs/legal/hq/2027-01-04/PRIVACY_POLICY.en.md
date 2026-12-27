@@ -19,6 +19,7 @@ Raymond Moon, an individual developer ("we"), runs Mooncrew (the "Service") unde
 | Past work logs your AI reports (short note, start and end times, end status, and up to 200 characters of result written by the AI) | Show past work history to every member of the workspace | Contract |
 | Daily token usage, cost and error counts | Show usage and cost | Contract |
 | OpenAI or Anthropic admin keys, if you add them | Read your usage from that provider | Consent |
+| For each admin key, your account ID and the time you confirmed you were 16 or older | Check the age requirement for adding an admin key | Consent |
 | Activity log (audit log) and IP address | Security, abuse prevention, troubleshooting | Legitimate interests |
 | Sign-up risk score (from email verification, throwaway email domains and GitHub account age) | Stop automated and abusive sign-ups | Legitimate interests |
 
@@ -33,6 +34,7 @@ Raymond Moon, an individual developer ("we"), runs Mooncrew (the "Service") unde
 | Data | Kept for |
 |---|---|
 | Account (including the time you confirmed your age), workspaces, AI settings (including the chosen character) and last reported status, per-AI activity totals (task count and day streak), keys you added | Deleted from the Service immediately when you delete your account |
+| For each admin key, your account ID and the time you confirmed you were 16 or older | Deleted from the Service immediately when the key is removed or replaced, or when you delete your account |
 | Usage, approval requests, activity log | 7 days (during the beta) |
 | Past work logs reported by each AI (note, start and end times, end status, and the AI's own result text) | 90 days from the end, or from the start if no end was reported. Logs of workspaces you own are in your account export and are deleted from the Service immediately with your account; logs of a workspace someone else owns stay there |
 | Sign-in sessions | Expire after 30 days; expired ones are removed by a regular clean-up |
@@ -84,7 +86,7 @@ HTTPS in transit, encrypted keys, hashed tokens, isolation between workspaces, r
 
 ## 9. Children
 
-You must be at least 14 to sign up. We are still checking the age limits of individual EU countries and will say so in this policy if ours has to change.
+You must be at least 14 to sign up. You must be at least 16 to add or replace an OpenAI or Anthropic admin key.
 
 ## 10. Contact
 

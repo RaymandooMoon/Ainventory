@@ -6,7 +6,8 @@ export const POLICY_NOTICE_COPY: Readonly<Record<HqLang, Readonly<{ title: strin
     title: 'Our terms and privacy policy change on 4 January 2027 (Korean time)',
     changes: [
       'They name the operator and privacy officer: Raymond Moon, an individual developer.',
-      'New members are asked once whether they are 14 or older, and we keep the time they confirmed it. If you already have an account, we won’t ask.',
+      'Only new members need to confirm they’re 14 or older at sign-up. We keep the time they confirm.',
+      'You must be at least 16 to add or replace an OpenAI or Anthropic admin key. We ask office owners to confirm their age for existing keys too. We keep the time of each confirmation.',
       'They list everything we keep when a sign-up is refused or an account is deleted.',
       'They say that copies in automatic backups go when those backups expire, not the moment you delete your account.',
       'They correct what Cloudflare does for us: it routes website traffic.',
@@ -19,7 +20,8 @@ export const POLICY_NOTICE_COPY: Readonly<Record<HqLang, Readonly<{ title: strin
     title: '2027년 1월 4일(한국 시간)에 이용약관과 개인정보처리방침이 바뀝니다',
     changes: [
       '운영자와 개인정보 보호책임자가 Raymond Moon(개인 개발자)이라고 적습니다.',
-      '처음 가입하는 분께 만 14세 이상인지 한 번 묻고, 확인한 시각을 보관합니다. 이미 가입한 분께는 묻지 않습니다.',
+      '처음 가입하는 분께만 만 14세 이상인지 한 번 묻고, 확인한 시각을 보관합니다.',
+      'OpenAI 또는 Anthropic 관리자 키를 등록하거나 교체하려면 만 16세 이상이어야 합니다. 이미 등록된 키는 사무실 소유자에게 나이 확인을 요청합니다. 키마다 확인한 시각을 보관합니다.',
       '가입을 거절하거나 계정을 삭제할 때 남는 기록의 항목을 모두 적습니다.',
       '계정을 삭제해도 자동 백업에 있던 사본은 그 백업이 만료될 때 지워진다고 적습니다.',
       'Cloudflare에 맡기는 일을 웹 트래픽 전달로 바로잡습니다.',
