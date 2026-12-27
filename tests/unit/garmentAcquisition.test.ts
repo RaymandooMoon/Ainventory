@@ -40,6 +40,7 @@ const {
 } = await import('../../server/routes/garmentIngestRoutes.js');
 const { analyzeShoppingCandidate } = await import('../../server/engine.js');
 const {
+  AUTH_CONTEXT_CHANGED_MESSAGE,
   ONLINE_ONLY_GARMENT_PHOTO_OFFLINE_MESSAGE,
   applyOptimisticLocalMutation,
   bumpOfflineAuthGeneration,
@@ -906,6 +907,21 @@ describe('Express API live enforcement for Official-Locked Wishlist Acquisition'
               }
               return undefined;
             }
+            if (normalized.includes('SELECT id, role FROM users WHERE id = ?')) {
+              if (Number(params[0]) === 1) {
+                return { id: 1, role: 'member' };
+              }
+              return undefined;
+            }
+            if (
+              normalized.includes('FROM user_permission_overrides') &&
+              normalized.includes('FROM role_permissions')
+            ) {
+              if (Number(params[0]) === 1 && params[1] === 'closet:read_own') {
+                return { effect: null, granted: 1 };
+              }
+              return { effect: null, granted: 0 };
+            }
             return undefined;
           },
           async all(...params: unknown[]) {
@@ -1062,6 +1078,7 @@ describe('Express API live enforcement for Official-Locked Wishlist Acquisition'
       const toasts: string[] = [];
       const updated: unknown[] = [];
       const apiCalls: Array<{ url: string; init: unknown }> = [];
+      const photoUnconfirmedCalls: boolean[] = [];
       const activeGarmentIdRef = { current: opts.garmentId ?? 5 };
       let triggerFileLoad: (() => void) | null = null;
       const loadDone = new Promise<void>((resolve) => {
@@ -1129,12 +1146,15 @@ describe('Express API live enforcement for Official-Locked Wishlist Acquisition'
             : { garment: { id: opts.garmentId ?? 5, image_url: '/uploads/a.jpg' } };
         },
         isOfflineQueuedGarmentResponse,
+        AUTH_CONTEXT_CHANGED_MESSAGE,
+        ONLINE_ONLY_GARMENT_PHOTO_OFFLINE_MESSAGE,
+        setPhotoUnconfirmed: (value: boolean) => photoUnconfirmedCalls.push(value),
         onUpdated: (g: unknown) => updated.push(g),
         setViewMode() {},
         triggerHaptic() {},
         localizeApiMessage: (msg: string) => msg,
       }) as (file: unknown) => Promise<void>;
-      return { fn, toasts, updated, apiCalls, activeGarmentIdRef, loadDone };
+      return { fn, toasts, updated, apiCalls, photoUnconfirmedCalls, activeGarmentIdRef, loadDone };
     };
 
     // 1) Offline: says not saved yet and sends/queues nothing.
@@ -1185,5 +1205,27 @@ describe('Express API live enforcement for Official-Locked Wishlist Acquisition'
     assert.equal(okRun.apiCalls.length, 1);
     assert.equal(okRun.updated.length, 1);
     assert.deepEqual(okRun.toasts, ['사진을 추가했어요.']);
+
+    // 6) Sent request whose connection broke: says unconfirmed (not unsaved) and marks photo unconfirmed.
+    const unconfirmedRun = runHandler({
+      online: true,
+      apiFetchImpl: async () => {
+        throw Object.assign(
+          new Error('사진이 저장됐는지 확인하지 못했어요. 연결되면 이 옷을 다시 열어 확인해 주세요.'),
+          { status: 0, isBackendUnavailable: true }
+        );
+      },
+    });
+    await unconfirmedRun.fn({ name: 'shirt.jpg' });
+    assert.equal(unconfirmedRun.apiCalls.length, 1);
+    assert.equal(unconfirmedRun.updated.length, 0);
+    assert.deepEqual(unconfirmedRun.toasts, [
+      '사진이 저장됐는지 확인하지 못했어요. 연결되면 이 옷을 다시 열어 확인해 주세요.',
+    ]);
+    assert.equal(
+      unconfirmedRun.toasts.some((msg) => msg.includes('아직 저장되지 않았어요')),
+      false
+    );
+    assert.deepEqual(unconfirmedRun.photoUnconfirmedCalls, [true]);
   });
 });

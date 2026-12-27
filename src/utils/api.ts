@@ -716,6 +716,8 @@ function coerceApiPayload<T>(payload: Record<string, unknown>): T {
  * - Falls back to `handleStandaloneApiFallback` on Capacitor APK / static hosts without Express backend
  */
 const ONLINE_ONLY_CALENDAR_OFFLINE_MESSAGE = '연결된 뒤에 기록할 수 있어요.';
+export const ONLINE_ONLY_GARMENT_PHOTO_UNCONFIRMED_MESSAGE =
+  '사진이 저장됐는지 확인하지 못했어요. 연결되면 이 옷을 다시 열어 확인해 주세요.';
 export const ACCOUNT_DELETE_UNCONFIRMED_MESSAGE =
   '계정이 삭제됐는지 확인하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.';
 const SERVER_ONLY_LOOKUP_PATHS = new Set([
@@ -1191,7 +1193,7 @@ async function sendApiRequest<T = Record<string, unknown>>(
     }
   }
   if (isOnlineOnlyGarmentPhotoPatch(path, method, options.body)) {
-    if (isEffectivelyOffline()) {
+    if (isEffectivelyOffline() || STATIC_STANDALONE_BUILD) {
       throw new ApiError(ONLINE_ONLY_GARMENT_PHOTO_OFFLINE_MESSAGE, {
         status: 0,
         isBackendUnavailable: true,
@@ -1210,7 +1212,7 @@ async function sendApiRequest<T = Record<string, unknown>>(
             : 0;
         const candidateTimeout =
           err && typeof err === 'object' && Boolean((err as { isTimeout?: unknown }).isTimeout);
-        throw new ApiError(ONLINE_ONLY_GARMENT_PHOTO_OFFLINE_MESSAGE, {
+        throw new ApiError(ONLINE_ONLY_GARMENT_PHOTO_UNCONFIRMED_MESSAGE, {
           status: candidateStatus,
           isBackendUnavailable: true,
           ...(candidateTimeout ? { isTimeout: true } : {}),

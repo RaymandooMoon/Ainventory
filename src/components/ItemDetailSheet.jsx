@@ -47,6 +47,8 @@ import AuthenticityCertificateSheet from './authenticity/AuthenticityCertificate
 import { isDefiniteClientRefusal, isOfflineQueuedGarmentResponse } from '../services/batchUploadRows.ts';
 import { apiFetch, getConfiguredApiBaseUrl, getStoredToken, isSiteDemoUser } from '../utils/api.ts';
 import {
+  AUTH_CONTEXT_CHANGED_MESSAGE,
+  ONLINE_ONLY_GARMENT_PHOTO_OFFLINE_MESSAGE,
   captureOfflineAuthContext,
   generateClientMutationId,
   isOfflineAuthContextCurrent,
@@ -420,8 +422,10 @@ function ItemDetailContent({
   const deleteIdempotencyKeyRef = useRef('');
   const [refiningStudio, setRefiningStudio] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoUnconfirmed, setPhotoUnconfirmed] = useState(false);
   const mountedRef = useRef(true);
   const activeGarmentIdRef = useRef(garment.id);
+  const onUpdatedRef = useRef(onUpdated);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -431,6 +435,53 @@ function ItemDetailContent({
   useEffect(() => {
     activeGarmentIdRef.current = garment.id;
   }, [garment.id]);
+  useEffect(() => {
+    onUpdatedRef.current = onUpdated;
+  }, [onUpdated]);
+  useEffect(() => {
+    if (!photoUnconfirmed) return undefined;
+    let cancelled = false;
+    const startGarmentId = garment.id;
+    const startClosetOwner = String(
+      garment.closet_owner || activeRealClosetKey || user?.defaultCloset || ''
+    ).trim();
+    const startAuthContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
+    const reloadGarment = async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      try {
+        const query = startClosetOwner
+          ? `closet=${encodeURIComponent(startClosetOwner)}&include_inactive=1`
+          : 'include_inactive=1';
+        const res = await apiFetch(`/garments?${query}`);
+        if (
+          cancelled ||
+          !mountedRef.current ||
+          activeGarmentIdRef.current !== startGarmentId ||
+          !isOfflineAuthContextCurrent(startAuthContext) ||
+          res?._fromOfflineCache
+        ) {
+          return;
+        }
+        const list = Array.isArray(res?.garments) ? res.garments : null;
+        if (!list) return;
+        const fresh = list.find((item) => Number(item?.id) === Number(startGarmentId));
+        if (fresh) {
+          onUpdatedRef.current?.(fresh);
+        }
+        setPhotoUnconfirmed(false);
+      } catch (err) {
+        const status = Number(err?.status || 0);
+        if (!cancelled && (status === 401 || status === 403 || status === 404)) {
+          setPhotoUnconfirmed(false);
+        }
+      }
+    };
+    window.addEventListener('online', reloadGarment);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('online', reloadGarment);
+    };
+  }, [photoUnconfirmed, garment.id, garment.closet_owner, activeRealClosetKey, user?.defaultCloset]);
 
   const updateCareProfile = (buildPatch) => {
     if (isCareLocked) return;
@@ -494,6 +545,12 @@ function ItemDetailContent({
         '연결되면 다시 시도해 주세요. 사진은 아직 저장되지 않았어요.',
         'Please try again once connected. Your photo has not been saved yet.'
       );
+    const unconfirmedPhotoMessage = () =>
+      tx(
+        lang,
+        '사진이 저장됐는지 확인하지 못했어요. 연결되면 이 옷을 다시 열어 확인해 주세요.',
+        'We could not confirm whether your photo was saved. Once connected, please reopen this item to check.'
+      );
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       showToast?.(offlinePhotoMessage());
       return;
@@ -551,14 +608,23 @@ function ItemDetailContent({
         showToast?.(offlinePhotoMessage());
         return;
       }
+      setPhotoUnconfirmed(false);
       onUpdated?.(saved.garment);
       setViewMode('front');
       triggerHaptic('medium');
       showToast?.(tx(lang, '사진을 추가했어요.', 'Photo added.'));
     } catch (err) {
       if (!isSameSessionAndGarment()) return;
-      if (err?.isBackendUnavailable || err?.status === 0) {
+      if (err?.message === ONLINE_ONLY_GARMENT_PHOTO_OFFLINE_MESSAGE) {
         showToast?.(offlinePhotoMessage());
+        return;
+      }
+      if (err?.message === AUTH_CONTEXT_CHANGED_MESSAGE) {
+        return;
+      }
+      if (err?.isBackendUnavailable || err?.status === 0) {
+        setPhotoUnconfirmed(true);
+        showToast?.(unconfirmedPhotoMessage());
         return;
       }
       showToast?.(

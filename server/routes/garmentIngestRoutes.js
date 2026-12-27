@@ -15,10 +15,12 @@ import { resolveManifestSlotAndGlb } from '../../src/shared/garmentTaxonomy.js';
 import { resolveQuotaUserIdForUser } from '../onboardingDemoAccount.js';
 import {
   buildClosetWriteOptions,
+  createClosetAccessRevokedError,
   isClosetAccessRevokedError,
   isWishlistClosetKey,
   withClosetWrite,
 } from '../closetService.js';
+import { SITE_DEMO_ROLE_CODE, storedUserHasPermission } from '../rbac.js';
 import {
   AI_CONSENT_REQUIRED_STATUS,
   buildAiConsentRequiredBody,
@@ -61,9 +63,10 @@ export function buildSnapshotDuplicateCandidate(snapshot) {
 }
 
 /**
- * Re-checks the member's live closet access in the database right before querying garments
- * for duplicate comparison, so a member removed during the AI lookup never receives items
- * from that closet and never silently falls back to their personal closet.
+ * Re-checks the member's live closet access and read permission in the database right before
+ * querying garments for duplicate comparison, so a member removed or stripped of closet:read_own
+ * during the AI lookup never receives items from that closet and never silently falls back to
+ * their personal closet.
  */
 export async function evaluateSnapshotDuplicatesWithLiveAccess({
   dbConn,
@@ -108,12 +111,27 @@ export async function evaluateSnapshotDuplicatesWithLiveAccess({
     const ownedRows = await withClosetWrite(
       dbConn,
       buildClosetWriteOptions(req, targetClosetKey, 'viewer', { skipMembershipCheck: false }),
-      (conn) =>
-        conn
+      async (conn) => {
+        if (targetClosetKey !== 'sample') {
+          const userId = Number(req?.userRow?.id ?? req?.user?.id);
+          const freshUserRow =
+            Number.isInteger(userId) && userId > 0
+              ? await conn.prepare('SELECT id, role FROM users WHERE id = ?').get(userId)
+              : null;
+          if (
+            !freshUserRow ||
+            freshUserRow.role === SITE_DEMO_ROLE_CODE ||
+            !(await storedUserHasPermission(conn, freshUserRow, 'closet:read_own'))
+          ) {
+            throw createClosetAccessRevokedError();
+          }
+        }
+        return conn
           .prepare(
             "SELECT * FROM garments WHERE closet_owner = ? AND COALESCE(NULLIF(LOWER(TRIM(status)), ''), 'active') = 'active'"
           )
-          .all(targetClosetKey)
+          .all(targetClosetKey);
+      }
     );
     const ownedItems = (Array.isArray(ownedRows) ? ownedRows : []).map(parseGarmentRow);
     const analysis = analyzeShoppingCandidate(candidate, ownedItems, []);
