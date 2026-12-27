@@ -1270,10 +1270,7 @@ export function computeAvatarConfigHash(spec: AvatarSpec): string {
     `dh:${s.dominantHand}`,
     `h:${a.heightCm}`,
     `w:${a.weightKg}`,
-    ...(a.heightEstimated ? ['he:1'] : []),
-    ...(a.weightEstimated ? ['we:1'] : []),
-    ...(a.heightEdited ? ['hd:1'] : []),
-    ...(a.weightEdited ? ['wd:1'] : []),
+    // Keep estimated/edited metadata flags out of the visual hash so modal and stage match.
     `sh:${a.shoulderScale.toFixed(2)}`,
     `ch:${a.chestScale.toFixed(2)}`,
     `cf:${a.chestForm}`,
@@ -2659,7 +2656,14 @@ export function bridgeLegacyPropsToAvatarSpec(
   });
 
   const mergedHash = computeAvatarConfigHash(mergedSpec);
-  if (mergedHash === baseSnapshot.avatarConfigHash) {
+  const baseAnthro = baseSnapshot.spec.anthropometrics;
+  const mergedAnthro = mergedSpec.anthropometrics;
+  const metaFlagsUnchanged =
+    Boolean(baseAnthro.heightEstimated) === Boolean(mergedAnthro.heightEstimated) &&
+    Boolean(baseAnthro.weightEstimated) === Boolean(mergedAnthro.weightEstimated) &&
+    Boolean(baseAnthro.heightEdited) === Boolean(mergedAnthro.heightEdited) &&
+    Boolean(baseAnthro.weightEdited) === Boolean(mergedAnthro.weightEdited);
+  if (mergedHash === baseSnapshot.avatarConfigHash && metaFlagsUnchanged) {
     return baseSnapshot;
   }
 

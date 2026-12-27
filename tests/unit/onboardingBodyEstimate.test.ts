@@ -50,16 +50,21 @@ import {
   resolveCoupledBodyMetrics,
   resolveProfileBodySavePatch,
   sanitizeAvatarSpec,
+  setAvatarSpec,
   shouldCommitSliderValue,
   validateHeightCmInput,
 } from '../../src/services/avatarSpecStore.ts';
 import { BODY_LIMITS, validateBodyMeasurementInput } from '../../src/shared/bodyLimits.js';
+import { getMstSwatch } from '../../src/services/monkSkinTone.ts';
 import {
   BODY_MEASUREMENT_LIMITS,
   FIGURE_DRAWING_LIMITS,
+  deriveBodySpecFromUser,
+  getDefaultBodySpec,
   getFigureDrawingLimitNotice,
   sanitizeBodySpec,
 } from '../../src/services/parametricAvatar3D.ts';
+import { DEFAULT_SKIN_PROFILE, resolveSkinProfile } from '../../src/services/skinProfileStore.ts';
 import { normalizeGenderNeutralProfile } from '../../src/services/vton2d/profile.ts';
 import {
   buildAiVtonCacheKey,
@@ -1145,7 +1150,7 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     });
     assert.equal(marked.anthropometrics.heightEstimated, true);
     assert.equal(marked.anthropometrics.weightEstimated, true);
-    assert.notEqual(computeAvatarConfigHash(marked), computeAvatarConfigHash(base));
+    assert.equal(computeAvatarConfigHash(marked), computeAvatarConfigHash(base));
 
     const clearedHeight = sanitizeAvatarSpec({
       ...marked,
@@ -2119,5 +2124,129 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
       'utf8'
     );
     assert.match(sliderSrc, /isStoredUntouchedHeight/);
+  });
+
+  it('keeps modal live hash and stage hash identical after applying Inclusive Avatar Studio edits', () => {
+    try {
+      resetAvatarSpecMemorySnapshot();
+      const sampleUser = {
+        gender: 'female',
+        heightCm: 170,
+        weightKg: 52,
+        personalColor: 'winter_cool',
+        skinToneHex: '#F2DFD3',
+        isSampleDemo: true,
+      };
+      const initialSkin = resolveSkinProfile(
+        {
+          skinToneHex: sampleUser.skinToneHex,
+          personalColor: sampleUser.personalColor,
+          gender: sampleUser.gender,
+        },
+        DEFAULT_SKIN_PROFILE
+      );
+      const initialBody = deriveBodySpecFromUser(sampleUser, getDefaultBodySpec('female'), {
+        allowSample: true,
+      });
+
+      const mst10Warm = getMstSwatch(10, 'warm');
+      const initialSpec = bridgeLegacyPropsToAvatarSpec({
+        skinProfile: initialSkin,
+        bodySpec: initialBody,
+        user: sampleUser,
+      }).spec;
+      const draftSpec = sanitizeAvatarSpec({
+        ...initialSpec,
+        framePreset: 'androgynous',
+        archetypePreset: 'plus_size',
+        anthropometrics: {
+          ...initialSpec.anthropometrics,
+          heightCm: 164,
+          weightKg: 103,
+          heightEstimated: false,
+          weightEstimated: false,
+          heightEdited: true,
+          weightEdited: true,
+          chestForm: 'full_bust',
+        },
+        appearance: {
+          ...initialSpec.appearance,
+          mstLevel: mst10Warm.level,
+          mstUndertone: mst10Warm.undertone,
+          skinToneHex: mst10Warm.hex,
+          personalColor: mst10Warm.personalColor,
+          hairStyle: 'type4_coily_afro',
+          facialHair: 'short_boxed_beard',
+        },
+      });
+
+      const previewSkin = {
+        skinToneHex: draftSpec.appearance.skinToneHex,
+        personalColor: draftSpec.appearance.personalColor,
+        mstLevel: draftSpec.appearance.mstLevel,
+        mstUndertone: draftSpec.appearance.mstUndertone,
+        mstCode: mst10Warm.code,
+        portraitDataUrl: null,
+      };
+      const liveLegacyBody = avatarSpecToLegacyBodySpec(draftSpec, 'female');
+      const modalLiveHash = normalizeGenderNeutralProfile({
+        skinToneHex: draftSpec.appearance.skinToneHex,
+        personalColor: draftSpec.appearance.personalColor,
+        skinProfile: previewSkin,
+        bodySpec: liveLegacyBody,
+        avatarSpec: draftSpec,
+        personReferenceUrl: null,
+      }).avatarConfigHash;
+      assert.match(modalLiveHash, /^av2_[0-9a-f]{16}$/);
+
+      // Mirror commitAvatarStudioChanges: save legacy body/skin, update user, persist finalSpec.
+      const savedBody = sanitizeBodySpec({ ...liveLegacyBody, gender: 'female' });
+      const savedSkin = resolveSkinProfile(
+        { ...previewSkin, gender: 'female' },
+        initialSkin
+      );
+      const updatedUser = {
+        ...sampleUser,
+        gender: 'female',
+        heightCm: savedBody.heightCm,
+        weightKg: savedBody.weightKg,
+        bodyShape: savedBody.bodyShape,
+        skinToneHex: savedSkin.skinToneHex,
+        personalColor: savedSkin.personalColor,
+      };
+      setAvatarSpec(draftSpec, { persist: true });
+
+      const bridgedStage = bridgeLegacyPropsToAvatarSpec({
+        skinProfile: savedSkin,
+        bodySpec: savedBody,
+        user: updatedUser,
+        personReferenceUrl: null,
+      });
+
+      assert.equal(bridgedStage.spec.anthropometrics.heightCm, 164);
+      assert.equal(bridgedStage.spec.anthropometrics.weightKg, 103);
+      assert.equal(bridgedStage.spec.anthropometrics.heightEdited, undefined);
+      assert.equal(bridgedStage.spec.anthropometrics.weightEdited, undefined);
+      assert.equal(bridgedStage.avatarConfigHash, modalLiveHash);
+
+      const withEstimatedFlags = sanitizeAvatarSpec({
+        ...draftSpec,
+        anthropometrics: {
+          ...draftSpec.anthropometrics,
+          heightEstimated: true,
+          weightEstimated: true,
+        },
+      });
+      assert.equal(computeAvatarConfigHash(withEstimatedFlags), modalLiveHash);
+
+      // Picture-affecting fields still change the hash.
+      const withDifferentHair = sanitizeAvatarSpec({
+        ...draftSpec,
+        appearance: { ...draftSpec.appearance, hairStyle: 'buzz_shaved' },
+      });
+      assert.notEqual(computeAvatarConfigHash(withDifferentHair), modalLiveHash);
+    } finally {
+      resetAvatarSpecMemorySnapshot();
+    }
   });
 });
