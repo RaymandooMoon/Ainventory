@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Manual preview screenshot capture script for existing app and site servers.
- * Starts no servers and blocks all external hosts except fixed Seoul weather mocks.
- * Writes WebP outputs strictly into --out.
+ * Manual preview screenshot capture script for existing loopback app and site servers.
+ * Starts no servers, blocks external HTTP/WebSocket hosts (except fixed Seoul weather mocks),
+ * stops if either server redirects to another origin, and writes WebP outputs strictly into --out.
  */
 
 import fs from 'node:fs';
@@ -20,6 +20,7 @@ const SITE_NO_SNOW_DAY = '2027-02-01';
 const WEBP_QUALITY = 0.82;
 const SHARP_WEBP_QUALITY = 82;
 const DEFAULT_TIMEOUT_MS = 30_000;
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
 const LANGS = ['ko', 'en'];
 const THEMES = ['dark', 'light'];
@@ -190,6 +191,9 @@ function parseHttpUrl(raw, flagName) {
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(`${flagName} must use http or https: ${raw}`);
+  }
+  if (!LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+    throw new Error(`${flagName} must use a loopback address (127.0.0.1, localhost, or ::1): ${raw}`);
   }
   const cleanPath = parsed.pathname.replace(/\/+$/, '');
   return {
@@ -473,6 +477,105 @@ async function createWebpEncoder(browser, sharpLib) {
   };
 }
 
+function toAllowedWsOrigins(allowedOrigins) {
+  const wsOrigins = new Set();
+  for (const origin of allowedOrigins) {
+    const parsed = new URL(origin);
+    if (parsed.protocol === 'http:') {
+      wsOrigins.add(`ws://${parsed.host}`);
+    } else if (parsed.protocol === 'https:') {
+      wsOrigins.add(`wss://${parsed.host}`);
+    }
+  }
+  return wsOrigins;
+}
+
+function isAllowedWebSocketUrl(rawUrl, allowedWsOrigins) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') {
+    return false;
+  }
+  return allowedWsOrigins.has(parsed.origin);
+}
+
+function checkCrossOriginRedirect(response, allowedOrigins) {
+  const status = response.status();
+  if (status < 300 || status >= 400 || status === 304) {
+    return null;
+  }
+  const location = response.headers().location?.trim();
+  if (!location) {
+    return null;
+  }
+  const responseUrl = response.url();
+  let responseOrigin;
+  try {
+    responseOrigin = new URL(responseUrl).origin;
+  } catch {
+    return null;
+  }
+  if (!allowedOrigins.has(responseOrigin)) {
+    return null;
+  }
+  let targetOrigin;
+  try {
+    targetOrigin = new URL(location, responseUrl).origin;
+  } catch {
+    return new Error(
+      `Blocked redirect (${status}) from ${responseOrigin} with invalid Location header.`
+    );
+  }
+  if (targetOrigin !== responseOrigin) {
+    return new Error(
+      `Blocked cross-origin redirect (${status}) from ${responseOrigin} to ${targetOrigin}.`
+    );
+  }
+  return null;
+}
+
+function createRedirectGuard() {
+  let error = null;
+  const waiters = new Set();
+  return {
+    trigger(nextError) {
+      if (error) return;
+      error = nextError;
+      for (const reject of waiters) {
+        reject(error);
+      }
+      waiters.clear();
+    },
+    throwIfTriggered() {
+      if (error) throw error;
+    },
+    run(workPromise) {
+      if (error) {
+        workPromise.catch(() => {});
+        return Promise.reject(error);
+      }
+      return new Promise((resolve, reject) => {
+        waiters.add(reject);
+        workPromise.then(
+          (value) => {
+            waiters.delete(reject);
+            if (error) reject(error);
+            else resolve(value);
+          },
+          (err) => {
+            waiters.delete(reject);
+            reject(error ?? err);
+          }
+        );
+      });
+    },
+  };
+}
+
 async function setupContext(browser, options) {
   const {
     kind,
@@ -487,6 +590,8 @@ async function setupContext(browser, options) {
   const targetMs = Date.parse(`${anchorDay}T${SCENE_EVENING_TIME}:00+09:00`);
   const shiftMs = targetMs - Date.now();
   const forecastPayload = buildForecastPayload(anchorDay);
+  const allowedWsOrigins = toAllowedWsOrigins(allowedOrigins);
+  const redirectGuard = createRedirectGuard();
 
   const context = await browser.newContext({
     viewport,
@@ -499,6 +604,18 @@ async function setupContext(browser, options) {
     reducedMotion: 'reduce',
     serviceWorkers: 'block',
   });
+
+  context.on('response', (response) => {
+    const redirectError = checkCrossOriginRedirect(response, allowedOrigins);
+    if (redirectError) {
+      redirectGuard.trigger(redirectError);
+    }
+  });
+
+  await context.routeWebSocket(
+    (wsUrl) => !isAllowedWebSocketUrl(String(wsUrl), allowedWsOrigins),
+    (ws) => ws.close({ code: 1008, reason: 'Blocked external WebSocket' })
+  );
 
   // Catch-all registered first so the Open-Meteo mocks registered below take precedence.
   await context.route('**/*', (route) => {
@@ -577,7 +694,7 @@ async function setupContext(browser, options) {
     }
   );
 
-  return context;
+  return { context, redirectGuard };
 }
 
 async function settleFrames(target, extraMs = 250) {
@@ -737,7 +854,16 @@ async function capturePngBuffer(page, expectedWidth, expectedHeight, label) {
   return buf;
 }
 
-async function writeVerifiedWebp(outDir, filename, pngBuffer, encoder, expectedWidth, expectedHeight, crop = null) {
+async function writeVerifiedWebp(
+  outDir,
+  filename,
+  pngBuffer,
+  encoder,
+  expectedWidth,
+  expectedHeight,
+  crop = null,
+  redirectGuard = null
+) {
   if (path.basename(filename) !== filename) {
     throw new Error(`Refusing unsafe output filename: ${filename}`);
   }
@@ -748,6 +874,7 @@ async function writeVerifiedWebp(outDir, filename, pngBuffer, encoder, expectedW
       `WebP size mismatch for ${filename}: got ${width}x${height}, expected ${expectedWidth}x${expectedHeight}.`
     );
   }
+  redirectGuard?.throwIfTriggered();
   const outPath = path.join(outDir, filename);
   fs.writeFileSync(outPath, webp);
   const kb = (webp.length / 1024).toFixed(1);
@@ -803,7 +930,7 @@ async function captureAppPair({ browser, appBaseUrl, allowedOrigins, outDir, enc
 
   if (!needCloset && !needStudio && !needStats && !needCalendar) return;
 
-  const context = await setupContext(browser, {
+  const { context, redirectGuard } = await setupContext(browser, {
     kind: 'app',
     lang,
     theme,
@@ -814,149 +941,169 @@ async function captureAppPair({ browser, appBaseUrl, allowedOrigins, outDir, enc
   });
 
   try {
-    const page = await context.newPage();
-    page.setDefaultTimeout(DEFAULT_TIMEOUT_MS);
+    await redirectGuard.run((async () => {
+      const page = await context.newPage();
+      page.setDefaultTimeout(DEFAULT_TIMEOUT_MS);
 
-    const openAppRoute = async (tab) => {
-      await page.goto(buildAppUrl(appBaseUrl, APP_TAB_PATHS[tab]), { waitUntil: 'domcontentloaded' });
-      await page.addStyleTag({ content: APP_HIDE_CSS });
-      await ensureSampleShell(page, tab);
-      await page.addStyleTag({ content: APP_HIDE_CSS });
-    };
+      const openAppRoute = async (tab) => {
+        await page.goto(buildAppUrl(appBaseUrl, APP_TAB_PATHS[tab]), { waitUntil: 'domcontentloaded' });
+        await page.addStyleTag({ content: APP_HIDE_CSS });
+        await ensureSampleShell(page, tab);
+        await page.addStyleTag({ content: APP_HIDE_CSS });
+      };
 
-    if (needCloset) {
-      await openAppRoute('closet');
-      await page.locator('#wardrobe-squircle-grid .hig-wardrobe-card').first().waitFor({
-        state: 'visible',
-        timeout: DEFAULT_TIMEOUT_MS,
-      });
-      await page.waitForFunction(
-        () => {
-          const countEl = document.querySelector('#wardrobe-item-count');
-          return Boolean(countEl && /[1-9]\d*/.test(countEl.textContent || ''));
-        },
-        null,
-        { timeout: DEFAULT_TIMEOUT_MS }
-      );
-      await waitForVisibleImagesAndCleanState(page, {
-        scopeSelector: '#wardrobe-squircle-grid',
-        minImages: 1,
-        label: `app-closet-${lang}-${theme}`,
-      });
-      await settleFrames(page, 250);
-      const closetPng = await capturePngBuffer(page, 860, 1712, `app-closet-${lang}-${theme}`);
-      if (neededAppWrites.has('app-closet')) {
-        await writeVerifiedWebp(outDir, `app-closet-${lang}-${theme}.webp`, closetPng, encoder, 860, 1712);
-      }
-      for (const ceo of neededCeoEntries.filter((e) => e.sourceId === 'app-closet')) {
-        await writeVerifiedWebp(outDir, ceo.filename, closetPng, encoder, ceo.width, ceo.height, {
-          width: ceo.width,
-          height: ceo.height,
+      if (needCloset) {
+        await openAppRoute('closet');
+        await page.locator('#wardrobe-squircle-grid .hig-wardrobe-card').first().waitFor({
+          state: 'visible',
+          timeout: DEFAULT_TIMEOUT_MS,
         });
-      }
-    }
-
-    if (needStudio) {
-      await openAppRoute('outfits');
-      await waitForStudioModel(page, `app-fitting-live-${lang}-${theme}`);
-      await settleFrames(page, 300);
-
-      const needFittingPng = neededAppWrites.has('app-fitting-live') || neededCeoEntries.some((e) => e.sourceId === 'app-fitting-live');
-      if (needFittingPng) {
-        const fittingPng = await capturePngBuffer(page, 860, 1712, `app-fitting-live-${lang}-${theme}`);
-        if (neededAppWrites.has('app-fitting-live')) {
-          await writeVerifiedWebp(outDir, `app-fitting-live-${lang}-${theme}.webp`, fittingPng, encoder, 860, 1712);
+        await page.waitForFunction(
+          () => {
+            const countEl = document.querySelector('#wardrobe-item-count');
+            return Boolean(countEl && /[1-9]\d*/.test(countEl.textContent || ''));
+          },
+          null,
+          { timeout: DEFAULT_TIMEOUT_MS }
+        );
+        await waitForVisibleImagesAndCleanState(page, {
+          scopeSelector: '#wardrobe-squircle-grid',
+          minImages: 1,
+          label: `app-closet-${lang}-${theme}`,
+        });
+        await settleFrames(page, 250);
+        const closetPng = await capturePngBuffer(page, 860, 1712, `app-closet-${lang}-${theme}`);
+        if (neededAppWrites.has('app-closet')) {
+          await writeVerifiedWebp(outDir, `app-closet-${lang}-${theme}.webp`, closetPng, encoder, 860, 1712, null, redirectGuard);
         }
-        for (const ceo of neededCeoEntries.filter((e) => e.sourceId === 'app-fitting-live')) {
-          await writeVerifiedWebp(outDir, ceo.filename, fittingPng, encoder, ceo.width, ceo.height, {
-            width: ceo.width,
-            height: ceo.height,
+        for (const ceo of neededCeoEntries.filter((e) => e.sourceId === 'app-closet')) {
+          await writeVerifiedWebp(
+            outDir,
+            ceo.filename,
+            closetPng,
+            encoder,
+            ceo.width,
+            ceo.height,
+            {
+              width: ceo.width,
+              height: ceo.height,
+            },
+            redirectGuard
+          );
+        }
+      }
+
+      if (needStudio) {
+        await openAppRoute('outfits');
+        await waitForStudioModel(page, `app-fitting-live-${lang}-${theme}`);
+        await settleFrames(page, 300);
+
+        const needFittingPng = neededAppWrites.has('app-fitting-live') || neededCeoEntries.some((e) => e.sourceId === 'app-fitting-live');
+        if (needFittingPng) {
+          const fittingPng = await capturePngBuffer(page, 860, 1712, `app-fitting-live-${lang}-${theme}`);
+          if (neededAppWrites.has('app-fitting-live')) {
+            await writeVerifiedWebp(outDir, `app-fitting-live-${lang}-${theme}.webp`, fittingPng, encoder, 860, 1712, null, redirectGuard);
+          }
+          for (const ceo of neededCeoEntries.filter((e) => e.sourceId === 'app-fitting-live')) {
+            await writeVerifiedWebp(
+              outDir,
+              ceo.filename,
+              fittingPng,
+              encoder,
+              ceo.width,
+              ceo.height,
+              {
+                width: ceo.width,
+                height: ceo.height,
+              },
+              redirectGuard
+            );
+          }
+        }
+
+        if (neededAppWrites.has('app-weather')) {
+          await page.locator('[data-atelier-weather-capsule="true"]').click();
+          await page.locator('#weather-recommend-panel[data-weather-island-expanded="true"]').waitFor({
+            state: 'visible',
+            timeout: DEFAULT_TIMEOUT_MS,
           });
+          await waitForVisibleImagesAndCleanState(page, {
+            scopeSelector: '#weather-recommend-panel',
+            minImages: 0,
+            label: `app-weather-${lang}-${theme}`,
+          });
+          await settleFrames(page, 350);
+          const weatherPng = await capturePngBuffer(page, 860, 1712, `app-weather-${lang}-${theme}`);
+          await writeVerifiedWebp(outDir, `app-weather-${lang}-${theme}.webp`, weatherPng, encoder, 860, 1712, null, redirectGuard);
         }
       }
 
-      if (neededAppWrites.has('app-weather')) {
-        await page.locator('[data-atelier-weather-capsule="true"]').click();
-        await page.locator('#weather-recommend-panel[data-weather-island-expanded="true"]').waitFor({
+      if (needCalendar) {
+        await openAppRoute('calendar');
+        await page.locator('[data-calendar-date]').first().waitFor({
           state: 'visible',
           timeout: DEFAULT_TIMEOUT_MS,
         });
         await waitForVisibleImagesAndCleanState(page, {
-          scopeSelector: '#weather-recommend-panel',
           minImages: 0,
-          label: `app-weather-${lang}-${theme}`,
+          label: `app-calendar-${lang}-${theme}`,
         });
-        await settleFrames(page, 350);
-        const weatherPng = await capturePngBuffer(page, 860, 1712, `app-weather-${lang}-${theme}`);
-        await writeVerifiedWebp(outDir, `app-weather-${lang}-${theme}.webp`, weatherPng, encoder, 860, 1712);
-      }
-    }
-
-    if (needCalendar) {
-      await openAppRoute('calendar');
-      await page.locator('[data-calendar-date]').first().waitFor({
-        state: 'visible',
-        timeout: DEFAULT_TIMEOUT_MS,
-      });
-      await waitForVisibleImagesAndCleanState(page, {
-        minImages: 0,
-        label: `app-calendar-${lang}-${theme}`,
-      });
-      await settleFrames(page, 250);
-      const calendarPng = await capturePngBuffer(page, 860, 1712, `app-calendar-${lang}-${theme}`);
-      await writeVerifiedWebp(outDir, `app-calendar-${lang}-${theme}.webp`, calendarPng, encoder, 860, 1712);
-    }
-
-    if (needStats) {
-      await openAppRoute('stats');
-      await page.locator('[data-stats-mindful-bento="true"]').waitFor({
-        state: 'visible',
-        timeout: DEFAULT_TIMEOUT_MS,
-      });
-      await page.waitForFunction(
-        () => {
-          const card = document.querySelector('[data-stats-utilization-card="true"]');
-          if (!card || card.getAttribute('aria-busy') === 'true') return false;
-          const pct = card.querySelector('.stats-mini-ring-pct');
-          return Boolean(pct && /\d+%/.test(pct.textContent || ''));
-        },
-        null,
-        { timeout: DEFAULT_TIMEOUT_MS }
-      );
-      await waitForVisibleImagesAndCleanState(page, {
-        minImages: 0,
-        label: `app-stats-${lang}-${theme}`,
-      });
-      await settleFrames(page, 250);
-
-      if (neededAppWrites.has('app-stats')) {
-        const statsPng = await capturePngBuffer(page, 860, 1712, `app-stats-${lang}-${theme}`);
-        await writeVerifiedWebp(outDir, `app-stats-${lang}-${theme}.webp`, statsPng, encoder, 860, 1712);
+        await settleFrames(page, 250);
+        const calendarPng = await capturePngBuffer(page, 860, 1712, `app-calendar-${lang}-${theme}`);
+        await writeVerifiedWebp(outDir, `app-calendar-${lang}-${theme}.webp`, calendarPng, encoder, 860, 1712, null, redirectGuard);
       }
 
-      if (neededAppWrites.has('app-profile')) {
-        await page.locator('#open-profile-studio-btn').click();
-        await page.locator('#profile-studio-sheet').waitFor({
+      if (needStats) {
+        await openAppRoute('stats');
+        await page.locator('[data-stats-mindful-bento="true"]').waitFor({
           state: 'visible',
           timeout: DEFAULT_TIMEOUT_MS,
         });
+        await page.waitForFunction(
+          () => {
+            const card = document.querySelector('[data-stats-utilization-card="true"]');
+            if (!card || card.getAttribute('aria-busy') === 'true') return false;
+            const pct = card.querySelector('.stats-mini-ring-pct');
+            return Boolean(pct && /\d+%/.test(pct.textContent || ''));
+          },
+          null,
+          { timeout: DEFAULT_TIMEOUT_MS }
+        );
         await waitForVisibleImagesAndCleanState(page, {
-          scopeSelector: '#profile-studio-sheet',
           minImages: 0,
-          label: `app-profile-${lang}-${theme}`,
+          label: `app-stats-${lang}-${theme}`,
         });
-        await settleFrames(page, 350);
-        const profilePng = await capturePngBuffer(page, 860, 1712, `app-profile-${lang}-${theme}`);
-        await writeVerifiedWebp(outDir, `app-profile-${lang}-${theme}.webp`, profilePng, encoder, 860, 1712);
+        await settleFrames(page, 250);
+
+        if (neededAppWrites.has('app-stats')) {
+          const statsPng = await capturePngBuffer(page, 860, 1712, `app-stats-${lang}-${theme}`);
+          await writeVerifiedWebp(outDir, `app-stats-${lang}-${theme}.webp`, statsPng, encoder, 860, 1712, null, redirectGuard);
+        }
+
+        if (neededAppWrites.has('app-profile')) {
+          await page.locator('#open-profile-studio-btn').click();
+          await page.locator('#profile-studio-sheet').waitFor({
+            state: 'visible',
+            timeout: DEFAULT_TIMEOUT_MS,
+          });
+          await waitForVisibleImagesAndCleanState(page, {
+            scopeSelector: '#profile-studio-sheet',
+            minImages: 0,
+            label: `app-profile-${lang}-${theme}`,
+          });
+          await settleFrames(page, 350);
+          const profilePng = await capturePngBuffer(page, 860, 1712, `app-profile-${lang}-${theme}`);
+          await writeVerifiedWebp(outDir, `app-profile-${lang}-${theme}.webp`, profilePng, encoder, 860, 1712, null, redirectGuard);
+        }
       }
-    }
+    })());
   } finally {
     await context.close();
   }
 }
 
 async function captureSiteEntry({ browser, siteBaseUrl, allowedOrigins, outDir, encoder, entry }) {
-  const context = await setupContext(browser, {
+  const { context, redirectGuard } = await setupContext(browser, {
     kind: 'site',
     lang: entry.lang,
     theme: entry.theme,
@@ -967,94 +1114,96 @@ async function captureSiteEntry({ browser, siteBaseUrl, allowedOrigins, outDir, 
   });
 
   try {
-    const page = await context.newPage();
-    page.setDefaultTimeout(DEFAULT_TIMEOUT_MS);
+    await redirectGuard.run((async () => {
+      const page = await context.newPage();
+      page.setDefaultTimeout(DEFAULT_TIMEOUT_MS);
 
-    await page.goto(buildSiteUrl(siteBaseUrl, entry.lang, entry.theme), { waitUntil: 'domcontentloaded' });
-    await page.addStyleTag({ content: `${SITE_HIDE_CSS}\n${APP_HIDE_CSS}` });
-    await page.locator('[data-stage-pill="studio"]').waitFor({ state: 'visible', timeout: DEFAULT_TIMEOUT_MS });
-    await assertNoSnow(page, entry.stem);
+      await page.goto(buildSiteUrl(siteBaseUrl, entry.lang, entry.theme), { waitUntil: 'domcontentloaded' });
+      await page.addStyleTag({ content: `${SITE_HIDE_CSS}\n${APP_HIDE_CSS}` });
+      await page.locator('[data-stage-pill="studio"]').waitFor({ state: 'visible', timeout: DEFAULT_TIMEOUT_MS });
+      await assertNoSnow(page, entry.stem);
 
-    if (entry.base === 'site-hero') {
-      await page.locator('.site-landing-title').waitFor({ state: 'visible', timeout: DEFAULT_TIMEOUT_MS });
-      await waitForVisibleImagesAndCleanState(page, {
-        minImages: 1,
-        label: entry.stem,
-      });
-      await settleFrames(page, 300);
-      await assertNoSnow(page, entry.stem);
-    } else if (entry.base === 'site-about-loop') {
-      await page.locator('[data-stage-pill="about"]').click();
-      await page.locator('.site-hud-panel[data-stage="about"]').waitFor({
-        state: 'visible',
-        timeout: DEFAULT_TIMEOUT_MS,
-      });
-      // About defaults to the team tab; switch to the business model tab alongside the 3D loop.
-      await page.locator('#hud-about-tab-founder').click();
-      await page.locator('#hud-about-tab-founder[aria-selected="true"]').waitFor({
-        state: 'visible',
-        timeout: DEFAULT_TIMEOUT_MS,
-      });
-      await waitForSite3dStage(page, entry.stem);
-      await waitForVisibleImagesAndCleanState(page, {
-        minImages: 0,
-        label: entry.stem,
-      });
-      await assertNoSnow(page, entry.stem);
-    } else if (entry.base === 'site-specs-pillars') {
-      await page.locator('[data-stage-pill="architecture"]').click();
-      await page.locator('.site-hud-panel[data-stage="architecture"]').waitFor({
-        state: 'visible',
-        timeout: DEFAULT_TIMEOUT_MS,
-      });
-      // The 6 ascending pillars sit under architecture -> metrics (kpi mode).
-      await page.locator('#hud-arch-tab-metrics').click();
-      await page.locator('#hud-arch-tab-metrics[aria-selected="true"]').waitFor({
-        state: 'visible',
-        timeout: DEFAULT_TIMEOUT_MS,
-      });
-      await waitForSite3dStage(page, entry.stem);
-      await waitForVisibleImagesAndCleanState(page, {
-        minImages: 0,
-        label: entry.stem,
-      });
-      await assertNoSnow(page, entry.stem);
-    } else if (entry.base === 'site-live-studio') {
-      await page.locator('[data-stage-pill="studio"]').click();
-      await page.locator('.site-live-app-stage[data-hidden="false"]').waitFor({
-        state: 'visible',
-        timeout: DEFAULT_TIMEOUT_MS,
-      });
-      await page.locator('.site-live-app-iframe.is-ready').waitFor({
-        state: 'visible',
-        timeout: DEFAULT_TIMEOUT_MS,
-      });
-      await page.waitForFunction(
-        () => {
-          const loader = document.querySelector('.site-live-app-loader');
-          if (!loader) return true;
-          const style = window.getComputedStyle(loader);
-          return style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity || '1') <= 0.01;
-        },
-        null,
-        { timeout: DEFAULT_TIMEOUT_MS }
-      );
-      const iframeEl = await page.locator('.site-live-app-iframe').elementHandle({ timeout: DEFAULT_TIMEOUT_MS });
-      const frame = await iframeEl?.contentFrame();
-      if (!frame) {
-        throw new Error(`Could not attach to studio iframe for ${entry.stem}.`);
+      if (entry.base === 'site-hero') {
+        await page.locator('.site-landing-title').waitFor({ state: 'visible', timeout: DEFAULT_TIMEOUT_MS });
+        await waitForVisibleImagesAndCleanState(page, {
+          minImages: 1,
+          label: entry.stem,
+        });
+        await settleFrames(page, 300);
+        await assertNoSnow(page, entry.stem);
+      } else if (entry.base === 'site-about-loop') {
+        await page.locator('[data-stage-pill="about"]').click();
+        await page.locator('.site-hud-panel[data-stage="about"]').waitFor({
+          state: 'visible',
+          timeout: DEFAULT_TIMEOUT_MS,
+        });
+        // About defaults to the team tab; switch to the business model tab alongside the 3D loop.
+        await page.locator('#hud-about-tab-founder').click();
+        await page.locator('#hud-about-tab-founder[aria-selected="true"]').waitFor({
+          state: 'visible',
+          timeout: DEFAULT_TIMEOUT_MS,
+        });
+        await waitForSite3dStage(page, entry.stem);
+        await waitForVisibleImagesAndCleanState(page, {
+          minImages: 0,
+          label: entry.stem,
+        });
+        await assertNoSnow(page, entry.stem);
+      } else if (entry.base === 'site-specs-pillars') {
+        await page.locator('[data-stage-pill="architecture"]').click();
+        await page.locator('.site-hud-panel[data-stage="architecture"]').waitFor({
+          state: 'visible',
+          timeout: DEFAULT_TIMEOUT_MS,
+        });
+        // The 6 ascending pillars sit under architecture -> metrics (kpi mode).
+        await page.locator('#hud-arch-tab-metrics').click();
+        await page.locator('#hud-arch-tab-metrics[aria-selected="true"]').waitFor({
+          state: 'visible',
+          timeout: DEFAULT_TIMEOUT_MS,
+        });
+        await waitForSite3dStage(page, entry.stem);
+        await waitForVisibleImagesAndCleanState(page, {
+          minImages: 0,
+          label: entry.stem,
+        });
+        await assertNoSnow(page, entry.stem);
+      } else if (entry.base === 'site-live-studio') {
+        await page.locator('[data-stage-pill="studio"]').click();
+        await page.locator('.site-live-app-stage[data-hidden="false"]').waitFor({
+          state: 'visible',
+          timeout: DEFAULT_TIMEOUT_MS,
+        });
+        await page.locator('.site-live-app-iframe.is-ready').waitFor({
+          state: 'visible',
+          timeout: DEFAULT_TIMEOUT_MS,
+        });
+        await page.waitForFunction(
+          () => {
+            const loader = document.querySelector('.site-live-app-loader');
+            if (!loader) return true;
+            const style = window.getComputedStyle(loader);
+            return style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity || '1') <= 0.01;
+          },
+          null,
+          { timeout: DEFAULT_TIMEOUT_MS }
+        );
+        const iframeEl = await page.locator('.site-live-app-iframe').elementHandle({ timeout: DEFAULT_TIMEOUT_MS });
+        const frame = await iframeEl?.contentFrame();
+        if (!frame) {
+          throw new Error(`Could not attach to studio iframe for ${entry.stem}.`);
+        }
+        await frame.addStyleTag({ content: APP_HIDE_CSS });
+        await waitForStudioModel(frame, entry.stem);
+        await settleFrames(frame, 300);
+        await settleFrames(page, 200);
+        await assertNoSnow(page, entry.stem);
+      } else {
+        throw new Error(`Unhandled site shot: ${entry.base}`);
       }
-      await frame.addStyleTag({ content: APP_HIDE_CSS });
-      await waitForStudioModel(frame, entry.stem);
-      await settleFrames(frame, 300);
-      await settleFrames(page, 200);
-      await assertNoSnow(page, entry.stem);
-    } else {
-      throw new Error(`Unhandled site shot: ${entry.base}`);
-    }
 
-    const pngBuf = await capturePngBuffer(page, entry.width, entry.height, entry.stem);
-    await writeVerifiedWebp(outDir, entry.filename, pngBuf, encoder, entry.width, entry.height);
+      const pngBuf = await capturePngBuffer(page, entry.width, entry.height, entry.stem);
+      await writeVerifiedWebp(outDir, entry.filename, pngBuf, encoder, entry.width, entry.height, null, redirectGuard);
+    })());
   } finally {
     await context.close();
   }

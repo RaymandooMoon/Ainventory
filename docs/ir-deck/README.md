@@ -13,7 +13,8 @@
   - 로컬 수동 배치: `npm run ir:sync` (동기화 실행) / `npm run ir:sync:check` (드리프트 검증)
   - 자동 CI 배치([`.github/workflows/ir-deck-sync.yml`](../../.github/workflows/ir-deck-sync.yml)): `main` 브랜치에 앱/웹 변경사항 푸시 시 자동 실행 + 매주 월요일 09:00 KST 정기 배치 + GitHub Actions 수동 1클릭 실행 지원
 - **미리보기 이미지 수동 재촬영 ([`scripts/capture-previews.mjs`](../../scripts/capture-previews.mjs))**:
-  - 이미 실행 중인 앱·사이트 서버를 열어 `site/public/assets/previews/*.webp` 및 `/ceo`용 `p-clos-*.webp`, `p-fitt-*.webp`와 동일한 파일명·크기로 `--out` 디렉터리에만 저장합니다(서버는 직접 띄우지 않으며, 지정한 두 서버 외 외부 요청은 차단하고 서울 맑은 저녁 고정 날씨·위치 응답을 사용합니다).
+  - 이미 실행 중인 앱·사이트 서버를 열어 `site/public/assets/previews/*.webp` 및 `/ceo`용 `p-clos-*.webp`, `p-fitt-*.webp`와 동일한 파일명·크기로 `--out` 디렉터리에만 저장합니다(서버는 직접 띄우지 않으며, `--app`·`--site`는 루프백 주소 `127.0.0.1`·`localhost`·`::1`만 허용하고 지정한 두 서버 외 외부 요청·WebSocket 차단, 두 서버의 다른 출처 리다이렉트 시 실행 중단, 서울 맑은 저녁 고정 날씨·위치 응답을 사용합니다).
+  - 두 서버는 스크립트가 서버 내부에서 호출하는 외부 요청을 볼 수 없으므로 반드시 실제 API 키(live key) 없이 띄워야 합니다.
   - 전체 촬영: `npm run previews:capture -- --app http://127.0.0.1:4173 --site http://127.0.0.1:4174 --out /tmp/previews`
   - 일부 선택 촬영: `npm run previews:capture -- --app http://127.0.0.1:4173 --site http://127.0.0.1:4174 --out /tmp/previews --only app-closet,site-hero,p-clos`
   - `--only`에는 기본 이름(`app-closet`, `app-fitting-live`, `app-weather`, `app-stats`, `app-calendar`, `app-profile`, `site-hero`, `site-about-loop`, `site-specs-pillars`, `site-live-studio`, `p-clos`, `p-fitt`) 또는 `.webp`를 뺀 전체 파일명을 쉼표로 구분해 넘길 수 있습니다.
