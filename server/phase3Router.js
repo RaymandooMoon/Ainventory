@@ -23,6 +23,9 @@ import {
   createAuthenticityCheckoutOrder,
   createAuthenticitySubmission,
   getMonthlyAuthCreditSummary,
+  getMemberCheckOrder,
+  requestAuthenticityRefund,
+  stopWaitingForAuthenticity,
   getUserAuthenticitySubmissionById,
   listUserAuthenticitySubmissions,
   processAuthenticityPartnerWebhook,
@@ -168,7 +171,9 @@ export function registerPhase3Routes(
         garmentId: body.garmentId,
         partnerId: body.partnerId || 'legitgrails',
         turnaroundTier: body.turnaroundTier || 'standard',
-        provider: body.provider || 'toss_portone',
+        userClosetAuth: req.userClosetAuth || authz,
+        capturedAngles: body.capturedAngles || [],
+        amountKrw: body.amountKrw ?? null,
       });
       if (!outcome.ok) {
         return res.status(outcome.status || 400).json(outcome);
@@ -190,8 +195,23 @@ export function registerPhase3Routes(
       userId: req.user.id,
       garmentId,
     });
-    return res.json({ ok: true, submissions });
+    const order = await getMemberCheckOrder(db, { userId: req.user.id, garmentId });
+    return res.json({ ok: true, submissions, order });
   });
+
+  router.post('/authenticity/orders/:orderId/refund', requireStrictUserAuth, rejectSiteDemo,
+    enforceRate('refund', 10), async (req, res) => {
+      const outcome = await requestAuthenticityRefund(db, { userId: req.user.id, orderId: req.params.orderId });
+      return res.status(outcome.status).json(outcome);
+    });
+
+  router.post('/authenticity/submissions/:submissionId/stop-waiting', requireStrictUserAuth, rejectSiteDemo,
+    enforceRate('stop-waiting', 10), async (req, res) => {
+      const outcome = await stopWaitingForAuthenticity(db, {
+        userId: req.user.id, submissionId: parsePositiveIntParam(req.params.submissionId),
+      });
+      return res.status(outcome.status).json(outcome);
+    });
 
   // 3. Get single submission / certificate (strictly owned by user)
   router.get(
