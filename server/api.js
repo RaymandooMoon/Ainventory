@@ -95,10 +95,12 @@ import {
 import {
   ensurePushTables,
   getVapidConfig,
-  listDispatchCandidates,
   pruneExpiredPushSubscription,
-  resolveUniqueVerifiedRecipientId,
 } from './pushNotificationService.js';
+import {
+  queryAudienceCandidates,
+  registerDailyReminderRoutes,
+} from './dailyReminderRoutes.js';
 import { registerBillingAndAccountRoutes } from './billingAndAccountRouter.js';
 import { ensureDevHqTables, registerDevHqRoutes } from './devHqRouter.js';
 import { registerHqRetentionPreviewRoute } from './devHqRetentionPreview.js';
@@ -1552,6 +1554,7 @@ export function createApiRouter(options = {}) {
 
   // GCP Cloud Scheduler Exact-Time Ops Endpoints (08:00/18:00 KST Briefing & 15-min Health Watchdog)
   registerOpsBriefingRoutes(router, { db });
+  registerDailyReminderRoutes(router, { db });
 
   // Month-to-date Gemini cost ledger + GEMINI_MONTHLY_CAP_USD watch (fed by recordGeminiUsage)
   configureGeminiCostLedger({ db });
@@ -1867,19 +1870,16 @@ export function createApiRouter(options = {}) {
           error: "Header 'X-Push-Test-Recipient' is required for audience 'owner'.",
         });
       }
-      const match = await resolveUniqueVerifiedRecipientId(db, recipientEmail);
-      const candidates = match.matched
-        ? await listDispatchCandidates(db, {
-            kind,
-            audience: 'owner',
-            recipientUserId: match.userId,
-          })
-        : [];
+      const { matched, candidates } = await queryAudienceCandidates(db, {
+        kind,
+        audience: 'owner',
+        recipientEmail,
+      });
       return res.json({
         ok: true,
         kind,
         audience: 'owner',
-        recipientMatched: match.matched,
+        recipientMatched: matched,
         vapidConfigured: vapid.configured,
         candidates,
       });
@@ -1891,7 +1891,7 @@ export function createApiRouter(options = {}) {
         error: "Header 'X-Push-Broadcast: enabled' is required for audience 'all'.",
       });
     }
-    const candidates = await listDispatchCandidates(db, { kind, audience: 'all' });
+    const { candidates } = await queryAudienceCandidates(db, { kind, audience: 'all' });
     return res.json({
       ok: true,
       kind,

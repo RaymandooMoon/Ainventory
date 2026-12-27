@@ -16,38 +16,14 @@
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildReminderPayload } from '../server/pushNotificationService.js';
+import {
+  dispatchDailyReminders,
+  fetchMorningWeatherSummary,
+} from '../server/dailyReminderBatch.js';
+
+export { fetchMorningWeatherSummary };
 
 const __filename = fileURLToPath(import.meta.url);
-const OPEN_METEO_SEOUL_URL =
-  'https://api.open-meteo.com/v1/forecast?latitude=37.5665&longitude=126.9780&current=temperature_2m,weather_code&timezone=Asia%2FSeoul';
-
-function describeWmoWeatherKo(code) {
-  const n = Number(code);
-  if (n === 0) return '맑음';
-  if (n >= 1 && n <= 3) return '구름 조금';
-  if (n === 45 || n === 48) return '안개';
-  if ((n >= 51 && n <= 67) || (n >= 80 && n <= 82)) return '비 예보';
-  if ((n >= 71 && n <= 77) || n === 85 || n === 86) return '눈 예보';
-  if (n >= 95) return '천둥번개';
-  return '외출 전 확인';
-}
-
-export async function fetchMorningWeatherSummary(fetchImpl = fetch) {
-  try {
-    const res = await fetchImpl(OPEN_METEO_SEOUL_URL, {
-      signal: AbortSignal.timeout(4500),
-    });
-    if (!res.ok) return '';
-    const data = await res.json();
-    const temp = data?.current?.temperature_2m;
-    const code = data?.current?.weather_code;
-    if (typeof temp !== 'number' || !Number.isFinite(temp)) return '';
-    return `서울 ${Math.round(temp)}°C · ${describeWmoWeatherKo(code)}`;
-  } catch {
-    return '';
-  }
-}
 
 const ALLOWED_SKIP_REASONS = new Set([
   'missing_api_base_or_batch_token',
@@ -194,153 +170,95 @@ export async function runDailyReminderBatch(options = {}) {
       : { 'X-Push-Broadcast': 'enabled' }),
   };
 
-  const res = await fetchImpl(
-    `${apiBaseUrl}/api/admin/notifications/audience-candidates?kind=${encodeURIComponent(kind)}&audience=${encodeURIComponent(audience)}`,
-    {
-      headers: requestHeaders,
-      signal: AbortSignal.timeout(12_000),
-    }
-  );
-
-  if (!res.ok) {
-    const httpStatus = Number(res.status) || 0;
-    const err = new Error(`Failed to fetch notification candidates (HTTP ${httpStatus})`);
-    err.httpStatus = httpStatus;
-    throw err;
-  }
-
-  const body = await res.json();
-  // Fail closed when talking to an older server or mismatched audience response.
-  if (body?.audience !== audience) {
-    return {
-      ok: false,
-      skipped: true,
-      skipReason: 'audience_not_confirmed',
-      kind,
-      dryRun,
-      audience,
-      vapidConfigured,
-      candidates: 0,
-      receivers: 0,
-      dispatched: 0,
-      failed: 0,
-      pruned: 0,
-    };
-  }
-
-  if (audience === 'owner' && body?.recipientMatched !== true) {
-    return {
-      ok: false,
-      skipped: true,
-      skipReason: 'test_recipient_not_found',
-      kind,
-      dryRun,
-      audience,
-      vapidConfigured,
-      candidates: 0,
-      receivers: 0,
-      dispatched: 0,
-      failed: 0,
-      pruned: 0,
-    };
-  }
-
-  const candidates = Array.isArray(body?.candidates) ? body.candidates : [];
-  const receiverKeys = new Set(
-    candidates.map((c, idx) =>
-      c?.userId === undefined || c?.userId === null || c?.userId === ''
-        ? `__unknown_${idx}`
-        : String(c.userId)
-    )
-  );
-  const receivers = receiverKeys.size;
-
-  // Fail closed in owner mode if the server ever returns more than one member.
-  if (audience === 'owner' && receivers > 1) {
-    return {
-      ok: false,
-      skipped: true,
-      skipReason: 'owner_audience_has_more_than_one_member',
-      kind,
-      dryRun,
-      audience,
-      vapidConfigured,
-      candidates: candidates.length,
-      receivers,
-      dispatched: 0,
-      failed: 0,
-      pruned: 0,
-    };
-  }
-
-  let weatherText = String(options.weatherText || '').trim();
-  if (!weatherText && kind === 'daily_weather' && !options.skipWeatherFetch && candidates.length > 0) {
-    weatherText = await fetchMorningWeatherSummary(fetchImpl);
-  }
-
-  let webPushClient = options.webPushImpl || null;
-  if (!webPushClient && !dryRun && vapidConfigured) {
-    const mod = await import('web-push');
-    webPushClient = mod.default || mod;
-  }
-  if (webPushClient && !dryRun && vapidConfigured && typeof webPushClient.setVapidDetails === 'function') {
-    webPushClient.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
-  }
-
-  let dispatched = 0;
-  let failed = 0;
-  let pruned = 0;
-  const previews = [];
-
-  for (const candidate of candidates) {
-    const payload = buildReminderPayload({
-      kind,
-      displayName: candidate.displayName || '',
-      weatherText,
-      sleeperGarmentName: candidate.sleeperGarmentName || '',
-    });
-    previews.push({
-      userId: candidate.userId,
-      platform: candidate.platform,
-      title: payload.title,
-      body: payload.body,
-    });
-
-    if (!dryRun && vapidConfigured && webPushClient && candidate.hasWebPushKeys && candidate.p256dh && candidate.auth) {
-      try {
-        await webPushClient.sendNotification(
-          {
-            endpoint: candidate.endpoint,
-            keys: {
-              p256dh: candidate.p256dh,
-              auth: candidate.auth,
-            },
-          },
-          JSON.stringify(payload),
-          { TTL: 3600 }
-        );
-        dispatched += 1;
-      } catch (err) {
-        failed += 1;
-        const statusCode = Number(err?.statusCode || err?.status || 0);
-        if (statusCode === 404 || statusCode === 410) {
-          try {
-            const pruneRes = await fetchImpl(`${apiBaseUrl}/api/admin/notifications/subscriptions`, {
-              method: 'DELETE',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${batchToken}`,
-              },
-              body: JSON.stringify({ endpoint: candidate.endpoint }),
-              signal: AbortSignal.timeout(8_000),
-            });
-            if (pruneRes.ok) pruned += 1;
-          } catch {
-            // Non-fatal cleanup error
-          }
+  const batchResult = await dispatchDailyReminders({
+    kind,
+    dryRun,
+    loadCandidates: async () => {
+      const res = await fetchImpl(
+        `${apiBaseUrl}/api/admin/notifications/audience-candidates?kind=${encodeURIComponent(kind)}&audience=${encodeURIComponent(audience)}`,
+        {
+          headers: requestHeaders,
+          signal: AbortSignal.timeout(12_000),
         }
+      );
+
+      if (!res.ok) {
+        const httpStatus = Number(res.status) || 0;
+        const err = new Error(`Failed to fetch notification candidates (HTTP ${httpStatus})`);
+        err.httpStatus = httpStatus;
+        throw err;
       }
-    }
+
+      const body = await res.json();
+      // Fail closed when talking to an older server or mismatched audience response.
+      if (body?.audience !== audience) {
+        return { skipped: true, ok: false, skipReason: 'audience_not_confirmed' };
+      }
+
+      if (audience === 'owner' && body?.recipientMatched !== true) {
+        return { skipped: true, ok: false, skipReason: 'test_recipient_not_found' };
+      }
+
+      const candidates = Array.isArray(body?.candidates) ? body.candidates : [];
+      const receiverKeys = new Set(
+        candidates.map((c, idx) =>
+          c?.userId === undefined || c?.userId === null || c?.userId === ''
+            ? `__unknown_${idx}`
+            : String(c.userId)
+        )
+      );
+      const receivers = receiverKeys.size;
+
+      // Fail closed in owner mode if the server ever returns more than one member.
+      if (audience === 'owner' && receivers > 1) {
+        return {
+          skipped: true,
+          ok: false,
+          skipReason: 'owner_audience_has_more_than_one_member',
+          candidates: candidates.length,
+          receivers,
+        };
+      }
+
+      return candidates;
+    },
+    pruneEndpoint: async (endpoint) => {
+      const pruneRes = await fetchImpl(`${apiBaseUrl}/api/admin/notifications/subscriptions`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${batchToken}`,
+        },
+        body: JSON.stringify({ endpoint }),
+        signal: AbortSignal.timeout(8_000),
+      });
+      return pruneRes.ok;
+    },
+    vapidPublicKey,
+    vapidPrivateKey,
+    vapidSubject,
+    weatherText: options.weatherText,
+    skipWeatherFetch: options.skipWeatherFetch,
+    fetchImpl,
+    webPushImpl: options.webPushImpl,
+    buildPreviews: true,
+  });
+
+  if (batchResult.skipped) {
+    return {
+      ok: batchResult.ok,
+      skipped: true,
+      skipReason: batchResult.skipReason,
+      kind,
+      dryRun,
+      audience,
+      vapidConfigured,
+      candidates: batchResult.candidates,
+      receivers: batchResult.receivers,
+      dispatched: 0,
+      failed: 0,
+      pruned: 0,
+    };
   }
 
   return {
@@ -351,13 +269,13 @@ export async function runDailyReminderBatch(options = {}) {
     dryRun,
     audience,
     vapidConfigured,
-    weatherText: weatherText || null,
-    candidates: candidates.length,
-    receivers,
-    dispatched,
-    failed,
-    pruned,
-    previews: previews.slice(0, 10),
+    weatherText: batchResult.weatherText,
+    candidates: batchResult.candidates,
+    receivers: batchResult.receivers,
+    dispatched: batchResult.dispatched,
+    failed: batchResult.failed,
+    pruned: batchResult.pruned,
+    previews: batchResult.previews,
   };
 }
 

@@ -145,6 +145,7 @@ jobs:
           GCS_SCRATCH: ${{ vars.GCP_GCS_SCRATCH_BUCKET }}
           MIN_INSTANCES: ${{ inputs.min_instances || '0' }}
           CBT_BATCH_SECRET_ENABLED: ${{ vars.CBT_BATCH_SECRET_ENABLED || 'false' }}
+          PUSH_SCHEDULE_ENABLED: ${{ vars.PUSH_SCHEDULE_ENABLED }}
           # Where HQ maintenance failures and Gemini cost alerts go. Kept in a repo secret
           # (not in this public file); empty keeps the existing NEWSLETTER_NOTIFY_EMAIL fallback.
           HQ_OPS_ALERT_EMAIL: ${{ secrets.HQ_OPS_ALERT_EMAIL }}
@@ -196,6 +197,11 @@ jobs:
             echo "::notice::AINVENTORY_CBT_BATCH_API_TOKEN is not mounted/enabled yet; deploying with base secrets cleanly. Run scripts/setup-cbt-batch-sync.sh to activate live CBT batch sync."
           fi
 
+          PUSH_SCHEDULE_FLAG="false"
+          if [[ "${PUSH_SCHEDULE_ENABLED:-}" == "true" ]]; then
+            PUSH_SCHEDULE_FLAG="true"
+          fi
+
           EXTRA_ENV_VARS=""
           if [[ -n "${HQ_OPS_ALERT_EMAIL:-}" ]]; then
             EXTRA_ENV_VARS="|HQ_OPS_ALERT_EMAIL=${HQ_OPS_ALERT_EMAIL}"
@@ -216,7 +222,7 @@ jobs:
             --min-instances="${MIN_INSTANCES}"
             --max-instances=5
             --service-account="${RUNTIME_SA}"
-            --update-env-vars="^|^NODE_ENV=production|TRUST_PROXY=1|SEED_DEMO_DATA=false|APP_PUBLIC_ORIGIN=https://ainvtry.com|CORS_ALLOWED_ORIGINS=https://ainvtry.com,https://www.ainvtry.com,https://raymandoomoon.github.io,https://localhost,capacitor://localhost|GCS_PRIVATE_BUCKET=${GCS_PRIVATE}|GCS_SCRATCH_BUCKET=${GCS_SCRATCH}|RESEND_FROM_EMAIL=iNVTRY <newsletter@ainvtry.com>|OPS_BRIEFING_FROM_EMAIL=iNVTRY Ops <newsletter@ainvtry.com>|NEWSLETTER_NOTIFY_EMAIL=raymond@ainvtry.com|OPS_SCHEDULER_SA_EMAILS=${RUNTIME_SA},${DEPLOY_SA}${EXTRA_ENV_VARS}"
+            --update-env-vars="^|^NODE_ENV=production|TRUST_PROXY=1|SEED_DEMO_DATA=false|APP_PUBLIC_ORIGIN=https://ainvtry.com|CORS_ALLOWED_ORIGINS=https://ainvtry.com,https://www.ainvtry.com,https://raymandoomoon.github.io,https://localhost,capacitor://localhost|GCS_PRIVATE_BUCKET=${GCS_PRIVATE}|GCS_SCRATCH_BUCKET=${GCS_SCRATCH}|RESEND_FROM_EMAIL=iNVTRY <newsletter@ainvtry.com>|OPS_BRIEFING_FROM_EMAIL=iNVTRY Ops <newsletter@ainvtry.com>|NEWSLETTER_NOTIFY_EMAIL=raymond@ainvtry.com|OPS_SCHEDULER_SA_EMAILS=${RUNTIME_SA},${DEPLOY_SA}|PUSH_SCHEDULE_ENABLED=${PUSH_SCHEDULE_FLAG}${EXTRA_ENV_VARS}"
             --update-secrets="${SECRETS_SPEC}"
           )
 
@@ -255,8 +261,14 @@ jobs:
           RUNTIME_SA: ${{ vars.GCP_CLOUD_RUN_RUNTIME_SA }}
           SERVICE_URL: ${{ steps.deploy.outputs.url }}
           HQ_ENABLED: ${{ vars.HQ_ENABLED }}
+          PUSH_SCHEDULE_ENABLED: ${{ vars.PUSH_SCHEDULE_ENABLED }}
         run: |
           set +e
+          if [[ "${PUSH_SCHEDULE_ENABLED:-}" == "true" ]]; then
+            export PUSH_SCHEDULE_ENABLED="true"
+          else
+            export PUSH_SCHEDULE_ENABLED="false"
+          fi
           bash scripts/setup-gcp-scheduler.sh
           STATUS=$?
           if [ "${STATUS}" -ne 0 ]; then

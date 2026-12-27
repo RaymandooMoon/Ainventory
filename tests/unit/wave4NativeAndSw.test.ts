@@ -199,8 +199,20 @@ describe('Wave 4 Native iOS/Android Packaging, Service Worker Push & Humanized N
     assert.match(iosWf, /cap sync ios/);
 
     const pushWf = readRepoFile('.github/workflows/daily-weather-push.yml');
-    assert.match(pushWf, /30 22 \* \* \*/);
+    assert.match(pushWf, /workflow_dispatch:/);
+    assert.doesNotMatch(pushWf, /^\s*schedule:/m);
+    assert.doesNotMatch(pushWf, /30 22 \* \* \*/);
+    assert.match(pushWf, /if: github\.event_name == 'workflow_dispatch'/);
+    assert.match(pushWf, /AUDIENCE="owner"/);
+    assert.doesNotMatch(pushWf, /AUDIENCE="all"/);
     assert.match(pushWf, /scripts\/send-daily-reminders\.mjs/);
+
+    const schedulerScript = readRepoFile('scripts/setup-gcp-scheduler.sh');
+    assert.match(schedulerScript, /"ainventory-daily-weather-push"/);
+    assert.match(schedulerScript, /"30 7 \* \* \*"/);
+    assert.match(schedulerScript, /--time-zone="Asia\/Seoul"/);
+    assert.match(schedulerScript, /"\/api\/ops\/daily-reminders"/);
+    assert.match(schedulerScript, /"120s"/);
   });
 
   it('never queues push subscription or notification preference writes offline or on 503', async () => {
