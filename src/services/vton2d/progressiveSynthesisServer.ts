@@ -478,6 +478,7 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
           garmentLabels,
           slotGarmentIds,
           equippedCount: equippedGarments.length,
+          bodyEstimated: Boolean(profile.bodyEstimated),
           model: modelName,
           updatedAt: nowTs,
         });
@@ -515,6 +516,7 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
         garmentLabels,
         slotGarmentIds,
         equippedCount: equippedGarments.length,
+        bodyEstimated: Boolean(profile.bodyEstimated),
         model: modelName,
         updatedAt: nowTs,
       });
@@ -604,6 +606,7 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
         elapsedMs: Date.now() - startedAt,
         allSlices: { ...collectedSlices },
         fromCache: Boolean(json?.cached),
+        bodyEstimated: Boolean(profile.bodyEstimated),
         serverLatencyMs: Number(json?.latencyMs) || 0,
       });
     }
@@ -642,6 +645,7 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
       angleSlices: { ...collectedSlices },
       equippedCount: equippedGarments.length,
       equippedSlotKeys,
+      bodyEstimated: Boolean(profile.bodyEstimated),
       profile,
       handedness: profile.dominantHand,
       bagAssetMirrored,

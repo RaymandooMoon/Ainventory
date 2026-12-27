@@ -29,6 +29,10 @@ import {
   normalizeBodyShapeKey,
 } from '../wardrobeStatsAndGenerator.js';
 import { parseOnboardingStepsJson } from '../../src/shared/onboardingStarterCapsule.js';
+import {
+  formatBodyLimitMessage,
+  validateBodyMeasurementInput,
+} from '../../src/shared/bodyLimits.js';
 import { forgetVtonTelemetryUser } from '../vtonTelemetryService.js';
 import { revokeStoredAppleTokenForUser } from '../appleTokenRevocation.js';
 import { retainPaymentOrdersOnAccountErasure } from '../authenticity/paymentOrderRetention.js';
@@ -744,15 +748,34 @@ function parseOptNum(v, min, max) {
 
 function validateStrictProfileInputs(req, body) {
   const rawHeightInput = body.height_cm ?? body.heightCm;
-  if (req.path === '/auth/profile' && rawHeightInput !== undefined && rawHeightInput !== null) {
-    const trimmedHeight = String(rawHeightInput).trim();
-    const numericHeight = Number(trimmedHeight);
-    if (!trimmedHeight || !Number.isFinite(numericHeight)) {
-      return { ok: false, status: 400, error: '숫자 형식의 올바른 신장(cm)을 입력해 주세요. (100cm ~ 230cm)' };
-    }
-    if (numericHeight < 100 || numericHeight > 230) {
-      return { ok: false, status: 400, error: '입력 가능한 신장 범위(100cm ~ 230cm)를 벗어났습니다.' };
-    }
+  if (req.path === '/auth/profile' && rawHeightInput === '') {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_HEIGHT_CM',
+      error: formatBodyLimitMessage('heightCm', 'ko'),
+      errorEn: formatBodyLimitMessage('heightCm', 'en'),
+    };
+  }
+  const heightCheck = validateBodyMeasurementInput('heightCm', rawHeightInput);
+  if (!heightCheck.ok) {
+    return {
+      ok: false,
+      status: 400,
+      code: heightCheck.code,
+      error: heightCheck.message,
+      errorEn: heightCheck.messageEn,
+    };
+  }
+  const weightCheck = validateBodyMeasurementInput('weightKg', body.weight_kg ?? body.weightKg);
+  if (!weightCheck.ok) {
+    return {
+      ok: false,
+      status: 400,
+      code: weightCheck.code,
+      error: weightCheck.message,
+      errorEn: weightCheck.messageEn,
+    };
   }
   const rawHandednessInput = body.handedness ?? body.dominantHand ?? body.dominant_hand;
   if (
@@ -763,7 +786,12 @@ function validateStrictProfileInputs(req, body) {
   ) {
     return { ok: false, status: 400, error: "유효하지 않은 손잡이(handedness) 설정입니다. ('right' 또는 'left'만 허용)" };
   }
-  return { ok: true, rawHeightInput, rawHandednessInput };
+  return {
+    ok: true,
+    heightCm: heightCheck.value,
+    weightKg: weightCheck.value,
+    rawHandednessInput,
+  };
 }
 
 function parseAndValidateProfileBody(req) {
@@ -784,8 +812,8 @@ function parseAndValidateProfileBody(req) {
     body,
     age,
     ageGroup,
-    heightCm: parseOptNum(check.rawHeightInput, 100, 230),
-    weightKg: parseOptNum(body.weight_kg ?? body.weightKg, 30, 180),
+    heightCm: check.heightCm,
+    weightKg: check.weightKg,
     gender: String(body.gender || 'unspecified').trim().slice(0, 24),
     personalColor: String(body.personal_color || body.personalColor || 'autumn_warm').trim().slice(0, 40),
     skinToneHex: String(body.skin_tone_hex || body.skinToneHex || '#E2C6AE').trim().slice(0, 16),
@@ -1039,7 +1067,13 @@ async function handleProfileSetup(req, res, deps) {
   }
 
   const parsed = parseAndValidateProfileBody(req);
-  if (!parsed.ok) return res.status(parsed.status).json({ error: parsed.error });
+  if (!parsed.ok) {
+    return res.status(parsed.status).json({
+      error: parsed.error,
+      ...(parsed.errorEn ? { errorEn: parsed.errorEn } : {}),
+      ...(parsed.code ? { code: parsed.code } : {}),
+    });
+  }
 
   const txResult = await updateProfileTransactional(req, parsed, regenerateWardrobe, deps.canWriteClosetOwner);
   if (txResult.errorStatus) {

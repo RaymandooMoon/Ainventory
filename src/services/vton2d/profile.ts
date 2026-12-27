@@ -182,34 +182,53 @@ export function normalizeGenderNeutralProfile(
       closestPreset.personalColor
   );
 
-  const heightCm = clamp(
-    Math.round(
-      Number(
-        input?.heightCm ??
-          input?.profile?.heightCm ??
-          input?.bodySpec?.heightCm ??
-          baseSpec.anthropometrics.heightCm ??
-          input?.user?.heightCm ??
-          172
-      ) || 172
-    ),
-    100,
-    230
+  const rawHeightCandidate = Number(
+    input?.heightCm ??
+      input?.profile?.heightCm ??
+      input?.bodySpec?.heightCm ??
+      baseSpec.anthropometrics.heightCm ??
+      input?.user?.heightCm ??
+      172
   );
-  const weightKg = clamp(
-    Math.round(
-      Number(
-        input?.weightKg ??
-          input?.profile?.weightKg ??
-          input?.bodySpec?.weightKg ??
-          baseSpec.anthropometrics.weightKg ??
-          input?.user?.weightKg ??
-          64
-      ) || 64
-    ),
-    35,
-    160
+  const heightCm =
+    Number.isFinite(rawHeightCandidate) && rawHeightCandidate > 0
+      ? Math.round(rawHeightCandidate)
+      : 172;
+  const rawWeightCandidate = Number(
+    input?.weightKg ??
+      input?.profile?.weightKg ??
+      input?.bodySpec?.weightKg ??
+      baseSpec.anthropometrics.weightKg ??
+      input?.user?.weightKg ??
+      64
   );
+  const weightKg =
+    Number.isFinite(rawWeightCandidate) && rawWeightCandidate > 0
+      ? Math.round(rawWeightCandidate)
+      : 64;
+  const hasPositiveFinite = (v: unknown): boolean =>
+    v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) && Number(v) > 0;
+  const specAnthro = input?.avatarSpec?.anthropometrics ?? null;
+  const bodyEstimated =
+    typeof input?.bodyEstimated === 'boolean'
+      ? input.bodyEstimated
+      : isSignedInMember
+        ? specAnthro
+          ? Boolean(
+              specAnthro.heightEstimated === true ||
+                specAnthro.weightEstimated === true ||
+                (!hasPositiveFinite(input?.user?.heightCm) &&
+                  specAnthro.heightEstimated !== false) ||
+                (!hasPositiveFinite(input?.user?.weightKg) &&
+                  specAnthro.weightEstimated !== false)
+            )
+          : input?.bodySpec &&
+              (input.bodySpec.heightEstimated !== undefined ||
+                input.bodySpec.weightEstimated !== undefined)
+            ? Boolean(input.bodySpec.heightEstimated || input.bodySpec.weightEstimated)
+            : !hasPositiveFinite(input?.user?.heightCm) ||
+              !hasPositiveFinite(input?.user?.weightKg)
+        : false;
   const bodyShape = normalizeBodyShape(
     input?.bodyShape ??
       input?.profile?.bodyShape ??
@@ -322,6 +341,7 @@ export function normalizeGenderNeutralProfile(
     subTypeLabelKo: closestPreset.subTypeLabelKo,
     heightCm,
     weightKg,
+    bodyEstimated,
     bodyFatPct: parsedBodyFat,
     inbodyType,
     bodyShape,

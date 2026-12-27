@@ -1721,6 +1721,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         angleSlices: nextSlices,
         frontOnlyDegraded: Boolean(meta?.frontOnlyDegraded),
         notificationPopup: meta?.frontOnlyDegraded ? meta.notificationPopup || null : null,
+        ...(typeof meta?.bodyEstimated === 'boolean'
+          ? { bodyEstimated: meta.bodyEstimated }
+          : typeof prev.bodyEstimated === 'boolean'
+            ? { bodyEstimated: prev.bodyEstimated }
+            : {}),
       };
       setScenarioSnapEpoch((n) => n + 1);
     },
@@ -1899,7 +1904,12 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     if (snapEntry?.angleSlices) {
       for (const deg of fallbackOrder) {
         if (snapEntry.angleSlices[deg]) {
-          return { imageUrl: snapEntry.angleSlices[deg] };
+          return {
+            imageUrl: snapEntry.angleSlices[deg],
+            ...(typeof snapEntry.bodyEstimated === 'boolean'
+              ? { bodyEstimated: snapEntry.bodyEstimated }
+              : {}),
+          };
         }
       }
     }
@@ -2215,6 +2225,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         imageUrl: scenarioExactUrl,
         fromCache: true,
         provider: 'gemini-vton',
+        ...(typeof scenarioEntry?.bodyEstimated === 'boolean'
+          ? { bodyEstimated: scenarioEntry.bodyEstimated }
+          : {}),
       });
       setStatusToast(null);
       setAiLoading(false);
@@ -2271,7 +2284,12 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         siblingMap[snap.canonicalSliceAngle] ? snap.canonicalSliceAngle : 0,
         syncHit.imageUrl,
         siblingMap,
-        foundSheetUrl ? { sheetImageUrl: foundSheetUrl } : null
+        {
+          ...(foundSheetUrl ? { sheetImageUrl: foundSheetUrl } : {}),
+          ...(typeof syncHit.bodyEstimated === 'boolean'
+            ? { bodyEstimated: syncHit.bodyEstimated }
+            : {}),
+        }
       );
       finishAsk();
       pendingFacePhotoApproveRef.current = null;
@@ -2293,6 +2311,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         imageUrl: syncHit.imageUrl,
         fromCache: true,
         provider: 'gemini-vton',
+        ...(typeof syncHit.bodyEstimated === 'boolean'
+          ? { bodyEstimated: syncHit.bodyEstimated }
+          : {}),
       });
       setStatusToast(null);
       setAiLoading(false);
@@ -2338,6 +2359,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           imageUrl: cachedDemoUrl,
           fromCache: true,
           isSample: true,
+          bodyEstimated: false,
           provider: 'gemini-vton',
         });
         setStatusToast(null);
@@ -2415,6 +2437,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                   }
                 : {}),
               ...(foundSheetUrl ? { sheetImageUrl: foundSheetUrl } : {}),
+              ...(typeof idbHit.slice.bodyEstimated === 'boolean'
+                ? { bodyEstimated: idbHit.slice.bodyEstimated }
+                : {}),
             }
           );
           preloadImageUrls(Object.values(siblingMap));
@@ -2447,6 +2472,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             imageUrl: idbHit.slice.imageUrl,
             fromCache: true,
             provider: 'gemini-vton',
+            ...(typeof idbHit.slice.bodyEstimated === 'boolean'
+              ? { bodyEstimated: idbHit.slice.bodyEstimated }
+              : {}),
           });
           setStatusToast(null);
           setAiLoading(false);
@@ -2631,6 +2659,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                 imageUrl: targetUrl,
                 fromCache: true,
                 isSample: true,
+                bodyEstimated: false,
                 provider: 'gemini-vton',
               });
               setStatusToast(null);
@@ -2710,6 +2739,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             skinProfile: liveSnap.skinProfile,
             bodySpec: liveSnap.bodySpec,
             user: liveSnap.user,
+            ...(isDemoAccount ? { bodyEstimated: false } : {}),
             avatarSpec: liveSnap.resolvedAvatarSpec,
             avatarConfigHash: liveSnap.resolvedAvatarHash,
             viewAngleDeg: 0,
@@ -2747,6 +2777,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                   frontOnlyDegraded: false,
                   notificationPopup: null,
                   sheetImageUrl: payload.sheetImageUrl || null,
+                  ...(typeof payload.bodyEstimated === 'boolean'
+                    ? { bodyEstimated: payload.bodyEstimated }
+                    : {}),
                 }
               );
               flashJustLitAngle(payload.angleDeg);
@@ -2765,6 +2798,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                   imageUrl: payload.imageUrl,
                   fromCache: payload.fromCache,
                   provider: 'gemini-vton',
+                  ...(typeof payload.bodyEstimated === 'boolean'
+                    ? { bodyEstimated: payload.bodyEstimated }
+                    : {}),
                 });
                 setStatusToast(null);
                 refreshHistoryList();
@@ -2808,6 +2844,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               frontOnlyDegraded: isFrontOnly,
               notificationPopup: isFrontOnly ? outcome.notificationPopup || null : null,
               sheetImageUrl: outcome.sheetImageUrl || null,
+              ...(typeof outcome.bodyEstimated === 'boolean'
+                ? { bodyEstimated: outcome.bodyEstimated }
+                : {}),
             }
           );
           setAiLoading(false);
@@ -2841,6 +2880,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             imageUrl: outcome.imageUrl,
             fromCache: outcome.fromCache,
             provider: 'gemini-vton',
+            ...(typeof outcome.bodyEstimated === 'boolean'
+              ? { bodyEstimated: outcome.bodyEstimated }
+              : {}),
           });
           setStatusToast(null);
           refreshHistoryList();
@@ -3223,6 +3265,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             skinProfile,
             bodySpec,
             user,
+            ...(isDemoAccount ? { bodyEstimated: false } : {}),
             avatarSpec: resolvedAvatarSpec,
             avatarConfigHash: resolvedAvatarHash,
             styleMode,
@@ -3241,6 +3284,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           recordScenarioVtonSnapshot(scenarioVtonKey, targetAngle, res.imageUrl, null, {
             frontOnlyDegraded: false,
             notificationPopup: null,
+            ...(typeof res.bodyEstimated === 'boolean'
+              ? { bodyEstimated: res.bodyEstimated }
+              : {}),
           });
           flashJustLitAngle(targetAngle);
           setAiState((prev) => ({
@@ -3251,6 +3297,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             imageUrl: res.imageUrl,
             fromCache: false,
             provider: prev?.provider || 'gemini-vton',
+            ...(typeof res.bodyEstimated === 'boolean'
+              ? { bodyEstimated: res.bodyEstimated }
+              : {}),
           }));
           setFixModalOpen(false);
           setFixFeedbackMsg('');
@@ -3753,6 +3802,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             skinProfile: liveSnap.skinProfile,
             bodySpec: liveSnap.bodySpec,
             user: liveSnap.user,
+            ...(isDemoAccount ? { bodyEstimated: false } : {}),
             avatarSpec: liveSnap.resolvedAvatarSpec,
             avatarConfigHash: liveSnap.resolvedAvatarHash,
             viewAngleDeg: 0,
@@ -3780,6 +3830,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                   frontOnlyDegraded: false,
                   notificationPopup: null,
                   sheetImageUrl: payload.sheetImageUrl || null,
+                  ...(typeof payload.bodyEstimated === 'boolean'
+                    ? { bodyEstimated: payload.bodyEstimated }
+                    : {}),
                 }
               );
               flashJustLitAngle(payload.angleDeg);
@@ -3801,6 +3854,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               frontOnlyDegraded: false,
               notificationPopup: null,
               sheetImageUrl: outcome.sheetImageUrl || null,
+              ...(typeof outcome.bodyEstimated === 'boolean'
+                ? { bodyEstimated: outcome.bodyEstimated }
+                : {}),
             }
           );
           setReadyTurnaroundCount(TURNAROUND_ANGLES.length);
@@ -4264,6 +4320,91 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     isShowingPinnedHistory && !effectiveCompareActive && !historyOpen
   );
 
+  // An on-screen picture shows only its own stored bodyEstimated flag (never guessing from old entries
+  // or reading the account's current values). Before a picture is rendered, reflect the account itself.
+  const activePictureBodyEstimated = useMemo(() => {
+    void scenarioSnapEpoch;
+    if (isShowingSampleModel || isDemoAccount) return false;
+    if (isShowingPinnedHistory && pinnedHistoryItem) {
+      return pinnedHistoryItem.bodyEstimated === true;
+    }
+    const snapEntry = scenarioVtonSnapshotsRef.current[scenarioVtonKey];
+    if (typeof snapEntry?.bodyEstimated === 'boolean') {
+      return snapEntry.bodyEstimated;
+    }
+    if (typeof memorySlice?.bodyEstimated === 'boolean') {
+      return memorySlice.bodyEstimated;
+    }
+    if (typeof fallbackSameComboMemorySlice?.bodyEstimated === 'boolean') {
+      return fallbackSameComboMemorySlice.bodyEstimated;
+    }
+    if (
+      aiState &&
+      aiState.cacheKey === currentAiCacheKey &&
+      typeof aiState.bodyEstimated === 'boolean'
+    ) {
+      return aiState.bodyEstimated;
+    }
+    const matchingHistory = historyItems.find(
+      (it) =>
+        it.outfitComboId === outfitComboId &&
+        it.avatarConfigHash === resolvedAvatarHash &&
+        it.styleMode === styleMode &&
+        (!it.effectiveWeather || it.effectiveWeather === vtonEffectiveWeather)
+    );
+    if (typeof matchingHistory?.bodyEstimated === 'boolean') {
+      return matchingHistory.bodyEstimated;
+    }
+    return undefined;
+  }, [
+    isShowingSampleModel,
+    isDemoAccount,
+    isShowingPinnedHistory,
+    pinnedHistoryItem,
+    scenarioVtonKey,
+    scenarioSnapEpoch,
+    memorySlice,
+    fallbackSameComboMemorySlice,
+    aiState,
+    currentAiCacheKey,
+    historyItems,
+    outfitComboId,
+    resolvedAvatarHash,
+    styleMode,
+    vtonEffectiveWeather,
+  ]);
+
+  const isAccountBodyEstimated = Boolean(
+    user &&
+      !user.isSampleDemo &&
+      !isDemoAccount &&
+      (!(
+        user.heightCm !== null &&
+        user.heightCm !== undefined &&
+        user.heightCm !== '' &&
+        Number.isFinite(Number(user.heightCm)) &&
+        Number(user.heightCm) > 0
+      ) ||
+        !(
+          user.weightKg !== null &&
+          user.weightKg !== undefined &&
+          user.weightKg !== '' &&
+          Number.isFinite(Number(user.weightKg)) &&
+          Number(user.weightKg) > 0
+        ))
+  );
+
+  const showEstimatedSizeBanner = Boolean(
+    !isShowingSampleModel &&
+      !isDemoAccount &&
+      !hasPinnedBannerVisible &&
+      !effectiveCompareActive &&
+      !historyOpen &&
+      (resolvedAiImageUrl
+        ? activePictureBodyEstimated === true
+        : isAccountBodyEstimated)
+  );
+
   const [sharedSurface, setWeatherSurface] = useState(() => getCurrentWeatherSurfaceState());
   useEffect(() => subscribeWeatherSurface(setWeatherSurface), []);
 
@@ -4454,7 +4595,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         isHoldingForFirstLookCountdown ||
         aiLoading ||
         hasPinnedBannerVisible ||
-        isShowingSampleModel
+        isShowingSampleModel ||
+        showEstimatedSizeBanner
           ? 'true'
           : 'false'
       }
@@ -5324,6 +5466,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         postLoginProgress={postLoginProgress}
         onUserInteractFlatLay={handleUserInteractFlatLay}
         saggingFit={Boolean(saggingFit)}
+        pictureBodyEstimated={activePictureBodyEstimated}
         legacyMode={viewerMode}
         lang={resolvedLang}
         outfitSaveBar={outfitSaveBar}
@@ -5395,6 +5538,14 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                 ? `Saved fit: ${pinnedHistoryItem.outfitLabel}`
                 : `보관함 피팅: ${pinnedHistoryItem.outfitLabel}`}
             </span>
+            {pinnedHistoryItem.bodyEstimated === true && (
+              <span
+                className="studio-vton-pinned-label"
+                data-vton-pinned-estimated="true"
+              >
+                {tx(resolvedLang, '추정', 'estimated')}
+              </span>
+            )}
             <span
               id="studio-vton-fix-disabled-reason"
               className="studio-vton-pinned-label"
@@ -5436,6 +5587,35 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               )}
             </span>
           </div>
+        )}
+
+      {showEstimatedSizeBanner && (
+          <button
+            type="button"
+            className="studio-vton-pinned-banner"
+            data-vton-estimated-size-banner="true"
+            style={{ appearance: 'none', cursor: 'pointer', font: 'inherit', textAlign: 'center' }}
+            title={tx(resolvedLang, '체형 설정 열기', 'Open size settings')}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (typeof _legacyOpenBodyModal === 'function') {
+                _legacyOpenBodyModal();
+              } else {
+                _legacyOpenSkinToneModal?.('body');
+              }
+            }}
+          >
+            <span
+              className="studio-vton-pinned-label"
+              style={{ maxWidth: 'min(260px, calc(100vw - 56px))' }}
+            >
+              {tx(
+                resolvedLang,
+                '평균 키와 몸무게로 그린 추정 그림이에요',
+                'Drawn with average height and weight (estimated)'
+              )}
+            </span>
+          </button>
         )}
 
       {/* Slim Studio Status Capsule (bottom HUD rail) — calm, single-line, one primary inline action.
@@ -5626,6 +5806,14 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                         <span>{isEn ? '360° Swipe' : '360° 회전'}</span>
                         <span>·</span>
                         <span>{isEn ? 'Saved' : '보관됨'}</span>
+                        {item.bodyEstimated === true && (
+                          <>
+                            <span>·</span>
+                            <span data-vton-history-estimated="true">
+                              {tx(resolvedLang, '추정', 'estimated')}
+                            </span>
+                          </>
+                        )}
                       </span>
                     </div>
                     <button

@@ -24,6 +24,7 @@ import {
   patchAvatarSpec,
   resetAvatarSpec,
   resetAvatarSpecMemorySnapshot,
+  resolveProfileBodySavePatch,
 } from './services/avatarSpecStore.ts';
 import {
   deriveBodySpecFromUser,
@@ -754,6 +755,18 @@ export default function App() {
     setBodySpec(syncedBody);
 
     // 프로필·설정·스타일 노트가 같은 사람을 가리키도록 아바타 스펙을 함께 맞춥니다.
+    const hasAccountHeight =
+      isSampleAccount ||
+      (accountUser.heightCm !== null &&
+        accountUser.heightCm !== undefined &&
+        Number.isFinite(Number(accountUser.heightCm)) &&
+        Number(accountUser.heightCm) > 0);
+    const hasAccountWeight =
+      isSampleAccount ||
+      (accountUser.weightKg !== null &&
+        accountUser.weightKg !== undefined &&
+        Number.isFinite(Number(accountUser.weightKg)) &&
+        Number(accountUser.weightKg) > 0);
     const avatarPatch = {
       framePreset: accountFramePreset,
       ...(accountUser.bodyShape
@@ -767,6 +780,8 @@ export default function App() {
       anthropometrics: {
         heightCm: syncedBody.heightCm,
         weightKg: syncedBody.weightKg,
+        heightEstimated: !hasAccountHeight,
+        weightEstimated: !hasAccountWeight,
       },
       appearance: {
         skinToneHex: syncedSkin.skinToneHex,
@@ -2230,6 +2245,10 @@ export default function App() {
       const {
         gender: _ignoredSpecGender,
         genderConfirmed: _ignoredSpecConfirmed,
+        heightEstimated: rawHeightEstimated,
+        weightEstimated: rawWeightEstimated,
+        heightEdited: rawHeightEdited,
+        weightEdited: rawWeightEdited,
         ...specRest
       } = nextSpec || {};
 
@@ -2252,27 +2271,38 @@ export default function App() {
         return;
       }
 
-      const candidateBody = sanitizeBodySpec({
-        ...specRest,
-        ...(resolvedGender ? { gender: resolvedGender } : {}),
+      const currentHandedness = getAvatarSpecSnapshot().spec.dominantHand;
+      const requestedHandedness =
+        options?.handedness !== undefined
+          ? options.handedness
+          : currentHandedness !== user?.handedness
+            ? currentHandedness
+            : undefined;
+      const profilePatch = resolveProfileBodySavePatch({
+        nextSpec: {
+          ...specRest,
+          ...(rawHeightEstimated !== undefined ? { heightEstimated: rawHeightEstimated } : {}),
+          ...(rawWeightEstimated !== undefined ? { weightEstimated: rawWeightEstimated } : {}),
+          ...(rawHeightEdited !== undefined ? { heightEdited: rawHeightEdited } : {}),
+          ...(rawWeightEdited !== undefined ? { weightEdited: rawWeightEdited } : {}),
+        },
+        user,
+        bodySpec,
+        resolvedGender,
+        shouldMarkConfirmed,
+        handedness: requestedHandedness,
       });
 
       const runSave = async () => {
         if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
         let serverUser = null;
-        if (canWriteAccountProfile) {
+        if (canWriteAccountProfile && Object.keys(profilePatch).length > 0) {
           bumpMemberProfileRevision(expectedOwnerId);
           try {
             /** @type {{ user?: typeof user, offlineQueued?: boolean, _fromOfflineCache?: boolean }} */
             const profileRes = await apiFetch('/auth/profile', {
               method: 'POST',
-              body: JSON.stringify({
-                ...(resolvedGender ? { gender: resolvedGender } : {}),
-                height_cm: candidateBody.heightCm,
-                weight_kg: candidateBody.weightKg,
-                body_shape: candidateBody.bodyShape,
-                handedness: options?.handedness ?? getAvatarSpecSnapshot().spec.dominantHand,
-              }),
+              body: JSON.stringify(profilePatch),
             });
             if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
             if (
@@ -2342,10 +2372,10 @@ export default function App() {
           if (!prev) return serverUser || prev;
           return {
             ...prev,
-            ...(resolvedGender ? { gender: resolvedGender } : {}),
-            heightCm: savedBody.heightCm,
-            weightKg: savedBody.weightKg,
-            bodyShape: savedBody.bodyShape,
+            ...(profilePatch.gender !== undefined ? { gender: profilePatch.gender } : {}),
+            ...(profilePatch.height_cm !== undefined ? { heightCm: profilePatch.height_cm } : {}),
+            ...(profilePatch.weight_kg !== undefined ? { weightKg: profilePatch.weight_kg } : {}),
+            ...(profilePatch.body_shape !== undefined ? { bodyShape: profilePatch.body_shape } : {}),
             ...(serverUser || {}),
           };
         });

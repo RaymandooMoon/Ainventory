@@ -818,6 +818,18 @@ function AccountSettingsContent({
     lang === 'en'
       ? translateSubTypeLabel(skinProfile?.subTypeLabelKo, skinProfile?.personalColor)
       : skinProfile?.subTypeLabelKo || '가을 웜 뮤트';
+  const hasMeasuredValue = (v) =>
+    v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) && Number(v) > 0;
+  const isRealMember = Boolean(user && !user.isSampleDemo);
+  const isHeightEstimated = isRealMember && !hasMeasuredValue(user?.heightCm);
+  const isWeightEstimated = isRealMember && !hasMeasuredValue(user?.weightKg);
+  const estimatedLabel = tx(lang, '추정', 'estimated');
+  const bodyMeasureSuffix = bodySpec
+    ? ` · ${bodySpec.heightCm}cm${isHeightEstimated ? ` ${estimatedLabel}` : ''} · ${bodySpec.weightKg}kg${isWeightEstimated ? ` ${estimatedLabel}` : ''}`
+    : '';
+  const bodyMeasureSlashSuffix = bodySpec
+    ? ` · ${bodySpec.heightCm}cm${isHeightEstimated ? ` ${estimatedLabel}` : ''} / ${bodySpec.weightKg}kg${isWeightEstimated ? ` ${estimatedLabel}` : ''}`
+    : '';
 
   return (
     <div className="hig-item-detail-body">
@@ -830,7 +842,7 @@ function AccountSettingsContent({
             </div>
             <div className="hig-caption tabular-nums">
               @{user?.username || 'wardrobe'}
-              {bodySpec ? ` · ${bodySpec.heightCm}cm · ${bodySpec.weightKg}kg` : ''}
+              {bodyMeasureSuffix}
             </div>
             <div className="hig-caption" style={{ marginTop: 4, fontWeight: 620 }}>
               <ShieldCheck size={12} style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />
@@ -1267,7 +1279,7 @@ function AccountSettingsContent({
               </div>
               <div className="hig-caption tabular-nums">
                 {subTypeText} · {skinProfile?.skinToneHex || '#DFBA9B'}
-                {bodySpec ? ` · ${bodySpec.heightCm}cm / ${bodySpec.weightKg}kg` : ''}
+                {bodyMeasureSlashSuffix}
               </div>
             </div>
           </div>

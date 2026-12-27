@@ -4,6 +4,7 @@
  * Relaxed Casual, Urban Street, and Hip-Hop — using crisp 640x800 RGBA studio WebP
  * packshots (`starter-*.webp`, `layer-*.webp`, `st-*.webp`) with zero low-res smudges.
  */
+import { BODY_LIMITS } from './bodyLimits.js';
 import { LAYERED_10_CATALOG } from './layered10Catalog.js';
 import { LUXURY_STREET_CATALOG } from './luxuryStreetCatalog.js';
 
@@ -425,8 +426,8 @@ function isWarmTone(personalColor) {
  * @property {string} [personalColor]
  * @property {string} [gender]
  * @property {unknown} [ageGroup]
- * @property {unknown} [heightCm] Height in centimeters (100–230).
- * @property {unknown} [weightKg] Weight in kilograms (30–180).
+ * @property {unknown} [heightCm] Height in centimeters (BODY_LIMITS.heightCm).
+ * @property {unknown} [weightKg] Weight in kilograms (BODY_LIMITS.weightKg).
  * @property {unknown} [bodyShape] Canonical InBody shape, taking precedence over BMI.
  */
 
@@ -458,8 +459,8 @@ export function resolveStarterProfileBuckets({
   bodyShape,
 } = {}) {
   const female = normalizedLabel(gender) === 'female';
-  const height = starterMeasurement(heightCm, 100, 230);
-  const weight = starterMeasurement(weightKg, 30, 180);
+  const height = starterMeasurement(heightCm, BODY_LIMITS.heightCm.min, BODY_LIMITS.heightCm.max);
+  const weight = starterMeasurement(weightKg, BODY_LIMITS.weightKg.min, BODY_LIMITS.weightKg.max);
   let frame = FRAME_BY_SHAPE.get(normalizedLabel(bodyShape));
   if (!frame && height && weight) {
     const bmi = (weight * 10000) / (height * height);

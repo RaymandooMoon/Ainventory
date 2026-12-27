@@ -1151,7 +1151,16 @@ function ProfileModalContent({
     ) return;
     if (savingProfile || activeSaveIdRef.current !== 0) return;
 
-    const heightCheck = validateHeightCmInput(heightInputText, lang);
+    const storedHeightNum = Number(user?.heightCm);
+    const hasStoredHeight = Number.isFinite(storedHeightNum) && storedHeightNum > 0;
+    const isUntouchedStoredHeight =
+      !draftSpec.anthropometrics.heightEdited &&
+      hasStoredHeight &&
+      heightInputText.trim() !== '' &&
+      Number(heightInputText.trim()) === Math.round(storedHeightNum);
+    const heightCheck = isUntouchedStoredHeight
+      ? { valid: true, heightCm: Math.round(storedHeightNum) }
+      : validateHeightCmInput(heightInputText, lang);
     if (!heightCheck.valid) {
       triggerHaptic('warning');
       handleHeightValidationError(heightCheck);
@@ -2729,7 +2738,10 @@ function ProfileModalContent({
 
               {activeTab === 'body' && (
                 <span className="atelier-body-metrics-pill tabular-nums">
-                  {draftSpec.anthropometrics.heightCm}cm · {draftSpec.anthropometrics.weightKg}kg ·
+                  {draftSpec.anthropometrics.heightCm}cm
+                  {draftSpec.anthropometrics.heightEstimated ? ` ${tx(lang, '추정', 'estimated')}` : ''} ·{' '}
+                  {draftSpec.anthropometrics.weightKg}kg
+                  {draftSpec.anthropometrics.weightEstimated ? ` ${tx(lang, '추정', 'estimated')}` : ''} ·
                   BMI {liveBodyMetrics.bmi.toFixed(1)}
                 </span>
               )}
