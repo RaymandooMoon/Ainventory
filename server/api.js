@@ -97,6 +97,7 @@ import {
   getVapidConfig,
   listDispatchCandidates,
   pruneExpiredPushSubscription,
+  resolveUniqueVerifiedRecipientId,
 } from './pushNotificationService.js';
 import { registerBillingAndAccountRoutes } from './billingAndAccountRouter.js';
 import { ensureDevHqTables, registerDevHqRoutes } from './devHqRouter.js';
@@ -1823,15 +1824,69 @@ export function createApiRouter(options = {}) {
     checkRateLimit: checkDistributedRateLimit,
   });
 
-  // Wave 4: Daily Weather & Weekly Sleeper Push Dispatch Candidates (Admin OR Batch Token)
-  router.get('/admin/notifications/candidates', requireAdminOrBatchToken, async (req, res) => {
+  // Legacy route retired so older jobs cannot fetch un-scoped candidate lists.
+  router.get('/admin/notifications/candidates', requireAdminOrBatchToken, (_req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
+    return res.status(410).json({
+      ok: false,
+      code: 'USE_AUDIENCE_ROUTE',
+      error: 'Use /api/admin/notifications/audience-candidates with an explicit audience parameter.',
+    });
+  });
+
+  // Wave 4 (hardened): Daily Weather & Weekly Sleeper Push Dispatch Candidates (Admin OR Batch Token)
+  router.get('/admin/notifications/audience-candidates', requireAdminOrBatchToken, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const rawAudience = req.query?.audience;
+    if (rawAudience !== 'owner' && rawAudience !== 'all') {
+      return res.status(400).json({
+        ok: false,
+        code: 'INVALID_AUDIENCE',
+        error: "Query parameter 'audience' must be 'owner' or 'all'.",
+      });
+    }
     const kind = req.query?.kind === 'sleeper_weekly' ? 'sleeper_weekly' : 'daily_weather';
-    const candidates = await listDispatchCandidates(db, { kind });
     const vapid = getVapidConfig();
+    if (rawAudience === 'owner') {
+      const rawRecipientHeader = req.headers['x-push-test-recipient'];
+      const recipientEmail =
+        typeof rawRecipientHeader === 'string' ? rawRecipientHeader.trim().toLowerCase() : '';
+      if (!recipientEmail || !recipientEmail.includes('@')) {
+        return res.status(400).json({
+          ok: false,
+          code: 'TEST_RECIPIENT_REQUIRED',
+          error: "Header 'X-Push-Test-Recipient' is required for audience 'owner'.",
+        });
+      }
+      const match = await resolveUniqueVerifiedRecipientId(db, recipientEmail);
+      const candidates = match.matched
+        ? await listDispatchCandidates(db, {
+            kind,
+            audience: 'owner',
+            recipientUserId: match.userId,
+          })
+        : [];
+      return res.json({
+        ok: true,
+        kind,
+        audience: 'owner',
+        recipientMatched: match.matched,
+        vapidConfigured: vapid.configured,
+        candidates,
+      });
+    }
+    if (req.headers['x-push-broadcast'] !== 'enabled') {
+      return res.status(403).json({
+        ok: false,
+        code: 'BROADCAST_NOT_ENABLED',
+        error: "Header 'X-Push-Broadcast: enabled' is required for audience 'all'.",
+      });
+    }
+    const candidates = await listDispatchCandidates(db, { kind, audience: 'all' });
     return res.json({
       ok: true,
       kind,
+      audience: 'all',
       vapidConfigured: vapid.configured,
       candidates,
     });

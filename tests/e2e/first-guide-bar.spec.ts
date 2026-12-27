@@ -63,8 +63,15 @@ test.describe('First guide bar', () => {
     ]) {
       await page.setViewportSize({ width, height });
       await expect(async () => {
-        const c = (await card.boundingBox())!;
-        const f = (await feedback.boundingBox())!;
+        // The runner draws about one frame a second here, and each read waits for one: read all at once.
+        const [cBox, fBox, aBox] = await Promise.all([
+          card.boundingBox(),
+          feedback.boundingBox(),
+          account.boundingBox(),
+        ]);
+        const c = cBox!;
+        const f = fBox!;
+        const a = aBox!;
         const overlapW = Math.min(c.x + c.width, f.x + f.width) - Math.max(c.x, f.x);
         const overlapH = Math.min(c.y + c.height, f.y + f.height) - Math.max(c.y, f.y);
         const place = await page.evaluate(() => {
@@ -76,9 +83,8 @@ test.describe('First guide bar', () => {
           Math.min(overlapW, overlapH),
           `button ${Math.round(f.x)},${Math.round(f.y)} over the guide card ${Math.round(c.y)}-${Math.round(c.y + c.height)} at ${width}x${height} (${place})`
         ).toBeLessThanOrEqual(0);
-        const a = (await account.boundingBox())!;
         expect(a.x + a.width, `account button cut at ${width}`).toBeLessThanOrEqual(width);
-      }).toPass({ timeout: 8_000 });
+      }).toPass({ timeout: 20_000 });
     }
   });
 
@@ -134,20 +140,23 @@ test.describe('First guide bar', () => {
     ] as const) {
       await page.setViewportSize({ width, height });
       await expect(async () => {
-        const stageBox = await stage.boundingBox();
-        const dockBox = await sliderDock.boundingBox();
+        const [stageBox, dockBox, bannerBox, addBox, ...toolBoxes] = await Promise.all([
+          stage.boundingBox(),
+          sliderDock.boundingBox(),
+          sampleBanner.boundingBox(),
+          addBtn.boundingBox(),
+          ...leftButtons.map((btn) => btn.locator.boundingBox()),
+        ]);
         expect(stageBox, `stage missing at ${width}x${height}`).not.toBeNull();
         expect(dockBox, `slider dock missing at ${width}x${height}`).not.toBeNull();
         const sBox = stageBox!;
         const dBox = dockBox!;
 
-        const measured = await Promise.all(
-          leftButtons.map(async (btn) => {
-            const box = await btn.locator.boundingBox();
-            expect(box, `${btn.label} missing at ${width}x${height}`).not.toBeNull();
-            return { label: btn.label, box: box! };
-          })
-        );
+        const measured = leftButtons.map((btn, index) => {
+          const box = toolBoxes[index];
+          expect(box, `${btn.label} missing at ${width}x${height}`).not.toBeNull();
+          return { label: btn.label, box: box! };
+        });
 
         for (let i = 0; i < measured.length; i += 1) {
           const a = measured[i];
@@ -165,8 +174,6 @@ test.describe('First guide bar', () => {
         }
 
         if (isShort) {
-          const bannerBox = await sampleBanner.boundingBox();
-          const addBox = await addBtn.boundingBox();
           expect(bannerBox, `sample note missing at ${width}x${height}`).not.toBeNull();
           expect(addBox, `add button missing at ${width}x${height}`).not.toBeNull();
           const bBox = bannerBox!;
@@ -196,7 +203,7 @@ test.describe('First guide bar', () => {
             `스타일 노트 (${fmt(styleNote.box)}) reaches stage middle ${Math.round(stageMidX)} (stage ${fmt(sBox)}) at ${width}x${height}`
           ).toBeLessThan(stageMidX);
         }
-      }).toPass({ timeout: 8_000 });
+      }).toPass({ timeout: 20_000 });
     }
   });
 });
