@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { isIosSafariRuntime } from '../../utils/iosSafariCompat.ts';
-import { detectSoftwareWebGl } from '../../utils/webglCapabilities.ts';
+import { probeStageStillSoftwareWebGl } from '../../utils/webglCapabilities.ts';
 import type { StageLightingFrame } from '../../utils/stageLightingEngine.ts';
 import {
   MORPH_FLOW_H,
@@ -710,7 +710,7 @@ export default function StudioCharacterRelightCanvas({
     const mount = mountRef.current;
     if (!mount || typeof window === 'undefined') return;
 
-    const isSoftwareGl = detectSoftwareWebGl();
+    const isSoftwareGl = probeStageStillSoftwareWebGl();
     const isIosSafari = isIosSafariRuntime();
     let renderer: THREE.WebGLRenderer | null = null;
     try {

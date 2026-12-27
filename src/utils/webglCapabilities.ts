@@ -1,21 +1,22 @@
 import { useEffect, useState } from 'react';
+import { scheduleAfterFirstPaint } from './resourcePriority.ts';
 
-export const STAGE_STILL_SESSION_KEY = 'ainventory_stage_still_v1';
-export const STAGE_STILL_SLOW_FPS_THRESHOLD = 12;
-export const STAGE_STILL_SLOW_DURATION_MS = 3000;
+const SOFTWARE_WEBGL_RENDERER_RE = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i;
 
 export function isLowEndDevice(nav: { hardwareConcurrency?: number; deviceMemory?: number }): boolean {
   return (nav.hardwareConcurrency || 8) <= 2 || (Number(nav.deviceMemory) || 8) <= 2;
 }
 
 let cachedIsSoftwareGl: boolean | null = null;
-let cachedStageStillMeasured: boolean | null = null;
-let hasMeasuredStageFps = false;
-let activeStageSlowProbeCancel: (() => void) | null = null;
-const stageStillListeners = new Set<(still: boolean) => void>();
+// Separate cache so the still-stage probe never alters peekCachedSoftwareWebGl() timing for Three.js boot.
+let cachedStageStillSoftwareGl: boolean | null = null;
 
 export function peekCachedSoftwareWebGl(): boolean | null {
   return cachedIsSoftwareGl;
+}
+
+export function peekCachedStageStill(): boolean | null {
+  return cachedStageStillSoftwareGl;
 }
 
 export function resetSoftwareWebGlCacheForTests(): void {
@@ -23,56 +24,8 @@ export function resetSoftwareWebGlCacheForTests(): void {
 }
 
 export function resetStageStillStateForTests(): void {
-  activeStageSlowProbeCancel?.();
-  activeStageSlowProbeCancel = null;
-  cachedStageStillMeasured = null;
-  hasMeasuredStageFps = false;
-  stageStillListeners.clear();
+  cachedStageStillSoftwareGl = null;
   resetSoftwareWebGlCacheForTests();
-}
-
-export function readStoredStageStillState(
-  storage?: Pick<Storage, 'getItem'> | null
-): boolean | null {
-  try {
-    const target =
-      storage !== undefined
-        ? storage
-        : typeof window !== 'undefined'
-          ? window.sessionStorage
-          : null;
-    if (!target) return null;
-    const raw = target.getItem(STAGE_STILL_SESSION_KEY);
-    if (raw === '1') return true;
-    if (raw === '0') return false;
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-export function readStoredStageStill(
-  storage?: Pick<Storage, 'getItem'> | null
-): boolean {
-  return readStoredStageStillState(storage) === true;
-}
-
-export function writeStoredStageStill(
-  isStill: boolean,
-  storage?: Pick<Storage, 'setItem'> | null
-): void {
-  try {
-    const target =
-      storage !== undefined
-        ? storage
-        : typeof window !== 'undefined'
-          ? window.sessionStorage
-          : null;
-    if (!target) return;
-    target.setItem(STAGE_STILL_SESSION_KEY, isStill ? '1' : '0');
-  } catch {
-    // Ignore storage quota or restricted sessionStorage access.
-  }
 }
 
 export interface RelightCanvasMountInput {
@@ -89,6 +42,22 @@ export function shouldMountCharacterRelightCanvas(
   return input.relightMountReady && (input.embedVisible || !input.isIosSafari);
 }
 
+function isSoftwareGlContext(
+  gl: WebGLRenderingContext | WebGL2RenderingContext | null | undefined
+): boolean {
+  if (!gl) {
+    return true;
+  }
+  try {
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) || '');
+    return SOFTWARE_WEBGL_RENDERER_RE.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Classifies an existing WebGL context directly from its GPU renderer string
  * without allocating or tearing down a separate probe context.
@@ -99,20 +68,8 @@ export function detectSoftwareWebGlFromContext(
   if (cachedIsSoftwareGl !== null) {
     return cachedIsSoftwareGl;
   }
-  if (!gl) {
-    cachedIsSoftwareGl = true;
-    return true;
-  }
-  try {
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param) || '');
-    cachedIsSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-    return cachedIsSoftwareGl;
-  } catch {
-    cachedIsSoftwareGl = true;
-    return true;
-  }
+  cachedIsSoftwareGl = isSoftwareGlContext(gl);
+  return cachedIsSoftwareGl;
 }
 
 /**
@@ -148,183 +105,66 @@ export function detectSoftwareWebGl(): boolean {
   }
 }
 
-export function isStageStillImmediate(): boolean {
-  if (cachedStageStillMeasured === true) {
+/**
+ * Probes software WebGL once per page load into the separate still-stage cache
+ * without mutating cachedIsSoftwareGl, and releases the probe context immediately.
+ */
+export function probeStageStillSoftwareWebGl(): boolean {
+  if (cachedStageStillSoftwareGl !== null) {
+    return cachedStageStillSoftwareGl;
+  }
+  if (typeof document === 'undefined') {
+    cachedStageStillSoftwareGl = true;
     return true;
   }
-  if (readStoredStageStillState() === true) {
-    return true;
-  }
-  return detectSoftwareWebGl();
-}
-
-export interface StageSlowProbeOptions {
-  readonly requestFrame?: (cb: (nowMs: number) => void) => number;
-  readonly cancelFrame?: (id: number) => void;
-  readonly isPageVisible?: () => boolean;
-  readonly subscribeVisibility?: (cb: () => void) => () => void;
-  readonly storage?: Pick<Storage, 'setItem'> | null;
-  readonly slowFpsThreshold?: number;
-  readonly slowDurationMs?: number;
-  readonly windowMs?: number;
-  readonly onMeasured?: (isSlow: boolean) => void;
-}
-
-export function startStageSlowProbe(options: StageSlowProbeOptions = {}): () => void {
-  const requestFrame =
-    options.requestFrame ??
-    (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
-      ? (cb: (nowMs: number) => void) => window.requestAnimationFrame(cb)
-      : null);
-  const cancelFrame =
-    options.cancelFrame ??
-    (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function'
-      ? (id: number) => window.cancelAnimationFrame(id)
-      : () => undefined);
-  const isPageVisible =
-    options.isPageVisible ??
-    (() => (typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'));
-  const subscribeVisibility =
-    options.subscribeVisibility ??
-    ((cb: () => void) => {
-      if (typeof document === 'undefined') return () => undefined;
-      document.addEventListener('visibilitychange', cb);
-      return () => document.removeEventListener('visibilitychange', cb);
-    });
-  const slowFpsThreshold = options.slowFpsThreshold ?? STAGE_STILL_SLOW_FPS_THRESHOLD;
-  const slowDurationMs = options.slowDurationMs ?? STAGE_STILL_SLOW_DURATION_MS;
-  const windowMs = options.windowMs ?? 1000;
-
-  if (!requestFrame) {
-    return () => undefined;
-  }
-
-  let stopped = false;
-  let rafId = 0;
-  let windowStartMs: number | null = null;
-  let windowFrames = 0;
-  let slowDurationMsAccum = 0;
-
-  const resetWindow = () => {
-    windowStartMs = null;
-    windowFrames = 0;
-    slowDurationMsAccum = 0;
-  };
-
-  let unsubscribeVisibility: () => void = () => undefined;
-
-  const finish = (isSlow: boolean) => {
-    if (stopped) return;
-    stopped = true;
-    if (rafId) {
-      cancelFrame(rafId);
-      rafId = 0;
+  try {
+    const probeCanvas = document.createElement('canvas');
+    const gl =
+      probeCanvas.getContext('webgl2') ||
+      probeCanvas.getContext('webgl') ||
+      null;
+    if (!gl) {
+      cachedStageStillSoftwareGl = true;
+      return true;
     }
-    unsubscribeVisibility();
-    writeStoredStageStill(isSlow, options.storage);
-    options.onMeasured?.(isSlow);
-  };
-
-  const onFrame = (nowMs: number) => {
-    if (stopped) return;
-    rafId = 0;
-    if (!isPageVisible()) {
-      resetWindow();
-      rafId = requestFrame(onFrame);
-      return;
-    }
-    if (windowStartMs === null) {
-      windowStartMs = nowMs;
-      windowFrames = 0;
-      rafId = requestFrame(onFrame);
-      return;
-    }
-    windowFrames += 1;
-    const elapsed = nowMs - windowStartMs;
-    if (elapsed >= windowMs) {
-      const fps = (windowFrames * 1000) / elapsed;
-      if (fps < slowFpsThreshold) {
-        slowDurationMsAccum += elapsed;
-        windowStartMs = nowMs;
-        windowFrames = 0;
-        if (slowDurationMsAccum >= slowDurationMs) {
-          finish(true);
-          return;
-        }
-      } else {
-        finish(false);
-        return;
+    let detected = true;
+    try {
+      detected = isSoftwareGlContext(gl);
+    } finally {
+      try {
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+      } catch {
+        // Ignore context-loss errors during probe teardown.
       }
+      probeCanvas.width = 0;
+      probeCanvas.height = 0;
     }
-    rafId = requestFrame(onFrame);
-  };
-
-  unsubscribeVisibility = subscribeVisibility(() => {
-    if (!isPageVisible()) {
-      resetWindow();
-    }
-  });
-  rafId = requestFrame(onFrame);
-
-  return () => {
-    if (stopped) return;
-    stopped = true;
-    if (rafId) {
-      cancelFrame(rafId);
-      rafId = 0;
-    }
-    unsubscribeVisibility();
-  };
+    cachedStageStillSoftwareGl = detected;
+    return detected;
+  } catch {
+    cachedStageStillSoftwareGl = true;
+    return true;
+  }
 }
 
-function notifyStageStillListeners(isStill: boolean): void {
-  for (const listener of stageStillListeners) {
-    listener(isStill);
-  }
+export function isStageStillImmediate(): boolean {
+  return cachedStageStillSoftwareGl === true;
 }
 
 export function useStageStill(active = true): boolean {
-  const [isStill, setIsStill] = useState<boolean>(() => isStageStillImmediate());
-
-  useEffect(() => {
-    const listener = (nextStill: boolean) => {
-      if (nextStill) setIsStill(true);
-    };
-    stageStillListeners.add(listener);
-    if (isStageStillImmediate()) {
-      setIsStill(true);
-    }
-    return () => {
-      stageStillListeners.delete(listener);
-    };
-  }, []);
+  const [isStill, setIsStill] = useState<boolean>(
+    () => cachedStageStillSoftwareGl === true
+  );
 
   useEffect(() => {
     if (!active || typeof window === 'undefined') return undefined;
-    if (isStageStillImmediate()) {
-      setIsStill(true);
+    if (cachedStageStillSoftwareGl !== null) {
+      setIsStill(cachedStageStillSoftwareGl);
       return undefined;
     }
-    if (readStoredStageStillState() !== null || hasMeasuredStageFps || activeStageSlowProbeCancel) {
-      return undefined;
-    }
-    const cancel = startStageSlowProbe({
-      onMeasured: (isSlow) => {
-        activeStageSlowProbeCancel = null;
-        hasMeasuredStageFps = true;
-        cachedStageStillMeasured = isSlow;
-        if (isSlow) {
-          notifyStageStillListeners(true);
-        }
-      },
+    return scheduleAfterFirstPaint(() => {
+      setIsStill(probeStageStillSoftwareWebGl());
     });
-    activeStageSlowProbeCancel = cancel;
-    return () => {
-      if (activeStageSlowProbeCancel === cancel) {
-        activeStageSlowProbeCancel = null;
-        cancel();
-      }
-    };
   }, [active]);
 
   return isStill;

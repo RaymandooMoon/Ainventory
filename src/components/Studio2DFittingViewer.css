@@ -12309,7 +12309,7 @@ html[data-ios-safari='true'] .studio-2d-vton-viewer :is(
   }
 }
 
-/* Still stage mode: software WebGL or sustained <12 FPS */
+/* Still stage mode: software WebGL renderer */
 .studio-2d-vton-viewer[data-stage-still='true'] .atelier-stage-camera-rig,
 .studio-2d-vton-viewer[data-stage-still='true'] .atelier-parallax-plane,
 .studio-2d-vton-viewer[data-stage-still='true'] .studio-25d-rain-layer::before,
@@ -12329,7 +12329,7 @@ html[data-ios-safari='true'] .studio-2d-vton-viewer :is(
 .studio-2d-vton-viewer[data-stage-still='true'] .atelier-parallax-plane--l0.is-active,
 .studio-2d-vton-viewer[data-stage-still='true'] .atelier-parallax-plane--l1.is-active,
 .studio-2d-vton-viewer[data-stage-still='true'] .atelier-parallax-plane--l2.is-active {
-  transform: none !important;
+  transform: scale(1.05) !important;
 }
 
 .studio-2d-vton-viewer[data-stage-still='true'] .atelier-celestial-star,
