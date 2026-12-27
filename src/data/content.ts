@@ -38,12 +38,15 @@ const PREVIEW_FILE_PREFIX: Readonly<Record<AppPreviewScreenId, string>> = {
   profile: 'app-profile',
 };
 
+/** /assets/* is cached for a year. Raise this (and the same number in the IR deck) whenever the pictures are taken again. */
+export const PREVIEW_VERSION = '20261227';
+
 export function resolveAppPreviewSrc(
   screenId: AppPreviewScreenId,
   lang: SiteLang,
   theme: SiteTheme
 ): string {
-  return `/assets/previews/${PREVIEW_FILE_PREFIX[screenId]}-${lang}-${theme}.webp`;
+  return `/assets/previews/${PREVIEW_FILE_PREFIX[screenId]}-${lang}-${theme}.webp?v=${PREVIEW_VERSION}`;
 }
 
 export function resolveVisualAssetSrc(src: string, visualStyle: SiteVisualStyle): string {

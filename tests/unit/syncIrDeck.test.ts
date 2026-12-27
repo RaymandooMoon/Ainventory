@@ -85,11 +85,11 @@ describe('Living IR Deck auto-sync & terminology guardrails', () => {
       'hosted /ir/index.html must rewrite relative site asset paths to /assets/'
     );
     assert.ok(
-      hostedHtml.includes('data-light-src-en="/assets/previews/app-fitting-live-en-light.webp"'),
+      hostedHtml.includes('data-light-src-en="/assets/previews/app-fitting-live-en-light.webp?v=20261227"'),
       'hosted /ir/index.html must include rewritten English Light preview assets'
     );
     assert.ok(
-      hostedHtml.includes('data-dark-src-en="/assets/previews/app-fitting-live-en-dark.webp"'),
+      hostedHtml.includes('data-dark-src-en="/assets/previews/app-fitting-live-en-dark.webp?v=20261227"'),
       'hosted /ir/index.html must include rewritten English Dark preview assets'
     );
   });
