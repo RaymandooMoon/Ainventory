@@ -6,6 +6,7 @@ import {
   FACE_PHOTO_NOTICE,
   BOTTOM_STAGE_PILLS,
   BRAND_LOGO_ASSETS,
+  PREVIEW_VERSION,
   resolveAppPreviewSrc,
   resolveDeviceSiteLang,
   SITE_COPY,
@@ -58,8 +59,8 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       for (const lang of langs) {
         for (const theme of themes) {
           const src = resolveAppPreviewSrc(screen, lang, theme);
-          assert.equal(src, `/assets/previews/${prefix}-${lang}-${theme}.webp`);
-          const diskPath = path.join(publicDir, src.replace(/^\//, ''));
+          assert.equal(src, `/assets/previews/${prefix}-${lang}-${theme}.webp?v=${PREVIEW_VERSION}`);
+          const diskPath = path.join(publicDir, src.replace(/^\//, '').replace(/\?.*$/, ''));
           assert.ok(fs.existsSync(diskPath), `Missing preview asset on disk: ${diskPath}`);
         }
       }
