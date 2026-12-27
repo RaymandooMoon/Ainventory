@@ -96,6 +96,7 @@ async function captureAndVerify(
 }
 
 test.describe('First-screen pictures & layout rules (FS2)', () => {
+  test.describe.configure({ mode: 'parallel' });
   let firstRunToken = '';
   let finishedToken = '';
 
