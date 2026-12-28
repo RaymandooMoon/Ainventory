@@ -1,3 +1,4 @@
+import { prepareUploadPreview } from '../../services/backgroundRemovalService.ts';
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -140,43 +141,6 @@ const SEASON_QUICK_CARDS: ReadonlyArray<{
   { key: 'autumn_warm', ko: '가을 웜', en: 'Autumn', hex: '#DFBA9B' },
   { key: 'winter_cool', ko: '겨울 쿨', en: 'Winter', hex: '#DFC1BA' },
 ];
-
-async function readImageFileResized(file: File, maxEdge = 960): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Failed to read image file'));
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) {
-        reject(new Error('Empty image data'));
-        return;
-      }
-      const img = new Image();
-      img.onerror = () => resolve(dataUrl);
-      img.onload = () => {
-        const w = img.naturalWidth || img.width || 0;
-        const h = img.naturalHeight || img.height || 0;
-        if (!w || !h || (w <= maxEdge && h <= maxEdge)) {
-          resolve(dataUrl);
-          return;
-        }
-        const scale = maxEdge / Math.max(w, h);
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(w * scale));
-        canvas.height = Math.max(1, Math.round(h * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(dataUrl);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', 0.88));
-      };
-      img.src = dataUrl;
-    };
-    reader.readAsDataURL(file);
-  });
-}
 
 export default function OnboardingWizardModal({
   open,
@@ -689,7 +653,7 @@ export default function OnboardingWizardModal({
     setAnalyzingPhoto(true);
     setErrorMsg('');
     try {
-      const resizedUrl = await readImageFileResized(file, 920);
+      const resizedUrl = await prepareUploadPreview(file, 920, 0.88);
       if (!checkMemberUnchanged(expectedOwnerId)) return;
 
       // Run on-device MediaPipe skin-tone analysis & ephemeral server AI body pre-analysis in parallel.
