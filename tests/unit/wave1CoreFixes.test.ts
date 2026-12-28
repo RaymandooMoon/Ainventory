@@ -178,12 +178,28 @@ it('skips removed photos during preparation and aborts only the removed request'
   const requests: AbortSignal[] = [];
   const rows = await import('../../src/services/batchUploadRows.ts');
   const { isSupportedBatchImageFile } = await import('../../src/utils/batchImageFile.ts');
+  const {
+    buildVisionRequestId,
+    emitAiQuotaUpdated,
+    getVisionQuotaExceededMessage,
+    isVisionQuotaExceededError,
+    runVisionAnalyzeWithInProgressRetry,
+  } = await import('../../src/utils/visionQuotaNotice.ts');
   const ref = <T,>(current: T) => ({ current });
   const { handleSelectFiles, handleRemoveItem } = runInNewContext(
     stripTypeScriptTypes(handlers) + '\n;({ handleSelectFiles, handleRemoveItem })',
     {
       ...rows,
       isSupportedBatchImageFile,
+      buildVisionRequestId,
+      emitAiQuotaUpdated,
+      getVisionQuotaExceededMessage,
+      isVisionQuotaExceededError,
+      runVisionAnalyzeWithInProgressRetry,
+      BATCH_QUOTA_LEFTOVER_COPY: { ko: '', en: '' },
+      visionQuotaExceededRef: ref(false),
+      setVisionQuotaNotice() {},
+      setQuotaSkippedMap() {},
       submittingRef: ref(false),
       savedIdsRef: ref(new Set()),
       queuedIdsRef: ref(new Set()),

@@ -26,6 +26,10 @@ import {
 } from '../services/aiConsentGate.ts';
 import { isDefiniteClientRefusal } from '../services/batchUploadRows.ts';
 import { apiFetch } from '../utils/api.ts';
+import {
+  getVisionQuotaExceededMessage,
+  isVisionQuotaExceededError,
+} from '../utils/visionQuotaNotice.ts';
 import { generateClientMutationId } from '../utils/offlineSync.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
@@ -464,6 +468,10 @@ export default function NewAcquisitionWizard({
         );
         return;
       }
+      if (isVisionQuotaExceededError(err)) {
+        setErrorMsg(getVisionQuotaExceededMessage(err, lang));
+        return;
+      }
       setErrorMsg(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '공식 정보를 조회하지 못했어요.', 'Official lookup failed.')
@@ -559,6 +567,10 @@ export default function NewAcquisitionWizard({
         );
         return;
       }
+      if (isVisionQuotaExceededError(err)) {
+        setErrorMsg(getVisionQuotaExceededMessage(err, lang));
+        return;
+      }
       setErrorMsg(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '링크를 분석하지 못했어요.', 'Could not analyze link.')
@@ -652,6 +664,10 @@ export default function NewAcquisitionWizard({
             AI_CONSENT_REFUSED_COPY.garmentManual.en
           )
         );
+        return;
+      }
+      if (isVisionQuotaExceededError(err)) {
+        setErrorMsg(getVisionQuotaExceededMessage(err, lang));
         return;
       }
       setErrorMsg(

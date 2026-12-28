@@ -8,7 +8,7 @@ import { collectOpenAiUsage, parseOpenAiCompletionsUsage, parseOpenAiCosts } fro
 import { collectAnthropicUsage, parseAnthropicCost, parseAnthropicUsage } from '../../server/hq/usageCollectors/anthropicUsage.js';
 import { runHqUsageCollection } from '../../server/hq/usageCollectors/runUsageCollection.js';
 import { createDatabaseAdapter } from '../../server/dbAdapter.js';
-import { listHqConnectors, saveHqConnector } from '../../server/hq/hqConnectors.js';
+import { listHqConnectors, loadDecryptedHqConnectors, saveHqConnector } from '../../server/hq/hqConnectors.js';
 import { ensureHqSchema } from '../../server/hq/hqSchema.js';
 import { listHqUsage, normalizeUsageReport } from '../../server/hq/hqUsage.js';
 
@@ -65,8 +65,8 @@ test('[UPM-HQ-02] the collection pass writes provider rows and one failing conne
   const env = { HQ_CREDENTIAL_ENC_KEY: 'b'.repeat(64), NODE_ENV: 'test' };
   try {
     await seedWorkspaces(db);
-    await saveHqConnector(db, 'ws_a', { provider: 'openai', adminKey: ['sk', 'admin', 'X'.repeat(30)].join('-') }, env);
-    await saveHqConnector(db, 'ws_b', { provider: 'anthropic', adminKey: ['sk', 'ant', 'admin01', 'Y'.repeat(30)].join('-') }, env);
+    await saveHqConnector(db, 'ws_a', { age16Confirmed: true, provider: 'openai', adminKey: ['sk', 'admin', 'X'.repeat(30)].join('-') }, env);
+    await saveHqConnector(db, 'ws_b', { age16Confirmed: true, provider: 'anthropic', adminKey: ['sk', 'ant', 'admin01', 'Y'.repeat(30)].join('-') }, env);
     const now = new Date(Date.UTC(2026, 11, 10, 6));
     const collectors = {
       openai: async () => [{ day: '2026-12-09', tokensIn: 7, tokensOut: 3, costUsd: 0.5, errors: 0 }],
@@ -113,12 +113,17 @@ test('[UPM-HQ-02] two workspaces on the same provider keep separate usage rows (
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hq-col2-'));
   const handle = await createDatabaseAdapter({ dbPath: path.join(dir, 'c.db') });
   const db = handle.db;
-  const env = { HQ_CREDENTIAL_ENC_KEY: 'd'.repeat(64), NODE_ENV: 'test' };
+  const env = { HQ_AGE_GATE_FROM: '2000-01-01', HQ_CREDENTIAL_ENC_KEY: 'd'.repeat(64), NODE_ENV: 'test' };
   try {
     await seedWorkspaces(db);
     const key = (c: string) => ['sk', 'admin', c.repeat(30)].join('-');
-    await saveHqConnector(db, 'ws_a', { provider: 'openai', adminKey: key('A') }, env);
-    await saveHqConnector(db, 'ws_b', { provider: 'openai', adminKey: key('B') }, env);
+    await saveHqConnector(db, 'ws_a', { age16Confirmed: true, provider: 'openai', adminKey: key('A') }, env);
+    await saveHqConnector(db, 'ws_b', { age16Confirmed: true, provider: 'openai', adminKey: key('B') }, env);
+    // Simulate a key saved before the age question. The default pass below must still read both.
+    await db.prepare('UPDATE hq_connector_credentials SET age_confirmed_at = NULL WHERE workspace_id = ?').run('ws_a');
+    const paused = await loadDecryptedHqConnectors(db, env, { pauseUnconfirmed: true });
+    assert.deepEqual(paused.connectors.map((c) => c.workspaceId), ['ws_b']);
+    assert.deepEqual(paused.failures, []);
     const now = new Date(Date.UTC(2026, 11, 10, 6));
     const collectors = {
       openai: async ({ adminKey }: { adminKey: string }) => [{ day: '2026-12-09', tokensIn: adminKey.endsWith('A') ? 1 : 2, tokensOut: 0, costUsd: 0, errors: 0 }],
@@ -221,7 +226,7 @@ test('[UPM-HQ-02] collector failures persist lastError until success, allow >50M
       'CREATE TABLE hq_connector_credentials (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, provider TEXT NOT NULL, ciphertext TEXT NOT NULL, masked_prefix TEXT NOT NULL, created_at TEXT NOT NULL, last_polled_at TEXT)'
     );
     await seedWorkspaces(db);
-    await saveHqConnector(db, 'ws_a', { provider: 'anthropic', adminKey: ['sk', 'ant', 'admin01', 'Z'.repeat(30)].join('-') }, env);
+    await saveHqConnector(db, 'ws_a', { age16Confirmed: true, provider: 'anthropic', adminKey: ['sk', 'ant', 'admin01', 'Z'.repeat(30)].join('-') }, env);
     const now = new Date(Date.UTC(2026, 11, 10, 6));
 
     const failSummary = await runHqUsageCollection(db, {
@@ -284,7 +289,7 @@ test('[UPM-HQ-02] a slow older collection never overwrites a newer result, neith
   };
   try {
     await seedWorkspaces(db);
-    await saveHqConnector(db, 'ws_a', { provider: 'openai', adminKey: `sk-admin-${'X'.repeat(30)}` }, env, older);
+    await saveHqConnector(db, 'ws_a', { age16Confirmed: true, provider: 'openai', adminKey: `sk-admin-${'X'.repeat(30)}` }, env, older);
 
     // The older pass starts first and answers last.
     let answerOlder: (rows: unknown[]) => void = () => {};

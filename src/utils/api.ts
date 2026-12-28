@@ -533,13 +533,15 @@ async function rawNetworkFetchOnce(
   }
   const defaultTimeoutMs = normalizedPath.startsWith('/vton/synthesize')
     ? 120_000
-    : normalizedPath === '/auth/onboarding/analyze-photo' ||
-        SERVER_ONLY_LOOKUP_PATHS.has(normalizedPath) ||
-        normalizedPath === '/shopping/analyze' ||
-        normalizedPath === '/ai/closet-chat' ||
-        normalizedPath === '/ai/closet-chat/stream'
-      ? 45_000
-      : 15_000;
+    : normalizedPath === '/garments/vision-analyze'
+      ? 125_000
+      : normalizedPath === '/auth/onboarding/analyze-photo' ||
+          SERVER_ONLY_LOOKUP_PATHS.has(normalizedPath) ||
+          normalizedPath === '/shopping/analyze' ||
+          normalizedPath === '/ai/closet-chat' ||
+          normalizedPath === '/ai/closet-chat/stream'
+        ? 45_000
+        : 15_000;
   const { timeoutMs = defaultTimeoutMs, signal: externalSignal, ...fetchInit } = options;
   const controller =
     typeof AbortController !== 'undefined' && timeoutMs > 0 ? new AbortController() : null;
