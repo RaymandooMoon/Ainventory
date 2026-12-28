@@ -9,6 +9,7 @@
  */
 
 import crypto from 'node:crypto';
+import sharp from 'sharp';
 import { sendCbtImmediateAlertEmail } from './mailer.js';
 
 export const FEEDBACK_CATEGORIES = new Set(['bug', 'improvement', 'other', 'crash']);
@@ -650,6 +651,28 @@ function decodeAndValidateScreenshot(rawScreenshot) {
   return { ok: true, buffer, ext: detected.ext, contentType: detected.contentType };
 }
 
+/**
+ * A new picture from the sent one, so location and other hidden data never reach storage.
+ * The app already sends a redrawn picture; this covers every other sender.
+ * @param {any} picture an accepted result of decodeAndValidateScreenshot
+ */
+async function withoutHiddenData({ buffer, ext, contentType }) {
+  try {
+    const image = sharp(buffer, { limitInputPixels: 25_000_000, failOn: 'warning' });
+    if (((await image.metadata()).pages ?? 1) > 1) throw new Error('animated');
+    // A new picture can be larger than the sent one. It gets smaller rather than costing the member their feedback.
+    for (const [quality, side] of [[90, 0], [75, 1600], [70, 960], [60, 480]]) {
+      const output = image.clone().autoOrient();
+      if (side) output.resize(side, side, { fit: 'inside', withoutEnlargement: true });
+      const encoded = await (ext === 'png' ? output.png() : ext === 'webp' ? output.webp({ quality }) : output.jpeg({ quality })).toBuffer();
+      if (encoded.length <= MAX_FEEDBACK_SCREENSHOT_BYTES) return { ok: true, buffer: encoded, ext, contentType };
+    }
+    return { ok: false, status: 413, code: 'SCREENSHOT_TOO_LARGE', error: '스크린샷 용량은 최대 2MB까지 첨부할 수 있습니다.' };
+  } catch {
+    return { ok: false, status: 400, code: 'INVALID_SCREENSHOT_BYTES', error: '열 수 없는 이미지입니다. 다른 이미지를 첨부해 주세요.' };
+  }
+}
+
 function parseAttachmentKeysJson(raw) {
   if (!raw) return [];
   if (Array.isArray(raw)) {
@@ -931,18 +954,28 @@ export async function createFeedbackReport(db, storage, payload = {}, options = 
     }
   }
 
+  // Every picture is ready before the first one is stored, so a refused one leaves nothing behind.
+  const cleanShot = decodedShot.buffer ? await withoutHiddenData(decodedShot) : null;
+  if (cleanShot && !cleanShot.ok) return cleanShot;
+  const cleanAttachments = [];
+  for (const attachment of decodedAttachments) {
+    const clean = await withoutHiddenData(attachment);
+    if (!clean.ok) return clean;
+    cleanAttachments.push(clean);
+  }
+
   let screenshotKey = null;
-  if (decodedShot.buffer && storage && typeof storage.putUpload === 'function') {
-    const filename = `cbt-fb-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${decodedShot.ext}`;
-    await storage.putUpload(filename, decodedShot.buffer, decodedShot.contentType);
+  if (cleanShot && storage && typeof storage.putUpload === 'function') {
+    const filename = `cbt-fb-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${cleanShot.ext}`;
+    await storage.putUpload(filename, cleanShot.buffer, cleanShot.contentType);
     screenshotKey = filename;
   }
 
   const attachmentKeys = [];
-  if (decodedAttachments.length > 0 && storage && typeof storage.putUpload === 'function') {
+  if (cleanAttachments.length > 0 && storage && typeof storage.putUpload === 'function') {
     const nowStamp = Date.now();
-    for (let idx = 0; idx < decodedAttachments.length; idx += 1) {
-      const decodedAtt = decodedAttachments[idx];
+    for (let idx = 0; idx < cleanAttachments.length; idx += 1) {
+      const decodedAtt = cleanAttachments[idx];
       const filename = `cbt-fb-${nowStamp}-att-${idx}-${crypto.randomBytes(5).toString('hex')}.${decodedAtt.ext}`;
       await storage.putUpload(filename, decodedAtt.buffer, decodedAtt.contentType);
       attachmentKeys.push(filename);
