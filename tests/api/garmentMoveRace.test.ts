@@ -1806,7 +1806,8 @@ describe('Garment move races, lock ordering, invitations, upload cleanup, and wi
       assert.equal(secondOutfit.missing_item_count, 1);
       assert.ok(!JSON.stringify(secondOutfit).includes(privatePhotoName));
       assert.ok(!JSON.stringify(secondOutfit).includes(privatePhotoImg));
-      assert.ok(!JSON.stringify(secondOutfit.items).includes(String(privatePhotoGid)));
+      // Compare ids, not digits: a short id can also appear inside a timestamp or another id.
+      assert.ok(secondOutfit.items.every((item) => Number(item.id) !== Number(privatePhotoGid)));
 
       // Seed a wear_log in the shared default closet referencing both the private garment and the moved garment.
       const mv2LogIns = await origPrepare(
