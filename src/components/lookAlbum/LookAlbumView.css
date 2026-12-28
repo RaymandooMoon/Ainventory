@@ -1,0 +1,650 @@
+/* Full-screen "Days worn" album styled from mock7/index.html (안 B) using app light/dark tokens */
+.look-album-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1150;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-family: var(--font-sans);
+}
+
+.look-album-top-bar {
+  height: calc(52px + var(--safe-top));
+  padding: var(--safe-top) 16px 0;
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  background-color: var(--glass-bg);
+  backdrop-filter: var(--vibrancy-filter-subtle);
+  -webkit-backdrop-filter: var(--vibrancy-filter-subtle);
+  border-bottom: 1px solid var(--card-border);
+}
+
+.look-album-top-left {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.look-album-top-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.look-album-nav-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.look-album-circle-btn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 9999px;
+  border: 1px solid var(--card-border);
+  background-color: var(--bg-surface);
+  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.16s var(--spring-ease), background-color 0.16s var(--spring-ease);
+}
+
+.look-album-circle-btn:active {
+  transform: scale(0.95);
+}
+
+.look-album-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--card-border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.look-album-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.look-album-body {
+  width: 100%;
+  max-width: 840px;
+  margin: 0 auto;
+  padding: 16px 20px calc(40px + var(--safe-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  box-sizing: border-box;
+}
+
+/* Storage card */
+.look-album-storage-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--card-border);
+  border-radius: 18px;
+  overflow: hidden;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.look-album-storage-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+.look-album-storage-track {
+  height: 4px;
+  border-radius: 9999px;
+  background-color: var(--accent-soft-bg);
+  overflow: hidden;
+}
+
+.look-album-storage-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background-color: var(--ink-primary);
+  transition: width 0.28s var(--spring-ease);
+}
+
+/* Settings switches */
+.look-album-settings-card {
+  background-color: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 18px;
+  overflow: hidden;
+}
+
+.look-album-setting-row {
+  padding: 12px 16px;
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  box-sizing: border-box;
+}
+
+.look-album-setting-row + .look-album-setting-row {
+  border-top: 1px solid var(--card-border);
+}
+
+.look-album-setting-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.look-album-setting-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  line-height: 1.3;
+}
+
+.look-album-setting-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--ink-secondary);
+  word-break: keep-all;
+}
+
+.look-album-switch {
+  position: relative;
+  width: 52px;
+  height: 44px;
+  min-width: 52px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.look-album-switch-track {
+  position: relative;
+  width: 48px;
+  height: 28px;
+  border-radius: 9999px;
+  background-color: var(--bg-tertiary);
+  border: 1px solid var(--card-border);
+  transition: background-color 0.2s var(--spring-ease);
+  display: block;
+}
+
+.look-album-switch[aria-checked='true'] .look-album-switch-track {
+  background-color: var(--accent-mono);
+  border-color: var(--accent-mono);
+}
+
+.look-album-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background-color: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.2s var(--spring-ease);
+}
+
+[data-theme='dark'] .look-album-switch[aria-checked='true'] .look-album-switch-thumb {
+  background-color: var(--accent-mono-ink);
+}
+
+.look-album-switch[aria-checked='true'] .look-album-switch-thumb {
+  transform: translateX(20px);
+}
+
+/* Timeline sections */
+.look-album-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.look-album-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.look-album-section-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink-primary);
+  line-height: 1.25;
+}
+
+.look-album-section-meta {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Remembered hero card (mock7 안 B) */
+.look-album-hero-card {
+  position: relative;
+  min-height: 184px;
+  background-color: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 22px;
+  overflow: hidden;
+  display: flex;
+  align-items: stretch;
+  box-shadow: var(--elevation-xs);
+}
+
+.look-album-hero-open-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border-radius: 22px;
+  cursor: pointer;
+}
+
+.look-album-hero-photo {
+  width: 148px;
+  min-height: 184px;
+  flex-shrink: 0;
+  overflow: hidden;
+  background-color: var(--bg-surface);
+  border-right: 1px solid var(--card-border);
+}
+
+.look-album-hero-photo img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  object-position: center top;
+}
+
+.look-album-hero-info {
+  flex: 1;
+  min-width: 0;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.look-album-weather-line {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.look-album-garment-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.look-album-garment-item {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink-primary);
+  word-break: keep-all;
+}
+
+.look-album-primary-btn {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 9999px;
+  border: 0;
+  background-color: var(--accent-mono);
+  color: var(--accent-mono-ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.16s var(--spring-ease);
+}
+
+.look-album-primary-btn:active {
+  transform: scale(0.98);
+}
+
+.look-album-secondary-btn {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 9999px;
+  border: 1px solid var(--card-border);
+  background-color: var(--bg-surface);
+  color: var(--ink-primary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.look-album-danger-btn {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 9999px;
+  border: 1px solid var(--danger-border);
+  background-color: var(--danger-bg);
+  color: var(--danger-ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* Monthly photo grid: 2 columns default, 3 columns from 700 px */
+.look-album-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (min-width: 700px) {
+  .look-album-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+}
+
+.look-album-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  min-width: 0;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.look-album-tile-photo {
+  width: 100%;
+  height: 138px;
+  border-radius: 16px;
+  overflow: hidden;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--card-border);
+  display: block;
+}
+
+.look-album-tile-photo img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  object-position: center top;
+}
+
+.look-album-tile-meta {
+  min-height: 18px;
+  padding: 0 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.look-album-tile-date {
+  font-weight: 600;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.look-album-tile-weather {
+  font-weight: 500;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.look-album-empty {
+  padding: 40px 20px;
+  border-radius: 22px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--card-border);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.look-album-empty-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.look-album-empty-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+  word-break: keep-all;
+}
+
+.look-album-load-more-wrap {
+  display: flex;
+  justify-content: center;
+  padding-top: 4px;
+}
+
+/* Large picture viewer */
+.look-album-viewer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background-color: var(--scrim-bg);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(16px + var(--safe-top)) 16px calc(16px + var(--safe-bottom));
+  box-sizing: border-box;
+}
+
+.look-album-viewer-sheet {
+  width: min(460px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  background-color: var(--bg-elevated);
+  color: var(--ink-primary);
+  border: 1px solid var(--card-border);
+  border-radius: 26px;
+  box-shadow: var(--elevation-lg);
+  display: flex;
+  flex-direction: column;
+}
+
+.look-album-viewer-head {
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--card-border);
+}
+
+.look-album-viewer-date {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.look-album-viewer-photo {
+  width: 100%;
+  max-height: min(56vh, 460px);
+  background-color: var(--bg-surface);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.look-album-viewer-photo img {
+  width: 100%;
+  height: 100%;
+  max-height: min(56vh, 460px);
+  object-fit: contain;
+  display: block;
+}
+
+.look-album-grid-notice {
+  align-self: stretch;
+}
+
+.look-album-viewer-notice {
+  padding: 8px 16px 0;
+}
+
+.look-album-viewer-body {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.look-album-viewer-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.look-album-confirm-box {
+  padding: 14px;
+  border-radius: 16px;
+  background-color: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.look-album-confirm-text {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--danger-ink);
+  word-break: keep-all;
+}
+
+.look-album-confirm-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.look-album-circle-btn:focus-visible,
+.look-album-switch:focus-visible,
+.look-album-hero-open-hit:focus-visible,
+.look-album-primary-btn:focus-visible,
+.look-album-secondary-btn:focus-visible,
+.look-album-danger-btn:focus-visible,
+.look-album-tile:focus-visible {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 2px;
+}
+
+@media (max-width: 420px) {
+  .look-album-body {
+    padding: 14px 16px calc(36px + var(--safe-bottom));
+  }
+
+  .look-album-hero-photo {
+    width: 124px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .look-album-circle-btn,
+  .look-album-storage-fill,
+  .look-album-switch-track,
+  .look-album-switch-thumb,
+  .look-album-primary-btn {
+    transition: none !important;
+  }
+}

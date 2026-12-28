@@ -1,5 +1,5 @@
 import { ACCOUNT_CHANGED } from '../shared/memberConfirmation.js';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Archive,
   Bell,
@@ -22,6 +22,11 @@ import {
   Unlink,
 } from 'lucide-react';
 import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
+import {
+  clearMemberLooksOnAccountDeletion,
+  resolveManualSignOutDecision,
+} from '../services/deviceMemberData.ts';
+import { normalizeDeviceMemberId } from '../services/deviceOwner.ts';
 import { clearPushSignedOut } from '../services/pushSubscription.ts';
 import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
 import { canAccessAdminMegascansLab } from '../three/megascans/megascansCatalog.ts';
@@ -30,6 +35,7 @@ import {
   apiFetch,
   flushPendingOfflineSync,
   getConfiguredApiBaseUrl,
+  getCurrentSessionRef,
   getStoredToken,
   hasUserPermission,
   isLiveAppEmbedSession,
@@ -120,6 +126,16 @@ function AccountSettingsContent({
   const [confirmDeleteStep, setConfirmDeleteStep] = useState(false);
   const [hasSharedClosetGarments, setHasSharedClosetGarments] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [checkingLogout, setCheckingLogout] = useState(false);
+  const [logoutLookConfirmCount, setLogoutLookConfirmCount] = useState(0);
+  const [logoutLookConfirmUnconfirmed, setLogoutLookConfirmUnconfirmed] = useState(false);
+  // The question belongs to the member it was asked for.
+  const shownMemberIdRef = useRef(normalizeDeviceMemberId(user?.id));
+  useEffect(() => {
+    shownMemberIdRef.current = normalizeDeviceMemberId(user?.id);
+    setLogoutLookConfirmUnconfirmed(false);
+    setLogoutLookConfirmCount(0);
+  }, [user?.id]);
   const [syncing, setSyncing] = useState(false);
   const canToggleWeatherGlass = canDisableWeatherGlass(user);
 
@@ -770,6 +786,41 @@ function AccountSettingsContent({
     }
   };
 
+  const handleLogoutClick = async () => {
+    if (checkingLogout) return;
+    if (user?.isSampleDemo || isSiteDemo) {
+      onClose?.();
+      onLogout?.();
+      return;
+    }
+    const memberId = normalizeDeviceMemberId(user?.id);
+    if (!memberId) {
+      onClose?.();
+      onLogout?.();
+      return;
+    }
+    setCheckingLogout(true);
+    try {
+      const decision = await resolveManualSignOutDecision(memberId);
+      // Another member may have signed in while this waited: the press was not theirs.
+      if (shownMemberIdRef.current !== memberId) return;
+      if (decision.action === 'confirm' && decision.count > 0) {
+        setLogoutLookConfirmUnconfirmed(false);
+        setLogoutLookConfirmCount(decision.count);
+        return;
+      }
+      if (decision.action === 'unconfirmed') {
+        setLogoutLookConfirmCount(0);
+        setLogoutLookConfirmUnconfirmed(true);
+        return;
+      }
+      onClose?.();
+      onLogout?.({ keepLookAlbum: decision.action === 'proceed_keep' });
+    } finally {
+      setCheckingLogout(false);
+    }
+  };
+
   const handleImmediatePermanentDelete = async () => {
     const deleteAuthContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
     const requestReload = () => {
@@ -780,6 +831,8 @@ function AccountSettingsContent({
       requestReload();
       return;
     }
+    const deletingOwnerId = normalizeDeviceMemberId(user?.id);
+    const deletingSessionRef = getCurrentSessionRef();
     setDeleting(true);
     try {
       if (!user?.isSampleDemo) {
@@ -794,10 +847,48 @@ function AccountSettingsContent({
           return;
         }
         if (!isOfflineAuthContextSameMember(deleteAuthContext)) {
+          let earlyLookDeleteOk = true;
+          if (deletingOwnerId) {
+            try {
+              const earlyRes = await clearMemberLooksOnAccountDeletion(deletingOwnerId, {
+                closedRef: deletingSessionRef,
+              });
+              earlyLookDeleteOk = Boolean(earlyRes && earlyRes.ok);
+            } catch {
+              earlyLookDeleteOk = false;
+            }
+          } else {
+            earlyLookDeleteOk = false;
+          }
           emitStatusCapsule(
-            tx(lang, '이전 계정이 삭제되었습니다', 'The earlier account was deleted')
+            earlyLookDeleteOk
+              ? tx(lang, '이전 계정이 삭제되었습니다', 'The earlier account was deleted')
+              : tx(
+                  lang,
+                  '이 기기의 사진을 지우지 못했어요. 브라우저 설정에서 사이트 데이터를 지워 주세요.',
+                  "Photos on this device could not be deleted. Clear this site's data in the browser settings."
+                )
           );
           return;
+        }
+      }
+      let lookDeleteResult = { ok: true, deleted: 0 };
+      if (!user?.isSampleDemo) {
+        if (deletingOwnerId) {
+          try {
+            const res = await clearMemberLooksOnAccountDeletion(deletingOwnerId, {
+              closedRef: deletingSessionRef,
+            });
+            lookDeleteResult =
+              res && typeof res.ok === 'boolean'
+                ? { ok: res.ok, deleted: Number(res.deleted) || 0 }
+                : { ok: false, deleted: 0 };
+          } catch {
+            // 사진첩 삭제 오류가 나머지 계정 삭제 정리를 막지 않게 한다.
+            lookDeleteResult = { ok: false, deleted: 0 };
+          }
+        } else {
+          lookDeleteResult = { ok: false, deleted: 0 };
         }
       }
       const { finished } = await purgeAllLocalUserData({
@@ -805,12 +896,32 @@ function AccountSettingsContent({
       });
       if (!finished) {
         emitStatusCapsule(
-          tx(lang, '이전 계정이 삭제되었습니다', 'The earlier account was deleted')
+          !lookDeleteResult.ok
+            ? tx(
+                lang,
+                '이 기기의 사진을 지우지 못했어요. 브라우저 설정에서 사이트 데이터를 지워 주세요.',
+                "Photos on this device could not be deleted. Clear this site's data in the browser settings."
+              )
+            : tx(lang, '이전 계정이 삭제되었습니다', 'The earlier account was deleted')
         );
         return;
       }
       triggerHaptic('heavy');
-      emitStatusCapsule(tx(lang, '계정이 삭제되었습니다', 'Account deleted'));
+      emitStatusCapsule(
+        !lookDeleteResult.ok
+          ? tx(
+              lang,
+              '계정은 삭제했어요. 이 기기의 피팅 사진은 지우지 못했어요. 브라우저 설정에서 이 사이트의 데이터를 지워 주세요.',
+              "Your account was deleted. The fitting photos on this device couldn't be deleted. Please clear this site's data in your browser settings."
+            )
+          : lookDeleteResult.deleted > 0
+            ? tx(
+                lang,
+                '계정이 삭제되었습니다. 이 기기의 피팅 사진도 지웠어요. 다른 기기에 남긴 사진은 그 기기에서 직접 지워 주세요.',
+                'Account deleted. Fitting photos on this device were deleted too. Please delete any photos kept on other devices directly on those devices.'
+              )
+            : tx(lang, '계정이 삭제되었습니다.', 'Account deleted.')
+      );
       onAccountDeleted?.();
     } catch (err) {
       if (err?.data?.code === ACCOUNT_CHANGED.code || !isOfflineAuthContextSameMember(deleteAuthContext)) {
@@ -2058,22 +2169,86 @@ function AccountSettingsContent({
 
       {/* Logout */}
       {!isEmbedDemo && (
-        <button
-          id="account-logout-btn"
-          type="button"
-          className="btn btn-secondary btn-full"
-          onClick={() => {
-            onClose?.();
-            onLogout?.();
-          }}
-        >
-          <LogOut size={16} />
-          <span>
-            {user?.isSampleDemo || isSiteDemo
-              ? tx(lang, '데모 종료 및 로그인 화면으로 이동', 'Exit Demo & Go to Sign In')
-              : tx(lang, '로그아웃', 'Sign Out')}
-          </span>
-        </button>
+        logoutLookConfirmUnconfirmed || logoutLookConfirmCount > 0 ? (
+          <div className="hig-sheet-card" data-logout-look-album-confirm="true" role="alert">
+            <div className="hig-body" style={{ fontWeight: 700 }}>
+              {logoutLookConfirmUnconfirmed
+                ? tx(
+                    lang,
+                    '이 기기에 남은 피팅 사진이 있는지 확인하지 못했어요. 로그아웃하면 이 계정의 사진을 지워 볼게요.',
+                    "Could not check whether fitting photos are kept on this device. Signing out will try to delete this account's photos."
+                  )
+                : tx(
+                    lang,
+                    `이 기기의 피팅 사진 ${logoutLookConfirmCount}장을 지우고 로그아웃할까요?`,
+                    `Delete ${logoutLookConfirmCount} ${logoutLookConfirmCount === 1 ? 'fitting photo' : 'fitting photos'} on this device and sign out?`
+                  )}
+            </div>
+            <p className="hig-caption">
+              {tx(
+                lang,
+                '남기면 같은 계정으로 다시 로그인했을 때 보여요. 암호로 잠기지는 않아요.',
+                "If you keep them, they appear when you sign back in to the same account. They aren't locked with a password."
+              )}
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-full"
+                style={{ minHeight: 44 }}
+                data-logout-look-album-btn="delete"
+                onClick={() => {
+                  setLogoutLookConfirmUnconfirmed(false);
+                  setLogoutLookConfirmCount(0);
+                  onClose?.();
+                  onLogout?.({ keepLookAlbum: false });
+                }}
+              >
+                {tx(lang, '지우고 로그아웃', 'Delete and sign out')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-full"
+                style={{ minHeight: 44 }}
+                data-logout-look-album-btn="keep"
+                onClick={() => {
+                  setLogoutLookConfirmUnconfirmed(false);
+                  setLogoutLookConfirmCount(0);
+                  onClose?.();
+                  onLogout?.({ keepLookAlbum: true });
+                }}
+              >
+                {tx(lang, '남기고 로그아웃', 'Keep and sign out')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-full"
+                style={{ minHeight: 44 }}
+                onClick={() => {
+                  setLogoutLookConfirmUnconfirmed(false);
+                  setLogoutLookConfirmCount(0);
+                }}
+              >
+                {tx(lang, '취소', 'Cancel')}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            id="account-logout-btn"
+            type="button"
+            className="btn btn-secondary btn-full"
+            disabled={checkingLogout}
+            onClick={() => void handleLogoutClick()}
+          >
+            <LogOut size={16} />
+            <span>
+              {user?.isSampleDemo || isSiteDemo
+                ? tx(lang, '데모 종료 및 로그인 화면으로 이동', 'Exit Demo & Go to Sign In')
+                : tx(lang, '로그아웃', 'Sign Out')}
+            </span>
+          </button>
+        )
       )}
 
       {/* Stores require account deletion inside the app. Backups keep copies until they expire, as the privacy page says. */}
@@ -2087,6 +2262,13 @@ function AccountSettingsContent({
               lang,
               '탈퇴하면 서버의 옷, 프로필, 코디 기록, 캘린더 기록을 바로 삭제하며 복구할 수 없습니다. 사진 파일은 바로 삭제하고, 실패하면 정기적으로 다시 시도합니다. 이 기기에 저장된 앱 데이터도 삭제를 시도합니다.',
               'Deleting your account erases your garments, profile, outfits and calendar logs from our servers right away, and this cannot be undone. Photo files are deleted right away and, if that fails, retried regularly. We also try to clear the app data saved on this device.'
+            )}
+          </p>
+          <p className="hig-caption" data-account-delete-look-album-notice="true">
+            {tx(
+              lang,
+              '이 기기에 남긴 피팅 사진도 함께 지워져요. 다른 기기에 남긴 사진은 그 기기에서 직접 지워 주세요.',
+              'Fitting photos kept on this device are deleted too. Please delete any photos kept on other devices directly on those devices.'
             )}
           </p>
           <p className="hig-caption" data-account-delete-backup-notice="true">

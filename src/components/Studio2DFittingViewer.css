@@ -5409,6 +5409,13 @@ html[data-vibrancy-fallback='solid']
   text-overflow: ellipsis;
 }
 
+/* The sample line says whose clothes these are, so it is never cut off. */
+.studio-vton-pinned-banner[data-vton-sample-banner='true'] .studio-vton-pinned-label {
+  max-width: none;
+  white-space: normal;
+  text-align: center;
+}
+
 /* Bottom-Left Anchored Persistent Saved AI Fittings History Drawer / Popover */
 .studio-vton-history-popover {
   position: absolute;

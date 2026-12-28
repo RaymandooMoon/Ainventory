@@ -30,11 +30,14 @@ export async function startHqServer(env: Env = HQ_TEST_ENV, deps: { fetchImpl?: 
   return { base: `http://127.0.0.1:${port}/api/hq/v1`, db, close };
 }
 
+/** Like the pages, it names the account it signed in with when it changes a stored key. */
 export function hqClient(base: string) {
   let cookie = '';
+  let account = '';
   return async (method: string, route: string, body?: unknown, headers: Record<string, string> = {}) => {
     const h: Record<string, string> = { 'x-hq-request': '1', ...headers };
     if (cookie) h.cookie = cookie;
+    if (account && route.includes('/connectors/')) h['x-hq-account'] ??= account;
     if (body !== undefined) h['content-type'] = 'application/json';
     const res = await fetch(`${base}${route}`, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
     const session = /hq_session=([^;]*)/.exec(res.headers.get('set-cookie') || '');
@@ -46,6 +49,7 @@ export function hqClient(base: string) {
     } catch {
       json = { raw: text };
     }
+    if (route === '/auth/mock' && json.user) account = String(json.user.id);
     return { status: res.status, json, headers: res.headers };
   };
 }

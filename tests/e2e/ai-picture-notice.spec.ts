@@ -1,6 +1,7 @@
 import zlib from 'node:zlib';
 import { expect } from '@playwright/test';
 import { CARBON_DOM_CONTRACT } from '../../src/contracts/carbonDesignContract.ts';
+import { installWeatherMocks } from './helpers/firstScreenChecks.ts';
 import { loginAsLiveMember } from './helpers/liveAuth.ts';
 import { test } from './helpers/sceneClock.ts';
 
@@ -271,3 +272,76 @@ for (const lang of ['ko', 'en'] as const) {
     });
   });
 }
+
+test('keeps the AI picture notice above the navigation bar and the English sample line uncut at 1440x813 with the guide closed', async ({
+  page,
+}) => {
+  await installWeatherMocks(page, 'sample', 'cold');
+  await page.addInitScript(() => {
+    window.localStorage.setItem('ainventory_lang', 'en');
+  });
+  await page.setViewportSize({ width: 1440, height: 813 });
+  await page.goto('/outfits?try=sample');
+
+  const guideBar = page.getByTestId('first-guide-bar');
+  await expect(guideBar).toBeVisible({ timeout: 20_000 });
+  await guideBar.getByTestId('first-guide-skip-btn').click();
+  await expect(guideBar).toHaveCount(0);
+  await expect(page.locator('.hig-native-shell')).not.toHaveAttribute(
+    'data-first-guide-visible',
+    'true',
+  );
+
+  const studioCanvas = page.locator(`#${CARBON_DOM_CONTRACT.studio25dCanvasId}`);
+  const noticeRow = studioCanvas.locator('.studio-ai-picture-notice-row');
+  const notice = studioCanvas.locator('[data-ai-picture-notice="true"]');
+  const navBar = page.locator(`#${CARBON_DOM_CONTRACT.floatingTabBarId}`);
+  const sampleLabel = studioCanvas.locator(
+    "[data-vton-sample-banner='true'] .studio-vton-pinned-label",
+  );
+
+  await expect(noticeRow).toBeVisible({ timeout: 20_000 });
+  await expect(notice).toHaveText(EXPECTED_NOTICE.en);
+  await expect(navBar).toBeVisible({ timeout: 20_000 });
+  await expect(sampleLabel).toBeVisible({ timeout: 20_000 });
+  await expect(sampleLabel).toHaveText('This is a sample model photo. It is not your clothes.');
+
+  await expect(async () => {
+    const [noticeRowBox, noticeBox, navBox, scrollY, sampleMetrics] = await Promise.all([
+      noticeRow.boundingBox(),
+      notice.boundingBox(),
+      navBar.boundingBox(),
+      page.evaluate(() => window.scrollY),
+      sampleLabel.evaluate((el) => ({
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      })),
+    ]);
+
+    expect(scrollY).toBe(0);
+    expect(noticeRowBox).not.toBeNull();
+    expect(noticeBox).not.toBeNull();
+    expect(navBox).not.toBeNull();
+    if (!noticeRowBox || !noticeBox || !navBox) return;
+
+    const overlapW =
+      Math.min(noticeRowBox.x + noticeRowBox.width, navBox.x + navBox.width) -
+      Math.max(noticeRowBox.x, navBox.x);
+    const overlapH =
+      Math.min(noticeRowBox.y + noticeRowBox.height, navBox.y + navBox.height) -
+      Math.max(noticeRowBox.y, navBox.y);
+    expect(Math.min(overlapW, overlapH), 'notice row crosses nav bar').toBeLessThanOrEqual(0);
+    expect(
+      noticeRowBox.y + noticeRowBox.height,
+      'notice row must end at least 8px above nav bar',
+    ).toBeLessThanOrEqual(navBox.y - 8);
+    expect(
+      noticeBox.y + noticeBox.height,
+      'notice box must end at least 8px above nav bar',
+    ).toBeLessThanOrEqual(navBox.y - 8);
+    expect(sampleMetrics.clientWidth).toBeGreaterThan(0);
+    expect(sampleMetrics.scrollWidth, 'English sample line is cut').toBeLessThanOrEqual(
+      sampleMetrics.clientWidth,
+    );
+  }).toPass({ timeout: 15_000 });
+});
