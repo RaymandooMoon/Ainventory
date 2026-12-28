@@ -340,73 +340,55 @@ describe('Deleted garment releases its bought shopping check picture', () => {
     assert.equal(await readHistoryImage(checkId), photo);
   });
 
-  it('still releases a pre-column bought garment with unmodified notes and keeps one with edited notes', async () => {
-    const legacyCheck = await api('POST', '/shopping/analyze', member.token, {
-      closet_owner: member.defaultCloset,
-      candidate_name: 'Legacy Released Knit',
-      category: 'top',
-      subcategory: 'knit',
-      image_data: makePngDataUrl(35),
-      save_history: true,
-    });
-    assert.equal(legacyCheck.status, 200);
-    const legacyCheckId = Number(legacyCheck.json.checkId);
-    const legacyPhoto = String((legacyCheck.json.candidate as { image_url: string }).image_url);
-    trackUploadUrl(legacyPhoto);
-
-    const legacyBought = await api('POST', '/shopping/decision', member.token, {
-      checkId: legacyCheckId,
-      decision: 'bought',
-      addToCloset: true,
-    });
-    assert.equal(legacyBought.status, 200);
-    const legacyGarmentId = Number((legacyBought.json.createdGarment as GarmentDto).id);
+  it('keeps the photo of an older check without a recorded garment', async () => {
+    const { checkId, garmentId, photo } = await addFromCheck('Older Knit', 35);
     await dbMod.default
       .prepare('UPDATE shopping_checks SET added_garment_id = NULL WHERE id = ?')
-      .run(legacyCheckId);
+      .run(checkId);
 
-    assert.equal((await api('DELETE', `/garments/${legacyGarmentId}`, member.token)).status, 200);
-    const legacyAfter = await readCheckRow(legacyCheckId);
-    assert.ok(legacyAfter);
-    assert.equal(Number(legacyAfter.picture_released), 1);
-    assert.equal(await dbMod.storage.readUploadBuffer(path.basename(legacyPhoto)), null);
-    assert.equal(await fetchUpload(legacyPhoto, member.token), 404);
-    assert.match(await readHistoryImage(legacyCheckId), /^\/seed\//);
-
-    const editedCheck = await api('POST', '/shopping/analyze', member.token, {
-      closet_owner: member.defaultCloset,
-      candidate_name: 'Legacy Edited Knit',
-      category: 'top',
-      subcategory: 'knit',
-      image_data: makePngDataUrl(36),
-      save_history: true,
-    });
-    assert.equal(editedCheck.status, 200);
-    const editedCheckId = Number(editedCheck.json.checkId);
-    const editedPhoto = String((editedCheck.json.candidate as { image_url: string }).image_url);
-    trackUploadUrl(editedPhoto);
-
-    const editedBought = await api('POST', '/shopping/decision', member.token, {
-      checkId: editedCheckId,
-      decision: 'bought',
-      addToCloset: true,
-    });
-    assert.equal(editedBought.status, 200);
-    const editedGarmentId = Number((editedBought.json.createdGarment as GarmentDto).id);
-    await dbMod.default
-      .prepare('UPDATE shopping_checks SET added_garment_id = NULL WHERE id = ?')
-      .run(editedCheckId);
-    const patchNotes = await api('PATCH', `/garments/${editedGarmentId}`, member.token, {
-      notes: '직접 고친 메모',
-    });
-    assert.equal(patchNotes.status, 200);
-
-    assert.equal((await api('DELETE', `/garments/${editedGarmentId}`, member.token)).status, 200);
-    const editedAfter = await readCheckRow(editedCheckId);
-    assert.ok(editedAfter);
-    assert.equal(Number(editedAfter.picture_released), 0);
-    assert.ok(await dbMod.storage.readUploadBuffer(path.basename(editedPhoto)));
-    assert.equal(await fetchUpload(editedPhoto, member.token), 200);
-    assert.equal(await readHistoryImage(editedCheckId), editedPhoto);
+    assert.equal((await api('DELETE', `/garments/${garmentId}`, member.token)).status, 200);
+    assert.equal(Number((await readCheckRow(checkId))?.picture_released), 0);
+    assert.ok(await dbMod.storage.readUploadBuffer(path.basename(photo)));
+    assert.equal(await readHistoryImage(checkId), photo);
   });
+
+  it('removes the first photo too when the garment got another one before it was deleted', async () => {
+    const { checkId, garmentId, photo } = await addFromCheck('Replaced Knit', 36);
+    const patched = await api('PATCH', `/garments/${garmentId}`, member.token, {
+      image_data: makePngDataUrl(37),
+    });
+    assert.equal(patched.status, 200);
+    const secondPhoto = String((patched.json.garment as GarmentDto).image_url);
+    trackUploadUrl(secondPhoto);
+    assert.notEqual(secondPhoto, photo);
+    assert.ok(await dbMod.storage.readUploadBuffer(path.basename(photo)));
+
+    assert.equal((await api('DELETE', `/garments/${garmentId}`, member.token)).status, 200);
+    assert.equal(Number((await readCheckRow(checkId))?.picture_released), 1);
+    assert.equal(await dbMod.storage.readUploadBuffer(path.basename(photo)), null);
+    assert.equal(await dbMod.storage.readUploadBuffer(path.basename(secondPhoto)), null);
+    assert.match(await readHistoryImage(checkId), /^\/seed\//);
+  });
+
+  async function addFromCheck(name: string, seed: number) {
+    const check = await api('POST', '/shopping/analyze', member.token, {
+      closet_owner: member.defaultCloset,
+      candidate_name: name,
+      category: 'top',
+      subcategory: 'knit',
+      image_data: makePngDataUrl(seed),
+      save_history: true,
+    });
+    assert.equal(check.status, 200);
+    const checkId = Number(check.json.checkId);
+    const photo = String((check.json.candidate as { image_url: string }).image_url);
+    trackUploadUrl(photo);
+    const bought = await api('POST', '/shopping/decision', member.token, {
+      checkId,
+      decision: 'bought',
+      addToCloset: true,
+    });
+    assert.equal(bought.status, 200);
+    return { checkId, photo, garmentId: Number((bought.json.createdGarment as GarmentDto).id) };
+  }
 });

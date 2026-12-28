@@ -33,10 +33,7 @@ import { analyzeShoppingCandidate } from '../engine.js';
 import { enqueuePendingUploadUrls } from '../pendingStorageDeletionService.js';
 import { awardProgressionXp } from '../progressionService.js';
 import { SITE_DEMO_ROLE_CODE } from '../rbac.js';
-import {
-  SHOPPING_CHECK_GARMENT_NOTE,
-  findReadableUploadRow,
-} from '../uploadAccess.js';
+import { findReadableUploadRow } from '../uploadAccess.js';
 
 const CURRENT_MEMBER_SQL = `EXISTS (
   SELECT 1 FROM closet_members cm
@@ -496,7 +493,7 @@ export function registerShoppingRoutes(router, deps) {
                 seasons, min_temp, max_temp, water_resistant, formality,
                 brand, price, wear_count, status, image_url, notes,
                 fabric, slot_key, base_glb, physics_preset, custom_texture
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'smart', ?, ?, 0, 'active', ?, ?, 'cotton', ?, ?, ?, ?)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'smart', ?, ?, 0, 'active', ?, '오프라인 쇼핑 판독 후 구매 등록', 'cotton', ?, ?, ?, ?)
             `)
             .run(
               freshCheck.closet_owner,
@@ -511,7 +508,6 @@ export function registerShoppingRoutes(router, deps) {
               String(brand || '').trim().slice(0, 80),
               freshCheck.price,
               closetImageUrl,
-              SHOPPING_CHECK_GARMENT_NOTE,
               spec.slotKey,
               spec.baseGlb,
               spec.physicsPreset,

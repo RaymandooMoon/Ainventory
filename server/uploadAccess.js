@@ -7,7 +7,6 @@
  */
 
 const GARMENT_PHOTO_COLUMNS = ['image_url', 'back_image_url', 'original_front_url', 'receipt_image_url'];
-export const SHOPPING_CHECK_GARMENT_NOTE = '오프라인 쇼핑 판독 후 구매 등록';
 
 /**
  * @param {any} conn
@@ -106,54 +105,21 @@ export async function releaseDepartedCheckPictures(conn, closetKey = null) {
 }
 
 /**
- * Marks the shopping checks tied to a deleted garment so they no longer keep or show its uploaded
- * picture. Checks from before `added_garment_id` existed match only when marked as bought in the
- * same closet with the same photo and the unmodified note written by a shop check purchase.
- * The check and its address stay as they were saved; while another garment still uses the picture,
- * the file stays visible through that garment.
+ * Marks the shopping checks a deleted garment was added from, so they no longer keep or show their
+ * uploaded picture. A check without a recorded garment stays as it is, also when it is marked as
+ * bought. The check and its address stay as they were saved, and while another garment uses the
+ * picture, it stays visible through that garment.
  *
  * @param {any} conn
- * @param {{ id?: number | string | null; closet_owner?: string | null; image_url?: string | null; notes?: string | null } | null | undefined} garment
- * @returns {Promise<number>} how many checks were marked
+ * @param {number} garmentId
+ * @returns {Promise<string[]>} the addresses that were let go, for the caller to clean up
  */
-export async function releaseDeletedGarmentCheckPictures(conn, garment) {
-  const garmentId = Number(garment?.id);
-  if (!Number.isSafeInteger(garmentId) || garmentId <= 0) return 0;
-  const closetOwner = String(garment?.closet_owner || '').trim();
-  const imageUrl = String(garment?.image_url || '').trim();
-  const notes = String(garment?.notes || '');
-  const legacyMatch =
-    Boolean(closetOwner) &&
-    imageUrl.startsWith('/uploads/') &&
-    notes.startsWith(SHOPPING_CHECK_GARMENT_NOTE);
-
-  if (!legacyMatch) {
-    const result = await conn
-      .prepare(
-        `UPDATE shopping_checks SET picture_released = 1
-         WHERE picture_released = 0
-           AND image_url LIKE '/uploads/%'
-           AND added_garment_id = ?`
-      )
-      .run(garmentId);
-    return Number(result?.changes || 0);
-  }
-
-  const result = await conn
-    .prepare(
-      `UPDATE shopping_checks SET picture_released = 1
-       WHERE picture_released = 0
-         AND image_url LIKE '/uploads/%'
-         AND (
-           added_garment_id = ?
-           OR (
-             added_garment_id IS NULL
-             AND was_bought = 1
-             AND closet_owner = ?
-             AND image_url = ?
-           )
-         )`
-    )
-    .run(garmentId, closetOwner, imageUrl);
-  return Number(result?.changes || 0);
+export async function releaseDeletedGarmentCheckPictures(conn, garmentId) {
+  const where = `picture_released = 0 AND image_url LIKE '/uploads/%' AND added_garment_id = ?`;
+  const rows = await conn
+    .prepare(`SELECT image_url FROM shopping_checks WHERE ${where}`)
+    .all(garmentId);
+  if (rows.length === 0) return [];
+  await conn.prepare(`UPDATE shopping_checks SET picture_released = 1 WHERE ${where}`).run(garmentId);
+  return rows.map((row) => String(row.image_url));
 }

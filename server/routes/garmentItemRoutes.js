@@ -732,8 +732,8 @@ export function registerGarmentItemRoutes(router, deps) {
           if (Number(delRes?.changes || 0) === 0) {
             throw createGarmentMovedRetryError();
           }
-          await releaseDeletedGarmentCheckPictures(conn, fresh);
-          return fresh;
+          const releasedCheckUrls = await releaseDeletedGarmentCheckPictures(conn, id);
+          return { ...fresh, releasedCheckUrls };
         },
         { need: 'editor' }
       );
@@ -753,6 +753,8 @@ export function registerGarmentItemRoutes(router, deps) {
     await unlinkUploadIfUnreferenced(deleteOutcome.value.back_image_url);
     await unlinkUploadIfUnreferenced(deleteOutcome.value.original_front_url);
     await unlinkUploadIfUnreferenced(deleteOutcome.value.receipt_image_url);
+    // The garment's photo may have been replaced since it was added from the check.
+    for (const url of deleteOutcome.value.releasedCheckUrls) await unlinkUploadIfUnreferenced(url);
     res.json({ ok: true });
   });
 }
