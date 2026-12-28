@@ -16,12 +16,14 @@ import {
   Wind,
 } from 'lucide-react';
 import {
+  ApiError,
   apiFetch,
   getConfiguredApiBaseUrl,
   getStoredToken,
   isSiteDemoUser,
   isStaticStandaloneWithoutApi,
 } from '../utils/api.ts';
+import { buildExpectedFromStoredLog } from '../services/calendarLogExpect.ts';
 import {
   buildDemoOutfitItemsMap,
   deleteDemoCalendarLog,
@@ -1758,7 +1760,22 @@ export default function CalendarView({
           return;
         }
       } else {
-        await apiFetch(`/calendar/${logId}`, { method: 'DELETE' });
+        // Read raw rows at press time so a retry after LOG_CHANGED sends the reloaded values.
+        const storedRow = logsRef.current.find((l) => Number(l?.id) === Number(logId)) || null;
+        try {
+          await apiFetch(`/calendar/${logId}`, {
+            method: 'DELETE',
+            ...(storedRow
+              ? { body: JSON.stringify({ expect: buildExpectedFromStoredLog(storedRow) }) }
+              : {}),
+          });
+        } catch (err) {
+          const unreachable =
+            err instanceof ApiError && (!err.status || Boolean(err.isBackendUnavailable));
+          if (!storedRow || !unreachable) throw err;
+          // Without a connection nothing can be compared: the plain delete waits in the offline queue.
+          await apiFetch(`/calendar/${logId}`, { method: 'DELETE' });
+        }
       }
       triggerHaptic('selection');
       const nextLogs = await reloadCalendar({ deletedLogId: logId });
@@ -1772,6 +1789,36 @@ export default function CalendarView({
         setDrawerEntryId(remainingForDay[0].id);
       }
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409 && err.data?.error === 'LOG_CHANGED') {
+        triggerHaptic('warning');
+        const beforeReloadSeq = reloadSeqRef.current;
+        const nextLogs = await reloadCalendar();
+        // reloadCalendar returns [] on error or when superseded; treat it as gone only if committed.
+        const reloadCommitted =
+          nextLogs === logsRef.current || reloadSeqRef.current > beforeReloadSeq + 1;
+        if (reloadCommitted) {
+          const effectiveLogs = logsRef.current;
+          if (!effectiveLogs.some((l) => Number(l?.id) === Number(logId))) {
+            const remainingForDay = effectiveLogs.filter(
+              (l) => String(l.worn_date || '').slice(0, 10) === selectedDate
+            );
+            if (remainingForDay.length === 0) {
+              setDrawerOpen(false);
+            } else {
+              setDrawerEntryId(remainingForDay[0].id);
+            }
+            return;
+          }
+        }
+        setDrawerError(
+          tx(
+            lang,
+            '다른 곳에서 이 기록이 바뀌었어요. 바뀐 내용을 확인하고 다시 지워 주세요.',
+            'This entry was changed somewhere else. Check it and delete it again.'
+          )
+        );
+        return;
+      }
       setDrawerError(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '삭제에 실패했습니다.', 'Failed to delete entry.')
