@@ -235,7 +235,10 @@ export default function InviteLandingOverlay({
           (afterPreview?.valid === true &&
             afterPreview.emailMismatch !== true &&
             afterPreview.alreadyMember === false) ||
-          (isConflict && afterPreview !== null)
+          // The server's own reason holds only when nobody accepted this invitation.
+          (isConflict &&
+            afterPreview?.valid === false &&
+            (afterPreview.status === 'revoked' || afterPreview.status === 'expired'))
         ) {
           setAcceptError(
             localizeApiMessage((err as Error)?.message, lang) ||

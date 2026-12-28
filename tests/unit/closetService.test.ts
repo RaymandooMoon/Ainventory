@@ -1217,6 +1217,10 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
     assert.match(overlaySrc, /afterPreview\.acceptedByMe === true/);
     assert.match(overlaySrc, /const isConflict = err instanceof ApiError && err\.status === 409;/);
     assert.match(overlaySrc, /isUncertainClosetError\(err, INVITE_ACCEPT_QUEUED_CODE\) \|\| isConflict/);
+    assert.match(
+      overlaySrc,
+      /\(isConflict &&\s*afterPreview\?\.valid === false &&\s*\(afterPreview\.status === 'revoked' \|\| afterPreview\.status === 'expired'\)\)/
+    );
 
     // SharedClosetModal clears shown link when fresh overview drops it as pending
     assert.match(modalSrc, /const clearGeneratedIfNotPending = \(overview: ClosetsOverview/);
