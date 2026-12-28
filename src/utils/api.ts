@@ -40,6 +40,7 @@ import {
   extractClosetKeyFromCacheKey,
   isClosetScopedCacheKey,
 } from './closetAccessLoss.ts';
+import { DEVICE_OWNER_STORAGE_KEY } from '../services/deviceOwner.ts';
 import { resolveApiRuntimeConfig } from './apiRuntimeConfig.ts';
 import {
   isAiConsentRequiredError,
@@ -57,6 +58,14 @@ async function runStandaloneFallback(
 }
 
 const TOKEN_KEY = 'ainventory_auth_token';
+export const PENDING_LOGOUT_KEY = 'ainventory_pending_logout_v1';
+export const ONBOARDING_DRAFT_KEY_PREFIX = 'ainventory_onboarding_draft_v1:';
+export const ONBOARDING_DRAFT_WRITE_DELAY_MS = 250;
+export const ONBOARDING_SAVE_UNCONFIRMED_COPY = {
+  ko: '저장됐는지 확인하지 못했어요. 다시 눌러 주세요.',
+  en: "We couldn't confirm it was saved. Please try again.",
+} as const;
+const GOOGLE_SIGN_IN_RESULTS = new Set(['google_ok', 'google_new', 'google_linked']);
 const SAMPLE_DEMO_KEY = 'ainventory_sample_demo_mode';
 const SAMPLE_DEMO_MUTATED_KEY = 'ainventory_sample_demo_mutated';
 const API_RUNTIME_CONFIG = resolveApiRuntimeConfig(import.meta.env);
@@ -64,6 +73,51 @@ const API_BASE_URL = API_RUNTIME_CONFIG.apiBaseUrl;
 
 let inMemoryEmbedToken = '';
 let inMemoryEmbedSampleDemo = false;
+let inMemoryEmbedPendingLogout: PendingLogoutMark | null = null;
+let pendingLogoutRevision = 0;
+let pendingLogoutRetryInFlight: Promise<boolean> | null = null;
+
+export interface PendingLogoutMark {
+  memberId: string | null;
+  at: number;
+}
+
+export interface CrossTabAccountChangeInput {
+  key: string | null | undefined;
+  oldValue?: string | null;
+  newValue?: string | null;
+  shownUser: {
+    id?: string | number | null;
+    role?: string | null;
+    username?: string | null;
+    isSampleDemo?: boolean | null;
+    isSiteDemo?: boolean | null;
+  } | null | undefined;
+  deviceOwnerId?: string | null;
+  isSameStorageArea?: boolean;
+}
+
+export interface OnboardingDraftData {
+  step?: 'photo_capture' | 'identity_body' | 'closet_seed' | 'first_tryon';
+  gender?: 'male' | 'female' | null;
+  genderConfirmed?: boolean;
+  ageGroup?: string | null;
+  ageGroupTouched?: boolean;
+  ageGroupManuallySet?: boolean;
+  heightInput?: string;
+  weightInput?: string;
+  bodyFieldsSource?: string;
+  heightTouched?: boolean;
+  weightTouched?: boolean;
+  bodyFatPct?: number;
+  bodyFatTouched?: boolean;
+  personalColor?: string;
+  skinToneHex?: string;
+  seasonChosen?: boolean;
+  starterStyle?: string;
+  stylePickerConfirmed?: boolean;
+  closetChoice?: 'capsule' | 'upload' | 'empty';
+}
 
 interface SampleGarmentsPrefetchCache {
   garments: GarmentRecord[];
@@ -299,6 +353,7 @@ export class ApiError extends Error {
   data?: Record<string, unknown>;
   isBackendUnavailable?: boolean;
   isTimeout?: boolean;
+  isUnreadableAnswer?: boolean;
 
   constructor(
     message: string,
@@ -307,6 +362,7 @@ export class ApiError extends Error {
       data?: Record<string, unknown>;
       isBackendUnavailable?: boolean;
       isTimeout?: boolean;
+      isUnreadableAnswer?: boolean;
     }
   ) {
     super(message);
@@ -318,6 +374,9 @@ export class ApiError extends Error {
     }
     if (options?.isTimeout !== undefined) {
       this.isTimeout = options.isTimeout;
+    }
+    if (options?.isUnreadableAnswer !== undefined) {
+      this.isUnreadableAnswer = options.isUnreadableAnswer;
     }
   }
 }
@@ -396,6 +455,9 @@ export function setStoredToken(token: string | null | undefined): void {
     if (token) {
       inMemoryEmbedToken = token;
       inMemoryEmbedSampleDemo = false;
+      if (!token.startsWith('standalone')) {
+        clearPendingLogoutMark();
+      }
       setOfflineUserScope(`embed_${token.slice(0, 20)}`);
     } else {
       inMemoryEmbedToken = '';
@@ -411,6 +473,7 @@ export function setStoredToken(token: string | null | undefined): void {
     if (token) {
       if (!token.startsWith('standalone')) {
         clearStandaloneSessionAndProfileKeys();
+        clearPendingLogoutMark();
       }
       localStorage.setItem(TOKEN_KEY, token);
       localStorage.removeItem(SAMPLE_DEMO_KEY);
@@ -423,6 +486,393 @@ export function setStoredToken(token: string | null | undefined): void {
     }
   } catch {
     // ignore storage write error
+  }
+}
+
+export function isGoogleSignInAuthResult(authResult: string | null | undefined): boolean {
+  if (!authResult) return false;
+  return GOOGLE_SIGN_IN_RESULTS.has(String(authResult).trim());
+}
+
+export function getPendingLogoutMark(): PendingLogoutMark | null {
+  if (isLiveAppEmbedSession()) {
+    return inMemoryEmbedPendingLogout;
+  }
+  if (typeof localStorage === 'undefined') return null;
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(PENDING_LOGOUT_KEY);
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { memberId?: unknown; at?: unknown } | null;
+    const memberId =
+      parsed && (typeof parsed.memberId === 'string' || typeof parsed.memberId === 'number')
+        ? String(parsed.memberId).trim() || null
+        : null;
+    const at =
+      parsed && typeof parsed.at === 'number' && Number.isFinite(parsed.at) && parsed.at > 0
+        ? parsed.at
+        : 0;
+    return { memberId, at };
+  } catch {
+    // Treat unreadable mark as active so a stale cookie cannot silently sign the device back in.
+    return { memberId: null, at: 0 };
+  }
+}
+
+export function setPendingLogoutMark(memberId?: string | number | null): number {
+  pendingLogoutRevision += 1;
+  const normalizedId =
+    memberId !== undefined && memberId !== null && String(memberId).trim() !== ''
+      ? String(memberId).trim()
+      : null;
+  const mark: PendingLogoutMark = {
+    memberId: normalizedId,
+    at: Date.now(),
+  };
+  if (isLiveAppEmbedSession()) {
+    inMemoryEmbedPendingLogout = mark;
+    return pendingLogoutRevision;
+  }
+  if (typeof localStorage === 'undefined') return pendingLogoutRevision;
+  try {
+    localStorage.setItem(PENDING_LOGOUT_KEY, JSON.stringify(mark));
+  } catch {
+    // ignore storage write error
+  }
+  return pendingLogoutRevision;
+}
+
+export function clearPendingLogoutMark(expectedRevision?: number): void {
+  if (expectedRevision !== undefined && expectedRevision !== pendingLogoutRevision) {
+    return;
+  }
+  pendingLogoutRevision += 1;
+  if (isLiveAppEmbedSession()) {
+    inMemoryEmbedPendingLogout = null;
+    return;
+  }
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(PENDING_LOGOUT_KEY);
+  } catch {
+    // ignore storage remove error
+  }
+}
+
+export function retryPendingLogout(): Promise<boolean> {
+  if (!getPendingLogoutMark()) {
+    return Promise.resolve(true);
+  }
+  if (pendingLogoutRetryInFlight) {
+    return pendingLogoutRetryInFlight;
+  }
+  if (STATIC_STANDALONE_BUILD || isEffectivelyOffline()) {
+    return Promise.resolve(false);
+  }
+  const revAtStart = pendingLogoutRevision;
+  const job = (async (): Promise<boolean> => {
+    try {
+      await rawNetworkFetch('/auth/logout', { method: 'POST' });
+      clearPendingLogoutMark(revAtStart);
+      return true;
+    } catch (err) {
+      const status =
+        err && typeof err === 'object' && typeof (err as { status?: unknown }).status === 'number'
+          ? (err as { status: number }).status
+          : undefined;
+      if (status === 401) {
+        clearPendingLogoutMark(revAtStart);
+        return true;
+      }
+      return false;
+    }
+  })().finally(() => {
+    if (pendingLogoutRetryInFlight === job) {
+      pendingLogoutRetryInFlight = null;
+    }
+  });
+  pendingLogoutRetryInFlight = job;
+  return job;
+}
+
+export function shouldReloadForOtherTabAccountChange(
+  input: CrossTabAccountChangeInput
+): boolean {
+  if (input.isSameStorageArea === false) return false;
+  const { key, oldValue, newValue, shownUser } = input;
+  if (!shownUser || shownUser.isSampleDemo || isSiteDemoUser({ ...shownUser, isSiteDemo: Boolean(shownUser.isSiteDemo) })) {
+    return false;
+  }
+  const shownMemberId =
+    shownUser.id === null || shownUser.id === undefined ? '' : String(shownUser.id).trim();
+  if (!shownMemberId || shownMemberId === '0' || shownMemberId === 'guest') {
+    return false;
+  }
+  if (key === null) {
+    return true;
+  }
+  if (key === DEVICE_OWNER_STORAGE_KEY) {
+    const nextOwnerId = String(newValue ?? '').trim();
+    if (!nextOwnerId) {
+      return Boolean(String(oldValue ?? '').trim());
+    }
+    return nextOwnerId !== shownMemberId;
+  }
+  if (key === TOKEN_KEY) {
+    const currentOwnerId = String(input.deviceOwnerId ?? '').trim();
+    if (currentOwnerId && currentOwnerId !== shownMemberId) {
+      return true;
+    }
+    if (!newValue && Boolean(oldValue)) {
+      return true;
+    }
+    return false;
+  }
+  if (key === PENDING_LOGOUT_KEY) {
+    return Boolean(newValue);
+  }
+  return false;
+}
+
+function normalizeOnboardingMemberId(memberId: string | number | null | undefined): string {
+  if (memberId === null || memberId === undefined) return '';
+  if (typeof memberId === 'number' && !Number.isFinite(memberId)) return '';
+  const normalized = String(memberId).trim();
+  if (!normalized || normalized === '0' || normalized === 'guest') return '';
+  return normalized;
+}
+
+export function isConfirmedOnboardingSaveResponse(
+  res: unknown,
+  expectedMemberId: string | number | null | undefined
+): res is { ok: true; user: { id: string | number } & Record<string, unknown> } {
+  if (!res || typeof res !== 'object') return false;
+  const candidate = res as {
+    ok?: unknown;
+    user?: { id?: unknown } | null;
+    offlineQueued?: unknown;
+    _fromOfflineCache?: unknown;
+  };
+  if (candidate.ok !== true) return false;
+  if (candidate.offlineQueued || candidate._fromOfflineCache) return false;
+  const resUser = candidate.user;
+  if (!resUser || typeof resUser !== 'object') return false;
+  const expected = normalizeOnboardingMemberId(expectedMemberId);
+  const actual = normalizeOnboardingMemberId(resUser.id as string | number | null | undefined);
+  return Boolean(expected && actual && expected === actual);
+}
+
+const ALLOWED_ONBOARDING_DRAFT_STEPS = new Set([
+  'photo_capture',
+  'identity_body',
+  'closet_seed',
+  'first_tryon',
+]);
+const ALLOWED_ONBOARDING_BODY_SOURCES = new Set([
+  'default',
+  'saved',
+  'photo_estimate',
+  'photo_unavailable',
+  'consent_declined',
+  'consent_withdrawn',
+  'consent_unverified',
+  'analysis_failed',
+  'manual',
+]);
+const ALLOWED_ONBOARDING_CLOSET_CHOICES = new Set(['capsule', 'upload', 'empty']);
+
+function resolveSessionStorage(
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'length' | 'key'> | null
+): Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'length' | 'key'> | null {
+  if (storage) return storage;
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      return window.sessionStorage;
+    }
+  } catch {
+    return null;
+  }
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      return sessionStorage;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function getOnboardingDraftStorageKey(
+  memberId: string | number | null | undefined
+): string | null {
+  const normalized = normalizeOnboardingMemberId(memberId);
+  if (!normalized) return null;
+  return `${ONBOARDING_DRAFT_KEY_PREFIX}${encodeURIComponent(normalized)}`;
+}
+
+// Strict allowlist ensures photo data URLs or blobs are never written to sessionStorage.
+function sanitizeOnboardingDraft(raw: unknown): OnboardingDraftData | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const src = raw as Record<string, unknown>;
+  const out: OnboardingDraftData = {};
+
+  if (typeof src.step === 'string' && ALLOWED_ONBOARDING_DRAFT_STEPS.has(src.step)) {
+    out.step = src.step as OnboardingDraftData['step'];
+  }
+  if (src.gender === 'male' || src.gender === 'female' || src.gender === null) {
+    out.gender = src.gender;
+  }
+  if (typeof src.genderConfirmed === 'boolean') {
+    out.genderConfirmed = src.genderConfirmed;
+  }
+  if (src.ageGroup === null) {
+    out.ageGroup = null;
+  } else if (typeof src.ageGroup === 'string' && src.ageGroup.trim().length <= 16) {
+    out.ageGroup = src.ageGroup.trim();
+  }
+  if (typeof src.ageGroupTouched === 'boolean') {
+    out.ageGroupTouched = src.ageGroupTouched;
+  }
+  if (typeof src.ageGroupManuallySet === 'boolean') {
+    out.ageGroupManuallySet = src.ageGroupManuallySet;
+  }
+  if (typeof src.heightInput === 'string') {
+    out.heightInput = src.heightInput.replace(/[^\d]/g, '').slice(0, 3);
+  }
+  if (typeof src.weightInput === 'string') {
+    out.weightInput = src.weightInput.replace(/[^\d]/g, '').slice(0, 3);
+  }
+  if (
+    typeof src.bodyFieldsSource === 'string' &&
+    ALLOWED_ONBOARDING_BODY_SOURCES.has(src.bodyFieldsSource)
+  ) {
+    out.bodyFieldsSource = src.bodyFieldsSource;
+  }
+  if (typeof src.heightTouched === 'boolean') {
+    out.heightTouched = src.heightTouched;
+  }
+  if (typeof src.weightTouched === 'boolean') {
+    out.weightTouched = src.weightTouched;
+  }
+  if (
+    typeof src.bodyFatPct === 'number' &&
+    Number.isFinite(src.bodyFatPct) &&
+    src.bodyFatPct >= 4 &&
+    src.bodyFatPct <= 55
+  ) {
+    out.bodyFatPct = Number(src.bodyFatPct.toFixed(1));
+  }
+  if (typeof src.bodyFatTouched === 'boolean') {
+    out.bodyFatTouched = src.bodyFatTouched;
+  }
+  if (
+    typeof src.personalColor === 'string' &&
+    src.personalColor.trim().length > 0 &&
+    src.personalColor.trim().length <= 32
+  ) {
+    out.personalColor = src.personalColor.trim();
+  }
+  if (typeof src.skinToneHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(src.skinToneHex.trim())) {
+    out.skinToneHex = src.skinToneHex.trim();
+  }
+  if (typeof src.seasonChosen === 'boolean') {
+    out.seasonChosen = src.seasonChosen;
+  }
+  if (
+    typeof src.starterStyle === 'string' &&
+    src.starterStyle.trim().length > 0 &&
+    src.starterStyle.trim().length <= 32
+  ) {
+    out.starterStyle = src.starterStyle.trim();
+  }
+  if (typeof src.stylePickerConfirmed === 'boolean') {
+    out.stylePickerConfirmed = src.stylePickerConfirmed;
+  }
+  if (
+    typeof src.closetChoice === 'string' &&
+    ALLOWED_ONBOARDING_CLOSET_CHOICES.has(src.closetChoice)
+  ) {
+    out.closetChoice = src.closetChoice as OnboardingDraftData['closetChoice'];
+  }
+
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+export function readOnboardingDraft(
+  memberId: string | number | null | undefined,
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'length' | 'key'> | null
+): OnboardingDraftData | null {
+  const key = getOnboardingDraftStorageKey(memberId);
+  const store = resolveSessionStorage(storage);
+  if (!key || !store) return null;
+  try {
+    const raw = store.getItem(key);
+    if (!raw) return null;
+    return sanitizeOnboardingDraft(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+export function writeOnboardingDraft(
+  memberId: string | number | null | undefined,
+  draft: OnboardingDraftData | Record<string, unknown>,
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'length' | 'key'> | null
+): boolean {
+  const key = getOnboardingDraftStorageKey(memberId);
+  const store = resolveSessionStorage(storage);
+  if (!key || !store) return false;
+  const sanitized = sanitizeOnboardingDraft(draft);
+  try {
+    if (!sanitized) {
+      store.removeItem(key);
+      return false;
+    }
+    store.setItem(key, JSON.stringify(sanitized));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearOnboardingDraft(
+  memberId: string | number | null | undefined,
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'length' | 'key'> | null
+): void {
+  const key = getOnboardingDraftStorageKey(memberId);
+  const store = resolveSessionStorage(storage);
+  if (!key || !store) return;
+  try {
+    store.removeItem(key);
+  } catch {
+    // ignore storage error
+  }
+}
+
+export function clearOnboardingDraftsExcept(
+  keepMemberId: string | number | null | undefined,
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'length' | 'key'> | null
+): void {
+  const store = resolveSessionStorage(storage);
+  if (!store) return;
+  const keepKey = getOnboardingDraftStorageKey(keepMemberId);
+  try {
+    const toRemove: string[] = [];
+    for (let i = 0; i < store.length; i += 1) {
+      const k = store.key(i);
+      if (k && k.startsWith(ONBOARDING_DRAFT_KEY_PREFIX) && k !== keepKey) {
+        toRemove.push(k);
+      }
+    }
+    for (const k of toRemove) {
+      store.removeItem(k);
+    }
+  } catch {
+    // ignore storage error
   }
 }
 
@@ -588,6 +1038,8 @@ async function rawNetworkFetchOnce(
       );
     }
 
+    const requestMethod = String(fetchInit.method || 'GET').toUpperCase();
+    const isReadMethod = requestMethod === 'GET' || requestMethod === 'HEAD';
     const isVtonSynthesizePath = normalizeRequestPathname(normalizedPath) === '/vton/synthesize';
     let data: Record<string, unknown>;
     try {
@@ -597,6 +1049,13 @@ async function rawNetworkFetchOnce(
         throw new ApiError('서버 응답을 끝까지 받지 못했어요.', {
           status: 0,
           isBackendUnavailable: true,
+        });
+      }
+      if (res.ok && !isReadMethod && res.status !== 204) {
+        throw new ApiError('서버 응답을 읽지 못했어요.', {
+          status: 0,
+          isBackendUnavailable: false,
+          isUnreadableAnswer: true,
         });
       }
       data = {};
@@ -692,6 +1151,10 @@ if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
     explicitlyOffline = false;
     resetGetFlushBackoff();
+    if (getPendingLogoutMark()) {
+      void retryPendingLogout();
+      return;
+    }
     if (!isSampleDemoMode() && (getStoredToken() || isCookieSessionActive())) {
       flushPendingOfflineSync().catch(() => {});
     }
@@ -700,7 +1163,12 @@ if (typeof window !== 'undefined') {
 
 function isNetworkOrBackendUnavailable(err: unknown): boolean {
   if (!err || typeof err !== 'object') return true;
-  const candidate = err as { status?: number; isBackendUnavailable?: boolean };
+  const candidate = err as {
+    status?: number;
+    isBackendUnavailable?: boolean;
+    isUnreadableAnswer?: boolean;
+  };
+  if (candidate.isUnreadableAnswer) return false;
   return !candidate.status || Boolean(candidate.isBackendUnavailable);
 }
 
@@ -751,6 +1219,8 @@ const SERVER_ONLY_MEMBER_WRITE_PATHS = new Set([
 /** Calls that sign somebody in on this device. */
 const SIGN_IN_PATH =
   /^\/auth\/(?:login|site-demo|apple|google|register|register-email|verify-email-code|onboarding-demo|password-reset\/confirm)$/;
+const REAL_SIGN_IN_PATH =
+  /^\/auth\/(?:login|site-demo|apple|google|register|register-email|onboarding-demo)$/;
 const LOCAL_PURGE_RUNNING_MESSAGE =
   '삭제한 계정의 자료를 이 기기에서 지우는 중이에요. 잠시 후 다시 로그인해 주세요.';
 
@@ -829,6 +1299,19 @@ export function apiFetch<T = Record<string, unknown>>(
     if (isSignIn) await assertLocalPurgeOver();
     const data = await sendApiRequest<T>(path, options);
     await assertLocalPurgeOver();
+    if (isSignIn && REAL_SIGN_IN_PATH.test(pathname) && data && typeof data === 'object') {
+      const payload = data as {
+        token?: unknown;
+        user?: { isOfflineFallback?: unknown; isSampleDemo?: unknown } | null;
+        _fromOfflineCache?: unknown;
+      };
+      const hasRealSession =
+        Boolean(payload.token && !String(payload.token).startsWith('standalone')) ||
+        Boolean(payload.user && !payload.user.isOfflineFallback && !payload.user.isSampleDemo);
+      if (hasRealSession && !payload._fromOfflineCache) {
+        clearPendingLogoutMark();
+      }
+    }
     return data;
   })();
 }
@@ -1960,6 +2443,20 @@ async function sendApiRequest<T = Record<string, unknown>>(
     }
     return coerceApiPayload<T>(data);
   } catch (err) {
+    const isLogoutPath = normalizeRequestPathname(path) === '/auth/logout';
+    const isAccountDelete =
+      method === 'DELETE' && normalizeRequestPathname(path) === '/auth/account';
+    if (
+      err instanceof ApiError &&
+      err.isUnreadableAnswer &&
+      isAccountDelete &&
+      !getStoredToken().startsWith('standalone')
+    ) {
+      throw new ApiError(ACCOUNT_DELETE_UNCONFIRMED_MESSAGE, {
+        status: 200,
+        isUnreadableAnswer: true,
+      });
+    }
     if (isSignedInProfileWrite && !isGetAuthContextCurrent()) {
       throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
     }
@@ -1967,9 +2464,11 @@ async function sendApiRequest<T = Record<string, unknown>>(
       throw err;
     }
     if (isNetworkOrBackendUnavailable(err)) {
+      if (isLogoutPath) {
+        throw err;
+      }
       if (
-        method === 'DELETE' &&
-        normalizeRequestPathname(path) === '/auth/account' &&
+        isAccountDelete &&
         !getStoredToken().startsWith('standalone')
       ) {
         const candidateStatus =

@@ -84,7 +84,7 @@ function runAppHandleLogout(options: {
   events: string[];
 }) {
   const appSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/App.jsx'), 'utf8');
-  const start = appSrc.indexOf('const handleLogout = useCallback(');
+  const start = appSrc.indexOf('const closeMemberSheets = useCallback(');
   const end = appSrc.indexOf('const handleAccountDeleted =');
   assert.ok(start > 0 && end > start, 'Expected handleLogout inside src/App.jsx');
   const snippet = `${appSrc.slice(start, end)}handleLogout`;
@@ -92,8 +92,10 @@ function runAppHandleLogout(options: {
 
   const handleLogout = vm.runInNewContext(snippet, {
     useCallback: (fn: unknown) => fn,
+    activeUserRef: { current: options.user },
     authClaimSeqRef: { current: 0 },
     pendingPurgeResetRef: { current: false },
+    garmentsMutationSeqRef: { current: 0 },
     setCurrentDeviceMemberId: noop,
     GUEST_DEVICE_OWNER_ID: 'guest',
     clearPortalTimers: noop,
@@ -105,8 +107,20 @@ function runAppHandleLogout(options: {
     setClosetAiSheetOpen: noop,
     setFirstGuideAddModalOpen: noop,
     setOnboardingOpen: noop,
+    setSelectedItemId: noop,
+    setSampleImportOpen: noop,
+    setPermissionDeniedDetail: noop,
+    setPremiumPrompt: noop,
+    setProSubscriptionModalOpen: noop,
+    setCareArchiveModal: noop,
+    setCareArchiveMapOpen: noop,
+    setMasterySheetOpen: noop,
+    setMcpOAuthRequest: noop,
     onboardingAutoPromptedRef: { current: false },
     clearCachedClosetAiHistory: noop,
+    clearOnboardingDraft: noop,
+    setPendingLogoutMark: () => 1,
+    clearPendingLogoutMark: noop,
     user: options.user,
     isSiteDemoUser: (u: { role?: string; username?: string; isSiteDemo?: boolean } | null) =>
       Boolean(u && (u.isSiteDemo || u.role === 'site_demo' || u.username === 'site_demo')),
@@ -139,7 +153,13 @@ function runAppHandleLogout(options: {
     },
     setActiveRealClosetKey: noop,
     setWardrobeMode: noop,
+    setClosetsOverview: noop,
+    setGarments: noop,
     setWishlistGarments: noop,
+    setPreEquippedGarment: noop,
+    setExpiredSharedCloset: noop,
+    setProgression: noop,
+    setDemoOutfitsState: noop,
     setFaceHydrationTarget: noop,
     setSkinProfile: noop,
     createCleanSkinProfile: () => ({}),
@@ -148,6 +168,7 @@ function runAppHandleLogout(options: {
     setHasMemorizedFaceMeta: noop,
     setFaceMemoryChecked: noop,
     setDeviceFaceNoticeDismissedUserId: noop,
+    resetAvatarSpecMemorySnapshot: noop,
     setShowAuthScreen: (open: boolean) => {
       options.events.push(`setShowAuthScreen:${String(open)}`);
     },

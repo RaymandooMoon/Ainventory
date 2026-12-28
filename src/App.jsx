@@ -64,20 +64,28 @@ import {
 } from './services/deviceMemberData.ts';
 import {
   apiFetch,
+  clearOnboardingDraft,
+  clearOnboardingDraftsExcept,
+  clearPendingLogoutMark,
   getConfiguredApiBaseUrl,
+  getPendingLogoutMark,
   getPrefetchedSampleGarments,
   getStoredToken,
   hasUserPermission,
   isDemoVtonAccount,
   isEffectivelyOffline,
+  isGoogleSignInAuthResult,
   isLiveAppEmbedSession,
   isSiteDemoUser,
   isStaticStandaloneWithoutApi,
   loadInstantSampleGarmentsFallback,
   prefetchSampleGarments,
+  retryPendingLogout,
   setCookieSessionActive,
+  setPendingLogoutMark,
   setSampleDemoMode,
   setStoredToken,
+  shouldReloadForOtherTabAccountChange,
 } from './utils/api.ts';
 import {
   clearPushSignedOutIfNewSubscription,
@@ -432,6 +440,13 @@ export default function App() {
       setSampleDemoMode(false);
       return false;
     }
+    if (isGoogleSignInAuthResult(initialLoc.authResult)) {
+      clearPendingLogoutMark();
+    }
+    if (getPendingLogoutMark()) {
+      setSampleDemoMode(false);
+      return true;
+    }
     const token = Boolean(getStoredToken());
     if (token) return true;
     // Under /app (ainvtry.com/app) or invite link, always probe HttpOnly cookie session via /auth/me first
@@ -531,6 +546,7 @@ export default function App() {
   );
   const authClaimSeqRef = useRef(0);
   const pendingPurgeResetRef = useRef(false);
+  const reloadingForAccountChangeRef = useRef(false);
   const activeUserRef = useRef(user);
   const [deviceFaceNoticeDismissedUserId, setDeviceFaceNoticeDismissedUserId] = useState(null);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -950,10 +966,42 @@ export default function App() {
     }
 
     let cancelled = false;
-    apiFetch('/auth/me')
-      .then(async (data) => {
+    const showSignedOutForPendingLogout = () => {
+      setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
+      setStoredToken(null);
+      setCookieSessionActive(false);
+      setSampleDemoMode(false);
+      setUser(null);
+      setShowAuthScreen(true);
+      if (
+        !isEmbedMode &&
+        typeof window !== 'undefined' &&
+        !isSampleDemoRequest(window.location.search)
+      ) {
+        window.history.replaceState({}, '', buildAppLoginPath(appBasePath));
+      }
+    };
+
+    (async () => {
+      if (isGoogleSignInAuthResult(initialLoc.authResult)) {
+        clearPendingLogoutMark();
+      }
+      if (getPendingLogoutMark()) {
+        const cleared = await retryPendingLogout();
         if (cancelled) return;
-        if (data?.user) {
+        if (!cleared || getPendingLogoutMark()) {
+          showSignedOutForPendingLogout();
+          return;
+        }
+      }
+
+      const data = await apiFetch('/auth/me');
+      if (cancelled) return;
+      if (getPendingLogoutMark()) {
+        showSignedOutForPendingLogout();
+        return;
+      }
+      if (data?.user) {
           const memberId = /** @type {{ id?: string | number }} */ (data.user).id;
           const realMember = isRealMemberAccount(data.user);
           const memberRevBeforeClaim = realMember ? getMemberProfileRevision(memberId) : 0;
@@ -961,6 +1009,7 @@ export default function App() {
           let purged = false;
           if (realMember) {
             setCurrentDeviceMemberId(memberId);
+            clearOnboardingDraftsExcept(memberId);
             try {
               // 실제 회원 세션 복구 시 기기 소유자를 확인하고 미기록 상태면 기존 기기 데이터를 귀속한다.
               purged = await claimDeviceForMember(memberId, { adoptUnownedDevice: true });
@@ -1076,7 +1125,7 @@ export default function App() {
             syncAccountToAvatar(DEFAULT_LOCAL_USER);
           }
         }
-      })
+    })()
       .catch(() => {
         if (cancelled) return;
         setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
@@ -3178,11 +3227,15 @@ export default function App() {
 
   const handleLoginSuccess = useCallback(
     async (loggedInUser, sampleLink = null) => {
+      if (loggedInUser && !loggedInUser.isOfflineFallback && !loggedInUser.isSampleDemo) {
+        clearPendingLogoutMark();
+      }
       const realMember = isRealMemberAccount(loggedInUser);
       const claimSeq = ++authClaimSeqRef.current;
       let purged = false;
       if (realMember) {
         setCurrentDeviceMemberId(loggedInUser.id);
+        clearOnboardingDraftsExcept(loggedInUser.id);
         try {
           // 실제 회원 로그인 시 기기 소유자를 먼저 확인하고 다르면 로컬 미디어를 비운다.
           purged = await claimDeviceForMember(loggedInUser.id);
@@ -3408,12 +3461,7 @@ export default function App() {
     }
   }, [lang, showToast]);
 
-  const handleLogout = useCallback(async () => {
-    authClaimSeqRef.current += 1;
-    pendingPurgeResetRef.current = false;
-    setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
-    clearPortalTimers();
-    setLoginPortal(null);
+  const closeMemberSheets = useCallback(() => {
     setAccountSheetOpen(false);
     setProfileModalOpen(false);
     setMegascansLabOpen(false);
@@ -3421,8 +3469,93 @@ export default function App() {
     setClosetAiSheetOpen(false);
     setFirstGuideAddModalOpen(false);
     setOnboardingOpen(false);
+    setSelectedItemId(null);
+    setSampleImportOpen(false);
+    setPermissionDeniedDetail(null);
+    setPremiumPrompt(null);
+    setProSubscriptionModalOpen(false);
+    setCareArchiveModal({ open: false, tab: 'care' });
+    setCareArchiveMapOpen(false);
+    setMasterySheetOpen(false);
+    setMcpOAuthRequest(null);
     onboardingAutoPromptedRef.current = false;
+  }, []);
+
+  const clearDisplayedMemberState = useCallback(
+    (options = {}) => {
+      const {
+        clearSessionStorage = true,
+        clearChatCache = true,
+        targetUserId = activeUserRef.current?.id,
+        bumpGarmentsSeq = false,
+      } = options;
+      authClaimSeqRef.current += 1;
+      pendingPurgeResetRef.current = false;
+      setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
+      if (bumpGarmentsSeq) {
+        garmentsMutationSeqRef.current += 1;
+      }
+      clearPortalTimers();
+      setLoginPortal(null);
+      if (clearChatCache) {
+        clearCachedClosetAiHistory(targetUserId);
+      }
+      clearOnboardingDraft(targetUserId);
+      closeMemberSheets();
+      if (clearSessionStorage) {
+        setStoredToken(null);
+        setCookieSessionActive(false);
+        setSampleDemoMode(false);
+      }
+      setUser(null);
+      setActiveRealClosetKey('');
+      setWardrobeMode('real');
+      setClosetsOverview({
+        realClosets: [],
+        wishlistCloset: {
+          id: 0,
+          closetKey: null,
+          closetType: 'wishlist',
+          name: '사고 싶은 옷',
+          isPrivate: true,
+          itemCount: 0,
+          totalPrice: 0,
+        },
+      });
+      setGarments([]);
+      setWishlistGarments([]);
+      setPreEquippedGarment(null);
+      setExpiredSharedCloset(null);
+      setProgression(null);
+      setDemoOutfitsState({ closetOwner: '', list: [], loading: false, failed: false });
+      setFaceHydrationTarget(null);
+      setSkinProfile(createCleanSkinProfile());
+      setBodySpec(getDefaultBodySpec('male'));
+      setHasMemorizedFaceMeta(false);
+      setFaceMemoryChecked(false);
+      setDeviceFaceNoticeDismissedUserId(null);
+      resetAvatarSpecMemorySnapshot();
+      setShowAuthScreen(true);
+      if (clearSessionStorage && !isEmbedMode && typeof window !== 'undefined') {
+        window.history.replaceState({}, '', buildAppLoginPath(appBasePath));
+      }
+    },
+    [appBasePath, clearPortalTimers, closeMemberSheets, isEmbedMode]
+  );
+
+  const handleLogout = useCallback(async () => {
+    let logoutMarkRev = null;
+    if (!user?.isSampleDemo && !isStaticStandaloneWithoutApi()) {
+      logoutMarkRev = setPendingLogoutMark(user?.id);
+    }
+    authClaimSeqRef.current += 1;
+    pendingPurgeResetRef.current = false;
+    setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
+    clearPortalTimers();
+    setLoginPortal(null);
+    closeMemberSheets();
     clearCachedClosetAiHistory(user?.id);
+    clearOnboardingDraft(user?.id);
     try {
       if (user && !user.isSampleDemo && !isSiteDemoUser(user)) {
         const skipServerDelete = isStaticStandaloneWithoutApi();
@@ -3460,65 +3593,71 @@ export default function App() {
     try {
       if (!user?.isSampleDemo) {
         await apiFetch('/auth/logout', { method: 'POST' });
+        if (logoutMarkRev !== null) {
+          clearPendingLogoutMark(logoutMarkRev);
+        }
       }
-    } catch {
-      // ignore logout error
+    } catch (err) {
+      if (logoutMarkRev !== null && err?.status === 401) {
+        clearPendingLogoutMark(logoutMarkRev);
+      }
     }
-    setStoredToken(null);
-    setCookieSessionActive(false);
-    setSampleDemoMode(false);
-    setUser(null);
-    setActiveRealClosetKey('');
-    setWardrobeMode('real');
-    setWishlistGarments([]);
-    // 저장소의 기기 데이터는 유지하되 로그아웃 화면 상태에서는 이전 얼굴을 비운다.
-    setFaceHydrationTarget(null);
-    setSkinProfile(createCleanSkinProfile());
-    setBodySpec(getDefaultBodySpec('male'));
-    setHasMemorizedFaceMeta(false);
-    setFaceMemoryChecked(false);
-    setDeviceFaceNoticeDismissedUserId(null);
-    setShowAuthScreen(true);
-    if (!isEmbedMode && typeof window !== 'undefined') {
-      window.history.replaceState({}, '', buildAppLoginPath(appBasePath));
-    }
-  }, [appBasePath, clearPortalTimers, isEmbedMode, showToast, user]);
+    clearDisplayedMemberState({
+      clearSessionStorage: true,
+      clearChatCache: true,
+      targetUserId: user?.id,
+      bumpGarmentsSeq: true,
+    });
+  }, [clearDisplayedMemberState, clearPortalTimers, closeMemberSheets, showToast, user]);
 
   const handleAccountDeleted = useCallback(() => {
-    authClaimSeqRef.current += 1;
-    pendingPurgeResetRef.current = false;
-    setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
-    garmentsMutationSeqRef.current += 1;
-    clearCachedClosetAiHistory(user?.id);
-    setAccountSheetOpen(false);
-    setProfileModalOpen(false);
-    setClosetAiSheetOpen(false);
-    setMegascansLabOpen(false);
-    setSharedClosetModalOpen(false);
-    setFirstGuideAddModalOpen(false);
-    setOnboardingOpen(false);
-    onboardingAutoPromptedRef.current = false;
-    setStoredToken(null);
-    setCookieSessionActive(false);
-    setSampleDemoMode(false);
-    setUser(null);
-    setActiveRealClosetKey('');
-    setWardrobeMode('real');
-    setGarments([]);
-    setWishlistGarments([]);
-    // 계정 삭제 후 메모리에 남은 얼굴과 체형 상태를 모두 초기화한다.
-    setFaceHydrationTarget(null);
-    setSkinProfile(createCleanSkinProfile());
-    setBodySpec(getDefaultBodySpec('male'));
-    setHasMemorizedFaceMeta(false);
-    setFaceMemoryChecked(false);
-    setDeviceFaceNoticeDismissedUserId(null);
-    resetAvatarSpecMemorySnapshot();
-    setShowAuthScreen(true);
-    if (!isEmbedMode && typeof window !== 'undefined') {
-      window.history.replaceState({}, '', buildAppLoginPath(appBasePath));
-    }
-  }, [appBasePath, isEmbedMode, user?.id]);
+    clearDisplayedMemberState({
+      clearSessionStorage: true,
+      clearChatCache: true,
+      targetUserId: user?.id,
+      bumpGarmentsSeq: true,
+    });
+  }, [clearDisplayedMemberState, user?.id]);
+
+  // Reload from scratch if another tab changes the device's signed-in member; never write localStorage here.
+  useEffect(() => {
+    if (isEmbedMode || typeof window === 'undefined') return undefined;
+    const onStorage = (event) => {
+      if (reloadingForAccountChangeRef.current) return;
+      const shownUser = activeUserRef.current;
+      let deviceOwnerId = '';
+      try {
+        deviceOwnerId =
+          typeof localStorage !== 'undefined'
+            ? String(localStorage.getItem(DEVICE_OWNER_STORAGE_KEY) ?? '').trim()
+            : '';
+      } catch {
+        deviceOwnerId = '';
+      }
+      const shouldSwitch = shouldReloadForOtherTabAccountChange({
+        key: event?.key ?? null,
+        oldValue: event?.oldValue ?? null,
+        newValue: event?.newValue ?? null,
+        shownUser,
+        deviceOwnerId,
+        isSameStorageArea:
+          !event?.storageArea ||
+          typeof localStorage === 'undefined' ||
+          event.storageArea === localStorage,
+      });
+      if (!shouldSwitch) return;
+      reloadingForAccountChangeRef.current = true;
+      clearDisplayedMemberState({
+        clearSessionStorage: false,
+        clearChatCache: false,
+        targetUserId: shownUser?.id,
+        bumpGarmentsSeq: true,
+      });
+      window.location.reload();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [clearDisplayedMemberState, isEmbedMode]);
 
   const handleGarmentRegistered = useCallback(
     (created, isWishlistTarget = false, xpAwards = null) => {

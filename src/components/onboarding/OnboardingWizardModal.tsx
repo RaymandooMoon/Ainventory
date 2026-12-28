@@ -60,6 +60,16 @@ import {
   saveStoredSkinProfile,
   type PersonalColorSeasonKey,
 } from '../../services/skinToneAnalyzer.ts';
+import {
+  ApiError,
+  ONBOARDING_DRAFT_WRITE_DELAY_MS,
+  ONBOARDING_SAVE_UNCONFIRMED_COPY,
+  clearOnboardingDraft,
+  isConfirmedOnboardingSaveResponse,
+  readOnboardingDraft,
+  writeOnboardingDraft,
+  type OnboardingDraftData,
+} from '../../utils/api.ts';
 import { localizeApiMessage, tx } from '../../utils/i18n.ts';
 import { triggerHaptic, withPublicBaseUrl } from '../../utils/nativeBridge.ts';
 import {
@@ -260,13 +270,189 @@ export default function OnboardingWizardModal({
   const [closetChoice, setClosetChoice] = useState<'capsule' | 'upload' | 'empty'>('capsule');
   const [saving, setSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
+  const [deferFailed, setDeferFailed] = useState<boolean>(false);
   const [genderError, setGenderError] = useState<string>('');
+  const [draftRevision, setDraftRevision] = useState<number>(0);
   const [motionVariant, setMotionVariant] = useState<LoginThreeVariantId>('luxury');
   const [navOpacity, setNavOpacity] = useState<number>(() => getStoredNavOpacity());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const genderMaleBtnRef = useRef<HTMLButtonElement | null>(null);
   const heightInputRef = useRef<HTMLInputElement | null>(null);
   const weightInputRef = useRef<HTMLInputElement | null>(null);
+  const hydratedDraftKeyRef = useRef<string>('');
+  const dirtyDraftStepsRef = useRef<Set<OnboardingStepKey>>(new Set());
+  const draftTimerRef = useRef<number | null>(null);
+  const currentUserIdKey = String(user.id ?? '').trim();
+
+  const cancelDraftWriteTimer = () => {
+    if (draftTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
+  };
+
+  const buildCurrentDraftPayload = (
+    dirtySteps: ReadonlySet<OnboardingStepKey>
+  ): OnboardingDraftData => {
+    const payload: OnboardingDraftData = {};
+    if (dirtySteps.has('photo_capture') && seasonChosen) {
+      payload.personalColor = personalColor;
+      payload.skinToneHex = skinToneHex;
+      payload.seasonChosen = true;
+    }
+    if (dirtySteps.has('identity_body')) {
+      if (!genderLocked) {
+        payload.gender = gender;
+        payload.genderConfirmed = genderConfirmed;
+      }
+      payload.ageGroup = ageGroup;
+      payload.ageGroupTouched = ageGroupTouched;
+      payload.ageGroupManuallySet = ageGroupManuallySet;
+      payload.heightInput = bodyFields.heightInput;
+      payload.weightInput = bodyFields.weightInput;
+      payload.bodyFieldsSource = bodyFields.source;
+      payload.heightTouched = heightTouched;
+      payload.weightTouched = weightTouched;
+      payload.bodyFatPct = bodyFatPct;
+      payload.bodyFatTouched = bodyFatTouched;
+    }
+    if (dirtySteps.has('closet_seed')) {
+      payload.starterStyle = starterStyle;
+      payload.stylePickerConfirmed = stylePickerConfirmed;
+      payload.closetChoice = closetChoice;
+    }
+    return payload;
+  };
+
+  const isBodyFieldsSource = (raw: string): raw is OnboardingBodyFieldsState['source'] =>
+    raw === 'default' ||
+    raw === 'saved' ||
+    raw === 'photo_estimate' ||
+    raw === 'photo_unavailable' ||
+    raw === 'consent_declined' ||
+    raw === 'consent_withdrawn' ||
+    raw === 'consent_unverified' ||
+    raw === 'analysis_failed' ||
+    raw === 'manual';
+
+  // Restore unsaved typed values from this tab when the guide opens again for the same member.
+  useEffect(() => {
+    if (!open) {
+      hydratedDraftKeyRef.current = '';
+      cancelDraftWriteTimer();
+      return;
+    }
+    if (hydratedDraftKeyRef.current === currentUserIdKey) return;
+    hydratedDraftKeyRef.current = currentUserIdKey;
+    dirtyDraftStepsRef.current = new Set();
+    setDeferFailed(false);
+    const draft = readOnboardingDraft(user.id);
+    if (!draft) return;
+
+    if (draft.seasonChosen && draft.personalColor && draft.skinToneHex) {
+      setPersonalColor(normalizeSeasonKey(draft.personalColor));
+      setSkinToneHex(draft.skinToneHex);
+      setSeasonChosen(true);
+      dirtyDraftStepsRef.current.add('photo_capture');
+    }
+
+    let restoredIdentity = false;
+    if (!genderLocked && (draft.gender === 'male' || draft.gender === 'female')) {
+      setGender(draft.gender);
+      setGenderConfirmed(Boolean(draft.genderConfirmed));
+      restoredIdentity = true;
+    }
+    if (!initialAgeGroup && typeof draft.ageGroup === 'string' && draft.ageGroup.trim()) {
+      setAgeGroup(draft.ageGroup);
+      setAgeGroupTouched(Boolean(draft.ageGroupTouched));
+      setAgeGroupManuallySet(Boolean(draft.ageGroupManuallySet));
+      restoredIdentity = true;
+    }
+    if (typeof draft.heightInput === 'string' || typeof draft.weightInput === 'string') {
+      const nextSource =
+        typeof draft.bodyFieldsSource === 'string' && isBodyFieldsSource(draft.bodyFieldsSource)
+          ? draft.bodyFieldsSource
+          : 'manual';
+      setBodyFields((prev) => ({
+        heightInput: typeof draft.heightInput === 'string' ? draft.heightInput : prev.heightInput,
+        weightInput: typeof draft.weightInput === 'string' ? draft.weightInput : prev.weightInput,
+        source: nextSource,
+      }));
+      if (typeof draft.heightTouched === 'boolean') setHeightTouched(draft.heightTouched);
+      if (typeof draft.weightTouched === 'boolean') setWeightTouched(draft.weightTouched);
+      restoredIdentity = true;
+    }
+    if (draft.bodyFatTouched && typeof draft.bodyFatPct === 'number') {
+      setBodyFatPct(Number(draft.bodyFatPct.toFixed(1)));
+      setBodyFatTouched(true);
+      restoredIdentity = true;
+    }
+    if (restoredIdentity) {
+      dirtyDraftStepsRef.current.add('identity_body');
+    }
+
+    let restoredCloset = false;
+    if (typeof draft.starterStyle === 'string' && draft.starterStyle.trim()) {
+      setStarterStyle(normalizeStarterStyleKey(draft.starterStyle));
+      setStylePickerConfirmed(Boolean(draft.stylePickerConfirmed));
+      restoredCloset = true;
+    }
+    if (
+      draft.closetChoice === 'capsule' ||
+      draft.closetChoice === 'upload' ||
+      draft.closetChoice === 'empty'
+    ) {
+      setClosetChoice(draft.closetChoice);
+      restoredCloset = true;
+    }
+    if (restoredCloset) {
+      dirtyDraftStepsRef.current.add('closet_seed');
+    }
+  }, [open, currentUserIdKey, user.id, genderLocked, initialAgeGroup]);
+
+  // Write unsaved typed values (never photos) after a short delay while this tab is open.
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return undefined;
+    if (hydratedDraftKeyRef.current !== currentUserIdKey) return undefined;
+    if (draftRevision === 0 || dirtyDraftStepsRef.current.size === 0) return undefined;
+
+    const expectedOwnerId = getCurrentDeviceMemberId();
+    const targetMemberId = user.id;
+    const payload = buildCurrentDraftPayload(dirtyDraftStepsRef.current);
+
+    cancelDraftWriteTimer();
+    draftTimerRef.current = window.setTimeout(() => {
+      draftTimerRef.current = null;
+      if (!matchesExpectedDeviceOwner(expectedOwnerId)) return;
+      writeOnboardingDraft(targetMemberId, payload);
+    }, ONBOARDING_DRAFT_WRITE_DELAY_MS);
+
+    return () => {
+      cancelDraftWriteTimer();
+    };
+  }, [
+    open,
+    currentUserIdKey,
+    user.id,
+    draftRevision,
+    seasonChosen,
+    personalColor,
+    skinToneHex,
+    genderLocked,
+    gender,
+    genderConfirmed,
+    ageGroup,
+    ageGroupTouched,
+    ageGroupManuallySet,
+    bodyFields,
+    heightTouched,
+    weightTouched,
+    bodyFatPct,
+    bodyFatTouched,
+    starterStyle,
+    stylePickerConfirmed,
+    closetChoice,
+  ]);
 
   // Sync live transparency slider changes triggered from anywhere (Settings or Onboarding topbar)
   useEffect(() => {
@@ -335,6 +521,43 @@ export default function OnboardingWizardModal({
   const isEn = lang === 'en';
   const effectiveTheme = theme === 'light' ? 'light' : 'dark';
 
+  const markDraftStepDirty = (stepKey: OnboardingStepKey) => {
+    dirtyDraftStepsRef.current.add(stepKey);
+    setDraftRevision((rev) => rev + 1);
+  };
+
+  const clearDraftStep = (stepKey: OnboardingStepKey) => {
+    cancelDraftWriteTimer();
+    dirtyDraftStepsRef.current.delete(stepKey);
+    if (dirtyDraftStepsRef.current.size === 0) {
+      clearOnboardingDraft(user.id);
+    } else {
+      writeOnboardingDraft(user.id, buildCurrentDraftPayload(dirtyDraftStepsRef.current));
+    }
+  };
+
+  const clearAllDraftState = () => {
+    cancelDraftWriteTimer();
+    dirtyDraftStepsRef.current.clear();
+    clearOnboardingDraft(user.id);
+  };
+
+  const isUnconfirmedSaveError = (err: unknown): boolean => {
+    if (!err || typeof err !== 'object') return true;
+    if (err instanceof ApiError) {
+      return Boolean(
+        err.isUnreadableAnswer || err.isBackendUnavailable || err.isTimeout || !err.status
+      );
+    }
+    const candidate = err as { status?: unknown; isUnreadableAnswer?: unknown };
+    if (candidate.isUnreadableAnswer) return true;
+    return typeof candidate.status !== 'number' || candidate.status === 0;
+  };
+
+  const showSaveUnconfirmed = () => {
+    setErrorMsg(tx(lang, ONBOARDING_SAVE_UNCONFIRMED_COPY.ko, ONBOARDING_SAVE_UNCONFIRMED_COPY.en));
+  };
+
   const showAccountChanged = () => {
     setErrorMsg(tx(lang, ONBOARDING_ACCOUNT_CHANGED_COPY.ko, ONBOARDING_ACCOUNT_CHANGED_COPY.en));
   };
@@ -351,6 +574,7 @@ export default function OnboardingWizardModal({
     setGenderError('');
     setGender(nextGender);
     setGenderConfirmed(true);
+    markDraftStepDirty('identity_body');
     const defaults = getDefaultBodyStatsForDemographic(nextGender, displayAgeGroup);
     setBodyFields((prev) => applyDemographicDefaultBodyFields(prev, defaults));
     if (!bodyFatTouched && !hasInitialBodyFat) {
@@ -363,6 +587,7 @@ export default function OnboardingWizardModal({
     setAgeGroup(nextAgeGroup);
     setAgeGroupTouched(true);
     setAgeGroupManuallySet(true);
+    markDraftStepDirty('identity_body');
     const defaults = getDefaultBodyStatsForDemographic(displayGender, nextAgeGroup);
     setBodyFields((prev) => applyDemographicDefaultBodyFields(prev, defaults));
     if (!bodyFatTouched && !hasInitialBodyFat) {
@@ -374,6 +599,7 @@ export default function OnboardingWizardModal({
     triggerHaptic('selection');
     setErrorMsg('');
     setHeightTouched(true);
+    markDraftStepDirty('identity_body');
     setBodyFields((prev) => nudgeHeightInput(prev, delta, currentDemographicDefaults.heightCm));
   };
 
@@ -381,23 +607,27 @@ export default function OnboardingWizardModal({
     triggerHaptic('selection');
     setErrorMsg('');
     setWeightTouched(true);
+    markDraftStepDirty('identity_body');
     setBodyFields((prev) => nudgeWeightInput(prev, delta, currentDemographicDefaults.weightKg));
   };
 
   const handleHeightTextChange = (rawValue: string) => {
     setErrorMsg('');
     setHeightTouched(sanitizeNumericTextInput(rawValue).length > 0);
+    markDraftStepDirty('identity_body');
     setBodyFields((prev) => editHeightInput(prev, rawValue));
   };
 
   const handleWeightTextChange = (rawValue: string) => {
     setErrorMsg('');
     setWeightTouched(sanitizeNumericTextInput(rawValue).length > 0);
+    markDraftStepDirty('identity_body');
     setBodyFields((prev) => editWeightInput(prev, rawValue));
   };
 
   const handleChangeBodyFat = (nextValue: number) => {
     setBodyFatTouched(true);
+    markDraftStepDirty('identity_body');
     setBodyFatPct(Number(Math.max(5, Math.min(48, nextValue)).toFixed(1)));
   };
 
@@ -406,6 +636,7 @@ export default function OnboardingWizardModal({
     setErrorMsg('');
     setWeightTouched(true);
     setBodyFatTouched(true);
+    markDraftStepDirty('identity_body');
     setBodyFields((prev) => ({
       ...prev,
       weightInput: String(target.weightKg),
@@ -644,6 +875,7 @@ export default function OnboardingWizardModal({
     setPersonalColor(card.key);
     setSkinToneHex(card.hex);
     setSeasonChosen(true);
+    markDraftStepDirty('photo_capture');
   };
 
   const handleDefer = async () => {
@@ -651,6 +883,8 @@ export default function OnboardingWizardModal({
     const expectedOwnerId = getCurrentDeviceMemberId();
     if (!checkMemberUnchanged(expectedOwnerId)) return;
     triggerHaptic('selection');
+    setErrorMsg('');
+    setDeferFailed(false);
     setSaving(true);
     try {
       const res = await saveOnboardingProgress({
@@ -658,22 +892,36 @@ export default function OnboardingWizardModal({
         currentStep: step,
       });
       if (!checkMemberUnchanged(expectedOwnerId)) return;
-      if (res?.user) {
-        onUserUpdated(res.user);
+      if (!isConfirmedOnboardingSaveResponse(res, user.id)) {
+        showSaveUnconfirmed();
+        setDeferFailed(true);
+        return;
       }
-      onDeferred(res?.user);
+      clearAllDraftState();
+      onUserUpdated(res.user as unknown as UserProfile);
+      onDeferred(res.user as unknown as UserProfile);
     } catch {
       if (!checkMemberUnchanged(expectedOwnerId)) return;
-      onDeferred();
+      showSaveUnconfirmed();
+      setDeferFailed(true);
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleCloseWithoutSaving = () => {
+    if (saving) return;
+    clearAllDraftState();
+    setDeferFailed(false);
+    setErrorMsg('');
+    onDeferred();
   };
 
   const handleBack = () => {
     if (saving || stepIndex <= 0) return;
     triggerHaptic('selection');
     setErrorMsg('');
+    setDeferFailed(false);
     setGenderError('');
     setStep(ONBOARDING_STEP_KEYS[stepIndex - 1] as OnboardingStepKey);
   };
@@ -683,6 +931,7 @@ export default function OnboardingWizardModal({
     const expectedOwnerId = getCurrentDeviceMemberId();
     if (!checkMemberUnchanged(expectedOwnerId)) return;
     setErrorMsg('');
+    setDeferFailed(false);
     setGenderError('');
     setSaving(true);
     try {
@@ -694,6 +943,10 @@ export default function OnboardingWizardModal({
           stepsPatch: { photo_capture: photoAnalyzed ? 'photo' : 'manual' },
         });
         if (!checkMemberUnchanged(expectedOwnerId)) return;
+        if (!isConfirmedOnboardingSaveResponse(res, user.id)) {
+          showSaveUnconfirmed();
+          return;
+        }
         if (seasonChosen) {
           const mst = findClosestMstFromHex(skinToneHex);
           const swatch = getMstSwatch(mst.level, mst.undertone);
@@ -730,7 +983,8 @@ export default function OnboardingWizardModal({
             },
           });
         }
-        if (res?.user) onUserUpdated(res.user);
+        clearDraftStep('photo_capture');
+        onUserUpdated(res.user as unknown as UserProfile);
         triggerHaptic('selection');
         setStep('identity_body');
         return;
@@ -792,6 +1046,10 @@ export default function OnboardingWizardModal({
           stepsPatch: { photo_capture: photoAnalyzed ? 'photo' : 'manual', identity_body: true },
         });
         if (!checkMemberUnchanged(expectedOwnerId)) return;
+        if (!isConfirmedOnboardingSaveResponse(res, user.id)) {
+          showSaveUnconfirmed();
+          return;
+        }
         const savedConfirmedSkin = saveStoredSkinProfile(
           {
             gender: confirmedGender,
@@ -862,7 +1120,8 @@ export default function OnboardingWizardModal({
               : {}),
           },
         });
-        if (res?.user) onUserUpdated(res.user);
+        clearDraftStep('identity_body');
+        onUserUpdated(res.user as unknown as UserProfile);
         triggerHaptic('selection');
         setStep('closet_seed');
         return;
@@ -881,7 +1140,12 @@ export default function OnboardingWizardModal({
             style: starterStyle,
           });
           if (!checkMemberUnchanged(expectedOwnerId)) return;
-          if (res?.user) onUserUpdated(res.user);
+          if (!isConfirmedOnboardingSaveResponse(res, user.id)) {
+            showSaveUnconfirmed();
+            return;
+          }
+          clearDraftStep('closet_seed');
+          onUserUpdated(res.user as unknown as UserProfile);
           onClosetSeeded?.();
         } else {
           const res = await saveOnboardingProgress({
@@ -890,7 +1154,12 @@ export default function OnboardingWizardModal({
             stepsPatch: { closet_seed: closetChoice },
           });
           if (!checkMemberUnchanged(expectedOwnerId)) return;
-          if (res?.user) onUserUpdated(res.user);
+          if (!isConfirmedOnboardingSaveResponse(res, user.id)) {
+            showSaveUnconfirmed();
+            return;
+          }
+          clearDraftStep('closet_seed');
+          onUserUpdated(res.user as unknown as UserProfile);
         }
         triggerHaptic('selection');
         setStep('first_tryon');
@@ -906,22 +1175,31 @@ export default function OnboardingWizardModal({
         first_tryon: true,
       });
       if (!checkMemberUnchanged(expectedOwnerId)) return;
-      if (res?.user) onUserUpdated(res.user);
+      if (!isConfirmedOnboardingSaveResponse(res, user.id)) {
+        showSaveUnconfirmed();
+        return;
+      }
+      clearAllDraftState();
+      onUserUpdated(res.user as unknown as UserProfile);
       trackProductEvent('onboarding_complete', {
         closetChoice,
         photoMode: photoAnalyzed ? 'photo' : 'manual',
       });
       triggerHaptic('medium');
       onCompleted({
-        user: res?.user,
+        user: res.user as unknown as UserProfile,
         nextAction: closetChoice === 'upload' ? 'open_add_garment' : 'open_outfits',
       });
     } catch (err) {
       if (!checkMemberUnchanged(expectedOwnerId)) return;
+      if (isUnconfirmedSaveError(err)) {
+        showSaveUnconfirmed();
+        return;
+      }
       const raw = err instanceof Error ? err.message : '';
       setErrorMsg(
         localizeApiMessage(raw, lang) ||
-          tx(lang, '설정을 저장하지 못했습니다. 다시 시도해 주세요.', 'Could not save setup progress.')
+          tx(lang, ONBOARDING_SAVE_UNCONFIRMED_COPY.ko, ONBOARDING_SAVE_UNCONFIRMED_COPY.en)
       );
     } finally {
       setSaving(false);
@@ -933,6 +1211,7 @@ export default function OnboardingWizardModal({
     setStarterStyle(pickedStyle);
     setStylePickerConfirmed(true);
     setClosetChoice('capsule');
+    markDraftStepDirty('closet_seed');
 
     if (mode !== 'continue') {
       setStylePickerMode('closed');
@@ -946,6 +1225,7 @@ export default function OnboardingWizardModal({
       return;
     }
     setErrorMsg('');
+    setDeferFailed(false);
     setSaving(true);
     try {
       const res = await importOnboardingStarterCapsule({
@@ -956,7 +1236,13 @@ export default function OnboardingWizardModal({
         setStylePickerMode('closed');
         return;
       }
-      if (res?.user) onUserUpdated(res.user);
+      if (!isConfirmedOnboardingSaveResponse(res, user.id)) {
+        showSaveUnconfirmed();
+        setStylePickerMode('closed');
+        return;
+      }
+      clearDraftStep('closet_seed');
+      onUserUpdated(res.user as unknown as UserProfile);
       onClosetSeeded?.();
       setStylePickerMode('closed');
       triggerHaptic('selection');
@@ -966,14 +1252,15 @@ export default function OnboardingWizardModal({
         setStylePickerMode('closed');
         return;
       }
+      if (isUnconfirmedSaveError(err)) {
+        showSaveUnconfirmed();
+        setStylePickerMode('closed');
+        return;
+      }
       const raw = err instanceof Error ? err.message : '';
       setErrorMsg(
         localizeApiMessage(raw, lang) ||
-          tx(
-            lang,
-            '기본 옷을 담지 못했습니다. 다시 시도해 주세요.',
-            'Could not add starter pieces. Please try again.'
-          )
+          tx(lang, ONBOARDING_SAVE_UNCONFIRMED_COPY.ko, ONBOARDING_SAVE_UNCONFIRMED_COPY.en)
       );
       setStylePickerMode('closed');
     } finally {
@@ -1596,6 +1883,7 @@ export default function OnboardingWizardModal({
               onClick={() => {
                 triggerHaptic('selection');
                 setClosetChoice('capsule');
+                markDraftStepDirty('closet_seed');
                 setStylePickerMode('select');
               }}
             >
@@ -1672,6 +1960,7 @@ export default function OnboardingWizardModal({
                 onClick={() => {
                   triggerHaptic('selection');
                   setClosetChoice('upload');
+                  markDraftStepDirty('closet_seed');
                 }}
               >
                 <Camera size={20} strokeWidth={1.6} className="ob-list-row-icon" aria-hidden="true" />
@@ -1695,6 +1984,7 @@ export default function OnboardingWizardModal({
                 onClick={() => {
                   triggerHaptic('selection');
                   setClosetChoice('empty');
+                  markDraftStepDirty('closet_seed');
                 }}
               >
                 <Plus size={20} strokeWidth={1.6} className="ob-list-row-icon" aria-hidden="true" />
@@ -1889,8 +2179,21 @@ export default function OnboardingWizardModal({
         )}
 
         {errorMsg && (
-          <div className="ob-error-note" role="alert">
-            {errorMsg}
+          <div className="ob-error-note" role="alert" data-onboarding-error="true">
+            <span>{errorMsg}</span>
+            {deferFailed && (
+              <button
+                id="onboarding-close-without-saving-btn"
+                type="button"
+                className="ob-defer-btn"
+                data-onboarding-close-without-saving="true"
+                onClick={handleCloseWithoutSaving}
+                disabled={saving}
+                style={{ marginLeft: 8, textDecoration: 'underline' }}
+              >
+                {tx(lang, '저장하지 않고 닫기', 'Close without saving')}
+              </button>
+            )}
           </div>
         )}
       </div>
