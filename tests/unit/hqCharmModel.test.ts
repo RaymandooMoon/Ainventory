@@ -301,6 +301,8 @@ describe('past work beyond the first page', () => {
     assert.deepEqual([numbers(jumped), jumped.hasOlder], [down(50, 41), true]);
     assert.equal(appendCharmPastWork(jumped, entry(11).startedAt, rows(10, 1)), jumped);
     assert.deepEqual(refreshCharmPastWork(first, []), { entries: [], hasOlder: false });
+    // Nine left on the server: the others were deleted after 90 days.
+    assert.deepEqual(numbers(refreshCharmPastWork(first, rows(20, 12))), down(20, 12));
   });
 });
 

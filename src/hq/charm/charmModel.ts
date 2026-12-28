@@ -227,10 +227,12 @@ export interface CharmPastWork {
 /**
  * Puts a freshly read first page in front of what was loaded before, each entry once.
  * With no entry in common there may be a gap between the two, so the older ones go.
+ * A page that is not full is all there is: what is missing from it has been deleted.
  */
 export function refreshCharmPastWork(loaded: CharmPastWork | undefined, page: CharmWorkLogEntry[]): CharmPastWork {
   const ids = new Set(page.map((entry) => entry.id));
-  if (!loaded?.entries.some((entry) => ids.has(entry.id))) return { entries: page, hasOlder: page.length === CHARM_WORK_PAGE };
+  const full = page.length === CHARM_WORK_PAGE;
+  if (!full || !loaded?.entries.some((entry) => ids.has(entry.id))) return { entries: page, hasOlder: full };
   return { ...loaded, entries: [...page, ...loaded.entries.filter((entry) => !ids.has(entry.id))] };
 }
 

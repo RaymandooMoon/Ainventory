@@ -80,7 +80,7 @@ function useCharmData(fixedNow: Date | undefined) {
 /** One AI's past work: the newest page of every refresh plus the older pages asked for here. */
 function usePastWork(data: CharmData, agentId: string) {
   const [read, setRead] = useState<{ from: CharmData | null; byAgent: Record<string, CharmPastWork> }>({ from: null, byAgent: {} });
-  const [older, setOlder] = useState<{ agentId: string; state: 'loading' | 'failed' } | null>(null);
+  const [older, setOlder] = useState<Record<string, 'loading' | 'failed' | null>>({});
   let byAgent = read.byAgent;
   if (read.from !== data) {
     const failed = new Set(data.workLogFailedAgentIds);
@@ -95,17 +95,18 @@ function usePastWork(data: CharmData, agentId: string) {
   const past = byAgent[agentId];
   const before = past.hasOlder ? past.entries.at(-1)?.startedAt : undefined;
   const showOlder = async () => {
-    if (!before || older?.state === 'loading') return;
-    setOlder({ agentId, state: 'loading' });
+    if (!before || older[agentId] === 'loading') return;
+    const mark = (state: 'loading' | 'failed' | null) => setOlder((prev) => ({ ...prev, [agentId]: state }));
+    mark('loading');
     try {
       const page = await loadOlderCharmWork(data.workspaceId, agentId, before);
       setRead((prev) => ({ ...prev, byAgent: { ...prev.byAgent, [agentId]: appendCharmPastWork(prev.byAgent[agentId] ?? past, before, page) } }));
-      setOlder(null);
+      mark(null);
     } catch {
-      setOlder({ agentId, state: 'failed' });
+      mark('failed');
     }
   };
-  return { entries: past.entries, onOlder: before ? showOlder : undefined, older: older?.agentId === agentId ? older.state : null };
+  return { entries: past.entries, onOlder: before ? showOlder : undefined, older: older[agentId] ?? null };
 }
 
 function CharmStage({ data, lang, now, onChanged }: { data: CharmData; lang: HqLang; now: Date; onChanged: () => Promise<void> }) {

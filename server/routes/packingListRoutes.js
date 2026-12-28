@@ -453,7 +453,9 @@ export function registerPackingListRoutes(router, deps) {
     for (const swap of swaps.slice(0, MAX_PACKING_ITEMS)) {
       const target = visibleRaw[visibleKeys.indexOf(sanitizeSafeToken(swap?.fromKey, '', 64))];
       const garmentId = parsePositiveGarmentId(swap?.item?.garment_id);
-      if (!target || replacements.has(target) || !readableGarmentMap.has(garmentId)) continue;
+      // A plain item without a stored key is only known by its place, which can differ per member.
+      if (!target || (!target.key && !target.garment_id)) continue;
+      if (replacements.has(target) || !readableGarmentMap.has(garmentId)) continue;
       const key = `g-${garmentId}`;
       if (usedKeys.has(key) || usedGarments.has(garmentId)) continue;
       usedKeys.add(key);

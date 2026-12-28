@@ -76,6 +76,12 @@ function swappedPackingItem(item: PackingItem, next: GarmentRecord): PackingItem
   };
 }
 
+/** A swap was made when the old item is off the list and the new one is on it. */
+function countMadeSwaps(items: PackingItem[], swaps: PackingSwap[]): number {
+  const keys = new Set(items.map(packingItemKey));
+  return swaps.filter(({ fromKey, item }) => !keys.has(fromKey) && items.some((it) => it.garment_id === item.garment_id)).length;
+}
+
 const swapLeftText = (lang: string) =>
   tx(
     lang,
@@ -408,10 +414,9 @@ export default function TravelPackingSheet({
       const current = activeList.items[itemIndex];
       const item = swappedPackingItem(current, replacement);
       const nextItems = activeList.items.map((it, idx) => (idx === itemIndex ? item : it));
-      const saved = await persistUpdatedItems(activeList.id, nextItems, {
-        swaps: [{ fromKey: packingItemKey(current, itemIndex), item }],
-      });
-      if (saved && !saved.some((it) => it.garment_id === item.garment_id)) {
+      const swaps = [{ fromKey: packingItemKey(current, itemIndex), item }];
+      const saved = await persistUpdatedItems(activeList.id, nextItems, { swaps });
+      if (saved && countMadeSwaps(saved, swaps) === 0) {
         showToast?.(swapLeftText(lang));
       } else if (saved) {
         const replacementEn = lang === 'en' ? englishGarmentName(replacement) : '';
@@ -448,8 +453,7 @@ export default function TravelPackingSheet({
     if (swaps.length > 0) {
       triggerHaptic('medium');
       const saved = await persistUpdatedItems(activeList.id, nextItems, { swaps });
-      const savedIds = new Set(saved?.map((it) => it.garment_id));
-      const swappedCount = swaps.filter(({ item }) => savedIds.has(item.garment_id)).length;
+      const swappedCount = saved ? countMadeSwaps(saved, swaps) : 0;
       if (saved && swappedCount === 0) {
         showToast?.(swapLeftText(lang));
       } else if (saved) {

@@ -617,6 +617,10 @@ describe('API: packing list full-list PATCH preserves hidden stored items', () =
     assert.deepEqual(await patch(editor, swap(rain, sandals)), all, 'the sandals are on the list already');
     assert.deepEqual(await patch(editor, swap(rain, foreign)), all, "a stranger's clothes are not taken in");
     assert.deepEqual(await patch(editor, { swaps: [null, {}, { fromKey: `g-${rain.id}` }] }), all);
+
+    await db.prepare('UPDATE packing_lists SET items_json = ? WHERE id = ?').run(JSON.stringify([{ name: 'Hat' }]), lastInsertRowid);
+    assert.deepEqual((await patch(editor, { swaps: [{ fromKey: 'item-0', item: { garment_id: scarf.id } }] })).map(([name]) => name), ['Hat'],
+      'an item known only by its place is not swapped');
   });
 
   it('serializes concurrent toggleKey PATCHes with FOR UPDATE row locks in forced order so neither toggle is lost', async () => {
