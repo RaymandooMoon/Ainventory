@@ -54,7 +54,7 @@ test('[UPM-OPS-06] in production anonymous reads are refused; the chairman sessi
     const link = await fetch(`${office.base}/tenants/invtry-hq/read-link`, { headers: { 'x-test-chairman': '1' } });
     assert.equal(link.status, 200);
     assert.equal(link.headers.get('cache-control'), 'no-store');
-    assert.deepEqual(await link.json(), { ok: true, locked: true, url: `https://ainvtry.com/dev?token=${derived}` });
+    assert.deepEqual(await link.json(), { ok: true, locked: true, url: `https://ainvtry.com/dev#token=${derived}` });
 
     const talk = await fetch(`${office.base}/tenants/invtry-hq/ain-talk/messages`, { headers: { 'x-office-read-token': derived } });
     const talkJson = (await talk.json()) as { chairmanAuthenticated: boolean; messages: Array<{ roomId: string; isPrivate?: boolean }> };
@@ -71,7 +71,9 @@ test('[UPM-OPS-06] a view-only link opens the office it was made for and no othe
     fetch(`${office.base}/tenants/${tenant}/state`, { headers: { 'x-office-read-token': token } }).then((r) => r.status);
   const linkToken = async (tenant: string) => {
     const link = await fetch(`${office.base}/tenants/${tenant}/read-link`, { headers: { 'x-test-chairman': '1' } });
-    return new URL(((await link.json()) as { url: string }).url).searchParams.get('token') || '';
+    const url = new URL(((await link.json()) as { url: string }).url);
+    assert.equal(url.search, `?tenant=${tenant}`, 'the token is not in the part that a server logs');
+    return new URLSearchParams(url.hash.slice(1)).get('token') || '';
   };
   try {
     const [first, second] = [await linkToken('first-co'), await linkToken('second-co')];

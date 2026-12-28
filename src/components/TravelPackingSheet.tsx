@@ -53,6 +53,42 @@ interface PackingItem {
   qty?: number;
 }
 
+interface PackingSwap {
+  fromKey: string;
+  item: PackingItem;
+}
+
+/** The key that the server gives an item without one of its own. */
+function packingItemKey(item: PackingItem, index: number): string {
+  return item.key || (item.garment_id ? `g-${item.garment_id}` : `item-${index}`);
+}
+
+function swappedPackingItem(item: PackingItem, next: GarmentRecord): PackingItem {
+  return {
+    ...item,
+    key: `g-${next.id}`,
+    garment_id: Number(next.id),
+    name: next.name,
+    category: next.category || item.category,
+    image_url: next.image_url || null,
+    packed: false,
+    checked: false,
+  };
+}
+
+/** A swap was made when the old item is off the list and the new one is on it. */
+function countMadeSwaps(items: PackingItem[], swaps: PackingSwap[]): number {
+  const keys = new Set(items.map(packingItemKey));
+  return swaps.filter(({ fromKey, item }) => !keys.has(fromKey) && items.some((it) => it.garment_id === item.garment_id)).length;
+}
+
+const swapLeftText = (lang: string) =>
+  tx(
+    lang,
+    '다른 구성원이 이미 바꿨거나 목록에 있는 옷이라 그대로 두었어요.',
+    'Left as it was: someone already changed it, or it is on the list.'
+  );
+
 function isPackingItemChecked(item: PackingItem): boolean {
   return Boolean(item.packed !== undefined ? item.packed : item.checked);
 }
@@ -273,26 +309,22 @@ export default function TravelPackingSheet({
     async (
       listId: number,
       nextItems: PackingItem[],
-      tick?: { toggleKey: string; checked: boolean }
-    ): Promise<boolean> => {
+      change: { toggleKey: string; checked: boolean } | { swaps: PackingSwap[] }
+    ): Promise<PackingItem[] | null> => {
       setLists((prev) =>
         prev.map((l) => (l.id === listId ? { ...l, items: nextItems } : l))
       );
       try {
-        // A structural edit makes no claim about the current ticks on the server.
-        const change = tick ?? {
-          items: nextItems.map(({ packed: _packed, checked: _checked, ...item }) => item),
-        };
-        const result = await writePackingList<{ items?: PackingItem[]; offlineQueued?: boolean }>(
+        // Only what changed goes out, so another member's changes to the list stay.
+        const result = await writePackingList<{ items?: PackingItem[] }>(
           listId,
           { method: 'PATCH', body: JSON.stringify({ ...change, lang: resolvedLang }) }
         );
-        if (!result) return false;
+        if (!result) return null;
         const items = result.items;
-        if (Array.isArray(items) && !result.offlineQueued) {
-          setLists((prev) => prev.map((l) => (l.id === listId ? { ...l, items } : l)));
-        }
-        return true;
+        if (!Array.isArray(items)) return nextItems;
+        setLists((prev) => prev.map((l) => (l.id === listId ? { ...l, items } : l)));
+        return items;
       } catch (err) {
         showToast?.(
           tx(
@@ -302,7 +334,7 @@ export default function TravelPackingSheet({
           )
         );
         if (!(err instanceof PackingWriteSupersededError)) void loadLists({ id: listId, items: nextItems });
-        return false;
+        return null;
       }
     },
     [lang, loadLists, resolvedLang, showToast]
@@ -370,8 +402,7 @@ export default function TravelPackingSheet({
       const nextItems = activeList.items.map((it, idx) =>
         idx === itemIndex ? { ...it, packed: checked, checked } : it
       );
-      const toggleKey = item.key || (item.garment_id ? `g-${item.garment_id}` : `item-${itemIndex}`);
-      await persistUpdatedItems(activeList.id, nextItems, { toggleKey, checked });
+      await persistUpdatedItems(activeList.id, nextItems, { toggleKey: packingItemKey(item, itemIndex), checked });
     },
     [activeList, persistUpdatedItems]
   );
@@ -380,21 +411,14 @@ export default function TravelPackingSheet({
     async (itemIndex: number, replacement: GarmentRecord) => {
       if (!activeList || itemIndex < 0 || itemIndex >= activeList.items.length) return;
       triggerHaptic('medium');
-      const nextItems = activeList.items.map((it, idx) => {
-        if (idx !== itemIndex) return it;
-        return {
-          ...it,
-          key: `g-${replacement.id}`,
-          garment_id: Number(replacement.id),
-          name: replacement.name,
-          category: replacement.category || it.category,
-          image_url: replacement.image_url || null,
-          packed: false,
-          checked: false,
-        };
-      });
-      const saved = await persistUpdatedItems(activeList.id, nextItems);
-      if (saved) {
+      const current = activeList.items[itemIndex];
+      const item = swappedPackingItem(current, replacement);
+      const nextItems = activeList.items.map((it, idx) => (idx === itemIndex ? item : it));
+      const swaps = [{ fromKey: packingItemKey(current, itemIndex), item }];
+      const saved = await persistUpdatedItems(activeList.id, nextItems, { swaps });
+      if (saved && countMadeSwaps(saved, swaps) === 0) {
+        showToast?.(swapLeftText(lang));
+      } else if (saved) {
         const replacementEn = lang === 'en' ? englishGarmentName(replacement) : '';
         showToast?.(
           tx(
@@ -415,29 +439,24 @@ export default function TravelPackingSheet({
         .map((it) => Number(it.garment_id))
         .filter((id) => Number.isSafeInteger(id) && id > 0)
     );
-    let swappedCount = 0;
-    const nextItems = activeList.items.map((it) => {
+    const swaps: PackingSwap[] = [];
+    const nextItems = activeList.items.map((it, index) => {
       const gid = Number(it.garment_id || 0);
       if (gid <= 0 || !unwashedIdSet.has(gid)) return it;
       const alt = findCleanPackingReplacement(gid, it.category, garments, packedIds, unwashedIdSet);
       if (!alt) return it;
       packedIds.add(Number(alt.id));
-      swappedCount += 1;
-      return {
-        ...it,
-        key: `g-${alt.id}`,
-        garment_id: Number(alt.id),
-        name: alt.name,
-        category: alt.category || it.category,
-        image_url: alt.image_url || null,
-        packed: false,
-        checked: false,
-      };
+      const item = swappedPackingItem(it, alt);
+      swaps.push({ fromKey: packingItemKey(it, index), item });
+      return item;
     });
-    if (swappedCount > 0) {
+    if (swaps.length > 0) {
       triggerHaptic('medium');
-      const saved = await persistUpdatedItems(activeList.id, nextItems);
-      if (saved) {
+      const saved = await persistUpdatedItems(activeList.id, nextItems, { swaps });
+      const swappedCount = saved ? countMadeSwaps(saved, swaps) : 0;
+      if (saved && swappedCount === 0) {
+        showToast?.(swapLeftText(lang));
+      } else if (saved) {
         showToast?.(
           tx(
             lang,

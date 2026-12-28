@@ -1946,8 +1946,8 @@ export function createOfficePlatformRouter(options = {}) {
       res.json({ ok: true, locked: false, url: `${origin}${page}` });
       return;
     }
-    const joiner = page.includes('?') ? '&' : '?';
-    res.json({ ok: true, locked: true, url: `${origin}${page}${joiner}token=${encodeURIComponent(readTokenFor(tenantId))}` });
+    // Browsers never send the part after # to a server, so the token stays out of access logs.
+    res.json({ ok: true, locked: true, url: `${origin}${page}#token=${encodeURIComponent(readTokenFor(tenantId))}` });
   });
 
   // The read token never goes in this URL: EventSource cannot send headers, so the page trades the token

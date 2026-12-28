@@ -5,7 +5,9 @@ import { readFileSync } from 'node:fs';
 
 import {
   CHARM_LONG_PRESS_MS,
+  appendCharmPastWork,
   buildCharmActivity,
+  refreshCharmPastWork,
   buildCharmWorkLog,
   charmActivityTime,
   charmWorkLines,
@@ -20,7 +22,7 @@ import {
   outfitTone,
   wrapCharmIndex,
 } from '../../src/hq/charm/charmModel.ts';
-import { charmDecisionError, loadCharmData } from '../../src/hq/charm/charmApi.ts';
+import { charmDecisionError, loadCharmData, loadOlderCharmWork } from '../../src/hq/charm/charmApi.ts';
 import { CHARM_COPY, charmActivityLabel, charmBubble, charmStateLabel, charmWatchStateLabel, fillCharmCopy } from '../../src/hq/charm/charmCopy.ts';
 import { buildCharmPackSummary } from '../../src/hq/charm/charmPack.ts';
 import type { CharmApproval, CharmAuditEntry, CharmUsageRow, CharmWorkLogEntry } from '../../src/hq/charm/charmModel.ts';
@@ -251,6 +253,56 @@ describe('loadCharmData and buildCharmWorkLog', () => {
     assert.equal(shown[0].id, 'w_11');
     assert.equal(shown[9].id, 'w_02');
     assert.equal(shown.some((r) => r.agentId === 'a2'), false);
+  });
+});
+
+describe('past work beyond the first page', () => {
+  const entry = (n: number): CharmWorkLogEntry => ({
+    id: `w_${n}`,
+    agentId: 'a1',
+    note: `Work ${n}`,
+    startedAt: new Date(NOW.getTime() + n * 60_000).toISOString(),
+    endedAt: null,
+    endStatus: null,
+    result: null,
+  });
+  const rows = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_, i) => entry(from - i));
+  const numbers = (past: { entries: CharmWorkLogEntry[] }) => past.entries.map((e) => Number(e.id.slice(2)));
+  const down = (from: number, to: number) => rows(from, to).map((e) => Number(e.id.slice(2)));
+
+  it('reads the next page of one AI only, and a refusal is not an empty page', async () => {
+    const asked: string[] = [];
+    const page = await loadOlderCharmWork('ws 1', 'a1', '2026-12-26T01:00:00.000Z', async (input) => {
+      asked.push(String(input));
+      return Response.json({ entries: rows(2, 1) });
+    });
+    assert.deepEqual(asked, ['/api/hq/v1/workspaces/ws%201/work-log?agentId=a1&limit=10&before=2026-12-26T01%3A00%3A00.000Z']);
+    assert.equal(page.length, 2);
+    await assert.rejects(loadOlderCharmWork('ws1', 'a1', 'x', async () => Response.json({}, { status: 500 })));
+  });
+
+  it('keeps loaded pages over a refresh, shows nothing twice and stops at the end', () => {
+    let past = refreshCharmPastWork(undefined, rows(25, 16));
+    assert.equal(past.hasOlder, true);
+    past = appendCharmPastWork(past, entry(16).startedAt, rows(15, 6));
+    assert.equal(past.hasOlder, true);
+    past = appendCharmPastWork(past, entry(6).startedAt, rows(5, 1));
+    assert.deepEqual([numbers(past), past.hasOlder], [down(25, 1), false]);
+
+    const ended = { ...entry(26), result: 'Done' };
+    past = refreshCharmPastWork(past, [ended, ...rows(25, 17)]);
+    assert.deepEqual([numbers(past), past.hasOlder], [down(26, 1), false]);
+    assert.equal(past.entries[0].result, 'Done');
+  });
+
+  it('starts over rather than hide a gap, also for a page that arrives late', () => {
+    const first = refreshCharmPastWork(undefined, rows(20, 11));
+    const jumped = refreshCharmPastWork(first, rows(50, 41));
+    assert.deepEqual([numbers(jumped), jumped.hasOlder], [down(50, 41), true]);
+    assert.equal(appendCharmPastWork(jumped, entry(11).startedAt, rows(10, 1)), jumped);
+    assert.deepEqual(refreshCharmPastWork(first, []), { entries: [], hasOlder: false });
+    // Nine left on the server: the others were deleted after 90 days.
+    assert.deepEqual(numbers(refreshCharmPastWork(first, rows(20, 12))), down(20, 12));
   });
 });
 

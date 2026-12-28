@@ -1,5 +1,6 @@
 /** Fetch wrappers for the Charm view. Cookies carry the session; writes send the CSRF header. */
 import { HQ_CLIENT_BRAND } from '../hqBrand.ts';
+import { CHARM_WORK_PAGE } from './charmModel.ts';
 import type { CharmApproval, CharmAuditEntry, CharmLifetimeProgress, CharmReportedStatus, CharmUsageRow, CharmWorkLogEntry } from './charmModel.ts';
 
 export interface CharmAgent {
@@ -50,6 +51,19 @@ async function readWorkLog(res: Response): Promise<CharmWorkLogEntry[]> {
   return Array.isArray(json.entries) ? json.entries : [];
 }
 
+const workLogUrl = (workspaceId: string, agentId: string) =>
+  `/workspaces/${encodeURIComponent(workspaceId)}/work-log?agentId=${encodeURIComponent(agentId)}&limit=${CHARM_WORK_PAGE}`;
+
+/** The next page of one AI's past work, older than `before`. */
+export async function loadOlderCharmWork(
+  workspaceId: string,
+  agentId: string,
+  before: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<CharmWorkLogEntry[]> {
+  return readWorkLog(await get(fetchImpl, `${workLogUrl(workspaceId, agentId)}&before=${encodeURIComponent(before)}`));
+}
+
 async function loadWorkspaceData(fetchImpl: typeof fetch, workspaceId: string): Promise<CharmData> {
   const base = `/workspaces/${encodeURIComponent(workspaceId)}`;
   const [agents, approvals, usage, audit] = await Promise.all([
@@ -61,7 +75,7 @@ async function loadWorkspaceData(fetchImpl: typeof fetch, workspaceId: string): 
   const agentIds = [...new Set(agents.agents.map((agent) => agent.id))];
   const workLogResults = await Promise.allSettled(
     agentIds.map((agentId) =>
-      get(fetchImpl, `${base}/work-log?agentId=${encodeURIComponent(agentId)}&limit=10`).then(readWorkLog)
+      get(fetchImpl, workLogUrl(workspaceId, agentId)).then(readWorkLog)
     )
   );
   const workLog: CharmWorkLogEntry[] = [];

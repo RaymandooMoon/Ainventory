@@ -7,11 +7,11 @@ import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import { resolveHqLang } from '../hqCopy.ts';
 import type { HqLang } from '../hqCopy.ts';
 import { HQ_CLIENT_BRAND } from '../hqBrand.ts';
-import { charmDecisionError, decideCharmApproval, loadCharmData } from './charmApi.ts';
+import { charmDecisionError, decideCharmApproval, loadCharmData, loadOlderCharmWork } from './charmApi.ts';
 import type { CharmData, CharmDecisionError, CharmLoadState } from './charmApi.ts';
 import { CHARM_COPY, charmBubble, charmStateLabel, charmWatchStateLabel, fillCharmCopy } from './charmCopy.ts';
-import { buildCharmActivity, buildCharmWorkLog, computeCharmProgress, countPendingApprovals, deriveCharmMood, wrapCharmIndex } from './charmModel.ts';
-import type { CharmReaction, CharmSurfaceMode } from './charmModel.ts';
+import { appendCharmPastWork, buildCharmActivity, buildCharmWorkLog, refreshCharmPastWork, computeCharmProgress, countPendingApprovals, deriveCharmMood, wrapCharmIndex } from './charmModel.ts';
+import type { CharmPastWork, CharmReaction, CharmSurfaceMode } from './charmModel.ts';
 import { buildCharmPackSummary } from './charmPack.ts';
 import { CharmFigure } from './CharmFigure.tsx';
 import {
@@ -77,6 +77,38 @@ function useCharmData(fixedNow: Date | undefined) {
   return { loaded, reload, reloadFailed };
 }
 
+/** One AI's past work: the newest page of every refresh plus the older pages asked for here. */
+function usePastWork(data: CharmData, agentId: string) {
+  const [read, setRead] = useState<{ from: CharmData | null; byAgent: Record<string, CharmPastWork> }>({ from: null, byAgent: {} });
+  const [older, setOlder] = useState<Record<string, 'loading' | 'failed' | null>>({});
+  let byAgent = read.byAgent;
+  if (read.from !== data) {
+    const failed = new Set(data.workLogFailedAgentIds);
+    byAgent = Object.fromEntries(
+      data.agents.map(({ id }) => [
+        id,
+        failed.has(id) && byAgent[id] ? byAgent[id] : refreshCharmPastWork(byAgent[id], buildCharmWorkLog(data.workLog ?? [], id)),
+      ])
+    );
+    setRead({ from: data, byAgent });
+  }
+  const past = byAgent[agentId];
+  const before = past.hasOlder ? past.entries.at(-1)?.startedAt : undefined;
+  const showOlder = async () => {
+    if (!before || older[agentId] === 'loading') return;
+    const mark = (state: 'loading' | 'failed' | null) => setOlder((prev) => ({ ...prev, [agentId]: state }));
+    mark('loading');
+    try {
+      const page = await loadOlderCharmWork(data.workspaceId, agentId, before);
+      setRead((prev) => ({ ...prev, byAgent: { ...prev.byAgent, [agentId]: appendCharmPastWork(prev.byAgent[agentId] ?? past, before, page) } }));
+      mark(null);
+    } catch {
+      mark('failed');
+    }
+  };
+  return { entries: past.entries, onOlder: before ? showOlder : undefined, older: older[agentId] ?? null };
+}
+
 function CharmStage({ data, lang, now, onChanged }: { data: CharmData; lang: HqLang; now: Date; onChanged: () => Promise<void> }) {
   const t = CHARM_COPY[lang];
   const [index, setIndex] = useState(0);
@@ -122,7 +154,7 @@ function CharmStage({ data, lang, now, onChanged }: { data: CharmData; lang: HqL
   }, [approvalId]);
   const progress = useMemo(() => computeCharmProgress({ agentId: agent.id, audit: data.audit, usage: data.usage, now, lifetime: agent.progress }), [agent.id, agent.progress, data, now]);
   const activity = useMemo(() => buildCharmActivity(data.audit, agent.id), [agent.id, data.audit]);
-  const workLog = useMemo(() => buildCharmWorkLog(data.workLog ?? [], agent.id, 10), [agent.id, data.workLog]);
+  const pastWork = usePastWork(data, agent.id);
   const workLogError = Boolean(data.workLogFailedAgentIds?.includes(agent.id));
   const packSummary = useMemo(
     () => buildCharmPackSummary({ appearance: agent.appearance, pose: mood.pose, ownerId: `${data.workspaceId}:${agent.id}` }),
@@ -232,7 +264,9 @@ function CharmStage({ data, lang, now, onChanged }: { data: CharmData; lang: HqL
       <CharmActivity
         entries={activity}
         auditForbidden={Boolean(data.auditForbidden)}
-        workLog={workLog}
+        workLog={pastWork.entries}
+        onOlderWork={pastWork.onOlder}
+        olderWork={pastWork.older}
         workLogError={workLogError}
         onRetry={refreshApprovals}
         lang={lang}
