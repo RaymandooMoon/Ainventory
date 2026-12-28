@@ -1122,7 +1122,7 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
         'Content-Type': 'application/json',
         Authorization: `Bearer ${user.token}`,
       },
-      body: JSON.stringify({ height_cm: 181, regenerate_wardrobe: true }),
+      body: JSON.stringify({ height_cm: 181, regenerate_wardrobe: true, expectedMemberId: user.id }),
     });
     assert.equal(blockedRegen.status, 409);
     const blockedJson = (await blockedRegen.json()) as { code?: string; error?: string };
@@ -1144,7 +1144,7 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
         'Content-Type': 'application/json',
         Authorization: `Bearer ${user.token}`,
       },
-      body: JSON.stringify({ height_cm: 181, regenerate_wardrobe: true }),
+      body: JSON.stringify({ height_cm: 181, regenerate_wardrobe: true, expectedMemberId: user.id }),
     });
     assert.equal(okRegen.status, 200);
     for (const removed of [frontFile, backFile, origFile, receiptFile]) {
@@ -1441,7 +1441,7 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
           'Content-Type': 'application/json',
           Authorization: `Bearer ${user.token}`,
         },
-        body: JSON.stringify({ height_cm: 182, regenerate_wardrobe: true }),
+        body: JSON.stringify({ height_cm: 182, regenerate_wardrobe: true, expectedMemberId: user.id }),
       });
     } finally {
       db.prepare = origPrepare;

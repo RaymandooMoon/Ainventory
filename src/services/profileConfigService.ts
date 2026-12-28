@@ -378,6 +378,7 @@ async function executeSaveServerHandednessConfig(
     body: JSON.stringify({
       profileKey,
       handedness,
+      expectedMemberId: authContext.memberId === GUEST_DEVICE_OWNER_ID ? undefined : Number(authContext.memberId),
     }),
   });
   if (!isOfflineAuthContextSameMember(authContext)) {
