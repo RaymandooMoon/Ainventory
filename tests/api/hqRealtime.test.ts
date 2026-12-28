@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { verifyHqRealtimeEvent, verifyHqRealtimeTicket } from '../../src/shared/hqRealtimeTicket.js';
 import { createHqRealtimePublisher } from '../../server/hq/hqRealtime.js';
+import { closeRememberedRooms } from '../../server/hq/hqRoomClosures.js';
 import { HQ_TEST_ENV, deleteOwnAccount, hqClient, mcpClient, startHqServer, toolCall } from './hqTestHarness.ts';
 
 const KEY = 's'.repeat(40);
@@ -165,6 +166,51 @@ test('[UPM-HQ-03] deleting an account closes the rooms of its own offices and on
   }
 });
 
+test('[UPM-HQ-03] a room that could not be closed is tried again until the worker answers', async () => {
+  let up = false;
+  const closes: string[] = [];
+  const fetchImpl = async (url: unknown, init: { body: string }) => {
+    if (JSON.parse(init.body).closeRoom) closes.push(String(url));
+    return new Response('{}', { status: up ? 200 : 503 });
+  };
+  const hq = await startHqServer(RT_ENV, { fetchImpl: fetchImpl as never });
+  try {
+    const call = hqClient(hq.base);
+    const wsId = (await call('POST', '/auth/mock', { subject: 'leaver' })).json.workspace.id;
+    assert.equal((await deleteOwnAccount(call)).status, 200, 'the deletion does not wait for the worker');
+    await new Promise((r) => setTimeout(r, 20));
+    const left = async () => (await hq.db.prepare('SELECT * FROM hq_room_closures').all()).map((row: { workspace_id: string }) => row.workspace_id);
+    const publish = createHqRealtimePublisher({ env: RT_ENV, fetchImpl: fetchImpl as never, logger: { warn() {} } });
+    assert.deepEqual(await left(), [wsId]);
+    await assert.rejects(closeRememberedRooms(hq.db, publish), { code: 'HQ_ROOM_CLOSE_FAILED' });
+    assert.deepEqual(await left(), [wsId]);
+    const off = createHqRealtimePublisher({ env: HQ_TEST_ENV });
+    assert.deepEqual(await closeRememberedRooms(hq.db, off), { closedRooms: 0 });
+    assert.deepEqual(await left(), [wsId], 'switching realtime off loses no room');
+    up = true;
+    assert.deepEqual(await closeRememberedRooms(hq.db, publish), { closedRooms: 1 });
+    assert.deepEqual(await left(), []);
+    assert.deepEqual(closes, Array(3).fill(`https://rt.example/internal/workspaces/${wsId}/revoke`));
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-03] a room closed at once, or an office deleted while realtime is off, leaves nothing to try again', async () => {
+  for (const env of [RT_ENV, HQ_TEST_ENV]) {
+    const hq = await startHqServer(env, { fetchImpl: recordingFetch().fetchImpl });
+    try {
+      const call = hqClient(hq.base);
+      await call('POST', '/auth/mock', { subject: 'leaver' });
+      assert.equal((await deleteOwnAccount(call)).status, 200);
+      await new Promise((r) => setTimeout(r, 20));
+      assert.deepEqual(await hq.db.prepare('SELECT * FROM hq_room_closures').all(), []);
+    } finally {
+      await hq.close();
+    }
+  }
+});
+
 test('[UPM-HQ-03] plain http realtime origins are refused on a production runtime', async () => {
   const { resolveHqRealtimeConfig } = await import('../../server/hq/hqRealtime.js');
   assert.equal(resolveHqRealtimeConfig({ ...RT_ENV, HQ_REALTIME_ORIGIN: 'http://rt.example', NODE_ENV: 'production' }), null);
@@ -240,6 +286,6 @@ test('[UPM-HQ-03] a worker that cannot close a room still closes the sockets of 
     return new Response('{}', { status: body.closeRoom ? 400 : 200 });
   };
   const publish = createHqRealtimePublisher({ env: RT_ENV, fetchImpl: fetchImpl as never, logger: { warn() {} } });
-  assert.equal(await publish.closeRoom('ws1', 'usr_1'), true);
+  assert.equal(await publish.closeRoom('ws1', 'usr_1'), false, 'the room itself is still open, so it is tried again');
   assert.deepEqual(bodies, [{ closeRoom: true }, { userId: 'usr_1' }]);
 });
