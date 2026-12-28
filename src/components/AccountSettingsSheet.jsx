@@ -2180,22 +2180,22 @@ function AccountSettingsContent({
                   )
                 : tx(
                     lang,
-                    `로그아웃하면 이 휴대폰의 피팅 사진 ${logoutLookConfirmCount}장이 지워져요.`,
-                    `Signing out will delete ${logoutLookConfirmCount} ${logoutLookConfirmCount === 1 ? 'fitting photo' : 'fitting photos'} on this phone.`
+                    `이 기기의 피팅 사진 ${logoutLookConfirmCount}장을 지우고 로그아웃할까요?`,
+                    `Delete ${logoutLookConfirmCount} ${logoutLookConfirmCount === 1 ? 'fitting photo' : 'fitting photos'} on this device and sign out?`
                   )}
             </div>
             <p className="hig-caption">
               {tx(
                 lang,
-                '같은 계정으로 다시 로그인하면 보여요. 암호로 잠기는 것은 아니에요.',
+                '남기면 같은 계정으로 다시 로그인했을 때 보여요. 암호로 잠기지는 않아요.',
                 "If you keep them, they appear when you sign back in to the same account. They aren't locked with a password."
               )}
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <button
                 type="button"
-                className="hig-danger-outline-btn"
-                style={{ width: '100%', minHeight: 44 }}
+                className="btn btn-primary btn-full"
+                style={{ minHeight: 44 }}
                 data-logout-look-album-btn="delete"
                 onClick={() => {
                   setLogoutLookConfirmUnconfirmed(false);
@@ -2208,7 +2208,7 @@ function AccountSettingsContent({
               </button>
               <button
                 type="button"
-                className="btn btn-primary btn-full"
+                className="btn btn-secondary btn-full"
                 style={{ minHeight: 44 }}
                 data-logout-look-album-btn="keep"
                 onClick={() => {

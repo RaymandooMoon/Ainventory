@@ -222,7 +222,7 @@ export function getLookAlbumCopy(lang: string = 'ko'): LookAlbumViewCopy {
       'None of these pieces are still in your closet.'
     ),
     garmentsAria: tx(lang, '입은 옷', 'Garments worn'),
-    storageAria: tx(lang, '사진 보관 공간', 'Photo storage on this phone'),
+    storageAria: tx(lang, '사진 보관 공간', 'Photo storage on this device'),
     settingsAria: tx(lang, '사진 남기기 설정', 'Photo saving settings'),
     dayPictureLabel: tx(lang, '이 날의 피팅 사진 보기', 'View fitting photo from this day'),
   };
@@ -239,8 +239,8 @@ export function formatQuietRowText(count: number, lang: string = 'ko'): string {
   }
   return tx(
     lang,
-    `사진 ${safeCount}장 · 이 휴대폰에만 있어요`,
-    `${safeCount} ${safeCount === 1 ? 'photo' : 'photos'} · Only on this phone`
+    `사진 ${safeCount}장 · 이 기기에만 있어요`,
+    `${safeCount} ${safeCount === 1 ? 'photo' : 'photos'} · Only on this device`
   );
 }
 
@@ -253,8 +253,8 @@ export function formatAlbumStorageText(
   const size = formatLookBytes(bytes, lang);
   return tx(
     lang,
-    `이 휴대폰에 ${safeCount}장 · ${size}`,
-    `${safeCount} ${safeCount === 1 ? 'photo' : 'photos'} on this phone · ${size}`
+    `이 기기에 ${safeCount}장 · ${size}`,
+    `${safeCount} ${safeCount === 1 ? 'photo' : 'photos'} on this device · ${size}`
   );
 }
 

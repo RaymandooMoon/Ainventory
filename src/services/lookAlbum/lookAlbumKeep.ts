@@ -155,8 +155,8 @@ export function getLookAlbumKeepCopy(params: LookAlbumKeepCopyParams = {}): Look
         )
       : tx(
           lang,
-          '완성된 피팅 사진을 이 휴대폰에 보관할까요?',
-          'Keep finished fitting photos on this phone?'
+          '완성된 피팅 사진을 이 기기에 보관할까요?',
+          'Keep finished fitting photos on this device?'
         ),
     text: isComputer
       ? tx(
@@ -166,8 +166,8 @@ export function getLookAlbumKeepCopy(params: LookAlbumKeepCopyParams = {}): Look
         )
       : tx(
           lang,
-          '남기기를 누르면 이 사진부터 완성될 때마다 자동으로 보관해요. 이 휴대폰 안에만 있고 서버로 보내지 않아요. 설정에서 언제든 끌 수 있어요. 브라우저 데이터를 지우거나 휴대폰 공간이 부족하면 없어질 수 있어요.',
-          'If you choose Keep, this photo and every finished fitting after it are kept automatically. They stay on this phone only and are not sent to our server. You can turn this off in Settings at any time. They can be lost if browser data is cleared or the phone runs low on space.'
+          '남기기를 누르면 이 사진부터 완성될 때마다 자동으로 보관해요. 이 기기 안에만 있고 서버로 보내지 않아요. 설정에서 언제든 끌 수 있어요. 브라우저 데이터를 지우거나 휴대폰 공간이 부족하면 없어질 수 있어요.',
+          'If you choose Keep, this photo and every finished fitting after it are kept automatically. They stay on this device only and are not sent to our server. You can turn this off in Settings at any time. They can be lost if browser data is cleared or the phone runs low on space.'
         ),
     keepBtn: tx(lang, '남기기', 'Keep'),
     skipBtn: tx(lang, '이번엔 안 남기기', 'Not this time'),
@@ -181,8 +181,8 @@ export function getLookAlbumKeepCopy(params: LookAlbumKeepCopyParams = {}): Look
       : '',
     storageFull: tx(
       lang,
-      '이 휴대폰에 자리가 없어 사진을 남기지 못했어요. 사진첩에서 지울 사진을 골라 주세요.',
-      'Not enough space on this phone to keep the picture. Please pick photos to delete in your album.'
+      '이 기기에 자리가 없어 사진을 남기지 못했어요. 사진첩에서 지울 사진을 골라 주세요.',
+      'Not enough space on this device to keep the picture. Please pick photos to delete in your album.'
     ),
   };
 }

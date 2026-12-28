@@ -413,10 +413,10 @@ describe('lookAlbumKeep decision logic and copy', () => {
 
   it('returns exact Korean and English copy for phone, computer, Safari notice, and storage full', () => {
     const koPhone = getLookAlbumKeepCopy({ lang: 'ko', isComputer: false, showSafariNotice: false });
-    assert.equal(koPhone.title, '완성된 피팅 사진을 이 휴대폰에 보관할까요?');
+    assert.equal(koPhone.title, '완성된 피팅 사진을 이 기기에 보관할까요?');
     assert.equal(
       koPhone.text,
-      '남기기를 누르면 이 사진부터 완성될 때마다 자동으로 보관해요. 이 휴대폰 안에만 있고 서버로 보내지 않아요. 설정에서 언제든 끌 수 있어요. 브라우저 데이터를 지우거나 휴대폰 공간이 부족하면 없어질 수 있어요.'
+      '남기기를 누르면 이 사진부터 완성될 때마다 자동으로 보관해요. 이 기기 안에만 있고 서버로 보내지 않아요. 설정에서 언제든 끌 수 있어요. 브라우저 데이터를 지우거나 휴대폰 공간이 부족하면 없어질 수 있어요.'
     );
     assert.equal(koPhone.keepBtn, '남기기');
     assert.equal(koPhone.skipBtn, '이번엔 안 남기기');
@@ -424,7 +424,7 @@ describe('lookAlbumKeep decision logic and copy', () => {
     assert.equal(koPhone.safariNotice, '');
     assert.equal(
       koPhone.storageFull,
-      '이 휴대폰에 자리가 없어 사진을 남기지 못했어요. 사진첩에서 지울 사진을 골라 주세요.'
+      '이 기기에 자리가 없어 사진을 남기지 못했어요. 사진첩에서 지울 사진을 골라 주세요.'
     );
 
     const koComputer = getLookAlbumKeepCopy({
@@ -449,10 +449,10 @@ describe('lookAlbumKeep decision logic and copy', () => {
     );
 
     const enPhone = getLookAlbumKeepCopy({ lang: 'en', isComputer: false, showSafariNotice: true });
-    assert.equal(enPhone.title, 'Keep finished fitting photos on this phone?');
+    assert.equal(enPhone.title, 'Keep finished fitting photos on this device?');
     assert.equal(
       enPhone.text,
-      'If you choose Keep, this photo and every finished fitting after it are kept automatically. They stay on this phone only and are not sent to our server. You can turn this off in Settings at any time. They can be lost if browser data is cleared or the phone runs low on space.'
+      'If you choose Keep, this photo and every finished fitting after it are kept automatically. They stay on this device only and are not sent to our server. You can turn this off in Settings at any time. They can be lost if browser data is cleared or the phone runs low on space.'
     );
     assert.equal(enPhone.keepBtn, 'Keep');
     assert.equal(enPhone.skipBtn, 'Not this time');

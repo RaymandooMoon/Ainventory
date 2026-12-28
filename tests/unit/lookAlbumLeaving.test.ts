@@ -452,10 +452,10 @@ describe('look album leaving account (YA4)', () => {
     const appUiSrc = readFileSync(path.join(rootDir, 'src/components/common/AppUI.jsx'), 'utf8');
     const appSrc = readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
 
-    assert.match(sheetSrc, /로그아웃하면 이 휴대폰의 피팅 사진 \$\{logoutLookConfirmCount\}장이 지워져요\./);
+    assert.match(sheetSrc, /이 기기의 피팅 사진 \$\{logoutLookConfirmCount\}장을 지우고 로그아웃할까요\?/);
     assert.match(sheetSrc, /지우고 로그아웃/);
     assert.match(sheetSrc, /남기고 로그아웃/);
-    assert.match(sheetSrc, /같은 계정으로 다시 로그인하면 보여요\. 암호로 잠기는 것은 아니에요\./);
+    assert.match(sheetSrc, /남기면 같은 계정으로 다시 로그인했을 때 보여요\. 암호로 잠기지는 않아요\./);
     assert.match(sheetSrc, /다른 기기에 남긴 사진은 그 기기에서 직접 지워 주세요\./);
     assert.match(sheetSrc, /clearMemberLooksOnAccountDeletion/);
     assert.match(sheetSrc, /resolveManualSignOutDecision/);

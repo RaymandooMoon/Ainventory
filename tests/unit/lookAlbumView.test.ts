@@ -372,9 +372,9 @@ describe('lookAlbumView pure helpers', () => {
     assert.equal(formatLookBytes(512), '512B');
     assert.equal(formatLookBytes(20480), '20KB');
     assert.equal(formatLookBytes(43 * 1024 * 1024), '43MB');
-    assert.equal(formatAlbumStorageText(214, 43 * 1024 * 1024, 'ko'), '이 휴대폰에 214장 · 43MB');
+    assert.equal(formatAlbumStorageText(214, 43 * 1024 * 1024, 'ko'), '이 기기에 214장 · 43MB');
     assert.equal(formatAlbumCountPill(18, 'ko'), '18장');
-    assert.equal(formatQuietRowText(12, 'ko'), '사진 12장 · 이 휴대폰에만 있어요');
+    assert.equal(formatQuietRowText(12, 'ko'), '사진 12장 · 이 기기에만 있어요');
     assert.equal(
       formatQuietRowText(0, 'ko'),
       '피팅 사진을 남기면 남아 있는 동안 지난날의 코디를 다시 보여 드려요.'
