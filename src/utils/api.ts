@@ -516,7 +516,7 @@ export function getPendingLogoutMark(): PendingLogoutMark | null {
   if (isLiveAppEmbedSession()) {
     return inMemoryEmbedPendingLogout;
   }
-  if (typeof localStorage === 'undefined') return null;
+  if (typeof localStorage === 'undefined') return unstoredPendingLogout;
   let raw: string | null = null;
   try {
     raw = localStorage.getItem(PENDING_LOGOUT_KEY);
@@ -733,7 +733,6 @@ export function retryPendingLogout(): Promise<boolean> {
       // A waiting mark of the same member without a ref: the session that /auth/me names is ended
       // only when it is older than the mark. A sign-in through another page can finish before
       // that page removes the mark, and that new session must stay.
-      const tabBearerToken = getStoredToken();
       try {
         const me = await rawNetworkFetch('/auth/me', { method: 'GET' });
         // A sign-in may have finished while this waited (it goes on without the lock after
@@ -761,36 +760,12 @@ export function retryPendingLogout(): Promise<boolean> {
             ? me.sessionRef.trim()
             : null;
         if (!meRef) {
-          if (
-            !tabBearerToken ||
-            tabBearerToken.startsWith('standalone') ||
-            getStoredToken() !== tabBearerToken
-          ) {
-            return false;
-          }
-          try {
-            await rawNetworkFetch('/auth/logout', {
-              method: 'POST',
-              headers: { Authorization: `Bearer ${tabBearerToken}` },
-            });
-            clearPendingLogoutMark(activeMark, revAtStart);
-            return true;
-          } catch (logoutErr) {
-            const status =
-              logoutErr &&
-              typeof logoutErr === 'object' &&
-              typeof (logoutErr as { status?: unknown }).status === 'number'
-                ? (logoutErr as { status: number }).status
-                : undefined;
-            if (status === 401) {
-              clearPendingLogoutMark(activeMark, revAtStart);
-              return true;
-            }
-            return false;
-          }
+          return false;
         }
         const ageSec = typeof me?.sessionAgeSec === 'number' ? me.sessionAgeSec : NaN;
-        if (!(activeMark.at > 0) || !(ageSec * 1000 >= Date.now() - activeMark.at)) {
+        const sinceMarkMs = Date.now() - activeMark.at;
+        // A device clock that was set back makes the time since the sign-out negative: prove nothing then.
+        if (!(activeMark.at > 0) || sinceMarkMs < 0 || !(ageSec * 1000 >= sinceMarkMs)) {
           return false;
         }
         targetRef = meRef;

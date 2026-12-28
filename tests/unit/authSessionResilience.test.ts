@@ -1383,6 +1383,22 @@ describe('AU4-A: direct sign-out ref, no-ref retry via /auth/me, and stale-ref r
       assert.equal(newer.mark?.memberId, '42');
     }
 
+    // A clock set back after the sign-out proves nothing about the session's age.
+    const clockBack = await runProbe(
+      () => {
+        setPendingLogoutMark(42);
+        const stored = JSON.parse(local.getItem(PENDING_LOGOUT_KEY) || '{}');
+        local.setItem(PENDING_LOGOUT_KEY, JSON.stringify({ ...stored, at: Date.now() + 3_600_000 }));
+      },
+      async () =>
+        new Response(
+          JSON.stringify({ user: { id: 42 }, sessionRef: 'ref_42_new', sessionAgeSec: 3 }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+    );
+    assert.equal(clockBack.cleared, false);
+    assert.equal(clockBack.logoutCalls, 0);
+
     // A sign-in that removed the mark while the question was on its way is not undone.
     const signedInMeanwhile = await runProbe(
       () => setPendingLogoutMark(42),

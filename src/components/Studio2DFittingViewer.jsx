@@ -130,6 +130,7 @@ import {
   resolveEffectiveWeatherFromRaw,
 } from '../services/weatherPromptBuilder.ts';
 import { getStoredLang, localizeGarmentName, tx } from '../utils/i18n.ts';
+import { renderFittingExportPng } from '../utils/imageExport.ts';
 import { isDemoVtonAccount } from '../utils/api.ts';
 import { guardUserPermission, notifyPermissionDenied } from '../utils/accessControl.ts';
 import { consumePostLoginReveal } from '../utils/logoTransition.ts';
@@ -4113,17 +4114,12 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
       e.stopPropagation();
       if (!originalModalImageUrl || isShowingSampleModel || typeof document === 'undefined') return;
       try {
-        const resp = await fetch(originalModalImageUrl);
-        const blob = await resp.blob();
-        const ext = blob.type.includes('webp')
-          ? 'webp'
-          : blob.type.includes('jpeg') || blob.type.includes('jpg')
-            ? 'jpg'
-            : 'png';
+        const blob = await renderFittingExportPng(originalModalImageUrl);
+        if (!blob) return;
         const objectUrl = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = objectUrl;
-        link.download = `invtry-nanobanana-original-${Date.now()}.${ext}`;
+        link.download = `invtry-nanobanana-original-${Date.now()}.png`;
         document.body.appendChild(link);
         link.click();
         link.remove();

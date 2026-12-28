@@ -285,7 +285,41 @@ test('[UPM-HQ-02] saving and replacing each provider key requires a fresh boolea
   }
 });
 
-test('[UPM-HQ-02] before the new policy starts, no key asks for an age and no time is stored', async () => {
+test('[UPM-HQ-02] admin keys switch at midnight KST on 27 January, independently of sign-up', async (t) => {
+  const cutoff = Date.parse('2027-01-26T15:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: cutoff - 1 });
+  const hq = await startHqServer({ ...HQ_TEST_ENV, HQ_CREDENTIAL_ENC_KEY: randomBytes(32).toString('hex') });
+  try {
+    const call = hqClient(hq.base);
+    const { workspace, user } = (await call('POST', '/auth/mock', { subject: 'owner' })).json;
+    const path = `/workspaces/${workspace.id}/connectors`;
+    const input = { provider: 'openai', adminKey: testKey('openai') };
+    const answer = { age16Confirmed: true };
+    const initial = await call('POST', path, { ...input, ...answer });
+    assert.equal(initial.status, 201);
+    assert.equal(initial.json.connector.ageConfirmed, false);
+    const replacement = await call('POST', path, { ...input, adminKey: testKey('openai') });
+    assert.equal(replacement.status, 201);
+    const { id } = replacement.json.connector;
+    const read = () => hq.db.prepare('SELECT age_confirmed_at, age_confirmed_by FROM hq_connector_credentials WHERE id = ?').get(id);
+    assert.deepEqual({ ...await read() }, { age_confirmed_at: null, age_confirmed_by: null });
+    const confirm = `${path}/${id}/confirm-age`;
+    assert.equal((await call('POST', confirm, answer)).status, 404);
+
+    t.mock.timers.tick(1);
+    for (const provider of ['openai', 'anthropic']) {
+      const refused = await call('POST', path, { provider, adminKey: testKey(provider) });
+      assert.equal(refused.json.error, 'HQ_CONNECTOR_AGE_REQUIRED');
+    }
+    assert.equal((await call('POST', confirm, answer)).status, 200);
+    assert.deepEqual({ ...await read() }, { age_confirmed_at: new Date(cutoff).toISOString(), age_confirmed_by: user.id });
+    assert.equal((await call('POST', path, { ...input, ...answer })).status, 201);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-02] before the admin key age requirement starts, no key asks for an age and no time is stored', async () => {
   const hq = await startHqServer(connectorEnv('2999-01-01T00:00:00Z'));
   try {
     const { call, wsId } = await setupAgent(hq.base);

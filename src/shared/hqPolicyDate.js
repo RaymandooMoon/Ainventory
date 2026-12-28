@@ -5,6 +5,9 @@
  */
 export const HQ_POLICY_FROM = '2027-01-04T00:00:00+09:00';
 
+/** Age checks for new, replacement and existing admin keys start after the general policy update. */
+export const HQ_ADMIN_KEY_AGE_FROM = '2027-01-27T00:00:00+09:00';
+
 /**
  * @param {number} [nowMs]
  * @param {string} [from]

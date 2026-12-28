@@ -1615,7 +1615,7 @@ describe('AU5 sign-out without session ref and cross-tab pending logout marks', 
     });
   });
 
-  it('sends a bare POST without sessionRef only when this tab sends a Bearer token', async () => {
+  it('never sends a sign-out that names no session, with or without a Bearer token', async () => {
     await withLogoutTestEnv(async ({ setFetch }) => {
       const calls: Array<{ url: string; auth: string; body: string }> = [];
       setFetch(async (input, init) => {
@@ -1648,18 +1648,16 @@ describe('AU5 sign-out without session ref and cross-tab pending logout marks', 
       assert.equal(calls.length, 1);
       assert.equal(calls.some((c) => c.url.endsWith('/auth/logout')), false);
 
-      // Bearer token in this tab: send plain POST once with Authorization header.
+      // A Bearer token of this tab changes nothing: the session's age is unknown, so the mark stays.
       calls.length = 0;
       setStoredToken('tab-bearer-42');
       setCurrentSessionRef(null);
       setPendingLogoutMark(42);
       const bearerOk = await retryPendingLogout();
-      assert.equal(bearerOk, true);
-      assert.equal(getPendingLogoutMark(), null);
-      assert.equal(calls.length, 2);
-      assert.ok(calls[1].url.endsWith('/auth/logout'));
-      assert.equal(calls[1].auth, 'Bearer tab-bearer-42');
-      assert.equal(calls[1].body, '');
+      assert.equal(bearerOk, false);
+      assert.ok(getPendingLogoutMark());
+      assert.equal(calls.length, 1);
+      assert.equal(calls.some((c) => c.url.endsWith('/auth/logout')), false);
     });
   });
 
