@@ -16,13 +16,13 @@ import {
   mooncrewHeadlineKo,
   approvalTimeKo,
   isLongApprovalDetail,
-  mayBeCutApproval,
   mooncrewHiddenApprovalsCount,
   mooncrewStatusChips,
   mooncrewStatusKo,
   type MooncrewOfficeAgent,
   type MooncrewOfficeSnapshot,
 } from '../../src/dev-hq/exec-slice/mooncrewOfficeBridge.ts';
+import { mayBeCutApproval } from '../../src/hq/charm/charmModel.ts';
 import { CREW_CHARACTERS, CREW_SPRITE_KEYS, resolveCrewFrame, seatedHeightScale, spriteFramePaths, toActorSpriteKey } from '../../src/dev-hq/exec-slice/execCrewSprites.ts';
 import { mooncrewCharacterError, saveMooncrewCharacter } from '../../src/dev-hq/exec-slice/mooncrewCharacterApi.ts';
 import { clipChipText, resolveChipSource } from '../../src/dev-hq/exec-slice/execStatusChips.ts';

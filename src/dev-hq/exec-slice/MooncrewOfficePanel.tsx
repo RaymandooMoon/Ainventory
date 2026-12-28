@@ -3,8 +3,9 @@
  * the live-connection state and a way back to /hq. Shown only in `?source=mooncrew`.
  */
 import React, { useState } from 'react';
+import { mayBeCutApproval } from '../../hq/charm/charmModel.ts';
 import { charmDecisionError, decideCharmApproval } from '../../hq/charm/charmApi.ts';
-import { MOONCREW_PANEL_APPROVAL_LIMIT, approvalTimeKo, isLongApprovalDetail, mayBeCutApproval, mooncrewHiddenApprovalsCount } from './mooncrewOfficeBridge.ts';
+import { MOONCREW_PANEL_APPROVAL_LIMIT, approvalTimeKo, isLongApprovalDetail, mooncrewHiddenApprovalsCount } from './mooncrewOfficeBridge.ts';
 import type { MooncrewOfficeApproval } from './mooncrewOfficeBridge.ts';
 import type { MooncrewOfficeLoad } from './useMooncrewOfficeSource.ts';
 import { MooncrewCharacterPicker } from './MooncrewCharacterPicker.tsx';

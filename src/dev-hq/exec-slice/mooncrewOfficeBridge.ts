@@ -303,11 +303,6 @@ export function isLongApprovalDetail(detail: string): boolean {
   return Array.from(detail).length > LONG_DETAIL_CHARS || detail.split('\n').length > LONG_DETAIL_LINES;
 }
 
-/** Until 28 December 2026 the server cut a longer text at these lengths, so a text this long may have lost its end. */
-export function mayBeCutApproval(approval: Pick<MooncrewOfficeApproval, 'title' | 'detail'>): boolean {
-  return Array.from(approval.title).length >= 140 || Array.from(approval.detail ?? '').length >= 2000;
-}
-
 /** "12월 28일 16:02" in the reader's own time zone; empty when the time is missing or unreadable. */
 export function approvalTimeKo(createdAt: string | undefined, timeZone?: string): string {
   const at = new Date(createdAt ?? '');
