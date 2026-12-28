@@ -1,5 +1,5 @@
 import { ACCOUNT_CHANGED } from '../shared/memberConfirmation.js';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Archive,
   Bell,
@@ -130,7 +130,9 @@ function AccountSettingsContent({
   const [logoutLookConfirmCount, setLogoutLookConfirmCount] = useState(0);
   const [logoutLookConfirmUnconfirmed, setLogoutLookConfirmUnconfirmed] = useState(false);
   // The question belongs to the member it was asked for.
+  const shownMemberIdRef = useRef(normalizeDeviceMemberId(user?.id));
   useEffect(() => {
+    shownMemberIdRef.current = normalizeDeviceMemberId(user?.id);
     setLogoutLookConfirmUnconfirmed(false);
     setLogoutLookConfirmCount(0);
   }, [user?.id]);
@@ -800,6 +802,8 @@ function AccountSettingsContent({
     setCheckingLogout(true);
     try {
       const decision = await resolveManualSignOutDecision(memberId);
+      // Another member may have signed in while this waited: the press was not theirs.
+      if (shownMemberIdRef.current !== memberId) return;
       if (decision.action === 'confirm' && decision.count > 0) {
         setLogoutLookConfirmUnconfirmed(false);
         setLogoutLookConfirmCount(decision.count);

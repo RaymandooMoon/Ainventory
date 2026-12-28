@@ -1041,7 +1041,7 @@ export interface ReopenLookAlbumOwnerOptions {
   sessionStartedAt?: number | null;
 }
 
-/** The server rounds a session's age down and the answer takes time to arrive. */
+/** The server rounds a session's age down by up to two seconds. */
 const SESSION_START_MARGIN_MS = 3_000;
 
 /**

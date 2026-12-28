@@ -1094,7 +1094,6 @@ export default function App() {
 
       const authMeAskedAt = Date.now();
       const data = await apiFetch('/auth/me');
-      const authMeAnsweredAt = Date.now();
       if (cancelled) return;
       if (getPendingLogoutMark()) {
         showSignedOutForPendingLogout();
@@ -1131,9 +1130,10 @@ export default function App() {
                 askedAt: authMeAskedAt,
                 sessionRef: bootSessionRef,
                 kind: bootReopenKind,
+                // Counted from the time of asking, so a slow answer never makes an old session look new.
                 sessionStartedAt:
                   !data?._fromOfflineCache && typeof data?.sessionAgeSec === 'number'
-                    ? authMeAnsweredAt - data.sessionAgeSec * 1000
+                    ? authMeAskedAt - data.sessionAgeSec * 1000
                     : null,
               });
             } catch {
