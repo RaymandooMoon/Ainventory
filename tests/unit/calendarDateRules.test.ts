@@ -785,4 +785,137 @@ describe('Calendar Date, Weather, Selection & Analytics Rules', () => {
     assert.match(resolvedBlock, /seenIds\.has\(id\)/);
     assert.match(resolvedBlock, /merged\.push\(item\)/);
   });
+
+  it('uses singular English count labels for 1 and plural for 0 and 2+ across calendar files', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+    const calendarSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/CalendarView.jsx'),
+      'utf8'
+    );
+    const gridSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/calendar/CalendarLookbookGrid.jsx'),
+      'utf8'
+    );
+    const drawerSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/calendar/CalendarSlideOverDrawer.jsx'),
+      'utf8'
+    );
+
+    assert.equal(calendarSrc.includes('`${logs.length} ENTRIES`'), false);
+    assert.equal(gridSrc.includes('`${logs.length} LOGS`'), false);
+    assert.equal(gridSrc.includes('`${previewItems.length} curated pieces`'), false);
+    assert.equal(drawerSrc.includes('PIECES`'), false);
+    assert.equal(drawerSrc.includes('wishlist item(s)'), false);
+    assert.equal(drawerSrc.includes('`${outfitItems.length} pieces`'), false);
+
+    const tx = (lang: string, ko: string, en: string) => (lang === 'en' ? en : ko);
+    const evalTxAt = (
+      src: string,
+      koMarker: string,
+      lang: string,
+      scope: Record<string, unknown>
+    ): string => {
+      const markerIdx = src.indexOf(koMarker);
+      assert.ok(markerIdx >= 0, `Missing marker: ${koMarker}`);
+      const start = src.lastIndexOf('tx(', markerIdx);
+      assert.ok(start >= 0, `Missing tx( before: ${koMarker}`);
+      const end = src.indexOf(')', markerIdx + koMarker.length);
+      assert.ok(end > start, `Missing closing ) after: ${koMarker}`);
+      const expr = src.slice(start, end + 1);
+      const keys = Object.keys(scope);
+      return new Function('tx', 'lang', ...keys, `return (${expr});`)(
+        tx,
+        lang,
+        ...keys.map((k) => scope[k])
+      ) as string;
+    };
+
+    assert.equal(evalTxAt(calendarSrc, '`${logs.length}건 기록`', 'en', { logs: [] }), '0 ENTRIES');
+    assert.equal(evalTxAt(calendarSrc, '`${logs.length}건 기록`', 'en', { logs: [1] }), '1 ENTRY');
+    assert.equal(evalTxAt(calendarSrc, '`${logs.length}건 기록`', 'en', { logs: [1, 2] }), '2 ENTRIES');
+    assert.equal(evalTxAt(calendarSrc, '`${logs.length}건 기록`', 'ko', { logs: [1] }), '1건 기록');
+
+    assert.equal(evalTxAt(gridSrc, '`총 ${logs.length}건`', 'en', { logs: [1] }), '1 LOG');
+    assert.equal(evalTxAt(gridSrc, '`총 ${logs.length}건`', 'en', { logs: [1, 2] }), '2 LOGS');
+    assert.equal(evalTxAt(gridSrc, '`총 ${logs.length}건`', 'ko', { logs: [1] }), '총 1건');
+
+    assert.equal(
+      evalTxAt(gridSrc, '`${previewItems.length}개 아이템 구성`', 'en', { previewItems: [] }),
+      '0 curated pieces'
+    );
+    assert.equal(
+      evalTxAt(gridSrc, '`${previewItems.length}개 아이템 구성`', 'en', { previewItems: [1] }),
+      '1 curated piece'
+    );
+    assert.equal(
+      evalTxAt(gridSrc, '`${previewItems.length}개 아이템 구성`', 'en', { previewItems: [1, 2] }),
+      '2 curated pieces'
+    );
+    assert.equal(
+      evalTxAt(gridSrc, '`${previewItems.length}개 아이템 구성`', 'ko', { previewItems: [1] }),
+      '1개 아이템 구성'
+    );
+
+    assert.equal(
+      evalTxAt(drawerSrc, '`${lineupPieceCount}개 아이템`', 'en', { lineupPieceCount: 0 }),
+      '0 PIECES'
+    );
+    assert.equal(
+      evalTxAt(drawerSrc, '`${lineupPieceCount}개 아이템`', 'en', { lineupPieceCount: 1 }),
+      '1 PIECE'
+    );
+    assert.equal(
+      evalTxAt(drawerSrc, '`${lineupPieceCount}개 아이템`', 'en', { lineupPieceCount: 2 }),
+      '2 PIECES'
+    );
+    assert.equal(
+      evalTxAt(drawerSrc, '`${lineupPieceCount}개 아이템`', 'ko', { lineupPieceCount: 1 }),
+      '1개 아이템'
+    );
+
+    assert.equal(
+      evalTxAt(
+        drawerSrc,
+        '`위시리스트 옷 ${selectedOutfitSplitInfo.wishlistCount}벌은 캘린더 기록에서 제외했어요.`',
+        'en',
+        { selectedOutfitSplitInfo: { wishlistCount: 1 } }
+      ),
+      'Excluded 1 wishlist item from the calendar entry.'
+    );
+    assert.equal(
+      evalTxAt(
+        drawerSrc,
+        '`위시리스트 옷 ${selectedOutfitSplitInfo.wishlistCount}벌은 캘린더 기록에서 제외했어요.`',
+        'en',
+        { selectedOutfitSplitInfo: { wishlistCount: 2 } }
+      ),
+      'Excluded 2 wishlist items from the calendar entry.'
+    );
+    assert.equal(
+      evalTxAt(
+        drawerSrc,
+        '`위시리스트 옷 ${selectedOutfitSplitInfo.wishlistCount}벌은 캘린더 기록에서 제외했어요.`',
+        'ko',
+        { selectedOutfitSplitInfo: { wishlistCount: 1 } }
+      ),
+      '위시리스트 옷 1벌은 캘린더 기록에서 제외했어요.'
+    );
+
+    assert.equal(
+      evalTxAt(drawerSrc, '`${outfitItems.length}개 아이템 구성`', 'en', { outfitItems: [] }),
+      '0 pieces'
+    );
+    assert.equal(
+      evalTxAt(drawerSrc, '`${outfitItems.length}개 아이템 구성`', 'en', { outfitItems: [1] }),
+      '1 piece'
+    );
+    assert.equal(
+      evalTxAt(drawerSrc, '`${outfitItems.length}개 아이템 구성`', 'en', { outfitItems: [1, 2] }),
+      '2 pieces'
+    );
+    assert.equal(
+      evalTxAt(drawerSrc, '`${outfitItems.length}개 아이템 구성`', 'ko', { outfitItems: [1] }),
+      '1개 아이템 구성'
+    );
+  });
 });

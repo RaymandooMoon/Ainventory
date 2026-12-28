@@ -95,11 +95,17 @@ export default function CalendarLookbookGrid({
   selectedDate,
   todayStr,
   attendanceDates = [],
+  photoDayKeys = null,
+  belowGridSlot = null,
   onNavigatePeriod,
   onJumpToday,
   onSelectDate,
 }) {
   const attendedSet = useMemo(() => new Set(attendanceDates || []), [attendanceDates]);
+  const photoDaySet = useMemo(
+    () => (photoDayKeys instanceof Set ? photoDayKeys : new Set(photoDayKeys || [])),
+    [photoDayKeys]
+  );
   const logsByDate = useMemo(() => {
     const map = new Map();
     for (const entry of logs) {
@@ -342,9 +348,13 @@ export default function CalendarLookbookGrid({
               const WeatherIcon = weatherInfo?.IconComp || null;
               const lookTitle = primaryEntry ? resolveEntryTitle(primaryEntry, outfits, lang) : '';
 
+              const hasPhoto = photoDaySet.has(cell.dateStr);
+              const hasPhotoLabel = hasPhoto ? tx(lang, '사진 있음', 'Has photo') : '';
               const ariaText = primaryEntry
-                ? [cell.dateStr, lookTitle, unreadableLabel].filter(Boolean).join(' · ')
-                : `${cell.dateStr} · ${tx(lang, '착장 추가', 'Add Outfit')}`;
+                ? [cell.dateStr, lookTitle, unreadableLabel, hasPhotoLabel].filter(Boolean).join(' · ')
+                : [cell.dateStr, tx(lang, '착장 추가', 'Add Outfit'), hasPhotoLabel]
+                    .filter(Boolean)
+                    .join(' · ');
               const isAttended = attendedSet.has(cell.dateStr);
 
               return (
@@ -353,12 +363,14 @@ export default function CalendarLookbookGrid({
                   type="button"
                   data-calendar-date={cell.dateStr}
                   data-calendar-attended={isAttended ? 'true' : undefined}
+                  data-calendar-has-photo={hasPhoto ? 'true' : undefined}
                   style={{ '--cell-idx': idx }}
                   aria-label={ariaText}
                   className={[
                     'cal-ed-day-cell',
                     cell.entries.length > 0 ? 'has-entry' : '',
                     isAttended ? 'is-attended' : '',
+                    hasPhoto ? 'has-photo' : '',
                     !cell.isCurrentMonth ? 'is-outside' : '',
                     cell.isToday ? 'is-today' : '',
                     cell.isSelected ? 'is-selected' : '',
@@ -371,7 +383,16 @@ export default function CalendarLookbookGrid({
                   }}
                 >
                   <div className="cal-ed-day-top">
-                    <span className="cal-ed-day-num">{cell.dayNum}</span>
+                    <span className="cal-ed-day-num-wrap">
+                      <span className="cal-ed-day-num">{cell.dayNum}</span>
+                      {hasPhoto && (
+                        <span
+                          className="cal-ed-photo-dot"
+                          data-calendar-photo-dot="true"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </span>
                     {isAttended && (
                       <span
                         className="cal-ed-attended-stamp"
@@ -449,6 +470,7 @@ export default function CalendarLookbookGrid({
             const lookTitle = primaryEntry ? resolveEntryTitle(primaryEntry, outfits, lang) : '';
             const noteText = primaryEntry ? localizeCalendarNote(primaryEntry.note, lang) : '';
             const isAttended = attendedSet.has(cell.dateStr);
+            const hasPhoto = photoDaySet.has(cell.dateStr);
 
             return (
               <button
@@ -456,10 +478,12 @@ export default function CalendarLookbookGrid({
                 type="button"
                 data-calendar-date={cell.dateStr}
                 data-calendar-attended={isAttended ? 'true' : undefined}
+                data-calendar-has-photo={hasPhoto ? 'true' : undefined}
                 style={{ '--cell-idx': idx }}
                 className={[
                   'cal-ed-week-card',
                   isAttended ? 'is-attended' : '',
+                  hasPhoto ? 'has-photo' : '',
                   cell.isToday ? 'is-today' : '',
                   cell.isSelected ? 'is-selected' : '',
                 ]
@@ -472,9 +496,18 @@ export default function CalendarLookbookGrid({
               >
                 <div className="cal-ed-week-head">
                   <div className="cal-ed-week-date-block">
-                    <span className="cal-ed-week-dow">
-                      {dowHeaders[cell.dow]}
-                      {cell.isToday ? ` · ${tx(lang, '오늘', 'TODAY')}` : ''}
+                    <span className="cal-ed-day-num-wrap">
+                      <span className="cal-ed-week-dow">
+                        {dowHeaders[cell.dow]}
+                        {cell.isToday ? ` · ${tx(lang, '오늘', 'TODAY')}` : ''}
+                      </span>
+                      {hasPhoto && (
+                        <span
+                          className="cal-ed-photo-dot is-week"
+                          data-calendar-photo-dot="true"
+                          aria-hidden="true"
+                        />
+                      )}
                     </span>
                     <strong className="cal-ed-week-dom">
                       {String(cell.monthIdx + 1).padStart(2, '0')}.
@@ -528,7 +561,7 @@ export default function CalendarLookbookGrid({
                           tx(
                             lang,
                             `${previewItems.length}개 아이템 구성`,
-                            `${previewItems.length} curated pieces`
+                            `${previewItems.length} curated ${previewItems.length === 1 ? 'piece' : 'pieces'}`
                           )
                         )}
                       </span>
@@ -550,6 +583,8 @@ export default function CalendarLookbookGrid({
         </div>
       )}
 
+      {belowGridSlot}
+
       {/* Editorial Quick-Jump Archive / Zero-State Guide */}
       <div className="cal-ed-archive-strip">
         <div className="cal-ed-archive-head">
@@ -560,7 +595,11 @@ export default function CalendarLookbookGrid({
           </span>
           <span className="cal-ed-eyebrow tabular-nums">
             {logs.length > 0
-              ? tx(lang, `총 ${logs.length}건`, `${logs.length} LOGS`)
+              ? tx(
+                  lang,
+                  `총 ${logs.length}건`,
+                  `${logs.length} ${logs.length === 1 ? 'LOG' : 'LOGS'}`
+                )
               : tx(lang, '날짜를 선택해 시작', 'TAP ANY DATE TO CURATE')}
           </span>
         </div>
