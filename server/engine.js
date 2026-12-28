@@ -56,11 +56,13 @@ export {
 };
 
 const CITY_MAP = {
-  ...Object.fromEntries(SHARED_CITY_COORDS.map((c) => [c.key, { name: c.name, lat: c.lat, lon: c.lon }])),
-  bundang: { name: '성남 · 분당', lat: 37.3827, lon: 127.1189 },
-  incheon: { name: '인천 · 송도', lat: 37.3886, lon: 126.643 },
-  daejeon: { name: '대전', lat: 36.3504, lon: 127.3845 },
-  daegu: { name: '대구', lat: 35.8714, lon: 128.6014 },
+  ...Object.fromEntries(
+    SHARED_CITY_COORDS.map((c) => [c.key, { name: c.name, nameEn: c.nameEn, lat: c.lat, lon: c.lon }])
+  ),
+  bundang: { name: '성남 · 분당', nameEn: 'Seongnam · Bundang', lat: 37.3827, lon: 127.1189 },
+  incheon: { name: '인천 · 송도', nameEn: 'Incheon · Songdo', lat: 37.3886, lon: 126.643 },
+  daejeon: { name: '대전', nameEn: 'Daejeon', lat: 36.3504, lon: 127.3845 },
+  daegu: { name: '대구', nameEn: 'Daegu', lat: 35.8714, lon: 128.6014 },
 };
 
 const ORDERED_CITY_KEYS = [
@@ -1582,25 +1584,42 @@ export function prepareWeatherRecommendationPlan(
   });
 
   const dayLabelKo = weather?.dayTarget === 'tomorrow' ? '내일' : '오늘';
+  const dayLabelEn = weather?.dayTarget === 'tomorrow' ? 'tomorrow' : 'today';
+  const rawCityName = String(weather?.cityName || '').trim();
+  const normalizedCityName = rawCityName.replace(/\s*·\s*/g, ' ').trim();
+  const matchedCityEn =
+    (weather?.cityKey && CITY_MAP[weather.cityKey]?.nameEn) ||
+    Object.values(CITY_MAP).find(
+      (c) => c.name === rawCityName || c.name.replace(/\s*·\s*/g, ' ').trim() === normalizedCityName
+    )?.nameEn ||
+    '';
+  const cityLabelEn =
+    weather?.cityNameEn ||
+    matchedCityEn ||
+    (rawCityName && !/[가-힣]/.test(rawCityName) ? rawCityName : 'your area');
   let weatherTip = '';
+  let weatherTipEn = '';
   if (isRainy) {
-    const probPart =
-      typeof weather.precipProb === 'number' && Number.isFinite(weather.precipProb)
-        ? `(${Math.round(weather.precipProb)}%)`
-        : '';
+    const hasProb = typeof weather.precipProb === 'number' && Number.isFinite(weather.precipProb);
+    const probPart = hasProb ? `(${Math.round(weather.precipProb)}%)` : '';
+    const probPartEn = hasProb ? ` (${Math.round(weather.precipProb)}%)` : '';
     weatherTip = `${dayLabelKo} 비 소식${probPart}이 있습니다. 밝은 밑단 바지나 스웨이드 슈즈는 피하고 발수 아우터·가죽 슈즈 위주로 준비하세요.`;
+    weatherTipEn = `Rain is in the forecast ${dayLabelEn}${probPartEn}. Avoid light-colored hems and suede shoes, and go with water-resistant outerwear and leather shoes.`;
   } else if (isWindy) {
-    const windPart =
-      typeof weather.windSpeed === 'number' && Number.isFinite(weather.windSpeed)
-        ? `(풍속 ${Math.round(weather.windSpeed)}km/h)`
-        : '';
+    const hasWind = typeof weather.windSpeed === 'number' && Number.isFinite(weather.windSpeed);
+    const windPart = hasWind ? `(풍속 ${Math.round(weather.windSpeed)}km/h)` : '';
+    const windPartEn = hasWind ? ` (${Math.round(weather.windSpeed)} km/h)` : '';
     weatherTip = `강한 바람${windPart}이 예보되어 있습니다. 바람을 막아주는 트렌치·오버코트와 머플러 레이어드를 추천합니다.`;
+    weatherTipEn = `Strong winds${windPartEn} are forecast. Layer a wind-blocking trench or overcoat with a scarf.`;
   } else if (diurnalSwing >= 9 && avgTemp > 4) {
     weatherTip = `${dayLabelKo} 최저(${weather.tempMin}°C)와 최고(${weather.tempMax}°C) 기온 차가 ${diurnalSwing}°C로 큽니다. 얇은 이너 위에 탈착하기 좋은 아우터가 필수입니다.`;
+    weatherTipEn = `There is a wide ${diurnalSwing}°C swing ${dayLabelEn} between a low of ${weather.tempMin}°C and a high of ${weather.tempMax}°C. An easy-to-remove outer layer over a thin base layer is essential.`;
   } else if (avgTemp <= 4) {
     weatherTip = `${dayLabelKo}은 최저 ${weather.tempMin}°C, 최고 ${weather.tempMax}°C로 춥습니다. 캐시미어·울 니트와 머플러·장갑 레이어드로 체온을 지켜 주세요.`;
+    weatherTipEn = `It will be cold ${dayLabelEn} with a low of ${weather.tempMin}°C and a high of ${weather.tempMax}°C. Stay warm with cashmere or wool knits, a scarf, and gloves.`;
   } else {
     weatherTip = `${dayLabelKo} ${weather.cityName} 기온은 ${weather.tempMin}°C ~ ${weather.tempMax}°C로 활동하기 쾌적합니다.`;
+    weatherTipEn = `Temperatures in ${cityLabelEn} ${dayLabelEn} range from ${weather.tempMin}°C to ${weather.tempMax}°C, comfortable for being out.`;
   }
 
   return {
@@ -1623,6 +1642,7 @@ export function prepareWeatherRecommendationPlan(
       new Set([...look1Pool.forcedWeatherRepeatSlots, ...look2Pool.forcedWeatherRepeatSlots])
     ),
     weatherTip,
+    weatherTipEn,
   };
 }
 
@@ -1680,6 +1700,7 @@ export function assembleWeatherRecommendationsResponse(
       humidity: weather.humidity ?? null,
       summary: plan.weatherTip,
       weatherTip: plan.weatherTip,
+      weatherTipEn: plan.weatherTipEn,
     },
     stylingProfile: {
       personalColor: plan.personalColorKey,

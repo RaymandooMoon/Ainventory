@@ -964,6 +964,7 @@ interface StandaloneScenarioSpec {
   humidity: number | null;
   recommendedMotion: string;
   weatherTip: string;
+  weatherTipEn: string;
   isSnowy?: boolean;
 }
 
@@ -981,6 +982,8 @@ const LIVE_WEATHER_SCENARIO: StandaloneScenarioSpec = {
   recommendedMotion: 'idle',
   weatherTip:
     '오늘 아침 9°C · 낮 18°C로 활동하기 쾌적한 구름 조금 예보입니다. 탈착하기 좋은 가벼운 아우터 레이어드를 추천합니다.',
+  weatherTipEn:
+    "Partly cloudy today with 9°C in the morning and 18°C in the afternoon, comfortable for being out. A light outer layer that's easy to take off is recommended.",
 };
 
 const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
@@ -997,6 +1000,8 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     humidity: 48,
     recommendedMotion: 'idle',
     weatherTip: '일교차가 있는 선선한 날씨입니다. 니트 위에 가벼운 코트 레이어드를 추천합니다.',
+    weatherTipEn:
+      'Cool weather with a temperature swing between morning and afternoon. Layer a light coat over a knit.',
   },
   cloudy_overcast: {
     key: 'cloudy_overcast',
@@ -1011,6 +1016,8 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     humidity: 66,
     recommendedMotion: 'idle',
     weatherTip: '부드러운 흐림 날씨입니다. 차분한 뉴트럴 니트와 트렌치 레이어드가 잘 어울립니다.',
+    weatherTipEn:
+      'Soft overcast weather. Calm neutral knits layered with a trench coat pair well.',
   },
   rainy_cool: {
     key: 'rainy_cool',
@@ -1025,6 +1032,8 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     humidity: 84,
     recommendedMotion: 'umbrella',
     weatherTip: '비와 바람이 동반됩니다. 발수 아우터와 어두운 톤 하의·우산 매치를 추천합니다.',
+    weatherTipEn:
+      'Rain and wind are expected. Go with water-resistant outerwear, dark-toned bottoms, and an umbrella.',
   },
   snowy_winter: {
     key: 'snowy_winter',
@@ -1040,6 +1049,8 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     isSnowy: true,
     recommendedMotion: 'umbrella',
     weatherTip: '함박눈이 예보된 겨울 날씨입니다. 울 코트·패딩과 방한 비니 레이어드를 추천합니다.',
+    weatherTipEn:
+      'Heavy snow is forecast for this winter weather. Layer a wool coat or padded jacket with a warm beanie.',
   },
   windy_gale: {
     key: 'windy_gale',
@@ -1054,6 +1065,8 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     humidity: 44,
     recommendedMotion: 'wind',
     weatherTip: '강한 바람(풍속 32km/h)이 예보되어 있습니다. 트렌치·오버코트와 캐시미어 머플러를 매치하세요.',
+    weatherTipEn:
+      'Strong winds (32 km/h) are forecast. Pair a trench or overcoat with a cashmere scarf.',
   },
   warm_spring: {
     key: 'warm_spring',
@@ -1068,6 +1081,8 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     humidity: 52,
     recommendedMotion: 'idle',
     weatherTip: '가볍게 걷기 좋은 산뜻한 기온입니다. 단품 니트나 셔츠와 크로스백 조합이 잘 어울립니다.',
+    weatherTipEn:
+      'Fresh, mild temperatures great for light walking. A standalone knit or shirt with a crossbody bag pairs well.',
   },
   summer_heatwave: {
     key: 'summer_heatwave',
@@ -1082,6 +1097,8 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     humidity: 68,
     recommendedMotion: 'idle',
     weatherTip: '33°C 이상의 무더운 폭염 날씨입니다. 통기성 좋은 린넨·코튼 상의와 선글라스를 매치하세요.',
+    weatherTipEn:
+      'Hot heatwave conditions above 33°C. Pair breathable linen or cotton tops with sunglasses.',
   },
   winter_cold: {
     key: 'winter_cold',
@@ -1096,6 +1113,8 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     humidity: 34,
     recommendedMotion: 'wind',
     weatherTip: '영하 10도 안팎의 매서운 한파 날씨입니다. 헤비 울·패딩 아우터와 방한 비니·머플러가 필수입니다.',
+    weatherTipEn:
+      'Bitter cold around -10°C. Heavy wool or padded outerwear with a warm beanie and scarf is essential.',
   },
   sunshower: {
     key: 'sunshower',
@@ -1110,6 +1129,8 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     humidity: 72,
     recommendedMotion: 'umbrella',
     weatherTip: '햇살과 가벼운 소나기가 함께 오는 여우비입니다. 밝은 톤 발수 아우터와 휴대용 우산을 추천합니다.',
+    weatherTipEn:
+      'A sunshower with sunshine and light passing rain. A light-toned water-resistant outer layer and a compact umbrella are recommended.',
   },
   thunderstorm: {
     key: 'thunderstorm',
@@ -1124,6 +1145,8 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     humidity: 90,
     recommendedMotion: 'umbrella',
     weatherTip: '불규칙한 낙뢰와 강한 비가 예보되어 있습니다. 방수 재킷과 미끄럼 방지 신발을 챙기고 실내 대피를 우선하세요.',
+    weatherTipEn:
+      'Irregular lightning and heavy rain are forecast. Wear a waterproof jacket and non-slip shoes, and prioritize taking shelter indoors.',
   },
   dry_lightning: {
     key: 'dry_lightning',
@@ -1138,6 +1161,8 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     humidity: 36,
     recommendedMotion: 'idle',
     weatherTip: '비는 없지만 마른 하늘에 불규칙한 낙뢰 위험이 있습니다. 금속 액세서리를 줄이고 개활지를 피하세요.',
+    weatherTipEn:
+      'There is no rain, but irregular dry lightning is possible. Minimize metal accessories and avoid open areas.',
   },
   mud_rain: {
     key: 'mud_rain',
@@ -1152,6 +1177,8 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     humidity: 74,
     recommendedMotion: 'umbrella',
     weatherTip: '황사 미세먼지와 비가 함께 내리는 황사비입니다. 밝은 옷·스웨이드를 피하고 세탁이 쉬운 어두운 방수 쉘을 추천합니다.',
+    weatherTipEn:
+      'Dust-mixed rain combining yellow dust fine particles and rain. Avoid light clothes and suede, and wear an easy-wash dark waterproof shell.',
   },
   sleet: {
     key: 'sleet',
@@ -1167,6 +1194,8 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     isSnowy: true,
     recommendedMotion: 'umbrella',
     weatherTip: '눈과 비가 섞여 체온이 빠르게 떨어집니다. 방수 패딩·코트와 방수 부츠 조합이 필수입니다.',
+    weatherTipEn:
+      'Mixed snow and rain can lower body temperature quickly. A waterproof padded jacket or coat with waterproof boots is essential.',
   },
   typhoon: {
     key: 'typhoon',
@@ -1181,6 +1210,8 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     humidity: 96,
     recommendedMotion: 'wind',
     weatherTip: '강풍과 폭우가 동반된 태풍 경보입니다. 우산 대신 방수 레인코트와 젖지 않는 신발을 준비하고 외출을 자제하세요.',
+    weatherTipEn:
+      'Typhoon warning with strong winds and heavy rain. Choose a waterproof raincoat and water-resistant shoes instead of an umbrella, and avoid going out.',
   },
   earthquake: {
     key: 'earthquake',
@@ -1195,6 +1226,8 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     humidity: 48,
     recommendedMotion: 'idle',
     weatherTip: '지진 발생 시 신속히 대피할 수 있도록 굽 낮은 운동화와 활동하기 편한 팬츠·가벼운 아우터를 권장합니다.',
+    weatherTipEn:
+      'For quick evacuation during an earthquake, low-heeled sneakers, comfortable pants, and light outerwear are recommended.',
   },
 };
 
@@ -2148,6 +2181,7 @@ export async function handleStandaloneApiFallback(
           humidity: directLiveWeather.humidity,
           recommendedMotion: directLiveWeather.recommendedMotion,
           weatherTip: directLiveWeather.weatherTip,
+          weatherTipEn: directLiveWeather.weatherTipEn,
           isSnowy: directLiveWeather.isSnowy,
         }
       : normalizedScKey === 'live' && dayTarget === 'tomorrow'
@@ -2157,6 +2191,8 @@ export async function handleStandaloneApiFallback(
             condition: '내일 예보 · 구름 조금',
             weatherTip:
               '내일 아침 9°C · 낮 18°C로 활동하기 쾌적한 구름 조금 예보입니다. 탈착하기 좋은 가벼운 아우터 레이어드를 추천합니다.',
+            weatherTipEn:
+              "Partly cloudy tomorrow with 9°C in the morning and 18°C in the afternoon, comfortable for being out. A light outer layer that's easy to take off is recommended.",
           }
         : baseSpec;
 
@@ -2333,6 +2369,7 @@ export async function handleStandaloneApiFallback(
             isWindy,
             summary: spec.weatherTip,
             weatherTip: spec.weatherTip,
+            weatherTipEn: spec.weatherTipEn,
             recommendedMotion: spec.recommendedMotion,
             isSimulated: normalizedScKey !== 'live',
             fallbackUsed: normalizedScKey === 'live',

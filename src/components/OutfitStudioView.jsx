@@ -89,6 +89,7 @@ import {
   getKnownStudioTemps,
   parseSeasons,
   resolveCalendarWeatherRecord,
+  resolveDisplayedOutfitTitle,
   resolveEffectiveStudioWeather,
   resolveGarmentDisplayName,
   resolveStudioCityDisplayLabel,
@@ -383,6 +384,8 @@ export default function OutfitStudioView({
 
   const [savedOutfits, setSavedOutfits] = useState([]);
   const [outfitTitle, setOutfitTitle] = useState('');
+  const [sampleOutfitNumber, setSampleOutfitNumber] = useState(null);
+  const [hasCustomOutfitTitle, setHasCustomOutfitTitle] = useState(false);
   const [goldTitleAnimNonce, setGoldTitleAnimNonce] = useState(0);
   const [isGoldTitleWriting, setIsGoldTitleWriting] = useState(false);
   const [savingOutfit, setSavingOutfit] = useState(false);
@@ -396,10 +399,6 @@ export default function OutfitStudioView({
   const prevEquippedTitleSigRef = useRef('');
 
   useEffect(() => {
-    outfitTitleRef.current = outfitTitle;
-  }, [outfitTitle]);
-
-  useEffect(() => {
     return () => {
       if (goldTitleTimerRef.current) {
         clearTimeout(goldTitleTimerRef.current);
@@ -407,11 +406,7 @@ export default function OutfitStudioView({
     };
   }, []);
 
-  const triggerGoldAutoOutfitTitle = useCallback((nextTitle) => {
-    const clean = String(nextTitle || '').trim();
-    if (!clean) return;
-    setOutfitTitle(clean);
-    outfitTitleRef.current = clean;
+  const triggerGoldTitleAnimation = useCallback(() => {
     setGoldTitleAnimNonce((n) => n + 1);
     setIsGoldTitleWriting(true);
     if (goldTitleTimerRef.current) {
@@ -422,6 +417,18 @@ export default function OutfitStudioView({
       goldTitleTimerRef.current = null;
     }, STUDIO_TIMING_MS.goldTitleAnimationMs);
   }, []);
+
+  const triggerGoldAutoOutfitTitle = useCallback(
+    (nextTitle) => {
+      const clean = String(nextTitle || '').trim();
+      if (!clean) return;
+      setSampleOutfitNumber(null);
+      setOutfitTitle(clean);
+      outfitTitleRef.current = clean;
+      triggerGoldTitleAnimation();
+    },
+    [triggerGoldTitleAnimation]
+  );
 
   const {
     economyState,
@@ -1085,7 +1092,20 @@ export default function OutfitStudioView({
     () => isDemoShowcaseAccount && doesSlotsMatchDemoShowcase(slots, garments),
     [isDemoShowcaseAccount, slots, garments]
   );
-  const showcaseTitle = tx(lang, '샘플 코디 1', 'Sample outfit 1');
+  const displayedOutfitTitle = useMemo(
+    () =>
+      resolveDisplayedOutfitTitle({
+        outfitTitle,
+        hasCustomOutfitTitle,
+        sampleOutfitNumber,
+        lang,
+      }),
+    [outfitTitle, hasCustomOutfitTitle, sampleOutfitNumber, lang]
+  );
+
+  useEffect(() => {
+    outfitTitleRef.current = displayedOutfitTitle;
+  }, [displayedOutfitTitle]);
 
   const equippedWishlistCount = useMemo(
     () =>
@@ -1107,15 +1127,19 @@ export default function OutfitStudioView({
   useEffect(() => {
     if (prevEquippedTitleSigRef.current && prevEquippedTitleSigRef.current !== equippedTitleSig) {
       hasCustomOutfitTitleRef.current = false;
+      setHasCustomOutfitTitle(false);
     }
     prevEquippedTitleSigRef.current = equippedTitleSig;
   }, [equippedTitleSig]);
 
   useEffect(() => {
     if (isDemoShowcaseOutfitEquipped && !hasCustomOutfitTitleRef.current) {
-      setOutfitTitle(showcaseTitle);
+      setSampleOutfitNumber(1);
+      setOutfitTitle('');
+    } else if (!isDemoShowcaseOutfitEquipped) {
+      setSampleOutfitNumber(null);
     }
-  }, [isDemoShowcaseOutfitEquipped, showcaseTitle]);
+  }, [isDemoShowcaseOutfitEquipped]);
 
   const totalWearableCount = useMemo(
     () => garments.filter((g) => isWearableStudioGarment(g)).length,
@@ -1463,7 +1487,7 @@ export default function OutfitStudioView({
         activeLookIdx,
         activeVariantIdx,
         lookStyleConfig,
-        outfitTitle,
+        outfitTitle: displayedOutfitTitle,
         lang,
         isActiveVariantCustomEdited,
         originalVariantItemIds,
@@ -1478,7 +1502,7 @@ export default function OutfitStudioView({
       activeLookIdx,
       activeVariantIdx,
       lookStyleConfig,
-      outfitTitle,
+      displayedOutfitTitle,
       lang,
       isActiveVariantCustomEdited,
       originalVariantItemIds,
@@ -1668,8 +1692,12 @@ export default function OutfitStudioView({
       setHasExplicitSlotState(true);
       setUserLookChangeTick((n) => n + 1);
       if (applyShowcase) {
+        hasCustomOutfitTitleRef.current = false;
+        setHasCustomOutfitTitle(false);
+        setOutfitTitle('');
+        setSampleOutfitNumber(1);
         setSlots(buildInitialStudioSlots(garments, null, true));
-        triggerGoldAutoOutfitTitle(showcaseTitle);
+        triggerGoldTitleAnimation();
         return;
       }
       const rawMapped = mapWeatherRecToSlots(targetVariant, garments, dressingWeather, {
@@ -1697,8 +1725,7 @@ export default function OutfitStudioView({
       applySaggingPolicyForStyle,
       syncAutoOutfitTitleForRec,
       isDemoShowcaseAccount,
-      showcaseTitle,
-      triggerGoldAutoOutfitTitle,
+      triggerGoldTitleAnimation,
     ]
   );
 
@@ -2073,7 +2100,7 @@ export default function OutfitStudioView({
     setSavingOutfit(true);
     try {
       const title =
-        outfitTitle.trim() ||
+        displayedOutfitTitle.trim() ||
         localizeOutfitTitle(activeRecommendation?.title, lang) ||
         savableEquipped
           .slice(0, 2)
@@ -2197,7 +2224,7 @@ export default function OutfitStudioView({
     setLoggingWornToday(true);
     try {
       const title =
-        outfitTitle.trim() ||
+        displayedOutfitTitle.trim() ||
         localizeOutfitTitle(activeRecommendation?.title, lang) ||
         ownedEquipped
           .slice(0, 2)
@@ -2628,7 +2655,7 @@ export default function OutfitStudioView({
   ]);
 
   const resolvedOotdTitle =
-    outfitTitle.trim() ||
+    displayedOutfitTitle.trim() ||
     localizeOutfitTitle(activeRecommendation?.title, lang) ||
     tx(lang, '오늘의 코디', 'Today Look');
 
@@ -2818,15 +2845,20 @@ export default function OutfitStudioView({
             onUpdateStylingPref={handleUpdateStylingPref}
             selectedPlace={selectedPlace}
             outfitSaveBar={{
-              title: outfitTitle,
+              title: displayedOutfitTitle,
               onTitleChange: (val) => {
-                hasCustomOutfitTitleRef.current = val.trim().length > 0;
+                const isCustom = val.trim().length > 0;
+                hasCustomOutfitTitleRef.current = isCustom;
+                setHasCustomOutfitTitle(isCustom);
+                setSampleOutfitNumber(null);
                 setIsGoldTitleWriting(false);
                 setOutfitTitle(val);
               },
               onClearTitle: () => {
                 triggerHaptic('selection');
                 hasCustomOutfitTitleRef.current = false;
+                setHasCustomOutfitTitle(false);
+                setSampleOutfitNumber(null);
                 setIsGoldTitleWriting(false);
                 setOutfitTitle('');
               },
@@ -2963,6 +2995,7 @@ export default function OutfitStudioView({
         streetViewUnavailable={isLiveSvUnavailableForTarget}
         streetViewBillingRequired={liveSvBillingError}
         defaultLightingIntensity={defaultLightingIntensity}
+        placeSearchDisabled={isDemoShowcaseAccount}
         calendarSavedModal={calendarSavedModal}
         onDismissCalendarSavedModal={() => setCalendarSavedModal(null)}
         onCloseCalendarSavedModal={handleCloseCalendarSavedModal}
