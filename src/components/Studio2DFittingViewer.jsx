@@ -173,6 +173,7 @@ import AiPictureNotice from './common/AiPictureNotice.tsx';
 import { useModalA11y } from '../hooks/useModalA11y.ts';
 import { useStageParallaxRig } from '../hooks/useStageParallaxRig.ts';
 import { useStageRoom } from '../hooks/useStageRoom.ts';
+import { useStageStill } from '../utils/webglCapabilities.ts';
 import { getStageParallaxSpec } from '../utils/stageParallaxCatalog.ts';
 import { resolveAppStageWeather, shouldRenderWeatherOverlay } from '../utils/weatherCanvasPolicy.ts';
 import {
@@ -4584,12 +4585,14 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const stageParallaxEnabled = Boolean(
     stageParallaxSpec && !placeBackdrop?.active && embedVisible
   );
+  const stageStill = useStageStill(embedVisible);
   useStageRoom(viewerRootRef);
   useStageParallaxRig({
     containerRef: viewerRootRef,
-    enabled: stageParallaxEnabled && backdropParallaxReady,
+    enabled: stageParallaxEnabled && backdropParallaxReady && !stageStill,
     angleScrollDeg,
     paused: !embedVisible,
+    still: stageStill,
   });
 
   return (
@@ -4597,6 +4600,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       ref={(el) => { viewerRootRef.current = el; viewerContainerRef.current = el; }}
       id={CARBON_DOM_CONTRACT.studio25dCanvasId}
       className={`studio-25d-canvas studio-2d-vton-viewer is-weather-${stageEffectiveWeather} ${isStageOutdoor ? `is-tod-${timeOfDay} is-outdoor-sky` : 'is-indoor-ivory'} ${isRainy ? 'is-weather-rain' : ''} ${isWindy ? 'is-weather-wind' : ''}`.trim()}
+      data-stage-still={stageStill ? 'true' : undefined}
       data-fitting-mode={viewerMode}
       data-stage-mode={stageMode}
       data-stage-view={resolvedAiImageUrl ? 'ai-vton' : 'flatlay'}
@@ -4730,6 +4734,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                 172
               }
               mirrorX={angleSpec.mirrorX || pinnedHistoryForceMirrorX}
+              stageStill={stageStill}
               onWebGlAvailabilityChange={setThreeStageAvailable}
             />
           </Suspense>
@@ -5480,6 +5485,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         postLoginProgress={postLoginProgress}
         onUserInteractFlatLay={handleUserInteractFlatLay}
         saggingFit={Boolean(saggingFit)}
+        stageStill={stageStill}
         pictureBodyEstimated={activePictureBodyEstimated}
         legacyMode={viewerMode}
         lang={resolvedLang}
@@ -5521,6 +5527,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           timeOfDay={timeOfDay}
           umbrellaCollisionEnabled={Boolean(slots?.acc_umbrella)}
           isIndoorStage={!isStageOutdoor}
+          stageStill={stageStill}
         />
       )}
 
