@@ -1,5 +1,10 @@
 import { CITY_COORDS } from '../shared/garmentTaxonomy.js';
-import { HOURLY_FORECAST_PARAM, pickHourlyForecastSlots } from '../shared/hourlyForecast.js';
+import { buildHeatWeatherTip } from '../shared/heatWeatherTip.js';
+import {
+  HOURLY_FORECAST_PARAM,
+  pickHourlyFeelsLikeMax,
+  pickHourlyForecastSlots,
+} from '../shared/hourlyForecast.js';
 
 export interface HourlyForecastSlot {
   readonly hour: 8 | 14 | 19;
@@ -351,6 +356,16 @@ export function parseOpenMeteoForecastPayload(
     options.cityNameEn ||
     matchedCityEn ||
     (rawCityName && !/[가-힣]/.test(rawCityName) ? rawCityName : 'your area');
+  const hourlyFeelsLikeMax = pickHourlyFeelsLikeMax(json.hourly, {
+    date: forecastDate,
+    timezone: responseTimezone,
+  });
+  const heatTip = buildHeatWeatherTip({
+    dayTarget: options.dayTarget,
+    tempMin,
+    tempMax,
+    hourlyFeelsLikeMax,
+  });
   let weatherTip = '';
   let weatherTipEn = '';
   if (isRainy) {
@@ -358,6 +373,9 @@ export function parseOpenMeteoForecastPayload(
     const probPartEn = precipProb !== null ? ` (${precipProb}%)` : '';
     weatherTip = `${dayLabelKo} 비 소식${probPart}이 있습니다. 밝은 밑단 바지나 스웨이드 슈즈는 피하고 발수 아우터·가죽 슈즈 위주로 준비하세요.`;
     weatherTipEn = `Rain is in the forecast ${dayLabelEn}${probPartEn}. Avoid light-colored hems and suede shoes, and go with water-resistant outerwear and leather shoes.`;
+  } else if (heatTip) {
+    weatherTip = heatTip.ko;
+    weatherTipEn = heatTip.en;
   } else if (isWindy) {
     const windPart = windSpeed !== null ? `(풍속 ${windSpeed}km/h)` : '';
     const windPartEn = windSpeed !== null ? ` (${windSpeed} km/h)` : '';

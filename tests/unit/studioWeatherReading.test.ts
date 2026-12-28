@@ -331,6 +331,95 @@ describe('studio weather reading state', () => {
     });
   });
 
+  it('gives simulated weather the clock and the coordinates of the chosen place', () => {
+    const seoul = resolveStudioWeatherPlace({ cityKey: 'seoul' });
+    assert.equal(seoul.timezone, 'Asia/Seoul');
+
+    const presetSeoul = resolveEffectiveStudioWeather(null, 'rainy_cool', 'today', undefined, seoul);
+    assert.equal(presetSeoul.reading, 'scenario');
+    assert.equal(presetSeoul.timezone, 'Asia/Seoul');
+    assert.equal(presetSeoul.latitude, seoul.latitude);
+    assert.equal(presetSeoul.longitude, seoul.longitude);
+
+    const customRawSeoul = resolveEffectiveStudioWeather(
+      {
+        scenarioKey: 'thunderstorm',
+        dayTarget: 'today',
+        avgTemp: 16,
+        tempMin: 13,
+        tempMax: 19,
+        condition: '천둥번개',
+      },
+      'thunderstorm',
+      'today',
+      undefined,
+      seoul
+    );
+    assert.equal(customRawSeoul.reading, 'scenario');
+    assert.equal(customRawSeoul.timezone, 'Asia/Seoul');
+    assert.equal(customRawSeoul.latitude, seoul.latitude);
+    assert.equal(customRawSeoul.longitude, seoul.longitude);
+
+    const customRawWithOwnZone = resolveEffectiveStudioWeather(
+      {
+        scenarioKey: 'thunderstorm',
+        dayTarget: 'today',
+        timezone: 'Europe/Paris',
+        avgTemp: 16,
+        tempMin: 13,
+        tempMax: 19,
+        condition: '천둥번개',
+      },
+      'thunderstorm',
+      'today',
+      undefined,
+      seoul
+    );
+    assert.equal(customRawWithOwnZone.timezone, 'Europe/Paris');
+
+    const customPendingSeoul = resolveEffectiveStudioWeather(
+      null,
+      'thunderstorm',
+      'today',
+      undefined,
+      seoul
+    );
+    assert.equal(customPendingSeoul.reading, 'pending');
+    assert.equal(customPendingSeoul.timezone, 'Asia/Seoul');
+    assert.equal(customPendingSeoul.latitude, seoul.latitude);
+    assert.equal(customPendingSeoul.longitude, seoul.longitude);
+
+    const unknownZone = resolveStudioWeatherPlace({
+      cityKey: 'gps',
+      gpsCoords: { lat: 0, lon: -78.5 },
+    });
+    assert.equal(unknownZone.timezone, undefined);
+
+    const presetUnknown = resolveEffectiveStudioWeather(
+      null,
+      'rainy_cool',
+      'today',
+      undefined,
+      unknownZone
+    );
+    assert.equal(presetUnknown.timezone, undefined);
+    assert.equal('timezone' in presetUnknown, false);
+    assert.equal(presetUnknown.latitude, unknownZone.latitude);
+    assert.equal(presetUnknown.longitude, unknownZone.longitude);
+
+    const customPendingUnknown = resolveEffectiveStudioWeather(
+      null,
+      'thunderstorm',
+      'today',
+      undefined,
+      unknownZone
+    );
+    assert.equal(customPendingUnknown.timezone, undefined);
+    assert.equal('timezone' in customPendingUnknown, false);
+    assert.equal(customPendingUnknown.latitude, unknownZone.latitude);
+    assert.equal(customPendingUnknown.longitude, unknownZone.longitude);
+  });
+
   it('getKnownStudioTemps returns all nulls unless reading is live or scenario', () => {
     assert.deepEqual(getKnownStudioTemps(null), {
       current: null,

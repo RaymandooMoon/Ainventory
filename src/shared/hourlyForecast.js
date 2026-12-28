@@ -255,6 +255,34 @@ export function pickHourlyForecastSlots(hourly, options = {}) {
 }
 
 /**
+ * Highest hourly feels-like reading of the target date, over all of its hours.
+ * Returns null when the date, the zone or the readings are missing.
+ * @param {any} hourly
+ * @param {{ date?: string, timezone?: string | null, sourceTimezone?: string | null }} [options]
+ * @returns {number | null}
+ */
+export function pickHourlyFeelsLikeMax(hourly, options = {}) {
+  if (!Array.isArray(hourly?.time) || !Array.isArray(hourly.apparent_temperature)) return null;
+  const targetDate = typeof options?.date === 'string' ? options.date.trim() : '';
+  if (!ISO_DATE_RE.test(targetDate)) return null;
+  const timeZone = typeof options?.timezone === 'string' ? options.timezone.trim() : '';
+  const allowNaive =
+    !Object.hasOwn(options, 'sourceTimezone') ||
+    hasSameClockTimeZonesForDate(timeZone, options.sourceTimezone, targetDate);
+  const formatter = createPlaceFormatter(timeZone);
+
+  /** @type {number | null} */
+  let highest = null;
+  for (let i = 0; i < hourly.time.length; i += 1) {
+    const parsed = parseLocalDateAndClock(hourly.time[i], () => formatter, allowNaive);
+    if (!parsed || parsed.date !== targetDate) continue;
+    const feels = toFiniteRounded(hourly.apparent_temperature[i]);
+    if (feels !== null && (highest === null || feels > highest)) highest = feels;
+  }
+  return highest;
+}
+
+/**
  * Safely reads validated hourly slots from a live or cached weather payload.
  * Returns an empty array for old cache shapes that have no hourly slots.
  * @param {any} weather

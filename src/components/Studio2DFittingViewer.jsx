@@ -405,6 +405,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
   dayTarget = 'today',
   scenarioKey = 'live',
   weatherLookNonce = 0,
+  stageFooter = null,
   locationLabel,
   onOpenWeatherPopup,
   weatherPopupOpen = false,
@@ -6910,6 +6911,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
         </div>
       </div>
       </div>
+
+      {stageFooter}
 
       {showAiPictureNotice && (
         <div className="studio-ai-picture-notice-row">
