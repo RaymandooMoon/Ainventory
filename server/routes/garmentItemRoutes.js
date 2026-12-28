@@ -42,7 +42,10 @@ import {
   getSeoulTodayIso,
 } from '../garmentLifeEventService.js';
 import { createIdempotencyMiddleware } from '../idempotencyStore.js';
-import { areUploadsUsableInCloset } from '../uploadAccess.js';
+import {
+  areUploadsUsableInCloset,
+  releaseDeletedGarmentCheckPictures,
+} from '../uploadAccess.js';
 
 const DEFAULT_SUB_MAP = {
   top: 'knit',
@@ -729,6 +732,12 @@ export function registerGarmentItemRoutes(router, deps) {
           if (Number(delRes?.changes || 0) === 0) {
             throw createGarmentMovedRetryError();
           }
+          await releaseDeletedGarmentCheckPictures(conn, closetOwner, [
+            fresh.image_url,
+            fresh.back_image_url,
+            fresh.original_front_url,
+            fresh.receipt_image_url,
+          ]);
           return fresh;
         },
         { need: 'editor' }

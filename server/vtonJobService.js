@@ -104,7 +104,7 @@ function emptyImageValues(value, depth = 0) {
 }
 
 // 만료된 작업 결과에서 이미지만 비우고 클라이언트가 처리하는 폴백 형식으로 만든다.
-function buildExpiredResultJson(rawResultJson, nowIso) {
+export function buildExpiredResultJson(rawResultJson, nowIso) {
   if (typeof rawResultJson !== 'string' || !rawResultJson.trim()) return null;
   let parsed;
   try {
@@ -153,6 +153,16 @@ function buildExpiredResultJson(rawResultJson, nowIso) {
   });
 }
 
+function serializeGarmentIds(garmentIds) {
+  if (!Array.isArray(garmentIds) || garmentIds.length === 0) return null;
+  const ids = [
+    ...new Set(
+      garmentIds.map((id) => Number(id)).filter((id) => Number.isSafeInteger(id) && id > 0)
+    ),
+  ];
+  return ids.length > 0 ? JSON.stringify(ids) : null;
+}
+
 export async function ensureVtonJobsTable(db) {
   if (!db || typeof db.exec !== 'function') return;
 
@@ -164,6 +174,7 @@ export async function ensureVtonJobsTable(db) {
       progress_pct INTEGER NOT NULL DEFAULT 0,
       stage_label TEXT,
       payload_hash TEXT,
+      garment_ids TEXT DEFAULT NULL,
       result_json TEXT,
       error_message TEXT,
       quota_units INTEGER NOT NULL DEFAULT 0,
@@ -172,6 +183,12 @@ export async function ensureVtonJobsTable(db) {
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     )
   `);
+
+  try {
+    await db.exec(`ALTER TABLE vton_jobs ADD COLUMN garment_ids TEXT DEFAULT NULL`);
+  } catch {
+    // Column already exists on migrated SQLite/PostgreSQL databases
+  }
 
   await db.exec(`
     CREATE INDEX IF NOT EXISTS idx_vton_jobs_user_created
@@ -245,6 +262,25 @@ export async function getVtonJobById(db, jobId) {
   return serializeJobRow(row);
 }
 
+export async function getVtonJobGarmentIds(db, jobId) {
+  await ensureLazy(db);
+  const cleanId = String(jobId || '').trim();
+  if (!cleanId) return [];
+  const row = await db.prepare('SELECT garment_ids FROM vton_jobs WHERE id = ?').get(cleanId);
+  if (!row || typeof row.garment_ids !== 'string' || !row.garment_ids.trim()) return [];
+  try {
+    const parsed = JSON.parse(row.garment_ids);
+    if (!Array.isArray(parsed)) return [];
+    return [
+      ...new Set(
+        parsed.map((id) => Number(id)).filter((id) => Number.isSafeInteger(id) && id > 0)
+      ),
+    ];
+  } catch {
+    return [];
+  }
+}
+
 export function vtonAskJobId(askId) {
   return `ask-${String(askId || '').toLowerCase()}`;
 }
@@ -252,21 +288,32 @@ export function vtonAskJobId(askId) {
 /**
  * Claims a single vton_jobs row for a direct /synthesize askId.
  * Returns true only when this call inserted the row.
+ * @param {any} db
+ * @param {{ askId: string, userId: any, params?: Record<string, any>, garmentIds?: Array<number | string> | null }} ask
  */
-export async function claimVtonAsk(db, { askId, userId, params = {} }) {
+export async function claimVtonAsk(db, { askId, userId, params = {}, garmentIds = null }) {
   await ensureLazy(db);
   const jobId = vtonAskJobId(askId);
   const nowIso = new Date().toISOString();
   const payloadHash = computePayloadHash(params);
+  const garmentIdsJson = serializeGarmentIds(garmentIds);
   const uid = Number.isFinite(Number(userId)) && Number(userId) > 0 ? Number(userId) : null;
 
   const res = await db
     .prepare(
-      `INSERT INTO vton_jobs (id, user_id, status, progress_pct, stage_label, payload_hash, quota_units, quota_refunded, created_at, updated_at)
-       VALUES (?, ?, 'running', 35, ?, ?, 1, 0, ?, ?)
+      `INSERT INTO vton_jobs (id, user_id, status, progress_pct, stage_label, payload_hash, garment_ids, quota_units, quota_refunded, created_at, updated_at)
+       VALUES (?, ?, 'running', 35, ?, ?, ?, 1, 0, ?, ?)
        ON CONFLICT (id) DO NOTHING`
     )
-    .run(jobId, uid, '착장 이미지와 체형 비율을 맞추는 중이에요', payloadHash, nowIso, nowIso);
+    .run(
+      jobId,
+      uid,
+      '착장 이미지와 체형 비율을 맞추는 중이에요',
+      payloadHash,
+      garmentIdsJson,
+      nowIso,
+      nowIso
+    );
   return Number(res?.changes || 0) > 0;
 }
 
@@ -468,13 +515,14 @@ export function resolveConsentWithdrawalRefund(providerCalled) {
  * consumed AI quota units exactly once so unusable runs never burn the user's
  * allowance.
  * @param {any} db
- * @param {{ userId?: number | string | null, params?: Record<string, any>, quotaUnits?: number, quotaUserId?: number | string | null, quotaTier?: string | null, quotaRequestId?: string | null, providerCallTracker?: any, executor: (...args: any[]) => Promise<any> }} options
+ * @param {{ userId?: number | string | null, params?: Record<string, any>, garmentIds?: Array<number | string> | null, quotaUnits?: number, quotaUserId?: number | string | null, quotaTier?: string | null, quotaRequestId?: string | null, providerCallTracker?: any, executor: (...args: any[]) => Promise<any> }} options
  */
 export async function enqueueVtonJob(
   db,
   {
     userId = null,
     params = {},
+    garmentIds = null,
     quotaUnits = 0,
     quotaUserId = null,
     quotaTier = null,
@@ -491,6 +539,7 @@ export async function enqueueVtonJob(
   const jobId = `vton_${crypto.randomBytes(10).toString('hex')}`;
   const nowIso = new Date().toISOString();
   const payloadHash = computePayloadHash(params);
+  const garmentIdsJson = serializeGarmentIds(garmentIds);
   const uid = Number.isFinite(Number(userId)) && Number(userId) > 0 ? Number(userId) : null;
   const cleanQuotaUnits = Math.max(0, Math.floor(Number(quotaUnits) || 0));
   // Key the quota was consumed under (onboarding demo accounts share one pool); defaults to the user.
@@ -498,10 +547,19 @@ export async function enqueueVtonJob(
 
   await db
     .prepare(
-      `INSERT INTO vton_jobs (id, user_id, status, progress_pct, stage_label, payload_hash, quota_units, quota_refunded, created_at, updated_at)
-       VALUES (?, ?, 'queued', 10, ?, ?, ?, 0, ?, ?)`
+      `INSERT INTO vton_jobs (id, user_id, status, progress_pct, stage_label, payload_hash, garment_ids, quota_units, quota_refunded, created_at, updated_at)
+       VALUES (?, ?, 'queued', 10, ?, ?, ?, ?, 0, ?, ?)`
     )
-    .run(jobId, uid, '피팅 작업 대기열에 등록했어요', payloadHash, cleanQuotaUnits, nowIso, nowIso);
+    .run(
+      jobId,
+      uid,
+      '피팅 작업 대기열에 등록했어요',
+      payloadHash,
+      garmentIdsJson,
+      cleanQuotaUnits,
+      nowIso,
+      nowIso
+    );
 
   const initialJob = await getVtonJobById(db, jobId);
 

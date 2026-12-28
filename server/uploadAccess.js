@@ -103,3 +103,41 @@ export async function releaseDepartedCheckPictures(conn, closetKey = null) {
     .run(...(closetKey ? [closetKey] : []));
   return Number(result?.changes || 0);
 }
+
+/**
+ * Marks the bought shopping checks of a closet whose picture belonged to a deleted garment and no
+ * other garment still uses. A marked check no longer keeps or shows the picture. The check and its
+ * address stay as they were saved.
+ *
+ * @param {any} conn
+ * @param {string} closetKey
+ * @param {Array<string | null | undefined>} urls
+ * @returns {Promise<number>} how many checks were marked
+ */
+export async function releaseDeletedGarmentCheckPictures(conn, closetKey, urls) {
+  const key = String(closetKey || '').trim();
+  if (!key) return 0;
+  const distinctUrls = Array.from(
+    new Set(
+      (Array.isArray(urls) ? urls : [])
+        .map((url) => String(url || '').trim())
+        .filter((url) => url.startsWith('/uploads/'))
+    )
+  );
+  if (distinctUrls.length === 0) return 0;
+  const usesPicture = `(${GARMENT_PHOTO_COLUMNS.map((column) => `g.${column} = ?`).join(' OR ')})`;
+  const stmt = conn.prepare(
+    `UPDATE shopping_checks SET picture_released = 1
+     WHERE picture_released = 0
+       AND was_bought = 1
+       AND closet_owner = ?
+       AND image_url = ?
+       AND NOT EXISTS (SELECT 1 FROM garments g WHERE ${usesPicture})`
+  );
+  let released = 0;
+  for (const url of distinctUrls) {
+    const result = await stmt.run(key, url, ...GARMENT_PHOTO_COLUMNS.map(() => url));
+    released += Number(result?.changes || 0);
+  }
+  return released;
+}
