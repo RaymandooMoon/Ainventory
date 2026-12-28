@@ -316,13 +316,13 @@ export default function TravelPackingSheet({
       );
       try {
         // Only what changed goes out, so another member's changes to the list stay.
-        const result = await writePackingList<{ items?: PackingItem[]; offlineQueued?: boolean }>(
+        const result = await writePackingList<{ items?: PackingItem[] }>(
           listId,
           { method: 'PATCH', body: JSON.stringify({ ...change, lang: resolvedLang }) }
         );
         if (!result) return null;
         const items = result.items;
-        if (!Array.isArray(items) || result.offlineQueued) return nextItems;
+        if (!Array.isArray(items)) return nextItems;
         setLists((prev) => prev.map((l) => (l.id === listId ? { ...l, items } : l)));
         return items;
       } catch (err) {
