@@ -29,6 +29,7 @@ export interface WeatherCanvasOverlayProps {
   timeOfDay?: TimeOfDayPhase;
   umbrellaCollisionEnabled?: boolean;
   isIndoorStage?: boolean;
+  stageStill?: boolean;
   className?: string;
 }
 
@@ -126,6 +127,7 @@ interface AmbientMote {
 const RIPPLE_MIN_Y_RATIO = 0.85;
 const RIPPLE_MAX_Y_RATIO = 0.985;
 const RIPPLE_ASPECT_RATIO = 4.3;
+const STILL_WEATHER_FRAME_INTERVAL_MS = 100;
 
 /**
  * Layer 3 (`z-index: 30`, `pointer-events: none`) Standalone Weather Environment Overlay.
@@ -140,6 +142,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
   timeOfDay = 'day',
   umbrellaCollisionEnabled = true,
   isIndoorStage = false,
+  stageStill = false,
   className = '',
 }: WeatherCanvasOverlayProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -529,9 +532,11 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
       spawnBreathBurst();
     }
 
+    const isStillStage = Boolean(stageStill);
     let disposed = false;
     let isVisibleInViewport = true;
     let rafId = 0;
+    let stillTimerId = 0;
     let lastTs = performance.now();
     let elapsedSec = prefersReducedMotion() ? 1.25 : 0;
     let breathTimerSec = 0;
@@ -604,7 +609,8 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           return;
         }
       }
-      const dt = stillFrame ? 0 : Math.min(0.05, Math.max(0.008, (now - lastTs) / 1000));
+      const maxDt = isStillStage ? 0.12 : 0.05;
+      const dt = stillFrame ? 0 : Math.min(maxDt, Math.max(0.008, (now - lastTs) / 1000));
       lastTs = now;
       if (!stillFrame) elapsedSec += dt;
       const frameScale = stillFrame ? 0 : dt * 60;
@@ -1267,8 +1273,19 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
         ctx.restore();
       }
 
-      if (!stillFrame && canAnimateNow() && !motionGate.isReduced() && !rafId) {
-        rafId = window.requestAnimationFrame((nextNow) => renderFrame(nextNow, false));
+      if (!stillFrame && canAnimateNow() && !motionGate.isReduced() && !rafId && !stillTimerId) {
+        if (isStillStage) {
+          stillTimerId = window.setTimeout(() => {
+            stillTimerId = 0;
+            if (!disposed && canAnimateNow() && !motionGate.isReduced() && !rafId) {
+              rafId = window.requestAnimationFrame((nextNow) => renderFrame(nextNow, false));
+            } else {
+              motionGate.notifyLoopStopped();
+            }
+          }, STILL_WEATHER_FRAME_INTERVAL_MS);
+        } else {
+          rafId = window.requestAnimationFrame((nextNow) => renderFrame(nextNow, false));
+        }
       } else if (!stillFrame) {
         motionGate.notifyLoopStopped();
       }
@@ -1282,7 +1299,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
         renderFrame(lastTs, true);
       },
       startLoop: () => {
-        if (rafId || disposed) return;
+        if (rafId || stillTimerId || disposed) return;
         lastTs = performance.now();
         rafId = window.requestAnimationFrame((nextNow) => renderFrame(nextNow, false));
       },
@@ -1290,6 +1307,10 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
         if (rafId) {
           window.cancelAnimationFrame(rafId);
           rafId = 0;
+        }
+        if (stillTimerId) {
+          window.clearTimeout(stillTimerId);
+          stillTimerId = 0;
         }
       },
     });
@@ -1346,7 +1367,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
       resizeObserver?.disconnect();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [weather, weatherData, activeWeather, isDark, timeOfDay, umbrellaCollisionEnabled, isIndoorStage]);
+  }, [weather, weatherData, activeWeather, isDark, timeOfDay, umbrellaCollisionEnabled, isIndoorStage, stageStill]);
 
   const isRain = activeWeather === 'rain';
 

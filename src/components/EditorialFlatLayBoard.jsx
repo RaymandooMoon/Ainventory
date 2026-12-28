@@ -25,6 +25,7 @@ import {
 } from '../services/vton2DService.ts';
 import { getStoredLang, localizeGarmentName, tx } from '../utils/i18n.ts';
 import { isIosSafariRuntime } from '../utils/iosSafariCompat.ts';
+import { shouldMountCharacterRelightCanvas } from '../utils/webglCapabilities.ts';
 import { scheduleIdleTask } from '../utils/resourcePriority.ts';
 import {
   computeCrossfadeBridgeState,
@@ -620,6 +621,7 @@ const EditorialFlatLayBoard = memo(/** @param {Record<string, any>} props */ fun
   postLoginProgress = 0,
   onUserInteractFlatLay,
   saggingFit = false,
+  stageStill = false,
   pictureBodyEstimated = false,
   legacyMode,
   lang,
@@ -714,7 +716,12 @@ const EditorialFlatLayBoard = memo(/** @param {Record<string, any>} props */ fun
   const [embedVisible, setEmbedVisible] = useState(() =>
     typeof window !== 'undefined' ? window.__AINVTRY_EMBED_VISIBLE__ !== false : true
   );
-  const shouldMountRelightCanvas = relightMountReady && (embedVisible || !isIosSafariRuntime());
+  const shouldMountRelightCanvas = shouldMountCharacterRelightCanvas({
+    stageStill: Boolean(stageStill),
+    relightMountReady,
+    embedVisible,
+    isIosSafari: isIosSafariRuntime(),
+  });
   const isRelightCanvasActive = Boolean(
     hasAiImage && relightCanvasReady && shouldMountRelightCanvas
   );
@@ -746,11 +753,16 @@ const EditorialFlatLayBoard = memo(/** @param {Record<string, any>} props */ fun
   }, [hasAiImage, aiImageUrl]);
 
   useEffect(() => {
+    if (stageStill) {
+      setRelightMountReady(false);
+      setRelightCanvasReady(false);
+      return undefined;
+    }
     if (!hasAiImage || !aiPrimaryPainted || relightMountReady) return undefined;
     return scheduleIdleTask(() => {
       setRelightMountReady(true);
     }, 320);
-  }, [hasAiImage, aiPrimaryPainted, relightMountReady]);
+  }, [stageStill, hasAiImage, aiPrimaryPainted, relightMountReady]);
 
   const stageRef = useRef(null);
   const aiImgRef = useRef(null);

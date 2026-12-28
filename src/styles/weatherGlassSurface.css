@@ -364,6 +364,12 @@ html[data-weather-glass-scope='site'] .site-root[data-site-theme='light'] .wg-ve
   animation: wgSunbeamSweep 7.2s ease-in-out infinite;
 }
 
+/* Match the keyframe's transparent rest so the band does not stay over text. */
+html[data-software-draw='true'] .wg-accent-layer[data-accent='sunbeam-sweep']::before {
+  animation: none;
+  opacity: 0;
+}
+
 /* Thunderstorm & Dry Lightning: irregular non-periodic multi-hit sheet-lightning flash */
 .wg-accent-layer[data-accent='lightning-glint']::before {
   content: '';
