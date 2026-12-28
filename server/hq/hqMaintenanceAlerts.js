@@ -1,7 +1,7 @@
 /**
  * Failure alerts for the scheduled HQ housekeeping pass.
  *
- * Each task (retention, usage) keeps one row in hq_maintenance_state. The
+ * Each task (retention, usage, rooms) keeps one row in hq_maintenance_state. The
  * first failure sends an alert mail; while it keeps failing, a reminder goes
  * out at most every 6 hours; the first success after a failure sends one
  * recovery mail. Mail goes through the same Resend path as the ops watchdog
@@ -16,7 +16,7 @@ import { resolveOpsAlertRecipient } from '../opsAlertRecipient.js';
 
 export const HQ_MAINTENANCE_REMINDER_MS = 6 * 60 * 60 * 1000;
 
-const TASK_LABEL_KO = Object.freeze({ retention: '보관 기간 정리', usage: '사용량 수집' });
+const TASK_LABEL_KO = Object.freeze({ retention: '보관 기간 정리', usage: '사용량 수집', rooms: '삭제한 사무실의 실시간 방 닫기' });
 
 /**
  * Pure decision: what to send for one task result, given its stored state.
@@ -127,7 +127,9 @@ function renderMail(kind, task, result, state, now, env) {
     summary:
       kind === 'recovery'
         ? '15분 주기 정리 작업이 다시 성공했습니다.'
-        : '15분 주기 정리 작업이 실패해 보관 기간이 지난 데이터가 남아 있을 수 있습니다. Cloud Run 로그에서 같은 시각의 [hq-maintenance] 줄을 확인해 주세요.',
+        : task === 'rooms'
+          ? '삭제한 사무실의 실시간 방을 닫지 못했습니다. 15분마다 다시 시도합니다. 실시간 워커 ainvtry-hq-realtime의 상태와 Cloud Run 로그의 [hq-realtime] 줄을 확인해 주세요.'
+          : '15분 주기 정리 작업이 실패해 보관 기간이 지난 데이터가 남아 있을 수 있습니다. Cloud Run 로그에서 같은 시각의 [hq-maintenance] 줄을 확인해 주세요.',
     details,
     recommendedSteps:
       kind === 'recovery'

@@ -22,6 +22,7 @@ import {
 } from './hqHttp.js';
 import { registerHqConnectRoutes } from './hqConnectRoutes.js';
 import { registerHqMaintenanceRoutes } from './hqMaintenance.js';
+import { forgetRoomToClose } from './hqRoomClosures.js';
 import { createHqMcpHandler } from './hqMcp.js';
 import { createHqRealtimePublisher, registerHqRealtimeRoutes } from './hqRealtime.js';
 import { isHqSessionFresh } from './hqUserStore.js';
@@ -101,7 +102,13 @@ function registerAccountRoutes(router, { db, env, publish }) {
     const { deletedWorkspaces, deletedWorkspaceIds, revokedWorkspaceIds } = await deleteHqAccount(db, req.hqUser.id, env);
     // A deleted workspace closes its live room for everyone; elsewhere only this person's sockets close.
     for (const workspaceId of revokedWorkspaceIds) {
-      if (deletedWorkspaceIds.includes(workspaceId)) void publish.closeRoom(workspaceId, req.hqUser.id);
+      if (deletedWorkspaceIds.includes(workspaceId)) {
+        // Until this succeeds the id stays in hq_room_closures, and the maintenance pass tries again.
+        void publish
+          .closeRoom(workspaceId, req.hqUser.id)
+          .then((closed) => (closed ? forgetRoomToClose(db, workspaceId) : undefined))
+          .catch(() => console.warn('[hq-realtime] closed room not cleared'));
+      }
       else void publish.revokeUser(workspaceId, req.hqUser.id);
     }
     res.clearCookie(hqSessionCookieName(env), cookieOptions(env));
@@ -123,8 +130,8 @@ export function createHqRouter({ db, env = process.env, fetchImpl, verifyIdToken
   router.use(requireCsrfHeader);
   router.get('/health', (req, res) => res.json({ ok: true, enabled: true }));
   router.use(rateLimitHqByIp(db, env));
-  registerHqMaintenanceRoutes(router, { db, env, fetchImpl });
   const publish = createHqRealtimePublisher({ env, ...(fetchImpl ? { fetchImpl } : {}) });
+  registerHqMaintenanceRoutes(router, { db, env, fetchImpl, publish });
   registerHqAuthRoutes(router, { db, env, fetchImpl, verifyIdToken, publish });
   router.post('/mcp', createHqMcpHandler(db, { publish, env }));
   // JSON-only Streamable HTTP: no server-initiated SSE stream and no sessions to delete. Clients
