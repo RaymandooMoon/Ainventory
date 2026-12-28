@@ -4,7 +4,7 @@
  * require owner/admin.
  */
 import { createHash } from 'node:crypto';
-import { HQ_BRAND } from './hqConfig.js';
+import { HQ_ACCOUNT_HEADER, HQ_BRAND } from './hqConfig.js';
 import { issueHqAgentToken } from './hqAgentTokens.js';
 import { decideHqApproval, listHqApprovals } from './hqApprovals.js';
 import { confirmHqConnectorAge, deleteHqConnector, listHqConnectors, saveHqConnector } from './hqConnectors.js';
@@ -97,6 +97,11 @@ function registerApprovalRoutes(router, { db, publish }) {
   }));
 }
 
+/** A key is changed only from a page that says whose it is; requireHqUser has compared the name with the session. */
+function requireShownAccount(req) {
+  if (!req.headers[HQ_ACCOUNT_HEADER]) throw new HqError('HQ_ACCOUNT_CHANGED', 409);
+}
+
 function registerConnectorRoutes(router, { db, env }) {
   router.get('/workspaces/:workspaceId/connectors', asyncRoute(async (req, res) => {
     const ws = await loadWorkspace(db, req);
@@ -109,11 +114,13 @@ function registerConnectorRoutes(router, { db, env }) {
     res.status(201).json({ ok: true, connector });
   }));
   router.post('/workspaces/:workspaceId/connectors/:connectorId/confirm-age', asyncRoute(async (req, res) => {
+    requireShownAccount(req);
     const ws = await loadWorkspace(db, req, { manage: true });
     await confirmHqConnectorAge(db, ws.id, req.params.connectorId, req.hqUser.id, req.body?.age16Confirmed, env);
     res.json({ ok: true });
   }));
   router.delete('/workspaces/:workspaceId/connectors/:connectorId', asyncRoute(async (req, res) => {
+    requireShownAccount(req);
     const ws = await loadWorkspace(db, req, { manage: true });
     await deleteHqConnector(db, ws.id, req.params.connectorId, { auditActor: req.hqUser.id });
     res.json({ ok: true });

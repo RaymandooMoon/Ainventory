@@ -1036,8 +1036,10 @@ test('[UPM-HQ-01] a page that shows one account cannot act for another one that 
       .prepare("INSERT INTO hq_connector_credentials (id, workspace_id, provider, ciphertext, masked_prefix, created_at) VALUES ('con_1', ?, 'openai', 'x', 'sk-…', ?)")
       .run(wsId, new Date().toISOString());
     const remove = (account: string) => c.call('DELETE', `/workspaces/${wsId}/connectors/con_1`, undefined, { 'x-hq-account': account });
-    const refused = await remove(first.user.id);
-    assert.deepEqual([refused.status, refused.json.error], [409, 'HQ_ACCOUNT_CHANGED']);
+    // Another account's name and no name at all are refused alike.
+    for (const refused of [await remove(first.user.id), await c.call('DELETE', `/workspaces/${wsId}/connectors/con_1`)]) {
+      assert.deepEqual([refused.status, refused.json.error], [409, 'HQ_ACCOUNT_CHANGED']);
+    }
     assert.equal((await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_connector_credentials').get()).n, 1);
     assert.equal((await remove(second.user.id)).status, 200);
   } finally {
