@@ -110,6 +110,7 @@ export interface StudioWeatherData {
   readonly humidity?: number | null;
   readonly uvIndex?: number;
   readonly weatherTip?: string;
+  readonly weatherTipEn?: string;
   readonly sunrise?: string | null;
   readonly sunset?: string | null;
   readonly isSimulated?: boolean;
@@ -619,6 +620,69 @@ export function resolveStudioCityDisplayLabel({
     return lang === 'en' ? localizeOutfitTitle(koName, 'en') : koName;
   }
   return tx(lang, '서울 중구 명동', 'Seoul · Myeongdong, Jung-gu');
+}
+
+export function resolveWeatherTipText(
+  weather: StudioWeatherData | null,
+  isRainyWeatherActive: boolean,
+  dayTarget: string,
+  lang: string
+): string {
+  if (weather?.reading === 'pending') {
+    return tx(lang, '날씨를 확인하고 있어요.', 'Checking the weather.');
+  }
+  if (weather?.reading === 'unavailable') {
+    return tx(
+      lang,
+      '날씨 정보를 가져오지 못해 현재 기온과 예보 상태를 표시하지 않고 있어요.',
+      'Weather could not be read, so no temperature or forecast is shown.'
+    );
+  }
+  if (lang === 'en') {
+    if (weather?.weatherTipEn && !HANGUL_CHAR_RE.test(String(weather.weatherTipEn))) {
+      return String(weather.weatherTipEn).trim();
+    }
+    if (weather?.weatherTip && !HANGUL_CHAR_RE.test(String(weather.weatherTip))) {
+      return String(weather.weatherTip).trim();
+    }
+  } else if (weather?.weatherTip) {
+    return String(weather.weatherTip).trim();
+  }
+  return tx(
+    lang,
+    isRainyWeatherActive
+      ? '비 예보에 맞춰 생활 방수 아우터와 우산 코디를 우선 추천합니다.'
+      : dayTarget === 'tomorrow'
+        ? '일교차와 체감 온도를 고려해 레이어링 밸런스를 맞춘 내일 코디입니다.'
+        : '일교차와 체감 온도를 고려해 레이어링 밸런스를 맞춘 오늘 코디입니다.',
+    isRainyWeatherActive
+      ? 'Water-resistant outerwear and umbrella styling prioritized for rain.'
+      : dayTarget === 'tomorrow'
+        ? "Balanced layering curated for tomorrow's temperature range."
+        : "Balanced layering curated for today's temperature range."
+  );
+}
+
+export function formatSampleOutfitTitle(sampleNumber: number, lang: string): string {
+  return tx(lang, `샘플 코디 ${sampleNumber}`, `Sample outfit ${sampleNumber}`);
+}
+
+export function resolveDisplayedOutfitTitle({
+  outfitTitle,
+  hasCustomOutfitTitle,
+  sampleOutfitNumber,
+  lang,
+}: {
+  readonly outfitTitle: string;
+  readonly hasCustomOutfitTitle: boolean;
+  readonly sampleOutfitNumber: number | null;
+  readonly lang: string;
+}): string {
+  if (hasCustomOutfitTitle) return outfitTitle;
+  if (sampleOutfitNumber !== null && Number.isFinite(sampleOutfitNumber)) {
+    return formatSampleOutfitTitle(sampleOutfitNumber, lang);
+  }
+  return outfitTitle;
 }
 
 export function deduplicateSavedOutfits<T extends { readonly title?: string | null }>(

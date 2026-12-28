@@ -1,3 +1,4 @@
+import { CITY_COORDS } from '../shared/garmentTaxonomy.js';
 import { HOURLY_FORECAST_PARAM, pickHourlyForecastSlots } from '../shared/hourlyForecast.js';
 
 export interface HourlyForecastSlot {
@@ -10,6 +11,7 @@ export interface HourlyForecastSlot {
 export interface DirectOpenMeteoOptions {
   readonly cityKey: string;
   readonly cityName: string;
+  readonly cityNameEn?: string;
   readonly lat: number;
   readonly lon: number;
   readonly dayTarget: 'today' | 'tomorrow';
@@ -69,6 +71,7 @@ export interface DirectOpenMeteoWeather {
   readonly recommendedMotion: string;
   readonly summary: string;
   readonly weatherTip: string;
+  readonly weatherTipEn: string;
 }
 
 const DIRECT_WEATHER_TTL_MS = 15 * 60 * 1000;
@@ -334,19 +337,41 @@ export function parseOpenMeteoForecastPayload(
   const isWindy = windSpeed !== null && windSpeed >= 22;
 
   const dayLabelKo = options.dayTarget === 'tomorrow' ? '내일' : '오늘';
+  const dayLabelEn = options.dayTarget === 'tomorrow' ? 'tomorrow' : 'today';
+  const rawCityName = String(options.cityName || '').trim();
+  const normalizedCityName = rawCityName.replace(/\s*·\s*/g, ' ').trim();
+  const matchedCityEn =
+    CITY_COORDS.find(
+      (c) =>
+        c.key === options.cityKey ||
+        c.name === rawCityName ||
+        c.name.replace(/\s*·\s*/g, ' ').trim() === normalizedCityName
+    )?.nameEn || '';
+  const cityLabelEn =
+    options.cityNameEn ||
+    matchedCityEn ||
+    (rawCityName && !/[가-힣]/.test(rawCityName) ? rawCityName : 'your area');
   let weatherTip = '';
+  let weatherTipEn = '';
   if (isRainy) {
     const probPart = precipProb !== null ? `(${precipProb}%)` : '';
+    const probPartEn = precipProb !== null ? ` (${precipProb}%)` : '';
     weatherTip = `${dayLabelKo} 비 소식${probPart}이 있습니다. 밝은 밑단 바지나 스웨이드 슈즈는 피하고 발수 아우터·가죽 슈즈 위주로 준비하세요.`;
+    weatherTipEn = `Rain is in the forecast ${dayLabelEn}${probPartEn}. Avoid light-colored hems and suede shoes, and go with water-resistant outerwear and leather shoes.`;
   } else if (isWindy) {
     const windPart = windSpeed !== null ? `(풍속 ${windSpeed}km/h)` : '';
+    const windPartEn = windSpeed !== null ? ` (${windSpeed} km/h)` : '';
     weatherTip = `강한 바람${windPart}이 예보되어 있습니다. 바람을 막아주는 트렌치·오버코트와 머플러 레이어드를 추천합니다.`;
+    weatherTipEn = `Strong winds${windPartEn} are forecast. Layer a wind-blocking trench or overcoat with a scarf.`;
   } else if (diurnalSwing >= 9 && avgTemp > 4) {
     weatherTip = `${dayLabelKo} 최저(${tempMin}°C)와 최고(${tempMax}°C) 기온 차가 ${diurnalSwing}°C로 큽니다. 얇은 이너 위에 탈착하기 좋은 아우터가 필수입니다.`;
+    weatherTipEn = `There is a wide ${diurnalSwing}°C swing ${dayLabelEn} between a low of ${tempMin}°C and a high of ${tempMax}°C. An easy-to-remove outer layer over a thin base layer is essential.`;
   } else if (avgTemp <= 4) {
     weatherTip = `${dayLabelKo}은 최저 ${tempMin}°C, 최고 ${tempMax}°C로 춥습니다. 캐시미어·울 니트와 머플러·장갑 레이어드로 체온을 지켜 주세요.`;
+    weatherTipEn = `It will be cold ${dayLabelEn} with a low of ${tempMin}°C and a high of ${tempMax}°C. Stay warm with cashmere or wool knits, a scarf, and gloves.`;
   } else {
     weatherTip = `${dayLabelKo} ${options.cityName} 기온은 ${tempMin}°C ~ ${tempMax}°C로 활동하기 쾌적합니다.`;
+    weatherTipEn = `Temperatures in ${cityLabelEn} ${dayLabelEn} range from ${tempMin}°C to ${tempMax}°C, comfortable for being out.`;
   }
 
   return {
@@ -394,6 +419,7 @@ export function parseOpenMeteoForecastPayload(
     recommendedMotion: inferWeatherMotion(code, precipProb, windSpeed, condition),
     summary: weatherTip,
     weatherTip,
+    weatherTipEn,
   };
 }
 
