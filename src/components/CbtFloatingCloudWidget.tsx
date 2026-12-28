@@ -1205,6 +1205,8 @@ export default function CbtFloatingCloudWidget({
     if (event.pointerType === 'mouse' && event.button !== 0) return;
 
     clearHoldTimer();
+    // The pause after a drag is for that drag's own click. A new press is a new wish.
+    suppressClickUntilRef.current = 0;
     const isTouch = event.pointerType === 'touch';
 
     if (!isTouch) {
@@ -1310,6 +1312,19 @@ export default function CbtFloatingCloudWidget({
       }
     } catch {
       // Ignore pointer capture release errors
+    }
+
+    // On a slow phone the hold timer can run before a release that came earlier. That was a tap.
+    if (
+      session.pointerType === 'touch' &&
+      session.holdReady &&
+      !isTouchHoldReady(session.downAtMs, event.timeStamp)
+    ) {
+      const back = { x: session.startPosX, y: session.startPosY };
+      posRef.current = back;
+      setPosition(back);
+      setIsDragging(false);
+      return;
     }
 
     if (session.exceeded) {

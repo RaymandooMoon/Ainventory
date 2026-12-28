@@ -62,6 +62,7 @@ const TABLES_WITHOUT_AUTO_ID = new Set([
   'hq_audit_log',
   'hq_agent_tokens',
   'hq_maintenance_state',
+  'hq_room_closures',
   'hq_approvals',
   'hq_agent_status',
   'hq_agent_character',

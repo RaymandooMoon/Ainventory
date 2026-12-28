@@ -17,17 +17,23 @@ export async function startHqServer(env: Env = HQ_TEST_ENV, deps: { fetchImpl?: 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hq-api-'));
   const handle = await createDatabaseAdapter({ databaseUrl: '', dbPath: path.join(dir, 'hq.db') });
   const db = handle.db;
-  const app = express();
-  app.use('/api/hq/v1', createHqRouter({ db, env, ...deps }));
-  const server = http.createServer(app);
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
+  const served = await listenHq(db, env, deps.fetchImpl);
   const close = async () => {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await served.close();
     handle.closeAndFlush?.();
     fs.rmSync(dir, { recursive: true, force: true });
   };
-  return { base: `http://127.0.0.1:${port}/api/hq/v1`, db, close };
+  return { base: served.base, db, close };
+}
+
+/** Another server on the same database, such as one with other settings. */
+export async function listenHq(db: any, env: Env, fetchImpl?: typeof fetch) {
+  const app = express();
+  app.use('/api/hq/v1', createHqRouter({ db, env, ...(fetchImpl ? { fetchImpl } : {}) }));
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  return { base: `http://127.0.0.1:${port}/api/hq/v1`, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
 
 /** Like the pages, it names the account it signed in with when it changes a stored key. */
