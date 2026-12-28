@@ -814,7 +814,7 @@ describe('AU3-A: sessionRef binding, lock serialization, and sign-in mark cleari
 
   it('A3: captures sessionRef from /auth/me and sign-in, sends it on retry, omits when absent, and clears on skipped', async () => {
     globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ user: { id: 42 }, sessionRef: 'ref_from_me_0001' }), {
+      new Response(JSON.stringify({ user: { id: 42 }, sessionRef: 'ref_from_me_0001', sessionAgeSec: 3600 }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       })) as typeof fetch;
@@ -853,7 +853,7 @@ describe('AU3-A: sessionRef binding, lock serialization, and sign-in mark cleari
     globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
       noRefCalls.push(`${init?.method || 'GET'} ${String(url)}`);
       if (String(url).endsWith('/auth/me')) {
-        return new Response(JSON.stringify({ user: { id: 42 }, sessionRef: 'ref_from_probe' }), {
+        return new Response(JSON.stringify({ user: { id: 42 }, sessionRef: 'ref_from_probe', sessionAgeSec: 3600 }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
@@ -1349,7 +1349,7 @@ describe('AU4-A: direct sign-out ref, no-ref retry via /auth/me, and stale-ref r
     const sameWithRef = await runProbe(
       () => setPendingLogoutMark(42),
       async () =>
-        new Response(JSON.stringify({ user: { id: 42 }, sessionRef: 'ref_42_named' }), {
+        new Response(JSON.stringify({ user: { id: 42 }, sessionRef: 'ref_42_named', sessionAgeSec: 3600 }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         })
@@ -1358,6 +1358,51 @@ describe('AU4-A: direct sign-out ref, no-ref retry via /auth/me, and stale-ref r
     assert.equal(sameWithRef.logoutCalls, 1);
     assert.deepEqual(JSON.parse(sameWithRef.logoutBody || '{}'), { sessionRef: 'ref_42_named' });
     assert.equal(sameWithRef.mark, null);
+
+    // The same member's session that began after the sign-out stays signed in, and so does one of unknown age.
+    for (const age of [{ sessionAgeSec: 1 }, {}]) {
+      const newer = await runProbe(
+        () => {
+          setPendingLogoutMark(42);
+          const stored = JSON.parse(local.getItem(PENDING_LOGOUT_KEY) || '{}');
+          local.setItem(PENDING_LOGOUT_KEY, JSON.stringify({ ...stored, at: Date.now() - 60_000 }));
+        },
+        async () =>
+          new Response(JSON.stringify({ user: { id: 42 }, sessionRef: 'ref_42_new', ...age }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+      );
+      assert.equal(newer.cleared, false);
+      assert.equal(newer.logoutCalls, 0);
+      assert.equal(newer.mark?.memberId, '42');
+    }
+
+    // A sign-in that removed the mark while the question was on its way is not undone.
+    const signedInMeanwhile = await runProbe(
+      () => setPendingLogoutMark(42),
+      async () => {
+        clearPendingLogoutMark();
+        return new Response(
+          JSON.stringify({ user: { id: 42 }, sessionRef: 'ref_42_new', sessionAgeSec: 3600 }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+    );
+    assert.equal(signedInMeanwhile.cleared, true);
+    assert.equal(signedInMeanwhile.logoutCalls, 0);
+
+    // Storage that refuses reads and writes: the mark is held in memory for this tab.
+    const refuse = () => {
+      throw new DOMException('denied', 'SecurityError');
+    };
+    const readable = globalThis.localStorage;
+    setGlobal('localStorage', { ...readable, getItem: refuse, setItem: refuse, removeItem: refuse });
+    setPendingLogoutMark(42);
+    assert.equal(getPendingLogoutMark()?.memberId, '42');
+    clearPendingLogoutMark();
+    assert.equal(getPendingLogoutMark(), null);
+    setGlobal('localStorage', readable);
 
     const offline = await runProbe(
       () => setPendingLogoutMark(42),

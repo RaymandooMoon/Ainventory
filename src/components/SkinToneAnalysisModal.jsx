@@ -1478,31 +1478,49 @@ function ProfileModalContent({
       if (savedSet.has('handedness') && confirmedHandedness) {
         dominantHand = confirmedHandedness;
       }
-      if ((savedSet.has('body') || savedSet.has('skin')) && editedFieldsSet.has('gender')) {
+      // An edited value is taken from the draft only where the server's last answer has none or
+      // the same one; when the two differ, the server's stays.
+      const srv = latestConfirmedServerUser;
+      const srvShapeRaw =
+        typeof srv?.bodyShape === 'string' && srv.bodyShapeCustom !== false ? srv.bodyShape.trim() : '';
+      const draftShape = AVATAR_ARCHETYPE_OPTIONS.find(
+        (o) => o.key === cleanedSpec.archetypePreset
+      )?.legacyBodyShape;
+      const draftHex = String(cleanedSpec.appearance.skinToneHex || '').toUpperCase();
+      const srvHexRaw = typeof srv?.skinToneHex === 'string' ? srv.skinToneHex.trim().toUpperCase() : '';
+      const srvSeason = typeof srv?.personalColor === 'string' ? srv.personalColor.trim() : '';
+      if (
+        (savedSet.has('body') || savedSet.has('skin')) &&
+        editedFieldsSet.has('gender') &&
+        (!srv?.gender || !resolvedCommitGender || srv.gender === resolvedCommitGender)
+      ) {
         framePreset = cleanedSpec.framePreset;
       }
       if (savedSet.has('body')) {
-        if (editedFieldsSet.has('body_shape')) {
+        if (
+          editedFieldsSet.has('body_shape') &&
+          (!srvShapeRaw || !draftShape || normalizeBodyShape(srvShapeRaw) === draftShape)
+        ) {
           archetypePreset = cleanedSpec.archetypePreset;
         }
-        if (editedFieldsSet.has('height_cm')) {
+        if (editedFieldsSet.has('height_cm') && !(Number(srv?.heightCm) > 0)) {
           nextAnthro.heightCm = cleanedSpec.anthropometrics.heightCm;
           nextAnthro.heightEstimated = false;
-          nextAnthro.heightEdited = false;
         }
-        if (editedFieldsSet.has('weight_kg')) {
+        if (editedFieldsSet.has('height_cm')) nextAnthro.heightEdited = false;
+        if (editedFieldsSet.has('weight_kg') && !(Number(srv?.weightKg) > 0)) {
           nextAnthro.weightKg = cleanedSpec.anthropometrics.weightKg;
           nextAnthro.weightEstimated = false;
-          nextAnthro.weightEdited = false;
         }
+        if (editedFieldsSet.has('weight_kg')) nextAnthro.weightEdited = false;
       }
       if (savedSet.has('skin')) {
-        if (editedFieldsSet.has('skin_tone_hex')) {
+        if (editedFieldsSet.has('skin_tone_hex') && (!srvHexRaw || srvHexRaw === draftHex)) {
           nextAppearance.mstLevel = cleanedSpec.appearance.mstLevel;
           nextAppearance.mstUndertone = cleanedSpec.appearance.mstUndertone;
           nextAppearance.skinToneHex = cleanedSpec.appearance.skinToneHex;
         }
-        if (editedFieldsSet.has('personal_color')) {
+        if (editedFieldsSet.has('personal_color') && !srvSeason) {
           nextAppearance.personalColor = cleanedSpec.appearance.personalColor;
         }
         if (hasUnsavedPortraitChange) {

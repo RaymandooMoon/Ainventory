@@ -192,7 +192,11 @@ export function registerAuthSessionAndUploadsRoutes(router, deps) {
   router.get('/auth/me', deps.requireStrictUserAuth, (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     const currentRef = typeof deps.sessionRef === 'function' ? deps.sessionRef(req.token) : null;
-    res.json({ user: req.user, ...(currentRef ? { sessionRef: currentRef } : {}) });
+    res.json({
+      user: req.user,
+      ...(currentRef ? { sessionRef: currentRef } : {}),
+      ...(Number.isFinite(req.sessionAgeSec) ? { sessionAgeSec: req.sessionAgeSec } : {}),
+    });
   });
 
   router.post('/auth/cbt-upgrade-premium', deps.requireStrictUserAuth, (req, res) =>

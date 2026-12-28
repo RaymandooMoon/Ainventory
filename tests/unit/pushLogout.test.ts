@@ -1590,7 +1590,7 @@ describe('AU5 sign-out without session ref and cross-tab pending logout marks', 
         const url = String(input);
         calls.push({ url, method: init?.method || 'GET', body: String(init?.body || '') });
         if (url.endsWith('/auth/me')) {
-          return new Response(JSON.stringify({ user: { id: 42 }, sessionRef: 'ref-from-me' }), {
+          return new Response(JSON.stringify({ user: { id: 42 }, sessionRef: 'ref-from-me', sessionAgeSec: 3600 }), {
             status: 200,
             headers: { 'content-type': 'application/json' },
           });

@@ -182,6 +182,19 @@ export function sessionRef(token) {
     .slice(0, 16);
 }
 
+/**
+ * Whole seconds since a session was made, rounded down by up to a second because the stored
+ * time has no fractions. Null when the time can't be read.
+ */
+export function sessionAgeSec(createdAt, nowMs = Date.now()) {
+  const raw = String(createdAt ?? '').trim();
+  if (!raw) return null;
+  const iso = /[zZ]|[+-]\d{2}:?\d{2}$/.test(raw) ? raw : `${raw.replace(' ', 'T')}Z`;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  return Math.max(0, Math.floor((nowMs - ms) / 1000) - 1);
+}
+
 export { safeParseJsonArray };
 
 await initDb();
@@ -814,7 +827,7 @@ async function requireAuth(req, res, next) {
   if (token) {
     const session = await db
       .prepare(`
-        SELECT s.token, s.expires_at, u.*
+        SELECT s.token, s.expires_at, s.created_at AS session_created_at, u.*
         FROM sessions s
         JOIN users u ON u.id = s.user_id
         WHERE s.token IN (?, ?)
@@ -822,6 +835,7 @@ async function requireAuth(req, res, next) {
       .get(...sessionTokenLookupKeys(token));
 
     if (session && new Date(session.expires_at) >= new Date()) {
+      req.sessionAgeSec = sessionAgeSec(session.session_created_at);
       // If caller explicitly sent X-Demo-Mode: sample while logged in, keep user auth but mark sample header if needed
       req.userRow = session;
       req.user = await formatUserPayload(session);

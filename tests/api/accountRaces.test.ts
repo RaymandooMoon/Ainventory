@@ -207,6 +207,7 @@ describe('API: requests that overlap a password change or an account deletion', 
     const me = await call('GET', '/auth/me', loginToken);
     assert.equal(me.status, 200);
     assert.equal(me.json.sessionRef, loginRef);
+    assert.ok(Number(me.json.sessionAgeSec) >= 0 && Number(me.json.sessionAgeSec) < 60);
 
     const oldRef = expectedSessionRef(token);
     assert.notEqual(oldRef, loginRef);

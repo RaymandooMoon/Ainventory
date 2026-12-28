@@ -521,7 +521,7 @@ export function getPendingLogoutMark(): PendingLogoutMark | null {
   try {
     raw = localStorage.getItem(PENDING_LOGOUT_KEY);
   } catch {
-    return null;
+    return unstoredPendingLogout;
   }
   if (!raw) return unstoredPendingLogout;
   try {
@@ -601,6 +601,7 @@ export function setPendingLogoutMarkWithId(memberId?: string | number | null): {
     return { revision: pendingLogoutRevision, id, mark };
   }
   if (typeof localStorage === 'undefined') {
+    unstoredPendingLogout = mark;
     return { revision: pendingLogoutRevision, id, mark };
   }
   try {
@@ -729,11 +730,20 @@ export function retryPendingLogout(): Promise<boolean> {
       if (!activeMark.memberId) {
         return false;
       }
-      // A waiting mark of the same member without a ref: a new sign-in in this browser removes
-      // the mark itself, so what /auth/me names is the session that is owed.
+      // A waiting mark of the same member without a ref: the session that /auth/me names is ended
+      // only when it is older than the mark. A sign-in through another page can finish before
+      // that page removes the mark, and that new session must stay.
       const tabBearerToken = getStoredToken();
       try {
         const me = await rawNetworkFetch('/auth/me', { method: 'GET' });
+        // A sign-in may have finished while this waited (it goes on without the lock after
+        // 5 s) and has removed the mark then: the session just named is the new one, so stop.
+        if (
+          revAtStart !== pendingLogoutRevision ||
+          !isSamePendingLogoutMark(getPendingLogoutMark(), activeMark)
+        ) {
+          return !getPendingLogoutMark();
+        }
         const meUser = me?.user as { id?: string | number | null } | null | undefined;
         const meUserId =
           meUser && meUser.id !== null && meUser.id !== undefined
@@ -778,6 +788,10 @@ export function retryPendingLogout(): Promise<boolean> {
             }
             return false;
           }
+        }
+        const ageSec = typeof me?.sessionAgeSec === 'number' ? me.sessionAgeSec : NaN;
+        if (!(activeMark.at > 0) || !(ageSec * 1000 >= Date.now() - activeMark.at)) {
+          return false;
         }
         targetRef = meRef;
       } catch (err) {

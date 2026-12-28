@@ -664,6 +664,33 @@ describe('AU5 gender button marking and server-value preservation on save', () =
       assert.equal(afterPartial.appearance.skinToneHex, '#E8C5B0');
       assert.equal(afterPartial.appearance.personalColor, 'spring_warm');
 
+      // 3b) The server answered with other values than the edited ones: the server's are kept.
+      const differsDraft = sanitizeAvatarSpec({
+        ...initialSpec,
+        anthropometrics: { ...initialSpec.anthropometrics, heightCm: 181, heightEdited: true },
+        appearance: { ...initialSpec.appearance, skinToneHex: '#6F4A34', personalColor: 'autumn_warm' },
+      });
+      const serverAnswer = {
+        id: 42,
+        gender: 'female',
+        heightCm: 180,
+        weightKg: 74,
+        skinToneHex: '#C6906F',
+        personalColor: 'summer_cool',
+      };
+      await runCommitAvatarStudioChanges({
+        primarySource: 'skin',
+        user: { id: 42, gender: 'female', heightCm: 190, weightKg: 74 },
+        draftSpec: differsDraft,
+        editedFields: ['height_cm', 'skin_tone_hex', 'personal_color'],
+        onApplyBodySpec: async () => serverAnswer,
+        onApplySkinProfile: async () => serverAnswer,
+      });
+      const afterDiffers = getAvatarSpecSnapshot().spec;
+      assert.equal(afterDiffers.anthropometrics.heightCm, 180);
+      assert.equal(afterDiffers.appearance.skinToneHex, '#C6906F');
+      assert.equal(afterDiffers.appearance.personalColor, 'summer_cool');
+
       // 4) Site demo keeps full draft behavior (including local-only fields).
       const demoDraft = sanitizeAvatarSpec({
         ...initialSpec,
