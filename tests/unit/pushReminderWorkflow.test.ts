@@ -135,7 +135,7 @@ describe('daily-weather-push.yml and Cloud Scheduler safety guards', () => {
       if (!addr || typeof addr === 'string') throw new Error('Failed to bind test server');
       for (const value of ['TRUE', 'True', '1', '']) {
         envState.PUSH_SCHEDULE_ENABLED = value;
-        const res = await fetch(`http://127.0.0.1:${addr.port}/api/ops/daily-reminders`, {
+        const res: Response = await fetch(`http://127.0.0.1:${addr.port}/api/ops/daily-reminders`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
