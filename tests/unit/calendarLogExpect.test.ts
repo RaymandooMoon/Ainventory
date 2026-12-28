@@ -104,7 +104,7 @@ describe('calendar log expect builder and CalendarView delete guard', () => {
     // The comparison is left out only when the app knows it is offline, and there is one request.
     assert.match(
       fnSrc,
-      /storedRow && Number\(logId\) > 0 && !storedRow\.offlinePending && !isEffectivelyOffline\(\)/
+      /const comparable = Number\(logId\) > 0 && !isEffectivelyOffline\(\);\s*if \(comparable && !storedRow\) \{\s*throw/
     );
     assert.match(fnSrc, /\.\.\.\(comparable/);
     assert.match(fnSrc, /지워졌는지 확인하지 못했어요\./);

@@ -1763,11 +1763,13 @@ export default function CalendarView({
       } else {
         // Read raw rows at press time so a retry after LOG_CHANGED sends the reloaded values.
         const storedRow = logsRef.current.find((l) => Number(l?.id) === Number(logId)) || null;
-        // Offline, or for an entry that hasn't reached the server yet, nothing can be compared: the
-        // plain delete goes to the queue. A delete that fails on the way is never sent again without
-        // the comparison.
-        const comparable =
-          storedRow && Number(logId) > 0 && !storedRow.offlinePending && !isEffectivelyOffline();
+        // Offline, or for an entry the server doesn't have yet, nothing can be compared: the plain
+        // delete goes to the queue. Any other delete carries the comparison, and one that fails on
+        // the way is never sent again without it.
+        const comparable = Number(logId) > 0 && !isEffectivelyOffline();
+        if (comparable && !storedRow) {
+          throw new ApiError('LOG_CHANGED', { status: 409, data: { error: 'LOG_CHANGED' } });
+        }
         await apiFetch(`/calendar/${logId}`, {
           method: 'DELETE',
           ...(comparable
