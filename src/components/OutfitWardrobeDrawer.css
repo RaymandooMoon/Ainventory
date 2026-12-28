@@ -135,7 +135,12 @@
     width: 100%;
     max-width: none;
     margin: 0;
-    height: clamp(460px, calc(100dvh - 180px), 740px);
+    /* Reserve top bar (up to 113px with free-draw bubble), floating tab bar (66px + bottom inset), and >= 8px gap. */
+    height: clamp(
+      460px,
+      calc(100dvh - 194px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px))),
+      740px
+    );
     min-height: 460px;
     aspect-ratio: auto;
     border-radius: 0;
@@ -150,7 +155,11 @@
     min-width: 0;
     min-height: 0;
     height: 100%;
-    max-height: clamp(460px, calc(100dvh - 180px), 740px);
+    max-height: clamp(
+      460px,
+      calc(100dvh - 194px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px))),
+      740px
+    );
     overflow: hidden;
     padding: 14px 10px 12px;
     border-radius: 0;
