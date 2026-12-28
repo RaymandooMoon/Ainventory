@@ -29,6 +29,11 @@ import {
 } from './closetService.js';
 import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 
+/** Every step save writes all fields, so saves of one member run one after another. */
+function lockedUserSql(db) {
+  return `SELECT * FROM users WHERE id = ?${db?.dialect === 'postgres' ? ' FOR UPDATE' : ''}`;
+}
+
 const MAX_ONBOARDING_PHOTO_DATA_URL_LEN = 3_800_000;
 const PHOTO_DATA_URL_RE = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/;
 const ONBOARDING_PHOTO_RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
@@ -661,7 +666,7 @@ export function mountOnboardingRoutes(
           : {};
 
       const txResult = await db.transaction(async () => {
-        const prevRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+        const prevRow = await db.prepare(lockedUserSql(db)).get(req.user.id);
         if (!prevRow) {
           return { errorStatus: 404, error: '계정 정보를 찾을 수 없습니다.', code: 'USER_NOT_FOUND' };
         }
@@ -729,7 +734,10 @@ export function mountOnboardingRoutes(
           currentDbStatus === 'completed'
             ? 'completed'
             : nextStatusCandidate || (currentDbStatus === 'not_started' ? 'in_progress' : currentDbStatus);
-        const nextStep = nextStepCandidate || normalizeOnboardingStepKey(prevRow.onboarding_step);
+        // A late save from another tab must not take a finished guide back.
+        const nextStep =
+          (currentDbStatus === 'completed' ? null : nextStepCandidate) ||
+          normalizeOnboardingStepKey(prevRow.onboarding_step);
 
         // Canonical lock order: UPDATE users FIRST, then upsert profile_configs
         await db
@@ -1026,7 +1034,8 @@ export function mountOnboardingRoutes(
       const nowIso = new Date().toISOString();
 
       const updatedUser = await db.transaction(async () => {
-        const prevRow = (await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id)) || {};
+        const prevRow = await db.prepare(lockedUserSql(db)).get(req.user.id);
+        if (!prevRow) return null;
         const mergedSteps = {
           ...parseOnboardingStepsJson(prevRow.onboarding_steps_json),
           ...(body.stepsPatch && typeof body.stepsPatch === 'object' ? body.stepsPatch : {}),
@@ -1050,6 +1059,9 @@ export function mountOnboardingRoutes(
         return db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
       });
 
+      if (!updatedUser) {
+        return res.status(401).json({ error: '로그인이 필요합니다.', code: 'AUTH_REQUIRED' });
+      }
       return res.json({
         ok: true,
         user: await formatUserPayload(updatedUser),

@@ -286,7 +286,7 @@ describe('skin profile and body spec gender confirmation rules', () => {
       /const accountGender = accountUser\.gender === 'female' \? 'female' : 'male';/
     );
     assert.match(appSrc, /omitUnconfirmedGender: !accountGender/);
-    assert.match(appSrc, /omitUnconfirmedGender: !resolvedGender/);
+    assert.match(appSrc, /omitUnconfirmedGender: !mergedBody\.hasConfirmedGender/);
     assert.doesNotMatch(
       appSrc,
       /user && !user\.isSampleDemo\s*\?\s*user\.gender === 'female'\s*\?\s*'female'\s*:\s*'male'/

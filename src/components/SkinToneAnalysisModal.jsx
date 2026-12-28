@@ -1,6 +1,10 @@
 import { ACCOUNT_CHANGED } from '../shared/memberConfirmation.js';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { isSiteDemoUser } from '../utils/api.ts';
+import {
+  getStoredToken,
+  isSiteDemoUser,
+  isStaticStandaloneWithoutApi,
+} from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import {
   AlertCircle,
@@ -37,13 +41,18 @@ import {
   avatarSpecToLegacyBodySpec,
   bridgeLegacyPropsToAvatarSpec,
   getAvatarSpecSnapshot,
+  normalizeArchetypePreset,
+  normalizeFramePreset,
   resolveCoupledBodyMetrics,
   sanitizeAvatarSpec,
   setAvatarSpec,
   validateHeightCmInput,
 } from '../services/avatarSpecStore.ts';
 import { findClosestMstFromHex, getMstSwatch } from '../services/monkSkinTone.ts';
-import { getConfirmedBodyGender } from '../services/parametricAvatar3D.ts';
+import {
+  getConfirmedBodyGender,
+  normalizeBodyShape,
+} from '../services/parametricAvatar3D.ts';
 import { getConfirmedSkinGender } from '../services/skinProfileStore.ts';
 import {
   runProfileStudioSave,
@@ -278,6 +287,12 @@ function ProfileModalContent({
   const [draftSpec, setDraftSpec] = useState(
     () => bridgeLegacyPropsToAvatarSpec({ skinProfile, bodySpec, user }).spec
   );
+  const editedFieldsRef = useRef(new Set());
+  const markFieldsEdited = useCallback((fields) => {
+    for (const field of fields) {
+      editedFieldsRef.current.add(field);
+    }
+  }, []);
 
   // VTON Model Style preference ('stylized_isometric' default when no photo; 'photorealistic' gated on user photo)
   const [draftStylePref, setDraftStylePref] = useState(() => getStoredVtonStylePreference());
@@ -802,6 +817,7 @@ function ProfileModalContent({
       setAnalysisResult(res);
       setDraftSubType(res.subTypeLabelKo);
       setDraftPresetKey(res.matchedPresetKey);
+      markFieldsEdited(['skin_tone_hex', 'personal_color']);
 
       if (resolvedFaceUrl) {
         setCandidateFaceUrl(resolvedFaceUrl);
@@ -1102,6 +1118,7 @@ function ProfileModalContent({
 
   const handlePickPreset = (preset) => {
     triggerHaptic('selection');
+    markFieldsEdited(['skin_tone_hex', 'personal_color']);
     const mst = findClosestMstFromHex(preset.skinToneHex);
     setDraftPresetKey(preset.key);
     setDraftSubType(preset.subTypeLabelKo);
@@ -1122,6 +1139,7 @@ function ProfileModalContent({
   const handleCustomHexChange = (e) => {
     const hex = String(e.target.value || '').toUpperCase();
     if (!/^#[0-9A-F]{6}$/.test(hex)) return;
+    markFieldsEdited(['skin_tone_hex']);
     const closest = findClosestSkinPreset(hex, draftSeason);
     const mst = findClosestMstFromHex(hex);
     setDraftPresetKey(closest.key);
@@ -1140,6 +1158,7 @@ function ProfileModalContent({
   };
 
   const handleSelectMstSwatch = (swatch) => {
+    markFieldsEdited(['skin_tone_hex', 'personal_color']);
     const closest = findClosestSkinPreset(swatch.hex, swatch.personalColor);
     setDraftPresetKey(closest.key);
     setDraftSubType(closest.subTypeLabelKo);
@@ -1186,10 +1205,14 @@ function ProfileModalContent({
     const seasonInfo = SEASON_BEST_SWATCHES[seasonKey] || SEASON_BEST_SWATCHES.autumn_warm;
     const mstSwatch = getMstSwatch(app.mstLevel, app.mstUndertone);
     const legacyBody = avatarSpecToLegacyBodySpec(cleanedSpec, fallbackGender);
+    const editedFieldsSet = new Set(editedFieldsRef.current);
+    if (cleanedSpec.anthropometrics.heightEdited) editedFieldsSet.add('height_cm');
+    if (cleanedSpec.anthropometrics.weightEdited) editedFieldsSet.add('weight_kg');
+    const editedFields = Array.from(editedFieldsSet);
     const explicitFrameGender =
-      cleanedSpec.framePreset === 'feminine'
+      editedFieldsSet.has('gender') && cleanedSpec.framePreset === 'feminine'
         ? 'female'
-        : cleanedSpec.framePreset === 'masculine'
+        : editedFieldsSet.has('gender') && cleanedSpec.framePreset === 'masculine'
           ? 'male'
           : null;
     const resolvedCommitGender = isSignedAccount
@@ -1221,6 +1244,9 @@ function ProfileModalContent({
     };
 
     const skinChanged =
+      editedFieldsSet.has('skin_tone_hex') ||
+      editedFieldsSet.has('personal_color') ||
+      editedFieldsSet.has('gender') ||
       (resolvedCommitGender
         ? skinProfile?.gender !== resolvedCommitGender ||
           (explicitFrameGender && !skinProfile?.genderConfirmed)
@@ -1232,6 +1258,11 @@ function ProfileModalContent({
       (skinProfile?.portraitDataUrl || null) !== (skinPayload.portraitDataUrl || null);
 
     const bodyChanged =
+      editedFieldsSet.has('height_cm') ||
+      editedFieldsSet.has('weight_kg') ||
+      editedFieldsSet.has('body_shape') ||
+      editedFieldsSet.has('gender') ||
+      editedFieldsSet.has('handedness') ||
       (resolvedCommitGender
         ? bodySpec?.gender !== resolvedCommitGender ||
           (explicitFrameGender && !bodySpec?.genderConfirmed)
@@ -1264,9 +1295,31 @@ function ProfileModalContent({
       hasFacePhoto: Boolean(app.facePhotoUrl),
     });
 
+    const isStandaloneOrDemo =
+      isSiteDemo ||
+      !isSignedAccount ||
+      isStaticStandaloneWithoutApi() ||
+      getStoredToken().startsWith('standalone');
+    /** @type {any} */
+    let latestConfirmedServerUser = null;
+    /** @param {any} res */
+    const captureConfirmedServerUser = (res) => {
+      if (!res || typeof res !== 'object') return res;
+      const candidate =
+        res.user && typeof res.user === 'object'
+          ? res.user
+          : res.id !== undefined
+            ? res
+            : null;
+      if (candidate) {
+        latestConfirmedServerUser = candidate;
+      }
+      return res;
+    };
+
     /** @type {import('../services/profileConfigService.ts').ProfileStudioSaveStep[]} */
     const saveSteps = [];
-    if (!isSiteDemo) {
+    if (!isSiteDemo && editedFieldsSet.has('handedness')) {
       saveSteps.push({
         key: 'handedness',
         run: () => saveServerHandednessConfig(cleanedSpec.dominantHand, { skipQueue: true }),
@@ -1283,8 +1336,9 @@ function ProfileModalContent({
                 skipQueue: true,
                 expectedOwnerId,
                 handedness: confirmedHandedness ?? cleanedSpec.dominantHand,
+                editedFields,
               })
-            ),
+            ).then(captureConfirmedServerUser),
         });
       }
       if (onApplyBodySpec) {
@@ -1297,8 +1351,9 @@ function ProfileModalContent({
                 skipQueue: true,
                 expectedOwnerId,
                 handedness: confirmedHandedness ?? cleanedSpec.dominantHand,
+                editedFields,
               })
-            ),
+            ).then(captureConfirmedServerUser),
         });
       }
     } else {
@@ -1312,8 +1367,9 @@ function ProfileModalContent({
                 skipQueue: true,
                 expectedOwnerId,
                 handedness: confirmedHandedness ?? cleanedSpec.dominantHand,
+                editedFields,
               })
-            ),
+            ).then(captureConfirmedServerUser),
         });
       }
       if (onApplySkinProfile) {
@@ -1326,11 +1382,161 @@ function ProfileModalContent({
                 skipQueue: true,
                 expectedOwnerId,
                 handedness: confirmedHandedness ?? cleanedSpec.dominantHand,
+                editedFields,
               })
-            ),
+            ).then(captureConfirmedServerUser),
         });
       }
     }
+
+    /**
+     * @param {Set<string>} savedSet
+     * @param {'right' | 'left' | null} confirmedHandedness
+     * @param {boolean} allSucceeded
+     */
+    const buildSpecFromSnapshotAndEdited = (savedSet, confirmedHandedness, allSucceeded) => {
+      const baseAvatarSpec = getAvatarSpecSnapshot().spec;
+      // Hair, face, body volume and the other sliders live on this device only:
+      // the draft is their one source. The fields the server knows start from the
+      // snapshot, which holds the server's answer by now.
+      const localSource = allSucceeded ? cleanedSpec : baseAvatarSpec;
+      let framePreset = baseAvatarSpec.framePreset;
+      let archetypePreset = baseAvatarSpec.archetypePreset;
+      let dominantHand = baseAvatarSpec.dominantHand;
+      const baseAnthro = baseAvatarSpec.anthropometrics;
+      const nextAnthro = {
+        ...localSource.anthropometrics,
+        heightCm: baseAnthro.heightCm,
+        weightKg: baseAnthro.weightKg,
+        heightEstimated: baseAnthro.heightEstimated,
+        weightEstimated: baseAnthro.weightEstimated,
+        heightEdited: baseAnthro.heightEdited,
+        weightEdited: baseAnthro.weightEdited,
+      };
+      if (!allSucceeded && savedSet.has('body')) {
+        nextAnthro.shoulderScale = cleanedSpec.anthropometrics.shoulderScale;
+        nextAnthro.waistScale = cleanedSpec.anthropometrics.waistScale;
+        nextAnthro.hipScale = cleanedSpec.anthropometrics.hipScale;
+      }
+      const nextAppearance = {
+        ...localSource.appearance,
+        mstLevel: baseAvatarSpec.appearance.mstLevel,
+        mstUndertone: baseAvatarSpec.appearance.mstUndertone,
+        skinToneHex: baseAvatarSpec.appearance.skinToneHex,
+        personalColor: baseAvatarSpec.appearance.personalColor,
+      };
+
+      // Apply confirmed server values when App did not update avatarSpecStore before commitConfirmed.
+      if (latestConfirmedServerUser) {
+        const srv = latestConfirmedServerUser;
+        if (
+          (srv.gender === 'female' || srv.gender === 'male') &&
+          (srv.gender !== user?.gender || (framePreset !== 'custom' && framePreset !== 'androgynous'))
+        ) {
+          framePreset = normalizeFramePreset(srv.gender, framePreset);
+        }
+        const srvHeight = Number(srv.heightCm);
+        if (Number.isFinite(srvHeight) && srvHeight > 0) {
+          nextAnthro.heightCm = Math.round(srvHeight);
+          nextAnthro.heightEstimated = false;
+        }
+        const srvWeight = Number(srv.weightKg);
+        if (Number.isFinite(srvWeight) && srvWeight > 0) {
+          nextAnthro.weightKg = Math.round(srvWeight);
+          nextAnthro.weightEstimated = false;
+        }
+        if (
+          typeof srv.bodyShape === 'string' &&
+          srv.bodyShape.trim() &&
+          srv.bodyShapeCustom !== false
+        ) {
+          const srvShape = normalizeBodyShape(srv.bodyShape);
+          const currentArchMeta = AVATAR_ARCHETYPE_OPTIONS.find(
+            (o) => o.key === archetypePreset
+          );
+          if (!currentArchMeta || srvShape !== currentArchMeta.legacyBodyShape) {
+            archetypePreset = normalizeArchetypePreset(srvShape, archetypePreset);
+          }
+        }
+        if (typeof srv.skinToneHex === 'string' && srv.skinToneHex.trim()) {
+          const srvHex = srv.skinToneHex.trim().toUpperCase();
+          if (srvHex !== String(nextAppearance.skinToneHex || '').toUpperCase()) {
+            const closest = findClosestMstFromHex(srvHex);
+            nextAppearance.mstLevel = closest.level;
+            nextAppearance.mstUndertone = closest.undertone;
+          }
+          nextAppearance.skinToneHex = srvHex;
+        }
+        if (typeof srv.personalColor === 'string' && srv.personalColor.trim()) {
+          nextAppearance.personalColor = normalizeSeasonKey(srv.personalColor);
+        }
+        if (srv.handedness === 'left' || srv.handedness === 'right') {
+          dominantHand = srv.handedness;
+        }
+      }
+
+      if (savedSet.has('handedness') && confirmedHandedness) {
+        dominantHand = confirmedHandedness;
+      }
+      // An edited value is taken from the draft only where the server's last answer has none or
+      // the same one; when the two differ, the server's stays.
+      const srv = latestConfirmedServerUser;
+      const srvShapeRaw =
+        typeof srv?.bodyShape === 'string' && srv.bodyShapeCustom !== false ? srv.bodyShape.trim() : '';
+      const draftShape = AVATAR_ARCHETYPE_OPTIONS.find(
+        (o) => o.key === cleanedSpec.archetypePreset
+      )?.legacyBodyShape;
+      const draftHex = String(cleanedSpec.appearance.skinToneHex || '').toUpperCase();
+      const srvHexRaw = typeof srv?.skinToneHex === 'string' ? srv.skinToneHex.trim().toUpperCase() : '';
+      const srvSeason = typeof srv?.personalColor === 'string' ? srv.personalColor.trim() : '';
+      if (
+        (savedSet.has('body') || savedSet.has('skin')) &&
+        editedFieldsSet.has('gender') &&
+        (!srv?.gender || !resolvedCommitGender || srv.gender === resolvedCommitGender)
+      ) {
+        framePreset = cleanedSpec.framePreset;
+      }
+      if (savedSet.has('body')) {
+        if (
+          editedFieldsSet.has('body_shape') &&
+          (!srvShapeRaw || !draftShape || normalizeBodyShape(srvShapeRaw) === draftShape)
+        ) {
+          archetypePreset = cleanedSpec.archetypePreset;
+        }
+        if (editedFieldsSet.has('height_cm') && !(Number(srv?.heightCm) > 0)) {
+          nextAnthro.heightCm = cleanedSpec.anthropometrics.heightCm;
+          nextAnthro.heightEstimated = false;
+        }
+        if (editedFieldsSet.has('height_cm')) nextAnthro.heightEdited = false;
+        if (editedFieldsSet.has('weight_kg') && !(Number(srv?.weightKg) > 0)) {
+          nextAnthro.weightKg = cleanedSpec.anthropometrics.weightKg;
+          nextAnthro.weightEstimated = false;
+        }
+        if (editedFieldsSet.has('weight_kg')) nextAnthro.weightEdited = false;
+      }
+      if (savedSet.has('skin')) {
+        if (editedFieldsSet.has('skin_tone_hex') && (!srvHexRaw || srvHexRaw === draftHex)) {
+          nextAppearance.mstLevel = cleanedSpec.appearance.mstLevel;
+          nextAppearance.mstUndertone = cleanedSpec.appearance.mstUndertone;
+          nextAppearance.skinToneHex = cleanedSpec.appearance.skinToneHex;
+        }
+        if (editedFieldsSet.has('personal_color') && !srvSeason) {
+          nextAppearance.personalColor = cleanedSpec.appearance.personalColor;
+        }
+        if (hasUnsavedPortraitChange) {
+          nextAppearance.facePhotoUrl = cleanedSpec.appearance.facePhotoUrl;
+        }
+      }
+
+      return sanitizeAvatarSpec({
+        ...localSource,
+        framePreset,
+        archetypePreset,
+        dominantHand,
+        anthropometrics: nextAnthro,
+        appearance: nextAppearance,
+      });
+    };
 
     setSavingProfile(true);
     await runProfileStudioSave({
@@ -1338,11 +1544,14 @@ function ProfileModalContent({
       steps: saveSteps,
       isUiActive,
       commitConfirmed: ({ savedStepKeys, confirmedHandedness, allSucceeded }) => {
+        const savedSet = new Set(savedStepKeys);
         if (allSucceeded) {
-          const finalSpec = sanitizeAvatarSpec({
-            ...cleanedSpec,
-            dominantHand: confirmedHandedness ?? cleanedSpec.dominantHand,
-          });
+          const finalSpec = isStandaloneOrDemo
+            ? sanitizeAvatarSpec({
+                ...cleanedSpec,
+                dominantHand: confirmedHandedness ?? cleanedSpec.dominantHand,
+              })
+            : buildSpecFromSnapshotAndEdited(savedSet, confirmedHandedness, allSucceeded);
           try {
             setAvatarSpec(finalSpec, { throwOnStorageError: !isSiteDemo, persist: !isSiteDemo });
           } catch (storageErr) {
@@ -1353,42 +1562,45 @@ function ProfileModalContent({
           setStoredVtonStylePreference(resolvedStyleToSave);
           return;
         }
-        const savedSet = new Set(savedStepKeys);
-        const baseAvatarSpec = getAvatarSpecSnapshot().spec;
-        const reconciledSpec = sanitizeAvatarSpec({
-          ...baseAvatarSpec,
-          framePreset:
-            savedSet.has('body') || savedSet.has('skin')
-              ? cleanedSpec.framePreset
-              : baseAvatarSpec.framePreset,
-          archetypePreset: savedSet.has('body')
-            ? cleanedSpec.archetypePreset
-            : baseAvatarSpec.archetypePreset,
-          dominantHand:
-            savedSet.has('handedness') && confirmedHandedness
-              ? confirmedHandedness
-              : baseAvatarSpec.dominantHand,
-          anthropometrics: savedSet.has('body')
-            ? {
-                ...baseAvatarSpec.anthropometrics,
-                heightCm: cleanedSpec.anthropometrics.heightCm,
-                weightKg: cleanedSpec.anthropometrics.weightKg,
-                shoulderScale: cleanedSpec.anthropometrics.shoulderScale,
-                waistScale: cleanedSpec.anthropometrics.waistScale,
-                hipScale: cleanedSpec.anthropometrics.hipScale,
-              }
-            : baseAvatarSpec.anthropometrics,
-          appearance: savedSet.has('skin')
-            ? {
-                ...baseAvatarSpec.appearance,
-                mstLevel: cleanedSpec.appearance.mstLevel,
-                mstUndertone: cleanedSpec.appearance.mstUndertone,
-                skinToneHex: cleanedSpec.appearance.skinToneHex,
-                personalColor: cleanedSpec.appearance.personalColor,
-                facePhotoUrl: cleanedSpec.appearance.facePhotoUrl,
-              }
-            : baseAvatarSpec.appearance,
-        });
+        const reconciledSpec = isStandaloneOrDemo
+          ? (() => {
+              const baseAvatarSpec = getAvatarSpecSnapshot().spec;
+              return sanitizeAvatarSpec({
+                ...baseAvatarSpec,
+                framePreset:
+                  savedSet.has('body') || savedSet.has('skin')
+                    ? cleanedSpec.framePreset
+                    : baseAvatarSpec.framePreset,
+                archetypePreset: savedSet.has('body')
+                  ? cleanedSpec.archetypePreset
+                  : baseAvatarSpec.archetypePreset,
+                dominantHand:
+                  savedSet.has('handedness') && confirmedHandedness
+                    ? confirmedHandedness
+                    : baseAvatarSpec.dominantHand,
+                anthropometrics: savedSet.has('body')
+                  ? {
+                      ...baseAvatarSpec.anthropometrics,
+                      heightCm: cleanedSpec.anthropometrics.heightCm,
+                      weightKg: cleanedSpec.anthropometrics.weightKg,
+                      shoulderScale: cleanedSpec.anthropometrics.shoulderScale,
+                      waistScale: cleanedSpec.anthropometrics.waistScale,
+                      hipScale: cleanedSpec.anthropometrics.hipScale,
+                    }
+                  : baseAvatarSpec.anthropometrics,
+                appearance: savedSet.has('skin')
+                  ? {
+                      ...baseAvatarSpec.appearance,
+                      mstLevel: cleanedSpec.appearance.mstLevel,
+                      mstUndertone: cleanedSpec.appearance.mstUndertone,
+                      skinToneHex: cleanedSpec.appearance.skinToneHex,
+                      personalColor: cleanedSpec.appearance.personalColor,
+                      facePhotoUrl: cleanedSpec.appearance.facePhotoUrl,
+                    }
+                  : baseAvatarSpec.appearance,
+              });
+            })()
+          : buildSpecFromSnapshotAndEdited(savedSet, confirmedHandedness, allSucceeded);
         try {
           setAvatarSpec(reconciledSpec, { persist: !isSiteDemo });
           if (savedSet.has('skin')) {
@@ -1821,6 +2033,9 @@ function ProfileModalContent({
                 onClick={() => {
                   if (user?.genderLocked) return;
                   triggerHaptic('selection');
+                  if (fallbackGender !== 'male' || draftSpec.framePreset !== 'masculine') {
+                    markFieldsEdited(['gender']);
+                  }
                   setDraftSpec((prev) =>
                     sanitizeAvatarSpec({
                       ...prev,
@@ -1849,6 +2064,9 @@ function ProfileModalContent({
                 onClick={() => {
                   if (user?.genderLocked) return;
                   triggerHaptic('selection');
+                  if (fallbackGender !== 'female' || draftSpec.framePreset !== 'feminine') {
+                    markFieldsEdited(['gender']);
+                  }
                   setDraftSpec((prev) =>
                     sanitizeAvatarSpec({
                       ...prev,
@@ -2905,6 +3123,7 @@ function ProfileModalContent({
               lang={lang}
               draftSpec={draftSpec}
               onChangeDraftSpec={setDraftSpec}
+              onMarkEdited={markFieldsEdited}
               heightInputText={heightInputText}
               onHeightInputChange={setHeightInputText}
               onHeightValidationError={handleHeightValidationError}
