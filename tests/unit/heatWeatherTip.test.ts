@@ -87,19 +87,19 @@ describe('heatWeatherTip', () => {
         level: 1,
         input: { dayTarget: 'today', tempMin: 22, tempMax: 28 },
         ko: '오늘 최저 22°C, 최고 28°C로 덥습니다. 얇고 바람이 잘 통하는 반팔이나 민소매를 추천합니다.',
-        en: 'It will be hot today, from 22°C to 28°C. Go for thin, breathable short sleeves or sleeveless tops.',
+        en: 'It will be hot today (low 22°C, high 28°C). Go for thin, breathable short sleeves or sleeveless tops.',
       },
       {
         level: 2,
         input: { dayTarget: 'tomorrow', tempMin: 24, tempMax: 33 },
         ko: '내일 최저 24°C, 최고 33°C로 매우 덥습니다. 통기성 좋은 린넨·코튼 옷을 입고 물을 자주 마셔 주세요.',
-        en: 'It will be very hot tomorrow, from 24°C to 33°C. Wear breathable linen or cotton and drink water often.',
+        en: 'It will be very hot tomorrow (low 24°C, high 33°C). Wear breathable linen or cotton and drink water often.',
       },
       {
         level: 3,
         input: { dayTarget: 'today', tempMin: 26, tempMax: 34, feelsLikeMax: 37 },
-        ko: '오늘 최저 26°C, 최고 34°C이고 체감 더위가 매우 심합니다. 통기성 좋은 린넨·코튼 옷을 입고 한낮 야외 활동은 줄여 주세요.',
-        en: 'Dangerous heat today, from 26°C to 34°C. Wear breathable linen or cotton and limit time outdoors at midday.',
+        ko: '오늘 최저 26°C, 최고 34°C, 체감 최고 37°C로 위험할 만큼 덥습니다. 통기성 좋은 린넨·코튼 옷을 입고 한낮 야외 활동은 줄여 주세요.',
+        en: 'Dangerous heat today (low 26°C, high 34°C, feels like up to 37°C). Wear breathable linen or cotton and limit time outdoors at midday.',
       },
     ];
 
@@ -110,6 +110,67 @@ describe('heatWeatherTip', () => {
       assert.equal(tip.en, c.en);
       assert.equal(tip.ko.includes('쾌적'), false);
       assert.equal(/comfortable/i.test(tip.en), false);
+    }
+  });
+
+  it('counts an estimated feels-like maximum only without an hourly forecast, and hides missing readings', () => {
+    assert.equal(resolveHeatLevel({ tempMax: 27, feelsLikeMax: 36, hourlyFeelsLikeMax: 29 }), 1);
+    assert.equal(resolveHeatLevel({ tempMax: 27, feelsLikeMax: 36, hourlyFeelsLikeMax: null }), 3);
+    const tip = buildHeatWeatherTip({ dayTarget: 'today', tempMin: null, hourlyFeelsLikeMax: 34 });
+    assert.ok(tip);
+    assert.match(tip.ko, /^오늘 체감 최고 34°C로 매우 덥습니다\./);
+    assert.doesNotMatch(tip.ko + tip.en, /null|undefined|NaN/);
+  });
+
+  it('uses the hottest hour of the target day on the server and on the web, today and tomorrow', async () => {
+    const now = Date.now();
+    const seoulDay = (offset: number) =>
+      new Date(now + 9 * 3_600_000 + offset * 86_400_000).toISOString().slice(0, 10);
+    const days = [seoulDay(0), seoulDay(1), seoulDay(2)];
+    const hours = [8, 14, 16, 19];
+    // Only 16:00 is dangerous, and only on the day under test.
+    for (const dayTarget of ['today', 'tomorrow'] as const) {
+      const hotDay = dayTarget === 'today' ? days[0] : days[1];
+      const time = days.flatMap((d) => hours.map((h) => `${d}T${String(h).padStart(2, '0')}:00`));
+      const payload = {
+        timezone: 'Asia/Seoul',
+        daily: {
+          time: days,
+          temperature_2m_min: [25, 25, 25],
+          temperature_2m_max: [32, 32, 32],
+          weather_code: [0, 0, 0],
+          precipitation_probability_max: [5, 5, 5],
+          wind_speed_10m_max: [8, 8, 8],
+        },
+        hourly: {
+          time,
+          temperature_2m: time.map(() => 30),
+          apparent_temperature: time.map((t) => (t === `${hotDay}T16:00` ? 37 : 31)),
+          precipitation_probability: time.map(() => 0),
+        },
+      };
+      const web = parseOpenMeteoForecastPayload(payload, {
+        cityKey: 'seoul',
+        cityName: '서울',
+        cityNameEn: 'Seoul',
+        lat: 37.5665,
+        lon: 126.978,
+        dayTarget,
+      });
+      const realFetch = globalThis.fetch;
+      globalThis.fetch = (async (url: string | URL | Request) =>
+        String(url).includes('api.open-meteo.com')
+          ? Response.json(payload)
+          : new Response('', { status: 503 })) as typeof fetch;
+      try {
+        const weather = await fetchTomorrowWeather('seoul', 'live', null, dayTarget);
+        const server = buildWeatherRecommendations(weather, sampleCloset, [], null, { isPremium: true });
+        assert.match(server.weather.weatherTip, /최고 32°C, 체감 최고 37°C로 위험할 만큼 덥습니다/);
+        assert.equal(web?.weatherTip, server.weather.weatherTip);
+        assert.equal(web?.weatherTipEn, server.weather.weatherTipEn);
+      } finally {
+        globalThis.fetch = realFetch;
+      }
     }
   });
 

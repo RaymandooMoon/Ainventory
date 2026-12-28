@@ -483,6 +483,19 @@ export function withStudioPlaceTimezone(
   return { ...place, timezone: known.timezone };
 }
 
+// Simulated weather has no place of its own: the clock and the sun follow the chosen one.
+function scenarioPlace(
+  known: StudioWeatherData | null,
+  place?: StudioWeatherPlace
+): Pick<StudioWeatherData, 'latitude' | 'longitude' | 'timezone'> {
+  if (!place || known?.timezone) return {};
+  return {
+    latitude: place.latitude,
+    longitude: place.longitude,
+    ...(place.timezone ? { timezone: place.timezone } : {}),
+  };
+}
+
 export function resolveEffectiveStudioWeather(
   rawWeather: StudioWeatherData | null | undefined,
   scenarioKey: string,
@@ -511,7 +524,7 @@ export function resolveEffectiveStudioWeather(
           };
     return {
       ...base,
-      ...(!base.timezone && place?.timezone ? { timezone: place.timezone } : {}),
+      ...scenarioPlace(base, place),
       scenarioKey,
       ...(preset.includeDayTarget ? { dayTarget } : {}),
       ...preset.forcedFlags,
@@ -523,7 +536,7 @@ export function resolveEffectiveStudioWeather(
     if (rawMatchesScenario && raw) {
       return {
         ...raw,
-        ...(!raw.timezone && place?.timezone ? { timezone: place.timezone } : {}),
+        ...scenarioPlace(raw, place),
         scenarioKey,
         dayTarget: raw.dayTarget || dayTarget,
         reading: 'scenario',
@@ -531,7 +544,7 @@ export function resolveEffectiveStudioWeather(
     }
     return {
       cityName: raw?.cityName || '서울',
-      ...(place?.timezone ? { timezone: place.timezone } : {}),
+      ...scenarioPlace(null, place),
       dayTarget,
       scenarioKey,
       reading: 'pending',

@@ -3,6 +3,7 @@ import { buildHeatWeatherTip } from '../src/shared/heatWeatherTip.js';
 import {
   HOURLY_FORECAST_PARAM,
   hasSameClockTimeZonesForDate,
+  pickHourlyFeelsLikeMax,
   pickHourlyForecastSlots,
   widenRangeToHours,
 } from '../src/shared/hourlyForecast.js';
@@ -1184,16 +1185,18 @@ async function fetchTomorrowWeatherWithRetry(
           typeof googleRes.weather.timezone === 'string' ? googleRes.weather.timezone.trim() : '';
         const hourlyTz =
           typeof hourlyJson?.timezone === 'string' ? hourlyJson.timezone.trim() : '';
-        const hourlySlots =
+        const hourlyOptions =
           googleTz &&
           hourlyTz &&
           hasSameClockTimeZonesForDate(googleTz, hourlyTz, googleRes.weather.date)
-            ? pickHourlyForecastSlots(hourlyJson?.hourly, {
-                date: googleRes.weather.date,
-                timezone: googleTz,
-                sourceTimezone: hourlyTz,
-              })
-            : [];
+            ? { date: googleRes.weather.date, timezone: googleTz, sourceTimezone: hourlyTz }
+            : null;
+        const hourlySlots = hourlyOptions
+          ? pickHourlyForecastSlots(hourlyJson?.hourly, hourlyOptions)
+          : [];
+        const hourlyFeelsLikeMax = hourlyOptions
+          ? pickHourlyFeelsLikeMax(hourlyJson?.hourly, hourlyOptions)
+          : null;
         const widenedRange =
           hourlySlots.length > 0
             ? widenRangeToHours({ ...googleRes.weather, dayTarget: resolvedDayTarget }, hourlySlots)
@@ -1203,6 +1206,7 @@ async function fetchTomorrowWeatherWithRetry(
           ...widenedRange,
           source: 'google',
           ...(hourlySlots.length > 0 ? { hourlySlots, hourlySource: 'open-meteo' } : {}),
+          ...(hourlyFeelsLikeMax !== null ? { hourlyFeelsLikeMax } : {}),
           ...(airQuality ? { airQuality } : {}),
           recommendedMotion: inferWeatherMotion(
             googleRes.weather.weatherCode,
@@ -1350,6 +1354,10 @@ async function fetchTomorrowWeatherWithRetry(
         date: forecastDate,
         timezone: responseTimeZone || undefined,
       });
+      const hourlyFeelsLikeMax = pickHourlyFeelsLikeMax(json.hourly, {
+        date: forecastDate,
+        timezone: responseTimeZone || undefined,
+      });
       const data = {
         cityKey: hasCustom ? 'gps' : safeCityKey,
         cityName: city.name,
@@ -1385,6 +1393,7 @@ async function fetchTomorrowWeatherWithRetry(
         sunrise,
         sunset,
         ...(hourlySlots.length > 0 ? { hourlySlots } : {}),
+        ...(hourlyFeelsLikeMax !== null ? { hourlyFeelsLikeMax } : {}),
         shortwaveRadiationSum,
         cloudCover,
         visibilityM,
@@ -1602,6 +1611,7 @@ export function prepareWeatherRecommendationPlan(
     dayTarget: weather?.dayTarget,
     tempMin: weather.tempMin,
     tempMax: weather.tempMax,
+    hourlyFeelsLikeMax: weather.hourlyFeelsLikeMax,
     feelsLikeMax: weather.feelsLikeMax,
     feelsLikeTemp: weather.feelsLikeTemp,
   });

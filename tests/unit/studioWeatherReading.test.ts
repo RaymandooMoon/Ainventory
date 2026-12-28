@@ -331,15 +331,15 @@ describe('studio weather reading state', () => {
     });
   });
 
-  it('adds the place time zone to scenario weather only when missing, without coordinates', () => {
+  it('gives simulated weather the clock and the coordinates of the chosen place', () => {
     const seoul = resolveStudioWeatherPlace({ cityKey: 'seoul' });
     assert.equal(seoul.timezone, 'Asia/Seoul');
 
     const presetSeoul = resolveEffectiveStudioWeather(null, 'rainy_cool', 'today', undefined, seoul);
     assert.equal(presetSeoul.reading, 'scenario');
     assert.equal(presetSeoul.timezone, 'Asia/Seoul');
-    assert.equal('latitude' in presetSeoul, false);
-    assert.equal('longitude' in presetSeoul, false);
+    assert.equal(presetSeoul.latitude, seoul.latitude);
+    assert.equal(presetSeoul.longitude, seoul.longitude);
 
     const customRawSeoul = resolveEffectiveStudioWeather(
       {
@@ -357,8 +357,8 @@ describe('studio weather reading state', () => {
     );
     assert.equal(customRawSeoul.reading, 'scenario');
     assert.equal(customRawSeoul.timezone, 'Asia/Seoul');
-    assert.equal('latitude' in customRawSeoul, false);
-    assert.equal('longitude' in customRawSeoul, false);
+    assert.equal(customRawSeoul.latitude, seoul.latitude);
+    assert.equal(customRawSeoul.longitude, seoul.longitude);
 
     const customRawWithOwnZone = resolveEffectiveStudioWeather(
       {
@@ -386,8 +386,8 @@ describe('studio weather reading state', () => {
     );
     assert.equal(customPendingSeoul.reading, 'pending');
     assert.equal(customPendingSeoul.timezone, 'Asia/Seoul');
-    assert.equal('latitude' in customPendingSeoul, false);
-    assert.equal('longitude' in customPendingSeoul, false);
+    assert.equal(customPendingSeoul.latitude, seoul.latitude);
+    assert.equal(customPendingSeoul.longitude, seoul.longitude);
 
     const unknownZone = resolveStudioWeatherPlace({
       cityKey: 'gps',
@@ -404,8 +404,8 @@ describe('studio weather reading state', () => {
     );
     assert.equal(presetUnknown.timezone, undefined);
     assert.equal('timezone' in presetUnknown, false);
-    assert.equal('latitude' in presetUnknown, false);
-    assert.equal('longitude' in presetUnknown, false);
+    assert.equal(presetUnknown.latitude, unknownZone.latitude);
+    assert.equal(presetUnknown.longitude, unknownZone.longitude);
 
     const customPendingUnknown = resolveEffectiveStudioWeather(
       null,
@@ -416,8 +416,8 @@ describe('studio weather reading state', () => {
     );
     assert.equal(customPendingUnknown.timezone, undefined);
     assert.equal('timezone' in customPendingUnknown, false);
-    assert.equal('latitude' in customPendingUnknown, false);
-    assert.equal('longitude' in customPendingUnknown, false);
+    assert.equal(customPendingUnknown.latitude, unknownZone.latitude);
+    assert.equal(customPendingUnknown.longitude, unknownZone.longitude);
   });
 
   it('getKnownStudioTemps returns all nulls unless reading is live or scenario', () => {

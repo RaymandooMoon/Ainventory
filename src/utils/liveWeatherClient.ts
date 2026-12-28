@@ -1,6 +1,10 @@
 import { CITY_COORDS } from '../shared/garmentTaxonomy.js';
 import { buildHeatWeatherTip } from '../shared/heatWeatherTip.js';
-import { HOURLY_FORECAST_PARAM, pickHourlyForecastSlots } from '../shared/hourlyForecast.js';
+import {
+  HOURLY_FORECAST_PARAM,
+  pickHourlyFeelsLikeMax,
+  pickHourlyForecastSlots,
+} from '../shared/hourlyForecast.js';
 
 export interface HourlyForecastSlot {
   readonly hour: 8 | 14 | 19;
@@ -352,15 +356,15 @@ export function parseOpenMeteoForecastPayload(
     options.cityNameEn ||
     matchedCityEn ||
     (rawCityName && !/[가-힣]/.test(rawCityName) ? rawCityName : 'your area');
-  const hourlyFeelsValues = hourlySlots
-    .map((slot) => slot.feelsLikeC)
-    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
-  const feelsLikeMax = hourlyFeelsValues.length > 0 ? Math.max(...hourlyFeelsValues) : null;
+  const hourlyFeelsLikeMax = pickHourlyFeelsLikeMax(json.hourly, {
+    date: forecastDate,
+    timezone: responseTimezone,
+  });
   const heatTip = buildHeatWeatherTip({
     dayTarget: options.dayTarget,
     tempMin,
     tempMax,
-    feelsLikeMax,
+    hourlyFeelsLikeMax,
   });
   let weatherTip = '';
   let weatherTipEn = '';
