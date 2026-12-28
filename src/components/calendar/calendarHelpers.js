@@ -1009,3 +1009,32 @@ export function buildCalendarDrawerInitialState({
     fromStudioLook: selection.fromStudioLook,
   };
 }
+
+/**
+ * Counts worn, planned, and active days across the single visible period of the active calendar view.
+ * Week mode counts only the 7 days shown in the strip; month mode counts only days belonging to that month.
+ *
+ * @param {{
+ *   viewMode?: string,
+ *   weekCells?: ReadonlyArray<any>,
+ *   monthCells?: ReadonlyArray<any>,
+ * }} input
+ */
+export function computeCalendarKpiSummary({ viewMode = 'month', weekCells = [], monthCells = [] }) {
+  const activeCells =
+    viewMode === 'week'
+      ? weekCells
+      : monthCells.filter((cell) => Boolean(cell?.isCurrentMonth));
+  let wornTotal = 0;
+  let plannedTotal = 0;
+  let activeDays = 0;
+  for (const cell of activeCells) {
+    const entries = Array.isArray(cell?.entries) ? cell.entries : [];
+    if (entries.length > 0) activeDays += 1;
+    for (const entry of entries) {
+      if (entry?.status === 'planned') plannedTotal += 1;
+      else wornTotal += 1;
+    }
+  }
+  return { wornTotal, plannedTotal, activeDays };
+}

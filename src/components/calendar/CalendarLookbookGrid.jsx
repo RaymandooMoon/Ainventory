@@ -16,6 +16,7 @@ import {
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import GarmentObject25D from '../GarmentObject25D.jsx';
 import {
+  computeCalendarKpiSummary,
   formatIsoDateLocal,
   parseIsoDateLocal,
   resolveEntryItems,
@@ -193,13 +194,10 @@ export default function CalendarLookbookGrid({
     return `${y}년 ${m + 1}월`;
   }, [cursorDt, lang, viewMode, weekCells]);
 
-  const kpiSummary = useMemo(() => {
-    const wornTotal = logs.filter((l) => l.status !== 'planned').length;
-    const plannedTotal = logs.filter((l) => l.status === 'planned').length;
-    const activeCells = viewMode === 'week' ? weekCells : monthCells.filter((c) => c.isCurrentMonth);
-    const activeDays = activeCells.filter((c) => c.entries.length > 0).length;
-    return { wornTotal, plannedTotal, activeDays };
-  }, [logs, monthCells, viewMode, weekCells]);
+  const kpiSummary = useMemo(
+    () => computeCalendarKpiSummary({ viewMode, weekCells, monthCells }),
+    [monthCells, viewMode, weekCells]
+  );
 
   const recentArchive = useMemo(() => {
     return [...logs]

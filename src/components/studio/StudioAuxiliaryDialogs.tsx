@@ -50,6 +50,7 @@ interface BackgroundPickerAdapterProps {
   readonly streetViewUnavailable: boolean;
   readonly streetViewBillingRequired: boolean;
   readonly defaultLightingIntensity: number;
+  readonly placeSearchDisabled?: boolean;
 }
 
 const BackgroundPickerModalAdapter =
@@ -103,6 +104,7 @@ export interface StudioAuxiliaryDialogsProps {
   readonly streetViewUnavailable: boolean;
   readonly streetViewBillingRequired: boolean;
   readonly defaultLightingIntensity: number;
+  readonly placeSearchDisabled?: boolean;
   readonly calendarSavedModal: CalendarSavedModalState | null;
   readonly onDismissCalendarSavedModal: () => void;
   readonly onCloseCalendarSavedModal: () => void;
@@ -409,6 +411,7 @@ function StudioFeatureModals(props: StudioAuxiliaryDialogsProps) {
         streetViewUnavailable={props.streetViewUnavailable}
         streetViewBillingRequired={props.streetViewBillingRequired}
         defaultLightingIntensity={props.defaultLightingIntensity}
+        placeSearchDisabled={props.placeSearchDisabled}
       />
       <ResaleListingKitModal
         open={props.ootdShareOpen}
