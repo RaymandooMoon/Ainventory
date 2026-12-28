@@ -205,6 +205,15 @@ describe('Shared Closet SC3: acceptedByMe preview, garment-level leave plan, orp
       mode: 'invite',
     });
 
+    // A merge can end in another closet than the one on the record, so it names none.
+    const setMode = (mode: string) =>
+      dbMod.default
+        .prepare('UPDATE closet_invitations SET mode = ? WHERE accepted_by_user_id = ?')
+        .run(mode, memberA.id);
+    await setMode('merge');
+    assert.deepEqual(await previewAs(memberA.token), { valid: false, status: 'accepted' });
+    await setMode('invite');
+
     // Once the acceptor leaves the closet, acceptedByMe must not be returned anymore.
     const leaveRes = await fetch(`${baseUrl}/api/closets/${encodeURIComponent(sharedKey)}/leave`, {
       method: 'POST',

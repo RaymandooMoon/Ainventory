@@ -1271,7 +1271,7 @@ function isInvitationForUser(inv, userRow) {
  * Never exposes invitee email, private tokens, or garment contents.
  * Non-pending invitations (including pending rows whose inviter can no longer invite,
  * treated as `'revoked'`) return only `{ valid: false, status }` with no garment counts. The member who
- * accepted it, while still in the closet, also gets `acceptedByMe` with the closet's key and name.
+ * accepted a plain invitation, while still in the closet, also gets `acceptedByMe` with the closet's key and name.
  * Signed-in users who are neither the inviter nor already a member and whose email does
  * not match an email invitation return only `{ valid: true, status: 'pending', emailMismatch: true }`.
  * Signed-out visitors and eligible viewers receive the full preview with `emailMismatch: false`.
@@ -1356,6 +1356,8 @@ export async function getInvitationPreviewByToken(db, rawToken, currentUserRow =
   if (effectiveStatus !== 'pending') {
     if (
       effectiveStatus === 'accepted' &&
+      // Merging can end in a new closet that this record doesn't name, so its result stays unnamed.
+      row.mode !== 'merge' &&
       currentUserRow &&
       Number(currentUserRow.id) > 0 &&
       currentUserRow.role !== SITE_DEMO_ROLE_CODE &&
@@ -1375,7 +1377,7 @@ export async function getInvitationPreviewByToken(db, rawToken, currentUserRow =
             acceptedByMe: true,
             closetKey: String(row.closet_key || '').trim(),
             closetName: row.shared_closet_name || row.closet_name || '우리 옷장',
-            mode: row.mode === 'merge' ? 'merge' : 'invite',
+            mode: 'invite',
           },
         };
       }
