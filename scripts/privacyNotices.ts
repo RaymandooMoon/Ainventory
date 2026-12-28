@@ -1,10 +1,10 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// Set only on publication, to the actual KST posting day (YYYY-MM-DD).
-const noticeDay: string | null = null;
-// Requires a separate coordinated release. Neither setting changes product behavior.
-const publishInForce = false;
+// If publication slips, update this one KST posting day before rebuilding.
+const noticeDay: string | null = '2026-12-28';
+// Change each notice only with its corresponding release. These flags affect text only.
+const publishInForce = { closure: false, visits: false };
 
 const copy = {
   ko: {
@@ -79,34 +79,34 @@ function replaceOnce(html: string, pattern: RegExp, replacement: string) {
 }
 
 export function renderPolicyPages(
-  pages: Pages, posted: string | null = noticeDay, now = new Date(), active = publishInForce
+  pages: Pages, posted: string | null = noticeDay, now = new Date(), inForce = publishInForce
 ): Pages {
+  const anyActive = inForce.closure || inForce.visits;
   if (posted === null) {
-    if (active) throw new Error('Cannot publish without a notice date');
+    if (anyActive) throw new Error('Cannot publish without a notice date');
     return pages;
   }
   const start = startDay(posted);
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(now);
-  if (active && today < start) throw new Error('The 30-day notice period has not elapsed');
+  if (anyActive && today < start) throw new Error('The 30-day notice period has not elapsed');
   if (today < posted) return pages;
 
   const result = { ...pages };
   for (const lang of ['ko', 'en'] as const) {
     const c = copy[lang];
-    const status = active ? c.active : c.notice;
     const dates = c.dates(dateTag(posted, lang), dateTag(start, lang));
-    const closure = section(`closure-${lang}`, `${status} · ${c.closure}`, dates,
-      [active ? '' : c.until, c.rule, c.outfits, c.reuse]);
-    const visits = section(`visits-${lang}`, `${status} · ${c.visits}`, dates,
-      [active ? '' : c.wait, c.fields, c.excluded, c.storage]);
+    const closure = section(`closure-${lang}`, `${inForce.closure ? c.active : c.notice} · ${c.closure}`, dates,
+      [inForce.closure ? '' : c.until, c.rule, c.outfits, c.reuse]);
+    const visits = section(`visits-${lang}`, `${inForce.visits ? c.active : c.notice} · ${c.visits}`, dates,
+      [inForce.visits ? '' : c.wait, c.fields, c.excluded, c.storage]);
 
     for (const page of ['privacy', 'deletion'] as const) {
       const slot = new RegExp(`<!-- policy-notices-${lang} -->`, 'g');
       result[page] = replaceOnce(result[page], slot, page === 'privacy' ? closure + '\n' + visits : closure);
       const oldRule = new RegExp(`<li data-closure="${lang}">([^<]+)</li>`, 'g');
-      result[page] = replaceOnce(result[page], oldRule, active ? '' : `<li><strong>${c.current}</strong> · $1</li>`);
+      result[page] = replaceOnce(result[page], oldRule, inForce.closure ? '' : `<li><strong>${c.current}</strong> · $1</li>`);
     }
-    if (active) {
+    if (inForce.closure) {
       result.deletion = replaceOnce(result.deletion, new RegExp(`<p class="muted" data-deletion-intro="${lang}">[^<]+</p>`, 'g'),
         `<p class="muted">${c.intro}</p>`);
       result.deletion = replaceOnce(result.deletion, new RegExp(`<p data-deletion-files="${lang}">[^<]+</p>`, 'g'),
