@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { isWebDeletionPath } from './src/shared/accountDeletionPath.js';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -100,6 +101,7 @@ function rootPublicAssetFallbackPlugin(): Plugin {
         } else if (pathname === '/hq' || pathname === '/hq/') {
           req.url = `/hq/index.html${search ? `?${search}` : ''}`;
         } else if (
+          isWebDeletionPath(pathname) ||
           pathname === '/app' ||
           pathname === '/app/' ||
           (pathname.startsWith('/app/') && !/\.[a-zA-Z0-9]{2,8}$/.test(pathname))

@@ -96,6 +96,62 @@ describe('API: Shared Closet Account Deletion Safety (H-03) & Profile Wardrobe M
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it('requires confirmation for the displayed member and completes deletion once', async () => {
+    const member = await registerMember('confirm-member@example.com', 'Member');
+    const other = await registerMember('confirm-other@example.com', 'Other');
+    const requestDeletion = (expectedMemberId?: number) =>
+      fetch(`${baseUrl}/api/auth/account`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${member.token}` },
+        body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId }),
+      });
+    const current = (token: string) =>
+      fetch(`${baseUrl}/api/auth/me`, { headers: { Authorization: `Bearer ${token}` } });
+
+    const mismatch = await requestDeletion(other.id);
+    assert.equal(mismatch.status, 409);
+    assert.equal((await mismatch.json()).code, 'ACCOUNT_CHANGED');
+    assert.equal(mismatch.headers.get('set-cookie'), null);
+
+    const legacy = await requestDeletion();
+    assert.equal(legacy.status, 400);
+    const legacyBody = await legacy.json();
+    assert.equal(legacyBody.code, 'MEMBER_CONFIRMATION_REQUIRED');
+    assert.match(legacyBody.error, /https:\/\/ainvtry\.com\/account\/delete/);
+    assert.equal((await current(member.token)).status, 200);
+    assert.equal((await current(other.token)).status, 200);
+
+    const confirmed = await requestDeletion(member.id);
+    assert.equal(confirmed.status, 200);
+    assert.equal((await confirmed.json()).purged, true);
+    assert.equal((await requestDeletion(member.id)).status, 401);
+    assert.equal((await current(other.token)).status, 200);
+  });
+
+  it('checks the member before saving a profile or regenerating a wardrobe', async () => {
+    const member = await registerMember('profile-check@example.com', 'Profile');
+    const save = (expectedMemberId?: number, regenerateWardrobe = false) =>
+      fetch(`${baseUrl}/api/auth/profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${member.token}` },
+        body: JSON.stringify({ expectedMemberId, height_cm: 178, regenerateWardrobe }),
+      });
+    const profile = () =>
+      dbMod.default.prepare('SELECT height_cm, handedness FROM users WHERE id = ?').get(member.id);
+    const beforeSave = await profile();
+    const config = await fetch(`${baseUrl}/api/profile/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${member.token}` },
+      body: JSON.stringify({ expectedMemberId: member.id + 1, handedness: 'left' }),
+    });
+    assert.equal(config.status, 409);
+    assert.equal((await save(member.id + 1)).status, 409);
+    assert.equal((await save(undefined, true)).status, 400);
+    assert.deepEqual(await profile(), beforeSave);
+    assert.equal((await save(member.id)).status, 200);
+    assert.equal((await profile()).height_cm, 178);
+  });
+
   it('preserves shared closet garments when a member sharing that closet deletes their account (H-03)', async () => {
     const owner = await registerMember('h03_owner@example.com', 'SharedOwner');
     const partner = await registerMember('h03_partner@example.com', 'SharedPartner');
@@ -128,7 +184,7 @@ describe('API: Shared Closet Account Deletion Safety (H-03) & Profile Wardrobe M
         'Content-Type': 'application/json',
         Authorization: `Bearer ${partner.token}`,
       },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: partner.id }),
     });
     assert.equal(delRes.status, 200);
 
@@ -197,7 +253,7 @@ describe('API: Shared Closet Account Deletion Safety (H-03) & Profile Wardrobe M
         'Content-Type': 'application/json',
         Authorization: `Bearer ${member.token}`,
       },
-      body: JSON.stringify({ height_cm: 177, regenerate_wardrobe: true }),
+      body: JSON.stringify({ height_cm: 177, regenerate_wardrobe: true, expectedMemberId: member.id }),
     });
     assert.equal(regenDenied.status, 403);
     const regenBody = (await regenDenied.json()) as { code?: string; requiredPermission?: string };
@@ -241,11 +297,11 @@ describe('API: Shared Closet Account Deletion Safety (H-03) & Profile Wardrobe M
           .prepare('SELECT name FROM garments WHERE closet_owner = ? ORDER BY id')
           .all(host.defaultCloset)
       ).map((row: { name: string }) => row.name);
-    const setup = async (token: string, height: number) =>
+    const setup = async ({ id, token }: MemberCtx, height: number) =>
       fetch(`${baseUrl}/api/auth/profile-setup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ height_cm: height, regenerate_wardrobe: true }),
+        body: JSON.stringify({ height_cm: height, regenerate_wardrobe: true, expectedMemberId: id }),
       });
     const heightOf = async (id: number) =>
       Number(
@@ -260,7 +316,7 @@ describe('API: Shared Closet Account Deletion Safety (H-03) & Profile Wardrobe M
     await dbMod.default.prepare("UPDATE closets SET closet_type = 'shared' WHERE id = ?").run(closetRow.id);
     const heightBefore = await heightOf(host.id);
 
-    const whileShared = await setup(host.token, 191);
+    const whileShared = await setup(host, 191);
     assert.equal(whileShared.status, 409);
     assert.equal(((await whileShared.json()) as { code?: string }).code, 'CLOSET_NOT_DEDICATED');
     assert.deepEqual(await garmentNames(), ['Host Tee', 'Guest Tee']);
@@ -271,13 +327,13 @@ describe('API: Shared Closet Account Deletion Safety (H-03) & Profile Wardrobe M
       .prepare('DELETE FROM closet_members WHERE closet_id = ? AND user_id = ?')
       .run(closetRow.id, guest.id);
     await dbMod.default.prepare("UPDATE closets SET closet_type = 'personal' WHERE id = ?").run(closetRow.id);
-    assert.equal((await setup(host.token, 191)).status, 409);
+    assert.equal((await setup(host, 191)).status, 409);
     assert.deepEqual(await garmentNames(), ['Host Tee', 'Guest Tee']);
 
     await dbMod.default
       .prepare('DELETE FROM garments WHERE closet_owner = ? AND owner_user_id = ?')
       .run(host.defaultCloset, guest.id);
-    assert.equal((await setup(host.token, 191)).status, 200);
+    assert.equal((await setup(host, 191)).status, 200);
     assert.equal((await garmentNames()).includes('Host Tee'), false);
     assert.equal(await heightOf(host.id), 191);
   });
@@ -312,7 +368,7 @@ describe('API: Shared Closet Account Deletion Safety (H-03) & Profile Wardrobe M
         'Content-Type': 'application/json',
         Authorization: `Bearer ${creator.token}`,
       },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: creator.id }),
     });
     assert.equal(creatorDel.status, 200);
 
