@@ -861,8 +861,30 @@ describe('CBT Auth Mailer, DB-Backed OTP/Reset, Invite Gate, Admin Fixes & CBT F
     assert.equal(badMagicBody.ok, false);
     assert.equal(badMagicBody.code, 'INVALID_SCREENSHOT_BYTES');
 
-    // A picture that starts right but does not open is refused, and the good one sent with it is not stored.
     const storedFeedbackPictures = () => fs.readdirSync(dbMod.UPLOADS_DIR).filter((name) => name.startsWith('cbt-fb-'));
+    // A picture that grows past 2 MB when encoded again is made smaller, and the feedback still arrives.
+    const noise = sharp({ create: { width: 3200, height: 2400, channels: 3, background: '#808080', noise: { type: 'gaussian', mean: 128, sigma: 60 } } });
+    for (const [format, sent, width, height] of [
+      ['jpeg', await noise.clone().jpeg({ quality: 30 }).toBuffer(), 1600, 1200],
+      ['png', await noise.clone().extract({ left: 0, top: 0, width: 2200, height: 1650 }).png({ palette: true, colours: 16 }).toBuffer(), 960, 720],
+    ] as const) {
+      const again = await (format === 'png' ? sharp(sent).png() : sharp(sent).jpeg({ quality: 90 })).toBuffer();
+      assert.ok(sent.length <= 2 * 1024 * 1024, `${format} is accepted as sent`);
+      assert.ok(again.length > 2 * 1024 * 1024, `${format} grows past the limit`);
+      const before = new Set(storedFeedbackPictures());
+      const res = await fetch(`${baseUrl}/api/cbt/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ category: 'bug', message: `큰 ${format} 테스트`, screenshotDataUrl: `data:image/${format};base64,${sent.toString('base64')}` }),
+      });
+      assert.equal(res.status, 201);
+      const [stored] = storedFeedbackPictures().filter((name) => !before.has(name));
+      const bytes = fs.readFileSync(path.join(dbMod.UPLOADS_DIR, stored));
+      assert.ok(bytes.length <= 2 * 1024 * 1024);
+      await assertCleanPicture(bytes, format, width, height);
+    }
+
+    // A picture that starts right but does not open is refused, and the good one sent with it is not stored.
     const uploadsBefore = storedFeedbackPictures();
     const brokenRes = await fetch(`${baseUrl}/api/cbt/feedback`, {
       method: 'POST',

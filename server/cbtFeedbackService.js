@@ -658,10 +658,12 @@ function decodeAndValidateScreenshot(rawScreenshot) {
  */
 async function withoutHiddenData({ buffer, ext, contentType }) {
   try {
-    const image = sharp(buffer, { limitInputPixels: 50_000_000, failOn: 'warning' });
+    const image = sharp(buffer, { limitInputPixels: 25_000_000, failOn: 'warning' });
     if (((await image.metadata()).pages ?? 1) > 1) throw new Error('animated');
-    for (const quality of [90, 75]) {
+    // A new picture can be larger than the sent one. It gets smaller rather than costing the member their feedback.
+    for (const [quality, side] of [[90, 0], [75, 1600], [70, 960], [60, 480]]) {
       const output = image.clone().autoOrient();
+      if (side) output.resize(side, side, { fit: 'inside', withoutEnlargement: true });
       const encoded = await (ext === 'png' ? output.png() : ext === 'webp' ? output.webp({ quality }) : output.jpeg({ quality })).toBuffer();
       if (encoded.length <= MAX_FEEDBACK_SCREENSHOT_BYTES) return { ok: true, buffer: encoded, ext, contentType };
     }
