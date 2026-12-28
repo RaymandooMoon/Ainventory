@@ -446,7 +446,7 @@ async function retryExistingGoogleIdentity(claims, googleUserDeps, peopleProfile
     .prepare("SELECT user_id FROM user_identities WHERE provider = 'google' AND provider_sub = ?")
     .get(resolvedSub);
   if (!identity) return null;
-  return resolveOrCreateGoogleUser(db, claims, { ...googleUserDeps, linkUserId: null, peopleProfile });
+  return resolveOrCreateGoogleUser(db, claims, { ...googleUserDeps, linkUserId: null, peopleProfile, mustExist: true });
 }
 
 async function resolveGoogleWithoutCbtGate(claims, { linkUserId, peopleProfile, googleUserDeps, mustExist }) {

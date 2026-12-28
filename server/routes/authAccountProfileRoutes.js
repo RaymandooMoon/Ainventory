@@ -1003,7 +1003,16 @@ async function updateProfileTransactional(req, parsed, regenerateWardrobe, canWr
     return await db.transaction(async () => {
       const isPostgres = db?.dialect === 'postgres';
       const ownedUploadsToRemove = [];
-      // Every save writes all body fields, so a save from another device has to finish first.
+      // Same lock order as deleting an account: closets -> users -> garments.
+      let lockedClosetKey = null;
+      if (regenerateWardrobe && isPostgres) {
+        const before = await db.prepare('SELECT default_closet FROM users WHERE id = ?').get(req.user.id);
+        lockedClosetKey = before?.default_closet || null;
+        if (lockedClosetKey) {
+          await db.prepare('SELECT id FROM closets WHERE closet_key = ? FOR UPDATE').get(lockedClosetKey);
+        }
+      }
+      // A save from another device has to finish first.
       const userLockSql = isPostgres
         ? 'SELECT * FROM users WHERE id = ? FOR UPDATE'
         : 'SELECT * FROM users WHERE id = ?';
@@ -1019,6 +1028,13 @@ async function updateProfileTransactional(req, parsed, regenerateWardrobe, canWr
       const closetKey = prevRow.default_closet;
       const willRegenerate =
         regenerateWardrobe && closetKey && closetKey !== 'sample' && canWriteClosetOwner(req, closetKey);
+      if (willRegenerate && isPostgres && closetKey !== lockedClosetKey) {
+        return {
+          errorStatus: 409,
+          code: 'CLOSET_CHANGED',
+          error: '그사이 옷장이 바뀌었어요. 다시 시도해 주세요.',
+        };
+      }
       if (willRegenerate) {
         const refused = await checkRegenClosetAllowed(closetKey, Number(req.user.id));
         if (refused) return refused;
