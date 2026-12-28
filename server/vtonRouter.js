@@ -15,6 +15,8 @@ import {
   invalidateVtonCacheEntryAsync,
 } from './vton/cache.js';
 import { applyCachedQcWarningFields, resolveVtonCacheKeys } from './vton/synthesize.js';
+import { VTON_SLOTS } from './vton/constants.js';
+import { collectVtonSlotCandidates, resolveVtonCandidateImageRef } from './vton/slots.js';
 import {
   appendVtonQcFailureLog,
   buildUnusablePictureFallback,
@@ -38,12 +40,14 @@ import {
 } from './aiQuotaService.js';
 import { resolveEffectiveSubscription } from './billingService.js';
 import {
+  buildExpiredResultJson,
   claimVtonAsk,
   createVtonProviderCallTracker,
   enqueueVtonJob,
   ensureVtonJobsTable,
   finishVtonAsk,
   getVtonJobById,
+  getVtonJobGarmentIds,
   isNoPictureVtonResult,
   releaseVtonAsk,
   resolveConsentWithdrawalRefund,
@@ -413,9 +417,107 @@ async function lookupCachedVtonSynthesis(params = {}, { db: targetDb = db } = {}
   };
 }
 
+/**
+ * Reads garment ids for the final resolved slot candidates of a signed-in fitting request,
+ * keeping only ids present now in `params.authorizedClosets`.
+ * @param {any} targetDb
+ * @param {Record<string, any>} [params]
+ * @returns {Promise<number[]>}
+ */
+export async function findJobGarmentIds(targetDb, params = {}) {
+  if (!params || !params.isAuthenticated) return [];
+  const validClosets = Array.isArray(params.authorizedClosets)
+    ? [...new Set(params.authorizedClosets.map((c) => String(c || '').trim()).filter(Boolean))]
+    : [];
+  if (validClosets.length === 0) return [];
+
+  const candidateBySlot = await collectVtonSlotCandidates(
+    params,
+    {
+      authorizedClosets: validClosets,
+      isSampleGuest: params.isSampleGuest,
+      isAuthenticated: params.isAuthenticated,
+      handedness: params.handedness,
+    },
+    { strict: true, db: targetDb }
+  );
+
+  /** @type {Set<number>} */
+  const candidateIds = new Set();
+  /** @type {Set<string>} */
+  const candidateUrls = new Set();
+
+  for (const slot of VTON_SLOTS) {
+    const rawItem = candidateBySlot.get(slot);
+    if (!rawItem) continue;
+    if (typeof rawItem.id !== 'boolean') {
+      const idNum = Number(rawItem.id);
+      if (Number.isSafeInteger(idNum) && idNum > 0) {
+        candidateIds.add(idNum);
+      }
+    }
+    const rawImageRef = resolveVtonCandidateImageRef(rawItem);
+    const imageRef = typeof rawImageRef === 'string' ? rawImageRef.trim() : '';
+    if (imageRef.startsWith('/uploads/')) {
+      candidateUrls.add(imageRef);
+    }
+  }
+
+  const ids = [...candidateIds];
+  const urls = [...candidateUrls];
+  if (ids.length === 0 && urls.length === 0) return [];
+
+  const closetPlaceholders = validClosets.map(() => '?').join(', ');
+  /** @type {number[]} */
+  const keptIds = [];
+  /** @type {Set<string>} */
+  const coveredUrls = new Set();
+
+  if (ids.length > 0) {
+    const idRows = await targetDb
+      .prepare(
+        `SELECT id, image_url FROM garments
+         WHERE closet_owner IN (${closetPlaceholders})
+           AND id IN (${ids.map(() => '?').join(', ')})`
+      )
+      .all(...validClosets, ...ids);
+    for (const row of idRows || []) {
+      const id = Number(row?.id);
+      if (!Number.isSafeInteger(id) || id <= 0) continue;
+      keptIds.push(id);
+      if (typeof row?.image_url === 'string' && row.image_url.trim()) {
+        coveredUrls.add(row.image_url.trim());
+      }
+    }
+  }
+
+  const uncoveredUrls = urls.filter((url) => !coveredUrls.has(url));
+  if (uncoveredUrls.length > 0) {
+    const urlRows = await targetDb
+      .prepare(
+        `SELECT image_url, MIN(id) AS id FROM garments
+         WHERE closet_owner IN (${closetPlaceholders})
+           AND image_url IN (${uncoveredUrls.map(() => '?').join(', ')})
+         GROUP BY image_url`
+      )
+      .all(...validClosets, ...uncoveredUrls);
+    for (const row of urlRows || []) {
+      const id = Number(row?.id);
+      if (Number.isSafeInteger(id) && id > 0) {
+        keptIds.push(id);
+      }
+    }
+  }
+
+  return [...new Set(keptIds)];
+}
+
 export function createVtonRouter(options = {}) {
   const router = express.Router();
   const targetDb = options.db || db;
+  const vtonAskLookupRetryDelaysMs = Array.isArray(options.vtonAskLookupRetryDelaysMs)
+    ? options.vtonAskLookupRetryDelaysMs.map((ms) => Math.max(0, Number(ms) || 0))
+    : [200, 600];
   const requireVtonSessionOrSample = createRequireVtonSessionOrSample(targetDb);
   const vtonJsonParser = express.json({ limit: '15mb' });
   const hasInjectedSynthesizer = typeof options.synthesizeVtonLookImpl === 'function';
@@ -830,20 +932,101 @@ export function createVtonRouter(options = {}) {
       // changes nothing is not the last word: the row itself is.
       const again = await finishVtonAsk(targetDb, writeArgs).catch(() => false);
       if (again) return true;
-      const row = await getVtonJobById(targetDb, jobId).catch(() => null);
-      if (row && Number(row.userId) === Number(userId) && row.status === patch.status) return true;
-      if (patch.status === 'completed') {
-        // Don't leave the ask running for ever when only the picture could not be stored.
-        await finishVtonAsk(targetDb, {
+      if (patch.status !== 'completed') {
+        const row = await getVtonJobById(targetDb, jobId).catch(() => null);
+        return Boolean(
+          row && Number(row.userId) === Number(userId) && row.status === patch.status
+        );
+      }
+      let row = null;
+      const maxAttempts = vtonAskLookupRetryDelaysMs.length + 1;
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        try {
+          row = await getVtonJobById(targetDb, jobId);
+          break;
+        } catch {
+          if (attempt < vtonAskLookupRetryDelaysMs.length) {
+            const delayMs = vtonAskLookupRetryDelaysMs[attempt];
+            if (delayMs > 0) {
+              await new Promise((resolve) => setTimeout(resolve, delayMs));
+            }
+          }
+        }
+      }
+      if (row && Number(row.userId) === Number(userId) && row.status === 'completed') return true;
+      // Don't leave the ask running for ever when only the picture could not be stored.
+      let failedThrew = false;
+      let failedWritten = false;
+      try {
+        failedWritten = await finishVtonAsk(targetDb, {
           ...writeArgs,
           status: 'failed',
           stageLabel: '가상 피팅 결과를 저장하지 못했어요',
           result: null,
           errorMessage: '가상 피팅 결과를 저장하지 못했어요.',
-        }).catch(() => false);
+        });
+      } catch {
+        failedThrew = true;
+      }
+      if (!failedThrew && !failedWritten) {
+        const recheckRow = await getVtonJobById(targetDb, jobId).catch(() => null);
+        if (
+          recheckRow &&
+          Number(recheckRow.userId) === Number(userId) &&
+          recheckRow.status === 'completed'
+        ) {
+          return true;
+        }
       }
       return false;
     }
+  }
+
+  async function attachJobGarmentIds(req, _res, next) {
+    try {
+      req.vtonJobGarmentIds = await findJobGarmentIds(targetDb, req.vtonSynthesisParams);
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async function hideDepartedPicture(req, job, { refreshClosets = false } = {}) {
+    if (!job || job.result === null || job.result === undefined) return job;
+    const expiredJson = buildExpiredResultJson(
+      JSON.stringify(job.result),
+      new Date().toISOString()
+    );
+    if (!expiredJson) return job;
+    const garmentIds = await getVtonJobGarmentIds(targetDb, job.id);
+    if (garmentIds.length === 0) return job;
+    let closets = req.vtonAuth?.authorizedClosets;
+    if (refreshClosets && req.vtonAuth?.isAuthenticated && req.vtonAuth.userRow) {
+      const closetAuth = await getAuthorizedClosetsForUser(
+        targetDb,
+        { ...req.vtonAuth.userRow, permissions: req.vtonAuth.permissions },
+        req.vtonAuth.roleCode
+      );
+      closets = closetAuth?.allReadable;
+    }
+    const validClosets = Array.isArray(closets)
+      ? [...new Set(closets.map((c) => String(c || '').trim()).filter(Boolean))]
+      : [];
+    if (validClosets.length === 0) {
+      return { ...job, result: JSON.parse(expiredJson) };
+    }
+    const idPlaceholders = garmentIds.map(() => '?').join(', ');
+    const closetPlaceholders = validClosets.map(() => '?').join(', ');
+    const rows = await targetDb
+      .prepare(
+        `SELECT id FROM garments WHERE id IN (${idPlaceholders}) AND closet_owner IN (${closetPlaceholders})`
+      )
+      .all(...garmentIds, ...validClosets);
+    const foundIds = new Set((rows || []).map((row) => Number(row?.id)));
+    if (!garmentIds.every((id) => foundIds.has(id))) {
+      return { ...job, result: JSON.parse(expiredJson) };
+    }
+    return job;
   }
 
   async function claimVtonAskMiddleware(req, res, next) {
@@ -859,6 +1042,7 @@ export function createVtonRouter(options = {}) {
         askId,
         userId: req.vtonAuth.userRow.id,
         params: req.vtonSynthesisParams,
+        garmentIds: req.vtonJobGarmentIds,
       });
       if (!claimed) {
         res.setHeader('Cache-Control', 'private, no-store');
@@ -1061,6 +1245,7 @@ export function createVtonRouter(options = {}) {
       const job = await enqueueVtonJob(targetDb, {
         userId,
         params: synthParams,
+        garmentIds: req.vtonJobGarmentIds,
         quotaUnits: 0,
         quotaUserId: null,
         quotaTier: null,
@@ -1106,6 +1291,7 @@ export function createVtonRouter(options = {}) {
     vtonJsonParser,
     prepareVtonSynthesisParams,
     tryServeCachedVtonDirect,
+    attachJobGarmentIds,
     claimVtonAskMiddleware,
     enforceVtonDailyQuota,
     // 클라이언트 연결 종료 등으로 QC 미들웨어가 next() 없이 반환되면 차감한 횟수를 한도 안에서 환불한다.
@@ -1233,6 +1419,7 @@ export function createVtonRouter(options = {}) {
     requireAiProcessingConsent,
     vtonJsonParser,
     prepareVtonSynthesisParams,
+    attachJobGarmentIds,
     tryServeCachedVtonJob,
     enforceVtonDailyQuota,
     async (req, res, next) => {
@@ -1280,6 +1467,7 @@ export function createVtonRouter(options = {}) {
         const job = await enqueueVtonJob(targetDb, {
           userId,
           params: synthParams,
+          garmentIds: /** @type {any} */ (req).vtonJobGarmentIds,
           quotaUnits: consumedUnits,
           quotaUserId,
           quotaTier: /** @type {any} */ (req).vtonQuotaTier || null,
@@ -1413,8 +1601,9 @@ export function createVtonRouter(options = {}) {
       if (!canAccessVtonJob(req, job)) {
         return res.status(403).json({ ok: false, error: '해당 피팅 작업에 접근할 수 없습니다.' });
       }
+      const checkedJob = await hideDepartedPicture(req, job);
       res.setHeader('Cache-Control', 'private, no-store');
-      return res.status(200).json({ ok: true, job });
+      return res.status(200).json({ ok: true, job: checkedJob });
     } catch (err) {
       return next(err);
     }
@@ -1481,22 +1670,52 @@ export function createVtonRouter(options = {}) {
         idleTimer.unref?.();
       };
 
-      const sendSnapshotAndMaybeClose = (snapshot) => {
-        if (closed || !snapshot || res.writableEnded || res.destroyed) return;
-        lastSentKey = `${snapshot.status}|${snapshot.progressPct}|${snapshot.updatedAt || ''}|${snapshot.stageLabel || ''}`;
-        writeEvent(snapshot);
-        if (isTerminalStatus(snapshot.status)) {
-          closeStream();
-          return;
+      let sendQueue = Promise.resolve();
+
+      const enqueueSnapshot = (
+        snapshot,
+        { refreshClosets = true, skipIfUnchanged = false } = {}
+      ) => {
+        if (closed || !snapshot || res.writableEnded || res.destroyed) {
+          return sendQueue;
         }
-        resetIdleTimer();
+        sendQueue = sendQueue
+          .then(async () => {
+            if (closed || !snapshot || res.writableEnded || res.destroyed) return;
+            const snapshotKey = `${snapshot.status}|${snapshot.progressPct}|${snapshot.updatedAt || ''}|${snapshot.stageLabel || ''}`;
+            if (skipIfUnchanged && !isTerminalStatus(snapshot.status) && snapshotKey === lastSentKey) {
+              return;
+            }
+            let checked;
+            try {
+              checked = await hideDepartedPicture(req, snapshot, { refreshClosets });
+            } catch {
+              closeStream();
+              return;
+            }
+            if (closed || !checked || res.writableEnded || res.destroyed) return;
+            lastSentKey = `${checked.status}|${checked.progressPct}|${checked.updatedAt || ''}|${checked.stageLabel || ''}`;
+            writeEvent(checked);
+            if (isTerminalStatus(checked.status)) {
+              closeStream();
+              return;
+            }
+            resetIdleTimer();
+          })
+          .catch(() => {
+            closeStream();
+          });
+        return sendQueue;
       };
 
-      sendSnapshotAndMaybeClose(job);
+      req.on('close', closeStream);
+      res.on('close', closeStream);
+
+      await enqueueSnapshot(job, { refreshClosets: false });
       if (closed) return;
 
       unsubscribe = subscribeVtonJobUpdates(job.id, (updated) => {
-        sendSnapshotAndMaybeClose(updated);
+        void enqueueSnapshot(updated, { refreshClosets: true });
       });
 
       keepAliveTimer = setInterval(() => {
@@ -1507,9 +1726,6 @@ export function createVtonRouter(options = {}) {
         res.write(': ping\n\n');
       }, 15000);
       keepAliveTimer.unref?.();
-
-      req.on('close', closeStream);
-      res.on('close', closeStream);
 
       // 구독 직전에 끝난 작업 이벤트를 놓치지 않도록 구독 후 한 번 더 조회해요.
       let reReadSucceeded = false;
@@ -1526,10 +1742,7 @@ export function createVtonRouter(options = {}) {
         return;
       }
       if (latest) {
-        const latestKey = `${latest.status}|${latest.progressPct}|${latest.updatedAt || ''}|${latest.stageLabel || ''}`;
-        if (isTerminalStatus(latest.status) || latestKey !== lastSentKey) {
-          sendSnapshotAndMaybeClose(latest);
-        }
+        await enqueueSnapshot(latest, { refreshClosets: true, skipIfUnchanged: true });
       }
     } catch (err) {
       return next(err);

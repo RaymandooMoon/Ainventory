@@ -25,7 +25,11 @@ function normalizeSlotName(rawSlot) {
   return null;
 }
 
-async function lookupAuthorizedGarmentById(garmentId, authorizedClosets = []) {
+async function lookupAuthorizedGarmentById(
+  garmentId,
+  authorizedClosets = [],
+  { strict = false, db: dbConn = db } = {}
+) {
   const numericId = Number(garmentId);
   if (!Number.isInteger(numericId) || numericId <= 0) return null;
   const validClosets = Array.isArray(authorizedClosets)
@@ -36,7 +40,7 @@ async function lookupAuthorizedGarmentById(garmentId, authorizedClosets = []) {
   try {
     const placeholders = validClosets.map(() => '?').join(', ');
     return (
-      (await db
+      (await dbConn
         .prepare(
           `SELECT id, closet_owner, name, category, subcategory, color_name, color_hex, fabric, formality, brand, image_url, back_image_url, slot_key, fit, texture_feel, fit_note, garment_details_json
            FROM garments
@@ -45,30 +49,52 @@ async function lookupAuthorizedGarmentById(garmentId, authorizedClosets = []) {
         )
         .get(numericId, ...validClosets)) || null
     );
-  } catch {
+  } catch (err) {
+    if (strict) throw err;
     return null;
   }
 }
 
 /**
- * Resolves equipped VTON slots from flexible payload shapes (`slots`, `equipped`, `garments`, `items`, `itemIds`)
- * and loads security-validated packshot reference images.
+ * Selects the picture reference from a slot candidate using the resolver's precedence order.
+ * @param {any} rawItem
+ * @returns {string}
  */
-export async function resolveEquippedVtonSlots(rawInput = {}, authContext = {}) {
-  const {
-    authorizedClosets = [],
-    isSampleGuest = false,
-    isAuthenticated,
-    handedness: rawAuthHandedness,
-  } = authContext;
-  const activeHandedness = normalizeHandedness(rawAuthHandedness, 'right');
+export function resolveVtonCandidateImageRef(rawItem) {
+  if (!rawItem || typeof rawItem !== 'object') return '';
+  return (
+    rawItem.packshotDataUrl ??
+    rawItem.dataUrl ??
+    rawItem.imageUrl ??
+    rawItem.image_url ??
+    ''
+  );
+}
+
+/**
+ * Collects the final candidate object per slot using the resolver's exact array/map precedence.
+ * When `strict` is true, database lookup errors propagate instead of falling back to null.
+ * @param {Record<string, any>} [rawInput]
+ * @param {Record<string, any>} [authContext]
+ * @param {{ strict?: boolean; db?: any }} [options]
+ * @returns {Promise<Map<string, any>>}
+ */
+export async function collectVtonSlotCandidates(
+  rawInput = {},
+  authContext = {},
+  { strict = false, db: dbConn = db } = {}
+) {
+  const { authorizedClosets = [] } = authContext;
   const rawCandidateBySlot = new Map();
 
   const assignCandidate = async (slotHint, entry) => {
     if (entry === null || entry === undefined || entry === false) return;
     let itemObj = null;
     if (typeof entry === 'number' || (typeof entry === 'string' && /^\d+$/.test(entry.trim()))) {
-      itemObj = await lookupAuthorizedGarmentById(Number(entry), authorizedClosets);
+      itemObj = await lookupAuthorizedGarmentById(Number(entry), authorizedClosets, {
+        strict,
+        db: dbConn,
+      });
     } else if (typeof entry === 'object' && !Array.isArray(entry)) {
       itemObj = entry;
     }
@@ -82,7 +108,10 @@ export async function resolveEquippedVtonSlots(rawInput = {}, authContext = {}) 
         (!itemObj.image_url && !itemObj.imageUrl && !itemObj.dataUrl) ||
         (!itemObj.garment_details && !itemObj.garment_details_json))
     ) {
-      dbFallback = await lookupAuthorizedGarmentById(itemObj.id, authorizedClosets);
+      dbFallback = await lookupAuthorizedGarmentById(itemObj.id, authorizedClosets, {
+        strict,
+        db: dbConn,
+      });
     }
     const merged = dbFallback ? { ...dbFallback, ...itemObj } : itemObj;
 
@@ -131,6 +160,23 @@ export async function resolveEquippedVtonSlots(rawInput = {}, authContext = {}) 
     }
   }
 
+  return rawCandidateBySlot;
+}
+
+/**
+ * Resolves equipped VTON slots from flexible payload shapes (`slots`, `equipped`, `garments`, `items`, `itemIds`)
+ * and loads security-validated packshot reference images.
+ */
+export async function resolveEquippedVtonSlots(rawInput = {}, authContext = {}) {
+  const {
+    authorizedClosets = [],
+    isSampleGuest = false,
+    isAuthenticated,
+    handedness: rawAuthHandedness,
+  } = authContext;
+  const activeHandedness = normalizeHandedness(rawAuthHandedness, 'right');
+  const rawCandidateBySlot = await collectVtonSlotCandidates(rawInput, authContext);
+
   /** @type {Record<string, object>} */
   const resolvedSlots = {};
 
@@ -148,12 +194,7 @@ export async function resolveEquippedVtonSlots(rawInput = {}, authContext = {}) 
     const fabric = sanitizeText(rawItem.fabric, 32, 'cotton').toLowerCase();
     const formality = sanitizeText(rawItem.formality, 24, 'smart').toLowerCase();
     const brand = sanitizeText(rawItem.brand, 48, '');
-    const rawImageRef =
-      rawItem.packshotDataUrl ??
-      rawItem.dataUrl ??
-      rawItem.imageUrl ??
-      rawItem.image_url ??
-      '';
+    const rawImageRef = resolveVtonCandidateImageRef(rawItem);
 
     const packshot = await loadGarmentPackshot(rawImageRef, {
       authorizedClosets,

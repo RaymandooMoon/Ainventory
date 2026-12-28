@@ -103,3 +103,23 @@ export async function releaseDepartedCheckPictures(conn, closetKey = null) {
     .run(...(closetKey ? [closetKey] : []));
   return Number(result?.changes || 0);
 }
+
+/**
+ * Marks the shopping checks a deleted garment was added from, so they no longer keep or show their
+ * uploaded picture. A check without a recorded garment stays as it is, also when it is marked as
+ * bought. The check and its address stay as they were saved, and while another garment uses the
+ * picture, it stays visible through that garment.
+ *
+ * @param {any} conn
+ * @param {number} garmentId
+ * @returns {Promise<string[]>} the addresses that were let go, for the caller to clean up
+ */
+export async function releaseDeletedGarmentCheckPictures(conn, garmentId) {
+  const where = `picture_released = 0 AND image_url LIKE '/uploads/%' AND added_garment_id = ?`;
+  const rows = await conn
+    .prepare(`SELECT image_url FROM shopping_checks WHERE ${where}`)
+    .all(garmentId);
+  if (rows.length === 0) return [];
+  await conn.prepare(`UPDATE shopping_checks SET picture_released = 1 WHERE ${where}`).run(garmentId);
+  return rows.map((row) => String(row.image_url));
+}

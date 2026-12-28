@@ -388,7 +388,12 @@ export function registerShoppingRoutes(router, deps) {
     // A picture that left the closet with its garment is shown as the studio image.
     const readableClosets = [...authz.closets, ...(req.userClosetAuth?.allReadable || [])];
     const history = [];
-    for (const { picture_released: _released, was_bought: _wasBought, ...row } of rows) {
+    for (const {
+      picture_released: _released,
+      was_bought: _wasBought,
+      added_garment_id: _addedGarmentId,
+      ...row
+    } of rows) {
       const imageUrl = String(row.image_url || '');
       const hidden =
         imageUrl.startsWith('/uploads/') &&
@@ -508,8 +513,12 @@ export function registerShoppingRoutes(router, deps) {
               spec.physicsPreset,
               closetImageUrl.startsWith('/uploads/') ? 1 : 0
             );
+          const addedGarmentId = Number(insert.lastInsertRowid);
+          await conn
+            .prepare('UPDATE shopping_checks SET added_garment_id = ? WHERE id = ?')
+            .run(addedGarmentId, freshCheck.id);
           const createdGarment = parseGarmentRow(
-            await conn.prepare('SELECT * FROM garments WHERE id = ?').get(insert.lastInsertRowid)
+            await conn.prepare('SELECT * FROM garments WHERE id = ?').get(addedGarmentId)
           );
           return { notFound: false, createdGarment };
         }
