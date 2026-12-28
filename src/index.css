@@ -1291,7 +1291,7 @@ html[data-software-draw='true'] .hig-skeleton::after {
 }
 
 .hig-primary-cta-btn:disabled {
-  opacity: 0.4;
+  opacity: 0.45;
   cursor: not-allowed;
   box-shadow: none;
 }
