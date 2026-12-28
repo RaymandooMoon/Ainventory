@@ -76,3 +76,16 @@ test('[UPM-HQ-05] an open account page offers existing-key confirmation at midni
   await expect(confirm).toHaveCount(0);
   expect(answers).toEqual([{ age16Confirmed: true }]);
 });
+
+test('[UPM-HQ-05] an open terms page switches on visibilitychange after the policy date', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2027-01-03T14:00:00Z'));
+  await page.goto('/hq/?view=terms&lang=en');
+  await expect(page.getByTestId('hq-legal-version')).toContainText('4 January 2027');
+  await expect(page.getByTestId('hq-legal-terms')).not.toContainText('27 January 2027');
+
+  await page.clock.setFixedTime(new Date('2027-01-03T15:00:01Z'));
+  await expect(page.getByTestId('hq-legal-version')).toContainText('4 January 2027');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.getByTestId('hq-legal-version')).toHaveCount(0);
+  await expect(page.getByTestId('hq-legal-terms')).toContainText('27 January 2027');
+});

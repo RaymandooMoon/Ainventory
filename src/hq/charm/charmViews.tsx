@@ -260,19 +260,28 @@ export function CharmLookCard({
   agent: CharmAgent;
   progress: CharmProgress;
   lang: HqLang;
-  todayCostUsd?: number;
+  todayCostUsd?: number | null;
   costSpike?: boolean;
 }) {
   const t = CHARM_COPY[lang];
-  const showSpend = typeof todayCostUsd === 'number';
+  const showSpend = todayCostUsd !== undefined;
   return (
     <div className="hq-charm-look">
       {showSpend ? (
         <div className="hq-charm-stats-row">
           <div className="hq-charm-stat-box" data-testid="hq-charm-spend">
             <span className="hq-charm-stat-label">{t.todayLabel}</span>
-            <strong className="hq-charm-stat-value">${todayCostUsd.toFixed(2)}</strong>
-            <small className={costSpike ? 'is-alert' : undefined}>{costSpike ? t.spendHigh : t.spendNormal}</small>
+            {typeof todayCostUsd === 'number' ? (
+              <>
+                <strong className="hq-charm-stat-value">${todayCostUsd.toFixed(2)}</strong>
+                <small className={costSpike ? 'is-alert' : undefined}>{costSpike ? t.spendHigh : t.spendNormal}</small>
+              </>
+            ) : (
+              <>
+                <strong className="hq-charm-stat-value">–</strong>
+                <small>{t.spendNone}</small>
+              </>
+            )}
           </div>
           <div className="hq-charm-stat-box">
             <span className="hq-charm-stat-label">{t.lookShort}</span>

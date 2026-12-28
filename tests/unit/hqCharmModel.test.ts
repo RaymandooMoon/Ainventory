@@ -109,6 +109,13 @@ describe('deriveCharmMood', () => {
     assert.equal(mood.costSpike, true);
     assert.equal(mood.todayCostUsd, 1.2);
   });
+
+  it('returns null for todayCostUsd with no usage row today, and 0 when reported as 0', () => {
+    const base = { agentId: 'a1', approvals: [], audit: [], now: NOW };
+    assert.equal(deriveCharmMood({ ...base, usage: [] }).todayCostUsd, null);
+    assert.equal(deriveCharmMood({ ...base, usage: [usage('a1', '2026-12-10', 1), usage('a2', '2026-12-11', 2)] }).todayCostUsd, null);
+    assert.equal(deriveCharmMood({ ...base, usage: [usage('a1', '2026-12-11', 0)] }).todayCostUsd, 0);
+  });
 });
 
 describe('computeCharmProgress', () => {

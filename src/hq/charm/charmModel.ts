@@ -52,7 +52,7 @@ export interface CharmMood {
   state: CharmState;
   pose: HqAvatarPose;
   costSpike: boolean;
-  todayCostUsd: number;
+  todayCostUsd: number | null;
   pendingApproval: CharmApproval | null;
   /** The AI's own few words from office_set_status, when fresh (decision D9). */
   statusNote: string | null;
@@ -148,17 +148,18 @@ export function deriveCharmMood(input: {
   const report = freshReport(input.reported, now);
   const today = utcDay(now);
   const days = costByDay(input.usage, agentId);
+  const todayUsage = days.get(today);
   const pendingApproval = newestPending(input.approvals, agentId);
   const recentlyActive = input.audit.some(
     (entry) => entry.actor === agentId && now.getTime() - Date.parse(entry.at) <= CHARM_WORKING_WINDOW_MS
   );
-  const derived = pickState(pendingApproval, days.get(today)?.errors ?? 0, recentlyActive);
+  const derived = pickState(pendingApproval, todayUsage?.errors ?? 0, recentlyActive);
   const state = report && !pendingApproval ? REPORTED_STATE[report.status] : derived;
   return {
     state,
     pose: STATE_POSE[state],
     costSpike: isCostSpike(days, today),
-    todayCostUsd: Math.round((days.get(today)?.cost ?? 0) * 100) / 100,
+    todayCostUsd: todayUsage ? Math.round(todayUsage.cost * 100) / 100 : null,
     pendingApproval,
     statusNote: report?.note ?? null,
   };
