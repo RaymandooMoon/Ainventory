@@ -377,7 +377,10 @@ describe('Daily weather push scheduler route, shared batch loop, and workflow wi
       .prepare('SELECT dispatch_key, subject FROM ops_briefing_dispatches WHERE dispatch_key = ?')
       .get('push:daily_weather:2026-12-27')) as { dispatch_key: string; subject: string } | undefined;
     assert.equal(dispatchRow?.dispatch_key, 'push:daily_weather:2026-12-27');
-    const serializedAll = `${JSON.stringify(firstBody)}\n${capturedLogs.join('')}\n${dispatchRow?.subject || ''}`;
+    // The test runner writes its own reports to stdout too, and any digit can turn up in their bytes.
+    const serverLogs = capturedLogs.filter((chunk) => chunk.startsWith('{"event":'));
+    assert.equal(serverLogs.length, 1);
+    const serializedAll = `${JSON.stringify(firstBody)}\n${serverLogs.join('')}\n${dispatchRow?.subject || ''}`;
     for (const forbidden of [
       'PrivateNameA',
       'PrivateNameOff',
