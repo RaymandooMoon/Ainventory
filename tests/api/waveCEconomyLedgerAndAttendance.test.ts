@@ -556,7 +556,7 @@ describe('[UPM-STUDIO-04][UPM-CAL-02] Wave C API: Server-authoritative economy l
         Authorization: `Bearer ${member.token}`,
       },
       body: JSON.stringify({
-        confirmPermanentDelete: true,
+        confirmPermanentDelete: true, expectedMemberId: member.id,
       }),
     });
     assert.equal(eraseRes.status, 200);

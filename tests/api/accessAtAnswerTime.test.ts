@@ -936,7 +936,7 @@ describe('Access checked when the answer is given', () => {
       )
       .run(gBId);
     const delAccount = await api('DELETE', '/auth/account', tempMember.token, {
-      confirmPermanentDelete: true,
+      confirmPermanentDelete: true, expectedMemberId: tempMember.id,
     });
     assert.equal(delAccount.status, 200);
 
@@ -1110,7 +1110,7 @@ describe('Access checked when the answer is given', () => {
     });
     assert.equal(loggerLeave.status, 200);
     const purgeOwner = await api('DELETE', '/auth/account', tempOwner.token, {
-      confirmPermanentDelete: true,
+      confirmPermanentDelete: true, expectedMemberId: tempOwner.id,
     });
     assert.equal(purgeOwner.status, 200);
 

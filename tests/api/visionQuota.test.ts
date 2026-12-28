@@ -1015,7 +1015,7 @@ describe('garment vision quota API', () => {
     await entered;
 
     const delRes = await callApi('DELETE', '/api/auth/account', token, {
-      body: { confirmPermanentDelete: true },
+      body: { confirmPermanentDelete: true, expectedMemberId: user.id },
     });
     assert.equal(delRes.status, 200);
     assert.equal(delRes.json.purged, true);
@@ -1072,7 +1072,7 @@ describe('garment vision quota API', () => {
     assert.equal(analyzeRes.status, 200);
 
     const delRes = await callApi('DELETE', '/api/auth/account', token, {
-      body: { confirmPermanentDelete: true },
+      body: { confirmPermanentDelete: true, expectedMemberId: user.id },
     });
     assert.equal(delRes.status, 200);
     assert.equal(delRes.json.purged, true);

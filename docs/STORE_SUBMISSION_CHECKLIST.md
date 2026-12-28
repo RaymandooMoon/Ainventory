@@ -14,7 +14,7 @@
   - `NSPhotoLibraryAddUsageDescription` 추가 (OOTD 공유 카드·피팅 이미지 "Save Image" 크래시 방지).
   - `NSLocationWhenInUseUsageDescription`을 날씨가 아닌 주변 세탁소·수선소 검색 용도로 수정했습니다.
 - **iOS `PrivacyInfo.xcprivacy` 보강**: `NSPrivacyTracking: false` 유지, 수집 항목 9종 반영(`Email`, `UserID`, `PhotosorVideos`, `CoarseLocation` 비연결, `PurchaseHistory`, `ProductInteraction`, `Name`, `OtherUserContent`, `CustomerSupport`).
-- **웹 계정 삭제 경로 신설**: 안내 페이지(`https://ainvtry.com/account-deletion/`)와 로그인 후 삭제 카드 진입 경로(`https://ainvtry.com/app/account/delete`)를 추가했습니다.
+- **웹 계정 삭제 경로 신설**: 안내 페이지(`https://ainvtry.com/account-deletion/`)와 로그인 후 삭제 카드 진입 경로(`https://ainvtry.com/account/delete`)를 추가했습니다.
 - **계정 삭제 누락 보완**: 삭제된 옷장의 일일 코디 디렉터 캐시, 수신 대기·수락된 공유 초대 정보, 탈퇴자 피팅 작업이 만든 VTON 렌더 캐시(콘텐츠 해시), 인메모리 VTON 텔레메트리 삭제를 추가했습니다.
 
 ### 1-2. 대표님 결정 반영 (2026-12-22, `claude/store-config`)
@@ -33,7 +33,7 @@
 | --- | --- | --- |
 | Privacy Policy URL | `https://ainvtry.com/privacy/` | 한국어 먼저, 영어 뒤. 시행일 2026-12-22. 앱 내 모달(`LegalDisclosureModal`)도 유지 |
 | Support URL | `https://ainvtry.com/support/` | 연락처·계정 삭제 링크·FAQ |
-| Account Deletion URL | `https://ainvtry.com/account-deletion/` (안내)<br>`https://ainvtry.com/app/account/delete` (실행) | 로그인할 수 없는 사용자는 가입 메일로 `raymond@ainvtry.com`에 요청 |
+| Account Deletion URL | `https://ainvtry.com/account-deletion/` (안내)<br>`https://ainvtry.com/account/delete` (실행) | 로그인이 어려우면 가입 이메일로 안내 페이지의 연락처에 삭제를 요청합니다. |
 | 심사 연락처 (이메일·전화) | 이메일 `raymond@ainvtry.com` / 전화 `확인 필요` | 대표 메일 하나로 통일(결정 7) |
 | Demo Access | 로그인 화면 `온보딩 처음부터 체험하기`(누를 때마다 방문자 전용 임시 데모 계정 `onboarding_demo_v_…` 생성, 24시간 뒤 자동 삭제, 초대 코드 없이 진입) — **심사자 계정으로 사용**(결정 15). `샘플 옷장으로 체험하기`/`사이트 데모 체험하기`는 샘플·사이트 데모(계정 삭제 불가) | 임시 데모 계정에서 탈퇴하면 그 계정과 데이터가 삭제되고 로그아웃(2026-12-22 결정: 방문자끼리 서로 초기화하지 않도록 임시 계정으로 변경). 예전 공용 `onboarding_demo` 계정은 열린 세션용으로만 남고, 탈퇴 시 초기화(결정 18) |
 | 영문 심사 가이드 | [STORE_REVIEW_GUIDE.md](./STORE_REVIEW_GUIDE.md) | 심사 제출 전 최신 계정 정보·정책 문구 동기화 필요 |
@@ -102,7 +102,7 @@ All Google Gemini features send data only after the user agrees once in the app 
 Account deletion:
 Tap the "Account Settings" (person) icon at the top -> scroll to "Delete account" -> delete -> confirm.
 On the temporary demo account, deletion removes that temporary account and all its data and signs you out; the next demo sign-in simply creates a new one. On a personal account, the account and its data are deleted immediately (payment records are kept for 5 years without identifiers, as Korean e-commerce law requires).
-Web: https://ainvtry.com/account-deletion/ (steps) and https://ainvtry.com/app/account/delete.
+Web: https://ainvtry.com/account-deletion/ (steps) and https://ainvtry.com/account/delete.
 
 Subscriptions & In-App Purchases (Guideline 3.1.1):
 There is no payment screen in the native app. Web checkout (Toss Payments / PortOne) is hidden in the app shell. Pro features can be unlocked for free with the CBT Pro option without payment details.
@@ -150,7 +150,7 @@ Privacy Policy: https://ainvtry.com/privacy/ · Support: https://ainvtry.com/sup
 - [ ] 호스팅 인프라 고지와 개인정보처리방침 일치 확인. 방침에는 Cloudflare, Google Cloud(서울), Gemini API, Maps Platform, Resend, 토스페이먼츠·포트원을 기재. Render(`render.yaml`, 싱가포르)는 운영 앱 트래픽 경로(Workers → Cloud Run)에 없어서 넣지 않았음 — 실사용자 데이터가 Render로 간다면 방침에 추가
 
 ### 4-3. Data deletion 답변 및 URL
-- [ ] Delete account URL 입력: `https://ainvtry.com/account-deletion/` (안내) / `https://ainvtry.com/app/account/delete` (실행)
+- [ ] Delete account URL 입력: `https://ainvtry.com/account-deletion/` (안내) / `https://ainvtry.com/account/delete` (실행)
 - [x] 웹에서 계정 삭제 가능 여부: `Yes` (로그인 불가 사용자는 가입 메일로 `raymond@ainvtry.com`에 요청)
 - [ ] 계정 삭제 없이 일부 데이터만 삭제 요청 가능 여부: `확인 필요`
 
@@ -192,7 +192,7 @@ Privacy Policy: https://ainvtry.com/privacy/ · Support: https://ainvtry.com/sup
 
 ### 6-1. 삭제 경로
 - **앱 내**: 상단 `계정 설정`(사람+톱니 아이콘) → Account Settings 시트 → 하단 `회원 탈퇴` → `회원 탈퇴하고 내 정보 지우기` → `탈퇴 확인` (`DELETE /api/auth/account`)
-- **웹**: `https://ainvtry.com/account-deletion/` (안내), `https://ainvtry.com/app/account/delete` (로그인 후 삭제 카드)
+- **웹**: `https://ainvtry.com/account-deletion/` (안내), `https://ainvtry.com/account/delete` (로그인 후 삭제 카드)
 
 ### 6-2. 즉시 삭제되는 항목
 - **계정·인증**: `users`, `identities`, `roles`, `sessions`, `profile configs`, `progression`, OTP 코드, 비밀번호 재설정 토큰
