@@ -20,7 +20,7 @@ import { appendHqAudit } from './hqAuditLog.js';
 import { asyncRoute, cookieOptions, hqClientIpKey, readCookie, resolveHqClientIp } from './hqHttp.js';
 import { buildHqAuthorizationUrl, createHqOAuthStart, exchangeHqOAuthProfile, resolveHqOAuthClient } from './hqOAuthProviders.js';
 import { resolveHqRealtimeConfig } from './hqRealtime.js';
-import { HQ_PROVIDERS, createHqSession, findHqUserId, hqSessionTag, hqUserExists, refreshHqUser, resolveHqSession, revokeHqSession, upsertHqUser } from './hqUserStore.js';
+import { HQ_PROVIDERS, createHqSession, findHqUserId, hqSessionTag, hqUserIdExists, refreshHqUser, resolveHqSession, revokeHqSession, upsertHqUser } from './hqUserStore.js';
 import { ensureDefaultWorkspace, listWorkspacesForUser } from './hqWorkspaceService.js';
 
 const STATE_TTL_MS = 10 * 60 * 1000;
@@ -60,7 +60,8 @@ function rateLimitAuth(db, env) {
  * are blocked. A refusal stores nothing but an audit line without personal data.
  */
 async function checkSignup(db, env, profile) {
-  const isNewUser = !(await hqUserExists(db, profile.provider, profile.subject));
+  const memberId = await findHqUserId(db, profile.provider, profile.subject);
+  const isNewUser = !memberId;
   const risk = isNewUser ? scoreHqSignup(profile) : null;
   const decision = decideHqSignup({ isNewUser, score: risk?.score ?? 100 }, resolveHqSignupPolicy(env));
   if (decision !== 'allow') {
@@ -70,15 +71,15 @@ async function checkSignup(db, env, profile) {
       meta: { provider: profile.provider, decision, riskScore: risk.score, riskReasons: risk.reasons.join(',') },
     });
   }
-  return { decision, risk, isNewUser };
+  return { decision, risk, isNewUser, memberId };
 }
 
 /**
  * Signs a user in: creates a personal workspace on first login and sets the session cookie.
- * Returns null when the account is gone and the age question has not been answered.
+ * `onlyId` is the member the check found. When that account is gone, the answer is null: a sign-in never makes an account again.
  */
-async function completeLogin(db, env, res, profile, { risk = null, ageConfirmedAt = null, requireAge = false, onlyId = null } = {}) {
-  const saved = onlyId || (requireAge && !ageConfirmedAt) ? await refreshHqUser(db, profile, onlyId) : await upsertHqUser(db, profile, undefined, { ageConfirmedAt });
+async function completeLogin(db, env, res, profile, { risk = null, ageConfirmedAt = null, onlyId = null } = {}) {
+  const saved = onlyId ? await refreshHqUser(db, profile, onlyId) : await upsertHqUser(db, profile, undefined, { ageConfirmedAt });
   if (!saved) return null;
   const { user, created } = saved;
   const workspace = await ensureDefaultWorkspace(db, user.id, { name: 'My HQ' });
@@ -138,10 +139,11 @@ function startHandler(db, env) {
     const age14At = answered?.provider === provider ? answered.confirmedAt : null;
     res.clearCookie(HQ_AGE_COOKIE, cookieOptions(env));
     // Signing in again before a deletion is tied to the account that asked; nobody signed in means an ordinary sign-in.
-    const deletes = req.query.next === 'delete' ? (await resolveHqSession(db, readCookie(req, hqSessionCookieName(env))))?.id : undefined;
+    const signedInAs = (await resolveHqSession(db, readCookie(req, hqSessionCookieName(env))))?.id;
+    const deletes = req.query.next === 'delete' ? signedInAs : undefined;
     const start = createHqOAuthStart();
     const redirectUri = redirectUriFor(req, env, provider);
-    const cookie = signOAuthStateCookie({ provider, state: start.state, nonce: start.nonce, codeVerifier: start.codeVerifier, age14At, deletes, exp: Date.now() + STATE_TTL_MS }, secret);
+    const cookie = signOAuthStateCookie({ provider, state: start.state, nonce: start.nonce, codeVerifier: start.codeVerifier, age14At, deletes, signedInAs, exp: Date.now() + STATE_TTL_MS }, secret);
     res.cookie(HQ_OAUTH_STATE_COOKIE, cookie, cookieOptions(env, STATE_TTL_MS));
     return res.redirect(302, buildHqAuthorizationUrl(provider, { clientId: client.clientId, redirectUri, ...start }));
   });
@@ -174,14 +176,15 @@ function callbackHandler(db, env, deps) {
     }
     const gate = await checkSignup(db, env, profile);
     if (gate.decision !== 'allow') return res.redirect(302, `${LOGIN_DONE_PATH}?signup=${gate.decision}`);
+    // This sign-in began in the browser of a member whose account was deleted since: it ends here instead of joining again.
+    if (gate.isNewUser && saved.signedInAs && !(await hqUserIdExists(db, saved.signedInAs))) return res.redirect(302, LOGIN_DONE_PATH);
     // A new member answers the age question once; until then no account or workspace is made.
     const requireAge = asksAge(env);
     const ageConfirmedAt = requireAge && Number.isFinite(saved.age14At) ? new Date(saved.age14At) : null;
     if (requireAge && gate.isNewUser && !ageConfirmedAt) return askAge(res, env, provider);
-    const login = await completeLogin(db, env, res, profile, { risk: gate.risk, ageConfirmedAt, requireAge, onlyId: saved.deletes });
-    if (!login && saved.deletes) return res.redirect(302, LOGIN_DONE_PATH);
-    // The account was deleted between the check and the sign-in, so this is a new sign-up after all.
-    if (!login) return askAge(res, env, provider);
+    const login = await completeLogin(db, env, res, profile, { risk: gate.risk, ageConfirmedAt, onlyId: saved.deletes || gate.memberId });
+    // The account was deleted between the check and the sign-in. Joining again is the person's own next step.
+    if (!login) return requireAge && !saved.deletes ? askAge(res, env, provider) : res.redirect(302, LOGIN_DONE_PATH);
     return res.redirect(302, saved.deletes ? DELETE_SCREEN_PATH : LOGIN_DONE_PATH);
   });
 }

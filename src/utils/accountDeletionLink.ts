@@ -1,11 +1,13 @@
 /**
  * Web account-deletion entry (Google Play "delete account" URL, App Store 5.1.1(v)).
  *
- * `https://ainvtry.com/app/account/delete` opens the app, asks the user to sign in
- * when needed, then opens Account Settings scrolled to the permanent-deletion card.
+ * Both /account/delete and /app/account/delete ask the user to sign in
+ * when needed, then open Account Settings scrolled to the permanent-deletion card.
  * The pending flag lives in sessionStorage so it survives an OAuth redirect.
  */
-export const ACCOUNT_DELETE_APP_SUBPATH = '/account/delete';
+import { isWebDeletionPath, WEB_DELETION_PATH } from '../shared/accountDeletionPath.js';
+
+export const ACCOUNT_DELETE_APP_SUBPATH = WEB_DELETION_PATH;
 export const ACCOUNT_DELETE_PENDING_KEY = 'invtry:pending-account-delete';
 export const ACCOUNT_DELETE_CARD_SELECTOR = '[data-account-delete-card="true"]';
 
@@ -13,7 +15,7 @@ export const ACCOUNT_DELETE_CARD_SELECTOR = '[data-account-delete-card="true"]';
 let pendingInMemory = false;
 
 export function isAccountDeletionPath(subPath: string | null | undefined): boolean {
-  return /^\/account\/delete\/?$/.test(String(subPath || ''));
+  return isWebDeletionPath(subPath);
 }
 
 function getSessionStore(): Storage | null {

@@ -52,6 +52,8 @@ describe('server/googleOAuthService — PKCE, State Cookie, ReturnTo Sanitizer &
 
   it('strictly sanitizes post-OAuth returnTo paths to prevent Open Redirect', () => {
     assert.equal(sanitizeAppReturnTo('/app'), '/app');
+    assert.equal(sanitizeAppReturnTo('/account/delete'), '/account/delete');
+    assert.equal(sanitizeAppReturnTo('/account/delete/other'), '/app');
     assert.equal(sanitizeAppReturnTo('/app/closet'), '/app/closet');
     assert.equal(sanitizeAppReturnTo('/app/item/42'), '/app/item/42');
     assert.equal(sanitizeAppReturnTo('https://evil.example/app'), '/app');

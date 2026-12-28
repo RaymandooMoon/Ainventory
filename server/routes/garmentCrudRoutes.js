@@ -4,6 +4,7 @@
  */
 
 import path from 'node:path';
+import { prepareGarmentDetails } from '../garmentMediaHelpers.js';
 import {
   getStudioSeedImageForGarment,
   inferBagCarrySpec,
@@ -653,6 +654,8 @@ export function registerGarmentCrudRoutes(router, deps) {
     ) {
       return res.status(400).json({ error: '착용 횟수는 정수여야 합니다.' });
     }
+    const prepared = await prepareGarmentDetails(finalDetailsInput);
+    if (!prepared.ok) return res.status(prepared.status).json({ error: prepared.error });
     const normalizedWearCount = targetIsWishlist ? 0 : Math.max(0, parsedWearCount);
 
     let committed = false;
@@ -781,7 +784,7 @@ export function registerGarmentCrudRoutes(router, deps) {
         has_strap: req.body?.has_strap,
         bag_carry_style: req.body?.bag_carry_style,
       });
-      const cleanDetails = sanitizeGarmentDetailsInput(finalDetailsInput);
+      const cleanDetails = sanitizeGarmentDetailsInput(prepared.details);
       // custom_rune_note is server-gated via PATCH /api/authenticity/garments/:garmentId/inscription (Archivist T4)
       const cleanRuneNote = '';
 

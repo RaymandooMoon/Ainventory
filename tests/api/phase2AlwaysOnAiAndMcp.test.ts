@@ -1249,7 +1249,7 @@ describe('[UPM-AI-01] [UPM-AI-02] Phase 2 API Integration: OpenRouter PKCE, Mana
     const eraseRes = await fetch(`${baseUrl}/api/auth/account`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${owner.token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: owner.id }),
     });
     assert.equal(eraseRes.status, 200);
 

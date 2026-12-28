@@ -347,7 +347,7 @@ describe('API: privacy leak fixes (error log path, analytics allowlist/value fil
         'Content-Type': 'application/json',
         Authorization: `Bearer ${member.token}`,
       },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: member.id }),
     });
     assert.equal(delRes.status, 200);
 

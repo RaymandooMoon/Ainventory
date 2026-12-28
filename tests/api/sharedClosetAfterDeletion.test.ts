@@ -249,7 +249,7 @@ describe('Garments that stay in a shared closet after an account deletion', () =
         'Content-Type': 'application/json',
         Authorization: `Bearer ${alice.token}`,
       },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: alice.id }),
     });
     assert.equal(delRes.status, 200);
 

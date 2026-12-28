@@ -527,7 +527,7 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
     const bEventId = (bEventRes.json.event as LifeEventDto).id;
 
     const delRes = await api('DELETE', '/auth/account', member.token, {
-      confirmPermanentDelete: true,
+      confirmPermanentDelete: true, expectedMemberId: member.id,
     });
     assert.equal(delRes.status, 200);
 
@@ -1068,7 +1068,7 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
     ).json.event as LifeEventDto;
 
     const deletedAccount = await api('DELETE', '/auth/account', leaveUser.token, {
-      confirmPermanentDelete: true,
+      confirmPermanentDelete: true, expectedMemberId: leaveUser.id,
     });
     assert.equal(deletedAccount.status, 200);
 

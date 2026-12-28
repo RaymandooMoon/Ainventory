@@ -1879,7 +1879,7 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       const delRes = await fetch(`${baseUrl}/api/auth/account`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${eraseUser.token}` },
-        body: JSON.stringify({ confirmPermanentDelete: true }),
+        body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: eraseUser.id }),
       });
       assert.equal(delRes.status, 200);
       const ordMidErase = await db
@@ -3811,7 +3811,7 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
     const delRes = await fetch(`${baseUrl}/api/auth/account`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: user.id }),
     });
     assert.equal(delRes.status, 200);
 

@@ -24,7 +24,7 @@ Mooncrew (the "Service") shows the status, approval requests and usage of the AI
 ## 4. Connecting AIs and keys
 
 - You connect each AI by putting the key we issue for it into your AI tool. We show each key once; if you lose it, make a new one.
-- You must be at least 16 to add or replace an OpenAI or Anthropic admin key.
+- From 27 January 2027 (KST), you must be at least 16 to add or replace an OpenAI or Anthropic admin key. From that date, we also ask office owners to confirm they’re 16 or older for existing keys.
 - If you add an OpenAI or Anthropic admin key, we use it only to read your usage. We recommend a read-only key.
 - You're responsible for your keys. If you think one leaked, replace or remove it right away.
 

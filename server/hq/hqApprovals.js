@@ -12,6 +12,8 @@ import { HqError, lockHqWorkspace } from './hqWorkspaceService.js';
 
 export const HQ_APPROVAL_DECISIONS = Object.freeze(['approved', 'rejected']);
 const MAX_PENDING_PER_AGENT = 20;
+export const HQ_APPROVAL_TITLE_MAX = 140;
+export const HQ_APPROVAL_DETAIL_MAX = 2000;
 const APPROVAL_HISTORY_LIMIT = 100;
 
 // Drops control characters and Unicode format characters (bidi overrides, zero-width),
@@ -25,6 +27,13 @@ export function clean(value, max) {
     .trim();
   // Cut on code points so an emoji is never split in half.
   return Array.from(kept).slice(0, max).join('');
+}
+
+/** A request is refused when it is too long: a silent cut would let someone approve words they never saw. */
+function whole(value, max) {
+  const text = clean(value, Infinity);
+  if (Array.from(text).length > max) throw new HqError('HQ_APPROVAL_TOO_LONG', 400);
+  return text;
 }
 
 export function toApproval(row) {
@@ -53,10 +62,10 @@ export async function createHqApproval(
   { auditActor = null, recordActivity = false, key } = {}
 ) {
   await ensureHqSchema(db);
-  const cleanTitle = clean(title, 140);
+  const cleanTitle = whole(title, HQ_APPROVAL_TITLE_MAX);
   if (!cleanTitle) throw new HqError('HQ_APPROVAL_TITLE_REQUIRED', 400);
   const id = `apr_${crypto.randomUUID()}`;
-  const cleanDetail = clean(detail, 2000);
+  const cleanDetail = whole(detail, HQ_APPROVAL_DETAIL_MAX);
   const at = now.toISOString();
   return db.transaction(async (tx) => {
     await lockHqWorkspace(tx, workspaceId);
@@ -136,7 +145,7 @@ export async function decideHqApproval(db, workspaceId, approvalId, { decision, 
   await ensureHqSchema(db);
   const id = String(approvalId || '');
   return db.transaction(async (tx) => {
-    await lockHqWorkspace(tx, workspaceId);
+    await lockHqWorkspace(tx, workspaceId, auditActor);
     const res = await tx
       .prepare(
         "UPDATE hq_approvals SET status = ?, decided_by = ?, decision_note = ?, decided_at = ? WHERE id = ? AND workspace_id = ? AND status = 'pending'"

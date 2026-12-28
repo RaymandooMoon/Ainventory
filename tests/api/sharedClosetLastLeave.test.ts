@@ -681,7 +681,7 @@ describe('Last member leaving a shared closet', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${lastAccount.token}`,
       },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: lastAccount.id }),
     });
     assert.equal(delRes.status, 200);
     assert.equal(await db.prepare('SELECT id FROM closets WHERE closet_key = ?').get(emptiedKey), undefined);
