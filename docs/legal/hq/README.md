@@ -7,7 +7,7 @@
 |---|---|
 | [PRIVACY_POLICY.ko.md](PRIVACY_POLICY.ko.md) · [PRIVACY_POLICY.en.md](PRIVACY_POLICY.en.md) | 개인정보처리방침 (PIPA·GDPR) |
 | [TERMS_OF_SERVICE.ko.md](TERMS_OF_SERVICE.ko.md) · [TERMS_OF_SERVICE.en.md](TERMS_OF_SERVICE.en.md) | 이용약관 (무료 베타) |
-| [2027-01-04/](2027-01-04/) | 2027년 1월 4일부터 적용되는 방침과 약관 4개. 그 전까지 `/hq/`에 7일 전 공지를 띄우고 `&version=next`로 미리 보여 준다. 날짜는 `src/shared/hqPolicyDate.js` 한 곳에 있고, 그 시각에 글과 가입 나이 질문이 함께 바뀐다 |
+| [2027-01-04/](2027-01-04/) | 2027년 1월 4일부터 적용되는 방침과 약관 4개. 그 전까지 `/hq/`에 7일 전 공지를 띄우고 `&version=next`로 미리 보여 준다. 이날부터 가입할 때 만 14세 이상인지 묻는다. 관리자 키 등록·교체와 기존 키에 대한 사무실 소유자의 만 16세 확인은 2027년 1월 27일 0시(한국 시간)부터 적용하고, 그 전까지 키 공지를 유지한다. 두 날짜는 `src/shared/hqPolicyDate.js`에서 정한다 |
 | [PLAY_DATA_SAFETY.md](PLAY_DATA_SAFETY.md) | Google Play Console 데이터 보안 양식 답변 |
 
 ## 채워야 할 자리
@@ -33,7 +33,8 @@
 | 워크스페이스 이름·템플릿·요금제·지역, 구성원 역할 | `hq_workspaces`, `hq_members` | 사용자 입력 | 계정 삭제 시 즉시 삭제 |
 | AI 이름·도구 종류·외형과 고른 이유 | `hq_agents` | 사용자 입력, AI가 MCP로 제안 | 계정 삭제 시 즉시 삭제 |
 | AI별 MCP 토큰 (SHA-256 해시만) | `hq_agent_tokens` | 키 발급 | 계정 삭제 시 즉시 삭제 |
-| OpenAI·Anthropic 관리자 키 (AES-256-GCM 암호화, 앞자리 마스킹만 표시) | `hq_connector_credentials` | 사용자가 직접 등록 | 사용자가 지우거나 계정 삭제 시 즉시 삭제 |
+| OpenAI·Anthropic 관리자 키 (AES-256-GCM 암호화, 앞자리 마스킹만 표시) | `hq_connector_credentials` | 사용자가 직접 등록 | 키 또는 사무실 삭제 시 즉시 삭제. 다른 사람 사무실에 2027-01-27부터 등록·교체한 키는 등록한 사람이 계정을 삭제할 때도 삭제 |
+| 관리자 키별 만 16세 이상 확인 시각과 확인한 사람의 계정 ID (2027-01-27부터) | `hq_connector_credentials` | 등록·교체한 사람 또는 기존 키를 확인한 사무실 소유자 | 키 삭제·교체 또는 확인한 사람의 계정 삭제 시 즉시 삭제 |
 | 일별 토큰 사용량·비용·오류 수 | `hq_usage_daily` | AI 자가 보고, 등록한 키로 제공자 사용량 API 조회 | 7일 (베타) |
 | 승인 요청 제목·내용, 결정 | `hq_approvals` | AI가 MCP로 요청, 사용자가 결정 | 7일 (베타) |
 | AI가 마지막으로 알린 상태와 80자 메모 (AI당 한 줄, 새 보고가 덮어씀) | `hq_agent_status` | AI가 MCP `office_set_status`로 보고 (결정 D9) | 계정 삭제 시 즉시 삭제 |

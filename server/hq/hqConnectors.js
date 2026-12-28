@@ -9,7 +9,7 @@ import { decryptCredentialSecret, encryptCredentialSecret, maskApiKeyPrefix } fr
 import { appendHqAudit } from './hqAuditLog.js';
 import { ensureHqSchema } from './hqSchema.js';
 import { HqError, lockHqWorkspace } from './hqWorkspaceService.js';
-import { HQ_POLICY_FROM, isNewHqPolicyInForce } from '../../src/shared/hqPolicyDate.js';
+import { HQ_ADMIN_KEY_AGE_FROM, isNewHqPolicyInForce } from '../../src/shared/hqPolicyDate.js';
 import { isProductionRuntime } from './hqConfig.js';
 
 export const HQ_CONNECTOR_PROVIDERS = Object.freeze(['openai', 'anthropic']);
@@ -36,8 +36,8 @@ function toConnector(row) {
   };
 }
 
-/** The question and the stored time start with the policy that names them, as at sign-up. */
-const asksAge = (env, now) => isNewHqPolicyInForce(now.getTime(), (!isProductionRuntime(env) && env.HQ_AGE_GATE_FROM) || HQ_POLICY_FROM);
+/** Only record a confirmation once the admin key age requirement applies. */
+const asksAge = (env, now) => isNewHqPolicyInForce(now.getTime(), (!isProductionRuntime(env) && env.HQ_AGE_GATE_FROM) || HQ_ADMIN_KEY_AGE_FROM);
 
 function requireAge16(answer) {
   if (answer !== true) throw new HqError('HQ_CONNECTOR_AGE_REQUIRED', 400);
