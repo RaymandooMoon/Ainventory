@@ -2427,14 +2427,16 @@ export async function saveServerProfileConfig({
   const normalizedHandedness = normalizeHandednessConfig(handedness, 'right');
   const nowIso = new Date().toISOString();
 
-  await db.transaction(async () => {
+  const saved = await db.transaction(async () => {
     // Canonical lock order: always acquire row lock on `users` BEFORE `profile_configs`
     // so concurrent `PUT /api/profile/config` and `POST /api/auth/profile` never AB/BA deadlock on PostgreSQL.
     if (numericUserId && !skipUsersUpdate) {
-      await db.prepare('UPDATE users SET handedness = ? WHERE id = ?').run(
+      const updated = await db.prepare('UPDATE users SET handedness = ? WHERE id = ?').run(
         normalizedHandedness,
         numericUserId
       );
+      // The account was deleted meanwhile; its settings must not come back.
+      if (Number(updated?.changes ?? 0) === 0) return false;
     }
 
     const keysToUpsert = [resolvedKey];
@@ -2456,7 +2458,9 @@ export async function saveServerProfileConfig({
            updated_at = excluded.updated_at`
       ).run(key, numericUserId, normalizedHandedness, nowIso);
     }
+    return true;
   });
+  if (!saved) return null;
 
   return getServerProfileConfig({ userId: numericUserId, profileKey });
 }
