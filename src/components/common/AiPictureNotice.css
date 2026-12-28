@@ -1,0 +1,14 @@
+/* One line outside every finished fitting picture. It never sits on the picture. */
+.ai-picture-notice {
+  margin: 0;
+  max-width: 100%;
+  min-width: 0;
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ink-secondary, #515154);
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: keep-all;
+}

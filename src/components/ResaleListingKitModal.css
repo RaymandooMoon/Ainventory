@@ -201,7 +201,7 @@
 }
 
 .resale-metric-lbl {
-  font-size: 0.68rem;
+  font-size: 0.72rem;
   color: var(--ink-secondary, #515154);
 }
 
@@ -380,7 +380,7 @@
 }
 
 .ootd-weather-pill {
-  font-size: 0.68rem;
+  font-size: 0.72rem;
   font-weight: 650;
   padding: 4px 10px;
   border-radius: 999px;
@@ -441,7 +441,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.68rem;
+  font-size: 0.72rem;
   letter-spacing: 0.08em;
   opacity: 0.85;
 }
@@ -484,4 +484,9 @@
   border: none;
   background: var(--ink-primary, #1d1d1f);
   color: var(--card-bg, #ffffff);
+}
+
+.ootd-ai-picture-notice {
+  margin: 10px auto 0;
+  max-width: 280px;
 }

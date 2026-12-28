@@ -168,6 +168,7 @@ import StageParallaxForegroundPlane from './StageParallaxForegroundPlane.tsx';
 import StageStreetViewMapSheet from './StageStreetViewMapSheet.tsx';
 import StudioGarmentImage from './StudioGarmentImage.jsx';
 import WeatherCanvasOverlay from './WeatherCanvasOverlay.tsx';
+import AiPictureNotice from './common/AiPictureNotice.tsx';
 import { useModalA11y } from '../hooks/useModalA11y.ts';
 import { useStageParallaxRig } from '../hooks/useStageParallaxRig.ts';
 import { useStageRoom } from '../hooks/useStageRoom.ts';
@@ -3783,6 +3784,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const showOriginalImageLink = Boolean(
     resolvedAiImageUrl && stageMode === 'ai-vton' && !canReturnToCharacter && !postLoginRevealActive
   );
+  const showAiPictureNotice = showOriginalImageLink;
   const effectiveOriginalModalOpen = Boolean(originalModalOpen && originalModalImageUrl);
 
   const expand360TurnaroundNow = useCallback(
@@ -4601,6 +4603,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       data-fitting-mode={viewerMode}
       data-stage-mode={stageMode}
       data-stage-view={resolvedAiImageUrl ? 'ai-vton' : 'flatlay'}
+      data-has-ai-picture-notice={showAiPictureNotice ? 'true' : 'false'}
       data-angle-dock-visible={showAngleDock ? 'true' : 'false'}
       data-has-status-capsule={hasStatusCapsuleVisible ? 'true' : 'false'}
       data-has-staged-bar={hasStagedBarVisible ? 'true' : 'false'}
@@ -4648,6 +4651,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       data-vton-handedness={activeHandedness}
       data-vton-bag-mirrored={hasEquippedBag && activeHandedness === 'left' ? 'true' : 'false'}
     >
+      <div className="studio-vton-stage-viewport">
       {/* Stage Base (z-0..2): Architectural Room Stage Backdrop + Time-of-Day Sky */}
       <div aria-hidden="true" className="studio-25d-keylight" />
       <div aria-hidden="true" className="studio-25d-cyclorama-floor" />
@@ -5767,7 +5771,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                 : '아직 저장된 AI 피팅 기록이 없습니다. 코디를 AI 피팅으로 생성하면 이곳에 자동 기록됩니다.'}
             </div>
           ) : (
-            <div className="studio-vton-history-list">
+            <>
+              <AiPictureNotice lang={resolvedLang} className="studio-vton-history-notice" />
+              <div className="studio-vton-history-list">
               {historyItems.map((item) => {
                 const isActiveCard = isShowingPinnedHistory
                   ? pinnedHistoryItem?.groupKey === item.groupKey
@@ -5851,7 +5857,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                   </div>
                 );
               })}
-            </div>
+              </div>
+            </>
           )}
         </div>
       )}
@@ -6553,6 +6560,13 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           />
         </div>
       </div>
+      </div>
+
+      {showAiPictureNotice && (
+        <div className="studio-ai-picture-notice-row">
+          <AiPictureNotice lang={resolvedLang} />
+        </div>
+      )}
 
       {/* Full-Viewport Lightbox Modal for Viewing Raw Nano Banana Original Generated Sheet */}
       {effectiveOriginalModalOpen &&
@@ -6740,6 +6754,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                   }}
                 />
               </div>
+              <AiPictureNotice lang={resolvedLang} className="studio-original-lightbox-notice" />
             </div>
           </div>,
           document.body
