@@ -1028,6 +1028,14 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
   const [finishedFittingForAlbum, setFinishedFittingForAlbum] = useState(null);
   const [savingLookAlbum, setSavingLookAlbum] = useState(false);
   const [closedAlbumOwnerId, setClosedAlbumOwnerId] = useState('');
+  const [lookAlbumOfferSlotEl, setLookAlbumOfferSlotEl] = useState(
+    /** @type {HTMLElement | null} */ (null)
+  );
+  const [firstGuideVisible, setFirstGuideVisible] = useState(() =>
+    typeof document !== 'undefined'
+      ? Boolean(document.querySelector('.hig-native-shell[data-first-guide-visible="true"]'))
+      : false
+  );
   const handledAlbumFittingKeysRef = useRef(new Set());
   const lastFinishedFittingNonceRef = useRef(0);
   const prevAlbumOwnerRef = useRef(currentAlbumOwnerId);
@@ -4555,7 +4563,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
   }, [canAutoSaveAlbumLook, activeFinishedForAlbum, closedAlbumOwnerId, notifyLookAlbumFullOnce]);
 
   const showLookAlbumKeepCard = Boolean(
-    shouldOfferToKeep(lookAlbumEligibility) &&
+    lookAlbumOfferSlotEl &&
+      !firstGuideVisible &&
+      shouldOfferToKeep(lookAlbumEligibility) &&
       !effectiveCompareActive &&
       !historyOpen &&
       !densityMenuOpen &&
@@ -4793,6 +4803,47 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
   );
 
   const viewerRootRef = useRef(null);
+  useLayoutEffect(() => {
+    const root = /** @type {HTMLElement | null} */ (viewerRootRef.current);
+    const parent = root?.parentElement ?? null;
+    if (!root || !parent) {
+      setLookAlbumOfferSlotEl(null);
+      return undefined;
+    }
+    const syncSlot = () => {
+      const sibling = root.nextElementSibling;
+      const next =
+        sibling instanceof HTMLElement &&
+        sibling.getAttribute('data-look-album-offer-slot') === 'true'
+          ? sibling
+          : null;
+      setLookAlbumOfferSlotEl((prev) => (prev === next ? prev : next));
+    };
+    const shell = root.closest('.hig-native-shell');
+    const syncGuide = () => {
+      const nextVisible = shell?.getAttribute('data-first-guide-visible') === 'true';
+      setFirstGuideVisible((prev) => (prev === nextVisible ? prev : nextVisible));
+    };
+    syncSlot();
+    syncGuide();
+    if (typeof MutationObserver !== 'function') {
+      return undefined;
+    }
+    const slotObserver = new MutationObserver(syncSlot);
+    slotObserver.observe(parent, { childList: true });
+    let guideObserver = null;
+    if (shell) {
+      guideObserver = new MutationObserver(syncGuide);
+      guideObserver.observe(shell, {
+        attributes: true,
+        attributeFilter: ['data-first-guide-visible'],
+      });
+    }
+    return () => {
+      slotObserver.disconnect();
+      guideObserver?.disconnect();
+    };
+  }, []);
   useEffect(() => {
     const el = viewerRootRef.current;
     if (!el) return;
@@ -5997,17 +6048,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
           </div>
         )}
 
-      {showLookAlbumKeepCard && (
-        <LookAlbumKeepCard
-          copy={lookAlbumCopy}
-          aboveAngleDock={showAngleDock && !placeMapAdjusterOpen}
-          busy={savingLookAlbum}
-          onKeep={handleKeepLookConfirm}
-          onSkip={handleKeepLookSkip}
-          onNeverAsk={handleKeepLookNeverAsk}
-        />
-      )}
-
       {/* Persistent IndexedDB AI Fitting History Drawer / Popover (Top-Right anchored, 0ms / 0-credit reuse) */}
       {!sampleFlatLayOnly && historyOpen && (
         <div
@@ -6862,6 +6902,19 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
           <AiPictureNotice lang={resolvedLang} />
         </div>
       )}
+
+      {showLookAlbumKeepCard &&
+        lookAlbumOfferSlotEl &&
+        createPortal(
+          <LookAlbumKeepCard
+            copy={lookAlbumCopy}
+            busy={savingLookAlbum}
+            onKeep={handleKeepLookConfirm}
+            onSkip={handleKeepLookSkip}
+            onNeverAsk={handleKeepLookNeverAsk}
+          />,
+          lookAlbumOfferSlotEl
+        )}
 
       {/* Full-Viewport Lightbox Modal for Viewing Raw Nano Banana Original Generated Sheet */}
       {effectiveOriginalModalOpen &&

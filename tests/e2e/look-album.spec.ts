@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginAsLiveMember } from './helpers/liveAuth.ts';
 
@@ -163,6 +164,131 @@ async function seedTwoLookAlbumEntries(page: Page, ownerId: string) {
   }, ownerId);
 }
 
+function buildMockTurnaround2x2PngDataUrl(variantSeed = 11): string {
+  const width = 192;
+  const height = 288;
+  const raw = Buffer.alloc((width * 4 + 1) * height);
+  const quadW = width / 2;
+  const quadH = height / 2;
+
+  for (let y = 0; y < height; y += 1) {
+    const rowOffset = y * (width * 4 + 1);
+    raw[rowOffset] = 0;
+    const localY = y % quadH;
+    for (let x = 0; x < width; x += 1) {
+      const localX = x % quadW;
+      const px = rowOffset + 1 + x * 4;
+      let r = 148;
+      let g = 163;
+      let b = 184;
+      const inHead = localY >= 14 && localY <= 30 && localX >= 43 && localX <= 53;
+      const inTorsoAndLegs = localY >= 31 && localY <= 128 && localX >= 33 && localX <= 63;
+      if (inHead) {
+        r = 204;
+        g = 162;
+        b = 134;
+      } else if (inTorsoAndLegs) {
+        r = 36 + ((variantSeed * 37) % 160);
+        g = 48 + ((variantSeed * 23) % 140);
+        b = 62 + ((variantSeed * 19) % 130);
+      }
+      raw[px] = r;
+      raw[px + 1] = g;
+      raw[px + 2] = b;
+      raw[px + 3] = 255;
+    }
+  }
+
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (buf: Buffer): number => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i += 1) {
+      c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    }
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const makeChunk = (type: string, data: Buffer): Buffer => {
+    const lenBuf = Buffer.alloc(4);
+    lenBuf.writeUInt32BE(data.length, 0);
+    const typeBuf = Buffer.from(type, 'ascii');
+    const crcBuf = Buffer.alloc(4);
+    crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+    return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
+  };
+
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  const png = Buffer.concat([
+    sig,
+    makeChunk('IHDR', ihdr),
+    makeChunk('IDAT', zlib.deflateSync(raw)),
+    makeChunk('IEND', Buffer.alloc(0)),
+  ]);
+  return `data:image/png;base64,${png.toString('base64')}`;
+}
+
+async function prepareLookAlbumAskState(page: Page, ownerId: string) {
+  await page.evaluate(async (uid) => {
+    window.localStorage.setItem('ainventory_device_owner_v1', uid);
+    window.localStorage.setItem(
+      `ainventory_look_album_settings_v1:${uid}`,
+      JSON.stringify({ keep: 'ask', keepAfterSignOut: false })
+    );
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open('ainventory_look_album_v1');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('Failed to open look album DB'));
+    });
+    try {
+      if (db.objectStoreNames.contains('looks')) {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction('looks', 'readwrite');
+          tx.objectStore('looks').clear();
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error || new Error('Failed to clear looks'));
+        });
+      }
+    } finally {
+      db.close();
+    }
+  }, ownerId);
+}
+
+async function countSavedLooksForOwner(page: Page, ownerId: string): Promise<number> {
+  return page.evaluate(async (uid) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open('ainventory_look_album_v1');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('Failed to open look album DB'));
+    });
+    try {
+      if (!db.objectStoreNames.contains('looks')) return 0;
+      return await new Promise<number>((resolve, reject) => {
+        const tx = db.transaction('looks', 'readonly');
+        const req = tx.objectStore('looks').getAll();
+        req.onsuccess = () => {
+          const rows = (Array.isArray(req.result) ? req.result : []) as Array<{ ownerId?: string }>;
+          resolve(rows.filter((r) => r && r.ownerId === uid).length);
+        };
+        req.onerror = () => reject(req.error || new Error('Failed to read looks'));
+      });
+    } finally {
+      db.close();
+    }
+  }, ownerId);
+}
+
 test.describe('Look album ("1년 전 오늘") screens', () => {
   test('shows remembered card, album grid, and single look detail at 390x844 and 320x640', async ({
     page,
@@ -247,6 +373,129 @@ test.describe('Look album ("1년 전 오늘") screens', () => {
       await viewerSheet.locator('.look-album-viewer-head button').click();
       await expect(viewerSheet).toBeHidden();
     }
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('renders keep offer card below the stage without blocking tap or swipe, and saves on Keep', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    const token = await loginAsLiveMember(page, { account: 'husband', lang: 'ko' });
+    const meRes = await page.request.get('/api/auth/me', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(meRes.ok()).toBeTruthy();
+    const meJson = (await meRes.json()) as { user?: { id?: number | string } };
+    const ownerId = String(meJson.user?.id ?? '').trim();
+    expect(ownerId.length).toBeGreaterThan(0);
+
+    await page.goto('/calendar');
+    await prepareLookAlbumAskState(page, ownerId);
+
+    await page.route('**/api/vton/synthesize', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          cached: false,
+          mode: '2d-vton',
+          provider: 'gemini-vton',
+          model: 'gemini-3.1-flash-image',
+          layout: 'turnaround_2x2',
+          styleMode: 'stylized_isometric',
+          geminiUsed: true,
+          compositeImageUrl: buildMockTurnaround2x2PngDataUrl(11),
+        }),
+      });
+    });
+
+    await page.goto('/outfits');
+
+    const studioCanvas = page.locator('#studio-25d-canvas');
+    const aiImg = studioCanvas.locator('[data-ai-vton-img="true"]');
+    await expect(aiImg).toBeVisible({ timeout: 20000 });
+
+    const firstGuideBar = page.locator('[data-testid="first-guide-bar"]');
+    const offerSlot = page.locator('[data-look-album-offer-slot="true"]');
+    await expect(offerSlot).toHaveAttribute('aria-live', 'polite');
+    const keepCard = offerSlot.locator('[data-look-album-keep-card="true"]');
+
+    await expect(keepCard.or(firstGuideBar)).toBeVisible({ timeout: 20000 });
+    if (await firstGuideBar.isVisible()) {
+      await expect(keepCard).toHaveCount(0);
+      await firstGuideBar.locator('[data-testid="first-guide-skip-btn"]').click();
+      await expect(firstGuideBar).toBeHidden();
+    }
+
+    for (const vp of VIEWPORTS) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await keepCard.scrollIntoViewIfNeeded();
+      await expect(keepCard).toBeVisible();
+      await expect(keepCard).toHaveAttribute('role', 'region');
+      await expect(keepCard).toHaveAttribute(
+        'aria-label',
+        /완성된 피팅 사진을 이 (기기|컴퓨터)에 보관할까요\?/
+      );
+
+      const cardStyle = await keepCard.evaluate((el) => {
+        const cs = window.getComputedStyle(el);
+        return {
+          position: cs.position,
+          marginTop: cs.marginTop,
+          boxShadow: cs.boxShadow,
+          buttonHeights: Array.from(el.querySelectorAll('button')).map(
+            (btn) => btn.getBoundingClientRect().height
+          ),
+        };
+      });
+      expect(cardStyle.position).toBe('static');
+      expect(cardStyle.marginTop).toBe('10px');
+      expect(cardStyle.boxShadow).toBe('none');
+      expect(cardStyle.buttonHeights).toHaveLength(3);
+      for (const h of cardStyle.buttonHeights) {
+        expect(h).toBeGreaterThanOrEqual(44);
+      }
+
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      const [cardBox, stageBox, tabBarBox] = await Promise.all([
+        keepCard.boundingBox(),
+        studioCanvas.boundingBox(),
+        page.locator('#floating-glass-tabbar').boundingBox(),
+      ]);
+      expect(cardBox).not.toBeNull();
+      expect(stageBox).not.toBeNull();
+      expect(tabBarBox).not.toBeNull();
+      expect(cardBox!.y).toBeGreaterThanOrEqual(stageBox!.y + stageBox!.height - 1);
+      expect(Math.abs(cardBox!.width - stageBox!.width)).toBeLessThanOrEqual(2);
+      expect(cardBox!.y + cardBox!.height).toBeLessThanOrEqual(tabBarBox!.y + 1);
+
+      await assertNoHorizontalScroll(page);
+      await assertNoOverlappingButtons(keepCard);
+    }
+
+    await aiImg.scrollIntoViewIfNeeded();
+    await aiImg.click();
+    await expect(studioCanvas).toHaveAttribute('data-lookbook-overlay', 'true');
+    await studioCanvas.locator('[data-flatlay-close-btn="true"]').click();
+    await expect(studioCanvas).not.toHaveAttribute('data-lookbook-overlay', 'true');
+    await expect(aiImg).toBeVisible();
+
+    await keepCard.scrollIntoViewIfNeeded();
+    await expect(keepCard).toBeVisible();
+    await keepCard.locator('[data-look-album-keep-btn="keep"]').click();
+    await expect(keepCard).toBeHidden();
+
+    const storedKeep = await page.evaluate((uid) => {
+      const raw = window.localStorage.getItem(`ainventory_look_album_settings_v1:${uid}`);
+      if (!raw) return null;
+      return (JSON.parse(raw) as { keep?: string }).keep ?? null;
+    }, ownerId);
+    expect(storedKeep).toBe('on');
+    await expect.poll(() => countSavedLooksForOwner(page, ownerId)).toBe(1);
 
     expect(pageErrors).toEqual([]);
   });

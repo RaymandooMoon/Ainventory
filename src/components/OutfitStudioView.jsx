@@ -2920,6 +2920,12 @@ export default function OutfitStudioView({
             }}
           />
 
+          <div
+            data-look-album-offer-slot="true"
+            aria-live="polite"
+            className="look-album-offer-slot"
+          />
+
           {/* Non-intrusive UV Smart Accessory 1-Tap Suggestion Card */}
           <StudioUvSuggestionCard
             weather={weather}

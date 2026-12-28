@@ -1,17 +1,30 @@
-/* Non-modal "keep this fitting photo?" card styled after mock7/index.html first state card */
+.look-album-offer-slot {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.look-album-offer-slot:empty {
+  height: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Non-modal "keep this fitting photo?" card placed below the stage in normal flow */
 .look-album-keep-card {
-  position: absolute;
-  left: 50%;
-  bottom: 14px;
-  transform: translateX(-50%);
-  z-index: 62;
-  width: min(358px, calc(100% - 24px));
+  position: static;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 10px 0 0;
   padding: 20px 18px 14px;
   border-radius: 26px;
   background-color: var(--bg-elevated, #ffffff);
   color: var(--atelier-ink-on-light, #1d1d1f);
   border: 1px solid rgba(29, 29, 31, 0.1);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.1);
+  box-shadow: none;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -20,16 +33,11 @@
   font-family: var(--atelier-font-sans, inherit);
 }
 
-.look-album-keep-card.is-above-angle-dock {
-  bottom: 72px;
-}
-
-.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-card,
 [data-theme='dark'] .look-album-keep-card {
   background-color: var(--atelier-obsidian-card, #161618);
   color: var(--atelier-ink-on-dark, #f5f5f7);
   border-color: rgba(245, 245, 247, 0.14);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  box-shadow: none;
 }
 
 .look-album-keep-head {
@@ -51,7 +59,6 @@
   color: #1d1d1f;
 }
 
-.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-icon,
 [data-theme='dark'] .look-album-keep-icon {
   background-color: #2c2c2e;
   border-color: rgba(245, 245, 247, 0.14);
@@ -72,6 +79,7 @@
   line-height: 1.32;
   letter-spacing: -0.025em;
   word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 .look-album-keep-text {
@@ -80,9 +88,9 @@
   line-height: 1.5;
   color: #515154;
   word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
-.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-text,
 [data-theme='dark'] .look-album-keep-text {
   color: #aeaeb2;
 }
@@ -93,9 +101,9 @@
   line-height: 1.48;
   color: #636366;
   word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
-.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-safari,
 [data-theme='dark'] .look-album-keep-safari {
   color: #98989d;
 }
@@ -110,49 +118,49 @@
 .look-album-keep-btn-secondary,
 .look-album-keep-btn-quiet {
   width: 100%;
+  min-height: 44px;
   border-radius: 9999px;
+  box-sizing: border-box;
   font-family: inherit;
   font-size: 13px;
+  line-height: 1.25;
+  text-align: center;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .look-album-keep-btn-primary {
-  min-height: 44px;
-  padding: 0 16px;
+  padding: 8px 16px;
   border: 0;
   background-color: #1d1d1f;
   color: #ffffff;
   font-weight: 700;
 }
 
-.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-btn-primary,
 [data-theme='dark'] .look-album-keep-btn-primary {
   background-color: #f5f5f7;
   color: #1d1d1f;
 }
 
 .look-album-keep-btn-secondary {
-  min-height: 44px;
-  padding: 0 16px;
+  padding: 8px 16px;
   background-color: transparent;
   color: #1d1d1f;
   border: 1px solid rgba(29, 29, 31, 0.22);
   font-weight: 700;
 }
 
-.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-btn-secondary,
 [data-theme='dark'] .look-album-keep-btn-secondary {
   color: #f5f5f7;
   border-color: rgba(245, 245, 247, 0.28);
 }
 
 .look-album-keep-btn-quiet {
-  min-height: 36px;
-  padding: 0 12px;
+  padding: 8px 12px;
   border: 0;
   background-color: transparent;
   color: #636366;
@@ -160,7 +168,6 @@
   font-weight: 600;
 }
 
-.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-btn-quiet,
 [data-theme='dark'] .look-album-keep-btn-quiet {
   color: #98989d;
 }
@@ -172,8 +179,8 @@
   outline-offset: 2px;
 }
 
-.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-btn-primary:focus-visible,
-.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-btn-secondary:focus-visible,
-.studio-2d-vton-viewer[data-stage-theme='dark'] .look-album-keep-btn-quiet:focus-visible {
+[data-theme='dark'] .look-album-keep-btn-primary:focus-visible,
+[data-theme='dark'] .look-album-keep-btn-secondary:focus-visible,
+[data-theme='dark'] .look-album-keep-btn-quiet:focus-visible {
   outline-color: #f5f5f7;
 }

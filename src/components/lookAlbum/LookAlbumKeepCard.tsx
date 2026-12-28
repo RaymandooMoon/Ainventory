@@ -4,7 +4,6 @@ import './LookAlbumKeepCard.css';
 
 export interface LookAlbumKeepCardProps {
   readonly copy: LookAlbumKeepCopy;
-  readonly aboveAngleDock?: boolean;
   readonly busy?: boolean;
   readonly onKeep: () => void;
   readonly onSkip: () => void;
@@ -12,23 +11,21 @@ export interface LookAlbumKeepCardProps {
 }
 
 /**
- * Small non-modal card offered once per finished fitting when keep setting is 'ask'.
+ * Small non-modal card offered below the stage once per finished fitting when keep setting is 'ask'.
  */
 export default function LookAlbumKeepCard({
   copy,
-  aboveAngleDock = false,
   busy = false,
   onKeep,
   onSkip,
   onNeverAsk,
 }: LookAlbumKeepCardProps) {
   return (
-    <article
-      className={`look-album-keep-card${aboveAngleDock ? ' is-above-angle-dock' : ''}`}
+    <section
+      className="look-album-keep-card"
       data-look-album-keep-card="true"
+      role="region"
       aria-label={copy.title}
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={(e) => e.stopPropagation()}
     >
       <div className="look-album-keep-head">
         <span className="look-album-keep-icon" aria-hidden="true">
@@ -74,6 +71,6 @@ export default function LookAlbumKeepCard({
           {copy.neverAskBtn}
         </button>
       </div>
-    </article>
+    </section>
   );
 }
