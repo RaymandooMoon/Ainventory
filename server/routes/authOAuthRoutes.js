@@ -319,7 +319,8 @@ async function handleAppleSignIn(req, res, deps) {
   if (appleAuthCode) await storeAppleRefreshTokenFromCode(db, user.id, appleAuthCode);
 
   const token = await deps.issueUserSession(req, res, user);
-  return res.json({ ok: true, token, user: await deps.formatUserPayload(user) });
+  const ref = typeof deps.sessionRef === 'function' ? deps.sessionRef(token) : null;
+  return res.json({ ok: true, token, ...(ref ? { sessionRef: ref } : {}), user: await deps.formatUserPayload(user) });
 }
 
 function handleAuthConfig(_req, res, options) {
@@ -435,7 +436,8 @@ async function findExistingGoogleOrEmailUser(claims) {
   const existingEmailUser = resolvedEmail
     ? await db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(resolvedEmail)
     : null;
-  return Boolean(existingGoogleUser || existingEmailUser || isVerifiedChairmanClaim);
+  const hasAccount = Boolean(existingGoogleUser || existingEmailUser);
+  return { hasAccount, skipsGate: hasAccount || isVerifiedChairmanClaim };
 }
 
 async function retryExistingGoogleIdentity(claims, googleUserDeps, peopleProfile) {
@@ -445,12 +447,12 @@ async function retryExistingGoogleIdentity(claims, googleUserDeps, peopleProfile
     .prepare("SELECT user_id FROM user_identities WHERE provider = 'google' AND provider_sub = ?")
     .get(resolvedSub);
   if (!identity) return null;
-  return resolveOrCreateGoogleUser(db, claims, { ...googleUserDeps, linkUserId: null, peopleProfile });
+  return resolveOrCreateGoogleUser(db, claims, { ...googleUserDeps, linkUserId: null, peopleProfile, mustExist: true });
 }
 
-async function resolveGoogleWithoutCbtGate(claims, { linkUserId, peopleProfile, googleUserDeps }) {
+async function resolveGoogleWithoutCbtGate(claims, { linkUserId, peopleProfile, googleUserDeps, mustExist }) {
   try {
-    const resolved = await resolveOrCreateGoogleUser(db, claims, { ...googleUserDeps, linkUserId, peopleProfile });
+    const resolved = await resolveOrCreateGoogleUser(db, claims, { ...googleUserDeps, linkUserId, peopleProfile, mustExist });
     if (!linkUserId && resolved?.code === 'ACCOUNT_EMAIL_CONFLICT') {
       const retried = await retryExistingGoogleIdentity(claims, googleUserDeps, peopleProfile);
       if (retried) return retried;
@@ -470,11 +472,15 @@ async function resolveGoogleUserWithCbtGate(
   { linkUserId = null, peopleProfile = null, inviteCode = '' } = {}
 ) {
   const googleUserDeps = { hashPassword, computeVerificationHash, assignUserRole };
+  // An account found here and deleted before the next step must not be made again without a new sign-up.
+  const { hasAccount: mustExist, skipsGate } = linkUserId
+    ? { hasAccount: false, skipsGate: false }
+    : await findExistingGoogleOrEmailUser(claims);
   if (linkUserId || !isCbtGateEnabled()) {
-    return resolveGoogleWithoutCbtGate(claims, { linkUserId, peopleProfile, googleUserDeps });
+    return resolveGoogleWithoutCbtGate(claims, { linkUserId, peopleProfile, googleUserDeps, mustExist });
   }
-  if (await findExistingGoogleOrEmailUser(claims)) {
-    return resolveOrCreateGoogleUser(db, claims, { ...googleUserDeps, linkUserId: null, peopleProfile });
+  if (skipsGate) {
+    return resolveOrCreateGoogleUser(db, claims, { ...googleUserDeps, linkUserId: null, peopleProfile, mustExist });
   }
 
   const gateCheck = await validateCbtAccess(db, {
@@ -685,7 +691,12 @@ async function handleGoogleCallback(req, res, deps, resolvers) {
     );
   }
 
-  await deps.issueUserSession(req, res, resolved.user);
+  try {
+    await deps.issueUserSession(req, res, resolved.user);
+  } catch (err) {
+    if (err?.code !== 'SESSION_NOT_ISSUED') throw err;
+    return res.redirect(302, buildAuthRedirectUrl(errorBasePath, 'auth_error', 'account_gone'));
+  }
   const resultTag = resolved.linked ? 'google_linked' : resolved.isNewUser ? 'google_new' : 'google_ok';
   return res.redirect(302, buildAuthRedirectUrl(returnTo, 'auth_result', resultTag));
 }
@@ -736,11 +747,20 @@ async function handleGoogleOneTap(req, res, deps, googleVerifier) {
   }
 
   const token = await deps.issueUserSession(req, res, resolved.user);
-  return res.json({ ok: true, token, isNewUser: resolved.isNewUser, user: await deps.formatUserPayload(resolved.user) });
+  const ref = typeof deps.sessionRef === 'function' ? deps.sessionRef(token) : null;
+  return res.json({ ok: true, token, ...(ref ? { sessionRef: ref } : {}), isNewUser: resolved.isNewUser, user: await deps.formatUserPayload(resolved.user) });
 }
 
 async function handleLogout(req, res, deps) {
   const token = deps.getAuthToken(req);
+  const requestedRef = req.body?.sessionRef;
+  if (typeof requestedRef === 'string') {
+    const currentRef =
+      token && typeof deps.sessionRef === 'function' ? deps.sessionRef(token) : null;
+    if (!currentRef || !deps.timingSafeStringEquals(requestedRef, currentRef)) {
+      return res.json({ ok: true, skipped: true });
+    }
+  }
   if (token) {
     await db.prepare('DELETE FROM sessions WHERE token IN (?, ?)').run(...sessionTokenLookupKeys(token));
   }

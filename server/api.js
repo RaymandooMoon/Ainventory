@@ -172,6 +172,29 @@ import { ensureIdempotencyTable } from './idempotencyStore.js';
 import { ensurePickupTables, isPickupRequestsEnabled } from './pickupService.js';
 import { hashSessionToken, sessionTokenLookupKeys } from './sessionTokenStore.js';
 
+/** Non-secret session reference used to bind a waiting sign-out to one session. */
+export function sessionRef(token) {
+  if (typeof token !== 'string' || !token) return null;
+  return crypto
+    .createHash('sha256')
+    .update(`ainventory-session-ref-v1:${token}`, 'utf8')
+    .digest('hex')
+    .slice(0, 16);
+}
+
+/**
+ * Whole seconds since a session was made, rounded down by up to a second because the stored
+ * time has no fractions. Null when the time can't be read.
+ */
+export function sessionAgeSec(createdAt, nowMs = Date.now()) {
+  const raw = String(createdAt ?? '').trim();
+  if (!raw) return null;
+  const iso = /[zZ]|[+-]\d{2}:?\d{2}$/.test(raw) ? raw : `${raw.replace(' ', 'T')}Z`;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  return Math.max(0, Math.floor((nowMs - ms) / 1000) - 1);
+}
+
 export { safeParseJsonArray };
 
 await initDb();
@@ -804,7 +827,7 @@ async function requireAuth(req, res, next) {
   if (token) {
     const session = await db
       .prepare(`
-        SELECT s.token, s.expires_at, u.*
+        SELECT s.token, s.expires_at, s.created_at AS session_created_at, u.*
         FROM sessions s
         JOIN users u ON u.id = s.user_id
         WHERE s.token IN (?, ?)
@@ -812,6 +835,7 @@ async function requireAuth(req, res, next) {
       .get(...sessionTokenLookupKeys(token));
 
     if (session && new Date(session.expires_at) >= new Date()) {
+      req.sessionAgeSec = sessionAgeSec(session.session_created_at);
       // If caller explicitly sent X-Demo-Mode: sample while logged in, keep user auth but mark sample header if needed
       req.userRow = session;
       req.user = await formatUserPayload(session);
@@ -968,13 +992,26 @@ function appendSetCookieHeader(res, cookieStr) {
 }
 
 async function issueUserSession(req, res, userRow, options = {}) {
-  await ensureUserPersonalAndWishlistClosets(db, userRow);
-  const { ttlMs = 30 * 24 * 60 * 60 * 1000, setCookie = true } = options;
+  const { ttlMs = 30 * 24 * 60 * 60 * 1000, setCookie = true, checkedPasswordHash } = options;
   const token = crypto.randomBytes(32).toString('hex');
   const expires = new Date(Date.now() + ttlMs).toISOString();
-  await db
-    .prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)')
-    .run(hashSessionToken(token), userRow.id, expires);
+  // A password change or an account deletion that finishes first must win: the share lock waits
+  // for it, and one that starts later removes the session written here.
+  await db.transaction(async () => {
+    const current = await db
+      .prepare(`SELECT id, password_hash FROM users WHERE id = ?${db.dialect === 'postgres' ? ' FOR SHARE' : ''}`)
+      .get(userRow.id);
+    if (!current || (checkedPasswordHash !== undefined && current.password_hash !== checkedPasswordHash)) {
+      throw Object.assign(new Error('계정 정보가 바뀌었어요. 다시 로그인해 주세요.'), {
+        status: 401,
+        code: 'SESSION_NOT_ISSUED',
+      });
+    }
+    await db
+      .prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)')
+      .run(hashSessionToken(token), userRow.id, expires);
+  });
+  await ensureUserPersonalAndWishlistClosets(db, userRow);
   if (setCookie) {
     const secureAttr = isHttpsRequest(req) ? '; Secure' : '';
     const maxAgeSec = Math.max(60, Math.floor(ttlMs / 1000));
@@ -1194,6 +1231,7 @@ export function createApiRouter(options = {}) {
     extractInviteCode,
     mailerOptions,
     issueUserSession,
+    sessionRef,
     formatUserPayload,
     limits: {
       MAX_DISPATCH_PER_WINDOW,
@@ -1217,6 +1255,7 @@ export function createApiRouter(options = {}) {
     extractInviteCode,
     mailerOptions,
     issueUserSession,
+    sessionRef,
     formatUserPayload,
     purgeExpiredOnboardingDemoVisitors: sweepExpiredOnboardingDemoVisitors,
     limits: {
@@ -1248,6 +1287,7 @@ export function createApiRouter(options = {}) {
     checkRateLimit,
     verifyAppleIdentityToken,
     issueUserSession,
+    sessionRef,
     formatUserPayload,
     isHttpsRequest,
     appendSetCookieHeader,
@@ -1982,6 +2022,7 @@ export function createApiRouter(options = {}) {
     requireStrictUserAuth,
     requirePermission,
     formatUserPayload,
+    sessionRef,
     resolveAuthorizedClosets: resolveRouteClosets,
     buildClosetInClause,
   });
@@ -1994,6 +2035,7 @@ export function createApiRouter(options = {}) {
     checkRateLimit,
     rateBuckets,
     issueUserSession,
+    sessionRef,
     clearSessionCookie,
     unlinkUploadIfUnreferenced,
     sanitizeOwnerPrefix,
