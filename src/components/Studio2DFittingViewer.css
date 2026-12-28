@@ -12364,12 +12364,12 @@ html[data-ios-safari='true'] .studio-2d-vton-viewer :is(
   will-change: auto !important;
 }
 
-/* Very short stage: the picture notice takes a row, so the left buttons stand in pairs and the sample note sits above them. */
+/* Very short stage: the picture notice takes a row, so the left buttons stand in rows and the sample note sits above them. */
 @media (max-width: 640px) and (min-height: 481px) and (max-height: 599px) {
   .studio-2d-vton-viewer[data-has-ai-picture-notice='true']:not([data-stage-view='flatlay'])
     .studio-top-left-vton-utility-stack {
-    flex-flow: row wrap;
-    width: 80px;
+    flex-flow: row nowrap;
+    width: max-content;
     gap: 4px;
   }
 

@@ -108,7 +108,8 @@ export function registerMapsRoutes(router, deps) {
 
   const guardMapsProxy = blockIfSessionLacksPermission(
     'maps:proxy',
-    '사이트 데모 권한에서는 지도·장소 배경 API를 사용할 수 없습니다.'
+    '사이트 데모 권한에서는 지도·장소 배경 API를 사용할 수 없습니다.',
+    'SITE_DEMO_MAPS_BLOCKED'
   );
 
   router.post('/maps/autocomplete', guardMapsProxy, async (req, res) => {

@@ -58,7 +58,7 @@ export const CATEGORIES: ReadonlyArray<CategoryOption>;
 export const SUBCATEGORIES_BY_CAT: Readonly<Record<string, ReadonlyArray<SubcategoryOption>>>;
 export const FOUR_SEASONS: ReadonlyArray<string>;
 export const SEASONS: ReadonlyArray<CategoryOption>;
-export const CITY_COORDS: ReadonlyArray<{ key: string; name: string; lat: number; lon: number }>;
+export const CITY_COORDS: ReadonlyArray<{ key: string; name: string; nameEn: string; lat: number; lon: number }>;
 export const STUDIO_SEED_BY_SUBCATEGORY: Readonly<Record<string, string>>;
 export const STUDIO_SEED_BY_CATEGORY: Readonly<Record<string, string>>;
 export const NATIVE_SEED_HEX: Readonly<Record<string, string>>;
