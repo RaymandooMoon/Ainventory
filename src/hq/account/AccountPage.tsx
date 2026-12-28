@@ -80,6 +80,7 @@ function DeleteScreen({ account, lang, t, notice, onDeleted, onStale }: {
         <h2>{t.stays}</h2>
         <ul>
           {counts.otherWorkspaces > 0 ? <li>{t.staysOther}</li> : null}
+          {counts.otherWorkspaces > 0 ? <li>{t.staysOldKey}</li> : null}
           <li>{t.staysRecord}</li>
           <li>{t.staysBackup}</li>
           <li>{t.staysIp}</li>
