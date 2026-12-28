@@ -1291,7 +1291,7 @@ html[data-software-draw='true'] .hig-skeleton::after {
 }
 
 .hig-primary-cta-btn:disabled {
-  opacity: 0.4;
+  opacity: 0.45;
   cursor: not-allowed;
   box-shadow: none;
 }
@@ -1970,7 +1970,8 @@ html[data-vibrancy-fallback='solid'] .ui-sheet-backdrop {
   width: 100%;
   max-height: min(86dvh, calc(100dvh - 32px));
   margin: 0;
-  background: rgba(252, 252, 254, 0.96);
+  /* Opaque: at 0.96 the black page text behind stayed readable through the sheet. */
+  background: rgb(252, 252, 254);
   backdrop-filter: blur(24px) saturate(160%);
   -webkit-backdrop-filter: blur(24px) saturate(160%);
   border: 1px solid var(--glass-border);
@@ -1988,7 +1989,7 @@ html[data-vibrancy-fallback='solid'] .ui-sheet-backdrop {
 
 [data-theme='dark'] .modal-box,
 [data-theme='dark'] .ui-sheet-box {
-  background: rgba(18, 18, 22, 0.96);
+  background: rgb(18, 18, 22);
 }
 
 .modal-box.is-entered,
@@ -5822,11 +5823,11 @@ html[data-theme-transitioning='1'] *::after {
   padding: 10px 0 4px;
   margin-top: 4px;
   border-top: 1px solid var(--glass-border);
-  background: rgba(252, 252, 254, 0.96);
+  background: rgb(252, 252, 254);
 }
 
 [data-theme='dark'] .hig-guided-footer {
-  background: rgba(18, 18, 22, 0.96);
+  background: rgb(18, 18, 22);
 }
 
 .hig-guided-footer-right {
