@@ -408,6 +408,8 @@
 
 /* Shared Closet Modal & Invite Flow */
 .sc-sheet-stack {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 16px;

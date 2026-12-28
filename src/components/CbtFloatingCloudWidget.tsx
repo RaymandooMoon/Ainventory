@@ -23,6 +23,7 @@ import {
   installDiagnosticsCollector,
   isDragExceeded,
   isTouchHoldReady,
+  isTouchTapRelease,
   migrateLegacyCloudPositionStorage,
   resolveCloudPositionFromRatio,
   snapCloudPositionToNearestEdge,
@@ -66,6 +67,7 @@ interface DragSession {
 
 const MAX_MESSAGE_LENGTH = 600;
 const AUTO_CLOSE_DELAY_MS = 1400;
+const TOUCH_TAP_FALLBACK_DELAY_MS = 80;
 const DEFAULT_BUTTON_SIZE = { width: 88, height: 44 };
 const DEFAULT_PHONE_GUIDE_STRIP_H = 96;
 const CLOUD_EDGE_INSET_PX = 12;
@@ -673,6 +675,7 @@ export default function CbtFloatingCloudWidget({
   const suppressClickUntilRef = useRef<number>(0);
   const settleTimerRef = useRef<number | null>(null);
   const holdTimerRef = useRef<number | null>(null);
+  const tapFallbackTimerRef = useRef<number | null>(null);
   const autoCloseTimerRef = useRef<number | null>(null);
   const captureSeqRef = useRef<number>(0);
   const latestAutoShotRef = useRef<string | null>(null);
@@ -697,6 +700,11 @@ export default function CbtFloatingCloudWidget({
       window.clearTimeout(autoCloseTimerRef.current);
       autoCloseTimerRef.current = null;
     }
+    if (tapFallbackTimerRef.current !== null) {
+      window.clearTimeout(tapFallbackTimerRef.current);
+      tapFallbackTimerRef.current = null;
+    }
+    isOpenRef.current = false;
     openedFromFabRef.current = false;
     latestAutoShotRef.current = null;
     extraImagesRef.current = [];
@@ -726,6 +734,10 @@ export default function CbtFloatingCloudWidget({
       }
       if (holdTimerRef.current !== null) {
         window.clearTimeout(holdTimerRef.current);
+      }
+      if (tapFallbackTimerRef.current !== null) {
+        window.clearTimeout(tapFallbackTimerRef.current);
+        tapFallbackTimerRef.current = null;
       }
       if (autoCloseTimerRef.current !== null) {
         window.clearTimeout(autoCloseTimerRef.current);
@@ -899,6 +911,7 @@ export default function CbtFloatingCloudWidget({
     setIsCapturing(false);
     setScreenshotDataUrl(null);
     setCaptureWarning(null);
+    isOpenRef.current = false;
     setIsOpen(false);
     setSubmitted(false);
     setSubmitError(null);
@@ -1098,6 +1111,10 @@ export default function CbtFloatingCloudWidget({
       window.clearTimeout(autoCloseTimerRef.current);
       autoCloseTimerRef.current = null;
     }
+    if (tapFallbackTimerRef.current !== null) {
+      window.clearTimeout(tapFallbackTimerRef.current);
+      tapFallbackTimerRef.current = null;
+    }
 
     captureSeqRef.current += 1;
 
@@ -1124,6 +1141,7 @@ export default function CbtFloatingCloudWidget({
     setIncludeScreenshot(false);
     setScreenshotDataUrl(null);
     setIsCapturing(false);
+    isOpenRef.current = true;
     setIsOpen(true);
   }, []);
 
@@ -1202,10 +1220,30 @@ export default function CbtFloatingCloudWidget({
     }
   };
 
+  const clearTapFallbackTimer = () => {
+    if (tapFallbackTimerRef.current !== null) {
+      window.clearTimeout(tapFallbackTimerRef.current);
+      tapFallbackTimerRef.current = null;
+    }
+  };
+
+  const scheduleTapFallback = () => {
+    clearTapFallbackTimer();
+    // Do not open in pointerup: the click that normally follows would hit the new backdrop and close the sheet.
+    tapFallbackTimerRef.current = window.setTimeout(() => {
+      tapFallbackTimerRef.current = null;
+      if (!mountedRef.current || isOpenRef.current) return;
+      if (Date.now() < suppressClickUntilRef.current) return;
+      openedFromFabRef.current = true;
+      openFeedbackSheet();
+    }, TOUCH_TAP_FALLBACK_DELAY_MS);
+  };
+
   const handlePointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
 
     clearHoldTimer();
+    clearTapFallbackTimer();
     // The pause after a drag is for that drag's own click. A new press is a new wish.
     suppressClickUntilRef.current = 0;
     const isTouch = event.pointerType === 'touch';
@@ -1315,6 +1353,14 @@ export default function CbtFloatingCloudWidget({
       // Ignore pointer capture release errors
     }
 
+    const isTapRelease =
+      event.type === 'pointerup' &&
+      session.pointerType === 'touch' &&
+      isTouchTapRelease(
+        { atMs: session.downAtMs, x: session.startClientX, y: session.startClientY },
+        { atMs: event.timeStamp, x: event.clientX, y: event.clientY }
+      );
+
     // On a slow phone the hold timer can run before a release that came earlier. That was a tap.
     if (
       session.pointerType === 'touch' &&
@@ -1325,6 +1371,7 @@ export default function CbtFloatingCloudWidget({
       posRef.current = back;
       setPosition(back);
       setIsDragging(false);
+      if (isTapRelease) scheduleTapFallback();
       return;
     }
 
@@ -1347,11 +1394,14 @@ export default function CbtFloatingCloudWidget({
           setIsSettling(false);
         }
       }, 440);
+    } else if (isTapRelease) {
+      scheduleTapFallback();
     }
   };
 
   const handleCloudClick = () => {
-    if (Date.now() < suppressClickUntilRef.current) {
+    clearTapFallbackTimer();
+    if (isOpenRef.current || Date.now() < suppressClickUntilRef.current) {
       return;
     }
     openedFromFabRef.current = true;
