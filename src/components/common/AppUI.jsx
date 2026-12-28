@@ -1065,6 +1065,16 @@ function LegalDisclosureModalInner({ initialDoc = 'privacy', onClose, lang = 'ko
                 ? 'Users retain full rights to garment photos uploaded to their closet and may export schedules (.ics) or delete items and accounts at any time.'
                 : '사용자가 등록한 의류 사진 및 코디 기록에 대한 권리는 사용자에게 귀속되며, 언제든 개별 삭제, 캘린더(.ics) 내보내기 또는 계정 영구 삭제를 수행할 수 있습니다.'}
             </p>
+            <strong className="hig-body">
+              {tx(isEn ? 'en' : 'ko', '3. AI 피팅 그림', '3. AI Fitting Pictures')}
+            </strong>
+            <p className="hig-caption">
+              {tx(
+                isEn ? 'en' : 'ko',
+                '피팅 그림은 AI가 만든 결과이며, 실제 옷의 크기나 입은 모습과 다를 수 있습니다.',
+                'Fitting pictures are made by AI and may differ from the real size or look of the garment.'
+              )}
+            </p>
           </div>
         )}
 

@@ -930,7 +930,7 @@ function requirePermission(permissionCode, customMessage) {
   };
 }
 
-function blockIfSessionLacksPermission(permissionCode, customMessage) {
+function blockIfSessionLacksPermission(permissionCode, customMessage, siteDemoCode = null) {
   return async (req, res, next) => {
     const token = getAuthToken(req);
     if (!token) return next();
@@ -950,7 +950,10 @@ function blockIfSessionLacksPermission(permissionCode, customMessage) {
             error:
               customMessage ||
               '사이트 데모 권한에서는 외부 유료 API 프록시를 사용할 수 없습니다.',
-            code: 'PERMISSION_DENIED',
+            code:
+              siteDemoCode && rbac.roleCode === SITE_DEMO_ROLE_CODE
+                ? siteDemoCode
+                : 'PERMISSION_DENIED',
             requiredPermission: permissionCode,
             role: rbac.roleCode,
             adminContactEmail: getAdminContactEmail(),

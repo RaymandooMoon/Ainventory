@@ -12308,3 +12308,84 @@ html[data-ios-safari='true'] .studio-2d-vton-viewer :is(
     position: static;
   }
 }
+
+/* Very short stage: the picture notice takes a row, so the left buttons stand in rows and the sample note sits above them. */
+@media (max-width: 640px) and (min-height: 481px) and (max-height: 599px) {
+  .studio-2d-vton-viewer[data-has-ai-picture-notice='true']:not([data-stage-view='flatlay'])
+    .studio-top-left-vton-utility-stack {
+    flex-flow: row nowrap;
+    width: max-content;
+    gap: 4px;
+  }
+
+  .studio-2d-vton-viewer[data-has-ai-picture-notice='true'] .studio-bottom-left-hud-stack {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .studio-2d-vton-viewer[data-has-ai-picture-notice='true']
+    .studio-vton-pinned-banner[data-vton-sample-banner='true'] {
+    bottom: 106px;
+  }
+}
+
+/* AI-generated fitting picture notice row (normal layout flow outside the picture area) */
+.studio-25d-canvas.studio-2d-vton-viewer {
+  display: flex;
+  flex-direction: column;
+}
+
+.studio-vton-stage-viewport {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  overflow: clip;
+}
+
+.studio-ai-picture-notice-row {
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 65;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 3px 12px 4px;
+  background: #f4f4f6;
+  border-top: 1px solid rgba(28, 28, 30, 0.08);
+}
+
+.studio-ai-picture-notice-row .ai-picture-notice {
+  color: #515154;
+}
+
+.studio-2d-vton-viewer[data-stage-theme='dark'] .studio-ai-picture-notice-row {
+  background: #0a0a0c;
+  border-top-color: rgba(245, 245, 247, 0.1);
+}
+
+.studio-2d-vton-viewer[data-stage-theme='dark'] .studio-ai-picture-notice-row .ai-picture-notice {
+  color: #aeaeb2;
+}
+
+.studio-vton-history-notice {
+  flex: 0 0 auto;
+  text-align: left;
+  font-size: 0.7rem;
+}
+
+.studio-original-lightbox-notice {
+  flex: 0 0 auto;
+  padding: 8px 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  color: rgba(245, 245, 247, 0.72);
+  background: #161618;
+}
+
+.studio-original-lightbox-backdrop[data-stage-theme='light'] .studio-original-lightbox-notice {
+  border-top-color: rgba(28, 28, 30, 0.08);
+  color: rgba(29, 29, 31, 0.68);
+  background: #faf9f6;
+}
