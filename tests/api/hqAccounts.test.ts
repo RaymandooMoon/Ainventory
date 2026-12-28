@@ -10,9 +10,12 @@ import express from 'express';
 import { createDatabaseAdapter } from '../../server/dbAdapter.js';
 import { createHqRouter } from '../../server/hq/hqRouter.js';
 import { deleteHqAccount } from '../../server/hq/hqAccountService.js';
+import { issueHqAgentToken } from '../../server/hq/hqAgentTokens.js';
+import { createHqApproval, decideHqApproval } from '../../server/hq/hqApprovals.js';
+import { setHqAgentCharacter } from '../../server/hq/hqAgentCharacter.js';
 import { setHqAgentStatus } from '../../server/hq/hqAgentStatus.js';
 import { createHqSession, upsertHqUser } from '../../server/hq/hqUserStore.js';
-import { createAgent, createWorkspace, ensureDefaultWorkspace } from '../../server/hq/hqWorkspaceService.js';
+import { createAgent, createWorkspace, ensureDefaultWorkspace, setAgentAppearance } from '../../server/hq/hqWorkspaceService.js';
 
 type Env = Record<string, string | undefined>;
 type Json = Record<string, any>;
@@ -634,6 +637,7 @@ test('[UPM-HQ-01] PostgreSQL lock order: deletion locks entitlements ascending; 
             const ws = m ? workspaces.get(String(m.workspace_id)) : undefined;
             return ws && m ? { ...ws, role: m.role } : undefined;
           }
+          if (sql.startsWith('SELECT role FROM hq_members')) return members.find((row) => row.workspace_id === args[0] && row.user_id === args[1]);
           if (sql.includes('FROM hq_agent_status')) return statuses.get(String(args[0]));
           if (sql.includes('FROM hq_agent_work_log')) {
             return workLogs.find((l) => l.agent_id === args[0] && l.workspace_id === args[1] && l.ended_at === null);
@@ -743,6 +747,7 @@ test('[UPM-HQ-01] PostgreSQL lock order: deletion locks entitlements ascending; 
   assert.equal(orphanRes.status, 'rejected');
   if (orphanRes.status !== 'rejected') throw new Error('expected orphan createAgent to fail');
   const err = orphanRes.reason as { code?: string; status?: number };
+  // In PostgreSQL this write waits on the person's own row; here it waits on the workspace. Either way nothing is written.
   assert.equal(err.code, 'HQ_WORKSPACE_NOT_FOUND');
   assert.equal(err.status, 404);
   assert.equal(agents.size, 0);
@@ -762,11 +767,11 @@ test('[UPM-HQ-01] PostgreSQL lock order: deletion locks entitlements ascending; 
   const firstDeleteIdx = delOps.findIndex((op) => op.sql.startsWith('DELETE FROM'));
   assert.ok(lastLockIdx >= 0 && firstDeleteIdx > lastLockIdx);
 
-  // Direct call after entitlement is gone: both createAgent and setHqAgentStatus refuse with 404 and write nothing.
+  // Direct call after the deletion: createAgent refuses the person, setHqAgentStatus the workspace, and nothing is written.
   const afterGone = ops.length;
   await assert.rejects(
     createAgent(db, 'ws_a', { displayName: 'Ghost', toolKind: 'claude' }, now, { auditActor: 'usr_1' }),
-    (e: { code?: string; status?: number }) => e.code === 'HQ_WORKSPACE_NOT_FOUND' && e.status === 404
+    (e: { code?: string; status?: number }) => e.code === 'HQ_AUTH_REQUIRED' && e.status === 401
   );
   await assert.rejects(
     setHqAgentStatus(db, { agentId: agent.id, workspaceId: 'ws_a' }, { status: 'break' }, now),
@@ -972,6 +977,43 @@ test('[UPM-HQ-01] concurrent first logins create one user and one My HQ workspac
       upsertHqUser(hq.db, { provider: 'github', subject: 'race-1', email: 'r@example.com' }),
       (err: { code?: string; status?: number }) => err.code === 'HQ_ACCOUNT_DELETED' && err.status === 403
     );
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] a request that passed the role check cannot write in another office once the person left or lost the role', async () => {
+  const hq = await startHq(BASE_ENV);
+  try {
+    const owner = client(hq.base);
+    const wsId = String((await owner.call('POST', '/auth/mock', { subject: 'owner' })).json.workspace.id);
+    const admin = client(hq.base);
+    const adminId = String((await admin.call('POST', '/auth/mock', { subject: 'admin' })).json.user.id);
+    await hq.db.prepare('INSERT INTO hq_members (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)').run(wsId, adminId, 'admin', new Date().toISOString());
+    const agent = await createAgent(hq.db, wsId, { displayName: 'Scout' }, undefined, { auditActor: adminId });
+    const approval = await createHqApproval(hq.db, { workspaceId: wsId, agentId: agent.id, title: 'Delete the old branch' });
+    // What each route calls after its own check; the check itself has already passed.
+    const writes = () => [
+      createAgent(hq.db, wsId, { displayName: 'Late' }, undefined, { auditActor: adminId }),
+      issueHqAgentToken(hq.db, wsId, agent.id, undefined, { auditActor: adminId }),
+      setHqAgentCharacter(hq.db, wsId, agent.id, 'pulse', undefined, { auditActor: adminId }),
+      setAgentAppearance(hq.db, wsId, agent.id, undefined, { auditActor: adminId }),
+      decideHqApproval(hq.db, wsId, approval.id, { decision: 'approved', actor: adminId, auditActor: adminId }),
+    ];
+    const refusedWith = async (code: string) => {
+      for (const result of await Promise.allSettled(writes())) {
+        assert.equal(result.status === 'rejected' ? result.reason.code : 'written', code);
+      }
+    };
+    const trail = () => hq.db.prepare('SELECT COUNT(*) AS n FROM hq_audit_log WHERE workspace_id = ?').get(wsId);
+    const before = await trail();
+    await hq.db.prepare("UPDATE hq_members SET role = 'viewer' WHERE user_id = ? AND workspace_id = ?").run(adminId, wsId);
+    await refusedWith('HQ_ROLE_REQUIRED');
+    await deleteHqAccount(hq.db, adminId, BASE_ENV);
+    await refusedWith('HQ_AUTH_REQUIRED');
+    assert.deepEqual(await trail(), before);
+    assert.equal((await hq.db.prepare('SELECT status FROM hq_approvals WHERE id = ?').get(approval.id)).status, 'pending');
+    assert.equal((await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_agents WHERE workspace_id = ?').get(wsId)).n, 1);
   } finally {
     await hq.close();
   }

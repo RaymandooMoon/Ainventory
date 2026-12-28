@@ -354,3 +354,8 @@ export function outfitTone(appearance: Record<string, string> | null): string {
   const hash = [...id].reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) >>> 0, 0);
   return OUTFIT_TONES[hash % OUTFIT_TONES.length];
 }
+
+/** Until 28 December 2026 the server cut a longer text at these lengths, so a text this long may have lost its end. */
+export function mayBeCutApproval(approval: { readonly title: string; readonly detail?: string }): boolean {
+  return Array.from(approval.title).length >= 140 || Array.from(approval.detail ?? '').length >= 2000;
+}

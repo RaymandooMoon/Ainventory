@@ -95,6 +95,7 @@ async function handleEvent(request, env, workspaceId) {
 async function handleRevoke(request, env, workspaceId) {
   const read = await readSignedBody(request, env, workspaceId, 'revoke');
   if (read.error) return read.error;
+  if (read.value?.closeRoom === true) return roomFor(env, workspaceId).fetch(new Request('https://room/close', { method: 'POST' }));
   const { sessionUserId, sessionTag } = read.value ?? {};
   if ((sessionUserId !== undefined || sessionTag !== undefined) && !isHqSessionTag(sessionTag)) {
     return json({ error: 'REVOKE_INVALID' }, 400);
