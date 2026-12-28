@@ -25,7 +25,6 @@ import {
   type WeatherSurfaceState,
 } from '../../utils/weatherSurfaceTheme.ts';
 import {
-  HANGUL_CHAR_RE,
   LOOK_STYLE_PRESETS,
   SHORT_SCENARIO_LABELS,
   type LookStyleConfig,
@@ -33,6 +32,7 @@ import {
 } from './outfitStudioConstants.ts';
 import {
   getKnownStudioTemps,
+  resolveWeatherTipText,
   sanitizeZeroHangulEn,
   type StudioWeatherData,
 } from './outfitStudioFormatters.ts';
@@ -129,40 +129,6 @@ function formatWeatherEnvMetaText(
     parts.push(`UV ${Math.round(uvVal)} (${formatUvLevelLabel(classifyUvLevelClient(uvVal), lang)})`);
   }
   return parts.join(' · ');
-}
-
-function resolveWeatherTipText(
-  weather: StudioWeatherData | null,
-  isRainyWeatherActive: boolean,
-  dayTarget: string,
-  lang: string
-): string {
-  if (weather?.reading === 'pending') {
-    return tx(lang, '날씨를 확인하고 있어요.', 'Checking the weather.');
-  }
-  if (weather?.reading === 'unavailable') {
-    return tx(
-      lang,
-      '날씨 정보를 가져오지 못해 현재 기온과 예보 상태를 표시하지 않고 있어요.',
-      'Weather could not be read, so no temperature or forecast is shown.'
-    );
-  }
-  if (weather?.weatherTip && (lang !== 'en' || !HANGUL_CHAR_RE.test(String(weather.weatherTip)))) {
-    return String(weather.weatherTip).trim();
-  }
-  return tx(
-    lang,
-    isRainyWeatherActive
-      ? '비 예보에 맞춰 생활 방수 아우터와 우산 코디를 우선 추천합니다.'
-      : dayTarget === 'tomorrow'
-        ? '일교차와 체감 온도를 고려해 레이어링 밸런스를 맞춘 내일 코디입니다.'
-        : '일교차와 체감 온도를 고려해 레이어링 밸런스를 맞춘 오늘 코디입니다.',
-    isRainyWeatherActive
-      ? 'Water-resistant outerwear and umbrella styling prioritized for rain.'
-      : dayTarget === 'tomorrow'
-        ? 'Balanced layering curated for tomorrow’s temperature range.'
-        : 'Balanced layering curated for today’s temperature range.'
-  );
 }
 
 function resolveScenarioShortLabel(sc: StudioScenarioOption, lang: string): string {

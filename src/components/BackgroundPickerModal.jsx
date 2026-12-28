@@ -43,9 +43,12 @@ import {
 } from '../services/placeBackdropStore.ts';
 import {
   buildPlacePhotoProxyUrl,
+  getGoogleMapsAuthScope,
   searchDestinationPlacesWithLocation,
 } from '../services/mapsClientService.ts';
 import { filterPlacesByEyeLevelStreetView } from '../services/streetViewProbeService.ts';
+import { CITY_COORDS } from '../shared/garmentTaxonomy.js';
+import { isSampleDemoMode } from '../utils/api.ts';
 import { tx } from '../utils/i18n.ts';
 import { triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
@@ -74,6 +77,7 @@ export default function BackgroundPickerModal({
   onOpenMapAdjuster,
   onRefreshPlaceBackdrop,
   defaultLightingIntensity = DEFAULT_LIGHTING_INTENSITY,
+  placeSearchDisabled = false,
 }) {
   const unlockedSet = new Set(economyState?.unlockedIds || ['c_atelier_plaster']);
   const equippedId = economyState?.equippedBackgroundId || 'c_atelier_plaster';
@@ -130,10 +134,26 @@ export default function BackgroundPickerModal({
     Math.min(Math.max(0, placePhotos.length - 1), resolvedPlacePref.selectedPhotoIndex || 0)
   );
   const activePhotoObj = placePhotos[activePhotoIdx] || null;
-  const placeDisplayTitle =
+  const rawPlaceDisplayTitle =
     placeBackdropData?.placeName ||
     selectedPlaceName ||
     tx(lang, '현재 선택 지역', 'Current Location');
+  const placeDisplayTitle = (() => {
+    if (lang !== 'en') return rawPlaceDisplayTitle;
+    const normalized = String(rawPlaceDisplayTitle).replace(/\s*·\s*/g, ' ').trim();
+    const matched = CITY_COORDS.find(
+      (c) =>
+        c.name === rawPlaceDisplayTitle ||
+        c.name.replace(/\s*·\s*/g, ' ').trim() === normalized
+    );
+    return matched?.nameEn || rawPlaceDisplayTitle;
+  })();
+  const mapsAuthScope = getGoogleMapsAuthScope();
+  const isPlaceSearchDisabled =
+    Boolean(placeSearchDisabled) ||
+    isSampleDemoMode() ||
+    mapsAuthScope === 'demo' ||
+    mapsAuthScope === 'visitor';
   const sourceLabelKo = effectiveSourceMode === 'place_photo' ? '장소 사진' : '눈높이 거리뷰';
   const sourceLabelEn = effectiveSourceMode === 'place_photo' ? 'Place Photo' : 'Eye-Level Street View';
 
@@ -298,6 +318,7 @@ export default function BackgroundPickerModal({
                   <StreetViewOnlyPlaceSearch
                     lang={lang}
                     gpsCoords={gpsCoords}
+                    disabled={isPlaceSearchDisabled}
                     onSelectPlace={(candidate) => {
                       triggerHaptic('medium');
                       onSelectVerifiedPlace(candidate);
@@ -311,7 +332,9 @@ export default function BackgroundPickerModal({
                     type="button"
                     data-open-stage-map-adjuster="true"
                     className="stage-bg-place-map-launch-btn"
+                    disabled={isPlaceSearchDisabled}
                     onClick={() => {
+                      if (isPlaceSearchDisabled) return;
                       triggerHaptic('selection');
                       onOpenMapAdjuster();
                     }}
@@ -934,7 +957,7 @@ export default function BackgroundPickerModal({
   );
 }
 
-function StreetViewOnlyPlaceSearch({ lang = 'ko', gpsCoords = null, onSelectPlace }) {
+function StreetViewOnlyPlaceSearch({ lang = 'ko', gpsCoords = null, disabled = false, onSelectPlace }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -950,6 +973,7 @@ function StreetViewOnlyPlaceSearch({ lang = 'ko', gpsCoords = null, onSelectPlac
   }, []);
 
   const handleChange = (rawVal) => {
+    if (disabled) return;
     setQuery(rawVal);
     setErrorMsg('');
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -1015,6 +1039,7 @@ function StreetViewOnlyPlaceSearch({ lang = 'ko', gpsCoords = null, onSelectPlac
         <input
           type="text"
           value={query}
+          disabled={disabled}
           onChange={(e) => handleChange(e.target.value)}
           placeholder={tx(
             lang,
@@ -1032,6 +1057,18 @@ function StreetViewOnlyPlaceSearch({ lang = 'ko', gpsCoords = null, onSelectPlac
           />
         )}
       </div>
+
+      {disabled && (
+        <div className="stage-bg-place-status-box" data-place-search-disabled-note="true">
+          <span>
+            {tx(
+              lang,
+              '샘플 화면에서는 장소를 검색할 수 없어요. 로그인하면 쓸 수 있어요.',
+              "Place search isn't available in the sample. Sign in to use it."
+            )}
+          </span>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="stage-bg-place-status-box">
