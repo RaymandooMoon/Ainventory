@@ -654,6 +654,7 @@ function decodeAndValidateScreenshot(rawScreenshot) {
 /**
  * A new picture from the sent one, so location and other hidden data never reach storage.
  * The app already sends a redrawn picture; this covers every other sender.
+ * @param {any} picture an accepted result of decodeAndValidateScreenshot
  */
 async function withoutHiddenData({ buffer, ext, contentType }) {
   try {
