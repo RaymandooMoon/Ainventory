@@ -68,6 +68,7 @@ import {
   clearOnboardingDraftsExcept,
   clearPendingLogoutMark,
   getConfiguredApiBaseUrl,
+  getCurrentSessionRef,
   getPendingLogoutMark,
   getPrefetchedSampleGarments,
   getStoredToken,
@@ -414,6 +415,98 @@ function createCleanSkinProfile(gender = null) {
     ...DEFAULT_SKIN_PROFILE,
     ...(resolved ? { gender: resolved } : {}),
     portraitDataUrl: null,
+  };
+}
+
+function mergeServerUserIntoSkinInput(baseSkin, serverUser, fallbackGender, fallbackConfirmed) {
+  const base = { ...(baseSkin || {}) };
+  if (!serverUser) {
+    return {
+      ...base,
+      ...(fallbackGender ? { gender: fallbackGender } : {}),
+      ...(fallbackConfirmed ? { genderConfirmed: true } : {}),
+    };
+  }
+  const serverHex =
+    typeof serverUser.skinToneHex === 'string' && serverUser.skinToneHex.trim()
+      ? serverUser.skinToneHex.trim()
+      : null;
+  const serverColor =
+    typeof serverUser.personalColor === 'string' && serverUser.personalColor.trim()
+      ? serverUser.personalColor.trim()
+      : null;
+  const serverLabelKo =
+    typeof serverUser.personalColorLabelKo === 'string' && serverUser.personalColorLabelKo.trim()
+      ? serverUser.personalColorLabelKo.trim()
+      : null;
+  const hexChangedByServer =
+    Boolean(serverHex) &&
+    String(base.skinToneHex || '').trim().toUpperCase() !== serverHex.toUpperCase();
+  const colorChangedByServer =
+    Boolean(serverColor) &&
+    String(base.personalColor || '').trim().toLowerCase() !== serverColor.toLowerCase();
+  if (hexChangedByServer || colorChangedByServer) {
+    delete base.mstLevel;
+    delete base.mstUndertone;
+    delete base.mstCode;
+    delete base.presetKey;
+    delete base.subTypeLabelKo;
+  }
+  const serverGender =
+    serverUser.gender === 'female' || serverUser.gender === 'male' ? serverUser.gender : null;
+  const resolvedGender = serverGender ?? fallbackGender ?? null;
+  const isConfirmed = Boolean(serverGender && (serverUser.genderLocked || fallbackConfirmed));
+  return {
+    ...base,
+    ...(serverHex ? { skinToneHex: serverHex } : {}),
+    ...(serverColor ? { personalColor: serverColor } : {}),
+    ...(serverLabelKo ? { personalColorLabelKo: serverLabelKo } : {}),
+    ...(resolvedGender ? { gender: resolvedGender, genderConfirmed: isConfirmed } : { genderConfirmed: false }),
+  };
+}
+
+function mergeServerUserIntoBodyInput(baseBody, serverUser, fallbackGender, fallbackConfirmed) {
+  const base = { ...(baseBody || {}) };
+  if (!serverUser) {
+    return {
+      input: {
+        ...base,
+        ...(fallbackGender ? { gender: fallbackGender } : {}),
+        ...(fallbackConfirmed ? { genderConfirmed: true } : {}),
+      },
+      hasConfirmedGender: Boolean(fallbackGender),
+    };
+  }
+  const serverGender =
+    serverUser.gender === 'female' || serverUser.gender === 'male' ? serverUser.gender : null;
+  const resolvedGender = serverGender ?? fallbackGender ?? null;
+  const isConfirmed = Boolean(serverGender && (serverUser.genderLocked || fallbackConfirmed));
+  const serverHeight = Number(serverUser.heightCm);
+  const serverWeight = Number(serverUser.weightKg);
+  const serverBodyFat = serverUser.bodyFatPct;
+  const serverBodyShape =
+    typeof serverUser.bodyShape === 'string' &&
+    serverUser.bodyShape.trim() &&
+    serverUser.bodyShapeCustom !== false
+      ? serverUser.bodyShape.trim()
+      : null;
+  const serverInbody =
+    typeof serverUser.inbodyType === 'string'
+      ? serverUser.inbodyType
+      : serverUser.inbodyType?.key ?? null;
+  return {
+    input: {
+      ...base,
+      ...(Number.isFinite(serverHeight) && serverHeight > 0 ? { heightCm: serverHeight } : {}),
+      ...(Number.isFinite(serverWeight) && serverWeight > 0 ? { weightKg: serverWeight } : {}),
+      ...(serverBodyShape ? { bodyShape: serverBodyShape } : {}),
+      ...(serverBodyFat !== null && serverBodyFat !== undefined && Number.isFinite(Number(serverBodyFat))
+        ? { bodyFatPct: Number(serverBodyFat) }
+        : {}),
+      ...(serverInbody ? { inbodyType: serverInbody } : {}),
+      ...(resolvedGender ? { gender: resolvedGender, genderConfirmed: isConfirmed } : { genderConfirmed: false }),
+    },
+    hasConfirmedGender: isConfirmed,
   };
 }
 
@@ -2157,7 +2250,7 @@ export default function App() {
   const handleApplySkinProfile = useCallback(
     /**
      * @param {any} nextProfile
-     * @param {{ expectedOwnerId?: string, isCurrentSave?: () => boolean, throwOnError?: boolean, handedness?: 'right' | 'left', skipQueue?: boolean }} [options]
+     * @param {{ expectedOwnerId?: string, isCurrentSave?: () => boolean, throwOnError?: boolean, handedness?: 'right' | 'left', skipQueue?: boolean, editedFields?: string[] }} [options]
      */
     async (nextProfile, options = {}) => {
       const expectedOwnerId = options?.expectedOwnerId ?? getCurrentDeviceMemberId();
@@ -2234,6 +2327,7 @@ export default function App() {
         resolvedGender,
         shouldMarkConfirmed,
         handedness: requestedHandedness,
+        ...(Array.isArray(options?.editedFields) ? { editedFields: options.editedFields } : {}),
       });
 
       const runSave = async () => {
@@ -2285,28 +2379,35 @@ export default function App() {
 
         if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
         const saved = saveStoredSkinProfile(
-          {
-            ...skinRest,
-            ...(resolvedGender ? { gender: resolvedGender } : {}),
-            ...(shouldMarkConfirmed ? { genderConfirmed: true } : {}),
-          },
+          mergeServerUserIntoSkinInput(skinRest, serverUser, resolvedGender, shouldMarkConfirmed),
           { expectedOwnerId }
         );
         if (!saved) return;
         setSkinProfile(saved);
 
         setBodySpec((prev) => {
-          if (!resolvedGender) return prev;
-          if (prev.gender === resolvedGender && (!shouldMarkConfirmed || prev.genderConfirmed)) {
-            return prev;
+          if (!serverUser) {
+            if (!resolvedGender) return prev;
+            if (prev.gender === resolvedGender && (!shouldMarkConfirmed || prev.genderConfirmed)) {
+              return prev;
+            }
+            const def = getDefaultBodySpec(resolvedGender);
+            return saveStoredBodySpec({
+              ...prev,
+              gender: resolvedGender,
+              ...(shouldMarkConfirmed ? { genderConfirmed: true } : {}),
+              heightCm: prev.heightCm || def.heightCm,
+              weightKg: prev.weightKg || def.weightKg,
+            });
           }
-          const def = getDefaultBodySpec(resolvedGender);
-          return saveStoredBodySpec({
-            ...prev,
-            gender: resolvedGender,
-            ...(shouldMarkConfirmed ? { genderConfirmed: true } : {}),
-            heightCm: prev.heightCm || def.heightCm,
-            weightKg: prev.weightKg || def.weightKg,
+          const mergedBody = mergeServerUserIntoBodyInput(
+            prev,
+            serverUser,
+            resolvedGender,
+            shouldMarkConfirmed
+          );
+          return saveStoredBodySpec(mergedBody.input, {
+            omitUnconfirmedGender: !mergedBody.hasConfirmedGender,
           });
         });
 
@@ -2341,7 +2442,7 @@ export default function App() {
   const handleUpdateBodySpec = useCallback(
     /**
      * @param {any} nextSpec
-     * @param {{ expectedOwnerId?: string, isCurrentSave?: () => boolean, throwOnError?: boolean, handedness?: 'right' | 'left', skipQueue?: boolean }} [options]
+     * @param {{ expectedOwnerId?: string, isCurrentSave?: () => boolean, throwOnError?: boolean, handedness?: 'right' | 'left', skipQueue?: boolean, editedFields?: string[] }} [options]
      */
     async (nextSpec, options = {}) => {
       const expectedOwnerId = options?.expectedOwnerId ?? getCurrentDeviceMemberId();
@@ -2425,6 +2526,7 @@ export default function App() {
         resolvedGender,
         shouldMarkConfirmed,
         handedness: requestedHandedness,
+        ...(Array.isArray(options?.editedFields) ? { editedFields: options.editedFields } : {}),
       });
 
       const runSave = async () => {
@@ -2472,31 +2574,38 @@ export default function App() {
         }
 
         if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
-        const savedBody = saveStoredBodySpec(
-          {
-            ...specRest,
-            ...(resolvedGender ? { gender: resolvedGender } : {}),
-            ...(shouldMarkConfirmed ? { genderConfirmed: true } : {}),
-          },
-          {
-            throwOnError: Boolean(options?.throwOnError),
-            omitUnconfirmedGender: !resolvedGender,
-          }
+        const mergedBody = mergeServerUserIntoBodyInput(
+          specRest,
+          serverUser,
+          resolvedGender,
+          shouldMarkConfirmed
         );
+        const savedBody = saveStoredBodySpec(mergedBody.input, {
+          throwOnError: Boolean(options?.throwOnError),
+          omitUnconfirmedGender: !mergedBody.hasConfirmedGender,
+        });
         setBodySpec(savedBody);
 
         setSkinProfile((prev) => {
-          if (!resolvedGender) return prev;
-          if (prev?.gender === resolvedGender && (!shouldMarkConfirmed || prev?.genderConfirmed)) {
-            return prev;
+          if (!serverUser) {
+            if (!resolvedGender) return prev;
+            if (prev?.gender === resolvedGender && (!shouldMarkConfirmed || prev?.genderConfirmed)) {
+              return prev;
+            }
+            return (
+              saveStoredSkinProfile(
+                {
+                  ...prev,
+                  gender: resolvedGender,
+                  ...(shouldMarkConfirmed ? { genderConfirmed: true } : {}),
+                },
+                { expectedOwnerId }
+              ) ?? prev
+            );
           }
           return (
             saveStoredSkinProfile(
-              {
-                ...prev,
-                gender: resolvedGender,
-                ...(shouldMarkConfirmed ? { genderConfirmed: true } : {}),
-              },
+              mergeServerUserIntoSkinInput(prev, serverUser, resolvedGender, shouldMarkConfirmed),
               { expectedOwnerId }
             ) ?? prev
           );
@@ -3555,6 +3664,7 @@ export default function App() {
   );
 
   const handleLogout = useCallback(async () => {
+    const logoutSessionRef = getCurrentSessionRef();
     let logoutMarkRev = null;
     if (!user?.isSampleDemo && !isStaticStandaloneWithoutApi()) {
       logoutMarkRev = setPendingLogoutMark(user?.id);
@@ -3603,7 +3713,10 @@ export default function App() {
     }
     try {
       if (!user?.isSampleDemo) {
-        await apiFetch('/auth/logout', { method: 'POST' });
+        const logoutInit = logoutSessionRef
+          ? { method: 'POST', body: JSON.stringify({ sessionRef: logoutSessionRef }) }
+          : { method: 'POST' };
+        await apiFetch('/auth/logout', logoutInit);
         if (logoutMarkRev !== null) {
           clearPendingLogoutMark(logoutMarkRev);
         }

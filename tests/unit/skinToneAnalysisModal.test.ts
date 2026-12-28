@@ -28,7 +28,7 @@ describe('SkinToneAnalysisModal demo preview, partial save recovery, and sample 
     assert.match(body, /const isSiteDemo = isSiteDemoUser\(user\);/);
     assert.match(
       body,
-      /if \(!isSiteDemo\) \{\s*saveSteps\.push\(\{\s*key: 'handedness',\s*run: \(\) => saveServerHandednessConfig\(cleanedSpec\.dominantHand, \{ skipQueue: true \}\),\s*\}\);\s*\}/
+      /if \(!isSiteDemo && editedFieldsSet\.has\('handedness'\)\) \{\s*saveSteps\.push\(\{\s*key: 'handedness',\s*run: \(\) => saveServerHandednessConfig\(cleanedSpec\.dominantHand, \{ skipQueue: true \}\),\s*\}\);\s*\}/
     );
     assert.match(
       body,

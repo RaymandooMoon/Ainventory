@@ -178,6 +178,7 @@ describe('AU2-A: offline sign-out mark, boot probe hold, and sign-in clearing', 
         onboardingAutoPromptedRef: { current: false },
         clearCachedClosetAiHistory: noop,
         clearOnboardingDraft: (id: unknown) => order.push(`clearDraft:${String(id)}`),
+        getCurrentSessionRef: () => null,
         setPendingLogoutMark: (id: unknown) => {
           order.push(`mark:${String(id)}`);
           return setPendingLogoutMark(id as string | number);
@@ -302,6 +303,7 @@ describe('AU2-A: offline sign-out mark, boot probe hold, and sign-in clearing', 
     assert.equal(getPendingLogoutMark(), null);
 
     // A newer mark written while an earlier retry is in flight must survive.
+    setCurrentSessionRef('ref_42');
     setPendingLogoutMark(42);
     let resolveFirst!: (res: Response) => void;
     globalThis.fetch = (() =>
@@ -825,7 +827,7 @@ describe('AU3-A: sessionRef binding, lock serialization, and sign-in mark cleari
     assert.equal(getPendingLogoutMark(), null);
     assert.deepEqual(JSON.parse(sentBodies[0] || '{}'), { sessionRef: 'ref_from_me_0001' });
 
-    // Sign-in answer without sessionRef clears any prior ref, and retry sends no body.
+    // Sign-in answer without sessionRef clears any prior ref; mark without ref checks /auth/me first.
     setCurrentSessionRef('stale_ref_should_clear');
     globalThis.fetch = (async () =>
       new Response(JSON.stringify({ ok: true, token: 'tok_new_42', user: { id: 42 } }), {
@@ -835,10 +837,29 @@ describe('AU3-A: sessionRef binding, lock serialization, and sign-in mark cleari
     await apiFetch('/auth/login', { method: 'POST', body: '{}' });
     assert.equal(getCurrentSessionRef(), null);
 
+    const noRefCalls: string[] = [];
     setPendingLogoutMark(42);
     assert.equal(getPendingLogoutMark()?.ref, undefined);
+    globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+      noRefCalls.push(`${init?.method || 'GET'} ${String(url)}`);
+      if (String(url).endsWith('/auth/me')) {
+        return new Response(JSON.stringify({ user: { id: 42 }, sessionRef: 'ref_from_probe' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      sentBodies.push(typeof init?.body === 'string' ? init.body : undefined);
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
     assert.equal(await retryPendingLogout(), true);
-    assert.equal(sentBodies[1], undefined);
+    assert.deepEqual(noRefCalls.map((c) => c.replace(/^(\w+)\s+.*(\/auth\/\w+)$/, '$1 $2')), [
+      'GET /auth/me',
+      'POST /auth/logout',
+    ]);
+    assert.deepEqual(JSON.parse(sentBodies[1] || '{}'), { sessionRef: 'ref_from_probe' });
   });
 
   it('A4: runs retry and sign-in inside the ainventory-session lock and falls back after 5s timeout', async () => {
@@ -887,6 +908,7 @@ describe('AU3-A: sessionRef binding, lock serialization, and sign-in mark cleari
     });
 
     setPendingLogoutMark(42);
+    local.setItem(PENDING_LOGOUT_KEY, JSON.stringify({ memberId: '42', at: Date.now(), ref: 'ref_42' }));
     globalThis.fetch = (async (url: RequestInfo | URL) => {
       events.push(`fetch:${String(url)}`);
       return new Response(JSON.stringify({ ok: true, token: 'tok_after_retry', user: { id: 42 } }), {
@@ -967,6 +989,7 @@ describe('AU3-A: sessionRef binding, lock serialization, and sign-in mark cleari
     let resolveLogout!: (res: Response) => void;
 
     setPendingLogoutMark(42);
+    local.setItem(PENDING_LOGOUT_KEY, JSON.stringify({ memberId: '42', at: Date.now(), ref: 'ref_42' }));
     globalThis.fetch = (async (url: RequestInfo | URL) => {
       const target = String(url);
       if (target.endsWith('/auth/logout')) {
@@ -1091,5 +1114,511 @@ describe('AU3-B: profile patch sends only changed fields', () => {
     const skinFn = appSrc.slice(skinStart, bodyStart);
     assert.match(skinFn, /resolveProfileBodySavePatch\(/);
     assert.match(skinFn, /canWriteAccountProfile && Object\.keys\(profilePatch\)\.length > 0/);
+  });
+});
+
+describe('AU4-A: direct sign-out ref, no-ref retry via /auth/me, and stale-ref race', () => {
+  let local: Storage;
+  let session: Storage;
+  let prevLocal: PropertyDescriptor | undefined;
+  let prevSession: PropertyDescriptor | undefined;
+  let prevWindow: PropertyDescriptor | undefined;
+  let prevNavigator: PropertyDescriptor | undefined;
+  let prevFetch: typeof globalThis.fetch;
+
+  beforeEach(() => {
+    local = createMemoryStorage();
+    session = createMemoryStorage();
+    prevLocal = setGlobal('localStorage', local);
+    prevSession = setGlobal('sessionStorage', session);
+    prevWindow = setGlobal('window', {
+      localStorage: local,
+      sessionStorage: session,
+      location: { hostname: '', search: '', pathname: '/app', reload() {} },
+      history: { replaceState() {} },
+      addEventListener() {},
+      removeEventListener() {},
+    });
+    prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    prevFetch = globalThis.fetch;
+    setCurrentSessionRef(null);
+    clearPendingLogoutMark();
+    setSampleDemoMode(false);
+  });
+
+  afterEach(() => {
+    setCurrentSessionRef(null);
+    clearPendingLogoutMark();
+    setStoredToken(null);
+    setSampleDemoMode(false);
+    globalThis.fetch = prevFetch;
+    restoreGlobal('navigator', prevNavigator);
+    restoreGlobal('window', prevWindow);
+    restoreGlobal('sessionStorage', prevSession);
+    restoreGlobal('localStorage', prevLocal);
+  });
+
+  it('sends the live sessionRef on direct handleLogout and omits body when no ref exists yet', async () => {
+    const appSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/App.jsx'), 'utf8');
+    const start = appSrc.indexOf('const closeMemberSheets = useCallback(');
+    const end = appSrc.indexOf('const handleAccountDeleted =');
+    assert.ok(start > 0 && end > start);
+    const snippet = `${appSrc.slice(start, end)}handleLogout`;
+    const noop = () => {};
+
+    const runDirectLogout = async (initialRef: string | null) => {
+      setCurrentSessionRef(initialRef);
+      const events: string[] = [];
+      let sentInit: { method?: string; body?: string } | undefined;
+      const handleLogout = vm.runInNewContext(snippet, {
+        useCallback: (fn: unknown) => fn,
+        activeUserRef: { current: { id: 42, isSampleDemo: false } },
+        authClaimSeqRef: { current: 0 },
+        pendingPurgeResetRef: { current: false },
+        garmentsMutationSeqRef: { current: 0 },
+        setCurrentDeviceMemberId: noop,
+        GUEST_DEVICE_OWNER_ID: 'guest',
+        clearPortalTimers: noop,
+        setLoginPortal: noop,
+        setAccountSheetOpen: noop,
+        setProfileModalOpen: noop,
+        setMegascansLabOpen: noop,
+        setSharedClosetModalOpen: noop,
+        setClosetAiSheetOpen: noop,
+        setFirstGuideAddModalOpen: noop,
+        setOnboardingOpen: noop,
+        setSelectedItemId: noop,
+        setSampleImportOpen: noop,
+        setPermissionDeniedDetail: noop,
+        setPremiumPrompt: noop,
+        setProSubscriptionModalOpen: noop,
+        setCareArchiveModal: noop,
+        setCareArchiveMapOpen: noop,
+        setMasterySheetOpen: noop,
+        setMcpOAuthRequest: noop,
+        onboardingAutoPromptedRef: { current: false },
+        clearCachedClosetAiHistory: noop,
+        clearOnboardingDraft: noop,
+        getCurrentSessionRef: () => {
+          const ref = getCurrentSessionRef();
+          events.push(`readRef:${String(ref)}`);
+          return ref;
+        },
+        setPendingLogoutMark: (id: unknown) => {
+          events.push(`mark:${String(id)}`);
+          return setPendingLogoutMark(id as string | number);
+        },
+        clearPendingLogoutMark,
+        user: { id: 42, isSampleDemo: false },
+        isSiteDemoUser: () => false,
+        unregisterPushOnLogout: async () => ({
+          attempted: false,
+          serverDeleted: false,
+          browserUnsubscribed: false,
+          timedOut: false,
+        }),
+        getConfiguredApiBaseUrl: () => '/api',
+        getStoredToken: () => 'tok_42',
+        isStaticStandaloneWithoutApi: () => false,
+        langRef: { current: 'ko' },
+        tx,
+        showToast: noop,
+        apiFetch: async (_url: string, init?: { method?: string; body?: string }) => {
+          sentInit = init;
+          events.push('logout');
+          return { ok: true };
+        },
+        setStoredToken: noop,
+        setCookieSessionActive: noop,
+        setSampleDemoMode: noop,
+        setUser: noop,
+        setActiveRealClosetKey: noop,
+        setWardrobeMode: noop,
+        setClosetsOverview: noop,
+        setGarments: noop,
+        setWishlistGarments: noop,
+        setPreEquippedGarment: noop,
+        setExpiredSharedCloset: noop,
+        setProgression: noop,
+        setDemoOutfitsState: noop,
+        setFaceHydrationTarget: noop,
+        setSkinProfile: noop,
+        createCleanSkinProfile: () => ({}),
+        setBodySpec: noop,
+        getDefaultBodySpec: () => ({}),
+        setHasMemorizedFaceMeta: noop,
+        setFaceMemoryChecked: noop,
+        setDeviceFaceNoticeDismissedUserId: noop,
+        resetAvatarSpecMemorySnapshot: noop,
+        setShowAuthScreen: noop,
+        isEmbedMode: false,
+        window: { history: { replaceState: noop } },
+        buildAppLoginPath: () => '/app/login',
+        appBasePath: '/app',
+      }) as () => Promise<void>;
+      await handleLogout();
+      return { events, sentInit };
+    };
+
+    const withRef = await runDirectLogout('ref_live_1234');
+    assert.ok(withRef.events.indexOf('readRef:ref_live_1234') < withRef.events.indexOf('mark:42'));
+    assert.deepEqual(JSON.parse(withRef.sentInit?.body || '{}'), { sessionRef: 'ref_live_1234' });
+
+    const withoutRef = await runDirectLogout(null);
+    assert.equal(withoutRef.sentInit?.body, undefined);
+  });
+
+  it('probes /auth/me for a mark without ref and never ends an unnamed or other member session', async () => {
+    const runProbe = async (
+      setupMark: () => void,
+      meImpl: () => Promise<Response>
+    ) => {
+      clearPendingLogoutMark();
+      setupMark();
+      let logoutCalls = 0;
+      let logoutBody: string | undefined;
+      globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+        if (String(url).endsWith('/auth/me')) return meImpl();
+        logoutCalls += 1;
+        logoutBody = typeof init?.body === 'string' ? init.body : undefined;
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as typeof fetch;
+      const cleared = await retryPendingLogout();
+      return { cleared, logoutCalls, logoutBody, mark: getPendingLogoutMark() };
+    };
+
+    const res401 = await runProbe(
+      () => setPendingLogoutMark(42),
+      async () =>
+        new Response(JSON.stringify({ error: 'unauthorized' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        })
+    );
+    assert.equal(res401.cleared, true);
+    assert.equal(res401.logoutCalls, 0);
+    assert.equal(res401.mark, null);
+
+    const otherMember = await runProbe(
+      () => setPendingLogoutMark(42),
+      async () =>
+        new Response(JSON.stringify({ user: { id: 99 }, sessionRef: 'ref_99' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+    );
+    assert.equal(otherMember.cleared, true);
+    assert.equal(otherMember.logoutCalls, 0);
+    assert.equal(otherMember.mark, null);
+
+    const sameNoRef = await runProbe(
+      () => setPendingLogoutMark(42),
+      async () =>
+        new Response(JSON.stringify({ user: { id: 42 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+    );
+    assert.equal(sameNoRef.cleared, false);
+    assert.equal(sameNoRef.logoutCalls, 0);
+    assert.equal(sameNoRef.mark?.memberId, '42');
+
+    const sameWithRef = await runProbe(
+      () => setPendingLogoutMark(42),
+      async () =>
+        new Response(JSON.stringify({ user: { id: 42 }, sessionRef: 'ref_42_named' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+    );
+    assert.equal(sameWithRef.cleared, true);
+    assert.equal(sameWithRef.logoutCalls, 1);
+    assert.deepEqual(JSON.parse(sameWithRef.logoutBody || '{}'), { sessionRef: 'ref_42_named' });
+    assert.equal(sameWithRef.mark, null);
+
+    const offline = await runProbe(
+      () => setPendingLogoutMark(42),
+      async () => {
+        throw new TypeError('offline');
+      }
+    );
+    assert.equal(offline.cleared, false);
+    assert.equal(offline.logoutCalls, 0);
+    assert.equal(offline.mark?.memberId, '42');
+
+    const corruptMark = await runProbe(
+      () => local.setItem(PENDING_LOGOUT_KEY, '{broken'),
+      async () =>
+        new Response(JSON.stringify({ user: { id: 42 }, sessionRef: 'ref_42' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+    );
+    assert.equal(corruptMark.cleared, false);
+    assert.equal(corruptMark.logoutCalls, 0);
+  });
+
+  it('keeps the old mark ref on the 5s timeout path without navigator.locks and never re-reads currentSessionRef', async () => {
+    setGlobal('navigator', { onLine: true });
+    setCurrentSessionRef('ref_old_session');
+    setPendingLogoutMark(42);
+
+    const realSetTimeout = globalThis.setTimeout;
+    let endWait!: () => void;
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms === 5_000) {
+        endWait = fn;
+        return realSetTimeout(() => {}, 0);
+      }
+      return realSetTimeout(fn, ms, ...rest);
+    }) as typeof setTimeout;
+
+    let releaseLogout!: (res: Response) => void;
+    let logoutBody: string | undefined;
+    let notifyLogoutStarted!: () => void;
+    const logoutStarted = new Promise<void>((resolve) => {
+      notifyLogoutStarted = resolve;
+    });
+
+    globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).endsWith('/auth/logout')) {
+        logoutBody = typeof init?.body === 'string' ? init.body : undefined;
+        notifyLogoutStarted();
+        return new Promise<Response>((resolve) => {
+          releaseLogout = resolve;
+        });
+      }
+      return new Response(
+        JSON.stringify({ ok: true, token: 'tok_new_42', sessionRef: 'ref_new_session', user: { id: 42 } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const retryPromise = retryPendingLogout();
+    await logoutStarted;
+    const loginPromise = apiFetch('/auth/login', { method: 'POST', body: '{}' });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    globalThis.setTimeout = realSetTimeout;
+    endWait();
+    await loginPromise;
+    assert.equal(getCurrentSessionRef(), 'ref_new_session');
+    assert.deepEqual(JSON.parse(logoutBody || '{}'), { sessionRef: 'ref_old_session' });
+
+    releaseLogout(
+      new Response(JSON.stringify({ ok: true, skipped: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+    assert.equal(await retryPromise, true);
+    assert.equal(getCurrentSessionRef(), 'ref_new_session');
+  });
+});
+
+describe('AU4-B: editedFields-only patches, default skipping, and server user sync after save', () => {
+  it('sends only editedFields when provided (including measured defaults) and skips defaults for empty user otherwise', () => {
+    const emptyUser = {
+      gender: null,
+      heightCm: null,
+      weightKg: null,
+      bodyShape: null,
+      personalColor: null,
+      skinToneHex: null,
+      ageGroup: null,
+      handedness: null,
+    };
+
+    // Empty editedFields sends nothing even when defaults or non-defaults sit on screen.
+    assert.deepEqual(
+      resolveProfileBodySavePatch({
+        nextSpec: {
+          heightCm: 170,
+          weightKg: 62,
+          bodyShape: 'muscular',
+          personalColor: 'winter_cool',
+          skinToneHex: '#8E5C40',
+        },
+        user: emptyUser,
+        resolvedGender: 'female',
+        shouldMarkConfirmed: true,
+        handedness: 'left',
+        editedFields: [],
+      }),
+      {}
+    );
+
+    // Explicitly edited fields (e.g. photo-measured values) are sent even if equal to app defaults.
+    assert.deepEqual(
+      resolveProfileBodySavePatch({
+        nextSpec: {
+          heightCm: 170,
+          weightKg: 62,
+          bodyShape: 'standard_balanced',
+          personalColor: 'autumn_warm',
+          skinToneHex: '#DFBA9B',
+        },
+        user: emptyUser,
+        resolvedGender: 'female',
+        shouldMarkConfirmed: true,
+        handedness: 'right',
+        editedFields: ['personal_color', 'skin_tone_hex'],
+      }),
+      {
+        personal_color: 'autumn_warm',
+        skin_tone_hex: '#DFBA9B',
+      }
+    );
+
+    // Without editedFields, empty user fields matching app defaults are skipped; non-defaults are sent.
+    assert.deepEqual(
+      resolveProfileBodySavePatch({
+        nextSpec: {
+          heightCm: 170,
+          weightKg: 62,
+          bodyShape: 'standard_balanced',
+          personalColor: 'autumn_warm',
+          skinToneHex: '#DFBA9B',
+          ageGroup: 'unspecified',
+        },
+        user: emptyUser,
+        handedness: 'right',
+      }),
+      {}
+    );
+    assert.deepEqual(
+      resolveProfileBodySavePatch({
+        nextSpec: {
+          heightCm: 170,
+          weightKg: 62,
+          bodyShape: 'standard_balanced',
+          personalColor: 'winter_cool',
+          skinToneHex: '#DFBA9B',
+        },
+        user: emptyUser,
+        handedness: 'left',
+      }),
+      {
+        personal_color: 'winter_cool',
+        handedness: 'left',
+      }
+    );
+
+    const modalSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/components/SkinToneAnalysisModal.jsx'),
+      'utf8'
+    );
+    assert.match(modalSrc, /markFieldsEdited\(\['skin_tone_hex', 'personal_color'\]\)/);
+    assert.match(modalSrc, /editedFieldsSet\.has\('gender'\) && cleanedSpec\.framePreset === 'feminine'/);
+    assert.match(modalSrc, /if \(!isSiteDemo && editedFieldsSet\.has\('handedness'\)\)/);
+    assert.match(modalSrc, /editedFields,/);
+
+    const controlsSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/components/AvatarStudioControls.jsx'),
+      'utf8'
+    );
+    assert.match(controlsSrc, /onMarkEdited\?\.\(\['gender'\]\)/);
+    assert.match(controlsSrc, /onMarkEdited\?\.\(\['body_shape'\]\)/);
+    assert.match(controlsSrc, /onMarkEdited\?\.\(\['handedness'\]\)/);
+  });
+
+  it('applies all returned server user fields locally while keeping empty server fields unconfirmed', () => {
+    const appSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/App.jsx'), 'utf8');
+    const start = appSrc.indexOf('function mergeServerUserIntoSkinInput(');
+    const end = appSrc.indexOf('export default function App()');
+    assert.ok(start > 0 && end > start);
+    const helpers = vm.runInNewContext(
+      `${appSrc.slice(start, end)}\n({ mergeServerUserIntoSkinInput, mergeServerUserIntoBodyInput })`
+    ) as {
+      mergeServerUserIntoSkinInput: (
+        baseSkin: Record<string, unknown>,
+        serverUser: Record<string, unknown> | null,
+        fallbackGender: string | null,
+        fallbackConfirmed: boolean
+      ) => Record<string, unknown>;
+      mergeServerUserIntoBodyInput: (
+        baseBody: Record<string, unknown>,
+        serverUser: Record<string, unknown> | null,
+        fallbackGender: string | null,
+        fallbackConfirmed: boolean
+      ) => { input: Record<string, unknown>; hasConfirmedGender: boolean };
+    };
+
+    // Another device changed skinToneHex, personalColor, heightCm, weightKg, and bodyShape.
+    const skinOut = helpers.mergeServerUserIntoSkinInput(
+      {
+        skinToneHex: '#DFBA9B',
+        personalColor: 'autumn_warm',
+        mstLevel: 4,
+        mstUndertone: 'warm',
+        mstCode: 'MST 4',
+        presetKey: 'autumn_beige',
+        subTypeLabelKo: '가을 웜 뮤트',
+        portraitDataUrl: 'data:image/jpeg;base64,LOCAL',
+      },
+      {
+        skinToneHex: '#8E5C40',
+        personalColor: 'winter_cool',
+        personalColorLabelKo: '겨울 쿨톤',
+        gender: 'female',
+        genderLocked: true,
+      },
+      'male',
+      false
+    );
+    assert.equal(skinOut.skinToneHex, '#8E5C40');
+    assert.equal(skinOut.personalColor, 'winter_cool');
+    assert.equal(skinOut.personalColorLabelKo, '겨울 쿨톤');
+    assert.equal(skinOut.gender, 'female');
+    assert.equal(skinOut.genderConfirmed, true);
+    assert.equal(skinOut.portraitDataUrl, 'data:image/jpeg;base64,LOCAL');
+    assert.equal('mstLevel' in skinOut, false);
+    assert.equal('presetKey' in skinOut, false);
+
+    const bodyOut = helpers.mergeServerUserIntoBodyInput(
+      { heightCm: 170, weightKg: 62, bodyShape: 'standard_balanced' },
+      {
+        heightCm: 182,
+        weightKg: 76,
+        bodyShape: 'muscular',
+        bodyShapeCustom: true,
+        bodyFatPct: 16.5,
+        inbodyType: { key: 'athletic' },
+        gender: 'male',
+        genderLocked: true,
+      },
+      'female',
+      false
+    );
+    assert.equal(bodyOut.input.heightCm, 182);
+    assert.equal(bodyOut.input.weightKg, 76);
+    assert.equal(bodyOut.input.bodyShape, 'muscular');
+    assert.equal(bodyOut.input.bodyFatPct, 16.5);
+    assert.equal(bodyOut.input.inbodyType, 'athletic');
+    assert.equal(bodyOut.input.gender, 'male');
+    assert.equal(bodyOut.input.genderConfirmed, true);
+    assert.equal(bodyOut.hasConfirmedGender, true);
+
+    // Server empty fields keep screen values, with gender marked not confirmed and default bodyShape ignored.
+    const emptyBodyOut = helpers.mergeServerUserIntoBodyInput(
+      { heightCm: 165, weightKg: 55, bodyShape: 'slim' },
+      {
+        heightCm: null,
+        weightKg: null,
+        bodyShape: 'standard_balanced',
+        bodyShapeCustom: false,
+        gender: null,
+      },
+      'female',
+      true
+    );
+    assert.equal(emptyBodyOut.input.heightCm, 165);
+    assert.equal(emptyBodyOut.input.weightKg, 55);
+    assert.equal(emptyBodyOut.input.bodyShape, 'slim');
+    assert.equal(emptyBodyOut.input.gender, 'female');
+    assert.equal(emptyBodyOut.input.genderConfirmed, false);
+    assert.equal(emptyBodyOut.hasConfirmedGender, false);
   });
 });

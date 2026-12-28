@@ -654,11 +654,51 @@ export function retryPendingLogout(): Promise<boolean> {
     const activeMark = getPendingLogoutMark();
     if (!activeMark) return true;
     const revAtStart = pendingLogoutRevision;
-    const init: ApiRequestOptions = activeMark.ref
-      ? { method: 'POST', body: JSON.stringify({ sessionRef: activeMark.ref }) }
-      : { method: 'POST' };
+    // Read the owed session's ref once from the mark; never re-read currentSessionRef.
+    let targetRef = activeMark.ref || null;
+    if (!targetRef) {
+      if (!activeMark.memberId) {
+        return false;
+      }
+      try {
+        const me = await rawNetworkFetch('/auth/me', { method: 'GET' });
+        const meUser = me?.user as { id?: string | number | null } | null | undefined;
+        const meUserId =
+          meUser && meUser.id !== null && meUser.id !== undefined
+            ? String(meUser.id).trim()
+            : '';
+        if (!meUserId) {
+          return false;
+        }
+        if (meUserId !== activeMark.memberId) {
+          clearPendingLogoutMark(revAtStart);
+          return true;
+        }
+        const meRef =
+          typeof me?.sessionRef === 'string' && me.sessionRef.trim()
+            ? me.sessionRef.trim()
+            : null;
+        if (!meRef) {
+          return false;
+        }
+        targetRef = meRef;
+      } catch (err) {
+        const status =
+          err && typeof err === 'object' && typeof (err as { status?: unknown }).status === 'number'
+            ? (err as { status: number }).status
+            : undefined;
+        if (status === 401) {
+          clearPendingLogoutMark(revAtStart);
+          return true;
+        }
+        return false;
+      }
+    }
     try {
-      await rawNetworkFetch('/auth/logout', init);
+      await rawNetworkFetch('/auth/logout', {
+        method: 'POST',
+        body: JSON.stringify({ sessionRef: targetRef }),
+      });
       clearPendingLogoutMark(revAtStart);
       return true;
     } catch (err) {

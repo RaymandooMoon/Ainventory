@@ -278,6 +278,12 @@ function ProfileModalContent({
   const [draftSpec, setDraftSpec] = useState(
     () => bridgeLegacyPropsToAvatarSpec({ skinProfile, bodySpec, user }).spec
   );
+  const editedFieldsRef = useRef(new Set());
+  const markFieldsEdited = useCallback((fields) => {
+    for (const field of fields) {
+      editedFieldsRef.current.add(field);
+    }
+  }, []);
 
   // VTON Model Style preference ('stylized_isometric' default when no photo; 'photorealistic' gated on user photo)
   const [draftStylePref, setDraftStylePref] = useState(() => getStoredVtonStylePreference());
@@ -802,6 +808,7 @@ function ProfileModalContent({
       setAnalysisResult(res);
       setDraftSubType(res.subTypeLabelKo);
       setDraftPresetKey(res.matchedPresetKey);
+      markFieldsEdited(['skin_tone_hex', 'personal_color']);
 
       if (resolvedFaceUrl) {
         setCandidateFaceUrl(resolvedFaceUrl);
@@ -1102,6 +1109,7 @@ function ProfileModalContent({
 
   const handlePickPreset = (preset) => {
     triggerHaptic('selection');
+    markFieldsEdited(['skin_tone_hex', 'personal_color']);
     const mst = findClosestMstFromHex(preset.skinToneHex);
     setDraftPresetKey(preset.key);
     setDraftSubType(preset.subTypeLabelKo);
@@ -1122,6 +1130,7 @@ function ProfileModalContent({
   const handleCustomHexChange = (e) => {
     const hex = String(e.target.value || '').toUpperCase();
     if (!/^#[0-9A-F]{6}$/.test(hex)) return;
+    markFieldsEdited(['skin_tone_hex']);
     const closest = findClosestSkinPreset(hex, draftSeason);
     const mst = findClosestMstFromHex(hex);
     setDraftPresetKey(closest.key);
@@ -1140,6 +1149,7 @@ function ProfileModalContent({
   };
 
   const handleSelectMstSwatch = (swatch) => {
+    markFieldsEdited(['skin_tone_hex', 'personal_color']);
     const closest = findClosestSkinPreset(swatch.hex, swatch.personalColor);
     setDraftPresetKey(closest.key);
     setDraftSubType(closest.subTypeLabelKo);
@@ -1186,10 +1196,14 @@ function ProfileModalContent({
     const seasonInfo = SEASON_BEST_SWATCHES[seasonKey] || SEASON_BEST_SWATCHES.autumn_warm;
     const mstSwatch = getMstSwatch(app.mstLevel, app.mstUndertone);
     const legacyBody = avatarSpecToLegacyBodySpec(cleanedSpec, fallbackGender);
+    const editedFieldsSet = new Set(editedFieldsRef.current);
+    if (cleanedSpec.anthropometrics.heightEdited) editedFieldsSet.add('height_cm');
+    if (cleanedSpec.anthropometrics.weightEdited) editedFieldsSet.add('weight_kg');
+    const editedFields = Array.from(editedFieldsSet);
     const explicitFrameGender =
-      cleanedSpec.framePreset === 'feminine'
+      editedFieldsSet.has('gender') && cleanedSpec.framePreset === 'feminine'
         ? 'female'
-        : cleanedSpec.framePreset === 'masculine'
+        : editedFieldsSet.has('gender') && cleanedSpec.framePreset === 'masculine'
           ? 'male'
           : null;
     const resolvedCommitGender = isSignedAccount
@@ -1221,6 +1235,9 @@ function ProfileModalContent({
     };
 
     const skinChanged =
+      editedFieldsSet.has('skin_tone_hex') ||
+      editedFieldsSet.has('personal_color') ||
+      editedFieldsSet.has('gender') ||
       (resolvedCommitGender
         ? skinProfile?.gender !== resolvedCommitGender ||
           (explicitFrameGender && !skinProfile?.genderConfirmed)
@@ -1232,6 +1249,11 @@ function ProfileModalContent({
       (skinProfile?.portraitDataUrl || null) !== (skinPayload.portraitDataUrl || null);
 
     const bodyChanged =
+      editedFieldsSet.has('height_cm') ||
+      editedFieldsSet.has('weight_kg') ||
+      editedFieldsSet.has('body_shape') ||
+      editedFieldsSet.has('gender') ||
+      editedFieldsSet.has('handedness') ||
       (resolvedCommitGender
         ? bodySpec?.gender !== resolvedCommitGender ||
           (explicitFrameGender && !bodySpec?.genderConfirmed)
@@ -1266,7 +1288,7 @@ function ProfileModalContent({
 
     /** @type {import('../services/profileConfigService.ts').ProfileStudioSaveStep[]} */
     const saveSteps = [];
-    if (!isSiteDemo) {
+    if (!isSiteDemo && editedFieldsSet.has('handedness')) {
       saveSteps.push({
         key: 'handedness',
         run: () => saveServerHandednessConfig(cleanedSpec.dominantHand, { skipQueue: true }),
@@ -1283,6 +1305,7 @@ function ProfileModalContent({
                 skipQueue: true,
                 expectedOwnerId,
                 handedness: confirmedHandedness ?? cleanedSpec.dominantHand,
+                editedFields,
               })
             ),
         });
@@ -1297,6 +1320,7 @@ function ProfileModalContent({
                 skipQueue: true,
                 expectedOwnerId,
                 handedness: confirmedHandedness ?? cleanedSpec.dominantHand,
+                editedFields,
               })
             ),
         });
@@ -1312,6 +1336,7 @@ function ProfileModalContent({
                 skipQueue: true,
                 expectedOwnerId,
                 handedness: confirmedHandedness ?? cleanedSpec.dominantHand,
+                editedFields,
               })
             ),
         });
@@ -1326,6 +1351,7 @@ function ProfileModalContent({
                 skipQueue: true,
                 expectedOwnerId,
                 handedness: confirmedHandedness ?? cleanedSpec.dominantHand,
+                editedFields,
               })
             ),
         });
@@ -2905,6 +2931,7 @@ function ProfileModalContent({
               lang={lang}
               draftSpec={draftSpec}
               onChangeDraftSpec={setDraftSpec}
+              onMarkEdited={markFieldsEdited}
               heightInputText={heightInputText}
               onHeightInputChange={setHeightInputText}
               onHeightValidationError={handleHeightValidationError}

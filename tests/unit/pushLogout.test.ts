@@ -119,6 +119,7 @@ function runAppHandleLogout(options: {
     onboardingAutoPromptedRef: { current: false },
     clearCachedClosetAiHistory: noop,
     clearOnboardingDraft: noop,
+    getCurrentSessionRef: () => null,
     setPendingLogoutMark: () => 1,
     clearPendingLogoutMark: noop,
     user: options.user,
