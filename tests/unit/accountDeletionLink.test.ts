@@ -152,7 +152,7 @@ function createDeleteHandlerHarness(
       apiFetch: apiFetchImpl,
       captureOfflineAuthContext,
       normalizeDeviceMemberId,
-      clearMemberLooksOnAccountDeletion: async () => 0,
+      clearMemberLooksOnAccountDeletion: async () => ({ ok: true, deleted: 1 }),
       getStoredToken,
       isOfflineAuthContextSameMember,
       ACCOUNT_DELETE_UNCONFIRMED_MESSAGE,

@@ -352,13 +352,13 @@ describe('look album leaving account (YA4)', () => {
 
       // Choosing "keep this time" preserves photos without flipping the stored setting.
       const keptOnce = await finishManualSignOutLooks('member-a', { keepLookAlbum: true });
-      assert.deepEqual(keptOnce, { deleted: 0, kept: true });
+      assert.deepEqual(keptOnce, { ok: true, deleted: 0, kept: true });
       assert.equal((await countAndBytes('member-a')).count, 2);
       assert.equal(readLookAlbumSettings('member-a').keepAfterSignOut, false);
 
       // Default manual sign-out with keepAfterSignOut off deletes the member's photos.
       const deletedDefault = await finishManualSignOutLooks('member-a');
-      assert.deepEqual(deletedDefault, { deleted: 2, kept: false });
+      assert.deepEqual(deletedDefault, { ok: true, deleted: 2, kept: false });
       assert.equal((await countAndBytes('member-a')).count, 0);
 
       // With keepAfterSignOut on -> proceed without asking and keep photos.
@@ -368,7 +368,7 @@ describe('look album leaving account (YA4)', () => {
       assert.equal(keepSettingDecision.action, 'proceed_keep');
       assert.equal(keepSettingDecision.count, 1);
       const keptBySetting = await finishManualSignOutLooks('member-a');
-      assert.deepEqual(keptBySetting, { deleted: 0, kept: true });
+      assert.deepEqual(keptBySetting, { ok: true, deleted: 0, kept: true });
       assert.equal((await countAndBytes('member-a')).count, 1);
     });
   });
@@ -405,7 +405,7 @@ describe('look album leaving account (YA4)', () => {
       writeLookAlbumSettings('member-a', { keep: 'on', keepAfterSignOut: true });
 
       const deleted = await clearMemberLooksOnAccountDeletion('member-a');
-      assert.equal(deleted, 2);
+      assert.deepEqual(deleted, { ok: true, deleted: 2 });
       assert.equal((await countAndBytes('member-a')).count, 0);
       assert.equal(globalThis.localStorage.getItem(buildLookAlbumSettingsKey('member-a')), null);
 

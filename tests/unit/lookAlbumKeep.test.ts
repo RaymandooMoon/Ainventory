@@ -414,7 +414,7 @@ describe('lookAlbumKeep decision logic and copy', () => {
     assert.equal(koPhone.title, '완성된 피팅 사진을 이 휴대폰에 보관할까요?');
     assert.equal(
       koPhone.text,
-      '보관하기를 누르면 이 사진부터 완성될 때마다 자동으로 보관해요. 이 휴대폰 안에만 있고 서버로 보내지 않아요. 설정에서 언제든 끌 수 있어요. 브라우저 데이터를 지우거나 휴대폰 공간이 부족하면 없어질 수 있어요.'
+      '남기기를 누르면 이 사진부터 완성될 때마다 자동으로 보관해요. 이 휴대폰 안에만 있고 서버로 보내지 않아요. 설정에서 언제든 끌 수 있어요. 브라우저 데이터를 지우거나 휴대폰 공간이 부족하면 없어질 수 있어요.'
     );
     assert.equal(koPhone.keepBtn, '남기기');
     assert.equal(koPhone.skipBtn, '이번엔 안 남기기');
@@ -433,7 +433,7 @@ describe('lookAlbumKeep decision logic and copy', () => {
     assert.equal(koComputer.title, '완성된 피팅 사진을 이 컴퓨터에 보관할까요?');
     assert.equal(
       koComputer.text,
-      '보관하기를 누르면 이 사진부터 완성될 때마다 자동으로 보관해요. 이 컴퓨터 안에만 있고 서버로 보내지 않아요. 설정에서 언제든 끌 수 있어요. 브라우저 데이터를 지우거나 컴퓨터 공간이 부족하면 없어질 수 있어요.'
+      '남기기를 누르면 이 사진부터 완성될 때마다 자동으로 보관해요. 이 컴퓨터 안에만 있고 서버로 보내지 않아요. 설정에서 언제든 끌 수 있어요. 브라우저 데이터를 지우거나 컴퓨터 공간이 부족하면 없어질 수 있어요.'
     );
 
     const koSafari = getLookAlbumKeepCopy({
@@ -759,18 +759,19 @@ describe('lookAlbumKeep decision logic and copy', () => {
       writable: true,
     });
 
-    let markFetchStarted: (() => void) | null = null;
-    let resolveFetch: (() => void) | null = null;
-    let fetchStarted = new Promise<void>((resolve) => {
-      markFetchStarted = resolve;
-    });
-    let fetchGate = new Promise<void>((resolve) => {
-      resolveFetch = resolve;
-    });
+    const createDeferred = () => {
+      let resolve: () => void = () => {};
+      const promise = new Promise<void>((r) => {
+        resolve = r;
+      });
+      return { promise, resolve };
+    };
+    let fetchStarted = createDeferred();
+    let fetchGate = createDeferred();
     Object.defineProperty(globalThis, 'fetch', {
       value: async () => {
-        markFetchStarted?.();
-        await fetchGate;
+        fetchStarted.resolve();
+        await fetchGate.promise;
         return {
           ok: true,
           blob: async () => new Blob(['late-img'], { type: 'image/webp' }),
@@ -800,18 +801,14 @@ describe('lookAlbumKeep decision logic and copy', () => {
         isArchivedPicture: false,
         isFrontOnlyFailure: false,
       });
-      await fetchStarted;
+      await fetchStarted.promise;
       assert.deepEqual(await deleteAllLooks('101'), { ok: true, deleted: 0 });
-      resolveFetch?.();
+      fetchGate.resolve();
       assert.deepEqual(await lateSave1, { ok: false, reason: 'cleared' });
       assert.equal(await getLook('101', buildLookAlbumKey('101', '2026-12-27', 'late_1')), null);
 
-      fetchStarted = new Promise<void>((resolve) => {
-        markFetchStarted = resolve;
-      });
-      fetchGate = new Promise<void>((resolve) => {
-        resolveFetch = resolve;
-      });
+      fetchStarted = createDeferred();
+      fetchGate = createDeferred();
       const lateSave2 = saveLookFromFinishedFitting({
         fittingKey: '101:2026-12-27:late2:1',
         ownerId: '101',
@@ -830,9 +827,9 @@ describe('lookAlbumKeep decision logic and copy', () => {
         isArchivedPicture: false,
         isFrontOnlyFailure: false,
       });
-      await fetchStarted;
+      await fetchStarted.promise;
       assert.equal(await deleteAllLooksOnDevice(), true);
-      resolveFetch?.();
+      fetchGate.resolve();
       assert.deepEqual(await lateSave2, { ok: false, reason: 'cleared' });
       assert.equal(await getLook('101', buildLookAlbumKey('101', '2026-12-27', 'late_2')), null);
 
