@@ -1,6 +1,7 @@
 /**
  * POST /internal/maintenance — the scheduled HQ housekeeping pass
- * (masterplan H·I): retention purge, then one usage-collection pass.
+ * (masterplan H·I): retention purge, one usage-collection pass, then the
+ * live rooms of deleted workspaces that are still to close.
  *
  * Only the ops scheduler may call it: OPS_CRON_TOKEN or a Cloud Scheduler
  * OIDC token, checked the same way as the ops briefing routes. The CBT batch
@@ -9,7 +10,7 @@
  * (scripts/setup-gcp-scheduler.sh, only while HQ_ENABLED=1).
  *
  * `{"dryRun": true}` counts what the retention pass would delete, deletes
- * nothing, skips the usage pass and records no alert state.
+ * nothing, skips the other passes and records no alert state.
  * A failed task answers 500 (so Cloud Scheduler marks the run failed and
  * retries) and goes through recordMaintenanceOutcome for the alert mail.
  */
@@ -17,9 +18,11 @@ import { authenticateOpsSchedulerRequest } from '../opsBriefingRouter.js';
 import { asyncRoute } from './hqHttp.js';
 import { recordMaintenanceOutcome } from './hqMaintenanceAlerts.js';
 import { purgeExpiredHqData } from './hqRetention.js';
+import { createHqRealtimePublisher } from './hqRealtime.js';
+import { closeRememberedRooms } from './hqRoomClosures.js';
 import { runHqUsageCollection } from './usageCollectors/runUsageCollection.js';
 
-export const HQ_MAINTENANCE_TASKS = Object.freeze(['retention', 'usage']);
+export const HQ_MAINTENANCE_TASKS = Object.freeze(['retention', 'usage', 'rooms']);
 
 /** @param {any} outcome */
 function toUsageTaskResult(outcome) {
@@ -55,9 +58,9 @@ const isDryRun = (body) => body?.dryRun === true || body?.dry_run === true;
 
 /**
  * @param {import('express').Router} router
- * @param {{ db: any, env: Record<string, string | undefined>, fetchImpl?: typeof fetch, authenticate?: (req: any, options: any) => Promise<{ ok: boolean }>, recordOutcome?: (db: any, results: any, options: any) => Promise<unknown[]> }} deps
+ * @param {{ db: any, env: Record<string, string | undefined>, publish?: any, fetchImpl?: typeof fetch, authenticate?: (req: any, options: any) => Promise<{ ok: boolean }>, recordOutcome?: (db: any, results: any, options: any) => Promise<unknown[]> }} deps
  */
-export function registerHqMaintenanceRoutes(router, { db, env, fetchImpl, authenticate = authenticateMaintenance, recordOutcome = recordMaintenanceOutcome }) {
+export function registerHqMaintenanceRoutes(router, { db, env, publish = createHqRealtimePublisher({ env }), fetchImpl, authenticate = authenticateMaintenance, recordOutcome = recordMaintenanceOutcome }) {
   router.post('/internal/maintenance', asyncRoute(async (req, res) => {
     const auth = await authenticate(req, { env, ...(fetchImpl ? { fetchImpl } : {}) });
     if (!auth?.ok) return res.status(401).json({ ok: false, error: 'HQ_MAINTENANCE_UNAUTHORIZED' });
@@ -69,6 +72,8 @@ export function registerHqMaintenanceRoutes(router, { db, env, fetchImpl, authen
     if (tasks.includes('usage')) {
       result.usage = toUsageTaskResult(await runTask('usage', () => runHqUsageCollection(db, { env, now, ...(fetchImpl ? { fetchImpl } : {}) })));
     }
+    // While realtime is off the task is left out: it neither worked nor failed, and a failure on record stays one.
+    if (tasks.includes('rooms') && publish.isOn()) result.rooms = await runTask('rooms', () => closeRememberedRooms(db, publish, now));
     const alerts = dryRun ? [] : await recordOutcome(db, result, { env, now, ...(fetchImpl ? { fetchImpl } : {}) });
     const ok = Object.values(result).every((r) => r.ok);
     return res.status(ok ? 200 : 500).json({ ok, dryRun, tasks, ...result, alerts });

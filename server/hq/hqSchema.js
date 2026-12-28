@@ -22,6 +22,7 @@ export const HQ_TABLES = Object.freeze([
   'hq_agent_progress',
   'hq_agent_work_log',
   'hq_maintenance_state',
+  'hq_room_closures',
 ]);
 
 const HQ_SCHEMA_SQL = `
@@ -179,6 +180,10 @@ const HQ_SCHEMA_SQL = `
     pending_ok INTEGER,
     pending_error TEXT,
     pending_at_ms BIGINT
+  );
+  CREATE TABLE IF NOT EXISTS hq_room_closures (
+    workspace_id TEXT PRIMARY KEY,
+    tried_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS hq_agent_progress_workspace_idx ON hq_agent_progress (workspace_id);
   CREATE INDEX IF NOT EXISTS hq_approvals_workspace_idx ON hq_approvals (workspace_id, status);
