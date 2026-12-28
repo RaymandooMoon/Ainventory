@@ -146,7 +146,7 @@ describe('Server API Security, JSON Error Envelope & Persistence', () => {
       }),
     });
     assert.equal(loginRes.status, 200);
-    const { token } = (await loginRes.json()) as { token: string };
+    const { token, user } = (await loginRes.json()) as { token: string; user: { id: number } };
 
     const missingConfirmRes = await fetch(`${baseUrl}/api/auth/account`, {
       method: 'DELETE',
@@ -164,7 +164,7 @@ describe('Server API Security, JSON Error Envelope & Persistence', () => {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: user.id }),
     });
     assert.equal(confirmedRes.status, 200);
     const purgeBody = (await confirmedRes.json()) as { ok?: boolean; purged?: boolean };

@@ -12,6 +12,8 @@
     "run_worker_first": [
       "/",
       "/index.html",
+      "/account/delete",
+      "/account/delete/",
       "/app.html",
       "/app",
       "/app/*",
