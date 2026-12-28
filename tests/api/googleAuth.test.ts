@@ -341,6 +341,32 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
     assert.equal(meBody.user.profileCompleted, false);
   });
 
+  it('[UPM-ACCT-04] returns browser deletion sign-in and cancellation to the web page', async () => {
+    process.env.GOOGLE_CLIENT_ID = mockClientId;
+    process.env.GOOGLE_CLIENT_SECRET = mockClientSecret;
+    mockVerifierOutcome = 'success';
+    mockSub = 'browser_deletion_fixture';
+    mockEmail = 'browser-delete@example.com';
+    const start = await fetch(baseUrl + '/api/auth/google/start?returnTo=%2Faccount%2Fdelete', { redirect: 'manual' });
+    const state = new URL(start.headers.get('location') || '').searchParams.get('state');
+    assert.ok(state);
+    const callback = (params: string, cookie = '') =>
+      fetch(baseUrl + '/api/auth/google/callback?state=' + encodeURIComponent(state) + '&' + params, {
+        redirect: 'manual', headers: { Cookie: cookie },
+      });
+    const cancelled = await callback('error=access_denied');
+    assert.equal(cancelled.headers.get('location'), '/account/delete?auth_error=access_denied');
+    const expired = await callback('code=expired');
+    assert.equal(expired.headers.get('location'), '/account/delete?auth_error=oauth_state_invalid');
+    const cookie = getCookiePair(extractCookies(start), 'ainv_google_oauth');
+    const withoutState = await fetch(baseUrl + '/api/auth/google/callback?error=access_denied', {
+      redirect: 'manual', headers: { Cookie: cookie },
+    });
+    assert.equal(withoutState.headers.get('location'), '/account/delete?auth_error=access_denied');
+    const signedIn = await callback('code=fixture', cookie);
+    assert.equal(signedIn.headers.get('location'), '/account/delete?auth_result=google_new');
+  });
+
   it('blocks email-collision ATO on Google login and allows explicit authenticated account linking & unlinking', async () => {
     process.env.GOOGLE_CLIENT_ID = mockClientId;
     process.env.GOOGLE_CLIENT_SECRET = mockClientSecret;

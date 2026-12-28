@@ -98,9 +98,12 @@ function registerAccountRoutes(router, { db, env, publish }) {
     showsThisAccount(req, req.body?.accountId);
     if (req.body?.confirm !== 'DELETE') return res.status(400).json({ ok: false, error: 'HQ_CONFIRM_REQUIRED' });
     if (!(await signedInJustNow(req))) return res.status(403).json({ ok: false, error: 'HQ_FRESH_SIGNIN_REQUIRED' });
-    const { deletedWorkspaces, revokedWorkspaceIds } = await deleteHqAccount(db, req.hqUser.id, env);
-    // Close the user's live sockets in every workspace they could see.
-    for (const workspaceId of revokedWorkspaceIds) void publish.revokeUser(workspaceId, req.hqUser.id);
+    const { deletedWorkspaces, deletedWorkspaceIds, revokedWorkspaceIds } = await deleteHqAccount(db, req.hqUser.id, env);
+    // A deleted workspace closes its live room for everyone; elsewhere only this person's sockets close.
+    for (const workspaceId of revokedWorkspaceIds) {
+      if (deletedWorkspaceIds.includes(workspaceId)) void publish.closeRoom(workspaceId, req.hqUser.id);
+      else void publish.revokeUser(workspaceId, req.hqUser.id);
+    }
     res.clearCookie(hqSessionCookieName(env), cookieOptions(env));
     return res.json({ ok: true, deletedWorkspaces });
   }));

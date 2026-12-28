@@ -15,10 +15,11 @@
 .mc-office-live.is-on { color:#4ADE80; }
 .mc-office-text { margin:0 0 12px; color:#D4D4D8; }
 .mc-office-list { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
-.mc-office-item { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 8px; padding:8px 0; border-top:1px solid rgba(255,255,255,0.08); }
+.mc-office-item { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; padding:8px 0; border-top:1px solid rgba(255,255,255,0.08); }
 .mc-office-who { grid-column:1; font-size:11px; color:#A1A1AA; }
-.mc-office-title { grid-column:1; overflow-wrap:anywhere; }
-.mc-office-actions { grid-column:2; grid-row:1 / span 2; display:flex; gap:8px; align-items:center; }
+.mc-office-title { grid-column:1; font-weight:600; overflow-wrap:anywhere; }
+.mc-office-detail { margin:0; color:#D4D4D8; white-space:pre-line; overflow-wrap:anywhere; }
+.mc-office-actions { display:flex; gap:8px; align-items:center; margin-top:8px; }
 .mc-office-btn { display:inline-flex; align-items:center; justify-content:center; min-height:44px; min-width:44px; padding:0 14px; border-radius:12px;
   font:600 13px inherit; font-family:inherit; border:1px solid #F4F4F5; background:#F4F4F5; color:#18181B; cursor:pointer; text-decoration:none; }
 .mc-office-btn.is-ghost { background:transparent; color:#F4F4F5; border-color:rgba(255,255,255,0.3); }

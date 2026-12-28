@@ -5,7 +5,7 @@
 import { HQ_CSRF_HEADER, hqSessionCookieName, isProductionRuntime } from './hqConfig.js';
 import { consumeDistributedRateLimit } from '../rateLimitStore.js';
 import { resolveHqSession } from './hqUserStore.js';
-import { HqError, getWorkspaceForMember } from './hqWorkspaceService.js';
+import { HQ_MANAGER_ROLES, HqError, getWorkspaceForMember } from './hqWorkspaceService.js';
 
 export function readCookie(req, name) {
   const header = String(req.headers?.cookie || '');
@@ -132,7 +132,7 @@ export function hasWorkspaceRole(workspace, roles) {
 /** Loads the route's workspace for the signed-in member; `manage` requires owner/admin. */
 export async function loadWorkspace(db, req, { manage = false } = {}) {
   const workspace = await getWorkspaceForMember(db, req.hqUser.id, req.params.workspaceId);
-  if (manage && !hasWorkspaceRole(workspace, ['owner', 'admin'])) throw new HqError('HQ_ROLE_REQUIRED', 403);
+  if (manage && !hasWorkspaceRole(workspace, HQ_MANAGER_ROLES)) throw new HqError('HQ_ROLE_REQUIRED', 403);
   return workspace;
 }
 

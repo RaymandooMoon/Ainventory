@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { WEB_DELETION_PATH } from '../src/shared/accountDeletionPath.js';
 
 const GOOGLE_JWKS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -40,8 +41,7 @@ export function createPkceChallenge() {
 }
 
 /**
- * Strictly constrains post-OAuth return paths to same-origin `/app*` paths
- * to eliminate Open Redirect vulnerabilities.
+ * Only accept supported same-origin app, browser deletion and dashboard paths.
  */
 export function sanitizeAppReturnTo(rawReturnTo, fallback = '/app') {
   if (typeof rawReturnTo !== 'string') return fallback;
@@ -49,6 +49,7 @@ export function sanitizeAppReturnTo(rawReturnTo, fallback = '/app') {
   if (!trimmed || trimmed.length > 256) return fallback;
   if (/[\r\n\u0000-\u001f\\]/.test(trimmed)) return fallback;
   if (trimmed.startsWith('//') || trimmed.includes('://')) return fallback;
+  if (trimmed === WEB_DELETION_PATH) return WEB_DELETION_PATH;
   const isAppPath = trimmed === '/app' || trimmed.startsWith('/app/');
   const isDevHqPath =
     trimmed === '/dev' || trimmed.startsWith('/dev/') || trimmed === '/dev-office' || trimmed.startsWith('/dev-office/');

@@ -715,7 +715,7 @@ describe('API: Password Reset Atomic Consumption & Session Revocation (H-09)', (
             'Content-Type': 'application/json',
             Authorization: `Bearer ${doomed.token}`,
           },
-          body: JSON.stringify({ confirmPermanentDelete: true }),
+          body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: doomed.id }),
         });
         assert.equal(delRes.status, 200);
         release.resolve();

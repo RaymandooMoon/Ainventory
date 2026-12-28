@@ -5,6 +5,7 @@
  */
 
 import type { GarmentRecord, UserProfile } from '../contracts/carbonDesignContract.ts';
+import { ACCOUNT_CHANGED, matchesMember } from '../shared/memberConfirmation.js';
 import { colorSimilarityScore } from '../shared/colorMath.js';
 import { mergeGarmentDetails } from '../shared/garmentEditPatch.js';
 import { costPerWear } from '../shared/costPerWear.js';
@@ -1705,6 +1706,9 @@ export async function handleStandaloneApiFallback(
     if (!u) {
       throw createHttpError('로그인이 필요합니다.', 401);
     }
+    if (body.expectedMemberId !== undefined && !matchesMember(body.expectedMemberId, u.id)) {
+      throw createHttpError(ACCOUNT_CHANGED.error, 409, ACCOUNT_CHANGED.code);
+    }
     const pcKey = String(body.personal_color || body.personalColor || u.personalColor || 'autumn_warm');
     const pcLabels = getPersonalColorLabels(pcKey);
     const rawHandedness = body.handedness ?? body.dominant_hand ?? body.dominantHand;
@@ -1800,6 +1804,9 @@ export async function handleStandaloneApiFallback(
       };
     }
     if (method === 'PUT' || method === 'POST' || method === 'PATCH') {
+      if (body.expectedMemberId !== undefined && !matchesMember(body.expectedMemberId, sessionUser?.id)) {
+        throw createHttpError(ACCOUNT_CHANGED.error, 409, ACCOUNT_CHANGED.code);
+      }
       const rawHandedness = body.handedness ?? body.dominantHand ?? body.dominant_hand;
       if (!isValidHandednessToken(rawHandedness)) {
         throw createHttpError(
@@ -1843,10 +1850,11 @@ export async function handleStandaloneApiFallback(
 
   if (pathname === '/auth/account' && method === 'DELETE') {
     const u = getActiveSessionUser(options?.headers);
-    if (u) {
-      const next = loadUsers().filter((item) => item.username !== u.username);
-      saveUsers(next);
+    if (!u || body.confirmPermanentDelete !== true || !matchesMember(body.expectedMemberId, u.id)) {
+      throw createHttpError(ACCOUNT_CHANGED.error, 409, ACCOUNT_CHANGED.code);
     }
+    const next = loadUsers().filter((item) => item.username !== u.username);
+    saveUsers(next);
     setActiveSessionUser(null);
     return { ok: true, purged: true, deletedImmediately: true };
   }

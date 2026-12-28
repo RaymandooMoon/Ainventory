@@ -33,6 +33,7 @@ import {
   isMountedUnderAppRoute,
   resolveSampleLink,
 } from '../utils/appRouter.ts';
+import { isWebDeletionPath, WEB_DELETION_PATH } from '../shared/accountDeletionPath.js';
 import { localizeApiMessage, tr } from '../utils/i18n.ts';
 import { openExternalOAuthUrl, triggerHaptic } from '../utils/nativeBridge.ts';
 import { scheduleAfterFirstPaint, scheduleIdleTask } from '../utils/resourcePriority.ts';
@@ -208,6 +209,7 @@ export default function LoginView({
     !serverAuthConfig?.appleClientId
   );
   const appleClientIdAvailable = hasAppleClientId || Boolean(serverAuthConfig?.appleClientId);
+  const browserDeletion = typeof window !== 'undefined' && isWebDeletionPath(window.location.pathname);
   const [inAppBrowser] = useState(() => detectInAppBrowser());
   const [copiedInAppUrl, setCopiedInAppUrl] = useState(false);
   const copyResetTimerRef = useRef(null);
@@ -686,13 +688,15 @@ export default function LoginView({
       typeof window !== 'undefined' &&
       !isLiveAppEmbedSession() &&
       serverAuthConfig?.googleOAuthCodeFlowEnabled &&
-      (isMountedUnderAppRoute() || !isGoogleSignInConfigured())
+      (browserDeletion || isMountedUnderAppRoute() || !isGoogleSignInConfigured())
     ) {
       setLastAttempt('google');
       setLoadingAction('google');
       triggerHaptic('light');
       const baseStartUrl = buildGoogleOAuthStartUrl({
-        returnTo: pendingInviteToken ? buildInviteRoutePath(pendingInviteToken, '/app') : '/app',
+        returnTo: browserDeletion
+          ? WEB_DELETION_PATH
+          : pendingInviteToken ? buildInviteRoutePath(pendingInviteToken, '/app') : '/app',
         apiBaseUrl: getConfiguredApiBaseUrl() || '/api',
       });
       const startUrl = trimmedInviteCode
@@ -852,7 +856,7 @@ export default function LoginView({
         appleAuth.init({
           clientId: resolvedAppleClientId,
           scope: 'name email',
-          redirectURI: `${window.location.origin}/app`,
+          redirectURI: window.location.origin + (browserDeletion ? WEB_DELETION_PATH : '/app'),
           usePopup: true,
         });
         const appleRes = await appleAuth.signIn();

@@ -1,15 +1,19 @@
 import { useEffect, useState } from 'react';
 import { HQ_POLICY_FROM, isNewHqPolicyInForce } from '../shared/hqPolicyDate.js';
 
-/** Whether the new terms and policy apply; a page left open switches at the announced moment. */
-export function usePolicyInForce(): boolean {
-  const [inForce, setInForce] = useState(() => isNewHqPolicyInForce());
+/** Switch an open page when the applicable provision takes effect. */
+export function usePolicyInForce(from = HQ_POLICY_FROM): boolean {
+  const [inForce, setInForce] = useState(() => isNewHqPolicyInForce(Date.now(), from));
   useEffect(() => {
-    if (inForce) return;
-    const wait = Date.parse(HQ_POLICY_FROM) - Date.now();
-    // Timers hold at most 2^31 - 1 ms; a page open for longer than that is reloaded in between.
-    const timer = setTimeout(() => setInForce(isNewHqPolicyInForce()), Math.min(Math.max(wait, 0) + 50, 2_147_483_647));
+    let timer: ReturnType<typeof setTimeout>;
+    function check() {
+      const wait = Date.parse(from) - Date.now();
+      setInForce(wait <= 0);
+      // A tab opened more than 24.8 days early needs another timer after the browser's limit.
+      if (wait > 0) timer = setTimeout(check, Math.min(wait, 2_147_483_647));
+    }
+    check();
     return () => clearTimeout(timer);
-  }, [inForce]);
+  }, [from]);
   return inForce;
 }
