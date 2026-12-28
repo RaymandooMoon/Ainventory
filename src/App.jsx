@@ -294,6 +294,20 @@ function parseAppLocation() {
   const params = new URLSearchParams(search);
   const { authResult, authError } = parseOAuthCallbackParams(search);
 
+  if (isAccountDeletionPath(subPath)) {
+    markPendingAccountDeletion();
+    return {
+      browserDeletion: isAccountDeletionPath(pathname),
+      basePath,
+      tab: 'stats',
+      itemId: null,
+      inviteToken: null,
+      showAuth: Boolean(authError),
+      authResult,
+      authError,
+    };
+  }
+
   const inviteToken = parseInviteTokenFromPath(subPath);
   if (inviteToken) {
     return {
@@ -331,19 +345,6 @@ function parseAppLocation() {
       basePath,
       tab: sampleLink.tab,
       sampleLink,
-      itemId: null,
-      inviteToken: null,
-      showAuth: false,
-      authResult,
-      authError,
-    };
-  }
-
-  if (isAccountDeletionPath(subPath)) {
-    markPendingAccountDeletion();
-    return {
-      basePath,
-      tab: 'stats',
       itemId: null,
       inviteToken: null,
       showAuth: false,
@@ -412,7 +413,8 @@ export default function App() {
   const isEmbedMode = isLiveAppEmbedSession();
   const [initialLoc] = useState(() => parseAppLocation());
   const appBasePath = initialLoc.basePath;
-  const isAppRouteMount = !isEmbedMode && isMountedUnderAppRoute(appBasePath || undefined);
+  const browserDeletion = Boolean(initialLoc.browserDeletion);
+  const isAppRouteMount = !isEmbedMode && (browserDeletion || isMountedUnderAppRoute(appBasePath || undefined));
   const [oauthErrorCode, setOauthErrorCode] = useState(() => initialLoc.authError || '');
   const onboardingAutoPromptedRef = useRef(false);
 
@@ -613,19 +615,19 @@ export default function App() {
     setAccountSheetOpen(true);
   }, []);
 
-  // Web deletion entry: ainvtry.com/app/account/delete opens the deletion card after sign-in
+  // The browser link stays reloadable while the deletion card is open.
   useEffect(() => {
     if (typeof window === 'undefined' || !authReady || !canOpenAccountDeletion(user)) return undefined;
     const timer = window.setTimeout(() => {
       if (!consumePendingAccountDeletion()) return;
       setAccountSheetFocus('delete');
       setAccountSheetOpen(true);
-      if (isAccountDeletionPath(stripAppBasePath(window.location.pathname, appBasePath))) {
+      if (!browserDeletion && isAccountDeletionPath(stripAppBasePath(window.location.pathname, appBasePath))) {
         window.history.replaceState(window.history.state, '', `${appBasePath}/stats${window.location.search}`);
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [authReady, user, appBasePath]);
+  }, [authReady, user, appBasePath, browserDeletion]);
 
   const [closetAiSheetOpen, setClosetAiSheetOpen] = useState(false);
   const [closetAiDockMode, setClosetAiDockMode] = useState('compact');
@@ -1023,7 +1025,7 @@ export default function App() {
             initialLoc.authResult
           );
           const shouldAutoOnboard =
-            !hasPendingInvite && !onboardingAutoPromptedRef.current && presentation === 'wizard';
+            !browserDeletion && !hasPendingInvite && !onboardingAutoPromptedRef.current && presentation === 'wizard';
           if (shouldAutoOnboard) {
             onboardingAutoPromptedRef.current = true;
             setOnboardingStep(resolveInitialOnboardingStep(data.user, data.user.garmentCount));
@@ -1109,6 +1111,7 @@ export default function App() {
     };
   }, [
     appBasePath,
+    browserDeletion,
     initialLoc.authError,
     initialLoc.authResult,
     initialLoc.inviteToken,
@@ -3207,6 +3210,7 @@ export default function App() {
         null
       );
       const shouldAutoOnboard =
+        !browserDeletion &&
         !activePendingInvite &&
         !demoAccount &&
         presentation === 'wizard' &&
@@ -3252,7 +3256,7 @@ export default function App() {
           setOnboardingOpen(true);
         }
         setRefreshKey((k) => k + 1);
-        if (!isEmbedMode && typeof window !== 'undefined' && !activePendingInvite) {
+        if (!browserDeletion && !isEmbedMode && typeof window !== 'undefined' && !activePendingInvite) {
           window.history.replaceState({}, '', sampleLink?.path ?? toAppPath('/', appBasePath));
         }
       };
@@ -3275,6 +3279,7 @@ export default function App() {
     },
     [
       appBasePath,
+      browserDeletion,
       clearPortalTimers,
       isEmbedMode,
       pendingInviteToken,

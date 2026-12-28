@@ -117,7 +117,7 @@ describe('API: Shared Closet Account Deletion Safety (H-03) & Profile Wardrobe M
     assert.equal(legacy.status, 400);
     const legacyBody = await legacy.json();
     assert.equal(legacyBody.code, 'MEMBER_CONFIRMATION_REQUIRED');
-    assert.match(legacyBody.error, /ainvtry\.com\/app\/account\/delete/);
+    assert.match(legacyBody.error, /https:\/\/ainvtry\.com\/account\/delete/);
     assert.equal((await current(member.token)).status, 200);
     assert.equal((await current(other.token)).status, 200);
 

@@ -1519,7 +1519,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     steps: [
       'confirmPermanentDelete: true 확인 후 DELETE /api/auth/account 호출',
       'DB 레코드·업로드 이미지(Zone B)·VTON 캐시(Zone C)·로컬 IndexedDB 원자적 삭제',
-      '웹 삭제 경로: ainvtry.com/account-deletion 안내 → /app/account/delete 로그인 후 계정 설정 삭제 카드 자동 오픈',
+      '웹 삭제 안내에서 /account/delete로 이동해 로그인하면 계정 설정의 삭제 카드가 열립니다. 기존 /app/account/delete도 지원합니다.',
     ],
     exit: {
       outcomeKo: '계정 영구 삭제 완료 및 로그아웃/초기 화면 전환',
@@ -1537,7 +1537,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'site/public/account-deletion/index.html',
     ],
     coverage: {
-      e2e: ['tests/e2e/mobile-flows.spec.ts'],
+      e2e: ['tests/e2e/mobile-flows.spec.ts', 'tests/e2e/browser-account-deletion.spec.ts'],
       api: [
         'tests/api/accountErasureStoreGaps.test.ts',
         'tests/api/cbtAuthAndFeedback.test.ts',

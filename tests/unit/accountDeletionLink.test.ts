@@ -1,8 +1,9 @@
-// UPM-ACCT-04 — web deletion deep link (ainvtry.com/app/account/delete)
+// UPM-ACCT-04 — browser and app deletion links
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { createWorkerHandler } from '../../worker/index.js';
 import { ACCOUNT_CHANGED } from '../../src/shared/memberConfirmation.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 
@@ -60,6 +61,20 @@ function createMemoryStorage(): Storage {
     setItem: (k: string, v: string) => void map.set(k, String(v)),
   };
 }
+
+it('serves the browser and app deletion entries without redirecting to the app', async () => {
+  const worker = createWorkerHandler();
+  const env = { ASSETS: { fetch: async (request: Request) => new Response(new URL(request.url).pathname) } };
+  for (const entry of ['/account/delete', '/account/delete/', '/app/account/delete']) {
+    const response = await worker.fetch(new Request('https://ainvtry.com' + entry), env);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('location'), null);
+    assert.equal(await response.text(), '/app/');
+    assert.match(response.headers.get('cache-control') || '', /no-store/);
+  }
+  const www = await worker.fetch(new Request('https://www.ainvtry.com/account/delete?auth_result=google_ok'), env);
+  assert.equal(www.headers.get('location'), 'https://ainvtry.com/account/delete?auth_result=google_ok');
+});
 
 describe('accountDeletionLink', () => {
   const g = globalThis as unknown as { window?: { sessionStorage: Storage } };

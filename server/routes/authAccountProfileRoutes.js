@@ -644,11 +644,11 @@ async function handleDeleteAccount(req, res, deps) {
   }
   const { expectedMemberId } = req.body;
   if (expectedMemberId === undefined) {
-    const errorEn = 'To delete your account, update the app or visit ainvtry.com/app/account/delete.';
+    const errorEn = 'To delete your account, update the app or visit https://ainvtry.com/account/delete.';
     return res.status(400).json({
       code: 'MEMBER_CONFIRMATION_REQUIRED',
       error: req.acceptsLanguages('en', 'ko') === 'ko'
-        ? '계정을 삭제하려면 앱을 업데이트하거나 ainvtry.com/app/account/delete에서 로그인해 주세요.'
+        ? '계정을 삭제하려면 앱을 업데이트하거나 https://ainvtry.com/account/delete에서 로그인해 주세요.'
         : errorEn,
       errorEn,
     });

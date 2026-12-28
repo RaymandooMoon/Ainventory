@@ -2183,7 +2183,7 @@ export default function AccountSettingsSheet({
 }) {
   const [legalDoc, setLegalDoc] = useState(null);
 
-  // Opened from ainvtry.com/app/account/delete: bring the deletion card into view
+  // Opened from a deletion link: bring the deletion card into view
   useEffect(() => {
     if (!open || focusSection !== 'delete' || typeof window === 'undefined') return undefined;
     const timer = window.setTimeout(() => {

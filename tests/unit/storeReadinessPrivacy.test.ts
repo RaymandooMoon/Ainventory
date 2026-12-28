@@ -58,7 +58,8 @@ describe('Store readiness: iOS privacy manifest, entitlements, iNVTRY branding',
 
   it('publishes a web account-deletion page that links into the in-app deletion card', () => {
     const page = read('site/public/account-deletion/index.html');
-    assert.match(page, /href="\/app\/account\/delete"/);
+    assert.equal(page.match(/class="cta" href="\/account\/delete"/g)?.length, 2);
+    assert.doesNotMatch(page, /href="\/app/);
     const sheet = read('src/components/AccountSettingsSheet.jsx');
     for (const name of ['회원 탈퇴', '회원 탈퇴하고 내 정보 지우기', '탈퇴 확인', 'Delete account', 'Delete account and my data', 'Confirm deletion']) {
       assert.ok(sheet.includes(`'${name}'`), `the app shows "${name}"`);
