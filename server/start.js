@@ -18,6 +18,7 @@ import { missingAppleRevocationSettings } from './appleTokenRevocation.js';
 import { sweepExpiredRetainedPaymentOrders } from './authenticity/paymentOrderRetention.js';
 import { sweepStaleConfirmingPaymentOrders } from './authenticity/authenticityService.js';
 import { sweepPickupRequestRetention } from './pickupService.js';
+import { sweepExpiredAiUsageRows } from './aiQuotaService.js';
 import { resolveHqRealtimeConfig } from './hq/hqRealtime.js';
 
 const app = express();
@@ -448,6 +449,7 @@ if (isDirectEntrypoint()) {
       await sweepExpiredMcpOAuthRows(db);
       await sweepExpiredRetainedPaymentOrders(db);
       await sweepPickupRequestRetention(db);
+      await sweepExpiredAiUsageRows(db);
     } catch (err) {
       console.warn('[Server] Expired session sweep warning:', err?.message || err);
     }

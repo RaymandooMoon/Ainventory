@@ -34,7 +34,9 @@ import {
   buildCalendarDrawerInitialState,
   buildCalendarGarmentMap,
   buildCalendarPickerGarments,
+  getHiddenItemCount,
   inferWeatherKey,
+  isHiddenOutfit,
   parseIsoDateLocal,
   resolveDefaultWeatherFields,
   resolveEntryItems,
@@ -195,8 +197,10 @@ function SlideOverDrawerSession({
   const [selectedOutfitId, setSelectedOutfitId] = useState(initialState.selectedOutfitId);
   const [selectedItemIds, setSelectedItemIds] = useState(initialState.selectedItemIds);
   const [unreadableItemIds, setUnreadableItemIds] = useState(initialState.unreadableItemIds);
+  const [hiddenItemCount, setHiddenItemCount] = useState(initialState.hiddenItemCount || 0);
+  const [hiddenOutfit, setHiddenOutfit] = useState(Boolean(initialState.hiddenOutfit));
   const [keepUnreadableItems, setKeepUnreadableItems] = useState(
-    initialState.unreadableItemIds.length > 0
+    initialState.unreadableItemIds.length > 0 || (initialState.hiddenItemCount || 0) > 0
   );
   const [selectionChanged, setSelectionChanged] = useState(false);
   const [outfitChanged, setOutfitChanged] = useState(false);
@@ -242,9 +246,12 @@ function SlideOverDrawerSession({
     setSelectedOutfitId(outId);
     const resolvedItems = resolveEntryItems(entry, outfits, resolvedGarmentMap);
     const nextUnreadable = resolveUnreadableEntryItemIds(entry, outfits, resolvedGarmentMap);
+    const nextHiddenCount = getHiddenItemCount(entry);
     setSelectedItemIds(resolvedItems.map((g) => Number(g.id)));
     setUnreadableItemIds(nextUnreadable);
-    setKeepUnreadableItems(nextUnreadable.length > 0);
+    setHiddenItemCount(nextHiddenCount);
+    setHiddenOutfit(isHiddenOutfit(entry));
+    setKeepUnreadableItems(nextUnreadable.length > 0 || nextHiddenCount > 0);
     setSelectionChanged(false);
     setOutfitChanged(false);
     setIsStudioLookPreselection(false);
@@ -273,6 +280,8 @@ function SlideOverDrawerSession({
     setSelectedOutfitId(selection.selectedOutfitId);
     setSelectedItemIds(selection.selectedItemIds);
     setUnreadableItemIds([]);
+    setHiddenItemCount(0);
+    setHiddenOutfit(false);
     setKeepUnreadableItems(false);
     setSelectionChanged(false);
     setOutfitChanged(false);
@@ -287,6 +296,7 @@ function SlideOverDrawerSession({
       keepInactive: Boolean(activeEntry),
     });
     setSelectedItemIds(ownedIds);
+    setHiddenOutfit(false);
     setSelectionChanged(true);
     setOutfitChanged(true);
     setIsStudioLookPreselection(false);
@@ -316,7 +326,7 @@ function SlideOverDrawerSession({
       prev.includes(numId) ? prev.filter((id) => id !== numId) : [...prev, numId]
     );
     setSelectionChanged(true);
-    setOutfitChanged(true);
+    setOutfitChanged(!hiddenOutfit);
     setIsStudioLookPreselection(false);
   };
 
@@ -365,6 +375,7 @@ function SlideOverDrawerSession({
         ? activeEntry.note || ''
         : trimmedNote;
 
+    const keptClientUnreadableCount = keepUnreadableItems ? unreadableItemIds.length : 0;
     await onSaveEntry?.({
       existingEntry: activeEntry,
       worn_date: draftDate,
@@ -372,8 +383,9 @@ function SlideOverDrawerSession({
       item_ids: selectedItemIds,
       selectionChanged,
       outfitChanged,
-      keepUnreadableItems: keepUnreadableItems && unreadableItemIds.length > 0,
-      unreadableItemCount: keepUnreadableItems ? unreadableItemIds.length : 0,
+      keepUnreadableItems: keptClientUnreadableCount > 0 || hiddenItemCount > 0,
+      unreadableItemCount: keptClientUnreadableCount + hiddenItemCount,
+      hiddenItemCount,
       status: effectiveStatus,
       weather_summary: weatherSummary,
       temp_c: parsedTemp,
@@ -473,11 +485,37 @@ function SlideOverDrawerSession({
             <span className="cal-ed-eyebrow tabular-nums">
               {tx(
                 lang,
-                `${curatedGarments.length + (keepUnreadableItems ? unreadableItemIds.length : 0)}개 아이템`,
-                `${curatedGarments.length + (keepUnreadableItems ? unreadableItemIds.length : 0)} PIECES`
+                `${curatedGarments.length + hiddenItemCount + (keepUnreadableItems ? unreadableItemIds.length : 0)}개 아이템`,
+                `${curatedGarments.length + hiddenItemCount + (keepUnreadableItems ? unreadableItemIds.length : 0)} PIECES`
               )}
             </span>
           </div>
+
+          {hiddenOutfit && (
+            <div className="cal-ed-future-hint" data-calendar-hidden-outfit="true">
+              <span>
+                {tx(
+                  lang,
+                  '보이지 않는 코디가 함께 연결되어 있어요',
+                  'A hidden outfit is linked to this entry'
+                )}
+              </span>
+            </div>
+          )}
+
+          {hiddenItemCount > 0 && (
+            <div className="cal-ed-future-hint" data-calendar-hidden-items="true">
+              <span>
+                {tx(
+                  lang,
+                  `보이지 않는 옷 ${hiddenItemCount}벌이 함께 있어요`,
+                  hiddenItemCount === 1
+                    ? '1 hidden item is saved with this entry'
+                    : `${hiddenItemCount} hidden items are saved with this entry`
+                )}
+              </span>
+            </div>
+          )}
 
           {unreadableItemIds.length > 0 && keepUnreadableItems && (
             <div

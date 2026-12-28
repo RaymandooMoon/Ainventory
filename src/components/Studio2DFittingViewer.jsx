@@ -5819,14 +5819,20 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                         <span>{isEn ? '360° Swipe' : '360° 회전'}</span>
                         <span>·</span>
                         <span>{isEn ? 'Saved' : '보관됨'}</span>
-                        {item.bodyEstimated === true && (
-                          <>
-                            <span>·</span>
-                            <span data-vton-history-estimated="true">
-                              {tx(resolvedLang, '추정', 'estimated')}
-                            </span>
-                          </>
-                        )}
+                        {!isDemoAccount &&
+                          resolveFittingBodyEstimated({
+                            pictureAvatarConfigHash: item.avatarConfigHash,
+                            presentAvatarConfigHash: resolvedAvatarHash,
+                            presentBodyEstimated: isAccountBodyEstimated,
+                            storedBodyEstimated: item.bodyEstimated,
+                          }) && (
+                            <>
+                              <span>·</span>
+                              <span data-vton-history-estimated="true">
+                                {tx(resolvedLang, '추정', 'estimated')}
+                              </span>
+                            </>
+                          )}
                       </span>
                     </div>
                     <button

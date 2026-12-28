@@ -404,7 +404,8 @@ describe('Background removal abort and serialization', () => {
     for (const reason of ['closed', 'photo-changed', 'new-run']) {
       assert.ok(src.includes(`cutoutAbortRef.current?.abort('${reason}')`), reason);
     }
-    assert.equal(src.split('signal: cutoutController.signal').length - 1, 2);
+    // Two cutouts, the analysis request and its repeats.
+    assert.equal(src.split('signal: cutoutController.signal').length - 1, 4);
   });
 
   it('wires StoreQuickCheckModal to abort on timeout, close, unmount, reset, and newer photo', () => {

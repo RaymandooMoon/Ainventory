@@ -97,7 +97,26 @@ it('lists web traffic as the Cloudflare service in both new policies', () => {
   }
 });
 
-it('names the operator, and leaves only the address, the court and the EU age rule open', () => {
+it('sets 14 for sign-up and 16 for admin keys in both next policies, terms and notices', () => {
+  for (const lang of ['ko', 'en'] as const) {
+    const ko = lang === 'ko';
+    const blocks = (name: string) => parseLegalMarkdown(readFileSync(`docs/legal/hq/2027-01-04/${name}.${lang}.md`, 'utf8'), lang);
+    const policy = blocks('PRIVACY_POLICY');
+    const tables = policy.filter(b => b.kind === 'table');
+    const rule = ko ? /OpenAI.*Anthropic.*관리자 키.*만 16세/ : /at least 16.*OpenAI or Anthropic admin key/;
+    const paragraph = policy.find(b => b.kind === 'p' && rule.test(b.text));
+    assert.ok(paragraph?.kind === 'p');
+    assert.match(paragraph.text, ko ? /만 14세.*가입/ : /at least 14 to sign up/);
+    assert.doesNotMatch(JSON.stringify(policy), /아직 확인하고|still checking/);
+    for (const table of tables.slice(0, 2)) {
+      assert.ok(table.rows.some(row => (ko ? /16세.*시각/ : /time.*16/i).test(row[0])));
+    }
+    assert.ok(blocks('TERMS_OF_SERVICE').some(b => b.kind === 'list' && b.items.some(item => rule.test(item))));
+    assert.ok(POLICY_NOTICE_COPY[lang].changes.some(line => line.includes('16')));
+  }
+});
+
+it('names the operator and leaves only the address and the court open', () => {
   const read = (name: string) => readFileSync(new URL(`../../docs/legal/hq/2027-01-04/${name}`, import.meta.url), 'utf8');
   const open = ['PRIVACY_POLICY.ko.md', 'PRIVACY_POLICY.en.md', 'TERMS_OF_SERVICE.ko.md', 'TERMS_OF_SERVICE.en.md'].map((name) => {
     const text = read(name);
