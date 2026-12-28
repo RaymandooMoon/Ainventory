@@ -1,3 +1,4 @@
+import { ACCOUNT_CHANGED } from '../shared/memberConfirmation.js';
 import { useEffect, useState } from 'react';
 import {
   Archive,
@@ -771,12 +772,20 @@ function AccountSettingsContent({
 
   const handleImmediatePermanentDelete = async () => {
     const deleteAuthContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
+    const requestReload = () => {
+      setConfirmDeleteStep(false);
+      emitStatusCapsule(localizeApiMessage(ACCOUNT_CHANGED.error, lang));
+    };
+    if (String(user?.id) !== deleteAuthContext.memberId || !isOfflineAuthContextSameMember(deleteAuthContext)) {
+      requestReload();
+      return;
+    }
     setDeleting(true);
     try {
       if (!user?.isSampleDemo) {
         const res = await apiFetch('/auth/account', {
           method: 'DELETE',
-          body: JSON.stringify({ confirmPermanentDelete: true }),
+          body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: Number(user.id) }),
         });
         if (res?.ok !== true || res?.purged !== true) {
           if (!isOfflineAuthContextSameMember(deleteAuthContext)) return;
@@ -804,7 +813,10 @@ function AccountSettingsContent({
       emitStatusCapsule(tx(lang, '계정이 삭제되었습니다', 'Account deleted'));
       onAccountDeleted?.();
     } catch (err) {
-      if (!isOfflineAuthContextSameMember(deleteAuthContext)) return;
+      if (err?.data?.code === ACCOUNT_CHANGED.code || !isOfflineAuthContextSameMember(deleteAuthContext)) {
+        requestReload();
+        return;
+      }
       emitStatusCapsule(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '계정 삭제 오류', 'Failed to delete account')
@@ -2171,7 +2183,7 @@ export default function AccountSettingsSheet({
 }) {
   const [legalDoc, setLegalDoc] = useState(null);
 
-  // Opened from ainvtry.com/app/account/delete: bring the deletion card into view
+  // Opened from a deletion link: bring the deletion card into view
   useEffect(() => {
     if (!open || focusSection !== 'delete' || typeof window === 'undefined') return undefined;
     const timer = window.setTimeout(() => {
@@ -2192,6 +2204,7 @@ export default function AccountSettingsSheet({
       >
         {open && (
           <AccountSettingsContent
+            key={user?.id}
             onClose={onClose}
             user={user}
             skinProfile={skinProfile}

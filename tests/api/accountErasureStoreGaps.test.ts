@@ -86,11 +86,11 @@ describe('API: account deletion covers store-review erasure gaps (UPM-ACCT-04)',
     return Number(row.id);
   }
 
-  async function deleteAccount(token: string) {
+  async function deleteAccount({ token, id }: MemberCtx) {
     return fetch(`${baseUrl}/api/auth/account`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: id }),
     });
   }
 
@@ -170,7 +170,7 @@ describe('API: account deletion covers store-review erasure gaps (UPM-ACCT-04)',
     await telemetryMod.recordVtonTelemetryEvent(db, { feature: 'vton_preview', userId: member.id, durationMs: 10 });
     await telemetryMod.recordVtonTelemetryEvent(db, { feature: 'vton_preview', userId: inviter.id, durationMs: 10 });
 
-    const delRes = await deleteAccount(member.token);
+    const delRes = await deleteAccount(member);
     assert.equal(delRes.status, 200);
 
     const director = await db
@@ -273,7 +273,7 @@ describe('API: account deletion covers store-review erasure gaps (UPM-ACCT-04)',
     assert.ok(collected.includes(memberJobBase.cacheKey), 'collects own u-<id>/base key from baseHash');
     assert.equal(collected.includes(foreignKey), false, 'never collects another member scoped key');
 
-    const delRes = await deleteAccount(member.token);
+    const delRes = await deleteAccount(member);
     assert.equal(delRes.status, 200);
 
     try {

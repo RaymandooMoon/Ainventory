@@ -52,11 +52,11 @@ describe('API: store-review decisions (sessions, shared demo, payment retention)
   }
 
   const me = (token: string) => fetch(`${baseUrl}/api/auth/me`, { headers: { Authorization: `Bearer ${token}` } });
-  const deleteAccount = (token: string) =>
+  const deleteAccount = (token: string, id: number) =>
     fetch(`${baseUrl}/api/auth/account`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: id }),
     });
 
   before(async () => {
@@ -118,7 +118,7 @@ describe('API: store-review decisions (sessions, shared demo, payment retention)
       )
       .run(member.id);
 
-    const delRes = await deleteAccount(member.token);
+    const delRes = await deleteAccount(member.token, member.id);
     assert.equal(delRes.status, 200, await delRes.text());
 
     const paid = (await db.prepare('SELECT * FROM authenticity_payment_orders WHERE order_id = ?').get('ord_paid')) as Record<string, unknown>;
@@ -154,7 +154,7 @@ describe('API: store-review decisions (sessions, shared demo, payment retention)
     const second = await login();
     const demoId = first.user.id;
 
-    const res = await deleteAccount(first.token);
+    const res = await deleteAccount(first.token, first.user.id);
     assert.equal(res.status, 200);
     const body = (await res.json()) as { purged?: boolean; demoReset?: boolean };
     assert.equal(body.purged, true);

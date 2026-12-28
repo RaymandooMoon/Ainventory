@@ -1,3 +1,5 @@
+import { ACCOUNT_CHANGED } from '../shared/memberConfirmation.js';
+
 export type LangCode = 'ko' | 'en';
 
 const LANG_STORAGE_KEY = 'ainventory_lang';
@@ -1150,6 +1152,7 @@ export function localizeSeason(
 }
 
 const API_ERROR_KO_TO_EN: Readonly<Record<string, string>> = {
+  [ACCOUNT_CHANGED.error]: ACCOUNT_CHANGED.errorEn,
   '아이디(이메일) 또는 비밀번호가 올바르지 않습니다.': 'Invalid username/email or password.',
   '유효한 이메일 주소를 입력해 주세요.': 'Please enter a valid email address.',
   '아이디 또는 이메일을 입력해 주세요.': 'Please enter your username or email.',

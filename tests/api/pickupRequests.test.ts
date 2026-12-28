@@ -810,7 +810,7 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
       .prepare("INSERT INTO pickup_requests (id, user_id, service, status) VALUES (?, ?, 'laundry', 'submitted')")
       .run(`survivor-${memberB.id}`, memberB.id);
     const delRes = await api('DELETE', '/auth/account', memberDelete.token, {
-      confirmPermanentDelete: true,
+      confirmPermanentDelete: true, expectedMemberId: memberDelete.id,
     });
     assert.equal(delRes.status, 200);
 

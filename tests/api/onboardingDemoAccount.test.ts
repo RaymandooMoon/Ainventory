@@ -231,7 +231,7 @@ describe('onboarding demo: one temporary account per visitor (POST /api/auth/onb
     const res = await fetch(`${baseUrl}/api/auth/account`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${a.token}` },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: a.user.id }),
     });
     assert.equal(res.status, 200);
     const body = (await res.json()) as { purged?: boolean; demoReset?: boolean };
