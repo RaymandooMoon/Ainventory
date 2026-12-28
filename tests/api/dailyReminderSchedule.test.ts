@@ -26,6 +26,7 @@ const [
   { DEFAULT_BATCH_DEADLINE_MS, dispatchDailyReminders },
   { registerDailyReminderRoutes },
   reminderScriptMod,
+  { ensureOpsSchedulerTables },
 ] = await Promise.all([
   import('express'),
   import('../../server/db.js'),
@@ -35,6 +36,7 @@ const [
   import('../../server/dailyReminderBatch.js'),
   import('../../server/dailyReminderRoutes.js'),
   import('../../scripts/send-daily-reminders.mjs'),
+  import('../../server/opsBriefingRouter.js'),
 ]);
 
 interface SentPush {
@@ -162,6 +164,7 @@ describe('Daily weather push scheduler route, shared batch loop, and workflow wi
     await dbMod.initDb();
     db = dbMod.default;
     await ensurePushTables(db);
+    await ensureOpsSchedulerTables(db);
 
     const spyingDb = {
       exec: (sql: string) => db.exec(sql),
