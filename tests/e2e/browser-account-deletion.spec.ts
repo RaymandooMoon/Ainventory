@@ -26,7 +26,11 @@ test('[UPM-ACCT-04] public deletion link stays in the browser through sign-in an
   await page.locator('a.cta').nth(info.project.name === 'ios-notch' ? 1 : 0).click();
   const entry = new URL('/account/delete', baseURL).href;
   await expect(page).toHaveURL(entry);
+  const line = page.locator('.atelier-web-deletion-line');
+  await expect(line.last()).toBeVisible();
+  await expect(line.last()).toHaveText(/로그인하면 계정 삭제 화면이 열립니다\.|Sign in to open account deletion\./);
   await page.locator('#intro-get-started-btn').click();
+  await expect(line.first()).toBeVisible();
   await page.locator('#login-username').fill(email);
   await page.locator('#login-password').fill(password);
   await expect(page).toHaveURL(entry);
