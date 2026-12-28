@@ -441,5 +441,8 @@ export async function syncLookAlbumOnCalendarSave(
     bodyEstimated: existing.bodyEstimated,
     worn: true,
   });
-  return saved.ok ? { ok: true } : { ok: false, reason: saved.reason };
+  if (saved.ok === false) {
+    return { ok: false, reason: saved.reason };
+  }
+  return { ok: true };
 }

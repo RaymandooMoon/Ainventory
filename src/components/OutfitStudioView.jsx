@@ -2099,7 +2099,7 @@ export default function OutfitStudioView({
         outfitComboId: albumComboId,
         isPlanned,
       }).then((res) => {
-        if (!res.ok && res.reason === 'full' && claimStorageFullNotice(user.id)) {
+        if (res.ok === false && res.reason === 'full' && claimStorageFullNotice(user.id)) {
           showToast?.(
             getLookAlbumKeepCopy({
               lang,

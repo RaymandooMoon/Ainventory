@@ -37,6 +37,7 @@ import {
 } from '../../services/lookAlbum/lookAlbumView.ts';
 import { localizeGarmentName } from '../../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic } from '../../utils/nativeBridge.ts';
+import AiPictureNotice from '../common/AiPictureNotice.tsx';
 import { useLookObjectUrl } from './useLookObjectUrl.ts';
 import './LookAlbumView.css';
 
@@ -383,6 +384,10 @@ export default function LookAlbumView({
             </div>
           </section>
 
+          {remembered || monthGroups.length > 0 ? (
+            <AiPictureNotice lang={lang} className="look-album-grid-notice" />
+          ) : null}
+
           {remembered && (
             <section
               className="look-album-section"
@@ -521,6 +526,8 @@ export default function LookAlbumView({
                 alt={formatLookPhotoAlt(focusedEntry.dayKey, lang)}
               />
             </div>
+
+            <AiPictureNotice lang={lang} className="look-album-viewer-notice" />
 
             <div className="look-album-viewer-body">
               {focusedWeather ? (

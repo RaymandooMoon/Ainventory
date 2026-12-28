@@ -331,7 +331,7 @@ function makePutInput(overrides: Partial<PutLookInput> = {}): PutLookInput {
       { id: 2, name: '스카이블루 터틀넥 니트', category: 'top', brand: 'Studio' },
     ],
     weather: { conditionKey: 'clear', tempC: 2, city: 'Seoul' },
-    styleMode: 'realistic',
+    styleMode: 'photorealistic',
     avatarConfigHash: 'hash-1',
     outfitComboId: 'combo-a',
     outfitLabel: '블레이저 · 니트',
@@ -430,7 +430,7 @@ describe('lookAlbumView pure helpers', () => {
       bytes: 32,
       garments: [],
       weather: null,
-      styleMode: 'realistic',
+      styleMode: 'photorealistic',
       avatarConfigHash: 'h',
       outfitComboId: key,
       outfitLabel: '',
@@ -543,5 +543,40 @@ describe('lookAlbumView UI contract checks', () => {
     for (const src of [albumSrc, calendarSrc]) {
       assert.doesNotMatch(src, /휴대폰을 바꿔도 남기려면 Pro|storage-pro-row/);
     }
+  });
+
+  it('renders AiPictureNotice outside the picture in both the album grid and the detail viewer', () => {
+    const noticeTsx = read('src/components/common/AiPictureNotice.tsx');
+    assert.match(
+      noticeTsx,
+      /export const AI_PICTURE_NOTICE_KO = 'AI가 만든 그림입니다\. 실제 모습과 다를 수 있습니다\.';/
+    );
+    assert.match(
+      noticeTsx,
+      /export const AI_PICTURE_NOTICE_EN = 'This picture was made by AI\. The real look may differ\.';/
+    );
+    assert.match(noticeTsx, /data-ai-picture-notice="true"/);
+    assert.match(noticeTsx, /tx\(lang, AI_PICTURE_NOTICE_KO, AI_PICTURE_NOTICE_EN\)/);
+
+    const albumSrc = read('src/components/lookAlbum/LookAlbumView.jsx');
+    const occurrences = albumSrc.match(/<AiPictureNotice\b/g) || [];
+    assert.equal(occurrences.length, 2, 'Expected AiPictureNotice once in grid and once in viewer');
+
+    const firstNoticeIdx = albumSrc.indexOf('<AiPictureNotice');
+    const rememberedIdx = albumSrc.indexOf('{remembered && (');
+    const monthGroupsIdx = albumSrc.indexOf('{monthGroups.map(');
+    assert.ok(firstNoticeIdx > -1 && firstNoticeIdx < rememberedIdx && rememberedIdx < monthGroupsIdx);
+
+    const viewerPhotoStart = albumSrc.indexOf('<div className="look-album-viewer-photo">');
+    const viewerPhotoClose = albumSrc.indexOf('</div>', viewerPhotoStart);
+    const secondNoticeIdx = albumSrc.indexOf('<AiPictureNotice', firstNoticeIdx + 1);
+    const viewerBodyIdx = albumSrc.indexOf('<div className="look-album-viewer-body">');
+    assert.ok(
+      viewerPhotoStart > -1 &&
+        viewerPhotoClose > viewerPhotoStart &&
+        secondNoticeIdx > viewerPhotoClose &&
+        secondNoticeIdx < viewerBodyIdx,
+      'Viewer AiPictureNotice must sit after .look-album-viewer-photo and before .look-album-viewer-body'
+    );
   });
 });

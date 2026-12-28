@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { describe, it } from 'node:test';
+import { normalizeDeviceMemberId } from '../../src/services/deviceOwner.ts';
 import {
   PUSH_LOGOUT_TIMEOUT_MS,
   PUSH_SIGNED_OUT_CACHE_KEY,
@@ -94,6 +95,8 @@ function runAppHandleLogout(options: {
     useCallback: (fn: unknown) => fn,
     authClaimSeqRef: { current: 0 },
     pendingPurgeResetRef: { current: false },
+    normalizeDeviceMemberId,
+    finishManualSignOutLooks: async () => ({ deleted: 0, kept: false }),
     setCurrentDeviceMemberId: noop,
     GUEST_DEVICE_OWNER_ID: 'guest',
     clearPortalTimers: noop,

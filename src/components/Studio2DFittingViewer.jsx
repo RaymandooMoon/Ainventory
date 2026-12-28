@@ -384,7 +384,7 @@ function isKeyActionableReason(reason) {
  *      with Back (`180°`) at both ends, synced two-way with horizontal stage swipes.
  * ② Unfolded Flat-Lay Lookbook (`'flatlay'`): Tapping the character unfolds all equipped items at once.
  */
-const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
+const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Record<string, any>} */ {
   slots,
   renderResult,
   theme = 'light',
@@ -456,7 +456,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   isDemoShowcaseOutfitEquipped = true,
   isSharedCloset = false,
   openableClosetKeys = null,
-  onLookAlbumNotice,
+  onLookAlbumNotice = /** @type {((message: string) => void) | undefined} */ (undefined),
 }) {
   void _legacyQuickSelectPreset;
   void _legacyOpenBodyModal;
@@ -4489,7 +4489,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       prev?.fittingKey === target.fittingKey ? null : prev
     );
     void saveLookFromFinishedFitting(target).then((res) => {
-      if (!res.ok && res.reason === 'full') {
+      if (res.ok === false && res.reason === 'full') {
         notifyLookAlbumFullOnce(target.ownerId);
       }
     });
@@ -4521,7 +4521,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     );
     void saveLookFromFinishedFitting(target)
       .then((res) => {
-        if (!res.ok && res.reason === 'full') {
+        if (res.ok === false && res.reason === 'full') {
           notifyLookAlbumFullOnce(target.ownerId);
         }
       })

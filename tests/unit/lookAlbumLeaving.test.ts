@@ -315,7 +315,7 @@ function makeLookInput(overrides: Partial<PutLookInput> = {}): PutLookInput {
     picture: new Blob([new Uint8Array(64).fill(3)], { type: 'image/webp' }),
     garments: [{ id: 1, name: '블레이저', category: 'outer', brand: '' }],
     weather: { conditionKey: 'clear', tempC: 2, city: 'Seoul' },
-    styleMode: 'realistic',
+    styleMode: 'photorealistic',
     avatarConfigHash: 'h1',
     outfitComboId: 'combo-1',
     outfitLabel: '블레이저',

@@ -9,7 +9,7 @@ import './Studio2DFittingViewer.css';
  * `cameraPreset`, `presetNonce`, `onUserOrbit`, `gender`) to `'2d-vton'`.
  */
 const Studio25DCanvas = memo(
-  /** @param {{ isDemoShowcaseOutfitEquipped?: boolean, [key: string]: unknown }} props */
+  /** @param {{ isDemoShowcaseOutfitEquipped?: boolean, onLookAlbumNotice?: (message: string) => void, [key: string]: unknown }} props */
   function Studio25DCanvas({
   slots,
   renderResult,
@@ -81,7 +81,7 @@ const Studio25DCanvas = memo(
   isDemoShowcaseOutfitEquipped = true,
   isSharedCloset = false,
   openableClosetKeys = null,
-  onLookAlbumNotice,
+  onLookAlbumNotice = undefined,
 }) {
   const normalizedMode = normalizeViewerMode(legacyMode ?? mode ?? viewMode ?? renderMode);
 
