@@ -7,7 +7,13 @@ import {
   setCurrentDeviceMemberId,
 } from '../../src/services/deviceOwner.ts';
 import {
+  clearMemberLooksOnAccountDeletion,
+  finishManualSignOutLooks,
+} from '../../src/services/deviceMemberData.ts';
+import {
   LOOK_ALBUM_DB_NAME,
+  LOOK_ALBUM_DB_VERSION,
+  LOOK_ALBUM_META_STORE,
   LOOK_ALBUM_OWNER_DAY_INDEX,
   LOOK_ALBUM_STORE,
   type LookAlbumEntry,
@@ -30,6 +36,7 @@ import {
   listMonths,
   pickRememberedLook,
   putLook,
+  readLookAlbumGeneration,
   readLookAlbumSettings,
   requestPersistentStorage,
   resolveLookAlbumJpegBackground,
@@ -1040,7 +1047,8 @@ describe('lookAlbumStore IndexedDB operations', () => {
       setCurrentDeviceMemberId('101');
       assert.equal(await deleteLook('101', '101:2026-12-01:a1'), true);
       assert.equal(await getLook('101', '101:2026-12-01:a1'), null);
-      assert.equal(await deleteAllLooks('101'), 1);
+      assert.deepEqual(await deleteAllLooks('101'), { ok: true, deleted: 1 });
+      assert.deepEqual(await deleteAllLooks('101'), { ok: true, deleted: 0 });
       assert.deepEqual(await countAndBytes('101'), { count: 0, bytes: 0 });
 
       setCurrentDeviceMemberId('202');
@@ -1048,6 +1056,161 @@ describe('lookAlbumStore IndexedDB operations', () => {
 
       assert.equal(await deleteAllLooksOnDevice(), true);
       assert.deepEqual(await listLooks('202'), []);
+    })
+  );
+
+  it(
+    'bumps per-owner and global generations in the clean-up transaction and rejects late writes with reason cleared',
+    withBrowserGlobals(async () => {
+      assert.equal(LOOK_ALBUM_DB_VERSION, 2);
+      assert.equal(LOOK_ALBUM_META_STORE, 'meta');
+
+      setCurrentDeviceMemberId('101');
+      const gen101Before = await readLookAlbumGeneration('101');
+      assert.deepEqual(gen101Before, { owner: 0, global: 0 });
+      await putLook(makeLookInput({ ownerId: '101', dayKey: '2026-12-01', outfitComboId: 'a1' }));
+
+      setCurrentDeviceMemberId('202');
+      const gen202Before = await readLookAlbumGeneration('202');
+      assert.deepEqual(gen202Before, { owner: 0, global: 0 });
+
+      // Clean-up for member 101 bumps only 101's owner generation.
+      setCurrentDeviceMemberId('101');
+      assert.deepEqual(await deleteAllLooks('101'), { ok: true, deleted: 1 });
+      const gen101After = await readLookAlbumGeneration('101');
+      assert.deepEqual(gen101After, { owner: 1, global: 0 });
+
+      // Even after signing out and signing back in as member 101, a late write with the old generation is rejected.
+      setCurrentDeviceMemberId('202');
+      setCurrentDeviceMemberId('101');
+      assert.deepEqual(
+        await putLook(
+          makeLookInput({
+            ownerId: '101',
+            dayKey: '2026-12-01',
+            outfitComboId: 'late_a1',
+            expectedGeneration: gen101Before!,
+          })
+        ),
+        { ok: false, reason: 'cleared' }
+      );
+      assert.equal(await getLook('101', '101:2026-12-01:late_a1'), null);
+
+      // Member 202's concurrent save is unaffected by member 101's clean-up.
+      setCurrentDeviceMemberId('202');
+      assert.equal(
+        (
+          await putLook(
+            makeLookInput({
+              ownerId: '202',
+              dayKey: '2026-12-01',
+              outfitComboId: 'b1',
+              expectedGeneration: gen202Before!,
+            })
+          )
+        ).ok,
+        true
+      );
+
+      // Device-wide clear bumps global generation so late writes for any owner are rejected.
+      const gen202After = await readLookAlbumGeneration('202');
+      assert.equal(await deleteAllLooksOnDevice(), true);
+      assert.deepEqual(await readLookAlbumGeneration('202'), { owner: 0, global: 1 });
+      assert.deepEqual(
+        await putLook(
+          makeLookInput({
+            ownerId: '202',
+            dayKey: '2026-12-01',
+            outfitComboId: 'late_b1',
+            expectedGeneration: gen202After!,
+          })
+        ),
+        { ok: false, reason: 'cleared' }
+      );
+      assert.equal(await getLook('202', '202:2026-12-01:late_b1'), null);
+
+      // Fresh writes using the new generation succeed.
+      const freshGen202 = await readLookAlbumGeneration('202');
+      assert.equal(
+        (
+          await putLook(
+            makeLookInput({
+              ownerId: '202',
+              dayKey: '2026-12-02',
+              outfitComboId: 'fresh_b2',
+              expectedGeneration: freshGen202!,
+            })
+          )
+        ).ok,
+        true
+      );
+    })
+  );
+
+  it(
+    'reports { ok: false, deleted: 0 } on delete transaction failure across store and deviceMemberData wrappers',
+    withBrowserGlobals(async () => {
+      setCurrentDeviceMemberId('101');
+      await putLook(makeLookInput({ ownerId: '101', dayKey: '2026-12-01', outfitComboId: 'a1' }));
+      assert.deepEqual(await finishManualSignOutLooks('101', { keepLookAlbum: true }), {
+        ok: true,
+        deleted: 0,
+        kept: true,
+      });
+      assert.deepEqual(await finishManualSignOutLooks('101', { keepLookAlbum: false }), {
+        ok: true,
+        deleted: 1,
+        kept: false,
+      });
+      assert.deepEqual(await finishManualSignOutLooks('101', { keepLookAlbum: false }), {
+        ok: true,
+        deleted: 0,
+        kept: false,
+      });
+      assert.deepEqual(await clearMemberLooksOnAccountDeletion('101'), {
+        ok: true,
+        deleted: 0,
+      });
+
+      const prevIdb = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+      Object.defineProperty(globalThis, 'indexedDB', {
+        configurable: true,
+        writable: true,
+        value: {
+          open() {
+            const req: Record<string, unknown> = {
+              result: {
+                onclose: null,
+                objectStoreNames: { contains: () => true },
+                transaction() {
+                  throw new Error('tx failed');
+                },
+              },
+              onupgradeneeded: null,
+              onsuccess: null,
+              onerror: null,
+              onblocked: null,
+            };
+            queueMicrotask(() => (req.onsuccess as (() => void) | null)?.());
+            return req;
+          },
+        },
+      });
+      try {
+        assert.deepEqual(await deleteAllLooks('101'), { ok: false, deleted: 0 });
+        assert.deepEqual(await clearMemberLooksOnAccountDeletion('101'), {
+          ok: false,
+          deleted: 0,
+        });
+        assert.deepEqual(await finishManualSignOutLooks('101', { keepLookAlbum: false }), {
+          ok: false,
+          deleted: 0,
+          kept: false,
+        });
+      } finally {
+        if (prevIdb) Object.defineProperty(globalThis, 'indexedDB', prevIdb);
+        else delete (globalThis as Record<string, unknown>).indexedDB;
+      }
     })
   );
 
@@ -1266,7 +1429,8 @@ describe('lookAlbumStore IndexedDB operations', () => {
       assert.equal(await getLook('101', '101:2026-12-27:outfit_abc'), null);
       assert.equal(await deleteLook('101', '101:2026-12-27:outfit_abc'), false);
       assert.deepEqual(await countAndBytes('101'), { count: 0, bytes: 0 });
-      assert.equal(await deleteAllLooks('101'), 0);
+      assert.deepEqual(await deleteAllLooks('101'), { ok: false, deleted: 0 });
+      assert.equal(await readLookAlbumGeneration('101'), null);
       assert.equal(await deleteAllLooksOnDevice(), false);
       assert.equal(await findRemembered('101', '2026-12-27'), null);
     } finally {

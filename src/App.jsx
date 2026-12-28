@@ -3434,11 +3434,20 @@ export default function App() {
       options && typeof options === 'object' && typeof options.keepLookAlbum === 'boolean'
         ? options.keepLookAlbum
         : undefined;
+    let lookSignOutDeleteFailed = false;
     if (logoutOwnerId) {
       try {
-        await finishManualSignOutLooks(logoutOwnerId, { keepLookAlbum: explicitKeep });
+        const lookRes = await finishManualSignOutLooks(logoutOwnerId, {
+          keepLookAlbum: explicitKeep,
+        });
+        if (lookRes && lookRes.kept === false && lookRes.ok === false) {
+          lookSignOutDeleteFailed = true;
+        }
       } catch {
         // Keep logout unblocked if on-device photo storage fails.
+        if (explicitKeep !== true) {
+          lookSignOutDeleteFailed = true;
+        }
       }
       if (authClaimSeqRef.current !== logoutSeq) return;
     }
@@ -3512,6 +3521,15 @@ export default function App() {
     setShowAuthScreen(true);
     if (!isEmbedMode && typeof window !== 'undefined') {
       window.history.replaceState({}, '', buildAppLoginPath(appBasePath));
+    }
+    if (lookSignOutDeleteFailed && authClaimSeqRef.current === logoutSeq) {
+      showToast(
+        tx(
+          langRef.current,
+          '로그아웃했어요. 이 기기의 피팅 사진은 지우지 못했어요. 브라우저 설정에서 이 사이트의 데이터를 지워 주세요.',
+          "You're signed out. The fitting photos on this device couldn't be deleted. Please clear this site's data in your browser settings."
+        )
+      );
     }
   }, [appBasePath, clearPortalTimers, isEmbedMode, showToast, user]);
 

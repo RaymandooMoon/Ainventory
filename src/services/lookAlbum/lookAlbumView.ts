@@ -211,8 +211,8 @@ export function getLookAlbumCopy(lang: string = 'ko'): LookAlbumViewCopy {
     emptyAlbumTitle: tx(lang, '아직 남긴 사진이 없어요', 'No saved photos yet'),
     emptyAlbumText: tx(
       lang,
-      '피팅 사진을 남기면 1년 뒤 오늘 다시 보여 드려요.',
-      "Keep a fitting photo and we'll show it again a year from today."
+      '피팅 사진을 남기면 남아 있는 동안 지난날의 코디를 다시 보여 드려요.',
+      "Keep a fitting photo and we'll show past looks again while they remain on this device."
     ),
     closeViewerAria: tx(lang, '사진 닫기', 'Close photo'),
     hasPhotoAria: tx(lang, '사진 있음', 'Has photo'),
@@ -233,8 +233,8 @@ export function formatQuietRowText(count: number, lang: string = 'ko'): string {
   if (safeCount <= 0) {
     return tx(
       lang,
-      '피팅 사진을 남기면 1년 뒤 오늘 다시 보여 드려요.',
-      "Keep a fitting photo and we'll show it again a year from today."
+      '피팅 사진을 남기면 남아 있는 동안 지난날의 코디를 다시 보여 드려요.',
+      "Keep a fitting photo and we'll show past looks again while they remain on this device."
     );
   }
   return tx(

@@ -67,6 +67,7 @@ import {
   shouldShowIosSafariSevenDayNotice,
 } from '../services/lookAlbum/lookAlbumKeep.ts';
 import {
+  buildLookAlbumSettingsKey,
   readLookAlbumSettings,
   writeLookAlbumSettings,
 } from '../services/lookAlbum/lookAlbumStore.ts';
@@ -1032,6 +1033,23 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
       setLookAlbumKeepMode(readLookAlbumSettings(currentAlbumOwnerId).keep);
       setFinishedFittingForAlbum(null);
     }
+  }, [currentAlbumOwnerId]);
+
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      !currentAlbumOwnerId ||
+      currentAlbumOwnerId === GUEST_DEVICE_OWNER_ID
+    ) {
+      return undefined;
+    }
+    const settingsKey = buildLookAlbumSettingsKey(currentAlbumOwnerId);
+    const onStorage = (ev) => {
+      if (ev && ev.key !== null && ev.key !== settingsKey) return;
+      setLookAlbumKeepMode(readLookAlbumSettings(currentAlbumOwnerId).keep);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
   }, [currentAlbumOwnerId]);
 
   useEffect(() => {
@@ -4483,8 +4501,14 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
 
   useEffect(() => {
     if (!canAutoSaveAlbumLook || !activeFinishedForAlbum) return;
-    handledAlbumFittingKeysRef.current.add(activeFinishedForAlbum.fittingKey);
     const target = activeFinishedForAlbum;
+    if (!matchesExpectedDeviceOwner(target.ownerId)) return;
+    const latestKeep = readLookAlbumSettings(target.ownerId).keep;
+    if (latestKeep !== 'on') {
+      setLookAlbumKeepMode(latestKeep);
+      return;
+    }
+    handledAlbumFittingKeysRef.current.add(target.fittingKey);
     setFinishedFittingForAlbum((prev) =>
       prev?.fittingKey === target.fittingKey ? null : prev
     );

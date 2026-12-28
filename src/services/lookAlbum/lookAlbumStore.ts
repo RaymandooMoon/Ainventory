@@ -12,9 +12,11 @@ import {
 import type { VtonStyleMode } from '../vton2d/types.ts';
 
 export const LOOK_ALBUM_DB_NAME = 'ainventory_look_album_v1';
-export const LOOK_ALBUM_DB_VERSION = 1;
+export const LOOK_ALBUM_DB_VERSION = 2;
 export const LOOK_ALBUM_STORE = 'looks';
+export const LOOK_ALBUM_META_STORE = 'meta';
 export const LOOK_ALBUM_OWNER_DAY_INDEX = 'ownerId_dayKey';
+const LOOK_ALBUM_GLOBAL_META_KEY = '__all__';
 export const LOOK_ALBUM_MAX_EDGE = 1024;
 export const LOOK_ALBUM_WEBP_QUALITY = 0.85;
 export const LOOK_ALBUM_JPEG_QUALITY = 0.85;
@@ -66,6 +68,16 @@ export interface LookAlbumEntry {
   worn: boolean;
 }
 
+export interface LookAlbumGeneration {
+  owner: number;
+  global: number;
+}
+
+export interface DeleteLooksResult {
+  ok: boolean;
+  deleted: number;
+}
+
 export interface PutLookInput {
   ownerId: string | number;
   dayKey: string;
@@ -79,9 +91,10 @@ export interface PutLookInput {
   outfitLabel: string;
   bodyEstimated: boolean;
   worn: boolean;
+  expectedGeneration?: LookAlbumGeneration;
 }
 
-export type PutLookFailureReason = 'full' | 'unavailable';
+export type PutLookFailureReason = 'full' | 'unavailable' | 'cleared';
 
 export type PutLookResult =
   | { ok: true; entry: LookAlbumEntry }
@@ -570,6 +583,25 @@ function ownsLookRecord(
   );
 }
 
+function parseGenerationValue(record: unknown): number {
+  if (!record || typeof record !== 'object') return 0;
+  const gen = (record as { generation?: unknown }).generation;
+  return typeof gen === 'number' && Number.isSafeInteger(gen) && gen >= 0 ? gen : 0;
+}
+
+function isValidGeneration(value: unknown): value is LookAlbumGeneration {
+  if (!value || typeof value !== 'object') return false;
+  const g = value as { owner?: unknown; global?: unknown };
+  return (
+    typeof g.owner === 'number' &&
+    Number.isSafeInteger(g.owner) &&
+    g.owner >= 0 &&
+    typeof g.global === 'number' &&
+    Number.isSafeInteger(g.global) &&
+    g.global >= 0
+  );
+}
+
 function openLookAlbumIndexedDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined' || !indexedDB) return Promise.resolve(null);
   if (lookAlbumDbPromise && lookAlbumDbOwnerIndexedDb === indexedDB) return lookAlbumDbPromise;
@@ -593,6 +625,9 @@ function openLookAlbumIndexedDb(): Promise<IDBDatabase | null> {
           store.createIndex(LOOK_ALBUM_OWNER_DAY_INDEX, ['ownerId', 'dayKey'], {
             unique: false,
           });
+        }
+        if (!db.objectStoreNames.contains(LOOK_ALBUM_META_STORE)) {
+          db.createObjectStore(LOOK_ALBUM_META_STORE, { keyPath: 'ownerId' });
         }
       };
       req.onsuccess = () => {
@@ -652,16 +687,68 @@ export function requestPersistentStorage(): Promise<boolean> {
   }
 }
 
+export async function readLookAlbumGeneration(
+  ownerId: string | number
+): Promise<LookAlbumGeneration | null> {
+  const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
+  if (!normalizedOwnerId || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
+    return null;
+  }
+
+  const db = await openLookAlbumIndexedDb();
+  if (!db || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
+    return null;
+  }
+
+  const gen = await new Promise<LookAlbumGeneration | null>((resolve) => {
+    let settled = false;
+    let ownerGen = 0;
+    let globalGen = 0;
+    const finish = (value: LookAlbumGeneration | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    try {
+      const tx = db.transaction(LOOK_ALBUM_META_STORE, 'readonly');
+      const metaStore = tx.objectStore(LOOK_ALBUM_META_STORE);
+      const ownerReq = metaStore.get(normalizedOwnerId);
+      const globalReq = metaStore.get(LOOK_ALBUM_GLOBAL_META_KEY);
+      ownerReq.onerror = () => finish(null);
+      globalReq.onerror = () => finish(null);
+      ownerReq.onsuccess = () => {
+        ownerGen = parseGenerationValue(ownerReq.result);
+      };
+      globalReq.onsuccess = () => {
+        globalGen = parseGenerationValue(globalReq.result);
+      };
+      tx.oncomplete = () => finish({ owner: ownerGen, global: globalGen });
+      tx.onerror = () => finish(null);
+      tx.onabort = () => finish(null);
+    } catch {
+      finish(null);
+    }
+  });
+
+  if (!gen || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
+    return null;
+  }
+  return gen;
+}
+
 export async function putLook(input: PutLookInput): Promise<PutLookResult> {
   const normalizedOwnerId = normalizeDeviceMemberId(input?.ownerId);
   const dayKey = String(input?.dayKey ?? '').trim();
   const outfitComboId = String(input?.outfitComboId ?? '').trim();
+  const expectedGeneration =
+    input?.expectedGeneration !== undefined ? input.expectedGeneration : null;
   if (
     !normalizedOwnerId ||
     !matchesExpectedDeviceOwner(normalizedOwnerId) ||
     !isValidIsoCalendarDate(dayKey) ||
     !outfitComboId ||
-    !isNonEmptyBlob(input.picture)
+    !isNonEmptyBlob(input.picture) ||
+    (expectedGeneration !== null && !isValidGeneration(expectedGeneration))
   ) {
     return { ok: false, reason: 'unavailable' };
   }
@@ -696,6 +783,7 @@ export async function putLook(input: PutLookInput): Promise<PutLookResult> {
   const result = await new Promise<PutLookResult>((resolve) => {
     let settled = false;
     let sawQuotaError = false;
+    let sawCleared = false;
     let savedEntry: LookAlbumEntry = entry;
     const finish = (outcome: PutLookResult) => {
       if (settled) return;
@@ -707,8 +795,12 @@ export async function putLook(input: PutLookInput): Promise<PutLookResult> {
         finish({ ok: false, reason: 'unavailable' });
         return;
       }
-      const tx = db.transaction(LOOK_ALBUM_STORE, 'readwrite');
+      const tx = db.transaction([LOOK_ALBUM_STORE, LOOK_ALBUM_META_STORE], 'readwrite');
       const handleTxFailure = (ev?: Event) => {
+        if (sawCleared) {
+          finish({ ok: false, reason: 'cleared' });
+          return;
+        }
         if (isQuotaExceededError(tx.error) || isQuotaExceededError(readEventError(ev))) {
           sawQuotaError = true;
         }
@@ -719,21 +811,40 @@ export async function putLook(input: PutLookInput): Promise<PutLookResult> {
       tx.onabort = handleTxFailure;
 
       const store = tx.objectStore(LOOK_ALBUM_STORE);
-      const getReq = store.get(key);
-      getReq.onerror = (ev) => {
-        if (isQuotaExceededError(getReq.error) || isQuotaExceededError(readEventError(ev))) {
+      const metaStore = tx.objectStore(LOOK_ALBUM_META_STORE);
+      let existingReady = false;
+      let existing: Partial<LookAlbumEntry> | undefined;
+      let ownerGenReady = expectedGeneration === null;
+      let globalGenReady = expectedGeneration === null;
+      let currentOwnerGen = 0;
+      let currentGlobalGen = 0;
+
+      const failRead = (ev?: Event, err?: unknown) => {
+        if (isQuotaExceededError(err) || isQuotaExceededError(readEventError(ev))) {
           sawQuotaError = true;
         }
+        abortTransactionSafely(tx);
         finish({ ok: false, reason: sawQuotaError ? 'full' : 'unavailable' });
       };
-      getReq.onsuccess = () => {
-        // 실제 put 직전에 현재 탭 회원이 그대로인지 다시 확인한다.
+
+      const maybeCommit = () => {
+        if (settled || !existingReady || !ownerGenReady || !globalGenReady) return;
+        // 실제 put 직전에 현재 탭 회원과 정리 세대가 그대로인지 다시 확인한다.
         if (!matchesExpectedDeviceOwner(normalizedOwnerId)) {
           abortTransactionSafely(tx);
           finish({ ok: false, reason: 'unavailable' });
           return;
         }
-        const existing = getReq.result as Partial<LookAlbumEntry> | undefined;
+        if (
+          expectedGeneration !== null &&
+          (currentOwnerGen !== expectedGeneration.owner ||
+            currentGlobalGen !== expectedGeneration.global)
+        ) {
+          sawCleared = true;
+          abortTransactionSafely(tx);
+          finish({ ok: false, reason: 'cleared' });
+          return;
+        }
         if (existing && readStoredDeviceOwnerId(existing.ownerId) !== normalizedOwnerId) {
           abortTransactionSafely(tx);
           finish({ ok: false, reason: 'unavailable' });
@@ -760,6 +871,31 @@ export async function putLook(input: PutLookInput): Promise<PutLookResult> {
           finish({ ok: false, reason: sawQuotaError ? 'full' : 'unavailable' });
         }
       };
+
+      const getReq = store.get(key);
+      getReq.onerror = (ev) => failRead(ev, getReq.error);
+      getReq.onsuccess = () => {
+        existing = getReq.result as Partial<LookAlbumEntry> | undefined;
+        existingReady = true;
+        maybeCommit();
+      };
+
+      if (expectedGeneration !== null) {
+        const ownerGenReq = metaStore.get(normalizedOwnerId);
+        ownerGenReq.onerror = (ev) => failRead(ev, ownerGenReq.error);
+        ownerGenReq.onsuccess = () => {
+          currentOwnerGen = parseGenerationValue(ownerGenReq.result);
+          ownerGenReady = true;
+          maybeCommit();
+        };
+        const globalGenReq = metaStore.get(LOOK_ALBUM_GLOBAL_META_KEY);
+        globalGenReq.onerror = (ev) => failRead(ev, globalGenReq.error);
+        globalGenReq.onsuccess = () => {
+          currentGlobalGen = parseGenerationValue(globalGenReq.result);
+          globalGenReady = true;
+          maybeCommit();
+        };
+      }
     } catch (err) {
       finish({ ok: false, reason: isQuotaExceededError(err) ? 'full' : 'unavailable' });
     }
@@ -1196,37 +1332,69 @@ export async function countAndBytes(
   return summary;
 }
 
-export async function deleteAllLooks(ownerId: string | number): Promise<number> {
+export async function deleteAllLooks(ownerId: string | number): Promise<DeleteLooksResult> {
   const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
   if (!normalizedOwnerId || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
-    return 0;
+    return { ok: false, deleted: 0 };
   }
 
   const db = await openLookAlbumIndexedDb();
-  if (!db || !matchesExpectedDeviceOwner(normalizedOwnerId)) return 0;
+  if (!db || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
+    return { ok: false, deleted: 0 };
+  }
 
-  const deletedCount = await new Promise<number>((resolve) => {
+  const result = await new Promise<DeleteLooksResult>((resolve) => {
     let settled = false;
     let deleted = 0;
-    const finish = (count: number) => {
+    const finish = (outcome: DeleteLooksResult) => {
       if (settled) return;
       settled = true;
-      resolve(count);
+      resolve(outcome);
     };
     try {
       const range = buildOwnerDayRange(normalizedOwnerId);
       if (!range || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
-        finish(0);
+        finish({ ok: false, deleted: 0 });
         return;
       }
-      const tx = db.transaction(LOOK_ALBUM_STORE, 'readwrite');
+      const tx = db.transaction([LOOK_ALBUM_STORE, LOOK_ALBUM_META_STORE], 'readwrite');
+      const metaStore = tx.objectStore(LOOK_ALBUM_META_STORE);
       const index = tx.objectStore(LOOK_ALBUM_STORE).index(LOOK_ALBUM_OWNER_DAY_INDEX);
+      const metaGetReq = metaStore.get(normalizedOwnerId);
+      metaGetReq.onerror = () => {
+        abortTransactionSafely(tx);
+        finish({ ok: false, deleted: 0 });
+      };
+      metaGetReq.onsuccess = () => {
+        if (!matchesExpectedDeviceOwner(normalizedOwnerId)) {
+          abortTransactionSafely(tx);
+          finish({ ok: false, deleted: 0 });
+          return;
+        }
+        const nextGen = parseGenerationValue(metaGetReq.result) + 1;
+        try {
+          const metaPutReq = metaStore.put({
+            ownerId: normalizedOwnerId,
+            generation: nextGen,
+          });
+          metaPutReq.onerror = () => {
+            abortTransactionSafely(tx);
+            finish({ ok: false, deleted: 0 });
+          };
+        } catch {
+          abortTransactionSafely(tx);
+          finish({ ok: false, deleted: 0 });
+        }
+      };
       const cursorReq = index.openCursor(range);
-      cursorReq.onerror = () => finish(0);
+      cursorReq.onerror = () => {
+        abortTransactionSafely(tx);
+        finish({ ok: false, deleted: 0 });
+      };
       cursorReq.onsuccess = () => {
         if (!matchesExpectedDeviceOwner(normalizedOwnerId)) {
           abortTransactionSafely(tx);
-          finish(0);
+          finish({ ok: false, deleted: 0 });
           return;
         }
         const cursor = cursorReq.result;
@@ -1240,16 +1408,18 @@ export async function deleteAllLooks(ownerId: string | number): Promise<number> 
         }
         cursor.continue();
       };
-      tx.oncomplete = () => finish(deleted);
-      tx.onerror = () => finish(0);
-      tx.onabort = () => finish(0);
+      tx.oncomplete = () => finish({ ok: true, deleted });
+      tx.onerror = () => finish({ ok: false, deleted: 0 });
+      tx.onabort = () => finish({ ok: false, deleted: 0 });
     } catch {
-      finish(0);
+      finish({ ok: false, deleted: 0 });
     }
   });
 
-  if (!matchesExpectedDeviceOwner(normalizedOwnerId)) return 0;
-  return deletedCount;
+  if (!matchesExpectedDeviceOwner(normalizedOwnerId)) {
+    return { ok: false, deleted: 0 };
+  }
+  return result;
 }
 
 export async function deleteAllLooksOnDevice(): Promise<boolean> {
@@ -1268,13 +1438,38 @@ export async function deleteAllLooksOnDevice(): Promise<boolean> {
         finish(true);
         return;
       }
-      const tx = db.transaction(LOOK_ALBUM_STORE, 'readwrite');
+      const tx = db.transaction([LOOK_ALBUM_STORE, LOOK_ALBUM_META_STORE], 'readwrite');
       tx.oncomplete = () => finish(true);
       tx.onerror = () => finish(false);
       tx.onabort = () => finish(false);
+      const metaStore = tx.objectStore(LOOK_ALBUM_META_STORE);
+      const metaGetReq = metaStore.get(LOOK_ALBUM_GLOBAL_META_KEY);
+      metaGetReq.onerror = () => {
+        abortTransactionSafely(tx);
+        finish(false);
+      };
+      metaGetReq.onsuccess = () => {
+        const nextGen = parseGenerationValue(metaGetReq.result) + 1;
+        try {
+          const metaPutReq = metaStore.put({
+            ownerId: LOOK_ALBUM_GLOBAL_META_KEY,
+            generation: nextGen,
+          });
+          metaPutReq.onerror = () => {
+            abortTransactionSafely(tx);
+            finish(false);
+          };
+        } catch {
+          abortTransactionSafely(tx);
+          finish(false);
+        }
+      };
       const req = tx.objectStore(LOOK_ALBUM_STORE).clear();
       if (req && typeof req === 'object') {
-        req.onerror = () => finish(false);
+        req.onerror = () => {
+          abortTransactionSafely(tx);
+          finish(false);
+        };
       }
     } catch {
       lookAlbumDbPromise = null;

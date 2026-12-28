@@ -2,6 +2,7 @@
  * lookAlbum/lookAlbumKeep.ts - Pure decision logic, bilingual copy, shared-closet
  * garment filtering, and save/calendar sync helpers for keeping fitting pictures on device.
  */
+import { resolveApiRuntimeConfig } from '../../utils/apiRuntimeConfig.ts';
 import { isIosSafariRuntime, isIosTouchDevice, type NavigatorLike } from '../../utils/iosSafariCompat.ts';
 import { tx } from '../../utils/i18n.ts';
 import { isNativeCapacitorShellSync } from '../../utils/nativeBridge.ts';
@@ -16,6 +17,7 @@ import {
   encodeLookAlbumFrontPicture,
   getLook,
   putLook,
+  readLookAlbumGeneration,
   type LookAlbumGarment,
   type LookAlbumKeepMode,
   type LookAlbumWeather,
@@ -87,7 +89,7 @@ export interface FinishedFittingForAlbum {
   readonly outfitComboId: string;
   readonly styleMode: VtonStyleMode;
   readonly avatarConfigHash: string;
-  readonly frontImageUrl: string;
+  readonly frontImageUrl: string | Blob;
   readonly garments: LookAlbumGarment[];
   readonly outfitLabel: string;
   readonly weather: LookAlbumWeather | null;
@@ -146,18 +148,26 @@ export function getLookAlbumKeepCopy(params: LookAlbumKeepCopyParams = {}): Look
   const isComputer = Boolean(params.isComputer);
   return {
     title: isComputer
-      ? tx(lang, '이 피팅 사진을 이 컴퓨터에 남길까요?', 'Keep this fitting photo on this computer?')
-      : tx(lang, '이 피팅 사진을 이 휴대폰에 남길까요?', 'Keep this fitting photo on this phone?'),
-    text: isComputer
       ? tx(
           lang,
-          '1년 뒤 오늘 다시 보여 드려요. 사진은 이 컴퓨터 밖으로 나가지 않아요.',
-          "We'll show it again a year from today. The photo never leaves this computer."
+          '완성된 피팅 사진을 이 컴퓨터에 보관할까요?',
+          'Keep finished fitting photos on this computer?'
         )
       : tx(
           lang,
-          '1년 뒤 오늘 다시 보여 드려요. 사진은 이 휴대폰 밖으로 나가지 않아요.',
-          "We'll show it again a year from today. The photo never leaves this phone."
+          '완성된 피팅 사진을 이 휴대폰에 보관할까요?',
+          'Keep finished fitting photos on this phone?'
+        ),
+    text: isComputer
+      ? tx(
+          lang,
+          '보관하기를 누르면 이 사진부터 완성될 때마다 자동으로 보관해요. 이 컴퓨터 안에만 있고 서버로 보내지 않아요. 설정에서 언제든 끌 수 있어요. 브라우저 데이터를 지우거나 컴퓨터 공간이 부족하면 없어질 수 있어요.',
+          'If you choose Keep, this photo and every finished fitting after it are kept automatically. They stay on this computer only and are not sent to our server. You can turn this off in Settings at any time. They can be lost if browser data is cleared or the computer runs low on space.'
+        )
+      : tx(
+          lang,
+          '보관하기를 누르면 이 사진부터 완성될 때마다 자동으로 보관해요. 이 휴대폰 안에만 있고 서버로 보내지 않아요. 설정에서 언제든 끌 수 있어요. 브라우저 데이터를 지우거나 휴대폰 공간이 부족하면 없어질 수 있어요.',
+          'If you choose Keep, this photo and every finished fitting after it are kept automatically. They stay on this phone only and are not sent to our server. You can turn this off in Settings at any time. They can be lost if browser data is cleared or the phone runs low on space.'
         ),
     keepBtn: tx(lang, '남기기', 'Keep'),
     skipBtn: tx(lang, '이번엔 안 남기기', 'Not this time'),
@@ -333,18 +343,104 @@ function decodeDataUrlToBlob(dataUrl: string): Blob | null {
   }
 }
 
-export async function frontPictureUrlToBlob(imageUrl: string): Promise<Blob | null> {
-  const rawUrl = String(imageUrl ?? '').trim();
+function isImageOrUntypedBlob(value: unknown): value is Blob {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    typeof (value as Blob).size !== 'number' ||
+    (value as Blob).size <= 0 ||
+    typeof (value as Blob).slice !== 'function'
+  ) {
+    return false;
+  }
+  const type = String((value as Blob).type ?? '').trim().toLowerCase();
+  return !type || type.startsWith('image/');
+}
+
+function resolveAllowedBlobUrl(rawUrl: string): string | null {
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
+      ? window.location.origin
+      : '';
+  if (origin) {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'blob:' || parsed.origin !== origin) return null;
+      return rawUrl;
+    } catch {
+      return null;
+    }
+  }
+  // Reject explicit http(s) inner origins when window.location.origin is unavailable.
+  const inner = rawUrl.slice('blob:'.length);
+  if (/^https?:\/\//i.test(inner)) return null;
+  return rawUrl;
+}
+
+function resolveSameOriginApiUrl(rawUrl: string): string | null {
+  if (
+    typeof window === 'undefined' ||
+    !window.location?.origin ||
+    window.location.origin === 'null' ||
+    rawUrl.startsWith('//')
+  ) {
+    return null;
+  }
+  const origin = window.location.origin;
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl, origin);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  if (parsed.origin !== origin || parsed.username || parsed.password) return null;
+
+  const allowedPrefixes = ['/api/'];
+  try {
+    const env = (import.meta as unknown as { env?: Record<string, string | undefined> })?.env;
+    const runtimeCfg = resolveApiRuntimeConfig(env, window.location);
+    const parsedBase = new URL(runtimeCfg.apiBaseUrl, origin);
+    if (parsedBase.origin === origin) {
+      const cleanBasePath = parsedBase.pathname.replace(/\/+$/, '');
+      if (cleanBasePath === '/api' || cleanBasePath.endsWith('/api')) {
+        allowedPrefixes.push(`${cleanBasePath}/`);
+      }
+    }
+  } catch {
+    // Keep default '/api/' prefix only.
+  }
+
+  return allowedPrefixes.some((prefix) => parsed.pathname.startsWith(prefix))
+    ? parsed.toString()
+    : null;
+}
+
+export async function frontPictureUrlToBlob(imageUrl: string | Blob): Promise<Blob | null> {
+  if (isImageOrUntypedBlob(imageUrl)) {
+    return imageUrl;
+  }
+  if (typeof imageUrl !== 'string') return null;
+  const rawUrl = imageUrl.trim();
   if (!rawUrl) return null;
-  if (rawUrl.startsWith('data:image/')) {
+  if (/^data:image\//i.test(rawUrl)) {
     return decodeDataUrlToBlob(rawUrl);
   }
-  if (typeof fetch !== 'function') return null;
+  if (/^data:/i.test(rawUrl)) {
+    return null;
+  }
+  const safeUrl = /^blob:/i.test(rawUrl)
+    ? resolveAllowedBlobUrl(rawUrl)
+    : resolveSameOriginApiUrl(rawUrl);
+  if (!safeUrl || typeof fetch !== 'function') return null;
   try {
-    const res = await fetch(rawUrl);
+    const res = await fetch(safeUrl, {
+      credentials: 'same-origin',
+      redirect: 'error',
+    });
     if (!res.ok) return null;
     const blob = await res.blob();
-    return blob && blob.size > 0 ? blob : null;
+    return isImageOrUntypedBlob(blob) ? blob : null;
   } catch {
     return null;
   }
@@ -359,6 +455,10 @@ export async function saveLookFromFinishedFitting(
     fitting.ownerId === GUEST_DEVICE_OWNER_ID ||
     !matchesExpectedDeviceOwner(fitting.ownerId)
   ) {
+    return { ok: false, reason: 'unavailable' };
+  }
+  const expectedGeneration = await readLookAlbumGeneration(fitting.ownerId);
+  if (!expectedGeneration || !matchesExpectedDeviceOwner(fitting.ownerId)) {
     return { ok: false, reason: 'unavailable' };
   }
   const rawBlob = await frontPictureUrlToBlob(fitting.frontImageUrl);
@@ -382,6 +482,7 @@ export async function saveLookFromFinishedFitting(
     outfitLabel: fitting.outfitLabel,
     bodyEstimated: fitting.bodyEstimated,
     worn: false,
+    expectedGeneration,
   });
 }
 
@@ -395,7 +496,7 @@ export interface SyncLookOnCalendarParams {
 
 export type SyncLookOnCalendarResult =
   | { ok: true }
-  | { ok: false; reason: 'missing' | 'full' | 'unavailable' };
+  | { ok: false; reason: 'missing' | 'full' | 'unavailable' | 'cleared' };
 
 /**
  * When the member logs an outfit as worn today or plans it for another day,
@@ -416,6 +517,10 @@ export async function syncLookAlbumOnCalendarSave(
 
   const todayKey = String(params.todayKey ?? '').trim();
   const targetDayKey = String(params.targetDayKey ?? '').trim();
+  const expectedGeneration = await readLookAlbumGeneration(normalizedOwnerId);
+  if (!expectedGeneration || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
+    return { ok: false, reason: 'unavailable' };
+  }
   const existing = await getLook(
     normalizedOwnerId,
     buildLookAlbumKey(normalizedOwnerId, todayKey, params.outfitComboId)
@@ -440,6 +545,7 @@ export async function syncLookAlbumOnCalendarSave(
     outfitLabel: existing.outfitLabel,
     bodyEstimated: existing.bodyEstimated,
     worn: true,
+    expectedGeneration,
   });
   if (saved.ok === false) {
     return { ok: false, reason: saved.reason };

@@ -162,7 +162,8 @@ function createFakeIndexedDb() {
               },
             };
           },
-          transaction(storeName: string) {
+          transaction(storeNames: string | string[]) {
+            const primaryStoreName = Array.isArray(storeNames) ? storeNames[0] : storeNames;
             const tx: Record<string, unknown> = {
               error: null,
               oncomplete: null,
@@ -173,8 +174,8 @@ function createFakeIndexedDb() {
                   if (typeof tx.onabort === 'function') tx.onabort({ target: tx });
                 });
               },
-              objectStore() {
-                const store = stores.get(storeName)!;
+              objectStore(targetName: string = primaryStoreName) {
+                const store = stores.get(targetName)!;
                 const scheduleComplete = () => {
                   queueMicrotask(() => {
                     if (typeof tx.oncomplete === 'function') tx.oncomplete({ target: tx });
@@ -376,7 +377,12 @@ describe('lookAlbumView pure helpers', () => {
     assert.equal(formatAlbumStorageText(214, 43 * 1024 * 1024, 'ko'), '이 휴대폰에 214장 · 43MB');
     assert.equal(formatAlbumCountPill(18, 'ko'), '18장');
     assert.equal(formatQuietRowText(12, 'ko'), '사진 12장 · 이 휴대폰에만 있어요');
-    assert.equal(formatQuietRowText(0, 'ko'), '피팅 사진을 남기면 1년 뒤 오늘 다시 보여 드려요.');
+    assert.equal(
+      formatQuietRowText(0, 'ko'),
+      '피팅 사진을 남기면 남아 있는 동안 지난날의 코디를 다시 보여 드려요.'
+    );
+    assert.doesNotMatch(formatQuietRowText(0, 'ko'), /1년/);
+    assert.doesNotMatch(formatQuietRowText(0, 'en'), /a year/i);
     assert.equal(computeStorageBarPercent(0, 0), 0);
     assert.ok(computeStorageBarPercent(1, 1024) >= 4);
   });
@@ -392,6 +398,7 @@ describe('lookAlbumView pure helpers', () => {
     );
     for (const value of [...Object.values(ko), ...Object.values(en)]) {
       assert.doesNotMatch(value, /\bpro\b|서버|클라우드|cloud|server|backup|백업/i);
+      assert.doesNotMatch(value, /1년|a year/i);
     }
   });
 
@@ -578,5 +585,49 @@ describe('lookAlbumView UI contract checks', () => {
         secondNoticeIdx < viewerBodyIdx,
       'Viewer AiPictureNotice must sit after .look-album-viewer-photo and before .look-album-viewer-body'
     );
+  });
+
+  it('guards deletion messaging, cross-tab settings sync, and owner-scoped album state across views', () => {
+    const settingsSrc = read('src/components/AccountSettingsSheet.jsx');
+    const appSrc = read('src/App.jsx');
+    const studioSrc = read('src/components/Studio2DFittingViewer.jsx');
+    const calendarSrc = read('src/components/CalendarView.jsx');
+    const albumSrc = read('src/components/lookAlbum/LookAlbumView.jsx');
+
+    assert.match(
+      settingsSrc,
+      /계정은 삭제했어요\. 이 기기의 피팅 사진은 지우지 못했어요\. 브라우저 설정에서 이 사이트의 데이터를 지워 주세요\./
+    );
+    assert.match(
+      settingsSrc,
+      /Your account was deleted\. The fitting photos on this device couldn't be deleted\. Please clear this site's data in your browser settings\./
+    );
+    assert.match(settingsSrc, /tx\(lang, '계정이 삭제되었습니다\.', 'Account deleted\.'\)/);
+
+    assert.match(
+      appSrc,
+      /로그아웃했어요\. 이 기기의 피팅 사진은 지우지 못했어요\. 브라우저 설정에서 이 사이트의 데이터를 지워 주세요\./
+    );
+    assert.match(
+      appSrc,
+      /You're signed out\. The fitting photos on this device couldn't be deleted\. Please clear this site's data in your browser settings\./
+    );
+
+    assert.match(studioSrc, /buildLookAlbumSettingsKey\(currentAlbumOwnerId\)/);
+    assert.match(studioSrc, /window\.addEventListener\('storage', onStorage\)/);
+    assert.match(studioSrc, /const latestKeep = readLookAlbumSettings\(target\.ownerId\)\.keep;/);
+
+    assert.match(calendarSrc, /albumSummaryState\.ownerId === albumOwnerId/);
+    assert.match(calendarSrc, /rememberedLookState\.ownerId === albumOwnerId/);
+    assert.match(calendarSrc, /photoDayKeysState\.ownerId === albumOwnerId/);
+    assert.match(calendarSrc, /drawerLookEntryState\.ownerId === albumOwnerId/);
+    assert.match(calendarSrc, /albumOpenState\.ownerId === albumOwnerId/);
+    assert.match(calendarSrc, /albumOwnerRef\.current !== reqOwnerId/);
+    assert.match(calendarSrc, /<LookAlbumView\s+key=\{albumOwnerId\}/);
+
+    assert.match(albumSrc, /albumState\.ownerId === normalizedOwnerId/);
+    assert.match(albumSrc, /settingsState\.ownerId === normalizedOwnerId/);
+    assert.match(albumSrc, /activeOwnerRef\.current !== reqOwnerId/);
+    assert.match(albumSrc, /prev\.ownerId !== reqOwnerId/);
   });
 });

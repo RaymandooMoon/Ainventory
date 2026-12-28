@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { matchesExpectedDeviceOwner } from '../../services/deviceOwner.ts';
 import {
+  DEFAULT_LOOK_ALBUM_SETTINGS,
   countAndBytes,
   deleteLook,
   findRemembered,
@@ -79,6 +80,23 @@ function AlbumGridTile({ entry, lang, onOpen }) {
   );
 }
 
+const EMPTY_ENTRIES = [];
+const EMPTY_SUMMARY = { count: 0, bytes: 0 };
+
+function createEmptyAlbumState(ownerId, loading = false) {
+  return {
+    ownerId,
+    entries: EMPTY_ENTRIES,
+    summary: EMPTY_SUMMARY,
+    remembered: null,
+    focusedEntry: null,
+    confirmDeleteKey: '',
+    loading,
+    loadingMore: false,
+    deleting: false,
+  };
+}
+
 export default function LookAlbumView({
   ownerId,
   todayStr,
@@ -88,6 +106,10 @@ export default function LookAlbumView({
   onRewearEntry,
   onAlbumChanged,
 }) {
+  const normalizedOwnerId = ownerId ? String(ownerId) : '';
+  const isCurrentOwner = Boolean(
+    normalizedOwnerId && matchesExpectedDeviceOwner(normalizedOwnerId)
+  );
   const copy = useMemo(() => getLookAlbumCopy(lang), [lang]);
   const titleId = useId();
   const viewerTitleId = useId();
@@ -98,17 +120,30 @@ export default function LookAlbumView({
   const viewerTriggerRef = useRef(null);
   const onCloseRef = useRef(onClose);
   const focusedEntryRef = useRef(null);
+  const activeOwnerRef = useRef(normalizedOwnerId);
   const initialFocusHandledRef = useRef('');
 
-  const [entries, setEntries] = useState([]);
-  const [summary, setSummary] = useState({ count: 0, bytes: 0 });
-  const [remembered, setRemembered] = useState(null);
-  const [settings, setSettings] = useState(() => readLookAlbumSettings(ownerId));
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [focusedEntry, setFocusedEntry] = useState(null);
-  const [confirmDeleteKey, setConfirmDeleteKey] = useState('');
-  const [deleting, setDeleting] = useState(false);
+  const [albumState, setAlbumState] = useState(() =>
+    createEmptyAlbumState(normalizedOwnerId, isCurrentOwner)
+  );
+  const [settingsState, setSettingsState] = useState(() => ({
+    ownerId: normalizedOwnerId,
+    value: readLookAlbumSettings(normalizedOwnerId),
+  }));
+
+  const stateMatchesOwner = isCurrentOwner && albumState.ownerId === normalizedOwnerId;
+  const entries = stateMatchesOwner ? albumState.entries : EMPTY_ENTRIES;
+  const summary = stateMatchesOwner ? albumState.summary : EMPTY_SUMMARY;
+  const remembered = stateMatchesOwner ? albumState.remembered : null;
+  const focusedEntry = stateMatchesOwner ? albumState.focusedEntry : null;
+  const confirmDeleteKey = stateMatchesOwner ? albumState.confirmDeleteKey : '';
+  const loading = !isCurrentOwner ? false : stateMatchesOwner ? albumState.loading : true;
+  const loadingMore = stateMatchesOwner ? albumState.loadingMore : false;
+  const deleting = stateMatchesOwner ? albumState.deleting : false;
+  const settings =
+    isCurrentOwner && settingsState.ownerId === normalizedOwnerId
+      ? settingsState.value
+      : DEFAULT_LOOK_ALBUM_SETTINGS;
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -119,8 +154,11 @@ export default function LookAlbumView({
   }, [focusedEntry]);
 
   useEffect(() => {
-    setSettings(readLookAlbumSettings(ownerId));
-  }, [ownerId]);
+    setSettingsState({
+      ownerId: normalizedOwnerId,
+      value: readLookAlbumSettings(normalizedOwnerId),
+    });
+  }, [normalizedOwnerId]);
 
   useEffect(() => {
     if (backBtnRef.current && typeof backBtnRef.current.focus === 'function') {
@@ -131,8 +169,7 @@ export default function LookAlbumView({
   useEffect(() => {
     const popBack = pushBackHandler(() => {
       if (focusedEntryRef.current) {
-        setConfirmDeleteKey('');
-        setFocusedEntry(null);
+        setAlbumState((prev) => ({ ...prev, confirmDeleteKey: '', focusedEntry: null }));
         return true;
       }
       onCloseRef.current?.();
@@ -142,8 +179,7 @@ export default function LookAlbumView({
       if (ev.key !== 'Escape') return;
       ev.stopPropagation();
       if (focusedEntryRef.current) {
-        setConfirmDeleteKey('');
-        setFocusedEntry(null);
+        setAlbumState((prev) => ({ ...prev, confirmDeleteKey: '', focusedEntry: null }));
       } else {
         onCloseRef.current?.();
       }
@@ -174,114 +210,212 @@ export default function LookAlbumView({
     };
   }, [focusedEntry]);
 
-  const refreshMetadata = useCallback(async () => {
-    if (!ownerId || !matchesExpectedDeviceOwner(ownerId)) return;
+  const refreshMetadata = useCallback(async (reqOwnerId = normalizedOwnerId) => {
+    if (
+      !reqOwnerId ||
+      activeOwnerRef.current !== reqOwnerId ||
+      !matchesExpectedDeviceOwner(reqOwnerId)
+    ) {
+      return;
+    }
     const [nextSummary, nextRemembered] = await Promise.all([
-      countAndBytes(ownerId),
-      findRemembered(ownerId, todayStr),
+      countAndBytes(reqOwnerId),
+      findRemembered(reqOwnerId, todayStr),
     ]);
-    if (!matchesExpectedDeviceOwner(ownerId)) return;
-    setSummary(nextSummary);
-    setRemembered(nextRemembered);
-  }, [ownerId, todayStr]);
+    if (
+      activeOwnerRef.current !== reqOwnerId ||
+      !matchesExpectedDeviceOwner(reqOwnerId)
+    ) {
+      return;
+    }
+    setAlbumState((prev) =>
+      prev.ownerId !== reqOwnerId
+        ? prev
+        : { ...prev, summary: nextSummary, remembered: nextRemembered }
+    );
+  }, [normalizedOwnerId, todayStr]);
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    setEntries([]);
-    setFocusedEntry(null);
-    setConfirmDeleteKey('');
+    const reqOwnerId = normalizedOwnerId;
+    activeOwnerRef.current = reqOwnerId;
     initialFocusHandledRef.current = '';
 
-    if (!ownerId || !matchesExpectedDeviceOwner(ownerId)) {
-      setLoading(false);
+    if (!reqOwnerId || !matchesExpectedDeviceOwner(reqOwnerId)) {
+      setAlbumState(createEmptyAlbumState('', false));
       return undefined;
     }
 
+    setAlbumState(createEmptyAlbumState(reqOwnerId, true));
+
     (async () => {
       const [firstPage, nextSummary, nextRemembered, directFocus] = await Promise.all([
-        listLooks(ownerId, { limit: LOOK_ALBUM_PAGE_SIZE }),
-        countAndBytes(ownerId),
-        findRemembered(ownerId, todayStr),
-        initialFocusKey ? getLook(ownerId, initialFocusKey) : Promise.resolve(null),
+        listLooks(reqOwnerId, { limit: LOOK_ALBUM_PAGE_SIZE }),
+        countAndBytes(reqOwnerId),
+        findRemembered(reqOwnerId, todayStr),
+        initialFocusKey ? getLook(reqOwnerId, initialFocusKey) : Promise.resolve(null),
       ]);
-      if (cancelled || !matchesExpectedDeviceOwner(ownerId)) return;
-      setEntries(firstPage);
-      setSummary(nextSummary);
-      setRemembered(nextRemembered);
+      if (
+        cancelled ||
+        activeOwnerRef.current !== reqOwnerId ||
+        !matchesExpectedDeviceOwner(reqOwnerId)
+      ) {
+        return;
+      }
+      let matched = null;
       if (initialFocusKey && initialFocusHandledRef.current !== initialFocusKey) {
         initialFocusHandledRef.current = initialFocusKey;
-        const matched =
+        matched =
           directFocus || firstPage.find((item) => item.key === initialFocusKey) || null;
-        if (matched) {
-          setFocusedEntry(matched);
-        }
       }
-      setLoading(false);
-    })();
+      setAlbumState((prev) =>
+        prev.ownerId !== reqOwnerId
+          ? prev
+          : {
+              ...prev,
+              entries: firstPage,
+              summary: nextSummary,
+              remembered: nextRemembered,
+              focusedEntry: matched,
+              loading: false,
+            }
+      );
+    })().catch(() => {
+      if (
+        cancelled ||
+        activeOwnerRef.current !== reqOwnerId ||
+        !matchesExpectedDeviceOwner(reqOwnerId)
+      ) {
+        return;
+      }
+      setAlbumState((prev) =>
+        prev.ownerId !== reqOwnerId ? prev : { ...prev, loading: false }
+      );
+    });
 
     return () => {
       cancelled = true;
     };
-  }, [ownerId, todayStr, initialFocusKey]);
+  }, [normalizedOwnerId, todayStr, initialFocusKey]);
 
   const handleLoadMore = async () => {
-    if (loadingMore || !ownerId || !matchesExpectedDeviceOwner(ownerId)) return;
-    setLoadingMore(true);
+    const reqOwnerId = normalizedOwnerId;
+    if (
+      loadingMore ||
+      !reqOwnerId ||
+      activeOwnerRef.current !== reqOwnerId ||
+      !matchesExpectedDeviceOwner(reqOwnerId)
+    ) {
+      return;
+    }
+    setAlbumState((prev) =>
+      prev.ownerId !== reqOwnerId ? prev : { ...prev, loadingMore: true }
+    );
     try {
       const nextLimit = entries.length + LOOK_ALBUM_PAGE_SIZE;
-      const rows = await listLooks(ownerId, { limit: nextLimit });
-      if (!matchesExpectedDeviceOwner(ownerId)) return;
-      setEntries((prev) => mergeLoadedLookPages(prev, rows));
+      const rows = await listLooks(reqOwnerId, { limit: nextLimit });
+      if (
+        activeOwnerRef.current !== reqOwnerId ||
+        !matchesExpectedDeviceOwner(reqOwnerId)
+      ) {
+        return;
+      }
+      setAlbumState((prev) =>
+        prev.ownerId !== reqOwnerId
+          ? prev
+          : { ...prev, entries: mergeLoadedLookPages(prev.entries, rows) }
+      );
     } finally {
-      setLoadingMore(false);
+      setAlbumState((prev) =>
+        prev.ownerId !== reqOwnerId ? prev : { ...prev, loadingMore: false }
+      );
     }
   };
 
   const handleOpenEntry = (entry, triggerEl = null) => {
+    if (!isCurrentOwner) return;
     triggerHaptic('selection');
     viewerTriggerRef.current = triggerEl;
-    setConfirmDeleteKey('');
-    setFocusedEntry(entry);
+    setAlbumState((prev) =>
+      prev.ownerId !== normalizedOwnerId
+        ? prev
+        : { ...prev, confirmDeleteKey: '', focusedEntry: entry }
+    );
   };
 
   const handleCloseViewer = () => {
-    setConfirmDeleteKey('');
-    setFocusedEntry(null);
+    setAlbumState((prev) => ({ ...prev, confirmDeleteKey: '', focusedEntry: null }));
   };
 
   const handleConfirmDelete = async (entry) => {
-    if (!entry || deleting || !ownerId || !matchesExpectedDeviceOwner(ownerId)) return;
-    setDeleting(true);
+    const reqOwnerId = normalizedOwnerId;
+    if (
+      !entry ||
+      deleting ||
+      !reqOwnerId ||
+      activeOwnerRef.current !== reqOwnerId ||
+      !matchesExpectedDeviceOwner(reqOwnerId)
+    ) {
+      return;
+    }
+    setAlbumState((prev) =>
+      prev.ownerId !== reqOwnerId ? prev : { ...prev, deleting: true }
+    );
     try {
-      const deleted = await deleteLook(ownerId, entry.key);
-      if (!deleted || !matchesExpectedDeviceOwner(ownerId)) return;
+      const deleted = await deleteLook(reqOwnerId, entry.key);
+      if (
+        !deleted ||
+        activeOwnerRef.current !== reqOwnerId ||
+        !matchesExpectedDeviceOwner(reqOwnerId)
+      ) {
+        return;
+      }
       triggerHaptic('selection');
-      setEntries((prev) => prev.filter((item) => item.key !== entry.key));
-      setConfirmDeleteKey('');
-      setFocusedEntry(null);
-      await refreshMetadata();
-      onAlbumChanged?.();
+      setAlbumState((prev) =>
+        prev.ownerId !== reqOwnerId
+          ? prev
+          : {
+              ...prev,
+              entries: prev.entries.filter((item) => item.key !== entry.key),
+              confirmDeleteKey: '',
+              focusedEntry: null,
+            }
+      );
+      await refreshMetadata(reqOwnerId);
+      if (
+        activeOwnerRef.current === reqOwnerId &&
+        matchesExpectedDeviceOwner(reqOwnerId)
+      ) {
+        onAlbumChanged?.();
+      }
     } finally {
-      setDeleting(false);
+      setAlbumState((prev) =>
+        prev.ownerId !== reqOwnerId ? prev : { ...prev, deleting: false }
+      );
     }
   };
 
   const handleToggleKeep = () => {
-    if (!ownerId || !matchesExpectedDeviceOwner(ownerId)) return;
+    if (!normalizedOwnerId || !matchesExpectedDeviceOwner(normalizedOwnerId)) return;
     const nextKeep = settings.keep === 'on' ? 'off' : 'on';
-    if (writeLookAlbumSettings(ownerId, { keep: nextKeep })) {
+    if (writeLookAlbumSettings(normalizedOwnerId, { keep: nextKeep })) {
       triggerHaptic('selection');
-      setSettings((prev) => ({ ...prev, keep: nextKeep }));
+      setSettingsState({
+        ownerId: normalizedOwnerId,
+        value: { ...settings, keep: nextKeep },
+      });
     }
   };
 
   const handleToggleKeepAfterSignOut = () => {
-    if (!ownerId || !matchesExpectedDeviceOwner(ownerId)) return;
+    if (!normalizedOwnerId || !matchesExpectedDeviceOwner(normalizedOwnerId)) return;
     const nextValue = !settings.keepAfterSignOut;
-    if (writeLookAlbumSettings(ownerId, { keepAfterSignOut: nextValue })) {
+    if (writeLookAlbumSettings(normalizedOwnerId, { keepAfterSignOut: nextValue })) {
       triggerHaptic('selection');
-      setSettings((prev) => ({ ...prev, keepAfterSignOut: nextValue }));
+      setSettingsState({
+        ownerId: normalizedOwnerId,
+        value: { ...settings, keepAfterSignOut: nextValue },
+      });
     }
   };
 
@@ -555,7 +689,9 @@ export default function LookAlbumView({
                       type="button"
                       className="look-album-secondary-btn"
                       disabled={deleting}
-                      onClick={() => setConfirmDeleteKey('')}
+                      onClick={() =>
+                        setAlbumState((prev) => ({ ...prev, confirmDeleteKey: '' }))
+                      }
                     >
                       {copy.cancelBtn}
                     </button>
@@ -581,7 +717,13 @@ export default function LookAlbumView({
                   <button
                     type="button"
                     className="look-album-danger-btn"
-                    onClick={() => setConfirmDeleteKey(focusedEntry.key)}
+                    onClick={() =>
+                      setAlbumState((prev) =>
+                        prev.ownerId !== normalizedOwnerId
+                          ? prev
+                          : { ...prev, confirmDeleteKey: focusedEntry.key }
+                      )
+                    }
                   >
                     <Trash2 size={15} aria-hidden="true" style={{ marginRight: 6 }} />
                     <span>{copy.deleteBtn}</span>

@@ -22,6 +22,8 @@ import {
 } from '../../src/services/lookAlbum/lookAlbumKeep.ts';
 import {
   buildLookAlbumKey,
+  deleteAllLooks,
+  deleteAllLooksOnDevice,
   getLook,
   putLook,
 } from '../../src/services/lookAlbum/lookAlbumStore.ts';
@@ -61,7 +63,9 @@ function compareIdbKeys(a: unknown, b: unknown): number {
   return sa < sb ? -1 : sa > sb ? 1 : 0;
 }
 
-function createFakeIndexedDb() {
+function createFakeIndexedDb(hooks?: {
+  onBeforeReadComplete?: (storeName: string) => Promise<void> | void;
+}) {
   interface FakeStore {
     keyPath: string;
     rows: Map<unknown, Record<string, unknown>>;
@@ -106,16 +110,40 @@ function createFakeIndexedDb() {
               },
             };
           },
-          transaction(_names: string | string[], mode = 'readonly') {
+          transaction(names: string | string[], mode = 'readonly') {
+            const primaryStoreName = Array.isArray(names) ? (names[0] ?? '') : names;
             let pending = 0;
             let completeQueued = false;
+            let aborted = false;
             const staged: Array<() => void> = [];
+            const maybeComplete = () => {
+              if (aborted || pending !== 0 || completeQueued) return;
+              completeQueued = true;
+              const finish = () => {
+                if (aborted) return;
+                if (mode === 'readwrite') {
+                  for (const fnApply of staged) fnApply();
+                  staged.length = 0;
+                }
+                tx.oncomplete?.();
+              };
+              if (mode === 'readonly' && hooks?.onBeforeReadComplete) {
+                Promise.resolve(hooks.onBeforeReadComplete(primaryStoreName)).then(
+                  () => queueMicrotask(finish),
+                  () => queueMicrotask(finish)
+                );
+                return;
+              }
+              queueMicrotask(finish);
+            };
             const tx = {
               error: null as Error | null,
               oncomplete: null as (() => void) | null,
               onerror: null as (() => void) | null,
               onabort: null as (() => void) | null,
               abort() {
+                if (aborted) return;
+                aborted = true;
                 staged.length = 0;
                 queueMicrotask(() => tx.onabort?.());
               },
@@ -131,19 +159,14 @@ function createFakeIndexedDb() {
                     onerror: null as (() => void) | null,
                   };
                   queueMicrotask(() => {
+                    if (aborted) {
+                      pending -= 1;
+                      return;
+                    }
                     r.result = fn();
                     r.onsuccess?.();
                     pending -= 1;
-                    if (pending === 0 && !completeQueued) {
-                      completeQueued = true;
-                      queueMicrotask(() => {
-                        if (mode === 'readwrite') {
-                          for (const fnApply of staged) fnApply();
-                          staged.length = 0;
-                        }
-                        tx.oncomplete?.();
-                      });
-                    }
+                    maybeComplete();
                   });
                   return r;
                 };
@@ -155,20 +178,84 @@ function createFakeIndexedDb() {
                     });
                     return run(() => value[store.keyPath]);
                   },
+                  delete: (key: unknown) => {
+                    staged.push(() => {
+                      store.rows.delete(key);
+                    });
+                    return run(() => undefined);
+                  },
+                  clear: () => {
+                    staged.push(() => {
+                      store.rows.clear();
+                    });
+                    return run(() => undefined);
+                  },
                   index(indexName: string) {
                     const keyPath = store.indexes.get(indexName);
                     if (!keyPath) throw new Error(`Missing index: ${indexName}`);
+                    const filterRows = (range?: { includes(k: unknown): boolean }) =>
+                      Array.from(store.rows.values()).filter((row) => {
+                        if (!range) return true;
+                        const k = Array.isArray(keyPath)
+                          ? keyPath.map((f) => row[f])
+                          : row[keyPath];
+                        return range.includes(k);
+                      });
                     return {
                       getAll: (range?: { includes(k: unknown): boolean }) =>
-                        run(() =>
-                          Array.from(store.rows.values()).filter((row) => {
-                            if (!range) return true;
-                            const k = Array.isArray(keyPath)
-                              ? keyPath.map((f) => row[f])
-                              : row[keyPath];
-                            return range.includes(k);
-                          })
-                        ),
+                        run(() => filterRows(range)),
+                      openCursor(range?: { includes(k: unknown): boolean }) {
+                        pending += 1;
+                        let idx = 0;
+                        let rows: Array<Record<string, unknown>> = [];
+                        let initialized = false;
+                        const r = {
+                          result: undefined as unknown,
+                          error: null as Error | null,
+                          onsuccess: null as (() => void) | null,
+                          onerror: null as (() => void) | null,
+                        };
+                        const emitNext = () => {
+                          queueMicrotask(() => {
+                            if (aborted) {
+                              pending -= 1;
+                              return;
+                            }
+                            if (!initialized) {
+                              initialized = true;
+                              rows = filterRows(range);
+                            }
+                            if (idx >= rows.length) {
+                              r.result = null;
+                              r.onsuccess?.();
+                              pending -= 1;
+                              maybeComplete();
+                              return;
+                            }
+                            const row = rows[idx];
+                            const rowKey = row[store.keyPath];
+                            idx += 1;
+                            r.result = {
+                              value: row,
+                              key: rowKey,
+                              delete() {
+                                staged.push(() => {
+                                  store.rows.delete(rowKey);
+                                });
+                              },
+                              continue() {
+                                pending += 1;
+                                emitNext();
+                              },
+                            };
+                            r.onsuccess?.();
+                            pending -= 1;
+                            maybeComplete();
+                          });
+                        };
+                        emitNext();
+                        return r;
+                      },
                     };
                   },
                 };
@@ -324,8 +411,11 @@ describe('lookAlbumKeep decision logic and copy', () => {
 
   it('returns exact Korean and English copy for phone, computer, Safari notice, and storage full', () => {
     const koPhone = getLookAlbumKeepCopy({ lang: 'ko', isComputer: false, showSafariNotice: false });
-    assert.equal(koPhone.title, '이 피팅 사진을 이 휴대폰에 남길까요?');
-    assert.equal(koPhone.text, '1년 뒤 오늘 다시 보여 드려요. 사진은 이 휴대폰 밖으로 나가지 않아요.');
+    assert.equal(koPhone.title, '완성된 피팅 사진을 이 휴대폰에 보관할까요?');
+    assert.equal(
+      koPhone.text,
+      '보관하기를 누르면 이 사진부터 완성될 때마다 자동으로 보관해요. 이 휴대폰 안에만 있고 서버로 보내지 않아요. 설정에서 언제든 끌 수 있어요. 브라우저 데이터를 지우거나 휴대폰 공간이 부족하면 없어질 수 있어요.'
+    );
     assert.equal(koPhone.keepBtn, '남기기');
     assert.equal(koPhone.skipBtn, '이번엔 안 남기기');
     assert.equal(koPhone.neverAskBtn, '묻지 않기');
@@ -340,8 +430,11 @@ describe('lookAlbumKeep decision logic and copy', () => {
       isComputer: true,
       showSafariNotice: false,
     });
-    assert.equal(koComputer.title, '이 피팅 사진을 이 컴퓨터에 남길까요?');
-    assert.equal(koComputer.text, '1년 뒤 오늘 다시 보여 드려요. 사진은 이 컴퓨터 밖으로 나가지 않아요.');
+    assert.equal(koComputer.title, '완성된 피팅 사진을 이 컴퓨터에 보관할까요?');
+    assert.equal(
+      koComputer.text,
+      '보관하기를 누르면 이 사진부터 완성될 때마다 자동으로 보관해요. 이 컴퓨터 안에만 있고 서버로 보내지 않아요. 설정에서 언제든 끌 수 있어요. 브라우저 데이터를 지우거나 컴퓨터 공간이 부족하면 없어질 수 있어요.'
+    );
 
     const koSafari = getLookAlbumKeepCopy({
       lang: 'ko',
@@ -354,8 +447,11 @@ describe('lookAlbumKeep decision logic and copy', () => {
     );
 
     const enPhone = getLookAlbumKeepCopy({ lang: 'en', isComputer: false, showSafariNotice: true });
-    assert.equal(enPhone.title, 'Keep this fitting photo on this phone?');
-    assert.match(enPhone.text, /this phone/);
+    assert.equal(enPhone.title, 'Keep finished fitting photos on this phone?');
+    assert.equal(
+      enPhone.text,
+      'If you choose Keep, this photo and every finished fitting after it are kept automatically. They stay on this phone only and are not sent to our server. You can turn this off in Settings at any time. They can be lost if browser data is cleared or the phone runs low on space.'
+    );
     assert.equal(enPhone.keepBtn, 'Keep');
     assert.equal(enPhone.skipBtn, 'Not this time');
     assert.equal(enPhone.neverAskBtn, "Don't ask again");
@@ -363,13 +459,17 @@ describe('lookAlbumKeep decision logic and copy', () => {
     assert.match(enPhone.storageFull, /Not enough space/);
 
     const enComputer = getLookAlbumKeepCopy({ lang: 'en', isComputer: true, showSafariNotice: false });
-    assert.equal(enComputer.title, 'Keep this fitting photo on this computer?');
-    assert.match(enComputer.text, /this computer/);
+    assert.equal(enComputer.title, 'Keep finished fitting photos on this computer?');
+    assert.equal(
+      enComputer.text,
+      'If you choose Keep, this photo and every finished fitting after it are kept automatically. They stay on this computer only and are not sent to our server. You can turn this off in Settings at any time. They can be lost if browser data is cleared or the computer runs low on space.'
+    );
     assert.equal(enComputer.safariNotice, '');
 
     for (const copy of [koPhone, koComputer, koSafari, enPhone, enComputer]) {
       for (const value of Object.values(copy)) {
         assert.equal(value.includes('\u2014'), false, 'No em dashes allowed');
+        assert.doesNotMatch(value, /1년|a year/i, 'Must not promise one-year retention');
       }
     }
   });
@@ -512,6 +612,264 @@ describe('lookAlbumKeep decision logic and copy', () => {
       assert.deepEqual(missingRes, { ok: false, reason: 'missing' });
     } finally {
       setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
+      if (prevIdb) Object.defineProperty(globalThis, 'indexedDB', prevIdb);
+      else delete (globalThis as Record<string, unknown>).indexedDB;
+      if (prevKeyRange) Object.defineProperty(globalThis, 'IDBKeyRange', prevKeyRange);
+      else delete (globalThis as Record<string, unknown>).IDBKeyRange;
+    }
+  });
+
+  it('accepts only image Blobs, image data URLs, same-origin blob URLs, and same-origin /api URLs', async () => {
+    const prevWin = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const prevFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+    const fetchCalls: Array<{ url: string; init?: RequestInit }> = [];
+    Object.defineProperty(globalThis, 'window', {
+      value: {
+        location: {
+          origin: 'https://ainvtry.com',
+          hostname: 'ainvtry.com',
+          protocol: 'https:',
+          host: 'ainvtry.com',
+          port: '',
+          pathname: '/',
+          search: '',
+          hash: '',
+          href: 'https://ainvtry.com/',
+        },
+      },
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'fetch', {
+      value: async (input: string | URL | Request, init?: RequestInit) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        fetchCalls.push({ url, init });
+        if (url.endsWith('/not-an-image')) {
+          return {
+            ok: true,
+            blob: async () => new Blob(['<html>bad</html>'], { type: 'text/html' }),
+          };
+        }
+        return {
+          ok: true,
+          blob: async () => new Blob(['img-bytes'], { type: 'image/webp' }),
+        };
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      const directBlob = await frontPictureUrlToBlob(new Blob(['img'], { type: 'image/webp' }));
+      assert.ok(directBlob);
+      assert.equal(directBlob.type, 'image/webp');
+
+      const dataUrl = `data:image/png;base64,${Buffer.from('png-img').toString('base64')}`;
+      const fromData = await frontPictureUrlToBlob(dataUrl);
+      assert.ok(fromData);
+      assert.equal(fromData.type, 'image/png');
+      assert.equal(fetchCalls.length, 0);
+
+      const fromBlobUrl = await frontPictureUrlToBlob('blob:https://ainvtry.com/1234');
+      assert.ok(fromBlobUrl);
+      const fromRelApi = await frontPictureUrlToBlob('/api/vton/result.webp');
+      assert.ok(fromRelApi);
+      const fromAbsApi = await frontPictureUrlToBlob('https://ainvtry.com/api/vton/result.webp');
+      assert.ok(fromAbsApi);
+      assert.equal(fetchCalls.length, 3);
+      for (const call of fetchCalls) {
+        assert.equal(call.init?.credentials, 'same-origin');
+        assert.equal(call.init?.redirect, 'error');
+      }
+
+      fetchCalls.length = 0;
+      const blockedInputs: Array<string | Blob> = [
+        'https://evil.example.com/photo.png',
+        'http://evil.example.com/api/vton/1',
+        '//evil.example.com/api/vton/1',
+        '/api-other/photo.png',
+        '/uploads/photo.png',
+        '/api/../uploads/secret.png',
+        'data:text/html;base64,PHNjcmlwdD4=',
+        'blob:https://evil.example.com/1234',
+        'javascript:alert(1)',
+        new Blob(['<html>'], { type: 'text/html' }),
+      ];
+      for (const blocked of blockedInputs) {
+        assert.equal(await frontPictureUrlToBlob(blocked), null, `Expected reject for ${String(blocked)}`);
+      }
+      assert.equal(fetchCalls.length, 0, 'Blocked sources must never invoke fetch');
+
+      assert.equal(await frontPictureUrlToBlob('/api/vton/not-an-image'), null);
+      assert.equal(fetchCalls.length, 1);
+    } finally {
+      if (prevWin) Object.defineProperty(globalThis, 'window', prevWin);
+      else delete (globalThis as Record<string, unknown>).window;
+      if (prevFetch) Object.defineProperty(globalThis, 'fetch', prevFetch);
+      else delete (globalThis as Record<string, unknown>).fetch;
+    }
+  });
+
+  it('aborts late saves and calendar syncs after deleteAllLooks or deleteAllLooksOnDevice', async () => {
+    const prevWin = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const prevFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+    const prevIdb = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+    const prevKeyRange = Object.getOwnPropertyDescriptor(globalThis, 'IDBKeyRange');
+
+    let armSyncRace = false;
+    let clearOnce = false;
+    let clearResult: Awaited<ReturnType<typeof deleteAllLooks>> | null = null;
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: createFakeIndexedDb({
+        onBeforeReadComplete: async (storeName) => {
+          if (armSyncRace && !clearOnce && storeName === 'looks') {
+            clearOnce = true;
+            clearResult = await deleteAllLooks('101');
+          }
+        },
+      }),
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'IDBKeyRange', {
+      value: FakeKeyRange,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'window', {
+      value: {
+        location: {
+          origin: 'https://ainvtry.com',
+          hostname: 'ainvtry.com',
+          protocol: 'https:',
+          host: 'ainvtry.com',
+          port: '',
+          pathname: '/',
+          search: '',
+          hash: '',
+          href: 'https://ainvtry.com/',
+        },
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    let markFetchStarted: (() => void) | null = null;
+    let resolveFetch: (() => void) | null = null;
+    let fetchStarted = new Promise<void>((resolve) => {
+      markFetchStarted = resolve;
+    });
+    let fetchGate = new Promise<void>((resolve) => {
+      resolveFetch = resolve;
+    });
+    Object.defineProperty(globalThis, 'fetch', {
+      value: async () => {
+        markFetchStarted?.();
+        await fetchGate;
+        return {
+          ok: true,
+          blob: async () => new Blob(['late-img'], { type: 'image/webp' }),
+        };
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    setCurrentDeviceMemberId('101');
+    try {
+      const lateSave1 = saveLookFromFinishedFitting({
+        fittingKey: '101:2026-12-27:late1:1',
+        ownerId: '101',
+        dayKey: '2026-12-27',
+        scenarioVtonKey: 'late1',
+        outfitComboId: 'late_1',
+        styleMode: 'photorealistic',
+        avatarConfigHash: 'h1',
+        frontImageUrl: 'blob:https://ainvtry.com/late-front',
+        garments: [{ id: 1, name: '울 코트', category: 'outer', brand: 'Studio' }],
+        outfitLabel: '울 코트',
+        weather: null,
+        bodyEstimated: false,
+        isSample: false,
+        isDemo: false,
+        isArchivedPicture: false,
+        isFrontOnlyFailure: false,
+      });
+      await fetchStarted;
+      assert.deepEqual(await deleteAllLooks('101'), { ok: true, deleted: 0 });
+      resolveFetch?.();
+      assert.deepEqual(await lateSave1, { ok: false, reason: 'cleared' });
+      assert.equal(await getLook('101', buildLookAlbumKey('101', '2026-12-27', 'late_1')), null);
+
+      fetchStarted = new Promise<void>((resolve) => {
+        markFetchStarted = resolve;
+      });
+      fetchGate = new Promise<void>((resolve) => {
+        resolveFetch = resolve;
+      });
+      const lateSave2 = saveLookFromFinishedFitting({
+        fittingKey: '101:2026-12-27:late2:1',
+        ownerId: '101',
+        dayKey: '2026-12-27',
+        scenarioVtonKey: 'late2',
+        outfitComboId: 'late_2',
+        styleMode: 'photorealistic',
+        avatarConfigHash: 'h1',
+        frontImageUrl: '/api/vton/late-front.webp',
+        garments: [{ id: 1, name: '울 코트', category: 'outer', brand: 'Studio' }],
+        outfitLabel: '울 코트',
+        weather: null,
+        bodyEstimated: false,
+        isSample: false,
+        isDemo: false,
+        isArchivedPicture: false,
+        isFrontOnlyFailure: false,
+      });
+      await fetchStarted;
+      assert.equal(await deleteAllLooksOnDevice(), true);
+      resolveFetch?.();
+      assert.deepEqual(await lateSave2, { ok: false, reason: 'cleared' });
+      assert.equal(await getLook('101', buildLookAlbumKey('101', '2026-12-27', 'late_2')), null);
+
+      const seeded = await putLook({
+        ownerId: '101',
+        dayKey: '2026-12-27',
+        createdAt: 300,
+        picture: new Blob(['seed'], { type: 'image/webp' }),
+        garments: [{ id: 1, name: '울 코트', category: 'outer', brand: 'Studio' }],
+        weather: null,
+        styleMode: 'photorealistic',
+        avatarConfigHash: 'h1',
+        outfitComboId: 'sync_race',
+        outfitLabel: '울 코트',
+        bodyEstimated: false,
+        worn: false,
+      });
+      assert.equal(seeded.ok, true);
+
+      armSyncRace = true;
+      const synced = await syncLookAlbumOnCalendarSave({
+        ownerId: '101',
+        todayKey: '2026-12-27',
+        targetDayKey: '2026-12-28',
+        outfitComboId: 'sync_race',
+        isPlanned: true,
+      });
+      assert.equal(clearOnce, true);
+      assert.deepEqual(clearResult, { ok: true, deleted: 1 });
+      assert.deepEqual(synced, { ok: false, reason: 'cleared' });
+      assert.equal(await getLook('101', buildLookAlbumKey('101', '2026-12-28', 'sync_race')), null);
+    } finally {
+      setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
+      if (prevWin) Object.defineProperty(globalThis, 'window', prevWin);
+      else delete (globalThis as Record<string, unknown>).window;
+      if (prevFetch) Object.defineProperty(globalThis, 'fetch', prevFetch);
+      else delete (globalThis as Record<string, unknown>).fetch;
       if (prevIdb) Object.defineProperty(globalThis, 'indexedDB', prevIdb);
       else delete (globalThis as Record<string, unknown>).indexedDB;
       if (prevKeyRange) Object.defineProperty(globalThis, 'IDBKeyRange', prevKeyRange);

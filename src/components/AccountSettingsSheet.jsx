@@ -835,11 +835,21 @@ function AccountSettingsContent({
           return;
         }
       }
-      if (!user?.isSampleDemo && deletingOwnerId) {
-        try {
-          await clearMemberLooksOnAccountDeletion(deletingOwnerId);
-        } catch {
-          // 사진첩 삭제 오류가 나머지 계정 삭제 정리를 막지 않게 한다.
+      let lookDeleteResult = { ok: true, deleted: 0 };
+      if (!user?.isSampleDemo) {
+        if (deletingOwnerId) {
+          try {
+            const res = await clearMemberLooksOnAccountDeletion(deletingOwnerId);
+            lookDeleteResult =
+              res && typeof res.ok === 'boolean'
+                ? { ok: res.ok, deleted: Number(res.deleted) || 0 }
+                : { ok: false, deleted: 0 };
+          } catch {
+            // 사진첩 삭제 오류가 나머지 계정 삭제 정리를 막지 않게 한다.
+            lookDeleteResult = { ok: false, deleted: 0 };
+          }
+        } else {
+          lookDeleteResult = { ok: false, deleted: 0 };
         }
       }
       const { finished } = await purgeAllLocalUserData({
@@ -853,11 +863,19 @@ function AccountSettingsContent({
       }
       triggerHaptic('heavy');
       emitStatusCapsule(
-        tx(
-          lang,
-          '계정이 삭제되었습니다. 이 기기의 피팅 사진도 지웠어요. 다른 기기에 남긴 사진은 그 기기에서 직접 지워 주세요.',
-          'Account deleted. Fitting photos on this device were deleted too. Please delete any photos kept on other devices directly on those devices.'
-        )
+        !lookDeleteResult.ok
+          ? tx(
+              lang,
+              '계정은 삭제했어요. 이 기기의 피팅 사진은 지우지 못했어요. 브라우저 설정에서 이 사이트의 데이터를 지워 주세요.',
+              "Your account was deleted. The fitting photos on this device couldn't be deleted. Please clear this site's data in your browser settings."
+            )
+          : lookDeleteResult.deleted > 0
+            ? tx(
+                lang,
+                '계정이 삭제되었습니다. 이 기기의 피팅 사진도 지웠어요. 다른 기기에 남긴 사진은 그 기기에서 직접 지워 주세요.',
+                'Account deleted. Fitting photos on this device were deleted too. Please delete any photos kept on other devices directly on those devices.'
+              )
+            : tx(lang, '계정이 삭제되었습니다.', 'Account deleted.')
       );
       onAccountDeleted?.();
     } catch (err) {

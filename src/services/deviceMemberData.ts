@@ -18,6 +18,7 @@ import {
 import { clearAllFirstGuideStates } from './firstGuide.ts';
 import { clearAllGarmentDrafts } from './garmentDraftStore.ts';
 import {
+  type DeleteLooksResult,
   type ManualSignOutLookAction,
   clearLookAlbumSettings,
   countAndBytes,
@@ -158,24 +159,24 @@ export async function resolveManualSignOutDecision(
 export async function finishManualSignOutLooks(
   ownerId: string | number | null | undefined,
   options?: { keepLookAlbum?: boolean }
-): Promise<{ deleted: number; kept: boolean }> {
+): Promise<{ ok: boolean; deleted: number; kept: boolean }> {
   const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
   if (
     !normalizedOwnerId ||
     normalizedOwnerId === GUEST_DEVICE_OWNER_ID ||
     !matchesExpectedDeviceOwner(normalizedOwnerId)
   ) {
-    return { deleted: 0, kept: true };
+    return { ok: true, deleted: 0, kept: true };
   }
   const shouldKeep =
     typeof options?.keepLookAlbum === 'boolean'
       ? options.keepLookAlbum
       : readLookAlbumSettings(normalizedOwnerId).keepAfterSignOut;
   if (shouldKeep) {
-    return { deleted: 0, kept: true };
+    return { ok: true, deleted: 0, kept: true };
   }
-  const deleted = await deleteAllLooks(normalizedOwnerId);
-  return { deleted, kept: false };
+  const res = await deleteAllLooks(normalizedOwnerId);
+  return { ok: res.ok, deleted: res.deleted, kept: false };
 }
 
 /**
@@ -183,14 +184,14 @@ export async function finishManualSignOutLooks(
  */
 export async function clearMemberLooksOnAccountDeletion(
   ownerId: string | number | null | undefined
-): Promise<number> {
+): Promise<DeleteLooksResult> {
   const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
   if (
     !normalizedOwnerId ||
     normalizedOwnerId === GUEST_DEVICE_OWNER_ID ||
     !matchesExpectedDeviceOwner(normalizedOwnerId)
   ) {
-    return 0;
+    return { ok: false, deleted: 0 };
   }
   clearLookAlbumSettings(normalizedOwnerId);
   return deleteAllLooks(normalizedOwnerId);
