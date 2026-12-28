@@ -65,6 +65,9 @@ const { hashSessionToken } = tokenMod;
 const routerMod = await import('../../server/vtonRouter.js');
 const { createVtonRouter, findJobGarmentIds } = routerMod;
 
+const slotsMod = await import('../../server/vton/slots.js');
+const { resolveEquippedVtonSlots } = slotsMod;
+
 const servers: http.Server[] = [];
 
 function makeSuccessResult() {
@@ -108,13 +111,19 @@ async function seedConsentedMember(tag: string) {
   return { userId, token: rawToken, closet };
 }
 
-async function insertGarment(closetOwner: string, name: string, imageUrl = '/seed/white-shirt.jpg') {
+async function insertGarment(
+  closetOwner: string,
+  name: string,
+  imageUrl = '/seed/white-shirt.jpg',
+  category = 'top',
+  subcategory = 'shirt'
+) {
   const res = await db
     .prepare(
       `INSERT INTO garments (closet_owner, name, category, subcategory, color_name, color_hex, image_url)
-       VALUES (?, ?, 'top', 'shirt', '화이트', '#FFFFFF', ?)`
+       VALUES (?, ?, ?, ?, '화이트', '#FFFFFF', ?)`
     )
-    .run(closetOwner, name, imageUrl);
+    .run(closetOwner, name, category, subcategory, imageUrl);
   return Number(res.lastInsertRowid);
 }
 
@@ -238,9 +247,9 @@ function wrapDb(
       (baseDb.transaction as (...a: unknown[]) => unknown)(...args),
     prepare(sql: string) {
       const stmt = baseDb.prepare(sql);
-      if (matcher.onGarmentSelectAll && /SELECT\s+id\s+FROM\s+garments/i.test(sql)) {
+      if (matcher.onGarmentSelectAll && /FROM\s+garments\b/i.test(sql)) {
         return {
-          get: (...args: unknown[]) => stmt.get(...args),
+          get: async () => matcher.onGarmentSelectAll!(),
           all: async () => matcher.onGarmentSelectAll!(),
           run: (...args: unknown[]) => stmt.run(...args),
         };
@@ -559,41 +568,174 @@ describe('vtonDepartedGarment api', () => {
     assert.ok(stored.result_json && stored.result_json.includes('data:image'));
   });
 
-  test('(e) findJobGarmentIds supports every resolveEquippedVtonSlots input shape and excludes unauthorized items', async () => {
+  test('(e) findJobGarmentIds matches resolveEquippedVtonSlots across every input form', async () => {
     const owner = await seedConsentedMember('shapes_owner');
     const other = await seedConsentedMember('shapes_other');
 
     const urlA = `/uploads/shape_a_${crypto.randomBytes(4).toString('hex')}.webp`;
     const urlB = `/uploads/shape_b_${crypto.randomBytes(4).toString('hex')}.webp`;
-    const id1 = await insertGarment(owner.closet, 'G1');
-    const id2 = await insertGarment(owner.closet, 'G2');
-    const id3 = await insertGarment(owner.closet, 'G3');
-    const id4 = await insertGarment(owner.closet, 'G4');
-    const id5 = await insertGarment(owner.closet, 'G5', urlA);
-    const id6 = await insertGarment(owner.closet, 'G6', urlB);
-    const id7 = await insertGarment(owner.closet, 'G7');
-    const otherId = await insertGarment(other.closet, 'Other');
+    const top1 = await insertGarment(owner.closet, 'Top 1', '/seed/white-shirt.jpg', 'top', 'shirt');
+    const top2 = await insertGarment(owner.closet, 'Top 2', '/seed/white-shirt.jpg', 'top', 'shirt');
+    const bottom1 = await insertGarment(owner.closet, 'Bottom 1', '/seed/charcoal-slacks.jpg', 'bottom', 'slacks');
+    const outer1 = await insertGarment(owner.closet, 'Outer 1', '/seed/beige-trench.jpg', 'outer', 'trench');
+    const urlALow = await insertGarment(owner.closet, 'Url A Low', urlA, 'top', 'shirt');
+    const urlAHigh = await insertGarment(owner.closet, 'Url A High', urlA, 'top', 'shirt');
+    const urlBOnly = await insertGarment(owner.closet, 'Url B', urlB, 'bottom', 'slacks');
+    const otherId = await insertGarment(other.closet, 'Other', '/seed/white-shirt.jpg', 'top', 'shirt');
 
-    const found = await findJobGarmentIds(db, {
+    const authContext = {
       isAuthenticated: true,
+      isSampleGuest: false,
       authorizedClosets: [owner.closet],
-      item_ids: [id1, String(id2), otherId],
-      items: [{ id: String(id3) }],
-      garments: [id4],
-      slots: { top: { image_url: urlA } },
-      equipped: { bottom: { imageUrl: urlB } },
-      equippedSlots: { shoes: { id: id7 } },
-      outfit: { outer: { id: otherId } },
-    });
-    assert.deepEqual(
-      found.sort((a: number, b: number) => a - b),
-      [id1, id2, id3, id4, id5, id6, id7].sort((a, b) => a - b)
-    );
+    };
+
+    const cases: Array<{
+      label: string;
+      input: Record<string, unknown>;
+      expectedSlots?: string[];
+      extraIds?: number[];
+      expectIds?: number[];
+    }> = [
+      { label: 'itemIds', input: { itemIds: [top1, bottom1] }, expectIds: [top1, bottom1] },
+      { label: 'item_ids', input: { item_ids: [top1, otherId] }, expectIds: [top1] },
+      {
+        label: 'items',
+        input: { items: [{ id: top1, category: 'top' }, { id: bottom1, category: 'bottom' }] },
+        expectIds: [top1, bottom1],
+      },
+      {
+        label: 'garments',
+        input: { garments: [{ id: outer1, category: 'outer' }] },
+        expectIds: [outer1],
+      },
+      {
+        label: 'garments together with items',
+        input: {
+          garments: [{ id: top1, category: 'top' }],
+          items: [{ id: bottom1, category: 'bottom' }],
+        },
+        expectIds: [top1],
+      },
+      {
+        label: 'outfit',
+        input: { outfit: { top: { id: top1, category: 'top' } } },
+        expectIds: [top1],
+      },
+      {
+        label: 'equippedSlots',
+        input: { equippedSlots: { bottom: { id: bottom1, category: 'bottom' } } },
+        expectIds: [bottom1],
+      },
+      {
+        label: 'equipped',
+        input: { equipped: { outer: { id: outer1, category: 'outer' } } },
+        expectIds: [outer1],
+      },
+      {
+        label: 'slots replaces earlier map',
+        input: {
+          equipped: { top: { id: top1, category: 'top' } },
+          slots: { top: { id: top2, category: 'top' } },
+        },
+        expectIds: [top2],
+      },
+      {
+        label: 'null in later map clears slot',
+        input: {
+          itemIds: [top1, bottom1],
+          slots: { top: null },
+        },
+        expectIds: [bottom1],
+      },
+      {
+        label: 'null in slots clears outfit',
+        input: {
+          outfit: { top: { id: top1, category: 'top' } },
+          slots: { top: null },
+        },
+        expectIds: [],
+      },
+      {
+        label: 'digit strings',
+        input: {
+          itemIds: [String(top1)],
+          slots: { bottom: { id: String(bottom1) } },
+        },
+        expectIds: [top1, bottom1],
+      },
+      {
+        label: 'object with only upload image_url picks lowest id',
+        input: { slots: { top: { image_url: urlA } } },
+        expectedSlots: ['top'],
+        extraIds: [urlALow],
+        expectIds: [urlALow],
+      },
+      {
+        label: 'object with only upload imageUrl picks lowest id',
+        input: { equipped: { bottom: { imageUrl: urlB } } },
+        expectedSlots: ['bottom'],
+        extraIds: [urlBOnly],
+        expectIds: [urlBOnly],
+      },
+      {
+        label: 'object with id and shared image_url keeps only its id',
+        input: { slots: { top: { id: urlAHigh, category: 'top', image_url: urlA } } },
+        expectIds: [urlAHigh],
+      },
+      {
+        label: 'packshotDataUrl overrides image_url',
+        input: {
+          slots: {
+            top: {
+              id: top1,
+              category: 'top',
+              packshotDataUrl: sampleJpegDataUrl,
+              image_url: urlA,
+            },
+          },
+        },
+        expectIds: [top1],
+      },
+      {
+        label: 'packshotDataUrl with upload address resolves lowest id',
+        input: { slots: { top: { packshotDataUrl: urlA } } },
+        expectedSlots: ['top'],
+        extraIds: [urlALow],
+        expectIds: [urlALow],
+      },
+      {
+        label: 'unauthorized garment excluded',
+        input: { outfit: { top: { id: otherId, category: 'top' } } },
+        expectIds: [],
+      },
+    ];
+
+    const sortNums = (list: number[]) => [...new Set(list)].sort((a, b) => a - b);
+
+    for (const tc of cases) {
+      const resolved = (await resolveEquippedVtonSlots(tc.input, authContext)) as Record<
+        string,
+        { id?: number | null }
+      >;
+      if (tc.expectedSlots) {
+        assert.deepEqual(Object.keys(resolved).sort(), [...tc.expectedSlots].sort(), tc.label);
+      }
+      const resolverIds = Object.values(resolved)
+        .map((entry) => Number(entry?.id))
+        // The resolver keeps what the app sent; an id outside the member's closets is not tracked.
+        .filter((id) => Number.isSafeInteger(id) && id > 0 && id !== otherId);
+      const expected = sortNums([...resolverIds, ...(tc.extraIds || [])]);
+      const actual = sortNums(await findJobGarmentIds(db, { ...tc.input, ...authContext }));
+      assert.deepEqual(actual, expected, tc.label);
+      if (tc.expectIds) {
+        assert.deepEqual(actual, sortNums(tc.expectIds), `${tc.label} exact`);
+      }
+    }
 
     const guestFound = await findJobGarmentIds(db, {
       isAuthenticated: false,
       authorizedClosets: [owner.closet],
-      itemIds: [id1],
+      itemIds: [top1],
     });
     assert.deepEqual(guestFound, []);
   });

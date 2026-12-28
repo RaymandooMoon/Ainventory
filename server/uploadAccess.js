@@ -7,6 +7,7 @@
  */
 
 const GARMENT_PHOTO_COLUMNS = ['image_url', 'back_image_url', 'original_front_url', 'receipt_image_url'];
+export const SHOPPING_CHECK_GARMENT_NOTE = '오프라인 쇼핑 판독 후 구매 등록';
 
 /**
  * @param {any} conn
@@ -105,39 +106,54 @@ export async function releaseDepartedCheckPictures(conn, closetKey = null) {
 }
 
 /**
- * Marks the bought shopping checks of a closet whose picture belonged to a deleted garment and no
- * other garment still uses. A marked check no longer keeps or shows the picture. The check and its
- * address stay as they were saved.
+ * Marks the shopping checks tied to a deleted garment so they no longer keep or show its uploaded
+ * picture. Checks from before `added_garment_id` existed match only when marked as bought in the
+ * same closet with the same photo and the unmodified note written by a shop check purchase.
+ * The check and its address stay as they were saved; while another garment still uses the picture,
+ * the file stays visible through that garment.
  *
  * @param {any} conn
- * @param {string} closetKey
- * @param {Array<string | null | undefined>} urls
+ * @param {{ id?: number | string | null; closet_owner?: string | null; image_url?: string | null; notes?: string | null } | null | undefined} garment
  * @returns {Promise<number>} how many checks were marked
  */
-export async function releaseDeletedGarmentCheckPictures(conn, closetKey, urls) {
-  const key = String(closetKey || '').trim();
-  if (!key) return 0;
-  const distinctUrls = Array.from(
-    new Set(
-      (Array.isArray(urls) ? urls : [])
-        .map((url) => String(url || '').trim())
-        .filter((url) => url.startsWith('/uploads/'))
-    )
-  );
-  if (distinctUrls.length === 0) return 0;
-  const usesPicture = `(${GARMENT_PHOTO_COLUMNS.map((column) => `g.${column} = ?`).join(' OR ')})`;
-  const stmt = conn.prepare(
-    `UPDATE shopping_checks SET picture_released = 1
-     WHERE picture_released = 0
-       AND was_bought = 1
-       AND closet_owner = ?
-       AND image_url = ?
-       AND NOT EXISTS (SELECT 1 FROM garments g WHERE ${usesPicture})`
-  );
-  let released = 0;
-  for (const url of distinctUrls) {
-    const result = await stmt.run(key, url, ...GARMENT_PHOTO_COLUMNS.map(() => url));
-    released += Number(result?.changes || 0);
+export async function releaseDeletedGarmentCheckPictures(conn, garment) {
+  const garmentId = Number(garment?.id);
+  if (!Number.isSafeInteger(garmentId) || garmentId <= 0) return 0;
+  const closetOwner = String(garment?.closet_owner || '').trim();
+  const imageUrl = String(garment?.image_url || '').trim();
+  const notes = String(garment?.notes || '');
+  const legacyMatch =
+    Boolean(closetOwner) &&
+    imageUrl.startsWith('/uploads/') &&
+    notes.startsWith(SHOPPING_CHECK_GARMENT_NOTE);
+
+  if (!legacyMatch) {
+    const result = await conn
+      .prepare(
+        `UPDATE shopping_checks SET picture_released = 1
+         WHERE picture_released = 0
+           AND image_url LIKE '/uploads/%'
+           AND added_garment_id = ?`
+      )
+      .run(garmentId);
+    return Number(result?.changes || 0);
   }
-  return released;
+
+  const result = await conn
+    .prepare(
+      `UPDATE shopping_checks SET picture_released = 1
+       WHERE picture_released = 0
+         AND image_url LIKE '/uploads/%'
+         AND (
+           added_garment_id = ?
+           OR (
+             added_garment_id IS NULL
+             AND was_bought = 1
+             AND closet_owner = ?
+             AND image_url = ?
+           )
+         )`
+    )
+    .run(garmentId, closetOwner, imageUrl);
+  return Number(result?.changes || 0);
 }

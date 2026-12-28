@@ -33,7 +33,10 @@ import { analyzeShoppingCandidate } from '../engine.js';
 import { enqueuePendingUploadUrls } from '../pendingStorageDeletionService.js';
 import { awardProgressionXp } from '../progressionService.js';
 import { SITE_DEMO_ROLE_CODE } from '../rbac.js';
-import { findReadableUploadRow } from '../uploadAccess.js';
+import {
+  SHOPPING_CHECK_GARMENT_NOTE,
+  findReadableUploadRow,
+} from '../uploadAccess.js';
 
 const CURRENT_MEMBER_SQL = `EXISTS (
   SELECT 1 FROM closet_members cm
@@ -388,7 +391,12 @@ export function registerShoppingRoutes(router, deps) {
     // A picture that left the closet with its garment is shown as the studio image.
     const readableClosets = [...authz.closets, ...(req.userClosetAuth?.allReadable || [])];
     const history = [];
-    for (const { picture_released: _released, was_bought: _wasBought, ...row } of rows) {
+    for (const {
+      picture_released: _released,
+      was_bought: _wasBought,
+      added_garment_id: _addedGarmentId,
+      ...row
+    } of rows) {
       const imageUrl = String(row.image_url || '');
       const hidden =
         imageUrl.startsWith('/uploads/') &&
@@ -488,7 +496,7 @@ export function registerShoppingRoutes(router, deps) {
                 seasons, min_temp, max_temp, water_resistant, formality,
                 brand, price, wear_count, status, image_url, notes,
                 fabric, slot_key, base_glb, physics_preset, custom_texture
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'smart', ?, ?, 0, 'active', ?, '오프라인 쇼핑 판독 후 구매 등록', 'cotton', ?, ?, ?, ?)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'smart', ?, ?, 0, 'active', ?, ?, 'cotton', ?, ?, ?, ?)
             `)
             .run(
               freshCheck.closet_owner,
@@ -503,13 +511,18 @@ export function registerShoppingRoutes(router, deps) {
               String(brand || '').trim().slice(0, 80),
               freshCheck.price,
               closetImageUrl,
+              SHOPPING_CHECK_GARMENT_NOTE,
               spec.slotKey,
               spec.baseGlb,
               spec.physicsPreset,
               closetImageUrl.startsWith('/uploads/') ? 1 : 0
             );
+          const addedGarmentId = Number(insert.lastInsertRowid);
+          await conn
+            .prepare('UPDATE shopping_checks SET added_garment_id = ? WHERE id = ?')
+            .run(addedGarmentId, freshCheck.id);
           const createdGarment = parseGarmentRow(
-            await conn.prepare('SELECT * FROM garments WHERE id = ?').get(insert.lastInsertRowid)
+            await conn.prepare('SELECT * FROM garments WHERE id = ?').get(addedGarmentId)
           );
           return { notFound: false, createdGarment };
         }

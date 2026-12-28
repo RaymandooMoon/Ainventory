@@ -732,12 +732,7 @@ export function registerGarmentItemRoutes(router, deps) {
           if (Number(delRes?.changes || 0) === 0) {
             throw createGarmentMovedRetryError();
           }
-          await releaseDeletedGarmentCheckPictures(conn, closetOwner, [
-            fresh.image_url,
-            fresh.back_image_url,
-            fresh.original_front_url,
-            fresh.receipt_image_url,
-          ]);
+          await releaseDeletedGarmentCheckPictures(conn, fresh);
           return fresh;
         },
         { need: 'editor' }

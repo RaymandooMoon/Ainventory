@@ -15,6 +15,8 @@ import {
   invalidateVtonCacheEntryAsync,
 } from './vton/cache.js';
 import { applyCachedQcWarningFields, resolveVtonCacheKeys } from './vton/synthesize.js';
+import { VTON_SLOTS } from './vton/constants.js';
+import { collectVtonSlotCandidates, resolveVtonCandidateImageRef } from './vton/slots.js';
 import {
   appendVtonQcFailureLog,
   buildUnusablePictureFallback,
@@ -416,8 +418,8 @@ async function lookupCachedVtonSynthesis(params = {}, { db: targetDb = db } = {}
 }
 
 /**
- * Reads garment ids referenced by a signed-in fitting request across every input shape
- * `resolveEquippedVtonSlots` accepts, keeping only ids present now in `params.authorizedClosets`.
+ * Reads garment ids for the final resolved slot candidates of a signed-in fitting request,
+ * keeping only ids present now in `params.authorizedClosets`.
  * @param {any} targetDb
  * @param {Record<string, any>} [params]
  * @returns {Promise<number[]>}
@@ -429,58 +431,35 @@ export async function findJobGarmentIds(targetDb, params = {}) {
     : [];
   if (validClosets.length === 0) return [];
 
+  const candidateBySlot = await collectVtonSlotCandidates(
+    params,
+    {
+      authorizedClosets: validClosets,
+      isSampleGuest: params.isSampleGuest,
+      isAuthenticated: params.isAuthenticated,
+      handedness: params.handedness,
+    },
+    { strict: true, db: targetDb }
+  );
+
   /** @type {Set<number>} */
   const candidateIds = new Set();
   /** @type {Set<string>} */
   const candidateUrls = new Set();
 
-  const collectEntry = (entry) => {
-    if (entry === null || entry === undefined || entry === false) return;
-    if (typeof entry === 'number') {
-      if (Number.isSafeInteger(entry) && entry > 0) candidateIds.add(entry);
-      return;
-    }
-    if (typeof entry === 'string') {
-      const trimmed = entry.trim();
-      if (/^\d+$/.test(trimmed)) {
-        const num = Number(trimmed);
-        if (Number.isSafeInteger(num) && num > 0) candidateIds.add(num);
-      }
-      return;
-    }
-    if (typeof entry === 'object' && !Array.isArray(entry)) {
-      if (entry.id !== null && entry.id !== undefined) {
-        const idNum =
-          typeof entry.id === 'number'
-            ? entry.id
-            : typeof entry.id === 'string' && /^\d+$/.test(entry.id.trim())
-              ? Number(entry.id.trim())
-              : Number.NaN;
-        if (Number.isSafeInteger(idNum) && idNum > 0) candidateIds.add(idNum);
-      }
-      for (const rawUrl of [entry.image_url, entry.imageUrl]) {
-        if (typeof rawUrl === 'string') {
-          const trimmed = rawUrl.trim();
-          if (trimmed.startsWith('/uploads/')) candidateUrls.add(trimmed);
-        }
+  for (const slot of VTON_SLOTS) {
+    const rawItem = candidateBySlot.get(slot);
+    if (!rawItem) continue;
+    if (typeof rawItem.id !== 'boolean') {
+      const idNum = Number(rawItem.id);
+      if (Number.isSafeInteger(idNum) && idNum > 0) {
+        candidateIds.add(idNum);
       }
     }
-  };
-
-  const rawIds = params.itemIds ?? params.item_ids;
-  if (Array.isArray(rawIds)) {
-    for (const id of rawIds.slice(0, 28)) collectEntry(id);
-  }
-  for (const rawArray of [params.garments, params.items]) {
-    if (Array.isArray(rawArray)) {
-      for (const item of rawArray.slice(0, 28)) collectEntry(item);
-    }
-  }
-  for (const container of [params.outfit, params.equippedSlots, params.equipped, params.slots]) {
-    if (container && typeof container === 'object' && !Array.isArray(container)) {
-      for (const val of Object.values(container)) {
-        collectEntry(val);
-      }
+    const rawImageRef = resolveVtonCandidateImageRef(rawItem);
+    const imageRef = typeof rawImageRef === 'string' ? rawImageRef.trim() : '';
+    if (imageRef.startsWith('/uploads/')) {
+      candidateUrls.add(imageRef);
     }
   }
 
@@ -488,31 +467,49 @@ export async function findJobGarmentIds(targetDb, params = {}) {
   const urls = [...candidateUrls];
   if (ids.length === 0 && urls.length === 0) return [];
 
-  /** @type {string[]} */
-  const conditions = [];
-  /** @type {Array<string | number>} */
-  const bindings = [...validClosets];
-  if (ids.length > 0) {
-    conditions.push(`id IN (${ids.map(() => '?').join(', ')})`);
-    bindings.push(...ids);
-  }
-  if (urls.length > 0) {
-    conditions.push(`image_url IN (${urls.map(() => '?').join(', ')})`);
-    bindings.push(...urls);
-  }
   const closetPlaceholders = validClosets.map(() => '?').join(', ');
-  const rows = await targetDb
-    .prepare(
-      `SELECT id FROM garments WHERE closet_owner IN (${closetPlaceholders}) AND (${conditions.join(' OR ')})`
-    )
-    .all(...bindings);
-  return [
-    ...new Set(
-      (rows || [])
-        .map((row) => Number(row?.id))
-        .filter((id) => Number.isSafeInteger(id) && id > 0)
-    ),
-  ];
+  /** @type {number[]} */
+  const keptIds = [];
+  /** @type {Set<string>} */
+  const coveredUrls = new Set();
+
+  if (ids.length > 0) {
+    const idRows = await targetDb
+      .prepare(
+        `SELECT id, image_url FROM garments
+         WHERE closet_owner IN (${closetPlaceholders})
+           AND id IN (${ids.map(() => '?').join(', ')})`
+      )
+      .all(...validClosets, ...ids);
+    for (const row of idRows || []) {
+      const id = Number(row?.id);
+      if (!Number.isSafeInteger(id) || id <= 0) continue;
+      keptIds.push(id);
+      if (typeof row?.image_url === 'string' && row.image_url.trim()) {
+        coveredUrls.add(row.image_url.trim());
+      }
+    }
+  }
+
+  const uncoveredUrls = urls.filter((url) => !coveredUrls.has(url));
+  if (uncoveredUrls.length > 0) {
+    const urlRows = await targetDb
+      .prepare(
+        `SELECT image_url, MIN(id) AS id FROM garments
+         WHERE closet_owner IN (${closetPlaceholders})
+           AND image_url IN (${uncoveredUrls.map(() => '?').join(', ')})
+         GROUP BY image_url`
+      )
+      .all(...validClosets, ...uncoveredUrls);
+    for (const row of urlRows || []) {
+      const id = Number(row?.id);
+      if (Number.isSafeInteger(id) && id > 0) {
+        keptIds.push(id);
+      }
+    }
+  }
+
+  return [...new Set(keptIds)];
 }
 
 export function createVtonRouter(options = {}) {
