@@ -1,3 +1,4 @@
+import { renderFittingExportPng } from '../../src/utils/imageExport.ts';
 import { BRAND_LOGO_WAIT_MS } from '../../src/utils/brandLogoCanvas.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
@@ -13,6 +14,8 @@ interface ShareEnvLog {
   blobMime: string | null;
   fillTexts: string[];
   drawImageCalls: number;
+  drawPositions: number[][];
+  fills: number[][];
   loadedSrcs: string[];
   shareCalls: Array<{ title?: string; text?: string; files?: File[] }>;
   downloads: Array<{ href: string; download: string }>;
@@ -54,17 +57,20 @@ async function runWithShareEnv(
 ): Promise<ShareEnvLog> {
   const log: ShareEnvLog = {
     width: 0, height: 0, blobMime: null, fillTexts: [], drawImageCalls: 0,
-    loadedSrcs: [], shareCalls: [], downloads: [], revoked: [],
+    drawPositions: [], fills: [], loadedSrcs: [], shareCalls: [], downloads: [], revoked: [],
   };
   const noop = () => {};
   // Stub canvas records dimensions, requested MIME type, fillText strings, and drawImage counts (no pixel drawing).
   const ctx = {
     fillStyle: '', strokeStyle: '', lineWidth: 0, font: '', textAlign: 'left',
     createLinearGradient: () => ({ addColorStop: noop }),
-    fillRect: noop, beginPath: noop, roundRect: noop, arc: noop, stroke: noop, fill: noop,
+    fillRect: (...args: number[]) => log.fills.push(args), beginPath: noop, roundRect: noop, arc: noop, stroke: noop, fill: noop,
     measureText: (text: string) => ({ width: text.length * (opts.textWidth ?? 14) }),
     fillText: (text: string) => { log.fillTexts.push(text); },
-    drawImage: () => { log.drawImageCalls += 1; },
+    drawImage: (_image: unknown, ...args: number[]) => {
+      log.drawImageCalls += 1;
+      log.drawPositions.push(args);
+    },
   };
   const canvas = {
     set width(v: number) { log.width = v; },
@@ -79,6 +85,8 @@ async function runWithShareEnv(
   };
   class FakeImage {
     crossOrigin = ''; width = 0; height = 0;
+    naturalWidth = 1600;
+    naturalHeight = 800;
     onload: (() => void) | null = null;
     onerror: (() => void) | null = null;
     set src(val: string) {
@@ -136,6 +144,34 @@ async function runWithShareEnv(
 }
 
 describe('core OOTD share card options, Blob type, and share hand-over (stub canvas)', () => {
+  it('preserves natural dimensions and draws the mark below the original fitting', async () => {
+    const log = await runWithShareEnv({}, async () => {
+      const blob = await renderFittingExportPng('sheet.webp');
+      assert.equal(blob?.type, 'image/png');
+      assert.equal(await renderFittingExportPng('fail.jpg'), null);
+    });
+    assert.equal(log.width, 1600);
+    assert.ok(log.height > 800);
+    assert.deepEqual(log.drawPositions, [[0, 0]]);
+    assert.deepEqual(log.fills, [[0, 800, 1600, log.height - 800]]);
+    assert.deepEqual(log.fillTexts, ['AI 생성']);
+  });
+
+  it('marks only a rendered fitting snapshot on both OOTD sizes, including the file share fallback', async () => {
+    for (const ratio of ['4:5', '9:16'] as const) {
+      for (const snapshotUrl of ['fitting', 'fail', undefined]) {
+        const log = await runWithShareEnv({ hasShare: true, canShare: false }, async () => {
+          const blob = await renderOotdShareCardPng({ ratio, snapshotUrl, garmentImages: ['garment'] });
+          assert.ok(blob);
+          assert.equal(await shareOrDownloadCardBlob(blob, 'look.png'), 'downloaded');
+        });
+        assert.equal(log.height, ratio === '4:5' ? 1350 : 1920);
+        assert.equal(log.fillTexts.filter((text) => text === 'AI 생성').length, snapshotUrl === 'fitting' ? 1 : 0);
+        assert.equal(log.downloads.length, 1);
+      }
+    }
+  });
+
   it('27. sets 1080x1920/1080x1350 canvas size, requests image/png Blob, and passes weather/tag strings (not pixel drawing)', async () => {
     const cases: Array<{
       name: string; ratio?: OotdCardRatio; showWeather?: boolean; showTags?: boolean;

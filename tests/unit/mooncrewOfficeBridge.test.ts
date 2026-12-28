@@ -14,12 +14,15 @@ import {
   isMooncrewRefreshMessage,
   mooncrewBridgeEvents,
   mooncrewHeadlineKo,
+  approvalTimeKo,
+  isLongApprovalDetail,
   mooncrewHiddenApprovalsCount,
   mooncrewStatusChips,
   mooncrewStatusKo,
   type MooncrewOfficeAgent,
   type MooncrewOfficeSnapshot,
 } from '../../src/dev-hq/exec-slice/mooncrewOfficeBridge.ts';
+import { mayBeCutApproval } from '../../src/hq/charm/charmModel.ts';
 import { CREW_CHARACTERS, CREW_SPRITE_KEYS, resolveCrewFrame, seatedHeightScale, spriteFramePaths, toActorSpriteKey } from '../../src/dev-hq/exec-slice/execCrewSprites.ts';
 import { mooncrewCharacterError, saveMooncrewCharacter } from '../../src/dev-hq/exec-slice/mooncrewCharacterApi.ts';
 import { clipChipText, resolveChipSource } from '../../src/dev-hq/exec-slice/execStatusChips.ts';
@@ -332,6 +335,20 @@ describe('applyMooncrewOfficeLoad and hidden approval count', () => {
     assert.equal(mooncrewHiddenApprovalsCount(5), 0);
     assert.equal(mooncrewHiddenApprovalsCount(6), 1);
     assert.equal(mooncrewHiddenApprovalsCount(9), 4);
+  });
+
+  it('folds a long request and says when it was made', () => {
+    assert.equal(isLongApprovalDetail(''), false);
+    assert.equal(isLongApprovalDetail('🙂'.repeat(160)), false);
+    assert.equal(isLongApprovalDetail('가'.repeat(161)), true);
+    assert.equal(isLongApprovalDetail('a\nb\nc\nd'), false);
+    assert.equal(isLongApprovalDetail('a\nb\nc\nd\ne'), true);
+    assert.equal(approvalTimeKo('2026-12-28T07:02:00.000Z', 'Asia/Seoul'), '12월 28일 16:02');
+    assert.equal(mayBeCutApproval({ title: '가'.repeat(139), detail: 'x'.repeat(1999) }), false);
+    assert.equal(mayBeCutApproval({ title: '가'.repeat(140) }), true);
+    assert.equal(mayBeCutApproval({ title: 'Go', detail: 'x'.repeat(2000) }), true);
+    assert.equal(approvalTimeKo(undefined), '');
+    assert.equal(approvalTimeKo('soon'), '');
   });
 
   it('builds a Mooncrew OLED summary with real counts and seated statuses', () => {

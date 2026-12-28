@@ -1,3 +1,4 @@
+import { drawFittingMark, loadCanvasImg } from './imageExport.ts';
 import { BRAND_LOGO_ASPECT, loadBrandLogoPicture } from './brandLogoCanvas.ts';
 
 export type OotdCardRatio = '9:16' | '4:5';
@@ -9,6 +10,7 @@ export interface OotdShareCardOptions {
   showWeather?: boolean;
   showTags?: boolean;
   garmentTags?: string[];
+  /** Generated fitting only. Original clothing photos belong in garmentImages. */
   snapshotUrl?: string;
   garmentImages?: string[];
   lang?: 'ko' | 'en' | string;
@@ -23,17 +25,6 @@ function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number):
   const letters = Array.from(text);
   while (letters.length > 1 && ctx.measureText(`${letters.join('')}…`).width > maxWidth) letters.pop();
   return `${letters.join('').trimEnd()}…`;
-}
-
-async function loadCanvasImg(src: string): Promise<HTMLImageElement | null> {
-  if (!src || typeof Image === 'undefined') return null;
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
-    img.src = src;
-  });
 }
 
 export async function renderOotdShareCardPng(options: OotdShareCardOptions): Promise<Blob | null> {
@@ -150,6 +141,9 @@ export async function renderOotdShareCardPng(options: OotdShareCardOptions): Pro
     ctx.fillText('iNVTRY', width - 76, height - 90);
     ctx.textAlign = 'left';
   }
+
+  // The gap between the hero and tags keeps the card ratio and the entire fitting intact.
+  if (mainImg) drawFittingMark(ctx, 70, heroTop + heroHeight, width - 140, 64);
 
   return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), 'image/png'));
 }
