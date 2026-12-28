@@ -404,6 +404,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
   weather,
   dayTarget = 'today',
   scenarioKey = 'live',
+  weatherLookNonce = 0,
   locationLabel,
   onOpenWeatherPopup,
   weatherPopupOpen = false,
@@ -1846,6 +1847,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
   const pendingScenarioApproveRef = useRef(null);
   const pendingScenarioSlotHydrationRef = useRef(false);
   const pendingScenarioHydrationUntilRef = useRef(0);
+  const prevWeatherLookNonceRef = useRef(weatherLookNonce);
   const prevRefreshNonceRef = useRef(forceRefreshNonce);
   const prevOutfitComboRef = useRef(outfitComboId);
   const prevClothesOnlyComboRef = useRef(clothesOnlyComboId);
@@ -1868,6 +1870,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
 
   // Manual garment changes in the wardrobe unpin history, abort initial countdown pre-gen, and return to primary stage flow
   useEffect(() => {
+    // The clothes of a weather choice can come after the time window on a slow connection.
+    const weatherLookArrived = prevWeatherLookNonceRef.current !== weatherLookNonce;
+    prevWeatherLookNonceRef.current = weatherLookNonce;
     if (prevOutfitComboRef.current !== outfitComboId) {
       prevOutfitComboRef.current = outfitComboId;
       clearScopedGenFlags();
@@ -1900,7 +1905,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
         setHistoryOverrideStyle(null);
         const isScenarioHydration =
           pendingScenarioSlotHydrationRef.current &&
-          Date.now() <= pendingScenarioHydrationUntilRef.current;
+          (weatherLookArrived || Date.now() <= pendingScenarioHydrationUntilRef.current);
         if (isScenarioHydration) {
           pendingScenarioSlotHydrationRef.current = false;
           pendingScenarioApproveRef.current = normalizedScenarioKey;
@@ -1912,8 +1917,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
         }
       }
     }
+    if (weatherLookArrived) pendingScenarioSlotHydrationRef.current = false;
   }, [
     outfitComboId,
+    weatherLookNonce,
     clothesOnlyComboId,
     normalizedScenarioKey,
     isDemoAccount,

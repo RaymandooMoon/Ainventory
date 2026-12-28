@@ -316,12 +316,15 @@ export default function OutfitStudioView({
   const [initialWeatherResolved, setInitialWeatherResolved] = useState(
     () => Boolean(preEquippedGarment || isDemoShowcaseAccount)
   );
+  // True while a weather choice waits for its clothes. A choice by hand in the meantime ends the wait.
   const forceAutoApplyWeatherRef = useRef(false);
   const scenarioSnapshotsRef = useRef({});
   const ensuredSeedClosetsRef = useRef(new Set());
 
   const [cityKey] = useState('seoul');
   const [scenarioKey, setScenarioKey] = useState('live');
+  // Counts the outfits that a weather choice put on by itself, however late its answer came.
+  const [weatherLookNonce, setWeatherLookNonce] = useState(0);
   const [dayTarget, setDayTarget] = useState('today');
   const [gpsCoords] = useState(null);
   const [selectedPlace, setSelectedPlace] = useState(() => getStoredSelectedPlace());
@@ -859,6 +862,7 @@ export default function OutfitStudioView({
             provisionalInitialSlotsRef.current = false;
             return mappedSlots;
           });
+          if (shouldForceOverwriteSlots) setWeatherLookNonce((n) => n + 1);
           if (
             !isDemoShowcaseAccount &&
             scenarioKey === 'live' &&
@@ -1705,6 +1709,7 @@ export default function OutfitStudioView({
         return next;
       });
       setHasExplicitSlotState(true);
+      forceAutoApplyWeatherRef.current = false;
       setUserLookChangeTick((n) => n + 1);
       if (applyShowcase) {
         setSlots(buildInitialStudioSlots(garments, null, true));
@@ -1886,6 +1891,7 @@ export default function OutfitStudioView({
     userModifiedSlotsRef.current = true;
     setUserEditedFromRec(true);
     setHasExplicitSlotState(true);
+    forceAutoApplyWeatherRef.current = false;
     setUserLookChangeTick((n) => n + 1);
     setSlots((prev) => ({
       ...prev,
@@ -1945,6 +1951,7 @@ export default function OutfitStudioView({
       setActiveRecId(targetRec.id);
       setLastAppliedLookIdx(lookIndex);
       setHasExplicitSlotState(true);
+      forceAutoApplyWeatherRef.current = false;
       setUserLookChangeTick((n) => n + 1);
       const rawMapped = mapWeatherRecToSlots(targetRec, garments, dressingWeather, {
         allowOutdoorUmbrella: isEquippedStageOutdoor,
@@ -2072,6 +2079,7 @@ export default function OutfitStudioView({
     markTodayOutfitGenerated();
     setActiveRecId(null);
     setHasExplicitSlotState(true);
+    forceAutoApplyWeatherRef.current = false;
     setUserLookChangeTick((n) => n + 1);
     if (targetSlotKey === 'acc_umbrella') {
       autoEquippedUmbrellaIdRef.current = null;
@@ -2090,6 +2098,7 @@ export default function OutfitStudioView({
     setUserEditedFromRec(true);
     setActiveRecId(null);
     setHasExplicitSlotState(true);
+    forceAutoApplyWeatherRef.current = false;
     setUserLookChangeTick((n) => n + 1);
     if (slotKey === 'acc_umbrella') {
       autoEquippedUmbrellaIdRef.current = null;
@@ -2360,6 +2369,7 @@ export default function OutfitStudioView({
     setUserEditedFromRec(true);
     setActiveRecId(null);
     setHasExplicitSlotState(true);
+    forceAutoApplyWeatherRef.current = false;
     setUserLookChangeTick((n) => n + 1);
     if (next.acc_umbrella) {
       setManualRainUmbrellaCleared(false);
@@ -2376,6 +2386,7 @@ export default function OutfitStudioView({
       setUserEditedFromRec(true);
       setActiveRecId(null);
       setHasExplicitSlotState(true);
+      forceAutoApplyWeatherRef.current = false;
       setUserLookChangeTick((n) => n + 1);
       setManualRainUmbrellaCleared(!restored.nextSlots.acc_umbrella);
       triggerHaptic('selection');
@@ -2535,6 +2546,7 @@ export default function OutfitStudioView({
     userModifiedSlotsRef.current = true;
     setUserEditedFromRec(true);
     setHasExplicitSlotState(true);
+    forceAutoApplyWeatherRef.current = false;
     setUserLookChangeTick((n) => n + 1);
     setActiveRecId(null);
     triggerHaptic('selection');
@@ -2845,6 +2857,7 @@ export default function OutfitStudioView({
             weather={weather}
             dayTarget={dayTarget}
             scenarioKey={scenarioKey}
+            weatherLookNonce={weatherLookNonce}
             locationLabel={resolvedCityDisplayLabel}
             onOpenWeatherPopup={(anchorRect = null, trigger = 'tap') => {
               if (!guardUserPermission(user, 'btn:outfits:weather_scenario')) return;
