@@ -10,7 +10,7 @@ import { HQ_BRAND } from './hqConfig.js';
 import { appendHqAudit } from './hqAuditLog.js';
 import { upsertHqAgentActivity } from './hqAgentProgress.js';
 import { readBearerToken, resolveHqAgentToken } from './hqAgentTokens.js';
-import { clean, createHqApproval, getHqApprovalForAgent, listDecidedApprovalsForAgent } from './hqApprovals.js';
+import { HQ_APPROVAL_DETAIL_MAX, HQ_APPROVAL_TITLE_MAX, clean, createHqApproval, getHqApprovalForAgent, listDecidedApprovalsForAgent } from './hqApprovals.js';
 import { HQ_AGENT_STATUSES, HQ_AGENT_STATUS_NOTE_MAX, HQ_AGENT_STATUS_RESULT_MAX, setHqAgentStatus } from './hqAgentStatus.js';
 import { recordHqUsage } from './hqUsage.js';
 import { hqClientIpKey, resolveHqClientIp } from './hqHttp.js';
@@ -66,8 +66,8 @@ export function listHqMcpTools() {
     },
     {
       name: 'office_request_approval',
-      description: 'Ask the user to approve an action before you do it. The user decides in the HQ app; fetch the result with office_get_approval and then act in your own environment.',
-      inputSchema: { type: 'object', properties: { title: { type: 'string', maxLength: 140 }, detail: { type: 'string', maxLength: 2000 } }, required: ['title'] },
+      description: 'Ask the user to approve an action before you do it. Say exactly what you will do: the user sees the title and the detail. A longer title or detail than allowed is refused with HQ_APPROVAL_TOO_LONG. The user decides in the HQ app; fetch the result with office_get_approval and then act in your own environment.',
+      inputSchema: { type: 'object', properties: { title: { type: 'string', maxLength: HQ_APPROVAL_TITLE_MAX }, detail: { type: 'string', maxLength: HQ_APPROVAL_DETAIL_MAX } }, required: ['title'] },
     },
     {
       name: 'office_get_approval',
