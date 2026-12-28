@@ -1315,7 +1315,14 @@ export default function CbtFloatingCloudWidget({
     }
 
     // On a slow phone the hold timer can run before a release that came earlier. That was a tap.
-    if (!session.holdChecked && session.holdReady && !isTouchHoldReady(session.downAtMs, event.timeStamp)) {
+    if (
+      session.pointerType === 'touch' &&
+      session.holdReady &&
+      !isTouchHoldReady(session.downAtMs, event.timeStamp)
+    ) {
+      const back = { x: session.startPosX, y: session.startPosY };
+      posRef.current = back;
+      setPosition(back);
       setIsDragging(false);
       return;
     }
