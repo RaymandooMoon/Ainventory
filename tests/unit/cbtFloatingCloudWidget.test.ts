@@ -319,7 +319,7 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       // Option A bottom sheet light + dark opacity sync with legibility floor
       assert.match(
         css,
-        /\.cbt-feedback-sheet\s*\{[\s\S]*?clamp\(0\.76,\s*calc\(var\(--hig-nav-bg-opacity,\s*0\.72\)\s*\+\s*0\.18\),\s*0\.98\)/
+        /\.cbt-feedback-sheet\s*\{[\s\S]*?clamp\(0\.96,\s*calc\(var\(--hig-nav-bg-opacity,\s*0\.72\)\s*\+\s*0\.18\),\s*0\.98\)/
       );
       assert.match(
         css,
@@ -327,7 +327,7 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       );
       assert.match(
         css,
-        /\[data-theme='dark'\]\s*\.cbt-feedback-sheet[\s\S]*?clamp\(0\.76,\s*calc\(var\(--hig-nav-bg-opacity,\s*0\.66\)\s*\+\s*0\.22\),\s*0\.98\)/
+        /\[data-theme='dark'\]\s*\.cbt-feedback-sheet[\s\S]*?clamp\(0\.96,\s*calc\(var\(--hig-nav-bg-opacity,\s*0\.66\)\s*\+\s*0\.22\),\s*0\.98\)/
       );
 
       // Layering, drag physics, cute cloud motion, and reduced-motion guard
