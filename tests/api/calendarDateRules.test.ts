@@ -300,11 +300,12 @@ describe('Calendar Date, Selection & First-Wear Analytics Rules API', () => {
     assert.equal(memoBody.log.note, 'edited memo only');
   });
 
-  it('rejects foreign garment ids only with 403 and empty worn entries with 400 while writing no row', async () => {
+  it('drops foreign garment ids like missing ids, keeps 403 for foreign outfits, and rejects empty worn entries with 400 while writing no row', async () => {
     const alice = await registerEmailUser('cal-alice@example.com', '앨리스');
     const bob = await registerEmailUser('cal-bob@example.com', '밥');
     const aliceGarmentId = await createGarment(alice.token, alice.defaultCloset, '앨리스 재킷');
     const bobGarmentId = await createGarment(bob.token, bob.defaultCloset, '밥 코트');
+    const missingGarmentId = 99999999;
 
     const bobOutfitRes = await fetch(`${baseUrl}/api/outfits`, {
       method: 'POST',
@@ -338,8 +339,22 @@ describe('Calendar Date, Selection & First-Wear Analytics Rules API', () => {
     });
     assert.equal(foreignOutfitRes.status, 403);
 
-    // Foreign garment ids only -> 403 and no row (both worn and planned)
+    // Foreign garment ids only match a missing garment id (400, identical body, no row)
     for (const status of ['worn', 'planned'] as const) {
+      const wornDate = status === 'planned' ? futureDate : pastDate;
+      const missingRes = await fetch(`${baseUrl}/api/calendar`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${alice.token}`,
+        },
+        body: JSON.stringify({
+          closet_owner: alice.defaultCloset,
+          worn_date: wornDate,
+          item_ids: [missingGarmentId],
+          status,
+        }),
+      });
       const res = await fetch(`${baseUrl}/api/calendar`, {
         method: 'POST',
         headers: {
@@ -348,12 +363,14 @@ describe('Calendar Date, Selection & First-Wear Analytics Rules API', () => {
         },
         body: JSON.stringify({
           closet_owner: alice.defaultCloset,
-          worn_date: status === 'planned' ? futureDate : pastDate,
+          worn_date: wornDate,
           item_ids: [bobGarmentId],
           status,
         }),
       });
-      assert.equal(res.status, 403);
+      assert.equal(missingRes.status, 400);
+      assert.equal(res.status, missingRes.status);
+      assert.deepEqual(await res.json(), await missingRes.json());
     }
     assert.equal(await countLogs(alice.defaultCloset), 0);
 
@@ -374,7 +391,7 @@ describe('Calendar Date, Selection & First-Wear Analytics Rules API', () => {
     assert.equal(emptyWornRes.status, 400);
     assert.equal(await countLogs(alice.defaultCloset), 0);
 
-    // Valid worn row cannot be PATCHed to foreign ids only or empty items
+    // Valid worn row cannot be PATCHed to foreign ids only (matches missing id) or empty items
     const validRes = await fetch(`${baseUrl}/api/calendar`, {
       method: 'POST',
       headers: {
@@ -391,6 +408,14 @@ describe('Calendar Date, Selection & First-Wear Analytics Rules API', () => {
     assert.equal(validRes.status, 201);
     const { id: aliceLogId } = (await validRes.json()) as { id: number };
 
+    const patchMissingRes = await fetch(`${baseUrl}/api/calendar/${aliceLogId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${alice.token}`,
+      },
+      body: JSON.stringify({ item_ids: [missingGarmentId] }),
+    });
     const patchForeignRes = await fetch(`${baseUrl}/api/calendar/${aliceLogId}`, {
       method: 'PATCH',
       headers: {
@@ -399,7 +424,9 @@ describe('Calendar Date, Selection & First-Wear Analytics Rules API', () => {
       },
       body: JSON.stringify({ item_ids: [bobGarmentId] }),
     });
-    assert.equal(patchForeignRes.status, 403);
+    assert.equal(patchMissingRes.status, 400);
+    assert.equal(patchForeignRes.status, patchMissingRes.status);
+    assert.deepEqual(await patchForeignRes.json(), await patchMissingRes.json());
 
     const patchEmptyRes = await fetch(`${baseUrl}/api/calendar/${aliceLogId}`, {
       method: 'PATCH',
@@ -415,6 +442,12 @@ describe('Calendar Date, Selection & First-Wear Analytics Rules API', () => {
       .prepare('SELECT item_ids FROM wear_logs WHERE id = ?')
       .get(aliceLogId)) as { item_ids: string };
     assert.deepEqual(JSON.parse(storedRow.item_ids), [aliceGarmentId]);
+
+    const bobStats = (await db
+      .prepare('SELECT wear_count, last_worn_date FROM garments WHERE id = ?')
+      .get(bobGarmentId)) as { wear_count: number; last_worn_date: string | null };
+    assert.equal(Number(bobStats.wear_count || 0), 0);
+    assert.equal(bobStats.last_worn_date ?? null, null);
   });
 
   it('excludes planned wear_logs and planned wear_logged telemetry from first-wear analytics', async () => {

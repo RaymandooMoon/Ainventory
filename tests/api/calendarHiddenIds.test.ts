@@ -58,6 +58,7 @@ interface CalendarLogResp {
   items?: Array<{ id: number; name?: string; image_url?: string }>;
   counted_wears?: string | null;
   hidden_item_count?: number;
+  change_mark?: string;
   note?: string;
   status?: string;
 }
@@ -430,12 +431,33 @@ describe('Calendar hidden garment ids in shared closets', () => {
       (JSON.parse(String(storedAfterResend?.item_ids || '[]')) as number[]).includes(ownerPrivateId)
     );
 
-    // Explicitly sending an out-of-reach id that is NOT in the row is still refused.
+    // Explicitly sending an out-of-reach id that is NOT in the row is dropped like a missing id.
     const otherPrivateId = await createGarment(owner.defaultCloset, '다른 개인 니트', owner.token);
     const spoofPatch = await api('PATCH', `/calendar/${logId}`, secondMember.token, {
       item_ids: [sharedVisibleId, otherPrivateId],
     });
-    assert.equal(spoofPatch.status, 403);
+    assert.equal(spoofPatch.status, 200);
+    const spoofPatchLog = spoofPatch.json.log as CalendarLogResp;
+    assert.deepEqual(spoofPatchLog.item_ids, [sharedVisibleId]);
+    assert.equal(spoofPatchLog.hidden_item_count, 1);
+    assert.ok(!(spoofPatchLog.items || []).some((it) => Number(it.id) === otherPrivateId));
+    assert.ok(!parseCounted(spoofPatchLog.counted_wears).some((c) => c.g === otherPrivateId));
+    assert.ok(!JSON.stringify(spoofPatch.json).includes('다른 개인 니트'));
+    const storedAfterSpoof = await db
+      .prepare('SELECT item_ids, counted_wears FROM wear_logs WHERE id = ?')
+      .get(logId);
+    const storedAfterSpoofIds = JSON.parse(String(storedAfterSpoof?.item_ids || '[]')) as number[];
+    assert.ok(storedAfterSpoofIds.includes(sharedVisibleId));
+    assert.ok(storedAfterSpoofIds.includes(ownerPrivateId));
+    assert.ok(!storedAfterSpoofIds.includes(otherPrivateId));
+    assert.ok(
+      !parseCounted(String(storedAfterSpoof?.counted_wears || '[]')).some(
+        (c) => c.g === otherPrivateId
+      )
+    );
+    const otherPrivateStats = await getGarmentWearStats(otherPrivateId);
+    assert.equal(otherPrivateStats.wearCount, 0);
+    assert.equal(otherPrivateStats.lastWornDate, null);
 
     // Owner wear counts stay unchanged across all second-member reads and edits.
     const statsAfterMemberEdits = await getGarmentWearStats(ownerPrivateId);
@@ -884,6 +906,145 @@ describe('Calendar hidden garment ids in shared closets', () => {
       },
     });
     assert.equal(matchingWithoutCount.status, 200);
+    assert.equal(await db.prepare('SELECT id FROM wear_logs WHERE id = ?').get(logId2), undefined);
+  });
+
+  it('detects hidden garment swaps via change_mark on conditional DELETE while keeping omitted change_mark backward compatible', async () => {
+    const sharedKey = await createSharedCloset(owner, secondMember, 'Change Mark Shared');
+    // A random value: it can't carry the hidden garment's number.
+    const RANDOM_MARK = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    const visibleId = await createGarment(sharedKey, '표식 확인 셔츠', owner.token);
+    const hiddenIdA = await createGarment(owner.defaultCloset, '비밀 옷 A', owner.token);
+    const hiddenIdB = await createGarment(owner.defaultCloset, '비밀 옷 B', owner.token);
+
+    const createRes = await api('POST', '/calendar', owner.token, {
+      closet_owner: sharedKey,
+      worn_date: '2026-12-19',
+      item_ids: [visibleId, hiddenIdA],
+      status: 'worn',
+      weather_summary: '맑음',
+      temp_c: 10,
+      note: '변경 표식 확인',
+    });
+    assert.equal(createRes.status, 201);
+    const logId = Number(createRes.json.id);
+
+    const loadMemberLog = async (targetId: number): Promise<CalendarLogResp> => {
+      const calRes = await api(
+        'GET',
+        `/calendar?closet=${encodeURIComponent(sharedKey)}`,
+        secondMember.token
+      );
+      assert.equal(calRes.status, 200);
+      const found = (calRes.json.logs as CalendarLogResp[]).find((l) => l.id === targetId);
+      assert.ok(found);
+      return found;
+    };
+
+    const loaded1 = await loadMemberLog(logId);
+    assert.deepEqual(loaded1.item_ids, [visibleId]);
+    assert.equal(loaded1.hidden_item_count, 1);
+    const expect1 = {
+      worn_date: '2026-12-19',
+      status: 'worn',
+      item_ids: loaded1.item_ids,
+      outfit_id: null,
+      hidden_item_count: loaded1.hidden_item_count,
+      change_mark: loaded1.change_mark ?? '',
+      note: '변경 표식 확인',
+      weather_summary: '맑음',
+      temp_c: 10,
+    };
+
+    // Owner swaps the hidden garment for another hidden one; hidden count stays 1.
+    const swap1 = await api('PATCH', `/calendar/${logId}`, owner.token, {
+      item_ids: [visibleId, hiddenIdB],
+    });
+    assert.equal(swap1.status, 200);
+    const mark1 = String((swap1.json.log as CalendarLogResp).change_mark ?? '');
+    assert.ok(mark1.length > 0);
+    assert.notEqual(mark1, expect1.change_mark);
+    assert.match(mark1, RANDOM_MARK);
+
+    // (a) Stale expect with change_mark returns 409 LOG_CHANGED and keeps the row.
+    const staleDel = await api('DELETE', `/calendar/${logId}`, secondMember.token, {
+      expect: expect1,
+    });
+    assert.equal(staleDel.status, 409);
+    assert.equal(staleDel.json.error, 'LOG_CHANGED');
+    assert.ok(await db.prepare('SELECT id FROM wear_logs WHERE id = ?').get(logId));
+
+    // Invalid types for change_mark are rejected as not matching.
+    for (const badMark of [[], {}, true, false]) {
+      const badDel = await api('DELETE', `/calendar/${logId}`, secondMember.token, {
+        expect: { ...expect1, change_mark: badMark },
+      });
+      assert.equal(badDel.status, 409);
+      assert.equal(badDel.json.error, 'LOG_CHANGED');
+    }
+
+    // After reloading, DELETE with the updated change_mark succeeds.
+    const loaded2 = await loadMemberLog(logId);
+    assert.deepEqual(loaded2.item_ids, [visibleId]);
+    assert.equal(loaded2.hidden_item_count, 1);
+    assert.equal(loaded2.change_mark, mark1);
+    const freshDel = await api('DELETE', `/calendar/${logId}`, secondMember.token, {
+      expect: {
+        ...expect1,
+        hidden_item_count: loaded2.hidden_item_count,
+        change_mark: loaded2.change_mark,
+      },
+    });
+    assert.equal(freshDel.status, 200);
+    assert.equal(await db.prepare('SELECT id FROM wear_logs WHERE id = ?').get(logId), undefined);
+
+    // (b) Omitting change_mark preserves the previous behavior when hidden count is unchanged.
+    const createRes2 = await api('POST', '/calendar', owner.token, {
+      closet_owner: sharedKey,
+      worn_date: '2026-12-20',
+      item_ids: [visibleId, hiddenIdA],
+      status: 'worn',
+      weather_summary: '',
+      temp_c: null,
+      note: '표식 생략 확인',
+    });
+    assert.equal(createRes2.status, 201);
+    const logId2 = Number(createRes2.json.id);
+
+    const loadedOld = await loadMemberLog(logId2);
+    const expectNoMark = {
+      worn_date: '2026-12-20',
+      status: 'worn',
+      item_ids: loadedOld.item_ids,
+      outfit_id: null,
+      hidden_item_count: loadedOld.hidden_item_count,
+      note: '표식 생략 확인',
+      weather_summary: '',
+      temp_c: null,
+    };
+
+    const swap2 = await api('PATCH', `/calendar/${logId2}`, owner.token, {
+      item_ids: [visibleId, hiddenIdB],
+    });
+    assert.equal(swap2.status, 200);
+    const mark2 = String((swap2.json.log as CalendarLogResp).change_mark ?? '');
+    assert.ok(mark2.length > 0);
+    assert.match(mark2, RANDOM_MARK);
+
+    // (c) A second edit produces a different change_mark that still hides garment ids.
+    const swap3 = await api('PATCH', `/calendar/${logId2}`, owner.token, {
+      item_ids: [visibleId, hiddenIdA],
+    });
+    assert.equal(swap3.status, 200);
+    const mark3 = String((swap3.json.log as CalendarLogResp).change_mark ?? '');
+    assert.ok(mark3.length > 0);
+    assert.notEqual(mark3, mark2);
+    assert.match(mark3, RANDOM_MARK);
+
+    const delWithoutMark = await api('DELETE', `/calendar/${logId2}`, secondMember.token, {
+      expect: expectNoMark,
+    });
+    assert.equal(delWithoutMark.status, 200);
     assert.equal(await db.prepare('SELECT id FROM wear_logs WHERE id = ?').get(logId2), undefined);
   });
 });

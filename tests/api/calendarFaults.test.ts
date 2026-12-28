@@ -140,7 +140,8 @@ describe('Calendar route ownership & validation faults', () => {
   }
 
   function assertLeaksNoForeignData(payload: Record<string, unknown>, label: string): void {
-    const serialized = JSON.stringify(payload);
+    // The random change mark can hold any digits, so it stays out of the search for garment numbers.
+    const serialized = JSON.stringify(payload, (key, value) => (key === 'change_mark' ? undefined : value));
     for (const secret of [
       otherGarmentName,
       otherWishlistName,
@@ -201,7 +202,43 @@ describe('Calendar route ownership & validation faults', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('1) refuses foreign and wishlist garment ids on POST and PATCH without leaking foreign data, while dropping stale deleted ids', async () => {
+  async function getGarmentWearStats(
+    garmentId: number
+  ): Promise<{ wearCount: number; lastWornDate: string | null }> {
+    const row = await db
+      .prepare('SELECT wear_count, last_worn_date FROM garments WHERE id = ?')
+      .get(garmentId);
+    assert.ok(row);
+    return {
+      wearCount: Number(row.wear_count || 0),
+      lastWornDate: row.last_worn_date ? String(row.last_worn_date) : null,
+    };
+  }
+
+  function stripVolatileLogFields(payload: Record<string, unknown>): Record<string, unknown> {
+    const copy: Record<string, unknown> = { ...payload };
+    delete copy.id;
+    delete copy.created_at;
+    delete copy.change_mark;
+    // The own garment's wear count grows with each saved record.
+    const dropWearCounts = (items: unknown) =>
+      Array.isArray(items)
+        ? items.map((it) => ({ ...(it as Record<string, unknown>), wear_count: undefined }))
+        : items;
+    if (copy.log && typeof copy.log === 'object' && !Array.isArray(copy.log)) {
+      const logCopy: Record<string, unknown> = { ...(copy.log as Record<string, unknown>) };
+      delete logCopy.id;
+      delete logCopy.created_at;
+      delete logCopy.change_mark;
+      logCopy.items = dropWearCounts(logCopy.items);
+      copy.log = logCopy;
+    }
+    return copy;
+  }
+
+  it('1) drops foreign garment ids quietly and refuses own wishlist garment ids on POST and PATCH without leaking foreign data, while dropping stale deleted ids', async () => {
+    const otherStatsBefore = await getGarmentWearStats(otherGarmentId);
+    const otherWishlistStatsBefore = await getGarmentWearStats(otherWishlistGarmentId);
     const cases: Array<{
       label: string;
       method: 'POST' | 'PATCH';
@@ -217,7 +254,8 @@ describe('Calendar route ownership & validation faults', () => {
         method: 'POST',
         status: 'worn',
         itemIds: [ownGarmentId, otherGarmentId],
-        expectedStatus: 403,
+        expectedStatus: 201,
+        expectedSavedIds: [ownGarmentId],
         checkNoForeignLeak: true,
       },
       {
@@ -225,7 +263,8 @@ describe('Calendar route ownership & validation faults', () => {
         method: 'POST',
         status: 'worn',
         itemIds: [ownGarmentId, otherWishlistGarmentId],
-        expectedStatus: 403,
+        expectedStatus: 201,
+        expectedSavedIds: [ownGarmentId],
         checkNoForeignLeak: true,
       },
       {
@@ -237,11 +276,12 @@ describe('Calendar route ownership & validation faults', () => {
         expectedCode: 'WISHLIST',
       },
       {
-        label: 'POST foreign + own wishlist prioritizes 403',
+        label: 'POST foreign + own wishlist returns 400 WISHLIST',
         method: 'POST',
         status: 'worn',
         itemIds: [ownGarmentId, ownWishlistGarmentId, otherGarmentId],
-        expectedStatus: 403,
+        expectedStatus: 400,
+        expectedCode: 'WISHLIST',
         checkNoForeignLeak: true,
       },
       {
@@ -257,7 +297,8 @@ describe('Calendar route ownership & validation faults', () => {
         method: 'PATCH',
         status: 'worn',
         itemIds: [ownGarmentId, otherGarmentId],
-        expectedStatus: 403,
+        expectedStatus: 200,
+        expectedSavedIds: [ownGarmentId],
         checkNoForeignLeak: true,
       },
       {
@@ -265,7 +306,8 @@ describe('Calendar route ownership & validation faults', () => {
         method: 'PATCH',
         status: 'planned',
         itemIds: [ownGarmentId, otherGarmentId],
-        expectedStatus: 403,
+        expectedStatus: 200,
+        expectedSavedIds: [ownGarmentId],
         checkNoForeignLeak: true,
       },
       {
@@ -273,7 +315,8 @@ describe('Calendar route ownership & validation faults', () => {
         method: 'PATCH',
         status: 'planned',
         itemIds: [ownGarmentId, otherWishlistGarmentId],
-        expectedStatus: 403,
+        expectedStatus: 200,
+        expectedSavedIds: [ownGarmentId],
         checkNoForeignLeak: true,
       },
       {
@@ -333,11 +376,15 @@ describe('Calendar route ownership & validation faults', () => {
         assert.ok(afterRow, tc.label);
         if (tc.expectedSavedIds) {
           assert.deepEqual(JSON.parse(String(afterRow.item_ids)), tc.expectedSavedIds, tc.label);
+          const logObj = res.json.log as { item_ids?: number[] } | undefined;
+          if (logObj) assert.deepEqual(logObj.item_ids, tc.expectedSavedIds, tc.label);
         } else {
           assert.equal(afterRow.item_ids, before?.item_ids, `${tc.label} must not mutate item_ids`);
         }
       }
     }
+    assert.deepEqual(await getGarmentWearStats(otherGarmentId), otherStatsBefore);
+    assert.deepEqual(await getGarmentWearStats(otherWishlistGarmentId), otherWishlistStatsBefore);
   });
 
   it('2) checks outfit and garments on PATCH to planned just like worn', async () => {
@@ -377,9 +424,10 @@ describe('Calendar route ownership & validation faults', () => {
         expectedSavedIds: [ownGarmentId],
       },
       {
-        label: 'planned outfit with foreign garment refused with 403',
+        label: 'planned outfit with foreign garment saves own id only',
         patch: { status: 'planned', outfit_id: foreignGarmentOutfitId, item_ids: [] },
-        expectedStatus: 403,
+        expectedStatus: 200,
+        expectedSavedIds: [ownGarmentId],
         checkNoForeignLeak: true,
       },
       {
@@ -553,5 +601,99 @@ describe('Calendar route ownership & validation faults', () => {
       const afterRow = await getWearLogRow(logId);
       assert.equal(Boolean(afterRow), !tc.shouldDelete, tc.label);
     }
+  });
+
+  it('4) answers identically for a missing garment number and a foreign garment number across POST/PATCH, worn/planned, alone and beside an own garment', async () => {
+    const otherStatsBefore = await getGarmentWearStats(otherGarmentId);
+    // Reach daily wear_log XP cap first so both worn POST calls compare identical xpAward payloads even when run alone.
+    await createCalendarLog({ worn_date: '2026-11-11', status: 'worn', note: '기준 착용' });
+
+    const cases: Array<{
+      label: string;
+      method: 'POST' | 'PATCH';
+      status: 'worn' | 'planned';
+      withOwn: boolean;
+    }> = [
+      { label: 'POST worn alone', method: 'POST', status: 'worn', withOwn: false },
+      { label: 'POST worn with own', method: 'POST', status: 'worn', withOwn: true },
+      { label: 'POST planned alone', method: 'POST', status: 'planned', withOwn: false },
+      { label: 'POST planned with own', method: 'POST', status: 'planned', withOwn: true },
+      { label: 'PATCH worn alone', method: 'PATCH', status: 'worn', withOwn: false },
+      { label: 'PATCH worn with own', method: 'PATCH', status: 'worn', withOwn: true },
+      { label: 'PATCH planned alone', method: 'PATCH', status: 'planned', withOwn: false },
+      { label: 'PATCH planned with own', method: 'PATCH', status: 'planned', withOwn: true },
+    ];
+
+    for (const tc of cases) {
+      const wornDate = tc.status === 'planned' ? '2026-11-20' : '2026-11-12';
+      const missingIds = tc.withOwn ? [ownGarmentId, deletedGarmentId] : [deletedGarmentId];
+      const foreignIds = tc.withOwn ? [ownGarmentId, otherGarmentId] : [otherGarmentId];
+
+      if (tc.method === 'POST') {
+        const missingRes = await api('POST', '/calendar', owner.token, {
+          closet_owner: owner.defaultCloset,
+          worn_date: wornDate,
+          item_ids: missingIds,
+          status: tc.status,
+          note: '동일 응답 검사',
+        });
+        const foreignRes = await api('POST', '/calendar', owner.token, {
+          closet_owner: owner.defaultCloset,
+          worn_date: wornDate,
+          item_ids: foreignIds,
+          status: tc.status,
+          note: '동일 응답 검사',
+        });
+        assert.equal(foreignRes.status, missingRes.status, tc.label);
+        assert.equal(foreignRes.status, tc.withOwn ? 201 : 400, tc.label);
+        assert.deepEqual(
+          stripVolatileLogFields(foreignRes.json),
+          stripVolatileLogFields(missingRes.json),
+          tc.label
+        );
+        assertLeaksNoForeignData(foreignRes.json, tc.label);
+        if (tc.withOwn) {
+          const stored = await getWearLogRow(Number(foreignRes.json.id));
+          assert.ok(stored, tc.label);
+          assert.deepEqual(JSON.parse(String(stored.item_ids)), [ownGarmentId], tc.label);
+        }
+      } else {
+        const base = {
+          worn_date: wornDate,
+          item_ids: [ownExtraGarmentId],
+          status: tc.status,
+          note: '동일 수정 검사',
+          temp_c: 10,
+        };
+        const missingLogId = await createCalendarLog(base);
+        const foreignLogId = await createCalendarLog(base);
+
+        const missingRes = await api('PATCH', `/calendar/${missingLogId}`, owner.token, {
+          item_ids: missingIds,
+          status: tc.status,
+        });
+        const foreignRes = await api('PATCH', `/calendar/${foreignLogId}`, owner.token, {
+          item_ids: foreignIds,
+          status: tc.status,
+        });
+        assert.equal(foreignRes.status, missingRes.status, tc.label);
+        assert.equal(foreignRes.status, tc.withOwn ? 200 : 400, tc.label);
+        assert.deepEqual(
+          stripVolatileLogFields(foreignRes.json),
+          stripVolatileLogFields(missingRes.json),
+          tc.label
+        );
+        assertLeaksNoForeignData(foreignRes.json, tc.label);
+        const stored = await getWearLogRow(foreignLogId);
+        assert.ok(stored, tc.label);
+        assert.deepEqual(
+          JSON.parse(String(stored.item_ids)),
+          tc.withOwn ? [ownGarmentId] : [ownExtraGarmentId],
+          tc.label
+        );
+      }
+    }
+
+    assert.deepEqual(await getGarmentWearStats(otherGarmentId), otherStatsBefore);
   });
 });

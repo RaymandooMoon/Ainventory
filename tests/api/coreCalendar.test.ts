@@ -176,7 +176,8 @@ describe('core calendar wear logs, ownership, dates, and weather freshness', () 
     assert.equal(reconcileLastWornDate({ currentLastWorn: '2026-11-12', newWearCount: 0, maxLogDate: '2026-11-05', remainingLogCount: 0, prevContributedDate: '2026-11-12' }), null);
   });
 
-  it('25. refuses foreign garments/outfits, wishlist items, and writes by sample or unauthenticated accounts', async () => {
+  it('25. drops foreign garments like missing ids, refuses foreign outfits, wishlist items, and writes by sample or unauthenticated accounts', async () => {
+    const missingGarmentId = 99999999;
     const postCases: Array<{ name: string; token?: string; headers?: Record<string, string>; body: Record<string, unknown>; status: number; code?: string }> = [
       { name: 'anonymous', body: { item_ids: [g1] }, status: 401 },
       { name: 'sample guest', headers: { 'X-Demo-Mode': 'sample' }, body: { item_ids: [g1] }, status: 401 },
@@ -184,7 +185,7 @@ describe('core calendar wear logs, ownership, dates, and weather freshness', () 
       { name: 'member to sample', token: alice.token, body: { closet_owner: 'sample', item_ids: [g1] }, status: 403 },
       { name: 'member to bob closet', token: alice.token, body: { closet_owner: bob.defaultCloset, item_ids: [g1] }, status: 403 },
       { name: 'wishlist closet', token: alice.token, body: { closet_owner: alice.wishlistClosetKey, item_ids: [wishG] }, status: 400, code: 'WISHLIST' },
-      { name: 'bob garment', token: alice.token, body: { closet_owner: alice.defaultCloset, item_ids: [bobG] }, status: 403 },
+      { name: 'bob garment', token: alice.token, body: { closet_owner: alice.defaultCloset, item_ids: [bobG] }, status: 400 },
       { name: 'bob outfit', token: alice.token, body: { closet_owner: alice.defaultCloset, outfit_id: bobO }, status: 403 },
       { name: 'wishlist garment', token: alice.token, body: { closet_owner: alice.defaultCloset, item_ids: [wishG] }, status: 400, code: 'WISHLIST' },
       { name: 'empty worn items', token: alice.token, body: { closet_owner: alice.defaultCloset, item_ids: [], status: 'worn' }, status: 400 },
@@ -196,6 +197,26 @@ describe('core calendar wear logs, ownership, dates, and weather freshness', () 
       assert.equal(res.status, tc.status, `POST ${tc.name}`);
       if (tc.code) assert.equal(res.body.code, tc.code, `POST ${tc.name}`);
     }
+    const postMissing = await ctx.request('POST', '/api/calendar', {
+      token: alice.token,
+      body: { closet_owner: alice.defaultCloset, item_ids: [missingGarmentId] },
+    });
+    const postForeign = await ctx.request('POST', '/api/calendar', {
+      token: alice.token,
+      body: { closet_owner: alice.defaultCloset, item_ids: [bobG] },
+    });
+    assert.equal(postForeign.status, postMissing.status);
+    assert.deepEqual(postForeign.body, postMissing.body);
+
+    const postMixed = await ctx.request('POST', '/api/calendar', {
+      token: alice.token,
+      body: { closet_owner: alice.defaultCloset, worn_date: '2026-11-19', item_ids: [g1, bobG], status: 'worn' },
+    });
+    assert.equal(postMixed.status, 201);
+    const mixedRow = await ctx.db.prepare('SELECT item_ids, counted_wears FROM wear_logs WHERE id = ?').get(Number(postMixed.body.id));
+    assert.deepEqual(JSON.parse(String(mixedRow?.item_ids || '[]')), [g1]);
+    assert.equal(JSON.stringify(postMixed.body).includes('밥 코트'), false);
+    assert.equal(String(mixedRow?.counted_wears || '').includes(`"g":${bobG},`), false);
 
     const emptyPlan = await ctx.request('POST', '/api/calendar', {
       token: alice.token,
@@ -220,7 +241,7 @@ describe('core calendar wear logs, ownership, dates, and weather freshness', () 
 
     for (const [name, body, status, code] of [
       ['bob outfit', { outfit_id: bobO }, 403],
-      ['bob garment', { item_ids: [bobG] }, 403],
+      ['bob garment', { item_ids: [bobG] }, 400],
       ['wishlist garment', { item_ids: [wishG] }, 400, 'WISHLIST'],
       ['empty worn items', { item_ids: [], outfit_id: null, status: 'worn' }, 400],
     ] as Array<[string, Record<string, unknown>, number, string?]>) {
@@ -228,6 +249,29 @@ describe('core calendar wear logs, ownership, dates, and weather freshness', () 
       assert.equal(res.status, status, `PATCH ${name}`);
       if (code) assert.equal(res.body.code, code, `PATCH ${name}`);
     }
+
+    const patchMissing = await ctx.request('PATCH', `/api/calendar/${logId}`, {
+      token: alice.token,
+      body: { item_ids: [missingGarmentId] },
+    });
+    const patchForeign = await ctx.request('PATCH', `/api/calendar/${logId}`, {
+      token: alice.token,
+      body: { item_ids: [bobG] },
+    });
+    assert.equal(patchForeign.status, patchMissing.status);
+    assert.deepEqual(patchForeign.body, patchMissing.body);
+
+    const patchMixed = await ctx.request('PATCH', `/api/calendar/${logId}`, {
+      token: alice.token,
+      body: { item_ids: [g1, bobG] },
+    });
+    assert.equal(patchMixed.status, 200);
+    assert.deepEqual(patchMixed.body.log.item_ids, [g1]);
+    const patchMixedRow = await ctx.db.prepare('SELECT item_ids, counted_wears FROM wear_logs WHERE id = ?').get(logId);
+    assert.deepEqual(JSON.parse(String(patchMixedRow?.item_ids || '[]')), [g1]);
+    assert.equal(JSON.stringify(patchMixed.body.log.items || []).includes('밥 코트'), false);
+    assert.equal(String(patchMixedRow?.counted_wears || '').includes(`"g":${bobG},`), false);
+    assert.deepEqual(await statsOf('garments', bobG), { wearCount: 0, lastWornDate: null });
   });
 
   it('26. rejects invalid dates, enforces UTC+14/UTC-12 future-worn boundary, and drops stale or wrong-day weather', async () => {

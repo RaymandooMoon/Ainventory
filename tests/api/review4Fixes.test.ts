@@ -536,7 +536,7 @@ describe('review4 API fixes: empty fields, shopping analyze, idempotency, calend
     }
   });
 
-  it('rejects impossible calendar dates with 400 and entries whose outfit only holds foreign garments with 403', async () => {
+  it('rejects impossible calendar dates with 400 and entries whose outfit only holds foreign garments like an empty one', async () => {
     const ownedRes = await fetch(`${baseUrl}/garments`, {
       method: 'POST',
       headers: {
@@ -596,8 +596,28 @@ describe('review4 API fixes: empty fields, shopping analyze, idempotency, calend
         status: 'worn',
       }),
     });
-    // emptyOutfit references otherGarmentId in otherCloset (still present in garments), so server returns 403.
-    assert.equal(emptyOutfitPost.status, 403);
+    // emptyOutfit only holds somebody else's garment: the same answer as for a garment that is gone.
+    assert.equal(emptyOutfitPost.status, 400);
+    const foreignOnlyBody = await emptyOutfitPost.text();
+    assert.equal(foreignOnlyBody.includes('타인 옷'), false);
+    await dbRef
+      ?.prepare('UPDATE outfits SET item_ids = ? WHERE id = ?')
+      .run(JSON.stringify([99999999]), emptyOutfitId);
+    const goneGarmentPost = await fetch(`${baseUrl}/calendar`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${userToken}`,
+      },
+      body: JSON.stringify({
+        closet_owner: userCloset,
+        worn_date: '2026-02-20',
+        outfit_id: emptyOutfitId,
+        status: 'worn',
+      }),
+    });
+    assert.equal(goneGarmentPost.status, 400);
+    assert.equal(await goneGarmentPost.text(), foreignOnlyBody);
 
     const plannedRes = await fetch(`${baseUrl}/calendar`, {
       method: 'POST',
@@ -625,18 +645,25 @@ describe('review4 API fixes: empty fields, shopping analyze, idempotency, calend
     });
     assert.equal(invalidPatchDate.status, 400);
 
-    const emptyOutfitPatch = await fetch(`${baseUrl}/calendar/${logId}`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${userToken}`,
-      },
-      body: JSON.stringify({
-        status: 'worn',
-        outfit_id: emptyOutfitId,
-        item_ids: [],
-      }),
-    });
-    assert.equal(emptyOutfitPatch.status, 403);
+    const patchToEmptyOutfit = () =>
+      fetch(`${baseUrl}/calendar/${logId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userToken}`,
+        },
+        body: JSON.stringify({ status: 'worn', outfit_id: emptyOutfitId, item_ids: [] }),
+      });
+    const goneGarmentPatch = await patchToEmptyOutfit();
+    assert.equal(goneGarmentPatch.status, 400);
+    await dbRef
+      ?.prepare('UPDATE outfits SET item_ids = ? WHERE id = ?')
+      .run(JSON.stringify([otherGarmentId]), emptyOutfitId);
+    const foreignOnlyPatch = await patchToEmptyOutfit();
+    assert.equal(foreignOnlyPatch.status, 400);
+    assert.equal(await foreignOnlyPatch.text(), await goneGarmentPatch.text());
+    const keptLog = await dbRef?.prepare('SELECT item_ids, status FROM wear_logs WHERE id = ?').get(logId);
+    assert.deepEqual(JSON.parse(String(keptLog?.item_ids)), [ownedId]);
+    assert.equal(keptLog?.status, 'planned');
   });
 });

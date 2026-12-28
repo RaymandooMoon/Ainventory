@@ -1290,6 +1290,7 @@ export async function initDb() {
       temp_c INTEGER DEFAULT NULL,
       note TEXT DEFAULT '',
       status TEXT NOT NULL DEFAULT 'worn',
+      change_mark TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -1450,6 +1451,7 @@ export async function initDb() {
     "ALTER TABLE garments ADD COLUMN custom_rune_note TEXT DEFAULT ''",
     "ALTER TABLE wear_logs ADD COLUMN status TEXT NOT NULL DEFAULT 'worn'",
     'ALTER TABLE wear_logs ADD COLUMN counted_wears TEXT DEFAULT NULL',
+    "ALTER TABLE wear_logs ADD COLUMN change_mark TEXT NOT NULL DEFAULT ''",
     'ALTER TABLE newsletter_subscribers ADD COLUMN verified_at TEXT DEFAULT NULL',
     'ALTER TABLE newsletter_subscribers ADD COLUMN verification_code_hash TEXT DEFAULT NULL',
     'ALTER TABLE newsletter_subscribers ADD COLUMN verification_token_hash TEXT DEFAULT NULL',

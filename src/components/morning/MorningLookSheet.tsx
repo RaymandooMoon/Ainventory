@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { useModalA11y } from '../../hooks/useModalA11y.ts';
+import { buildExpectedFromStoredLog } from '../../services/calendarLogExpect.ts';
 import {
   deleteDemoCalendarLogIfMatch,
   listDemoCalendarLogs,
@@ -68,6 +69,8 @@ interface CalendarLogRow {
   outfit_id?: number | string | null;
   item_ids?: (number | string)[];
   items?: MorningLookGarment[];
+  hidden_item_count?: number | string | null;
+  change_mark?: string | null;
   weather_summary?: string;
   temp_c?: number | string | null;
   note?: string;
@@ -77,26 +80,6 @@ interface CalendarLogRow {
 interface SavedLogSnapshot {
   readonly id: number;
   readonly expect: DemoCalendarLogExpect;
-}
-
-function buildExpectedFromStoredLog(stored: CalendarLogRow): DemoCalendarLogExpect {
-  return {
-    worn_date: String(stored.worn_date ?? ''),
-    status: String(stored.status ?? 'worn'),
-    item_ids: Array.isArray(stored.item_ids) ? stored.item_ids.map(Number) : [],
-    outfit_id:
-      stored.outfit_id === null ||
-      stored.outfit_id === undefined ||
-      stored.outfit_id === ''
-        ? null
-        : Number(stored.outfit_id),
-    note: String(stored.note ?? ''),
-    weather_summary: String(stored.weather_summary ?? ''),
-    temp_c:
-      stored.temp_c === null || stored.temp_c === undefined || stored.temp_c === ''
-        ? null
-        : Number(stored.temp_c),
-  };
 }
 
 function pickTodayWornLog(
