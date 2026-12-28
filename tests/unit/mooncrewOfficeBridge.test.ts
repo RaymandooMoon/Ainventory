@@ -16,6 +16,7 @@ import {
   mooncrewHeadlineKo,
   approvalTimeKo,
   isLongApprovalDetail,
+  mayBeCutApproval,
   mooncrewHiddenApprovalsCount,
   mooncrewStatusChips,
   mooncrewStatusKo,
@@ -343,6 +344,9 @@ describe('applyMooncrewOfficeLoad and hidden approval count', () => {
     assert.equal(isLongApprovalDetail('a\nb\nc\nd'), false);
     assert.equal(isLongApprovalDetail('a\nb\nc\nd\ne'), true);
     assert.equal(approvalTimeKo('2026-12-28T07:02:00.000Z', 'Asia/Seoul'), '12월 28일 16:02');
+    assert.equal(mayBeCutApproval({ title: '가'.repeat(139), detail: 'x'.repeat(1999) }), false);
+    assert.equal(mayBeCutApproval({ title: '가'.repeat(140) }), true);
+    assert.equal(mayBeCutApproval({ title: 'Go', detail: 'x'.repeat(2000) }), true);
     assert.equal(approvalTimeKo(undefined), '');
     assert.equal(approvalTimeKo('soon'), '');
   });

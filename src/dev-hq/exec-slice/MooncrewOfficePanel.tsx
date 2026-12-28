@@ -4,7 +4,7 @@
  */
 import React, { useState } from 'react';
 import { charmDecisionError, decideCharmApproval } from '../../hq/charm/charmApi.ts';
-import { MOONCREW_PANEL_APPROVAL_LIMIT, approvalTimeKo, isLongApprovalDetail, mooncrewHiddenApprovalsCount } from './mooncrewOfficeBridge.ts';
+import { MOONCREW_PANEL_APPROVAL_LIMIT, approvalTimeKo, isLongApprovalDetail, mayBeCutApproval, mooncrewHiddenApprovalsCount } from './mooncrewOfficeBridge.ts';
 import type { MooncrewOfficeApproval } from './mooncrewOfficeBridge.ts';
 import type { MooncrewOfficeLoad } from './useMooncrewOfficeSource.ts';
 import { MooncrewCharacterPicker } from './MooncrewCharacterPicker.tsx';
@@ -43,6 +43,7 @@ export function MooncrewApprovalItem({ approval, who, busy, done, onDecide }: It
       <span className="mc-office-who">{time ? `${who} · ${time}` : who}</span>
       <strong className="mc-office-title">{approval.title}</strong>
       {detail && open ? <p className="mc-office-detail" data-testid="mooncrew-approval-detail">{detail}</p> : null}
+      {mayBeCutApproval(approval) ? <p className="mc-office-notice">글이 길어서 끝이 잘렸을 수 있어요. 거절하고 AI에게 짧게 다시 요청하게 해 주세요.</p> : null}
       {done ? (
         <span className="mc-office-actions" role="status">{DONE_KO[done]}</span>
       ) : (

@@ -58,6 +58,10 @@ export async function findHqUserId(db, provider, subject) {
   return row ? String(row.id) : null;
 }
 
+export async function hqUserIdExists(db, userId) {
+  return Boolean(await db.prepare('SELECT id FROM hq_users WHERE id = ? AND deleted_at IS NULL').get(String(userId)));
+}
+
 /** Refreshes an existing HQ user for a verified OAuth profile; null when there is none, or when it is not `onlyId`. Never creates one. */
 export async function refreshHqUser(db, profile, onlyId = null) {
   await ensureHqSchema(db);
