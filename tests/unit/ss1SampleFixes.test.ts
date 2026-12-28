@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { computeCalendarKpiSummary } from '../../src/components/calendar/calendarHelpers.js';
@@ -283,5 +284,13 @@ describe('STEP SS1 sample screen fixes', () => {
       }),
       ''
     );
+  });
+
+  it('blocks place search only for the sample, and keeps a typed name when the same sample is pressed again', () => {
+    const view = readFileSync(new URL('../../src/components/OutfitStudioView.jsx', import.meta.url), 'utf8');
+    assert.match(view, /placeSearchDisabled=\{Boolean\(user\?\.isSampleDemo\) \|\| isSiteDemoUser\(user\)\}/);
+    const branch = view.slice(view.indexOf('      if (applyShowcase) {'), view.indexOf('triggerGoldTitleAnimation();\n        return;'));
+    const keep = branch.indexOf('if (isDemoShowcaseOutfitEquipped && hasCustomOutfitTitleRef.current) return;');
+    assert.ok(keep > 0 && keep < branch.indexOf("setOutfitTitle('')"));
   });
 });

@@ -1098,7 +1098,7 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     recommendedMotion: 'idle',
     weatherTip: '33°C 이상의 무더운 폭염 날씨입니다. 통기성 좋은 린넨·코튼 상의와 선글라스를 매치하세요.',
     weatherTipEn:
-      'Hot heatwave conditions above 33°C. Pair breathable linen or cotton tops with sunglasses.',
+      'Hot heatwave conditions of 33°C or higher. Pair breathable linen or cotton tops with sunglasses.',
   },
   winter_cold: {
     key: 'winter_cold',

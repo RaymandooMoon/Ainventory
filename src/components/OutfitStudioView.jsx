@@ -1692,11 +1692,13 @@ export default function OutfitStudioView({
       setHasExplicitSlotState(true);
       setUserLookChangeTick((n) => n + 1);
       if (applyShowcase) {
+        setSlots(buildInitialStudioSlots(garments, null, true));
+        // The same clothes keep the name the person typed.
+        if (isDemoShowcaseOutfitEquipped && hasCustomOutfitTitleRef.current) return;
         hasCustomOutfitTitleRef.current = false;
         setHasCustomOutfitTitle(false);
         setOutfitTitle('');
         setSampleOutfitNumber(1);
-        setSlots(buildInitialStudioSlots(garments, null, true));
         triggerGoldTitleAnimation();
         return;
       }
@@ -1725,6 +1727,7 @@ export default function OutfitStudioView({
       applySaggingPolicyForStyle,
       syncAutoOutfitTitleForRec,
       isDemoShowcaseAccount,
+      isDemoShowcaseOutfitEquipped,
       triggerGoldTitleAnimation,
     ]
   );
@@ -2995,7 +2998,7 @@ export default function OutfitStudioView({
         streetViewUnavailable={isLiveSvUnavailableForTarget}
         streetViewBillingRequired={liveSvBillingError}
         defaultLightingIntensity={defaultLightingIntensity}
-        placeSearchDisabled={isDemoShowcaseAccount}
+        placeSearchDisabled={Boolean(user?.isSampleDemo) || isSiteDemoUser(user)}
         calendarSavedModal={calendarSavedModal}
         onDismissCalendarSavedModal={() => setCalendarSavedModal(null)}
         onCloseCalendarSavedModal={handleCloseCalendarSavedModal}
