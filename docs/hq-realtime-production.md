@@ -47,6 +47,10 @@ gcloud run services update <service> --region <region> --remove-env-vars HQ_REAL
 
 루트 `wrangler.jsonc`의 `vars`에서도 `HQ_REALTIME_ORIGIN`을 삭제하고 `ainventory` 에지 워커를 다시 배포합니다.
 
+## 삭제한 사무실의 방
+
+사무실을 지우면 방을 닫을 때까지 사무실 번호를 `hq_room_closures`에 두고, 15분마다 도는 정리 작업이 다시 요청합니다. 실시간을 끄면 이 작업은 결과를 내지 않고 번호는 기한 없이 기다립니다. 실시간을 완전히 그만둘 때는 워커와 저장소를 지운 뒤 이 표도 비우세요. 닫힌 방에는 닫힌 시각만 남고 이 표시는 지우지 않습니다.
+
 ## 아직 안 된 것
 
 - Cloudflare의 `/ws` 및 `/internal/*` 요청 제한 규칙은 배포 시 설정해야 합니다.

@@ -72,7 +72,8 @@ export function registerHqMaintenanceRoutes(router, { db, env, publish = createH
     if (tasks.includes('usage')) {
       result.usage = toUsageTaskResult(await runTask('usage', () => runHqUsageCollection(db, { env, now, ...(fetchImpl ? { fetchImpl } : {}) })));
     }
-    if (tasks.includes('rooms')) result.rooms = await runTask('rooms', () => closeRememberedRooms(db, publish));
+    // While realtime is off the task is left out: it neither worked nor failed, and a failure on record stays one.
+    if (tasks.includes('rooms') && publish.isOn()) result.rooms = await runTask('rooms', () => closeRememberedRooms(db, publish, now));
     const alerts = dryRun ? [] : await recordOutcome(db, result, { env, now, ...(fetchImpl ? { fetchImpl } : {}) });
     const ok = Object.values(result).every((r) => r.ok);
     return res.status(ok ? 200 : 500).json({ ok, dryRun, tasks, ...result, alerts });

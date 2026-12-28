@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { verifyHqRealtimeEvent, verifyHqRealtimeTicket } from '../../src/shared/hqRealtimeTicket.js';
 import { createHqRealtimePublisher } from '../../server/hq/hqRealtime.js';
 import { closeRememberedRooms } from '../../server/hq/hqRoomClosures.js';
-import { HQ_TEST_ENV, deleteOwnAccount, hqClient, mcpClient, startHqServer, toolCall } from './hqTestHarness.ts';
+import { HQ_TEST_ENV, deleteOwnAccount, hqClient, listenHq, mcpClient, startHqServer, toolCall } from './hqTestHarness.ts';
 
 const KEY = 's'.repeat(40);
 const LOOK = { body: 'skin-2', outfit: 'hoodie', hair: 'curly', accessory: 'headphones' };
@@ -184,9 +184,6 @@ test('[UPM-HQ-03] a room that could not be closed is tried again until the worke
     assert.deepEqual(await left(), [wsId]);
     await assert.rejects(closeRememberedRooms(hq.db, publish), { code: 'HQ_ROOM_CLOSE_FAILED' });
     assert.deepEqual(await left(), [wsId]);
-    const off = createHqRealtimePublisher({ env: HQ_TEST_ENV });
-    assert.deepEqual(await closeRememberedRooms(hq.db, off), { closedRooms: 0 });
-    assert.deepEqual(await left(), [wsId], 'switching realtime off loses no room');
     up = true;
     assert.deepEqual(await closeRememberedRooms(hq.db, publish), { closedRooms: 1 });
     assert.deepEqual(await left(), []);
@@ -196,7 +193,39 @@ test('[UPM-HQ-03] a room that could not be closed is tried again until the worke
   }
 });
 
-test('[UPM-HQ-03] a room closed at once, or an office deleted while realtime is off, leaves nothing to try again', async () => {
+test('[UPM-HQ-03] while realtime is switched off, rooms to close wait and a failure on record stays one', async () => {
+  const cron = { OPS_CRON_TOKEN: 'cron-'.repeat(8) };
+  const down = (async () => new Response('{}', { status: 503 })) as unknown as typeof fetch;
+  const on = await startHqServer({ ...RT_ENV, ...cron }, { fetchImpl: down });
+  const off = await listenHq(on.db, { ...HQ_TEST_ENV, ...cron }, down);
+  const pass = async (base: string) =>
+    (await fetch(`${base}/internal/maintenance`, {
+      method: 'POST', headers: { authorization: `Bearer ${cron.OPS_CRON_TOKEN}`, 'content-type': 'application/json' }, body: JSON.stringify({ tasks: ['rooms'] }),
+    })).json() as Promise<Record<string, any>>;
+  try {
+    const leave = async (base: string, subject: string) => {
+      const call = hqClient(base);
+      const id = (await call('POST', '/auth/mock', { subject })).json.workspace.id;
+      assert.equal((await deleteOwnAccount(call)).status, 200);
+      await new Promise((r) => setTimeout(r, 20));
+      return id;
+    };
+    const first = await leave(on.base, 'one');
+    const failed = await pass(on.base);
+    assert.deepEqual([failed.ok, failed.rooms.error], [false, 'HQ_ROOM_CLOSE_FAILED']);
+    const second = await leave(off.base, 'two');
+    const held = await pass(off.base);
+    assert.deepEqual([held.ok, held.rooms, held.alerts], [true, undefined, []]);
+    assert.ok((await on.db.prepare("SELECT failing_since FROM hq_maintenance_state WHERE task = 'rooms'").get()).failing_since);
+    const left = (await on.db.prepare('SELECT workspace_id FROM hq_room_closures').all()).map((row: { workspace_id: string }) => row.workspace_id);
+    assert.deepEqual(left.sort(), [first, second].sort(), 'an office deleted while realtime is off may still have a room from before');
+  } finally {
+    await off.close();
+    await on.close();
+  }
+});
+
+test('[UPM-HQ-03] a room closed at once, or an office deleted before realtime was ever on, leaves nothing to try again', async () => {
   for (const env of [RT_ENV, HQ_TEST_ENV]) {
     const hq = await startHqServer(env, { fetchImpl: recordingFetch().fetchImpl });
     try {

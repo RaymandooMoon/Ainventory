@@ -183,7 +183,7 @@ const HQ_SCHEMA_SQL = `
   );
   CREATE TABLE IF NOT EXISTS hq_room_closures (
     workspace_id TEXT PRIMARY KEY,
-    created_at TEXT NOT NULL
+    tried_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS hq_agent_progress_workspace_idx ON hq_agent_progress (workspace_id);
   CREATE INDEX IF NOT EXISTS hq_approvals_workspace_idx ON hq_approvals (workspace_id, status);

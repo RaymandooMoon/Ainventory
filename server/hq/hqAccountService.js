@@ -134,7 +134,7 @@ export async function deleteHqAccount(db, userId, env = process.env) {
       }
       await tx.prepare('DELETE FROM hq_workspaces WHERE id = ?').run(id);
     }
-    if (resolveHqRealtimeConfig(env)) await rememberRoomsToClose(tx, ownedIds);
+    await rememberRoomsToClose(tx, ownedIds, resolveHqRealtimeConfig(env) !== null);
     // The policy promises that keys a member registered go with the account, also those in another office.
     await tx.prepare('DELETE FROM hq_connector_credentials WHERE age_confirmed_by = ?').run(userId);
     await tx.prepare('DELETE FROM hq_members WHERE user_id = ?').run(userId);
