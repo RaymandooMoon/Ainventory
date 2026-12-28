@@ -117,15 +117,15 @@ export async function deleteHqAccount(db, userId, env = process.env) {
     // A second request for the same account finds it gone: nothing more to delete, no second record.
     if (!(await tx.prepare(`SELECT id FROM hq_users WHERE id = ?${lock}`).get(userId))) throw new HqError('HQ_AUTH_REQUIRED', 401);
     const ownedIds = await ownedWorkspaceIds(tx, userId);
+    const memberRows = await tx.prepare('SELECT workspace_id FROM hq_members WHERE user_id = ?').all(userId);
+    const memberIds = [...new Set([...ownedIds, ...memberRows.map((r) => String(r.workspace_id))])].sort();
     if (tx.dialect === 'postgres') {
-      // Lock owned entitlements in ascending workspace_id order before deleting any child row
-      // so workspace writes serialize after the user row lock without deadlocks or orphans.
-      for (const id of ownedIds) {
+      // Lock the entitlements of every workspace this person is in, in ascending workspace_id order, before deleting
+      // any row: writes there wait, and two members leaving at once cannot block each other.
+      for (const id of memberIds) {
         await tx.prepare('SELECT workspace_id FROM hq_entitlements WHERE workspace_id = ? FOR UPDATE').get(id);
       }
     }
-    const memberRows = await tx.prepare('SELECT workspace_id FROM hq_members WHERE user_id = ?').all(userId);
-    const memberIds = [...new Set([...ownedIds, ...memberRows.map((r) => String(r.workspace_id))])];
     for (const id of ownedIds) {
       for (const table of WORKSPACE_CHILD_TABLES) {
         await tx.prepare(`DELETE FROM ${table} WHERE workspace_id = ?`).run(id);
@@ -145,5 +145,5 @@ export async function deleteHqAccount(db, userId, env = process.env) {
     await appendHqAudit(tx, { actor: 'system', action: 'account.deleted', meta: { userHash, workspaces: ownedIds.length } }, new Date(), { ensureSchema: false });
     return { ids: ownedIds, revokedWorkspaceIds: memberIds };
   });
-  return { deletedWorkspaces: ids.length, revokedWorkspaceIds };
+  return { deletedWorkspaces: ids.length, deletedWorkspaceIds: ids, revokedWorkspaceIds };
 }

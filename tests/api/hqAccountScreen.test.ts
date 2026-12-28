@@ -200,9 +200,11 @@ test('[UPM-HQ-01] signing in again for a deletion works only with the same accou
   };
   const hq = await startHqServer(env, { fetchImpl: fakeFetch as typeof fetch });
   const cookieOf = (res: Response, name: string) => new RegExp(`${name}=([^;]*)`).exec(String(res.headers.get('set-cookie')))?.[1] || '';
+  let whileAway: () => Promise<unknown> = async () => undefined;
   const signIn = async (session: string, query = '', back = 'code=c') => {
     const start = await fetch(`${hq.base}/auth/github/start${query}`, { redirect: 'manual', headers: { cookie: `hq_session=${session}` } });
     const state = new URL(String(start.headers.get('location'))).searchParams.get('state');
+    await whileAway();
     const res = await fetch(`${hq.base}/auth/github/callback?${back}&state=${state}`, { redirect: 'manual', headers: { cookie: `hq_oauth=${cookieOf(start, 'hq_oauth')}; hq_session=${session}` } });
     return { to: res.headers.get('location'), session: cookieOf(res, 'hq_session') };
   };
@@ -222,6 +224,14 @@ test('[UPM-HQ-01] signing in again for a deletion works only with the same accou
     // Without a session the address is an ordinary sign-in, and only the known value counts.
     assert.equal((await signIn('', '?next=delete')).to, '/hq/');
     assert.equal((await signIn(first.session, '?next=https://example.com')).to, '/hq/');
+    // A sign-in left waiting in another tab while the account was deleted does not bring it back; the next one is a new start.
+    const count = async (table: string) => Number((await hq.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()).n);
+    whileAway = () => hq.db.prepare('DELETE FROM hq_users').run();
+    assert.deepEqual(await signIn(first.session), { to: '/hq/', session: '' });
+    assert.equal(await count('hq_users'), 0);
+    whileAway = async () => undefined;
+    assert.notEqual((await signIn(first.session)).session, '');
+    assert.equal(await count('hq_users'), 1);
   } finally {
     await hq.close();
   }

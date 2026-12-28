@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import type { HqLang } from '../hqCopy.ts';
 import { CHARM_COPY, charmActivityLabel, charmStateLabel, charmWatchStateLabel, fillCharmCopy } from './charmCopy.ts';
 import type { CharmAgent, CharmDecisionError } from './charmApi.ts';
-import { charmActivityTime, charmWorkLines, charmWorkTime, outfitTone } from './charmModel.ts';
+import { charmActivityTime, charmWorkLines, charmWorkTime, mayBeCutApproval, outfitTone } from './charmModel.ts';
 import type { CharmApproval, CharmAuditEntry, CharmMood, CharmProgress, CharmState, CharmSurfaceMode, CharmWorkLogEntry } from './charmModel.ts';
 import type { CharmPackSummary } from './charmPack.ts';
 import { PixelAvatar } from '../avatar/PixelAvatar.tsx';
@@ -231,7 +231,9 @@ export function CharmApprovalCard({
   return (
     <div className="hq-charm-approval" data-testid="hq-charm-approval">
       <h2>{t.approvalTitle}</h2>
-      <p>{approval.detail || approval.title}</p>
+      <p><strong>{approval.title}</strong></p>
+      {approval.detail ? <p className="hq-charm-approval-detail">{approval.detail}</p> : null}
+      {mayBeCutApproval(approval) ? <p role="note">{t.approvalMayBeCut}</p> : null}
       <div className="hq-charm-actions">
         <button type="button" className="hq-charm-btn is-ghost" disabled={busy} data-testid="hq-charm-snooze" onClick={onSnooze}>{t.notNow}</button>
         <button type="button" className="hq-charm-btn" disabled={busy} data-testid="hq-charm-approve" onClick={() => onDecide('approved')}>{t.approve}</button>
