@@ -26,7 +26,7 @@ export async function issueHqAgentToken(db, workspaceId, agentId, now = new Date
   await ensureHqSchema(db);
   const rawToken = `${HQ_AGENT_TOKEN_PREFIX}${crypto.randomBytes(32).toString('base64url')}`;
   await db.transaction(async (tx) => {
-    await lockHqWorkspace(tx, workspaceId);
+    await lockHqWorkspace(tx, workspaceId, auditActor);
     // Lock the agent row on Postgres so parallel issues serialize and only the last key stays valid.
     const lock = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
     const known = await tx.prepare(`SELECT id FROM hq_agents WHERE id = ? AND workspace_id = ?${lock}`).get(agentId, workspaceId);

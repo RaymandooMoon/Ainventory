@@ -10,6 +10,7 @@
  * - Limits: server publishes 120/min per workspace; client messages 120/min and
  *   resumes 6/min per socket; 50 sockets per room; sockets live at most 10 minutes.
  * - Revocation closes every socket of a removed user (code 4003).
+ * - A deleted workspace closes its room for good: no sockets, no kept events, no new ones.
  *
  * The worker router verifies ticket and request signatures before calling this
  * object; the room is reachable only through its binding.
@@ -40,6 +41,7 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS seen_events (id TEXT PRIMARY KEY, seen_at INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS used_tickets (jti TEXT PRIMARY KEY, exp INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS revoked_sessions (tag TEXT PRIMARY KEY, exp INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS room_closed (closed_at INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS rate_window (name TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL)',
 ];
 
@@ -81,7 +83,21 @@ export class WorkspaceRoom {
     if (url.pathname === '/connect') return this.connect(request, url);
     if (url.pathname === '/publish' && request.method === 'POST') return this.publish(await request.json());
     if (url.pathname === '/revoke' && request.method === 'POST') return this.revoke(await request.json());
+    if (url.pathname === '/close' && request.method === 'POST') return this.close();
     return json({ error: 'NOT_FOUND' }, 404);
+  }
+
+  isClosed() {
+    return this.sql.exec('SELECT closed_at FROM room_closed LIMIT 1').toArray().length > 0;
+  }
+
+  /** Workspace ids are never used twice, so a closed room stays closed: a late ticket or event finds the mark. */
+  close() {
+    if (!this.isClosed()) this.sql.exec('INSERT INTO room_closed (closed_at) VALUES (?)', Date.now());
+    for (const table of ['events', 'seen_events', 'used_tickets', 'revoked_sessions']) this.sql.exec(`DELETE FROM ${table}`);
+    const sockets = this.ctx.getWebSockets();
+    for (const ws of sockets) closeQuietly(ws, CLOSE_REVOKED, 'REVOKED');
+    return json({ ok: true, closed: sockets.length });
   }
 
   /** @param {number} [afterSeq] */
@@ -111,6 +127,7 @@ export class WorkspaceRoom {
     const now = Date.now();
     // Checked at the door too: the way here may have taken longer than the ticket lives.
     if (!(Number(claims.exp) > now)) return json({ error: 'TICKET_EXPIRED' }, 401);
+    if (this.isClosed()) return json({ error: 'ROOM_CLOSED' }, 401);
     const user = userTag(claims.userId);
     const session = claims.sessionTag && sessionSocketTag(claims.userId, claims.sessionTag);
     this.sql.exec('DELETE FROM revoked_sessions WHERE exp <= ?', now);
@@ -155,6 +172,7 @@ export class WorkspaceRoom {
   /** @param {{ id: string, type: string, at: string, data: Record<string, unknown> }} event */
   publish(event) {
     const now = Date.now();
+    if (this.isClosed()) return json({ error: 'ROOM_CLOSED' }, 410);
     if (this.alreadySeen(event.id, now)) return json({ ok: true, duplicate: true });
     if (!this.takePublishSlot(now)) return json({ error: 'RATE_LIMITED' }, 429);
     this.sql.exec('INSERT INTO seen_events (id, seen_at) VALUES (?, ?)', event.id, now);

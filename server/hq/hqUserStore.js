@@ -58,11 +58,6 @@ export async function findHqUserId(db, provider, subject) {
   return row ? String(row.id) : null;
 }
 
-/** True when this OAuth identity already has a live HQ account (used before signup checks). */
-export async function hqUserExists(db, provider, subject) {
-  return (await findHqUserId(db, provider, subject)) !== null;
-}
-
 /** Refreshes an existing HQ user for a verified OAuth profile; null when there is none, or when it is not `onlyId`. Never creates one. */
 export async function refreshHqUser(db, profile, onlyId = null) {
   await ensureHqSchema(db);

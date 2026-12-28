@@ -231,7 +231,8 @@ export function CharmApprovalCard({
   return (
     <div className="hq-charm-approval" data-testid="hq-charm-approval">
       <h2>{t.approvalTitle}</h2>
-      <p>{approval.detail || approval.title}</p>
+      <p><strong>{approval.title}</strong></p>
+      {approval.detail ? <p className="hq-charm-approval-detail">{approval.detail}</p> : null}
       <div className="hq-charm-actions">
         <button type="button" className="hq-charm-btn is-ghost" disabled={busy} data-testid="hq-charm-snooze" onClick={onSnooze}>{t.notNow}</button>
         <button type="button" className="hq-charm-btn" disabled={busy} data-testid="hq-charm-approve" onClick={() => onDecide('approved')}>{t.approve}</button>

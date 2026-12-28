@@ -4,7 +4,8 @@
  */
 import React, { useState } from 'react';
 import { charmDecisionError, decideCharmApproval } from '../../hq/charm/charmApi.ts';
-import { MOONCREW_PANEL_APPROVAL_LIMIT, mooncrewHiddenApprovalsCount } from './mooncrewOfficeBridge.ts';
+import { MOONCREW_PANEL_APPROVAL_LIMIT, approvalTimeKo, isLongApprovalDetail, mooncrewHiddenApprovalsCount } from './mooncrewOfficeBridge.ts';
+import type { MooncrewOfficeApproval } from './mooncrewOfficeBridge.ts';
 import type { MooncrewOfficeLoad } from './useMooncrewOfficeSource.ts';
 import { MooncrewCharacterPicker } from './MooncrewCharacterPicker.tsx';
 import './mooncrewOffice.css';
@@ -21,6 +22,43 @@ const EMPTY_KO: Record<Exclude<MooncrewOfficeLoad['kind'], 'ready'>, { text: str
   error: { text: '사무실을 불러오지 못했어요. 잠시 뒤 다시 시도할게요.', cta: 'AI 연결 관리' },
 };
 
+type Decision = 'approved' | 'rejected';
+const DONE_KO: Record<Decision | 'already-decided', string> = { approved: '승인했어요.', rejected: '거절했어요.', 'already-decided': DECISION_ERROR_KO['already-decided'] };
+
+type ItemProps = {
+  readonly approval: MooncrewOfficeApproval;
+  readonly who: string;
+  readonly busy: boolean;
+  readonly done: keyof typeof DONE_KO | undefined;
+  readonly onDecide: (decision: Decision) => void;
+};
+
+/** One request with everything the AI wrote: nobody approves words that are not on the screen. */
+export function MooncrewApprovalItem({ approval, who, busy, done, onDecide }: ItemProps) {
+  const detail = approval.detail ?? '';
+  const [open, setOpen] = useState(!isLongApprovalDetail(detail));
+  const time = approvalTimeKo(approval.createdAt);
+  return (
+    <li className="mc-office-item" data-testid="mooncrew-approval">
+      <span className="mc-office-who">{time ? `${who} · ${time}` : who}</span>
+      <strong className="mc-office-title">{approval.title}</strong>
+      {detail && open ? <p className="mc-office-detail" data-testid="mooncrew-approval-detail">{detail}</p> : null}
+      {done ? (
+        <span className="mc-office-actions" role="status">{DONE_KO[done]}</span>
+      ) : (
+        <span className="mc-office-actions">
+          {open ? (
+            <button type="button" className="mc-office-btn" disabled={busy} onClick={() => onDecide('approved')}>승인</button>
+          ) : (
+            <button type="button" className="mc-office-btn" data-testid="mooncrew-approval-open" onClick={() => setOpen(true)}>내용 보기</button>
+          )}
+          <button type="button" className="mc-office-btn is-ghost" disabled={busy} onClick={() => onDecide('rejected')}>거절</button>
+        </span>
+      )}
+    </li>
+  );
+}
+
 type Props = {
   readonly office: MooncrewOfficeLoad | null;
   readonly live: boolean;
@@ -29,7 +67,10 @@ type Props = {
 };
 
 export function MooncrewOfficePanel({ office, live, onChanged, onOpenCastingStudio }: Props) {
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
+  // What was decided from this screen, shown until the next read takes the request off the list.
+  const [done, setDone] = useState<Readonly<Record<string, keyof typeof DONE_KO>>>({});
+  const [showAll, setShowAll] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<boolean>(false);
   if (!office) return null;
@@ -59,16 +100,19 @@ export function MooncrewOfficePanel({ office, live, onChanged, onOpenCastingStud
 
   const names = new Map(office.agents.map((a) => [a.id, a.displayName]));
   const hiddenApprovals = mooncrewHiddenApprovalsCount(office.approvals.length);
-  const decide = async (approvalId: string, decision: 'approved' | 'rejected') => {
-    setBusyId(approvalId);
+  const shown = showAll ? office.approvals : office.approvals.slice(0, MOONCREW_PANEL_APPROVAL_LIMIT);
+  const decide = async (approvalId: string, decision: Decision) => {
+    setBusyIds((prev) => new Set(prev).add(approvalId));
     setNotice(null);
     try {
       await decideCharmApproval(office.workspaceId, approvalId, decision);
-      setNotice(decision === 'approved' ? '승인했어요.' : '거절했어요.');
+      setDone((prev) => ({ ...prev, [approvalId]: decision }));
     } catch (error) {
-      setNotice(DECISION_ERROR_KO[charmDecisionError(error)]);
+      const kind = charmDecisionError(error);
+      if (kind === 'already-decided') setDone((prev) => ({ ...prev, [approvalId]: kind }));
+      else setNotice(DECISION_ERROR_KO[kind]);
     } finally {
-      setBusyId(null);
+      setBusyIds((prev) => new Set([...prev].filter((id) => id !== approvalId)));
       onChanged();
     }
   };
@@ -105,22 +149,21 @@ export function MooncrewOfficePanel({ office, live, onChanged, onOpenCastingStud
           ) : (
             <>
               <ul className="mc-office-list">
-                {office.approvals.slice(0, MOONCREW_PANEL_APPROVAL_LIMIT).map((ap) => (
-                  <li key={ap.id} className="mc-office-item" data-testid="mooncrew-approval">
-                    <span className="mc-office-who">{names.get(ap.agentId) ?? 'AI'}</span>
-                    <span className="mc-office-title">{ap.title}</span>
-                    <span className="mc-office-actions">
-                      <button type="button" className="mc-office-btn" disabled={busyId === ap.id} onClick={() => void decide(ap.id, 'approved')}>승인</button>
-                      <button type="button" className="mc-office-btn is-ghost" disabled={busyId === ap.id} onClick={() => void decide(ap.id, 'rejected')}>거절</button>
-                    </span>
-                  </li>
+                {shown.map((ap) => (
+                  <MooncrewApprovalItem
+                    key={ap.id}
+                    approval={ap}
+                    who={names.get(ap.agentId) ?? 'AI'}
+                    busy={busyIds.has(ap.id)}
+                    done={done[ap.id]}
+                    onDecide={(decision) => void decide(ap.id, decision)}
+                  />
                 ))}
               </ul>
               {hiddenApprovals > 0 ? (
-                <p className="mc-office-text" data-testid="mooncrew-approvals-more" style={{ marginTop: 8, marginBottom: 0 }}>
-                  외 {hiddenApprovals}건이 더 있어요.{' '}
-                  <a className="mc-office-link" href="/hq/">나머지 요청 보기</a>
-                </p>
+                <button type="button" className="mc-office-btn is-ghost" data-testid="mooncrew-approvals-more" aria-expanded={showAll} style={{ marginTop: 8 }} onClick={() => setShowAll((prev) => !prev)}>
+                  {showAll ? '최근 요청만 보기' : `나머지 ${hiddenApprovals}건 보기`}
+                </button>
               ) : null}
             </>
           )}
