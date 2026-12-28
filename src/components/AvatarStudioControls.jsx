@@ -1089,6 +1089,7 @@ export function InclusiveBodyMorphControls({
   lang = 'ko',
   draftSpec,
   onChangeDraftSpec,
+  onMarkEdited,
   heightInputText,
   onHeightInputChange,
   onHeightValidationError,
@@ -1137,6 +1138,7 @@ export function InclusiveBodyMorphControls({
   const handleSelectFrame = (frameKey) => {
     if (genderLocked) return;
     triggerHaptic('selection');
+    onMarkEdited?.(['gender']);
     onChangeDraftSpec((prev) =>
       sanitizeAvatarSpec({
         ...prev,
@@ -1155,6 +1157,7 @@ export function InclusiveBodyMorphControls({
 
   const handleSelectArchetype = (archKey) => {
     triggerHaptic('selection');
+    onMarkEdited?.(['body_shape']);
     onChangeDraftSpec((prev) => {
       let nextChestForm = prev.anthropometrics.chestForm;
       if (prev.framePreset === 'feminine' && archKey === 'plus_size') {
@@ -1313,6 +1316,7 @@ export function InclusiveBodyMorphControls({
                 className={`avatar-frame-card ${active ? 'is-active' : ''}`}
                 onClick={() => {
                   triggerHaptic('selection');
+                  onMarkEdited?.(['handedness']);
                   onChangeDraftSpec((prev) =>
                     sanitizeAvatarSpec({
                       ...prev,

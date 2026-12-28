@@ -1885,6 +1885,16 @@ export interface ProfileBodySavePatchInput {
     heightCm?: unknown;
     weightKg?: unknown;
     bodyShape?: unknown;
+    bodyFatPct?: unknown;
+    chestCm?: unknown;
+    waistCm?: unknown;
+    hipCm?: unknown;
+    headCm?: unknown;
+    age?: unknown;
+    ageGroup?: unknown;
+    personalColor?: unknown;
+    skinToneHex?: unknown;
+    skinUndertoneLab?: unknown;
     heightEstimated?: unknown;
     weightEstimated?: unknown;
     heightEdited?: unknown;
@@ -1896,6 +1906,16 @@ export interface ProfileBodySavePatchInput {
     heightCm?: number | null;
     weightKg?: number | null;
     bodyShape?: string | null;
+    bodyFatPct?: number | null;
+    chestCm?: number | null;
+    waistCm?: number | null;
+    hipCm?: number | null;
+    headCm?: number | null;
+    age?: number | null;
+    ageGroup?: string | null;
+    personalColor?: string | null;
+    skinToneHex?: string | null;
+    skinUndertoneLab?: unknown;
     handedness?: string | null;
   } | null;
   bodySpec?: {
@@ -1904,26 +1924,114 @@ export interface ProfileBodySavePatchInput {
   resolvedGender?: 'male' | 'female' | null;
   shouldMarkConfirmed?: boolean;
   handedness?: 'right' | 'left' | string | null;
+  editedFields?: ReadonlyArray<keyof ProfileBodySavePatch | string>;
 }
 
-export function resolveProfileBodySavePatch(input: ProfileBodySavePatchInput): {
+export interface ProfileBodySavePatch {
   gender?: 'male' | 'female';
   height_cm?: number;
   weight_kg?: number;
   body_shape?: string;
+  body_fat_pct?: number;
+  chest_cm?: number;
+  waist_cm?: number;
+  hip_cm?: number;
+  head_cm?: number;
+  age?: number;
+  age_group?: string;
+  personal_color?: string;
+  skin_tone_hex?: string;
+  skin_undertone_lab?: unknown;
   handedness?: 'right' | 'left';
-} {
+}
+
+function isEmptyUserField(value: unknown): boolean {
+  return value === null || value === undefined || String(value).trim() === '';
+}
+
+function isAppDefaultProfileValue(
+  key: keyof ProfileBodySavePatch,
+  value: unknown,
+  userGender?: string | null
+): boolean {
+  if (key === 'body_shape') {
+    return normalizeBodyShape(String(value ?? '')) === 'standard_balanced';
+  }
+  if (key === 'handedness') {
+    return value === 'right';
+  }
+  if (key === 'personal_color') {
+    return String(value ?? '').trim().toLowerCase() === 'autumn_warm';
+  }
+  if (key === 'skin_tone_hex') {
+    return String(value ?? '').trim().toUpperCase() === '#DFBA9B';
+  }
+  if (key === 'age_group') {
+    return String(value ?? '').trim().toLowerCase() === 'unspecified';
+  }
+  if (key === 'height_cm') {
+    const rounded = Math.round(Number(value));
+    if (userGender === 'female') return rounded === 164;
+    if (userGender === 'male') return rounded === 176;
+    return rounded === 170 || rounded === 164 || rounded === 176;
+  }
+  if (key === 'weight_kg') {
+    const rounded = Math.round(Number(value));
+    if (userGender === 'female') return rounded === 52 || rounded === 54;
+    if (userGender === 'male') return rounded === 70;
+    return rounded === 62 || rounded === 52 || rounded === 54 || rounded === 70;
+  }
+  return false;
+}
+
+function parseOptionalPatchNumber(raw: unknown, min: number, max: number): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Number(Math.max(min, Math.min(max, n)).toFixed(1));
+}
+
+function normalizeComparableJson(raw: unknown): string | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  if (typeof raw === 'string') {
+    try {
+      return normalizeComparableJson(JSON.parse(raw));
+    } catch {
+      return raw.trim() || null;
+    }
+  }
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    const record = raw as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      sorted[key] = record[key];
+    }
+    return JSON.stringify(sorted);
+  }
+  return JSON.stringify(raw);
+}
+
+export function resolveProfileBodySavePatch(
+  input: ProfileBodySavePatchInput
+): ProfileBodySavePatch {
   const spec = input.nextSpec || {};
   const user = input.user || null;
-  const patch: {
-    gender?: 'male' | 'female';
-    height_cm?: number;
-    weight_kg?: number;
-    body_shape?: string;
-    handedness?: 'right' | 'left';
-  } = {};
+  const patch: ProfileBodySavePatch = {};
+  const hasEditedList = Array.isArray(input.editedFields);
+  const editedSet = hasEditedList ? new Set(input.editedFields) : null;
+  const shouldInclude = (key: keyof ProfileBodySavePatch) =>
+    editedSet ? editedSet.has(key) : true;
+  const shouldSkipDefaultForEmptyUser = (
+    key: keyof ProfileBodySavePatch,
+    userValue: unknown,
+    nextValue: unknown
+  ) =>
+    !editedSet &&
+    isEmptyUserField(userValue) &&
+    isAppDefaultProfileValue(key, nextValue, user?.gender);
 
   if (
+    shouldInclude('gender') &&
     input.resolvedGender &&
     (input.resolvedGender !== user?.gender || (input.shouldMarkConfirmed && !user?.genderLocked))
   ) {
@@ -1937,11 +2045,18 @@ export function resolveProfileBodySavePatch(input: ProfileBodySavePatchInput): {
     rawHeight <= BODY_MEASUREMENT_LIMITS.heightCm.max;
   const heightEdited = spec.heightEdited;
   const heightEstimated = spec.heightEstimated === true;
-  if (!heightEstimated && heightValid) {
-    if (heightEdited === true) {
-      patch.height_cm = Math.round(rawHeight);
-    } else if (heightEdited === undefined && Math.round(rawHeight) !== user?.heightCm) {
-      patch.height_cm = Math.round(rawHeight);
+  if (!heightEstimated && heightValid && shouldInclude('height_cm')) {
+    const roundedHeight = Math.round(rawHeight);
+    if (editedSet) {
+      patch.height_cm = roundedHeight;
+    } else if (heightEdited === true) {
+      patch.height_cm = roundedHeight;
+    } else if (
+      heightEdited === undefined &&
+      roundedHeight !== user?.heightCm &&
+      !shouldSkipDefaultForEmptyUser('height_cm', user?.heightCm, roundedHeight)
+    ) {
+      patch.height_cm = roundedHeight;
     }
   }
 
@@ -1952,27 +2067,158 @@ export function resolveProfileBodySavePatch(input: ProfileBodySavePatchInput): {
     rawWeight <= BODY_MEASUREMENT_LIMITS.weightKg.max;
   const weightEdited = spec.weightEdited;
   const weightEstimated = spec.weightEstimated === true;
-  if (!weightEstimated && weightValid) {
-    if (weightEdited === true) {
-      patch.weight_kg = Math.round(rawWeight);
-    } else if (weightEdited === undefined && Math.round(rawWeight) !== user?.weightKg) {
-      patch.weight_kg = Math.round(rawWeight);
+  if (!weightEstimated && weightValid && shouldInclude('weight_kg')) {
+    const roundedWeight = Math.round(rawWeight);
+    if (editedSet) {
+      patch.weight_kg = roundedWeight;
+    } else if (weightEdited === true) {
+      patch.weight_kg = roundedWeight;
+    } else if (
+      weightEdited === undefined &&
+      roundedWeight !== user?.weightKg &&
+      !shouldSkipDefaultForEmptyUser('weight_kg', user?.weightKg, roundedWeight)
+    ) {
+      patch.weight_kg = roundedWeight;
     }
   }
 
   const rawBodyShape = spec.bodyShape;
-  if (rawBodyShape !== undefined && rawBodyShape !== null && String(rawBodyShape).trim() !== '') {
+  if (
+    shouldInclude('body_shape') &&
+    rawBodyShape !== undefined &&
+    rawBodyShape !== null &&
+    String(rawBodyShape).trim() !== ''
+  ) {
     const nextShape = normalizeBodyShape(String(rawBodyShape));
-    const prevShape = input.bodySpec?.bodyShape
-      ? normalizeBodyShape(input.bodySpec.bodyShape)
-      : null;
-    if (!prevShape || nextShape !== prevShape) {
+    if (editedSet) {
       patch.body_shape = nextShape;
+    } else {
+      const rawUserShape = user?.bodyShape;
+      const prevShape =
+        rawUserShape !== undefined && rawUserShape !== null && String(rawUserShape).trim() !== ''
+          ? normalizeBodyShape(String(rawUserShape))
+          : input.bodySpec?.bodyShape
+            ? normalizeBodyShape(input.bodySpec.bodyShape)
+            : null;
+      if (
+        (!prevShape || nextShape !== prevShape) &&
+        !shouldSkipDefaultForEmptyUser('body_shape', rawUserShape, nextShape)
+      ) {
+        patch.body_shape = nextShape;
+      }
     }
   }
 
-  if (input.handedness === 'right' || input.handedness === 'left') {
-    patch.handedness = input.handedness;
+  const optionalMeasurements: ReadonlyArray<{
+    next: unknown;
+    prev: unknown;
+    key: 'body_fat_pct' | 'chest_cm' | 'waist_cm' | 'hip_cm' | 'head_cm';
+    min: number;
+    max: number;
+  }> = [
+    { next: spec.bodyFatPct, prev: user?.bodyFatPct, key: 'body_fat_pct', min: 4, max: 55 },
+    { next: spec.chestCm, prev: user?.chestCm, key: 'chest_cm', min: 60, max: 150 },
+    { next: spec.waistCm, prev: user?.waistCm, key: 'waist_cm', min: 48, max: 145 },
+    { next: spec.hipCm, prev: user?.hipCm, key: 'hip_cm', min: 65, max: 150 },
+    { next: spec.headCm, prev: user?.headCm, key: 'head_cm', min: 48, max: 66 },
+  ];
+  for (const field of optionalMeasurements) {
+    if (!shouldInclude(field.key)) continue;
+    const nextValue = parseOptionalPatchNumber(field.next, field.min, field.max);
+    if (nextValue === null) continue;
+    if (editedSet) {
+      patch[field.key] = nextValue;
+      continue;
+    }
+    const prevValue = parseOptionalPatchNumber(field.prev, field.min, field.max);
+    if (nextValue !== prevValue) {
+      patch[field.key] = nextValue;
+    }
+  }
+
+  if (shouldInclude('age')) {
+    const nextAgeRaw = parseOptionalPatchNumber(spec.age, 1, 110);
+    if (nextAgeRaw !== null) {
+      const nextAge = Math.round(nextAgeRaw);
+      if (editedSet) {
+        patch.age = nextAge;
+      } else {
+        const prevAgeRaw = parseOptionalPatchNumber(user?.age, 1, 110);
+        const prevAge = prevAgeRaw !== null ? Math.round(prevAgeRaw) : null;
+        if (nextAge !== prevAge) {
+          patch.age = nextAge;
+        }
+      }
+    }
+  }
+
+  if (shouldInclude('age_group') && typeof spec.ageGroup === 'string' && spec.ageGroup.trim() !== '') {
+    const nextAgeGroup = spec.ageGroup.trim();
+    const prevAgeGroup = typeof user?.ageGroup === 'string' ? user.ageGroup.trim() : '';
+    if (
+      editedSet ||
+      (nextAgeGroup.toLowerCase() !== prevAgeGroup.toLowerCase() &&
+        !shouldSkipDefaultForEmptyUser('age_group', user?.ageGroup, nextAgeGroup))
+    ) {
+      patch.age_group = nextAgeGroup;
+    }
+  }
+
+  if (
+    shouldInclude('personal_color') &&
+    typeof spec.personalColor === 'string' &&
+    spec.personalColor.trim() !== ''
+  ) {
+    const nextPersonalColor = spec.personalColor.trim();
+    const prevPersonalColor =
+      typeof user?.personalColor === 'string' ? user.personalColor.trim() : '';
+    if (
+      editedSet ||
+      (nextPersonalColor.toLowerCase() !== prevPersonalColor.toLowerCase() &&
+        !shouldSkipDefaultForEmptyUser('personal_color', user?.personalColor, nextPersonalColor))
+    ) {
+      patch.personal_color = nextPersonalColor;
+    }
+  }
+
+  if (
+    shouldInclude('skin_tone_hex') &&
+    typeof spec.skinToneHex === 'string' &&
+    spec.skinToneHex.trim() !== ''
+  ) {
+    const nextHex = spec.skinToneHex.trim();
+    const prevHex = typeof user?.skinToneHex === 'string' ? user.skinToneHex.trim() : '';
+    if (
+      editedSet ||
+      (nextHex.toUpperCase() !== prevHex.toUpperCase() &&
+        !shouldSkipDefaultForEmptyUser('skin_tone_hex', user?.skinToneHex, nextHex))
+    ) {
+      patch.skin_tone_hex = nextHex;
+    }
+  }
+
+  if (shouldInclude('skin_undertone_lab')) {
+    const nextLabComparable = normalizeComparableJson(spec.skinUndertoneLab);
+    if (nextLabComparable !== null) {
+      const prevLabComparable = normalizeComparableJson(user?.skinUndertoneLab);
+      if (editedSet || nextLabComparable !== prevLabComparable) {
+        patch.skin_undertone_lab = spec.skinUndertoneLab;
+      }
+    }
+  }
+
+  if (shouldInclude('handedness') && (input.handedness === 'right' || input.handedness === 'left')) {
+    const prevHand =
+      user?.handedness === 'right' || user?.handedness === 'left'
+        ? user.handedness
+        : null;
+    if (
+      editedSet ||
+      (input.handedness !== prevHand &&
+        !shouldSkipDefaultForEmptyUser('handedness', user?.handedness, input.handedness))
+    ) {
+      patch.handedness = input.handedness;
+    }
   }
 
   return patch;

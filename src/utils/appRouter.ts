@@ -179,6 +179,10 @@ export function formatOAuthErrorMessage(errorCode: string, lang: string = 'ko'):
       return isEn
         ? 'Login verification expired. Please tap Continue with Google again.'
         : '보안 인증 상태가 만료되었습니다. Google로 계속하기를 다시 눌러 주세요.';
+    case 'account_gone':
+      return isEn
+        ? 'This account was deleted, so sign-in did not finish. To join again, sign in once more.'
+        : '계정이 삭제되어 로그인하지 못했어요. 다시 가입하려면 한 번 더 로그인해 주세요.';
     case 'google_not_configured':
       return isEn
         ? 'Google sign-in is not yet configured on this server.'

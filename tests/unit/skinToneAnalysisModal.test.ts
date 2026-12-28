@@ -1,11 +1,39 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { setCurrentDeviceMemberId } from '../../src/services/deviceOwner.ts';
+import vm from 'node:vm';
+import {
+  getCurrentDeviceMemberId,
+  setCurrentDeviceMemberId,
+} from '../../src/services/deviceOwner.ts';
 import { describe, it } from 'node:test';
-import { saveServerHandednessConfig } from '../../src/services/profileConfigService.ts';
+import {
+  AVATAR_ARCHETYPE_OPTIONS,
+  avatarSpecToLegacyBodySpec,
+  getAvatarSpecSnapshot,
+  normalizeArchetypePreset,
+  normalizeFramePreset,
+  resetAvatarSpecMemorySnapshot,
+  resolveProfileBodySavePatch,
+  sanitizeAvatarSpec,
+  setAvatarSpec,
+  validateHeightCmInput,
+} from '../../src/services/avatarSpecStore.ts';
+import { findClosestMstFromHex, getMstSwatch } from '../../src/services/monkSkinTone.ts';
+import { normalizeBodyShape } from '../../src/services/parametricAvatar3D.ts';
+import {
+  runProfileStudioSave,
+  saveServerHandednessConfig,
+} from '../../src/services/profileConfigService.ts';
+import {
+  SEASON_BEST_SWATCHES,
+  normalizeSeasonKey,
+} from '../../src/services/skinProfileStore.ts';
 import {
   apiFetch,
+  getStoredToken,
+  isSiteDemoUser,
+  isStaticStandaloneWithoutApi,
   setCookieSessionActive,
   setSampleDemoMode,
   setStoredToken,
@@ -28,7 +56,7 @@ describe('SkinToneAnalysisModal demo preview, partial save recovery, and sample 
     assert.match(body, /const isSiteDemo = isSiteDemoUser\(user\);/);
     assert.match(
       body,
-      /if \(!isSiteDemo\) \{\s*saveSteps\.push\(\{\s*key: 'handedness',\s*run: \(\) => saveServerHandednessConfig\(cleanedSpec\.dominantHand, \{ skipQueue: true \}\),\s*\}\);\s*\}/
+      /if \(!isSiteDemo && editedFieldsSet\.has\('handedness'\)\) \{\s*saveSteps\.push\(\{\s*key: 'handedness',\s*run: \(\) => saveServerHandednessConfig\(cleanedSpec\.dominantHand, \{ skipQueue: true \}\),\s*\}\);\s*\}/
     );
     assert.match(
       body,
@@ -332,5 +360,353 @@ describe('SkinToneAnalysisModal demo preview, partial save recovery, and sample 
     assert.equal(onUiErrorBlock.includes('setDraftSpec('), false);
     assert.equal(onUiErrorBlock.includes('setHeightInputText('), false);
     assert.equal(onUiErrorBlock.includes('onClose'), false);
+  });
+});
+
+function withAvatarStorageEnv(run: () => Promise<void>): Promise<void> {
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const store = new Map<string, string>();
+  const memoryStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, String(v));
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+    clear: () => {
+      store.clear();
+    },
+    key: (i: number) => Array.from(store.keys())[i] ?? null,
+    get length() {
+      return store.size;
+    },
+  };
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: memoryStorage,
+    configurable: true,
+    writable: true,
+  });
+  resetAvatarSpecMemorySnapshot();
+  return run().finally(() => {
+    setCurrentDeviceMemberId(null);
+    setStoredToken(null);
+    setSampleDemoMode(false);
+    setCookieSessionActive(false);
+    resetAvatarSpecMemorySnapshot();
+    if (prevStorage) {
+      Object.defineProperty(globalThis, 'localStorage', prevStorage);
+    } else {
+      Reflect.deleteProperty(globalThis, 'localStorage');
+    }
+  });
+}
+
+function runCommitAvatarStudioChanges(options: {
+  primarySource: 'skin' | 'body';
+  user: Record<string, unknown>;
+  draftSpec: ReturnType<typeof sanitizeAvatarSpec>;
+  editedFields: string[];
+  skinProfile?: Record<string, unknown>;
+  bodySpec?: Record<string, unknown>;
+  hasUnsavedPortraitChange?: boolean;
+  onApplySkinProfile?: (payload: Record<string, unknown>, opts: Record<string, unknown>) => Promise<unknown>;
+  onApplyBodySpec?: (payload: Record<string, unknown>, opts: Record<string, unknown>) => Promise<unknown>;
+  saveServerHandednessConfigImpl?: (hand: string) => Promise<unknown>;
+}) {
+  const src = readText('src/components/SkinToneAnalysisModal.jsx');
+  const commitStart = src.indexOf('const commitAvatarStudioChanges = async');
+  const commitEnd = src.indexOf('const activeSeasonMeta =', commitStart);
+  assert.ok(commitStart >= 0 && commitEnd > commitStart);
+  const snippet = `${src.slice(commitStart, commitEnd)}commitAvatarStudioChanges`;
+  const isSignedAccount = Boolean(options.user && !options.user.isSampleDemo);
+  const accountGender =
+    options.user.gender === 'female' || options.user.gender === 'male'
+      ? options.user.gender
+      : null;
+  const fallbackGender =
+    options.draftSpec.framePreset === 'feminine'
+      ? 'female'
+      : options.draftSpec.framePreset === 'masculine'
+        ? 'male'
+        : accountGender;
+  const noop = () => {};
+
+  const commitFn = vm.runInNewContext(snippet, {
+    isSignedAccount,
+    isSiteDemoUser,
+    isStaticStandaloneWithoutApi,
+    getStoredToken,
+    user: options.user,
+    guardUserPermission: () => true,
+    savingProfile: false,
+    activeSaveIdRef: { current: 0 },
+    heightInputText: String(options.draftSpec.anthropometrics.heightCm),
+    draftSpec: options.draftSpec,
+    validateHeightCmInput,
+    lang: 'ko',
+    triggerHaptic: noop,
+    handleHeightValidationError: noop,
+    isSamplePreviewOnly: false,
+    sanitizeAvatarSpec,
+    normalizeSeasonKey,
+    SEASON_BEST_SWATCHES,
+    getMstSwatch,
+    avatarSpecToLegacyBodySpec,
+    fallbackGender,
+    editedFieldsRef: { current: new Set(options.editedFields) },
+    accountGender,
+    confirmedSkinGender: null,
+    confirmedBodyGender: null,
+    draftSubType: '웜 베이지',
+    draftPresetKey: 'autumn_neutral_light',
+    skinProfile: options.skinProfile ?? {
+      skinToneHex: '#DFBA9B',
+      personalColor: 'autumn_warm',
+      mstLevel: 4,
+      mstUndertone: 'warm',
+    },
+    bodySpec: options.bodySpec ?? {
+      gender: 'male',
+      heightCm: 170,
+      weightKg: 65,
+      bodyShape: 'standard_balanced',
+      shoulderScale: 1,
+      waistScale: 1,
+      hipScale: 1,
+    },
+    getCurrentDeviceMemberId,
+    setProfileErrorModal: noop,
+    tx: (_lang: string, ko: string) => ko,
+    localizeApiMessage: (m: string) => m,
+    ACCOUNT_CHANGED: { error: 'Account changed' },
+    nextProfileSaveId: 0,
+    sheetSessionRef: { current: 1 },
+    sheetMountedRef: { current: true },
+    sheetOpenRef: { current: true },
+    resolveEffectiveVtonStyleMode: () => 'stylized_isometric',
+    draftStylePref: 'stylized_isometric',
+    saveServerHandednessConfig: options.saveServerHandednessConfigImpl ?? saveServerHandednessConfig,
+    onApplySkinProfile: options.onApplySkinProfile ?? (async () => null),
+    onApplyBodySpec: options.onApplyBodySpec ?? (async () => null),
+    getAvatarSpecSnapshot,
+    normalizeFramePreset,
+    normalizeArchetypePreset,
+    normalizeBodyShape,
+    AVATAR_ARCHETYPE_OPTIONS,
+    findClosestMstFromHex,
+    hasUnsavedPortraitChange: Boolean(options.hasUnsavedPortraitChange),
+    setSavingProfile: noop,
+    runProfileStudioSave,
+    setAvatarSpec,
+    setStoredVtonStylePreference: noop,
+    onClose: noop,
+  }) as (source: 'skin' | 'body') => Promise<void>;
+
+  return commitFn(options.primarySource);
+}
+
+describe('AU5 gender button marking and server-value preservation on save', () => {
+  it('marks gender when either model gender button changes the choice and includes gender in patch', () => {
+    const src = readText('src/components/SkinToneAnalysisModal.jsx');
+    const maleIdx = src.indexOf('data-profile-gender-toggle="male"');
+    const femaleIdx = src.indexOf('data-profile-gender-toggle="female"');
+    const afterFemaleIdx = src.indexOf('profile-ai-style-hint', femaleIdx);
+    assert.ok(maleIdx > 0 && femaleIdx > maleIdx && afterFemaleIdx > femaleIdx);
+
+    const maleBlock = src.slice(maleIdx, femaleIdx);
+    const femaleBlock = src.slice(femaleIdx, afterFemaleIdx);
+    assert.match(
+      maleBlock,
+      /if \(fallbackGender !== 'male' \|\| draftSpec\.framePreset !== 'masculine'\) \{\s*markFieldsEdited\(\['gender'\]\);\s*\}/
+    );
+    assert.match(
+      femaleBlock,
+      /if \(fallbackGender !== 'female' \|\| draftSpec\.framePreset !== 'feminine'\) \{\s*markFieldsEdited\(\['gender'\]\);\s*\}/
+    );
+
+    const withGender = resolveProfileBodySavePatch({
+      user: { gender: 'male', genderLocked: false },
+      resolvedGender: 'female',
+      shouldMarkConfirmed: true,
+      editedFields: ['gender'],
+    });
+    assert.equal(withGender.gender, 'female');
+
+    const withoutGender = resolveProfileBodySavePatch({
+      user: { gender: 'male', genderLocked: false },
+      resolvedGender: 'female',
+      shouldMarkConfirmed: true,
+      editedFields: ['weight_kg'],
+    });
+    assert.equal(withoutGender.gender, undefined);
+  });
+
+  it('saves the model gender button edit and preserves values changed by another device', async () => {
+    await withAvatarStorageEnv(async () => {
+      setStoredToken('member-token-42');
+      setCurrentDeviceMemberId(42);
+      const initialSpec = sanitizeAvatarSpec({
+        version: 2,
+        framePreset: 'masculine',
+        archetypePreset: 'rectangle',
+        dominantHand: 'right',
+        anthropometrics: { heightCm: 170, weightKg: 65 },
+        appearance: { skinToneHex: '#DFBA9B', personalColor: 'autumn_warm' },
+      });
+      setAvatarSpec(initialSpec);
+
+      // 1) Gender button edited to female; snapshot is stale while serverUser brings another device's height and skin tone.
+      const genderDraft = sanitizeAvatarSpec({
+        ...initialSpec,
+        framePreset: 'feminine',
+        anthropometrics: { ...initialSpec.anthropometrics, chestForm: 'contoured' },
+      });
+      const capturedBodyPayloads: Array<Record<string, unknown>> = [];
+      await runCommitAvatarStudioChanges({
+        primarySource: 'skin',
+        user: { id: 42, gender: 'male', genderLocked: false, heightCm: 170, weightKg: 65 },
+        draftSpec: genderDraft,
+        editedFields: ['gender'],
+        onApplyBodySpec: async (payload, opts) => {
+          capturedBodyPayloads.push(payload);
+          assert.ok(Array.isArray(opts.editedFields) && opts.editedFields.includes('gender'));
+          return {
+            id: 42,
+            gender: 'female',
+            heightCm: 185,
+            weightKg: 65,
+            skinToneHex: '#F2DFD3',
+            personalColor: 'winter_cool',
+          };
+        },
+        onApplySkinProfile: async () => ({
+          id: 42,
+          gender: 'female',
+          heightCm: 185,
+          weightKg: 65,
+          skinToneHex: '#F2DFD3',
+          personalColor: 'winter_cool',
+        }),
+      });
+      assert.equal(capturedBodyPayloads[0]?.gender, 'female');
+      const afterGenderSave = getAvatarSpecSnapshot().spec;
+      assert.equal(afterGenderSave.framePreset, 'feminine');
+      assert.equal(afterGenderSave.anthropometrics.heightCm, 185);
+      assert.equal(afterGenderSave.appearance.skinToneHex, '#F2DFD3');
+      assert.equal(afterGenderSave.appearance.personalColor, 'winter_cool');
+
+      // 2) Snapshot already updated by App before commitConfirmed (save step returns undefined).
+      setAvatarSpec(
+        sanitizeAvatarSpec({
+          ...afterGenderSave,
+          anthropometrics: { ...afterGenderSave.anthropometrics, heightCm: 190, weightKg: 65 },
+          appearance: {
+            ...afterGenderSave.appearance,
+            skinToneHex: '#C6906F',
+            personalColor: 'summer_cool',
+          },
+        })
+      );
+      const weightDraft = sanitizeAvatarSpec({
+        ...initialSpec,
+        anthropometrics: { ...initialSpec.anthropometrics, heightCm: 170, weightKg: 72, weightEdited: true },
+        appearance: {
+          ...initialSpec.appearance,
+          skinToneHex: '#DFBA9B',
+          personalColor: 'autumn_warm',
+          hairStyle: 'buzz_shaved',
+        },
+      });
+      weightDraft.anthropometrics.shoulderScale = 1.15;
+      await runCommitAvatarStudioChanges({
+        primarySource: 'body',
+        user: { id: 42, gender: 'female', heightCm: 170, weightKg: 65 },
+        draftSpec: weightDraft,
+        editedFields: ['weight_kg'],
+        onApplyBodySpec: async () => undefined,
+      });
+      const afterSnapshotUpdate = getAvatarSpecSnapshot().spec;
+      assert.equal(afterSnapshotUpdate.anthropometrics.weightKg, 72);
+      assert.equal(afterSnapshotUpdate.anthropometrics.heightCm, 190);
+      assert.equal(afterSnapshotUpdate.appearance.skinToneHex, '#C6906F');
+      assert.equal(afterSnapshotUpdate.appearance.personalColor, 'summer_cool');
+      // Hair and shoulders are known to this device only, so the draft is saved.
+      assert.equal(afterSnapshotUpdate.appearance.hairStyle, 'buzz_shaved');
+      assert.equal(afterSnapshotUpdate.anthropometrics.shoulderScale, 1.15);
+
+      // 3) Partial save: body succeeds with another device's skin tone; skin fails -> server skin tone stays.
+      const partialDraft = sanitizeAvatarSpec({
+        ...initialSpec,
+        anthropometrics: { ...initialSpec.anthropometrics, heightCm: 170, weightKg: 74, weightEdited: true },
+        appearance: { ...initialSpec.appearance, skinToneHex: '#6F4A34', personalColor: 'autumn_warm' },
+      });
+      await runCommitAvatarStudioChanges({
+        primarySource: 'skin',
+        user: { id: 42, gender: 'female', heightCm: 170, weightKg: 65 },
+        draftSpec: partialDraft,
+        editedFields: ['weight_kg', 'skin_tone_hex', 'personal_color'],
+        onApplyBodySpec: async () => ({
+          id: 42,
+          gender: 'female',
+          heightCm: 190,
+          weightKg: 74,
+          skinToneHex: '#E8C5B0',
+          personalColor: 'spring_warm',
+        }),
+        onApplySkinProfile: async () => {
+          throw new Error('skin save failed');
+        },
+      });
+      const afterPartial = getAvatarSpecSnapshot().spec;
+      assert.equal(afterPartial.anthropometrics.weightKg, 74);
+      assert.equal(afterPartial.anthropometrics.heightCm, 190);
+      assert.equal(afterPartial.appearance.skinToneHex, '#E8C5B0');
+      assert.equal(afterPartial.appearance.personalColor, 'spring_warm');
+
+      // 3b) The server answered with other values than the edited ones: the server's are kept.
+      const differsDraft = sanitizeAvatarSpec({
+        ...initialSpec,
+        anthropometrics: { ...initialSpec.anthropometrics, heightCm: 181, heightEdited: true },
+        appearance: { ...initialSpec.appearance, skinToneHex: '#6F4A34', personalColor: 'autumn_warm' },
+      });
+      const serverAnswer = {
+        id: 42,
+        gender: 'female',
+        heightCm: 180,
+        weightKg: 74,
+        skinToneHex: '#C6906F',
+        personalColor: 'summer_cool',
+      };
+      await runCommitAvatarStudioChanges({
+        primarySource: 'skin',
+        user: { id: 42, gender: 'female', heightCm: 190, weightKg: 74 },
+        draftSpec: differsDraft,
+        editedFields: ['height_cm', 'skin_tone_hex', 'personal_color'],
+        onApplyBodySpec: async () => serverAnswer,
+        onApplySkinProfile: async () => serverAnswer,
+      });
+      const afterDiffers = getAvatarSpecSnapshot().spec;
+      assert.equal(afterDiffers.anthropometrics.heightCm, 180);
+      assert.equal(afterDiffers.appearance.skinToneHex, '#C6906F');
+      assert.equal(afterDiffers.appearance.personalColor, 'summer_cool');
+
+      // 4) Site demo keeps full draft behavior (including local-only fields).
+      const demoDraft = sanitizeAvatarSpec({
+        ...initialSpec,
+        anthropometrics: { ...initialSpec.anthropometrics, shoulderScale: 1.2 },
+        appearance: { ...initialSpec.appearance, hairStyle: 'buzz_shaved' },
+      });
+      await runCommitAvatarStudioChanges({
+        primarySource: 'body',
+        user: { id: 9, role: 'site_demo', username: 'site_demo', isSiteDemo: true },
+        draftSpec: demoDraft,
+        editedFields: [],
+        onApplyBodySpec: async () => undefined,
+      });
+      const afterDemo = getAvatarSpecSnapshot().spec;
+      assert.equal(afterDemo.anthropometrics.shoulderScale, 1.2);
+      assert.equal(afterDemo.appearance.hairStyle, 'buzz_shaved');
+    });
   });
 });
