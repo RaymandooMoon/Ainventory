@@ -432,6 +432,11 @@ function SlideOverDrawerSession({
     });
   };
 
+  const lineupPieceCount =
+    curatedGarments.length +
+    hiddenItemCount +
+    (keepUnreadableItems ? unreadableItemIds.length : 0);
+
   return (
     <aside
       role="dialog"
@@ -532,8 +537,8 @@ function SlideOverDrawerSession({
             <span className="cal-ed-eyebrow tabular-nums">
               {tx(
                 lang,
-                `${curatedGarments.length + hiddenItemCount + (keepUnreadableItems ? unreadableItemIds.length : 0)}개 아이템`,
-                `${curatedGarments.length + hiddenItemCount + (keepUnreadableItems ? unreadableItemIds.length : 0)} PIECES`
+                `${lineupPieceCount}개 아이템`,
+                `${lineupPieceCount} ${lineupPieceCount === 1 ? 'PIECE' : 'PIECES'}`
               )}
             </span>
           </div>
@@ -611,7 +616,7 @@ function SlideOverDrawerSession({
                 ? tx(
                     lang,
                     `위시리스트 옷 ${selectedOutfitSplitInfo.wishlistCount}벌은 캘린더 기록에서 제외했어요.`,
-                    `Excluded ${selectedOutfitSplitInfo.wishlistCount} wishlist item(s) from the calendar entry.`
+                    `Excluded ${selectedOutfitSplitInfo.wishlistCount} wishlist ${selectedOutfitSplitInfo.wishlistCount === 1 ? 'item' : 'items'} from the calendar entry.`
                   )
                 : tx(
                     lang,
@@ -879,7 +884,7 @@ function SlideOverDrawerSession({
                           {tx(
                             lang,
                             `${outfitItems.length}개 아이템 구성`,
-                            `${outfitItems.length} pieces`
+                            `${outfitItems.length} ${outfitItems.length === 1 ? 'piece' : 'pieces'}`
                           )}
                         </span>
                       </div>

@@ -1883,7 +1883,11 @@ export default function CalendarView({
       <div className="hig-sub-header-row">
         <h1 className="hig-screen-title hig-sub-screen-title">CALENDAR</h1>
         <span className="hig-item-count tabular-nums">
-          {tx(lang, `${logs.length}건 기록`, `${logs.length} ENTRIES`)}
+          {tx(
+            lang,
+            `${logs.length}건 기록`,
+            `${logs.length} ${logs.length === 1 ? 'ENTRY' : 'ENTRIES'}`
+          )}
         </span>
       </div>
 

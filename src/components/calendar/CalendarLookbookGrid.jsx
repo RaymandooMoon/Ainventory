@@ -561,7 +561,7 @@ export default function CalendarLookbookGrid({
                           tx(
                             lang,
                             `${previewItems.length}개 아이템 구성`,
-                            `${previewItems.length} curated pieces`
+                            `${previewItems.length} curated ${previewItems.length === 1 ? 'piece' : 'pieces'}`
                           )
                         )}
                       </span>
@@ -595,7 +595,11 @@ export default function CalendarLookbookGrid({
           </span>
           <span className="cal-ed-eyebrow tabular-nums">
             {logs.length > 0
-              ? tx(lang, `총 ${logs.length}건`, `${logs.length} LOGS`)
+              ? tx(
+                  lang,
+                  `총 ${logs.length}건`,
+                  `${logs.length} ${logs.length === 1 ? 'LOG' : 'LOGS'}`
+                )
               : tx(lang, '날짜를 선택해 시작', 'TAP ANY DATE TO CURATE')}
           </span>
         </div>
