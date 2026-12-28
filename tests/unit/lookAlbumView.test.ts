@@ -655,7 +655,7 @@ describe('lookAlbumView UI contract checks', () => {
     assert.match(appSrc, /lookRes\.status === 'failed' \|\| lookRes\.status === 'not_done'/);
 
     assert.equal((loginSrc.match(/const askedAt = Date\.now\(\);/g) || []).length, 5);
-    assert.equal((loginSrc.match(/onLoginSuccess\(data\.user, null, \{ askedAt \}\);/g) || []).length, 5);
+    assert.equal((loginSrc.match(/onLoginSuccess\(data\.user, null, \{\s*askedAt,\s*sessionRef: [^}]+\}\);/g) || []).length, 5);
 
     assert.match(
       settingsSrc,
