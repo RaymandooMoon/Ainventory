@@ -24,7 +24,7 @@ import {
   CARBON_DOM_CONTRACT,
   WARDROBE_CATEGORY_OPTIONS,
 } from '../contracts/carbonDesignContract.ts';
-import { keyStudioWhiteCutout } from '../services/backgroundRemovalService.ts';
+import { keyStudioWhiteCutout, prepareUploadPreview } from '../services/backgroundRemovalService.ts';
 import { promoteWishlistGarmentApi } from '../services/closetService.ts';
 import { isGarmentWearCountUnresolved } from '../services/demoCalendarStore.ts';
 import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
@@ -564,34 +564,7 @@ function ItemDetailContent({
       isOfflineAuthContextCurrent(startAuthContext);
     setUploadingPhoto(true);
     try {
-      const dataUrl = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(new Error(tx(lang, '이미지 파일을 읽지 못했어요.', 'Could not read image file.')));
-        reader.onload = () => {
-          const img = new Image();
-          img.onerror = () => reject(new Error(tx(lang, '지원하지 않는 이미지 형식이에요.', 'Unsupported image format.')));
-          img.onload = () => {
-            const maxEdge = 1280;
-            const scale = Math.min(1, maxEdge / Math.max(img.width, img.height, 1));
-            const width = Math.max(1, Math.round(img.width * scale));
-            const height = Math.max(1, Math.round(img.height * scale));
-            const canvas = document.createElement('canvas');
-            canvas.width = width;
-            canvas.height = height;
-            const ctx = canvas.getContext('2d');
-            if (!ctx) {
-              resolve(String(reader.result || ''));
-              return;
-            }
-            ctx.fillStyle = '#FFFFFF';
-            ctx.fillRect(0, 0, width, height);
-            ctx.drawImage(img, 0, 0, width, height);
-            resolve(canvas.toDataURL('image/jpeg', 0.88));
-          };
-          img.src = String(reader.result || '');
-        };
-        reader.readAsDataURL(file);
-      });
+      const dataUrl = await prepareUploadPreview(file, 1280, 0.88);
       if (!isSameSessionAndGarment()) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         showToast?.(offlinePhotoMessage());
@@ -837,39 +810,15 @@ function ItemDetailContent({
     }
   };
 
-  const handlePromoteReceiptFile = (file) => {
+  const handlePromoteReceiptFile = async (file) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onerror = () => {
+    setPromoteReceiptData('');
+    try {
+      setPromoteReceiptData(await prepareUploadPreview(file, 1440, 0.86));
+      triggerHaptic('selection');
+    } catch {
       showToast?.(tx(lang, '영수증 이미지를 읽지 못했어요.', 'Could not read receipt photo.'));
-    };
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => {
-        showToast?.(tx(lang, '지원하지 않는 이미지 형식이에요.', 'Unsupported image format.'));
-      };
-      img.onload = () => {
-        const maxEdge = 1440;
-        const scale = Math.min(1, maxEdge / Math.max(img.width, img.height, 1));
-        const width = Math.max(1, Math.round(img.width * scale));
-        const height = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.fillStyle = '#FFFFFF';
-          ctx.fillRect(0, 0, width, height);
-          ctx.drawImage(img, 0, 0, width, height);
-          setPromoteReceiptData(canvas.toDataURL('image/jpeg', 0.86));
-        } else {
-          setPromoteReceiptData(String(reader.result || ''));
-        }
-        triggerHaptic('selection');
-      };
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
+    }
   };
 
   const hasPromoteOwnershipProof =

@@ -68,6 +68,49 @@ test.describe('[UPM-HQ-06] Mooncrew office in the executive suite', () => {
     await expect(picker).toBeVisible();
   });
 
+  test('[UPM-HQ-06] a request is approved only with its whole text on the screen, and every request can be reached', async ({ page }) => {
+    const long = '운영 서버의 옛 자료를 지웁니다. '.repeat(12) + '되돌릴 수 없습니다.';
+    let approvals = Array.from({ length: 8 }, (_, i) => ({
+      id: `ap${i}`, agentId: 'ag1', title: `요청 ${i}`, detail: i === 0 ? long : `내용 ${i}`, status: 'pending', createdAt: '2026-12-28T07:02:00.000Z',
+    }));
+    const decided: string[] = [];
+    await page.route('**/api/hq/v1/**', async (route) => {
+      const url = new URL(route.request().url());
+      const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+      if (url.pathname.endsWith('/me')) return json({ workspaces: [{ id: 'ws1' }] });
+      if (url.pathname.endsWith('/agents')) return json({ agents: [{ id: 'ag1', displayName: 'Scout', toolKind: 'claude', reportedStatus: null, character: null }] });
+      if (url.pathname.endsWith('/approvals')) return json({ approvals });
+      const decision = /\/approvals\/([^/]+)\/decision$/.exec(url.pathname);
+      if (decision) {
+        if (decision[1] === 'ap2') return json({ ok: false, error: 'HQ_APPROVAL_ALREADY_DECIDED' }, 409);
+        decided.push(`${decision[1]}:${(route.request().postDataJSON() as { decision: string }).decision}`);
+        approvals = approvals.filter((a) => a.id !== decision[1]);
+        return json({ ok: true });
+      }
+      return json({ error: 'off' }, 503);
+    });
+    await page.goto('/dev-slice/?source=mooncrew');
+    const items = page.getByTestId('mooncrew-approval');
+    await expect(items).toHaveCount(5);
+    const first = items.filter({ hasText: '요청 0' });
+    await expect(items.nth(1)).toContainText('내용 1');
+    await expect(items.nth(1)).toContainText('12월 28일');
+    // A long text starts folded: no approve button until it has been opened.
+    await expect(first.getByRole('button', { name: '승인' })).toHaveCount(0);
+    await first.getByTestId('mooncrew-approval-open').click();
+    await expect(first).toContainText('되돌릴 수 없습니다.');
+    await page.getByTestId('mooncrew-approvals-more').click();
+    await expect(items).toHaveCount(8);
+    await first.getByRole('button', { name: '승인' }).click();
+    await expect(items).toHaveCount(7);
+    // Someone else was faster: the buttons go and the item says so.
+    const late = items.filter({ hasText: '요청 2' });
+    await late.getByRole('button', { name: '거절' }).click();
+    await expect(late).toContainText('이미 처리된 요청이에요.');
+    await expect(late.getByRole('button')).toHaveCount(0);
+    expect(decided).toEqual(['ap0:approved']);
+  });
+
   test('[UPM-HQ-06] owner casts up to 3 avatars in Avatar Casting Studio and seats all 3 at once', async ({ page }) => {
     const agents: Array<{ id: string; displayName: string; toolKind: string; reportedStatus: null; character: string | null }> = [
       { id: 'ag1', displayName: 'Claude', toolKind: 'claude', reportedStatus: null, character: 'pulse' },

@@ -405,7 +405,7 @@ describe('API: Wave 2 Hardening (M-01, H-07, H-08, M-11, M-14, L-04)', () => {
     const delRes = await fetch(`${baseUrl}/api/auth/account`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${member.token}` },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: member.id }),
     });
     assert.equal(delRes.status, 200);
 

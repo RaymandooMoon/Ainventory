@@ -1,3 +1,4 @@
+import { isWebDeletionPath, WEB_DELETION_PATH } from '../shared/accountDeletionPath.js';
 import { isSampleDemoRequest } from './authStage.ts';
 import { getPathForTab, resolveInitialTabFromPath } from './logoTransition.ts';
 
@@ -92,6 +93,7 @@ export function toAppPath(subPath: string, basePath?: string): string {
  */
 export function buildAppLoginPath(basePath?: string): string {
   const resolvedBase = basePath !== undefined ? basePath : detectAppBasePath();
+  if (!resolvedBase && isWebDeletionPath(getWindowPathname())) return WEB_DELETION_PATH;
   if (resolvedBase === APP_ROUTE_BASE) {
     return `${APP_ROUTE_BASE}/login`;
   }

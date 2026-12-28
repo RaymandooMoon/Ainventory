@@ -122,7 +122,8 @@
 .hq-charm-sheet, .hq-charm-card { padding: 24px; border: 1px solid var(--line); border-radius: 24px; background: #fff; margin-bottom: 16px; }
 .hq-charm-sheet { box-shadow: 0 8px 24px rgba(0, 0, 0, 0.05); }
 .hq-charm-approval { padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line); }
-.hq-charm-approval p { margin: 0; color: var(--ink2); font-size: 14px; }
+.hq-charm-approval .hq-charm-approval-detail { margin-top: 4px; white-space: pre-line; }
+.hq-charm-approval p { overflow-wrap: anywhere; margin: 0; color: var(--ink2); font-size: 14px; }
 .hq-charm-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
 .hq-charm-btn { min-height: 48px; border-radius: 14px; border: 1px solid var(--ink); background: var(--ink); color: #fff; font-weight: 600; transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 .hq-charm-btn:active:not(:disabled) { transform: scale(0.98); }
