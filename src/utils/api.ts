@@ -724,7 +724,7 @@ function sanitizeOnboardingDraft(raw: unknown): OnboardingDraftData | null {
     out.step = src.step as OnboardingDraftData['step'];
   }
   if (src.gender === 'male' || src.gender === 'female' || src.gender === null) {
-    out.gender = src.gender;
+    out.gender = src.gender as OnboardingDraftData['gender'];
   }
   if (typeof src.genderConfirmed === 'boolean') {
     out.genderConfirmed = src.genderConfirmed;
