@@ -164,59 +164,64 @@ function createFakeIndexedDb() {
           },
           transaction(storeNames: string | string[]) {
             const primaryStoreName = Array.isArray(storeNames) ? storeNames[0] : storeNames;
+            let pending = 0;
+            let completeQueued = false;
+            let aborted = false;
+            const maybeComplete = () => {
+              if (aborted || pending > 0 || completeQueued) return;
+              completeQueued = true;
+              queueMicrotask(() => {
+                if (!aborted && typeof tx.oncomplete === 'function') {
+                  tx.oncomplete({ target: tx });
+                }
+              });
+            };
             const tx: Record<string, unknown> = {
               error: null,
               oncomplete: null,
               onerror: null,
               onabort: null,
               abort() {
+                if (aborted) return;
+                aborted = true;
                 queueMicrotask(() => {
                   if (typeof tx.onabort === 'function') tx.onabort({ target: tx });
                 });
               },
               objectStore(targetName: string = primaryStoreName) {
                 const store = stores.get(targetName)!;
-                const scheduleComplete = () => {
+                const run = (fn: () => unknown) => {
+                  pending += 1;
+                  const r: Record<string, unknown> = {
+                    result: undefined,
+                    error: null,
+                    onsuccess: null,
+                    onerror: null,
+                  };
                   queueMicrotask(() => {
-                    if (typeof tx.oncomplete === 'function') tx.oncomplete({ target: tx });
+                    if (aborted) {
+                      pending -= 1;
+                      return;
+                    }
+                    r.result = fn();
+                    if (typeof r.onsuccess === 'function') {
+                      r.onsuccess({ target: r });
+                    }
+                    pending -= 1;
+                    maybeComplete();
                   });
+                  return r;
                 };
                 return {
-                  get(key: unknown) {
-                    const getReq: Record<string, unknown> = {
-                      result: undefined,
-                      error: null,
-                      onsuccess: null,
-                      onerror: null,
-                    };
-                    queueMicrotask(() => {
-                      getReq.result = store.rows.get(key);
-                      if (typeof getReq.onsuccess === 'function') {
-                        getReq.onsuccess({ target: getReq });
-                      }
-                      scheduleComplete();
-                    });
-                    return getReq;
-                  },
-                  put(value: Record<string, unknown>) {
-                    const putReq: Record<string, unknown> = {
-                      result: undefined,
-                      error: null,
-                      onsuccess: null,
-                      onerror: null,
-                    };
-                    queueMicrotask(() => {
+                  get: (key: unknown) => run(() => store.rows.get(key)),
+                  put: (value: Record<string, unknown>) =>
+                    run(() => {
                       store.rows.set(value[store.keyPath], value);
-                      if (typeof putReq.onsuccess === 'function') {
-                        putReq.onsuccess({ target: putReq });
-                      }
-                      scheduleComplete();
-                    });
-                    return putReq;
-                  },
+                      return value[store.keyPath];
+                    }),
                   delete(key: unknown) {
                     store.rows.delete(key);
-                    scheduleComplete();
+                    maybeComplete();
                   },
                   index(indexName: string) {
                     const meta = store.indexes.get(indexName)!;
@@ -232,24 +237,12 @@ function createFakeIndexedDb() {
                           )
                         );
                     return {
-                      getAll(range?: FakeKeyRange) {
-                        const r: Record<string, unknown> = {
-                          result: undefined,
-                          error: null,
-                          onsuccess: null,
-                          onerror: null,
-                        };
-                        queueMicrotask(() => {
-                          r.result = collect(range);
-                          if (typeof r.onsuccess === 'function') r.onsuccess({ target: r });
-                          scheduleComplete();
-                        });
-                        return r;
-                      },
+                      getAll: (range?: FakeKeyRange) => run(() => collect(range)),
                       openCursor(range?: FakeKeyRange, direction: 'next' | 'prev' = 'next') {
                         const rows = collect(range);
                         if (direction === 'prev') rows.reverse();
                         let idx = 0;
+                        pending += 1;
                         const cReq: Record<string, unknown> = {
                           result: null,
                           error: null,
@@ -258,12 +251,17 @@ function createFakeIndexedDb() {
                         };
                         const emit = () => {
                           queueMicrotask(() => {
+                            if (aborted) {
+                              pending -= 1;
+                              return;
+                            }
                             if (idx >= rows.length) {
                               cReq.result = null;
                               if (typeof cReq.onsuccess === 'function') {
                                 cReq.onsuccess({ target: cReq });
                               }
-                              scheduleComplete();
+                              pending -= 1;
+                              maybeComplete();
                               return;
                             }
                             const value = rows[idx];
@@ -629,5 +627,20 @@ describe('lookAlbumView UI contract checks', () => {
     assert.match(albumSrc, /settingsState\.ownerId === normalizedOwnerId/);
     assert.match(albumSrc, /activeOwnerRef\.current !== reqOwnerId/);
     assert.match(albumSrc, /prev\.ownerId !== reqOwnerId/);
+    assert.match(albumSrc, /subscribeLookAlbumClosed/);
+    assert.match(albumSrc, /readLookAlbumOwnerState/);
+    assert.match(albumSrc, /if \(!isCurrentOwner\) return null;/);
+
+    assert.match(calendarSrc, /subscribeLookAlbumClosed/);
+    assert.match(calendarSrc, /readLookAlbumOwnerState/);
+    assert.match(calendarSrc, /closedAlbumOwnerId !== albumOwnerId/);
+
+    assert.match(studioSrc, /subscribeLookAlbumClosed/);
+    assert.match(studioSrc, /readLookAlbumOwnerState/);
+    assert.match(studioSrc, /closedAlbumOwnerId !== currentAlbumOwnerId/);
+
+    assert.match(appSrc, /reopenLookAlbumOwner\(memberId\)/);
+    assert.match(appSrc, /reopenLookAlbumOwner\(loggedInUser\.id\)/);
+    assert.match(appSrc, /lookRes\.status === 'failed' \|\| lookRes\.status === 'not_done'/);
   });
 });

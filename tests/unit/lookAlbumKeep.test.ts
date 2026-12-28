@@ -22,10 +22,12 @@ import {
 } from '../../src/services/lookAlbum/lookAlbumKeep.ts';
 import {
   buildLookAlbumKey,
+  closeLookAlbumOwner,
   deleteAllLooks,
   deleteAllLooksOnDevice,
   getLook,
   putLook,
+  reopenLookAlbumOwner,
 } from '../../src/services/lookAlbum/lookAlbumStore.ts';
 
 function makeBaseEligibility(
@@ -865,6 +867,114 @@ describe('lookAlbumKeep decision logic and copy', () => {
       setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
       if (prevWin) Object.defineProperty(globalThis, 'window', prevWin);
       else delete (globalThis as Record<string, unknown>).window;
+      if (prevFetch) Object.defineProperty(globalThis, 'fetch', prevFetch);
+      else delete (globalThis as Record<string, unknown>).fetch;
+      if (prevIdb) Object.defineProperty(globalThis, 'indexedDB', prevIdb);
+      else delete (globalThis as Record<string, unknown>).indexedDB;
+      if (prevKeyRange) Object.defineProperty(globalThis, 'IDBKeyRange', prevKeyRange);
+      else delete (globalThis as Record<string, unknown>).IDBKeyRange;
+    }
+  });
+
+  it('refuses new saves and calendar syncs for a closed owner until reopened on sign-in', async () => {
+    const prevFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+    const prevIdb = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+    const prevKeyRange = Object.getOwnPropertyDescriptor(globalThis, 'IDBKeyRange');
+    let fetchCalls = 0;
+
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: createFakeIndexedDb(),
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'IDBKeyRange', {
+      value: FakeKeyRange,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'fetch', {
+      value: async () => {
+        fetchCalls += 1;
+        return { ok: true, blob: async () => new Blob(['img'], { type: 'image/webp' }) };
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    setCurrentDeviceMemberId('101');
+    try {
+      const dataUrl = `data:image/webp;base64,${Buffer.from('img').toString('base64')}`;
+      assert.equal(
+        (
+          await putLook({
+            ownerId: '101',
+            dayKey: '2026-12-27',
+            createdAt: 100,
+            picture: new Blob(['seed'], { type: 'image/webp' }),
+            garments: [{ id: 1, name: '울 코트', category: 'outer', brand: 'Studio' }],
+            weather: null,
+            styleMode: 'photorealistic',
+            avatarConfigHash: 'h1',
+            outfitComboId: 'closed_sync',
+            outfitLabel: '울 코트',
+            bodyEstimated: false,
+            worn: false,
+          })
+        ).ok,
+        true
+      );
+
+      assert.equal(await closeLookAlbumOwner('101'), true);
+      assert.deepEqual(
+        await saveLookFromFinishedFitting({
+          fittingKey: '101:2026-12-27:closed1:1',
+          ownerId: '101',
+          dayKey: '2026-12-27',
+          scenarioVtonKey: 'closed1',
+          outfitComboId: 'closed_1',
+          styleMode: 'photorealistic',
+          avatarConfigHash: 'h1',
+          frontImageUrl: dataUrl,
+          garments: [{ id: 1, name: '울 코트', category: 'outer', brand: 'Studio' }],
+          outfitLabel: '울 코트',
+          weather: null,
+          bodyEstimated: false,
+          isSample: false,
+          isDemo: false,
+          isArchivedPicture: false,
+          isFrontOnlyFailure: false,
+        }),
+        { ok: false, reason: 'cleared' }
+      );
+      assert.deepEqual(
+        await syncLookAlbumOnCalendarSave({
+          ownerId: '101',
+          todayKey: '2026-12-27',
+          targetDayKey: '2026-12-28',
+          outfitComboId: 'closed_sync',
+          isPlanned: true,
+        }),
+        { ok: false, reason: 'cleared' }
+      );
+      assert.equal(fetchCalls, 0);
+      assert.equal(await getLook('101', buildLookAlbumKey('101', '2026-12-27', 'closed_1')), null);
+      assert.equal(await getLook('101', buildLookAlbumKey('101', '2026-12-28', 'closed_sync')), null);
+
+      assert.equal(await reopenLookAlbumOwner('101'), true);
+      assert.equal(
+        (
+          await syncLookAlbumOnCalendarSave({
+            ownerId: '101',
+            todayKey: '2026-12-27',
+            targetDayKey: '2026-12-28',
+            outfitComboId: 'closed_sync',
+            isPlanned: true,
+          })
+        ).ok,
+        true
+      );
+    } finally {
+      setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
       if (prevFetch) Object.defineProperty(globalThis, 'fetch', prevFetch);
       else delete (globalThis as Record<string, unknown>).fetch;
       if (prevIdb) Object.defineProperty(globalThis, 'indexedDB', prevIdb);

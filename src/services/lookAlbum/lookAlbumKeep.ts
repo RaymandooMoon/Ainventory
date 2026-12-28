@@ -17,7 +17,7 @@ import {
   encodeLookAlbumFrontPicture,
   getLook,
   putLook,
-  readLookAlbumGeneration,
+  readLookAlbumOwnerState,
   type LookAlbumGarment,
   type LookAlbumKeepMode,
   type LookAlbumWeather,
@@ -457,10 +457,14 @@ export async function saveLookFromFinishedFitting(
   ) {
     return { ok: false, reason: 'unavailable' };
   }
-  const expectedGeneration = await readLookAlbumGeneration(fitting.ownerId);
-  if (!expectedGeneration || !matchesExpectedDeviceOwner(fitting.ownerId)) {
+  const ownerState = await readLookAlbumOwnerState(fitting.ownerId);
+  if (!ownerState || !matchesExpectedDeviceOwner(fitting.ownerId)) {
     return { ok: false, reason: 'unavailable' };
   }
+  if (ownerState.closed) {
+    return { ok: false, reason: 'cleared' };
+  }
+  const expectedGeneration = { owner: ownerState.owner, global: ownerState.global };
   const rawBlob = await frontPictureUrlToBlob(fitting.frontImageUrl);
   if (!rawBlob || !matchesExpectedDeviceOwner(fitting.ownerId)) {
     return { ok: false, reason: 'unavailable' };
@@ -517,10 +521,14 @@ export async function syncLookAlbumOnCalendarSave(
 
   const todayKey = String(params.todayKey ?? '').trim();
   const targetDayKey = String(params.targetDayKey ?? '').trim();
-  const expectedGeneration = await readLookAlbumGeneration(normalizedOwnerId);
-  if (!expectedGeneration || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
+  const ownerState = await readLookAlbumOwnerState(normalizedOwnerId);
+  if (!ownerState || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
     return { ok: false, reason: 'unavailable' };
   }
+  if (ownerState.closed) {
+    return { ok: false, reason: 'cleared' };
+  }
+  const expectedGeneration = { owner: ownerState.owner, global: ownerState.global };
   const existing = await getLook(
     normalizedOwnerId,
     buildLookAlbumKey(normalizedOwnerId, todayKey, params.outfitComboId)

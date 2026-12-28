@@ -18,7 +18,9 @@ import {
   findRemembered,
   getLook,
   listLooks,
+  readLookAlbumOwnerState,
   readLookAlbumSettings,
+  subscribeLookAlbumClosed,
   writeLookAlbumSettings,
 } from '../../services/lookAlbum/lookAlbumStore.ts';
 import {
@@ -107,8 +109,11 @@ export default function LookAlbumView({
   onAlbumChanged,
 }) {
   const normalizedOwnerId = ownerId ? String(ownerId) : '';
+  const [closedOwnerId, setClosedOwnerId] = useState('');
   const isCurrentOwner = Boolean(
-    normalizedOwnerId && matchesExpectedDeviceOwner(normalizedOwnerId)
+    normalizedOwnerId &&
+      matchesExpectedDeviceOwner(normalizedOwnerId) &&
+      closedOwnerId !== normalizedOwnerId
   );
   const copy = useMemo(() => getLookAlbumCopy(lang), [lang]);
   const titleId = useId();
@@ -236,6 +241,15 @@ export default function LookAlbumView({
   }, [normalizedOwnerId, todayStr]);
 
   useEffect(() => {
+    if (!normalizedOwnerId) return undefined;
+    return subscribeLookAlbumClosed(normalizedOwnerId, () => {
+      setClosedOwnerId(normalizedOwnerId);
+      setAlbumState(createEmptyAlbumState('', false));
+      onCloseRef.current?.();
+    });
+  }, [normalizedOwnerId]);
+
+  useEffect(() => {
     let cancelled = false;
     const reqOwnerId = normalizedOwnerId;
     activeOwnerRef.current = reqOwnerId;
@@ -249,7 +263,8 @@ export default function LookAlbumView({
     setAlbumState(createEmptyAlbumState(reqOwnerId, true));
 
     (async () => {
-      const [firstPage, nextSummary, nextRemembered, directFocus] = await Promise.all([
+      const [ownerState, firstPage, nextSummary, nextRemembered, directFocus] = await Promise.all([
+        readLookAlbumOwnerState(reqOwnerId),
         listLooks(reqOwnerId, { limit: LOOK_ALBUM_PAGE_SIZE }),
         countAndBytes(reqOwnerId),
         findRemembered(reqOwnerId, todayStr),
@@ -261,6 +276,15 @@ export default function LookAlbumView({
         !matchesExpectedDeviceOwner(reqOwnerId)
       ) {
         return;
+      }
+      if (ownerState?.closed) {
+        setClosedOwnerId(reqOwnerId);
+        setAlbumState(createEmptyAlbumState('', false));
+        onCloseRef.current?.();
+        return;
+      }
+      if (ownerState && !ownerState.closed) {
+        setClosedOwnerId((prev) => (prev === reqOwnerId ? '' : prev));
       }
       let matched = null;
       if (initialFocusKey && initialFocusHandledRef.current !== initialFocusKey) {
@@ -428,6 +452,8 @@ export default function LookAlbumView({
   const focusedWeather = focusedEntry
     ? formatLookWeatherLabel(focusedEntry.weather, lang)
     : '';
+
+  if (!isCurrentOwner) return null;
 
   return (
     <div

@@ -21,6 +21,7 @@ import {
   listLooks,
   putLook,
   readLookAlbumSettings,
+  reopenLookAlbumOwner,
   resolveManualSignOutAction,
   writeLookAlbumSettings,
 } from '../../src/services/lookAlbum/lookAlbumStore.ts';
@@ -352,15 +353,17 @@ describe('look album leaving account (YA4)', () => {
 
       // Choosing "keep this time" preserves photos without flipping the stored setting.
       const keptOnce = await finishManualSignOutLooks('member-a', { keepLookAlbum: true });
-      assert.deepEqual(keptOnce, { ok: true, deleted: 0, kept: true });
+      assert.deepEqual(keptOnce, { status: 'kept', ok: true, deleted: 0, kept: true });
       assert.equal((await countAndBytes('member-a')).count, 2);
       assert.equal(readLookAlbumSettings('member-a').keepAfterSignOut, false);
 
       // Default manual sign-out with keepAfterSignOut off deletes the member's photos.
       const deletedDefault = await finishManualSignOutLooks('member-a');
-      assert.deepEqual(deletedDefault, { ok: true, deleted: 2, kept: false });
+      assert.deepEqual(deletedDefault, { status: 'deleted', ok: true, deleted: 2, kept: false });
       assert.equal((await countAndBytes('member-a')).count, 0);
 
+      // Real sign-in reopens the owner before saving again.
+      assert.equal(await reopenLookAlbumOwner('member-a'), true);
       // With keepAfterSignOut on -> proceed without asking and keep photos.
       await putLook(makeLookInput({ dayKey: '2026-12-27', outfitComboId: 'c3' }));
       writeLookAlbumSettings('member-a', { keepAfterSignOut: true });
@@ -368,7 +371,7 @@ describe('look album leaving account (YA4)', () => {
       assert.equal(keepSettingDecision.action, 'proceed_keep');
       assert.equal(keepSettingDecision.count, 1);
       const keptBySetting = await finishManualSignOutLooks('member-a');
-      assert.deepEqual(keptBySetting, { ok: true, deleted: 0, kept: true });
+      assert.deepEqual(keptBySetting, { status: 'kept', ok: true, deleted: 0, kept: true });
       assert.equal((await countAndBytes('member-a')).count, 1);
     });
   });

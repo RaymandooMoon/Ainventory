@@ -11,6 +11,8 @@ import {
   finishManualSignOutLooks,
 } from '../../src/services/deviceMemberData.ts';
 import {
+  LOOK_ALBUM_CHANNEL_NAME,
+  LOOK_ALBUM_CLOSED_EVENT_STORAGE_KEY,
   LOOK_ALBUM_DB_NAME,
   LOOK_ALBUM_DB_VERSION,
   LOOK_ALBUM_META_STORE,
@@ -21,6 +23,7 @@ import {
   addDaysToDayKey,
   buildLookAlbumKey,
   buildLookAlbumSettingsKey,
+  closeLookAlbumOwner,
   computeLookAlbumPictureSize,
   countAndBytes,
   dayKeyDiffDays,
@@ -37,9 +40,12 @@ import {
   pickRememberedLook,
   putLook,
   readLookAlbumGeneration,
+  readLookAlbumOwnerState,
   readLookAlbumSettings,
+  reopenLookAlbumOwner,
   requestPersistentStorage,
   resolveLookAlbumJpegBackground,
+  subscribeLookAlbumClosed,
   subtractMonthsFromDayKey,
   subtractYearsFromDayKey,
   writeLookAlbumSettings,
@@ -1153,16 +1159,19 @@ describe('lookAlbumStore IndexedDB operations', () => {
       setCurrentDeviceMemberId('101');
       await putLook(makeLookInput({ ownerId: '101', dayKey: '2026-12-01', outfitComboId: 'a1' }));
       assert.deepEqual(await finishManualSignOutLooks('101', { keepLookAlbum: true }), {
+        status: 'kept',
         ok: true,
         deleted: 0,
         kept: true,
       });
       assert.deepEqual(await finishManualSignOutLooks('101', { keepLookAlbum: false }), {
+        status: 'deleted',
         ok: true,
         deleted: 1,
         kept: false,
       });
       assert.deepEqual(await finishManualSignOutLooks('101', { keepLookAlbum: false }), {
+        status: 'deleted',
         ok: true,
         deleted: 0,
         kept: false,
@@ -1203,6 +1212,7 @@ describe('lookAlbumStore IndexedDB operations', () => {
           deleted: 0,
         });
         assert.deepEqual(await finishManualSignOutLooks('101', { keepLookAlbum: false }), {
+          status: 'failed',
           ok: false,
           deleted: 0,
           kept: false,
@@ -1503,6 +1513,207 @@ describe('lookAlbumStore IndexedDB operations', () => {
         keepAfterSignOut: false,
       });
       assert.equal(writeLookAlbumSettings('202', { keep: 'on' }), false);
+    })
+  );
+
+  it(
+    'handles sign-out delete by captured owner, reports not_done without explicit choice, closes owner on delete/keep, reopens only on sign-in, and notifies other tabs',
+    withBrowserGlobals(async ({ storage }) => {
+      const prevBc = Object.getOwnPropertyDescriptor(globalThis, 'BroadcastChannel');
+      const prevWin = Object.getOwnPropertyDescriptor(globalThis, 'window');
+
+      const channels = new Map<string, Set<FakeBroadcastChannel>>();
+      const posted: Array<{ name: string; data: unknown }> = [];
+      class FakeBroadcastChannel {
+        name: string;
+        onmessage: ((ev: { data: unknown }) => void) | null = null;
+        constructor(name: string) {
+          this.name = name;
+          let group = channels.get(name);
+          if (!group) {
+            group = new Set();
+            channels.set(name, group);
+          }
+          group.add(this);
+        }
+        postMessage(data: unknown) {
+          posted.push({ name: this.name, data });
+          for (const peer of channels.get(this.name) ?? []) {
+            if (peer !== this) {
+              peer.onmessage?.({ data });
+            }
+          }
+        }
+        close() {
+          channels.get(this.name)?.delete(this);
+        }
+      }
+
+      const storageListeners = new Set<(ev: StorageEvent) => void>();
+      const fakeWindow = {
+        addEventListener(type: string, fn: (ev: StorageEvent) => void) {
+          if (type === 'storage') storageListeners.add(fn);
+        },
+        removeEventListener(type: string, fn: (ev: StorageEvent) => void) {
+          if (type === 'storage') storageListeners.delete(fn);
+        },
+      };
+
+      Object.defineProperty(globalThis, 'BroadcastChannel', {
+        value: FakeBroadcastChannel,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, 'window', {
+        value: fakeWindow,
+        configurable: true,
+        writable: true,
+      });
+
+      try {
+        setCurrentDeviceMemberId('101');
+        await putLook(makeLookInput({ ownerId: '101', dayKey: '2026-12-01', outfitComboId: 'a1' }));
+        setCurrentDeviceMemberId('202');
+        await putLook(makeLookInput({ ownerId: '202', dayKey: '2026-12-01', outfitComboId: 'b1' }));
+
+        const closed101: number[] = [];
+        const closed202: number[] = [];
+        const otherTabReceived: unknown[] = [];
+        const otherTabChannel = new FakeBroadcastChannel(LOOK_ALBUM_CHANNEL_NAME);
+        otherTabChannel.onmessage = (ev) => {
+          otherTabReceived.push(ev.data);
+        };
+        const unsub101 = subscribeLookAlbumClosed('101', () => closed101.push(1));
+        const unsub202 = subscribeLookAlbumClosed('202', () => closed202.push(1));
+
+        // Without explicit choice, a member change reports not_done without pretending kept.
+        assert.deepEqual(await finishManualSignOutLooks('101'), {
+          status: 'not_done',
+          ok: false,
+          deleted: 0,
+          kept: false,
+        });
+        assert.deepEqual(await finishManualSignOutLooks('guest', { keepLookAlbum: false }), {
+          status: 'not_done',
+          ok: false,
+          deleted: 0,
+          kept: false,
+        });
+
+        // Explicit delete works by captured owner id even when member 202 is now active.
+        assert.deepEqual(await finishManualSignOutLooks('101', { keepLookAlbum: false }), {
+          status: 'deleted',
+          ok: true,
+          deleted: 1,
+          kept: false,
+        });
+        assert.equal(closed101.length, 1);
+        assert.equal(closed202.length, 0);
+        assert.equal(posted.length, 1);
+        assert.equal(posted[0].name, LOOK_ALBUM_CHANNEL_NAME);
+        assert.equal(otherTabReceived.length, 1);
+        assert.equal((otherTabReceived[0] as { type?: string; ownerId?: string }).ownerId, '101');
+        assert.equal(storage.getItem(LOOK_ALBUM_CLOSED_EVENT_STORAGE_KEY), null);
+
+        // Member 202's photo and open state remain untouched.
+        assert.deepEqual((await listLooks('202')).map((e) => e.outfitComboId), ['b1']);
+        assert.deepEqual(await readLookAlbumOwnerState('202'), {
+          owner: 0,
+          global: 0,
+          closed: false,
+        });
+
+        // Member 101 is now closed: even a fresh save with the new generation is rejected.
+        setCurrentDeviceMemberId('101');
+        assert.equal((await countAndBytes('101')).count, 0);
+        const closedState = await readLookAlbumOwnerState('101');
+        assert.deepEqual(closedState, { owner: 1, global: 0, closed: true });
+        assert.deepEqual(
+          await putLook(
+            makeLookInput({
+              ownerId: '101',
+              dayKey: '2026-12-02',
+              outfitComboId: 'after_signout_no_gen',
+            })
+          ),
+          { ok: false, reason: 'cleared' }
+        );
+        assert.deepEqual(
+          await putLook(
+            makeLookInput({
+              ownerId: '101',
+              dayKey: '2026-12-02',
+              outfitComboId: 'after_signout_new_gen',
+              expectedGeneration: { owner: closedState!.owner, global: closedState!.global },
+            })
+          ),
+          { ok: false, reason: 'cleared' }
+        );
+
+        // Real sign-in reopens member 101 while keeping its generation counter.
+        assert.equal(await reopenLookAlbumOwner('101'), true);
+        assert.deepEqual(await readLookAlbumOwnerState('101'), {
+          owner: 1,
+          global: 0,
+          closed: false,
+        });
+        assert.equal(
+          (await putLook(makeLookInput({ ownerId: '101', dayKey: '2026-12-02', outfitComboId: 'reopened_ok' }))).ok,
+          true
+        );
+
+        // Sign-out with "keep" keeps photos on disk, sets closed: true, and blocks saves until reopen.
+        assert.deepEqual(await finishManualSignOutLooks('101', { keepLookAlbum: true }), {
+          status: 'kept',
+          ok: true,
+          deleted: 0,
+          kept: true,
+        });
+        assert.equal((await countAndBytes('101')).count, 1);
+        assert.deepEqual(await readLookAlbumOwnerState('101'), {
+          owner: 2,
+          global: 0,
+          closed: true,
+        });
+        assert.deepEqual(
+          await putLook(makeLookInput({ ownerId: '101', dayKey: '2026-12-03', outfitComboId: 'blocked_keep' })),
+          { ok: false, reason: 'cleared' }
+        );
+        assert.equal(closed101.length, 2);
+        assert.equal(otherTabReceived.length, 2);
+
+        // A close notice posted by another tab (different sourceId) triggers this tab's subscriber.
+        otherTabChannel.postMessage({ type: 'closed', ownerId: '101', ts: Date.now(), sourceId: 'other-tab' });
+        assert.equal(closed101.length, 3);
+
+        otherTabChannel.close();
+        unsub101();
+        unsub202();
+
+        // Fallback to localStorage storage event when BroadcastChannel is absent.
+        Object.defineProperty(globalThis, 'BroadcastChannel', {
+          value: undefined,
+          configurable: true,
+          writable: true,
+        });
+        const storageClosed: number[] = [];
+        const unsubFallback = subscribeLookAlbumClosed('101', () => storageClosed.push(1));
+        assert.equal(await closeLookAlbumOwner('101'), true);
+        const rawEvent = storage.getItem(LOOK_ALBUM_CLOSED_EVENT_STORAGE_KEY);
+        assert.ok(rawEvent);
+        // Local listener already ran once; another tab receives the storage event.
+        assert.equal(storageClosed.length, 1);
+        for (const fn of storageListeners) {
+          fn({ key: LOOK_ALBUM_CLOSED_EVENT_STORAGE_KEY, newValue: rawEvent } as StorageEvent);
+        }
+        assert.equal(storageClosed.length, 2);
+        unsubFallback();
+      } finally {
+        if (prevBc) Object.defineProperty(globalThis, 'BroadcastChannel', prevBc);
+        else delete (globalThis as Record<string, unknown>).BroadcastChannel;
+        if (prevWin) Object.defineProperty(globalThis, 'window', prevWin);
+        else delete (globalThis as Record<string, unknown>).window;
+      }
     })
   );
 });

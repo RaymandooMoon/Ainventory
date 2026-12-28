@@ -17,6 +17,8 @@ export const LOOK_ALBUM_STORE = 'looks';
 export const LOOK_ALBUM_META_STORE = 'meta';
 export const LOOK_ALBUM_OWNER_DAY_INDEX = 'ownerId_dayKey';
 const LOOK_ALBUM_GLOBAL_META_KEY = '__all__';
+export const LOOK_ALBUM_CHANNEL_NAME = 'ainventory-look-album';
+export const LOOK_ALBUM_CLOSED_EVENT_STORAGE_KEY = 'ainventory_look_album_closed_event_v1';
 export const LOOK_ALBUM_MAX_EDGE = 1024;
 export const LOOK_ALBUM_WEBP_QUALITY = 0.85;
 export const LOOK_ALBUM_JPEG_QUALITY = 0.85;
@@ -71,6 +73,15 @@ export interface LookAlbumEntry {
 export interface LookAlbumGeneration {
   owner: number;
   global: number;
+}
+
+export interface LookAlbumOwnerState extends LookAlbumGeneration {
+  closed: boolean;
+}
+
+export interface DeleteAllLooksOptions {
+  ignoreActiveOwnerCheck?: boolean;
+  closeOwner?: boolean;
 }
 
 export interface DeleteLooksResult {
@@ -589,6 +600,138 @@ function parseGenerationValue(record: unknown): number {
   return typeof gen === 'number' && Number.isSafeInteger(gen) && gen >= 0 ? gen : 0;
 }
 
+function parseClosedValue(record: unknown): boolean {
+  if (!record || typeof record !== 'object') return false;
+  return (record as { closed?: unknown }).closed === true;
+}
+
+const localClosedListeners = new Set<(ownerId: string) => void>();
+const LOOK_ALBUM_TAB_ID = Math.random().toString(36).slice(2);
+
+function notifyLocalClosedListeners(ownerId: string): void {
+  for (const listener of localClosedListeners) {
+    try {
+      listener(ownerId);
+    } catch {
+      // Ignore individual subscriber errors.
+    }
+  }
+}
+
+/**
+ * Tells this tab and other tabs that an owner's look album was closed at sign-out.
+ * Uses BroadcastChannel('ainventory-look-album') when available, else a localStorage key.
+ */
+export function publishLookAlbumClosed(ownerId: string | number): void {
+  const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
+  if (!normalizedOwnerId) return;
+  notifyLocalClosedListeners(normalizedOwnerId);
+
+  const ts = Date.now();
+  let sentViaChannel = false;
+  if (typeof BroadcastChannel === 'function') {
+    try {
+      const ch = new BroadcastChannel(LOOK_ALBUM_CHANNEL_NAME);
+      ch.postMessage({
+        type: 'closed',
+        ownerId: normalizedOwnerId,
+        ts,
+        sourceId: LOOK_ALBUM_TAB_ID,
+      });
+      if (typeof ch.close === 'function') ch.close();
+      sentViaChannel = true;
+    } catch {
+      sentViaChannel = false;
+    }
+  }
+  if (!sentViaChannel && typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(
+        LOOK_ALBUM_CLOSED_EVENT_STORAGE_KEY,
+        JSON.stringify({
+          type: 'closed',
+          ownerId: normalizedOwnerId,
+          ts,
+          nonce: Math.random().toString(36).slice(2),
+        })
+      );
+    } catch {
+      // Ignore storage write errors.
+    }
+  }
+}
+
+/**
+ * Subscribes to sign-out close notices for one owner across tabs.
+ */
+export function subscribeLookAlbumClosed(
+  ownerId: string | number | null | undefined,
+  onClosed: () => void
+): () => void {
+  const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
+  if (!normalizedOwnerId || typeof onClosed !== 'function') {
+    return () => {};
+  }
+  const onLocal = (closedOwnerId: string) => {
+    if (closedOwnerId === normalizedOwnerId) {
+      onClosed();
+    }
+  };
+  localClosedListeners.add(onLocal);
+
+  let channel: BroadcastChannel | null = null;
+  let onStorage: ((ev: StorageEvent) => void) | null = null;
+
+  if (typeof BroadcastChannel === 'function') {
+    try {
+      channel = new BroadcastChannel(LOOK_ALBUM_CHANNEL_NAME);
+      channel.onmessage = (ev: MessageEvent) => {
+        const data = ev?.data as { type?: unknown; ownerId?: unknown; sourceId?: unknown } | null;
+        if (
+          data?.type === 'closed' &&
+          data.sourceId !== LOOK_ALBUM_TAB_ID &&
+          normalizeDeviceMemberId(String(data.ownerId ?? '')) === normalizedOwnerId
+        ) {
+          onClosed();
+        }
+      };
+    } catch {
+      channel = null;
+    }
+  }
+  if (!channel && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    onStorage = (ev: StorageEvent) => {
+      if (!ev || ev.key !== LOOK_ALBUM_CLOSED_EVENT_STORAGE_KEY || !ev.newValue) return;
+      try {
+        const data = JSON.parse(ev.newValue) as { type?: unknown; ownerId?: unknown } | null;
+        if (data?.type === 'closed' && normalizeDeviceMemberId(String(data.ownerId ?? '')) === normalizedOwnerId) {
+          onClosed();
+        }
+      } catch {
+        // Ignore malformed event payloads.
+      }
+    };
+    window.addEventListener('storage', onStorage);
+  }
+
+  return () => {
+    localClosedListeners.delete(onLocal);
+    if (channel) {
+      channel.onmessage = null;
+      try {
+        if (typeof channel.close === 'function') channel.close();
+      } catch {
+        // Ignore close errors.
+      }
+      channel = null;
+    }
+    if (onStorage && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('storage', onStorage);
+      onStorage = null;
+    }
+  };
+}
+
 function isValidGeneration(value: unknown): value is LookAlbumGeneration {
   if (!value || typeof value !== 'object') return false;
   const g = value as { owner?: unknown; global?: unknown };
@@ -687,9 +830,9 @@ export function requestPersistentStorage(): Promise<boolean> {
   }
 }
 
-export async function readLookAlbumGeneration(
+export async function readLookAlbumOwnerState(
   ownerId: string | number
-): Promise<LookAlbumGeneration | null> {
+): Promise<LookAlbumOwnerState | null> {
   const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
   if (!normalizedOwnerId || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
     return null;
@@ -700,11 +843,12 @@ export async function readLookAlbumGeneration(
     return null;
   }
 
-  const gen = await new Promise<LookAlbumGeneration | null>((resolve) => {
+  const state = await new Promise<LookAlbumOwnerState | null>((resolve) => {
     let settled = false;
     let ownerGen = 0;
     let globalGen = 0;
-    const finish = (value: LookAlbumGeneration | null) => {
+    let ownerClosed = false;
+    const finish = (value: LookAlbumOwnerState | null) => {
       if (settled) return;
       settled = true;
       resolve(value);
@@ -718,11 +862,12 @@ export async function readLookAlbumGeneration(
       globalReq.onerror = () => finish(null);
       ownerReq.onsuccess = () => {
         ownerGen = parseGenerationValue(ownerReq.result);
+        ownerClosed = parseClosedValue(ownerReq.result);
       };
       globalReq.onsuccess = () => {
         globalGen = parseGenerationValue(globalReq.result);
       };
-      tx.oncomplete = () => finish({ owner: ownerGen, global: globalGen });
+      tx.oncomplete = () => finish({ owner: ownerGen, global: globalGen, closed: ownerClosed });
       tx.onerror = () => finish(null);
       tx.onabort = () => finish(null);
     } catch {
@@ -730,10 +875,141 @@ export async function readLookAlbumGeneration(
     }
   });
 
-  if (!gen || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
+  if (!state || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
     return null;
   }
-  return gen;
+  return state;
+}
+
+export async function readLookAlbumGeneration(
+  ownerId: string | number
+): Promise<LookAlbumGeneration | null> {
+  const state = await readLookAlbumOwnerState(ownerId);
+  if (!state) return null;
+  return { owner: state.owner, global: state.global };
+}
+
+/**
+ * Marks an owner closed (generation + 1, closed: true) without deleting photos,
+ * used when signing out with "keep" so no tab shows or saves until the next sign-in.
+ */
+export async function closeLookAlbumOwner(ownerId: string | number): Promise<boolean> {
+  const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
+  if (!normalizedOwnerId) return false;
+
+  const db = await openLookAlbumIndexedDb();
+  if (!db) return false;
+
+  const closed = await new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
+    try {
+      const tx = db.transaction(LOOK_ALBUM_META_STORE, 'readwrite');
+      const metaStore = tx.objectStore(LOOK_ALBUM_META_STORE);
+      const metaGetReq = metaStore.get(normalizedOwnerId);
+      metaGetReq.onerror = () => {
+        abortTransactionSafely(tx);
+        finish(false);
+      };
+      metaGetReq.onsuccess = () => {
+        const nextGen = parseGenerationValue(metaGetReq.result) + 1;
+        try {
+          const metaPutReq = metaStore.put({
+            ownerId: normalizedOwnerId,
+            generation: nextGen,
+            closed: true,
+          });
+          metaPutReq.onerror = () => {
+            abortTransactionSafely(tx);
+            finish(false);
+          };
+        } catch {
+          abortTransactionSafely(tx);
+          finish(false);
+        }
+      };
+      tx.oncomplete = () => finish(true);
+      tx.onerror = () => finish(false);
+      tx.onabort = () => finish(false);
+    } catch {
+      finish(false);
+    }
+  });
+
+  if (closed) {
+    publishLookAlbumClosed(normalizedOwnerId);
+  }
+  return closed;
+}
+
+/**
+ * Reopens an owner (closed: false) while keeping its generation counter,
+ * called only on a real sign-in or /auth/me verification of that member.
+ */
+export async function reopenLookAlbumOwner(ownerId: string | number): Promise<boolean> {
+  const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
+  if (!normalizedOwnerId || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
+    return false;
+  }
+
+  const db = await openLookAlbumIndexedDb();
+  if (!db || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
+    return false;
+  }
+
+  const reopened = await new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
+    try {
+      const tx = db.transaction(LOOK_ALBUM_META_STORE, 'readwrite');
+      const metaStore = tx.objectStore(LOOK_ALBUM_META_STORE);
+      const metaGetReq = metaStore.get(normalizedOwnerId);
+      metaGetReq.onerror = () => {
+        abortTransactionSafely(tx);
+        finish(false);
+      };
+      metaGetReq.onsuccess = () => {
+        if (!matchesExpectedDeviceOwner(normalizedOwnerId)) {
+          abortTransactionSafely(tx);
+          finish(false);
+          return;
+        }
+        const currentGen = parseGenerationValue(metaGetReq.result);
+        try {
+          const metaPutReq = metaStore.put({
+            ownerId: normalizedOwnerId,
+            generation: currentGen,
+            closed: false,
+          });
+          metaPutReq.onerror = () => {
+            abortTransactionSafely(tx);
+            finish(false);
+          };
+        } catch {
+          abortTransactionSafely(tx);
+          finish(false);
+        }
+      };
+      tx.oncomplete = () => finish(true);
+      tx.onerror = () => finish(false);
+      tx.onabort = () => finish(false);
+    } catch {
+      finish(false);
+    }
+  });
+
+  if (!reopened || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
+    return false;
+  }
+  return true;
 }
 
 export async function putLook(input: PutLookInput): Promise<PutLookResult> {
@@ -814,9 +1090,10 @@ export async function putLook(input: PutLookInput): Promise<PutLookResult> {
       const metaStore = tx.objectStore(LOOK_ALBUM_META_STORE);
       let existingReady = false;
       let existing: Partial<LookAlbumEntry> | undefined;
-      let ownerGenReady = expectedGeneration === null;
+      let ownerGenReady = false;
       let globalGenReady = expectedGeneration === null;
       let currentOwnerGen = 0;
+      let currentOwnerClosed = false;
       let currentGlobalGen = 0;
 
       const failRead = (ev?: Event, err?: unknown) => {
@@ -829,16 +1106,17 @@ export async function putLook(input: PutLookInput): Promise<PutLookResult> {
 
       const maybeCommit = () => {
         if (settled || !existingReady || !ownerGenReady || !globalGenReady) return;
-        // 실제 put 직전에 현재 탭 회원과 정리 세대가 그대로인지 다시 확인한다.
+        // 실제 put 직전에 현재 탭 회원과 정리 세대·로그아웃 닫힘 여부를 다시 확인한다.
         if (!matchesExpectedDeviceOwner(normalizedOwnerId)) {
           abortTransactionSafely(tx);
           finish({ ok: false, reason: 'unavailable' });
           return;
         }
         if (
-          expectedGeneration !== null &&
-          (currentOwnerGen !== expectedGeneration.owner ||
-            currentGlobalGen !== expectedGeneration.global)
+          currentOwnerClosed ||
+          (expectedGeneration !== null &&
+            (currentOwnerGen !== expectedGeneration.owner ||
+              currentGlobalGen !== expectedGeneration.global))
         ) {
           sawCleared = true;
           abortTransactionSafely(tx);
@@ -880,14 +1158,16 @@ export async function putLook(input: PutLookInput): Promise<PutLookResult> {
         maybeCommit();
       };
 
+      const ownerGenReq = metaStore.get(normalizedOwnerId);
+      ownerGenReq.onerror = (ev) => failRead(ev, ownerGenReq.error);
+      ownerGenReq.onsuccess = () => {
+        currentOwnerGen = parseGenerationValue(ownerGenReq.result);
+        currentOwnerClosed = parseClosedValue(ownerGenReq.result);
+        ownerGenReady = true;
+        maybeCommit();
+      };
+
       if (expectedGeneration !== null) {
-        const ownerGenReq = metaStore.get(normalizedOwnerId);
-        ownerGenReq.onerror = (ev) => failRead(ev, ownerGenReq.error);
-        ownerGenReq.onsuccess = () => {
-          currentOwnerGen = parseGenerationValue(ownerGenReq.result);
-          ownerGenReady = true;
-          maybeCommit();
-        };
         const globalGenReq = metaStore.get(LOOK_ALBUM_GLOBAL_META_KEY);
         globalGenReq.onerror = (ev) => failRead(ev, globalGenReq.error);
         globalGenReq.onsuccess = () => {
@@ -1332,14 +1612,37 @@ export async function countAndBytes(
   return summary;
 }
 
-export async function deleteAllLooks(ownerId: string | number): Promise<DeleteLooksResult> {
+export async function deleteAllLooks(
+  ownerId: string | number,
+  options?: DeleteAllLooksOptions
+): Promise<DeleteLooksResult> {
   const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
-  if (!normalizedOwnerId || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
+  const ignoreActiveOwnerCheck = options?.ignoreActiveOwnerCheck === true;
+  const closeOwner = options?.closeOwner === true;
+  const canAccessOwner = () =>
+    ignoreActiveOwnerCheck || matchesExpectedDeviceOwner(normalizedOwnerId);
+  const matchesOwnerForDelete = (
+    rec: Partial<LookAlbumEntry> | undefined
+  ): rec is LookAlbumEntry => {
+    if (!ignoreActiveOwnerCheck) {
+      return ownsLookRecord(rec, normalizedOwnerId);
+    }
+    if (!rec || typeof rec !== 'object') return false;
+    return (
+      readStoredDeviceOwnerId(rec.ownerId) === normalizedOwnerId &&
+      typeof rec.key === 'string' &&
+      typeof rec.dayKey === 'string' &&
+      isValidIsoCalendarDate(rec.dayKey) &&
+      isNonEmptyBlob(rec.picture)
+    );
+  };
+
+  if (!normalizedOwnerId || !canAccessOwner()) {
     return { ok: false, deleted: 0 };
   }
 
   const db = await openLookAlbumIndexedDb();
-  if (!db || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
+  if (!db || !canAccessOwner()) {
     return { ok: false, deleted: 0 };
   }
 
@@ -1353,7 +1656,7 @@ export async function deleteAllLooks(ownerId: string | number): Promise<DeleteLo
     };
     try {
       const range = buildOwnerDayRange(normalizedOwnerId);
-      if (!range || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
+      if (!range || !canAccessOwner()) {
         finish({ ok: false, deleted: 0 });
         return;
       }
@@ -1366,16 +1669,18 @@ export async function deleteAllLooks(ownerId: string | number): Promise<DeleteLo
         finish({ ok: false, deleted: 0 });
       };
       metaGetReq.onsuccess = () => {
-        if (!matchesExpectedDeviceOwner(normalizedOwnerId)) {
+        if (!canAccessOwner()) {
           abortTransactionSafely(tx);
           finish({ ok: false, deleted: 0 });
           return;
         }
         const nextGen = parseGenerationValue(metaGetReq.result) + 1;
+        const nextClosed = closeOwner ? true : parseClosedValue(metaGetReq.result);
         try {
           const metaPutReq = metaStore.put({
             ownerId: normalizedOwnerId,
             generation: nextGen,
+            closed: nextClosed,
           });
           metaPutReq.onerror = () => {
             abortTransactionSafely(tx);
@@ -1392,7 +1697,7 @@ export async function deleteAllLooks(ownerId: string | number): Promise<DeleteLo
         finish({ ok: false, deleted: 0 });
       };
       cursorReq.onsuccess = () => {
-        if (!matchesExpectedDeviceOwner(normalizedOwnerId)) {
+        if (!canAccessOwner()) {
           abortTransactionSafely(tx);
           finish({ ok: false, deleted: 0 });
           return;
@@ -1402,7 +1707,7 @@ export async function deleteAllLooks(ownerId: string | number): Promise<DeleteLo
           return;
         }
         const rec = cursor.value as Partial<LookAlbumEntry> | undefined;
-        if (ownsLookRecord(rec, normalizedOwnerId)) {
+        if (matchesOwnerForDelete(rec)) {
           cursor.delete();
           deleted += 1;
         }
@@ -1416,8 +1721,11 @@ export async function deleteAllLooks(ownerId: string | number): Promise<DeleteLo
     }
   });
 
-  if (!matchesExpectedDeviceOwner(normalizedOwnerId)) {
+  if (!canAccessOwner()) {
     return { ok: false, deleted: 0 };
+  }
+  if (result.ok && closeOwner) {
+    publishLookAlbumClosed(normalizedOwnerId);
   }
   return result;
 }

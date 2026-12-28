@@ -64,6 +64,7 @@ import {
   setCurrentDeviceMemberId,
 } from './services/deviceMemberData.ts';
 import { normalizeDeviceMemberId } from './services/deviceOwner.ts';
+import { reopenLookAlbumOwner } from './services/lookAlbum/lookAlbumStore.ts';
 import {
   apiFetch,
   getConfiguredApiBaseUrl,
@@ -969,6 +970,8 @@ export default function App() {
               if (purged) {
                 pendingPurgeResetRef.current = true;
               }
+              if (cancelled || authClaimSeqRef.current !== claimSeq) return;
+              await reopenLookAlbumOwner(memberId);
             } catch {
               // 기기 소유권 확인 오류가 세션 복구를 막지 않게 한다.
             }
@@ -3206,6 +3209,8 @@ export default function App() {
           if (purged) {
             pendingPurgeResetRef.current = true;
           }
+          if (authClaimSeqRef.current !== claimSeq) return;
+          await reopenLookAlbumOwner(loggedInUser.id);
         } catch {
           // 기기 소유권 확인 오류가 로그인을 막지 않게 한다.
         }
@@ -3440,7 +3445,10 @@ export default function App() {
         const lookRes = await finishManualSignOutLooks(logoutOwnerId, {
           keepLookAlbum: explicitKeep,
         });
-        if (lookRes && lookRes.kept === false && lookRes.ok === false) {
+        if (
+          explicitKeep !== true &&
+          (!lookRes || lookRes.status === 'failed' || lookRes.status === 'not_done')
+        ) {
           lookSignOutDeleteFailed = true;
         }
       } catch {

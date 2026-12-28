@@ -68,7 +68,9 @@ import {
 } from '../services/lookAlbum/lookAlbumKeep.ts';
 import {
   buildLookAlbumSettingsKey,
+  readLookAlbumOwnerState,
   readLookAlbumSettings,
+  subscribeLookAlbumClosed,
   writeLookAlbumSettings,
 } from '../services/lookAlbum/lookAlbumStore.ts';
 import LookAlbumKeepCard from './lookAlbum/LookAlbumKeepCard.tsx';
@@ -1023,6 +1025,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
   );
   const [finishedFittingForAlbum, setFinishedFittingForAlbum] = useState(null);
   const [savingLookAlbum, setSavingLookAlbum] = useState(false);
+  const [closedAlbumOwnerId, setClosedAlbumOwnerId] = useState('');
   const handledAlbumFittingKeysRef = useRef(new Set());
   const lastFinishedFittingNonceRef = useRef(0);
   const prevAlbumOwnerRef = useRef(currentAlbumOwnerId);
@@ -1032,7 +1035,35 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
       prevAlbumOwnerRef.current = currentAlbumOwnerId;
       setLookAlbumKeepMode(readLookAlbumSettings(currentAlbumOwnerId).keep);
       setFinishedFittingForAlbum(null);
+      setClosedAlbumOwnerId('');
     }
+  }, [currentAlbumOwnerId]);
+
+  useEffect(() => {
+    if (
+      !currentAlbumOwnerId ||
+      currentAlbumOwnerId === GUEST_DEVICE_OWNER_ID
+    ) {
+      return undefined;
+    }
+    let cancelled = false;
+    void readLookAlbumOwnerState(currentAlbumOwnerId).then((ownerState) => {
+      if (cancelled || !ownerState) return;
+      if (ownerState.closed) {
+        setClosedAlbumOwnerId(currentAlbumOwnerId);
+        setFinishedFittingForAlbum(null);
+      } else {
+        setClosedAlbumOwnerId((prev) => (prev === currentAlbumOwnerId ? '' : prev));
+      }
+    });
+    const unsubscribe = subscribeLookAlbumClosed(currentAlbumOwnerId, () => {
+      setClosedAlbumOwnerId(currentAlbumOwnerId);
+      setFinishedFittingForAlbum(null);
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, [currentAlbumOwnerId]);
 
   useEffect(() => {
@@ -4469,7 +4500,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
 
   const lookAlbumEligibility = {
     ownerId: currentAlbumOwnerId,
-    isMember: isMemberForLookAlbum,
+    isMember: isMemberForLookAlbum && closedAlbumOwnerId !== currentAlbumOwnerId,
     isSample: Boolean(isShowingSampleModel || activeFinishedForAlbum?.isSample),
     isDemo: Boolean(isDemoAccount || demoShowcaseEnabled || activeFinishedForAlbum?.isDemo),
     isArchivedPicture: Boolean(isShowingPinnedHistory || activeFinishedForAlbum?.isArchivedPicture),
@@ -4502,7 +4533,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
   useEffect(() => {
     if (!canAutoSaveAlbumLook || !activeFinishedForAlbum) return;
     const target = activeFinishedForAlbum;
-    if (!matchesExpectedDeviceOwner(target.ownerId)) return;
+    if (closedAlbumOwnerId === target.ownerId || !matchesExpectedDeviceOwner(target.ownerId)) {
+      return;
+    }
     const latestKeep = readLookAlbumSettings(target.ownerId).keep;
     if (latestKeep !== 'on') {
       setLookAlbumKeepMode(latestKeep);
@@ -4517,7 +4550,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
         notifyLookAlbumFullOnce(target.ownerId);
       }
     });
-  }, [canAutoSaveAlbumLook, activeFinishedForAlbum, notifyLookAlbumFullOnce]);
+  }, [canAutoSaveAlbumLook, activeFinishedForAlbum, closedAlbumOwnerId, notifyLookAlbumFullOnce]);
 
   const showLookAlbumKeepCard = Boolean(
     shouldOfferToKeep(lookAlbumEligibility) &&
@@ -4536,6 +4569,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
   const handleKeepLookConfirm = useCallback(() => {
     if (!activeFinishedForAlbum || savingLookAlbum) return;
     const target = activeFinishedForAlbum;
+    if (closedAlbumOwnerId === target.ownerId) return;
     handledAlbumFittingKeysRef.current.add(target.fittingKey);
     writeLookAlbumSettings(target.ownerId, { keep: 'on' });
     setLookAlbumKeepMode('on');
@@ -4552,7 +4586,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
       .finally(() => {
         setSavingLookAlbum(false);
       });
-  }, [activeFinishedForAlbum, savingLookAlbum, notifyLookAlbumFullOnce]);
+  }, [activeFinishedForAlbum, closedAlbumOwnerId, savingLookAlbum, notifyLookAlbumFullOnce]);
 
   const handleKeepLookSkip = useCallback(() => {
     if (!activeFinishedForAlbum) return;

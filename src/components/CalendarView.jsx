@@ -61,6 +61,8 @@ import {
   findRemembered,
   getLatestLookForDay,
   listLookDaysInRange,
+  readLookAlbumOwnerState,
+  subscribeLookAlbumClosed,
 } from '../services/lookAlbum/lookAlbumStore.ts';
 import {
   buildLookDayKeySet,
@@ -483,6 +485,7 @@ export default function CalendarView({
     initialFocusKey: null,
   });
   const [albumRefreshNonce, setAlbumRefreshNonce] = useState(0);
+  const [closedAlbumOwnerId, setClosedAlbumOwnerId] = useState('');
   const albumOwnerRef = useRef('');
   const albumOpenerRef = useRef(null);
   const albumHistoryActiveRef = useRef(false);
@@ -531,7 +534,11 @@ export default function CalendarView({
   );
   const memberKey = `${isMemberAccount}:${String(user?.id ?? '')}`;
   const albumOwnerId = isMemberAccount ? normalizeDeviceMemberId(user?.id) : '';
-  const isCurrentAlbumOwner = Boolean(albumOwnerId && matchesExpectedDeviceOwner(albumOwnerId));
+  const isCurrentAlbumOwner = Boolean(
+    albumOwnerId &&
+      matchesExpectedDeviceOwner(albumOwnerId) &&
+      closedAlbumOwnerId !== albumOwnerId
+  );
   const albumSummary =
     isCurrentAlbumOwner && albumSummaryState.ownerId === albumOwnerId
       ? albumSummaryState.value
@@ -564,6 +571,7 @@ export default function CalendarView({
     setPhotoDayKeysState({ ownerId: '', value: EMPTY_PHOTO_DAY_KEYS });
     setDrawerLookEntryState({ ownerId: '', value: null });
     setAlbumOpenState({ ownerId: '', open: false, initialFocusKey: null });
+    setClosedAlbumOwnerId('');
   }
 
   useEffect(() => {
@@ -1109,6 +1117,19 @@ export default function CalendarView({
     [resolvedGarments]
   );
 
+  useEffect(() => {
+    if (!albumOwnerId) return undefined;
+    return subscribeLookAlbumClosed(albumOwnerId, () => {
+      setClosedAlbumOwnerId(albumOwnerId);
+      setAlbumSummaryState({ ownerId: '', value: EMPTY_ALBUM_SUMMARY });
+      setRememberedLookState({ ownerId: '', value: null });
+      setPhotoDayKeysState({ ownerId: '', value: EMPTY_PHOTO_DAY_KEYS });
+      setDrawerLookEntryState({ ownerId: '', value: null });
+      albumHistoryActiveRef.current = false;
+      setAlbumOpenState({ ownerId: '', open: false, initialFocusKey: null });
+    });
+  }, [albumOwnerId]);
+
   // Load look-album metadata only after CalendarView mounts for a real signed-in member.
   useEffect(() => {
     const reqOwnerId = albumOwnerId;
@@ -1121,17 +1142,31 @@ export default function CalendarView({
     }
     let cancelled = false;
     Promise.all([
+      readLookAlbumOwnerState(reqOwnerId),
       countAndBytes(reqOwnerId),
       findRemembered(reqOwnerId, todayStr),
       listLookDaysInRange(reqOwnerId, visibleRange.from, visibleRange.to),
     ])
-      .then(([summary, remembered, days]) => {
+      .then(([ownerState, summary, remembered, days]) => {
         if (
           cancelled ||
           albumOwnerRef.current !== reqOwnerId ||
           !matchesExpectedDeviceOwner(reqOwnerId)
         ) {
           return;
+        }
+        if (ownerState?.closed) {
+          setClosedAlbumOwnerId(reqOwnerId);
+          setAlbumSummaryState({ ownerId: '', value: EMPTY_ALBUM_SUMMARY });
+          setRememberedLookState({ ownerId: '', value: null });
+          setPhotoDayKeysState({ ownerId: '', value: EMPTY_PHOTO_DAY_KEYS });
+          setDrawerLookEntryState({ ownerId: '', value: null });
+          albumHistoryActiveRef.current = false;
+          setAlbumOpenState({ ownerId: '', open: false, initialFocusKey: null });
+          return;
+        }
+        if (ownerState && !ownerState.closed) {
+          setClosedAlbumOwnerId((prev) => (prev === reqOwnerId ? '' : prev));
         }
         setAlbumSummaryState({ ownerId: reqOwnerId, value: summary });
         setRememberedLookState({ ownerId: reqOwnerId, value: remembered });
@@ -1156,7 +1191,12 @@ export default function CalendarView({
 
   useEffect(() => {
     const reqOwnerId = albumOwnerId;
-    if (!drawerOpen || !reqOwnerId || !matchesExpectedDeviceOwner(reqOwnerId)) {
+    if (
+      !drawerOpen ||
+      !reqOwnerId ||
+      !matchesExpectedDeviceOwner(reqOwnerId) ||
+      closedAlbumOwnerId === reqOwnerId
+    ) {
       setDrawerLookEntryState({ ownerId: '', value: null });
       return undefined;
     }
@@ -1185,14 +1225,14 @@ export default function CalendarView({
     return () => {
       cancelled = true;
     };
-  }, [drawerOpen, albumOwnerId, selectedDate, albumRefreshNonce]);
+  }, [drawerOpen, albumOwnerId, closedAlbumOwnerId, selectedDate, albumRefreshNonce]);
 
   useEffect(() => {
-    if ((!albumOwnerId || albumOpenState.ownerId !== albumOwnerId) && albumOpenState.open) {
+    if ((!isCurrentAlbumOwner || albumOpenState.ownerId !== albumOwnerId) && albumOpenState.open) {
       albumHistoryActiveRef.current = false;
       setAlbumOpenState({ ownerId: '', open: false, initialFocusKey: null });
     }
-  }, [albumOwnerId, albumOpenState.ownerId, albumOpenState.open]);
+  }, [isCurrentAlbumOwner, albumOwnerId, albumOpenState.ownerId, albumOpenState.open]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -1218,7 +1258,7 @@ export default function CalendarView({
   }, [albumOpen]);
 
   const handleOpenLookAlbum = useCallback((focusKey = null, triggerEl = null) => {
-    if (!albumOwnerId || !matchesExpectedDeviceOwner(albumOwnerId)) return;
+    if (!isCurrentAlbumOwner || !matchesExpectedDeviceOwner(albumOwnerId)) return;
     albumOpenerRef.current =
       triggerEl ||
       (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
@@ -1979,7 +2019,7 @@ export default function CalendarView({
                 )}
               </p>
             )}
-          {albumOwnerId && rememberedLook ? (
+          {isCurrentAlbumOwner && rememberedLook ? (
             <RememberedLookCard
               remembered={rememberedLook}
               lang={lang}
@@ -2000,7 +2040,7 @@ export default function CalendarView({
             attendanceDates={economyState.attendanceDates}
             photoDayKeys={photoDayKeys}
             belowGridSlot={
-              albumOwnerId ? (
+              isCurrentAlbumOwner ? (
                 <button
                   type="button"
                   data-testid="look-album-open"

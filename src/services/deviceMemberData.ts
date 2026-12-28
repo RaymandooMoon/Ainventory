@@ -21,6 +21,7 @@ import {
   type DeleteLooksResult,
   type ManualSignOutLookAction,
   clearLookAlbumSettings,
+  closeLookAlbumOwner,
   countAndBytes,
   deleteAllLooks,
   readLookAlbumSettings,
@@ -153,30 +154,47 @@ export async function resolveManualSignOutDecision(
   };
 }
 
+export type ManualSignOutLooksStatus = 'deleted' | 'kept' | 'failed' | 'not_done';
+
+export interface ManualSignOutLooksResult {
+  status: ManualSignOutLooksStatus;
+  ok: boolean;
+  deleted: number;
+  kept: boolean;
+}
+
 /**
  * Deletes kept fitting photos on manual sign-out unless the member chose to keep them.
+ * Always closes the owner's look album in the meta store so other tabs stop showing or saving.
  */
 export async function finishManualSignOutLooks(
   ownerId: string | number | null | undefined,
   options?: { keepLookAlbum?: boolean }
-): Promise<{ ok: boolean; deleted: number; kept: boolean }> {
+): Promise<ManualSignOutLooksResult> {
   const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
-  if (
-    !normalizedOwnerId ||
-    normalizedOwnerId === GUEST_DEVICE_OWNER_ID ||
-    !matchesExpectedDeviceOwner(normalizedOwnerId)
-  ) {
-    return { ok: true, deleted: 0, kept: true };
+  if (!normalizedOwnerId || normalizedOwnerId === GUEST_DEVICE_OWNER_ID) {
+    return { status: 'not_done', ok: false, deleted: 0, kept: false };
   }
-  const shouldKeep =
-    typeof options?.keepLookAlbum === 'boolean'
-      ? options.keepLookAlbum
-      : readLookAlbumSettings(normalizedOwnerId).keepAfterSignOut;
+  const hasExplicitChoice = typeof options?.keepLookAlbum === 'boolean';
+  if (!hasExplicitChoice && !matchesExpectedDeviceOwner(normalizedOwnerId)) {
+    return { status: 'not_done', ok: false, deleted: 0, kept: false };
+  }
+  const shouldKeep = hasExplicitChoice
+    ? Boolean(options?.keepLookAlbum)
+    : readLookAlbumSettings(normalizedOwnerId).keepAfterSignOut;
   if (shouldKeep) {
-    return { ok: true, deleted: 0, kept: true };
+    await closeLookAlbumOwner(normalizedOwnerId);
+    return { status: 'kept', ok: true, deleted: 0, kept: true };
   }
-  const res = await deleteAllLooks(normalizedOwnerId);
-  return { ok: res.ok, deleted: res.deleted, kept: false };
+  // Delete by the owner id captured at sign-out so a concurrent member switch cannot skip it.
+  const res = await deleteAllLooks(normalizedOwnerId, {
+    ignoreActiveOwnerCheck: true,
+    closeOwner: true,
+  });
+  if (!res.ok) {
+    return { status: 'failed', ok: false, deleted: 0, kept: false };
+  }
+  return { status: 'deleted', ok: true, deleted: res.deleted, kept: false };
 }
 
 /**
