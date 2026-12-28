@@ -2205,7 +2205,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
         },
         {
           heading: '3. Preview & Care Guidance',
-          body: 'Virtual try-on renders, outfit notes, and care recommendations are reference aids and do not replace manufacturer care tags or physical garment sizing across third-party brands.',
+          body: 'Virtual try-on renders, outfit notes, and care recommendations are reference aids and do not replace manufacturer care tags or physical garment sizing across third-party brands. Fitting pictures are made by AI and may differ from the real size or look of the garment.',
         },
         {
           heading: '4. Operator',
@@ -3690,7 +3690,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
         },
         {
           heading: '3. 미리보기 및 세탁 안내 참고 기준',
-          body: '가상 피팅 이미지, 코디 설명, 세탁 케어 안내는 의사결정을 돕기 위한 참고 자료이며, 브랜드별 실제 의류 치수나 제조사 세탁 라벨을 대체하지 않습니다.',
+          body: '가상 피팅 이미지, 코디 설명, 세탁 케어 안내는 의사결정을 돕기 위한 참고 자료이며, 브랜드별 실제 의류 치수나 제조사 세탁 라벨을 대체하지 않습니다. 피팅 그림은 AI가 만든 결과이며, 실제 옷의 크기나 입은 모습과 다를 수 있습니다.',
         },
         {
           heading: '4. 운영자 정보',

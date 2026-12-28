@@ -42,6 +42,7 @@ import { resolveBrandLogoSources } from '../utils/brandLogoSources.ts';
 import { localizeGarmentName, tx } from '../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic } from '../utils/nativeBridge.ts';
 import ResaleDonateTab from './ResaleDonateTab.tsx';
+import AiPictureNotice from './common/AiPictureNotice.tsx';
 import './ResaleListingKitModal.css';
 
 export interface ResaleListingKitModalProps {
@@ -795,6 +796,9 @@ export default function ResaleListingKitModal({
                   </div>
                 </div>
               </div>
+              {snapshotUrl ? (
+                <AiPictureNotice lang={lang} className="ootd-ai-picture-notice" />
+              ) : null}
 
               {/* Stitch UI-3 Variant B ratio & chip controls */}
               <div className="resale-platform-row" style={{ justifyContent: 'center' }}>
