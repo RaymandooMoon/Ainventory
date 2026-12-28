@@ -17,7 +17,10 @@ import {
   InviteOfflineError,
   acceptClosetInvitationApi,
   clearPendingInviteToken,
+  fetchFreshClosetsOverview,
+  fetchFreshInvitationPreview,
   fetchInvitationPreviewApi,
+  isUncertainClosetError,
   savePendingInviteToken,
 } from '../services/closetService.ts';
 import { ApiError, getConfiguredApiBaseUrl } from '../utils/api.ts';
@@ -71,6 +74,32 @@ export default function InviteLandingOverlay({
   const errorMsg = acceptError || (previewState.key === requestKey ? previewState.errorMsg : '');
 
   const isAuthenticatedMember = Boolean(user && user.id && user.id > 0 && !user.isSampleDemo && !user.isSiteDemo);
+  const initialClosetKeysRef = useRef<Set<string> | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    initialClosetKeysRef.current = null;
+    if (!isAuthenticatedMember) return undefined;
+    let active = true;
+    fetchFreshClosetsOverview()
+      .then((overview) => {
+        if (!active) return;
+        initialClosetKeysRef.current = new Set(overview.realClosets.map((c) => c.closetKey));
+      })
+      .catch(() => {
+        // Non-fatal baseline snapshot
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticatedMember, user?.id]);
   const inAppInfo = typeof navigator !== 'undefined' ? detectInAppBrowser(navigator.userAgent) : { isInApp: false, appName: null };
   const externalBrowserUrl =
     typeof window !== 'undefined' && inAppInfo.isInApp
@@ -131,18 +160,36 @@ export default function InviteLandingOverlay({
   const handleAcceptNow = async () => {
     if (accepting) return;
     const expectedGeneration = closetAccessGeneration.get();
+    const unconfirmedMsg = tx(
+      lang,
+      '처리됐는지 확인하지 못했어요. 새로고침해서 확인해 주세요.',
+      "We couldn't confirm it. Please refresh to check."
+    );
     setAccepting(true);
     setAcceptError('');
     try {
       const res = await acceptClosetInvitationApi(token);
+      if (!mountedRef.current) return;
+      let finalRes = res;
+      if (!Array.isArray(res.realClosets)) {
+        const refreshed = await fetchFreshClosetsOverview().catch(() => null);
+        if (!mountedRef.current) return;
+        if (refreshed) {
+          finalRes = { ...res, ...refreshed };
+        }
+      }
       clearPendingInviteToken();
       triggerHaptic('light');
-      onAccepted(res, expectedGeneration);
+      onAccepted(finalRes, expectedGeneration);
     } catch (err) {
-      triggerHaptic('warning');
+      if (!mountedRef.current) return;
       if (err instanceof ApiError && err.data?.code === 'INVITE_EMAIL_MISMATCH') {
+        triggerHaptic('warning');
         setAcceptError(emailMismatchMessage);
-      } else if (err instanceof InviteOfflineError && err.code === INVITE_ACCEPT_OFFLINE_CODE) {
+        return;
+      }
+      if (err instanceof InviteOfflineError && err.code === INVITE_ACCEPT_OFFLINE_CODE) {
+        triggerHaptic('warning');
         setAcceptError(
           tx(
             lang,
@@ -150,22 +197,86 @@ export default function InviteLandingOverlay({
             'You can accept once you are online.'
           )
         );
-      } else if (err instanceof InviteOfflineError && err.code === INVITE_ACCEPT_QUEUED_CODE) {
-        setAcceptError(
-          tx(
-            lang,
-            '서버에 닿지 않아 아직 수락되지 않았어요. 연결되면 다시 시도해요.',
-            'The server could not be reached, so this is not accepted yet. It will be tried again once you are online.'
-          )
-        );
-      } else {
-        setAcceptError(
-          localizeApiMessage((err as Error)?.message, lang) ||
-            tx(lang, '초대를 수락하지 못했어요.', 'Could not accept invitation.')
-        );
+        return;
       }
+      if (isUncertainClosetError(err, INVITE_ACCEPT_QUEUED_CODE)) {
+        const [freshOverview, afterPreview] = await Promise.all([
+          fetchFreshClosetsOverview().catch(() => null),
+          fetchFreshInvitationPreview(token).catch(() => null),
+        ]);
+        if (!mountedRef.current) return;
+        if (!freshOverview) {
+          triggerHaptic('warning');
+          setAcceptError(unconfirmedMsg);
+          return;
+        }
+        let joinedCloset =
+          afterPreview?.valid === true &&
+          afterPreview.emailMismatch !== true &&
+          afterPreview.alreadyMember &&
+          afterPreview.closetKey
+            ? freshOverview.realClosets.find((c) => c.closetKey === afterPreview.closetKey) || null
+            : null;
+        const previewClosetName =
+          preview && preview.valid && preview.emailMismatch !== true ? preview.closetName : '';
+        if (!joinedCloset && initialClosetKeysRef.current) {
+          const addedShared = freshOverview.realClosets.filter(
+            (c) => c.closetType === 'shared' && !initialClosetKeysRef.current?.has(c.closetKey)
+          );
+          if (afterPreview?.valid === false && afterPreview.status === 'accepted') {
+            joinedCloset =
+              (previewClosetName
+                ? addedShared.find((c) => c.name === previewClosetName)
+                : null) ||
+              (addedShared.length === 1 ? addedShared[0] : null);
+          } else if (!afterPreview && previewClosetName) {
+            joinedCloset = addedShared.find((c) => c.name === previewClosetName) || null;
+          }
+        }
+        if (joinedCloset) {
+          clearPendingInviteToken();
+          triggerHaptic('light');
+          onAccepted(
+            {
+              ok: true,
+              mode: isMerge ? 'merge' : 'invite',
+              closet: {
+                id: joinedCloset.id,
+                closetKey: joinedCloset.closetKey,
+                closetType: 'shared',
+                name: joinedCloset.name,
+              },
+              mergedCount: 0,
+              ...freshOverview,
+            },
+            expectedGeneration
+          );
+          return;
+        }
+        triggerHaptic('warning');
+        if (
+          afterPreview?.valid === true &&
+          afterPreview.emailMismatch !== true &&
+          afterPreview.alreadyMember === false
+        ) {
+          setAcceptError(
+            localizeApiMessage((err as Error)?.message, lang) ||
+              tx(lang, '초대를 수락하지 못했어요.', 'Could not accept invitation.')
+          );
+        } else {
+          setAcceptError(unconfirmedMsg);
+        }
+        return;
+      }
+      triggerHaptic('warning');
+      setAcceptError(
+        localizeApiMessage((err as Error)?.message, lang) ||
+          tx(lang, '초대를 수락하지 못했어요.', 'Could not accept invitation.')
+      );
     } finally {
-      setAccepting(false);
+      if (mountedRef.current) {
+        setAccepting(false);
+      }
     }
   };
 

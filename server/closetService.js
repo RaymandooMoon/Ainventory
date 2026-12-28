@@ -49,6 +49,11 @@ export function isAlreadyPromotedMemberGarment(garment, userId, myWishlistKey, r
 export const OUTFIT_MOVE_CHOICE_NEEDED_CODE = 'OUTFIT_MOVE_CHOICE_NEEDED';
 export const OUTFIT_MOVE_CHOICE_NEEDED_MESSAGE_KO =
   '이 옷이 들어 있는 코디를 공유 옷장으로 함께 옮길지 선택해 주세요.';
+export const LEAVE_PLAN_CHANGED_CODE = 'LEAVE_PLAN_CHANGED';
+export const LEAVE_PLAN_CHANGED_MESSAGE_KO =
+  '그사이 옷장이 바뀌었어요. 바뀐 내용을 다시 확인해 주세요.';
+export const LEAVE_PLAN_CHANGED_MESSAGE_EN =
+  'The closet changed in the meantime. Please check again.';
 const INVITE_EMAIL_MISMATCH_CODE = 'INVITE_EMAIL_MISMATCH';
 const INVITE_EMAIL_MISMATCH_MESSAGE_KO =
   '이 초대는 다른 이메일 주소로 보낸 초대입니다. 초대받은 이메일로 만든 계정으로 로그인하거나, 초대한 분께 새 링크를 요청해 주세요.';
@@ -922,6 +927,7 @@ export async function getUserClosetOverview(db, userRow) {
     let leaveDestinationClosetKey = null;
     let leaveDestinationClosetName = null;
     let leaveKeepsCloset = false;
+    let leavePlan = null;
     if (row.closet_type === 'shared') {
       const splitRow = await db
         .prepare(
@@ -940,7 +946,8 @@ export async function getUserClosetOverview(db, userRow) {
         row.closet_key,
         userRow.default_closet
       );
-      leaveKeepsCloset = members.length === 1 && !previewDest;
+      const isLastMember = members.length === 1;
+      leaveKeepsCloset = isLastMember && !previewDest;
       leaveDestinationClosetKey = previewDest
         ? previewDest.closet_key
         : leaveKeepsCloset
@@ -951,16 +958,24 @@ export async function getUserClosetOverview(db, userRow) {
         : leaveKeepsCloset
           ? row.name
           : null;
+      leavePlan = computeLeavePlanToken({
+        memberIds: members.map((m) => Number(m.user_id)),
+        isLastMember,
+        destinationClosetKey: leaveDestinationClosetKey,
+        keepsClosetAsPersonal: leaveKeepsCloset,
+        othersItemCount,
+      });
     }
 
     const pendingInvites = await db
       .prepare(
-        `SELECT id, mode, channel, invitee_email, shared_closet_name, status, expires_at, created_at
+        `SELECT id, inviter_user_id, mode, channel, invitee_email, shared_closet_name, status, expires_at, created_at
          FROM closet_invitations
          WHERE closet_id = ? AND status = 'pending' AND expires_at > ?
          ORDER BY id DESC LIMIT 10`
       )
       .all(row.id, new Date().toISOString());
+    const isClosetOwner = String(row.my_role || '').trim().toLowerCase() === 'owner';
 
     realClosets.push({
       id: Number(row.id),
@@ -977,6 +992,7 @@ export async function getUserClosetOverview(db, userRow) {
             leaveDestinationClosetKey,
             leaveDestinationClosetName,
             leaveKeepsCloset,
+            leave_plan: leavePlan,
           }
         : {}),
       memberCount: members.length,
@@ -988,15 +1004,30 @@ export async function getUserClosetOverview(db, userRow) {
         isMe: Number(m.user_id) === userId,
         joinedAt: m.joined_at,
       })),
-      pendingInvitations: pendingInvites.map((inv) => ({
-        id: Number(inv.id),
-        mode: inv.mode,
-        channel: inv.channel,
-        inviteeEmail: inv.invitee_email || null,
-        sharedClosetName: inv.shared_closet_name || null,
-        expiresAt: inv.expires_at,
-        createdAt: inv.created_at,
-      })),
+      pendingInvitations: pendingInvites.map((inv) => {
+        const canSeeInvitee = Number(inv.inviter_user_id) === userId || isClosetOwner;
+        if (!canSeeInvitee) {
+          return {
+            id: Number(inv.id),
+            mode: inv.mode,
+            channel: inv.channel,
+            sharedClosetName: inv.shared_closet_name || null,
+            inviteeHidden: true,
+            expiresAt: inv.expires_at,
+            createdAt: inv.created_at,
+          };
+        }
+        return {
+          id: Number(inv.id),
+          mode: inv.mode,
+          channel: inv.channel,
+          inviteeEmail: inv.invitee_email || null,
+          sharedClosetName: inv.shared_closet_name || null,
+          inviteeHidden: false,
+          expiresAt: inv.expires_at,
+          createdAt: inv.created_at,
+        };
+      }),
     });
   }
 
@@ -1504,7 +1535,10 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
         freshInv.closet_type === 'wishlist' ||
         freshInv.inviter_role === SITE_DEMO_ROLE_CODE
       ) {
-        return { expired: true };
+        await conn
+          .prepare("UPDATE closet_invitations SET status = 'revoked' WHERE id = ? AND status = 'pending'")
+          .run(freshInv.id);
+        return { revoked: true };
       }
       if (Number(freshInv.inviter_user_id) === acceptorId) {
         return { selfAccept: true };
@@ -1518,7 +1552,7 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
         freshInv.inviter_display_name || freshInv.inviter_username || inviterDisplayName
       ).trim();
 
-      // Verify the inviter may still invite (editor/owner); keep the pending row untouched if not.
+      // Verify the inviter may still invite (editor/owner); revoke permanently if not.
       try {
         await verifyClosetMembershipForWrite(conn, {
           userId: freshInviterId,
@@ -1529,7 +1563,10 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
         });
       } catch (err) {
         if (isClosetAccessRevokedError(err)) {
-          return { expired: true };
+          await conn
+            .prepare("UPDATE closet_invitations SET status = 'revoked' WHERE id = ? AND status = 'pending'")
+            .run(freshInv.id);
+          return { revoked: true };
         }
         throw err;
       }
@@ -1712,8 +1749,8 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
   if (txResult.notFound) {
     return { ok: false, status: 404, error: '초대 링크를 찾을 수 없습니다.' };
   }
-  if (txResult.conflict) {
-    return { ok: false, status: 409, error: '이미 처리된 초대 링크입니다.' };
+  if (txResult.conflict || txResult.revoked) {
+    return { ok: false, status: 409, error: '이미 사용되었거나 취소된 초대 링크입니다.' };
   }
   if (txResult.expired) {
     return { ok: false, status: 410, error: '만료된 초대 링크입니다. 새 초대를 요청해 주세요.' };
@@ -1942,6 +1979,12 @@ export async function settleSharedClosetsForDeletedMember(
       )
       .get(closet.id, uid);
     if (!stillMember) continue;
+
+    await conn
+      .prepare(
+        "UPDATE closet_invitations SET status = 'revoked' WHERE closet_id = ? AND inviter_user_id = ? AND status = 'pending'"
+      )
+      .run(closet.id, uid);
 
     const { remainingCount, newOwnerUserId } = await promoteOldestRemainingOwnerInTx(
       conn,
@@ -2356,6 +2399,13 @@ async function performMemberDepartureInTx(
     .prepare('DELETE FROM closet_members WHERE closet_id = ? AND user_id = ?')
     .run(closet.id, userId);
 
+  // Revoke the departing member's pending invitations in the same transaction so rejoining never revives them.
+  await conn
+    .prepare(
+      "UPDATE closet_invitations SET status = 'revoked' WHERE closet_id = ? AND inviter_user_id = ? AND status = 'pending'"
+    )
+    .run(closet.id, userId);
+
   // Promote oldest remaining member to owner if no owner remains
   const { remainingCount } = await promoteOldestRemainingOwnerInTx(conn, closet.id);
 
@@ -2480,6 +2530,34 @@ async function performMemberDepartureInTx(
   };
 }
 
+export function computeLeavePlanToken({
+  memberIds,
+  isLastMember,
+  destinationClosetKey,
+  keepsClosetAsPersonal,
+  othersItemCount,
+}) {
+  const sortedMemberIds = Array.from(
+    new Set(
+      (Array.isArray(memberIds) ? memberIds : [])
+        .map((id) => Number(id))
+        .filter((n) => Number.isFinite(n))
+    )
+  ).sort((a, b) => a - b);
+  const payload = JSON.stringify({
+    memberIds: sortedMemberIds,
+    isLastMember: Boolean(isLastMember),
+    destinationClosetKey: destinationClosetKey ? String(destinationClosetKey) : null,
+    keepsClosetAsPersonal: Boolean(keepsClosetAsPersonal),
+    othersItemCount: Math.max(0, Number(othersItemCount || 0)),
+  });
+  return crypto
+    .createHash('sha256')
+    .update(`ainventory-leave-plan-v1:${payload}`)
+    .digest('hex')
+    .slice(0, 16);
+}
+
 /**
  * Leaves a shared closet. Moves items only into a locked, verified private personal closet
  * (sole member, `personal`, not the closet being left). When the last member has no such
@@ -2487,10 +2565,19 @@ async function performMemberDepartureInTx(
  * instead of deleting it and stranding rows. Only the leaving member's own life-event
  * notes and costs carry over.
  */
-export async function leaveSharedCloset(db, userRow, closetKey, { reclaimOwnedItems = true } = {}) {
+export async function leaveSharedCloset(
+  db,
+  userRow,
+  closetKey,
+  { reclaimOwnedItems = true, expectedPlan = undefined } = {}
+) {
   const userId = Number(userRow.id);
   const cleanKey = String(closetKey || '').trim();
   const preferredKey = String(userRow.default_closet || '').trim();
+  const hasExpectedPlan =
+    expectedPlan !== undefined &&
+    expectedPlan !== null &&
+    !(typeof expectedPlan === 'string' && expectedPlan.trim() === '');
   const maxAttempts = 3;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -2521,6 +2608,40 @@ export async function leaveSharedCloset(db, userRow, closetKey, { reclaimOwnedIt
               ok: false,
               status: 400,
               error: '본인의 기본 옷장을 공유 중입니다. 다른 멤버를 먼저 내보낸 뒤 개인 옷장으로 되돌려 주세요.',
+            };
+          }
+        }
+
+        if (hasExpectedPlan) {
+          const isLastMember = !sourceMembers.some((m) => Number(m.user_id) !== userId);
+          const keepsClosetAsPersonal = isLastMember && !destinationCloset;
+          const actualDestinationKey = destinationCloset
+            ? String(destinationCloset.closet_key)
+            : keepsClosetAsPersonal
+              ? String(sourceCloset.closet_key)
+              : null;
+          const splitRow = await conn
+            .prepare(
+              `SELECT
+                 COALESCE(SUM(CASE WHEN owner_user_id IS NULL OR owner_user_id != ? THEN 1 ELSE 0 END), 0) AS others_cnt
+               FROM garments
+               WHERE closet_owner = ?`
+            )
+            .get(userId, sourceCloset.closet_key);
+          const actualPlan = computeLeavePlanToken({
+            memberIds: sourceMembers.map((m) => Number(m.user_id)),
+            isLastMember,
+            destinationClosetKey: actualDestinationKey,
+            keepsClosetAsPersonal,
+            othersItemCount: Number(splitRow?.others_cnt || 0),
+          });
+          if (String(expectedPlan).trim() !== actualPlan) {
+            return {
+              ok: false,
+              status: 409,
+              code: LEAVE_PLAN_CHANGED_CODE,
+              error: LEAVE_PLAN_CHANGED_MESSAGE_KO,
+              errorEn: LEAVE_PLAN_CHANGED_MESSAGE_EN,
             };
           }
         }

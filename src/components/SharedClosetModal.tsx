@@ -19,6 +19,8 @@ import {
   buildInviteShareMessage,
   copyTextToClipboard,
   createClosetInvitationApi,
+  fetchFreshClosetsOverview,
+  isUncertainClosetError,
   leaveSharedClosetApi,
   removeClosetMemberApi,
   renameClosetApi,
@@ -26,6 +28,11 @@ import {
   shareInviteViaMessage,
 } from '../services/closetService.ts';
 import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
+import {
+  ApiError,
+  isEffectivelyOffline,
+  isStaticStandaloneWithoutApi,
+} from '../utils/api.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
 import { closetAccessGeneration } from '../utils/offlineSync.ts';
@@ -79,10 +86,12 @@ function SharedClosetModalContent({
       : tx(lang, '우리 옷장', 'Our Closet')
   );
   const [generatedInviteUrl, setGeneratedInviteUrl] = useState('');
+  const [generatedInvitationId, setGeneratedInvitationId] = useState<number | null>(null);
   const [generatedMode, setGeneratedMode] = useState<ClosetInviteMode>('invite');
   const [generatedChannel, setGeneratedChannel] = useState<'email' | 'message' | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [leaveErrorMsg, setLeaveErrorMsg] = useState('');
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState(() => activeCloset.name || '');
   const [confirmLeave, setConfirmLeave] = useState(false);
@@ -126,25 +135,25 @@ function SharedClosetModalContent({
   const isShared = activeCloset.closetType === 'shared';
   const isOwner = activeCloset.myRole === 'owner';
   const canLeave = isShared && (!activeCloset.isDefaultPersonal || activeCloset.memberCount === 1);
-  const leaveMeta = activeCloset as RealClosetSummary & {
-    othersItemCount?: number;
-    leaveDestinationClosetKey?: string | null;
-    leaveDestinationClosetName?: string | null;
-    leaveKeepsCloset?: boolean;
-  };
-  const othersItemCount = Math.max(0, Number(leaveMeta.othersItemCount || 0));
+  const leavePlan =
+    typeof activeCloset.leave_plan === 'string' && activeCloset.leave_plan.trim()
+      ? activeCloset.leave_plan.trim()
+      : null;
+  const othersItemCount = Math.max(0, Number(activeCloset.othersItemCount || 0));
   const hasLeaveDestinationMeta =
-    Object.prototype.hasOwnProperty.call(leaveMeta, 'leaveDestinationClosetKey') ||
-    Object.prototype.hasOwnProperty.call(leaveMeta, 'leaveKeepsCloset');
+    Object.prototype.hasOwnProperty.call(activeCloset, 'leaveDestinationClosetKey') ||
+    Object.prototype.hasOwnProperty.call(activeCloset, 'leaveKeepsCloset');
   const leaveDestKey =
-    typeof leaveMeta.leaveDestinationClosetKey === 'string' && leaveMeta.leaveDestinationClosetKey
-      ? leaveMeta.leaveDestinationClosetKey
+    typeof activeCloset.leaveDestinationClosetKey === 'string' &&
+    activeCloset.leaveDestinationClosetKey
+      ? activeCloset.leaveDestinationClosetKey
       : null;
   const leaveDestName =
-    typeof leaveMeta.leaveDestinationClosetName === 'string' && leaveMeta.leaveDestinationClosetName
-      ? leaveMeta.leaveDestinationClosetName
+    typeof activeCloset.leaveDestinationClosetName === 'string' &&
+    activeCloset.leaveDestinationClosetName
+      ? activeCloset.leaveDestinationClosetName
       : null;
-  const leaveKeepsCloset = Boolean(leaveMeta.leaveKeepsCloset);
+  const leaveKeepsCloset = Boolean(activeCloset.leaveKeepsCloset);
   const leaveDestLabel = leaveDestName || leaveDestKey || tx(lang, '내 개인 옷장', 'your personal closet');
   const inviterName = user?.displayName || user?.username || tx(lang, '나', 'Me');
 
@@ -206,6 +215,8 @@ function SharedClosetModalContent({
       req.applyOverview(res);
       if (!req.isCurrentSheet()) return;
       setGeneratedInviteUrl(inviteUrl);
+      const createdId = Number(res?.invitation?.id);
+      setGeneratedInvitationId(Number.isInteger(createdId) && createdId > 0 ? createdId : null);
       setGeneratedMode(inviteMode);
       setGeneratedChannel('email');
       setInviteeEmail('');
@@ -266,6 +277,8 @@ function SharedClosetModalContent({
       req.applyOverview(res);
       if (!req.isCurrentSheet()) return null;
       setGeneratedInviteUrl(inviteUrl);
+      const createdId = Number(res?.invitation?.id);
+      setGeneratedInvitationId(Number.isInteger(createdId) && createdId > 0 ? createdId : null);
       setGeneratedMode(inviteMode);
       setGeneratedChannel('message');
       return inviteUrl;
@@ -335,6 +348,20 @@ function SharedClosetModalContent({
       if (!req.isSameMember()) return;
       req.applyOverview(overview);
       if (!req.isCurrentSheet()) return;
+      const updatedCloset = overview.realClosets.find(
+        (c) => c.closetKey === activeCloset.closetKey
+      );
+      const shownStillPending =
+        updatedCloset && generatedInvitationId !== null
+          ? updatedCloset.pendingInvitations.some((inv) => inv.id === generatedInvitationId)
+          : updatedCloset
+            ? updatedCloset.pendingInvitations.length > 0
+            : true;
+      if (generatedInvitationId === invitationId || !shownStillPending) {
+        setGeneratedInviteUrl('');
+        setGeneratedChannel(null);
+        setGeneratedInvitationId(null);
+      }
       showToast?.(tx(lang, '대기 중인 초대를 취소했어요.', 'Pending invitation cancelled.'));
     } catch (err) {
       if (req.isCurrentSheet()) {
@@ -373,74 +400,177 @@ function SharedClosetModalContent({
   const handleLeaveShared = async () => {
     if (busy) return;
     const req = beginRequest();
-    setBusy(true);
-    try {
-      const res = await leaveSharedClosetApi(activeCloset.closetKey, true);
-      if (!req.isSameMember()) return;
-      const resMeta = res as {
+    const wasOfflineBeforeSend = isEffectivelyOffline() || isStaticStandaloneWithoutApi();
+    const unconfirmedMsg = tx(
+      lang,
+      '처리됐는지 확인하지 못했어요. 새로고침해서 확인해 주세요.',
+      "We couldn't confirm it. Please refresh to check."
+    );
+    const buildLeaveToast = (
+      overview: ClosetsOverview,
+      counts: {
+        reclaimedCount?: number;
         movedOthersCount?: number;
         keptAsPersonal?: boolean;
         destinationClosetKey?: string | null;
-      };
-      const nextPersonal =
-        (resMeta.destinationClosetKey &&
-          res.realClosets.find((c) => c.closetKey === resMeta.destinationClosetKey)?.closetKey) ||
-        res.realClosets.find((c) => c.isDefaultPersonal)?.closetKey;
-      req.applyOverview(res, nextPersonal);
-      if (!req.isCurrentSheet()) return;
-      const movedOthersCount = Math.max(0, Number(resMeta.movedOthersCount || 0));
-      const destClosetName = resMeta.destinationClosetKey
-        ? res.realClosets.find((c) => c.closetKey === resMeta.destinationClosetKey)?.name || ''
+      }
+    ) => {
+      const reclaimedCount = Math.max(0, Number(counts.reclaimedCount || 0));
+      const movedOthersCount = Math.max(0, Number(counts.movedOthersCount || 0));
+      const destClosetName = counts.destinationClosetKey
+        ? overview.realClosets.find((c) => c.closetKey === counts.destinationClosetKey)?.name || ''
         : '';
-      showToast?.(
-        resMeta.keptAsPersonal
-          ? tx(
-              lang,
-              '옮길 다른 개인 옷장이 없어 이 옷장을 내 개인 옷장으로 바꿨어요. 옷과 기록은 그대로 남고 대기 중인 초대는 모두 취소했어요.',
-              'No other personal closet was available, so this closet became your personal closet. Clothes and records stayed, and pending invitations were cancelled.'
-            )
-          : res.reclaimedCount > 0 && movedOthersCount > 0
+      return counts.keptAsPersonal
+        ? tx(
+            lang,
+            '옮길 다른 개인 옷장이 없어 이 옷장을 내 개인 옷장으로 바꿨어요. 옷과 기록은 그대로 남고 대기 중인 초대는 모두 취소했어요.',
+            'No other personal closet was available, so this closet became your personal closet. Clothes and records stayed, and pending invitations were cancelled.'
+          )
+        : reclaimedCount > 0 && movedOthersCount > 0
+          ? destClosetName
+            ? tx(
+                lang,
+                `공유 옷장에서 나갔어요. 내 옷 ${reclaimedCount}벌과 다른 사람이 두고 간 옷 ${movedOthersCount}벌을 "${destClosetName}" 옷장으로 옮겼어요.`,
+                `Left shared closet. Moved ${reclaimedCount} of your items and ${movedOthersCount} left by others to "${destClosetName}".`
+              )
+            : tx(
+                lang,
+                `공유 옷장에서 나갔어요. 내 옷 ${reclaimedCount}벌과 다른 사람이 두고 간 옷 ${movedOthersCount}벌을 내 옷장으로 옮겼어요.`,
+                `Left shared closet. Moved ${reclaimedCount} of your items and ${movedOthersCount} left by others to your closet.`
+              )
+          : movedOthersCount > 0
             ? destClosetName
               ? tx(
                   lang,
-                  `공유 옷장에서 나갔어요. 내 옷 ${res.reclaimedCount}벌과 다른 사람이 두고 간 옷 ${movedOthersCount}벌을 "${destClosetName}" 옷장으로 옮겼어요.`,
-                  `Left shared closet. Moved ${res.reclaimedCount} of your items and ${movedOthersCount} left by others to "${destClosetName}".`
+                  `공유 옷장에서 나갔어요. 다른 사람이 두고 간 옷 ${movedOthersCount}벌을 "${destClosetName}" 옷장으로 옮겼어요.`,
+                  `Left shared closet. Moved ${movedOthersCount} item${movedOthersCount === 1 ? '' : 's'} left by others to "${destClosetName}".`
                 )
               : tx(
                   lang,
-                  `공유 옷장에서 나갔어요. 내 옷 ${res.reclaimedCount}벌과 다른 사람이 두고 간 옷 ${movedOthersCount}벌을 내 옷장으로 옮겼어요.`,
-                  `Left shared closet. Moved ${res.reclaimedCount} of your items and ${movedOthersCount} left by others to your closet.`
+                  `공유 옷장에서 나갔어요. 다른 사람이 두고 간 옷 ${movedOthersCount}벌을 내 옷장으로 옮겼어요.`,
+                  `Left shared closet. Moved ${movedOthersCount} item${movedOthersCount === 1 ? '' : 's'} left by others to your closet.`
                 )
-            : movedOthersCount > 0
+            : reclaimedCount > 0
               ? destClosetName
                 ? tx(
                     lang,
-                    `공유 옷장에서 나갔어요. 다른 사람이 두고 간 옷 ${movedOthersCount}벌을 "${destClosetName}" 옷장으로 옮겼어요.`,
-                    `Left shared closet. Moved ${movedOthersCount} item${movedOthersCount === 1 ? '' : 's'} left by others to "${destClosetName}".`
+                    `공유 옷장에서 나갔어요. 내 옷 ${reclaimedCount}벌을 "${destClosetName}" 옷장으로 옮겼어요.`,
+                    `Left shared closet and moved ${reclaimedCount} items to "${destClosetName}".`
                   )
                 : tx(
                     lang,
-                    `공유 옷장에서 나갔어요. 다른 사람이 두고 간 옷 ${movedOthersCount}벌을 내 옷장으로 옮겼어요.`,
-                    `Left shared closet. Moved ${movedOthersCount} item${movedOthersCount === 1 ? '' : 's'} left by others to your closet.`
+                    `공유 옷장에서 나갔어요. 내 옷 ${reclaimedCount}벌을 내 옷장으로 옮겼어요.`,
+                    `Left shared closet and moved ${reclaimedCount} items back to your closet.`
                   )
-              : res.reclaimedCount > 0
-                ? destClosetName
-                  ? tx(
-                      lang,
-                      `공유 옷장에서 나갔어요. 내 옷 ${res.reclaimedCount}벌을 "${destClosetName}" 옷장으로 옮겼어요.`,
-                      `Left shared closet and moved ${res.reclaimedCount} items to "${destClosetName}".`
-                    )
-                  : tx(
-                      lang,
-                      `공유 옷장에서 나갔어요. 내 옷 ${res.reclaimedCount}벌을 내 옷장으로 옮겼어요.`,
-                      `Left shared closet and moved ${res.reclaimedCount} items back to your closet.`
-                    )
-                : tx(lang, '공유 옷장에서 나갔어요.', 'Left shared closet.')
-      );
+              : tx(lang, '공유 옷장에서 나갔어요.', 'Left shared closet.');
+    };
+    const pickNextPersonal = (overview: ClosetsOverview, destinationClosetKey?: string | null) =>
+      (destinationClosetKey &&
+        overview.realClosets.find((c) => c.closetKey === destinationClosetKey)?.closetKey) ||
+      overview.realClosets.find((c) => c.isDefaultPersonal)?.closetKey;
+
+    setLeaveErrorMsg('');
+    setBusy(true);
+    try {
+      const rawRes = await leaveSharedClosetApi(activeCloset.closetKey, true, leavePlan);
+      if (!req.isSameMember()) return;
+      if (!('realClosets' in rawRes) || !Array.isArray(rawRes.realClosets)) {
+        let refreshedOverview: ClosetsOverview | null = null;
+        try {
+          refreshedOverview = await fetchFreshClosetsOverview();
+        } catch {
+          refreshedOverview = null;
+        }
+        if (!req.isSameMember()) return;
+        if (refreshedOverview) {
+          const nextPersonal = pickNextPersonal(refreshedOverview, rawRes.destinationClosetKey);
+          req.applyOverview(refreshedOverview, nextPersonal);
+          if (!req.isCurrentSheet()) return;
+          showToast?.(buildLeaveToast(refreshedOverview, rawRes));
+          onClose();
+          return;
+        }
+        if (!req.isCurrentSheet()) return;
+        showToast?.(
+          tx(
+            lang,
+            '공유 옷장에서 나갔어요. 옷장 목록을 새로고침해 주세요.',
+            'Left the shared closet. Please refresh your closet list.'
+          )
+        );
+        onClose();
+        return;
+      }
+      const res = rawRes;
+      const nextPersonal = pickNextPersonal(res, res.destinationClosetKey);
+      req.applyOverview(res, nextPersonal);
+      if (!req.isCurrentSheet()) return;
+      showToast?.(buildLeaveToast(res, res));
       onClose();
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409 && err.data?.code === 'LEAVE_PLAN_CHANGED') {
+        let freshOverview: ClosetsOverview | null = null;
+        try {
+          freshOverview = await fetchFreshClosetsOverview();
+        } catch {
+          freshOverview = null;
+        }
+        if (!req.isSameMember()) return;
+        if (freshOverview) {
+          req.applyOverview(freshOverview);
+        }
+        if (!req.isCurrentSheet()) return;
+        setConfirmLeave(true);
+        setLeaveErrorMsg(
+          tx(
+            lang,
+            '그사이 옷장이 바뀌었어요. 바뀐 내용을 다시 확인해 주세요.',
+            'The closet changed in the meantime. Please check again.'
+          )
+        );
+        return;
+      }
+      if (!wasOfflineBeforeSend && isUncertainClosetError(err)) {
+        let freshOverview: ClosetsOverview | null = null;
+        try {
+          freshOverview = await fetchFreshClosetsOverview();
+        } catch {
+          if (req.isCurrentSheet()) {
+            setLeaveErrorMsg(unconfirmedMsg);
+          }
+          return;
+        }
+        if (!req.isSameMember()) return;
+        const updatedCloset = freshOverview.realClosets.find(
+          (c) => c.closetKey === activeCloset.closetKey
+        );
+        const keptAsPersonalNow = Boolean(
+          updatedCloset &&
+            leaveKeepsCloset &&
+            updatedCloset.closetType === 'personal' &&
+            updatedCloset.memberCount === 1
+        );
+        const didLeave =
+          !updatedCloset || keptAsPersonalNow || !updatedCloset.members.some((m) => m.isMe);
+        if (didLeave) {
+          const nextPersonal = pickNextPersonal(
+            freshOverview,
+            keptAsPersonalNow ? activeCloset.closetKey : leaveDestKey
+          );
+          req.applyOverview(freshOverview, nextPersonal);
+          if (!req.isCurrentSheet()) return;
+          showToast?.(
+            buildLeaveToast(freshOverview, {
+              keptAsPersonal: keptAsPersonalNow,
+              destinationClosetKey: keptAsPersonalNow ? activeCloset.closetKey : leaveDestKey,
+            })
+          );
+          onClose();
+          return;
+        }
+      }
       if (req.isCurrentSheet()) {
-        setErrorMsg(
+        setLeaveErrorMsg(
           formatClosetError(
             err,
             '공유 옷장에서 나가지 못했어요.',
@@ -456,6 +586,8 @@ function SharedClosetModalContent({
   const handleRemoveMember = async (memberUserId: number, memberName: string) => {
     if (busy) return;
     const req = beginRequest();
+    const wasOfflineBeforeSend = isEffectivelyOffline() || isStaticStandaloneWithoutApi();
+    setErrorMsg('');
     setBusy(true);
     try {
       const res = await removeClosetMemberApi(activeCloset.closetKey, memberUserId);
@@ -466,6 +598,42 @@ function SharedClosetModalContent({
         tx(lang, `${memberName}님과의 공유를 해제했어요.`, `Removed ${memberName} from this closet.`)
       );
     } catch (err) {
+      if (!wasOfflineBeforeSend && isUncertainClosetError(err)) {
+        let freshOverview: ClosetsOverview | null = null;
+        try {
+          freshOverview = await fetchFreshClosetsOverview();
+        } catch {
+          if (req.isCurrentSheet()) {
+            setErrorMsg(
+              tx(
+                lang,
+                '처리됐는지 확인하지 못했어요. 새로고침해서 확인해 주세요.',
+                "We couldn't confirm it. Please refresh to check."
+              )
+            );
+          }
+          return;
+        }
+        if (!req.isSameMember()) return;
+        const updatedCloset = freshOverview.realClosets.find(
+          (c) => c.closetKey === activeCloset.closetKey
+        );
+        const wasRemoved = Boolean(
+          updatedCloset && !updatedCloset.members.some((m) => m.userId === memberUserId)
+        );
+        if (wasRemoved) {
+          req.applyOverview(freshOverview);
+          if (!req.isCurrentSheet()) return;
+          showToast?.(
+            tx(
+              lang,
+              `${memberName}님과의 공유를 해제했어요.`,
+              `Removed ${memberName} from this closet.`
+            )
+          );
+          return;
+        }
+      }
       if (req.isCurrentSheet()) {
         setErrorMsg(
           formatClosetError(err, '멤버를 내보내지 못했어요.', 'Could not remove this member.')
@@ -503,7 +671,12 @@ function SharedClosetModalContent({
             <button
               type="button"
               className="text-xs underline opacity-75 cursor-pointer bg-transparent border-0 text-inherit"
-              onClick={() => setRenameOpen((prev) => !prev)}
+              onClick={() =>
+                setRenameOpen((prev) => {
+                  if (!prev) setRenameValue(activeCloset.name || '');
+                  return !prev;
+                })
+              }
             >
               {tx(lang, '이름 변경', 'Rename')}
             </button>
@@ -588,6 +761,7 @@ function SharedClosetModalContent({
               setInviteMode('invite');
               setGeneratedInviteUrl('');
               setGeneratedChannel(null);
+              setGeneratedInvitationId(null);
             }}
           >
             <div className="sc-mode-card-head">
@@ -616,6 +790,7 @@ function SharedClosetModalContent({
               setInviteMode('merge');
               setGeneratedInviteUrl('');
               setGeneratedChannel(null);
+              setGeneratedInvitationId(null);
             }}
           >
             <div className="sc-mode-card-head">
@@ -785,10 +960,12 @@ function SharedClosetModalContent({
               <div key={inv.id} className="sc-member-row text-xs">
                 <div className="min-w-0">
                   <div className="font-semibold truncate">
-                    {inv.inviteeEmail ||
-                      (inv.mode === 'merge'
-                        ? tx(lang, '옷장 합치기 링크', 'Merge invite link')
-                        : tx(lang, '공유 초대 링크', 'Share invite link'))}
+                    {inv.inviteeHidden
+                      ? tx(lang, '초대 대기 중', 'Invitation pending')
+                      : inv.inviteeEmail ||
+                        (inv.mode === 'merge'
+                          ? tx(lang, '옷장 합치기 링크', 'Merge invite link')
+                          : tx(lang, '공유 초대 링크', 'Share invite link'))}
                   </div>
                   <div className="opacity-65">
                     {inv.mode === 'merge'
@@ -829,28 +1006,39 @@ function SharedClosetModalContent({
                     <p className="text-xs leading-relaxed" data-leave-kept-notice="true">
                       {tx(
                         lang,
-                        '옮길 다른 개인 옷장이 없어 이 옷장을 내 개인 옷장으로 바꿔 그대로 둬요. 옷과 기록은 지워지지 않고 대기 중인 초대는 모두 취소돼요.',
-                        'You have no other personal closet to move items to, so this closet will become your personal closet and stay intact. Clothes and records will not be deleted, and pending invitations will be cancelled.'
+                        '옮길 다른 개인 옷장이 없어 이 옷장을 내 개인 옷장으로 바꿔 그대로 둬요. 내 옷과 기록은 지워지지 않고 대기 중인 초대는 모두 취소돼요.',
+                        'You have no other personal closet to move items to, so this closet will become your personal closet and stay intact. Your clothes and records will not be deleted, and pending invitations will be cancelled.'
                       )}
                     </p>
-                    {othersItemCount > 0 && (
+                    {activeCloset.memberCount === 1 && othersItemCount > 0 && (
                       <p className="text-xs leading-relaxed" data-leave-others-notice="true">
                         {tx(
                           lang,
-                          `다른 사람이 두고 간 옷 ${othersItemCount}벌도 이 옷장에 남아요.`,
-                          `${othersItemCount} item${othersItemCount === 1 ? '' : 's'} left by others will stay in this closet too.`
+                          `다른 사람이 두고 간 옷 ${othersItemCount}벌도 이 옷장에 남아요. 다른 사람이 두고 간 옷은 내 옷이 되고, 그 옷에 다른 사람이 적은 관리 메모와 비용은 지워져요.`,
+                          `${othersItemCount} item${othersItemCount === 1 ? '' : 's'} left by others will stay in this closet too. Clothes left by others become yours, and the care notes and costs others wrote on them are erased.`
                         )}
                       </p>
                     )}
                   </>
                 ) : hasLeaveDestinationMeta && !leaveDestKey ? (
-                  <p className="text-xs leading-relaxed" data-leave-stay-notice="true">
-                    {tx(
-                      lang,
-                      '옮길 개인 옷장이 없어 내가 올린 옷도 이 공유 옷장에 남아요.',
-                      'You have no private personal closet to move items to, so items you added will stay in this shared closet.'
+                  <>
+                    <p className="text-xs leading-relaxed" data-leave-stay-notice="true">
+                      {tx(
+                        lang,
+                        '옮길 개인 옷장이 없어 내가 올린 옷도 이 공유 옷장에 남아요.',
+                        'You have no private personal closet to move items to, so items you added will stay in this shared closet.'
+                      )}
+                    </p>
+                    {activeCloset.memberCount > 1 && (
+                      <p className="text-xs leading-relaxed" data-leave-notes-erased-notice="true">
+                        {tx(
+                          lang,
+                          '공유 옷장에 남는 옷에 내가 적은 관리 메모와 비용은 지워져요.',
+                          'Care notes and costs you wrote on clothes that stay will be erased.'
+                        )}
+                      </p>
                     )}
-                  </p>
+                  </>
                 ) : leaveDestKey ? (
                   <>
                     <p className="text-xs leading-relaxed">
@@ -861,20 +1049,29 @@ function SharedClosetModalContent({
                       )}
                     </p>
                     {activeCloset.memberCount > 1 && (
-                      <p className="text-xs leading-relaxed" data-leave-shared-scope-notice="true">
-                        {tx(
-                          lang,
-                          "'함께 입는 옷'으로 표시한 옷은 공유 옷장에 남아요.",
-                          'Items marked "Shared" stay in the shared closet.'
-                        )}
-                      </p>
+                      <>
+                        <p className="text-xs leading-relaxed" data-leave-shared-scope-notice="true">
+                          {tx(
+                            lang,
+                            "'함께 입는 옷'으로 표시한 옷은 공유 옷장에 남아요.",
+                            'Items marked "Shared" stay in the shared closet.'
+                          )}
+                        </p>
+                        <p className="text-xs leading-relaxed" data-leave-notes-erased-notice="true">
+                          {tx(
+                            lang,
+                            '공유 옷장에 남는 옷에 내가 적은 관리 메모와 비용은 지워져요.',
+                            'Care notes and costs you wrote on clothes that stay will be erased.'
+                          )}
+                        </p>
+                      </>
                     )}
                     {activeCloset.memberCount === 1 && othersItemCount > 0 && (
                       <p className="text-xs leading-relaxed" data-leave-others-notice="true">
                         {tx(
                           lang,
-                          `다른 사람이 두고 간 옷 ${othersItemCount}벌도 "${leaveDestLabel}" 옷장으로 옮겨요.`,
-                          `${othersItemCount} item${othersItemCount === 1 ? '' : 's'} left by others will move to "${leaveDestLabel}" too.`
+                          `다른 사람이 두고 간 옷 ${othersItemCount}벌도 "${leaveDestLabel}" 옷장으로 옮겨요. 다른 사람이 두고 간 옷은 내 옷이 되고, 그 옷에 다른 사람이 적은 관리 메모와 비용은 지워져요.`,
+                          `${othersItemCount} item${othersItemCount === 1 ? '' : 's'} left by others will move to "${leaveDestLabel}" too. Clothes left by others become yours, and the care notes and costs others wrote on them are erased.`
                         )}
                       </p>
                     )}
@@ -898,20 +1095,29 @@ function SharedClosetModalContent({
                       )}
                     </p>
                     {activeCloset.memberCount > 1 && (
-                      <p className="text-xs leading-relaxed" data-leave-shared-scope-notice="true">
-                        {tx(
-                          lang,
-                          "'함께 입는 옷'으로 표시한 옷은 공유 옷장에 남아요.",
-                          'Items marked "Shared" stay in the shared closet.'
-                        )}
-                      </p>
+                      <>
+                        <p className="text-xs leading-relaxed" data-leave-shared-scope-notice="true">
+                          {tx(
+                            lang,
+                            "'함께 입는 옷'으로 표시한 옷은 공유 옷장에 남아요.",
+                            'Items marked "Shared" stay in the shared closet.'
+                          )}
+                        </p>
+                        <p className="text-xs leading-relaxed" data-leave-notes-erased-notice="true">
+                          {tx(
+                            lang,
+                            '공유 옷장에 남는 옷에 내가 적은 관리 메모와 비용은 지워져요.',
+                            'Care notes and costs you wrote on clothes that stay will be erased.'
+                          )}
+                        </p>
+                      </>
                     )}
                     {activeCloset.memberCount === 1 && othersItemCount > 0 && (
                       <p className="text-xs leading-relaxed" data-leave-others-notice="true">
                         {tx(
                           lang,
-                          `다른 사람이 두고 간 옷 ${othersItemCount}벌도 내 옷장으로 옮겨요.`,
-                          `${othersItemCount} item${othersItemCount === 1 ? '' : 's'} left by others will move to your closet too.`
+                          `다른 사람이 두고 간 옷 ${othersItemCount}벌도 내 옷장으로 옮겨요. 다른 사람이 두고 간 옷은 내 옷이 되고, 그 옷에 다른 사람이 적은 관리 메모와 비용은 지워져요.`,
+                          `${othersItemCount} item${othersItemCount === 1 ? '' : 's'} left by others will move to your closet too. Clothes left by others become yours, and the care notes and costs others wrote on them are erased.`
                         )}
                       </p>
                     )}
@@ -926,11 +1132,19 @@ function SharedClosetModalContent({
                     )}
                   </>
                 )}
+                {leaveErrorMsg && (
+                  <p className="text-xs text-red-500 font-medium" role="alert">
+                    {leaveErrorMsg}
+                  </p>
+                )}
                 <div className="sc-btn-row-2">
                   <button
                     type="button"
                     className="sc-secondary-pill"
-                    onClick={() => setConfirmLeave(false)}
+                    onClick={() => {
+                      setLeaveErrorMsg('');
+                      setConfirmLeave(false);
+                    }}
                   >
                     {tx(lang, '취소', 'Cancel')}
                   </button>
@@ -986,7 +1200,7 @@ export default function SharedClosetModal({
     >
       {open ? (
         <SharedClosetModalContent
-          key={`${getCurrentDeviceMemberId()}:${user?.id ?? ''}:${activeCloset.closetKey}:${activeCloset.name}:${lang}`}
+          key={`${getCurrentDeviceMemberId()}:${user?.id ?? ''}:${activeCloset.closetKey}:${lang}`}
           onClose={onClose}
           user={user}
           activeCloset={activeCloset}
