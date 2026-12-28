@@ -511,6 +511,7 @@ export function resolveEffectiveStudioWeather(
           };
     return {
       ...base,
+      ...(!base.timezone && place?.timezone ? { timezone: place.timezone } : {}),
       scenarioKey,
       ...(preset.includeDayTarget ? { dayTarget } : {}),
       ...preset.forcedFlags,
@@ -522,6 +523,7 @@ export function resolveEffectiveStudioWeather(
     if (rawMatchesScenario && raw) {
       return {
         ...raw,
+        ...(!raw.timezone && place?.timezone ? { timezone: place.timezone } : {}),
         scenarioKey,
         dayTarget: raw.dayTarget || dayTarget,
         reading: 'scenario',
@@ -529,6 +531,7 @@ export function resolveEffectiveStudioWeather(
     }
     return {
       cityName: raw?.cityName || '서울',
+      ...(place?.timezone ? { timezone: place.timezone } : {}),
       dayTarget,
       scenarioKey,
       reading: 'pending',

@@ -1,3 +1,5 @@
+import { localizeGarmentName } from './i18n.ts';
+
 export type UvLevel = 'low' | 'moderate' | 'high' | 'very_high' | 'extreme';
 
 export interface UvAccessoryCandidate {
@@ -103,6 +105,22 @@ function isSunHatGarment(item: Record<string, any>): boolean {
     sub === 'bucket_hat' ||
     /볼캡|캡|버킷햇|모자|선캡|파나마|cap|hat|visor/.test(name)
   );
+}
+
+/**
+ * Returns the localized garment name for a UV candidate, falling back to its kind label.
+ */
+export function uvCandidateLabel(
+  candidate:
+    | Pick<UvAccessoryCandidate, 'garment' | 'kindLabelKo' | 'kindLabelEn'>
+    | null
+    | undefined,
+  lang = 'ko'
+): string {
+  const rawName = typeof candidate?.garment?.name === 'string' ? candidate.garment.name.trim() : '';
+  const localized = rawName ? localizeGarmentName(rawName, lang) : '';
+  if (localized) return localized;
+  return lang === 'en' ? candidate?.kindLabelEn || '' : candidate?.kindLabelKo || '';
 }
 
 /**
