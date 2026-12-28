@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { writePolicyPages } from './scripts/privacyNotices.ts';
 import { faceLibraryLogOff } from './scripts/viteFaceLibraryLogOff.mjs';
+import { appStyleCheck } from './scripts/viteAppStyleCheck.mjs';
 import {
   defineConfig,
   loadEnv,
@@ -177,6 +178,7 @@ export default defineConfig(({ mode }) => {
       faceLibraryLogOff(),
       tailwindcss(),
       react(),
+      appStyleCheck({ repoRoot, entries: ['appFull', 'liveAppEmbed'] }),
       ainventoryBackendPlugin(),
       rootPublicAssetFallbackPlugin(),
       {

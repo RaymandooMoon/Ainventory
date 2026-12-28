@@ -1,5 +1,5 @@
-/* Apple HIG Monochrome Frosted Glass — Variant A 360° Premium & CBT Free Upgrade Modal */
-/* Syncs live with app transparency slider (--hig-nav-bg-opacity, --hig-overlay-blur) and Light/Dark theme. */
+/* Apple HIG Monochrome — Variant A 360° Premium & CBT Free Upgrade Modal */
+/* Uses a solid Light/Dark sheet surface so underlying text stays hidden. */
 
 .premium-cbt-backdrop {
   position: fixed;
@@ -29,11 +29,9 @@
   max-width: 408px;
   border-radius: 24px;
   padding: 24px 22px 22px;
-  background: rgba(255, 255, 255, clamp(0.76, calc(var(--hig-nav-bg-opacity, 0.84) + 0.08), 0.96));
+  background: #ffffff;
   color: #1d1d1f;
   border: 1px solid rgba(29, 29, 31, 0.12);
-  backdrop-filter: blur(var(--hig-overlay-blur, 28px)) saturate(145%);
-  -webkit-backdrop-filter: blur(var(--hig-overlay-blur, 28px)) saturate(145%);
   box-shadow:
     0 24px 64px rgba(0, 0, 0, 0.18),
     0 2px 8px rgba(0, 0, 0, 0.06);
@@ -46,7 +44,7 @@
 
 [data-theme='dark'] .premium-cbt-sheet,
 .premium-cbt-backdrop[data-theme='dark'] .premium-cbt-sheet {
-  background: rgba(28, 28, 30, clamp(0.78, calc(var(--hig-nav-bg-opacity, 0.84) + 0.08), 0.96));
+  background: #1c1c1e;
   color: #f5f5f7;
   border-color: rgba(255, 255, 255, 0.14);
   box-shadow:

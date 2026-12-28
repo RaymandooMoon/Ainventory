@@ -1,3 +1,4 @@
+@layer theme, base, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 /* The web build runs from site/, so name this folder: without it the app loses its utility classes there. */
@@ -306,20 +307,23 @@ p {
   margin: 0;
 }
 
-button,
-input,
-select,
-textarea {
-  font-family: inherit;
-  font-size: inherit;
-  color: inherit;
-}
+/* In a layer below the utilities: outside any layer this reset beats bg-*, text-* and border-* on every button. */
+@layer base {
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
+  }
 
-button {
-  cursor: pointer;
-  border: none;
-  background: none;
-  touch-action: manipulation;
+  button {
+    cursor: pointer;
+    border: none;
+    background: none;
+    touch-action: manipulation;
+  }
 }
 
 button:focus-visible,
@@ -7665,6 +7669,7 @@ html[data-theme-transitioning='1'] *::after {
 
 .perm-denied-title {
   margin: 0;
+  word-break: keep-all;
   font-size: 1.05rem;
   font-weight: 760;
   letter-spacing: -0.02em;

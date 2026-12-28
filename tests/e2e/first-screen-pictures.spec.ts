@@ -337,9 +337,6 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     expect(Math.abs(after!.y - before!.y), 'Short touch swipe must not move feedback button vertically').toBeLessThanOrEqual(2);
     await expect(page.locator('[data-testid="cbt-feedback-sheet"]')).toHaveCount(0);
 
-    // Right after a swipe the browser can send the touch but no click, on any button of the page.
-    await page.waitForTimeout(800);
-
     // 3(a) Tap opens the sheet
     await cdp.send('Input.dispatchTouchEvent', {
       type: 'touchStart',
