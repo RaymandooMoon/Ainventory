@@ -965,13 +965,26 @@ function appendSetCookieHeader(res, cookieStr) {
 }
 
 async function issueUserSession(req, res, userRow, options = {}) {
-  await ensureUserPersonalAndWishlistClosets(db, userRow);
-  const { ttlMs = 30 * 24 * 60 * 60 * 1000, setCookie = true } = options;
+  const { ttlMs = 30 * 24 * 60 * 60 * 1000, setCookie = true, checkedPasswordHash } = options;
   const token = crypto.randomBytes(32).toString('hex');
   const expires = new Date(Date.now() + ttlMs).toISOString();
-  await db
-    .prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)')
-    .run(hashSessionToken(token), userRow.id, expires);
+  // A password change or an account deletion that finishes first must win: the share lock waits
+  // for it, and one that starts later removes the session written here.
+  await db.transaction(async () => {
+    const current = await db
+      .prepare(`SELECT id, password_hash FROM users WHERE id = ?${db.dialect === 'postgres' ? ' FOR SHARE' : ''}`)
+      .get(userRow.id);
+    if (!current || (checkedPasswordHash !== undefined && current.password_hash !== checkedPasswordHash)) {
+      throw Object.assign(new Error('계정 정보가 바뀌었어요. 다시 로그인해 주세요.'), {
+        status: 401,
+        code: 'SESSION_NOT_ISSUED',
+      });
+    }
+    await db
+      .prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)')
+      .run(hashSessionToken(token), userRow.id, expires);
+  });
+  await ensureUserPersonalAndWishlistClosets(db, userRow);
   if (setCookie) {
     const secureAttr = isHttpsRequest(req) ? '; Secure' : '';
     const maxAgeSec = Math.max(60, Math.floor(ttlMs / 1000));

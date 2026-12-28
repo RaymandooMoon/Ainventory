@@ -435,7 +435,8 @@ async function findExistingGoogleOrEmailUser(claims) {
   const existingEmailUser = resolvedEmail
     ? await db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(resolvedEmail)
     : null;
-  return Boolean(existingGoogleUser || existingEmailUser || isVerifiedChairmanClaim);
+  const hasAccount = Boolean(existingGoogleUser || existingEmailUser);
+  return { hasAccount, skipsGate: hasAccount || isVerifiedChairmanClaim };
 }
 
 async function retryExistingGoogleIdentity(claims, googleUserDeps, peopleProfile) {
@@ -448,9 +449,9 @@ async function retryExistingGoogleIdentity(claims, googleUserDeps, peopleProfile
   return resolveOrCreateGoogleUser(db, claims, { ...googleUserDeps, linkUserId: null, peopleProfile });
 }
 
-async function resolveGoogleWithoutCbtGate(claims, { linkUserId, peopleProfile, googleUserDeps }) {
+async function resolveGoogleWithoutCbtGate(claims, { linkUserId, peopleProfile, googleUserDeps, mustExist }) {
   try {
-    const resolved = await resolveOrCreateGoogleUser(db, claims, { ...googleUserDeps, linkUserId, peopleProfile });
+    const resolved = await resolveOrCreateGoogleUser(db, claims, { ...googleUserDeps, linkUserId, peopleProfile, mustExist });
     if (!linkUserId && resolved?.code === 'ACCOUNT_EMAIL_CONFLICT') {
       const retried = await retryExistingGoogleIdentity(claims, googleUserDeps, peopleProfile);
       if (retried) return retried;
@@ -470,11 +471,15 @@ async function resolveGoogleUserWithCbtGate(
   { linkUserId = null, peopleProfile = null, inviteCode = '' } = {}
 ) {
   const googleUserDeps = { hashPassword, computeVerificationHash, assignUserRole };
+  // An account found here and deleted before the next step must not be made again without a new sign-up.
+  const { hasAccount: mustExist, skipsGate } = linkUserId
+    ? { hasAccount: false, skipsGate: false }
+    : await findExistingGoogleOrEmailUser(claims);
   if (linkUserId || !isCbtGateEnabled()) {
-    return resolveGoogleWithoutCbtGate(claims, { linkUserId, peopleProfile, googleUserDeps });
+    return resolveGoogleWithoutCbtGate(claims, { linkUserId, peopleProfile, googleUserDeps, mustExist });
   }
-  if (await findExistingGoogleOrEmailUser(claims)) {
-    return resolveOrCreateGoogleUser(db, claims, { ...googleUserDeps, linkUserId: null, peopleProfile });
+  if (skipsGate) {
+    return resolveOrCreateGoogleUser(db, claims, { ...googleUserDeps, linkUserId: null, peopleProfile, mustExist });
   }
 
   const gateCheck = await validateCbtAccess(db, {
@@ -685,7 +690,12 @@ async function handleGoogleCallback(req, res, deps, resolvers) {
     );
   }
 
-  await deps.issueUserSession(req, res, resolved.user);
+  try {
+    await deps.issueUserSession(req, res, resolved.user);
+  } catch (err) {
+    if (err?.code !== 'SESSION_NOT_ISSUED') throw err;
+    return res.redirect(302, buildAuthRedirectUrl(errorBasePath, 'auth_error', 'account_gone'));
+  }
   const resultTag = resolved.linked ? 'google_linked' : resolved.isNewUser ? 'google_new' : 'google_ok';
   return res.redirect(302, buildAuthRedirectUrl(returnTo, 'auth_result', resultTag));
 }

@@ -447,6 +447,7 @@ export async function resolveOrCreateGoogleUser(
     assignUserRole,
     linkUserId = null,
     peopleProfile = null,
+    mustExist = false,
   }
 ) {
   const resolvedSub = String(claims?.sub || '').trim();
@@ -594,6 +595,15 @@ export async function resolveOrCreateGoogleUser(
           '이미 다른 방식으로 가입된 이메일 계정입니다. 기존 로그인 방식으로 로그인한 뒤 계정 설정에서 Google 계정을 연결해 주세요.',
       };
     }
+  }
+
+  if (mustExist) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'ACCOUNT_GONE',
+      error: '계정이 삭제되어 로그인하지 못했어요. 다시 가입하려면 한 번 더 로그인해 주세요.',
+    };
   }
 
   const shortHash = crypto.createHash('sha256').update(resolvedSub).digest('hex').slice(0, 10);

@@ -664,7 +664,7 @@ async function handleLogin(req, res, deps) {
   }
 
   deps.rateBuckets.delete(loginBucketKey);
-  const token = await deps.issueUserSession(req, res, user);
+  const token = await deps.issueUserSession(req, res, user, { checkedPasswordHash: snapshot.password_hash });
   return res.json({ token, user: await deps.formatUserPayload(user) });
 }
 

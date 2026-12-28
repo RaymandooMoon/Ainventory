@@ -169,15 +169,23 @@ async function handleChangePassword(req, res, deps) {
   const nextHash = hashPassword(validated.newPassword);
   const mcpRevoked = await db.transaction(async (tx) => {
     const conn = tx || db;
+    const current = await conn
+      .prepare(`SELECT password_hash FROM users WHERE id = ?${db.dialect === 'postgres' ? ' FOR UPDATE' : ''}`)
+      .get(userRow.id);
+    // Another change finished after the check above; the password typed here is no longer the current one.
+    if (!current || current.password_hash !== userRow.password_hash) return null;
     await conn.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextHash, userRow.id);
     await conn.prepare('DELETE FROM sessions WHERE user_id = ?').run(userRow.id);
     return revokeAllMcpOAuthForUser(conn, userRow.id);
   });
+  if (mcpRevoked === null) {
+    return res.status(401).json({ error: '현재 비밀번호가 일치하지 않습니다.', code: 'INVALID_CURRENT_PASSWORD' });
+  }
   deps.rateBuckets.delete(rateKey);
   const mcpAppsRevoked = Boolean(mcpRevoked?.hadConnectedApps);
   return res.json({
     ok: true,
-    token: await deps.issueUserSession(req, res, userRow),
+    token: await deps.issueUserSession(req, res, userRow, { checkedPasswordHash: nextHash }),
     sessionsRevoked: true,
     mcpAppsRevoked,
     message: mcpAppsRevoked
@@ -250,6 +258,7 @@ async function handleSaveProfileConfig(req, res, deps) {
   }
   const rawProfileKey = req.headers['x-profile-key'] || body.profileKey || body.profile_key || null;
   const config = await saveServerProfileConfig({ userId, profileKey: rawProfileKey, handedness: rawHandedness });
+  if (!config) return res.status(401).json({ error: '로그인이 필요합니다.', code: 'AUTH_REQUIRED' });
   res.setHeader('Cache-Control', 'private, no-store');
   return res.json({ ok: true, config });
 }
@@ -452,6 +461,12 @@ async function purgeAccountTransactional(
     await db.prepare('DELETE FROM user_permission_overrides WHERE user_id = ?').run(userId);
     await db.prepare('DELETE FROM profile_configs WHERE user_id = ?').run(userId);
     await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+    // Codes belong to the email address: remove them before it can be used to join again.
+    const cleanEmail = String(userEmail || '').trim().toLowerCase();
+    if (cleanEmail) {
+      await db.prepare('DELETE FROM email_otp_codes WHERE email = ?').run(cleanEmail);
+      await db.prepare('DELETE FROM password_reset_tokens WHERE email = ?').run(cleanEmail);
+    }
     await db.prepare('DELETE FROM users WHERE id = ?').run(userId);
     return {
       isDedicatedCloset: dedicated,
@@ -561,8 +576,6 @@ async function cleanupAccountOutboxAndTokens(userRow, userId, rateBuckets, sanit
   }
   if (userRow.email) {
     const cleanEmail = String(userRow.email).trim().toLowerCase();
-    await db.prepare('DELETE FROM email_otp_codes WHERE email = ?').run(cleanEmail);
-    await db.prepare('DELETE FROM password_reset_tokens WHERE email = ?').run(cleanEmail);
     rateBuckets.delete(`preotp:${cleanEmail}`);
     rateBuckets.delete(`preotpfail:${cleanEmail}`);
     rateBuckets.delete(`pwreset:${cleanEmail}`);
@@ -990,10 +1003,12 @@ async function updateProfileTransactional(req, parsed, regenerateWardrobe, canWr
     return await db.transaction(async () => {
       const isPostgres = db?.dialect === 'postgres';
       const ownedUploadsToRemove = [];
-      const userLockSql = regenerateWardrobe && isPostgres
+      // Every save writes all body fields, so a save from another device has to finish first.
+      const userLockSql = isPostgres
         ? 'SELECT * FROM users WHERE id = ? FOR UPDATE'
         : 'SELECT * FROM users WHERE id = ?';
-      const prevRow = (await db.prepare(userLockSql).get(req.user.id)) || {};
+      const prevRow = await db.prepare(userLockSql).get(req.user.id);
+      if (!prevRow) return { errorStatus: 401, error: '로그인이 필요합니다.', code: 'AUTH_REQUIRED' };
       const { expectedMemberId } = parsed.body;
       if (expectedMemberId !== undefined && !matchesMember(expectedMemberId, prevRow.id)) {
         return { errorStatus: 409, ...ACCOUNT_CHANGED };
