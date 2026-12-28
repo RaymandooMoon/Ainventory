@@ -143,6 +143,14 @@ import {
   saveStoredStylingPreference,
 } from '../services/stylingPreferenceStore.ts';
 import { notifyGmpQuotaExceeded } from '../services/mapsClientService.ts';
+import {
+  claimStorageFullNotice,
+  getLookAlbumKeepCopy,
+  isPhoneOrTabletRuntime,
+  syncLookAlbumOnCalendarSave,
+} from '../services/lookAlbum/lookAlbumKeep.ts';
+import { computeOutfitComboId } from '../services/vton2DService.ts';
+import { normalizeHandedness } from '../services/vtonQualityControl.ts';
 import '../styles/atelierTokens.css';
 import '../styles/sharedClosetWishlist.css';
 import './OutfitWardrobeDrawer.css';
@@ -150,6 +158,8 @@ import './OutfitWardrobeDrawer.css';
 export default function OutfitStudioView({
   user,
   activeCloset,
+  isSharedCloset = false,
+  realClosets = [],
   garments = [],
   wishlistGarments = [],
   theme = 'light',
@@ -225,6 +235,11 @@ export default function OutfitStudioView({
   }, [skinProfile, bodySpec, user, storedAvatarSpec, storedAvatarHash]);
 
   const isDemoShowcaseAccount = useMemo(() => isDemoVtonAccount(user), [user]);
+  const openableClosetKeys = useMemo(() => {
+    if (!Array.isArray(realClosets) || realClosets.length === 0) return null;
+    const keys = realClosets.map((c) => c?.closetKey).filter(Boolean);
+    return keys.length > 0 ? keys : null;
+  }, [realClosets]);
 
   const [rawSlots, setSlots] = useState(() => {
     if (preEquippedGarment) {
@@ -2084,6 +2099,59 @@ export default function OutfitStudioView({
     setSlots({ ...slots, [slotKey]: null });
   };
 
+  const syncLookAlbumForCurrentOutfit = useCallback(
+    (recordTodayKey, targetDayKey, isPlanned) => {
+      if (
+        !user ||
+        Number(user.id) <= 0 ||
+        user.isSampleDemo ||
+        isSiteDemoUser(user) ||
+        isDemoShowcaseAccount
+      ) {
+        return;
+      }
+      const albumSlots =
+        isEquippedStageOutdoor || !slots?.acc_umbrella
+          ? slots
+          : (({ acc_umbrella: _omitted, ...rest }) => rest)(slots);
+      const { outfitComboId: albumComboId } = computeOutfitComboId(
+        albumSlots,
+        normalizeHandedness(bridgedAvatar?.spec?.dominantHand, 'right'),
+        {
+          saggingFit: Boolean(effectiveSaggingFit),
+          topTuckMode: effectiveTopTuckMode,
+        }
+      );
+      void syncLookAlbumOnCalendarSave({
+        ownerId: user.id,
+        todayKey: recordTodayKey,
+        targetDayKey,
+        outfitComboId: albumComboId,
+        isPlanned,
+      }).then((res) => {
+        if (res.ok === false && res.reason === 'full' && claimStorageFullNotice(user.id)) {
+          showToast?.(
+            getLookAlbumKeepCopy({
+              lang,
+              isComputer: !isPhoneOrTabletRuntime(),
+            }).storageFull
+          );
+        }
+      });
+    },
+    [
+      user,
+      isDemoShowcaseAccount,
+      isEquippedStageOutdoor,
+      slots,
+      bridgedAvatar?.spec?.dominantHand,
+      effectiveSaggingFit,
+      effectiveTopTuckMode,
+      lang,
+      showToast,
+    ]
+  );
+
   const handleSaveOutfit = async (e) => {
     e?.preventDefault?.();
     if (!guardUserPermission(user, 'btn:outfits:save')) return;
@@ -2144,6 +2212,10 @@ export default function OutfitStudioView({
         } catch {
           calendarFailed = true;
         }
+      }
+
+      if (ownedForCalendar.length > 0 && !calendarFailed) {
+        syncLookAlbumForCurrentOutfit(todayKey, targetDate, dayTarget === 'tomorrow');
       }
 
       markTodayOutfitGenerated();
@@ -2251,6 +2323,7 @@ export default function OutfitStudioView({
           note: title,
         }),
       });
+      syncLookAlbumForCurrentOutfit(todayKey, todayKey, false);
       markTodayOutfitGenerated();
       trackProductEvent('wear_logged', {
         source: 'studio_quick',
@@ -2755,6 +2828,9 @@ export default function OutfitStudioView({
         <div className="studio-25d-stage-col">
           <Studio25DCanvas
             isDemoShowcaseOutfitEquipped={isDemoShowcaseOutfitEquipped}
+            isSharedCloset={isSharedCloset}
+            openableClosetKeys={openableClosetKeys}
+            onLookAlbumNotice={showToast}
             slots={slots}
             isProvisionalInitialSlots={Boolean(
               !isDemoShowcaseAccount && !preEquippedGarment && !initialWeatherResolved
@@ -2877,6 +2953,12 @@ export default function OutfitStudioView({
               isGoldTitleWriting,
               goldTitleAnimNonce,
             }}
+          />
+
+          <div
+            data-look-album-offer-slot="true"
+            aria-live="polite"
+            className="look-album-offer-slot"
           />
 
           {/* Non-intrusive UV Smart Accessory 1-Tap Suggestion Card */}

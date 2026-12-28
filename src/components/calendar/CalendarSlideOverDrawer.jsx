@@ -26,6 +26,13 @@ import {
   tx,
 } from '../../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic } from '../../utils/nativeBridge.ts';
+import {
+  formatLookDateWithWeekday,
+  formatLookPhotoAlt,
+  formatLookWeatherLabel,
+  getLookAlbumCopy,
+} from '../../services/lookAlbum/lookAlbumView.ts';
+import { useLookObjectUrl } from '../lookAlbum/useLookObjectUrl.ts';
 import GarmentObject25D from '../GarmentObject25D.jsx';
 import { StackedGarmentPreview } from './CalendarLookbookGrid.jsx';
 import {
@@ -101,6 +108,36 @@ function buildInitialDrawerState({
   });
 }
 
+function DrawerKeptLookThumb({ entry, lang, onOpenAlbumAt }) {
+  const url = useLookObjectUrl(entry?.picture);
+  const copy = getLookAlbumCopy(lang);
+  if (!entry || !url) return null;
+  const dateLabel = formatLookDateWithWeekday(entry.dayKey, lang);
+  const weatherLabel = formatLookWeatherLabel(entry.weather, lang);
+  return (
+    <button
+      type="button"
+      className="cal-ed-drawer-look-card"
+      onClick={() => {
+        triggerHaptic('selection');
+        onOpenAlbumAt?.(entry.key);
+      }}
+      aria-label={`${copy.dayPictureLabel}, ${dateLabel}`}
+    >
+      <span className="cal-ed-drawer-look-thumb">
+        <img src={url} alt={formatLookPhotoAlt(entry.dayKey, lang)} />
+      </span>
+      <span className="cal-ed-drawer-look-meta">
+        <span className="cal-ed-drawer-look-title">{copy.dayPictureLabel}</span>
+        <span className="cal-ed-drawer-look-sub">
+          {[dateLabel, weatherLabel].filter(Boolean).join(' · ')}
+        </span>
+      </span>
+      <ChevronRight size={16} aria-hidden="true" />
+    </button>
+  );
+}
+
 function SlideOverDrawerSession({
   headingId,
   onClose,
@@ -115,6 +152,8 @@ function SlideOverDrawerSession({
   garmentMap,
   liveWeather,
   preferredLookItemIds = null,
+  dayLookEntry = null,
+  onOpenLookAlbumAt = null,
   lang,
   saving,
   onSaveEntry,
@@ -393,6 +432,11 @@ function SlideOverDrawerSession({
     });
   };
 
+  const lineupPieceCount =
+    curatedGarments.length +
+    hiddenItemCount +
+    (keepUnreadableItems ? unreadableItemIds.length : 0);
+
   return (
     <aside
       role="dialog"
@@ -450,6 +494,14 @@ function SlideOverDrawerSession({
       </header>
 
       <form id="calendar-drawer-form" onSubmit={handleSubmit} className="cal-ed-drawer-body">
+        {dayLookEntry && dayLookEntry.dayKey === draftDate && (
+          <DrawerKeptLookThumb
+            entry={dayLookEntry}
+            lang={lang}
+            onOpenAlbumAt={onOpenLookAlbumAt}
+          />
+        )}
+
         {dateEntries.length > 0 && (
           <div className="cal-ed-entry-tabs">
             {dateEntries.map((entry, idx) => {
@@ -485,8 +537,8 @@ function SlideOverDrawerSession({
             <span className="cal-ed-eyebrow tabular-nums">
               {tx(
                 lang,
-                `${curatedGarments.length + hiddenItemCount + (keepUnreadableItems ? unreadableItemIds.length : 0)}개 아이템`,
-                `${curatedGarments.length + hiddenItemCount + (keepUnreadableItems ? unreadableItemIds.length : 0)} PIECES`
+                `${lineupPieceCount}개 아이템`,
+                `${lineupPieceCount} ${lineupPieceCount === 1 ? 'PIECE' : 'PIECES'}`
               )}
             </span>
           </div>
@@ -564,7 +616,7 @@ function SlideOverDrawerSession({
                 ? tx(
                     lang,
                     `위시리스트 옷 ${selectedOutfitSplitInfo.wishlistCount}벌은 캘린더 기록에서 제외했어요.`,
-                    `Excluded ${selectedOutfitSplitInfo.wishlistCount} wishlist item(s) from the calendar entry.`
+                    `Excluded ${selectedOutfitSplitInfo.wishlistCount} wishlist ${selectedOutfitSplitInfo.wishlistCount === 1 ? 'item' : 'items'} from the calendar entry.`
                   )
                 : tx(
                     lang,
@@ -832,7 +884,7 @@ function SlideOverDrawerSession({
                           {tx(
                             lang,
                             `${outfitItems.length}개 아이템 구성`,
-                            `${outfitItems.length} pieces`
+                            `${outfitItems.length} ${outfitItems.length === 1 ? 'piece' : 'pieces'}`
                           )}
                         </span>
                       </div>
@@ -948,6 +1000,8 @@ export default function CalendarSlideOverDrawer({
   garmentMap,
   liveWeather = null,
   preferredLookItemIds = null,
+  dayLookEntry = null,
+  onOpenLookAlbumAt = null,
   lang = 'ko',
   saving = false,
   onSaveEntry,
@@ -1083,6 +1137,8 @@ export default function CalendarSlideOverDrawer({
         garmentMap={garmentMap}
         liveWeather={liveWeather}
         preferredLookItemIds={preferredLookItemIds}
+        dayLookEntry={dayLookEntry}
+        onOpenLookAlbumAt={onOpenLookAlbumAt}
         lang={lang}
         saving={saving}
         onSaveEntry={onSaveEntry}

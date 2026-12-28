@@ -140,6 +140,29 @@ const OTHER_SCREEN_OBSTACLE_SELECTOR = [
   '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) p',
 ].join(',');
 
+// Extra non-interactive calendar regions kept clear only when picking the initial spot.
+const CALENDAR_START_OBSTACLE_SELECTOR = [
+  '.hig-screen-container .cal-ed-dow-grid',
+  '.hig-screen-container .cal-ed-day-cell.has-entry',
+  '.hig-screen-container [role="tab"]',
+  '.hig-screen-container .cal-ed-seg-track',
+  '.hig-screen-container .cal-ed-period-meta',
+  '.hig-screen-container .cal-ed-kpi-cluster',
+  '.hig-screen-container .cal-ed-attendance-info',
+  '.hig-screen-container .cal-ed-gcal-details-toggle',
+].join(',');
+
+function isCalendarScreenActive(activeTab?: string): boolean {
+  if (activeTab === 'calendar') return true;
+  if (activeTab !== undefined) return false;
+  if (typeof document === 'undefined') return false;
+  return Boolean(
+    document.querySelector(
+      '.hig-screen-container .cal-ed-root, .hig-screen-container .cal-ed-dow-grid'
+    )
+  );
+}
+
 function readPersistedRatioState(): { ratio: CloudPositionRatio; userChosen: boolean } {
   if (typeof localStorage === 'undefined') {
     return { ratio: { ...DEFAULT_CLOUD_POS_RATIO }, userChosen: false };
@@ -171,7 +194,10 @@ function readPersistedRatioState(): { ratio: CloudPositionRatio; userChosen: boo
   return { ratio: { ...DEFAULT_CLOUD_POS_RATIO }, userChosen: false };
 }
 
-function collectVisibleCloudObstacles(viewportHeight: number): ObstacleRect[] {
+function collectVisibleCloudObstacles(
+  viewportHeight: number,
+  includeCalendarStart = false
+): ObstacleRect[] {
   if (typeof document === 'undefined' || typeof window === 'undefined') return [];
   const results: ObstacleRect[] = [];
   const pushIfVisible = (el: Element, pad: number, keepClear = el.matches(KEEP_CLEAR_SELECTOR)) => {
@@ -190,6 +216,9 @@ function collectVisibleCloudObstacles(viewportHeight: number): ObstacleRect[] {
   document.querySelectorAll(STAGE_CONTROL_OBSTACLE_SELECTOR).forEach((el) => pushIfVisible(el, 4));
   document.querySelectorAll(CLOSET_OBSTACLE_SELECTOR).forEach((el) => pushIfVisible(el, 4));
   document.querySelectorAll(OTHER_SCREEN_OBSTACLE_SELECTOR).forEach((el) => pushIfVisible(el, 4));
+  if (includeCalendarStart) {
+    document.querySelectorAll(CALENDAR_START_OBSTACLE_SELECTOR).forEach((el) => pushIfVisible(el, 4));
+  }
   // The guide card has a sentence to read, so the button keeps off it wherever the card stands.
   document.querySelectorAll(GUIDE_CARD_SELECTOR).forEach((el) => pushIfVisible(el, 8));
   return results;
@@ -261,11 +290,13 @@ function findSpotBesideEdgeControls(
   maxY: number,
   bounds: ClampCloudBounds,
   obstacles: readonly ObstacleRect[],
-  maxStepAside: number
+  maxStepAside: number,
+  preferRight = false
 ): CloudPosition | null {
   const maxInset = Math.min(maxStepAside, (maxX - minX) / 2);
   for (let inset = 0; inset <= maxInset; inset += 8) {
-    for (const x of [minX + inset, maxX - inset]) {
+    const edgeXs = preferRight ? [maxX - inset, minX + inset] : [minX + inset, maxX - inset];
+    for (const x of edgeXs) {
       const y = findLowestFreeYOnEdge(x, maxY, bounds, obstacles);
       if (y !== null) return { x: Math.round(x), y };
     }
@@ -282,7 +313,8 @@ function findCrowdedStagePosition(
   maxX: number,
   maxY: number,
   bounds: ClampCloudBounds,
-  obstacles: readonly ObstacleRect[]
+  obstacles: readonly ObstacleRect[],
+  preferRight = false
 ): CloudPosition | null {
   const wholeScreen: ClampCloudBounds = {
     ...bounds,
@@ -291,21 +323,28 @@ function findCrowdedStagePosition(
   };
   const lowestY = bounds.viewportHeight - DEFAULT_CLOUD_MARGINS.bottom - bounds.buttonHeight;
   return (
-    findSpotBesideEdgeControls(minX, maxX, maxY, bounds, obstacles, MAX_EDGE_STEP_ASIDE_PX) ??
-    findSpotBesideEdgeControls(minX, maxX, maxY, bounds, obstacles, bounds.viewportWidth) ??
-    findSpotBesideEdgeControls(minX, maxX, lowestY, wholeScreen, obstacles.filter((o) => o.keepClear), bounds.viewportWidth)
+    findSpotBesideEdgeControls(minX, maxX, maxY, bounds, obstacles, MAX_EDGE_STEP_ASIDE_PX, preferRight) ??
+    findSpotBesideEdgeControls(minX, maxX, maxY, bounds, obstacles, bounds.viewportWidth, preferRight) ??
+    findSpotBesideEdgeControls(
+      minX,
+      maxX,
+      lowestY,
+      wholeScreen,
+      obstacles.filter((o) => o.keepClear),
+      bounds.viewportWidth,
+      preferRight
+    )
   );
 }
 
 function resolveObstacleSafeCloudPosition(
   ratio: CloudPositionRatio,
   userChosen: boolean,
-  bounds: ClampCloudBounds
+  bounds: ClampCloudBounds,
+  activeTab?: string
 ): CloudPosition {
+  const isCalendarStart = !userChosen && isCalendarScreenActive(activeTab);
   const desired = resolveCloudPositionFromRatio(ratio, bounds);
-  const obstacles = collectVisibleCloudObstacles(bounds.viewportHeight);
-  if (obstacles.length === 0) return desired;
-
   const minX = bounds.marginLeft ?? DEFAULT_CLOUD_MARGINS.left;
   const maxX = Math.max(
     minX,
@@ -316,6 +355,10 @@ function resolveObstacleSafeCloudPosition(
     minY,
     bounds.viewportHeight - (bounds.marginBottom ?? DEFAULT_CLOUD_MARGINS.bottom) - bounds.buttonHeight
   );
+  const fallback = isCalendarStart ? { x: Math.round(maxX), y: Math.round(maxY) } : desired;
+
+  const obstacles = collectVisibleCloudObstacles(bounds.viewportHeight, isCalendarStart);
+  if (obstacles.length === 0) return fallback;
 
   if (userChosen) {
     if (!overlapsCloudObstacle(desired.x, desired.y, bounds, obstacles)) {
@@ -333,13 +376,14 @@ function resolveObstacleSafeCloudPosition(
   const leftY = findLowestFreeYOnEdge(minX, maxY, bounds, obstacles);
   const rightY = findLowestFreeYOnEdge(maxX, maxY, bounds, obstacles);
   if (leftY !== null && rightY !== null) {
-    return rightY > leftY
+    const pickRight = isCalendarStart ? rightY >= leftY : rightY > leftY;
+    return pickRight
       ? { x: Math.round(maxX), y: rightY }
       : { x: Math.round(minX), y: leftY };
   }
   if (leftY !== null) return { x: Math.round(minX), y: leftY };
   if (rightY !== null) return { x: Math.round(maxX), y: rightY };
-  return findCrowdedStagePosition(minX, maxX, maxY, bounds, obstacles) ?? desired;
+  return findCrowdedStagePosition(minX, maxX, maxY, bounds, obstacles, isCalendarStart) ?? fallback;
 }
 const SIGNED_OUT_ACCOUNT_KEY = 'signed-out';
 
@@ -589,7 +633,8 @@ export default function CbtFloatingCloudWidget({
     resolveObstacleSafeCloudPosition(
       initialPersistedRef.current!.ratio,
       initialPersistedRef.current!.userChosen,
-      getViewportBounds(null, marginTop)
+      getViewportBounds(null, marginTop),
+      activeTab
     )
   );
   const [isDragging, setIsDragging] = useState(false);
@@ -728,7 +773,8 @@ export default function CbtFloatingCloudWidget({
       const next = resolveObstacleSafeCloudPosition(
         ratioRef.current,
         userChosenRef.current,
-        getViewportBounds(fabRef.current, marginTop)
+        getViewportBounds(fabRef.current, marginTop),
+        activeTab
       );
       if (
         Math.abs(next.x - posRef.current.x) >= 1 ||

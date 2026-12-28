@@ -6,6 +6,7 @@ import {
   DEVICE_OWNER_STORAGE_KEY,
   GUEST_DEVICE_OWNER_ID,
   getCurrentDeviceMemberId,
+  matchesExpectedDeviceOwner,
   normalizeDeviceMemberId,
   setAdoptedLegacyDeviceOwnerId,
   setCurrentDeviceMemberId,
@@ -16,6 +17,16 @@ import {
 } from './faceMemoryStore.ts';
 import { clearAllFirstGuideStates } from './firstGuide.ts';
 import { clearAllGarmentDrafts } from './garmentDraftStore.ts';
+import {
+  type DeleteLooksResult,
+  type ManualSignOutLookAction,
+  clearLookAlbumSettings,
+  closeLookAlbumOwner,
+  countAndBytes,
+  deleteAllLooks,
+  readLookAlbumSettings,
+  resolveManualSignOutAction,
+} from './lookAlbum/lookAlbumStore.ts';
 import { clearCharacterIdentityAnchors } from './vton2d/characterAnchor.ts';
 import { clearAllCachedAiVtonSlices } from './vton2d/sliceCache.ts';
 
@@ -105,12 +116,108 @@ export async function purgeDeviceMemberMedia(): Promise<void> {
   clearStoredAvatarFacePhoto();
   clearActiveFittingJobKey();
   clearAllFirstGuideStates();
+  // 피팅 사진첩은 자동 세션 만료·계정 전환 시 지우지 않고 소유자별로 격리 유지한다.
   await Promise.allSettled([
     clearMemorizedFaceIdentity(),
     clearAllGarmentDrafts(),
     clearAllCachedAiVtonSlices(),
     clearCharacterIdentityAnchors(),
   ]);
+}
+
+export interface ManualSignOutDecision {
+  action: ManualSignOutLookAction;
+  count: number;
+  keepAfterSignOut: boolean;
+}
+
+/**
+ * Checks whether a manual sign-out should ask before deleting kept fitting photos.
+ */
+export async function resolveManualSignOutDecision(
+  ownerId: string | number | null | undefined
+): Promise<ManualSignOutDecision> {
+  const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
+  if (!normalizedOwnerId || normalizedOwnerId === GUEST_DEVICE_OWNER_ID) {
+    return { action: 'proceed_keep', count: 0, keepAfterSignOut: false };
+  }
+  if (!matchesExpectedDeviceOwner(normalizedOwnerId)) {
+    return { action: 'unconfirmed', count: 0, keepAfterSignOut: false };
+  }
+  const settings = readLookAlbumSettings(normalizedOwnerId);
+  const summary = await countAndBytes(normalizedOwnerId);
+  return {
+    action: resolveManualSignOutAction(summary.count, settings.keepAfterSignOut),
+    count: summary.count,
+    keepAfterSignOut: settings.keepAfterSignOut,
+  };
+}
+
+export type ManualSignOutLooksStatus = 'deleted' | 'kept' | 'failed' | 'not_done';
+
+export interface ManualSignOutLooksResult {
+  status: ManualSignOutLooksStatus;
+  ok: boolean;
+  deleted: number;
+  kept: boolean;
+  closed: boolean;
+}
+
+/**
+ * Deletes kept fitting photos on manual sign-out unless the member chose to keep them.
+ * Always closes the owner's look album in the meta store so other tabs stop showing or saving.
+ */
+export async function finishManualSignOutLooks(
+  ownerId: string | number | null | undefined,
+  options?: { keepLookAlbum?: boolean; closedRef?: string | null }
+): Promise<ManualSignOutLooksResult> {
+  const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
+  if (!normalizedOwnerId || normalizedOwnerId === GUEST_DEVICE_OWNER_ID) {
+    return { status: 'not_done', ok: false, deleted: 0, kept: false, closed: false };
+  }
+  const hasExplicitChoice = typeof options?.keepLookAlbum === 'boolean';
+  if (!hasExplicitChoice && !matchesExpectedDeviceOwner(normalizedOwnerId)) {
+    return { status: 'not_done', ok: false, deleted: 0, kept: false, closed: false };
+  }
+  const shouldKeep = hasExplicitChoice
+    ? Boolean(options?.keepLookAlbum)
+    : readLookAlbumSettings(normalizedOwnerId).keepAfterSignOut;
+  if (shouldKeep) {
+    const closed = await closeLookAlbumOwner(normalizedOwnerId, {
+      closedRef: options?.closedRef ?? null,
+    });
+    return { status: 'kept', ok: closed, deleted: 0, kept: true, closed };
+  }
+  // Delete by the owner id captured at sign-out so a concurrent member switch cannot skip it.
+  const res = await deleteAllLooks(normalizedOwnerId, {
+    ignoreActiveOwnerCheck: true,
+    closeOwner: true,
+    closedRef: options?.closedRef ?? null,
+  });
+  if (!res.ok) {
+    return { status: 'failed', ok: false, deleted: 0, kept: false, closed: false };
+  }
+  return { status: 'deleted', ok: true, deleted: res.deleted, kept: false, closed: true };
+}
+
+/**
+ * Deletes only the deleted member's fitting photos and settings on this device.
+ */
+export async function clearMemberLooksOnAccountDeletion(
+  ownerId: string | number | null | undefined,
+  options?: { closedRef?: string | null }
+): Promise<DeleteLooksResult> {
+  const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
+  if (!normalizedOwnerId || normalizedOwnerId === GUEST_DEVICE_OWNER_ID) {
+    return { ok: false, deleted: 0 };
+  }
+  // 계정은 이미 삭제된 뒤라 현재 탭 회원이 바뀌어도 눌렀을 때의 소유자 ID로 정리하고 다른 탭에도 알린다.
+  clearLookAlbumSettings(normalizedOwnerId, { ignoreActiveOwnerCheck: true });
+  return deleteAllLooks(normalizedOwnerId, {
+    ignoreActiveOwnerCheck: true,
+    closeOwner: true,
+    closedRef: options?.closedRef ?? null,
+  });
 }
 
 /**
