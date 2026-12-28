@@ -43,7 +43,7 @@
 ### PIPA & App Store 5.1.1(v) Immediate Data Portability & Erasure
 - **Instant Portable Backup**: `Account Settings → Wardrobe Care & Backup → Data Backup` calls `GET /api/account/export` (JSON) and generates local UTF-8 CSV / Seasonal Lookbook PNG backups with zero credential fields.
 - **Instant Permanent Account Deletion**: `Account Settings → 계정 영구 삭제 (Delete Account)` calls `DELETE /api/auth/account` with `confirmPermanentDelete: true`, atomically wiping database rows, uploaded garment photos, VTON scratch caches, and local IndexedDB data.
-- **Web deletion (Google Play)**: `https://ainvtry.com/account-deletion/` explains the steps; `https://ainvtry.com/app/account/delete` signs the user in and opens the deletion card.
+- The [web deletion guide](https://ainvtry.com/account-deletion/) links to [account deletion](https://ainvtry.com/account/delete). Sign in there to open the deletion card in the browser.
 - Full store checklist with draft answers: [STORE_SUBMISSION_CHECKLIST.md](STORE_SUBMISSION_CHECKLIST.md).
 
 ---

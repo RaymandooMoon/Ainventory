@@ -34,13 +34,15 @@ export function makeImageDataUrl(
   mimeOverride?: string
 ): string {
   const buf = Buffer.alloc(byteLength, fillByte);
-  MAGIC_BYTES[format].copy(buf, 0);
+  const png = Buffer.from(TINY_PNG_DATA_URL.split(',')[1], 'base64');
+  const payload = format === 'png' && byteLength >= png.length ? png : MAGIC_BYTES[format];
+  payload.copy(buf, 0);
   const mime = mimeOverride ?? MIME_BY_FORMAT[format];
   return `data:${mime};base64,${buf.toString('base64')}`;
 }
 
-export const LIVE_FRAME_A = makeImageDataUrl('jpeg', 256, 0x41);
-export const LIVE_FRAME_B = makeImageDataUrl('jpeg', 256, 0x62);
+export const LIVE_FRAME_A = makeImageDataUrl('png', 256, 0x41);
+export const LIVE_FRAME_B = makeImageDataUrl('png', 256, 0x62);
 
 export function baseGarment(
   closetOwner: string,

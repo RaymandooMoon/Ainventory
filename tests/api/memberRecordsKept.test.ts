@@ -204,7 +204,7 @@ describe('Shared closets, savings and receipts keep what each member did', () =>
     await invite(host, guest, dedicatedKey);
     assert.equal((await closetRow(host.defaultCloset)).closet_type, 'shared');
 
-    const deleted = await api('DELETE', '/auth/account', guest.token, { confirmPermanentDelete: true });
+    const deleted = await api('DELETE', '/auth/account', guest.token, { confirmPermanentDelete: true, expectedMemberId: guest.id });
     assert.equal(deleted.status, 200);
     assert.equal((await closetRow(host.defaultCloset)).closet_type, 'personal');
     assert.equal((await closetRow(dedicatedKey)).closet_type, 'shared');
@@ -216,7 +216,7 @@ describe('Shared closets, savings and receipts keep what each member did', () =>
     const goes = await addMember('Trio Goes');
     await invite(host, stays, host.defaultCloset);
     await invite(host, goes, host.defaultCloset);
-    const deleted = await api('DELETE', '/auth/account', goes.token, { confirmPermanentDelete: true });
+    const deleted = await api('DELETE', '/auth/account', goes.token, { confirmPermanentDelete: true, expectedMemberId: goes.id });
     assert.equal(deleted.status, 200);
     assert.equal((await closetRow(host.defaultCloset)).closet_type, 'shared');
   });

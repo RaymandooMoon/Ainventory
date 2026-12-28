@@ -54,6 +54,7 @@ export interface ResaleListingKitModalProps {
   closetGarments?: GarmentRecord[];
   outfitTitle?: string;
   weatherLabel?: string;
+  /** Generated fitting snapshot only. Supply original photos via outfitGarments. */
   snapshotUrl?: string;
   lang?: 'ko' | 'en' | string;
   showToast?: (message: string) => void;

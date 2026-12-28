@@ -28,7 +28,10 @@ export interface MooncrewOfficeApproval {
   readonly id: string;
   readonly agentId: string;
   readonly title: string;
+  /** What the AI wrote about the request; empty when it wrote only a title. */
+  readonly detail?: string;
   readonly status: string;
+  readonly createdAt?: string;
 }
 
 export interface MooncrewOfficeSnapshot {
@@ -291,6 +294,21 @@ export function mooncrewHeadlineKo(snapshot: MooncrewOfficeSnapshot, now: Date):
 const REFRESH_EVENT_TYPES = new Set(['agent.created', 'agent.status', 'approval.created', 'approval.decided', 'appearance.accepted']);
 
 export const MOONCREW_PANEL_APPROVAL_LIMIT = 5;
+
+const LONG_DETAIL_CHARS = 160;
+const LONG_DETAIL_LINES = 4;
+
+/** A detail this long starts folded, and can be approved only once it has been opened. */
+export function isLongApprovalDetail(detail: string): boolean {
+  return Array.from(detail).length > LONG_DETAIL_CHARS || detail.split('\n').length > LONG_DETAIL_LINES;
+}
+
+/** "12월 28일 16:02" in the reader's own time zone; empty when the time is missing or unreadable. */
+export function approvalTimeKo(createdAt: string | undefined, timeZone?: string): string {
+  const at = new Date(createdAt ?? '');
+  if (Number.isNaN(at.getTime())) return '';
+  return new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(at);
+}
 
 export function mooncrewHiddenApprovalsCount(totalApprovals: number): number {
   return Math.max(0, totalApprovals - MOONCREW_PANEL_APPROVAL_LIMIT);

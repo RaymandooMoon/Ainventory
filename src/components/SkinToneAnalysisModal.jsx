@@ -1,3 +1,4 @@
+import { ACCOUNT_CHANGED } from '../shared/memberConfirmation.js';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
@@ -1243,6 +1244,14 @@ function ProfileModalContent({
       bodySpec?.hipScale !== legacyBody.hipScale;
 
     const expectedOwnerId = getCurrentDeviceMemberId();
+    if (isSignedAccount && !isSiteDemo && String(user.id) !== expectedOwnerId) {
+      setProfileErrorModal({
+        title: tx(lang, '프로필 설정 저장 실패', 'Failed to Save Profile Settings'),
+        message: localizeApiMessage(ACCOUNT_CHANGED.error, lang),
+        code: 'save_error',
+      });
+      return;
+    }
     const saveId = ++nextProfileSaveId;
     activeSaveIdRef.current = saveId;
     const capturedSession = sheetSessionRef.current;
