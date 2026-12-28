@@ -210,6 +210,11 @@ export default function LoginView({
   );
   const appleClientIdAvailable = hasAppleClientId || Boolean(serverAuthConfig?.appleClientId);
   const browserDeletion = typeof window !== 'undefined' && isWebDeletionPath(window.location.pathname);
+  const deletionLine = browserDeletion ? (
+    <p className="atelier-web-deletion-line">
+      {isEn ? 'Sign in to open account deletion.' : '로그인하면 계정 삭제 화면이 열립니다.'}
+    </p>
+  ) : null;
   const [inAppBrowser] = useState(() => detectInAppBrowser());
   const [copiedInAppUrl, setCopiedInAppUrl] = useState(false);
   const copyResetTimerRef = useRef(null);
@@ -1560,6 +1565,7 @@ export default function LoginView({
             )}
 
             {/* Top Priority: Google Sign-in and Apple Sign-in Stack */}
+            {deletionLine}
             <div className="atelier-social-stack">
               <GoogleSignInButton
                 id={GOOGLE_SIGN_IN_BTN_ID}
@@ -2343,6 +2349,7 @@ export default function LoginView({
         aria-hidden={!isIntro}
         inert={!isIntro}
       >
+        {deletionLine}
         <button
           id={CARBON_DOM_CONTRACT.introGetStartedBtnId}
           type="button"
