@@ -641,8 +641,8 @@ describe('lookAlbumView UI contract checks', () => {
     assert.match(studioSrc, /closedAlbumOwnerId !== currentAlbumOwnerId/);
 
     assert.match(appSrc, /const authMeAskedAt = Date\.now\(\);/);
-    assert.match(appSrc, /reopenLookAlbumOwner\(memberId, \{ askedAt: authMeAskedAt \}\)/);
-    assert.match(appSrc, /reopenLookAlbumOwner\(\s*loggedInUser\.id,\s*signInAskedAt !== undefined \? \{ askedAt: signInAskedAt \} : undefined\s*\)/);
+    assert.match(appSrc, /reopenLookAlbumOwner\(memberId, \{\s*askedAt: authMeAskedAt,\s*sessionRef: bootSessionRef,\s*kind: bootReopenKind,\s*\}\)/);
+    assert.match(appSrc, /reopenLookAlbumOwner\(loggedInUser\.id, \{\s*\.\.\.\(signInAskedAt !== undefined \? \{ askedAt: signInAskedAt \} : \{\}\),\s*sessionRef: signInSessionRef,\s*kind: 'signin',\s*\}\)/);
     assert.match(appSrc, /lookRes\?\.status === 'kept' && lookRes\.closed === false/);
     assert.match(
       appSrc,

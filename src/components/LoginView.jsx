@@ -517,7 +517,10 @@ export default function LoginView({
       setStoredToken(data.token);
       triggerHaptic('light');
       capturePendingLogoFlight(brandLogoRef.current);
-      onLoginSuccess(data.user, null, { askedAt });
+      onLoginSuccess(data.user, null, {
+        askedAt,
+        sessionRef: typeof data?.sessionRef === 'string' ? data.sessionRef : null,
+      });
     } catch (err) {
       const msg = localizeApiMessage(err.message, lang);
       const errCode = String(err?.data?.code || err?.code || '');
@@ -667,7 +670,10 @@ export default function LoginView({
       if (!data?.token || !data?.user) throw new Error('missing onboarding demo session');
       setStoredToken(String(data.token));
       capturePendingLogoFlight(brandLogoRef.current);
-      onLoginSuccess(data.user, null, { askedAt });
+      onLoginSuccess(data.user, null, {
+        askedAt,
+        sessionRef: typeof data?.sessionRef === 'string' ? data.sessionRef : null,
+      });
     } catch {
       setError(
         isEn
@@ -740,7 +746,10 @@ export default function LoginView({
       setStoredToken(data.token);
       triggerHaptic('light');
       capturePendingLogoFlight(brandLogoRef.current);
-      onLoginSuccess(data.user, null, { askedAt });
+      onLoginSuccess(data.user, null, {
+        askedAt,
+        sessionRef: typeof data?.sessionRef === 'string' ? data.sessionRef : null,
+      });
     } catch (err) {
       const errCode = String(err?.data?.code || err?.code || '').toUpperCase();
       if (err?.reason === 'not_configured') {
@@ -901,7 +910,10 @@ export default function LoginView({
       setStoredToken(data.token);
       triggerHaptic('light');
       capturePendingLogoFlight(brandLogoRef.current);
-      onLoginSuccess(data.user, null, { askedAt });
+      onLoginSuccess(data.user, null, {
+        askedAt,
+        sessionRef: typeof data?.sessionRef === 'string' ? data.sessionRef : null,
+      });
     } catch (err) {
       if (err?.error === 'popup_closed_by_user' || err?.error === 'user_cancelled_authorize') {
         return;
@@ -1210,7 +1222,10 @@ export default function LoginView({
       setStoredToken(data.token);
       triggerHaptic('medium');
       capturePendingLogoFlight(brandLogoRef.current);
-      onLoginSuccess(data.user, null, { askedAt });
+      onLoginSuccess(data.user, null, {
+        askedAt,
+        sessionRef: typeof data?.sessionRef === 'string' ? data.sessionRef : null,
+      });
     } catch (err) {
       const msg = localizeApiMessage(err.message, lang);
       const errCode = String(err?.data?.code || err?.code || '');

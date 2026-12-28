@@ -961,7 +961,7 @@ describe('lookAlbumKeep decision logic and copy', () => {
       assert.equal(await getLook('101', buildLookAlbumKey('101', '2026-12-28', 'closed_sync')), null);
 
       assert.equal(await reopenLookAlbumOwner('101'), false);
-      assert.equal(await reopenLookAlbumOwner('101', { askedAt: Date.now() + 1 }), true);
+      assert.equal(await reopenLookAlbumOwner('101', { askedAt: Date.now() + 1, kind: 'signin' }), true);
       assert.equal(
         (
           await syncLookAlbumOnCalendarSave({

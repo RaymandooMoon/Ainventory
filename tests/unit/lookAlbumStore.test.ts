@@ -9,6 +9,7 @@ import {
 import {
   clearMemberLooksOnAccountDeletion,
   finishManualSignOutLooks,
+  resolveManualSignOutDecision,
 } from '../../src/services/deviceMemberData.ts';
 import {
   LOOK_ALBUM_CHANNEL_NAME,
@@ -1666,7 +1667,11 @@ describe('lookAlbumStore IndexedDB operations', () => {
 
         // Real sign-in reopens member 101 only with askedAt newer than closedAt, keeping its generation counter.
         assert.equal(await reopenLookAlbumOwner('101'), false);
-        assert.equal(await reopenLookAlbumOwner('101', { askedAt: Date.now() + 1 }), true);
+        assert.equal(await reopenLookAlbumOwner('101', { kind: 'signin' }), false);
+        assert.equal(
+          await reopenLookAlbumOwner('101', { askedAt: Date.now() + 1, kind: 'signin' }),
+          true
+        );
         assert.deepEqual(await readLookAlbumOwnerState('101'), {
           owner: 1,
           global: 0,
@@ -1747,8 +1752,16 @@ describe('lookAlbumStore IndexedDB operations', () => {
 
       // Without askedAt, or with askedAt <= closedAt, reopen changes nothing and returns false.
       assert.equal(await reopenLookAlbumOwner('101'), false);
-      assert.equal(await reopenLookAlbumOwner('101', { askedAt: closedAt - 1 }), false);
-      assert.equal(await reopenLookAlbumOwner('101', { askedAt: closedAt }), false);
+      assert.equal(await reopenLookAlbumOwner('101', { kind: 'signin' }), false);
+      assert.equal(await reopenLookAlbumOwner('101', { askedAt: closedAt + 1 }), false);
+      assert.equal(
+        await reopenLookAlbumOwner('101', { askedAt: closedAt - 1, kind: 'signin' }),
+        false
+      );
+      assert.equal(
+        await reopenLookAlbumOwner('101', { askedAt: closedAt, kind: 'signin' }),
+        false
+      );
       const stillClosedRow = fakeIdb
         .getAllRawRows(LOOK_ALBUM_DB_NAME, LOOK_ALBUM_META_STORE)
         .find((row) => row.ownerId === '101');
@@ -1756,7 +1769,10 @@ describe('lookAlbumStore IndexedDB operations', () => {
       assert.equal(stillClosedRow?.closedAt, closedAt);
 
       // askedAt strictly newer than closedAt reopens while keeping generation.
-      assert.equal(await reopenLookAlbumOwner('101', { askedAt: closedAt + 1 }), true);
+      assert.equal(
+        await reopenLookAlbumOwner('101', { askedAt: closedAt + 1, kind: 'signin' }),
+        true
+      );
       assert.deepEqual(await readLookAlbumOwnerState('101'), {
         owner: 1,
         global: 0,
@@ -1783,9 +1799,9 @@ describe('lookAlbumStore IndexedDB operations', () => {
         closed: true,
       });
       setCurrentDeviceMemberId('303');
-      assert.equal(await reopenLookAlbumOwner('303'), false);
-      assert.equal(await reopenLookAlbumOwner('303', { askedAt: 0 }), false);
-      assert.equal(await reopenLookAlbumOwner('303', { askedAt: 1 }), true);
+      assert.equal(await reopenLookAlbumOwner('303', { kind: 'signin' }), false);
+      assert.equal(await reopenLookAlbumOwner('303', { askedAt: 0, kind: 'signin' }), false);
+      assert.equal(await reopenLookAlbumOwner('303', { askedAt: 1, kind: 'signin' }), true);
       assert.deepEqual(await readLookAlbumOwnerState('303'), {
         owner: 2,
         global: 0,
@@ -1882,7 +1898,10 @@ describe('lookAlbumStore IndexedDB operations', () => {
         assert.equal(readLookAlbumSettings('101').keepAfterSignOut, false);
 
         // After reopen, writing keepAfterSignOut works again.
-        assert.equal(await reopenLookAlbumOwner('101', { askedAt: Date.now() + 1 }), true);
+        assert.equal(
+          await reopenLookAlbumOwner('101', { askedAt: Date.now() + 1, kind: 'signin' }),
+          true
+        );
         assert.equal(writeLookAlbumSettings('101', { keepAfterSignOut: true }), true);
         assert.equal(readLookAlbumSettings('101').keepAfterSignOut, true);
 
@@ -1898,6 +1917,241 @@ describe('lookAlbumStore IndexedDB operations', () => {
         if (prevBc) Object.defineProperty(globalThis, 'BroadcastChannel', prevBc);
         else delete (globalThis as Record<string, unknown>).BroadcastChannel;
       }
+    })
+  );
+
+  it(
+    'binds closing to closedRefs (last 8) and enforces sessionRef rules on session vs signin reopen',
+    withBrowserGlobals(async ({ fakeIdb }) => {
+      const readMetaRow = (ownerId: string) =>
+        fakeIdb
+          .getAllRawRows(LOOK_ALBUM_DB_NAME, LOOK_ALBUM_META_STORE)
+          .find((row) => row.ownerId === ownerId);
+
+      // Exact sequence: close with ref A; /auth/me with ref A stays closed;
+      // /auth/me with ref B opens; close again with ref A; no ref stays closed;
+      // sign-in with ref B opens; late answer with ref A makes no change.
+      setCurrentDeviceMemberId('101');
+      assert.equal(await closeLookAlbumOwner('101', { closedRef: 'ref-a' }), true);
+      const closed1 = readMetaRow('101');
+      assert.equal(closed1?.closed, true);
+      assert.deepEqual(closed1?.closedRefs, ['ref-a']);
+      const closedAt1 = closed1?.closedAt as number;
+
+      // /auth/me asked after closing answers with ref A -> stays closed.
+      assert.equal(
+        await reopenLookAlbumOwner('101', {
+          askedAt: closedAt1 + 10,
+          sessionRef: 'ref-a',
+          kind: 'session',
+        }),
+        false
+      );
+      assert.deepEqual(readMetaRow('101'), closed1);
+
+      // /auth/me asked after closing answers with ref B -> opens, keeping closedRefs.
+      assert.equal(
+        await reopenLookAlbumOwner('101', {
+          askedAt: closedAt1 + 10,
+          sessionRef: 'ref-b',
+          kind: 'session',
+        }),
+        true
+      );
+      assert.deepEqual(readMetaRow('101'), {
+        ownerId: '101',
+        generation: 1,
+        closed: false,
+        closedRefs: ['ref-a'],
+      });
+
+      // Re-close with ref A: no ref stays closed, sign-in with ref A stays closed, sign-in with ref B opens.
+      assert.equal(await closeLookAlbumOwner('101', { closedRef: 'ref-a' }), true);
+      const closed2 = readMetaRow('101');
+      assert.deepEqual(closed2?.closedRefs, ['ref-a']);
+      const closedAt2 = closed2?.closedAt as number;
+
+      assert.equal(
+        await reopenLookAlbumOwner('101', {
+          askedAt: closedAt2 + 10,
+          sessionRef: null,
+          kind: 'session',
+        }),
+        false
+      );
+      assert.equal(
+        await reopenLookAlbumOwner('101', {
+          askedAt: closedAt2 + 10,
+          sessionRef: '   ',
+          kind: 'session',
+        }),
+        false
+      );
+      assert.equal(
+        await reopenLookAlbumOwner('101', {
+          askedAt: closedAt2 + 10,
+          sessionRef: 'ref-a',
+          kind: 'signin',
+        }),
+        false
+      );
+      assert.deepEqual(readMetaRow('101'), closed2);
+
+      // Sign-in with ref B -> opens and keeps closedRefs.
+      assert.equal(
+        await reopenLookAlbumOwner('101', {
+          askedAt: closedAt2 + 10,
+          sessionRef: 'ref-b',
+          kind: 'signin',
+        }),
+        true
+      );
+      const openedAfterSignIn = { ...readMetaRow('101') };
+      assert.deepEqual(openedAfterSignIn, {
+        ownerId: '101',
+        generation: 2,
+        closed: false,
+        closedRefs: ['ref-a'],
+      });
+
+      // Late answer with ref A after sign-in with ref B -> no change.
+      assert.equal(
+        await reopenLookAlbumOwner('101', {
+          askedAt: closedAt2 + 5,
+          sessionRef: 'ref-a',
+          kind: 'session',
+        }),
+        true
+      );
+      assert.deepEqual(readMetaRow('101'), openedAfterSignIn);
+
+      // Deleting looks without closeOwner keeps closedRefs intact.
+      await putLook(makeLookInput({ ownerId: '101', dayKey: '2026-12-03', outfitComboId: 'keep_refs' }));
+      assert.deepEqual(await deleteAllLooks('101'), { ok: true, deleted: 1 });
+      assert.deepEqual(readMetaRow('101')?.closedRefs, ['ref-a']);
+
+      // Closing an already closed owner keeps older refs up to the last 8.
+      setCurrentDeviceMemberId('202');
+      for (let i = 1; i <= 9; i += 1) {
+        assert.equal(await closeLookAlbumOwner('202', { closedRef: `r${i}` }), true);
+      }
+      const row202 = readMetaRow('202');
+      assert.deepEqual(row202?.closedRefs, ['r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8', 'r9']);
+      // A dropped ref older than the last 8 is no longer blocked, while r2..r9 remain blocked.
+      assert.equal(
+        await reopenLookAlbumOwner('202', {
+          askedAt: (row202?.closedAt as number) + 10,
+          sessionRef: 'r2',
+          kind: 'session',
+        }),
+        false
+      );
+
+      // Closing without a ref leaves closedRefs empty, so kind 'session' refuses to reopen.
+      setCurrentDeviceMemberId('303');
+      assert.equal(await closeLookAlbumOwner('303', { closedRef: null }), true);
+      const row303 = readMetaRow('303');
+      assert.deepEqual(row303?.closedRefs, []);
+      assert.equal(
+        await reopenLookAlbumOwner('303', {
+          askedAt: (row303?.closedAt as number) + 10,
+          sessionRef: 'ref-new',
+          kind: 'session',
+        }),
+        false
+      );
+      assert.equal(
+        await reopenLookAlbumOwner('303', {
+          askedAt: (row303?.closedAt as number) + 10,
+          sessionRef: null,
+          kind: 'signin',
+        }),
+        true
+      );
+
+      // finishManualSignOutLooks and clearMemberLooksOnAccountDeletion pass closedRef into closedRefs.
+      setCurrentDeviceMemberId('404');
+      assert.equal(
+        (await finishManualSignOutLooks('404', { keepLookAlbum: true, closedRef: 'keep-ref-1' })).closed,
+        true
+      );
+      assert.deepEqual(readMetaRow('404')?.closedRefs, ['keep-ref-1']);
+      assert.equal(
+        (await finishManualSignOutLooks('404', { keepLookAlbum: false, closedRef: 'del-ref-2' })).closed,
+        true
+      );
+      assert.deepEqual(readMetaRow('404')?.closedRefs, ['keep-ref-1', 'del-ref-2']);
+      assert.equal(
+        (await clearMemberLooksOnAccountDeletion('404', { closedRef: 'acct-del-3' })).ok,
+        true
+      );
+      assert.deepEqual(readMetaRow('404')?.closedRefs, ['keep-ref-1', 'del-ref-2', 'acct-del-3']);
+    })
+  );
+
+  it(
+    'resolveManualSignOutDecision returns unconfirmed when member cannot be confirmed and proceeds for guest or missing id',
+    withBrowserGlobals(async ({ storage }) => {
+      assert.deepEqual(await resolveManualSignOutDecision(null), {
+        action: 'proceed_keep',
+        count: 0,
+        keepAfterSignOut: false,
+      });
+      assert.deepEqual(await resolveManualSignOutDecision(undefined), {
+        action: 'proceed_keep',
+        count: 0,
+        keepAfterSignOut: false,
+      });
+      assert.deepEqual(await resolveManualSignOutDecision(''), {
+        action: 'proceed_keep',
+        count: 0,
+        keepAfterSignOut: false,
+      });
+      assert.deepEqual(await resolveManualSignOutDecision(GUEST_DEVICE_OWNER_ID), {
+        action: 'proceed_keep',
+        count: 0,
+        keepAfterSignOut: false,
+      });
+
+      // Mismatched tab member id cannot be confirmed.
+      setCurrentDeviceMemberId('202');
+      assert.deepEqual(await resolveManualSignOutDecision('101'), {
+        action: 'unconfirmed',
+        count: 0,
+        keepAfterSignOut: false,
+      });
+
+      // Cross-tab device owner mismatch cannot be confirmed either.
+      setCurrentDeviceMemberId('101');
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '202');
+      assert.deepEqual(await resolveManualSignOutDecision('101'), {
+        action: 'unconfirmed',
+        count: 0,
+        keepAfterSignOut: false,
+      });
+
+      // Matching owner follows count and keepAfterSignOut as before.
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '101');
+      assert.deepEqual(await resolveManualSignOutDecision('101'), {
+        action: 'proceed_delete',
+        count: 0,
+        keepAfterSignOut: false,
+      });
+      assert.equal(
+        (await putLook(makeLookInput({ ownerId: '101', dayKey: '2026-12-01', outfitComboId: 'm1' }))).ok,
+        true
+      );
+      assert.deepEqual(await resolveManualSignOutDecision('101'), {
+        action: 'confirm',
+        count: 1,
+        keepAfterSignOut: false,
+      });
+      assert.equal(writeLookAlbumSettings('101', { keepAfterSignOut: true }), true);
+      assert.deepEqual(await resolveManualSignOutDecision('101'), {
+        action: 'proceed_keep',
+        count: 1,
+        keepAfterSignOut: true,
+      });
     })
   );
 });

@@ -82,6 +82,7 @@ export interface LookAlbumOwnerState extends LookAlbumGeneration {
 export interface DeleteAllLooksOptions {
   ignoreActiveOwnerCheck?: boolean;
   closeOwner?: boolean;
+  closedRef?: string | null;
 }
 
 export interface DeleteLooksResult {
@@ -605,12 +606,46 @@ function parseClosedValue(record: unknown): boolean {
   return (record as { closed?: unknown }).closed === true;
 }
 
+const MAX_CLOSED_REFS = 8;
+
 function parseClosedAtValue(record: unknown): number {
   if (!record || typeof record !== 'object') return 0;
   const closedAt = (record as { closedAt?: unknown }).closedAt;
   return typeof closedAt === 'number' && Number.isFinite(closedAt) && closedAt >= 0
     ? closedAt
     : 0;
+}
+
+function normalizeSessionRef(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return trimmed ? trimmed : null;
+}
+
+function parseClosedRefsValue(record: unknown): string[] {
+  if (!record || typeof record !== 'object') return [];
+  const rawList = (record as { closedRefs?: unknown }).closedRefs;
+  if (!Array.isArray(rawList)) return [];
+  const result: string[] = [];
+  for (const item of rawList) {
+    const ref = normalizeSessionRef(item);
+    if (!ref) continue;
+    const existingIdx = result.indexOf(ref);
+    if (existingIdx !== -1) result.splice(existingIdx, 1);
+    result.push(ref);
+  }
+  return result.slice(-MAX_CLOSED_REFS);
+}
+
+function appendClosedRef(existing: readonly string[], rawRef: unknown): string[] {
+  const next = [...existing];
+  const ref = normalizeSessionRef(rawRef);
+  if (ref) {
+    const existingIdx = next.indexOf(ref);
+    if (existingIdx !== -1) next.splice(existingIdx, 1);
+    next.push(ref);
+  }
+  return next.slice(-MAX_CLOSED_REFS);
 }
 
 const localClosedListeners = new Set<(ownerId: string) => void>();
@@ -926,11 +961,18 @@ export async function readLookAlbumGeneration(
   return { owner: state.owner, global: state.global };
 }
 
+export interface CloseLookAlbumOwnerOptions {
+  closedRef?: string | null;
+}
+
 /**
  * Marks an owner closed (generation + 1, closed: true) without deleting photos,
  * used when signing out with "keep" so no tab shows or saves until the next sign-in.
  */
-export async function closeLookAlbumOwner(ownerId: string | number): Promise<boolean> {
+export async function closeLookAlbumOwner(
+  ownerId: string | number,
+  options?: CloseLookAlbumOwnerOptions
+): Promise<boolean> {
   const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
   if (!normalizedOwnerId) return false;
 
@@ -954,12 +996,17 @@ export async function closeLookAlbumOwner(ownerId: string | number): Promise<boo
       };
       metaGetReq.onsuccess = () => {
         const nextGen = parseGenerationValue(metaGetReq.result) + 1;
+        const nextClosedRefs = appendClosedRef(
+          parseClosedRefsValue(metaGetReq.result),
+          options?.closedRef
+        );
         try {
           const metaPutReq = metaStore.put({
             ownerId: normalizedOwnerId,
             generation: nextGen,
             closed: true,
             closedAt: Date.now(),
+            closedRefs: nextClosedRefs,
           });
           metaPutReq.onerror = () => {
             abortTransactionSafely(tx);
@@ -984,15 +1031,21 @@ export async function closeLookAlbumOwner(ownerId: string | number): Promise<boo
   return closed;
 }
 
+export type ReopenLookAlbumOwnerKind = 'signin' | 'session';
+
 export interface ReopenLookAlbumOwnerOptions {
   askedAt?: number;
+  sessionRef?: string | null;
+  kind?: ReopenLookAlbumOwnerKind;
 }
 
 /**
- * Reopens an owner (closed: false) while keeping its generation counter,
- * called only on a real sign-in or /auth/me verification of that member.
- * A closed owner reopens only when askedAt is provided and strictly newer than closedAt
- * (legacy meta without closedAt counts as closedAt 0).
+ * Reopens an owner (closed: false) while keeping its generation counter and closedRefs.
+ * For a closed owner:
+ * - kind 'signin' reopens when askedAt > closedAt and sessionRef is not in closedRefs.
+ * - kind 'session' reopens only when sessionRef is non-empty, closedRefs has at least one entry,
+ *   sessionRef is not in closedRefs, and askedAt > closedAt.
+ * Legacy meta without closedAt counts as closedAt 0.
  */
 export async function reopenLookAlbumOwner(
   ownerId: string | number,
@@ -1012,6 +1065,9 @@ export async function reopenLookAlbumOwner(
     typeof options?.askedAt === 'number' && Number.isFinite(options.askedAt)
       ? options.askedAt
       : null;
+  const sessionRef = normalizeSessionRef(options?.sessionRef);
+  const kind =
+    options?.kind === 'signin' || options?.kind === 'session' ? options.kind : null;
 
   const reopened = await new Promise<boolean>((resolve) => {
     let settled = false;
@@ -1038,16 +1094,32 @@ export async function reopenLookAlbumOwner(
         const currentGen = parseGenerationValue(existing);
         const isClosed = parseClosedValue(existing);
         const closedAt = parseClosedAtValue(existing);
-        if (isClosed && (askedAt === null || !(closedAt < askedAt))) {
-          abortTransactionSafely(tx);
-          finish(false);
-          return;
+        const closedRefs = parseClosedRefsValue(existing);
+        if (!isClosed) {
+          if (existing !== undefined) {
+            return;
+          }
+        } else {
+          const canReopen =
+            askedAt !== null &&
+            closedAt < askedAt &&
+            (kind === 'signin'
+              ? sessionRef === null || !closedRefs.includes(sessionRef)
+              : kind === 'session'
+                ? sessionRef !== null && closedRefs.length > 0 && !closedRefs.includes(sessionRef)
+                : false);
+          if (!canReopen) {
+            abortTransactionSafely(tx);
+            finish(false);
+            return;
+          }
         }
         try {
           const metaPutReq = metaStore.put({
             ownerId: normalizedOwnerId,
             generation: currentGen,
             closed: false,
+            ...(closedRefs.length > 0 ? { closedRefs } : {}),
           });
           metaPutReq.onerror = () => {
             abortTransactionSafely(tx);
@@ -1735,15 +1807,21 @@ export async function deleteAllLooks(
           finish({ ok: false, deleted: 0 });
           return;
         }
-        const nextGen = parseGenerationValue(metaGetReq.result) + 1;
-        const nextClosed = closeOwner ? true : parseClosedValue(metaGetReq.result);
-        const nextClosedAt = closeOwner ? Date.now() : parseClosedAtValue(metaGetReq.result);
+        const existing: unknown = metaGetReq.result;
+        const nextGen = parseGenerationValue(existing) + 1;
+        const existingClosedRefs = parseClosedRefsValue(existing);
+        const nextClosed = closeOwner ? true : parseClosedValue(existing);
+        const nextClosedAt = closeOwner ? Date.now() : parseClosedAtValue(existing);
+        const nextClosedRefs = closeOwner
+          ? appendClosedRef(existingClosedRefs, options?.closedRef)
+          : existingClosedRefs;
         try {
           const metaPutReq = metaStore.put({
             ownerId: normalizedOwnerId,
             generation: nextGen,
             closed: nextClosed,
             ...(nextClosed ? { closedAt: nextClosedAt } : {}),
+            ...(closeOwner || nextClosedRefs.length > 0 ? { closedRefs: nextClosedRefs } : {}),
           });
           metaPutReq.onerror = () => {
             abortTransactionSafely(tx);
@@ -2021,7 +2099,11 @@ export function clearLookAlbumSettings(
   }
 }
 
-export type ManualSignOutLookAction = 'proceed_delete' | 'proceed_keep' | 'confirm';
+export type ManualSignOutLookAction =
+  | 'proceed_delete'
+  | 'proceed_keep'
+  | 'confirm'
+  | 'unconfirmed';
 
 /**
  * Decides whether a manual sign-out needs to ask about deleting kept fitting photos.

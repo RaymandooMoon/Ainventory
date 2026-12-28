@@ -35,6 +35,7 @@ import {
   apiFetch,
   flushPendingOfflineSync,
   getConfiguredApiBaseUrl,
+  getCurrentSessionRef,
   getStoredToken,
   hasUserPermission,
   isLiveAppEmbedSession,
@@ -127,6 +128,7 @@ function AccountSettingsContent({
   const [deleting, setDeleting] = useState(false);
   const [checkingLogout, setCheckingLogout] = useState(false);
   const [logoutLookConfirmCount, setLogoutLookConfirmCount] = useState(0);
+  const [logoutLookConfirmUnconfirmed, setLogoutLookConfirmUnconfirmed] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const canToggleWeatherGlass = canDisableWeatherGlass(user);
 
@@ -794,7 +796,13 @@ function AccountSettingsContent({
     try {
       const decision = await resolveManualSignOutDecision(memberId);
       if (decision.action === 'confirm' && decision.count > 0) {
+        setLogoutLookConfirmUnconfirmed(false);
         setLogoutLookConfirmCount(decision.count);
+        return;
+      }
+      if (decision.action === 'unconfirmed') {
+        setLogoutLookConfirmCount(0);
+        setLogoutLookConfirmUnconfirmed(true);
         return;
       }
       onClose?.();
@@ -815,6 +823,7 @@ function AccountSettingsContent({
       return;
     }
     const deletingOwnerId = normalizeDeviceMemberId(user?.id);
+    const deletingSessionRef = getCurrentSessionRef();
     setDeleting(true);
     try {
       if (!user?.isSampleDemo) {
@@ -832,7 +841,9 @@ function AccountSettingsContent({
           let earlyLookDeleteOk = true;
           if (deletingOwnerId) {
             try {
-              const earlyRes = await clearMemberLooksOnAccountDeletion(deletingOwnerId);
+              const earlyRes = await clearMemberLooksOnAccountDeletion(deletingOwnerId, {
+                closedRef: deletingSessionRef,
+              });
               earlyLookDeleteOk = Boolean(earlyRes && earlyRes.ok);
             } catch {
               earlyLookDeleteOk = false;
@@ -856,7 +867,9 @@ function AccountSettingsContent({
       if (!user?.isSampleDemo) {
         if (deletingOwnerId) {
           try {
-            const res = await clearMemberLooksOnAccountDeletion(deletingOwnerId);
+            const res = await clearMemberLooksOnAccountDeletion(deletingOwnerId, {
+              closedRef: deletingSessionRef,
+            });
             lookDeleteResult =
               res && typeof res.ok === 'boolean'
                 ? { ok: res.ok, deleted: Number(res.deleted) || 0 }
@@ -2147,14 +2160,20 @@ function AccountSettingsContent({
 
       {/* Logout */}
       {!isEmbedDemo && (
-        logoutLookConfirmCount > 0 ? (
+        logoutLookConfirmUnconfirmed || logoutLookConfirmCount > 0 ? (
           <div className="hig-sheet-card" data-logout-look-album-confirm="true" role="alert">
             <div className="hig-body" style={{ fontWeight: 700 }}>
-              {tx(
-                lang,
-                `로그아웃하면 이 휴대폰의 피팅 사진 ${logoutLookConfirmCount}장이 지워져요.`,
-                `Signing out will delete ${logoutLookConfirmCount} ${logoutLookConfirmCount === 1 ? 'fitting photo' : 'fitting photos'} on this phone.`
-              )}
+              {logoutLookConfirmUnconfirmed
+                ? tx(
+                    lang,
+                    '이 기기에 남은 피팅 사진이 있는지 확인하지 못했어요. 로그아웃하면 이 계정의 사진을 지워 볼게요.',
+                    "Could not check whether fitting photos are kept on this device. Signing out will try to delete this account's photos."
+                  )
+                : tx(
+                    lang,
+                    `로그아웃하면 이 휴대폰의 피팅 사진 ${logoutLookConfirmCount}장이 지워져요.`,
+                    `Signing out will delete ${logoutLookConfirmCount} ${logoutLookConfirmCount === 1 ? 'fitting photo' : 'fitting photos'} on this phone.`
+                  )}
             </div>
             <p className="hig-caption">
               {tx(
@@ -2170,6 +2189,7 @@ function AccountSettingsContent({
                 style={{ width: '100%', minHeight: 44 }}
                 data-logout-look-album-btn="delete"
                 onClick={() => {
+                  setLogoutLookConfirmUnconfirmed(false);
                   setLogoutLookConfirmCount(0);
                   onClose?.();
                   onLogout?.({ keepLookAlbum: false });
@@ -2183,6 +2203,7 @@ function AccountSettingsContent({
                 style={{ minHeight: 44 }}
                 data-logout-look-album-btn="keep"
                 onClick={() => {
+                  setLogoutLookConfirmUnconfirmed(false);
                   setLogoutLookConfirmCount(0);
                   onClose?.();
                   onLogout?.({ keepLookAlbum: true });
@@ -2194,7 +2215,10 @@ function AccountSettingsContent({
                 type="button"
                 className="btn btn-secondary btn-full"
                 style={{ minHeight: 44 }}
-                onClick={() => setLogoutLookConfirmCount(0)}
+                onClick={() => {
+                  setLogoutLookConfirmUnconfirmed(false);
+                  setLogoutLookConfirmCount(0);
+                }}
               >
                 {tx(lang, '취소', 'Cancel')}
               </button>

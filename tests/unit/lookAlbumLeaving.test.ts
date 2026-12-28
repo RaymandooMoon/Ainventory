@@ -364,7 +364,7 @@ describe('look album leaving account (YA4)', () => {
 
       // Real sign-in reopens the owner before saving again.
       await new Promise((resolve) => setTimeout(resolve, 5));
-      assert.equal(await reopenLookAlbumOwner('member-a', { askedAt: Date.now() }), true);
+      assert.equal(await reopenLookAlbumOwner('member-a', { askedAt: Date.now(), kind: 'signin' }), true);
       // With keepAfterSignOut on -> proceed without asking and keep photos.
       await putLook(makeLookInput({ dayKey: '2026-12-27', outfitComboId: 'c3' }));
       writeLookAlbumSettings('member-a', { keepAfterSignOut: true });

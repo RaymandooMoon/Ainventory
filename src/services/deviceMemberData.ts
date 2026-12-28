@@ -138,12 +138,11 @@ export async function resolveManualSignOutDecision(
   ownerId: string | number | null | undefined
 ): Promise<ManualSignOutDecision> {
   const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
-  if (
-    !normalizedOwnerId ||
-    normalizedOwnerId === GUEST_DEVICE_OWNER_ID ||
-    !matchesExpectedDeviceOwner(normalizedOwnerId)
-  ) {
+  if (!normalizedOwnerId || normalizedOwnerId === GUEST_DEVICE_OWNER_ID) {
     return { action: 'proceed_keep', count: 0, keepAfterSignOut: false };
+  }
+  if (!matchesExpectedDeviceOwner(normalizedOwnerId)) {
+    return { action: 'unconfirmed', count: 0, keepAfterSignOut: false };
   }
   const settings = readLookAlbumSettings(normalizedOwnerId);
   const summary = await countAndBytes(normalizedOwnerId);
@@ -170,7 +169,7 @@ export interface ManualSignOutLooksResult {
  */
 export async function finishManualSignOutLooks(
   ownerId: string | number | null | undefined,
-  options?: { keepLookAlbum?: boolean }
+  options?: { keepLookAlbum?: boolean; closedRef?: string | null }
 ): Promise<ManualSignOutLooksResult> {
   const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
   if (!normalizedOwnerId || normalizedOwnerId === GUEST_DEVICE_OWNER_ID) {
@@ -184,13 +183,16 @@ export async function finishManualSignOutLooks(
     ? Boolean(options?.keepLookAlbum)
     : readLookAlbumSettings(normalizedOwnerId).keepAfterSignOut;
   if (shouldKeep) {
-    const closed = await closeLookAlbumOwner(normalizedOwnerId);
+    const closed = await closeLookAlbumOwner(normalizedOwnerId, {
+      closedRef: options?.closedRef ?? null,
+    });
     return { status: 'kept', ok: closed, deleted: 0, kept: true, closed };
   }
   // Delete by the owner id captured at sign-out so a concurrent member switch cannot skip it.
   const res = await deleteAllLooks(normalizedOwnerId, {
     ignoreActiveOwnerCheck: true,
     closeOwner: true,
+    closedRef: options?.closedRef ?? null,
   });
   if (!res.ok) {
     return { status: 'failed', ok: false, deleted: 0, kept: false, closed: false };
@@ -202,7 +204,8 @@ export async function finishManualSignOutLooks(
  * Deletes only the deleted member's fitting photos and settings on this device.
  */
 export async function clearMemberLooksOnAccountDeletion(
-  ownerId: string | number | null | undefined
+  ownerId: string | number | null | undefined,
+  options?: { closedRef?: string | null }
 ): Promise<DeleteLooksResult> {
   const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
   if (!normalizedOwnerId || normalizedOwnerId === GUEST_DEVICE_OWNER_ID) {
@@ -213,6 +216,7 @@ export async function clearMemberLooksOnAccountDeletion(
   return deleteAllLooks(normalizedOwnerId, {
     ignoreActiveOwnerCheck: true,
     closeOwner: true,
+    closedRef: options?.closedRef ?? null,
   });
 }
 

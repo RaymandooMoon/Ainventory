@@ -1115,7 +1115,22 @@ export default function App() {
                 pendingPurgeResetRef.current = true;
               }
               if (cancelled || authClaimSeqRef.current !== claimSeq) return;
-              await reopenLookAlbumOwner(memberId, { askedAt: authMeAskedAt });
+              if (getPendingLogoutMark()) {
+                showSignedOutForPendingLogout();
+                return;
+              }
+              const bootSessionRef =
+                typeof data?.sessionRef === 'string' && data.sessionRef.trim()
+                  ? data.sessionRef.trim()
+                  : null;
+              const bootReopenKind = isGoogleSignInAuthResult(initialLoc.authResult)
+                ? 'signin'
+                : 'session';
+              await reopenLookAlbumOwner(memberId, {
+                askedAt: authMeAskedAt,
+                sessionRef: bootSessionRef,
+                kind: bootReopenKind,
+              });
             } catch {
               // 기기 소유권 확인 오류가 세션 복구를 막지 않게 한다.
             }
@@ -3374,6 +3389,15 @@ export default function App() {
       if (loggedInUser && !loggedInUser.isOfflineFallback && !loggedInUser.isSampleDemo) {
         clearPendingLogoutMark();
       }
+      const hasExplicitSessionRef =
+        Boolean(authMeta) &&
+        typeof authMeta === 'object' &&
+        Object.prototype.hasOwnProperty.call(authMeta, 'sessionRef');
+      const signInSessionRef = hasExplicitSessionRef
+        ? typeof authMeta.sessionRef === 'string' && authMeta.sessionRef.trim()
+          ? authMeta.sessionRef.trim()
+          : null
+        : getCurrentSessionRef();
       const realMember = isRealMemberAccount(loggedInUser);
       const claimSeq = ++authClaimSeqRef.current;
       let purged = false;
@@ -3386,15 +3410,16 @@ export default function App() {
           if (purged) {
             pendingPurgeResetRef.current = true;
           }
-          if (authClaimSeqRef.current !== claimSeq) return;
+          if (authClaimSeqRef.current !== claimSeq || getPendingLogoutMark()) return;
           const signInAskedAt =
             typeof authMeta?.askedAt === 'number' && Number.isFinite(authMeta.askedAt)
               ? authMeta.askedAt
               : undefined;
-          await reopenLookAlbumOwner(
-            loggedInUser.id,
-            signInAskedAt !== undefined ? { askedAt: signInAskedAt } : undefined
-          );
+          await reopenLookAlbumOwner(loggedInUser.id, {
+            ...(signInAskedAt !== undefined ? { askedAt: signInAskedAt } : {}),
+            sessionRef: signInSessionRef,
+            kind: 'signin',
+          });
         } catch {
           // 기기 소유권 확인 오류가 로그인을 막지 않게 한다.
         }
@@ -3715,7 +3740,8 @@ export default function App() {
     if (logoutOwnerId) {
       try {
         const lookRes = await finishManualSignOutLooks(logoutOwnerId, {
-          keepLookAlbum: explicitKeep,
+          ...(explicitKeep !== undefined ? { keepLookAlbum: explicitKeep } : {}),
+          closedRef: logoutSessionRef,
         });
         if (lookRes?.status === 'kept' && lookRes.closed === false) {
           lookSignOutKeepCloseFailed = true;

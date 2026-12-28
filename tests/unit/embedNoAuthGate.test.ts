@@ -23,7 +23,7 @@ describe('Embedded studio auth-form and demo-logout guard', () => {
     );
     assert.match(
       src,
-      /\{!isEmbedDemo && \(\s*logoutLookConfirmCount > 0 \? \(\s*<div className="hig-sheet-card" data-logout-look-album-confirm="true"[\s\S]*?\) : \(\s*<button\s+id="account-logout-btn"/
+      /\{!isEmbedDemo && \(\s*logoutLookConfirmUnconfirmed \|\| logoutLookConfirmCount > 0 \? \(\s*<div className="hig-sheet-card" data-logout-look-album-confirm="true"[\s\S]*?\) : \(\s*<button\s+id="account-logout-btn"/
     );
 
     assert.match(src, /const canDeleteAccount = !isSampleAccount && !isEmbedDemo;/);
