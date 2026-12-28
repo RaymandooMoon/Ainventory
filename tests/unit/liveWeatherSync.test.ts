@@ -41,6 +41,7 @@ const sampleRainWeather: DirectOpenMeteoWeather = {
   recommendedMotion: 'umbrella',
   summary: '비',
   weatherTip: '우산',
+  weatherTipEn: 'Umbrella',
 };
 
 describe('startLiveWeatherSync', () => {
