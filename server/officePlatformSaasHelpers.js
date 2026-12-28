@@ -67,10 +67,11 @@ export function buildPublicStatusPayload({ tenantId, brandName, store, pack }) {
   const connectedViewers =
     store?.subscribers && typeof store.subscribers.size === 'number' ? store.subscribers.size : 0;
 
-  const isLive = recentAgentIds.size > 0 || healthyConnectors > 0 || connectedViewers > 0;
-  const activeAgents = recentAgentIds.size > 0 ? Math.min(totalAgents, recentAgentIds.size) : isLive ? totalAgents : 0;
+  // An open page or a working connection is not an AI at work: only recent events count.
+  const activeAgents = Math.min(totalAgents, recentAgentIds.size);
+  const isLive = activeAgents > 0;
   const activityCategory = deriveMaskedActivityCategory(events);
-  const updatedAtIso = events[0]?.createdAtIso || events[0]?.timestampIso || new Date().toISOString();
+  const updatedAtIso = events[0]?.createdAtIso || events[0]?.timestampIso || null;
   const safeTenantId = encodeURIComponent(String(tenantId || 'invtry-hq'));
 
   return {

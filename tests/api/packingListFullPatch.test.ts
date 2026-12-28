@@ -577,6 +577,48 @@ describe('API: packing list full-list PATCH preserves hidden stored items', () =
       [['item-0', true, true], ['coat', false, false]]);
   });
 
+  it('keeps the swaps of two members and the tick of a third, and leaves a swap that comes too late', async () => {
+    const host = await registerUser('swap-host@example.com', 'Host');
+    const editor = await registerUser('swap-editor@example.com', 'Editor');
+    const stranger = await registerUser('swap-stranger@example.com', 'Stranger');
+    const closet = await joinSharedCloset(host.token, host.defaultCloset, editor.token, editor.email);
+    const make = (user: TestUser, owner: string, name: string) => createPhotoGarment(user.token, owner, name, 'top', PNG_A);
+    const [coat, boots, rain] = [await make(host, closet, 'Coat'), await make(host, closet, 'Boots'), await make(host, closet, 'Raincoat')];
+    const [sandals, scarf] = [await make(host, closet, 'Sandals'), await make(host, closet, 'Scarf')];
+    const foreign = await make(stranger, stranger.defaultCloset, 'Secret dress');
+    const start = [
+      { key: `g-${coat.id}`, garment_id: coat.id, name: 'Coat', day: 2, qty: 1, checked: true, packed: true },
+      { key: `g-${boots.id}`, garment_id: boots.id, name: 'Boots', day: 1, qty: 2, checked: false, packed: false },
+      { key: 'pouch', garment_id: null, name: 'Pouch', qty: 1, checked: false, packed: false },
+    ];
+    const { lastInsertRowid } = await db.prepare(
+      `INSERT INTO packing_lists (closet_owner, title, destination, start_date, end_date, climate, items_json)
+       VALUES (?, 'Trip', 'Seoul', '2026-12-25', '2026-12-26', 'cold', ?)`
+    ).run(closet, JSON.stringify(start));
+    const patch = async (user: TestUser, change: object) => {
+      const res = await fetch(`${baseUrl}/api/packing-lists/${lastInsertRowid}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+        body: JSON.stringify(change),
+      });
+      assert.equal(res.status, 200);
+      const { items } = await res.json() as { items: (PackingItem & { day?: number })[] };
+      return items.map(({ name, day, qty, packed }) => [name, day, qty, packed]);
+    };
+    const swap = (from: { id: number }, to: { id: number }) =>
+      ({ swaps: [{ fromKey: `g-${from.id}`, item: { key: `g-${to.id}`, garment_id: to.id, name: 'Any name', image_url: '/uploads/x.jpg' } }] });
+
+    await patch(host, swap(coat, rain));
+    await patch(editor, swap(boots, sandals));
+    const all = [['Raincoat', 2, 1, false], ['Sandals', 1, 2, false], ['Pouch', undefined, 1, true]];
+    assert.deepEqual(await patch(host, { toggleKey: 'pouch', checked: true }), all);
+
+    assert.deepEqual(await patch(editor, swap(coat, scarf)), all, 'the coat is gone: nothing changes');
+    assert.deepEqual(await patch(editor, swap(rain, sandals)), all, 'the sandals are on the list already');
+    assert.deepEqual(await patch(editor, swap(rain, foreign)), all, "a stranger's clothes are not taken in");
+    assert.deepEqual(await patch(editor, { swaps: [null, {}, { fromKey: `g-${rain.id}` }] }), all);
+  });
+
   it('serializes concurrent toggleKey PATCHes with FOR UPDATE row locks in forced order so neither toggle is lost', async () => {
     const owner = await registerUser('fullpatch-oa8-lock-owner@example.com', 'LockOwner');
     const g1 = await createPhotoGarment(owner.token, owner.defaultCloset, '상의 1', 'top', PNG_A);

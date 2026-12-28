@@ -440,6 +440,31 @@ export function registerPackingListRoutes(router, deps) {
     };
   }
 
+  /**
+   * Replaces single items and leaves every other one as stored, so that two members who swap
+   * different clothes keep both changes. A swap is left out when its item is gone (someone was
+   * faster), when the member can't read the new clothes, or when these are in the list already.
+   */
+  function swapStoredPackingItems(rawStoredItems, visibleRaw, swaps, readableGarmentMap) {
+    const visibleKeys = normalizePackingItems(visibleRaw, readableGarmentMap).map((item) => item.key);
+    const usedKeys = new Set([...visibleKeys, ...rawStoredItems.map((item) => sanitizeSafeToken(item?.key, '', 64))]);
+    const usedGarments = new Set(rawStoredItems.map((item) => parsePositiveGarmentId(item?.garment_id)));
+    const replacements = new Map();
+    for (const swap of swaps.slice(0, MAX_PACKING_ITEMS)) {
+      const target = visibleRaw[visibleKeys.indexOf(sanitizeSafeToken(swap?.fromKey, '', 64))];
+      const garmentId = parsePositiveGarmentId(swap?.item?.garment_id);
+      if (!target || replacements.has(target) || !readableGarmentMap.has(garmentId)) continue;
+      const key = `g-${garmentId}`;
+      if (usedKeys.has(key) || usedGarments.has(garmentId)) continue;
+      usedKeys.add(key);
+      usedGarments.add(garmentId);
+      const { day, qty, category } = target;
+      const [next] = normalizePackingItems([{ key, garment_id: garmentId, day, qty, category }], readableGarmentMap);
+      replacements.set(target, next);
+    }
+    return replacements.size > 0 ? rawStoredItems.map((item) => replacements.get(item) ?? item) : null;
+  }
+
   function isLegacyCoupleClosetAllowed(closetKey, userRole, defaultCloset) {
     return (
       (closetKey === 'husband' || closetKey === 'wife') &&
@@ -981,6 +1006,19 @@ export function registerPackingListRoutes(router, deps) {
               }
               items = mergeResult.items;
               shouldUpdateDb = true;
+            } else if (Array.isArray(req.body?.swaps)) {
+              const { visibleRaw } = await classifyStoredPackingItems(
+                rawStoredItems,
+                readableGarmentMap,
+                readableUploadClosets,
+                uploadCache,
+                txConn
+              );
+              const swapped = swapStoredPackingItems(rawStoredItems, visibleRaw, req.body.swaps, readableGarmentMap);
+              if (swapped) {
+                items = swapped;
+                shouldUpdateDb = true;
+              }
             } else if (req.body?.toggleKey) {
               const toggleKey = sanitizeSafeToken(req.body.toggleKey, '', 64);
               if (toggleKey) {

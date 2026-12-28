@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import { OFFICE_READ_TOKEN_STORAGE_KEY, officeReadHeaders, readOfficeReadToken } from '../../src/dev-hq/exec-slice/officeReadToken.ts';
 import { openOfficeEventStream } from '../../src/dev-hq/exec-slice/officeEventStream.ts';
 
-function fakeWindow(search: string) {
+function fakeWindow(search: string, hash = '#office') {
   const store = new Map<string, string>();
   const replaced: string[] = [];
   const win = {
-    location: { search, pathname: '/dev', hash: '#office' },
+    location: { search, pathname: '/dev', hash },
     history: { state: { keep: 1 }, replaceState: (_s: unknown, _u: string, url?: string) => replaced.push(String(url)) },
     sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
   };
@@ -25,6 +25,16 @@ test('[UPM-OPS-06] ?token= is moved to sessionStorage and stripped from the addr
   assert.equal(replaced.length, 1);
   assert.deepEqual(officeReadHeaders('abc123'), { 'x-office-read-token': 'abc123' });
   assert.deepEqual(officeReadHeaders(''), {});
+});
+
+test('[UPM-OPS-06] #token= of a shared link is stored and removed, and wins over an older ?token=', () => {
+  const { win, store, replaced } = fakeWindow('?tenant=first-co', '#token=abc%2B123');
+  assert.equal(readOfficeReadToken(win), 'abc+123');
+  assert.equal(store.get(OFFICE_READ_TOKEN_STORAGE_KEY), 'abc+123');
+  assert.deepEqual(replaced, ['/dev?tenant=first-co']);
+  const both = fakeWindow('?token=old', '#token=new');
+  assert.equal(readOfficeReadToken(both.win), 'new');
+  assert.deepEqual(both.replaced, ['/dev']);
 });
 
 test('[UPM-OPS-06] a malformed token is dropped but still removed from the URL', () => {

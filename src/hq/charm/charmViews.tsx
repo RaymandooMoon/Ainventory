@@ -315,6 +315,8 @@ export function CharmActivity({
   auditForbidden = false,
   workLog = [],
   workLogError = false,
+  onOlderWork,
+  olderWork = null,
   onRetry,
   lang,
 }: {
@@ -322,6 +324,9 @@ export function CharmActivity({
   auditForbidden?: boolean;
   workLog?: CharmWorkLogEntry[];
   workLogError?: boolean;
+  /** Set while there may be older work to read. */
+  onOlderWork?: () => void;
+  olderWork?: 'loading' | 'failed' | null;
   onRetry?: () => void;
   lang: HqLang;
 }) {
@@ -358,8 +363,9 @@ export function CharmActivity({
       ) : workLog.length === 0 ? (
         <p className="hq-charm-muted" style={{ marginTop: 4 }}>{t.pastWorkEmpty}</p>
       ) : (
+        <>
         <ol className="hq-charm-activity" data-testid="hq-charm-work-log">
-          {workLog.slice(0, 10).map((entry) => {
+          {workLog.map((entry) => {
             const lines = charmWorkLines(entry, lang);
             return (
               <li key={entry.id} style={{ gridTemplateColumns: '1fr', gap: 4 }}>
@@ -373,6 +379,20 @@ export function CharmActivity({
             );
           })}
         </ol>
+        {olderWork === 'failed' ? <p className="hq-charm-muted" role="status">{t.pastWorkMoreFailed}</p> : null}
+        {onOlderWork ? (
+          <button
+            type="button"
+            className="hq-charm-pill-btn"
+            style={{ marginTop: 8, marginLeft: 0 }}
+            data-testid="hq-charm-work-log-more"
+            aria-disabled={olderWork === 'loading'}
+            onClick={onOlderWork}
+          >
+            {olderWork === 'failed' ? t.retry : t.pastWorkMore}
+          </button>
+        ) : null}
+        </>
       )}
     </section>
   );

@@ -293,6 +293,21 @@ test('[UPM-HQ-02] work log is exported, deleted with the account, and kept 90 da
     const beforeCount = await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_agent_work_log WHERE workspace_id = ?').get(wsId);
     assert.equal(Number(beforeCount.n), 5);
 
+    // The audit rules run first: their failure must not keep the work log past its 90 days.
+    const failing = Object.create(hq.db, {
+      prepare: {
+        value: (sql: string) => {
+          if (sql.startsWith('DELETE FROM hq_audit_log')) throw new Error('AUDIT_LOCKED');
+          return hq.db.prepare(sql);
+        },
+      },
+    });
+    const undo = await hq.db.prepare("SELECT * FROM hq_agent_work_log WHERE id IN ('wrk_closed_91', 'wrk_open_91')").all() as Json[];
+    await assert.rejects(purgeExpiredHqData(failing, new Date(now)), /AUDIT_LOCKED/, 'the pass still fails');
+    const left = await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_agent_work_log WHERE workspace_id = ?').get(wsId);
+    assert.equal(Number(left.n), 3);
+    for (const row of undo) await insert.run(row.id, row.workspace_id, row.agent_id, row.note, row.started_at, row.ended_at, row.end_status, row.result);
+
     const real = await purgeExpiredHqData(hq.db, new Date(now));
     assert.deepEqual({ ...real, dryRun: true }, dry);
     const keptIds = ((await hq.db.prepare('SELECT id FROM hq_agent_work_log WHERE workspace_id = ? ORDER BY id').all(wsId)) as Array<{ id: string }>)

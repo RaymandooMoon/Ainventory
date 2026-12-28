@@ -109,8 +109,15 @@ async function applyRule(db, rule, dryRun) {
 export async function purgeExpiredHqData(db, now = new Date(), { dryRun = false } = {}) {
   const { workspaces, rules } = await buildHqRetentionRules(db, now);
   const summary = { dryRun: Boolean(dryRun), workspaces, auditRows: 0, usageRows: 0, approvalRows: 0, systemAuditRows: 0, workLogRows: 0, sessionRows: 0 };
+  const failures = [];
   for (const rule of rules) {
-    summary[rule.bucket] += await applyRule(db, rule, Boolean(dryRun));
+    try {
+      summary[rule.bucket] += await applyRule(db, rule, Boolean(dryRun));
+    } catch (err) {
+      failures.push(err);
+    }
   }
+  // One failing rule must not keep the others from running, and the pass still counts as failed.
+  if (failures.length > 0) throw failures[0];
   return summary;
 }

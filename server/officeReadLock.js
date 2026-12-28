@@ -8,7 +8,7 @@
  * hides the base secret: a leaked read token reveals nothing about it.
  *
  * Signed-in chairman/admin sessions read without a token. They can fetch the
- * share link (`/dev?token=…`) from GET /tenants/:id/read-link.
+ * share link (`/dev#token=…`) from GET /tenants/:id/read-link.
  * `OFFICE_PLATFORM_READ_LOCK=off` turns the derived lock off (open reads).
  */
 import crypto from 'node:crypto';

@@ -278,6 +278,22 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
     assert.equal(calls, 2);
   });
 
+  it('swaps one packing item in the offline copy and leaves the others', async () => {
+    const path = '/packing-lists?closet=swap';
+    const items = [
+      { key: 'g-1', garment_id: 1, name: 'Coat', day: 2, checked: true, packed: true },
+      { key: 'hat', garment_id: null, name: 'Hat', checked: true, packed: true },
+    ];
+    await writeCachedResponse(path, { lists: [{ id: 7, items }] });
+    const swap = (fromKey: string, id: number) => applyOptimisticLocalMutation('/packing-lists/7', 'PATCH',
+      { swaps: [{ fromKey, item: { key: `g-${id}`, garment_id: id, name: `No. ${id}` } }] }, true);
+    const swapped = [{ key: 'g-2', garment_id: 2, name: 'No. 2', day: 2, checked: false, packed: false }, items[1]];
+    assert.deepEqual((await swap('g-1', 2)).items, swapped);
+    assert.deepEqual((await swap('g-1', 3)).items, swapped, 'gone already');
+    assert.deepEqual((await swap('hat', 2)).items, swapped, 'on the list already');
+    assert.deepEqual(await readCachedResponse(path), { lists: [{ id: 7, items: swapped }] });
+  });
+
   it('keeps both packing flags in sync on explicit replay, legacy toggles and structural edits', async () => {
     for (const queue of [true, false]) {
       const path = (queue ? '' : 'demo:') + '/packing-lists?closet=sample';

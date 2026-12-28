@@ -5114,7 +5114,16 @@ export async function applyOptimisticLocalMutation(
         if (Number(lst.id) !== listId) return lst;
         const stored: CachedItem[] = lst.items || [];
         const index = stored.findIndex((it) => it.key === body.toggleKey);
-        const nextItems = Array.isArray(body.items)
+        const swaps = Array.isArray(body.swaps) ? (body.swaps as { fromKey: string; item: CachedItem }[]) : [];
+        const nextItems = swaps.length > 0
+          ? swaps.reduce<CachedItem[]>(
+              (items, { fromKey, item }) =>
+                items.some((it) => it.key === item.key || it.garment_id === item.garment_id)
+                  ? items
+                  : items.map((it) => (it.key === fromKey ? { ...it, ...item, checked: false, packed: false } : it)),
+              stored
+            )
+          : Array.isArray(body.items)
           ? (body.items as CachedItem[]).map((it) => {
               const prev = stored.find((item) => item.key === it.key &&
                 (it.garment_id === undefined || (item.garment_id ?? null) === it.garment_id));

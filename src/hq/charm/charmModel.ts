@@ -209,11 +209,35 @@ export function buildCharmActivity(audit: readonly CharmAuditEntry[], agentId: s
     .slice(0, limit);
 }
 
-export function buildCharmWorkLog(entries: readonly CharmWorkLogEntry[], agentId: string, limit = 10): CharmWorkLogEntry[] {
+/** Entries read at once; the server keeps 90 days. */
+export const CHARM_WORK_PAGE = 10;
+
+export function buildCharmWorkLog(entries: readonly CharmWorkLogEntry[], agentId: string, limit = CHARM_WORK_PAGE): CharmWorkLogEntry[] {
   return entries
     .filter((entry) => entry.agentId === agentId)
     .toSorted((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
-    .slice(0, Math.min(10, Math.max(0, limit)));
+    .slice(0, Math.min(CHARM_WORK_PAGE, Math.max(0, limit)));
+}
+
+export interface CharmPastWork {
+  entries: CharmWorkLogEntry[];
+  hasOlder: boolean;
+}
+
+/**
+ * Puts a freshly read first page in front of what was loaded before, each entry once.
+ * With no entry in common there may be a gap between the two, so the older ones go.
+ */
+export function refreshCharmPastWork(loaded: CharmPastWork | undefined, page: CharmWorkLogEntry[]): CharmPastWork {
+  const ids = new Set(page.map((entry) => entry.id));
+  if (!loaded?.entries.some((entry) => ids.has(entry.id))) return { entries: page, hasOlder: page.length === CHARM_WORK_PAGE };
+  return { ...loaded, entries: [...page, ...loaded.entries.filter((entry) => !ids.has(entry.id))] };
+}
+
+/** Adds the page read before `before`, unless the list has changed its end since then. */
+export function appendCharmPastWork(loaded: CharmPastWork, before: string, page: CharmWorkLogEntry[]): CharmPastWork {
+  if (loaded.entries.at(-1)?.startedAt !== before) return loaded;
+  return { entries: [...loaded.entries, ...page], hasOlder: page.length === CHARM_WORK_PAGE };
 }
 
 export interface CharmWorkLines {
