@@ -25,6 +25,7 @@ const Studio25DCanvas = memo(
   dayTarget = 'today',
   scenarioKey,
   weatherLookNonce = 0,
+  stageFooter = null,
   locationLabel,
   onOpenWeatherPopup,
   weatherPopupOpen = false,
@@ -102,6 +103,7 @@ const Studio25DCanvas = memo(
       dayTarget={dayTarget}
       scenarioKey={scenarioKey}
       weatherLookNonce={weatherLookNonce}
+      stageFooter={stageFooter}
       locationLabel={locationLabel}
       onOpenWeatherPopup={onOpenWeatherPopup}
       weatherPopupOpen={weatherPopupOpen}

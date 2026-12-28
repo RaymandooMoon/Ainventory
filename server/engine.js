@@ -1,7 +1,9 @@
 import { costPerWear } from '../src/shared/costPerWear.js';
+import { buildHeatWeatherTip } from '../src/shared/heatWeatherTip.js';
 import {
   HOURLY_FORECAST_PARAM,
   hasSameClockTimeZonesForDate,
+  pickHourlyFeelsLikeMax,
   pickHourlyForecastSlots,
   widenRangeToHours,
 } from '../src/shared/hourlyForecast.js';
@@ -1183,16 +1185,18 @@ async function fetchTomorrowWeatherWithRetry(
           typeof googleRes.weather.timezone === 'string' ? googleRes.weather.timezone.trim() : '';
         const hourlyTz =
           typeof hourlyJson?.timezone === 'string' ? hourlyJson.timezone.trim() : '';
-        const hourlySlots =
+        const hourlyOptions =
           googleTz &&
           hourlyTz &&
           hasSameClockTimeZonesForDate(googleTz, hourlyTz, googleRes.weather.date)
-            ? pickHourlyForecastSlots(hourlyJson?.hourly, {
-                date: googleRes.weather.date,
-                timezone: googleTz,
-                sourceTimezone: hourlyTz,
-              })
-            : [];
+            ? { date: googleRes.weather.date, timezone: googleTz, sourceTimezone: hourlyTz }
+            : null;
+        const hourlySlots = hourlyOptions
+          ? pickHourlyForecastSlots(hourlyJson?.hourly, hourlyOptions)
+          : [];
+        const hourlyFeelsLikeMax = hourlyOptions
+          ? pickHourlyFeelsLikeMax(hourlyJson?.hourly, hourlyOptions)
+          : null;
         const widenedRange =
           hourlySlots.length > 0
             ? widenRangeToHours({ ...googleRes.weather, dayTarget: resolvedDayTarget }, hourlySlots)
@@ -1202,6 +1206,7 @@ async function fetchTomorrowWeatherWithRetry(
           ...widenedRange,
           source: 'google',
           ...(hourlySlots.length > 0 ? { hourlySlots, hourlySource: 'open-meteo' } : {}),
+          ...(hourlyFeelsLikeMax !== null ? { hourlyFeelsLikeMax } : {}),
           ...(airQuality ? { airQuality } : {}),
           recommendedMotion: inferWeatherMotion(
             googleRes.weather.weatherCode,
@@ -1349,6 +1354,10 @@ async function fetchTomorrowWeatherWithRetry(
         date: forecastDate,
         timezone: responseTimeZone || undefined,
       });
+      const hourlyFeelsLikeMax = pickHourlyFeelsLikeMax(json.hourly, {
+        date: forecastDate,
+        timezone: responseTimeZone || undefined,
+      });
       const data = {
         cityKey: hasCustom ? 'gps' : safeCityKey,
         cityName: city.name,
@@ -1384,6 +1393,7 @@ async function fetchTomorrowWeatherWithRetry(
         sunrise,
         sunset,
         ...(hourlySlots.length > 0 ? { hourlySlots } : {}),
+        ...(hourlyFeelsLikeMax !== null ? { hourlyFeelsLikeMax } : {}),
         shortwaveRadiationSum,
         cloudCover,
         visibilityM,
@@ -1597,6 +1607,14 @@ export function prepareWeatherRecommendationPlan(
     weather?.cityNameEn ||
     matchedCityEn ||
     (rawCityName && !/[가-힣]/.test(rawCityName) ? rawCityName : 'your area');
+  const heatTip = buildHeatWeatherTip({
+    dayTarget: weather?.dayTarget,
+    tempMin: weather.tempMin,
+    tempMax: weather.tempMax,
+    hourlyFeelsLikeMax: weather.hourlyFeelsLikeMax,
+    feelsLikeMax: weather.feelsLikeMax,
+    feelsLikeTemp: weather.feelsLikeTemp,
+  });
   let weatherTip = '';
   let weatherTipEn = '';
   if (isRainy) {
@@ -1605,6 +1623,9 @@ export function prepareWeatherRecommendationPlan(
     const probPartEn = hasProb ? ` (${Math.round(weather.precipProb)}%)` : '';
     weatherTip = `${dayLabelKo} 비 소식${probPart}이 있습니다. 밝은 밑단 바지나 스웨이드 슈즈는 피하고 발수 아우터·가죽 슈즈 위주로 준비하세요.`;
     weatherTipEn = `Rain is in the forecast ${dayLabelEn}${probPartEn}. Avoid light-colored hems and suede shoes, and go with water-resistant outerwear and leather shoes.`;
+  } else if (heatTip) {
+    weatherTip = heatTip.ko;
+    weatherTipEn = heatTip.en;
   } else if (isWindy) {
     const hasWind = typeof weather.windSpeed === 'number' && Number.isFinite(weather.windSpeed);
     const windPart = hasWind ? `(풍속 ${Math.round(weather.windSpeed)}km/h)` : '';
