@@ -2562,6 +2562,8 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     await rainLook;
     await page.waitForTimeout(800);
     await expect(studioCanvas.locator('[data-vton-generate-btn="true"]')).toHaveCount(0);
+    // The umbrella came first with its own picture; the late clothes ask for another one.
+    await expect.poll(() => rainSynthCount, { timeout: 15000 }).toBeGreaterThanOrEqual(2);
     await expect.poll(() => rainSynthCount, { timeout: 15000 }).toBeGreaterThanOrEqual(1);
     await expect(studioCanvas).toHaveAttribute('data-vton-loading', 'false', { timeout: 15000 });
     await expect(aiImg).toBeVisible({ timeout: 20000 });
