@@ -1037,14 +1037,20 @@ export interface ReopenLookAlbumOwnerOptions {
   askedAt?: number;
   sessionRef?: string | null;
   kind?: ReopenLookAlbumOwnerKind;
+  /** When the session of a /auth/me answer began, by this device's clock (from the server's session age). */
+  sessionStartedAt?: number | null;
 }
+
+/** The server rounds a session's age down and the answer takes time to arrive. */
+const SESSION_START_MARGIN_MS = 3_000;
 
 /**
  * Reopens an owner (closed: false) while keeping its generation counter and closedRefs.
  * For a closed owner:
  * - kind 'signin' reopens when askedAt > closedAt and sessionRef is not in closedRefs.
  * - kind 'session' reopens only when sessionRef is non-empty, closedRefs has at least one entry,
- *   sessionRef is not in closedRefs, and askedAt > closedAt.
+ *   sessionRef is not in closedRefs, askedAt > closedAt, and the session is known to have begun
+ *   after the closing (another session that was already there proves no new sign-in).
  * Legacy meta without closedAt counts as closedAt 0.
  */
 export async function reopenLookAlbumOwner(
@@ -1066,6 +1072,10 @@ export async function reopenLookAlbumOwner(
       ? options.askedAt
       : null;
   const sessionRef = normalizeSessionRef(options?.sessionRef);
+  const sessionStartedAt =
+    typeof options?.sessionStartedAt === 'number' && Number.isFinite(options.sessionStartedAt)
+      ? options.sessionStartedAt
+      : null;
   const kind =
     options?.kind === 'signin' || options?.kind === 'session' ? options.kind : null;
 
@@ -1106,7 +1116,11 @@ export async function reopenLookAlbumOwner(
             (kind === 'signin'
               ? sessionRef === null || !closedRefs.includes(sessionRef)
               : kind === 'session'
-                ? sessionRef !== null && closedRefs.length > 0 && !closedRefs.includes(sessionRef)
+                ? sessionRef !== null &&
+                  closedRefs.length > 0 &&
+                  !closedRefs.includes(sessionRef) &&
+                  sessionStartedAt !== null &&
+                  sessionStartedAt - SESSION_START_MARGIN_MS > closedAt
                 : false);
           if (!canReopen) {
             abortTransactionSafely(tx);

@@ -1094,6 +1094,7 @@ export default function App() {
 
       const authMeAskedAt = Date.now();
       const data = await apiFetch('/auth/me');
+      const authMeAnsweredAt = Date.now();
       if (cancelled) return;
       if (getPendingLogoutMark()) {
         showSignedOutForPendingLogout();
@@ -1130,6 +1131,10 @@ export default function App() {
                 askedAt: authMeAskedAt,
                 sessionRef: bootSessionRef,
                 kind: bootReopenKind,
+                sessionStartedAt:
+                  !data?._fromOfflineCache && typeof data?.sessionAgeSec === 'number'
+                    ? authMeAnsweredAt - data.sessionAgeSec * 1000
+                    : null,
               });
             } catch {
               // 기기 소유권 확인 오류가 세션 복구를 막지 않게 한다.

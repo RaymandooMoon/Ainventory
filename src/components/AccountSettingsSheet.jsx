@@ -129,6 +129,11 @@ function AccountSettingsContent({
   const [checkingLogout, setCheckingLogout] = useState(false);
   const [logoutLookConfirmCount, setLogoutLookConfirmCount] = useState(0);
   const [logoutLookConfirmUnconfirmed, setLogoutLookConfirmUnconfirmed] = useState(false);
+  // The question belongs to the member it was asked for.
+  useEffect(() => {
+    setLogoutLookConfirmUnconfirmed(false);
+    setLogoutLookConfirmCount(0);
+  }, [user?.id]);
   const [syncing, setSyncing] = useState(false);
   const canToggleWeatherGlass = canDisableWeatherGlass(user);
 

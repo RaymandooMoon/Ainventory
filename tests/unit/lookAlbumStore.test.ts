@@ -1955,6 +1955,26 @@ describe('lookAlbumStore IndexedDB operations', () => {
           askedAt: closedAt1 + 10,
           sessionRef: 'ref-b',
           kind: 'session',
+          sessionStartedAt: closedAt1 - 60_000,
+        }),
+        false,
+        'another session that was already there is no new sign-in'
+      );
+      assert.equal(
+        await reopenLookAlbumOwner('101', {
+          askedAt: closedAt1 + 10,
+          sessionRef: 'ref-b',
+          kind: 'session',
+        }),
+        false,
+        'a session of unknown age is no new sign-in'
+      );
+      assert.equal(
+        await reopenLookAlbumOwner('101', {
+          askedAt: closedAt1 + 60_000,
+          sessionRef: 'ref-b',
+          kind: 'session',
+          sessionStartedAt: closedAt1 + 30_000,
         }),
         true
       );
