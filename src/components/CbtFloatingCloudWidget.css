@@ -139,6 +139,10 @@ body:has([role='dialog'][aria-modal='true']:not(.cbt-feedback-sheet)) .cbt-cloud
   animation: cbtCloudFloat 3.6s ease-in-out infinite;
 }
 
+html[data-software-draw='true'] .cbt-cloud-icon-wrap {
+  animation: none;
+}
+
 .cbt-cloud-svg {
   width: 26px;
   height: 22px;
@@ -164,6 +168,10 @@ body:has([role='dialog'][aria-modal='true']:not(.cbt-feedback-sheet)) .cbt-cloud
   transform-box: fill-box;
   transform-origin: center;
   animation: cbtCloudBlink 5.2s ease-in-out infinite;
+}
+
+html[data-software-draw='true'] .cbt-cloud-eye {
+  animation: none;
 }
 
 .cbt-cloud-smile {
