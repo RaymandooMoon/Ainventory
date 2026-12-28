@@ -572,7 +572,9 @@ describe('Calendar inactive garment guards', () => {
         })
     );
     assert.equal(movedForeign.lookups, 3);
-    assert.equal(movedForeign.result.status, 403);
+    // The same answer as for a garment that vanished.
+    assert.equal(movedForeign.result.status, pastVanished.result.status);
+    assert.deepEqual(movedForeign.result.json, pastVanished.result.json);
     assert.equal(await countWearLogs(), logsBeforeMove);
 
     const deletedLaterId = await createGarment('기록 후 삭제될 니트');

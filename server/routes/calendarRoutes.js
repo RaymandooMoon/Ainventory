@@ -11,6 +11,7 @@
  * CBT autonomous runner policy: EDITABLE domain router (scripts/cbt-approved-dev-runner.mjs).
  */
 
+import crypto from 'node:crypto';
 import {
   FUTURE_WORN_ERROR_EN,
   FUTURE_WORN_ERROR_KO,
@@ -135,6 +136,19 @@ export function registerCalendarRoutes(router, deps) {
         expectedHidden < 0 ||
         expectedHidden !== actualHidden
       ) {
+        return false;
+      }
+    }
+
+    if (Object.prototype.hasOwnProperty.call(expect, 'change_mark')) {
+      const rawExpectedMark = expect.change_mark;
+      if (
+        typeof rawExpectedMark === 'boolean' ||
+        (rawExpectedMark !== null && typeof rawExpectedMark === 'object')
+      ) {
+        return false;
+      }
+      if (String(existing.change_mark ?? '') !== String(rawExpectedMark ?? '')) {
         return false;
       }
     }
@@ -271,11 +285,10 @@ export function registerCalendarRoutes(router, deps) {
     preserveOutOfReachIds = new Set()
   ) {
     const allowedSet = new Set(allowedRealClosets);
-    let hasForeign = false;
     let hasOwnWishlist = false;
     const validIds = [];
     for (const gid of candidateIds) {
-      // Stale/deleted garment ids do not exist in `garments` and stay dropped as today.
+      // Missing and inaccessible garment ids are dropped alike so the answer does not reveal whether an id exists.
       if (!ownerById.has(gid)) continue;
       const owner = ownerById.get(gid);
       if (allowedSet.has(owner)) {
@@ -285,17 +298,7 @@ export function registerCalendarRoutes(router, deps) {
         validIds.push(gid);
       } else if (isWishlistClosetKey(owner) && canWriteClosetOwner(req, owner)) {
         hasOwnWishlist = true;
-      } else {
-        hasForeign = true;
       }
-    }
-    if (hasForeign) {
-      return {
-        ok: false,
-        status: 403,
-        code: null,
-        error: '다른 사용자의 옷은 착용 캘린더에 기록할 수 없습니다.',
-      };
     }
     if (hasOwnWishlist) {
       return {
@@ -725,7 +728,7 @@ export function registerCalendarRoutes(router, deps) {
       }
     }
 
-    // Validate item_ids: refuse foreign (403) and own wishlist (400 WISHLIST) garments; drop deleted ids as today.
+    // Validate item_ids: refuse own wishlist (400 WISHLIST) garments; drop missing and foreign ids alike.
     resolvedIds = dedupePositiveIntIds(resolvedIds);
     const allowedRealClosets = Array.from(
       new Set([targetCloset, ...(req.userClosetAuth?.realClosets || [])])
@@ -1247,7 +1250,7 @@ export function registerCalendarRoutes(router, deps) {
                   forUpdate: true,
                 })
               : new Map();
-            // Keep stored out-of-reach ids even if a cached older client sends them back; new out-of-reach ids are still refused (403).
+            // Keep stored out-of-reach ids even if a cached older client sends them back; new out-of-reach ids are dropped like missing ids.
             const preserveOutOfReachIds = prevItemIdSet;
             const garmentCheck = validateAndFilterCalendarGarments(
               req,
@@ -1339,7 +1342,8 @@ export function registerCalendarRoutes(router, deps) {
                   weather_summary = ?,
                   temp_c = ?,
                   note = ?,
-                  status = ?
+                  status = ?,
+                  change_mark = ?
               WHERE id = ?
             `)
             .run(
@@ -1350,6 +1354,7 @@ export function registerCalendarRoutes(router, deps) {
               Number.isFinite(nextTemp) ? nextTemp : null,
               nextNote,
               nextStatus,
+              crypto.randomUUID(),
               id
             );
 

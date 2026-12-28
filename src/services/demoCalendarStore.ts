@@ -242,6 +242,8 @@ export type DemoCalendarLogExpect = {
   status: string;
   item_ids: number[];
   outfit_id: number | null;
+  hidden_item_count?: number;
+  change_mark?: string;
   note: string;
   weather_summary: string;
   temp_c: number | null;

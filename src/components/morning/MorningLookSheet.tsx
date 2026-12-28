@@ -68,6 +68,8 @@ interface CalendarLogRow {
   outfit_id?: number | string | null;
   item_ids?: (number | string)[];
   items?: MorningLookGarment[];
+  hidden_item_count?: number | string | null;
+  change_mark?: string | null;
   weather_summary?: string;
   temp_c?: number | string | null;
   note?: string;
@@ -80,6 +82,7 @@ interface SavedLogSnapshot {
 }
 
 function buildExpectedFromStoredLog(stored: CalendarLogRow): DemoCalendarLogExpect {
+  const hiddenCount = Number(stored.hidden_item_count);
   return {
     worn_date: String(stored.worn_date ?? ''),
     status: String(stored.status ?? 'worn'),
@@ -90,6 +93,9 @@ function buildExpectedFromStoredLog(stored: CalendarLogRow): DemoCalendarLogExpe
       stored.outfit_id === ''
         ? null
         : Number(stored.outfit_id),
+    hidden_item_count:
+      Number.isSafeInteger(hiddenCount) && hiddenCount > 0 ? hiddenCount : 0,
+    change_mark: String(stored.change_mark ?? ''),
     note: String(stored.note ?? ''),
     weather_summary: String(stored.weather_summary ?? ''),
     temp_c:
