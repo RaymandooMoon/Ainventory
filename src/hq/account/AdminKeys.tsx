@@ -19,7 +19,7 @@ async function loadKeys(accountId: string): Promise<KeyOffice[]> {
   if (user.id !== accountId) throw new Error('HQ_ACCOUNT_CHANGED');
   const offices = workspaces.filter(w => w.role === 'owner' || w.role === 'admin');
   return Promise.all(offices.map(async office => {
-    const res = await fetch(keyPath(office.id), { cache: 'no-store' });
+    const res = await fetch(keyPath(office.id), { cache: 'no-store', headers: { 'x-hq-account': accountId } });
     if (!res.ok) throw new Error('HQ_CONNECTORS_UNAVAILABLE');
     const { connectors } = await res.json();
     if (!Array.isArray(connectors)) throw new Error('HQ_CONNECTORS_UNAVAILABLE');
@@ -43,18 +43,18 @@ export function AdminKeys({ accountId, lang }: { accountId: string; lang: HqLang
       <h2>{office.name}</h2>
       <p>{ACCOUNT_COPY[lang].keyUsage}</p>
       {office.connectors.map(connector => (
-        <AdminKeyCard key={connector.id} lang={lang} workspaceId={office.id} owner={office.role === 'owner'} connector={connector} />
+        <AdminKeyCard key={connector.id} lang={lang} accountId={accountId} workspaceId={office.id} owner={office.role === 'owner'} connector={connector} />
       ))}
     </section>
   ));
 }
 
-type CardProps = { lang: HqLang; workspaceId: string; owner: boolean; connector: Connector };
+type CardProps = { lang: HqLang; accountId: string; workspaceId: string; owner: boolean; connector: Connector };
 
-export function AdminKeyCard({ lang, workspaceId, owner, connector }: CardProps) {
+export function AdminKeyCard({ lang, accountId, workspaceId, owner, connector }: CardProps) {
   const t = ACCOUNT_COPY[lang];
   const [current, setCurrent] = useState<Connector | null>(connector);
-  const [phase, setPhase] = useState<'idle' | 'sending' | 'failed'>('idle');
+  const [phase, setPhase] = useState<'idle' | 'sending' | 'failed' | 'other-account'>('idle');
   const busy = phase === 'sending';
 
   async function change(action: 'confirm' | 'remove') {
@@ -65,10 +65,11 @@ export function AdminKeyCard({ lang, workspaceId, owner, connector }: CardProps)
     try {
       const res = await fetch(action === 'confirm' ? `${item}/confirm-age` : item, {
         method: action === 'remove' ? 'DELETE' : 'POST',
-        headers: { 'content-type': 'application/json', 'x-hq-request': '1' },
+        headers: { 'content-type': 'application/json', 'x-hq-request': '1', 'x-hq-account': accountId },
         body: action === 'remove' ? undefined : JSON.stringify({ age16Confirmed: true }),
       });
       const data = await res.json();
+      if (data.error === 'HQ_ACCOUNT_CHANGED') return setPhase('other-account');
       if (!res.ok || data.ok !== true) throw new Error('HQ_KEY_CHANGE_FAILED');
       setCurrent(action === 'confirm' ? { ...current, ageConfirmed: true } : null);
       setPhase('idle');
@@ -90,6 +91,7 @@ export function AdminKeyCard({ lang, workspaceId, owner, connector }: CardProps)
         <button type="button" className="hq-connect-btn is-ghost" disabled={busy} onClick={() => void change('remove')}>{t.removeKey}</button>
       </div>
       {phase === 'failed' && <p role="alert">{t.keyFailed}</p>}
+      {phase === 'other-account' && <p role="alert">{t.keyOtherAccount}</p>}
     </div>
   );
 }

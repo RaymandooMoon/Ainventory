@@ -89,6 +89,7 @@ import {
   getKnownStudioTemps,
   parseSeasons,
   resolveCalendarWeatherRecord,
+  resolveDisplayedOutfitTitle,
   resolveEffectiveStudioWeather,
   resolveGarmentDisplayName,
   resolveStudioCityDisplayLabel,
@@ -142,6 +143,14 @@ import {
   saveStoredStylingPreference,
 } from '../services/stylingPreferenceStore.ts';
 import { notifyGmpQuotaExceeded } from '../services/mapsClientService.ts';
+import {
+  claimStorageFullNotice,
+  getLookAlbumKeepCopy,
+  isPhoneOrTabletRuntime,
+  syncLookAlbumOnCalendarSave,
+} from '../services/lookAlbum/lookAlbumKeep.ts';
+import { computeOutfitComboId } from '../services/vton2DService.ts';
+import { normalizeHandedness } from '../services/vtonQualityControl.ts';
 import '../styles/atelierTokens.css';
 import '../styles/sharedClosetWishlist.css';
 import './OutfitWardrobeDrawer.css';
@@ -149,6 +158,8 @@ import './OutfitWardrobeDrawer.css';
 export default function OutfitStudioView({
   user,
   activeCloset,
+  isSharedCloset = false,
+  realClosets = [],
   garments = [],
   wishlistGarments = [],
   theme = 'light',
@@ -224,6 +235,11 @@ export default function OutfitStudioView({
   }, [skinProfile, bodySpec, user, storedAvatarSpec, storedAvatarHash]);
 
   const isDemoShowcaseAccount = useMemo(() => isDemoVtonAccount(user), [user]);
+  const openableClosetKeys = useMemo(() => {
+    if (!Array.isArray(realClosets) || realClosets.length === 0) return null;
+    const keys = realClosets.map((c) => c?.closetKey).filter(Boolean);
+    return keys.length > 0 ? keys : null;
+  }, [realClosets]);
 
   const [rawSlots, setSlots] = useState(() => {
     if (preEquippedGarment) {
@@ -383,6 +399,8 @@ export default function OutfitStudioView({
 
   const [savedOutfits, setSavedOutfits] = useState([]);
   const [outfitTitle, setOutfitTitle] = useState('');
+  const [sampleOutfitNumber, setSampleOutfitNumber] = useState(null);
+  const [hasCustomOutfitTitle, setHasCustomOutfitTitle] = useState(false);
   const [goldTitleAnimNonce, setGoldTitleAnimNonce] = useState(0);
   const [isGoldTitleWriting, setIsGoldTitleWriting] = useState(false);
   const [savingOutfit, setSavingOutfit] = useState(false);
@@ -396,10 +414,6 @@ export default function OutfitStudioView({
   const prevEquippedTitleSigRef = useRef('');
 
   useEffect(() => {
-    outfitTitleRef.current = outfitTitle;
-  }, [outfitTitle]);
-
-  useEffect(() => {
     return () => {
       if (goldTitleTimerRef.current) {
         clearTimeout(goldTitleTimerRef.current);
@@ -407,11 +421,7 @@ export default function OutfitStudioView({
     };
   }, []);
 
-  const triggerGoldAutoOutfitTitle = useCallback((nextTitle) => {
-    const clean = String(nextTitle || '').trim();
-    if (!clean) return;
-    setOutfitTitle(clean);
-    outfitTitleRef.current = clean;
+  const triggerGoldTitleAnimation = useCallback(() => {
     setGoldTitleAnimNonce((n) => n + 1);
     setIsGoldTitleWriting(true);
     if (goldTitleTimerRef.current) {
@@ -422,6 +432,18 @@ export default function OutfitStudioView({
       goldTitleTimerRef.current = null;
     }, STUDIO_TIMING_MS.goldTitleAnimationMs);
   }, []);
+
+  const triggerGoldAutoOutfitTitle = useCallback(
+    (nextTitle) => {
+      const clean = String(nextTitle || '').trim();
+      if (!clean) return;
+      setSampleOutfitNumber(null);
+      setOutfitTitle(clean);
+      outfitTitleRef.current = clean;
+      triggerGoldTitleAnimation();
+    },
+    [triggerGoldTitleAnimation]
+  );
 
   const {
     economyState,
@@ -1085,7 +1107,20 @@ export default function OutfitStudioView({
     () => isDemoShowcaseAccount && doesSlotsMatchDemoShowcase(slots, garments),
     [isDemoShowcaseAccount, slots, garments]
   );
-  const showcaseTitle = tx(lang, '샘플 코디 1', 'Sample outfit 1');
+  const displayedOutfitTitle = useMemo(
+    () =>
+      resolveDisplayedOutfitTitle({
+        outfitTitle,
+        hasCustomOutfitTitle,
+        sampleOutfitNumber,
+        lang,
+      }),
+    [outfitTitle, hasCustomOutfitTitle, sampleOutfitNumber, lang]
+  );
+
+  useEffect(() => {
+    outfitTitleRef.current = displayedOutfitTitle;
+  }, [displayedOutfitTitle]);
 
   const equippedWishlistCount = useMemo(
     () =>
@@ -1107,15 +1142,19 @@ export default function OutfitStudioView({
   useEffect(() => {
     if (prevEquippedTitleSigRef.current && prevEquippedTitleSigRef.current !== equippedTitleSig) {
       hasCustomOutfitTitleRef.current = false;
+      setHasCustomOutfitTitle(false);
     }
     prevEquippedTitleSigRef.current = equippedTitleSig;
   }, [equippedTitleSig]);
 
   useEffect(() => {
     if (isDemoShowcaseOutfitEquipped && !hasCustomOutfitTitleRef.current) {
-      setOutfitTitle(showcaseTitle);
+      setSampleOutfitNumber(1);
+      setOutfitTitle('');
+    } else if (!isDemoShowcaseOutfitEquipped) {
+      setSampleOutfitNumber(null);
     }
-  }, [isDemoShowcaseOutfitEquipped, showcaseTitle]);
+  }, [isDemoShowcaseOutfitEquipped]);
 
   const totalWearableCount = useMemo(
     () => garments.filter((g) => isWearableStudioGarment(g)).length,
@@ -1463,7 +1502,7 @@ export default function OutfitStudioView({
         activeLookIdx,
         activeVariantIdx,
         lookStyleConfig,
-        outfitTitle,
+        outfitTitle: displayedOutfitTitle,
         lang,
         isActiveVariantCustomEdited,
         originalVariantItemIds,
@@ -1478,7 +1517,7 @@ export default function OutfitStudioView({
       activeLookIdx,
       activeVariantIdx,
       lookStyleConfig,
-      outfitTitle,
+      displayedOutfitTitle,
       lang,
       isActiveVariantCustomEdited,
       originalVariantItemIds,
@@ -1669,7 +1708,13 @@ export default function OutfitStudioView({
       setUserLookChangeTick((n) => n + 1);
       if (applyShowcase) {
         setSlots(buildInitialStudioSlots(garments, null, true));
-        triggerGoldAutoOutfitTitle(showcaseTitle);
+        // The same clothes keep the name the person typed.
+        if (isDemoShowcaseOutfitEquipped && hasCustomOutfitTitleRef.current) return;
+        hasCustomOutfitTitleRef.current = false;
+        setHasCustomOutfitTitle(false);
+        setOutfitTitle('');
+        setSampleOutfitNumber(1);
+        triggerGoldTitleAnimation();
         return;
       }
       const rawMapped = mapWeatherRecToSlots(targetVariant, garments, dressingWeather, {
@@ -1697,8 +1742,8 @@ export default function OutfitStudioView({
       applySaggingPolicyForStyle,
       syncAutoOutfitTitleForRec,
       isDemoShowcaseAccount,
-      showcaseTitle,
-      triggerGoldAutoOutfitTitle,
+      isDemoShowcaseOutfitEquipped,
+      triggerGoldTitleAnimation,
     ]
   );
 
@@ -2054,6 +2099,59 @@ export default function OutfitStudioView({
     setSlots({ ...slots, [slotKey]: null });
   };
 
+  const syncLookAlbumForCurrentOutfit = useCallback(
+    (recordTodayKey, targetDayKey, isPlanned) => {
+      if (
+        !user ||
+        Number(user.id) <= 0 ||
+        user.isSampleDemo ||
+        isSiteDemoUser(user) ||
+        isDemoShowcaseAccount
+      ) {
+        return;
+      }
+      const albumSlots =
+        isEquippedStageOutdoor || !slots?.acc_umbrella
+          ? slots
+          : (({ acc_umbrella: _omitted, ...rest }) => rest)(slots);
+      const { outfitComboId: albumComboId } = computeOutfitComboId(
+        albumSlots,
+        normalizeHandedness(bridgedAvatar?.spec?.dominantHand, 'right'),
+        {
+          saggingFit: Boolean(effectiveSaggingFit),
+          topTuckMode: effectiveTopTuckMode,
+        }
+      );
+      void syncLookAlbumOnCalendarSave({
+        ownerId: user.id,
+        todayKey: recordTodayKey,
+        targetDayKey,
+        outfitComboId: albumComboId,
+        isPlanned,
+      }).then((res) => {
+        if (res.ok === false && res.reason === 'full' && claimStorageFullNotice(user.id)) {
+          showToast?.(
+            getLookAlbumKeepCopy({
+              lang,
+              isComputer: !isPhoneOrTabletRuntime(),
+            }).storageFull
+          );
+        }
+      });
+    },
+    [
+      user,
+      isDemoShowcaseAccount,
+      isEquippedStageOutdoor,
+      slots,
+      bridgedAvatar?.spec?.dominantHand,
+      effectiveSaggingFit,
+      effectiveTopTuckMode,
+      lang,
+      showToast,
+    ]
+  );
+
   const handleSaveOutfit = async (e) => {
     e?.preventDefault?.();
     if (!guardUserPermission(user, 'btn:outfits:save')) return;
@@ -2073,7 +2171,7 @@ export default function OutfitStudioView({
     setSavingOutfit(true);
     try {
       const title =
-        outfitTitle.trim() ||
+        displayedOutfitTitle.trim() ||
         localizeOutfitTitle(activeRecommendation?.title, lang) ||
         savableEquipped
           .slice(0, 2)
@@ -2114,6 +2212,10 @@ export default function OutfitStudioView({
         } catch {
           calendarFailed = true;
         }
+      }
+
+      if (ownedForCalendar.length > 0 && !calendarFailed) {
+        syncLookAlbumForCurrentOutfit(todayKey, targetDate, dayTarget === 'tomorrow');
       }
 
       markTodayOutfitGenerated();
@@ -2197,7 +2299,7 @@ export default function OutfitStudioView({
     setLoggingWornToday(true);
     try {
       const title =
-        outfitTitle.trim() ||
+        displayedOutfitTitle.trim() ||
         localizeOutfitTitle(activeRecommendation?.title, lang) ||
         ownedEquipped
           .slice(0, 2)
@@ -2221,6 +2323,7 @@ export default function OutfitStudioView({
           note: title,
         }),
       });
+      syncLookAlbumForCurrentOutfit(todayKey, todayKey, false);
       markTodayOutfitGenerated();
       trackProductEvent('wear_logged', {
         source: 'studio_quick',
@@ -2628,7 +2731,7 @@ export default function OutfitStudioView({
   ]);
 
   const resolvedOotdTitle =
-    outfitTitle.trim() ||
+    displayedOutfitTitle.trim() ||
     localizeOutfitTitle(activeRecommendation?.title, lang) ||
     tx(lang, '오늘의 코디', 'Today Look');
 
@@ -2725,6 +2828,9 @@ export default function OutfitStudioView({
         <div className="studio-25d-stage-col">
           <Studio25DCanvas
             isDemoShowcaseOutfitEquipped={isDemoShowcaseOutfitEquipped}
+            isSharedCloset={isSharedCloset}
+            openableClosetKeys={openableClosetKeys}
+            onLookAlbumNotice={showToast}
             slots={slots}
             isProvisionalInitialSlots={Boolean(
               !isDemoShowcaseAccount && !preEquippedGarment && !initialWeatherResolved
@@ -2818,15 +2924,20 @@ export default function OutfitStudioView({
             onUpdateStylingPref={handleUpdateStylingPref}
             selectedPlace={selectedPlace}
             outfitSaveBar={{
-              title: outfitTitle,
+              title: displayedOutfitTitle,
               onTitleChange: (val) => {
-                hasCustomOutfitTitleRef.current = val.trim().length > 0;
+                const isCustom = val.trim().length > 0;
+                hasCustomOutfitTitleRef.current = isCustom;
+                setHasCustomOutfitTitle(isCustom);
+                setSampleOutfitNumber(null);
                 setIsGoldTitleWriting(false);
                 setOutfitTitle(val);
               },
               onClearTitle: () => {
                 triggerHaptic('selection');
                 hasCustomOutfitTitleRef.current = false;
+                setHasCustomOutfitTitle(false);
+                setSampleOutfitNumber(null);
                 setIsGoldTitleWriting(false);
                 setOutfitTitle('');
               },
@@ -2842,6 +2953,12 @@ export default function OutfitStudioView({
               isGoldTitleWriting,
               goldTitleAnimNonce,
             }}
+          />
+
+          <div
+            data-look-album-offer-slot="true"
+            aria-live="polite"
+            className="look-album-offer-slot"
           />
 
           {/* Non-intrusive UV Smart Accessory 1-Tap Suggestion Card */}
@@ -2963,6 +3080,7 @@ export default function OutfitStudioView({
         streetViewUnavailable={isLiveSvUnavailableForTarget}
         streetViewBillingRequired={liveSvBillingError}
         defaultLightingIntensity={defaultLightingIntensity}
+        placeSearchDisabled={Boolean(user?.isSampleDemo) || isSiteDemoUser(user)}
         calendarSavedModal={calendarSavedModal}
         onDismissCalendarSavedModal={() => setCalendarSavedModal(null)}
         onCloseCalendarSavedModal={handleCloseCalendarSavedModal}

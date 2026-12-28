@@ -574,6 +574,8 @@ async function finalizeVerifiedUser(req, res, user, issueSession, deps) {
   const updatedUser = await db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
   const sessionToken =
     issueSession && updatedUser ? await deps.issueUserSession(req, res, updatedUser) : null;
+  const issuedRef =
+    sessionToken && typeof deps.sessionRef === 'function' ? deps.sessionRef(sessionToken) : null;
   return {
     ok: true,
     username: updatedUser.username,
@@ -582,6 +584,7 @@ async function finalizeVerifiedUser(req, res, user, issueSession, deps) {
     verifiedAt,
     verificationHash,
     sessionToken,
+    ...(issuedRef ? { sessionRef: issuedRef } : {}),
     user: sessionToken ? await deps.formatUserPayload(updatedUser) : undefined,
   };
 }
@@ -664,8 +667,9 @@ async function handleLogin(req, res, deps) {
   }
 
   deps.rateBuckets.delete(loginBucketKey);
-  const token = await deps.issueUserSession(req, res, user);
-  return res.json({ token, user: await deps.formatUserPayload(user) });
+  const token = await deps.issueUserSession(req, res, user, { checkedPasswordHash: snapshot.password_hash });
+  const ref = typeof deps.sessionRef === 'function' ? deps.sessionRef(token) : null;
+  return res.json({ token, ...(ref ? { sessionRef: ref } : {}), user: await deps.formatUserPayload(user) });
 }
 
 async function handleSiteDemo(req, res, deps) {
@@ -686,8 +690,9 @@ async function handleSiteDemo(req, res, deps) {
     ttlMs: 2 * 60 * 60 * 1000,
     setCookie: !isEmbedRequest,
   });
+  const ref = typeof deps.sessionRef === 'function' ? deps.sessionRef(token) : null;
   res.setHeader('Cache-Control', 'private, no-store');
-  return res.json({ token, user: await deps.formatUserPayload(demoUser) });
+  return res.json({ token, ...(ref ? { sessionRef: ref } : {}), user: await deps.formatUserPayload(demoUser) });
 }
 
 /**
@@ -721,8 +726,9 @@ async function handleOnboardingDemo(req, res, deps) {
     ttlMs: 2 * 60 * 60 * 1000,
     setCookie: true,
   });
+  const ref = typeof deps.sessionRef === 'function' ? deps.sessionRef(token) : null;
   res.setHeader('Cache-Control', 'private, no-store');
-  return res.json({ token, user: await deps.formatUserPayload(demoUser) });
+  return res.json({ token, ...(ref ? { sessionRef: ref } : {}), user: await deps.formatUserPayload(demoUser) });
 }
 
 export function registerAuthLegacyAndLoginRoutes(router, deps) {

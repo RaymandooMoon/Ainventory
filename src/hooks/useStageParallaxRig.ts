@@ -11,6 +11,7 @@
  */
 
 import { type RefObject, useEffect, useRef } from 'react';
+import { isStageStillImmediate } from '../utils/webglCapabilities.ts';
 
 export interface StageParallaxOffsetInput {
   readonly angleScrollDeg: number;
@@ -35,6 +36,7 @@ export interface UseStageParallaxRigOptions {
   readonly enabled: boolean;
   readonly angleScrollDeg?: number;
   readonly paused?: boolean;
+  readonly still?: boolean;
 }
 
 interface ParallaxRuntimeState {
@@ -191,11 +193,64 @@ function startParallaxRafLoop(
   return () => window.cancelAnimationFrame(rafId);
 }
 
+export function shouldRunStageParallaxRig(input: {
+  readonly enabled: boolean;
+  readonly paused?: boolean;
+  readonly still?: boolean;
+  readonly saveData?: boolean;
+}): boolean {
+  return Boolean(input.enabled && !input.paused && !input.still && !input.saveData);
+}
+
+export function mountStageParallaxRig(options: {
+  readonly hostEl: HTMLElement | null;
+  readonly enabled: boolean;
+  readonly paused?: boolean;
+  readonly still?: boolean;
+  readonly angleRef: RefObject<number>;
+  readonly saveData?: boolean;
+}): (() => void) | undefined {
+  const effectiveStill = options.still ?? isStageStillImmediate();
+  const canRun = shouldRunStageParallaxRig({
+    enabled: options.enabled,
+    paused: options.paused,
+    still: effectiveStill,
+    saveData: options.saveData ?? isSaveDataEnabled(),
+  });
+  if (!options.hostEl || !canRun || typeof window === 'undefined') {
+    resetStageVars(options.hostEl);
+    return undefined;
+  }
+
+  const state: ParallaxRuntimeState = {
+    pointerX: 0,
+    pointerY: 0,
+    pointerActive: false,
+    gyroX: 0,
+    gyroY: 0,
+    gyroActive: false,
+    curPx: 0,
+    curPy: 0,
+    lastWrittenPx: 0,
+    lastWrittenPy: 0,
+    reducedMotion: false,
+  };
+  const detachListeners = attachParallaxListeners(state, options.hostEl);
+  const stopRaf = startParallaxRafLoop(options.hostEl, state, options.angleRef);
+
+  return () => {
+    stopRaf();
+    detachListeners();
+    resetStageVars(options.hostEl);
+  };
+}
+
 export function useStageParallaxRig({
   containerRef,
   enabled,
   angleScrollDeg = 0,
   paused = false,
+  still,
 }: UseStageParallaxRigOptions): void {
   const angleRef = useRef(angleScrollDeg);
 
@@ -204,32 +259,12 @@ export function useStageParallaxRig({
   }, [angleScrollDeg]);
 
   useEffect(() => {
-    const hostEl = containerRef.current;
-    if (!hostEl || !enabled || paused || isSaveDataEnabled() || typeof window === 'undefined') {
-      resetStageVars(hostEl);
-      return undefined;
-    }
-
-    const state: ParallaxRuntimeState = {
-      pointerX: 0,
-      pointerY: 0,
-      pointerActive: false,
-      gyroX: 0,
-      gyroY: 0,
-      gyroActive: false,
-      curPx: 0,
-      curPy: 0,
-      lastWrittenPx: 0,
-      lastWrittenPy: 0,
-      reducedMotion: false,
-    };
-    const detachListeners = attachParallaxListeners(state, hostEl);
-    const stopRaf = startParallaxRafLoop(hostEl, state, angleRef);
-
-    return () => {
-      stopRaf();
-      detachListeners();
-      resetStageVars(hostEl);
-    };
-  }, [containerRef, enabled, paused]);
+    return mountStageParallaxRig({
+      hostEl: containerRef.current,
+      enabled,
+      paused,
+      still,
+      angleRef,
+    });
+  }, [containerRef, enabled, paused, still]);
 }

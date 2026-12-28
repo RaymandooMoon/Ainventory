@@ -210,6 +210,11 @@ export default function LoginView({
   );
   const appleClientIdAvailable = hasAppleClientId || Boolean(serverAuthConfig?.appleClientId);
   const browserDeletion = typeof window !== 'undefined' && isWebDeletionPath(window.location.pathname);
+  const deletionLine = browserDeletion ? (
+    <p className="atelier-web-deletion-line">
+      {isEn ? 'Sign in to open account deletion.' : '로그인하면 계정 삭제 화면이 열립니다.'}
+    </p>
+  ) : null;
   const [inAppBrowser] = useState(() => detectInAppBrowser());
   const [copiedInAppUrl, setCopiedInAppUrl] = useState(false);
   const copyResetTimerRef = useRef(null);
@@ -509,6 +514,7 @@ export default function LoginView({
     setLastAttempt('login');
     setLoadingAction('login');
     try {
+      const askedAt = Date.now();
       const data = await apiFetch('/auth/login', {
         method: 'POST',
         body: JSON.stringify({ username: username.trim(), password }),
@@ -516,7 +522,10 @@ export default function LoginView({
       setStoredToken(data.token);
       triggerHaptic('light');
       capturePendingLogoFlight(brandLogoRef.current);
-      onLoginSuccess(data.user);
+      onLoginSuccess(data.user, null, {
+        askedAt,
+        sessionRef: typeof data?.sessionRef === 'string' ? data.sessionRef : null,
+      });
     } catch (err) {
       const msg = localizeApiMessage(err.message, lang);
       const errCode = String(err?.data?.code || err?.code || '');
@@ -657,6 +666,7 @@ export default function LoginView({
     setLoadingAction('onboarding');
     triggerHaptic('light');
     try {
+      const askedAt = Date.now();
       const data = await apiFetch('/auth/onboarding-demo', {
         method: 'POST',
         body: JSON.stringify({}),
@@ -665,7 +675,10 @@ export default function LoginView({
       if (!data?.token || !data?.user) throw new Error('missing onboarding demo session');
       setStoredToken(String(data.token));
       capturePendingLogoFlight(brandLogoRef.current);
-      onLoginSuccess(data.user);
+      onLoginSuccess(data.user, null, {
+        askedAt,
+        sessionRef: typeof data?.sessionRef === 'string' ? data.sessionRef : null,
+      });
     } catch {
       setError(
         isEn
@@ -727,6 +740,7 @@ export default function LoginView({
     setLoadingAction('google');
     try {
       const credential = await requestGoogleIdToken({ clientId: resolvedGoogleClientId });
+      const askedAt = Date.now();
       const data = await apiFetch('/auth/google', {
         method: 'POST',
         body: JSON.stringify({
@@ -737,7 +751,10 @@ export default function LoginView({
       setStoredToken(data.token);
       triggerHaptic('light');
       capturePendingLogoFlight(brandLogoRef.current);
-      onLoginSuccess(data.user);
+      onLoginSuccess(data.user, null, {
+        askedAt,
+        sessionRef: typeof data?.sessionRef === 'string' ? data.sessionRef : null,
+      });
     } catch (err) {
       const errCode = String(err?.data?.code || err?.code || '').toUpperCase();
       if (err?.reason === 'not_configured') {
@@ -890,6 +907,7 @@ export default function LoginView({
         };
       }
 
+      const askedAt = Date.now();
       const data = await apiFetch('/auth/apple', {
         method: 'POST',
         body: JSON.stringify(bodyPayload),
@@ -897,7 +915,10 @@ export default function LoginView({
       setStoredToken(data.token);
       triggerHaptic('light');
       capturePendingLogoFlight(brandLogoRef.current);
-      onLoginSuccess(data.user);
+      onLoginSuccess(data.user, null, {
+        askedAt,
+        sessionRef: typeof data?.sessionRef === 'string' ? data.sessionRef : null,
+      });
     } catch (err) {
       if (err?.error === 'popup_closed_by_user' || err?.error === 'user_cancelled_authorize') {
         return;
@@ -1187,6 +1208,7 @@ export default function LoginView({
       const trimmedWeight = regWeightKg.trim();
       const parsedHeight = trimmedHeight ? Number(trimmedHeight) : Number.NaN;
       const parsedWeight = trimmedWeight ? Number(trimmedWeight) : Number.NaN;
+      const askedAt = Date.now();
       const data = await apiFetch('/auth/register-email', {
         method: 'POST',
         body: JSON.stringify({
@@ -1205,7 +1227,10 @@ export default function LoginView({
       setStoredToken(data.token);
       triggerHaptic('medium');
       capturePendingLogoFlight(brandLogoRef.current);
-      onLoginSuccess(data.user);
+      onLoginSuccess(data.user, null, {
+        askedAt,
+        sessionRef: typeof data?.sessionRef === 'string' ? data.sessionRef : null,
+      });
     } catch (err) {
       const msg = localizeApiMessage(err.message, lang);
       const errCode = String(err?.data?.code || err?.code || '');
@@ -1560,6 +1585,7 @@ export default function LoginView({
             )}
 
             {/* Top Priority: Google Sign-in and Apple Sign-in Stack */}
+            {deletionLine}
             <div className="atelier-social-stack">
               <GoogleSignInButton
                 id={GOOGLE_SIGN_IN_BTN_ID}
@@ -2343,6 +2369,7 @@ export default function LoginView({
         aria-hidden={!isIntro}
         inert={!isIntro}
       >
+        {deletionLine}
         <button
           id={CARBON_DOM_CONTRACT.introGetStartedBtnId}
           type="button"

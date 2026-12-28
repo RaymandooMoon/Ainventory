@@ -9,7 +9,7 @@ import { decryptCredentialSecret, encryptCredentialSecret, maskApiKeyPrefix } fr
 import { appendHqAudit } from './hqAuditLog.js';
 import { ensureHqSchema } from './hqSchema.js';
 import { HqError, lockHqWorkspace } from './hqWorkspaceService.js';
-import { HQ_POLICY_FROM, isNewHqPolicyInForce } from '../../src/shared/hqPolicyDate.js';
+import { HQ_ADMIN_KEY_AGE_FROM, isNewHqPolicyInForce } from '../../src/shared/hqPolicyDate.js';
 import { isProductionRuntime } from './hqConfig.js';
 
 export const HQ_CONNECTOR_PROVIDERS = Object.freeze(['openai', 'anthropic']);
@@ -36,8 +36,8 @@ function toConnector(row) {
   };
 }
 
-/** The question and the stored time start with the policy that names them, as at sign-up. */
-const asksAge = (env, now) => isNewHqPolicyInForce(now.getTime(), (!isProductionRuntime(env) && env.HQ_AGE_GATE_FROM) || HQ_POLICY_FROM);
+/** Only record a confirmation once the admin key age requirement applies. */
+const asksAge = (env, now) => isNewHqPolicyInForce(now.getTime(), (!isProductionRuntime(env) && env.HQ_AGE_GATE_FROM) || HQ_ADMIN_KEY_AGE_FROM);
 
 function requireAge16(answer) {
   if (answer !== true) throw new HqError('HQ_CONNECTOR_AGE_REQUIRED', 400);
@@ -66,12 +66,7 @@ export async function saveHqConnector(db, workspaceId, { provider, adminKey, age
   }
   const id = `con_${crypto.randomUUID()}`;
   return db.transaction(async (tx) => {
-    // An admin may be adding a key in someone else's workspace. Serialize with their account deletion.
-    if (auditActor) {
-      const lock = tx.dialect === 'postgres' ? ' FOR SHARE' : '';
-      if (!(await tx.prepare(`SELECT id FROM hq_users WHERE id = ? AND deleted_at IS NULL${lock}`).get(auditActor))) throw new HqError('HQ_AUTH_REQUIRED', 401);
-    }
-    await lockHqWorkspace(tx, workspaceId);
+    await lockHqWorkspace(tx, workspaceId, auditActor);
     await tx.prepare('DELETE FROM hq_connector_credentials WHERE workspace_id = ? AND provider = ?').run(workspaceId, provider);
     await tx
       .prepare('INSERT INTO hq_connector_credentials (id, workspace_id, provider, ciphertext, masked_prefix, created_at, age_confirmed_at, age_confirmed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
@@ -94,7 +89,7 @@ export async function confirmHqConnectorAge(db, workspaceId, connectorId, userId
   requireAge16(age16Confirmed);
   await ensureHqSchema(db);
   await db.transaction(async (tx) => {
-    await lockHqWorkspace(tx, workspaceId);
+    await lockHqWorkspace(tx, workspaceId, userId);
     const owner = await tx.prepare('SELECT owner_user_id FROM hq_workspaces WHERE id = ?').get(workspaceId);
     if (owner?.owner_user_id !== userId) throw new HqError('HQ_ROLE_REQUIRED', 403);
     const row = await tx.prepare('SELECT age_confirmed_at FROM hq_connector_credentials WHERE id = ? AND workspace_id = ?').get(connectorId, workspaceId);
@@ -125,7 +120,7 @@ export async function deleteHqConnector(db, workspaceId, connectorId, { auditAct
   await ensureHqSchema(db);
   const id = String(connectorId || '');
   await db.transaction(async (tx) => {
-    await lockHqWorkspace(tx, workspaceId);
+    await lockHqWorkspace(tx, workspaceId, auditActor);
     const res = await tx.prepare('DELETE FROM hq_connector_credentials WHERE id = ? AND workspace_id = ?').run(id, workspaceId);
     if (Number(res.changes) === 0) throw new HqError('HQ_CONNECTOR_NOT_FOUND', 404);
     if (auditActor) {

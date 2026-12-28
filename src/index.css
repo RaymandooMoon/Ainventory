@@ -793,6 +793,11 @@ img {
   animation: higShimmerSweep 1.65s var(--spring-ease) infinite;
 }
 
+html[data-software-draw='true'] .hig-squircle-skeleton::after,
+html[data-software-draw='true'] .hig-skeleton::after {
+  animation: none;
+}
+
 @keyframes higShimmerSweep {
   100% {
     transform: translateX(100%);

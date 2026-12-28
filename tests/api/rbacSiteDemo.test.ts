@@ -187,6 +187,9 @@ describe('RBAC Permission Management & site_demo Account Security', () => {
       body: JSON.stringify({ input: 'Seoul' }),
     });
     assert.equal(mapsRes.status, 403);
+    const mapsBody = (await mapsRes.json()) as { code?: string; role?: string };
+    assert.equal(mapsBody.code, 'SITE_DEMO_MAPS_BLOCKED');
+    assert.equal(mapsBody.role, 'site_demo');
 
     const deleteAccountRes = await fetch(`${baseUrl}/api/auth/account`, {
       method: 'DELETE',

@@ -340,20 +340,20 @@ export const SEASONS = [
 ];
 
 export const CITY_COORDS = [
-  { key: 'seoul', name: '서울 · 중구 명동', lat: 37.5665, lon: 126.978 },
-  { key: 'gangnam_yeoksam', name: '서울 강남구 역삼동', lat: 37.5007, lon: 127.0366 },
-  { key: 'mapo_yeonnam', name: '서울 마포구 연남동', lat: 37.5636, lon: 126.9254 },
-  { key: 'seongdong_seongsu', name: '서울 성동구 성수동', lat: 37.5446, lon: 127.056 },
-  { key: 'jongno_samcheong', name: '서울 종로구 삼청동', lat: 37.5844, lon: 126.9818 },
-  { key: 'yongsan_hannam', name: '서울 용산구 한남동', lat: 37.5349, lon: 127.0024 },
-  { key: 'bundang_jeongja', name: '성남 분당구 정자동', lat: 37.3665, lon: 127.1082 },
-  { key: 'busan_haeundae', name: '부산 해운대구 우동', lat: 35.1631, lon: 129.1636 },
-  { key: 'jeju_aewol', name: '제주 제주시 애월읍', lat: 33.4622, lon: 126.3292 },
-  { key: 'busan', name: '부산 중구 중앙동', lat: 35.1796, lon: 129.0756 },
-  { key: 'jeju', name: '제주 제주시 연동', lat: 33.4996, lon: 126.5312 },
-  { key: 'tokyo', name: '도쿄 시부야', lat: 35.6762, lon: 139.6503 },
-  { key: 'newyork', name: '뉴욕 소호', lat: 40.7128, lon: -74.006 },
-  { key: 'paris', name: '파리 마레', lat: 48.8566, lon: 2.3522 },
+  { key: 'seoul', name: '서울 · 중구 명동', nameEn: 'Seoul · Myeongdong, Jung-gu', lat: 37.5665, lon: 126.978 },
+  { key: 'gangnam_yeoksam', name: '서울 강남구 역삼동', nameEn: 'Seoul · Yeoksam-dong, Gangnam-gu', lat: 37.5007, lon: 127.0366 },
+  { key: 'mapo_yeonnam', name: '서울 마포구 연남동', nameEn: 'Seoul · Yeonnam-dong, Mapo-gu', lat: 37.5636, lon: 126.9254 },
+  { key: 'seongdong_seongsu', name: '서울 성동구 성수동', nameEn: 'Seoul · Seongsu-dong, Seongdong-gu', lat: 37.5446, lon: 127.056 },
+  { key: 'jongno_samcheong', name: '서울 종로구 삼청동', nameEn: 'Seoul · Samcheong-dong, Jongno-gu', lat: 37.5844, lon: 126.9818 },
+  { key: 'yongsan_hannam', name: '서울 용산구 한남동', nameEn: 'Seoul · Hannam-dong, Yongsan-gu', lat: 37.5349, lon: 127.0024 },
+  { key: 'bundang_jeongja', name: '성남 분당구 정자동', nameEn: 'Seongnam · Jeongja-dong, Bundang-gu', lat: 37.3665, lon: 127.1082 },
+  { key: 'busan_haeundae', name: '부산 해운대구 우동', nameEn: 'Busan · U-dong, Haeundae-gu', lat: 35.1631, lon: 129.1636 },
+  { key: 'jeju_aewol', name: '제주 제주시 애월읍', nameEn: 'Jeju · Aewol-eup', lat: 33.4622, lon: 126.3292 },
+  { key: 'busan', name: '부산 중구 중앙동', nameEn: 'Busan · Jungang-dong, Jung-gu', lat: 35.1796, lon: 129.0756 },
+  { key: 'jeju', name: '제주 제주시 연동', nameEn: 'Jeju · Yeon-dong', lat: 33.4996, lon: 126.5312 },
+  { key: 'tokyo', name: '도쿄 시부야', nameEn: 'Tokyo · Shibuya', lat: 35.6762, lon: 139.6503 },
+  { key: 'newyork', name: '뉴욕 소호', nameEn: 'New York · SoHo', lat: 40.7128, lon: -74.006 },
+  { key: 'paris', name: '파리 마레', nameEn: 'Paris · Le Marais', lat: 48.8566, lon: 2.3522 },
 ];
 
 export const STUDIO_SEED_BY_SUBCATEGORY = {

@@ -4,6 +4,7 @@ import {
   isCookieSessionActive,
   isSampleDemoMode,
 } from '../utils/api.ts';
+import { tx } from '../utils/i18n.ts';
 import type { CareMapServiceType } from '../utils/garmentCareEngine.ts';
 import {
   PLACE_PHOTO_PROXY_MAX_HEIGHT,
@@ -46,6 +47,26 @@ export interface NearbyCareShop {
   categoryLabel: string;
   googleMapsUri: string | null;
   serviceType: CareMapServiceType;
+}
+
+export const SITE_DEMO_MAPS_BLOCKED_CODE = 'SITE_DEMO_MAPS_BLOCKED';
+
+export function resolveMapsErrorMessage(
+  payload: { readonly code?: unknown; readonly error?: unknown } | null | undefined,
+  lang: string | undefined,
+  fallbackKo: string,
+  fallbackEn?: string
+): string {
+  if (String(payload?.code || '') === SITE_DEMO_MAPS_BLOCKED_CODE) {
+    return tx(
+      lang,
+      '샘플 화면에서는 장소를 검색할 수 없어요. 로그인하면 쓸 수 있어요.',
+      "Place search isn't available in the sample. Sign in to use it."
+    );
+  }
+  const serverMsg = typeof payload?.error === 'string' ? payload.error.trim() : '';
+  if (serverMsg) return serverMsg;
+  return tx(lang, fallbackKo, fallbackEn || fallbackKo);
 }
 
 let cachedBrowserMapsKey: string | null | undefined;
@@ -210,7 +231,14 @@ export async function autocompleteDestinationPlaces({
     if (checkAndNotifyQuota(res.status, data)) {
       throw new Error('QUOTA_EXCEEDED');
     }
-    throw new Error(String(data?.error || '장소 자동완성 검색에 실패했습니다.'));
+    throw new Error(
+      resolveMapsErrorMessage(
+        data,
+        lang,
+        '장소 자동완성 검색에 실패했습니다.',
+        'Failed to autocomplete places.'
+      )
+    );
   }
   return Array.isArray(data?.suggestions) ? data.suggestions : [];
 }
@@ -260,7 +288,14 @@ export async function searchDestinationPlacesWithLocation({
     if (checkAndNotifyQuota(res.status, data)) {
       throw new Error('QUOTA_EXCEEDED');
     }
-    throw new Error(String(data?.error || '거리뷰 지원 장소 검색에 실패했습니다.'));
+    throw new Error(
+      resolveMapsErrorMessage(
+        data,
+        lang,
+        '거리뷰 지원 장소 검색에 실패했습니다.',
+        'Failed to search Street View places.'
+      )
+    );
   }
   return Array.isArray(data?.places) ? (data.places as PlaceSearchCandidate[]) : [];
 }
@@ -287,7 +322,14 @@ export async function fetchDestinationPlaceDetails({
     if (checkAndNotifyQuota(res.status, data)) {
       throw new Error('QUOTA_EXCEEDED');
     }
-    throw new Error(String(data?.error || '장소 상세 정보를 불러오지 못했습니다.'));
+    throw new Error(
+      resolveMapsErrorMessage(
+        data,
+        lang,
+        '장소 상세 정보를 불러오지 못했습니다.',
+        'Failed to load place details.'
+      )
+    );
   }
   if (!data?.place) {
     throw new Error('장소 정보를 찾을 수 없습니다.');
@@ -326,7 +368,14 @@ export async function fetchNearbyCareShops({
     if (checkAndNotifyQuota(res.status, data)) {
       throw new Error('QUOTA_EXCEEDED');
     }
-    throw new Error(String(data?.error || '주변 세탁·수선소를 불러오지 못했습니다.'));
+    throw new Error(
+      resolveMapsErrorMessage(
+        data,
+        lang,
+        '주변 세탁·수선소를 불러오지 못했습니다.',
+        'Failed to load nearby laundry and tailoring shops.'
+      )
+    );
   }
   return {
     center: data?.center || { lat, lng },
@@ -459,7 +508,14 @@ export async function fetchPlaceBackdropBundle({
       if (checkAndNotifyQuota(res.status, data)) {
         throw new Error('QUOTA_EXCEEDED');
       }
-      throw new Error(String(data?.error || '장소 배경 정보를 불러오지 못했습니다.'));
+      throw new Error(
+        resolveMapsErrorMessage(
+          data,
+          safeLang,
+          '장소 배경 정보를 불러오지 못했습니다.',
+          'Failed to load place backdrop details.'
+        )
+      );
     }
 
     const normalized: PlaceBackdropBundleResponse = {

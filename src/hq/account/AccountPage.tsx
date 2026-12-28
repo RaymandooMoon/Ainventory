@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { HqLang } from '../hqCopy.ts';
 import { ACCOUNT_COPY, isDeleteWord } from './accountCopy.ts';
+import { HQ_ADMIN_KEY_AGE_FROM } from '../../shared/hqPolicyDate.js';
 import { usePolicyInForce } from '../usePolicyInForce.ts';
 import { AdminKeys } from './AdminKeys.tsx';
 import type { AccountCopy } from './accountCopy.ts';
@@ -79,6 +80,7 @@ function DeleteScreen({ account, lang, t, notice, onDeleted, onStale }: {
         <h2>{t.stays}</h2>
         <ul>
           {counts.otherWorkspaces > 0 ? <li>{t.staysOther}</li> : null}
+          {counts.otherWorkspaces > 0 ? <li>{t.staysOldKey}</li> : null}
           <li>{t.staysRecord}</li>
           <li>{t.staysBackup}</li>
           <li>{t.staysIp}</li>
@@ -113,7 +115,7 @@ export function AccountPage({ lang, search }: { lang: HqLang; search: string }) 
   const error = params.get('auth_error');
   const [account, setAccount] = useState<HqAccountState | null>(null);
   const [deleted, setDeleted] = useState(false);
-  const policyInForce = usePolicyInForce();
+  const askKeyAge = usePolicyInForce(HQ_ADMIN_KEY_AGE_FROM);
   const [outcome, setOutcome] = useState<HqDeleteOutcome | null>(null);
 
   const load = useCallback(async () => setAccount(await loadHqAccount()), []);
@@ -179,7 +181,7 @@ export function AccountPage({ lang, search }: { lang: HqLang; search: string }) 
           ) : (
             <>
               <AccountList account={account} lang={lang} t={t} />
-              {policyInForce && <AdminKeys key={account.id} accountId={account.id} lang={lang} />}
+              {askKeyAge && <AdminKeys key={account.id} accountId={account.id} lang={lang} />}
             </>
           )}
         </>

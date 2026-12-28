@@ -1040,8 +1040,8 @@ function LegalDisclosureModalInner({ initialDoc = 'privacy', onClose, lang = 'ko
             </strong>
             <p className="hig-caption">
               {isEn
-                ? 'Offline cache in IndexedDB is cleared on logout. When you delete your account, account records and sign-in data are deleted right away, and we try to delete photo files right away and retry if that fails. Our cloud provider\'s own backups may hold a copy until those backups expire. Try-on results made from December 25, 2026 are cleaned up regularly once they are 24 hours old. Payment records (5 years; subscriptions remove only the payment company\'s customer ID while keeping the internal account number, plan, order ID, amount, status and payment-company subscription ID — details at /account-deletion/), shared-closet items, anonymized bug reports, hosting access logs, and newsletters are handled separately. Details: ainvtry.com/privacy/ and ainvtry.com/account-deletion/.'
-                : '오프라인 조회용 IndexedDB 캐시는 로그아웃 시 정리됩니다. 계정을 삭제하면 계정·기록 데이터와 로그인 정보는 바로 삭제합니다. 사진 파일도 바로 삭제를 시도하고, 실패하면 다시 시도합니다. 클라우드 업체의 백업에는 백업이 만료될 때까지 사본이 남을 수 있습니다. 2026년 12월 25일부터 만든 피팅 결과는 24시간이 지나면 정기적으로 정리합니다. 결제 기록(5년, 구독은 결제사 고객 번호만 지우고 내부 계정 번호·요금제·주문번호·금액·상태·결제사 구독 번호는 유지 — 상세는 /account-deletion/), 공유 옷장 항목, 익명 오류 제보, 호스팅 접속 로그, 뉴스레터 구독은 따로 처리됩니다. 자세한 내용: ainvtry.com/privacy/ · ainvtry.com/account-deletion/.'}
+                ? 'Offline cache in IndexedDB is cleared on logout (fitting photos you choose to keep are an exception). When you delete your account, account records and sign-in data are deleted right away, and we try to delete photo files right away and retry if that fails. Our cloud provider\'s own backups may hold a copy until those backups expire. Try-on results made from December 25, 2026 are cleaned up regularly once they are 24 hours old. Payment records (5 years; subscriptions remove only the payment company\'s customer ID while keeping the internal account number, plan, order ID, amount, status and payment-company subscription ID — details at /account-deletion/), shared-closet items, anonymized bug reports, hosting access logs, and newsletters are handled separately. Details: ainvtry.com/privacy/ and ainvtry.com/account-deletion/.'
+                : '오프라인 조회용 IndexedDB 캐시는 로그아웃 시 정리됩니다(회원이 남기기로 고른 피팅 사진은 예외예요). 계정을 삭제하면 계정·기록 데이터와 로그인 정보는 바로 삭제합니다. 사진 파일도 바로 삭제를 시도하고, 실패하면 다시 시도합니다. 클라우드 업체의 백업에는 백업이 만료될 때까지 사본이 남을 수 있습니다. 2026년 12월 25일부터 만든 피팅 결과는 24시간이 지나면 정기적으로 정리합니다. 결제 기록(5년, 구독은 결제사 고객 번호만 지우고 내부 계정 번호·요금제·주문번호·금액·상태·결제사 구독 번호는 유지 — 상세는 /account-deletion/), 공유 옷장 항목, 익명 오류 제보, 호스팅 접속 로그, 뉴스레터 구독은 따로 처리됩니다. 자세한 내용: ainvtry.com/privacy/ · ainvtry.com/account-deletion/.'}
             </p>
           </div>
         ) : (
@@ -1064,6 +1064,16 @@ function LegalDisclosureModalInner({ initialDoc = 'privacy', onClose, lang = 'ko
               {isEn
                 ? 'Users retain full rights to garment photos uploaded to their closet and may export schedules (.ics) or delete items and accounts at any time.'
                 : '사용자가 등록한 의류 사진 및 코디 기록에 대한 권리는 사용자에게 귀속되며, 언제든 개별 삭제, 캘린더(.ics) 내보내기 또는 계정 영구 삭제를 수행할 수 있습니다.'}
+            </p>
+            <strong className="hig-body">
+              {tx(isEn ? 'en' : 'ko', '3. AI 피팅 그림', '3. AI Fitting Pictures')}
+            </strong>
+            <p className="hig-caption">
+              {tx(
+                isEn ? 'en' : 'ko',
+                '피팅 그림은 AI가 만든 결과이며, 실제 옷의 크기나 입은 모습과 다를 수 있습니다.',
+                'Fitting pictures are made by AI and may differ from the real size or look of the garment.'
+              )}
             </p>
           </div>
         )}

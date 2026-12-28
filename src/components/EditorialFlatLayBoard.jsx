@@ -25,6 +25,7 @@ import {
 } from '../services/vton2DService.ts';
 import { getStoredLang, localizeGarmentName, tx } from '../utils/i18n.ts';
 import { isIosSafariRuntime } from '../utils/iosSafariCompat.ts';
+import { shouldMountCharacterRelightCanvas } from '../utils/webglCapabilities.ts';
 import { scheduleIdleTask } from '../utils/resourcePriority.ts';
 import {
   computeCrossfadeBridgeState,
@@ -76,37 +77,37 @@ const SLOT_EDITORIAL_PRIORITY = {
 };
 
 const SLOT_BADGE_LABELS = {
-  outer: { ko: 'OUTER', en: 'OUTER' },
-  outer_mid: { ko: 'MID OUTER', en: 'MID OUTER' },
-  top_mid: { ko: 'MID TOP', en: 'MID TOP' },
-  top: { ko: 'TOP', en: 'TOP' },
-  onepiece: { ko: 'ONE-PIECE', en: 'ONE-PIECE' },
-  dress: { ko: 'DRESS', en: 'DRESS' },
-  underwear_top: { ko: 'INNER TOP', en: 'INNER TOP' },
-  underwear: { ko: 'UNDERWEAR', en: 'UNDERWEAR' },
-  bottom: { ko: 'BOTTOM', en: 'BOTTOM' },
-  socks: { ko: 'SOCKS', en: 'SOCKS' },
-  shoes: { ko: 'SHOES', en: 'SHOES' },
-  accessory: { ko: 'BAG', en: 'BAG' },
-  acc_umbrella: { ko: 'UMBRELLA', en: 'UMBRELLA' },
-  acc_belt: { ko: 'BELT', en: 'BELT' },
-  acc_head: { ko: 'HEAD', en: 'HEAD' },
-  headwear: { ko: 'HEADWEAR', en: 'HEADWEAR' },
-  acc_eyes: { ko: 'EYEWEAR', en: 'EYEWEAR' },
-  acc_neck: { ko: 'NECK', en: 'NECK' },
-  neckwear: { ko: 'NECKWEAR', en: 'NECKWEAR' },
-  acc_hand_left: { ko: 'L-GLOVE', en: 'L-GLOVE' },
-  acc_hand_right: { ko: 'R-GLOVE', en: 'R-GLOVE' },
-  acc_wrist_left: { ko: 'L-WATCH', en: 'L-WATCH' },
-  acc_wrist_right: { ko: 'R-WATCH', en: 'R-WATCH' },
-  jwl_neck: { ko: 'NECKLACE', en: 'NECKLACE' },
-  jwl_ear_left: { ko: 'L-EAR', en: 'L-EAR' },
-  jwl_ear_right: { ko: 'R-EAR', en: 'R-EAR' },
-  jwl_wrist_left: { ko: 'L-BANGLE', en: 'L-BANGLE' },
-  jwl_wrist_right: { ko: 'R-BANGLE', en: 'R-BANGLE' },
-  jwl_ring_left: { ko: 'L-RING', en: 'L-RING' },
-  jwl_ring_right: { ko: 'R-RING', en: 'R-RING' },
-  jwl_brooch: { ko: 'BROOCH', en: 'BROOCH' },
+  outer: { ko: '아우터', en: 'OUTER' },
+  outer_mid: { ko: '이너 아우터', en: 'MID OUTER' },
+  top_mid: { ko: '이너 상의', en: 'MID TOP' },
+  top: { ko: '상의', en: 'TOP' },
+  onepiece: { ko: '원피스', en: 'ONE-PIECE' },
+  dress: { ko: '드레스', en: 'DRESS' },
+  underwear_top: { ko: '속옷 상의', en: 'INNER TOP' },
+  underwear: { ko: '속옷', en: 'UNDERWEAR' },
+  bottom: { ko: '하의', en: 'BOTTOM' },
+  socks: { ko: '양말', en: 'SOCKS' },
+  shoes: { ko: '신발', en: 'SHOES' },
+  accessory: { ko: '가방', en: 'BAG' },
+  acc_umbrella: { ko: '우산', en: 'UMBRELLA' },
+  acc_belt: { ko: '벨트', en: 'BELT' },
+  acc_head: { ko: '모자', en: 'HEAD' },
+  headwear: { ko: '모자', en: 'HEADWEAR' },
+  acc_eyes: { ko: '안경', en: 'EYEWEAR' },
+  acc_neck: { ko: '넥웨어', en: 'NECK' },
+  neckwear: { ko: '넥웨어', en: 'NECKWEAR' },
+  acc_hand_left: { ko: '왼쪽 장갑', en: 'L-GLOVE' },
+  acc_hand_right: { ko: '오른쪽 장갑', en: 'R-GLOVE' },
+  acc_wrist_left: { ko: '왼쪽 시계', en: 'L-WATCH' },
+  acc_wrist_right: { ko: '오른쪽 시계', en: 'R-WATCH' },
+  jwl_neck: { ko: '목걸이', en: 'NECKLACE' },
+  jwl_ear_left: { ko: '왼 귀걸이', en: 'L-EAR' },
+  jwl_ear_right: { ko: '오른 귀걸이', en: 'R-EAR' },
+  jwl_wrist_left: { ko: '왼 팔찌', en: 'L-BANGLE' },
+  jwl_wrist_right: { ko: '오른 팔찌', en: 'R-BANGLE' },
+  jwl_ring_left: { ko: '왼 반지', en: 'L-RING' },
+  jwl_ring_right: { ko: '오른 반지', en: 'R-RING' },
+  jwl_brooch: { ko: '브로치', en: 'BROOCH' },
 };
 
 function clamp(val, min, max) {
@@ -620,6 +621,7 @@ const EditorialFlatLayBoard = memo(/** @param {Record<string, any>} props */ fun
   postLoginProgress = 0,
   onUserInteractFlatLay,
   saggingFit = false,
+  stageStill = false,
   pictureBodyEstimated = false,
   legacyMode,
   lang,
@@ -714,7 +716,12 @@ const EditorialFlatLayBoard = memo(/** @param {Record<string, any>} props */ fun
   const [embedVisible, setEmbedVisible] = useState(() =>
     typeof window !== 'undefined' ? window.__AINVTRY_EMBED_VISIBLE__ !== false : true
   );
-  const shouldMountRelightCanvas = relightMountReady && (embedVisible || !isIosSafariRuntime());
+  const shouldMountRelightCanvas = shouldMountCharacterRelightCanvas({
+    stageStill: Boolean(stageStill),
+    relightMountReady,
+    embedVisible,
+    isIosSafari: isIosSafariRuntime(),
+  });
   const isRelightCanvasActive = Boolean(
     hasAiImage && relightCanvasReady && shouldMountRelightCanvas
   );
@@ -746,11 +753,16 @@ const EditorialFlatLayBoard = memo(/** @param {Record<string, any>} props */ fun
   }, [hasAiImage, aiImageUrl]);
 
   useEffect(() => {
+    if (stageStill) {
+      setRelightMountReady(false);
+      setRelightCanvasReady(false);
+      return undefined;
+    }
     if (!hasAiImage || !aiPrimaryPainted || relightMountReady) return undefined;
     return scheduleIdleTask(() => {
       setRelightMountReady(true);
     }, 320);
-  }, [hasAiImage, aiPrimaryPainted, relightMountReady]);
+  }, [stageStill, hasAiImage, aiPrimaryPainted, relightMountReady]);
 
   const stageRef = useRef(null);
   const aiImgRef = useRef(null);
