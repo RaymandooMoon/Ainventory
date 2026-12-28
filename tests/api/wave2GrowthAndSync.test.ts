@@ -563,7 +563,7 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
     const owner = await registerUser('wave2-pack-owner@example.com', 'PackOwner');
     const partner = await registerUser('wave2-pack-partner@example.com', 'PackPartner');
     const partnerPngDataUrl =
-      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0X8AAAAASUVORK5CYII=';
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAD0lEQVQImWP4//9/AwgDACDrBvvdapRmAAAAAElFTkSuQmCC';
 
     const createPhotoGarment = async (
       token: string,
@@ -788,7 +788,7 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
     const readablePartner = await registerUser('wave2-patch-read@example.com', 'PatchRead');
     const leftPartner = await registerUser('wave2-patch-left@example.com', 'PatchLeft');
     const pngB =
-      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0X8AAAAASUVORK5CYII=';
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAD0lEQVQImWP4//9/AwgDACDrBvvdapRmAAAAAElFTkSuQmCC';
 
     const createPhotoGarment = async (
       token: string,
