@@ -74,7 +74,6 @@ export default function InviteLandingOverlay({
   const errorMsg = acceptError || (previewState.key === requestKey ? previewState.errorMsg : '');
 
   const isAuthenticatedMember = Boolean(user && user.id && user.id > 0 && !user.isSampleDemo && !user.isSiteDemo);
-  const initialClosetKeysRef = useRef<Set<string> | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -83,23 +82,6 @@ export default function InviteLandingOverlay({
       mountedRef.current = false;
     };
   }, []);
-
-  useEffect(() => {
-    initialClosetKeysRef.current = null;
-    if (!isAuthenticatedMember) return undefined;
-    let active = true;
-    fetchFreshClosetsOverview()
-      .then((overview) => {
-        if (!active) return;
-        initialClosetKeysRef.current = new Set(overview.realClosets.map((c) => c.closetKey));
-      })
-      .catch(() => {
-        // Non-fatal baseline snapshot
-      });
-    return () => {
-      active = false;
-    };
-  }, [isAuthenticatedMember, user?.id]);
   const inAppInfo = typeof navigator !== 'undefined' ? detectInAppBrowser(navigator.userAgent) : { isInApp: false, appName: null };
   const externalBrowserUrl =
     typeof window !== 'undefined' && inAppInfo.isInApp
@@ -199,7 +181,8 @@ export default function InviteLandingOverlay({
         );
         return;
       }
-      if (isUncertainClosetError(err, INVITE_ACCEPT_QUEUED_CODE)) {
+      const isConflict = err instanceof ApiError && err.status === 409;
+      if (isUncertainClosetError(err, INVITE_ACCEPT_QUEUED_CODE) || isConflict) {
         const [freshOverview, afterPreview] = await Promise.all([
           fetchFreshClosetsOverview().catch(() => null),
           fetchFreshInvitationPreview(token).catch(() => null),
@@ -210,36 +193,30 @@ export default function InviteLandingOverlay({
           setAcceptError(unconfirmedMsg);
           return;
         }
-        let joinedCloset =
+        const acceptedByMePreview =
+          afterPreview?.valid === false &&
+          'acceptedByMe' in afterPreview &&
+          afterPreview.acceptedByMe === true
+            ? afterPreview
+            : null;
+        const alreadyMemberKey =
           afterPreview?.valid === true &&
           afterPreview.emailMismatch !== true &&
           afterPreview.alreadyMember &&
           afterPreview.closetKey
-            ? freshOverview.realClosets.find((c) => c.closetKey === afterPreview.closetKey) || null
-            : null;
-        const previewClosetName =
-          preview && preview.valid && preview.emailMismatch !== true ? preview.closetName : '';
-        if (!joinedCloset && initialClosetKeysRef.current) {
-          const addedShared = freshOverview.realClosets.filter(
-            (c) => c.closetType === 'shared' && !initialClosetKeysRef.current?.has(c.closetKey)
-          );
-          if (afterPreview?.valid === false && afterPreview.status === 'accepted') {
-            joinedCloset =
-              (previewClosetName
-                ? addedShared.find((c) => c.name === previewClosetName)
-                : null) ||
-              (addedShared.length === 1 ? addedShared[0] : null);
-          } else if (!afterPreview && previewClosetName) {
-            joinedCloset = addedShared.find((c) => c.name === previewClosetName) || null;
-          }
-        }
+            ? afterPreview.closetKey
+            : '';
+        const targetKey = acceptedByMePreview?.closetKey || alreadyMemberKey;
+        const joinedCloset = targetKey
+          ? freshOverview.realClosets.find((c) => c.closetKey === targetKey) || null
+          : null;
         if (joinedCloset) {
           clearPendingInviteToken();
           triggerHaptic('light');
           onAccepted(
             {
               ok: true,
-              mode: isMerge ? 'merge' : 'invite',
+              mode: acceptedByMePreview ? acceptedByMePreview.mode : isMerge ? 'merge' : 'invite',
               closet: {
                 id: joinedCloset.id,
                 closetKey: joinedCloset.closetKey,
@@ -255,9 +232,10 @@ export default function InviteLandingOverlay({
         }
         triggerHaptic('warning');
         if (
-          afterPreview?.valid === true &&
-          afterPreview.emailMismatch !== true &&
-          afterPreview.alreadyMember === false
+          (afterPreview?.valid === true &&
+            afterPreview.emailMismatch !== true &&
+            afterPreview.alreadyMember === false) ||
+          (isConflict && afterPreview !== null)
         ) {
           setAcceptError(
             localizeApiMessage((err as Error)?.message, lang) ||

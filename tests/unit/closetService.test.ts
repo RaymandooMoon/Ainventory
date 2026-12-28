@@ -1012,7 +1012,10 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
       isLastMember: false,
       destinationClosetKey: 'closet_u2',
       keepsClosetAsPersonal: false,
-      othersItemCount: 3,
+      garments: [
+        { id: 10, ownerUserId: 1, ownershipScope: 'personal', action: 'stay' },
+        { id: 11, ownerUserId: 2, ownershipScope: 'personal', action: 'move' },
+      ],
     });
     assert.equal(
       basePlan,
@@ -1021,7 +1024,24 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
         isLastMember: false,
         destinationClosetKey: 'closet_u2',
         keepsClosetAsPersonal: false,
-        othersItemCount: 3,
+        garments: [
+          { id: 11, ownerUserId: 2, ownershipScope: 'personal', action: 'move' },
+          { id: 10, ownerUserId: 1, ownershipScope: 'personal', action: 'stay' },
+        ],
+      })
+    );
+    // Changing owner or scope with the same count must change the plan token.
+    assert.notEqual(
+      basePlan,
+      computeLeavePlanToken({
+        memberIds: [1, 2],
+        isLastMember: false,
+        destinationClosetKey: 'closet_u2',
+        keepsClosetAsPersonal: false,
+        garments: [
+          { id: 10, ownerUserId: 2, ownershipScope: 'personal', action: 'move' },
+          { id: 11, ownerUserId: 1, ownershipScope: 'personal', action: 'stay' },
+        ],
       })
     );
     assert.notEqual(
@@ -1031,7 +1051,10 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
         isLastMember: false,
         destinationClosetKey: 'closet_u2',
         keepsClosetAsPersonal: false,
-        othersItemCount: 4,
+        garments: [
+          { id: 10, ownerUserId: 1, ownershipScope: 'personal', action: 'stay' },
+          { id: 11, ownerUserId: 2, ownershipScope: 'shared', action: 'stay' },
+        ],
       })
     );
     assert.notEqual(
@@ -1041,7 +1064,10 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
         isLastMember: true,
         destinationClosetKey: 'closet_u2',
         keepsClosetAsPersonal: false,
-        othersItemCount: 3,
+        garments: [
+          { id: 10, ownerUserId: 1, ownershipScope: 'personal', action: 'take_and_move' },
+          { id: 11, ownerUserId: 2, ownershipScope: 'personal', action: 'move' },
+        ],
       })
     );
 
@@ -1056,12 +1082,15 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
             if (normalized.startsWith('SELECT COUNT(*) AS cnt FROM garments')) {
               return { cnt: 2 };
             }
-            if (normalized.includes('AS mine_cnt')) {
-              return { mine_cnt: 1, others_cnt: 1 };
-            }
             return undefined;
           },
           async all() {
+            if (normalized.includes('FROM garments WHERE closet_owner = ? ORDER BY id ASC')) {
+              return [
+                { id: 10, owner_user_id: 1, ownership_scope: 'personal' },
+                { id: 11, owner_user_id: 2, ownership_scope: 'personal' },
+              ];
+            }
             if (normalized.includes('cm.role AS my_role')) {
               return [
                 {
@@ -1150,11 +1179,48 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
       'utf8'
     );
 
-    // Corrected kept-as-personal sentence
-    assert.equal(modalSrc.includes('내 옷과 기록은 지워지지 않고'), true);
-    assert.equal(modalSrc.includes('Your clothes and records will not be deleted'), true);
-    assert.equal(/(?<!내 )옷과 기록은 지워지지 않고/.test(modalSrc), false);
+    // SC3 kept-as-personal card and toast sentences (accurate about others' erased notes/costs)
+    assert.ok(
+      modalSrc.includes(
+        '옮길 다른 개인 옷장이 없어 이 옷장을 내 개인 옷장으로 바꿔 그대로 둬요. 옷과 내가 적은 기록은 남고, 다른 사람이 적은 관리 메모와 비용은 지워져요. 대기 중인 초대는 모두 취소돼요.'
+      )
+    );
+    assert.ok(
+      modalSrc.includes(
+        'You have no other personal closet to move items to, so this closet will become your personal closet. Clothes and the records you wrote stay, and care notes and costs others wrote are erased. Pending invitations will be cancelled.'
+      )
+    );
+    assert.ok(
+      modalSrc.includes(
+        '옮길 다른 개인 옷장이 없어 이 옷장을 내 개인 옷장으로 바꿨어요. 옷과 내가 적은 기록은 남고, 다른 사람이 적은 관리 메모와 비용은 지웠어요. 대기 중인 초대는 모두 취소했어요.'
+      )
+    );
+    assert.ok(
+      modalSrc.includes(
+        'No other personal closet was available, so this closet became your personal closet. Clothes and the records you wrote stayed, care notes and costs others wrote were erased, and pending invitations were cancelled.'
+      )
+    );
+    assert.equal(modalSrc.includes('옷과 기록은 지워지지 않고'), false);
     assert.equal(modalSrc.includes('Clothes and records will not be deleted'), false);
+
+    // Moving my clothes also states others' care notes/costs on my clothes are erased
+    const myClothesNotesKo = '내 옷에 다른 사람이 적은 관리 메모와 비용은 옮기지 않고 지워져요.';
+    const myClothesNotesEn =
+      'Care notes and costs others wrote on your clothes are not moved and are erased.';
+    assert.equal(modalSrc.split(myClothesNotesKo).length - 1, 2);
+    assert.equal(modalSrc.split(myClothesNotesEn).length - 1, 2);
+
+    // InviteLandingOverlay never guesses acceptance by closet names or baseline key snapshots
+    assert.equal(overlaySrc.includes('initialClosetKeysRef'), false);
+    assert.equal(overlaySrc.includes('addedShared'), false);
+    assert.equal(overlaySrc.includes('previewClosetName'), false);
+    assert.match(overlaySrc, /afterPreview\.acceptedByMe === true/);
+    assert.match(overlaySrc, /const isConflict = err instanceof ApiError && err\.status === 409;/);
+    assert.match(overlaySrc, /isUncertainClosetError\(err, INVITE_ACCEPT_QUEUED_CODE\) \|\| isConflict/);
+
+    // SharedClosetModal clears shown link when fresh overview drops it as pending
+    assert.match(modalSrc, /const clearGeneratedIfNotPending = \(overview: ClosetsOverview/);
+    assert.match(modalSrc, /generatedSeenInPendingRef/);
 
     // Last-member takeover sentence in all 3 branches (with othersItemCount > 0)
     const takeoverKo =
@@ -1179,9 +1245,10 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
     const revokeEnd = modalSrc.indexOf('const handleRenameSubmit = async', revokeStart);
     assert.ok(revokeStart > 0 && revokeEnd > revokeStart);
     const revokeBlock = modalSrc.slice(revokeStart, revokeEnd);
-    assert.match(revokeBlock, /setGeneratedInviteUrl\(''\);/);
-    assert.match(revokeBlock, /setGeneratedChannel\(null\);/);
-    assert.match(revokeBlock, /setGeneratedInvitationId\(null\);/);
+    assert.match(revokeBlock, /clearGeneratedIfNotPending\(overview, invitationId\);/);
+    assert.match(modalSrc, /setGeneratedInviteUrl\(''\);/);
+    assert.match(modalSrc, /setGeneratedChannel\(null\);/);
+    assert.match(modalSrc, /setGeneratedInvitationId\(null\);/);
 
     // 409 LEAVE_PLAN_CHANGED path reloads closets, keeps leave card open, and does not leave
     assert.match(serviceSrc, /if \(typeof expectedPlan === 'string' && expectedPlan\.trim\(\)\) \{\s*payload\.expectedPlan = expectedPlan\.trim\(\);/);

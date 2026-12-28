@@ -96,6 +96,7 @@ function SharedClosetModalContent({
   const [renameValue, setRenameValue] = useState(() => activeCloset.name || '');
   const [confirmLeave, setConfirmLeave] = useState(false);
   const inviteRequestInFlightRef = useRef(false);
+  const generatedSeenInPendingRef = useRef(false);
   const mountedRef = useRef(true);
   const sheetInstanceRef = useRef(0);
 
@@ -107,6 +108,45 @@ function SharedClosetModalContent({
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (generatedInvitationId === null) {
+      generatedSeenInPendingRef.current = false;
+      return;
+    }
+    const isPending = activeCloset.pendingInvitations.some(
+      (inv) => inv.id === generatedInvitationId
+    );
+    if (isPending) {
+      generatedSeenInPendingRef.current = true;
+    } else if (generatedSeenInPendingRef.current) {
+      generatedSeenInPendingRef.current = false;
+      setGeneratedInviteUrl('');
+      setGeneratedChannel(null);
+      setGeneratedInvitationId(null);
+    }
+  }, [activeCloset.pendingInvitations, generatedInvitationId]);
+
+  const clearGeneratedIfNotPending = (overview: ClosetsOverview, cancelledId?: number) => {
+    const updatedCloset = overview.realClosets.find(
+      (c) => c.closetKey === activeCloset.closetKey
+    );
+    const shownStillPending =
+      updatedCloset && generatedInvitationId !== null
+        ? updatedCloset.pendingInvitations.some((inv) => inv.id === generatedInvitationId)
+        : updatedCloset && cancelledId !== undefined
+          ? updatedCloset.pendingInvitations.length > 0
+          : true;
+    if (
+      (cancelledId !== undefined && generatedInvitationId === cancelledId) ||
+      !shownStillPending
+    ) {
+      generatedSeenInPendingRef.current = false;
+      setGeneratedInviteUrl('');
+      setGeneratedChannel(null);
+      setGeneratedInvitationId(null);
+    }
+  };
 
   const beginRequest = () => {
     const memberId = getCurrentDeviceMemberId();
@@ -348,20 +388,7 @@ function SharedClosetModalContent({
       if (!req.isSameMember()) return;
       req.applyOverview(overview);
       if (!req.isCurrentSheet()) return;
-      const updatedCloset = overview.realClosets.find(
-        (c) => c.closetKey === activeCloset.closetKey
-      );
-      const shownStillPending =
-        updatedCloset && generatedInvitationId !== null
-          ? updatedCloset.pendingInvitations.some((inv) => inv.id === generatedInvitationId)
-          : updatedCloset
-            ? updatedCloset.pendingInvitations.length > 0
-            : true;
-      if (generatedInvitationId === invitationId || !shownStillPending) {
-        setGeneratedInviteUrl('');
-        setGeneratedChannel(null);
-        setGeneratedInvitationId(null);
-      }
+      clearGeneratedIfNotPending(overview, invitationId);
       showToast?.(tx(lang, '대기 중인 초대를 취소했어요.', 'Pending invitation cancelled.'));
     } catch (err) {
       if (req.isCurrentSheet()) {
@@ -384,6 +411,7 @@ function SharedClosetModalContent({
       if (!req.isSameMember()) return;
       req.applyOverview(overview);
       if (!req.isCurrentSheet()) return;
+      clearGeneratedIfNotPending(overview);
       setRenameOpen(false);
       showToast?.(tx(lang, '옷장 이름을 바꿨어요.', 'Closet renamed.'));
     } catch (err) {
@@ -423,8 +451,8 @@ function SharedClosetModalContent({
       return counts.keptAsPersonal
         ? tx(
             lang,
-            '옮길 다른 개인 옷장이 없어 이 옷장을 내 개인 옷장으로 바꿨어요. 옷과 기록은 그대로 남고 대기 중인 초대는 모두 취소했어요.',
-            'No other personal closet was available, so this closet became your personal closet. Clothes and records stayed, and pending invitations were cancelled.'
+            '옮길 다른 개인 옷장이 없어 이 옷장을 내 개인 옷장으로 바꿨어요. 옷과 내가 적은 기록은 남고, 다른 사람이 적은 관리 메모와 비용은 지웠어요. 대기 중인 초대는 모두 취소했어요.',
+            'No other personal closet was available, so this closet became your personal closet. Clothes and the records you wrote stayed, care notes and costs others wrote were erased, and pending invitations were cancelled.'
           )
         : reclaimedCount > 0 && movedOthersCount > 0
           ? destClosetName
@@ -520,6 +548,9 @@ function SharedClosetModalContent({
           req.applyOverview(freshOverview);
         }
         if (!req.isCurrentSheet()) return;
+        if (freshOverview) {
+          clearGeneratedIfNotPending(freshOverview);
+        }
         setConfirmLeave(true);
         setLeaveErrorMsg(
           tx(
@@ -594,6 +625,7 @@ function SharedClosetModalContent({
       if (!req.isSameMember()) return;
       req.applyOverview(res);
       if (!req.isCurrentSheet()) return;
+      clearGeneratedIfNotPending(res);
       showToast?.(
         tx(lang, `${memberName}님과의 공유를 해제했어요.`, `Removed ${memberName} from this closet.`)
       );
@@ -624,6 +656,7 @@ function SharedClosetModalContent({
         if (wasRemoved) {
           req.applyOverview(freshOverview);
           if (!req.isCurrentSheet()) return;
+          clearGeneratedIfNotPending(freshOverview);
           showToast?.(
             tx(
               lang,
@@ -1006,8 +1039,8 @@ function SharedClosetModalContent({
                     <p className="text-xs leading-relaxed" data-leave-kept-notice="true">
                       {tx(
                         lang,
-                        '옮길 다른 개인 옷장이 없어 이 옷장을 내 개인 옷장으로 바꿔 그대로 둬요. 내 옷과 기록은 지워지지 않고 대기 중인 초대는 모두 취소돼요.',
-                        'You have no other personal closet to move items to, so this closet will become your personal closet and stay intact. Your clothes and records will not be deleted, and pending invitations will be cancelled.'
+                        '옮길 다른 개인 옷장이 없어 이 옷장을 내 개인 옷장으로 바꿔 그대로 둬요. 옷과 내가 적은 기록은 남고, 다른 사람이 적은 관리 메모와 비용은 지워져요. 대기 중인 초대는 모두 취소돼요.',
+                        'You have no other personal closet to move items to, so this closet will become your personal closet. Clothes and the records you wrote stay, and care notes and costs others wrote are erased. Pending invitations will be cancelled.'
                       )}
                     </p>
                     {activeCloset.memberCount === 1 && othersItemCount > 0 && (
@@ -1046,6 +1079,13 @@ function SharedClosetModalContent({
                         lang,
                         `공유 옷장에서 나가면 내가 원래 등록한 옷은 "${leaveDestLabel}"(내 개인 옷장)으로 옮겨져요.`,
                         `Leaving moves items owned by you to "${leaveDestLabel}" (your personal closet).`
+                      )}
+                    </p>
+                    <p className="text-xs leading-relaxed" data-leave-my-clothes-notes-notice="true">
+                      {tx(
+                        lang,
+                        '내 옷에 다른 사람이 적은 관리 메모와 비용은 옮기지 않고 지워져요.',
+                        'Care notes and costs others wrote on your clothes are not moved and are erased.'
                       )}
                     </p>
                     {activeCloset.memberCount > 1 && (
@@ -1092,6 +1132,13 @@ function SharedClosetModalContent({
                         lang,
                         '공유 옷장에서 나가면 내가 원래 등록한 옷은 내 개인 옷장으로 안전하게 되돌아와요.',
                         'Leaving returns items owned by you back to your personal closet.'
+                      )}
+                    </p>
+                    <p className="text-xs leading-relaxed" data-leave-my-clothes-notes-notice="true">
+                      {tx(
+                        lang,
+                        '내 옷에 다른 사람이 적은 관리 메모와 비용은 옮기지 않고 지워져요.',
+                        'Care notes and costs others wrote on your clothes are not moved and are erased.'
                       )}
                     </p>
                     {activeCloset.memberCount > 1 && (

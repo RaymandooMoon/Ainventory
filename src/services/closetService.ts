@@ -94,6 +94,14 @@ export type InvitationPreview =
       status: 'pending' | 'accepted' | 'revoked' | 'expired';
     }
   | {
+      valid: false;
+      status: 'accepted';
+      acceptedByMe: true;
+      closetKey: string;
+      closetName: string;
+      mode: ClosetInviteMode;
+    }
+  | {
       valid: true;
       status: 'pending';
       emailMismatch: true;
