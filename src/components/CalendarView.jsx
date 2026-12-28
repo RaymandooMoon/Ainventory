@@ -20,6 +20,7 @@ import {
   apiFetch,
   getConfiguredApiBaseUrl,
   getStoredToken,
+  isEffectivelyOffline,
   isSiteDemoUser,
   isStaticStandaloneWithoutApi,
 } from '../utils/api.ts';
@@ -1762,20 +1763,17 @@ export default function CalendarView({
       } else {
         // Read raw rows at press time so a retry after LOG_CHANGED sends the reloaded values.
         const storedRow = logsRef.current.find((l) => Number(l?.id) === Number(logId)) || null;
-        try {
-          await apiFetch(`/calendar/${logId}`, {
-            method: 'DELETE',
-            ...(storedRow
-              ? { body: JSON.stringify({ expect: buildExpectedFromStoredLog(storedRow) }) }
-              : {}),
-          });
-        } catch (err) {
-          const unreachable =
-            err instanceof ApiError && (!err.status || Boolean(err.isBackendUnavailable));
-          if (!storedRow || !unreachable) throw err;
-          // Without a connection nothing can be compared: the plain delete waits in the offline queue.
-          await apiFetch(`/calendar/${logId}`, { method: 'DELETE' });
-        }
+        // Offline, or for an entry that hasn't reached the server yet, nothing can be compared: the
+        // plain delete goes to the queue. A delete that fails on the way is never sent again without
+        // the comparison.
+        const comparable =
+          storedRow && Number(logId) > 0 && !storedRow.offlinePending && !isEffectivelyOffline();
+        await apiFetch(`/calendar/${logId}`, {
+          method: 'DELETE',
+          ...(comparable
+            ? { body: JSON.stringify({ expect: buildExpectedFromStoredLog(storedRow) }) }
+            : {}),
+        });
       }
       triggerHaptic('selection');
       const nextLogs = await reloadCalendar({ deletedLogId: logId });
@@ -1815,6 +1813,16 @@ export default function CalendarView({
             lang,
             '다른 곳에서 이 기록이 바뀌었어요. 바뀐 내용을 확인하고 다시 지워 주세요.',
             'This entry was changed somewhere else. Check it and delete it again.'
+          )
+        );
+        return;
+      }
+      if (err instanceof ApiError && err.isBackendUnavailable) {
+        setDrawerError(
+          tx(
+            lang,
+            '지워졌는지 확인하지 못했어요. 연결을 확인하고 다시 지워 주세요.',
+            'Could not confirm the delete. Check your connection and delete it again.'
           )
         );
         return;

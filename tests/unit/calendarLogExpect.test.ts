@@ -101,11 +101,14 @@ describe('calendar log expect builder and CalendarView delete guard', () => {
     assert.match(fnSrc, /apiFetch\(`\/calendar\/\$\{logId\}`,\s*\{[\s\S]*method:\s*'DELETE'/);
     assert.match(fnSrc, /body:\s*JSON\.stringify\(\{\s*expect:\s*buildExpectedFromStoredLog\(storedRow\)\s*\}\)/);
     assert.match(fnSrc, /err instanceof ApiError && err\.status === 409 && err\.data\?\.error === 'LOG_CHANGED'/);
-    // Offline, the plain delete still goes to the queue (a delete with expect never does).
+    // The comparison is left out only when the app knows it is offline, and there is one request.
     assert.match(
       fnSrc,
-      /if \(!storedRow \|\| !unreachable\) throw err;[\s\S]*?await apiFetch\(`\/calendar\/\$\{logId\}`, \{ method: 'DELETE' \}\);/
+      /storedRow && Number\(logId\) > 0 && !storedRow\.offlinePending && !isEffectivelyOffline\(\)/
     );
+    assert.match(fnSrc, /\.\.\.\(comparable/);
+    assert.match(fnSrc, /지워졌는지 확인하지 못했어요\./);
+    assert.equal(fnSrc.split("method: 'DELETE'").length - 1, 1);
     assert.match(fnSrc, /triggerHaptic\('warning'\)/);
     assert.match(fnSrc, /await reloadCalendar\(\)/);
     assert.match(fnSrc, /다른 곳에서 이 기록이 바뀌었어요\. 바뀐 내용을 확인하고 다시 지워 주세요\./);
