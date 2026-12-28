@@ -218,6 +218,53 @@ for (const lang of ['ko', 'en'] as const) {
     expect(layoutCheck.scrollWidth).toBeLessThanOrEqual(layoutCheck.innerWidth);
     expect(layoutCheck.overlaps).toEqual([]);
 
+    // The line takes height from the stage: the tool buttons must still stand apart on short phones.
+    for (const [width, height] of [
+      [320, 640],
+      [320, 560],
+      [390, 560],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(async () => {
+        await expect(notice).toBeVisible();
+        const boxes = await studioCanvas
+          .locator(
+            '.studio-top-left-vton-utility-stack button, .studio-bottom-left-hud-stack button, .studio-stage-top-hud button',
+          )
+          .evaluateAll((els) =>
+            els
+              .filter((el) => (el as HTMLElement).checkVisibility({ checkOpacity: true }))
+              .map((el) => {
+                const r = el.getBoundingClientRect();
+                return {
+                  label: (el.getAttribute('aria-label') || el.textContent || '')
+                    .trim()
+                    .slice(0, 40),
+                  l: r.left,
+                  r: r.right,
+                  t: r.top,
+                  b: r.bottom,
+                };
+              }),
+          );
+        expect(boxes.length, `tool buttons at ${width}x${height}`).toBeGreaterThan(3);
+        for (let i = 0; i < boxes.length; i += 1) {
+          for (let j = i + 1; j < boxes.length; j += 1) {
+            const a = boxes[i];
+            const b = boxes[j];
+            const overlap = Math.min(
+              Math.min(a.r, b.r) - Math.max(a.l, b.l),
+              Math.min(a.b, b.b) - Math.max(a.t, b.t),
+            );
+            expect(
+              overlap,
+              `${a.label} overlaps ${b.label} at ${width}x${height}`,
+            ).toBeLessThanOrEqual(0.5);
+          }
+        }
+      }).toPass({ timeout: 15_000 });
+    }
+    await page.setViewportSize({ width: 320, height: 640 });
     await page.screenshot({
       path: `test-results/ai-picture-notice-320x640-${lang}-${testInfo.project.name}.png`,
     });
