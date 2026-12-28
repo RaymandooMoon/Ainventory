@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   buildWishlistClosetKey,
+  computeLeavePlanToken,
   generateInviteToken,
   getAuthorizedClosetsForUser,
   getInvitationPreviewByToken,
@@ -1003,5 +1004,295 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
       appSrc,
       /<InviteLandingOverlay[\s\S]*?onOpenCloset=\{\(closetKey\) => \{[\s\S]*?handleSelectRealCloset\(closetKey\);[\s\S]*?setActiveTab\('closet'\);/
     );
+  });
+
+  it('computes deterministic leave_plan tokens and masks pending inviteeEmail for non-inviter non-owner members', async () => {
+    const basePlan = computeLeavePlanToken({
+      memberIds: [2, 1],
+      isLastMember: false,
+      destinationClosetKey: 'closet_u2',
+      keepsClosetAsPersonal: false,
+      garments: [
+        { id: 10, ownerUserId: 1, ownershipScope: 'personal', action: 'stay' },
+        { id: 11, ownerUserId: 2, ownershipScope: 'personal', action: 'move' },
+      ],
+    });
+    assert.equal(
+      basePlan,
+      computeLeavePlanToken({
+        memberIds: [1, 2],
+        isLastMember: false,
+        destinationClosetKey: 'closet_u2',
+        keepsClosetAsPersonal: false,
+        garments: [
+          { id: 11, ownerUserId: 2, ownershipScope: 'personal', action: 'move' },
+          { id: 10, ownerUserId: 1, ownershipScope: 'personal', action: 'stay' },
+        ],
+      })
+    );
+    // Changing owner or scope with the same count must change the plan token.
+    assert.notEqual(
+      basePlan,
+      computeLeavePlanToken({
+        memberIds: [1, 2],
+        isLastMember: false,
+        destinationClosetKey: 'closet_u2',
+        keepsClosetAsPersonal: false,
+        garments: [
+          { id: 10, ownerUserId: 2, ownershipScope: 'personal', action: 'move' },
+          { id: 11, ownerUserId: 1, ownershipScope: 'personal', action: 'stay' },
+        ],
+      })
+    );
+    assert.notEqual(
+      basePlan,
+      computeLeavePlanToken({
+        memberIds: [1, 2],
+        isLastMember: false,
+        destinationClosetKey: 'closet_u2',
+        keepsClosetAsPersonal: false,
+        garments: [
+          { id: 10, ownerUserId: 1, ownershipScope: 'personal', action: 'stay' },
+          { id: 11, ownerUserId: 2, ownershipScope: 'shared', action: 'stay' },
+        ],
+      })
+    );
+    assert.notEqual(
+      basePlan,
+      computeLeavePlanToken({
+        memberIds: [1, 2],
+        isLastMember: true,
+        destinationClosetKey: 'closet_u2',
+        keepsClosetAsPersonal: false,
+        garments: [
+          { id: 10, ownerUserId: 1, ownershipScope: 'personal', action: 'take_and_move' },
+          { id: 11, ownerUserId: 2, ownershipScope: 'personal', action: 'move' },
+        ],
+      })
+    );
+
+    const makeMockDb = (myRole: 'owner' | 'editor') => ({
+      prepare(sql: string) {
+        const normalized = sql.replace(/\s+/g, ' ').trim();
+        return {
+          async get() {
+            if (normalized.includes('FROM closets WHERE closet_key = ?')) {
+              return { id: 10, closet_key: 'shared_vis', closet_type: 'shared', name: '공유옷장' };
+            }
+            if (normalized.startsWith('SELECT COUNT(*) AS cnt FROM garments')) {
+              return { cnt: 2 };
+            }
+            return undefined;
+          },
+          async all() {
+            if (normalized.includes('FROM garments WHERE closet_owner = ? ORDER BY id ASC')) {
+              return [
+                { id: 10, owner_user_id: 1, ownership_scope: 'personal' },
+                { id: 11, owner_user_id: 2, ownership_scope: 'personal' },
+              ];
+            }
+            if (normalized.includes('cm.role AS my_role')) {
+              return [
+                {
+                  id: 10,
+                  closet_key: 'shared_vis',
+                  closet_type: 'shared',
+                  name: '공유옷장',
+                  created_by_user_id: 1,
+                  created_at: '2026-01-01T00:00:00.000Z',
+                  my_role: myRole,
+                  joined_at: '2026-01-01T00:00:00.000Z',
+                },
+              ];
+            }
+            if (normalized.includes('FROM closet_members cm JOIN users u')) {
+              return [
+                { user_id: 1, role: 'owner', display_label: '방장', joined_at: '2026-01-01', username: 'u1', display_name: '방장' },
+                { user_id: 2, role: 'editor', display_label: '멤버2', joined_at: '2026-01-02', username: 'u2', display_name: '멤버2' },
+                { user_id: 3, role: 'editor', display_label: '멤버3', joined_at: '2026-01-03', username: 'u3', display_name: '멤버3' },
+              ];
+            }
+            if (normalized.includes('FROM closet_invitations')) {
+              return [
+                {
+                  id: 77,
+                  inviter_user_id: 2,
+                  mode: 'invite',
+                  channel: 'email',
+                  invitee_email: 'hidden@example.com',
+                  shared_closet_name: null,
+                  status: 'pending',
+                  expires_at: '2099-01-01T00:00:00.000Z',
+                  created_at: '2026-01-04T00:00:00.000Z',
+                },
+              ];
+            }
+            return [];
+          },
+          async run() {
+            return { changes: 0, lastInsertRowid: 0 };
+          },
+        };
+      },
+    });
+
+    const ownerView = await getUserClosetOverview(makeMockDb('owner'), {
+      id: 1,
+      role: 'member',
+      default_closet: 'closet_u1',
+      permissions: ['closet:read_own'],
+    });
+    const inviterView = await getUserClosetOverview(makeMockDb('editor'), {
+      id: 2,
+      role: 'member',
+      default_closet: 'closet_u2',
+      permissions: ['closet:read_own'],
+    });
+    const bystanderView = await getUserClosetOverview(makeMockDb('editor'), {
+      id: 3,
+      role: 'member',
+      default_closet: 'closet_u3',
+      permissions: ['closet:read_own'],
+    });
+
+    assert.equal(ownerView.realClosets[0].pendingInvitations[0].inviteeEmail, 'hidden@example.com');
+    assert.equal(ownerView.realClosets[0].pendingInvitations[0].inviteeHidden, false);
+    assert.equal(inviterView.realClosets[0].pendingInvitations[0].inviteeEmail, 'hidden@example.com');
+    assert.equal(inviterView.realClosets[0].pendingInvitations[0].inviteeHidden, false);
+    assert.equal('inviteeEmail' in bystanderView.realClosets[0].pendingInvitations[0], false);
+    assert.equal(bystanderView.realClosets[0].pendingInvitations[0].inviteeHidden, true);
+    assert.equal(typeof ownerView.realClosets[0].leave_plan, 'string');
+  });
+
+  it('covers SC1 UI copy, cancelled link clearing, hidden invitee, 409 LEAVE_PLAN_CHANGED, and unconfirmed reload texts', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+    const serviceSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/services/closetService.ts'),
+      'utf8'
+    );
+    const modalSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/SharedClosetModal.tsx'),
+      'utf8'
+    );
+    const overlaySrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/InviteLandingOverlay.tsx'),
+      'utf8'
+    );
+
+    // SC3 kept-as-personal card and toast sentences (accurate about others' erased notes/costs)
+    assert.ok(
+      modalSrc.includes(
+        '옮길 다른 개인 옷장이 없어 이 옷장을 내 개인 옷장으로 바꿔 그대로 둬요. 옷과 내가 적은 기록은 남고, 다른 사람이 적은 관리 메모와 비용은 지워져요. 대기 중인 초대는 모두 취소돼요.'
+      )
+    );
+    assert.ok(
+      modalSrc.includes(
+        'You have no other personal closet to move items to, so this closet will become your personal closet. Clothes and the records you wrote stay, and care notes and costs others wrote are erased. Pending invitations will be cancelled.'
+      )
+    );
+    assert.ok(
+      modalSrc.includes(
+        '옮길 다른 개인 옷장이 없어 이 옷장을 내 개인 옷장으로 바꿨어요. 옷과 내가 적은 기록은 남고, 다른 사람이 적은 관리 메모와 비용은 지웠어요. 대기 중인 초대는 모두 취소했어요.'
+      )
+    );
+    assert.ok(
+      modalSrc.includes(
+        'No other personal closet was available, so this closet became your personal closet. Clothes and the records you wrote stayed, care notes and costs others wrote were erased, and pending invitations were cancelled.'
+      )
+    );
+    assert.equal(modalSrc.includes('옷과 기록은 지워지지 않고'), false);
+    assert.equal(modalSrc.includes('Clothes and records will not be deleted'), false);
+
+    // Moving my clothes also states others' care notes/costs on my clothes are erased
+    const myClothesNotesKo = '내 옷에 다른 사람이 적은 관리 메모와 비용은 옮기지 않고 지워져요.';
+    const myClothesNotesEn =
+      'Care notes and costs others wrote on your clothes are not moved and are erased.';
+    assert.equal(modalSrc.split(myClothesNotesKo).length - 1, 2);
+    assert.equal(modalSrc.split(myClothesNotesEn).length - 1, 2);
+
+    // InviteLandingOverlay never guesses acceptance by closet names or baseline key snapshots
+    assert.equal(overlaySrc.includes('initialClosetKeysRef'), false);
+    assert.equal(overlaySrc.includes('addedShared'), false);
+    assert.equal(overlaySrc.includes('previewClosetName'), false);
+    assert.match(overlaySrc, /afterPreview\.acceptedByMe === true/);
+    assert.match(overlaySrc, /const isConflict = err instanceof ApiError && err\.status === 409;/);
+    assert.match(overlaySrc, /isUncertainClosetError\(err, INVITE_ACCEPT_QUEUED_CODE\) \|\| isConflict/);
+    assert.match(
+      overlaySrc,
+      /\(isConflict &&\s*afterPreview\?\.valid === false &&\s*\(afterPreview\.status === 'revoked' \|\| afterPreview\.status === 'expired'\)\)/
+    );
+
+    // SharedClosetModal clears shown link when fresh overview drops it as pending
+    assert.match(modalSrc, /const clearGeneratedIfNotPending = \(overview: ClosetsOverview/);
+    assert.match(modalSrc, /generatedSeenInPendingRef/);
+
+    // Last-member takeover sentence in all 3 branches (with othersItemCount > 0)
+    const takeoverKo =
+      '다른 사람이 두고 간 옷은 내 옷이 되고, 그 옷에 다른 사람이 적은 관리 메모와 비용은 지워져요.';
+    const takeoverEn =
+      'Clothes left by others become yours, and the care notes and costs others wrote on them are erased.';
+    assert.equal(modalSrc.split(takeoverKo).length - 1, 3);
+    assert.equal(modalSrc.split(takeoverEn).length - 1, 3);
+
+    // Staying-members erased-notes sentence in all 3 branches
+    const erasedKo = '공유 옷장에 남는 옷에 내가 적은 관리 메모와 비용은 지워져요.';
+    const erasedEn = 'Care notes and costs you wrote on clothes that stay will be erased.';
+    assert.equal(modalSrc.split(erasedKo).length - 1, 3);
+    assert.equal(modalSrc.split(erasedEn).length - 1, 3);
+
+    // Hidden pending invitee label
+    assert.ok(modalSrc.includes("tx(lang, '초대 대기 중', 'Invitation pending')"));
+
+    // Cancelled invitation clears link, copy button, and 7-day text in the same step
+    assert.match(modalSrc, /const \[generatedInvitationId, setGeneratedInvitationId\] = useState<number \| null>\(null\);/);
+    const revokeStart = modalSrc.indexOf('const handleRevokeInvite = async');
+    const revokeEnd = modalSrc.indexOf('const handleRenameSubmit = async', revokeStart);
+    assert.ok(revokeStart > 0 && revokeEnd > revokeStart);
+    const revokeBlock = modalSrc.slice(revokeStart, revokeEnd);
+    assert.match(revokeBlock, /clearGeneratedIfNotPending\(overview, invitationId\);/);
+    assert.match(modalSrc, /setGeneratedInviteUrl\(''\);/);
+    assert.match(modalSrc, /setGeneratedChannel\(null\);/);
+    assert.match(modalSrc, /setGeneratedInvitationId\(null\);/);
+
+    // 409 LEAVE_PLAN_CHANGED path reloads closets, keeps leave card open, and does not leave
+    assert.match(serviceSrc, /if \(typeof expectedPlan === 'string' && expectedPlan\.trim\(\)\) \{\s*payload\.expectedPlan = expectedPlan\.trim\(\);/);
+    assert.match(serviceSrc, /export async function fetchFreshClosetsOverview\(\): Promise<ClosetsOverview>/);
+    assert.match(serviceSrc, /method: 'GET',\s*timeoutMs: 15_000,/);
+    assert.match(serviceSrc, /export async function fetchFreshInvitationPreview\(/);
+    assert.match(serviceSrc, /export function isUncertainClosetError\(/);
+    assert.equal(modalSrc.includes('function buildClosetRequestHeaders'), false);
+    assert.equal(modalSrc.includes('function fetchFreshClosetsOverview'), false);
+    assert.equal(modalSrc.includes('function postLeaveSharedClosetOnlineOnly'), false);
+    assert.equal(modalSrc.includes('function isUncertainClosetWriteError'), false);
+    assert.equal(overlaySrc.includes('function buildLiveHeaders'), false);
+    assert.equal(overlaySrc.includes('function fetchFreshClosetsOverview'), false);
+    assert.equal(overlaySrc.includes('function fetchFreshInvitationPreview'), false);
+    assert.equal(overlaySrc.includes('function isUncertainAcceptError'), false);
+    const leaveStart = modalSrc.indexOf('const handleLeaveShared = async');
+    const leaveEnd = modalSrc.indexOf('const handleRemoveMember = async', leaveStart);
+    assert.ok(leaveStart > 0 && leaveEnd > leaveStart);
+    const leaveBlock = modalSrc.slice(leaveStart, leaveEnd);
+    assert.match(leaveBlock, /await leaveSharedClosetApi\(activeCloset\.closetKey, true, leavePlan\);/);
+    assert.match(leaveBlock, /err\.status === 409 && err\.data\?\.code === 'LEAVE_PLAN_CHANGED'/);
+    assert.match(leaveBlock, /freshOverview = await fetchFreshClosetsOverview\(\);/);
+    assert.match(leaveBlock, /req\.applyOverview\(freshOverview\);/);
+    assert.match(leaveBlock, /setConfirmLeave\(true\);/);
+    assert.ok(leaveBlock.includes('그사이 옷장이 바뀌었어요. 바뀐 내용을 다시 확인해 주세요.'));
+    assert.ok(leaveBlock.includes('The closet changed in the meantime. Please check again.'));
+    // Key must not include activeCloset.name so a rename during 409 reload keeps the leave card open
+    assert.match(
+      modalSrc,
+      /key=\{`\$\{getCurrentDeviceMemberId\(\)\}:\$\{user\?\.id \?\? ''\}:\$\{activeCloset\.closetKey\}:\$\{lang\}`\}/
+    );
+
+    // Unconfirmed reload message in both modal and invite overlay
+    const unconfirmedKo = '처리됐는지 확인하지 못했어요. 새로고침해서 확인해 주세요.';
+    const unconfirmedEn = "We couldn't confirm it. Please refresh to check.";
+    assert.ok(modalSrc.includes(unconfirmedKo));
+    assert.ok(modalSrc.includes(unconfirmedEn));
+    assert.ok(overlaySrc.includes(unconfirmedKo));
+    assert.ok(overlaySrc.includes(unconfirmedEn));
+    assert.equal(modalSrc.includes('—'), false);
+    assert.equal(overlaySrc.includes('—'), false);
   });
 });

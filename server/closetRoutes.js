@@ -123,23 +123,38 @@ export function mountClosetRoutes(router, deps) {
     requirePermission('closet:write'),
     async (req, res) => {
       const reclaimOwnedItems = req.body?.reclaimOwnedItems !== false;
+      const expectedPlan =
+        req.body && Object.prototype.hasOwnProperty.call(req.body, 'expectedPlan')
+          ? req.body.expectedPlan
+          : undefined;
       const result = await leaveSharedCloset(
         db,
         req.userRow,
         String(req.params.closetKey || '').trim(),
-        { reclaimOwnedItems }
+        { reclaimOwnedItems, expectedPlan }
       );
       if (!result.ok) {
-        return res.status(result.status).json({ error: result.error });
+        return res.status(result.status).json({
+          error: result.error,
+          ...(result.code ? { code: result.code } : {}),
+          ...(result.errorEn ? { errorEn: result.errorEn } : {}),
+        });
       }
-      const overview = await getUserClosetOverview(db, req.userRow);
+      let overview = null;
+      let refreshed = true;
+      try {
+        overview = await getUserClosetOverview(db, req.userRow);
+      } catch {
+        refreshed = false;
+      }
       res.json({
         ok: true,
+        refreshed,
         reclaimedCount: result.reclaimedCount,
         movedOthersCount: result.movedOthersCount,
         keptAsPersonal: Boolean(result.keptAsPersonal),
         destinationClosetKey: result.destinationClosetKey ?? null,
-        ...overview,
+        ...(overview || {}),
       });
     }
   );
@@ -159,8 +174,14 @@ export function mountClosetRoutes(router, deps) {
       if (!result.ok) {
         return res.status(result.status).json({ error: result.error });
       }
-      const overview = await getUserClosetOverview(db, req.userRow);
-      res.json({ ok: true, reclaimedCount: result.reclaimedCount, ...overview });
+      let overview = null;
+      let refreshed = true;
+      try {
+        overview = await getUserClosetOverview(db, req.userRow);
+      } catch {
+        refreshed = false;
+      }
+      res.json({ ok: true, refreshed, reclaimedCount: result.reclaimedCount, ...(overview || {}) });
     }
   );
 
@@ -281,13 +302,20 @@ export function mountClosetRoutes(router, deps) {
           .json({ error: accepted.error, ...(accepted.code ? { code: accepted.code } : {}) });
       }
 
-      const overview = await getUserClosetOverview(db, req.userRow);
+      let overview = null;
+      let refreshed = true;
+      try {
+        overview = await getUserClosetOverview(db, req.userRow);
+      } catch {
+        refreshed = false;
+      }
       res.json({
         ok: true,
+        refreshed,
         mode: accepted.mode,
         closet: accepted.closet,
         mergedCount: accepted.mergedCount,
-        ...overview,
+        ...(overview || {}),
       });
     }
   );
