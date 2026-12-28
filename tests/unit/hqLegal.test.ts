@@ -5,8 +5,9 @@ import { readFileSync } from 'node:fs';
 
 import { parseLegalMarkdown, fillLegalText, pickLegalLang } from '../../src/hq/legal/legalMarkdown.ts';
 import { resolveLegalVersion } from '../../src/hq/legal/legalVersion.ts';
-import { HQ_POLICY_FROM, isNewHqPolicyInForce } from '../../src/shared/hqPolicyDate.js';
-import { POLICY_NOTICE_COPY } from '../../src/hq/connect/policyNoticeCopy.ts';
+import { HQ_ADMIN_KEY_AGE_FROM, HQ_POLICY_FROM, isNewHqPolicyInForce } from '../../src/shared/hqPolicyDate.js';
+import { ACCOUNT_COPY } from '../../src/hq/account/accountCopy.ts';
+import { ADMIN_KEY_NOTICE, POLICY_NOTICE_COPY } from '../../src/hq/connect/policyNoticeCopy.ts';
 import { resolveHqView } from '../../src/hq/hqView.ts';
 
 describe('parseLegalMarkdown', () => {
@@ -103,16 +104,22 @@ it('sets 14 for sign-up and 16 for admin keys in both next policies, terms and n
     const blocks = (name: string) => parseLegalMarkdown(readFileSync(`docs/legal/hq/2027-01-04/${name}.${lang}.md`, 'utf8'), lang);
     const policy = blocks('PRIVACY_POLICY');
     const tables = policy.filter(b => b.kind === 'table');
-    const rule = ko ? /OpenAI.*Anthropic.*관리자 키.*만 16세/ : /at least 16.*OpenAI or Anthropic admin key/;
+    const date = ko ? /2027년 1월 27일/ : /27 January 2027/;
+    const rule = ko
+      ? /2027년 1월 27일\(한국 시간\)부터 OpenAI 또는 Anthropic 관리자 키를 등록하거나 교체하려면 만 16세.*사무실 소유자/
+      : /From 27 January 2027 \(KST\), you must be at least 16 to add or replace an OpenAI or Anthropic admin key.*office owners/;
     const paragraph = policy.find(b => b.kind === 'p' && rule.test(b.text));
     assert.ok(paragraph?.kind === 'p');
     assert.match(paragraph.text, ko ? /만 14세.*가입/ : /at least 14 to sign up/);
     assert.doesNotMatch(JSON.stringify(policy), /아직 확인하고|still checking/);
     for (const table of tables.slice(0, 2)) {
-      assert.ok(table.rows.some(row => (ko ? /16세.*시각/ : /time.*16/i).test(row[0])));
+      assert.ok(table.rows.some(row => (ko ? /16세.*시각/ : /time.*16/i).test(row[0]) && date.test(row[0])));
     }
     assert.ok(blocks('TERMS_OF_SERVICE').some(b => b.kind === 'list' && b.items.some(item => rule.test(item))));
-    assert.ok(POLICY_NOTICE_COPY[lang].changes.some(line => line.includes('16')));
+    assert.ok(tables[1].rows.some(row => row[1].includes(ko ? '다른 사람 사무실' : 'someone else’s office') && date.test(row[1])));
+    assert.match(ACCOUNT_COPY[lang].goesNote, date);
+    assert.match(ADMIN_KEY_NOTICE[lang].change, rule);
+    assert.ok(POLICY_NOTICE_COPY[lang].changes.includes(ADMIN_KEY_NOTICE[lang].change));
   }
 });
 
@@ -140,6 +147,14 @@ it('keeps the present texts until the announced moment and switches every addres
   assert.equal(resolveLegalVersion('?view=terms&version=next', false), 'next');
   assert.equal(resolveLegalVersion('?view=terms', true), 'updated');
   assert.equal(resolveLegalVersion('?view=terms&version=next', true), 'updated');
+});
+
+it('keeps the sign-up policy in force while the admin key rule waits until 27 January KST', () => {
+  const at = Date.parse(HQ_ADMIN_KEY_AGE_FROM);
+  assert.equal(new Date(at).toISOString(), '2027-01-26T15:00:00.000Z');
+  assert.deepEqual([Date.parse(HQ_POLICY_FROM), at - 1, at].map(ms => [
+    isNewHqPolicyInForce(ms), isNewHqPolicyInForce(ms, HQ_ADMIN_KEY_AGE_FROM),
+  ]), [[true, false], [true, false], [true, true]]);
 });
 
 it('announces the same date, changes and contact in both languages', () => {
