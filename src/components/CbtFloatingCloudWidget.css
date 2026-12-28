@@ -251,6 +251,7 @@ html[data-software-draw='true'] .cbt-cloud-eye {
   background: rgba(0, 0, 0, 0.58);
 }
 
+/* The floor is 0.96: with a clearer sheet the page text behind it reads through the form. */
 .cbt-feedback-sheet {
   position: relative;
   width: 100%;
@@ -263,7 +264,7 @@ html[data-software-draw='true'] .cbt-cloud-eye {
     255,
     255,
     255,
-    clamp(0.76, calc(var(--hig-nav-bg-opacity, 0.72) + 0.18), 0.98)
+    clamp(0.96, calc(var(--hig-nav-bg-opacity, 0.72) + 0.18), 0.98)
   );
   backdrop-filter: blur(var(--hig-overlay-blur, 8px)) saturate(145%);
   -webkit-backdrop-filter: blur(var(--hig-overlay-blur, 8px)) saturate(145%);
@@ -298,7 +299,7 @@ html[data-software-draw='true'] .cbt-cloud-eye {
     24,
     24,
     27,
-    clamp(0.76, calc(var(--hig-nav-bg-opacity, 0.66) + 0.22), 0.98)
+    clamp(0.96, calc(var(--hig-nav-bg-opacity, 0.66) + 0.22), 0.98)
   );
   border-color: rgba(245, 245, 247, 0.14);
   color: #f5f5f7;
