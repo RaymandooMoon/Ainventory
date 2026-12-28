@@ -25,20 +25,35 @@ test('advance notices share the KST calendar and keep the current rules', () => 
     assert.match(html, /2028년 1월 14일/);
     assert.match(html, /December 15, 2027/);
     assert.match(html, /January 14, 2028/);
-    assert.match(html, /시행 전/);
-    assert.match(html, /Until then/);
+    assert.match(html, /시행 예정일/);
+    assert.match(html, /Planned start/);
     assert.match(html, /소유자/);
     assert.match(html, /recorded owner/);
   }
   assert.match(privacy, /stay in that closet/);
   assert.match(deletion, /stay visible to remaining members/);
   assert.doesNotMatch(deletion, /Cloudflare KV/);
-  assert.match(privacy, /시행일 전에는/);
-  assert.match(privacy, /before the effective date/);
+  assert.match(privacy, /시행 예정일 전에는/);
+  assert.match(privacy, /before the planned start date/);
   assert.equal(privacy.match(/datetime="2028-01-14"/g)?.length, 4);
   const leap = renderPolicyPages(pages, '2028-01-30', new Date('2028-02-01'), false);
   assert.match(leap.privacy, /February 29, 2028/);
   assert.match(leap.deletion, /2028년 2월 29일/);
+});
+
+test('a delayed release leaves the current rule in place and visit logging off', () => {
+  const late = renderPolicyPages(pages, posted, new Date('2028-02-10T15:00:00Z'), false);
+  for (const html of [late.privacy, late.deletion]) {
+    assert.match(html, /실제로 시행할 때까지/);
+    assert.match(html, /until we put the new rule into effect/);
+    assert.match(html, /현재 적용 중/);
+    assert.match(html, /Current rule/);
+    assert.doesNotMatch(html, /In effect ·|시행 중 ·|· Effective <time|· 시행일 <time/);
+  }
+  assert.match(late.privacy, /기능을 켜기 전까지는/);
+  assert.match(late.privacy, /until we turn on logging/);
+  assert.match(late.privacy, /stay in that closet/);
+  assert.match(late.deletion, /stay visible to remaining members/);
 });
 
 test('the date alone cannot switch to in-force wording or authorize an early release', () => {
@@ -47,7 +62,7 @@ test('the date alone cannot switch to in-force wording or authorize an early rel
   assert.deepEqual(renderPolicyPages(pages, posted, start, false), renderPolicyPages(pages, posted, midnight, false));
   const { privacy, deletion } = renderPolicyPages(pages, posted, start, true);
   for (const html of [privacy, deletion]) {
-    assert.doesNotMatch(html, /위해 남습니다|계속 보여요|stay in that closet|stay visible|Until then|시행 전/);
+    assert.doesNotMatch(html, /위해 남습니다|계속 보여요|stay in that closet|stay visible|Current rule|현재 적용 중/);
     assert.match(html, /다른 구성원/);
     assert.match(html, /other members/i);
     assert.match(html, /코디/);
@@ -56,12 +71,17 @@ test('the date alone cannot switch to in-force wording or authorize an early rel
     assert.match(html, /same file/);
   }
   assert.doesNotMatch(deletion, /Remove them before|탈퇴 전에 옷장에서|Photo files are deleted right away too/);
-  assert.doesNotMatch(privacy, /before the effective date/);
+  assert.doesNotMatch(privacy, /before the planned start date|기능을 켜기 전까지는/);
   for (const page of [privacy, renderPolicyPages(pages, posted, midnight, false).privacy]) {
     for (const lang of ['ko', 'en']) {
       const section = pages.privacy.split(`id="changes-${lang}"`)[1].split('</aside>')[0];
       assert.ok(page.includes(section));
     }
+    assert.doesNotMatch(page, /열 때마다 서버에 한 건씩|one record each time/);
+    assert.match(page, /자동 요청은 최대한 제외/);
+    assert.match(page, /기록 저장에 실패해도 서버는 페이지를 전송합니다/);
+    assert.match(page, /exclude known automated requests where possible/);
+    assert.match(page, /If saving a record fails, the server still sends the page/);
     assert.match(page, /90일/);
     assert.match(page, /90 days/);
     assert.equal(page.match(/Cloudflare KV/g)?.length, 2);
