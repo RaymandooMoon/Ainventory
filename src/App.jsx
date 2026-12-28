@@ -59,9 +59,12 @@ import {
   DEVICE_OWNER_STORAGE_KEY,
   GUEST_DEVICE_OWNER_ID,
   claimDeviceForMember,
+  finishManualSignOutLooks,
   getCurrentDeviceMemberId,
   setCurrentDeviceMemberId,
 } from './services/deviceMemberData.ts';
+import { normalizeDeviceMemberId } from './services/deviceOwner.ts';
+import { reopenLookAlbumOwner } from './services/lookAlbum/lookAlbumStore.ts';
 import {
   apiFetch,
   clearOnboardingDraft,
@@ -1089,6 +1092,7 @@ export default function App() {
         }
       }
 
+      const authMeAskedAt = Date.now();
       const data = await apiFetch('/auth/me');
       if (cancelled) return;
       if (getPendingLogoutMark()) {
@@ -1110,6 +1114,28 @@ export default function App() {
               if (purged) {
                 pendingPurgeResetRef.current = true;
               }
+              if (cancelled || authClaimSeqRef.current !== claimSeq) return;
+              if (getPendingLogoutMark()) {
+                showSignedOutForPendingLogout();
+                return;
+              }
+              const bootSessionRef =
+                typeof data?.sessionRef === 'string' && data.sessionRef.trim()
+                  ? data.sessionRef.trim()
+                  : null;
+              const bootReopenKind = isGoogleSignInAuthResult(initialLoc.authResult)
+                ? 'signin'
+                : 'session';
+              await reopenLookAlbumOwner(memberId, {
+                askedAt: authMeAskedAt,
+                sessionRef: bootSessionRef,
+                kind: bootReopenKind,
+                // Counted from the time of asking, so a slow answer never makes an old session look new.
+                sessionStartedAt:
+                  !data?._fromOfflineCache && typeof data?.sessionAgeSec === 'number'
+                    ? authMeAskedAt - data.sessionAgeSec * 1000
+                    : null,
+              });
             } catch {
               // 기기 소유권 확인 오류가 세션 복구를 막지 않게 한다.
             }
@@ -2984,11 +3010,19 @@ export default function App() {
   );
 
   const handleTryOutfitInOutfits = useCallback(
-    (garmentIds, outfitTitle) => {
+    (garmentIds, outfitTitle, options = null) => {
       if (!Array.isArray(garmentIds) || garmentIds.length === 0) return;
       const byId = new Map(
         (Array.isArray(garments) ? garments : []).map((g) => [Number(g?.id), g])
       );
+      if (Array.isArray(options?.fallbackGarments)) {
+        for (const g of options.fallbackGarments) {
+          const id = Number(g?.id);
+          if (Number.isFinite(id) && !byId.has(id)) {
+            byId.set(id, g);
+          }
+        }
+      }
       const resolved = [];
       const seen = new Set();
       for (const rawId of garmentIds) {
@@ -2999,7 +3033,10 @@ export default function App() {
           resolved.push(found);
         }
       }
-      if (resolved.length === 0) return;
+      if (resolved.length === 0) {
+        if (options?.emptyToast) showToast?.(options.emptyToast);
+        return;
+      }
 
       const primary = resolved[0];
       const bundled =
@@ -3010,19 +3047,23 @@ export default function App() {
       setSelectedItemId(null);
       setActiveTab('outfits');
       setClosetAiDockMode('minimized');
-      showToast?.(
-        outfitTitle
-          ? tx(
-              lang,
-              `'${outfitTitle}' 조합 ${resolved.length}벌을 스튜디오에 입혀보았어요.`,
-              `Loaded ${resolved.length} pieces from "${outfitTitle}" in Studio.`
-            )
-          : tx(
-              lang,
-              `추천 코디 ${resolved.length}벌을 스튜디오에 바로 입혀보았어요.`,
-              `Loaded ${resolved.length} recommended pieces in Fitting Studio.`
-            )
-      );
+      if (options?.customToast) {
+        showToast?.(options.customToast);
+      } else {
+        showToast?.(
+          outfitTitle
+            ? tx(
+                lang,
+                `'${outfitTitle}' 조합 ${resolved.length}벌을 스튜디오에 입혀보았어요.`,
+                `Loaded ${resolved.length} pieces from "${outfitTitle}" in Studio.`
+              )
+            : tx(
+                lang,
+                `추천 코디 ${resolved.length}벌을 스튜디오에 바로 입혀보았어요.`,
+                `Loaded ${resolved.length} recommended pieces in Fitting Studio.`
+              )
+        );
+      }
       if (!isEmbedMode && typeof window !== 'undefined') {
         window.history.pushState({}, '', toAppPath('/outfits', appBasePath));
       }
@@ -3349,10 +3390,19 @@ export default function App() {
   }, [appBasePath, isEmbedMode, startLoginPortalTransition, syncAccountToAvatar]);
 
   const handleLoginSuccess = useCallback(
-    async (loggedInUser, sampleLink = null) => {
+    async (loggedInUser, sampleLink = null, authMeta = null) => {
       if (loggedInUser && !loggedInUser.isOfflineFallback && !loggedInUser.isSampleDemo) {
         clearPendingLogoutMark();
       }
+      const hasExplicitSessionRef =
+        Boolean(authMeta) &&
+        typeof authMeta === 'object' &&
+        Object.prototype.hasOwnProperty.call(authMeta, 'sessionRef');
+      const signInSessionRef = hasExplicitSessionRef
+        ? typeof authMeta.sessionRef === 'string' && authMeta.sessionRef.trim()
+          ? authMeta.sessionRef.trim()
+          : null
+        : getCurrentSessionRef();
       const realMember = isRealMemberAccount(loggedInUser);
       const claimSeq = ++authClaimSeqRef.current;
       let purged = false;
@@ -3365,6 +3415,16 @@ export default function App() {
           if (purged) {
             pendingPurgeResetRef.current = true;
           }
+          if (authClaimSeqRef.current !== claimSeq || getPendingLogoutMark()) return;
+          const signInAskedAt =
+            typeof authMeta?.askedAt === 'number' && Number.isFinite(authMeta.askedAt)
+              ? authMeta.askedAt
+              : undefined;
+          await reopenLookAlbumOwner(loggedInUser.id, {
+            ...(signInAskedAt !== undefined ? { askedAt: signInAskedAt } : {}),
+            sessionRef: signInSessionRef,
+            kind: 'signin',
+          });
         } catch {
           // 기기 소유권 확인 오류가 로그인을 막지 않게 한다.
         }
@@ -3666,14 +3726,46 @@ export default function App() {
     [appBasePath, clearPortalTimers, closeMemberSheets, isEmbedMode]
   );
 
-  const handleLogout = useCallback(async () => {
+  const handleLogout = useCallback(async (options = null) => {
     const logoutSessionRef = getCurrentSessionRef();
     let logoutMarkRev = null;
     if (!user?.isSampleDemo && !isStaticStandaloneWithoutApi()) {
       logoutMarkRev = setPendingLogoutMark(user?.id);
     }
-    authClaimSeqRef.current += 1;
+    const logoutSeq = ++authClaimSeqRef.current;
     pendingPurgeResetRef.current = false;
+    const isRealLogoutMember = Boolean(user && !user.isSampleDemo && !isSiteDemoUser(user));
+    const logoutOwnerId = isRealLogoutMember ? normalizeDeviceMemberId(user?.id) : '';
+    const explicitKeep =
+      options && typeof options === 'object' && typeof options.keepLookAlbum === 'boolean'
+        ? options.keepLookAlbum
+        : undefined;
+    let lookSignOutDeleteFailed = false;
+    let lookSignOutKeepCloseFailed = false;
+    if (logoutOwnerId) {
+      try {
+        const lookRes = await finishManualSignOutLooks(logoutOwnerId, {
+          ...(explicitKeep !== undefined ? { keepLookAlbum: explicitKeep } : {}),
+          closedRef: logoutSessionRef,
+        });
+        if (lookRes?.status === 'kept' && lookRes.closed === false) {
+          lookSignOutKeepCloseFailed = true;
+        } else if (
+          explicitKeep !== true &&
+          (!lookRes || lookRes.status === 'failed' || lookRes.status === 'not_done')
+        ) {
+          lookSignOutDeleteFailed = true;
+        }
+      } catch {
+        // Keep logout unblocked if on-device photo storage fails.
+        if (explicitKeep === true) {
+          lookSignOutKeepCloseFailed = true;
+        } else {
+          lookSignOutDeleteFailed = true;
+        }
+      }
+      if (authClaimSeqRef.current !== logoutSeq) return;
+    }
     setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
     clearPortalTimers();
     setLoginPortal(null);
@@ -3739,6 +3831,23 @@ export default function App() {
           langRef.current,
           '서버에 로그아웃을 알리지 못했어요. 인터넷에 연결되면 다시 알릴게요.',
           'Could not tell the server about the sign-out. It will be sent again when you are online.'
+        )
+      );
+    }
+    if (lookSignOutKeepCloseFailed && authClaimSeqRef.current === logoutSeq) {
+      showToast(
+        tx(
+          langRef.current,
+          '사진은 남겨 두었지만, 다른 탭의 사진첩을 닫았는지 확인하지 못했어요. 열린 탭이 있으면 닫아 주세요.',
+          'Photos are kept, but closing the album in other tabs could not be confirmed. Close any other open tabs.'
+        )
+      );
+    } else if (lookSignOutDeleteFailed && authClaimSeqRef.current === logoutSeq) {
+      showToast(
+        tx(
+          langRef.current,
+          '로그아웃했어요. 이 기기의 피팅 사진은 지우지 못했어요. 브라우저 설정에서 이 사이트의 데이터를 지워 주세요.',
+          "You're signed out. The fitting photos on this device couldn't be deleted. Please clear this site's data in your browser settings."
         )
       );
     }
@@ -4563,6 +4672,8 @@ export default function App() {
               key={studioSessionKey}
               user={user}
               activeCloset={activeCloset}
+              isSharedCloset={activeRealClosetMeta?.closetType === 'shared'}
+              realClosets={closetsOverview.realClosets}
               garments={activeGarments}
               wishlistGarments={wishlistGarments}
               theme={resolvedTheme}
@@ -4619,6 +4730,7 @@ export default function App() {
               consumedOpenTodayDrawerNonce={consumedOpenTodayDrawerNonce}
               onConsumedOpenTodayDrawer={handleConsumedOpenTodayDrawer}
               onEntrySaved={handleCalendarEntrySaved}
+              onTryLookInOutfits={handleTryOutfitInOutfits}
               preferredLookItemIds={
                 personalCalendarCloset !== firstGuideClosetKey && activeLookItemIds.length > 0
                   ? activeLookItemIds

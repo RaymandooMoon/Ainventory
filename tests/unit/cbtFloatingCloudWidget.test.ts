@@ -5,6 +5,7 @@ import { beforeEach, describe, it } from 'node:test';
 import {
   BEFORE_SCREENSHOT_EVENT,
   CLOUD_POSITION_STORAGE_KEY,
+  DEFAULT_CLOUD_MARGINS,
   DEFAULT_CLOUD_POS_RATIO,
   DOM_CAPTURE_TIMEOUT_MS,
   DRAG_THRESHOLD_PX,
@@ -1122,6 +1123,309 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       assert.equal(timers.size, 0);
       assert.ok(cancelledFrames.includes(rafId3));
       assert.ok(clearedTimers.includes(timerId3));
+    });
+  });
+
+  describe('calendar starting placement', () => {
+    function loadPlacementResolver(mockDoc: unknown, mockWin: unknown, mockElCtor: unknown) {
+      const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
+      const selectorsStart = widgetSrc.indexOf('const STAGE_BOTTOM_BAR_SELECTOR =');
+      const selectorsEnd = widgetSrc.indexOf('function readPersistedRatioState()', selectorsStart);
+      const logicStart = widgetSrc.indexOf('function collectVisibleCloudObstacles(');
+      const logicEnd = widgetSrc.indexOf("const SIGNED_OUT_ACCOUNT_KEY = 'signed-out';", logicStart);
+      assert.ok(selectorsStart > 0 && selectorsEnd > selectorsStart);
+      assert.ok(logicStart > 0 && logicEnd > logicStart);
+
+      const jsSource = [
+        widgetSrc.slice(selectorsStart, selectorsEnd),
+        widgetSrc.slice(logicStart, logicEnd),
+      ]
+        .join('\n')
+        .replaceAll('(activeTab?: string): boolean', '(activeTab)')
+        .replaceAll('viewportHeight: number,', 'viewportHeight,')
+        .replaceAll('): ObstacleRect[] {', ') {')
+        .replaceAll('const results: ObstacleRect[] = [];', 'const results = [];')
+        .replaceAll('(el: Element, pad: number,', '(el, pad,')
+        .replaceAll('x: number,', 'x,')
+        .replaceAll('y: number,', 'y,')
+        .replaceAll('edgeX: number,', 'edgeX,')
+        .replaceAll('startY: number,', 'startY,')
+        .replaceAll('minX: number,', 'minX,')
+        .replaceAll('maxX: number,', 'maxX,')
+        .replaceAll('maxY: number,', 'maxY,')
+        .replaceAll('maxStepAside: number,', 'maxStepAside,')
+        .replaceAll('bounds: ClampCloudBounds,', 'bounds,')
+        .replaceAll('obstacles: readonly ObstacleRect[],', 'obstacles,')
+        .replaceAll('obstacles: readonly ObstacleRect[]', 'obstacles')
+        .replaceAll('ratio: CloudPositionRatio,', 'ratio,')
+        .replaceAll('userChosen: boolean,', 'userChosen,')
+        .replaceAll('activeTab?: string', 'activeTab')
+        .replaceAll('): boolean {', ') {')
+        .replaceAll('): number | null {', ') {')
+        .replaceAll('): CloudPosition | null {', ') {')
+        .replaceAll('): CloudPosition {', ') {')
+        .replaceAll('const wholeScreen: ClampCloudBounds = {', 'const wholeScreen = {')
+        .replaceAll('let blockerTop: number | null = null;', 'let blockerTop = null;');
+
+      return new Function(
+        'document',
+        'window',
+        'HTMLElement',
+        'DEFAULT_CLOUD_MARGINS',
+        'MAX_EDGE_STEP_ASIDE_PX',
+        'resolveCloudPositionFromRatio',
+        `${jsSource}\nreturn resolveObstacleSafeCloudPosition;`
+      )(
+        mockDoc,
+        mockWin,
+        mockElCtor,
+        DEFAULT_CLOUD_MARGINS,
+        72,
+        resolveCloudPositionFromRatio
+      ) as (
+        ratio: { xRatio: number; yRatio: number },
+        userChosen: boolean,
+        bounds: {
+          viewportWidth: number;
+          viewportHeight: number;
+          buttonWidth: number;
+          buttonHeight: number;
+          marginLeft: number;
+          marginRight: number;
+          marginTop: number;
+          marginBottom: number;
+        },
+        activeTab?: string
+      ) => { x: number; y: number };
+    }
+
+    function createMockEnv(
+      items: ReadonlyArray<{
+        selectors: readonly string[];
+        rect: { left: number; top: number; right: number; bottom: number };
+      }>
+    ) {
+      class MockEl {
+        matched: Set<string>;
+        rect: { left: number; top: number; right: number; bottom: number; width: number; height: number };
+        constructor(
+          selectors: readonly string[],
+          rect: { left: number; top: number; right: number; bottom: number }
+        ) {
+          this.matched = new Set(selectors);
+          this.rect = {
+            ...rect,
+            width: rect.right - rect.left,
+            height: rect.bottom - rect.top,
+          };
+        }
+        getAttribute() {
+          return null;
+        }
+        matches(group: string) {
+          return group
+            .split(',')
+            .map((s) => s.trim())
+            .some((s) => this.matched.has(s));
+        }
+        getBoundingClientRect() {
+          return this.rect;
+        }
+      }
+      const elements = items.map((item) => new MockEl(item.selectors, item.rect));
+      const mockDoc = {
+        querySelector(group: string) {
+          return elements.find((el) => el.matches(group)) ?? null;
+        },
+        querySelectorAll(group: string) {
+          return elements.filter((el) => el.matches(group));
+        },
+      };
+      const mockWin = {
+        getComputedStyle() {
+          return { display: 'block', visibility: 'visible', opacity: '1' };
+        },
+      };
+      return { mockDoc, mockWin, MockEl };
+    }
+
+    const calBounds = {
+      viewportWidth: 550,
+      viewportHeight: 844,
+      buttonWidth: 88,
+      buttonHeight: 44,
+      marginLeft: 30,
+      marginRight: 30,
+      marginTop: 56,
+      marginBottom: 86,
+    };
+
+    const navObstacles = [
+      {
+        selectors: ['#floating-glass-tabbar'],
+        rect: { left: 74, top: 768, right: 410, bottom: 832 },
+      },
+      {
+        selectors: ['#floating-ai-chat-btn'],
+        rect: { left: 418, top: 768, right: 482, bottom: 832 },
+      },
+    ];
+
+    it('avoids calendar weekday header, entry day cells, tabs, and buttons on initial load while keeping other tabs unchanged', () => {
+      const env = createMockEnv([
+        ...navObstacles,
+        {
+          selectors: ['.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) .hig-top-bar'],
+          rect: { left: 18, top: 20, right: 532, bottom: 88 },
+        },
+        {
+          selectors: ['.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) .hig-sub-header-row'],
+          rect: { left: 18, top: 108, right: 532, bottom: 148 },
+        },
+        {
+          selectors: ['.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) button'],
+          rect: { left: 360, top: 356, right: 516, bottom: 400 },
+        },
+        {
+          selectors: [
+            '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) button',
+            '.hig-screen-container [role="tab"]',
+            '.hig-screen-container .cal-ed-seg-track',
+          ],
+          rect: { left: 18, top: 484, right: 532, bottom: 522 },
+        },
+        {
+          selectors: [
+            '.hig-screen-container .cal-ed-root',
+            '.hig-screen-container .cal-ed-dow-grid',
+          ],
+          rect: { left: 18, top: 554, right: 532, bottom: 574 },
+        },
+        {
+          selectors: [
+            '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) button',
+            '.hig-screen-container .cal-ed-day-cell.has-entry',
+          ],
+          rect: { left: 18, top: 586, right: 532, bottom: 900 },
+        },
+      ]);
+
+      const resolve = loadPlacementResolver(env.mockDoc, env.mockWin, env.MockEl);
+      const calendarPos = resolve(DEFAULT_CLOUD_POS_RATIO, false, calBounds, 'calendar');
+      // Clears the weekday header (554-4), tabs (484-4), and picks right on tie.
+      assert.deepEqual(calendarPos, { x: 432, y: 436 });
+
+      // Non-calendar tabs keep their original selector set and left tie-break.
+      const statsPos = resolve(DEFAULT_CLOUD_POS_RATIO, false, calBounds, 'stats');
+      assert.deepEqual(statsPos, { x: 30, y: 538 });
+    });
+
+    it('falls back to the lower right corner above the navigation bar on calendar when no free spot exists', () => {
+      const env = createMockEnv([
+        ...navObstacles,
+        {
+          selectors: ['.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) .hig-top-bar'],
+          rect: { left: 18, top: 20, right: 532, bottom: 96 },
+        },
+        {
+          selectors: ['.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) .hig-sub-header-row'],
+          rect: { left: 18, top: 108, right: 532, bottom: 160 },
+        },
+        {
+          selectors: ['.hig-screen-container .cal-ed-attendance-info'],
+          rect: { left: 18, top: 172, right: 532, bottom: 260 },
+        },
+        {
+          selectors: ['.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) button'],
+          rect: { left: 18, top: 272, right: 532, bottom: 320 },
+        },
+        {
+          selectors: ['.hig-screen-container .cal-ed-period-meta'],
+          rect: { left: 18, top: 332, right: 532, bottom: 400 },
+        },
+        {
+          selectors: ['.hig-screen-container .cal-ed-kpi-cluster'],
+          rect: { left: 18, top: 412, right: 532, bottom: 470 },
+        },
+        {
+          selectors: [
+            '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) button',
+            '.hig-screen-container [role="tab"]',
+            '.hig-screen-container .cal-ed-seg-track',
+          ],
+          rect: { left: 18, top: 482, right: 532, bottom: 530 },
+        },
+        {
+          selectors: [
+            '.hig-screen-container .cal-ed-root',
+            '.hig-screen-container .cal-ed-dow-grid',
+          ],
+          rect: { left: 18, top: 542, right: 532, bottom: 570 },
+        },
+        {
+          selectors: [
+            '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) button',
+            '.hig-screen-container .cal-ed-day-cell.has-entry',
+          ],
+          rect: { left: 18, top: 582, right: 532, bottom: 900 },
+        },
+      ]);
+
+      const resolve = loadPlacementResolver(env.mockDoc, env.mockWin, env.MockEl);
+      const calendarPos = resolve(DEFAULT_CLOUD_POS_RATIO, false, calBounds, 'calendar');
+      assert.deepEqual(calendarPos, { x: 432, y: 714 });
+      assert.ok(calendarPos.y + calBounds.buttonHeight <= 768 - 4);
+
+      // Other tabs keep their original lower-left fallback.
+      const otherTabPos = resolve(DEFAULT_CLOUD_POS_RATIO, false, calBounds, 'outfits');
+      assert.equal(otherTabPos.x, 30);
+    });
+
+    it('keeps a user-dragged position on calendar even over the weekday header', () => {
+      const env = createMockEnv([
+        ...navObstacles,
+        {
+          selectors: [
+            '.hig-screen-container .cal-ed-root',
+            '.hig-screen-container .cal-ed-dow-grid',
+          ],
+          rect: { left: 18, top: 520, right: 532, bottom: 540 },
+        },
+        {
+          selectors: [
+            '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) button',
+            '.hig-screen-container .cal-ed-day-cell.has-entry',
+          ],
+          rect: { left: 18, top: 586, right: 532, bottom: 900 },
+        },
+      ]);
+
+      const resolve = loadPlacementResolver(env.mockDoc, env.mockWin, env.MockEl);
+      const draggedRatio = { xRatio: 0, yRatio: 0.7 };
+      const expected = resolveCloudPositionFromRatio(draggedRatio, calBounds);
+      assert.deepEqual(resolve(draggedRatio, true, calBounds, 'calendar'), expected);
+    });
+
+    it('passes activeTab to placement calls and defines calendar start obstacle selectors', () => {
+      const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
+      const appSrc = readText('src/App.jsx');
+      assert.match(appSrc, /<CbtFloatingCloudWidget[\s\S]*?activeTab=\{activeTab\}/);
+      assert.match(widgetSrc, /const CALENDAR_START_OBSTACLE_SELECTOR = \[/);
+      assert.match(widgetSrc, /'\.hig-screen-container \.cal-ed-dow-grid'/);
+      assert.match(widgetSrc, /'\.hig-screen-container \.cal-ed-day-cell\.has-entry'/);
+      assert.match(widgetSrc, /'\.hig-screen-container \[role="tab"\]'/);
+      assert.match(
+        widgetSrc,
+        /function resolveObstacleSafeCloudPosition\(\s*ratio: CloudPositionRatio,\s*userChosen: boolean,\s*bounds: ClampCloudBounds,\s*activeTab\?: string\s*\)/
+      );
+      assert.match(
+        widgetSrc,
+        /resolveObstacleSafeCloudPosition\(\s*initialPersistedRef\.current!\.ratio,\s*initialPersistedRef\.current!\.userChosen,\s*getViewportBounds\(null, marginTop\),\s*activeTab\s*\)/
+      );
+      assert.match(
+        widgetSrc,
+        /resolveObstacleSafeCloudPosition\(\s*ratioRef\.current,\s*userChosenRef\.current,\s*getViewportBounds\(fabRef\.current, marginTop\),\s*activeTab\s*\)/
+      );
     });
   });
 });

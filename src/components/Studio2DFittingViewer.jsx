@@ -49,7 +49,31 @@ import {
   PROFILE_CONFIG_UPDATED_EVENT,
   fetchServerProfileConfig,
 } from '../services/profileConfigService.ts';
-import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
+import {
+  GUEST_DEVICE_OWNER_ID,
+  getCurrentDeviceMemberId,
+  matchesExpectedDeviceOwner,
+} from '../services/deviceOwner.ts';
+import {
+  buildLookAlbumOutfitLabel,
+  buildLookAlbumWeather,
+  claimStorageFullNotice,
+  filterOpenableLookGarments,
+  getLookAlbumKeepCopy,
+  isPhoneOrTabletRuntime,
+  saveLookFromFinishedFitting,
+  shouldAutoSaveLook,
+  shouldOfferToKeep,
+  shouldShowIosSafariSevenDayNotice,
+} from '../services/lookAlbum/lookAlbumKeep.ts';
+import {
+  buildLookAlbumSettingsKey,
+  readLookAlbumOwnerState,
+  readLookAlbumSettings,
+  subscribeLookAlbumClosed,
+  writeLookAlbumSettings,
+} from '../services/lookAlbum/lookAlbumStore.ts';
+import LookAlbumKeepCard from './lookAlbum/LookAlbumKeepCard.tsx';
 import {
   DEFAULT_TURNAROUND_ANGLE,
   TURNAROUND_ANGLES,
@@ -366,7 +390,7 @@ function isKeyActionableReason(reason) {
  *      with Back (`180°`) at both ends, synced two-way with horizontal stage swipes.
  * ② Unfolded Flat-Lay Lookbook (`'flatlay'`): Tapping the character unfolds all equipped items at once.
  */
-const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
+const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Record<string, any>} */ {
   slots,
   renderResult,
   theme = 'light',
@@ -437,6 +461,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   outfitSaveBar = null,
   isProvisionalInitialSlots = false,
   isDemoShowcaseOutfitEquipped = true,
+  isSharedCloset = false,
+  openableClosetKeys = null,
+  onLookAlbumNotice = /** @type {((message: string) => void) | undefined} */ (undefined),
 }) {
   void _legacyQuickSelectPreset;
   void _legacyOpenBodyModal;
@@ -996,6 +1023,80 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const [pinnedHistoryItem, setPinnedHistoryItem] = useState(null);
   const [dayKey, setDayKey] = useState(() => getLocalDayKey());
   const [clockNow, setClockNow] = useState(() => new Date());
+  const currentAlbumOwnerId = getCurrentDeviceMemberId();
+  const [lookAlbumKeepMode, setLookAlbumKeepMode] = useState(() =>
+    readLookAlbumSettings(currentAlbumOwnerId).keep
+  );
+  const [finishedFittingForAlbum, setFinishedFittingForAlbum] = useState(null);
+  const [savingLookAlbum, setSavingLookAlbum] = useState(false);
+  const [closedAlbumOwnerId, setClosedAlbumOwnerId] = useState('');
+  const [lookAlbumOfferSlotEl, setLookAlbumOfferSlotEl] = useState(
+    /** @type {HTMLElement | null} */ (null)
+  );
+  const [firstGuideVisible, setFirstGuideVisible] = useState(() =>
+    typeof document !== 'undefined'
+      ? Boolean(document.querySelector('.hig-native-shell[data-first-guide-visible="true"]'))
+      : false
+  );
+  const handledAlbumFittingKeysRef = useRef(new Set());
+  const lastFinishedFittingNonceRef = useRef(0);
+  const prevAlbumOwnerRef = useRef(currentAlbumOwnerId);
+
+  useEffect(() => {
+    if (prevAlbumOwnerRef.current !== currentAlbumOwnerId) {
+      prevAlbumOwnerRef.current = currentAlbumOwnerId;
+      setLookAlbumKeepMode(readLookAlbumSettings(currentAlbumOwnerId).keep);
+      setFinishedFittingForAlbum(null);
+      setClosedAlbumOwnerId('');
+    }
+  }, [currentAlbumOwnerId]);
+
+  useEffect(() => {
+    if (
+      !currentAlbumOwnerId ||
+      currentAlbumOwnerId === GUEST_DEVICE_OWNER_ID
+    ) {
+      return undefined;
+    }
+    let cancelled = false;
+    // An answer read before the closing must not open the album again.
+    let closedWhileReading = false;
+    void readLookAlbumOwnerState(currentAlbumOwnerId).then((ownerState) => {
+      if (cancelled || closedWhileReading || !ownerState) return;
+      if (ownerState.closed) {
+        setClosedAlbumOwnerId(currentAlbumOwnerId);
+        setFinishedFittingForAlbum(null);
+      } else {
+        setClosedAlbumOwnerId((prev) => (prev === currentAlbumOwnerId ? '' : prev));
+      }
+    });
+    const unsubscribe = subscribeLookAlbumClosed(currentAlbumOwnerId, () => {
+      closedWhileReading = true;
+      setClosedAlbumOwnerId(currentAlbumOwnerId);
+      setFinishedFittingForAlbum(null);
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [currentAlbumOwnerId]);
+
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      !currentAlbumOwnerId ||
+      currentAlbumOwnerId === GUEST_DEVICE_OWNER_ID
+    ) {
+      return undefined;
+    }
+    const settingsKey = buildLookAlbumSettingsKey(currentAlbumOwnerId);
+    const onStorage = (ev) => {
+      if (ev && ev.key !== null && ev.key !== settingsKey) return;
+      setLookAlbumKeepMode(readLookAlbumSettings(currentAlbumOwnerId).keep);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [currentAlbumOwnerId]);
 
   useEffect(() => {
     const syncClock = () => setClockNow(new Date());
@@ -1980,7 +2081,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     canonicalSliceAngle,
     styleMode,
     weather: vtonWeather,
+    rawWeather: weather,
     effectiveWeather: vtonEffectiveWeather,
+    isSharedCloset: Boolean(isSharedCloset),
+    openableClosetKeys,
     normalizedScenarioKey,
     isStageOutdoor,
     scenarioVtonKey,
@@ -2009,7 +2113,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       canonicalSliceAngle,
       styleMode,
       weather: vtonWeather,
+      rawWeather: weather,
       effectiveWeather: vtonEffectiveWeather,
+      isSharedCloset: Boolean(isSharedCloset),
+      openableClosetKeys,
       normalizedScenarioKey,
       isStageOutdoor,
       scenarioVtonKey,
@@ -2898,6 +3005,60 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           });
           setStatusToast(null);
           refreshHistoryList();
+          if (
+            !isDemoAccount &&
+            !demoShowcaseActiveForRun &&
+            !outcome.fromCache &&
+            !isFrontOnly
+          ) {
+            const frontUrl =
+              outcome.angleSlices?.[0] ||
+              (outcome.angleDeg === 0 ? outcome.imageUrl : null);
+            if (frontUrl && matchesExpectedDeviceOwner(expectedOwnerId)) {
+              lastFinishedFittingNonceRef.current += 1;
+              const fittingDayKey = getLocalDayKey();
+              const keptGarments = filterOpenableLookGarments(
+                Object.values(liveSnap.slots || {}).filter(Boolean),
+                {
+                  currentUserId: expectedOwnerId,
+                  isSharedCloset: Boolean(liveSnap.isSharedCloset),
+                  openableClosetKeys: liveSnap.openableClosetKeys,
+                }
+              );
+              const hasPosNum = (v) =>
+                v !== null &&
+                v !== undefined &&
+                v !== '' &&
+                Number.isFinite(Number(v)) &&
+                Number(v) > 0;
+              const presentEstimated =
+                Boolean(liveSnap.user && !liveSnap.user.isSampleDemo && !isDemoAccount) &&
+                (!hasPosNum(liveSnap.user.heightCm) || !hasPosNum(liveSnap.user.weightKg));
+              setFinishedFittingForAlbum({
+                fittingKey: `${expectedOwnerId}:${fittingDayKey}:${liveSnap.scenarioVtonKey}:${lastFinishedFittingNonceRef.current}`,
+                ownerId: expectedOwnerId,
+                dayKey: fittingDayKey,
+                scenarioVtonKey: liveSnap.scenarioVtonKey,
+                outfitComboId,
+                styleMode: liveSnap.styleMode,
+                avatarConfigHash: liveSnap.resolvedAvatarHash,
+                frontImageUrl: frontUrl,
+                garments: keptGarments,
+                outfitLabel: buildLookAlbumOutfitLabel(keptGarments),
+                weather: buildLookAlbumWeather(liveSnap.rawWeather, liveSnap.effectiveWeather),
+                bodyEstimated: resolveFittingBodyEstimated({
+                  pictureAvatarConfigHash: liveSnap.resolvedAvatarHash,
+                  presentAvatarConfigHash: liveSnap.resolvedAvatarHash,
+                  presentBodyEstimated: presentEstimated,
+                  storedBodyEstimated: outcome.bodyEstimated,
+                }),
+                isSample: false,
+                isDemo: false,
+                isArchivedPicture: false,
+                isFrontOnlyFailure: false,
+              });
+            }
+          }
           return;
         } else {
           setAiLoading(false);
@@ -4329,6 +4490,142 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     isShowingPinnedHistory && !effectiveCompareActive && !historyOpen
   );
 
+  const lookAlbumCopy = useMemo(
+    () =>
+      getLookAlbumKeepCopy({
+        lang: resolvedLang,
+        isComputer: !isPhoneOrTabletRuntime(),
+        showSafariNotice: shouldShowIosSafariSevenDayNotice(),
+      }),
+    [resolvedLang]
+  );
+
+  const isMemberForLookAlbum = Boolean(
+    user &&
+      Number(user.id) > 0 &&
+      !user.isSampleDemo &&
+      !isDemoAccount &&
+      currentAlbumOwnerId &&
+      currentAlbumOwnerId !== GUEST_DEVICE_OWNER_ID
+  );
+
+  const activeFinishedForAlbum =
+    finishedFittingForAlbum &&
+    finishedFittingForAlbum.ownerId === currentAlbumOwnerId &&
+    finishedFittingForAlbum.scenarioVtonKey === scenarioVtonKey
+      ? finishedFittingForAlbum
+      : null;
+
+  const lookAlbumEligibility = {
+    ownerId: currentAlbumOwnerId,
+    isMember: isMemberForLookAlbum && closedAlbumOwnerId !== currentAlbumOwnerId,
+    isSample: Boolean(isShowingSampleModel || activeFinishedForAlbum?.isSample),
+    isDemo: Boolean(isDemoAccount || demoShowcaseEnabled || activeFinishedForAlbum?.isDemo),
+    isArchivedPicture: Boolean(isShowingPinnedHistory || activeFinishedForAlbum?.isArchivedPicture),
+    isFrontOnlyFailure: Boolean(frontOnlyDegraded || activeFinishedForAlbum?.isFrontOnlyFailure),
+    isFrontPictureOnScreen: Boolean(
+      stageMode === 'ai-vton' &&
+        !canReturnToCharacter &&
+        canonicalSliceAngle === 0 &&
+        resolvedAiImageUrl
+    ),
+    isFittingFinished: Boolean(activeFinishedForAlbum),
+    hasFrontPictureUrl: Boolean(activeFinishedForAlbum?.frontImageUrl),
+    stageMode,
+    fittingKey: activeFinishedForAlbum?.fittingKey || '',
+    alreadyHandledKeys: handledAlbumFittingKeysRef.current,
+    keepSetting: lookAlbumKeepMode,
+  };
+
+  const canAutoSaveAlbumLook = shouldAutoSaveLook(lookAlbumEligibility);
+
+  const notifyLookAlbumFullOnce = useCallback(
+    (ownerId) => {
+      if (claimStorageFullNotice(ownerId)) {
+        onLookAlbumNotice?.(lookAlbumCopy.storageFull);
+      }
+    },
+    [onLookAlbumNotice, lookAlbumCopy.storageFull]
+  );
+
+  useEffect(() => {
+    if (!canAutoSaveAlbumLook || !activeFinishedForAlbum) return;
+    const target = activeFinishedForAlbum;
+    if (closedAlbumOwnerId === target.ownerId || !matchesExpectedDeviceOwner(target.ownerId)) {
+      return;
+    }
+    const latestKeep = readLookAlbumSettings(target.ownerId).keep;
+    if (latestKeep !== 'on') {
+      setLookAlbumKeepMode(latestKeep);
+      return;
+    }
+    handledAlbumFittingKeysRef.current.add(target.fittingKey);
+    setFinishedFittingForAlbum((prev) =>
+      prev?.fittingKey === target.fittingKey ? null : prev
+    );
+    void saveLookFromFinishedFitting(target).then((res) => {
+      if (res.ok === false && res.reason === 'full') {
+        notifyLookAlbumFullOnce(target.ownerId);
+      }
+    });
+  }, [canAutoSaveAlbumLook, activeFinishedForAlbum, closedAlbumOwnerId, notifyLookAlbumFullOnce]);
+
+  const showLookAlbumKeepCard = Boolean(
+    lookAlbumOfferSlotEl &&
+      !firstGuideVisible &&
+      shouldOfferToKeep(lookAlbumEligibility) &&
+      !effectiveCompareActive &&
+      !historyOpen &&
+      !densityMenuOpen &&
+      !rationaleOpen &&
+      !weatherPopupOpen &&
+      !fixModalOpen &&
+      !styleOptionsModalOpen &&
+      !effectiveOriginalModalOpen &&
+      !placeMapAdjusterOpen &&
+      !hasStatusCapsuleVisible
+  );
+
+  const handleKeepLookConfirm = useCallback(() => {
+    if (!activeFinishedForAlbum || savingLookAlbum) return;
+    const target = activeFinishedForAlbum;
+    if (closedAlbumOwnerId === target.ownerId) return;
+    handledAlbumFittingKeysRef.current.add(target.fittingKey);
+    writeLookAlbumSettings(target.ownerId, { keep: 'on' });
+    setLookAlbumKeepMode('on');
+    setSavingLookAlbum(true);
+    setFinishedFittingForAlbum((prev) =>
+      prev?.fittingKey === target.fittingKey ? null : prev
+    );
+    void saveLookFromFinishedFitting(target)
+      .then((res) => {
+        if (res.ok === false && res.reason === 'full') {
+          notifyLookAlbumFullOnce(target.ownerId);
+        }
+      })
+      .finally(() => {
+        setSavingLookAlbum(false);
+      });
+  }, [activeFinishedForAlbum, closedAlbumOwnerId, savingLookAlbum, notifyLookAlbumFullOnce]);
+
+  const handleKeepLookSkip = useCallback(() => {
+    if (!activeFinishedForAlbum) return;
+    const targetKey = activeFinishedForAlbum.fittingKey;
+    handledAlbumFittingKeysRef.current.add(targetKey);
+    setFinishedFittingForAlbum((prev) => (prev?.fittingKey === targetKey ? null : prev));
+  }, [activeFinishedForAlbum]);
+
+  const handleKeepLookNeverAsk = useCallback(() => {
+    if (!activeFinishedForAlbum) return;
+    const target = activeFinishedForAlbum;
+    handledAlbumFittingKeysRef.current.add(target.fittingKey);
+    writeLookAlbumSettings(target.ownerId, { keep: 'off' });
+    setLookAlbumKeepMode('off');
+    setFinishedFittingForAlbum((prev) =>
+      prev?.fittingKey === target.fittingKey ? null : prev
+    );
+  }, [activeFinishedForAlbum]);
+
   const isAccountBodyEstimated = Boolean(
     user &&
       !user.isSampleDemo &&
@@ -4514,6 +4811,47 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const viewerRootRef = useRef(null);
+  useLayoutEffect(() => {
+    const root = /** @type {HTMLElement | null} */ (viewerRootRef.current);
+    const parent = root?.parentElement ?? null;
+    if (!root || !parent) {
+      setLookAlbumOfferSlotEl(null);
+      return undefined;
+    }
+    const syncSlot = () => {
+      const sibling = root.nextElementSibling;
+      const next =
+        sibling instanceof HTMLElement &&
+        sibling.getAttribute('data-look-album-offer-slot') === 'true'
+          ? sibling
+          : null;
+      setLookAlbumOfferSlotEl((prev) => (prev === next ? prev : next));
+    };
+    const shell = root.closest('.hig-native-shell');
+    const syncGuide = () => {
+      const nextVisible = shell?.getAttribute('data-first-guide-visible') === 'true';
+      setFirstGuideVisible((prev) => (prev === nextVisible ? prev : nextVisible));
+    };
+    syncSlot();
+    syncGuide();
+    if (typeof MutationObserver !== 'function') {
+      return undefined;
+    }
+    const slotObserver = new MutationObserver(syncSlot);
+    slotObserver.observe(parent, { childList: true });
+    let guideObserver = null;
+    if (shell) {
+      guideObserver = new MutationObserver(syncGuide);
+      guideObserver.observe(shell, {
+        attributes: true,
+        attributeFilter: ['data-first-guide-visible'],
+      });
+    }
+    return () => {
+      slotObserver.disconnect();
+      guideObserver?.disconnect();
+    };
+  }, []);
   useEffect(() => {
     const el = viewerRootRef.current;
     if (!el) return;
@@ -6578,6 +6916,19 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           <AiPictureNotice lang={resolvedLang} />
         </div>
       )}
+
+      {showLookAlbumKeepCard &&
+        lookAlbumOfferSlotEl &&
+        createPortal(
+          <LookAlbumKeepCard
+            copy={lookAlbumCopy}
+            busy={savingLookAlbum}
+            onKeep={handleKeepLookConfirm}
+            onSkip={handleKeepLookSkip}
+            onNeverAsk={handleKeepLookNeverAsk}
+          />,
+          lookAlbumOfferSlotEl
+        )}
 
       {/* Full-Viewport Lightbox Modal for Viewing Raw Nano Banana Original Generated Sheet */}
       {effectiveOriginalModalOpen &&

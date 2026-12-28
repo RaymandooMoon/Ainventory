@@ -15,9 +15,11 @@ const {
   setSampleDemoMode,
   setStoredToken,
 } = await import('../../src/utils/api.ts');
-const { getCurrentDeviceMemberId, setCurrentDeviceMemberId } = await import(
-  '../../src/services/deviceOwner.ts'
-);
+const {
+  getCurrentDeviceMemberId,
+  normalizeDeviceMemberId,
+  setCurrentDeviceMemberId,
+} = await import('../../src/services/deviceOwner.ts');
 const { localizeApiMessage, tx } = await import('../../src/utils/i18n.ts');
 const {
   captureOfflineAuthContext,
@@ -149,6 +151,9 @@ function createDeleteHandlerHarness(
       user: { id: 12, isSampleDemo: false },
       apiFetch: apiFetchImpl,
       captureOfflineAuthContext,
+      normalizeDeviceMemberId,
+      getCurrentSessionRef: () => 'ref_member',
+      clearMemberLooksOnAccountDeletion: async () => ({ ok: true, deleted: 1 }),
       getStoredToken,
       isOfflineAuthContextSameMember,
       ACCOUNT_DELETE_UNCONFIRMED_MESSAGE,
@@ -306,7 +311,9 @@ describe('account deletion confirmation', () => {
     await okKo.handler();
     assert.equal(okKo.getPurged(), 1);
     assert.equal(okKo.getSignedOut(), 1);
-    assert.deepEqual(okKo.capsules, ['계정이 삭제되었습니다']);
+    assert.deepEqual(okKo.capsules, [
+      '계정이 삭제되었습니다. 이 기기의 피팅 사진도 지웠어요. 다른 기기에 남긴 사진은 그 기기에서 직접 지워 주세요.',
+    ]);
     assert.deepEqual(okKo.haptics, ['heavy']);
     assert.deepEqual(okKo.deletingStates, [true, false]);
   });
@@ -364,7 +371,9 @@ describe('account deletion confirmation', () => {
       await sameRun;
       assert.equal(sameMemberHarness.getPurged(), 1);
       assert.equal(sameMemberHarness.getSignedOut(), 1);
-      assert.deepEqual(sameMemberHarness.capsules, ['계정이 삭제되었습니다']);
+      assert.deepEqual(sameMemberHarness.capsules, [
+        '계정이 삭제되었습니다. 이 기기의 피팅 사진도 지웠어요. 다른 기기에 남긴 사진은 그 기기에서 직접 지워 주세요.',
+      ]);
       assert.deepEqual(sameMemberHarness.haptics, ['heavy']);
       assert.deepEqual(sameMemberHarness.deletingStates, [true, false]);
     } finally {

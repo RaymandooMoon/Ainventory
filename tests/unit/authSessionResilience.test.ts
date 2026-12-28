@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { normalizeDeviceMemberId } from '../../src/services/deviceOwner.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -157,6 +158,8 @@ describe('AU2-A: offline sign-out mark, boot probe hold, and sign-in clearing', 
         activeUserRef: { current: { id: 42, displayName: 'Hidden Name', isSampleDemo: false } },
         authClaimSeqRef: { current: 0 },
         pendingPurgeResetRef: { current: false },
+        normalizeDeviceMemberId,
+        finishManualSignOutLooks: async () => ({ status: 'deleted', ok: true, deleted: 0, kept: false, closed: true }),
         garmentsMutationSeqRef: { current: 0 },
         setCurrentDeviceMemberId: noop,
         GUEST_DEVICE_OWNER_ID: 'guest',
@@ -1185,6 +1188,8 @@ describe('AU4-A: direct sign-out ref, no-ref retry via /auth/me, and stale-ref r
         activeUserRef: { current: { id: 42, isSampleDemo: false } },
         authClaimSeqRef: { current: 0 },
         pendingPurgeResetRef: { current: false },
+        normalizeDeviceMemberId,
+        finishManualSignOutLooks: async () => ({ status: 'deleted', ok: true, deleted: 0, kept: false, closed: true }),
         garmentsMutationSeqRef: { current: 0 },
         setCurrentDeviceMemberId: noop,
         GUEST_DEVICE_OWNER_ID: 'guest',
