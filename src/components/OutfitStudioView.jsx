@@ -307,6 +307,8 @@ export default function OutfitStudioView({
 
   const [cityKey] = useState('seoul');
   const [scenarioKey, setScenarioKey] = useState('live');
+  // Counts the outfits that a weather choice put on by itself, however late its answer came.
+  const [weatherLookNonce, setWeatherLookNonce] = useState(0);
   const [dayTarget, setDayTarget] = useState('today');
   const [gpsCoords] = useState(null);
   const [selectedPlace, setSelectedPlace] = useState(() => getStoredSelectedPlace());
@@ -844,6 +846,7 @@ export default function OutfitStudioView({
             provisionalInitialSlotsRef.current = false;
             return mappedSlots;
           });
+          if (shouldForceOverwriteSlots) setWeatherLookNonce((n) => n + 1);
           if (
             !isDemoShowcaseAccount &&
             scenarioKey === 'live' &&
@@ -2769,6 +2772,7 @@ export default function OutfitStudioView({
             weather={weather}
             dayTarget={dayTarget}
             scenarioKey={scenarioKey}
+            weatherLookNonce={weatherLookNonce}
             locationLabel={resolvedCityDisplayLabel}
             onOpenWeatherPopup={(anchorRect = null, trigger = 'tap') => {
               if (!guardUserPermission(user, 'btn:outfits:weather_scenario')) return;

@@ -2371,6 +2371,8 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
         await route.continue({ url: reqUrl.toString() });
         return;
       }
+      // A slow phone: the clothes for the new weather come after the 2.5s window and must keep the picture.
+      if (scenario === 'rainy_cool') await new Promise((resolve) => setTimeout(resolve, 3200));
       await route.continue();
     });
 
@@ -2548,12 +2550,18 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     const weatherPanel = page.locator(`#${CARBON_DOM_CONTRACT.weatherRecommendPanelId}`);
     await weatherCapsule.click();
     await expect(weatherPanel).toBeVisible();
+    const rainLook = page.waitForResponse(
+      (res) => res.url().includes('/api/weather/recommendations') && res.url().includes('rainy_cool')
+    );
     await weatherPanel
       .locator('select[data-weather-scenario-select="true"]')
       .selectOption('rainy_cool');
     await page.keyboard.press('Escape');
     await expect(weatherPanel).toHaveCount(0);
     await expect(studioCanvas).toHaveAttribute('data-effective-weather', 'rain');
+    await rainLook;
+    await page.waitForTimeout(800);
+    await expect(studioCanvas.locator('[data-vton-generate-btn="true"]')).toHaveCount(0);
     await expect.poll(() => rainSynthCount, { timeout: 15000 }).toBeGreaterThanOrEqual(1);
     await expect(studioCanvas).toHaveAttribute('data-vton-loading', 'false', { timeout: 15000 });
     await expect(aiImg).toBeVisible({ timeout: 20000 });
