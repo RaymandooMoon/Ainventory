@@ -3784,7 +3784,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const showOriginalImageLink = Boolean(
     resolvedAiImageUrl && stageMode === 'ai-vton' && !canReturnToCharacter && !postLoginRevealActive
   );
-  const showAiPictureNotice = showOriginalImageLink;
+  // Follows the picture itself, not the full-view button, which hides during the first guide.
+  const showAiPictureNotice = Boolean(resolvedAiImageUrl && stageMode === 'ai-vton');
   const effectiveOriginalModalOpen = Boolean(originalModalOpen && originalModalImageUrl);
 
   const expand360TurnaroundNow = useCallback(

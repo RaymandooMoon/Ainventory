@@ -4,7 +4,10 @@ import { CARBON_DOM_CONTRACT } from '../../src/contracts/carbonDesignContract.ts
 import { loginAsLiveMember } from './helpers/liveAuth.ts';
 import { test } from './helpers/sceneClock.ts';
 
-const EXPECTED_NOTICE_KO = 'AI가 만든 그림입니다. 실제 모습과 다를 수 있습니다.';
+const EXPECTED_NOTICE = {
+  ko: 'AI가 만든 그림입니다. 실제 모습과 다를 수 있습니다.',
+  en: 'This picture was made by AI. The real look may differ.',
+} as const;
 
 function buildPortraitTurnaround2x2PngDataUrl(variantSeed = 0): string {
   const width = 192;
@@ -80,121 +83,143 @@ function buildPortraitTurnaround2x2PngDataUrl(variantSeed = 0): string {
   return `data:image/png;base64,${png.toString('base64')}`;
 }
 
-test('shows the AI picture notice outside the finished fitting image and buttons at 320x640', async ({
-  page,
-}) => {
-  await loginAsLiveMember(page, { lang: 'ko' });
-  await page.setViewportSize({ width: 320, height: 640 });
+for (const lang of ['ko', 'en'] as const) {
+  test(`shows the AI picture notice outside the finished fitting image and buttons at 320x640 (${lang})`, async ({
+    page,
+  }, testInfo) => {
+    await loginAsLiveMember(page, { lang });
+    await page.setViewportSize({ width: 320, height: 640 });
 
-  await page.route('**/api/vton/synthesize', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
+    await page.route('**/api/vton/synthesize', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          cached: false,
+          mode: '2d-vton',
+          provider: 'gemini-vton',
+          layout: 'turnaround_2x2',
+          styleMode: 'stylized_isometric',
+          geminiUsed: true,
+          compositeImageUrl: buildPortraitTurnaround2x2PngDataUrl(11),
+        }),
+      });
+    });
+
+    await page.goto('/outfits');
+
+    const studioCanvas = page.locator(`#${CARBON_DOM_CONTRACT.studio25dCanvasId}`);
+    const aiImg = studioCanvas.locator('[data-ai-vton-img="true"]');
+    const notice = studioCanvas.locator('[data-ai-picture-notice="true"]');
+
+    await expect(aiImg).toBeVisible({ timeout: 20000 });
+    await expect(notice).toBeVisible();
+    await expect(notice).toHaveText(EXPECTED_NOTICE[lang]);
+
+    const layoutCheck = await page.evaluate(() => {
+      const noticeEl = document.querySelector(
+        '[data-ai-picture-notice="true"]',
+      ) as HTMLElement | null;
+      const imgEl = document.querySelector('[data-ai-vton-img="true"]') as HTMLElement | null;
+      if (!noticeEl || !imgEl) {
+        return {
+          ok: false,
+          reason: 'missing_element',
+          overlaps: [] as string[],
+          scrollWidth: 0,
+          innerWidth: 0,
+          position: '',
+        };
+      }
+
+      const noticeStyle = window.getComputedStyle(noticeEl);
+      const noticeRect = noticeEl.getBoundingClientRect();
+      const imgRect = imgEl.getBoundingClientRect();
+      const eps = 0.5;
+      const rectsOverlap = (
+        a: { left: number; right: number; top: number; bottom: number },
+        b: { left: number; right: number; top: number; bottom: number },
+      ) =>
+        a.left < b.right - eps &&
+        a.right > b.left + eps &&
+        a.top < b.bottom - eps &&
+        a.bottom > b.top + eps;
+
+      const getVisibleRect = (el: HTMLElement) => {
+        const r = el.getBoundingClientRect();
+        let left = r.left;
+        let right = r.right;
+        let top = r.top;
+        let bottom = r.bottom;
+        let cur: HTMLElement | null = el;
+        while (cur) {
+          const cs = window.getComputedStyle(cur);
+          if (
+            cs.display === 'none' ||
+            cs.visibility === 'hidden' ||
+            Number.parseFloat(cs.opacity || '1') <= 0.02
+          ) {
+            return null;
+          }
+          if (cur !== el && /(hidden|clip|auto|scroll)/.test(`${cs.overflowX} ${cs.overflowY}`)) {
+            const cr = cur.getBoundingClientRect();
+            left = Math.max(left, cr.left);
+            right = Math.min(right, cr.right);
+            top = Math.max(top, cr.top);
+            bottom = Math.min(bottom, cr.bottom);
+          }
+          cur = cur.parentElement;
+        }
+        if (right - left <= 0.5 || bottom - top <= 0.5) return null;
+        return { left, right, top, bottom };
+      };
+
+      const overlaps: string[] = [];
+      const visImg = getVisibleRect(imgEl);
+      if (visImg && rectsOverlap(noticeRect, visImg)) {
+        overlaps.push(`img:${Math.round(imgRect.bottom)}>${Math.round(noticeRect.top)}`);
+      }
+
+      const buttons = Array.from(document.querySelectorAll('button'));
+      for (const btn of buttons) {
+        const cs = window.getComputedStyle(btn);
+        if (cs.pointerEvents === 'none') continue;
+        const visBtn = getVisibleRect(btn);
+        if (!visBtn) continue;
+        if (rectsOverlap(noticeRect, visBtn)) {
+          const label = (
+            btn.getAttribute('aria-label') ||
+            btn.textContent ||
+            btn.className ||
+            'button'
+          )
+            .trim()
+            .slice(0, 40);
+          overlaps.push(`button:${label}`);
+        }
+      }
+
+      return {
         ok: true,
-        cached: false,
-        mode: '2d-vton',
-        provider: 'gemini-vton',
-        layout: 'turnaround_2x2',
-        styleMode: 'stylized_isometric',
-        geminiUsed: true,
-        compositeImageUrl: buildPortraitTurnaround2x2PngDataUrl(11),
-      }),
+        reason: '',
+        overlaps,
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        position: noticeStyle.position,
+        noticeHeight: noticeRect.height,
+      };
+    });
+
+    expect(layoutCheck.ok).toBe(true);
+    expect(layoutCheck.position).not.toBe('absolute');
+    expect(layoutCheck.position).not.toBe('fixed');
+    expect(layoutCheck.noticeHeight).toBeGreaterThan(0);
+    expect(layoutCheck.scrollWidth).toBeLessThanOrEqual(layoutCheck.innerWidth);
+    expect(layoutCheck.overlaps).toEqual([]);
+
+    await page.screenshot({
+      path: `test-results/ai-picture-notice-320x640-${lang}-${testInfo.project.name}.png`,
     });
   });
-
-  await page.goto('/outfits');
-
-  const studioCanvas = page.locator(`#${CARBON_DOM_CONTRACT.studio25dCanvasId}`);
-  const aiImg = studioCanvas.locator('[data-ai-vton-img="true"]');
-  const notice = studioCanvas.locator('[data-ai-picture-notice="true"]');
-
-  await expect(aiImg).toBeVisible({ timeout: 20000 });
-  await expect(notice).toBeVisible();
-  await expect(notice).toHaveText(EXPECTED_NOTICE_KO);
-
-  const layoutCheck = await page.evaluate(() => {
-    const noticeEl = document.querySelector('[data-ai-picture-notice="true"]') as HTMLElement | null;
-    const imgEl = document.querySelector('[data-ai-vton-img="true"]') as HTMLElement | null;
-    if (!noticeEl || !imgEl) {
-      return { ok: false, reason: 'missing_element', overlaps: [] as string[], scrollWidth: 0, innerWidth: 0, position: '' };
-    }
-
-    const noticeStyle = window.getComputedStyle(noticeEl);
-    const noticeRect = noticeEl.getBoundingClientRect();
-    const imgRect = imgEl.getBoundingClientRect();
-    const eps = 0.5;
-    const rectsOverlap = (
-      a: { left: number; right: number; top: number; bottom: number },
-      b: { left: number; right: number; top: number; bottom: number }
-    ) =>
-      a.left < b.right - eps &&
-      a.right > b.left + eps &&
-      a.top < b.bottom - eps &&
-      a.bottom > b.top + eps;
-
-    const getVisibleRect = (el: HTMLElement) => {
-      const r = el.getBoundingClientRect();
-      let left = r.left;
-      let right = r.right;
-      let top = r.top;
-      let bottom = r.bottom;
-      let cur: HTMLElement | null = el;
-      while (cur) {
-        const cs = window.getComputedStyle(cur);
-        if (cs.display === 'none' || cs.visibility === 'hidden' || Number.parseFloat(cs.opacity || '1') <= 0.02) {
-          return null;
-        }
-        if (cur !== el && /(hidden|clip|auto|scroll)/.test(`${cs.overflowX} ${cs.overflowY}`)) {
-          const cr = cur.getBoundingClientRect();
-          left = Math.max(left, cr.left);
-          right = Math.min(right, cr.right);
-          top = Math.max(top, cr.top);
-          bottom = Math.min(bottom, cr.bottom);
-        }
-        cur = cur.parentElement;
-      }
-      if (right - left <= 0.5 || bottom - top <= 0.5) return null;
-      return { left, right, top, bottom };
-    };
-
-    const overlaps: string[] = [];
-    const visImg = getVisibleRect(imgEl);
-    if (visImg && rectsOverlap(noticeRect, visImg)) {
-      overlaps.push(`img:${Math.round(imgRect.bottom)}>${Math.round(noticeRect.top)}`);
-    }
-
-    const buttons = Array.from(document.querySelectorAll('button'));
-    for (const btn of buttons) {
-      const cs = window.getComputedStyle(btn);
-      if (cs.pointerEvents === 'none') continue;
-      const visBtn = getVisibleRect(btn);
-      if (!visBtn) continue;
-      if (rectsOverlap(noticeRect, visBtn)) {
-        const label = (btn.getAttribute('aria-label') || btn.textContent || btn.className || 'button')
-          .trim()
-          .slice(0, 40);
-        overlaps.push(`button:${label}`);
-      }
-    }
-
-    return {
-      ok: true,
-      reason: '',
-      overlaps,
-      scrollWidth: document.documentElement.scrollWidth,
-      innerWidth: window.innerWidth,
-      position: noticeStyle.position,
-      noticeHeight: noticeRect.height,
-    };
-  });
-
-  expect(layoutCheck.ok).toBe(true);
-  expect(layoutCheck.position).not.toBe('absolute');
-  expect(layoutCheck.position).not.toBe('fixed');
-  expect(layoutCheck.noticeHeight).toBeGreaterThan(0);
-  expect(layoutCheck.scrollWidth).toBeLessThanOrEqual(layoutCheck.innerWidth);
-  expect(layoutCheck.overlaps).toEqual([]);
-
-  await page.screenshot({ path: 'test-results/ai-picture-notice-320x640.png' });
-});
+}

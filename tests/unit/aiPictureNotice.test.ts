@@ -49,7 +49,11 @@ describe('AI fitting picture notice and terms', () => {
         'resolvedAiImageUrl && stageMode === \'ai-vton\' && !canReturnToCharacter && !postLoginRevealActive'
       )
     );
-    assert.ok(viewer.includes('const showAiPictureNotice = showOriginalImageLink;'));
+    assert.ok(
+      viewer.includes(
+        "const showAiPictureNotice = Boolean(resolvedAiImageUrl && stageMode === 'ai-vton');"
+      )
+    );
     assert.ok(viewer.includes('data-has-ai-picture-notice={showAiPictureNotice ? \'true\' : \'false\'}'));
 
     const viewportOpenIdx = viewer.indexOf('<div className="studio-vton-stage-viewport">');

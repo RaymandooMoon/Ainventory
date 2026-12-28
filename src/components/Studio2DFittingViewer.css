@@ -12309,6 +12309,14 @@ html[data-ios-safari='true'] .studio-2d-vton-viewer :is(
   }
 }
 
+/* Very short stage: the picture notice takes a row, so the tool column starts beside the background button. */
+@media (max-width: 640px) and (min-height: 481px) and (max-height: 599px) {
+  .studio-2d-vton-viewer[data-has-ai-picture-notice='true'] .studio-top-left-vton-utility-stack {
+    top: 12px;
+    left: 44px;
+  }
+}
+
 /* AI-generated fitting picture notice row (normal layout flow outside the picture area) */
 .studio-25d-canvas.studio-2d-vton-viewer {
   display: flex;
@@ -12331,7 +12339,7 @@ html[data-ios-safari='true'] .studio-2d-vton-viewer :is(
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  padding: 5px 12px 6px;
+  padding: 3px 12px 4px;
   background: #f4f4f6;
   border-top: 1px solid rgba(28, 28, 30, 0.08);
 }
