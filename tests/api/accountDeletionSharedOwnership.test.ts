@@ -197,14 +197,14 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
     return body.garment;
   }
 
-  async function deleteAccountViaApi(token: string) {
+  async function deleteAccountViaApi({ token, id }: MemberCtx) {
     const res = await fetch(`${baseUrl}/api/auth/account`, {
       method: 'DELETE',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: id }),
     });
     assert.equal(res.status, 200);
     return (await res.json()) as { ok: boolean; deletedCloset: string | null };
@@ -294,7 +294,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
     });
     assert.equal(calRes.status, 201);
 
-    await deleteAccountViaApi(owner.token);
+    await deleteAccountViaApi(owner);
 
     const closetRow = await dbMod.default
       .prepare('SELECT id, closet_type FROM closets WHERE closet_key = ?')
@@ -375,7 +375,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
     });
     assert.equal(calRes.status, 201);
 
-    await deleteAccountViaApi(member.token);
+    await deleteAccountViaApi(member);
 
     const closetRow = await dbMod.default
       .prepare('SELECT id, closet_type FROM closets WHERE closet_key = ?')
@@ -511,7 +511,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
     };
 
     try {
-      await deleteAccountViaApi(lastMember.token);
+      await deleteAccountViaApi(lastMember);
 
       for (const table of ['garments', 'outfits', 'wear_logs', 'packing_lists', 'garment_life_events']) {
         const row = await dbMod.default
@@ -613,7 +613,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
         dbMod.computeVerificationHash('t5_default_holder', 't5_default_holder@example.com', nowIso)
       );
 
-    await deleteAccountViaApi(lastMember.token);
+    await deleteAccountViaApi(lastMember);
 
     const closetRow = await dbMod.default
       .prepare('SELECT id, closet_type FROM closets WHERE closet_key = ?')
@@ -672,7 +672,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
           'Content-Type': 'application/json',
           Authorization: `Bearer ${owner.token}`,
         },
-        body: JSON.stringify({ confirmPermanentDelete: true }),
+        body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: owner.id }),
       });
       assert.equal(busyRes.status, 409);
       const busyBody = (await busyRes.json()) as { code?: string; error?: string };
@@ -690,7 +690,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
 
       seenSql.length = 0;
       simulateExtraSharedCloset = false;
-      await deleteAccountViaApi(owner.token);
+      await deleteAccountViaApi(owner);
 
       const lockClosetsIdx = seenSql.findIndex(
         (s: string) =>
@@ -747,7 +747,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
     assert.equal(outfitRes.status, 201);
 
     await inviteAndAccept(userA.token, ownClosetKey, userB.token);
-    const delBody = await deleteAccountViaApi(userA.token);
+    const delBody = await deleteAccountViaApi(userA);
     assert.equal(delBody.deletedCloset, null);
 
     const closetRow = await dbMod.default
@@ -816,7 +816,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
     };
 
     try {
-      await deleteAccountViaApi(owner.token);
+      await deleteAccountViaApi(owner);
       assert.equal(outerTxCalls, 2);
 
       const deletedOwner = await dbMod.default
@@ -870,7 +870,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
     };
 
     try {
-      await deleteAccountViaApi(owner.token);
+      await deleteAccountViaApi(owner);
       assert.equal(busyCount, 2);
 
       const deletedOwner = await origPrepare
@@ -929,7 +929,7 @@ describe('API: Shared Closet Ownership Transfer & Purge on Account Deletion', ()
           'Content-Type': 'application/json',
           Authorization: `Bearer ${owner.token}`,
         },
-        body: JSON.stringify({ confirmPermanentDelete: true }),
+        body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: owner.id }),
       });
       assert.equal(res.status, 409);
       const body = (await res.json()) as { code?: string; error?: string };

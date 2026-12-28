@@ -179,8 +179,9 @@ export async function prepareUploadPreview(
 ): Promise<string> {
   const rawUrl = await readSourceAsDataUrl(source);
   const img = await loadImageElement(rawUrl);
-  const srcW = img.naturalWidth || img.width || 640;
-  const srcH = img.naturalHeight || img.height || 640;
+  const srcW = img.naturalWidth || img.width;
+  const srcH = img.naturalHeight || img.height;
+  if (!srcW || !srcH) throw new Error('이미지를 디코딩할 수 없습니다.');
   const scale = Math.min(1, maxSide / Math.max(srcW, srcH));
   const w = Math.max(16, Math.round(srcW * scale));
   const h = Math.max(16, Math.round(srcH * scale));
@@ -190,7 +191,7 @@ export async function prepareUploadPreview(
   canvas.height = h;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    return rawUrl;
+    throw new Error('이미지 변환에 실패했습니다.');
   }
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, w, h);
@@ -201,6 +202,9 @@ export async function prepareUploadPreview(
   const out = canvas.toDataURL('image/jpeg', quality);
   canvas.width = 0;
   canvas.height = 0;
+  if (!/^data:image\/(?:jpeg|png);base64,.+/.test(out)) {
+    throw new Error('이미지 변환에 실패했습니다.');
+  }
   return out;
 }
 

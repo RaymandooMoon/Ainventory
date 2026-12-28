@@ -458,7 +458,7 @@ describe('Shared Closet (Invite + Merge) & Private 1-Per-User Wishlist API', () 
     assert.equal(blockedPromoteRes.status, 403);
 
     const sampleReceiptPng =
-      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0X8AAAAASUVORK5CYII=';
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAD0lEQVQImWP4//9/AwgDACDrBvvdapRmAAAAAElFTkSuQmCC';
     const promoteRes = await fetch(`${baseUrl}/api/garments/${wishId}/promote-to-closet`, {
       method: 'POST',
       headers: {
