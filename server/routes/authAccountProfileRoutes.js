@@ -183,9 +183,12 @@ async function handleChangePassword(req, res, deps) {
   }
   deps.rateBuckets.delete(rateKey);
   const mcpAppsRevoked = Boolean(mcpRevoked?.hadConnectedApps);
+  const nextToken = await deps.issueUserSession(req, res, userRow, { checkedPasswordHash: nextHash });
+  const nextRef = typeof deps.sessionRef === 'function' ? deps.sessionRef(nextToken) : null;
   return res.json({
     ok: true,
-    token: await deps.issueUserSession(req, res, userRow, { checkedPasswordHash: nextHash }),
+    token: nextToken,
+    ...(nextRef ? { sessionRef: nextRef } : {}),
     sessionsRevoked: true,
     mcpAppsRevoked,
     message: mcpAppsRevoked
@@ -902,7 +905,10 @@ function mergeNextProfileFields(prevRow, parsed) {
   const hasHand = parsed.rawHandednessInput !== undefined && parsed.rawHandednessInput !== null && parsed.rawHandednessInput !== '';
 
   return {
-    nextAgeGroup: body.age_group || body.ageGroup || parsed.age !== null ? parsed.ageGroup : prevRow.age_group || 'unspecified',
+    nextAgeGroup:
+      body.age_group || body.ageGroup || parsed.age !== null
+        ? parsed.ageGroup
+        : (prevRow.age_group ?? null),
     nextAge: parsed.age !== null ? Math.round(parsed.age) : (prevRow.age ?? null),
     nextHeightCm: parsed.heightCm ?? prevRow.height_cm ?? null,
     nextWeightKg: parsed.weightKg ?? prevRow.weight_kg ?? null,
@@ -911,8 +917,14 @@ function mergeNextProfileFields(prevRow, parsed) {
       : body.gender !== undefined && body.gender !== null && String(body.gender).trim() !== ''
         ? parsed.gender
         : (prevRow.gender ?? null),
-    nextPersonalColor: body.personal_color || body.personalColor ? parsed.personalColor : prevRow.personal_color || 'autumn_warm',
-    nextSkinToneHex: body.skin_tone_hex || body.skinToneHex ? parsed.skinToneHex : prevRow.skin_tone_hex || '#DFBA9B',
+    nextPersonalColor:
+      body.personal_color || body.personalColor
+        ? parsed.personalColor
+        : (prevRow.personal_color ?? null),
+    nextSkinToneHex:
+      body.skin_tone_hex || body.skinToneHex
+        ? parsed.skinToneHex
+        : (prevRow.skin_tone_hex ?? null),
     nextSkinLab: parsed.skinUndertoneLab ?? prevRow.skin_undertone_lab ?? null,
     nextBodyShape: parsed.rawBodyShape !== undefined ? parsed.bodyShape : (prevRow.body_shape ?? null),
     nextBodyFat: parsed.bodyFatPct ?? prevRow.body_fat_pct ?? null,

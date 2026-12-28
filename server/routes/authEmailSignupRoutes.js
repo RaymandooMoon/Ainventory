@@ -433,9 +433,11 @@ async function handleRegisterEmail(req, res, deps) {
   }
 
   const sessionToken = await deps.issueUserSession(req, res, createdUser);
+  const ref = typeof deps.sessionRef === 'function' ? deps.sessionRef(sessionToken) : null;
   return res.status(201).json({
     ok: true,
     token: sessionToken,
+    ...(ref ? { sessionRef: ref } : {}),
     user: await deps.formatUserPayload(createdUser),
   });
 }

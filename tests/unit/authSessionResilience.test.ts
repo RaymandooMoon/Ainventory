@@ -4,6 +4,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { DEVICE_OWNER_STORAGE_KEY } from '../../src/services/deviceOwner.ts';
+import { resolveProfileBodySavePatch } from '../../src/services/avatarSpecStore.ts';
 import {
   ACCOUNT_DELETE_UNCONFIRMED_MESSAGE,
   ApiError,
@@ -15,12 +16,14 @@ import {
   clearOnboardingDraft,
   clearOnboardingDraftsExcept,
   clearPendingLogoutMark,
+  getCurrentSessionRef,
   getOnboardingDraftStorageKey,
   getPendingLogoutMark,
   isConfirmedOnboardingSaveResponse,
   isGoogleSignInAuthResult,
   readOnboardingDraft,
   retryPendingLogout,
+  setCurrentSessionRef,
   setPendingLogoutMark,
   setSampleDemoMode,
   setStoredToken,
@@ -753,5 +756,340 @@ describe('AU2-C: onboarding save confirmation, later failure, drafts, and cut JS
       restoreGlobal('sessionStorage', prevSession);
       restoreGlobal('localStorage', prevLocal);
     }
+  });
+});
+
+describe('AU3-A: sessionRef binding, lock serialization, and sign-in mark clearing', () => {
+  let local: Storage;
+  let session: Storage;
+  let prevLocal: PropertyDescriptor | undefined;
+  let prevSession: PropertyDescriptor | undefined;
+  let prevWindow: PropertyDescriptor | undefined;
+  let prevNavigator: PropertyDescriptor | undefined;
+  let prevFetch: typeof globalThis.fetch;
+
+  beforeEach(() => {
+    local = createMemoryStorage();
+    session = createMemoryStorage();
+    prevLocal = setGlobal('localStorage', local);
+    prevSession = setGlobal('sessionStorage', session);
+    prevWindow = setGlobal('window', {
+      localStorage: local,
+      sessionStorage: session,
+      location: { hostname: '', search: '', pathname: '/app', reload() {} },
+      history: { replaceState() {} },
+      addEventListener() {},
+      removeEventListener() {},
+    });
+    prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    prevFetch = globalThis.fetch;
+    setCurrentSessionRef(null);
+    clearPendingLogoutMark();
+    setSampleDemoMode(false);
+  });
+
+  afterEach(() => {
+    setCurrentSessionRef(null);
+    clearPendingLogoutMark();
+    setStoredToken(null);
+    setSampleDemoMode(false);
+    globalThis.fetch = prevFetch;
+    restoreGlobal('navigator', prevNavigator);
+    restoreGlobal('window', prevWindow);
+    restoreGlobal('sessionStorage', prevSession);
+    restoreGlobal('localStorage', prevLocal);
+  });
+
+  it('A3: captures sessionRef from /auth/me and sign-in, sends it on retry, omits when absent, and clears on skipped', async () => {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ user: { id: 42 }, sessionRef: 'ref_from_me_0001' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+    await apiFetch('/auth/me');
+    assert.equal(getCurrentSessionRef(), 'ref_from_me_0001');
+
+    setPendingLogoutMark(42);
+    assert.equal(getCurrentSessionRef(), null);
+    assert.deepEqual(getPendingLogoutMark()?.ref, 'ref_from_me_0001');
+
+    const sentBodies: Array<string | undefined> = [];
+    globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      sentBodies.push(typeof init?.body === 'string' ? init.body : undefined);
+      return new Response(JSON.stringify({ ok: true, skipped: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+    assert.equal(await retryPendingLogout(), true);
+    assert.equal(getPendingLogoutMark(), null);
+    assert.deepEqual(JSON.parse(sentBodies[0] || '{}'), { sessionRef: 'ref_from_me_0001' });
+
+    // Sign-in answer without sessionRef clears any prior ref, and retry sends no body.
+    setCurrentSessionRef('stale_ref_should_clear');
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ ok: true, token: 'tok_new_42', user: { id: 42 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+    await apiFetch('/auth/login', { method: 'POST', body: '{}' });
+    assert.equal(getCurrentSessionRef(), null);
+
+    setPendingLogoutMark(42);
+    assert.equal(getPendingLogoutMark()?.ref, undefined);
+    assert.equal(await retryPendingLogout(), true);
+    assert.equal(sentBodies[1], undefined);
+  });
+
+  it('A4: runs retry and sign-in inside the ainventory-session lock and falls back after 5s timeout', async () => {
+    const events: string[] = [];
+    let releaseFirstLock!: () => void;
+    let activeLocks = 0;
+
+    setGlobal('navigator', {
+      onLine: true,
+      locks: {
+        request: (
+          name: string,
+          arg2: unknown,
+          arg3?: () => Promise<unknown>
+        ) => {
+          assert.equal(name, 'ainventory-session');
+          const callback = typeof arg2 === 'function' ? (arg2 as () => Promise<unknown>) : arg3!;
+          if (activeLocks === 0) {
+            activeLocks += 1;
+            events.push('lock:retry:start');
+            return new Promise<unknown>((resolve, reject) => {
+              releaseFirstLock = () => {
+                callback()
+                  .then(resolve, reject)
+                  .finally(() => {
+                    activeLocks -= 1;
+                    events.push('lock:retry:end');
+                  });
+              };
+            });
+          }
+          events.push('lock:signin:wait');
+          return new Promise<unknown>((resolve) => {
+            const check = () => {
+              if (activeLocks === 0) {
+                events.push('lock:signin:start');
+                callback().then(resolve);
+              } else {
+                setImmediate(check);
+              }
+            };
+            check();
+          });
+        },
+      },
+    });
+
+    setPendingLogoutMark(42);
+    globalThis.fetch = (async (url: RequestInfo | URL) => {
+      events.push(`fetch:${String(url)}`);
+      return new Response(JSON.stringify({ ok: true, token: 'tok_after_retry', user: { id: 42 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    const retryPromise = retryPendingLogout();
+    const loginPromise = apiFetch('/auth/login', { method: 'POST', body: '{}' });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.ok(events.includes('lock:retry:start'));
+    assert.ok(events.includes('lock:signin:wait'));
+    assert.equal(events.some((e) => e.endsWith('/auth/login')), false);
+
+    releaseFirstLock();
+    assert.equal(await retryPromise, true);
+    await loginPromise;
+    assert.ok(events.indexOf('lock:retry:end') < events.indexOf('lock:signin:start'));
+
+    // Sign-in does not wait longer than 5s when the lock stays held.
+    let signalPassed: AbortSignal | undefined;
+    let notifyRequested!: () => void;
+    const requested = new Promise<void>((resolve) => {
+      notifyRequested = resolve;
+    });
+    // Fire the sign-in's own 5 s wait by hand; every other timer stays real.
+    const realSetTimeout = globalThis.setTimeout;
+    let endWait!: () => void;
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms === 5_000) {
+        endWait = fn;
+        return realSetTimeout(() => {}, 0);
+      }
+      return realSetTimeout(fn, ms, ...rest);
+    }) as typeof setTimeout;
+    setGlobal('navigator', {
+      onLine: true,
+      locks: {
+        request: (name: string, options: { signal?: AbortSignal }, run?: () => unknown) => {
+          // Other locks (offline storage) are free.
+          if (name !== 'ainventory-session') {
+            return Promise.resolve((typeof options === 'function' ? options : run!)());
+          }
+          signalPassed = options?.signal;
+          notifyRequested();
+          return new Promise((_resolve, reject) => {
+            options?.signal?.addEventListener(
+              'abort',
+              () => reject(new Error('AbortError')),
+              { once: true }
+            );
+          });
+        },
+      },
+    });
+    let loginSent = false;
+    globalThis.fetch = (async () => {
+      loginSent = true;
+      return new Response(JSON.stringify({ ok: true, token: 'tok_timed_out', user: { id: 42 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+    const timedLoginPromise = apiFetch('/auth/login', { method: 'POST', body: '{}' });
+    await requested;
+    assert.ok(signalPassed);
+    assert.equal(loginSent, false);
+    globalThis.setTimeout = realSetTimeout;
+    endWait();
+    await timedLoginPromise;
+    assert.equal(loginSent, true);
+  });
+
+  it('A4/A5: without navigator.locks, sign-in waits for an in-flight retry and clears mark only on good answer', async () => {
+    setGlobal('navigator', { onLine: true });
+    const order: string[] = [];
+    let resolveLogout!: (res: Response) => void;
+
+    setPendingLogoutMark(42);
+    globalThis.fetch = (async (url: RequestInfo | URL) => {
+      const target = String(url);
+      if (target.endsWith('/auth/logout')) {
+        order.push('logout:start');
+        return new Promise<Response>((resolve) => {
+          resolveLogout = resolve;
+        });
+      }
+      order.push('login:start');
+      return new Response(JSON.stringify({ error: 'bad password' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    const retryPromise = retryPendingLogout();
+    const failedLoginPromise = apiFetch('/auth/login', { method: 'POST', body: '{}' });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(order, ['logout:start']);
+
+    // Keep the mark active when logout fails while login also fails.
+    resolveLogout(
+      new Response(JSON.stringify({ error: 'unavailable' }), {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+    assert.equal(await retryPromise, false);
+    await assert.rejects(() => failedLoginPromise);
+    assert.deepEqual(order, ['logout:start', 'login:start']);
+    assert.equal(getPendingLogoutMark()?.memberId, '42');
+  });
+});
+
+describe('AU3-B: profile patch sends only changed fields', () => {
+  it('omits every unchanged field and sends only fields that differ from user', () => {
+    const baseUser = {
+      gender: 'female' as const,
+      genderLocked: true,
+      heightCm: 168,
+      weightKg: 58,
+      bodyShape: 'standard_balanced',
+      bodyFatPct: 24.5,
+      chestCm: 88,
+      waistCm: 66,
+      hipCm: 94,
+      headCm: 55.5,
+      age: 31,
+      ageGroup: '30s',
+      personalColor: 'autumn_warm',
+      skinToneHex: '#DFBA9B',
+      skinUndertoneLab: { L: 75, a: 8, b: 16 },
+      handedness: 'right',
+    };
+
+    // Nothing changed -> empty patch.
+    assert.deepEqual(
+      resolveProfileBodySavePatch({
+        nextSpec: {
+          heightCm: 168,
+          weightKg: 58,
+          bodyShape: 'standard_balanced',
+          bodyFatPct: 24.5,
+          chestCm: 88,
+          waistCm: 66,
+          hipCm: 94,
+          headCm: 55.5,
+          age: 31,
+          ageGroup: '30s',
+          personalColor: 'autumn_warm',
+          skinToneHex: '#dfba9b',
+          skinUndertoneLab: JSON.stringify({ b: 16, a: 8, L: 75 }),
+        },
+        user: baseUser,
+        bodySpec: { bodyShape: 'pear' },
+        resolvedGender: 'female',
+        shouldMarkConfirmed: true,
+        handedness: 'right',
+      }),
+      {}
+    );
+
+    // Only edited fields are sent (bodyShape compares against user.bodyShape, not stale bodySpec).
+    assert.deepEqual(
+      resolveProfileBodySavePatch({
+        nextSpec: {
+          heightCm: 168,
+          weightKg: 58,
+          bodyShape: 'standard_balanced',
+          bodyFatPct: 23.0,
+          chestCm: 88,
+          waistCm: 65,
+          hipCm: 94,
+          headCm: 55.5,
+          age: 32,
+          ageGroup: '30s',
+          personalColor: 'winter_cool',
+          skinToneHex: '#DFBA9B',
+          skinUndertoneLab: { L: 74, a: 6, b: 12 },
+        },
+        user: baseUser,
+        bodySpec: { bodyShape: 'pear' },
+        resolvedGender: 'female',
+        shouldMarkConfirmed: false,
+        handedness: 'left',
+      }),
+      {
+        body_fat_pct: 23,
+        waist_cm: 65,
+        age: 32,
+        personal_color: 'winter_cool',
+        skin_undertone_lab: { L: 74, a: 6, b: 12 },
+        handedness: 'left',
+      }
+    );
+
+    // App.jsx handleApplySkinProfile builds patch via resolveProfileBodySavePatch and skips empty requests.
+    const appSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/App.jsx'), 'utf8');
+    const skinStart = appSrc.indexOf('const handleApplySkinProfile = useCallback(');
+    const bodyStart = appSrc.indexOf('const handleUpdateBodySpec = useCallback(');
+    assert.ok(skinStart > 0 && bodyStart > skinStart);
+    const skinFn = appSrc.slice(skinStart, bodyStart);
+    assert.match(skinFn, /resolveProfileBodySavePatch\(/);
+    assert.match(skinFn, /canWriteAccountProfile && Object\.keys\(profilePatch\)\.length > 0/);
   });
 });

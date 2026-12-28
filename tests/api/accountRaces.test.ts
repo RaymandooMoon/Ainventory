@@ -63,14 +63,31 @@ describe('API: requests that overlap a password change or an account deletion', 
     return { row, token, password };
   }
 
-  async function call(method: string, url: string, token: string | null, body?: unknown) {
+  async function call(
+    method: string,
+    url: string,
+    token: string | null,
+    body?: unknown,
+    extraHeaders?: Record<string, string>
+  ) {
     const res = await fetch(`${baseUrl}/api${url}`, {
       method,
-      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      headers: {
+        'content-type': 'application/json',
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(extraHeaders || {}),
+      },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-    return { status: res.status, json: (await res.json()) as any };
+    return { status: res.status, setCookie: res.headers.get('set-cookie'), json: (await res.json()) as any };
   }
+
+  const expectedSessionRef = (rawToken: string) =>
+    crypto
+      .createHash('sha256')
+      .update(`ainventory-session-ref-v1:${rawToken}`, 'utf8')
+      .digest('hex')
+      .slice(0, 16);
 
   /** Runs `then` once, right after the n-th read whose SQL matches. */
   function afterRead(match: (sql: string) => boolean, then: () => Promise<void>, nth = 1) {
@@ -177,5 +194,88 @@ describe('API: requests that overlap a password change or an account deletion', 
     assert.equal(res.status, 200, JSON.stringify(res.json));
     const codes = await db.prepare('SELECT COUNT(*) AS n FROM email_otp_codes WHERE email = ?').get(row.email);
     assert.equal(Number(codes.n), 0);
+  });
+
+  it('returns sessionRef and lets logout with sessionRef end only the matching session', async () => {
+    const { row, token, password } = await makeMember();
+    const login = await call('POST', '/auth/login', null, { username: row.username, password });
+    assert.equal(login.status, 200);
+    const loginToken = String(login.json.token);
+    const loginRef = expectedSessionRef(loginToken);
+    assert.equal(login.json.sessionRef, loginRef);
+
+    const me = await call('GET', '/auth/me', loginToken);
+    assert.equal(me.status, 200);
+    assert.equal(me.json.sessionRef, loginRef);
+
+    const oldRef = expectedSessionRef(token);
+    assert.notEqual(oldRef, loginRef);
+
+    // Wrong sessionRef via cookie leaves the newer session and cookie intact.
+    const wrong = await call(
+      'POST',
+      '/auth/logout',
+      null,
+      { sessionRef: oldRef },
+      { cookie: `ainventory_token=${encodeURIComponent(loginToken)}` }
+    );
+    assert.equal(wrong.status, 200);
+    assert.deepEqual(wrong.json, { ok: true, skipped: true });
+    assert.equal(wrong.setCookie, null);
+    assert.equal((await call('GET', '/auth/me', loginToken)).status, 200);
+
+    // String sessionRef with no token skips clearing the cookie.
+    const missingToken = await call('POST', '/auth/logout', null, { sessionRef: oldRef });
+    assert.equal(missingToken.status, 200);
+    assert.deepEqual(missingToken.json, { ok: true, skipped: true });
+    assert.equal(missingToken.setCookie, null);
+
+    // Right sessionRef deletes the matching session and clears the cookie.
+    const right = await call(
+      'POST',
+      '/auth/logout',
+      null,
+      { sessionRef: loginRef },
+      { cookie: `ainventory_token=${encodeURIComponent(loginToken)}` }
+    );
+    assert.equal(right.status, 200);
+    assert.deepEqual(right.json, { ok: true });
+    assert.match(String(right.setCookie || ''), /Max-Age=0/);
+    assert.equal((await call('GET', '/auth/me', loginToken)).status, 401);
+
+    // Without sessionRef, logout deletes the session and clears the cookie as before.
+    const legacy = await call('POST', '/auth/logout', token, {});
+    assert.equal(legacy.status, 200);
+    assert.deepEqual(legacy.json, { ok: true });
+    assert.match(String(legacy.setCookie || ''), /Max-Age=0/);
+    assert.equal((await call('GET', '/auth/me', token)).status, 401);
+  });
+
+  it('keeps untouched fields across two profile saves with different fields', async () => {
+    const { row, token } = await makeMember();
+    const first = await call('POST', '/auth/profile', token, {
+      expectedMemberId: Number(row.id),
+      height_cm: 181,
+      age_group: '30s',
+    });
+    assert.equal(first.status, 200, JSON.stringify(first.json));
+
+    const second = await call('POST', '/auth/profile', token, {
+      expectedMemberId: Number(row.id),
+      personal_color: 'winter_cool',
+      handedness: 'left',
+    });
+    assert.equal(second.status, 200, JSON.stringify(second.json));
+
+    const stored = await db
+      .prepare('SELECT height_cm, weight_kg, gender, age_group, personal_color, skin_tone_hex, handedness FROM users WHERE id = ?')
+      .get(row.id);
+    assert.equal(stored.height_cm, 181);
+    assert.equal(stored.weight_kg, 60);
+    assert.equal(stored.gender, 'female');
+    assert.equal(stored.age_group, '30s');
+    assert.equal(stored.personal_color, 'winter_cool');
+    assert.equal(stored.skin_tone_hex, null);
+    assert.equal(stored.handedness, 'left');
   });
 });

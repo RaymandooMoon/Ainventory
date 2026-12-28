@@ -1885,6 +1885,16 @@ export interface ProfileBodySavePatchInput {
     heightCm?: unknown;
     weightKg?: unknown;
     bodyShape?: unknown;
+    bodyFatPct?: unknown;
+    chestCm?: unknown;
+    waistCm?: unknown;
+    hipCm?: unknown;
+    headCm?: unknown;
+    age?: unknown;
+    ageGroup?: unknown;
+    personalColor?: unknown;
+    skinToneHex?: unknown;
+    skinUndertoneLab?: unknown;
     heightEstimated?: unknown;
     weightEstimated?: unknown;
     heightEdited?: unknown;
@@ -1896,6 +1906,16 @@ export interface ProfileBodySavePatchInput {
     heightCm?: number | null;
     weightKg?: number | null;
     bodyShape?: string | null;
+    bodyFatPct?: number | null;
+    chestCm?: number | null;
+    waistCm?: number | null;
+    hipCm?: number | null;
+    headCm?: number | null;
+    age?: number | null;
+    ageGroup?: string | null;
+    personalColor?: string | null;
+    skinToneHex?: string | null;
+    skinUndertoneLab?: unknown;
     handedness?: string | null;
   } | null;
   bodySpec?: {
@@ -1906,22 +1926,57 @@ export interface ProfileBodySavePatchInput {
   handedness?: 'right' | 'left' | string | null;
 }
 
-export function resolveProfileBodySavePatch(input: ProfileBodySavePatchInput): {
+export interface ProfileBodySavePatch {
   gender?: 'male' | 'female';
   height_cm?: number;
   weight_kg?: number;
   body_shape?: string;
+  body_fat_pct?: number;
+  chest_cm?: number;
+  waist_cm?: number;
+  hip_cm?: number;
+  head_cm?: number;
+  age?: number;
+  age_group?: string;
+  personal_color?: string;
+  skin_tone_hex?: string;
+  skin_undertone_lab?: unknown;
   handedness?: 'right' | 'left';
-} {
+}
+
+function parseOptionalPatchNumber(raw: unknown, min: number, max: number): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Number(Math.max(min, Math.min(max, n)).toFixed(1));
+}
+
+function normalizeComparableJson(raw: unknown): string | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  if (typeof raw === 'string') {
+    try {
+      return normalizeComparableJson(JSON.parse(raw));
+    } catch {
+      return raw.trim() || null;
+    }
+  }
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    const record = raw as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      sorted[key] = record[key];
+    }
+    return JSON.stringify(sorted);
+  }
+  return JSON.stringify(raw);
+}
+
+export function resolveProfileBodySavePatch(
+  input: ProfileBodySavePatchInput
+): ProfileBodySavePatch {
   const spec = input.nextSpec || {};
   const user = input.user || null;
-  const patch: {
-    gender?: 'male' | 'female';
-    height_cm?: number;
-    weight_kg?: number;
-    body_shape?: string;
-    handedness?: 'right' | 'left';
-  } = {};
+  const patch: ProfileBodySavePatch = {};
 
   if (
     input.resolvedGender &&
@@ -1963,16 +2018,91 @@ export function resolveProfileBodySavePatch(input: ProfileBodySavePatchInput): {
   const rawBodyShape = spec.bodyShape;
   if (rawBodyShape !== undefined && rawBodyShape !== null && String(rawBodyShape).trim() !== '') {
     const nextShape = normalizeBodyShape(String(rawBodyShape));
-    const prevShape = input.bodySpec?.bodyShape
-      ? normalizeBodyShape(input.bodySpec.bodyShape)
-      : null;
+    const rawUserShape = user?.bodyShape;
+    const prevShape =
+      rawUserShape !== undefined && rawUserShape !== null && String(rawUserShape).trim() !== ''
+        ? normalizeBodyShape(String(rawUserShape))
+        : input.bodySpec?.bodyShape
+          ? normalizeBodyShape(input.bodySpec.bodyShape)
+          : null;
     if (!prevShape || nextShape !== prevShape) {
       patch.body_shape = nextShape;
     }
   }
 
+  const optionalMeasurements: ReadonlyArray<{
+    next: unknown;
+    prev: unknown;
+    key: 'body_fat_pct' | 'chest_cm' | 'waist_cm' | 'hip_cm' | 'head_cm';
+    min: number;
+    max: number;
+  }> = [
+    { next: spec.bodyFatPct, prev: user?.bodyFatPct, key: 'body_fat_pct', min: 4, max: 55 },
+    { next: spec.chestCm, prev: user?.chestCm, key: 'chest_cm', min: 60, max: 150 },
+    { next: spec.waistCm, prev: user?.waistCm, key: 'waist_cm', min: 48, max: 145 },
+    { next: spec.hipCm, prev: user?.hipCm, key: 'hip_cm', min: 65, max: 150 },
+    { next: spec.headCm, prev: user?.headCm, key: 'head_cm', min: 48, max: 66 },
+  ];
+  for (const field of optionalMeasurements) {
+    const nextValue = parseOptionalPatchNumber(field.next, field.min, field.max);
+    if (nextValue === null) continue;
+    const prevValue = parseOptionalPatchNumber(field.prev, field.min, field.max);
+    if (nextValue !== prevValue) {
+      patch[field.key] = nextValue;
+    }
+  }
+
+  const nextAgeRaw = parseOptionalPatchNumber(spec.age, 1, 110);
+  if (nextAgeRaw !== null) {
+    const nextAge = Math.round(nextAgeRaw);
+    const prevAgeRaw = parseOptionalPatchNumber(user?.age, 1, 110);
+    const prevAge = prevAgeRaw !== null ? Math.round(prevAgeRaw) : null;
+    if (nextAge !== prevAge) {
+      patch.age = nextAge;
+    }
+  }
+
+  if (typeof spec.ageGroup === 'string' && spec.ageGroup.trim() !== '') {
+    const nextAgeGroup = spec.ageGroup.trim();
+    const prevAgeGroup = typeof user?.ageGroup === 'string' ? user.ageGroup.trim() : '';
+    if (nextAgeGroup.toLowerCase() !== prevAgeGroup.toLowerCase()) {
+      patch.age_group = nextAgeGroup;
+    }
+  }
+
+  if (typeof spec.personalColor === 'string' && spec.personalColor.trim() !== '') {
+    const nextPersonalColor = spec.personalColor.trim();
+    const prevPersonalColor =
+      typeof user?.personalColor === 'string' ? user.personalColor.trim() : '';
+    if (nextPersonalColor.toLowerCase() !== prevPersonalColor.toLowerCase()) {
+      patch.personal_color = nextPersonalColor;
+    }
+  }
+
+  if (typeof spec.skinToneHex === 'string' && spec.skinToneHex.trim() !== '') {
+    const nextHex = spec.skinToneHex.trim();
+    const prevHex = typeof user?.skinToneHex === 'string' ? user.skinToneHex.trim() : '';
+    if (nextHex.toUpperCase() !== prevHex.toUpperCase()) {
+      patch.skin_tone_hex = nextHex;
+    }
+  }
+
+  const nextLabComparable = normalizeComparableJson(spec.skinUndertoneLab);
+  if (nextLabComparable !== null) {
+    const prevLabComparable = normalizeComparableJson(user?.skinUndertoneLab);
+    if (nextLabComparable !== prevLabComparable) {
+      patch.skin_undertone_lab = spec.skinUndertoneLab;
+    }
+  }
+
   if (input.handedness === 'right' || input.handedness === 'left') {
-    patch.handedness = input.handedness;
+    const prevHand =
+      user?.handedness === 'right' || user?.handedness === 'left'
+        ? user.handedness
+        : null;
+    if (input.handedness !== prevHand) {
+      patch.handedness = input.handedness;
+    }
   }
 
   return patch;

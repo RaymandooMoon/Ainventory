@@ -319,7 +319,8 @@ async function handleAppleSignIn(req, res, deps) {
   if (appleAuthCode) await storeAppleRefreshTokenFromCode(db, user.id, appleAuthCode);
 
   const token = await deps.issueUserSession(req, res, user);
-  return res.json({ ok: true, token, user: await deps.formatUserPayload(user) });
+  const ref = typeof deps.sessionRef === 'function' ? deps.sessionRef(token) : null;
+  return res.json({ ok: true, token, ...(ref ? { sessionRef: ref } : {}), user: await deps.formatUserPayload(user) });
 }
 
 function handleAuthConfig(_req, res, options) {
@@ -746,11 +747,20 @@ async function handleGoogleOneTap(req, res, deps, googleVerifier) {
   }
 
   const token = await deps.issueUserSession(req, res, resolved.user);
-  return res.json({ ok: true, token, isNewUser: resolved.isNewUser, user: await deps.formatUserPayload(resolved.user) });
+  const ref = typeof deps.sessionRef === 'function' ? deps.sessionRef(token) : null;
+  return res.json({ ok: true, token, ...(ref ? { sessionRef: ref } : {}), isNewUser: resolved.isNewUser, user: await deps.formatUserPayload(resolved.user) });
 }
 
 async function handleLogout(req, res, deps) {
   const token = deps.getAuthToken(req);
+  const requestedRef = req.body?.sessionRef;
+  if (typeof requestedRef === 'string') {
+    const currentRef =
+      token && typeof deps.sessionRef === 'function' ? deps.sessionRef(token) : null;
+    if (!currentRef || !deps.timingSafeStringEquals(requestedRef, currentRef)) {
+      return res.json({ ok: true, skipped: true });
+    }
+  }
   if (token) {
     await db.prepare('DELETE FROM sessions WHERE token IN (?, ?)').run(...sessionTokenLookupKeys(token));
   }

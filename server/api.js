@@ -172,6 +172,16 @@ import { ensureIdempotencyTable } from './idempotencyStore.js';
 import { ensurePickupTables, isPickupRequestsEnabled } from './pickupService.js';
 import { hashSessionToken, sessionTokenLookupKeys } from './sessionTokenStore.js';
 
+/** Non-secret session reference used to bind a waiting sign-out to one session. */
+export function sessionRef(token) {
+  if (typeof token !== 'string' || !token) return null;
+  return crypto
+    .createHash('sha256')
+    .update(`ainventory-session-ref-v1:${token}`, 'utf8')
+    .digest('hex')
+    .slice(0, 16);
+}
+
 export { safeParseJsonArray };
 
 await initDb();
@@ -1204,6 +1214,7 @@ export function createApiRouter(options = {}) {
     extractInviteCode,
     mailerOptions,
     issueUserSession,
+    sessionRef,
     formatUserPayload,
     limits: {
       MAX_DISPATCH_PER_WINDOW,
@@ -1227,6 +1238,7 @@ export function createApiRouter(options = {}) {
     extractInviteCode,
     mailerOptions,
     issueUserSession,
+    sessionRef,
     formatUserPayload,
     purgeExpiredOnboardingDemoVisitors: sweepExpiredOnboardingDemoVisitors,
     limits: {
@@ -1258,6 +1270,7 @@ export function createApiRouter(options = {}) {
     checkRateLimit,
     verifyAppleIdentityToken,
     issueUserSession,
+    sessionRef,
     formatUserPayload,
     isHttpsRequest,
     appendSetCookieHeader,
@@ -1992,6 +2005,7 @@ export function createApiRouter(options = {}) {
     requireStrictUserAuth,
     requirePermission,
     formatUserPayload,
+    sessionRef,
     resolveAuthorizedClosets: resolveRouteClosets,
     buildClosetInClause,
   });
@@ -2004,6 +2018,7 @@ export function createApiRouter(options = {}) {
     checkRateLimit,
     rateBuckets,
     issueUserSession,
+    sessionRef,
     clearSessionCookie,
     unlinkUploadIfUnreferenced,
     sanitizeOwnerPrefix,

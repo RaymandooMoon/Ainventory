@@ -2221,11 +2221,25 @@ export default function App() {
         { ...skinRest, ...(resolvedGender ? { gender: resolvedGender } : {}) },
         skinProfile || DEFAULT_SKIN_PROFILE
       );
+      const currentHandedness = getAvatarSpecSnapshot().spec.dominantHand;
+      const requestedHandedness =
+        options?.handedness !== undefined ? options.handedness : currentHandedness;
+      const profilePatch = resolveProfileBodySavePatch({
+        nextSpec: {
+          personalColor: candidateSkin.personalColor,
+          skinToneHex: candidateSkin.skinToneHex,
+        },
+        user,
+        bodySpec,
+        resolvedGender,
+        shouldMarkConfirmed,
+        handedness: requestedHandedness,
+      });
 
       const runSave = async () => {
         if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
         let serverUser = null;
-        if (canWriteAccountProfile) {
+        if (canWriteAccountProfile && Object.keys(profilePatch).length > 0) {
           bumpMemberProfileRevision(expectedOwnerId);
           try {
             /** @type {{ user?: typeof user, offlineQueued?: boolean, _fromOfflineCache?: boolean }} */
@@ -2233,10 +2247,7 @@ export default function App() {
               method: 'POST',
               body: JSON.stringify({
                 expectedMemberId: Number(user.id),
-                personal_color: candidateSkin.personalColor,
-                skin_tone_hex: candidateSkin.skinToneHex,
-                ...(resolvedGender ? { gender: resolvedGender } : {}),
-                handedness: options?.handedness ?? getAvatarSpecSnapshot().spec.dominantHand,
+                ...profilePatch,
               }),
             });
             if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;

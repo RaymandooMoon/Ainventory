@@ -66,6 +66,8 @@ export const ONBOARDING_SAVE_UNCONFIRMED_COPY = {
   en: "We couldn't confirm it was saved. Please try again.",
 } as const;
 const GOOGLE_SIGN_IN_RESULTS = new Set(['google_ok', 'google_new', 'google_linked']);
+const SESSION_LOCK_NAME = 'ainventory-session';
+const SESSION_LOCK_WAIT_MS = 5_000;
 const SAMPLE_DEMO_KEY = 'ainventory_sample_demo_mode';
 const SAMPLE_DEMO_MUTATED_KEY = 'ainventory_sample_demo_mutated';
 const API_RUNTIME_CONFIG = resolveApiRuntimeConfig(import.meta.env);
@@ -74,12 +76,14 @@ const API_BASE_URL = API_RUNTIME_CONFIG.apiBaseUrl;
 let inMemoryEmbedToken = '';
 let inMemoryEmbedSampleDemo = false;
 let inMemoryEmbedPendingLogout: PendingLogoutMark | null = null;
+let currentSessionRef: string | null = null;
 let pendingLogoutRevision = 0;
 let pendingLogoutRetryInFlight: Promise<boolean> | null = null;
 
 export interface PendingLogoutMark {
   memberId: string | null;
   at: number;
+  ref?: string | null;
 }
 
 export interface CrossTabAccountChangeInput {
@@ -429,8 +433,17 @@ export function setCookieSessionActive(active: boolean, userId?: number | string
       setOfflineUserScope(`cookie_${String(userId).trim()}`);
     }
   } else if (!getStoredToken()) {
+    currentSessionRef = null;
     setOfflineUserScope(null);
   }
+}
+
+export function getCurrentSessionRef(): string | null {
+  return currentSessionRef;
+}
+
+export function setCurrentSessionRef(ref: string | null | undefined): void {
+  currentSessionRef = typeof ref === 'string' && ref.trim() ? ref.trim() : null;
 }
 
 function clearStandaloneSessionAndProfileKeys(): void {
@@ -449,6 +462,7 @@ export function setStoredToken(token: string | null | undefined): void {
   resetGetFlushBackoff();
   bumpOfflineAuthGeneration();
   if (!token) {
+    currentSessionRef = null;
     pendingVtonAsks.clear();
   }
   if (isLiveAppEmbedSession()) {
@@ -507,7 +521,7 @@ export function getPendingLogoutMark(): PendingLogoutMark | null {
   }
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as { memberId?: unknown; at?: unknown } | null;
+    const parsed = JSON.parse(raw) as { memberId?: unknown; at?: unknown; ref?: unknown } | null;
     const memberId =
       parsed && (typeof parsed.memberId === 'string' || typeof parsed.memberId === 'number')
         ? String(parsed.memberId).trim() || null
@@ -516,7 +530,9 @@ export function getPendingLogoutMark(): PendingLogoutMark | null {
       parsed && typeof parsed.at === 'number' && Number.isFinite(parsed.at) && parsed.at > 0
         ? parsed.at
         : 0;
-    return { memberId, at };
+    const ref =
+      parsed && typeof parsed.ref === 'string' && parsed.ref.trim() ? parsed.ref.trim() : null;
+    return { memberId, at, ...(ref ? { ref } : {}) };
   } catch {
     // Treat unreadable mark as active so a stale cookie cannot silently sign the device back in.
     return { memberId: null, at: 0 };
@@ -525,6 +541,8 @@ export function getPendingLogoutMark(): PendingLogoutMark | null {
 
 export function setPendingLogoutMark(memberId?: string | number | null): number {
   pendingLogoutRevision += 1;
+  const capturedRef = currentSessionRef;
+  currentSessionRef = null;
   const normalizedId =
     memberId !== undefined && memberId !== null && String(memberId).trim() !== ''
       ? String(memberId).trim()
@@ -532,6 +550,7 @@ export function setPendingLogoutMark(memberId?: string | number | null): number 
   const mark: PendingLogoutMark = {
     memberId: normalizedId,
     at: Date.now(),
+    ...(capturedRef ? { ref: capturedRef } : {}),
   };
   if (isLiveAppEmbedSession()) {
     inMemoryEmbedPendingLogout = mark;
@@ -563,6 +582,64 @@ export function clearPendingLogoutMark(expectedRevision?: number): void {
   }
 }
 
+function waitWithTimeout(promise: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    promise.then(done, done);
+  });
+}
+
+async function withSessionLock<T>(mode: 'retry' | 'signin', fn: () => Promise<T>): Promise<T> {
+  const locks =
+    typeof navigator !== 'undefined' &&
+    'locks' in navigator &&
+    navigator.locks &&
+    typeof navigator.locks.request === 'function'
+      ? navigator.locks
+      : null;
+  if (!locks) {
+    if (mode === 'signin' && pendingLogoutRetryInFlight) {
+      await waitWithTimeout(pendingLogoutRetryInFlight, SESSION_LOCK_WAIT_MS);
+    }
+    return fn();
+  }
+  if (mode === 'retry' || typeof AbortController === 'undefined') {
+    return locks.request(SESSION_LOCK_NAME, () => fn()) as Promise<T>;
+  }
+  const controller = new AbortController();
+  let acquired = false;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, SESSION_LOCK_WAIT_MS);
+  try {
+    return (await locks.request(
+      SESSION_LOCK_NAME,
+      { signal: controller.signal },
+      () => {
+        acquired = true;
+        clearTimeout(timer);
+        return fn();
+      }
+    )) as T;
+  } catch (err) {
+    if (!acquired && timedOut) {
+      return fn();
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function retryPendingLogout(): Promise<boolean> {
   if (!getPendingLogoutMark()) {
     return Promise.resolve(true);
@@ -573,10 +650,15 @@ export function retryPendingLogout(): Promise<boolean> {
   if (STATIC_STANDALONE_BUILD || isEffectivelyOffline()) {
     return Promise.resolve(false);
   }
-  const revAtStart = pendingLogoutRevision;
-  const job = (async (): Promise<boolean> => {
+  const job = withSessionLock('retry', async (): Promise<boolean> => {
+    const activeMark = getPendingLogoutMark();
+    if (!activeMark) return true;
+    const revAtStart = pendingLogoutRevision;
+    const init: ApiRequestOptions = activeMark.ref
+      ? { method: 'POST', body: JSON.stringify({ sessionRef: activeMark.ref }) }
+      : { method: 'POST' };
     try {
-      await rawNetworkFetch('/auth/logout', { method: 'POST' });
+      await rawNetworkFetch('/auth/logout', init);
       clearPendingLogoutMark(revAtStart);
       return true;
     } catch (err) {
@@ -590,7 +672,7 @@ export function retryPendingLogout(): Promise<boolean> {
       }
       return false;
     }
-  })().finally(() => {
+  }).finally(() => {
     if (pendingLogoutRetryInFlight === job) {
       pendingLogoutRetryInFlight = null;
     }
@@ -1291,25 +1373,49 @@ export function apiFetch<T = Record<string, unknown>>(
   options: ApiRequestOptions = {}
 ): Promise<T> {
   const pathname = normalizeRequestPathname(path);
-  const isSignIn = String(options.method || 'GET').toUpperCase() !== 'GET' && SIGN_IN_PATH.test(pathname);
-  if (!isSignIn && pathname !== '/auth/me') return sendApiRequest<T>(path, options);
+  const methodUpper = String(options.method || 'GET').toUpperCase();
+  const isSignIn = methodUpper !== 'GET' && SIGN_IN_PATH.test(pathname);
+  const isPasswordChange = methodUpper !== 'GET' && pathname === '/auth/password';
+  if (!isSignIn && pathname !== '/auth/me' && !isPasswordChange) return sendApiRequest<T>(path, options);
   // The caller takes over the session as soon as it has the answer, so the clearing of a deleted
   // member's data must be over both before the request and when the answer is handed over.
   return (async () => {
+    if (isPasswordChange) {
+      const data = await sendApiRequest<T>(path, options);
+      if (data && typeof data === 'object') {
+        const payload = data as {
+          ok?: unknown;
+          sessionRef?: unknown;
+          _fromOfflineCache?: unknown;
+        };
+        if (payload.ok === true && !payload._fromOfflineCache) {
+          setCurrentSessionRef(typeof payload.sessionRef === 'string' ? payload.sessionRef : null);
+        }
+      }
+      return data;
+    }
     if (isSignIn) await assertLocalPurgeOver();
-    const data = await sendApiRequest<T>(path, options);
+    const data = isSignIn
+      ? await withSessionLock('signin', () => sendApiRequest<T>(path, options))
+      : await sendApiRequest<T>(path, options);
     await assertLocalPurgeOver();
-    if (isSignIn && REAL_SIGN_IN_PATH.test(pathname) && data && typeof data === 'object') {
+    if (data && typeof data === 'object') {
       const payload = data as {
         token?: unknown;
+        sessionRef?: unknown;
         user?: { isOfflineFallback?: unknown; isSampleDemo?: unknown } | null;
         _fromOfflineCache?: unknown;
       };
-      const hasRealSession =
-        Boolean(payload.token && !String(payload.token).startsWith('standalone')) ||
-        Boolean(payload.user && !payload.user.isOfflineFallback && !payload.user.isSampleDemo);
-      if (hasRealSession && !payload._fromOfflineCache) {
-        clearPendingLogoutMark();
+      if (isSignIn && REAL_SIGN_IN_PATH.test(pathname)) {
+        const hasRealSession =
+          Boolean(payload.token && !String(payload.token).startsWith('standalone')) ||
+          Boolean(payload.user && !payload.user.isOfflineFallback && !payload.user.isSampleDemo);
+        if (hasRealSession && !payload._fromOfflineCache) {
+          clearPendingLogoutMark();
+          setCurrentSessionRef(typeof payload.sessionRef === 'string' ? payload.sessionRef : null);
+        }
+      } else if (pathname === '/auth/me' && !payload._fromOfflineCache && payload.user) {
+        setCurrentSessionRef(typeof payload.sessionRef === 'string' ? payload.sessionRef : null);
       }
     }
     return data;
