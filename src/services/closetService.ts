@@ -31,8 +31,9 @@ export interface PendingClosetInvitation {
   id: number;
   mode: ClosetInviteMode;
   channel: ClosetInviteChannel;
-  inviteeEmail: string | null;
+  inviteeEmail?: string | null;
   sharedClosetName: string | null;
+  inviteeHidden?: boolean;
   expiresAt: string;
   createdAt: string;
 }
@@ -48,7 +49,29 @@ export interface RealClosetSummary {
   memberCount: number;
   members: ClosetMember[];
   pendingInvitations: PendingClosetInvitation[];
+  othersItemCount?: number;
+  leaveDestinationClosetKey?: string | null;
+  leaveDestinationClosetName?: string | null;
+  leaveKeepsCloset?: boolean;
+  leave_plan?: string | null;
 }
+
+export type LeaveClosetResponse =
+  | (ClosetsOverview & {
+      reclaimedCount: number;
+      movedOthersCount?: number;
+      keptAsPersonal?: boolean;
+      destinationClosetKey?: string | null;
+      refreshed?: boolean;
+    })
+  | {
+      ok: true;
+      refreshed: false;
+      reclaimedCount?: number;
+      movedOthersCount?: number;
+      keptAsPersonal?: boolean;
+      destinationClosetKey?: string | null;
+    };
 
 export interface WishlistClosetSummary {
   id: number;
@@ -69,6 +92,14 @@ export type InvitationPreview =
   | {
       valid: false;
       status: 'pending' | 'accepted' | 'revoked' | 'expired';
+    }
+  | {
+      valid: false;
+      status: 'accepted';
+      acceptedByMe: true;
+      closetKey: string;
+      closetName: string;
+      mode: ClosetInviteMode;
     }
   | {
       valid: true;
@@ -216,6 +247,33 @@ function isUnavailableNetworkError(err: unknown): boolean {
   return !candidate.status || Boolean(candidate.isBackendUnavailable);
 }
 
+function buildClosetRequestHeaders(): Record<string, string> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (isSampleDemoMode()) {
+    headers['X-Demo-Mode'] = 'sample';
+  } else if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+export function isUncertainClosetError(
+  err: unknown,
+  queuedCode: string = CLOSET_OFFLINE_CODE
+): boolean {
+  if (err instanceof InviteOfflineError) return err.code === queuedCode;
+  if (err instanceof ApiError) {
+    return (
+      !err.status ||
+      err.status >= 500 ||
+      Boolean(err.isBackendUnavailable) ||
+      Boolean(err.isTimeout)
+    );
+  }
+  return true;
+}
+
 // Bypasses apiFetch's offline queue so closet and invite writes never replay later.
 async function fetchClosetOnlineOnly<T>(
   path: string,
@@ -226,14 +284,7 @@ async function fetchClosetOnlineOnly<T>(
     throw new InviteOfflineError(CLOSET_OFFLINE_CODE, offlineMessage);
   }
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const token = getStoredToken();
-  const sampleDemo = isSampleDemoMode();
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (sampleDemo) {
-    headers['X-Demo-Mode'] = 'sample';
-  } else if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
+  const headers = buildClosetRequestHeaders();
   const timeoutMs = options.timeoutMs ?? 15_000;
   const controller =
     typeof AbortController !== 'undefined' && timeoutMs > 0 ? new AbortController() : null;
@@ -358,6 +409,35 @@ export function assertLiveClosetsOverview<T extends ClosetsOverview>(
   return res as T;
 }
 
+// Bypasses apiFetch's offline cache so post-write checks see live server state.
+export async function fetchFreshClosetsOverview(): Promise<ClosetsOverview> {
+  const authContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
+  const raw = await fetchClosetOnlineOnly<unknown>('/closets', {
+    method: 'GET',
+    timeoutMs: 15_000,
+  });
+  const overview = assertLiveClosetsOverview<ClosetsOverview>(raw);
+  await recordClosetsOverviewFromServer(overview, {
+    authContext,
+    allowSameMemberRefresh: true,
+  }).catch(() => {});
+  return overview;
+}
+
+export async function fetchFreshInvitationPreview(
+  token: string
+): Promise<InvitationPreview | null> {
+  try {
+    const raw = await fetchClosetOnlineOnly<unknown>(
+      `/closets/invitations/${encodeURIComponent(token)}`,
+      { method: 'GET', timeoutMs: 15_000 }
+    );
+    return assertLiveInvitationPreview(raw).invitation;
+  } catch {
+    return null;
+  }
+}
+
 export async function renameClosetApi(closetKey: string, name: string): Promise<ClosetsOverview> {
   const authContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
   const res = await fetchClosetOnlineOnly<unknown>(`/closets/${encodeURIComponent(closetKey)}`, {
@@ -374,17 +454,43 @@ export async function renameClosetApi(closetKey: string, name: string): Promise<
 
 export async function leaveSharedClosetApi(
   closetKey: string,
-  reclaimOwnedItems = true
-): Promise<ClosetsOverview & { reclaimedCount: number }> {
+  reclaimOwnedItems = true,
+  expectedPlan?: string | null
+): Promise<LeaveClosetResponse> {
   const authContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
+  const payload: { reclaimOwnedItems: boolean; expectedPlan?: string } = { reclaimOwnedItems };
+  if (typeof expectedPlan === 'string' && expectedPlan.trim()) {
+    payload.expectedPlan = expectedPlan.trim();
+  }
   const res = await fetchClosetOnlineOnly<unknown>(
     `/closets/${encodeURIComponent(closetKey)}/leave`,
     {
       method: 'POST',
-      body: JSON.stringify({ reclaimOwnedItems }),
+      body: JSON.stringify(payload),
     }
   );
-  const overview = assertLiveClosetsOverview<ClosetsOverview & { reclaimedCount: number }>(res, {
+  const data = isPlainRecord(res) ? res : null;
+  if (data && data.ok === true && data.refreshed === false && !Array.isArray(data.realClosets)) {
+    return {
+      ok: true,
+      refreshed: false,
+      reclaimedCount: typeof data.reclaimedCount === 'number' ? data.reclaimedCount : undefined,
+      movedOthersCount:
+        typeof data.movedOthersCount === 'number' ? data.movedOthersCount : undefined,
+      keptAsPersonal: Boolean(data.keptAsPersonal),
+      destinationClosetKey:
+        typeof data.destinationClosetKey === 'string' ? data.destinationClosetKey : null,
+    };
+  }
+  const overview = assertLiveClosetsOverview<
+    ClosetsOverview & {
+      reclaimedCount: number;
+      movedOthersCount?: number;
+      keptAsPersonal?: boolean;
+      destinationClosetKey?: string | null;
+      refreshed?: boolean;
+    }
+  >(res, {
     requireReclaimedCount: true,
   });
   await recordClosetsOverviewFromServer(overview, {

@@ -699,4 +699,125 @@ describe('Shared Closet (Invite + Merge) & Private 1-Per-User Wishlist API', () 
     assert.equal(afterDelete.missing_item_count, 2);
     assert.deepEqual(await readStoredIds(), [ownerCoatId, partnerBlouseId, ownerPantsId]);
   });
+
+  it('revokes a departing or removed member invitations permanently and revokes on accept when inviter loses right', async () => {
+    const owner = await registerEmailUser('sc1_rev_owner@example.com', '방장');
+    const memberA = await registerEmailUser('sc1_rev_mema@example.com', '멤버A');
+    const inviteeX = await registerEmailUser('sc1_rev_invx@example.com', '초대대상X');
+
+    const createSharedRes = await fetch(`${baseUrl}/api/closets`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${owner.token}`,
+      },
+      body: JSON.stringify({ name: '초대회수 테스트 옷장' }),
+    });
+    assert.equal(createSharedRes.status, 201);
+    const sharedKey = ((await createSharedRes.json()) as { closet: { closetKey: string } }).closet
+      .closetKey;
+
+    const issueInvite = async (token: string, closetKey = sharedKey) => {
+      const res = await fetch(`${baseUrl}/api/closets/invitations`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ closetKey, mode: 'invite', channel: 'link' }),
+      });
+      assert.equal(res.status, 201);
+      const body = (await res.json()) as {
+        inviteUrl: string;
+        invitation: { id: number };
+      };
+      return {
+        id: body.invitation.id,
+        rawToken: body.inviteUrl.split('/invite/')[1],
+      };
+    };
+
+    const acceptInvite = async (token: string, rawToken: string) =>
+      fetch(`${baseUrl}/api/closets/invitations/${encodeURIComponent(rawToken)}/accept`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+    const getInviteStatus = async (id: number) => {
+      const row = (await dbMod.default
+        .prepare('SELECT status FROM closet_invitations WHERE id = ?')
+        .get(id)) as { status: string } | undefined;
+      return row?.status;
+    };
+
+    // Owner invites Member A
+    const joinA1 = await issueInvite(owner.token);
+    assert.equal((await acceptInvite(memberA.token, joinA1.rawToken)).status, 200);
+
+    // Member A creates invA1, then leaves -> invA1 must be revoked and stay dead after rejoining
+    const invA1 = await issueInvite(memberA.token);
+    const leaveRes = await fetch(`${baseUrl}/api/closets/${encodeURIComponent(sharedKey)}/leave`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${memberA.token}`,
+      },
+      body: JSON.stringify({ reclaimOwnedItems: true }),
+    });
+    assert.equal(leaveRes.status, 200);
+    assert.equal(await getInviteStatus(invA1.id), 'revoked');
+
+    const rejoinA1 = await issueInvite(owner.token);
+    assert.equal((await acceptInvite(memberA.token, rejoinA1.rawToken)).status, 200);
+    const previewA1 = (await (
+      await fetch(`${baseUrl}/api/closets/invitations/${encodeURIComponent(invA1.rawToken)}`)
+    ).json()) as { invitation: { valid: boolean; status: string } };
+    assert.equal(previewA1.invitation.valid, false);
+    assert.equal(previewA1.invitation.status, 'revoked');
+    assert.equal((await acceptInvite(inviteeX.token, invA1.rawToken)).status, 409);
+
+    // Member A creates invA2, then Owner removes Member A -> invA2 revoked and stays dead after rejoining
+    const invA2 = await issueInvite(memberA.token);
+    const removeRes = await fetch(
+      `${baseUrl}/api/closets/${encodeURIComponent(sharedKey)}/members/${memberA.id}`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${owner.token}` },
+      }
+    );
+    assert.equal(removeRes.status, 200);
+    assert.equal(await getInviteStatus(invA2.id), 'revoked');
+
+    const rejoinA2 = await issueInvite(owner.token);
+    assert.equal((await acceptInvite(memberA.token, rejoinA2.rawToken)).status, 200);
+    assert.equal((await acceptInvite(inviteeX.token, invA2.rawToken)).status, 409);
+
+    // Simulate inviter losing edit right without departure: preview stays read-only, accept revokes for good
+    const invA3 = await issueInvite(memberA.token);
+    const closetRow = (await dbMod.default
+      .prepare('SELECT id FROM closets WHERE closet_key = ?')
+      .get(sharedKey)) as { id: number };
+    await dbMod.default
+      .prepare("UPDATE closet_members SET role = 'viewer' WHERE closet_id = ? AND user_id = ?")
+      .run(closetRow.id, memberA.id);
+
+    const previewA3 = (await (
+      await fetch(`${baseUrl}/api/closets/invitations/${encodeURIComponent(invA3.rawToken)}`)
+    ).json()) as { invitation: { valid: boolean; status: string } };
+    assert.equal(previewA3.invitation.valid, false);
+    assert.equal(previewA3.invitation.status, 'revoked');
+    assert.equal(await getInviteStatus(invA3.id), 'pending');
+
+    assert.equal((await acceptInvite(inviteeX.token, invA3.rawToken)).status, 409);
+    assert.equal(await getInviteStatus(invA3.id), 'revoked');
+
+    await dbMod.default
+      .prepare("UPDATE closet_members SET role = 'editor' WHERE closet_id = ? AND user_id = ?")
+      .run(closetRow.id, memberA.id);
+    assert.equal((await acceptInvite(inviteeX.token, invA3.rawToken)).status, 409);
+    assert.equal(await getInviteStatus(invA3.id), 'revoked');
+  });
 });

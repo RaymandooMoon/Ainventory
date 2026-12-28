@@ -35,7 +35,6 @@ const [
 
 const TINY_PNG_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
-const EXPIRED_INVITE_MESSAGE_KO = '만료된 초대 링크입니다. 새 초대를 요청해 주세요.';
 
 interface UserCtx {
   id: number;
@@ -756,13 +755,15 @@ describe('Garment move races, lock ordering, invitations, upload cleanup, and wi
     }
   });
 
-  it('Point 3: rejects pending invitations from removed or demoted inviters as expired while keeping the row', async () => {
+  it('Point 3: closes the pending invitations of removed or demoted inviters for good and keeps the row', async () => {
     const cases: Array<{
       name: string;
+      statusBeforeAccept: string;
       revokeRight: () => Promise<void>;
     }> = [
       {
         name: 'removed inviter',
+        statusBeforeAccept: 'revoked',
         revokeRight: async () => {
           const res = await removeClosetMember(db, owner.row, sharedClosetKey, editor.id);
           assert.equal(res.ok, true);
@@ -770,6 +771,7 @@ describe('Garment move races, lock ordering, invitations, upload cleanup, and wi
       },
       {
         name: 'demoted viewer inviter',
+        statusBeforeAccept: 'pending',
         revokeRight: async () => {
           await origPrepare(
             "UPDATE closet_members SET role = 'viewer' WHERE closet_id = ? AND user_id = ?"
@@ -796,11 +798,11 @@ describe('Garment move races, lock ordering, invitations, upload cleanup, and wi
       const beforeRow = await origPrepare(
         'SELECT status FROM closet_invitations WHERE id = ?'
       ).get(invitationId);
-      assert.equal(beforeRow?.status, 'pending', `${tc.name}: row must stay pending`);
+      assert.equal(beforeRow?.status, tc.statusBeforeAccept, `${tc.name}: status before accept`);
 
       const acceptRes = await api('POST', `/closets/invitations/${rawToken}/accept`, invitee.token);
-      assert.equal(acceptRes.status, 410, `${tc.name}: expected 410`);
-      assert.equal(acceptRes.json.error, EXPIRED_INVITE_MESSAGE_KO);
+      assert.equal(acceptRes.status, 409, `${tc.name}: expected 409`);
+      assert.equal(acceptRes.json.error, '이미 사용되었거나 취소된 초대 링크입니다.');
 
       const membership = await origPrepare(
         'SELECT 1 FROM closet_members WHERE closet_id = ? AND user_id = ?'
@@ -810,7 +812,7 @@ describe('Garment move races, lock ordering, invitations, upload cleanup, and wi
       const afterRow = await origPrepare(
         'SELECT status FROM closet_invitations WHERE id = ?'
       ).get(invitationId);
-      assert.equal(afterRow?.status, 'pending', `${tc.name}: row must not be deleted or mutated`);
+      assert.equal(afterRow?.status, 'revoked', `${tc.name}: the row stays, closed for good`);
     }
 
     // Verify canonical lock order (closets FOR UPDATE -> closet_invitations -> closet_members).
