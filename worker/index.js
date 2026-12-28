@@ -19,6 +19,7 @@
  *   verification succeeds via `ctx.waitUntil`.
  */
 
+import { isWebDeletionPath } from '../src/shared/accountDeletionPath.js';
 import {
   buildForbiddenScraperResponse,
   buildRemovedSitemapResponse,
@@ -2344,6 +2345,7 @@ async function proxyUploadsRequest(request, env, fetchImpl) {
 }
 
 function isFullAppSpaPath(pathname) {
+  if (isWebDeletionPath(pathname)) return true;
   if (pathname === '/app' || pathname === '/app/') return true;
   if (!pathname.startsWith('/app/')) return false;
   return !/\.[a-zA-Z0-9]{2,8}$/.test(pathname);
@@ -2425,7 +2427,8 @@ export function createWorkerHandler(fetchImpl = fetch) {
       // Canonicalize www.ainvtry.com/app* & /dev* -> https://ainvtry.com so OAuth cookies & redirect_uri stay single-origin
       if (
         url.hostname.toLowerCase() === 'www.ainvtry.com' &&
-        (url.pathname === '/app' ||
+        (isWebDeletionPath(url.pathname) ||
+          url.pathname === '/app' ||
           url.pathname.startsWith('/app/') ||
           url.pathname === '/dev' ||
           url.pathname.startsWith('/dev/') ||

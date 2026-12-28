@@ -7,6 +7,7 @@
  * Autonomous runner policy: BLOCKED (^server/routes/(?:auth|admin|maps|newsletter)[A-Za-z0-9_-]*\.js$).
  */
 import crypto from 'node:crypto';
+import { WEB_DELETION_PATH } from '../../src/shared/accountDeletionPath.js';
 import { isOnboardingDemoAccount } from '../onboardingDemoAccount.js';
 import db, { DB_DIALECT, computeVerificationHash, hashPassword, storage } from '../db.js';
 import {
@@ -554,7 +555,7 @@ async function handleGoogleStart(req, res, deps) {
     linkSessionHash = linkCheck.linkSessionHash;
   }
 
-  const state = crypto.randomBytes(24).toString('base64url');
+  const state = (returnTo === WEB_DELETION_PATH ? 'web.' : '') + crypto.randomBytes(24).toString('base64url');
   const nonce = crypto.randomBytes(24).toString('base64url');
   const { codeVerifier, codeChallenge } = createPkceChallenge();
   const redirectUri = `${resolvePublicOrigin(req)}/api/auth/google/callback`;
@@ -574,25 +575,29 @@ async function handleGoogleStart(req, res, deps) {
 }
 
 async function validateGoogleCallbackState(req, cfg, deps) {
+  // Even when the cookie expires, a browser sign-in error has a fixed web destination.
+  // Only verified state controls successful sign-in.
+  const oauthState = verifyOAuthStateCookie(getNamedCookie(req, OAUTH_STATE_COOKIE_NAME), cfg.stateSecret);
+  const browserDeletion = oauthState?.returnTo === WEB_DELETION_PATH || String(req.query?.state || '').startsWith('web.');
+  const loginPath = browserDeletion ? WEB_DELETION_PATH : '/app/login';
   const rate = deps.checkRateLimit(`google-cb:${req.ip || 'local'}`, MAX_GOOGLE_OAUTH_FLOW_PER_WINDOW);
   if (!rate.allowed) {
-    return { ok: false, redirect: buildAuthRedirectUrl('/app/login', 'auth_error', 'rate_limited') };
+    return { ok: false, redirect: buildAuthRedirectUrl(loginPath, 'auth_error', 'rate_limited') };
   }
   const oauthError = String(req.query?.error || '').trim();
   if (oauthError) {
     const code = oauthError === 'access_denied' ? 'access_denied' : 'google_oauth_error';
-    return { ok: false, redirect: buildAuthRedirectUrl('/app/login', 'auth_error', code) };
+    return { ok: false, redirect: buildAuthRedirectUrl(loginPath, 'auth_error', code) };
   }
   if (!cfg.isCodeFlowConfigured || !cfg.stateSecret) {
-    return { ok: false, redirect: buildAuthRedirectUrl('/app/login', 'auth_error', 'google_not_configured') };
+    return { ok: false, redirect: buildAuthRedirectUrl(loginPath, 'auth_error', 'google_not_configured') };
   }
 
-  const oauthState = verifyOAuthStateCookie(getNamedCookie(req, OAUTH_STATE_COOKIE_NAME), cfg.stateSecret);
   if (!oauthState || !oauthState.state || !oauthState.nonce || !oauthState.codeVerifier) {
-    return { ok: false, redirect: buildAuthRedirectUrl('/app/login', 'auth_error', 'oauth_state_invalid') };
+    return { ok: false, redirect: buildAuthRedirectUrl(loginPath, 'auth_error', 'oauth_state_invalid') };
   }
   const returnTo = sanitizeAppReturnTo(oauthState.returnTo, '/app');
-  const errorBasePath = oauthState.linkUserId ? returnTo : '/app/login';
+  const errorBasePath = oauthState.linkUserId ? returnTo : loginPath;
   if (!deps.timingSafeStringEquals(oauthState.state, String(req.query?.state || '').trim())) {
     return { ok: false, redirect: buildAuthRedirectUrl(errorBasePath, 'auth_error', 'oauth_state_mismatch') };
   }

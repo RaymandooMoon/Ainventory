@@ -400,7 +400,7 @@ describe('Wave A API: Laundry 200+ Wash History, Optimistic Locking & Write Idem
         Authorization: `Bearer ${userA.token}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ password: 'WaveAPass123!', confirmPermanentDelete: true }),
+      body: JSON.stringify({ password: 'WaveAPass123!', confirmPermanentDelete: true, expectedMemberId: userA.user.id }),
     });
     assert.equal(delRes.status, 200);
     const remKeys = await db
