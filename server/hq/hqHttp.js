@@ -2,7 +2,7 @@
  * Small HTTP helpers shared by the HQ routers: cookies, CSRF header gate,
  * session resolution and uniform JSON errors.
  */
-import { HQ_CSRF_HEADER, hqSessionCookieName, isProductionRuntime } from './hqConfig.js';
+import { HQ_ACCOUNT_HEADER, HQ_CSRF_HEADER, hqSessionCookieName, isProductionRuntime } from './hqConfig.js';
 import { consumeDistributedRateLimit } from '../rateLimitStore.js';
 import { resolveHqSession } from './hqUserStore.js';
 import { HQ_MANAGER_ROLES, HqError, getWorkspaceForMember } from './hqWorkspaceService.js';
@@ -51,6 +51,8 @@ export function requireHqUser(db, env = process.env) {
     try {
       const user = await resolveHqSession(db, readCookie(req, hqSessionCookieName(env)));
       if (!user) return res.status(401).json({ ok: false, error: 'HQ_AUTH_REQUIRED' });
+      const shown = req.headers[HQ_ACCOUNT_HEADER];
+      if (shown !== undefined && shown !== user.id) return res.status(409).json({ ok: false, error: 'HQ_ACCOUNT_CHANGED' });
       req.hqUser = user;
       return next();
     } catch (err) {

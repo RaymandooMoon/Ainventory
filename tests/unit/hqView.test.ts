@@ -56,7 +56,7 @@ views.deregister();
 for (const lang of ['ko', 'en'] as const) {
   const en = lang === 'en';
   it(`asks the owner for an unchecked age answer on keys that still need it (${lang})`, () => {
-    const props = { lang, workspaceId: 'ws', owner: true };
+    const props = { lang, accountId: 'usr', workspaceId: 'ws', owner: true };
     const existing = { id: 'id', maskedPrefix: '…', provider: 'openai' as const, ageConfirmed: false };
     const pending = renderToStaticMarkup(createElement(AdminKeyCard, { ...props, connector: existing }));
     const confirmed = renderToStaticMarkup(createElement(AdminKeyCard, { ...props, connector: { ...existing, ageConfirmed: true } }));
