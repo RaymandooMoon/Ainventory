@@ -106,6 +106,13 @@ export function createHqRealtimePublisher({ env, fetchImpl = fetch, logger = con
     if (!config) return false;
     return postSigned(config, { workspaceId, scope: 'revoke', body: JSON.stringify({ userId }), fetchImpl, logger, label: 'revoke' });
   };
+  /** The workspace is gone: every socket closes and the kept events go. A worker without this call still closes the owner's sockets. */
+  publish.closeRoom = async function closeRoom(workspaceId, ownerId) {
+    const config = resolveHqRealtimeConfig(env);
+    if (!config) return false;
+    const closed = await postSigned(config, { workspaceId, scope: 'revoke', body: JSON.stringify({ closeRoom: true }), fetchImpl, logger, label: 'close-room' });
+    return closed || publish.revokeUser(workspaceId, ownerId);
+  };
   publish.revokeSession = async function revokeSession(workspaceId, userId, sessionTag) {
     const config = resolveHqRealtimeConfig(env);
     if (!config) return false;
