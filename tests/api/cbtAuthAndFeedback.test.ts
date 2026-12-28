@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
+import sharp from 'sharp';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-cbt-auth-fb-test-'));
 const isolatedDbPath = path.join(tmpDir, 'test-cbt.db');
@@ -37,7 +38,13 @@ const [
 // Valid 1x1 lossless WebP (starts with RIFF....WEBP)
 const TINY_WEBP_BASE64 = 'UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
 const TINY_WEBP_DATA_URL = `data:image/webp;base64,${TINY_WEBP_BASE64}`;
-const TINY_WEBP_BYTES = Buffer.from(TINY_WEBP_BASE64, 'base64');
+
+/** The stored picture is a new one: same kind and size as the sent one, without its location or other hidden data. */
+async function assertCleanPicture(bytes: ArrayBuffer | Buffer, format: string, width: number, height: number) {
+  const info = await sharp(Buffer.from(bytes as ArrayBuffer)).metadata();
+  assert.deepEqual([info.format, info.width, info.height], [format, width, height]);
+  assert.deepEqual([info.exif, info.xmp, info.iptc, info.orientation], [undefined, undefined, undefined, undefined]);
+}
 
 interface CapturedResendRequest {
   url: string;
@@ -738,7 +745,7 @@ describe('CBT Auth Mailer, DB-Backed OTP/Reset, Invite Gate, Admin Fixes & CBT F
     assert.equal(ssRes.status, 200);
     assert.equal(ssRes.headers.get('content-type'), 'image/webp');
     const ssBytes = Buffer.from(await ssRes.arrayBuffer());
-    assert.deepEqual(ssBytes, TINY_WEBP_BYTES);
+    await assertCleanPicture(ssBytes, 'webp', 1, 1);
 
     // Tampered signature must be rejected (401)
     const tamperedUrl = signedPathAndQuery.replace(/sig=[^&]+/, 'sig=tampered_invalid_sig');
@@ -803,12 +810,14 @@ describe('CBT Auth Mailer, DB-Backed OTP/Reset, Invite Gate, Admin Fixes & CBT F
     const TINY_PNG_BASE64 =
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
     const TINY_PNG_DATA_URL = `data:image/png;base64,${TINY_PNG_BASE64}`;
-    const TINY_PNG_BYTES = Buffer.from(TINY_PNG_BASE64, 'base64');
 
-    const TINY_JPEG_BYTES = Buffer.from([
-      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00,
-      0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9,
-    ]);
+    // A phone photo on its side, with the place it was taken.
+    const TINY_JPEG_BYTES = await sharp({ create: { width: 6, height: 4, channels: 3, background: '#336699' } })
+      .withMetadata({ orientation: 6 })
+      .withExifMerge({ IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '12/1 34/1 56/1', GPSLongitudeRef: 'E', GPSLongitude: '11/1 22/1 33/1' } })
+      .jpeg()
+      .toBuffer();
+    assert.ok((await sharp(TINY_JPEG_BYTES).metadata()).exif);
     const TINY_JPEG_DATA_URL = `data:image/jpeg;base64,${TINY_JPEG_BYTES.toString('base64')}`;
 
     // 1. Reject > 3 attachments cleanly with HTTP 400 TOO_MANY_ATTACHMENTS
@@ -851,6 +860,23 @@ describe('CBT Auth Mailer, DB-Backed OTP/Reset, Invite Gate, Admin Fixes & CBT F
     const badMagicBody = (await badMagicRes.json()) as { ok: boolean; code?: string };
     assert.equal(badMagicBody.ok, false);
     assert.equal(badMagicBody.code, 'INVALID_SCREENSHOT_BYTES');
+
+    // A picture that starts right but does not open is refused, and the good one sent with it is not stored.
+    const storedFeedbackPictures = () => fs.readdirSync(dbMod.UPLOADS_DIR).filter((name) => name.startsWith('cbt-fb-'));
+    const uploadsBefore = storedFeedbackPictures();
+    const brokenRes = await fetch(`${baseUrl}/api/cbt/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        category: 'bug',
+        message: '열리지 않는 첨부 테스트',
+        screenshotDataUrl: TINY_WEBP_DATA_URL,
+        attachments: [`data:image/jpeg;base64,${TINY_JPEG_BYTES.subarray(0, 120).toString('base64')}`],
+      }),
+    });
+    assert.equal(brokenRes.status, 400);
+    assert.equal(((await brokenRes.json()) as { code?: string }).code, 'INVALID_SCREENSHOT_BYTES');
+    assert.deepEqual(storedFeedbackPictures(), uploadsBefore);
 
     // 3. Submit report with primary WebP screenshot + 2 extra attachments (PNG + JPEG)
     const createRes = await fetch(`${baseUrl}/api/cbt/feedback`, {
@@ -937,20 +963,20 @@ describe('CBT Auth Mailer, DB-Backed OTP/Reset, Invite Gate, Admin Fixes & CBT F
     const att0Res = await fetch(`${baseUrl}${att0Url.pathname}${att0Url.search}`);
     assert.equal(att0Res.status, 200);
     assert.equal(att0Res.headers.get('content-type'), 'image/png');
-    assert.deepEqual(Buffer.from(await att0Res.arrayBuffer()), TINY_PNG_BYTES);
+    await assertCleanPicture(await att0Res.arrayBuffer(), 'png', 1, 1);
 
     const att1Url = new URL(multiReport.attachmentSignedUrls[1]);
     const att1Res = await fetch(`${baseUrl}${att1Url.pathname}${att1Url.search}`);
     assert.equal(att1Res.status, 200);
     assert.equal(att1Res.headers.get('content-type'), 'image/jpeg');
-    assert.deepEqual(Buffer.from(await att1Res.arrayBuffer()), TINY_JPEG_BYTES);
+    await assertCleanPicture(await att1Res.arrayBuffer(), 'jpeg', 4, 6);
 
     // Primary screenshot still works via its own signed URL
     const primaryUrl = new URL(String(multiReport.screenshotUrl));
     const primaryRes = await fetch(`${baseUrl}${primaryUrl.pathname}${primaryUrl.search}`);
     assert.equal(primaryRes.status, 200);
     assert.equal(primaryRes.headers.get('content-type'), 'image/webp');
-    assert.deepEqual(Buffer.from(await primaryRes.arrayBuffer()), TINY_WEBP_BYTES);
+    await assertCleanPicture(await primaryRes.arrayBuffer(), 'webp', 1, 1);
 
     // 7. Cross-index signature tampering MUST fail with 401
     // 7a. Using att=0's signature to read att=1
@@ -973,7 +999,7 @@ describe('CBT Auth Mailer, DB-Backed OTP/Reset, Invite Gate, Admin Fixes & CBT F
       { headers: { Authorization: `Bearer ${adminToken}` } }
     );
     assert.equal(adminAttRes.status, 200);
-    assert.deepEqual(Buffer.from(await adminAttRes.arrayBuffer()), TINY_JPEG_BYTES);
+    await assertCleanPicture(await adminAttRes.arrayBuffer(), 'jpeg', 4, 6);
 
     const outOfRangeRes = await fetch(
       `${baseUrl}/api/admin/cbt-feedback/${createBody.id}/screenshot?att=2`,
