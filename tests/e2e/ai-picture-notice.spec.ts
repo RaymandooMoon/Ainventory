@@ -88,6 +88,7 @@ for (const lang of ['ko', 'en'] as const) {
     page,
   }, testInfo) => {
     await loginAsLiveMember(page, { lang });
+    await page.addInitScript((next) => window.localStorage.setItem('ainventory_lang', next), lang);
     await page.setViewportSize({ width: 320, height: 640 });
 
     await page.route('**/api/vton/synthesize', async (route) => {
