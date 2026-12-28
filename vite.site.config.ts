@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { writePolicyPages } from './scripts/privacyNotices.ts';
 import { faceLibraryLogOff } from './scripts/viteFaceLibraryLogOff.mjs';
 import {
   defineConfig,
@@ -176,6 +177,13 @@ export default defineConfig(({ mode }) => {
       react(),
       ainventoryBackendPlugin(),
       rootPublicAssetFallbackPlugin(),
+      {
+        name: 'ainventory-policy-notices',
+        apply: 'build',
+        writeBundle(options) {
+          if (options.dir) writePolicyPages(options.dir);
+        },
+      },
     ],
     optimizeDeps: {
       entries: [
