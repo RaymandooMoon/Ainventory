@@ -1163,18 +1163,21 @@ describe('lookAlbumStore IndexedDB operations', () => {
         ok: true,
         deleted: 0,
         kept: true,
+        closed: true,
       });
       assert.deepEqual(await finishManualSignOutLooks('101', { keepLookAlbum: false }), {
         status: 'deleted',
         ok: true,
         deleted: 1,
         kept: false,
+        closed: true,
       });
       assert.deepEqual(await finishManualSignOutLooks('101', { keepLookAlbum: false }), {
         status: 'deleted',
         ok: true,
         deleted: 0,
         kept: false,
+        closed: true,
       });
       assert.deepEqual(await clearMemberLooksOnAccountDeletion('101'), {
         ok: true,
@@ -1216,6 +1219,14 @@ describe('lookAlbumStore IndexedDB operations', () => {
           ok: false,
           deleted: 0,
           kept: false,
+          closed: false,
+        });
+        assert.deepEqual(await finishManualSignOutLooks('101', { keepLookAlbum: true }), {
+          status: 'kept',
+          ok: false,
+          deleted: 0,
+          kept: true,
+          closed: false,
         });
       } finally {
         if (prevIdb) Object.defineProperty(globalThis, 'indexedDB', prevIdb);
@@ -1592,12 +1603,14 @@ describe('lookAlbumStore IndexedDB operations', () => {
           ok: false,
           deleted: 0,
           kept: false,
+          closed: false,
         });
         assert.deepEqual(await finishManualSignOutLooks('guest', { keepLookAlbum: false }), {
           status: 'not_done',
           ok: false,
           deleted: 0,
           kept: false,
+          closed: false,
         });
 
         // Explicit delete works by captured owner id even when member 202 is now active.
@@ -1606,6 +1619,7 @@ describe('lookAlbumStore IndexedDB operations', () => {
           ok: true,
           deleted: 1,
           kept: false,
+          closed: true,
         });
         assert.equal(closed101.length, 1);
         assert.equal(closed202.length, 0);
@@ -1650,8 +1664,9 @@ describe('lookAlbumStore IndexedDB operations', () => {
           { ok: false, reason: 'cleared' }
         );
 
-        // Real sign-in reopens member 101 while keeping its generation counter.
-        assert.equal(await reopenLookAlbumOwner('101'), true);
+        // Real sign-in reopens member 101 only with askedAt newer than closedAt, keeping its generation counter.
+        assert.equal(await reopenLookAlbumOwner('101'), false);
+        assert.equal(await reopenLookAlbumOwner('101', { askedAt: Date.now() + 1 }), true);
         assert.deepEqual(await readLookAlbumOwnerState('101'), {
           owner: 1,
           global: 0,
@@ -1668,6 +1683,7 @@ describe('lookAlbumStore IndexedDB operations', () => {
           ok: true,
           deleted: 0,
           kept: true,
+          closed: true,
         });
         assert.equal((await countAndBytes('101')).count, 1);
         assert.deepEqual(await readLookAlbumOwnerState('101'), {
@@ -1713,6 +1729,174 @@ describe('lookAlbumStore IndexedDB operations', () => {
         else delete (globalThis as Record<string, unknown>).BroadcastChannel;
         if (prevWin) Object.defineProperty(globalThis, 'window', prevWin);
         else delete (globalThis as Record<string, unknown>).window;
+      }
+    })
+  );
+
+  it(
+    'writes closedAt on close and refuses reopen without a newer askedAt (legacy meta counts as 0)',
+    withBrowserGlobals(async ({ fakeIdb }) => {
+      setCurrentDeviceMemberId('101');
+      assert.equal(await closeLookAlbumOwner('101'), true);
+      const closedRow = fakeIdb
+        .getAllRawRows(LOOK_ALBUM_DB_NAME, LOOK_ALBUM_META_STORE)
+        .find((row) => row.ownerId === '101');
+      assert.equal(closedRow?.closed, true);
+      assert.equal(typeof closedRow?.closedAt, 'number');
+      const closedAt = closedRow?.closedAt as number;
+
+      // Without askedAt, or with askedAt <= closedAt, reopen changes nothing and returns false.
+      assert.equal(await reopenLookAlbumOwner('101'), false);
+      assert.equal(await reopenLookAlbumOwner('101', { askedAt: closedAt - 1 }), false);
+      assert.equal(await reopenLookAlbumOwner('101', { askedAt: closedAt }), false);
+      const stillClosedRow = fakeIdb
+        .getAllRawRows(LOOK_ALBUM_DB_NAME, LOOK_ALBUM_META_STORE)
+        .find((row) => row.ownerId === '101');
+      assert.equal(stillClosedRow?.closed, true);
+      assert.equal(stillClosedRow?.closedAt, closedAt);
+
+      // askedAt strictly newer than closedAt reopens while keeping generation.
+      assert.equal(await reopenLookAlbumOwner('101', { askedAt: closedAt + 1 }), true);
+      assert.deepEqual(await readLookAlbumOwnerState('101'), {
+        owner: 1,
+        global: 0,
+        closed: false,
+      });
+
+      // deleteAllLooks with closeOwner writes closedAt next to closed: true.
+      await putLook(makeLookInput({ ownerId: '101', dayKey: '2026-12-03', outfitComboId: 'del_close' }));
+      assert.deepEqual(await deleteAllLooks('101', { closeOwner: true }), { ok: true, deleted: 1 });
+      const delClosedRow = fakeIdb
+        .getAllRawRows(LOOK_ALBUM_DB_NAME, LOOK_ALBUM_META_STORE)
+        .find((row) => row.ownerId === '101');
+      assert.equal(delClosedRow?.closed, true);
+      assert.equal(typeof delClosedRow?.closedAt, 'number');
+
+      // An owner that is not closed still returns true even without askedAt.
+      setCurrentDeviceMemberId('202');
+      assert.equal(await reopenLookAlbumOwner('202'), true);
+
+      // Legacy meta without closedAt counts as closedAt 0.
+      fakeIdb.seedRawRow(LOOK_ALBUM_DB_NAME, LOOK_ALBUM_META_STORE, 'ownerId', {
+        ownerId: '303',
+        generation: 2,
+        closed: true,
+      });
+      setCurrentDeviceMemberId('303');
+      assert.equal(await reopenLookAlbumOwner('303'), false);
+      assert.equal(await reopenLookAlbumOwner('303', { askedAt: 0 }), false);
+      assert.equal(await reopenLookAlbumOwner('303', { askedAt: 1 }), true);
+      assert.deepEqual(await readLookAlbumOwnerState('303'), {
+        owner: 2,
+        global: 0,
+        closed: false,
+      });
+    })
+  );
+
+  it(
+    'clears deleted member settings and photos by captured owner id even after switching member and notifies close subscribers',
+    withBrowserGlobals(async ({ fakeIdb, storage }) => {
+      setCurrentDeviceMemberId('101');
+      await putLook(makeLookInput({ ownerId: '101', dayKey: '2026-12-01', outfitComboId: 'a1' }));
+      assert.equal(writeLookAlbumSettings('101', { keep: 'on', keepAfterSignOut: true }), true);
+
+      setCurrentDeviceMemberId('202');
+      await putLook(makeLookInput({ ownerId: '202', dayKey: '2026-12-01', outfitComboId: 'b1' }));
+      assert.equal(writeLookAlbumSettings('202', { keep: 'on', keepAfterSignOut: true }), true);
+
+      const closed101: number[] = [];
+      const closed202: number[] = [];
+      const unsub101 = subscribeLookAlbumClosed('101', () => closed101.push(1));
+      const unsub202 = subscribeLookAlbumClosed('202', () => closed202.push(1));
+      try {
+        // Active member is now 202, but deleting 101 must still clear 101's settings and looks and close 101.
+        assert.deepEqual(await clearMemberLooksOnAccountDeletion('101'), {
+          ok: true,
+          deleted: 1,
+        });
+        assert.equal(storage.getItem(buildLookAlbumSettingsKey('101')), null);
+        assert.equal(closed101.length, 1);
+        assert.equal(closed202.length, 0);
+        const row101 = fakeIdb
+          .getAllRawRows(LOOK_ALBUM_DB_NAME, LOOK_ALBUM_META_STORE)
+          .find((row) => row.ownerId === '101');
+        assert.equal(row101?.closed, true);
+        assert.equal(typeof row101?.closedAt, 'number');
+
+        // Member 202's looks and settings remain untouched.
+        assert.deepEqual((await listLooks('202')).map((e) => e.outfitComboId), ['b1']);
+        assert.deepEqual(readLookAlbumSettings('202'), {
+          keep: 'on',
+          keepAfterSignOut: true,
+        });
+
+        assert.deepEqual(await clearMemberLooksOnAccountDeletion('guest'), {
+          ok: false,
+          deleted: 0,
+        });
+      } finally {
+        unsub101();
+        unsub202();
+      }
+    })
+  );
+
+  it(
+    'refuses writing keepAfterSignOut while the owner is closed in this tab',
+    withBrowserGlobals(async () => {
+      const prevBc = Object.getOwnPropertyDescriptor(globalThis, 'BroadcastChannel');
+      const channels = new Map<string, Set<FakeBroadcastChannel>>();
+      class FakeBroadcastChannel {
+        name: string;
+        onmessage: ((ev: { data: unknown }) => void) | null = null;
+        constructor(name: string) {
+          this.name = name;
+          let group = channels.get(name);
+          if (!group) {
+            group = new Set();
+            channels.set(name, group);
+          }
+          group.add(this);
+        }
+        postMessage(data: unknown) {
+          for (const peer of channels.get(this.name) ?? []) {
+            if (peer !== this) peer.onmessage?.({ data });
+          }
+        }
+        close() {
+          channels.get(this.name)?.delete(this);
+        }
+      }
+      Object.defineProperty(globalThis, 'BroadcastChannel', {
+        value: FakeBroadcastChannel,
+        configurable: true,
+        writable: true,
+      });
+
+      try {
+        setCurrentDeviceMemberId('101');
+        assert.equal(writeLookAlbumSettings('101', { keepAfterSignOut: false }), true);
+        assert.equal(await closeLookAlbumOwner('101'), true);
+        assert.equal(writeLookAlbumSettings('101', { keepAfterSignOut: true }), false);
+        assert.equal(readLookAlbumSettings('101').keepAfterSignOut, false);
+
+        // After reopen, writing keepAfterSignOut works again.
+        assert.equal(await reopenLookAlbumOwner('101', { askedAt: Date.now() + 1 }), true);
+        assert.equal(writeLookAlbumSettings('101', { keepAfterSignOut: true }), true);
+        assert.equal(readLookAlbumSettings('101').keepAfterSignOut, true);
+
+        // A close notice from another tab also blocks toggling keepAfterSignOut off.
+        const unsub = subscribeLookAlbumClosed('101', () => {});
+        const peer = new FakeBroadcastChannel(LOOK_ALBUM_CHANNEL_NAME);
+        peer.postMessage({ type: 'closed', ownerId: '101', ts: Date.now(), sourceId: 'other-tab' });
+        assert.equal(writeLookAlbumSettings('101', { keepAfterSignOut: false }), false);
+        assert.equal(readLookAlbumSettings('101').keepAfterSignOut, true);
+        peer.close();
+        unsub();
+      } finally {
+        if (prevBc) Object.defineProperty(globalThis, 'BroadcastChannel', prevBc);
+        else delete (globalThis as Record<string, unknown>).BroadcastChannel;
       }
     })
   );

@@ -953,6 +953,7 @@ export default function App() {
     }
 
     let cancelled = false;
+    const authMeAskedAt = Date.now();
     apiFetch('/auth/me')
       .then(async (data) => {
         if (cancelled) return;
@@ -971,7 +972,7 @@ export default function App() {
                 pendingPurgeResetRef.current = true;
               }
               if (cancelled || authClaimSeqRef.current !== claimSeq) return;
-              await reopenLookAlbumOwner(memberId);
+              await reopenLookAlbumOwner(memberId, { askedAt: authMeAskedAt });
             } catch {
               // 기기 소유권 확인 오류가 세션 복구를 막지 않게 한다.
             }
@@ -3197,7 +3198,7 @@ export default function App() {
   }, [appBasePath, isEmbedMode, startLoginPortalTransition, syncAccountToAvatar]);
 
   const handleLoginSuccess = useCallback(
-    async (loggedInUser, sampleLink = null) => {
+    async (loggedInUser, sampleLink = null, authMeta = null) => {
       const realMember = isRealMemberAccount(loggedInUser);
       const claimSeq = ++authClaimSeqRef.current;
       let purged = false;
@@ -3210,7 +3211,14 @@ export default function App() {
             pendingPurgeResetRef.current = true;
           }
           if (authClaimSeqRef.current !== claimSeq) return;
-          await reopenLookAlbumOwner(loggedInUser.id);
+          const signInAskedAt =
+            typeof authMeta?.askedAt === 'number' && Number.isFinite(authMeta.askedAt)
+              ? authMeta.askedAt
+              : undefined;
+          await reopenLookAlbumOwner(
+            loggedInUser.id,
+            signInAskedAt !== undefined ? { askedAt: signInAskedAt } : undefined
+          );
         } catch {
           // 기기 소유권 확인 오류가 로그인을 막지 않게 한다.
         }
@@ -3440,12 +3448,15 @@ export default function App() {
         ? options.keepLookAlbum
         : undefined;
     let lookSignOutDeleteFailed = false;
+    let lookSignOutKeepCloseFailed = false;
     if (logoutOwnerId) {
       try {
         const lookRes = await finishManualSignOutLooks(logoutOwnerId, {
           keepLookAlbum: explicitKeep,
         });
-        if (
+        if (lookRes?.status === 'kept' && lookRes.closed === false) {
+          lookSignOutKeepCloseFailed = true;
+        } else if (
           explicitKeep !== true &&
           (!lookRes || lookRes.status === 'failed' || lookRes.status === 'not_done')
         ) {
@@ -3453,7 +3464,9 @@ export default function App() {
         }
       } catch {
         // Keep logout unblocked if on-device photo storage fails.
-        if (explicitKeep !== true) {
+        if (explicitKeep === true) {
+          lookSignOutKeepCloseFailed = true;
+        } else {
           lookSignOutDeleteFailed = true;
         }
       }
@@ -3530,7 +3543,15 @@ export default function App() {
     if (!isEmbedMode && typeof window !== 'undefined') {
       window.history.replaceState({}, '', buildAppLoginPath(appBasePath));
     }
-    if (lookSignOutDeleteFailed && authClaimSeqRef.current === logoutSeq) {
+    if (lookSignOutKeepCloseFailed && authClaimSeqRef.current === logoutSeq) {
+      showToast(
+        tx(
+          langRef.current,
+          '사진은 남겨 두었지만, 다른 탭의 사진첩을 닫았는지 확인하지 못했어요. 열린 탭이 있으면 닫아 주세요.',
+          'Photos are kept, but closing the album in other tabs could not be confirmed. Close any other open tabs.'
+        )
+      );
+    } else if (lookSignOutDeleteFailed && authClaimSeqRef.current === logoutSeq) {
       showToast(
         tx(
           langRef.current,

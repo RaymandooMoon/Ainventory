@@ -605,8 +605,37 @@ function parseClosedValue(record: unknown): boolean {
   return (record as { closed?: unknown }).closed === true;
 }
 
+function parseClosedAtValue(record: unknown): number {
+  if (!record || typeof record !== 'object') return 0;
+  const closedAt = (record as { closedAt?: unknown }).closedAt;
+  return typeof closedAt === 'number' && Number.isFinite(closedAt) && closedAt >= 0
+    ? closedAt
+    : 0;
+}
+
 const localClosedListeners = new Set<(ownerId: string) => void>();
+const closedOwnersByIdb = new WeakMap<IDBFactory, Set<string>>();
 const LOOK_ALBUM_TAB_ID = Math.random().toString(36).slice(2);
+
+function markOwnerClosedInMemory(ownerId: string): void {
+  if (!ownerId || typeof indexedDB === 'undefined' || !indexedDB) return;
+  let owners = closedOwnersByIdb.get(indexedDB);
+  if (!owners) {
+    owners = new Set<string>();
+    closedOwnersByIdb.set(indexedDB, owners);
+  }
+  owners.add(ownerId);
+}
+
+function markOwnerOpenInMemory(ownerId: string): void {
+  if (!ownerId || typeof indexedDB === 'undefined' || !indexedDB) return;
+  closedOwnersByIdb.get(indexedDB)?.delete(ownerId);
+}
+
+function isOwnerClosedInMemory(ownerId: string): boolean {
+  if (!ownerId || typeof indexedDB === 'undefined' || !indexedDB) return false;
+  return Boolean(closedOwnersByIdb.get(indexedDB)?.has(ownerId));
+}
 
 function notifyLocalClosedListeners(ownerId: string): void {
   for (const listener of localClosedListeners) {
@@ -625,6 +654,7 @@ function notifyLocalClosedListeners(ownerId: string): void {
 export function publishLookAlbumClosed(ownerId: string | number): void {
   const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
   if (!normalizedOwnerId) return;
+  markOwnerClosedInMemory(normalizedOwnerId);
   notifyLocalClosedListeners(normalizedOwnerId);
 
   const ts = Date.now();
@@ -692,6 +722,7 @@ export function subscribeLookAlbumClosed(
           data.sourceId !== LOOK_ALBUM_TAB_ID &&
           normalizeDeviceMemberId(String(data.ownerId ?? '')) === normalizedOwnerId
         ) {
+          markOwnerClosedInMemory(normalizedOwnerId);
           onClosed();
         }
       };
@@ -705,6 +736,7 @@ export function subscribeLookAlbumClosed(
       try {
         const data = JSON.parse(ev.newValue) as { type?: unknown; ownerId?: unknown } | null;
         if (data?.type === 'closed' && normalizeDeviceMemberId(String(data.ownerId ?? '')) === normalizedOwnerId) {
+          markOwnerClosedInMemory(normalizedOwnerId);
           onClosed();
         }
       } catch {
@@ -878,6 +910,11 @@ export async function readLookAlbumOwnerState(
   if (!state || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
     return null;
   }
+  if (state.closed) {
+    markOwnerClosedInMemory(normalizedOwnerId);
+  } else {
+    markOwnerOpenInMemory(normalizedOwnerId);
+  }
   return state;
 }
 
@@ -922,6 +959,7 @@ export async function closeLookAlbumOwner(ownerId: string | number): Promise<boo
             ownerId: normalizedOwnerId,
             generation: nextGen,
             closed: true,
+            closedAt: Date.now(),
           });
           metaPutReq.onerror = () => {
             abortTransactionSafely(tx);
@@ -946,11 +984,20 @@ export async function closeLookAlbumOwner(ownerId: string | number): Promise<boo
   return closed;
 }
 
+export interface ReopenLookAlbumOwnerOptions {
+  askedAt?: number;
+}
+
 /**
  * Reopens an owner (closed: false) while keeping its generation counter,
  * called only on a real sign-in or /auth/me verification of that member.
+ * A closed owner reopens only when askedAt is provided and strictly newer than closedAt
+ * (legacy meta without closedAt counts as closedAt 0).
  */
-export async function reopenLookAlbumOwner(ownerId: string | number): Promise<boolean> {
+export async function reopenLookAlbumOwner(
+  ownerId: string | number,
+  options?: ReopenLookAlbumOwnerOptions
+): Promise<boolean> {
   const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
   if (!normalizedOwnerId || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
     return false;
@@ -960,6 +1007,11 @@ export async function reopenLookAlbumOwner(ownerId: string | number): Promise<bo
   if (!db || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
     return false;
   }
+
+  const askedAt =
+    typeof options?.askedAt === 'number' && Number.isFinite(options.askedAt)
+      ? options.askedAt
+      : null;
 
   const reopened = await new Promise<boolean>((resolve) => {
     let settled = false;
@@ -982,7 +1034,15 @@ export async function reopenLookAlbumOwner(ownerId: string | number): Promise<bo
           finish(false);
           return;
         }
-        const currentGen = parseGenerationValue(metaGetReq.result);
+        const existing: unknown = metaGetReq.result;
+        const currentGen = parseGenerationValue(existing);
+        const isClosed = parseClosedValue(existing);
+        const closedAt = parseClosedAtValue(existing);
+        if (isClosed && (askedAt === null || !(closedAt < askedAt))) {
+          abortTransactionSafely(tx);
+          finish(false);
+          return;
+        }
         try {
           const metaPutReq = metaStore.put({
             ownerId: normalizedOwnerId,
@@ -1009,6 +1069,7 @@ export async function reopenLookAlbumOwner(ownerId: string | number): Promise<bo
   if (!reopened || !matchesExpectedDeviceOwner(normalizedOwnerId)) {
     return false;
   }
+  markOwnerOpenInMemory(normalizedOwnerId);
   return true;
 }
 
@@ -1676,11 +1737,13 @@ export async function deleteAllLooks(
         }
         const nextGen = parseGenerationValue(metaGetReq.result) + 1;
         const nextClosed = closeOwner ? true : parseClosedValue(metaGetReq.result);
+        const nextClosedAt = closeOwner ? Date.now() : parseClosedAtValue(metaGetReq.result);
         try {
           const metaPutReq = metaStore.put({
             ownerId: normalizedOwnerId,
             generation: nextGen,
             closed: nextClosed,
+            ...(nextClosed ? { closedAt: nextClosedAt } : {}),
           });
           metaPutReq.onerror = () => {
             abortTransactionSafely(tx);
@@ -1918,6 +1981,9 @@ export function writeLookAlbumSettings(
   ) {
     return false;
   }
+  if ('keepAfterSignOut' in patch && isOwnerClosedInMemory(normalizedOwnerId)) {
+    return false;
+  }
   try {
     const current = readLookAlbumSettings(normalizedOwnerId);
     const next: LookAlbumSettings = {
@@ -1935,12 +2001,14 @@ export function writeLookAlbumSettings(
 }
 
 export function clearLookAlbumSettings(
-  ownerId: string | number | null | undefined
+  ownerId: string | number | null | undefined,
+  options?: { ignoreActiveOwnerCheck?: boolean }
 ): boolean {
   const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
+  const ignoreActiveOwnerCheck = options?.ignoreActiveOwnerCheck === true;
   if (
     !normalizedOwnerId ||
-    !matchesExpectedDeviceOwner(normalizedOwnerId) ||
+    (!ignoreActiveOwnerCheck && !matchesExpectedDeviceOwner(normalizedOwnerId)) ||
     typeof localStorage === 'undefined'
   ) {
     return false;

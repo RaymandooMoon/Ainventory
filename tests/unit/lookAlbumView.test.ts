@@ -588,6 +588,7 @@ describe('lookAlbumView UI contract checks', () => {
   it('guards deletion messaging, cross-tab settings sync, and owner-scoped album state across views', () => {
     const settingsSrc = read('src/components/AccountSettingsSheet.jsx');
     const appSrc = read('src/App.jsx');
+    const loginSrc = read('src/components/LoginView.jsx');
     const studioSrc = read('src/components/Studio2DFittingViewer.jsx');
     const calendarSrc = read('src/components/CalendarView.jsx');
     const albumSrc = read('src/components/lookAlbum/LookAlbumView.jsx');
@@ -639,8 +640,44 @@ describe('lookAlbumView UI contract checks', () => {
     assert.match(studioSrc, /readLookAlbumOwnerState/);
     assert.match(studioSrc, /closedAlbumOwnerId !== currentAlbumOwnerId/);
 
-    assert.match(appSrc, /reopenLookAlbumOwner\(memberId\)/);
-    assert.match(appSrc, /reopenLookAlbumOwner\(loggedInUser\.id\)/);
+    assert.match(appSrc, /const authMeAskedAt = Date\.now\(\);/);
+    assert.match(appSrc, /reopenLookAlbumOwner\(memberId, \{ askedAt: authMeAskedAt \}\)/);
+    assert.match(appSrc, /reopenLookAlbumOwner\(\s*loggedInUser\.id,\s*signInAskedAt !== undefined \? \{ askedAt: signInAskedAt \} : undefined\s*\)/);
+    assert.match(appSrc, /lookRes\?\.status === 'kept' && lookRes\.closed === false/);
+    assert.match(
+      appSrc,
+      /사진은 남겨 두었지만, 다른 탭의 사진첩을 닫았는지 확인하지 못했어요\. 열린 탭이 있으면 닫아 주세요\./
+    );
+    assert.match(
+      appSrc,
+      /Photos are kept, but closing the album in other tabs could not be confirmed\. Close any other open tabs\./
+    );
     assert.match(appSrc, /lookRes\.status === 'failed' \|\| lookRes\.status === 'not_done'/);
+
+    assert.equal((loginSrc.match(/const askedAt = Date\.now\(\);/g) || []).length, 5);
+    assert.equal((loginSrc.match(/onLoginSuccess\(data\.user, null, \{ askedAt \}\);/g) || []).length, 5);
+
+    assert.match(
+      settingsSrc,
+      /이 기기의 사진을 지우지 못했어요\. 브라우저 설정에서 사이트 데이터를 지워 주세요\./
+    );
+    assert.match(
+      settingsSrc,
+      /Photos on this device could not be deleted\. Clear this site's data in the browser settings\./
+    );
+
+    assert.match(calendarSrc, /albumLoadGenRef\.current \+= 1;/);
+    assert.match(calendarSrc, /albumLoadGenRef\.current !== reqLoadGen/);
+    assert.match(calendarSrc, /if \(!ownerState\)/);
+    assert.equal((calendarSrc.match(/readLookAlbumOwnerState\(reqOwnerId\)/g) || []).length, 2);
+
+    assert.match(albumSrc, /loadGenRef\.current \+= 1;/);
+    assert.match(albumSrc, /loadGenRef\.current !== reqLoadGen/);
+    assert.match(albumSrc, /if \(!ownerState\)/);
+    assert.equal((albumSrc.match(/readLookAlbumOwnerState\(reqOwnerId\)/g) || []).length, 5);
+    assert.ok(
+      albumSrc.indexOf('readLookAlbumOwnerState(reqOwnerId)', albumSrc.indexOf('const handleToggleKeepAfterSignOut')) <
+        albumSrc.indexOf('writeLookAlbumSettings(reqOwnerId, { keepAfterSignOut: nextValue })')
+    );
   });
 });

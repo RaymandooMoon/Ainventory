@@ -126,6 +126,7 @@ export default function LookAlbumView({
   const onCloseRef = useRef(onClose);
   const focusedEntryRef = useRef(null);
   const activeOwnerRef = useRef(normalizedOwnerId);
+  const loadGenRef = useRef(0);
   const initialFocusHandledRef = useRef('');
 
   const [albumState, setAlbumState] = useState(() =>
@@ -223,26 +224,52 @@ export default function LookAlbumView({
     ) {
       return;
     }
-    const [nextSummary, nextRemembered] = await Promise.all([
-      countAndBytes(reqOwnerId),
-      findRemembered(reqOwnerId, todayStr),
-    ]);
-    if (
-      activeOwnerRef.current !== reqOwnerId ||
-      !matchesExpectedDeviceOwner(reqOwnerId)
-    ) {
-      return;
+    const reqLoadGen = loadGenRef.current;
+    try {
+      const [ownerState, nextSummary, nextRemembered] = await Promise.all([
+        readLookAlbumOwnerState(reqOwnerId),
+        countAndBytes(reqOwnerId),
+        findRemembered(reqOwnerId, todayStr),
+      ]);
+      if (
+        activeOwnerRef.current !== reqOwnerId ||
+        loadGenRef.current !== reqLoadGen ||
+        !matchesExpectedDeviceOwner(reqOwnerId)
+      ) {
+        return;
+      }
+      if (!ownerState) {
+        setAlbumState(createEmptyAlbumState('', false));
+        return;
+      }
+      if (ownerState.closed) {
+        loadGenRef.current += 1;
+        setClosedOwnerId(reqOwnerId);
+        setAlbumState(createEmptyAlbumState('', false));
+        onCloseRef.current?.();
+        return;
+      }
+      setAlbumState((prev) =>
+        prev.ownerId !== reqOwnerId
+          ? prev
+          : { ...prev, summary: nextSummary, remembered: nextRemembered }
+      );
+    } catch {
+      if (
+        activeOwnerRef.current !== reqOwnerId ||
+        loadGenRef.current !== reqLoadGen ||
+        !matchesExpectedDeviceOwner(reqOwnerId)
+      ) {
+        return;
+      }
+      setAlbumState(createEmptyAlbumState('', false));
     }
-    setAlbumState((prev) =>
-      prev.ownerId !== reqOwnerId
-        ? prev
-        : { ...prev, summary: nextSummary, remembered: nextRemembered }
-    );
   }, [normalizedOwnerId, todayStr]);
 
   useEffect(() => {
     if (!normalizedOwnerId) return undefined;
     return subscribeLookAlbumClosed(normalizedOwnerId, () => {
+      loadGenRef.current += 1;
       setClosedOwnerId(normalizedOwnerId);
       setAlbumState(createEmptyAlbumState('', false));
       onCloseRef.current?.();
@@ -252,6 +279,7 @@ export default function LookAlbumView({
   useEffect(() => {
     let cancelled = false;
     const reqOwnerId = normalizedOwnerId;
+    const reqLoadGen = loadGenRef.current;
     activeOwnerRef.current = reqOwnerId;
     initialFocusHandledRef.current = '';
 
@@ -273,19 +301,24 @@ export default function LookAlbumView({
       if (
         cancelled ||
         activeOwnerRef.current !== reqOwnerId ||
+        loadGenRef.current !== reqLoadGen ||
         !matchesExpectedDeviceOwner(reqOwnerId)
       ) {
         return;
       }
-      if (ownerState?.closed) {
+      if (!ownerState) {
+        setAlbumState(createEmptyAlbumState('', false));
+        onCloseRef.current?.();
+        return;
+      }
+      if (ownerState.closed) {
+        loadGenRef.current += 1;
         setClosedOwnerId(reqOwnerId);
         setAlbumState(createEmptyAlbumState('', false));
         onCloseRef.current?.();
         return;
       }
-      if (ownerState && !ownerState.closed) {
-        setClosedOwnerId((prev) => (prev === reqOwnerId ? '' : prev));
-      }
+      setClosedOwnerId((prev) => (prev === reqOwnerId ? '' : prev));
       let matched = null;
       if (initialFocusKey && initialFocusHandledRef.current !== initialFocusKey) {
         initialFocusHandledRef.current = initialFocusKey;
@@ -308,13 +341,13 @@ export default function LookAlbumView({
       if (
         cancelled ||
         activeOwnerRef.current !== reqOwnerId ||
+        loadGenRef.current !== reqLoadGen ||
         !matchesExpectedDeviceOwner(reqOwnerId)
       ) {
         return;
       }
-      setAlbumState((prev) =>
-        prev.ownerId !== reqOwnerId ? prev : { ...prev, loading: false }
-      );
+      setAlbumState(createEmptyAlbumState('', false));
+      onCloseRef.current?.();
     });
 
     return () => {
@@ -332,16 +365,32 @@ export default function LookAlbumView({
     ) {
       return;
     }
+    const reqLoadGen = loadGenRef.current;
     setAlbumState((prev) =>
       prev.ownerId !== reqOwnerId ? prev : { ...prev, loadingMore: true }
     );
     try {
       const nextLimit = entries.length + LOOK_ALBUM_PAGE_SIZE;
-      const rows = await listLooks(reqOwnerId, { limit: nextLimit });
+      const [ownerState, rows] = await Promise.all([
+        readLookAlbumOwnerState(reqOwnerId),
+        listLooks(reqOwnerId, { limit: nextLimit }),
+      ]);
       if (
         activeOwnerRef.current !== reqOwnerId ||
+        loadGenRef.current !== reqLoadGen ||
         !matchesExpectedDeviceOwner(reqOwnerId)
       ) {
+        return;
+      }
+      if (!ownerState) {
+        setAlbumState(createEmptyAlbumState('', false));
+        return;
+      }
+      if (ownerState.closed) {
+        loadGenRef.current += 1;
+        setClosedOwnerId(reqOwnerId);
+        setAlbumState(createEmptyAlbumState('', false));
+        onCloseRef.current?.();
         return;
       }
       setAlbumState((prev) =>
@@ -349,22 +398,69 @@ export default function LookAlbumView({
           ? prev
           : { ...prev, entries: mergeLoadedLookPages(prev.entries, rows) }
       );
+    } catch {
+      if (
+        activeOwnerRef.current === reqOwnerId &&
+        loadGenRef.current === reqLoadGen &&
+        matchesExpectedDeviceOwner(reqOwnerId)
+      ) {
+        setAlbumState(createEmptyAlbumState('', false));
+      }
     } finally {
-      setAlbumState((prev) =>
-        prev.ownerId !== reqOwnerId ? prev : { ...prev, loadingMore: false }
-      );
+      if (
+        activeOwnerRef.current === reqOwnerId &&
+        loadGenRef.current === reqLoadGen
+      ) {
+        setAlbumState((prev) =>
+          prev.ownerId !== reqOwnerId ? prev : { ...prev, loadingMore: false }
+        );
+      }
     }
   };
 
-  const handleOpenEntry = (entry, triggerEl = null) => {
-    if (!isCurrentOwner) return;
-    triggerHaptic('selection');
-    viewerTriggerRef.current = triggerEl;
-    setAlbumState((prev) =>
-      prev.ownerId !== normalizedOwnerId
-        ? prev
-        : { ...prev, confirmDeleteKey: '', focusedEntry: entry }
-    );
+  const handleOpenEntry = async (entry, triggerEl = null) => {
+    const reqOwnerId = normalizedOwnerId;
+    if (!isCurrentOwner || !reqOwnerId || !entry || !matchesExpectedDeviceOwner(reqOwnerId)) {
+      return;
+    }
+    const reqLoadGen = loadGenRef.current;
+    try {
+      const ownerState = await readLookAlbumOwnerState(reqOwnerId);
+      if (
+        activeOwnerRef.current !== reqOwnerId ||
+        loadGenRef.current !== reqLoadGen ||
+        !matchesExpectedDeviceOwner(reqOwnerId)
+      ) {
+        return;
+      }
+      if (!ownerState) {
+        setAlbumState(createEmptyAlbumState('', false));
+        return;
+      }
+      if (ownerState.closed) {
+        loadGenRef.current += 1;
+        setClosedOwnerId(reqOwnerId);
+        setAlbumState(createEmptyAlbumState('', false));
+        onCloseRef.current?.();
+        return;
+      }
+      triggerHaptic('selection');
+      viewerTriggerRef.current = triggerEl;
+      setAlbumState((prev) =>
+        prev.ownerId !== reqOwnerId
+          ? prev
+          : { ...prev, confirmDeleteKey: '', focusedEntry: entry }
+      );
+    } catch {
+      if (
+        activeOwnerRef.current !== reqOwnerId ||
+        loadGenRef.current !== reqLoadGen ||
+        !matchesExpectedDeviceOwner(reqOwnerId)
+      ) {
+        return;
+      }
+      setAlbumState(createEmptyAlbumState('', false));
+    }
   };
 
   const handleCloseViewer = () => {
@@ -382,6 +478,7 @@ export default function LookAlbumView({
     ) {
       return;
     }
+    const reqLoadGen = loadGenRef.current;
     setAlbumState((prev) =>
       prev.ownerId !== reqOwnerId ? prev : { ...prev, deleting: true }
     );
@@ -390,6 +487,7 @@ export default function LookAlbumView({
       if (
         !deleted ||
         activeOwnerRef.current !== reqOwnerId ||
+        loadGenRef.current !== reqLoadGen ||
         !matchesExpectedDeviceOwner(reqOwnerId)
       ) {
         return;
@@ -408,19 +506,31 @@ export default function LookAlbumView({
       await refreshMetadata(reqOwnerId);
       if (
         activeOwnerRef.current === reqOwnerId &&
+        loadGenRef.current === reqLoadGen &&
         matchesExpectedDeviceOwner(reqOwnerId)
       ) {
         onAlbumChanged?.();
       }
     } finally {
-      setAlbumState((prev) =>
-        prev.ownerId !== reqOwnerId ? prev : { ...prev, deleting: false }
-      );
+      if (
+        activeOwnerRef.current === reqOwnerId &&
+        loadGenRef.current === reqLoadGen
+      ) {
+        setAlbumState((prev) =>
+          prev.ownerId !== reqOwnerId ? prev : { ...prev, deleting: false }
+        );
+      }
     }
   };
 
   const handleToggleKeep = () => {
-    if (!normalizedOwnerId || !matchesExpectedDeviceOwner(normalizedOwnerId)) return;
+    if (
+      !normalizedOwnerId ||
+      closedOwnerId === normalizedOwnerId ||
+      !matchesExpectedDeviceOwner(normalizedOwnerId)
+    ) {
+      return;
+    }
     const nextKeep = settings.keep === 'on' ? 'off' : 'on';
     if (writeLookAlbumSettings(normalizedOwnerId, { keep: nextKeep })) {
       triggerHaptic('selection');
@@ -431,14 +541,42 @@ export default function LookAlbumView({
     }
   };
 
-  const handleToggleKeepAfterSignOut = () => {
-    if (!normalizedOwnerId || !matchesExpectedDeviceOwner(normalizedOwnerId)) return;
-    const nextValue = !settings.keepAfterSignOut;
-    if (writeLookAlbumSettings(normalizedOwnerId, { keepAfterSignOut: nextValue })) {
+  const handleToggleKeepAfterSignOut = async () => {
+    const reqOwnerId = normalizedOwnerId;
+    if (
+      !reqOwnerId ||
+      closedOwnerId === reqOwnerId ||
+      !matchesExpectedDeviceOwner(reqOwnerId)
+    ) {
+      return;
+    }
+    const reqLoadGen = loadGenRef.current;
+    const ownerState = await readLookAlbumOwnerState(reqOwnerId).catch(() => null);
+    if (
+      activeOwnerRef.current !== reqOwnerId ||
+      loadGenRef.current !== reqLoadGen ||
+      !matchesExpectedDeviceOwner(reqOwnerId)
+    ) {
+      return;
+    }
+    if (!ownerState) {
+      setAlbumState(createEmptyAlbumState('', false));
+      return;
+    }
+    if (ownerState.closed) {
+      loadGenRef.current += 1;
+      setClosedOwnerId(reqOwnerId);
+      setAlbumState(createEmptyAlbumState('', false));
+      onCloseRef.current?.();
+      return;
+    }
+    const currentSettings = readLookAlbumSettings(reqOwnerId);
+    const nextValue = !currentSettings.keepAfterSignOut;
+    if (writeLookAlbumSettings(reqOwnerId, { keepAfterSignOut: nextValue })) {
       triggerHaptic('selection');
       setSettingsState({
-        ownerId: normalizedOwnerId,
-        value: { ...settings, keepAfterSignOut: nextValue },
+        ownerId: reqOwnerId,
+        value: { ...currentSettings, keepAfterSignOut: nextValue },
       });
     }
   };

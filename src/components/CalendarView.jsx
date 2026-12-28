@@ -487,6 +487,7 @@ export default function CalendarView({
   const [albumRefreshNonce, setAlbumRefreshNonce] = useState(0);
   const [closedAlbumOwnerId, setClosedAlbumOwnerId] = useState('');
   const albumOwnerRef = useRef('');
+  const albumLoadGenRef = useRef(0);
   const albumOpenerRef = useRef(null);
   const albumHistoryActiveRef = useRef(false);
   const prevAlbumOpenRef = useRef(false);
@@ -1120,6 +1121,7 @@ export default function CalendarView({
   useEffect(() => {
     if (!albumOwnerId) return undefined;
     return subscribeLookAlbumClosed(albumOwnerId, () => {
+      albumLoadGenRef.current += 1;
       setClosedAlbumOwnerId(albumOwnerId);
       setAlbumSummaryState({ ownerId: '', value: EMPTY_ALBUM_SUMMARY });
       setRememberedLookState({ ownerId: '', value: null });
@@ -1141,6 +1143,7 @@ export default function CalendarView({
       return undefined;
     }
     let cancelled = false;
+    const reqLoadGen = albumLoadGenRef.current;
     Promise.all([
       readLookAlbumOwnerState(reqOwnerId),
       countAndBytes(reqOwnerId),
@@ -1151,11 +1154,22 @@ export default function CalendarView({
         if (
           cancelled ||
           albumOwnerRef.current !== reqOwnerId ||
+          albumLoadGenRef.current !== reqLoadGen ||
           !matchesExpectedDeviceOwner(reqOwnerId)
         ) {
           return;
         }
-        if (ownerState?.closed) {
+        if (!ownerState) {
+          setAlbumSummaryState({ ownerId: '', value: EMPTY_ALBUM_SUMMARY });
+          setRememberedLookState({ ownerId: '', value: null });
+          setPhotoDayKeysState({ ownerId: '', value: EMPTY_PHOTO_DAY_KEYS });
+          setDrawerLookEntryState({ ownerId: '', value: null });
+          albumHistoryActiveRef.current = false;
+          setAlbumOpenState({ ownerId: '', open: false, initialFocusKey: null });
+          return;
+        }
+        if (ownerState.closed) {
+          albumLoadGenRef.current += 1;
           setClosedAlbumOwnerId(reqOwnerId);
           setAlbumSummaryState({ ownerId: '', value: EMPTY_ALBUM_SUMMARY });
           setRememberedLookState({ ownerId: '', value: null });
@@ -1165,9 +1179,7 @@ export default function CalendarView({
           setAlbumOpenState({ ownerId: '', open: false, initialFocusKey: null });
           return;
         }
-        if (ownerState && !ownerState.closed) {
-          setClosedAlbumOwnerId((prev) => (prev === reqOwnerId ? '' : prev));
-        }
+        setClosedAlbumOwnerId((prev) => (prev === reqOwnerId ? '' : prev));
         setAlbumSummaryState({ ownerId: reqOwnerId, value: summary });
         setRememberedLookState({ ownerId: reqOwnerId, value: remembered });
         setPhotoDayKeysState({ ownerId: reqOwnerId, value: buildLookDayKeySet(days) });
@@ -1176,13 +1188,17 @@ export default function CalendarView({
         if (
           cancelled ||
           albumOwnerRef.current !== reqOwnerId ||
+          albumLoadGenRef.current !== reqLoadGen ||
           !matchesExpectedDeviceOwner(reqOwnerId)
         ) {
           return;
         }
-        setAlbumSummaryState({ ownerId: reqOwnerId, value: EMPTY_ALBUM_SUMMARY });
-        setRememberedLookState({ ownerId: reqOwnerId, value: null });
-        setPhotoDayKeysState({ ownerId: reqOwnerId, value: EMPTY_PHOTO_DAY_KEYS });
+        setAlbumSummaryState({ ownerId: '', value: EMPTY_ALBUM_SUMMARY });
+        setRememberedLookState({ ownerId: '', value: null });
+        setPhotoDayKeysState({ ownerId: '', value: EMPTY_PHOTO_DAY_KEYS });
+        setDrawerLookEntryState({ ownerId: '', value: null });
+        albumHistoryActiveRef.current = false;
+        setAlbumOpenState({ ownerId: '', open: false, initialFocusKey: null });
       });
     return () => {
       cancelled = true;
@@ -1201,13 +1217,30 @@ export default function CalendarView({
       return undefined;
     }
     let cancelled = false;
-    getLatestLookForDay(reqOwnerId, selectedDate)
-      .then((entry) => {
+    const reqLoadGen = albumLoadGenRef.current;
+    Promise.all([
+      readLookAlbumOwnerState(reqOwnerId),
+      getLatestLookForDay(reqOwnerId, selectedDate),
+    ])
+      .then(([ownerState, entry]) => {
         if (
           cancelled ||
           albumOwnerRef.current !== reqOwnerId ||
+          albumLoadGenRef.current !== reqLoadGen ||
           !matchesExpectedDeviceOwner(reqOwnerId)
         ) {
+          return;
+        }
+        if (!ownerState) {
+          setDrawerLookEntryState({ ownerId: '', value: null });
+          return;
+        }
+        if (ownerState.closed) {
+          albumLoadGenRef.current += 1;
+          setClosedAlbumOwnerId(reqOwnerId);
+          setDrawerLookEntryState({ ownerId: '', value: null });
+          albumHistoryActiveRef.current = false;
+          setAlbumOpenState({ ownerId: '', open: false, initialFocusKey: null });
           return;
         }
         setDrawerLookEntryState({ ownerId: reqOwnerId, value: entry });
@@ -1216,6 +1249,7 @@ export default function CalendarView({
         if (
           cancelled ||
           albumOwnerRef.current !== reqOwnerId ||
+          albumLoadGenRef.current !== reqLoadGen ||
           !matchesExpectedDeviceOwner(reqOwnerId)
         ) {
           return;

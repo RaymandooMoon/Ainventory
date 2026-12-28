@@ -161,6 +161,7 @@ export interface ManualSignOutLooksResult {
   ok: boolean;
   deleted: number;
   kept: boolean;
+  closed: boolean;
 }
 
 /**
@@ -173,18 +174,18 @@ export async function finishManualSignOutLooks(
 ): Promise<ManualSignOutLooksResult> {
   const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
   if (!normalizedOwnerId || normalizedOwnerId === GUEST_DEVICE_OWNER_ID) {
-    return { status: 'not_done', ok: false, deleted: 0, kept: false };
+    return { status: 'not_done', ok: false, deleted: 0, kept: false, closed: false };
   }
   const hasExplicitChoice = typeof options?.keepLookAlbum === 'boolean';
   if (!hasExplicitChoice && !matchesExpectedDeviceOwner(normalizedOwnerId)) {
-    return { status: 'not_done', ok: false, deleted: 0, kept: false };
+    return { status: 'not_done', ok: false, deleted: 0, kept: false, closed: false };
   }
   const shouldKeep = hasExplicitChoice
     ? Boolean(options?.keepLookAlbum)
     : readLookAlbumSettings(normalizedOwnerId).keepAfterSignOut;
   if (shouldKeep) {
-    await closeLookAlbumOwner(normalizedOwnerId);
-    return { status: 'kept', ok: true, deleted: 0, kept: true };
+    const closed = await closeLookAlbumOwner(normalizedOwnerId);
+    return { status: 'kept', ok: closed, deleted: 0, kept: true, closed };
   }
   // Delete by the owner id captured at sign-out so a concurrent member switch cannot skip it.
   const res = await deleteAllLooks(normalizedOwnerId, {
@@ -192,9 +193,9 @@ export async function finishManualSignOutLooks(
     closeOwner: true,
   });
   if (!res.ok) {
-    return { status: 'failed', ok: false, deleted: 0, kept: false };
+    return { status: 'failed', ok: false, deleted: 0, kept: false, closed: false };
   }
-  return { status: 'deleted', ok: true, deleted: res.deleted, kept: false };
+  return { status: 'deleted', ok: true, deleted: res.deleted, kept: false, closed: true };
 }
 
 /**
@@ -204,15 +205,15 @@ export async function clearMemberLooksOnAccountDeletion(
   ownerId: string | number | null | undefined
 ): Promise<DeleteLooksResult> {
   const normalizedOwnerId = normalizeDeviceMemberId(ownerId);
-  if (
-    !normalizedOwnerId ||
-    normalizedOwnerId === GUEST_DEVICE_OWNER_ID ||
-    !matchesExpectedDeviceOwner(normalizedOwnerId)
-  ) {
+  if (!normalizedOwnerId || normalizedOwnerId === GUEST_DEVICE_OWNER_ID) {
     return { ok: false, deleted: 0 };
   }
-  clearLookAlbumSettings(normalizedOwnerId);
-  return deleteAllLooks(normalizedOwnerId);
+  // 계정은 이미 삭제된 뒤라 현재 탭 회원이 바뀌어도 눌렀을 때의 소유자 ID로 정리하고 다른 탭에도 알린다.
+  clearLookAlbumSettings(normalizedOwnerId, { ignoreActiveOwnerCheck: true });
+  return deleteAllLooks(normalizedOwnerId, {
+    ignoreActiveOwnerCheck: true,
+    closeOwner: true,
+  });
 }
 
 /**

@@ -1047,8 +1047,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
       return undefined;
     }
     let cancelled = false;
+    // An answer read before the closing must not open the album again.
+    let closedWhileReading = false;
     void readLookAlbumOwnerState(currentAlbumOwnerId).then((ownerState) => {
-      if (cancelled || !ownerState) return;
+      if (cancelled || closedWhileReading || !ownerState) return;
       if (ownerState.closed) {
         setClosedAlbumOwnerId(currentAlbumOwnerId);
         setFinishedFittingForAlbum(null);
@@ -1057,6 +1059,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
       }
     });
     const unsubscribe = subscribeLookAlbumClosed(currentAlbumOwnerId, () => {
+      closedWhileReading = true;
       setClosedAlbumOwnerId(currentAlbumOwnerId);
       setFinishedFittingForAlbum(null);
     });

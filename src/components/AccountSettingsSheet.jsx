@@ -829,8 +829,25 @@ function AccountSettingsContent({
           return;
         }
         if (!isOfflineAuthContextSameMember(deleteAuthContext)) {
+          let earlyLookDeleteOk = true;
+          if (deletingOwnerId) {
+            try {
+              const earlyRes = await clearMemberLooksOnAccountDeletion(deletingOwnerId);
+              earlyLookDeleteOk = Boolean(earlyRes && earlyRes.ok);
+            } catch {
+              earlyLookDeleteOk = false;
+            }
+          } else {
+            earlyLookDeleteOk = false;
+          }
           emitStatusCapsule(
-            tx(lang, '이전 계정이 삭제되었습니다', 'The earlier account was deleted')
+            earlyLookDeleteOk
+              ? tx(lang, '이전 계정이 삭제되었습니다', 'The earlier account was deleted')
+              : tx(
+                  lang,
+                  '이 기기의 사진을 지우지 못했어요. 브라우저 설정에서 사이트 데이터를 지워 주세요.',
+                  "Photos on this device could not be deleted. Clear this site's data in the browser settings."
+                )
           );
           return;
         }
@@ -857,7 +874,13 @@ function AccountSettingsContent({
       });
       if (!finished) {
         emitStatusCapsule(
-          tx(lang, '이전 계정이 삭제되었습니다', 'The earlier account was deleted')
+          !lookDeleteResult.ok
+            ? tx(
+                lang,
+                '이 기기의 사진을 지우지 못했어요. 브라우저 설정에서 사이트 데이터를 지워 주세요.',
+                "Photos on this device could not be deleted. Clear this site's data in the browser settings."
+              )
+            : tx(lang, '이전 계정이 삭제되었습니다', 'The earlier account was deleted')
         );
         return;
       }
