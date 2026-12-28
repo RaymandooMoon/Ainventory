@@ -87,6 +87,7 @@ interface ObstacleRect {
 const STAGE_BOTTOM_BAR_SELECTOR = [
   '.studio-angle-scroll-dock:not(.is-hidden)',
   '[data-studio-status-capsule="true"]',
+  '[data-uv-suggestion-card="true"]',
 ].join(',');
 
 const GUIDE_CARD_SELECTOR = '[data-testid="first-guide-bar"]';

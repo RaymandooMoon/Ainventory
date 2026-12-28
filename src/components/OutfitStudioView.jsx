@@ -2858,6 +2858,15 @@ export default function OutfitStudioView({
             dayTarget={dayTarget}
             scenarioKey={scenarioKey}
             weatherLookNonce={weatherLookNonce}
+            stageFooter={
+              <StudioUvSuggestionCard
+                weather={weather}
+                garments={garments}
+                slots={slots}
+                onToggleAccessorySlot={handleToggleUvAccessorySlot}
+                lang={lang}
+              />
+            }
             locationLabel={resolvedCityDisplayLabel}
             onOpenWeatherPopup={(anchorRect = null, trigger = 'tap') => {
               if (!guardUserPermission(user, 'btn:outfits:weather_scenario')) return;
@@ -2972,15 +2981,6 @@ export default function OutfitStudioView({
             data-look-album-offer-slot="true"
             aria-live="polite"
             className="look-album-offer-slot"
-          />
-
-          {/* Non-intrusive UV Smart Accessory 1-Tap Suggestion Card */}
-          <StudioUvSuggestionCard
-            weather={weather}
-            garments={garments}
-            slots={slots}
-            onToggleAccessorySlot={handleToggleUvAccessorySlot}
-            lang={lang}
           />
         </div>
 
