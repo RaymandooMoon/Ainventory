@@ -78,9 +78,13 @@ let inMemoryEmbedSampleDemo = false;
 let inMemoryEmbedPendingLogout: PendingLogoutMark | null = null;
 let currentSessionRef: string | null = null;
 let pendingLogoutRevision = 0;
+let lastPendingLogoutMark: PendingLogoutMark | null = null;
+// Holds the mark when this browser refuses to write storage, so the sign-out still reaches the server.
+let unstoredPendingLogout: PendingLogoutMark | null = null;
 let pendingLogoutRetryInFlight: Promise<boolean> | null = null;
 
 export interface PendingLogoutMark {
+  id?: string;
   memberId: string | null;
   at: number;
   ref?: string | null;
@@ -519,9 +523,16 @@ export function getPendingLogoutMark(): PendingLogoutMark | null {
   } catch {
     return null;
   }
-  if (!raw) return null;
+  if (!raw) return unstoredPendingLogout;
   try {
-    const parsed = JSON.parse(raw) as { memberId?: unknown; at?: unknown; ref?: unknown } | null;
+    const parsed = JSON.parse(raw) as {
+      id?: unknown;
+      memberId?: unknown;
+      at?: unknown;
+      ref?: unknown;
+    } | null;
+    const id =
+      parsed && typeof parsed.id === 'string' && parsed.id.trim() ? parsed.id.trim() : undefined;
     const memberId =
       parsed && (typeof parsed.memberId === 'string' || typeof parsed.memberId === 'number')
         ? String(parsed.memberId).trim() || null
@@ -532,14 +543,44 @@ export function getPendingLogoutMark(): PendingLogoutMark | null {
         : 0;
     const ref =
       parsed && typeof parsed.ref === 'string' && parsed.ref.trim() ? parsed.ref.trim() : null;
-    return { memberId, at, ...(ref ? { ref } : {}) };
+    return { ...(id ? { id } : {}), memberId, at, ...(ref ? { ref } : {}) };
   } catch {
     // Treat unreadable mark as active so a stale cookie cannot silently sign the device back in.
     return { memberId: null, at: 0 };
   }
 }
 
-export function setPendingLogoutMark(memberId?: string | number | null): number {
+function generatePendingLogoutMarkId(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+  } catch {
+    // Fallback below
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function isSamePendingLogoutMark(
+  current: PendingLogoutMark | null,
+  expected: PendingLogoutMark
+): boolean {
+  if (!current) return false;
+  if (expected.id || current.id) {
+    return Boolean(expected.id && current.id && expected.id === current.id);
+  }
+  return (
+    (current.memberId ?? null) === (expected.memberId ?? null) &&
+    current.at === expected.at &&
+    (current.ref ?? null) === (expected.ref ?? null)
+  );
+}
+
+export function setPendingLogoutMarkWithId(memberId?: string | number | null): {
+  revision: number;
+  id: string;
+  mark: PendingLogoutMark;
+} {
   pendingLogoutRevision += 1;
   const capturedRef = currentSessionRef;
   currentSessionRef = null;
@@ -547,29 +588,57 @@ export function setPendingLogoutMark(memberId?: string | number | null): number 
     memberId !== undefined && memberId !== null && String(memberId).trim() !== ''
       ? String(memberId).trim()
       : null;
+  const id = generatePendingLogoutMarkId();
   const mark: PendingLogoutMark = {
+    id,
     memberId: normalizedId,
     at: Date.now(),
     ...(capturedRef ? { ref: capturedRef } : {}),
   };
+  lastPendingLogoutMark = mark;
   if (isLiveAppEmbedSession()) {
     inMemoryEmbedPendingLogout = mark;
-    return pendingLogoutRevision;
+    return { revision: pendingLogoutRevision, id, mark };
   }
-  if (typeof localStorage === 'undefined') return pendingLogoutRevision;
+  if (typeof localStorage === 'undefined') {
+    return { revision: pendingLogoutRevision, id, mark };
+  }
   try {
     localStorage.setItem(PENDING_LOGOUT_KEY, JSON.stringify(mark));
+    unstoredPendingLogout = null;
   } catch {
-    // ignore storage write error
+    unstoredPendingLogout = mark;
   }
-  return pendingLogoutRevision;
+  return { revision: pendingLogoutRevision, id, mark };
 }
 
-export function clearPendingLogoutMark(expectedRevision?: number): void {
-  if (expectedRevision !== undefined && expectedRevision !== pendingLogoutRevision) {
-    return;
+export function setPendingLogoutMark(memberId?: string | number | null): number {
+  return setPendingLogoutMarkWithId(memberId).revision;
+}
+
+export function clearPendingLogoutMark(
+  expected?: number | PendingLogoutMark,
+  expectedRevision?: number
+): void {
+  if (typeof expected === 'number') {
+    if (expected !== pendingLogoutRevision) {
+      return;
+    }
+    const expectedMark = lastPendingLogoutMark;
+    if (!expectedMark || !isSamePendingLogoutMark(getPendingLogoutMark(), expectedMark)) {
+      return;
+    }
+  } else if (expected !== undefined) {
+    if (expectedRevision !== undefined && expectedRevision !== pendingLogoutRevision) {
+      return;
+    }
+    if (!isSamePendingLogoutMark(getPendingLogoutMark(), expected)) {
+      return;
+    }
   }
   pendingLogoutRevision += 1;
+  lastPendingLogoutMark = null;
+  unstoredPendingLogout = null;
   if (isLiveAppEmbedSession()) {
     inMemoryEmbedPendingLogout = null;
     return;
@@ -582,7 +651,7 @@ export function clearPendingLogoutMark(expectedRevision?: number): void {
   }
 }
 
-function waitWithTimeout(promise: Promise<unknown>, ms: number): Promise<void> {
+export function waitWithTimeout(promise: Promise<unknown>, ms: number): Promise<void> {
   return new Promise((resolve) => {
     let settled = false;
     const done = () => {
@@ -660,6 +729,9 @@ export function retryPendingLogout(): Promise<boolean> {
       if (!activeMark.memberId) {
         return false;
       }
+      // A waiting mark of the same member without a ref: a new sign-in in this browser removes
+      // the mark itself, so what /auth/me names is the session that is owed.
+      const tabBearerToken = getStoredToken();
       try {
         const me = await rawNetworkFetch('/auth/me', { method: 'GET' });
         const meUser = me?.user as { id?: string | number | null } | null | undefined;
@@ -671,7 +743,7 @@ export function retryPendingLogout(): Promise<boolean> {
           return false;
         }
         if (meUserId !== activeMark.memberId) {
-          clearPendingLogoutMark(revAtStart);
+          clearPendingLogoutMark(activeMark, revAtStart);
           return true;
         }
         const meRef =
@@ -679,7 +751,33 @@ export function retryPendingLogout(): Promise<boolean> {
             ? me.sessionRef.trim()
             : null;
         if (!meRef) {
-          return false;
+          if (
+            !tabBearerToken ||
+            tabBearerToken.startsWith('standalone') ||
+            getStoredToken() !== tabBearerToken
+          ) {
+            return false;
+          }
+          try {
+            await rawNetworkFetch('/auth/logout', {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${tabBearerToken}` },
+            });
+            clearPendingLogoutMark(activeMark, revAtStart);
+            return true;
+          } catch (logoutErr) {
+            const status =
+              logoutErr &&
+              typeof logoutErr === 'object' &&
+              typeof (logoutErr as { status?: unknown }).status === 'number'
+                ? (logoutErr as { status: number }).status
+                : undefined;
+            if (status === 401) {
+              clearPendingLogoutMark(activeMark, revAtStart);
+              return true;
+            }
+            return false;
+          }
         }
         targetRef = meRef;
       } catch (err) {
@@ -688,7 +786,7 @@ export function retryPendingLogout(): Promise<boolean> {
             ? (err as { status: number }).status
             : undefined;
         if (status === 401) {
-          clearPendingLogoutMark(revAtStart);
+          clearPendingLogoutMark(activeMark, revAtStart);
           return true;
         }
         return false;
@@ -699,7 +797,7 @@ export function retryPendingLogout(): Promise<boolean> {
         method: 'POST',
         body: JSON.stringify({ sessionRef: targetRef }),
       });
-      clearPendingLogoutMark(revAtStart);
+      clearPendingLogoutMark(activeMark, revAtStart);
       return true;
     } catch (err) {
       const status =
@@ -707,7 +805,7 @@ export function retryPendingLogout(): Promise<boolean> {
           ? (err as { status: number }).status
           : undefined;
       if (status === 401) {
-        clearPendingLogoutMark(revAtStart);
+        clearPendingLogoutMark(activeMark, revAtStart);
         return true;
       }
       return false;

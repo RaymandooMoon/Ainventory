@@ -25,6 +25,7 @@ import {
   retryPendingLogout,
   setCurrentSessionRef,
   setPendingLogoutMark,
+  waitWithTimeout,
   setSampleDemoMode,
   setStoredToken,
   shouldReloadForOtherTabAccountChange,
@@ -123,17 +124,19 @@ describe('AU2-A: offline sign-out mark, boot probe hold, and sign-in clearing', 
     restoreGlobal('localStorage', prevLocal);
   });
 
-  it('stores only memberId and timestamp in localStorage and fails closed on corrupt JSON', () => {
+  it('stores only a random id, memberId and timestamp in localStorage and fails closed on corrupt JSON', () => {
     assert.equal(getPendingLogoutMark(), null);
     setPendingLogoutMark(42);
     const raw = local.getItem(PENDING_LOGOUT_KEY);
     assert.ok(raw);
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    assert.deepEqual(Object.keys(parsed).sort(), ['at', 'memberId']);
+    assert.deepEqual(Object.keys(parsed).sort(), ['at', 'id', 'memberId']);
+    assert.equal(typeof parsed.id, 'string');
+    assert.ok((parsed.id as string).length >= 12);
     assert.equal(parsed.memberId, '42');
     assert.equal(typeof parsed.at, 'number');
     assert.ok((parsed.at as number) > 0);
-    assert.deepEqual(getPendingLogoutMark(), { memberId: '42', at: parsed.at });
+    assert.deepEqual(getPendingLogoutMark(), { id: parsed.id, memberId: '42', at: parsed.at });
 
     local.setItem(PENDING_LOGOUT_KEY, '{broken');
     assert.deepEqual(getPendingLogoutMark(), { memberId: null, at: 0 });
@@ -178,7 +181,10 @@ describe('AU2-A: offline sign-out mark, boot probe hold, and sign-in clearing', 
         onboardingAutoPromptedRef: { current: false },
         clearCachedClosetAiHistory: noop,
         clearOnboardingDraft: (id: unknown) => order.push(`clearDraft:${String(id)}`),
-        getCurrentSessionRef: () => null,
+        getCurrentSessionRef: () => 'ref_member_42',
+        getPendingLogoutMark,
+        retryPendingLogout,
+        waitWithTimeout,
         setPendingLogoutMark: (id: unknown) => {
           order.push(`mark:${String(id)}`);
           return setPendingLogoutMark(id as string | number);
@@ -237,7 +243,7 @@ describe('AU2-A: offline sign-out mark, boot probe hold, and sign-in clearing', 
       return order;
     };
 
-    // Network failure keeps the mark and closes local state without an error toast.
+    // Network failure keeps the mark, closes local state and says once that the server was not told.
     const offlineOrder = await runLogout(async () => {
       throw new TypeError('Failed to fetch');
     });
@@ -249,14 +255,18 @@ describe('AU2-A: offline sign-out mark, boot probe hold, and sign-in clearing', 
     assert.ok(offlineOrder.includes('user:null'));
     assert.ok(offlineOrder.includes('auth:true'));
     assert.equal(offlineOrder.includes('clearMark'), false);
-    assert.equal(offlineOrder.some((e) => e.startsWith('toast:')), false);
+    assert.deepEqual(
+      offlineOrder.filter((e) => e.startsWith('toast:')),
+      ['toast:서버에 로그아웃을 알리지 못했어요. 인터넷에 연결되면 다시 알릴게요.']
+    );
     assert.equal(getPendingLogoutMark()?.memberId, '42');
     assert.equal(local.getItem(PENDING_LOGOUT_KEY)?.includes('Hidden Name'), false);
     assert.equal(local.getItem(PENDING_LOGOUT_KEY)?.includes('tok_secret_42'), false);
 
     // 2xx clears the mark.
-    await runLogout(async () => ({ ok: true }));
+    const okOrder = await runLogout(async () => ({ ok: true }));
     assert.equal(getPendingLogoutMark(), null);
+    assert.equal(okOrder.some((e) => e.startsWith('toast:')), false);
 
     // 401 clears the mark.
     await runLogout(async () => {
@@ -1158,7 +1168,7 @@ describe('AU4-A: direct sign-out ref, no-ref retry via /auth/me, and stale-ref r
     restoreGlobal('localStorage', prevLocal);
   });
 
-  it('sends the live sessionRef on direct handleLogout and omits body when no ref exists yet', async () => {
+  it('sends the live sessionRef on direct handleLogout and asks who is signed in first when no ref exists', async () => {
     const appSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/App.jsx'), 'utf8');
     const start = appSrc.indexOf('const closeMemberSheets = useCallback(');
     const end = appSrc.indexOf('const handleAccountDeleted =');
@@ -1209,6 +1219,13 @@ describe('AU4-A: direct sign-out ref, no-ref retry via /auth/me, and stale-ref r
           return setPendingLogoutMark(id as string | number);
         },
         clearPendingLogoutMark,
+        getPendingLogoutMark,
+        waitWithTimeout,
+        retryPendingLogout: async () => {
+          events.push('retry');
+          clearPendingLogoutMark();
+          return true;
+        },
         user: { id: 42, isSampleDemo: false },
         isSiteDemoUser: () => false,
         unregisterPushOnLogout: async () => ({
@@ -1265,7 +1282,10 @@ describe('AU4-A: direct sign-out ref, no-ref retry via /auth/me, and stale-ref r
     assert.deepEqual(JSON.parse(withRef.sentInit?.body || '{}'), { sessionRef: 'ref_live_1234' });
 
     const withoutRef = await runDirectLogout(null);
-    assert.equal(withoutRef.sentInit?.body, undefined);
+    // Without a ref no bare sign-out request leaves; the retry path names the session first.
+    assert.equal(withoutRef.sentInit, undefined);
+    assert.ok(withoutRef.events.includes('retry'));
+    assert.equal(withoutRef.events.includes('logout'), false);
   });
 
   it('probes /auth/me for a mark without ref and never ends an unnamed or other member session', async () => {

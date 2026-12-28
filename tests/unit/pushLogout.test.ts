@@ -17,6 +17,17 @@ import {
   type PushSubscriptionLike,
 } from '../../src/services/pushSubscription.ts';
 import { listDispatchCandidates } from '../../server/pushNotificationService.js';
+import {
+  PENDING_LOGOUT_KEY,
+  clearPendingLogoutMark,
+  getPendingLogoutMark,
+  retryPendingLogout,
+  setCurrentSessionRef,
+  setPendingLogoutMark,
+  setPendingLogoutMarkWithId,
+  setStoredToken,
+  waitWithTimeout,
+} from '../../src/utils/api.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
 const SAMPLE_ENDPOINT = 'https://fcm.googleapis.com/fcm/send/shared-device-endpoint';
@@ -78,6 +89,10 @@ function runAppHandleLogout(options: {
   user: Record<string, unknown> | null;
   unregisterImpl: (user: unknown, deps: unknown) => Promise<unknown>;
   apiFetchImpl?: (url: string, init?: unknown) => Promise<unknown>;
+  sessionRef?: string | null;
+  retryPendingLogoutImpl?: () => Promise<boolean>;
+  getPendingLogoutMarkImpl?: () => unknown;
+  waitWithTimeoutImpl?: (promise: Promise<unknown>, ms: number) => Promise<void>;
   skipServerDelete?: boolean;
   lang?: string;
   toasts?: string[];
@@ -89,6 +104,9 @@ function runAppHandleLogout(options: {
   assert.ok(start > 0 && end > start, 'Expected handleLogout inside src/App.jsx');
   const snippet = `${appSrc.slice(start, end)}handleLogout`;
   const noop = () => {};
+  const resolvedSessionRef =
+    options.sessionRef === undefined ? 'session-ref-default' : options.sessionRef;
+  let pendingMark = false;
 
   const handleLogout = vm.runInNewContext(snippet, {
     useCallback: (fn: unknown) => fn,
@@ -119,9 +137,30 @@ function runAppHandleLogout(options: {
     onboardingAutoPromptedRef: { current: false },
     clearCachedClosetAiHistory: noop,
     clearOnboardingDraft: noop,
-    getCurrentSessionRef: () => null,
-    setPendingLogoutMark: () => 1,
-    clearPendingLogoutMark: noop,
+    getCurrentSessionRef: () => resolvedSessionRef,
+    setPendingLogoutMark: () => {
+      pendingMark = true;
+      return 1;
+    },
+    clearPendingLogoutMark: () => {
+      pendingMark = false;
+    },
+    getPendingLogoutMark: () =>
+      options.getPendingLogoutMarkImpl
+        ? options.getPendingLogoutMarkImpl()
+        : pendingMark
+          ? { id: 'm1', memberId: String(options.user?.id ?? ''), at: 1 }
+          : null,
+    retryPendingLogout: () => {
+      options.events.push('logout:retry');
+      return options.retryPendingLogoutImpl
+        ? options.retryPendingLogoutImpl()
+        : Promise.resolve(false);
+    },
+    waitWithTimeout: (promise: Promise<unknown>, ms: number) =>
+      options.waitWithTimeoutImpl
+        ? options.waitWithTimeoutImpl(promise, ms)
+        : waitWithTimeout(promise, ms),
     user: options.user,
     isSiteDemoUser: (u: { role?: string; username?: string; isSiteDemo?: boolean } | null) =>
       Boolean(u && (u.isSiteDemo || u.role === 'site_demo' || u.username === 'site_demo')),
@@ -1438,5 +1477,308 @@ describe('Sleeper push candidates across member closets and notification prefs g
       /const patchBody =\s*field === 'daily_weather'\s*\?\s*\{ dailyWeatherEnabled: nextDaily \}\s*:\s*\{ sleeperWeeklyEnabled: nextSleeper \};/
     );
     assert.match(src, /body:\s*JSON\.stringify\(patchBody\)/);
+  });
+});
+
+function withLogoutTestEnv(run: (ctx: {
+  store: Map<string, string>;
+  setOnline: (onLine: boolean) => void;
+  setFetch: (impl: (input: string | URL | Request, init?: RequestInit) => Promise<Response>) => void;
+}) => Promise<void>): Promise<void> {
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const prevFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+  const store = new Map<string, string>();
+  const memoryStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, String(v));
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+    clear: () => {
+      store.clear();
+    },
+    key: (i: number) => Array.from(store.keys())[i] ?? null,
+    get length() {
+      return store.size;
+    },
+  };
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: memoryStorage,
+    configurable: true,
+    writable: true,
+  });
+  const setOnline = (onLine: boolean) => {
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { onLine },
+      configurable: true,
+      writable: true,
+    });
+  };
+  const setFetch = (
+    impl: (input: string | URL | Request, init?: RequestInit) => Promise<Response>
+  ) => {
+    Object.defineProperty(globalThis, 'fetch', {
+      value: impl,
+      configurable: true,
+      writable: true,
+    });
+  };
+  setOnline(true);
+  return run({ store, setOnline, setFetch }).finally(() => {
+    setCurrentSessionRef(null);
+    clearPendingLogoutMark();
+    setStoredToken(null);
+    if (prevStorage) {
+      Object.defineProperty(globalThis, 'localStorage', prevStorage);
+    } else {
+      Reflect.deleteProperty(globalThis, 'localStorage');
+    }
+    if (prevNavigator) {
+      Object.defineProperty(globalThis, 'navigator', prevNavigator);
+    } else {
+      Reflect.deleteProperty(globalThis, 'navigator');
+    }
+    if (prevFetch) {
+      Object.defineProperty(globalThis, 'fetch', prevFetch);
+    } else {
+      Reflect.deleteProperty(globalThis, 'fetch');
+    }
+  });
+}
+
+describe('AU5 sign-out without session ref and cross-tab pending logout marks', () => {
+  it('ends nothing and removes the mark when /auth/me shows another member', async () => {
+    await withLogoutTestEnv(async ({ setFetch }) => {
+      const calls: Array<{ url: string; method: string; body: string }> = [];
+      setStoredToken('tok-member-2');
+      setCurrentSessionRef(null);
+      setPendingLogoutMark(1);
+      setFetch(async (input, init) => {
+        const url = String(input);
+        calls.push({ url, method: init?.method || 'GET', body: String(init?.body || '') });
+        if (url.endsWith('/auth/me')) {
+          return new Response(JSON.stringify({ user: { id: 2 }, sessionRef: 'ref-member-2' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      });
+
+      const ok = await retryPendingLogout();
+      assert.equal(ok, true);
+      assert.equal(getPendingLogoutMark(), null);
+      assert.equal(calls.length, 1);
+      assert.ok(calls[0].url.endsWith('/auth/me'));
+      assert.equal(calls.some((c) => c.url.endsWith('/auth/logout')), false);
+    });
+  });
+
+  it('ends the same member session by ref when /auth/me returns a sessionRef', async () => {
+    await withLogoutTestEnv(async ({ setFetch }) => {
+      const calls: Array<{ url: string; method: string; body: string }> = [];
+      setStoredToken(null);
+      setCurrentSessionRef(null);
+      setPendingLogoutMark(42);
+      setFetch(async (input, init) => {
+        const url = String(input);
+        calls.push({ url, method: init?.method || 'GET', body: String(init?.body || '') });
+        if (url.endsWith('/auth/me')) {
+          return new Response(JSON.stringify({ user: { id: 42 }, sessionRef: 'ref-from-me' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      });
+
+      const ok = await retryPendingLogout();
+      assert.equal(ok, true);
+      assert.equal(getPendingLogoutMark(), null);
+      assert.equal(calls.length, 2);
+      assert.ok(calls[0].url.endsWith('/auth/me'));
+      assert.ok(calls[1].url.endsWith('/auth/logout'));
+      assert.equal(calls[1].method, 'POST');
+      assert.deepEqual(JSON.parse(calls[1].body), { sessionRef: 'ref-from-me' });
+    });
+  });
+
+  it('sends a bare POST without sessionRef only when this tab sends a Bearer token', async () => {
+    await withLogoutTestEnv(async ({ setFetch }) => {
+      const calls: Array<{ url: string; auth: string; body: string }> = [];
+      setFetch(async (input, init) => {
+        const url = String(input);
+        const headers = new Headers(init?.headers);
+        calls.push({
+          url,
+          auth: headers.get('Authorization') || '',
+          body: String(init?.body || ''),
+        });
+        if (url.endsWith('/auth/me')) {
+          return new Response(JSON.stringify({ user: { id: 42 } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      });
+
+      // Cookie-only session (no Bearer token): do not send bare POST, keep mark.
+      setStoredToken(null);
+      setCurrentSessionRef(null);
+      setPendingLogoutMark(42);
+      const cookieOk = await retryPendingLogout();
+      assert.equal(cookieOk, false);
+      assert.ok(getPendingLogoutMark());
+      assert.equal(calls.length, 1);
+      assert.equal(calls.some((c) => c.url.endsWith('/auth/logout')), false);
+
+      // Bearer token in this tab: send plain POST once with Authorization header.
+      calls.length = 0;
+      setStoredToken('tab-bearer-42');
+      setCurrentSessionRef(null);
+      setPendingLogoutMark(42);
+      const bearerOk = await retryPendingLogout();
+      assert.equal(bearerOk, true);
+      assert.equal(getPendingLogoutMark(), null);
+      assert.equal(calls.length, 2);
+      assert.ok(calls[1].url.endsWith('/auth/logout'));
+      assert.equal(calls[1].auth, 'Bearer tab-bearer-42');
+      assert.equal(calls[1].body, '');
+    });
+  });
+
+  it('keeps the mark and shows one KO/EN toast without clearing token before retryPendingLogout when offline without a ref', async () => {
+    await withLogoutTestEnv(async ({ setOnline, setFetch }) => {
+      let fetchCalls = 0;
+      setOnline(false);
+      setStoredToken('tok-offline-42');
+      setCurrentSessionRef(null);
+      setPendingLogoutMark(42);
+      setFetch(async () => {
+        fetchCalls += 1;
+        throw new TypeError('offline');
+      });
+
+      const retryOk = await retryPendingLogout();
+      assert.equal(retryOk, false);
+      assert.equal(fetchCalls, 0);
+      assert.ok(getPendingLogoutMark());
+    });
+
+    const koEvents: string[] = [];
+    const koToasts: string[] = [];
+    await runAppHandleLogout({
+      user: { id: 42, isSampleDemo: false },
+      sessionRef: null,
+      lang: 'ko',
+      events: koEvents,
+      toasts: koToasts,
+      unregisterImpl: async () => ({ attempted: false, serverDeleted: false, browserUnsubscribed: false, timedOut: false }),
+      retryPendingLogoutImpl: async () => false,
+    });
+    assert.ok(koEvents.indexOf('logout:retry') >= 0);
+    assert.ok(koEvents.indexOf('logout:retry') < koEvents.indexOf('setStoredToken:null'));
+    assert.equal(koEvents.includes('api:/auth/logout'), false);
+    assert.deepEqual(koToasts, [
+      '서버에 로그아웃을 알리지 못했어요. 인터넷에 연결되면 다시 알릴게요.',
+    ]);
+
+    const enToasts: string[] = [];
+    await runAppHandleLogout({
+      user: { id: 42, isSampleDemo: false },
+      sessionRef: null,
+      lang: 'en',
+      events: [],
+      toasts: enToasts,
+      unregisterImpl: async () => ({ attempted: false, serverDeleted: false, browserUnsubscribed: false, timedOut: false }),
+      retryPendingLogoutImpl: async () => false,
+    });
+    assert.deepEqual(enToasts, [
+      'Could not tell the server about the sign-out. It will be sent again when you are online.',
+    ]);
+  });
+
+  it('bounds waiting with waitWithTimeout when a retry hangs', async () => {
+    const startedAt = Date.now();
+    await waitWithTimeout(new Promise(() => {}), 30);
+    assert.ok(Date.now() - startedAt < 1000);
+  });
+
+  it('does not remove another tab mark, handles legacy marks without id, and clears unconditionally on real sign-in', async () => {
+    await withLogoutTestEnv(async ({ store, setFetch }) => {
+      // 1) Mark written with id is not cleared when another tab writes a newer mark.
+      setCurrentSessionRef('ref-a');
+      const entryA = setPendingLogoutMarkWithId(42);
+      assert.equal(typeof entryA.id, 'string');
+      assert.ok(entryA.id.length > 0);
+      assert.equal(getPendingLogoutMark()?.id, entryA.id);
+
+      const otherTabMark = { id: 'other-tab-id-99', memberId: '42', at: Date.now() + 10, ref: 'ref-b' };
+      store.set(PENDING_LOGOUT_KEY, JSON.stringify(otherTabMark));
+      clearPendingLogoutMark(entryA.revision);
+      assert.equal(getPendingLogoutMark()?.id, 'other-tab-id-99');
+      clearPendingLogoutMark(entryA.mark);
+      assert.equal(getPendingLogoutMark()?.id, 'other-tab-id-99');
+
+      // 2) Legacy mark without id compares memberId, at, and ref.
+      const legacyMark = { memberId: '42', at: 1700000000000, ref: 'legacy-ref' };
+      store.set(PENDING_LOGOUT_KEY, JSON.stringify(legacyMark));
+      clearPendingLogoutMark({ memberId: '42', at: 1700000000001, ref: 'legacy-ref' });
+      assert.equal(getPendingLogoutMark()?.ref, 'legacy-ref');
+      clearPendingLogoutMark({ memberId: '42', at: 1700000000000, ref: 'other-ref' });
+      assert.equal(getPendingLogoutMark()?.ref, 'legacy-ref');
+      clearPendingLogoutMark({ memberId: '42', at: 1700000000000, ref: 'legacy-ref' });
+      assert.equal(getPendingLogoutMark(), null);
+
+      // 3) In-flight retry for mark A does not remove mark B written by another tab.
+      setCurrentSessionRef('ref-a');
+      setPendingLogoutMark(42);
+      let logoutFetchCalled = false;
+      let resolveLogout = (_res: Response) => {};
+      const logoutStarted = new Promise<void>((resolve) => {
+        setFetch(async (input) => {
+          if (String(input).endsWith('/auth/logout')) {
+            logoutFetchCalled = true;
+            store.set(PENDING_LOGOUT_KEY, JSON.stringify(otherTabMark));
+            resolve();
+            return await new Promise<Response>((resolveResponse) => {
+              resolveLogout = resolveResponse;
+            });
+          }
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        });
+      });
+      const retryPromise = retryPendingLogout();
+      await logoutStarted;
+      assert.equal(logoutFetchCalled, true);
+      resolveLogout(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      );
+      await retryPromise;
+      assert.equal(getPendingLogoutMark()?.id, 'other-tab-id-99');
+
+      // 4) Unconditional clear (real sign-in) removes any stored mark.
+      clearPendingLogoutMark();
+      assert.equal(getPendingLogoutMark(), null);
+    });
   });
 });

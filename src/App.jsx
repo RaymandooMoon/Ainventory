@@ -87,6 +87,7 @@ import {
   setSampleDemoMode,
   setStoredToken,
   shouldReloadForOtherTabAccountChange,
+  waitWithTimeout,
 } from './utils/api.ts';
 import {
   clearPushSignedOutIfNewSubscription,
@@ -2428,13 +2429,14 @@ export default function App() {
             ? tx(lang, '피부톤 미리보기 적용됨 (데모 전용)', 'Skin tone preview applied (Demo)')
             : tx(lang, '피부톤 적용됨', 'Skin tone applied')
         );
+        return serverUser;
       };
 
       if (options?.skipQueue) {
-        await runSave();
-        return;
+        return await runSave();
       }
-      await enqueueMemberProfileSave(expectedOwnerId, runSave);
+      const queued = await enqueueMemberProfileSave(expectedOwnerId, runSave);
+      return queued?.status === 'completed' ? queued.value : undefined;
     },
     [user, bodySpec, skinProfile, lang, showToast]
   );
@@ -2628,13 +2630,14 @@ export default function App() {
             ? tx(lang, '체형 미리보기 적용됨 (데모 전용)', 'Body profile preview applied (Demo)')
             : tx(lang, '체형 적용됨', 'Body profile applied')
         );
+        return serverUser;
       };
 
       if (options?.skipQueue) {
-        await runSave();
-        return;
+        return await runSave();
       }
-      await enqueueMemberProfileSave(expectedOwnerId, runSave);
+      const queued = await enqueueMemberProfileSave(expectedOwnerId, runSave);
+      return queued?.status === 'completed' ? queued.value : undefined;
     },
     [user, bodySpec, skinProfile, lang, showToast]
   );
@@ -3712,19 +3715,32 @@ export default function App() {
       // ignore push cleanup error
     }
     try {
-      if (!user?.isSampleDemo) {
-        const logoutInit = logoutSessionRef
-          ? { method: 'POST', body: JSON.stringify({ sessionRef: logoutSessionRef }) }
-          : { method: 'POST' };
-        await apiFetch('/auth/logout', logoutInit);
-        if (logoutMarkRev !== null) {
-          clearPendingLogoutMark(logoutMarkRev);
+      if (!user?.isSampleDemo && !isStaticStandaloneWithoutApi()) {
+        if (logoutSessionRef) {
+          await apiFetch('/auth/logout', {
+            method: 'POST',
+            body: JSON.stringify({ sessionRef: logoutSessionRef }),
+          });
+          if (logoutMarkRev !== null) {
+            clearPendingLogoutMark(logoutMarkRev);
+          }
+        } else if (logoutMarkRev !== null) {
+          await waitWithTimeout(retryPendingLogout(), 5000);
         }
       }
     } catch (err) {
       if (logoutMarkRev !== null && err?.status === 401) {
         clearPendingLogoutMark(logoutMarkRev);
       }
+    }
+    if (logoutMarkRev !== null && getPendingLogoutMark()) {
+      showToast(
+        tx(
+          langRef.current,
+          '서버에 로그아웃을 알리지 못했어요. 인터넷에 연결되면 다시 알릴게요.',
+          'Could not tell the server about the sign-out. It will be sent again when you are online.'
+        )
+      );
     }
     clearDisplayedMemberState({
       clearSessionStorage: true,
