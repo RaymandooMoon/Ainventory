@@ -23,6 +23,7 @@ import {
   installDiagnosticsCollector,
   isDragExceeded,
   isTouchHoldReady,
+  isTouchTapRelease,
   migrateLegacyCloudPositionStorage,
   resolveCloudPositionFromRatio,
   snapCloudPositionToNearestEdge,
@@ -1352,6 +1353,14 @@ export default function CbtFloatingCloudWidget({
       // Ignore pointer capture release errors
     }
 
+    const isTapRelease =
+      event.type === 'pointerup' &&
+      session.pointerType === 'touch' &&
+      isTouchTapRelease(
+        { atMs: session.downAtMs, x: session.startClientX, y: session.startClientY },
+        { atMs: event.timeStamp, x: event.clientX, y: event.clientY }
+      );
+
     // On a slow phone the hold timer can run before a release that came earlier. That was a tap.
     if (
       session.pointerType === 'touch' &&
@@ -1362,9 +1371,7 @@ export default function CbtFloatingCloudWidget({
       posRef.current = back;
       setPosition(back);
       setIsDragging(false);
-      if (event.type === 'pointerup') {
-        scheduleTapFallback();
-      }
+      if (isTapRelease) scheduleTapFallback();
       return;
     }
 
@@ -1387,7 +1394,7 @@ export default function CbtFloatingCloudWidget({
           setIsSettling(false);
         }
       }, 440);
-    } else if (event.type === 'pointerup' && session.pointerType === 'touch') {
+    } else if (isTapRelease) {
       scheduleTapFallback();
     }
   };

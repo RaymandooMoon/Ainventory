@@ -217,6 +217,18 @@ export function isTouchHoldReady(
   return nowMs - downAtMs >= safeHold;
 }
 
+/** A touch that ended near where it began, before the hold time. Moves can go missing on a slow phone, so the release itself is measured. */
+export function isTouchTapRelease(
+  down: { atMs: number; x: number; y: number },
+  up: { atMs: number; x: number; y: number }
+): boolean {
+  return (
+    Number.isFinite(up.atMs - down.atMs) &&
+    !isTouchHoldReady(down.atMs, up.atMs) &&
+    !isDragExceeded(down.x, down.y, up.x, up.y)
+  );
+}
+
 /** Removes the legacy v1 cloud position key so existing devices reset to default bottom-left. */
 export function migrateLegacyCloudPositionStorage(
   storage?: Pick<Storage, 'removeItem'> | null

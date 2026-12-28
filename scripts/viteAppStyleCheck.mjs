@@ -299,7 +299,10 @@ export async function expectedAppClassNames(repoRoot) {
   const candidates = new Scanner({
     sources: [{ base: srcDir, pattern: '**/*', negated: false }],
   }).scan();
-  return classNamesInCss(compiler.build(candidates));
+  const names = classNamesInCss(compiler.build(candidates));
+  // Without the utilities import this set would shrink together with the build and hide the loss.
+  if (!names.has('min-h-[44px]')) throw new Error('src/index.css no longer brings in the utility classes.');
+  return names;
 }
 
 /**

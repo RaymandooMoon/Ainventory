@@ -23,6 +23,7 @@ import {
   installDiagnosticsCollector,
   isDragExceeded,
   isTouchHoldReady,
+  isTouchTapRelease,
   migrateLegacyCloudPositionStorage,
   recordDiagnosticEntry,
   resolveCloudPositionFromRatio,
@@ -503,6 +504,12 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       assert.equal(isTouchHoldReady(1000, 1350), true);
       assert.equal(isTouchHoldReady(1000, 1500), true);
       assert.equal(isTouchHoldReady(Number.NaN, 1500), false);
+      const down = { atMs: 1000, x: 100, y: 100 };
+      assert.equal(isTouchTapRelease(down, { atMs: 1080, x: 102, y: 101 }), true);
+      // A swipe whose moves never arrived, and a hold whose timer ran late.
+      assert.equal(isTouchTapRelease(down, { atMs: 1080, x: 190, y: 40 }), false);
+      assert.equal(isTouchTapRelease(down, { atMs: 1400, x: 100, y: 100 }), false);
+      assert.equal(isTouchTapRelease(down, { atMs: Number.NaN, x: 100, y: 100 }), false);
 
       const removed: string[] = [];
       migrateLegacyCloudPositionStorage({
