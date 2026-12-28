@@ -12,6 +12,7 @@ import { createHqRouter } from '../../server/hq/hqRouter.js';
 import { deleteHqAccount } from '../../server/hq/hqAccountService.js';
 import { issueHqAgentToken } from '../../server/hq/hqAgentTokens.js';
 import { createHqApproval, decideHqApproval } from '../../server/hq/hqApprovals.js';
+import { deleteHqConnector } from '../../server/hq/hqConnectors.js';
 import { setHqAgentCharacter } from '../../server/hq/hqAgentCharacter.js';
 import { setHqAgentStatus } from '../../server/hq/hqAgentStatus.js';
 import { createHqSession, upsertHqUser } from '../../server/hq/hqUserStore.js';
@@ -992,6 +993,9 @@ test('[UPM-HQ-01] a request that passed the role check cannot write in another o
     await hq.db.prepare('INSERT INTO hq_members (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)').run(wsId, adminId, 'admin', new Date().toISOString());
     const agent = await createAgent(hq.db, wsId, { displayName: 'Scout' }, undefined, { auditActor: adminId });
     const approval = await createHqApproval(hq.db, { workspaceId: wsId, agentId: agent.id, title: 'Delete the old branch' });
+    await hq.db
+      .prepare("INSERT INTO hq_connector_credentials (id, workspace_id, provider, ciphertext, masked_prefix, created_at) VALUES ('con_old', ?, 'openai', 'x', 'sk-…', ?)")
+      .run(wsId, new Date().toISOString());
     // What each route calls after its own check; the check itself has already passed.
     const writes = () => [
       createAgent(hq.db, wsId, { displayName: 'Late' }, undefined, { auditActor: adminId }),
@@ -999,6 +1003,7 @@ test('[UPM-HQ-01] a request that passed the role check cannot write in another o
       setHqAgentCharacter(hq.db, wsId, agent.id, 'pulse', undefined, { auditActor: adminId }),
       setAgentAppearance(hq.db, wsId, agent.id, undefined, { auditActor: adminId }),
       decideHqApproval(hq.db, wsId, approval.id, { decision: 'approved', actor: adminId, auditActor: adminId }),
+      deleteHqConnector(hq.db, wsId, 'con_old', { auditActor: adminId }),
     ];
     const refusedWith = async (code: string) => {
       for (const result of await Promise.allSettled(writes())) {
@@ -1012,8 +1017,31 @@ test('[UPM-HQ-01] a request that passed the role check cannot write in another o
     await deleteHqAccount(hq.db, adminId, BASE_ENV);
     await refusedWith('HQ_AUTH_REQUIRED');
     assert.deepEqual(await trail(), before);
+    assert.equal((await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_connector_credentials').get()).n, 1);
     assert.equal((await hq.db.prepare('SELECT status FROM hq_approvals WHERE id = ?').get(approval.id)).status, 'pending');
     assert.equal((await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_agents WHERE workspace_id = ?').get(wsId)).n, 1);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] a page that shows one account cannot act for another one that signed in meanwhile', async () => {
+  const hq = await startHq(BASE_ENV);
+  try {
+    const c = client(hq.base);
+    const first = (await c.call('POST', '/auth/mock', { subject: 'first' })).json;
+    const second = (await c.call('POST', '/auth/mock', { subject: 'second' })).json;
+    const wsId = String(second.workspace.id);
+    await hq.db
+      .prepare("INSERT INTO hq_connector_credentials (id, workspace_id, provider, ciphertext, masked_prefix, created_at) VALUES ('con_1', ?, 'openai', 'x', 'sk-…', ?)")
+      .run(wsId, new Date().toISOString());
+    const remove = (account: string) => c.call('DELETE', `/workspaces/${wsId}/connectors/con_1`, undefined, { 'x-hq-account': account });
+    // Another account's name and no name at all are refused alike.
+    for (const refused of [await remove(first.user.id), await c.call('DELETE', `/workspaces/${wsId}/connectors/con_1`)]) {
+      assert.deepEqual([refused.status, refused.json.error], [409, 'HQ_ACCOUNT_CHANGED']);
+    }
+    assert.equal((await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_connector_credentials').get()).n, 1);
+    assert.equal((await remove(second.user.id)).status, 200);
   } finally {
     await hq.close();
   }
