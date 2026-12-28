@@ -189,6 +189,9 @@ export async function synthesizeGeminiMultiAngleVton(
           angleSlices,
           equippedCount: equippedGarments.length,
           equippedSlotKeys,
+          ...(typeof cachedHit.slice.bodyEstimated === 'boolean'
+            ? { bodyEstimated: cachedHit.slice.bodyEstimated }
+            : {}),
           profile,
           handedness: profile.dominantHand,
           bagAssetMirrored,

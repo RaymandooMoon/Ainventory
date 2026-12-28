@@ -24,6 +24,7 @@ import {
   patchAvatarSpec,
   resetAvatarSpec,
   resetAvatarSpecMemorySnapshot,
+  resolveProfileBodySavePatch,
 } from './services/avatarSpecStore.ts';
 import {
   deriveBodySpecFromUser,
@@ -126,9 +127,11 @@ import {
   triggerHaptic,
 } from './utils/nativeBridge.ts';
 import {
+  SHARED_CLOSET_OFFLINE_EXPIRED_CODE,
   closetAccessGeneration,
   confirmClosetMembershipFromServer,
   filterDeniedClosets,
+  getSharedClosetExpiryState,
   purgeDeniedClosetOfflineCache,
   purgeLostClosetsOfflineCache,
   resolveLostClosetBucketKey,
@@ -291,6 +294,20 @@ function parseAppLocation() {
   const params = new URLSearchParams(search);
   const { authResult, authError } = parseOAuthCallbackParams(search);
 
+  if (isAccountDeletionPath(subPath)) {
+    markPendingAccountDeletion();
+    return {
+      browserDeletion: isAccountDeletionPath(pathname),
+      basePath,
+      tab: 'stats',
+      itemId: null,
+      inviteToken: null,
+      showAuth: Boolean(authError),
+      authResult,
+      authError,
+    };
+  }
+
   const inviteToken = parseInviteTokenFromPath(subPath);
   if (inviteToken) {
     return {
@@ -328,19 +345,6 @@ function parseAppLocation() {
       basePath,
       tab: sampleLink.tab,
       sampleLink,
-      itemId: null,
-      inviteToken: null,
-      showAuth: false,
-      authResult,
-      authError,
-    };
-  }
-
-  if (isAccountDeletionPath(subPath)) {
-    markPendingAccountDeletion();
-    return {
-      basePath,
-      tab: 'stats',
       itemId: null,
       inviteToken: null,
       showAuth: false,
@@ -409,7 +413,8 @@ export default function App() {
   const isEmbedMode = isLiveAppEmbedSession();
   const [initialLoc] = useState(() => parseAppLocation());
   const appBasePath = initialLoc.basePath;
-  const isAppRouteMount = !isEmbedMode && isMountedUnderAppRoute(appBasePath || undefined);
+  const browserDeletion = Boolean(initialLoc.browserDeletion);
+  const isAppRouteMount = !isEmbedMode && (browserDeletion || isMountedUnderAppRoute(appBasePath || undefined));
   const [oauthErrorCode, setOauthErrorCode] = useState(() => initialLoc.authError || '');
   const onboardingAutoPromptedRef = useRef(false);
 
@@ -485,6 +490,9 @@ export default function App() {
   const [wishlistGarments, setWishlistGarments] = useState([]);
   const [garmentsLoading, setGarmentsLoading] = useState(
     () => !(getPrefetchedSampleGarments()?.length > 0)
+  );
+  const [expiredSharedCloset, setExpiredSharedCloset] = useState(
+    /** @type {{ closetKey: string, message: string } | null} */ (null)
   );
   const [refreshKey, setRefreshKey] = useState(0);
   const garmentsMutationSeqRef = useRef(0);
@@ -607,19 +615,19 @@ export default function App() {
     setAccountSheetOpen(true);
   }, []);
 
-  // Web deletion entry: ainvtry.com/app/account/delete opens the deletion card after sign-in
+  // The browser link stays reloadable while the deletion card is open.
   useEffect(() => {
     if (typeof window === 'undefined' || !authReady || !canOpenAccountDeletion(user)) return undefined;
     const timer = window.setTimeout(() => {
       if (!consumePendingAccountDeletion()) return;
       setAccountSheetFocus('delete');
       setAccountSheetOpen(true);
-      if (isAccountDeletionPath(stripAppBasePath(window.location.pathname, appBasePath))) {
+      if (!browserDeletion && isAccountDeletionPath(stripAppBasePath(window.location.pathname, appBasePath))) {
         window.history.replaceState(window.history.state, '', `${appBasePath}/stats${window.location.search}`);
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [authReady, user, appBasePath]);
+  }, [authReady, user, appBasePath, browserDeletion]);
 
   const [closetAiSheetOpen, setClosetAiSheetOpen] = useState(false);
   const [closetAiDockMode, setClosetAiDockMode] = useState('compact');
@@ -754,6 +762,18 @@ export default function App() {
     setBodySpec(syncedBody);
 
     // 프로필·설정·스타일 노트가 같은 사람을 가리키도록 아바타 스펙을 함께 맞춥니다.
+    const hasAccountHeight =
+      isSampleAccount ||
+      (accountUser.heightCm !== null &&
+        accountUser.heightCm !== undefined &&
+        Number.isFinite(Number(accountUser.heightCm)) &&
+        Number(accountUser.heightCm) > 0);
+    const hasAccountWeight =
+      isSampleAccount ||
+      (accountUser.weightKg !== null &&
+        accountUser.weightKg !== undefined &&
+        Number.isFinite(Number(accountUser.weightKg)) &&
+        Number(accountUser.weightKg) > 0);
     const avatarPatch = {
       framePreset: accountFramePreset,
       ...(accountUser.bodyShape
@@ -767,6 +787,8 @@ export default function App() {
       anthropometrics: {
         heightCm: syncedBody.heightCm,
         weightKg: syncedBody.weightKg,
+        heightEstimated: !hasAccountHeight,
+        weightEstimated: !hasAccountWeight,
       },
       appearance: {
         skinToneHex: syncedSkin.skinToneHex,
@@ -1003,7 +1025,7 @@ export default function App() {
             initialLoc.authResult
           );
           const shouldAutoOnboard =
-            !hasPendingInvite && !onboardingAutoPromptedRef.current && presentation === 'wizard';
+            !browserDeletion && !hasPendingInvite && !onboardingAutoPromptedRef.current && presentation === 'wizard';
           if (shouldAutoOnboard) {
             onboardingAutoPromptedRef.current = true;
             setOnboardingStep(resolveInitialOnboardingStep(data.user, data.user.garmentCount));
@@ -1089,6 +1111,7 @@ export default function App() {
     };
   }, [
     appBasePath,
+    browserDeletion,
     initialLoc.authError,
     initialLoc.authResult,
     initialLoc.inviteToken,
@@ -1480,6 +1503,7 @@ export default function App() {
 
       garmentsMutationSeqRef.current += 1;
       setGarments([]);
+      setExpiredSharedCloset(null);
       setGarmentsLoading(true);
       setPreEquippedGarment((prev) =>
         prev && String(prev.closet_owner || '') === lostClosetKey ? null : prev
@@ -1520,6 +1544,25 @@ export default function App() {
     [appBasePath, isAuthenticatedMember, isEmbedMode, showToast]
   );
 
+  const applySharedClosetOfflineExpired = useCallback((closetKey) => {
+    const cleanKey = String(closetKey || '').trim();
+    if (!cleanKey || cleanKey === 'sample') return;
+    garmentsMutationSeqRef.current += 1;
+    setGarments([]);
+    setGarmentsLoading(false);
+    setPreEquippedGarment((prev) =>
+      prev && String(prev.closet_owner || '') === cleanKey ? null : prev
+    );
+    setExpiredSharedCloset({
+      closetKey: cleanKey,
+      message: tx(
+        langRef.current,
+        '공유 옷장은 7일 넘게 연결되지 않으면 오프라인에서 볼 수 없어요. 인터넷에 연결하면 바로 다시 보여요.',
+        "Shared closets can't be viewed offline after more than 7 days without connecting. Connect to the internet to see it again right away."
+      ),
+    });
+  }, []);
+
   // 앱이 다시 전면으로 올라올 때, 그리고 공유 옷장이 열려 있는 동안 1분마다 권한 해제를 확인합니다.
   useEffect(() => {
     if (!authReady || !isAuthenticatedMember || typeof document === 'undefined') {
@@ -1531,13 +1574,14 @@ export default function App() {
       const activeKey = activeRealClosetKeyRef.current;
       const defaultKey = String(activeUserRef.current?.defaultCloset || '').trim();
       const meta = closetsOverviewRef.current.realClosets.find((c) => c.closetKey === activeKey);
-      return Boolean(
-        activeKey &&
-          activeKey !== 'sample' &&
-          activeKey !== defaultKey &&
-          !meta?.isDefaultPersonal &&
-          (!meta || meta.closetType === 'shared')
-      );
+      if (!activeKey || activeKey === 'sample') return false;
+      if (!meta) return activeKey !== defaultKey;
+      const hasMultipleMembers =
+        (typeof meta.memberCount === 'number' && meta.memberCount > 1) ||
+        (Array.isArray(meta.members) && meta.members.length > 1);
+      if (hasMultipleMembers) return true;
+      if (typeof meta.memberCount === 'number' && meta.memberCount <= 1) return false;
+      return meta.closetType === 'shared';
     };
     /** @param {{ onlyIfLost?: boolean }} [options] */
     const checkClosetAccess = ({ onlyIfLost = false } = {}) => {
@@ -1586,16 +1630,54 @@ export default function App() {
     const timer = window.setInterval(() => {
       if (isSharedClosetOnScreen()) checkClosetAccess({ onlyIfLost: true });
     }, 60_000);
+    const MAX_EXPIRY_TIMER_MS = 24 * 60 * 60 * 1000;
+    /** @type {number | null} */
+    let expiryTimerId = null;
+    const clearExpiryTimer = () => {
+      if (expiryTimerId !== null) {
+        window.clearTimeout(expiryTimerId);
+        expiryTimerId = null;
+      }
+    };
+    const checkSharedClosetExpiry = () => {
+      clearExpiryTimer();
+      if (cancelled || !isSharedClosetOnScreen()) return;
+      const targetKey = activeRealClosetKeyRef.current;
+      void getSharedClosetExpiryState(targetKey).then((state) => {
+        if (cancelled || activeRealClosetKeyRef.current !== targetKey) return;
+        if (state.expired) {
+          applySharedClosetOfflineExpired(targetKey);
+          return;
+        }
+        if (typeof state.expiresAt === 'number') {
+          const remaining = Math.max(0, state.expiresAt - Date.now());
+          const delay = Math.min(remaining + 1, MAX_EXPIRY_TIMER_MS);
+          expiryTimerId = window.setTimeout(checkSharedClosetExpiry, delay);
+        }
+      });
+    };
+    checkSharedClosetExpiry();
+    document.addEventListener('visibilitychange', checkSharedClosetExpiry);
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', checkSharedClosetExpiry);
+    window.addEventListener('pageshow', checkSharedClosetExpiry);
     return () => {
       cancelled = true;
+      clearExpiryTimer();
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', checkSharedClosetExpiry);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', checkSharedClosetExpiry);
+      window.removeEventListener('pageshow', checkSharedClosetExpiry);
     };
   }, [
     authReady,
     isAuthenticatedMember,
     user?.id,
+    activeRealClosetKey,
+    closetsOverview,
+    refreshKey,
+    applySharedClosetOfflineExpired,
     handleSharedClosetAccessLost,
     purgeLostClosetsFromOverview,
   ]);
@@ -1702,10 +1784,15 @@ export default function App() {
         if (Array.isArray(res?.wishlistGarments)) {
           setWishlistGarments(res.wishlistGarments);
         }
+        setExpiredSharedCloset(null);
       })
       .catch((err) => {
         if (!cancelled && garmentsMutationSeqRef.current === seqAtStart) {
           settled = true;
+          if (err?.data?.code === SHARED_CLOSET_OFFLINE_EXPIRED_CODE) {
+            applySharedClosetOfflineExpired(activeCloset);
+            return;
+          }
           if (!isEffectivelyOffline() && isClosetAccessLost(err)) {
             if (handleSharedClosetAccessLost(activeCloset)) {
               return;
@@ -1736,6 +1823,7 @@ export default function App() {
     };
   }, [
     activeCloset,
+    applySharedClosetOfflineExpired,
     authReady,
     handleSharedClosetAccessLost,
     isAuthenticatedMember,
@@ -2095,6 +2183,7 @@ export default function App() {
             const profileRes = await apiFetch('/auth/profile', {
               method: 'POST',
               body: JSON.stringify({
+                expectedMemberId: Number(user.id),
                 personal_color: candidateSkin.personalColor,
                 skin_tone_hex: candidateSkin.skinToneHex,
                 ...(resolvedGender ? { gender: resolvedGender } : {}),
@@ -2230,6 +2319,10 @@ export default function App() {
       const {
         gender: _ignoredSpecGender,
         genderConfirmed: _ignoredSpecConfirmed,
+        heightEstimated: rawHeightEstimated,
+        weightEstimated: rawWeightEstimated,
+        heightEdited: rawHeightEdited,
+        weightEdited: rawWeightEdited,
         ...specRest
       } = nextSpec || {};
 
@@ -2252,27 +2345,38 @@ export default function App() {
         return;
       }
 
-      const candidateBody = sanitizeBodySpec({
-        ...specRest,
-        ...(resolvedGender ? { gender: resolvedGender } : {}),
+      const currentHandedness = getAvatarSpecSnapshot().spec.dominantHand;
+      const requestedHandedness =
+        options?.handedness !== undefined
+          ? options.handedness
+          : currentHandedness !== user?.handedness
+            ? currentHandedness
+            : undefined;
+      const profilePatch = resolveProfileBodySavePatch({
+        nextSpec: {
+          ...specRest,
+          ...(rawHeightEstimated !== undefined ? { heightEstimated: rawHeightEstimated } : {}),
+          ...(rawWeightEstimated !== undefined ? { weightEstimated: rawWeightEstimated } : {}),
+          ...(rawHeightEdited !== undefined ? { heightEdited: rawHeightEdited } : {}),
+          ...(rawWeightEdited !== undefined ? { weightEdited: rawWeightEdited } : {}),
+        },
+        user,
+        bodySpec,
+        resolvedGender,
+        shouldMarkConfirmed,
+        handedness: requestedHandedness,
       });
 
       const runSave = async () => {
         if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
         let serverUser = null;
-        if (canWriteAccountProfile) {
+        if (canWriteAccountProfile && Object.keys(profilePatch).length > 0) {
           bumpMemberProfileRevision(expectedOwnerId);
           try {
             /** @type {{ user?: typeof user, offlineQueued?: boolean, _fromOfflineCache?: boolean }} */
             const profileRes = await apiFetch('/auth/profile', {
               method: 'POST',
-              body: JSON.stringify({
-                ...(resolvedGender ? { gender: resolvedGender } : {}),
-                height_cm: candidateBody.heightCm,
-                weight_kg: candidateBody.weightKg,
-                body_shape: candidateBody.bodyShape,
-                handedness: options?.handedness ?? getAvatarSpecSnapshot().spec.dominantHand,
-              }),
+              body: JSON.stringify({ ...profilePatch, expectedMemberId: Number(user.id) }),
             });
             if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
             if (
@@ -2342,10 +2446,10 @@ export default function App() {
           if (!prev) return serverUser || prev;
           return {
             ...prev,
-            ...(resolvedGender ? { gender: resolvedGender } : {}),
-            heightCm: savedBody.heightCm,
-            weightKg: savedBody.weightKg,
-            bodyShape: savedBody.bodyShape,
+            ...(profilePatch.gender !== undefined ? { gender: profilePatch.gender } : {}),
+            ...(profilePatch.height_cm !== undefined ? { heightCm: profilePatch.height_cm } : {}),
+            ...(profilePatch.weight_kg !== undefined ? { weightKg: profilePatch.weight_kg } : {}),
+            ...(profilePatch.body_shape !== undefined ? { bodyShape: profilePatch.body_shape } : {}),
             ...(serverUser || {}),
           };
         });
@@ -3106,6 +3210,7 @@ export default function App() {
         null
       );
       const shouldAutoOnboard =
+        !browserDeletion &&
         !activePendingInvite &&
         !demoAccount &&
         presentation === 'wizard' &&
@@ -3151,7 +3256,7 @@ export default function App() {
           setOnboardingOpen(true);
         }
         setRefreshKey((k) => k + 1);
-        if (!isEmbedMode && typeof window !== 'undefined' && !activePendingInvite) {
+        if (!browserDeletion && !isEmbedMode && typeof window !== 'undefined' && !activePendingInvite) {
           window.history.replaceState({}, '', sampleLink?.path ?? toAppPath('/', appBasePath));
         }
       };
@@ -3174,6 +3279,7 @@ export default function App() {
     },
     [
       appBasePath,
+      browserDeletion,
       clearPortalTimers,
       isEmbedMode,
       pendingInviteToken,
@@ -3511,12 +3617,26 @@ export default function App() {
       accessLossHandledClosetRef.current = '';
       lastRecoveryTargetClosetRef.current = '';
       activeRealClosetKeyRef.current = nextKey;
+      setExpiredSharedCloset(null);
       setActiveRealClosetKey(nextKey);
       saveStoredRealClosetKey(user?.id, nextKey);
       setWardrobeMode('real');
     },
     [user?.id]
   );
+
+  const handleViewOwnClosetFromExpired = useCallback(() => {
+    const ownKey =
+      String(user?.defaultCloset || '').trim() ||
+      closetsOverviewRef.current.realClosets.find((c) => c.isDefaultPersonal && c.closetKey)?.closetKey ||
+      '';
+    if (!ownKey) return;
+    setGarmentsLoading(true);
+    handleSelectRealCloset(ownKey);
+    if (activeTab !== 'closet') {
+      navigateTab('closet');
+    }
+  }, [activeTab, handleSelectRealCloset, navigateTab, user?.defaultCloset]);
 
   const handleClosetsOverviewUpdated = useCallback(
     async (nextOverview, switchToClosetKey, expectedGeneration) => {
@@ -4029,7 +4149,97 @@ export default function App() {
             );
           })()}
 
-          {activeTab === 'closet' && (
+          {activeTab === 'closet' && expiredSharedCloset?.closetKey === activeCloset && (
+            <section
+              className="hig-screen-container"
+              role="status"
+              data-shared-closet-expired="true"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '16px',
+                minHeight: '60vh',
+                padding: '24px',
+                textAlign: 'center',
+              }}
+            >
+              <p
+                style={{
+                  maxWidth: '360px',
+                  margin: 0,
+                  fontSize: '0.95rem',
+                  lineHeight: 1.55,
+                  color: 'var(--hig-text-primary, #1d1d1f)',
+                }}
+              >
+                {expiredSharedCloset.message}
+              </p>
+              <button
+                type="button"
+                onClick={handleViewOwnClosetFromExpired}
+                style={{
+                  minHeight: '44px',
+                  padding: '0 20px',
+                  borderRadius: '999px',
+                  border: '1px solid var(--hig-border-strong, rgba(29, 29, 31, 0.2))',
+                  background: 'var(--hig-text-primary, #1d1d1f)',
+                  color: 'var(--hig-bg-elevated, #ffffff)',
+                  fontSize: '0.9rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                {tx(lang, '내 옷장 보기', 'View my closet')}
+              </button>
+            </section>
+          )}
+
+          {activeTab !== 'closet' &&
+            activeTab !== 'calendar' &&
+            activeTab !== 'admin' &&
+            expiredSharedCloset?.closetKey === activeCloset && (
+              <div
+                role="status"
+                data-shared-closet-expired="true"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  margin: '12px 16px 0',
+                  padding: '12px 16px',
+                  borderRadius: '14px',
+                  border: '1px solid var(--hig-border-subtle, rgba(29, 29, 31, 0.12))',
+                  background: 'var(--hig-bg-elevated, #ffffff)',
+                  color: 'var(--hig-text-primary, #1d1d1f)',
+                  fontSize: '0.85rem',
+                }}
+              >
+                <span>{expiredSharedCloset.message}</span>
+                <button
+                  type="button"
+                  onClick={handleViewOwnClosetFromExpired}
+                  style={{
+                    flexShrink: 0,
+                    minHeight: '36px',
+                    padding: '0 14px',
+                    borderRadius: '999px',
+                    border: '1px solid var(--hig-border-strong, rgba(29, 29, 31, 0.2))',
+                    background: 'var(--hig-text-primary, #1d1d1f)',
+                    color: 'var(--hig-bg-elevated, #ffffff)',
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {tx(lang, '내 옷장 보기', 'View my closet')}
+                </button>
+              </div>
+            )}
+
+          {activeTab === 'closet' && expiredSharedCloset?.closetKey !== activeCloset && (
             <WardrobeView
               user={user}
               activeCloset={activeCloset}

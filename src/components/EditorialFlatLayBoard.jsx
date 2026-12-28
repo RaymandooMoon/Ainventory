@@ -23,7 +23,7 @@ import {
   normalizeVtonStyleMode,
   resolve360AngleRenderSpec,
 } from '../services/vton2DService.ts';
-import { getStoredLang, localizeGarmentName } from '../utils/i18n.ts';
+import { getStoredLang, localizeGarmentName, tx } from '../utils/i18n.ts';
 import { isIosSafariRuntime } from '../utils/iosSafariCompat.ts';
 import { shouldMountCharacterRelightCanvas } from '../utils/webglCapabilities.ts';
 import { scheduleIdleTask } from '../utils/resourcePriority.ts';
@@ -622,6 +622,7 @@ const EditorialFlatLayBoard = memo(/** @param {Record<string, any>} props */ fun
   onUserInteractFlatLay,
   saggingFit = false,
   stageStill = false,
+  pictureBodyEstimated = false,
   legacyMode,
   lang,
   outfitSaveBar = null,
@@ -2090,8 +2091,14 @@ const EditorialFlatLayBoard = memo(/** @param {Record<string, any>} props */ fun
             </span>
             <span
               className={`studio-2d-compare-tag is-after ${safeSplit > 86 ? 'is-muted' : ''}`}
+              data-compare-estimated={
+                hasAiImage && pictureBodyEstimated === true ? 'true' : undefined
+              }
             >
               {hasAiImage ? (isEn ? 'AI VTON' : 'AI 피팅') : isEn ? 'LOOKBOOK' : '룩북'}
+              {hasAiImage && pictureBodyEstimated === true
+                ? ` · ${tx(resolvedLang, '추정', 'estimated')}`
+                : ''}
             </span>
           </div>
         </>

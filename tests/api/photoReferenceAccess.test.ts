@@ -21,6 +21,7 @@ const [
   dbMod,
   uploadAccess,
   { signPossessionProofToken },
+  { encodeRgbaToPngDataUrl },
 ] = await Promise.all([
   import('express'),
   import('../../server/api.js'),
@@ -29,6 +30,7 @@ const [
   import('../../server/db.js'),
   import('../../server/uploadAccess.js'),
   import('../../server/possessionProofService.js'),
+  import('../../server/vtonQcMiddleware.js'),
 ]);
 
 interface MemberCtx {
@@ -53,9 +55,7 @@ interface OutfitDto {
 }
 
 function makePngDataUrl(tag: number): string {
-  const header = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  const payload = Buffer.alloc(32, tag & 0xff);
-  return `data:image/png;base64,${Buffer.concat([header, payload]).toString('base64')}`;
+  return encodeRgbaToPngDataUrl(1, 1, new Uint8ClampedArray([tag, 0, 0, 255]));
 }
 
 describe('Photo reference access and wishlist error parity', () => {

@@ -1,8 +1,10 @@
-// UPM-ACCT-04 — web deletion deep link (ainvtry.com/app/account/delete)
+// UPM-ACCT-04 — browser and app deletion links
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { createWorkerHandler } from '../../worker/index.js';
+import { ACCOUNT_CHANGED } from '../../src/shared/memberConfirmation.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 
 const {
@@ -60,6 +62,20 @@ function createMemoryStorage(): Storage {
   };
 }
 
+it('serves the browser and app deletion entries without redirecting to the app', async () => {
+  const worker = createWorkerHandler();
+  const env = { ASSETS: { fetch: async (request: Request) => new Response(new URL(request.url).pathname) } };
+  for (const entry of ['/account/delete', '/account/delete/', '/app/account/delete']) {
+    const response = await worker.fetch(new Request('https://ainvtry.com' + entry), env);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('location'), null);
+    assert.equal(await response.text(), '/app/');
+    assert.match(response.headers.get('cache-control') || '', /no-store/);
+  }
+  const www = await worker.fetch(new Request('https://www.ainvtry.com/account/delete?auth_result=google_ok'), env);
+  assert.equal(www.headers.get('location'), 'https://ainvtry.com/account/delete?auth_result=google_ok');
+});
+
 describe('accountDeletionLink', () => {
   const g = globalThis as unknown as { window?: { sessionStorage: Storage } };
   let previousWindow: typeof g.window;
@@ -107,7 +123,7 @@ describe('accountDeletionLink', () => {
 
 function createDeleteHandlerHarness(
   lang: 'ko' | 'en',
-  apiFetchImpl: () => Promise<unknown>,
+  apiFetchImpl: (path: string, options: { body: string }) => Promise<unknown>,
   purgeImpl?: (opts?: { isTarget?: () => boolean }) => Promise<{ finished: boolean }>
 ) {
   const src = fs.readFileSync(
@@ -129,12 +145,14 @@ function createDeleteHandlerHarness(
     `${src.slice(start, end)}\nhandleImmediatePermanentDelete`,
     {
       setDeleting: (v: boolean) => deletingStates.push(v),
+      setConfirmDeleteStep: (value: boolean) => assert.equal(value, false),
       user: { id: 12, isSampleDemo: false },
       apiFetch: apiFetchImpl,
       captureOfflineAuthContext,
       getStoredToken,
       isOfflineAuthContextSameMember,
       ACCOUNT_DELETE_UNCONFIRMED_MESSAGE,
+      ACCOUNT_CHANGED,
       purgeAllLocalUserData: async (opts?: { isTarget?: () => boolean }) => {
         lastPurgeOptions = opts;
         purged += 1;
@@ -163,6 +181,29 @@ function createDeleteHandlerHarness(
 }
 
 describe('account deletion confirmation', () => {
+  let originalMember: string;
+  beforeEach(() => {
+    originalMember = getCurrentDeviceMemberId();
+    setCurrentDeviceMemberId('12');
+  });
+  afterEach(() => { setCurrentDeviceMemberId(originalMember); });
+
+  it('uses the displayed member and requests a reload without local cleanup on a change', async () => {
+    let sent = 0;
+    const harness = createDeleteHandlerHarness('en', async (_, options) => {
+      sent++;
+      assert.deepEqual(JSON.parse(options.body), { confirmPermanentDelete: true, expectedMemberId: 12 });
+      throw new ApiError('Conflict', { status: 409, data: { code: 'ACCOUNT_CHANGED' } });
+    });
+    await harness.handler();
+    setCurrentDeviceMemberId('99');
+    await harness.handler();
+    assert.equal(sent, 1);
+    assert.deepEqual(harness.capsules, Array(2).fill('Your account changed. Please reload the page.'));
+    assert.equal(harness.getPurged(), 0);
+    assert.equal(harness.getSignedOut(), 0);
+  });
+
   it('accepts only 200 { ok: true, purged: true } from DELETE /auth/account in apiFetch', async () => {
     const prevFetch = globalThis.fetch;
     const prevLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');

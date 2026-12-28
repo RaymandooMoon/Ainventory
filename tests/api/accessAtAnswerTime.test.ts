@@ -678,7 +678,16 @@ describe('Access checked when the answer is given', () => {
     });
     assert.equal(patchNoteAfterLeave.status, 200);
     assert.equal((patchNoteAfterLeave.json.log as { note: string }).note, '퇴장 후 메모 수정');
-    assert.deepEqual((patchNoteAfterLeave.json.log as { item_ids: number[] }).item_ids, [statsGarmentId]);
+    // The garment stays on the entry, but its id is no longer sent to a member who can't open it.
+    assert.deepEqual((patchNoteAfterLeave.json.log as { item_ids: number[] }).item_ids, []);
+    assert.equal((patchNoteAfterLeave.json.log as { hidden_item_count?: number }).hidden_item_count, 1);
+    const readStoredItemIds = async () =>
+      JSON.parse(
+        ((await db
+          .prepare('SELECT item_ids FROM wear_logs WHERE id = ?')
+          .get(entryToSwap.json.id)) as { item_ids: string }).item_ids
+      ) as number[];
+    assert.deepEqual(await readStoredItemIds(), [statsGarmentId]);
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 5);
 
     const patchDateAfterLeave = await api('PATCH', `/calendar/${entryToSwap.json.id}`, member.token, {
@@ -712,11 +721,26 @@ describe('Access checked when the answer is given', () => {
     assert.equal(patchTodayInactiveAfterLeave.json.wearCountSkipped, true);
     await db.prepare('UPDATE garments SET status = ? WHERE id = ?').run('active', statsGarmentId);
 
-    // Explicitly changing item_ids to an out-of-reach garment stays refused
+    // Explicitly changing item_ids to an out-of-reach garment not in the row stays refused
+    const foreignWearBefore = Number((await readGarment(ownerSharedGarmentId)).wear_count);
     const setForeignItemAfterLeave = await api('PATCH', `/calendar/${entryToSwap.json.id}`, member.token, {
-      item_ids: [statsGarmentId],
+      item_ids: [ownerSharedGarmentId],
     });
     assert.equal(setForeignItemAfterLeave.status, 403);
+    assert.equal(Number((await readGarment(ownerSharedGarmentId)).wear_count), foreignWearBefore);
+
+    // A cached older client sending back an out-of-reach garment already in the row keeps it without error
+    const resendStoredHiddenAfterLeave = await api('PATCH', `/calendar/${entryToSwap.json.id}`, member.token, {
+      item_ids: [statsGarmentId],
+    });
+    assert.equal(resendStoredHiddenAfterLeave.status, 200);
+    const resendStoredLog = resendStoredHiddenAfterLeave.json.log as {
+      item_ids: number[];
+      hidden_item_count?: number;
+    };
+    assert.deepEqual(resendStoredLog.item_ids, []);
+    assert.equal(resendStoredLog.hidden_item_count, 1);
+    assert.deepEqual(await readStoredItemIds(), [statsGarmentId]);
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 5);
 
     // Changing accessible selection with keep_unreadable_items preserves the out-of-reach garment without touching its count
@@ -725,9 +749,12 @@ describe('Access checked when the answer is given', () => {
       keep_unreadable_items: true,
     });
     assert.equal(addOwnKeepUnreadable.status, 200);
-    const keptIds = (addOwnKeepUnreadable.json.log as { item_ids: number[] }).item_ids;
-    assert.equal(keptIds.includes(memberOwnGarmentId), true);
-    assert.equal(keptIds.includes(statsGarmentId), true);
+    const keptLog = addOwnKeepUnreadable.json.log as { item_ids: number[]; hidden_item_count?: number };
+    assert.deepEqual(keptLog.item_ids, [memberOwnGarmentId]);
+    assert.equal(keptLog.hidden_item_count, 1);
+    const storedKeptIds = await readStoredItemIds();
+    assert.equal(storedKeptIds.includes(memberOwnGarmentId), true);
+    assert.equal(storedKeptIds.includes(statsGarmentId), true);
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 5);
 
     // Keeping unreadable items with empty accessible selection also succeeds
@@ -736,7 +763,8 @@ describe('Access checked when the answer is given', () => {
       keep_unreadable_items: true,
     });
     assert.equal(emptyKeepUnreadable.status, 200);
-    assert.deepEqual((emptyKeepUnreadable.json.log as { item_ids: number[] }).item_ids, [statsGarmentId]);
+    assert.deepEqual((emptyKeepUnreadable.json.log as { item_ids: number[] }).item_ids, []);
+    assert.deepEqual(await readStoredItemIds(), [statsGarmentId]);
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 5);
 
     // Outfit-only entry stays editable and deletable after leaving without touching outfit stats
@@ -908,7 +936,7 @@ describe('Access checked when the answer is given', () => {
       )
       .run(gBId);
     const delAccount = await api('DELETE', '/auth/account', tempMember.token, {
-      confirmPermanentDelete: true,
+      confirmPermanentDelete: true, expectedMemberId: tempMember.id,
     });
     assert.equal(delAccount.status, 200);
 
@@ -1082,7 +1110,7 @@ describe('Access checked when the answer is given', () => {
     });
     assert.equal(loggerLeave.status, 200);
     const purgeOwner = await api('DELETE', '/auth/account', tempOwner.token, {
-      confirmPermanentDelete: true,
+      confirmPermanentDelete: true, expectedMemberId: tempOwner.id,
     });
     assert.equal(purgeOwner.status, 200);
 

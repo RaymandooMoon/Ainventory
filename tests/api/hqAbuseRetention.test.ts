@@ -322,9 +322,34 @@ test('[UPM-HQ-01] a first sign-up is asked once whether they are 14 or older; no
     assert.deepEqual(await signIn(), { to: '/hq/', session: true });
     // An account deleted meanwhile comes back as a new sign-up, with the question.
     assert.deepEqual(await signIn('', '', () => hq.db.prepare('DELETE FROM hq_users').run()), ASKED);
-    // Deleted in the last instant, after the member check: the sign-in itself never makes an account.
+    // Deleted in the last instant, after the member check: the sign-in itself never makes an account,
+    // also when the person has just answered the age question, and also before that question exists.
     assert.equal(await refreshHqUser(hq.db, { provider: 'github', subject: '9' }), null);
     assert.equal((await users()).length, 0);
+    for (const [from, to] of [['2020-01-01T00:00:00Z', '/hq/?signup=age'], ['2999-01-01T00:00:00Z', '/hq/']]) {
+      await hq.db.prepare('DELETE FROM rate_limit_buckets').run();
+      env.HQ_AGE_GATE_FROM = '2020-01-01T00:00:00Z';
+      assert.deepEqual(await signIn(), ASKED);
+      await answer();
+      env.HQ_AGE_GATE_FROM = from;
+      await upsertHqUser(hq.db, { provider: 'github', subject: '9' });
+      const { prepare } = hq.db;
+      hq.db.prepare = (sql: string) => {
+        const statement = prepare.call(hq.db, sql);
+        if (!sql.startsWith('SELECT id FROM hq_users WHERE provider = ?')) return statement;
+        return {
+          ...statement,
+          get: async (...args: unknown[]) => {
+            const row = await statement.get(...args);
+            hq.db.prepare = prepare;
+            await prepare.call(hq.db, 'DELETE FROM hq_users').run();
+            return row;
+          },
+        };
+      };
+      assert.deepEqual(await signIn(), { to, session: false });
+      assert.equal((await users()).length, 0);
+    }
   } finally {
     await hq.close();
   }
@@ -391,7 +416,7 @@ test('[UPM-HQ-01] maintenance returns 500 and records alert state when a connect
   try {
     const { workspaceId } = await seedWorkspace(hq);
     const { saveHqConnector } = await import('../../server/hq/hqConnectors.js');
-    await saveHqConnector(hq.db, workspaceId, { provider: 'openai', adminKey: ['sk', 'admin', 'Q'.repeat(30)].join('-') }, keyEnv);
+    await saveHqConnector(hq.db, workspaceId, { age16Confirmed: true, provider: 'openai', adminKey: ['sk', 'admin', 'Q'.repeat(30)].join('-') }, keyEnv);
     await hq.db.prepare('UPDATE hq_connector_credentials SET ciphertext = ? WHERE workspace_id = ?').run('not-valid-ciphertext', workspaceId);
     const res = await fetch(`${hq.base}/internal/maintenance`, {
       method: 'POST',

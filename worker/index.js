@@ -19,6 +19,7 @@
  *   verification succeeds via `ctx.waitUntil`.
  */
 
+import { isWebDeletionPath } from '../src/shared/accountDeletionPath.js';
 import {
   buildForbiddenScraperResponse,
   buildRemovedSitemapResponse,
@@ -69,6 +70,8 @@ const UNSUB_MAX_EMAILS_PER_WINDOW = 3;
 const UPSTREAM_TIMEOUT_MS = 26_000;
 const AI_ANALYZE_UPSTREAM_TIMEOUT_MS = 45_000;
 const VTON_UPSTREAM_TIMEOUT_MS = 115_000;
+// The server stops a photo analysis at 100 s and the host at 120 s; the app waits 125 s.
+const GARMENT_VISION_UPSTREAM_TIMEOUT_MS = 115_000;
 const NOTIFY_TIMEOUT_MS = 8_000;
 const KV_INDEX_KEY = 'newsletter:index:v1';
 const KV_SUB_PREFIX = 'newsletter:sub:';
@@ -2238,16 +2241,17 @@ async function proxyApiRequest(request, env, fetchImpl) {
   const proxyTimeoutMs =
     incomingUrl.pathname === '/api/vton/synthesize'
       ? VTON_UPSTREAM_TIMEOUT_MS
-      : incomingUrl.pathname === '/api/auth/onboarding/analyze-photo' ||
-          incomingUrl.pathname === '/api/garments/vision-analyze' ||
-          incomingUrl.pathname === '/api/shopping/analyze' ||
-          incomingUrl.pathname === '/api/ai/closet-chat' ||
-          incomingUrl.pathname === '/api/ai/closet-chat/stream' ||
-          incomingUrl.pathname === '/api/dev-hq/ain-talk/stream' ||
-          incomingUrl.pathname === '/api/admin/cbt-feedback/a2ui-triage' ||
-          isLongOfficeCliRoute
-        ? AI_ANALYZE_UPSTREAM_TIMEOUT_MS
-        : UPSTREAM_TIMEOUT_MS;
+      : incomingUrl.pathname === '/api/garments/vision-analyze'
+        ? GARMENT_VISION_UPSTREAM_TIMEOUT_MS
+        : incomingUrl.pathname === '/api/auth/onboarding/analyze-photo' ||
+            incomingUrl.pathname === '/api/shopping/analyze' ||
+            incomingUrl.pathname === '/api/ai/closet-chat' ||
+            incomingUrl.pathname === '/api/ai/closet-chat/stream' ||
+            incomingUrl.pathname === '/api/dev-hq/ain-talk/stream' ||
+            incomingUrl.pathname === '/api/admin/cbt-feedback/a2ui-triage' ||
+            isLongOfficeCliRoute
+          ? AI_ANALYZE_UPSTREAM_TIMEOUT_MS
+          : UPSTREAM_TIMEOUT_MS;
 
   try {
     const upstreamRes = await fetchWithTimeout(fetchImpl, targetUrl, init, proxyTimeoutMs);
@@ -2341,6 +2345,7 @@ async function proxyUploadsRequest(request, env, fetchImpl) {
 }
 
 function isFullAppSpaPath(pathname) {
+  if (isWebDeletionPath(pathname)) return true;
   if (pathname === '/app' || pathname === '/app/') return true;
   if (!pathname.startsWith('/app/')) return false;
   return !/\.[a-zA-Z0-9]{2,8}$/.test(pathname);
@@ -2422,7 +2427,8 @@ export function createWorkerHandler(fetchImpl = fetch) {
       // Canonicalize www.ainvtry.com/app* & /dev* -> https://ainvtry.com so OAuth cookies & redirect_uri stay single-origin
       if (
         url.hostname.toLowerCase() === 'www.ainvtry.com' &&
-        (url.pathname === '/app' ||
+        (isWebDeletionPath(url.pathname) ||
+          url.pathname === '/app' ||
           url.pathname.startsWith('/app/') ||
           url.pathname === '/dev' ||
           url.pathname.startsWith('/dev/') ||

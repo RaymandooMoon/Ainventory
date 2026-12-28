@@ -197,6 +197,9 @@ const ADDED_COLUMNS = Object.freeze([
   ['hq_agent_tokens', 'report_state TEXT'],
   ['hq_connector_credentials', 'last_error TEXT'],
   ['hq_connector_credentials', 'last_error_at TEXT'],
+  // NULL for existing keys until their workspace owner confirms being at least 16.
+  ['hq_connector_credentials', 'age_confirmed_at TEXT'],
+  ['hq_connector_credentials', 'age_confirmed_by TEXT'],
   ['hq_maintenance_state', 'claim_token TEXT'],
   ['hq_maintenance_state', 'claim_expires_at_ms BIGINT'],
   ['hq_maintenance_state', 'pending_ok INTEGER'],

@@ -467,7 +467,7 @@ describe('API: Wave 3 Hardening (Billing B1-B4, Auth A1-A3, Signed URL, Telemetr
     const delRes = await fetch(`${baseUrl}/api/auth/account`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${member.token}` },
-      body: JSON.stringify({ confirmPermanentDelete: true }),
+      body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: member.id }),
     });
     assert.equal(delRes.status, 200);
 

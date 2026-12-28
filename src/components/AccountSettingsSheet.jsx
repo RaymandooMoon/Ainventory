@@ -1,3 +1,4 @@
+import { ACCOUNT_CHANGED } from '../shared/memberConfirmation.js';
 import { useEffect, useState } from 'react';
 import {
   Archive,
@@ -771,12 +772,20 @@ function AccountSettingsContent({
 
   const handleImmediatePermanentDelete = async () => {
     const deleteAuthContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
+    const requestReload = () => {
+      setConfirmDeleteStep(false);
+      emitStatusCapsule(localizeApiMessage(ACCOUNT_CHANGED.error, lang));
+    };
+    if (String(user?.id) !== deleteAuthContext.memberId || !isOfflineAuthContextSameMember(deleteAuthContext)) {
+      requestReload();
+      return;
+    }
     setDeleting(true);
     try {
       if (!user?.isSampleDemo) {
         const res = await apiFetch('/auth/account', {
           method: 'DELETE',
-          body: JSON.stringify({ confirmPermanentDelete: true }),
+          body: JSON.stringify({ confirmPermanentDelete: true, expectedMemberId: Number(user.id) }),
         });
         if (res?.ok !== true || res?.purged !== true) {
           if (!isOfflineAuthContextSameMember(deleteAuthContext)) return;
@@ -804,7 +813,10 @@ function AccountSettingsContent({
       emitStatusCapsule(tx(lang, '계정이 삭제되었습니다', 'Account deleted'));
       onAccountDeleted?.();
     } catch (err) {
-      if (!isOfflineAuthContextSameMember(deleteAuthContext)) return;
+      if (err?.data?.code === ACCOUNT_CHANGED.code || !isOfflineAuthContextSameMember(deleteAuthContext)) {
+        requestReload();
+        return;
+      }
       emitStatusCapsule(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '계정 삭제 오류', 'Failed to delete account')
@@ -818,6 +830,18 @@ function AccountSettingsContent({
     lang === 'en'
       ? translateSubTypeLabel(skinProfile?.subTypeLabelKo, skinProfile?.personalColor)
       : skinProfile?.subTypeLabelKo || '가을 웜 뮤트';
+  const hasMeasuredValue = (v) =>
+    v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) && Number(v) > 0;
+  const isRealMember = Boolean(user && !user.isSampleDemo);
+  const isHeightEstimated = isRealMember && !hasMeasuredValue(user?.heightCm);
+  const isWeightEstimated = isRealMember && !hasMeasuredValue(user?.weightKg);
+  const estimatedLabel = tx(lang, '추정', 'estimated');
+  const bodyMeasureSuffix = bodySpec
+    ? ` · ${bodySpec.heightCm}cm${isHeightEstimated ? ` ${estimatedLabel}` : ''} · ${bodySpec.weightKg}kg${isWeightEstimated ? ` ${estimatedLabel}` : ''}`
+    : '';
+  const bodyMeasureSlashSuffix = bodySpec
+    ? ` · ${bodySpec.heightCm}cm${isHeightEstimated ? ` ${estimatedLabel}` : ''} / ${bodySpec.weightKg}kg${isWeightEstimated ? ` ${estimatedLabel}` : ''}`
+    : '';
 
   return (
     <div className="hig-item-detail-body">
@@ -830,7 +854,7 @@ function AccountSettingsContent({
             </div>
             <div className="hig-caption tabular-nums">
               @{user?.username || 'wardrobe'}
-              {bodySpec ? ` · ${bodySpec.heightCm}cm · ${bodySpec.weightKg}kg` : ''}
+              {bodyMeasureSuffix}
             </div>
             <div className="hig-caption" style={{ marginTop: 4, fontWeight: 620 }}>
               <ShieldCheck size={12} style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />
@@ -1267,7 +1291,7 @@ function AccountSettingsContent({
               </div>
               <div className="hig-caption tabular-nums">
                 {subTypeText} · {skinProfile?.skinToneHex || '#DFBA9B'}
-                {bodySpec ? ` · ${bodySpec.heightCm}cm / ${bodySpec.weightKg}kg` : ''}
+                {bodyMeasureSlashSuffix}
               </div>
             </div>
           </div>
@@ -2159,7 +2183,7 @@ export default function AccountSettingsSheet({
 }) {
   const [legalDoc, setLegalDoc] = useState(null);
 
-  // Opened from ainvtry.com/app/account/delete: bring the deletion card into view
+  // Opened from a deletion link: bring the deletion card into view
   useEffect(() => {
     if (!open || focusSection !== 'delete' || typeof window === 'undefined') return undefined;
     const timer = window.setTimeout(() => {
@@ -2180,6 +2204,7 @@ export default function AccountSettingsSheet({
       >
         {open && (
           <AccountSettingsContent
+            key={user?.id}
             onClose={onClose}
             user={user}
             skinProfile={skinProfile}

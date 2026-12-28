@@ -1,3 +1,4 @@
+import { makeImageDataUrl } from '../helpers/coreApi.ts';
 // API behaviour tests for garment registration failure paths (items 1-7).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -88,9 +89,7 @@ const originalGenerateContent = geminiClient.models.generateContent.bind(geminiC
 const originalDeleteUpload = storage.deleteUpload.bind(storage);
 
 function makeFakePng(seed = 1, size = 128): string {
-  const buf = Buffer.alloc(size, seed & 0xff);
-  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
-  return `data:image/png;base64,${buf.toString('base64')}`;
+  return makeImageDataUrl('png', size, seed);
 }
 
 function makeFakeJpeg(seed = 2, size = 128, mime = 'image/jpeg'): string {

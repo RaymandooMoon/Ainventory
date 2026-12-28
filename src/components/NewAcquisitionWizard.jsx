@@ -1,3 +1,4 @@
+import { prepareUploadPreview } from '../services/backgroundRemovalService.ts';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -26,6 +27,10 @@ import {
 } from '../services/aiConsentGate.ts';
 import { isDefiniteClientRefusal } from '../services/batchUploadRows.ts';
 import { apiFetch } from '../utils/api.ts';
+import {
+  getVisionQuotaExceededMessage,
+  isVisionQuotaExceededError,
+} from '../utils/visionQuotaNotice.ts';
 import { generateClientMutationId } from '../utils/offlineSync.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
@@ -45,36 +50,6 @@ const SCREENSHOT_SLOTS = [
   { key: 'size', required: false, ko: '사이즈 실측표', en: 'Size chart', hintKo: '실측 cm 표 (선택)', hintEn: 'Measurements (optional)' },
   { key: 'care', required: false, ko: '소재와 세탁 정보', en: 'Fabric & care', hintKo: '소재 혼용률, 세탁법 (선택)', hintEn: 'Composition & care' },
 ];
-
-function compressUploadedImage(file, maxEdge = 1440, quality = 0.86) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('이미지 파일을 읽지 못했어요.'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('지원하지 않는 이미지 형식이에요.'));
-      img.onload = () => {
-        const scale = Math.min(1, maxEdge / Math.max(img.width, img.height, 1));
-        const width = Math.max(1, Math.round(img.width * scale));
-        const height = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(String(reader.result || ''));
-          return;
-        }
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, width, height);
-        ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      };
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
-  });
-}
 
 export default function NewAcquisitionWizard({
   wishlistClosetKey,
@@ -372,7 +347,7 @@ export default function NewAcquisitionWizard({
     setErrorMsg('');
     setPreparingPhotoCount((c) => c + 1);
     try {
-      const dataUrl = await compressUploadedImage(file, 1440, 0.88);
+      const dataUrl = await prepareUploadPreview(file, 1440, 0.88);
       if (!mountedRef.current || tagPhotoSeqRef.current[slotKey] !== slotSeq) return;
       invalidatePendingLookup();
       if (slotKey === 'primary') {
@@ -462,6 +437,10 @@ export default function NewAcquisitionWizard({
             AI_CONSENT_REFUSED_COPY.garmentManual.en
           )
         );
+        return;
+      }
+      if (isVisionQuotaExceededError(err)) {
+        setErrorMsg(getVisionQuotaExceededMessage(err, lang));
         return;
       }
       setErrorMsg(
@@ -559,6 +538,10 @@ export default function NewAcquisitionWizard({
         );
         return;
       }
+      if (isVisionQuotaExceededError(err)) {
+        setErrorMsg(getVisionQuotaExceededMessage(err, lang));
+        return;
+      }
       setErrorMsg(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '링크를 분석하지 못했어요.', 'Could not analyze link.')
@@ -580,7 +563,7 @@ export default function NewAcquisitionWizard({
     setErrorMsg('');
     setPreparingPhotoCount((c) => c + 1);
     try {
-      const dataUrl = await compressUploadedImage(file, 1440, 0.86);
+      const dataUrl = await prepareUploadPreview(file, 1440, 0.86);
       if (!mountedRef.current || screenshotSeqRef.current[key] !== nextSeq) return;
       invalidatePendingLookup();
       setScreenshots((prev) => ({ ...prev, [key]: dataUrl }));
@@ -654,6 +637,10 @@ export default function NewAcquisitionWizard({
         );
         return;
       }
+      if (isVisionQuotaExceededError(err)) {
+        setErrorMsg(getVisionQuotaExceededMessage(err, lang));
+        return;
+      }
       setErrorMsg(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '캡처 분석 중 오류가 발생했어요.', 'Screenshot analysis failed.')
@@ -690,7 +677,7 @@ export default function NewAcquisitionWizard({
     if (!file) return;
     setErrorMsg('');
     try {
-      const dataUrl = await compressUploadedImage(file, 1440, 0.86);
+      const dataUrl = await prepareUploadPreview(file, 1440, 0.86);
       setReceiptImageData(dataUrl);
       triggerHaptic('selection');
     } catch (err) {

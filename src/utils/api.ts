@@ -10,6 +10,7 @@ import {
 } from '../shared/garmentTaxonomy.js';
 import {
   AUTH_CONTEXT_CHANGED_MESSAGE,
+  SHARED_CLOSET_OFFLINE_EXPIRED_CODE,
   ONLINE_ONLY_GARMENT_PHOTO_OFFLINE_MESSAGE,
   applyOptimisticLocalMutation,
   bumpOfflineAuthGeneration,
@@ -28,11 +29,17 @@ import {
   isOnlineOnlyCalendarRequest,
   isOnlineOnlyGarmentPhotoPatch,
   readCachedResponse,
+  readCachedResponseWithStatus,
+  recordClosetServerAnswer,
+  recordClosetsOverviewFromServer,
   setOfflineUserScope,
   waitForOfflineSyncSettled,
   writeCachedResponse,
 } from './offlineSync.ts';
-import { isClosetScopedCacheKey } from './closetAccessLoss.ts';
+import {
+  extractClosetKeyFromCacheKey,
+  isClosetScopedCacheKey,
+} from './closetAccessLoss.ts';
 import { resolveApiRuntimeConfig } from './apiRuntimeConfig.ts';
 import {
   isAiConsentRequiredError,
@@ -526,13 +533,15 @@ async function rawNetworkFetchOnce(
   }
   const defaultTimeoutMs = normalizedPath.startsWith('/vton/synthesize')
     ? 120_000
-    : normalizedPath === '/auth/onboarding/analyze-photo' ||
-        SERVER_ONLY_LOOKUP_PATHS.has(normalizedPath) ||
-        normalizedPath === '/shopping/analyze' ||
-        normalizedPath === '/ai/closet-chat' ||
-        normalizedPath === '/ai/closet-chat/stream'
-      ? 45_000
-      : 15_000;
+    : normalizedPath === '/garments/vision-analyze'
+      ? 125_000
+      : normalizedPath === '/auth/onboarding/analyze-photo' ||
+          SERVER_ONLY_LOOKUP_PATHS.has(normalizedPath) ||
+          normalizedPath === '/shopping/analyze' ||
+          normalizedPath === '/ai/closet-chat' ||
+          normalizedPath === '/ai/closet-chat/stream'
+        ? 45_000
+        : 15_000;
   const { timeoutMs = defaultTimeoutMs, signal: externalSignal, ...fetchInit } = options;
   const controller =
     typeof AbortController !== 'undefined' && timeoutMs > 0 ? new AbortController() : null;
@@ -1404,10 +1413,18 @@ async function sendApiRequest<T = Record<string, unknown>>(
     }
     if (isBrowserOffline) {
       if (!skipStaleIdbCache) {
-        const cached = await readCachedResponse<Record<string, unknown>>(cacheKey);
+        const cachedRes = await readCachedResponseWithStatus<Record<string, unknown>>(cacheKey);
         if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
           throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
         }
+        if (cachedRes.status === 'expired_shared') {
+          throw new ApiError(cachedRes.message, {
+            status: 0,
+            data: { code: SHARED_CLOSET_OFFLINE_EXPIRED_CODE },
+            isBackendUnavailable: true,
+          });
+        }
+        const cached = cachedRes.status === 'hit' ? cachedRes.data : null;
         if (cached) {
           if (isSampleGarmentsRequest && Array.isArray(cached.garments)) {
             const rawList = cached.garments as GarmentRecord[];
@@ -1429,7 +1446,10 @@ async function sendApiRequest<T = Record<string, unknown>>(
         throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
       }
       if (!skipStaleIdbCache) {
-        await writeCachedResponse(cacheKey, localData, getCacheWriteOptions).catch(() => {});
+        await writeCachedResponse(cacheKey, localData, {
+          ...getCacheWriteOptions,
+          preserveServerFreshness: true,
+        }).catch(() => {});
       }
       return coerceApiPayload<T>({ ...localData, _fromOfflineCache: true });
     }
@@ -1490,7 +1510,30 @@ async function sendApiRequest<T = Record<string, unknown>>(
       if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
         throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
       }
+      const isOverviewGet =
+        !sampleDemo && !isAuthEndpoint && requestPathname === '/closets';
+      const isGarmentDetailOrSub = /^\/garments\/-?\d+(?:\/|$)/.test(requestPathname);
+      const singleClosetKey =
+        !sampleDemo && !isAuthEndpoint && !isGarmentDetailOrSub
+          ? extractClosetKeyFromCacheKey(cacheKey)
+          : '';
       if (shouldPreservePendingCache) {
+        if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
+          throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+        }
+        if (isOverviewGet) {
+          await recordClosetsOverviewFromServer(data, getCacheWriteOptions).catch(() => {});
+        } else if (singleClosetKey && singleClosetKey !== 'sample') {
+          const verdict = await checkClosetCacheAccess(cacheKey, {
+            authContext: requestAuthContext,
+          });
+          if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
+            throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+          }
+          if (verdict === 'allowed') {
+            await recordClosetServerAnswer(singleClosetKey, getCacheWriteOptions).catch(() => {});
+          }
+        }
         const pendingCached = await readCachedResponse<Record<string, unknown>>(cacheKey);
         if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
           throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
@@ -1539,8 +1582,16 @@ async function sendApiRequest<T = Record<string, unknown>>(
             });
           }
         }
+        if (isOverviewGet) {
+          await recordClosetsOverviewFromServer(data, getCacheWriteOptions).catch(() => {});
+        } else if (singleClosetKey && singleClosetKey !== 'sample') {
+          await recordClosetServerAnswer(singleClosetKey, getCacheWriteOptions).catch(() => {});
+        }
         if (!shouldPreservePendingCache) {
-          writeCachedResponse(cacheKey, data, getCacheWriteOptions).catch(() => {});
+          writeCachedResponse(cacheKey, data, {
+            ...getCacheWriteOptions,
+            fromServer: true,
+          }).catch(() => {});
         }
       }
       return coerceApiPayload<T>(data);
@@ -1589,18 +1640,30 @@ async function sendApiRequest<T = Record<string, unknown>>(
       // Network failure or missing backend fallback (never swallow genuine HTTP 401/4xx JSON API errors)
       if (isNetworkOrBackendUnavailable(err)) {
         if (!skipStaleIdbCache) {
-          const cached = await readCachedResponse<Record<string, unknown>>(cacheKey);
+          const cachedRes = await readCachedResponseWithStatus<Record<string, unknown>>(cacheKey);
           if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
             throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
           }
-          if (cached) return coerceApiPayload<T>({ ...cached, _fromOfflineCache: true });
+          if (cachedRes.status === 'expired_shared') {
+            throw new ApiError(cachedRes.message, {
+              status: 0,
+              data: { code: SHARED_CLOSET_OFFLINE_EXPIRED_CODE },
+              isBackendUnavailable: true,
+            });
+          }
+          if (cachedRes.status === 'hit') {
+            return coerceApiPayload<T>({ ...cachedRes.data, _fromOfflineCache: true });
+          }
         }
         const localData = await runStandaloneFallback(path, options);
         if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
           throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
         }
         if (!skipStaleIdbCache) {
-          await writeCachedResponse(cacheKey, localData, getCacheWriteOptions).catch(() => {});
+          await writeCachedResponse(cacheKey, localData, {
+            ...getCacheWriteOptions,
+            preserveServerFreshness: true,
+          }).catch(() => {});
         }
         return coerceApiPayload<T>({ ...localData, _fromOfflineCache: true });
       }

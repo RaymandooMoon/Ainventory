@@ -24,6 +24,7 @@ import {
 import { resolveStudioSeedUrl } from '../shared/garmentTaxonomy.js';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
+import { buildVisionRequestId } from '../utils/visionQuotaNotice.ts';
 import { localizeApiMessage, localizeGarmentName, tx } from '../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import { generateClientMutationId } from '../utils/offlineSync.ts';
@@ -620,7 +621,10 @@ export default function StoreQuickCheckModal({
           const visionRes = await apiFetch<VisionAnalyzeResponse>('/garments/vision-analyze', {
             method: 'POST',
             timeoutMs: 12000,
-            headers: { 'X-Silent-Permission-Check': '1' },
+            headers: {
+              'X-Silent-Permission-Check': '1',
+              'X-Idempotency-Key': buildVisionRequestId({ frontImage: nextImage }),
+            },
             body: JSON.stringify({
               front_image: nextImage,
               back_image: null,

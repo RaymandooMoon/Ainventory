@@ -398,6 +398,18 @@
   word-break: keep-all;
 }
 
+.batch-upload-quota-notice {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--card-border, rgba(29, 29, 31, 0.12));
+  background: var(--bg-surface, #f5f5f7);
+  color: var(--ink-primary, #1d1d1f);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  word-break: keep-all;
+}
+
 .batch-upload-card.is-needs-review .batch-upload-media {
   max-width: 140px;
 }
