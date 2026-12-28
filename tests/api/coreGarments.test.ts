@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -290,8 +291,8 @@ describe('core garment registration flows', () => {
         assert.equal(queued, undefined, `${label}: ${filename} should not be queued`);
       }
     };
-    const receiptData = makeImageDataUrl('png', 64);
-    const frontData = makeImageDataUrl('png', 64, 0x42);
+    const receiptData = makeImageDataUrl('png', 128);
+    const frontData = makeImageDataUrl('png', 128, 0x42);
 
     ctx.storage.putUpload = async (filename, buffer, contentType) => {
       const stored = await origPutUpload(filename, buffer, contentType);
@@ -360,6 +361,129 @@ describe('core garment registration flows', () => {
       ctx.storage.putUpload = origPutUpload;
       ctx.storage.deleteUpload = origDeleteUpload;
     }
+  });
+
+  it('normalizes garment and care photos on create and edit', async () => {
+    const { storage } = await import('../../server/db.js');
+    for (const format of ['jpeg', 'png', 'webp'] as const) {
+      const original = await sharp({
+        create: { width: 24, height: 12, channels: 4, background: '#33669980' },
+      }).withMetadata({ orientation: 6 }).withExifMerge({
+        IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '12/1 34/1 56/1',
+          GPSLongitudeRef: 'E', GPSLongitude: '11/1 22/1 33/1' },
+      }).toFormat(format).toBuffer();
+      const metadata = await sharp(original).metadata();
+      assert.ok(metadata.exif?.includes(Buffer.from('0c0000000100000022000000', 'hex')));
+      assert.equal(metadata.orientation, 6);
+      const url = `data:image/${format};base64,${original.toString('base64')}`;
+      const details = { care_profile: { careLabelImageUrl: url } };
+      const created = await ctx.request('POST', '/api/garments', {
+        token: alice.token, body: baseGarment(alice.defaultCloset, { image_data: url, garment_details: details }),
+      });
+      assert.equal(created.status, 201);
+      const id = created.body.garment.id;
+      const edited = await ctx.request('PATCH', `/api/garments/${id}`, {
+        token: alice.token, body: { garment_details: JSON.stringify(details) },
+      });
+      assert.equal(edited.status, 200);
+      const file = await storage.readUploadBuffer(path.basename(created.body.garment.image_url));
+      assert.ok(file);
+      assert.equal(file.contentType, `image/${format}`);
+      const outputs = [file.buffer];
+      for (const { body } of [created, edited]) {
+        assert.ok(!JSON.stringify(body).includes(original.toString('base64')));
+        const label = body.garment.garment_details.care_profile.careLabelImageUrl;
+        assert.equal(JSON.parse(body.garment.garment_details_json).care_profile.careLabelImageUrl, label);
+        outputs.push(Buffer.from(label.split(',')[1], 'base64'));
+      }
+      for (const bytes of outputs) {
+        const info = await sharp(bytes).metadata();
+        assert.deepEqual([info.format, info.width, info.height], [format, 12, 24]);
+        assert.ok(!info.orientation && !info.exif && !info.xmp && !info.iptc && !info.icc);
+        if (format !== 'jpeg') assert.equal((await sharp(bytes).raw().toBuffer())[3], 128);
+      }
+    }
+  });
+
+  function syntheticLabel(width: number, height: number) {
+    const pixels = Buffer.alloc(width * height * 3);
+    let seed = 1;
+    for (let i = 0; i < pixels.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      pixels[i] = seed >>> 24;
+    }
+    return sharp(pixels, { raw: { width, height, channels: 3 } }).withMetadata({ orientation: 6 });
+  }
+
+  for (const format of ['jpeg', 'webp'] as const) {
+    it(`fits a compressed ${format} care label within the inline budget`, async () => {
+      const input = await syntheticLabel(480, 360).toFormat(format, { quality: format === 'jpeg' ? 54 : 45 }).toBuffer();
+      const prefix = `data:image/${format};base64,`;
+      const url = prefix + input.toString('base64');
+      assert.ok(url.length <= 120000);
+      const first = await sharp(input).autoOrient().toFormat(format, { quality: 90 }).toBuffer();
+      assert.ok(prefix.length + first.toString('base64').length > 120000);
+      const result = await ctx.request('POST', '/api/garments', {
+        token: alice.token, body: baseGarment(alice.defaultCloset, {
+          garment_details: { care_profile: { careLabelImageUrl: url } },
+        }),
+      });
+      assert.equal(result.status, 201);
+      const saved = result.body.garment.garment_details.care_profile.careLabelImageUrl;
+      assert.ok(saved.startsWith(prefix) && saved.length <= 120000);
+      assert.ok(!JSON.stringify(result.body).includes(url));
+      const info = await sharp(Buffer.from(saved.slice(prefix.length), 'base64')).metadata();
+      assert.equal(info.format, format);
+      assert.ok(info.height > info.width && !info.exif && !info.orientation && !info.icc);
+    });
+  }
+
+  it('preserves an echoed official care profile while editing notes', async () => {
+    const input = await syntheticLabel(100, 80).jpeg().toBuffer();
+    const created = await ctx.request('POST', '/api/garments', {
+      token: alice.token, body: baseGarment(alice.defaultCloset, {
+        garment_details: { care_profile: { careLabelImageUrl: 'data:image/jpeg;base64,' + input.toString('base64') } },
+      }),
+    });
+    assert.equal(created.status, 201);
+    const { id, garment_details } = created.body.garment;
+    for (const field of ['care_profile', 'garment_details']) {
+      await ctx.db.prepare('UPDATE garments SET official_locked = 1, locked_fields_json = ? WHERE id = ?')
+        .run(JSON.stringify([field]), id);
+      const result = await ctx.request('PATCH', `/api/garments/${id}`, {
+        token: alice.token, body: { notes: field, garment_details },
+      });
+      assert.equal(result.status, 200);
+      assert.equal(result.body.garment.notes, field);
+      const row = await ctx.db.prepare('SELECT garment_details_json FROM garments WHERE id = ?').get(id);
+      assert.ok(JSON.parse(String(row?.garment_details_json)).care_profile.careLabelImageUrl ===
+        garment_details.care_profile.careLabelImageUrl);
+      const changed = await ctx.request('PATCH', `/api/garments/${id}`, {
+        token: alice.token, body: { garment_details: { care_profile: { careLabelImageUrl: null } } },
+      });
+      assert.equal(changed.status, 403);
+    }
+  });
+
+  it('rejects unreadable and oversized photos before writing uploads', async (t) => {
+    const writes = t.mock.method(ctx.storage, 'putUpload');
+    const wide = await sharp({ create: { width: 16385, height: 1, channels: 3, background: 'red' } }).png().toBuffer();
+    const large = await sharp({ create: { width: 7100, height: 7100, channels: 3, background: 'red' } }).png().toBuffer();
+    for (const [mime, bytes, status] of [
+      ['png', wide, 413], ['png', large, 413],
+      ['png', wide.subarray(0, 40), 400],
+      ['jpeg', Buffer.from([255, 216, 255, 224]), 400],
+      ['webp', Buffer.from('RIFF0000WEBP'), 400],
+    ] as const) {
+      const url = `data:image/${mime};base64,${bytes.toString('base64')}`;
+      for (const fields of [{ image_data: url }, { garment_details: { care_profile: { careLabelImageUrl: url } } }]) {
+        const result = await ctx.request('POST', '/api/garments', {
+          token: alice.token, body: baseGarment(alice.defaultCloset, fields),
+        });
+        assert.equal(result.status, status);
+      }
+    }
+    assert.equal(writes.mock.callCount(), 0);
   });
 
   it('9. checks API key first and validates photo requirements, 3-tag cap, and 5 MB limits in analyzeGarmentPhotos', async () => {
