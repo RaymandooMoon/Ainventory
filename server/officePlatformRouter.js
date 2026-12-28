@@ -3971,6 +3971,20 @@ export function createOfficePlatformRouter(options = {}) {
     });
   });
 
+  // [UPM-OPS-06] Only the verified owner session qualifies. Board operator privileges are broader.
+  router.get('/page-opens', async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    try {
+      const reader = await resolveBoardReader?.(req);
+      if (reader?.ok !== true) return res.status(403).end();
+      res.setHeader('X-Page-Owner', 'verified');
+      return res.status(204).end();
+    } catch {
+      return res.status(503).end();
+    }
+  });
+
   // 20b. The edge adds private activity and tasks to any 200 response, so every environment
   // requires a verified operator or chairman session, even when the office read lock is off.
   router.get('/tenants/:tenantId/dev-board', async (req, res) => {
