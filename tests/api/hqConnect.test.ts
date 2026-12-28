@@ -418,6 +418,16 @@ test('[UPM-HQ-02] AI-written approval and reason text loses bidi and zero-width 
     const { mcp } = await setupAgent(hq.base);
     const res = parsed(await mcp('tools/call', toolCall('office_request_approval', { title: 'Merge ‮evil‬ PR​ 9' })));
     assert.equal(res.approval.title, 'Merge evil PR 9');
+    // Too long is refused, never cut: the person would approve words they cannot see. Hidden characters do not count.
+    const ask = (args: Record<string, unknown>) => mcp('tools/call', toolCall('office_request_approval', args));
+    for (const args of [{ title: '가'.repeat(141) }, { title: 'Go', detail: 'x'.repeat(2001) }]) {
+      const refused = await ask(args);
+      assert.equal(refused.json.result.isError, true);
+      assert.equal(refused.json.result.content[0].text, 'HQ_APPROVAL_TOO_LONG');
+    }
+    const longest = parsed(await ask({ title: '가'.repeat(140) + '\u200b', detail: '🙂'.repeat(2000) }));
+    assert.equal(Array.from(String(longest.approval.title)).length, 140);
+    assert.equal(Array.from(String(longest.approval.detail)).length, 2000);
   } finally {
     await hq.close();
   }
@@ -748,6 +758,7 @@ test('[UPM-HQ-02] workspace writes lock entitlements first on PostgreSQL, refuse
     get: (sql, args) => {
       if (sql.includes('FROM hq_entitlements')) return hasEntitlement && args[0] === 'ws_1' ? { ...ent } : undefined;
       if (sql.includes('FROM hq_users')) return args[0] === 'usr_1' ? { id: 'usr_1' } : undefined;
+      if (sql.includes('FROM hq_members')) return args[0] === 'ws_1' && args[1] === 'usr_1' ? { role: 'owner' } : undefined;
       if (sql.includes('FROM hq_agents')) return args[0] === 'agt_1' && args[1] === 'ws_1' ? { ...agent } : undefined;
       if (sql.includes('SELECT COUNT(*)')) {
         return { n: [...approvals.values()].filter((r) => r.workspace_id === args[0] && r.agent_id === args[1] && r.status === 'pending').length };

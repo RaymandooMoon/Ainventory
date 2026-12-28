@@ -493,3 +493,22 @@ test('[UPM-HQ-03] user-wide revoke blocks pre-issued unused tickets with or with
   const other = await connect(env, await signHqRealtimeTicket(KEY, { workspaceId: 'ws1', userId: 'u_other', role: 'owner' }));
   assert.equal(other.headers.get('x-test-upgrade'), '1');
 });
+
+test('[UPM-HQ-03] a closed room drops every socket and event, and stays closed for tickets and events still on their way', async () => {
+  const { env, ns, servers } = setup();
+  await publish(env, 'ws1', evt('e1'));
+  await connect(env, await ticketFor('ws1', 'member'));
+  const member = servers.at(-1)!;
+  const late = await ticketFor('ws1', 'member');
+  assert.equal((await signed(env, 'ws1', { closeRoom: true })).status, 400, 'an event signature cannot close a room');
+  assert.equal(servers.at(-1)!.closed, null);
+  for (let i = 0; i < 2; i += 1) assert.equal((await signed(env, 'ws1', { closeRoom: true }, { scope: 'revoke' })).status, 200);
+  assert.equal(member.closed?.code, 4003);
+  assert.deepEqual(ns.rooms.get('ws1')!.room.eventsAfter(0), []);
+  const refused = await connect(env, late);
+  assert.equal(refused.status, 401);
+  assert.equal(((await refused.json()) as { error: string }).error, 'ROOM_CLOSED');
+  assert.equal((await publish(env, 'ws1', evt('e2'))).status, 410);
+  assert.deepEqual(ns.rooms.get('ws1')!.room.eventsAfter(0), []);
+  assert.equal((await publish(env, 'ws2', evt('e3'))).status, 202, 'other rooms stay open');
+});

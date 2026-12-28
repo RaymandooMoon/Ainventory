@@ -18,6 +18,9 @@ import {
 export const HQ_TEMPLATES = Object.freeze(['oled-noir', 'studio-loft', 'home-office']);
 export const HQ_TOOL_KINDS = Object.freeze(['claude', 'chatgpt', 'cursor', 'gemini', 'antigravity', 'local', 'other']);
 
+/** Only these roles may change a workspace. */
+export const HQ_MANAGER_ROLES = Object.freeze(['owner', 'admin']);
+
 export class HqError extends Error {
   constructor(code, status) {
     super(code);
@@ -95,13 +98,25 @@ function toAgent(row) {
 
 /**
  * Locks the workspace entitlement row on PostgreSQL and rejects deleted workspaces.
+ * With `managerId`, the person is checked again inside the write itself: the route's check may be older than
+ * the deletion of their account. The order (person, then workspace) is the one the deletion uses.
  * @param {any} tx
  * @param {string} workspaceId
+ * @param {string | null} [managerId]
  */
-export async function lockHqWorkspace(tx, workspaceId) {
-  const lockSuffix = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
-  const entRow = await tx.prepare(`SELECT * FROM hq_entitlements WHERE workspace_id = ?${lockSuffix}`).get(workspaceId);
+export async function lockHqWorkspace(tx, workspaceId, managerId = null) {
+  const pg = tx.dialect === 'postgres';
+  if (managerId) {
+    const person = await tx.prepare(`SELECT id FROM hq_users WHERE id = ? AND deleted_at IS NULL${pg ? ' FOR SHARE' : ''}`).get(managerId);
+    if (!person) throw new HqError('HQ_AUTH_REQUIRED', 401);
+  }
+  const entRow = await tx.prepare(`SELECT * FROM hq_entitlements WHERE workspace_id = ?${pg ? ' FOR UPDATE' : ''}`).get(workspaceId);
   if (!entRow) throw new HqError('HQ_WORKSPACE_NOT_FOUND', 404);
+  if (managerId) {
+    const member = await tx.prepare('SELECT role FROM hq_members WHERE workspace_id = ? AND user_id = ?').get(workspaceId, managerId);
+    if (!member) throw new HqError('HQ_WORKSPACE_NOT_FOUND', 404);
+    if (!HQ_MANAGER_ROLES.includes(String(member.role))) throw new HqError('HQ_ROLE_REQUIRED', 403);
+  }
   return entRow;
 }
 
@@ -239,7 +254,7 @@ export async function createAgent(db, workspaceId, input = {}, now = new Date(),
   const toolKind = HQ_TOOL_KINDS.includes(input.toolKind) ? input.toolKind : 'other';
   const id = `agt_${crypto.randomUUID()}`;
   return db.transaction(async (tx) => {
-    const entRow = await lockHqWorkspace(tx, workspaceId);
+    const entRow = await lockHqWorkspace(tx, workspaceId, auditActor);
     const countRow = await tx.prepare('SELECT COUNT(*) AS n FROM hq_agents WHERE workspace_id = ?').get(workspaceId);
     if (!canAddAgent(toEntitlements(entRow), Number(countRow?.n || 0))) {
       throw new HqError('HQ_ENTITLEMENT_MAX_AGENTS', 403);
@@ -281,7 +296,7 @@ async function getAgentRow(db, workspaceId, agentId, lockSuffix = '') {
 export async function setAgentAppearance(db, workspaceId, agentId, proposal = undefined, { auditActor = null } = {}) {
   await ensureHqSchema(db);
   return db.transaction(async (tx) => {
-    const entRow = await lockHqWorkspace(tx, workspaceId);
+    const entRow = await lockHqWorkspace(tx, workspaceId, auditActor);
     const lockSuffix = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
     const ent = toEntitlements(entRow);
     const row = await getAgentRow(tx, workspaceId, agentId, lockSuffix);

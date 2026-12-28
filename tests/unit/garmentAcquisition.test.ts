@@ -1080,47 +1080,6 @@ describe('Express API live enforcement for Official-Locked Wishlist Acquisition'
       const apiCalls: Array<{ url: string; init: unknown }> = [];
       const photoUnconfirmedCalls: boolean[] = [];
       const activeGarmentIdRef = { current: opts.garmentId ?? 5 };
-      let triggerFileLoad: (() => void) | null = null;
-      const loadDone = new Promise<void>((resolve) => {
-        triggerFileLoad = resolve;
-      });
-      class MockFileReader {
-        result = 'data:image/jpeg;base64,RAW';
-        onload: (() => void) | null = null;
-        onerror: (() => void) | null = null;
-        readAsDataURL() {
-          queueMicrotask(() => {
-            opts.onBeforeFileLoad?.();
-            this.onload?.();
-            triggerFileLoad?.();
-          });
-        }
-      }
-      class MockImage {
-        width = 200;
-        height = 200;
-        onload: (() => void) | null = null;
-        onerror: (() => void) | null = null;
-        set src(_v: string) {
-          queueMicrotask(() => {
-            this.onload?.();
-          });
-        }
-      }
-      const mockDoc = {
-        createElement() {
-          return {
-            width: 0,
-            height: 0,
-            getContext() {
-              return { fillStyle: '', fillRect() {}, drawImage() {} };
-            },
-            toDataURL() {
-              return 'data:image/jpeg;base64,COMPRESSED';
-            },
-          };
-        },
-      };
       const fn = vm.runInNewContext(fnCode + '\nhandleAddGarmentPhoto', {
         uploadingPhoto: false,
         guardUserPermission: () => true,
@@ -1136,9 +1095,11 @@ describe('Express API live enforcement for Official-Locked Wishlist Acquisition'
         activeGarmentIdRef,
         isOfflineAuthContextCurrent,
         setUploadingPhoto() {},
-        FileReader: MockFileReader,
-        Image: MockImage,
-        document: mockDoc,
+        prepareUploadPreview: async () => {
+          await Promise.resolve();
+          opts.onBeforeFileLoad?.();
+          return 'data:image/jpeg;base64,COMPRESSED';
+        },
         apiFetch: async (url: string, init: unknown) => {
           apiCalls.push({ url, init });
           return opts.apiFetchImpl
@@ -1154,8 +1115,16 @@ describe('Express API live enforcement for Official-Locked Wishlist Acquisition'
         triggerHaptic() {},
         localizeApiMessage: (msg: string) => msg,
       }) as (file: unknown) => Promise<void>;
-      return { fn, toasts, updated, apiCalls, photoUnconfirmedCalls, activeGarmentIdRef, loadDone };
+      return { fn, toasts, updated, apiCalls, photoUnconfirmedCalls, activeGarmentIdRef };
     };
+
+    const failedPreview = runHandler({
+      online: true,
+      onBeforeFileLoad: () => { throw new Error('Image conversion failed'); },
+    });
+    await failedPreview.fn({ name: 'shirt.jpg' });
+    assert.equal(failedPreview.apiCalls.length, 0);
+    assert.deepEqual(failedPreview.toasts, ['Image conversion failed']);
 
     // 1) Offline: says not saved yet and sends/queues nothing.
     const offlineRun = runHandler({ online: false });

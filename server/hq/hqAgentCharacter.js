@@ -20,7 +20,7 @@ export async function setHqAgentCharacter(db, workspaceId, agentId, character, n
   if (character !== null && !isHqCrewCharacter(character)) throw new HqError('HQ_CHARACTER_INVALID', 400);
   await ensureHqSchema(db);
   return db.transaction(async (tx) => {
-    await lockHqWorkspace(tx, workspaceId);
+    await lockHqWorkspace(tx, workspaceId, auditActor);
     const lockSuffix = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
     const known = await tx.prepare(`SELECT id FROM hq_agents WHERE id = ? AND workspace_id = ?${lockSuffix}`).get(agentId, workspaceId);
     if (!known) throw new HqError('HQ_AGENT_NOT_FOUND', 404);

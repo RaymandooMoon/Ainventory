@@ -136,17 +136,21 @@ test('[UPM-HQ-03] a viewer also gets a ticket carrying the viewer role', async (
   }
 });
 
-test('[UPM-HQ-03] deleting an account revokes its live sockets in every workspace it belonged to', async () => {
+test('[UPM-HQ-03] deleting an account closes the rooms of its own offices and only its own sockets elsewhere', async () => {
   const { calls, fetchImpl } = recordingFetch();
   const hq = await startHqServer(RT_ENV, { fetchImpl });
   try {
     const call = hqClient(hq.base);
     const login = await call('POST', '/auth/mock', { subject: 'leaver' });
     const wsId = login.json.workspace.id;
+    const otherId = (await hqClient(hq.base)('POST', '/auth/mock', { subject: 'stays' })).json.workspace.id;
+    await hq.db.prepare('INSERT INTO hq_members (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)').run(otherId, login.json.user.id, 'member', new Date().toISOString());
     assert.equal((await deleteOwnAccount(call)).status, 200);
     await new Promise((r) => setTimeout(r, 20));
-    const revoke = calls.find((c) => c.url.endsWith('/revoke'));
-    assert.equal(revoke?.url, `https://rt.example/internal/workspaces/${wsId}/revoke`);
+    const sentTo = (id: string) => calls.filter((c) => c.url === `https://rt.example/internal/workspaces/${id}/revoke`).map((c) => JSON.parse(String(c.init.body)));
+    assert.deepEqual(sentTo(wsId), [{ closeRoom: true }]);
+    assert.deepEqual(sentTo(otherId), [{ userId: login.json.user.id }]);
+    const revoke = calls.find((c) => c.url.includes(wsId));
     const headers = revoke!.init.headers as Record<string, string>;
     const verdict = await verifyHqRealtimeEvent(KEY, {
       timestamp: Number(headers['x-hq-timestamp']),
@@ -156,7 +160,6 @@ test('[UPM-HQ-03] deleting an account revokes its live sockets in every workspac
       scope: 'revoke',
     });
     assert.equal(verdict, 'OK');
-    assert.deepEqual(JSON.parse(String(revoke!.init.body)), { userId: login.json.user.id });
   } finally {
     await hq.close();
   }
@@ -227,4 +230,16 @@ test('[UPM-HQ-03] an old worker can refuse a session revoke without a user-wide 
   assert.equal(bodies.length, 1);
   assert.equal('userId' in JSON.parse(bodies[0]), false);
   assert.deepEqual(warnings, []);
+});
+
+test('[UPM-HQ-03] a worker that cannot close a room still closes the sockets of the owner who left', async () => {
+  const bodies: unknown[] = [];
+  const fetchImpl = async (_url: unknown, init: { body: string }) => {
+    const body = JSON.parse(init.body);
+    bodies.push(body);
+    return new Response('{}', { status: body.closeRoom ? 400 : 200 });
+  };
+  const publish = createHqRealtimePublisher({ env: RT_ENV, fetchImpl: fetchImpl as never, logger: { warn() {} } });
+  assert.equal(await publish.closeRoom('ws1', 'usr_1'), true);
+  assert.deepEqual(bodies, [{ closeRoom: true }, { userId: 'usr_1' }]);
 });
