@@ -7,5 +7,6 @@ const dayFormat = new Intl.DateTimeFormat('en-CA', {
 
 /** @param {number} timeMs @returns {string} YYYY-MM-DD */
 export function hqActivityDay(timeMs) {
-  return dayFormat.format(timeMs);
+  const parts = Object.fromEntries(dayFormat.formatToParts(timeMs).map(part => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
 }

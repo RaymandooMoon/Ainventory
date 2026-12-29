@@ -10,10 +10,13 @@ import { HqError, lockHqWorkspace } from './hqWorkspaceService.js';
 
 const DAY_MS = 86_400_000;
 
-/** Same-day events keep the streak, the next day extends it, a gap restarts it; older days change nothing. */
+/**
+ * Same-day events keep the streak, the next day extends it, a gap restarts it; older days change nothing.
+ * Compares the time of the last event, not last_active_day: rows written before the switch hold UTC days there.
+ */
 const NEXT_STREAK = `CASE
-  WHEN hq_agent_progress.last_active_day >= excluded.last_active_day THEN hq_agent_progress.streak_days
-  WHEN hq_agent_progress.last_active_day = ? THEN hq_agent_progress.streak_days + 1
+  WHEN hq_agent_progress.updated_at >= ? THEN hq_agent_progress.streak_days
+  WHEN hq_agent_progress.updated_at >= ? THEN hq_agent_progress.streak_days + 1
   ELSE 1 END`;
 
 /**
@@ -24,7 +27,8 @@ const NEXT_STREAK = `CASE
  */
 export async function upsertHqAgentActivity(tx, { workspaceId, agentId, task }, now = new Date()) {
   const today = hqActivityDay(now.getTime());
-  const yesterday = hqActivityDay(now.getTime() - DAY_MS);
+  const dayStart = Date.parse(`${today}T00:00:00+09:00`);
+  const starts = [new Date(dayStart).toISOString(), new Date(dayStart - DAY_MS).toISOString()];
   await tx
     .prepare(
       `INSERT INTO hq_agent_progress (agent_id, workspace_id, tasks_total, streak_days, best_streak, last_active_day, updated_at)
@@ -33,12 +37,13 @@ export async function upsertHqAgentActivity(tx, { workspaceId, agentId, task }, 
          tasks_total = hq_agent_progress.tasks_total + excluded.tasks_total,
          streak_days = ${NEXT_STREAK},
          best_streak = CASE WHEN ${NEXT_STREAK} > hq_agent_progress.best_streak THEN ${NEXT_STREAK} ELSE hq_agent_progress.best_streak END,
-         last_active_day = CASE WHEN excluded.last_active_day > hq_agent_progress.last_active_day
+         last_active_day = CASE WHEN excluded.updated_at > hq_agent_progress.updated_at
            THEN excluded.last_active_day ELSE hq_agent_progress.last_active_day END,
-         updated_at = excluded.updated_at
+         updated_at = CASE WHEN excluded.updated_at > hq_agent_progress.updated_at
+           THEN excluded.updated_at ELSE hq_agent_progress.updated_at END
        WHERE hq_agent_progress.workspace_id = excluded.workspace_id`
     )
-    .run(agentId, workspaceId, task ? 1 : 0, today, now.toISOString(), yesterday, yesterday, yesterday);
+    .run(agentId, workspaceId, task ? 1 : 0, today, now.toISOString(), ...starts, ...starts, ...starts);
 }
 
 /**
@@ -71,6 +76,6 @@ export function toHqAgentProgress(row) {
     tasksTotal: Number(row?.progress_tasks || 0),
     streakDays: Number(row?.progress_streak || 0),
     bestStreak: Number(row?.progress_best || 0),
-    lastActiveDay: row?.progress_day ? String(row.progress_day) : null,
+    lastActiveDay: row?.progress_at ? hqActivityDay(Date.parse(row.progress_at)) : null,
   };
 }
