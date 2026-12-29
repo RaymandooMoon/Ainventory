@@ -444,7 +444,7 @@ const WEATHER_SCENARIOS = {
     alertStylingDirectives: ['rain_storm'],
     isSimulated: true,
   },
-  sleet: {
+  sleet_freezing: {
     label: '눈과 비가 섞인 진눈깨비',
     condition: '진눈깨비',
     weatherCode: 68,

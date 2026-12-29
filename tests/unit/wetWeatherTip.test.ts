@@ -132,6 +132,16 @@ describe('wetWeatherTip', () => {
     assert.equal(web.weatherTipEn, server.weather.weatherTipEn);
   });
 
+  it('answers the sleet preview with sleet, not with the live forecast', async () => {
+    const sleet = await fetchTomorrowWeather('seoul', 'sleet_freezing');
+    assert.equal(sleet.scenarioKey, 'sleet_freezing');
+    assert.equal(sleet.condition, '진눈깨비');
+    assert.equal(sleet.isSimulated, true);
+    const plan = buildWeatherRecommendations(sleet, sampleCloset, [], null, { isPremium: true });
+    assert.equal(plan.weather.weatherTip.includes('눈이나 비 소식(85%)'), true);
+    assert.equal(resolveEffectiveWeatherFromRaw({ scenarioKey: 'sleet_freezing', weatherCode: 1, tempMin: -6, tempMax: 2 }), 'sleet');
+  });
+
   it('counts 80 to 82 as rain showers, not snow', () => {
     assert.deepEqual([71, 77, 85, 86].map(isSnowWeatherCode), [true, true, true, true]);
     assert.deepEqual([61, 80, 81, 82, 95].map(isSnowWeatherCode), [false, false, false, false, false]);

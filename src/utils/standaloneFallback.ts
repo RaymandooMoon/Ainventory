@@ -1181,8 +1181,8 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     weatherTipEn:
       'Dust-mixed rain combining yellow dust fine particles and rain. Avoid light clothes and suede, and wear an easy-wash dark waterproof shell.',
   },
-  sleet: {
-    key: 'sleet',
+  sleet_freezing: {
+    key: 'sleet_freezing',
     label: '눈과 비가 섞인 진눈깨비',
     cityName: '서울',
     condition: '진눈깨비',

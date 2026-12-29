@@ -448,7 +448,7 @@ function mapScenarioTokenToWeatherMode(token: string): WeatherMode | null {
   if (clean === 'mud_rain' || clean === 'mud rain' || clean === '황사비' || clean === '흙비') {
     return 'mud_rain';
   }
-  if (clean === 'sleet' || clean === '진눈깨비') {
+  if (clean === 'sleet' || clean === 'sleet_freezing' || clean === '진눈깨비') {
     return 'sleet';
   }
   if (clean === 'typhoon' || clean === '태풍') {
