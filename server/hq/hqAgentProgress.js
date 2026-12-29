@@ -2,13 +2,13 @@
  * Lifetime progress per AI for the Charm view: approval requests and look proposals sent, plus the day streak.
  * The audit log is kept for 7 days only, so level and streak would shrink without
  * this counter. One row per agent, updated in a single upsert so parallel tool
- * calls cannot lose an increment. Days are UTC (YYYY-MM-DD).
+ * calls cannot lose an increment. Days follow the Seoul calendar (YYYY-MM-DD).
  */
+import { hqActivityDay } from '../../src/shared/hqActivityDay.js';
 import { ensureHqSchema } from './hqSchema.js';
 import { HqError, lockHqWorkspace } from './hqWorkspaceService.js';
 
 const DAY_MS = 86_400_000;
-const utcDay = (date) => date.toISOString().slice(0, 10);
 
 /** Same-day events keep the streak, the next day extends it, a gap restarts it; older days change nothing. */
 const NEXT_STREAK = `CASE
@@ -23,8 +23,8 @@ const NEXT_STREAK = `CASE
  * @param {Date} [now]
  */
 export async function upsertHqAgentActivity(tx, { workspaceId, agentId, task }, now = new Date()) {
-  const today = utcDay(now);
-  const yesterday = utcDay(new Date(now.getTime() - DAY_MS));
+  const today = hqActivityDay(now.getTime());
+  const yesterday = hqActivityDay(now.getTime() - DAY_MS);
   await tx
     .prepare(
       `INSERT INTO hq_agent_progress (agent_id, workspace_id, tasks_total, streak_days, best_streak, last_active_day, updated_at)

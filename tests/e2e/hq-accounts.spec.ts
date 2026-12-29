@@ -88,6 +88,7 @@ test.describe('[UPM-HQ-01] Mooncrew accounts and signup gates', () => {
     await expect(page.getByTestId('hq-account-counts')).toContainText('1,234');
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     await expect(page.getByTestId('hq-account-page')).toContainText('27일(한국 시간) 전에 다른 사람 사무실에 등록하거나 교체한 관리자 키');
+    await expect(page.getByTestId('hq-account-page')).toContainText('계정과 키를 잇는 기록이 없어');
     await expect(button).toBeDisabled();
     await word.fill('삭제하기');
     await expect(button).toBeDisabled();

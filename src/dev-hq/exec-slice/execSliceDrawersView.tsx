@@ -175,6 +175,7 @@ export function renderBottomDock(
 ) {
   const { ctrlRef, pack, solarHour, setSolarHour, weather, setWeather, weatherLevel, setWeatherLevel, showWalkmask, setShowWalkmask, hudHidden, integrationsRead, publicViewMode, sandboxMode, setSandboxMode, snapshot, bridgeConnected, officeStateRead, latestHeadline, commandSending, globalCommandInput, setGlobalCommandInput, globalCommandNotice, brainThinkingAgentId, lastBrainBanner, approvals, activeSkin, toggleRightDrawer, handleSendGlobalSlashCommand, handleTriggerLiveMcpApproval, isNoir, boardroomCount, integrationChecks, waitingWorkText, pendingCommandCount, boardCopy } = v;
   const boardLocksActors = hasBoardControlledActors(devBoard?.activity.office);
+  const en = v.locale === 'en';
   const realPendingCount = countRealPending(approvals);
   const approvalCountView = resolveReadCount(officeStateRead, realPendingCount);
   const commandCountView = resolveReadCount(officeStateRead, pendingCommandCount);
@@ -246,6 +247,7 @@ export function renderBottomDock(
               aria-invalid={globalCommandInput.length > COMMAND_LIMIT}
               type="text"
               data-testid="slice-slash-input"
+              aria-describedby={v.chairmanAuthenticated ? undefined : 'slice-command-access'}
               className="exec-slice-slash-input"
               value={globalCommandInput}
               onChange={(e) => setGlobalCommandInput(e.target.value)}
@@ -282,6 +284,11 @@ export function renderBottomDock(
               <span className="exec-slice-label-desktop">{commandSending ? '전송 중' : '명령 실행'}</span>
               <span className="exec-slice-label-mobile">{commandSending ? '전송' : '실행'}</span>
             </button>
+            {!v.chairmanAuthenticated && (
+              <small id="slice-command-access" style={{ fontSize: 11 }}>
+                {en ? 'Only signed-in operators can run commands.' : '로그인한 운영자만 쓸 수 있어요'}
+              </small>
+            )}
             {globalCommandNotice && (
               <span
                 data-testid="slice-slash-notice"
@@ -414,7 +421,9 @@ export function renderBottomDock(
                 whiteSpace: 'nowrap',
               }}
             >
-              {snapshot?.autonomousRoamEnabled === false ? '실업무 전용 ON' : '자율 생활 활성'}
+              {snapshot?.autonomousRoamEnabled === false
+                ? (en ? 'Work only ON' : '실업무 전용 ON')
+                : (en ? 'Automatic character movement' : '캐릭터 자동 움직임')}
             </button>
 
             <button
@@ -475,7 +484,9 @@ export function renderBottomDock(
                 whiteSpace: 'nowrap',
               }}
             >
-              {sandboxMode ? '샌드박스 닫기 ▾' : '샌드박스 · 시뮬레이터 ▴'}
+              {sandboxMode
+                ? (en ? 'Close sandbox ▾' : '샌드박스 닫기 ▾')
+                : (en ? 'Scene test controls ▴' : '연출 시험 조작 ▴')}
             </button>
           </div>
         </div>

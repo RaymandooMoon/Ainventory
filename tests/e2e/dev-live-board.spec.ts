@@ -56,8 +56,12 @@ async function openDev(page: Page, width: number, height: number) {
 
 test('[UPM-OPS-06] without a sign-in the board shows only the sign-in line', async ({ page }) => {
   await page.route(BOARD_URL, (route) => route.fulfill({ status: 401, json: { ok: false } }));
+  await page.route('**/api/dev-hq/state', route => route.fulfill({ status: 401, json: {} }));
   await openDev(page, 1440, 900);
   await expect(page.getByTestId('dev-board-locked')).toBeVisible();
+  await expect(page.getByTestId('slice-slash-command-bar').getByText('로그인한 운영자만 쓸 수 있어요')).toBeVisible();
+  await expect(page.getByTestId('slice-toggle-roam')).toHaveText('캐릭터 자동 움직임');
+  await expect(page.getByTestId('slice-mode-toggle')).toContainText('연출 시험 조작');
   await expect(page.getByTestId('dev-board-counts')).toHaveCount(0);
   await page.getByTestId('slice-toggle-monitor').click();
   await expect(page.getByTestId('dev-board-panel')).toContainText('의장 로그인');
@@ -85,11 +89,13 @@ test('[UPM-OPS-06] a refused sign-in says why, on a phone', async ({ page }) => 
 for (const [name, width, height] of [['desktop', 1440, 900], ['phone', 393, 852]] as const) {
   test(`[UPM-OPS-06] signed in, the board shows the measured state and unread parts say why (${name})`, async ({ page }) => {
     await page.route(BOARD_URL, (route) => route.fulfill({ json: board() }));
+    await page.route('**/api/dev-hq/state', route => route.fulfill({ json: { chairmanAuthenticated: true } }));
     await openDev(page, width, height);
+    await expect(page.getByTestId('slice-slash-command-bar')).not.toContainText('로그인한 운영자만 쓸 수 있어요');
     if (name === 'phone') await page.getByTestId('dev-board-strip').getByRole('button', { name: '개발 현황판' }).click();
     await expect(page.getByTestId('dev-board-counts')).toHaveText(
-      // 숫자마다 어디서 온 값인지(AI 자체 보고 / 측정됨)가 붙어야 합니다.
-      /^AI 자체 보고[^측]*작업 중1AI 자체 보고.*내 확인2측정됨.*열린 PR2건 이상측정됨.*실패한 검사1$/
+      // 숫자마다 어디서 온 값인지(AI가 보고 / 실제 측정)가 붙어야 합니다.
+      /^AI가 보고[^측]*작업 중1AI가 보고.*내 확인2실제 측정.*열린 PR2건 이상실제 측정.*실패한 검사1$/
     );
     await expect(page.getByTestId('dev-board-partial')).toContainText('케미');
 

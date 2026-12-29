@@ -47,6 +47,30 @@ test('[UPM-HQ-04] approval requests count as tasks; usage reports mark an active
   }
 });
 
+test('[UPM-HQ-04] agent progress rolls over at midnight in Seoul and stays put at 09:00', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-31T14:59:59.000Z') });
+  const hq = await startHqServer();
+  try {
+    const { call, wsId, mcp } = await setupAgent(hq.base);
+    for (const [at, day, streak] of [
+      ['2026-12-31T14:59:59.999Z', '2026-12-31', 1],
+      ['2026-12-31T15:00:00.000Z', '2027-01-01', 2],
+      ['2026-12-31T23:59:59.999Z', '2027-01-01', 2],
+      ['2027-01-01T00:00:00.000Z', '2027-01-01', 2],
+    ] as const) {
+      t.mock.timers.setTime(Date.parse(at));
+      const report = await mcp('tools/call', toolCall('office_report_usage', { tokensIn: 1 }));
+      assert.equal(report.json.result.structuredContent.status, 'recorded');
+      const progress = await progressOf(call, wsId);
+      assert.equal(progress.lastActiveDay, day, at);
+      assert.equal(progress.streakDays, streak, at);
+      assert.equal(progress.bestStreak, streak, at);
+    }
+  } finally {
+    await hq.close();
+  }
+});
+
 test('[UPM-HQ-04] the streak grows on consecutive days, resets after a gap and keeps the best', async () => {
   const hq = await startHqServer();
   try {
