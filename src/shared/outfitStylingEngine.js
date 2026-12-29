@@ -42,9 +42,9 @@ const HEAD_SUBS = new Set(['headwear', 'cap', 'hat', 'beanie', 'beret', 'bucket_
 const NECK_SUBS = new Set(['neckwear', 'scarf', 'muffler', 'tie', 'necktie']);
 const GLOVE_SUBS = new Set(['gloves', 'leather_gloves', 'mittens']);
 const MID_OUTER_SUBS = new Set(['blazer', 'jacket', 'denim_jacket', 'leather_jacket', 'field_jacket']);
-const MISSING_OUTER_RATIONALE_KO =
+export const MISSING_OUTER_RATIONALE_KO =
   '겉옷이 필요한 날씨지만 옷장에서 알맞은 겉옷을 찾지 못해 겉옷 없이 구성했습니다.';
-const MISSING_OUTER_RATIONALE_EN =
+export const MISSING_OUTER_RATIONALE_EN =
   'The weather calls for a coat, but no suitable one was found in your closet, so this outfit goes without one.';
 
 function withMissingOuterNotice(text, notice) {
@@ -636,7 +636,7 @@ export function buildLookRecommendationPayload({
   const safeSelected = Array.isArray(selectedVariants) ? selectedVariants : [];
   if (safeSelected.length === 0) return null;
 
-  const isMissingOuter = (cand) => Boolean(weatherCtx?.needOuter && !cand?.loadoutBySlot?.outer);
+  const isMissingOuter = (cand) => weatherCtx?.needOuter === true && !cand?.loadoutBySlot?.outer;
 
   const buildRationale = (cand, variantIdx) => {
     const missingOuter = isMissingOuter(cand);
@@ -728,12 +728,12 @@ export function buildLookRecommendationPayload({
     }
 
     const missingOuter = isMissingOuter(cand);
-    const directorRationaleKo = missingOuter
-      ? withMissingOuterNotice(cand.directorRationaleKo, MISSING_OUTER_RATIONALE_KO)
-      : cand.directorRationaleKo || null;
-    const directorRationaleEn = missingOuter
-      ? withMissingOuterNotice(cand.directorRationaleEn, MISSING_OUTER_RATIONALE_EN)
-      : cand.directorRationaleEn || null;
+    const directorRationaleKo = cand.directorRationaleKo || null;
+    const directorRationaleEn = cand.directorRationaleEn || null;
+    const rationaleEn =
+      missingOuter && String(cand.directorRationaleEn || '').trim()
+        ? withMissingOuterNotice(cand.directorRationaleEn, MISSING_OUTER_RATIONALE_EN)
+        : directorRationaleEn;
     const pcSync = computePcSync(cand.items);
     const suitabilityScore = Math.min(99, Math.max(82, 97 - lookIdx * 2 - vIdx * 2));
     return {
@@ -753,7 +753,8 @@ export function buildLookRecommendationPayload({
       itemIds: cand.items.map((it) => Number(it.id)),
       loadoutBySlot: cand.loadoutBySlot,
       rationale: buildRationale(cand, vIdx),
-      rationaleEn: directorRationaleEn,
+      rationaleEn,
+      outerMissing: missingOuter,
       directorRationaleKo,
       directorRationaleEn,
       directorItemNotes: cand.directorItemNotes || null,
@@ -784,6 +785,7 @@ export function buildLookRecommendationPayload({
     loadoutBySlot: primary.loadoutBySlot || {},
     rationale: primary.rationale || '',
     rationaleEn: primary.rationaleEn || null,
+    outerMissing: Boolean(primary.outerMissing),
     suitabilityScore: primary.suitabilityScore ?? 95,
     personalColorSync: primary.personalColorSync ?? 90,
     variants: hydratedVariants,

@@ -12,6 +12,10 @@
  */
 
 import {
+  MISSING_OUTER_RATIONALE_EN,
+  MISSING_OUTER_RATIONALE_KO,
+} from './outfitStylingEngine.js';
+import {
   LOOK_STYLE_PRESETS,
   VARIANT_SLOT_META,
   resolveLookStylePresetKey,
@@ -176,6 +180,13 @@ function describeFabric(garment, isEn) {
     if (f.includes(key)) return isEn ? enMap[key] : koMap[key];
   }
   return '';
+}
+
+function prependMissingOuterNotice(text, notice) {
+  const raw = String(text || '').trim();
+  if (!raw) return notice;
+  const withoutNotice = raw.replaceAll(notice, '').replace(/\s+/g, ' ').trim();
+  return withoutNotice ? `${notice} ${withoutNotice}` : notice;
 }
 
 function getDistinctColorsSummary(items) {
@@ -555,6 +566,18 @@ export function buildOutfitExplanation({
     avgTemp <= 5 &&
     !equippedSlots?.outer &&
     !equippedEntries.some((e) => classifyItemThermalTier(e.garment, { avgTemp, isRainy, isSnowy, isWindy }) === 1 && e.slotKey === 'outer');
+  const hasEquippedOuter = equippedEntries.some(({ slotKey, garment }) => {
+    if (slotKey === 'outer' || slotKey === 'outer_mid') return true;
+    const cat = String(garment?.category || '').trim().toLowerCase();
+    return cat === 'outer' || cat === 'outerwear';
+  });
+  const recOuterMissing =
+    variant && typeof variant.outerMissing === 'boolean'
+      ? variant.outerMissing
+      : variantIdx === 0
+        ? rec?.outerMissing === true
+        : false;
+  const isOuterMissing = recOuterMissing && !hasEquippedOuter;
   const hasHeatRisk =
     avgTemp !== null &&
     avgTemp >= 26 &&
@@ -584,20 +607,6 @@ export function buildOutfitExplanation({
   let overallSummaryEn = '';
 
   if (isCustomEdited || isShowcase) {
-    const weatherAssessKo = hasColdRisk
-      ? `현재 체감 ${tempRangeKo}에는 아우터 보온이 부족할 수 있어 겉옷을 더하면 더 든든해요.`
-      : hasHeatRisk
-        ? `오늘 기온 ${tempRangeKo}에는 아우터가 조금 더울 수 있어요.`
-        : avgTemp !== null
-          ? `${isShowcase ? '이 코디는' : '직접 바꾸신 조합도'} 오늘 체감 ${tempRangeKo} 날씨에 무리 없이 잘 맞아요.`
-          : `${isShowcase ? '이 코디의' : '직접 바꾸신 조합의'} 컬러와 아이템 균형을 정리했어요.`;
-    const weatherAssessEn = hasColdRisk
-      ? `At ${tempRangeEn}, adding an outer layer will keep you warmer.`
-      : hasHeatRisk
-        ? `At ${tempRangeEn}, this outer layer may feel warm outdoors.`
-        : avgTemp !== null
-          ? `${isShowcase ? 'This outfit' : 'Your custom mix still'} fits today's ${tempRangeEn} weather comfortably.`
-          : `Summarized the palette and piece balance for ${isShowcase ? 'this outfit' : 'your custom mix'}.`;
     const colorLineKo =
       distinctColors.length >= 2
         ? `${distinctColors.slice(0, 3).join(' · ')} 중심으로 전체 톤 균형이 ${paletteScore >= 4 ? '안정적이에요.' : '무난하게 이어져요.'}`
@@ -606,51 +615,79 @@ export function buildOutfitExplanation({
       distinctColors.length >= 2
         ? `The ${distinctColors.length}-tone palette stays ${paletteScore >= 4 ? 'well balanced' : 'cohesive'}.`
         : 'A quiet monochrome balance holds the look together.';
-    overallSummaryKo = `${weatherAssessKo} ${colorLineKo}`;
-    overallSummaryEn = `${weatherAssessEn} ${colorLineEn}`;
+    if (isOuterMissing) {
+      overallSummaryKo = `${MISSING_OUTER_RATIONALE_KO} ${colorLineKo}`;
+      overallSummaryEn = `${MISSING_OUTER_RATIONALE_EN} ${colorLineEn}`;
+    } else {
+      const weatherAssessKo = hasColdRisk
+        ? `현재 체감 ${tempRangeKo}에는 아우터 보온이 부족할 수 있어 겉옷을 더하면 더 든든해요.`
+        : hasHeatRisk
+          ? `오늘 기온 ${tempRangeKo}에는 아우터가 조금 더울 수 있어요.`
+          : avgTemp !== null
+            ? `${isShowcase ? '이 코디는' : '직접 바꾸신 조합도'} 오늘 체감 ${tempRangeKo} 날씨에 무리 없이 잘 맞아요.`
+            : `${isShowcase ? '이 코디의' : '직접 바꾸신 조합의'} 컬러와 아이템 균형을 정리했어요.`;
+      const weatherAssessEn = hasColdRisk
+        ? `At ${tempRangeEn}, adding an outer layer will keep you warmer.`
+        : hasHeatRisk
+          ? `At ${tempRangeEn}, this outer layer may feel warm outdoors.`
+          : avgTemp !== null
+            ? `${isShowcase ? 'This outfit' : 'Your custom mix still'} fits today's ${tempRangeEn} weather comfortably.`
+            : `Summarized the palette and piece balance for ${isShowcase ? 'this outfit' : 'your custom mix'}.`;
+      overallSummaryKo = `${weatherAssessKo} ${colorLineKo}`;
+      overallSummaryEn = `${weatherAssessEn} ${colorLineEn}`;
+    }
   } else {
-    const weatherLeadKo =
-      avgTemp === null
-        ? '날씨 정보가 확인되지 않아 실루엣과 컬러 균형 중심으로 정리한 조합이에요.'
-        : isSnowy
-          ? `눈·추위(${avgTemp}°C)에 대비해 보온이 확실한 아우터와 안정감 있는 슈즈를 최우선으로 맞췄어요.`
-          : isRainy
-            ? `강수 예보와 체감 ${tempRangeKo}에 맞춰 비 걱정 없는 실용 레이어드로 구성했어요.`
-            : isWindy
-              ? `바람이 부는 체감 ${avgTemp}°C 날씨에 방풍 레이어드를 중심으로 체온을 지키게 조합했어요.`
-              : `오늘 체감 ${tempRangeKo} 기온에 가장 쾌적한 보온감으로 맞춘 조합이에요.`;
-    const weatherLeadEn =
-      avgTemp === null
-        ? 'Built around silhouette and palette balance while live weather is unavailable.'
-        : isSnowy
-          ? `Prioritizes warm insulation and sturdy footwear for snowy ${avgTemp}°C conditions.`
-          : isRainy
-            ? `Built for rain and ${tempRangeEn} with weather-ready layers.`
-            : isWindy
-              ? `Centered on wind-shielding layers to stay comfortable at ${avgTemp}°C.`
-              : `Tuned for comfortable layering across today's ${tempRangeEn} forecast.`;
-
     const directorSummaryKo = aiSkippedReason
       ? ''
-      : variant?.directorRationaleKo || (variantIdx === 0 ? rec?.directorRationaleKo : null) || '';
+      : String(variant?.directorRationaleKo || (variantIdx === 0 ? rec?.directorRationaleKo : null) || '').trim();
     const directorSummaryEn = aiSkippedReason
       ? ''
-      : variant?.directorRationaleEn || (variantIdx === 0 ? rec?.directorRationaleEn : null) || '';
+      : String(variant?.directorRationaleEn || (variantIdx === 0 ? rec?.directorRationaleEn : null) || '').trim();
+    const paletteLineKo =
+      distinctColors.length >= 2
+        ? `${distinctColors.slice(0, 3).join(' · ')} 컬러 조합으로 단조로움을 피했어요.`
+        : '차분한 톤온톤 밸런스로 정리했어요.';
 
-    if (directorSummaryKo) {
-      overallSummaryKo = `${directorSummaryKo} ${styleGrammar.ko}`;
+    if (isOuterMissing) {
+      overallSummaryKo = directorSummaryKo
+        ? `${prependMissingOuterNotice(directorSummaryKo, MISSING_OUTER_RATIONALE_KO)} ${styleGrammar.ko}`
+        : `${MISSING_OUTER_RATIONALE_KO} ${styleGrammar.ko} ${paletteLineKo}`;
+      overallSummaryEn = directorSummaryEn
+        ? `${prependMissingOuterNotice(directorSummaryEn, MISSING_OUTER_RATIONALE_EN)} ${styleGrammar.en}`
+        : `${MISSING_OUTER_RATIONALE_EN} ${styleGrammar.en}`;
     } else {
-      const paletteLineKo =
-        distinctColors.length >= 2
-          ? `${distinctColors.slice(0, 3).join(' · ')} 컬러 조합으로 단조로움을 피했어요.`
-          : '차분한 톤온톤 밸런스로 정리했어요.';
-      overallSummaryKo = `${weatherLeadKo} ${styleGrammar.ko} ${paletteLineKo}`;
-    }
+      const weatherLeadKo =
+        avgTemp === null
+          ? '날씨 정보가 확인되지 않아 실루엣과 컬러 균형 중심으로 정리한 조합이에요.'
+          : isSnowy
+            ? `눈·추위(${avgTemp}°C)에 대비해 보온이 확실한 아우터와 안정감 있는 슈즈를 최우선으로 맞췄어요.`
+            : isRainy
+              ? `강수 예보와 체감 ${tempRangeKo}에 맞춰 비 걱정 없는 실용 레이어드로 구성했어요.`
+              : isWindy
+                ? `바람이 부는 체감 ${avgTemp}°C 날씨에 방풍 레이어드를 중심으로 체온을 지키게 조합했어요.`
+                : `오늘 체감 ${tempRangeKo} 기온에 가장 쾌적한 보온감으로 맞춘 조합이에요.`;
+      const weatherLeadEn =
+        avgTemp === null
+          ? 'Built around silhouette and palette balance while live weather is unavailable.'
+          : isSnowy
+            ? `Prioritizes warm insulation and sturdy footwear for snowy ${avgTemp}°C conditions.`
+            : isRainy
+              ? `Built for rain and ${tempRangeEn} with weather-ready layers.`
+              : isWindy
+                ? `Centered on wind-shielding layers to stay comfortable at ${avgTemp}°C.`
+                : `Tuned for comfortable layering across today's ${tempRangeEn} forecast.`;
 
-    if (directorSummaryEn) {
-      overallSummaryEn = `${directorSummaryEn} ${styleGrammar.en}`;
-    } else {
-      overallSummaryEn = `${weatherLeadEn} ${styleGrammar.en}`;
+      if (directorSummaryKo) {
+        overallSummaryKo = `${directorSummaryKo} ${styleGrammar.ko}`;
+      } else {
+        overallSummaryKo = `${weatherLeadKo} ${styleGrammar.ko} ${paletteLineKo}`;
+      }
+
+      if (directorSummaryEn) {
+        overallSummaryEn = `${directorSummaryEn} ${styleGrammar.en}`;
+      } else {
+        overallSummaryEn = `${weatherLeadEn} ${styleGrammar.en}`;
+      }
     }
   }
 
@@ -664,9 +701,11 @@ export function buildOutfitExplanation({
             : '날씨를 읽지 못했어요'
           : hasColdRisk
             ? `${avgTemp}°C · 보온 보완 권장`
-            : hasHeatRisk
-              ? `${avgTemp}°C · 가벼운 착장 권장`
-              : `체감 ${avgTemp}°C 적정`,
+            : isOuterMissing
+              ? `${avgTemp}°C · 겉옷 없음`
+              : hasHeatRisk
+                ? `${avgTemp}°C · 가벼운 착장 권장`
+                : `체감 ${avgTemp}°C 적정`,
       en:
         avgTemp === null
           ? weather?.reading === 'pending'
@@ -674,9 +713,11 @@ export function buildOutfitExplanation({
             : 'Weather unavailable'
           : hasColdRisk
             ? `${avgTemp}°C · Add Warmth`
-            : hasHeatRisk
-              ? `${avgTemp}°C · Runs Warm`
-              : `${avgTemp}°C Weather Fit`,
+            : isOuterMissing
+              ? `${avgTemp}°C · No coat`
+              : hasHeatRisk
+                ? `${avgTemp}°C · Runs Warm`
+                : `${avgTemp}°C Weather Fit`,
     },
     {
       key: 'style',

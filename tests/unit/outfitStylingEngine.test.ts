@@ -4,6 +4,8 @@ import { describe, it } from 'node:test';
 import { buildWeatherRecommendations } from '../../server/engine.js';
 import { LUXURY_STREET_CATALOG } from '../../src/shared/luxuryStreetCatalog.js';
 import {
+  MISSING_OUTER_RATIONALE_EN,
+  MISSING_OUTER_RATIONALE_KO,
   applyPaywallToRecommendations,
   buildLookRecommendationPayload,
   computePaletteBalanceScore,
@@ -615,10 +617,9 @@ describe('Outfit Styling Engine — Laws #1 & #2, Street vs Hip-Hop & 3-Variant 
       weatherCtx: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
       isPremium: true,
     });
-    assert.equal(
-      missingOuter?.rationale,
-      '겉옷이 필요한 날씨지만 옷장에서 알맞은 겉옷을 찾지 못해 겉옷 없이 구성했습니다.'
-    );
+    assert.equal(missingOuter?.outerMissing, true);
+    assert.equal(missingOuter?.variants[0].outerMissing, true);
+    assert.equal(missingOuter?.rationale, MISSING_OUTER_RATIONALE_KO);
 
     const noOuterWarm = buildLookRecommendationPayload({
       lookId: 'commute',
@@ -628,6 +629,8 @@ describe('Outfit Styling Engine — Laws #1 & #2, Street vs Hip-Hop & 3-Variant 
       weatherCtx: { avgTemp: 22, tempMin: 18, tempMax: 26, needOuter: false },
       isPremium: true,
     });
+    assert.equal(noOuterWarm?.outerMissing, false);
+    assert.equal(noOuterWarm?.variants[0].outerMissing, false);
     assert.equal(
       noOuterWarm?.rationale,
       '낮 기온이 26°C까지 올라 아우터 없이 쾌적한 단품 실루엣을 구성했습니다.'
@@ -641,12 +644,11 @@ describe('Outfit Styling Engine — Laws #1 & #2, Street vs Hip-Hop & 3-Variant 
       weatherCtx: { avgTemp: 22, tempMin: 18, tempMax: Number.NaN, needOuter: false },
       isPremium: true,
     });
+    assert.equal(noOuterUnknownTemp?.outerMissing, false);
     assert.equal(noOuterUnknownTemp?.rationale, '겉옷 없이 구성했습니다.');
   });
 
-  it('appends the missing-outer notice once to director KO/EN rationales without mutating candidates, and omits it when an outer is present or not needed', () => {
-    const noticeKo = '겉옷이 필요한 날씨지만 옷장에서 알맞은 겉옷을 찾지 못해 겉옷 없이 구성했습니다.';
-    const noticeEn = 'The weather calls for a coat, but no suitable one was found in your closet, so this outfit goes without one.';
+  it('sets outerMissing on top level and unlocked variants, keeps director fields plain, and adds the notice once to rationale/rationaleEn when needed', () => {
     const countOccurrences = (text: string | null | undefined, needle: string) =>
       text ? text.split(needle).length - 1 : 0;
 
@@ -670,22 +672,24 @@ describe('Outfit Styling Engine — Laws #1 & #2, Street vs Hip-Hop & 3-Variant 
       weatherCtx: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
       isPremium: true,
     });
-    assert.equal(missingOuterRec?.rationale, `단정한 단품 조합입니다. ${noticeKo}`);
-    assert.equal(missingOuterRec?.directorRationaleKo, `단정한 단품 조합입니다. ${noticeKo}`);
-    assert.equal(missingOuterRec?.directorRationaleEn, `A clean single-layer pairing. ${noticeEn}`);
-    assert.equal(missingOuterRec?.rationaleEn, `A clean single-layer pairing. ${noticeEn}`);
-    assert.equal(missingOuterRec?.variants[0].rationale, `단정한 단품 조합입니다. ${noticeKo}`);
-    assert.equal(missingOuterRec?.variants[0].directorRationaleKo, `단정한 단품 조합입니다. ${noticeKo}`);
-    assert.equal(missingOuterRec?.variants[0].directorRationaleEn, `A clean single-layer pairing. ${noticeEn}`);
-    assert.equal(missingOuterRec?.variants[0].rationaleEn, `A clean single-layer pairing. ${noticeEn}`);
+    assert.equal(missingOuterRec?.outerMissing, true);
+    assert.equal(missingOuterRec?.variants[0].outerMissing, true);
+    assert.equal(missingOuterRec?.rationale, `단정한 단품 조합입니다. ${MISSING_OUTER_RATIONALE_KO}`);
+    assert.equal(missingOuterRec?.directorRationaleKo, '단정한 단품 조합입니다.');
+    assert.equal(missingOuterRec?.directorRationaleEn, 'A clean single-layer pairing.');
+    assert.equal(missingOuterRec?.rationaleEn, `A clean single-layer pairing. ${MISSING_OUTER_RATIONALE_EN}`);
+    assert.equal(missingOuterRec?.variants[0].rationale, `단정한 단품 조합입니다. ${MISSING_OUTER_RATIONALE_KO}`);
+    assert.equal(missingOuterRec?.variants[0].directorRationaleKo, '단정한 단품 조합입니다.');
+    assert.equal(missingOuterRec?.variants[0].directorRationaleEn, 'A clean single-layer pairing.');
+    assert.equal(missingOuterRec?.variants[0].rationaleEn, `A clean single-layer pairing. ${MISSING_OUTER_RATIONALE_EN}`);
     assert.equal(directorNoOuter.directorRationaleKo, '단정한 단품 조합입니다.');
     assert.equal(directorNoOuter.directorRationaleEn, 'A clean single-layer pairing.');
 
-    // Already containing the notices must not duplicate them
+    // Already containing the notices must not duplicate them in rationale / rationaleEn
     const alreadyNoticed = Object.freeze({
       ...directorNoOuter,
-      directorRationaleKo: `단정한 단품 조합입니다. ${noticeKo}`,
-      directorRationaleEn: `A clean single-layer pairing. ${noticeEn}`,
+      directorRationaleKo: `단정한 단품 조합입니다. ${MISSING_OUTER_RATIONALE_KO}`,
+      directorRationaleEn: `A clean single-layer pairing. ${MISSING_OUTER_RATIONALE_EN}`,
     });
     const dedupedRec = buildLookRecommendationPayload({
       lookId: 'commute',
@@ -695,12 +699,13 @@ describe('Outfit Styling Engine — Laws #1 & #2, Street vs Hip-Hop & 3-Variant 
       weatherCtx: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
       isPremium: true,
     });
-    assert.equal(countOccurrences(dedupedRec?.rationale, noticeKo), 1);
-    assert.equal(countOccurrences(dedupedRec?.directorRationaleKo, noticeKo), 1);
-    assert.equal(countOccurrences(dedupedRec?.directorRationaleEn, noticeEn), 1);
-    assert.equal(countOccurrences(dedupedRec?.rationaleEn, noticeEn), 1);
+    assert.equal(dedupedRec?.outerMissing, true);
+    assert.equal(countOccurrences(dedupedRec?.rationale, MISSING_OUTER_RATIONALE_KO), 1);
+    assert.equal(countOccurrences(dedupedRec?.rationaleEn, MISSING_OUTER_RATIONALE_EN), 1);
+    assert.equal(dedupedRec?.directorRationaleKo, alreadyNoticed.directorRationaleKo);
+    assert.equal(dedupedRec?.directorRationaleEn, alreadyNoticed.directorRationaleEn);
 
-    // No director text + needOuter + no outer still exposes KO/EN notices once
+    // No director text + needOuter + no outer sets outerMissing true and leaves director/rationaleEn null
     const noDirectorNoOuter = Object.freeze({
       candidateId: 'C1',
       items: [topItem],
@@ -715,14 +720,16 @@ describe('Outfit Styling Engine — Laws #1 & #2, Street vs Hip-Hop & 3-Variant 
       weatherCtx: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
       isPremium: true,
     });
-    assert.equal(noDirectorRec?.rationale, noticeKo);
-    assert.equal(noDirectorRec?.directorRationaleKo, noticeKo);
-    assert.equal(noDirectorRec?.directorRationaleEn, noticeEn);
-    assert.equal(noDirectorRec?.rationaleEn, noticeEn);
+    assert.equal(noDirectorRec?.outerMissing, true);
+    assert.equal(noDirectorRec?.variants[0].outerMissing, true);
+    assert.equal(noDirectorRec?.rationale, MISSING_OUTER_RATIONALE_KO);
+    assert.equal(noDirectorRec?.directorRationaleKo, null);
+    assert.equal(noDirectorRec?.directorRationaleEn, null);
+    assert.equal(noDirectorRec?.rationaleEn, null);
 
-    // With outer present: notices must be absent
+    // With outer present: outerMissing is false and notices are absent
     const directorWithOuter = Object.freeze({
-      candidateId: 'C1',
+      candidateId: 'C2',
       items: [outerItem, topItem],
       loadoutBySlot: Object.freeze({ outer: outerItem, top: topItem }),
       ensembleScore: 92,
@@ -737,14 +744,16 @@ describe('Outfit Styling Engine — Laws #1 & #2, Street vs Hip-Hop & 3-Variant 
       weatherCtx: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
       isPremium: true,
     });
+    assert.equal(withOuterRec?.outerMissing, false);
+    assert.equal(withOuterRec?.variants[0].outerMissing, false);
     assert.equal(withOuterRec?.rationale, '단정한 코트 조합입니다.');
     assert.equal(withOuterRec?.directorRationaleKo, '단정한 코트 조합입니다.');
     assert.equal(withOuterRec?.directorRationaleEn, 'A clean coated pairing.');
     assert.equal(withOuterRec?.rationaleEn, 'A clean coated pairing.');
-    assert.equal(countOccurrences(withOuterRec?.rationale, noticeKo), 0);
-    assert.equal(countOccurrences(withOuterRec?.directorRationaleEn, noticeEn), 0);
+    assert.equal(countOccurrences(withOuterRec?.rationale, MISSING_OUTER_RATIONALE_KO), 0);
+    assert.equal(countOccurrences(withOuterRec?.rationaleEn, MISSING_OUTER_RATIONALE_EN), 0);
 
-    // Without needOuter: notices must be absent even when no outer is equipped
+    // Without needOuter: outerMissing is false and notices are absent even without an outer
     const withoutNeedOuterRec = buildLookRecommendationPayload({
       lookId: 'commute',
       lookIdx: 0,
@@ -753,11 +762,39 @@ describe('Outfit Styling Engine — Laws #1 & #2, Street vs Hip-Hop & 3-Variant 
       weatherCtx: { avgTemp: 22, tempMin: 18, tempMax: 26, needOuter: false },
       isPremium: true,
     });
+    assert.equal(withoutNeedOuterRec?.outerMissing, false);
+    assert.equal(withoutNeedOuterRec?.variants[0].outerMissing, false);
     assert.equal(withoutNeedOuterRec?.rationale, '단정한 단품 조합입니다.');
     assert.equal(withoutNeedOuterRec?.directorRationaleKo, '단정한 단품 조합입니다.');
     assert.equal(withoutNeedOuterRec?.directorRationaleEn, 'A clean single-layer pairing.');
     assert.equal(withoutNeedOuterRec?.rationaleEn, 'A clean single-layer pairing.');
-    assert.equal(countOccurrences(withoutNeedOuterRec?.rationale, noticeKo), 0);
-    assert.equal(countOccurrences(withoutNeedOuterRec?.directorRationaleEn, noticeEn), 0);
+    assert.equal(countOccurrences(withoutNeedOuterRec?.rationale, MISSING_OUTER_RATIONALE_KO), 0);
+    assert.equal(countOccurrences(withoutNeedOuterRec?.rationaleEn, MISSING_OUTER_RATIONALE_EN), 0);
+
+    // Mixed variants: unlocked variants carry their own outerMissing, top level follows primary, locked variants omit it
+    const mixedPremium = buildLookRecommendationPayload({
+      lookId: 'commute',
+      lookIdx: 0,
+      presetKey: 'minimal_daily',
+      selectedVariants: [directorNoOuter, directorWithOuter],
+      weatherCtx: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
+      isPremium: true,
+    });
+    assert.equal(mixedPremium?.outerMissing, true);
+    assert.equal(mixedPremium?.variants[0].outerMissing, true);
+    assert.equal(mixedPremium?.variants[1].outerMissing, false);
+
+    const mixedFree = buildLookRecommendationPayload({
+      lookId: 'commute',
+      lookIdx: 0,
+      presetKey: 'minimal_daily',
+      selectedVariants: [directorNoOuter, directorWithOuter],
+      weatherCtx: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
+      isPremium: false,
+    });
+    assert.equal(mixedFree?.outerMissing, true);
+    assert.equal(mixedFree?.variants[0].outerMissing, true);
+    assert.equal(mixedFree?.variants[1].locked, true);
+    assert.equal('outerMissing' in (mixedFree?.variants[1] || {}), false);
   });
 });
