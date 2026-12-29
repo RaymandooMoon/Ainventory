@@ -94,6 +94,35 @@ export async function runLatestMooncrewLoad(opts: {
 }
 
 /**
+ * Lets one read run at a time. Asks that come while it runs share one follow-up read, so frequent
+ * realtime events can neither keep canceling a slow read nor get lost.
+ */
+export function createSingleFlight(): (run: () => Promise<void>) => Promise<void> {
+  let current: Promise<void> | null = null;
+  let next: (() => Promise<void>) | null = null;
+  const loop = async (first: () => Promise<void>): Promise<void> => {
+    let run: (() => Promise<void>) | null = first;
+    try {
+      while (run) {
+        next = null;
+        await run();
+        run = next;
+      }
+    } finally {
+      current = null;
+    }
+  };
+  return (run) => {
+    if (current) {
+      next = run;
+      return current;
+    }
+    current = loop(run);
+    return current;
+  };
+}
+
+/**
  * One-time ticket → WebSocket. `'off'` when the server says realtime is not set up
  * (200 `{ realtime: false }`, or 503 from an older server): the office polls instead
  * and stops asking for tickets. `null` for a failure worth retrying.
@@ -174,14 +203,18 @@ export function useMooncrewOfficeSource(opts: {
   const prevRef = useRef<MooncrewOfficeSnapshot | null>(null);
   const rosterRef = useRef<string | null>(null);
   const pollGuardRef = useRef(createLatestPollGuard());
+  const flightRef = useRef(createSingleFlight());
+  const enabledRef = useRef(false);
 
   useEffect(() => {
     const guard = pollGuardRef.current;
+    enabledRef.current = enabled;
     if (!enabled) {
       guard.cancel();
       return undefined;
     }
     return () => {
+      enabledRef.current = false;
       guard.cancel();
     };
   }, [enabled]);
@@ -207,7 +240,10 @@ export function useMooncrewOfficeSource(opts: {
 
   const refresh = useCallback(async () => {
     if (!enabled) return;
-    await runLatestMooncrewLoad({ guard: pollGuardRef.current, onApply: apply });
+    await flightRef.current(async () => {
+      if (!enabledRef.current) return;
+      await runLatestMooncrewLoad({ guard: pollGuardRef.current, onApply: apply });
+    });
   }, [enabled, apply]);
 
   const workspaceId = office?.kind === 'ready' ? office.workspaceId : null;

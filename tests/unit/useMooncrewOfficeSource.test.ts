@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createLatestPollGuard } from '../../src/dev-hq/exec-slice/execLiveTelemetryBridge.ts';
 import {
+  createSingleFlight,
   loadMooncrewOffice,
   runLatestMooncrewLoad,
   type MooncrewOfficeLoad,
@@ -113,5 +114,56 @@ describe('runLatestMooncrewLoad', () => {
     assert.equal(result.kind, 'ready');
     assert.equal(seen.length, 3);
     assert.ok(seen.every((entry) => entry.signal === controller.signal));
+  });
+
+  it('still reports a hanging read while realtime events keep asking for a refresh', async () => {
+    const guard = createLatestPollGuard();
+    const go = createSingleFlight();
+    const applied: MooncrewOfficeLoad[] = [];
+    let reads = 0;
+    const refresh = () =>
+      go(() =>
+        runLatestMooncrewLoad({
+          guard,
+          timeoutMs: 40,
+          load: () => {
+            reads += 1;
+            return new Promise<MooncrewOfficeLoad>(() => undefined);
+          },
+          onApply: (load) => applied.push(load),
+        })
+      );
+    const nudges = setInterval(() => void refresh(), 5);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    clearInterval(nudges);
+    await refresh();
+    assert.ok(applied.length >= 2);
+    assert.ok(applied.every((load) => load.kind === 'error'));
+    assert.equal(reads, applied.length);
+  });
+
+  it('runs one follow-up read for all asks that came during a read, and can start again after a failure', async () => {
+    const go = createSingleFlight();
+    const first = deferred<void>();
+    const order: string[] = [];
+    const done = go(async () => {
+      order.push('first');
+      await first.promise;
+    });
+    void go(async () => {
+      order.push('dropped');
+    });
+    const last = go(async () => {
+      order.push('last');
+    });
+    assert.deepEqual(order, ['first']);
+    first.resolve();
+    await Promise.all([done, last]);
+    assert.deepEqual(order, ['first', 'last']);
+    await assert.rejects(go(async () => Promise.reject(new Error('x'))));
+    await go(async () => {
+      order.push('again');
+    });
+    assert.deepEqual(order, ['first', 'last', 'again']);
   });
 });
