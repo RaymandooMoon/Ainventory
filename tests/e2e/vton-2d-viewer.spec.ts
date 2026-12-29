@@ -792,8 +792,21 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     await page.keyboard.press('Escape');
     await expect(weatherPanel).toHaveCount(0);
     await expect(studioCanvas).toHaveAttribute('data-weather-scenario', 'crisp_autumn');
-    await expect(studioCanvas.locator('[data-studio-slot="top"]')).toBeVisible();
+    // The look of this weather is either stored already or waits for the button.
+    await expect
+      .poll(async () => (await aiImg.isVisible()) || (await genBtn.isVisible()), { timeout: 10000 })
+      .toBe(true);
+    // The clothes of the new weather can arrive a moment later and change the look once more.
+    await page.waitForTimeout(800);
+    if (await genBtn.isVisible()) {
+      await genBtn.click();
+      await expect
+        .poll(async () => (await confirmStyleBtn.isVisible()) || (await genBtn.count()) === 0)
+        .toBe(true);
+      if (await confirmStyleBtn.isVisible()) await confirmStyleBtn.click();
+    }
     await expect(aiImg).toBeVisible({ timeout: 10000 });
+    await expect(studioCanvas.locator('[data-studio-slot="top"]')).toBeVisible();
     const crispImgSrc = await aiImg.getAttribute('src');
     expect(crispImgSrc).not.toBe(liveCustomImgSrc);
 
