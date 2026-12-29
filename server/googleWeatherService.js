@@ -198,13 +198,39 @@ export function estimateFeelsLikeTemp({ tempC, windSpeedKmh = 10, humidity = 50 
   return Math.round(t);
 }
 
+/**
+ * The provider names a precipitation type even at 0 percent, so a period counts only when its own
+ * chance is 45 percent or more, or its own condition is wet. What falls now comes first, then the
+ * likeliest period.
+ */
+function pickPrecipitationType(currentPeriod, laterPeriods) {
+  const read = (period) => {
+    const code = mapGoogleConditionToWmo(period?.weatherCondition?.type)?.code ?? 0;
+    const isWet = code >= 51;
+    // A wet condition without a named type still says what falls.
+    const conditionType = !isWet ? 'NONE' : isSnowWeatherCode(code) ? 'SNOW' : code === 67 ? 'RAIN_AND_SNOW' : 'RAIN';
+    const namedType = String(period?.precipitation?.probability?.type || 'NONE').toUpperCase();
+    const type = namedType === 'NONE' ? conditionType : namedType;
+    const percent = readFiniteNumber(period?.precipitation?.probability?.percent) ?? 0;
+    return { type, percent, isWet, counts: type !== 'NONE' && (isWet || percent >= 45) };
+  };
+  const now = read(currentPeriod);
+  if (now.counts && now.isWet) return now.type;
+  const [likeliest] = [now, ...laterPeriods.map(read)]
+    .filter((period) => period.counts)
+    .sort((x, y) => y.percent - x.percent);
+  return likeliest?.type ?? 'NONE';
+}
+
 export function mapGoogleConditionToWmo(conditionType) {
   const type = String(conditionType || '').trim().toUpperCase();
   if (!type) return null;
-  if (/THUNDER|STORM/.test(type)) return { code: 95, ko: '뇌우 · 소나기' };
+  if (/RAIN_AND_SNOW/.test(type)) return { code: 67, ko: '진눈깨비 · 빙판' };
+  // Snowstorms come before thunderstorms, since both names hold STORM.
   if (/HEAVY_SNOW|BLOWING_SNOW|SNOWSTORM/.test(type)) return { code: 75, ko: '강한 눈' };
+  if (/THUNDER|STORM/.test(type)) return { code: 95, ko: '뇌우 · 소나기' };
   if (/SNOW|FLURRIES/.test(type)) return { code: 73, ko: '눈' };
-  if (/RAIN_AND_SNOW|SLEET|HAIL|ICE|FREEZING/.test(type)) return { code: 67, ko: '진눈깨비 · 빙판' };
+  if (/SLEET|HAIL|ICE|FREEZING/.test(type)) return { code: 67, ko: '진눈깨비 · 빙판' };
   if (/HEAVY_RAIN|POURING/.test(type)) return { code: 65, ko: '강한 비' };
   if (/RAIN|SHOWER|DRIZZLE/.test(type)) return { code: 61, ko: '비' };
   if (/FOG|MIST|HAZE/.test(type)) return { code: 45, ko: '안개' };
@@ -366,13 +392,7 @@ export function normalizeGoogleWeatherResponses({
   const precipProb =
     precipCandidates.length > 0 ? Math.round(Math.max(...precipCandidates)) : null;
 
-  const precipitationType = String(
-    (useCurrent
-      ? currentPayload?.precipitation?.probability?.type
-      : daytime?.precipitation?.probability?.type) ||
-      daytime?.precipitation?.probability?.type ||
-      'NONE'
-  ).toUpperCase();
+  const precipitationType = pickPrecipitationType(useCurrent ? currentPayload : null, [daytime, nighttime]);
 
   const currentWindSpeed = useCurrent
     ? readSpeedKmh(currentPayload?.wind?.speed)

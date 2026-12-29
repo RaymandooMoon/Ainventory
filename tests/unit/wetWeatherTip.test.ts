@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { buildWeatherRecommendations, fetchTomorrowWeather } from '../../server/engine.js';
-import { buildWetWeatherTip, isSnowWeatherCode, resolveWetWeatherKind } from '../../src/shared/wetWeatherTip.js';
+import { buildWetWeatherTip, isSnowWeatherCode, resolveSnowfallKind, resolveWetWeatherKind } from '../../src/shared/wetWeatherTip.js';
+import { mapGoogleConditionToWmo, normalizeGoogleWeatherResponses } from '../../server/googleWeatherService.js';
+import { classifyWeatherSurface } from '../../src/utils/weatherSurfaceTheme.ts';
+import { resolveEffectiveWeatherFromRaw } from '../../src/services/weatherPromptBuilder.ts';
 import { parseOpenMeteoForecastPayload } from '../../src/utils/liveWeatherClient.ts';
 
 const sampleCloset = [
@@ -132,6 +135,92 @@ describe('wetWeatherTip', () => {
   it('counts 80 to 82 as rain showers, not snow', () => {
     assert.deepEqual([71, 77, 85, 86].map(isSnowWeatherCode), [true, true, true, true]);
     assert.deepEqual([61, 80, 81, 82, 95].map(isSnowWeatherCode), [false, false, false, false, false]);
+  });
+
+  it('draws snow on the stage only when snow really falls', () => {
+    const day = { tempMin: 2, tempMax: 6 };
+    const mode = (raw: Record<string, unknown>) => resolveEffectiveWeatherFromRaw({ ...day, ...raw });
+    // A snow day whose chance of precipitation is high is snow, not sleet.
+    assert.equal(mode({ weatherCode: 73, isSnowy: true, isRainy: true, precipProb: 85 }), 'snow');
+    assert.equal(mode({ weatherCode: 73, isSnowy: true, isRainy: true, precipitationType: 'SLEET' }), 'sleet');
+    // An ice advisory sets isSnowy without snowfall.
+    assert.equal(mode({ weatherCode: 1, isSnowy: true, isRainy: false, precipitationType: 'NONE' }), 'clear');
+    assert.equal(mode({ weatherCode: 61, isSnowy: true, isRainy: true, precipitationType: 'RAIN' }), 'rain');
+    // Without a code or a type the flags stand.
+    assert.equal(mode({ isSnowy: true }), 'snow');
+    // Freezing rain is sleet even when isSnowy is off.
+    assert.equal(mode({ weatherCode: 67, isSnowy: false, isRainy: true }), 'sleet');
+    assert.equal(resolveSnowfallKind({ isSnowy: true, weatherCode: 1 }), null);
+    assert.equal(resolveSnowfallKind({ weatherCode: 86 }), 'snow');
+  });
+
+  it('gives the page the same reading as the stage', () => {
+    const base = { currentTemp: 3, feelsLikeTemp: 2, windSpeed: 5, precipProb: 85, isDay: true };
+    const surface = (input: Record<string, unknown>) => classifyWeatherSurface({ ...base, ...input }).surface;
+    assert.equal(surface({ weatherCode: 73, isSnowy: true, isRainy: true, precipitationType: 'RAIN_AND_SNOW' }), 'sleet_freezing');
+    assert.equal(surface({ weatherCode: 77, isSnowy: true, isRainy: true }), 'snow');
+    // An ice advisory on a dry day draws no snow, and neither does a day-wide type while it is dry now.
+    assert.notEqual(surface({ weatherCode: 1, isSnowy: true, precipProb: 10, precipitationType: 'NONE' }), 'snow');
+    assert.notEqual(surface({ weatherCode: 1, currentWeatherCode: 1, isSnowy: true, precipitationType: 'SNOW' }), 'snow');
+    assert.equal(mapGoogleConditionToWmo('RAIN_AND_SNOW')?.code, 67);
+    assert.equal(mapGoogleConditionToWmo('SNOWSTORM')?.code, 75);
+    assert.equal(mapGoogleConditionToWmo('HEAVY_SNOW_STORM')?.code, 75);
+    assert.equal(mapGoogleConditionToWmo('THUNDERSTORM')?.code, 95);
+  });
+
+  it('ignores a precipitation type that comes with a low chance', () => {
+    type Period = [string, number, string?];
+    const period = ([type, percent, precipitation]: Period) => ({
+      weatherCondition: { type },
+      precipitation: { probability: { percent, type: precipitation } },
+    });
+    const read = (now: Period, day: Period, night: Period = ['CLEAR', 0, 'RAIN'], dayTarget = 'today') =>
+      normalizeGoogleWeatherResponses({
+        currentPayload: {
+          temperature: { degrees: 1 },
+          ...period(now),
+        },
+        dailyPayload: {
+          timeZone: { id: 'Asia/Seoul' },
+          forecastDays: [
+            {
+              displayDate: { year: 2026, month: 12, day: 25 },
+              minTemperature: { degrees: -2 },
+              maxTemperature: { degrees: 3 },
+              daytimeForecast: period(day),
+              nighttimeForecast: period(night),
+            },
+          ],
+        },
+        alertsPayload: { weatherAlerts: [] },
+        targetDateStr: '2026-12-25',
+        nowMs: Date.parse(dayTarget === 'today' ? '2026-12-25T03:00:00Z' : '2026-12-24T03:00:00Z'),
+        lat: 37.57,
+        lon: 126.98,
+        cityKey: 'seoul',
+        cityName: '서울',
+        dayTarget,
+      });
+    const clearDay = read(['CLEAR', 0, 'SNOW'], ['CLEAR', 5, 'RAIN']);
+    assert.equal(clearDay?.precipitationType, 'NONE');
+    assert.equal(clearDay?.isSnowy, false);
+    assert.equal(clearDay?.isRainy, false);
+    // The type of the likeliest period counts when precipitation is likely.
+    const snowLater = read(['CLOUDY', 10, 'RAIN'], ['SNOW', 80, 'SNOW']);
+    assert.equal(snowLater?.precipitationType, 'SNOW');
+    assert.equal(snowLater?.isSnowy, true);
+    // Falling now counts whatever the chance says.
+    assert.equal(read(['LIGHT_SNOW', 20, 'SNOW'], ['CLOUDY', 20, 'SNOW'])?.isSnowy, true);
+    // Rain now stays rain when snow is due tonight.
+    assert.equal(read(['RAIN', 20, 'RAIN'], ['RAIN', 50, 'RAIN'], ['SNOW', 80, 'SNOW'])?.precipitationType, 'RAIN');
+    // A wet condition without a named type still counts.
+    assert.equal(read(['RAIN', 20], ['RAIN', 50, 'RAIN'], ['SNOW', 80, 'SNOW'])?.precipitationType, 'RAIN');
+    assert.equal(read(['CLEAR', 0, 'RAIN'], ['CLEAR', 5, 'RAIN'], ['SNOW', 40], 'tomorrow')?.precipitationType, 'SNOW');
+    // A clear day with snow forecast at night keeps the snow, also at 40 percent.
+    const snowNight = read(['CLEAR', 0, 'RAIN'], ['CLEAR', 5, 'RAIN'], ['SNOW', 40, 'SNOW'], 'tomorrow');
+    assert.equal(snowNight?.precipitationType, 'SNOW');
+    // A high chance without a type does not borrow the type of a dry period.
+    assert.equal(read(['CLOUDY', 0, 'SNOW'], ['CLOUDY', 80])?.precipitationType, 'NONE');
   });
 
   it('keeps rain showers as rain', async () => {
