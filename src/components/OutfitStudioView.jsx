@@ -450,12 +450,17 @@ export default function OutfitStudioView({
   useEffect(() => {
     let cancelled = false;
     let inFlight = false;
+    let readAgain = false;
     const readBasket = () => {
       const nextKey = normalizeBasketIdsKey(loadLaundryBasket(activeCloset).garmentIds);
       setLaundryBasketKey((prev) => (prev === nextKey ? prev : nextKey));
     };
     const refreshBasket = () => {
-      if (!isBasketMember || !activeCloset || inFlight) return;
+      if (!isBasketMember || !activeCloset) return;
+      if (inFlight) {
+        readAgain = true;
+        return;
+      }
       inFlight = true;
       const memberAtSync = getCurrentDeviceMemberId();
       const hintAtStart = serverBasketHintRef.current;
@@ -465,6 +470,8 @@ export default function OutfitStudioView({
         if (!init?.method || init.method === 'GET') {
           // Offline, the last stored copy comes back as a normal answer. It may be older than what is known here.
           if (!isFreshBasketAnswer(answer)) throw new Error('laundry basket not read from the server');
+          // A weather answer that came in the meantime is newer: this read must not be stored over it.
+          if (serverBasketHintRef.current !== hintAtStart) throw new Error('laundry basket read too old');
           serverAnswered = true;
         }
         return answer;
@@ -481,6 +488,10 @@ export default function OutfitStudioView({
         })
         .finally(() => {
           inFlight = false;
+          if (readAgain && !cancelled) {
+            readAgain = false;
+            refreshBasket();
+          }
         });
     };
     const handleReturn = () => {

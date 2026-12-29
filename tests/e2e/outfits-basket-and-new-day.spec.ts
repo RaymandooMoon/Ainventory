@@ -382,4 +382,58 @@ test.describe('Outfit suggestions follow the laundry basket and the new day', ()
       });
     }
   );
+
+  test(
+    journeyTitle(
+      'UPM-STUDIO-03',
+      'does not let a slow, older read of the basket undo what a newer answer says'
+    ),
+    async ({ page, request }) => {
+      const { token, closet, ids } = await createMember(page, request);
+      const put = await request.put('/api/laundry-basket', {
+        headers: { Authorization: `Bearer ${token}` },
+        data: { closet_owner: closet, garmentIds: [ids.knitA], lastWashedByGarmentId: {} },
+      });
+      expect(put.ok()).toBeTruthy();
+      const weather = await mockWeather(page, '2027-01-12');
+      weather.state.savedBasket = [ids.knitA];
+      await page.clock.install({ time: new Date('2027-01-12T23:50:00+09:00') });
+      await page.goto('/outfits', { waitUntil: 'domcontentloaded' });
+      const top = wornId(page, 'top');
+      await expect(top).toHaveAttribute('data-flatlay-item-id', String(ids.knitB), {
+        timeout: 20_000,
+      });
+
+      // An old, empty basket answer is on its way while the new day's weather answer names the knit.
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let reads = 0;
+      await page.route('**/api/laundry-basket*', async (route) => {
+        reads += 1;
+        if (reads > 1) return route.abort();
+        await held;
+        return route.fulfill({
+          json: { ok: true, basket: { garmentIds: [], lastWashedByGarmentId: {}, version: 99 } },
+        });
+      });
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await expect.poll(() => reads).toBe(1);
+      const before = weather.requests.length;
+      weather.state.day = '2027-01-13';
+      await page.clock.fastForward('15:00');
+      await expect.poll(() => weather.requests.length, { timeout: 20_000 }).toBeGreaterThan(before);
+      await page.waitForTimeout(500);
+      release();
+      await page.waitForTimeout(1000);
+      const stored = await page.evaluate(() =>
+        Object.keys(localStorage)
+          .filter((key) => key.startsWith('ainventory_laundry_basket_v1:'))
+          .map((key) => JSON.parse(localStorage.getItem(key) || '{}').garmentIds)
+      );
+      expect(stored).toEqual([[ids.knitA]]);
+      await expect(top).toHaveAttribute('data-flatlay-item-id', String(ids.knitB));
+    }
+  );
 });
