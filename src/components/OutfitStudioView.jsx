@@ -263,14 +263,19 @@ export default function OutfitStudioView({
   const [laundryBasketKey, setLaundryBasketKey] = useState(() =>
     normalizeBasketIdsKey(loadLaundryBasket(activeCloset).garmentIds)
   );
+  // Clothes that the server already holds in the basket while this device has not caught up yet.
+  const [serverBasketExtraKey, setServerBasketExtraKey] = useState('');
   const laundryBasketIdSet = useMemo(
-    () => parseBasketIdsKey(laundryBasketKey),
-    [laundryBasketKey]
+    () => parseBasketIdsKey(`${laundryBasketKey},${serverBasketExtraKey}`),
+    [laundryBasketKey, serverBasketExtraKey]
   );
-  const laundryBasketIdSetRef = useRef(laundryBasketIdSet);
+  const localBasketIdSetRef = useRef(parseBasketIdsKey(laundryBasketKey));
   useEffect(() => {
-    laundryBasketIdSetRef.current = laundryBasketIdSet;
-  }, [laundryBasketIdSet]);
+    localBasketIdSetRef.current = parseBasketIdsKey(laundryBasketKey);
+  }, [laundryBasketKey]);
+  // The same difference is read again only once, or a push that keeps failing would never let it rest.
+  const lastBasketMismatchRef = useRef('');
+  const basketUnavailableRef = useRef(false);
   const excludeIdsKey = useMemo(
     () => buildExcludeIdsKey(laundryBasketIdSet, garments),
     [laundryBasketIdSet, garments]
@@ -414,6 +419,8 @@ export default function OutfitStudioView({
       }
       const nextKey = normalizeBasketIdsKey(loadLaundryBasket(activeCloset).garmentIds);
       setLaundryBasketKey((prev) => (prev === nextKey ? prev : nextKey));
+      // This device now holds the newest basket, changed here or read from the server.
+      setServerBasketExtraKey('');
     };
     window.addEventListener(LAUNDRY_BASKET_EVENT, syncBasket);
     window.addEventListener('storage', syncBasket);
@@ -451,6 +458,9 @@ export default function OutfitStudioView({
       if (document.visibilityState === 'visible') refreshBasket();
     };
     readBasket();
+    setServerBasketExtraKey('');
+    lastBasketMismatchRef.current = '';
+    basketUnavailableRef.current = false;
     refreshBasket();
     refreshBasketRef.current = refreshBasket;
     document.addEventListener('visibilitychange', handleReturn);
@@ -477,7 +487,7 @@ export default function OutfitStudioView({
         !placeDayChanged &&
         nextKey === localDateKeyRef.current &&
         shouldRetryPendingDateWeather({
-          pendingDateRepick: pendingDateRepickRef.current,
+          pendingDateRepick: pendingDateRepickRef.current || basketUnavailableRef.current,
           scenarioKey: scenarioKeyRef.current,
           isPageVisible: typeof document === 'undefined' || document.visibilityState !== 'hidden',
           lastRetryAtMs: lastDateRetryAtRef.current,
@@ -1017,9 +1027,34 @@ export default function OutfitStudioView({
         setWeatherPayload(nextWeatherPayload);
         // The server left out another basket than the one kept here: read it again, then pick again.
         const savedBasketIds = /** @type {any} */ (data)?.laundryBasketIds;
-        if (isBasketOutOfDate(savedBasketIds, laundryBasketIdSetRef.current, garmentsRef.current)) {
-          refreshBasketRef.current();
+        const localBasketIdSet = localBasketIdSetRef.current;
+        const serverExtraKey = normalizeBasketIdsKey(
+          (Array.isArray(savedBasketIds) ? savedBasketIds : []).filter(
+            (id) => !localBasketIdSet.has(Number(id))
+          )
+        );
+        setServerBasketExtraKey(serverExtraKey);
+        if (isBasketOutOfDate(savedBasketIds, localBasketIdSet, garmentsRef.current)) {
+          const mismatchKey = `${normalizeBasketIdsKey(savedBasketIds)}|${normalizeBasketIdsKey(localBasketIdSet)}`;
+          if (lastBasketMismatchRef.current !== mismatchKey) {
+            lastBasketMismatchRef.current = mismatchKey;
+            refreshBasketRef.current();
+          }
+        } else {
+          lastBasketMismatchRef.current = '';
         }
+        // This answer's looks already leave out what the server holds, without waiting for the read above.
+        const responseBasketIdSet = new Set([
+          ...localBasketIdSet,
+          ...parseBasketIdsKey(serverExtraKey),
+        ]);
+        const responseGarments = serverExtraKey
+          ? recommendableGarments.filter((g) => !responseBasketIdSet.has(Number(g?.id)))
+          : recommendableGarments;
+        // The server could not read the basket: suggest nothing rather than clothes in the wash.
+        const basketUnavailable = Boolean(/** @type {any} */ (data)?.laundryBasketUnavailable);
+        basketUnavailableRef.current = basketUnavailable;
+        if (basketUnavailable) lastDateRetryAtRef.current = Date.now();
         if (scenarioKey === 'live' && data?.weather?.timezone) {
           setLastZonedPlace(withStudioPlaceTimezone(weatherPlace, data.weather));
         }
@@ -1045,11 +1080,13 @@ export default function OutfitStudioView({
           data.recommendations.length === 0 &&
           serverLaundryExcludedCount > 0;
         const recs =
-          effectiveW.reading === 'pending' || serverReturnedEmptyDueToLaundry
+          effectiveW.reading === 'pending' ||
+          serverReturnedEmptyDueToLaundry ||
+          basketUnavailable
             ? []
             : curateStyledRecommendations({
                 rawRecs: data?.recommendations,
-                garments: recommendableGarments,
+                garments: responseGarments,
                 weather: effectiveW,
                 fallbackAvgTemp:
                   effectiveW.reading === 'unavailable'
@@ -1067,11 +1104,12 @@ export default function OutfitStudioView({
               });
 
         const shouldForceOverwriteSlots = Boolean(forceAutoApplyWeatherRef.current);
-        forceAutoApplyWeatherRef.current = false;
+        // While suggestions are held back, what waits for them (a new day, a weather choice) keeps waiting.
+        if (!basketUnavailable) forceAutoApplyWeatherRef.current = false;
         const isAutoLook = !userModifiedSlotsRef.current && !memberPickedLookRef.current;
         const basketHitEquipped = hasBasketGarmentInSlots(
           rawSlotsRef.current,
-          laundryBasketIdSetRef.current
+          responseBasketIdSet
         );
         const repickDecision = shouldRepickAutoLook({
           isDemoShowcase: isDemoShowcaseAccount,
@@ -1083,7 +1121,9 @@ export default function OutfitStudioView({
           memberPicked: memberPickedLookRef.current,
           weatherReading: effectiveW.reading,
         });
-        pendingDateRepickRef.current = repickDecision.nextPendingDateRepick;
+        if (!basketUnavailable) {
+          pendingDateRepickRef.current = repickDecision.nextPendingDateRepick;
+        }
         if (repickDecision.promoteMemberPicked) {
           userModifiedSlotsRef.current = true;
           setUserEditedFromRec(true);
@@ -1101,6 +1141,7 @@ export default function OutfitStudioView({
         const isEmptyDueToLaundry =
           recs.length === 0 &&
           effectiveW.reading !== 'pending' &&
+          !basketUnavailable &&
           (localLaundryExcludedCount > 0 || serverLaundryExcludedCount > 0);
 
         if (recs.length > 0 && shouldApplyRecSlots) {
@@ -1120,7 +1161,7 @@ export default function OutfitStudioView({
               : chosenRec;
           const rawMappedSlots = mapWeatherRecToSlots(
             activeVariant,
-            recommendableGarments,
+            responseGarments,
             internalCalcWeather,
             { allowOutdoorUmbrella: isEquippedStageOutdoor }
           );
@@ -1183,13 +1224,14 @@ export default function OutfitStudioView({
           isAutoLook &&
           !pendingDateRepickRef.current &&
           !isEmptyDueToLaundry &&
-          recommendableGarments.length > 0
+          !basketUnavailable &&
+          responseGarments.length > 0
         ) {
           setSlots((prev) =>
             Object.values(prev).some(Boolean)
               ? prev
               : buildInitialStudioSlots(
-                  isDemoShowcaseAccount ? garmentsRef.current : recommendableGarments,
+                  isDemoShowcaseAccount ? garmentsRef.current : responseGarments,
                   null,
                   isDemoShowcaseAccount,
                   effectiveGender
@@ -1744,7 +1786,7 @@ export default function OutfitStudioView({
     weatherPayload?.aiSkippedReason || weatherPayload?.directorMeta?.aiSkippedReason || null;
 
   const recommendations = useMemo(() => {
-    if (weather.reading === 'pending') return [];
+    if (weather.reading === 'pending' || weatherPayload?.laundryBasketUnavailable) return [];
     const serverReturnedEmptyDueToLaundry =
       weatherPayload?.requestExcludeIdsKey === excludeIdsKey &&
       Array.isArray(weatherPayload?.recommendations) &&
@@ -1785,8 +1827,12 @@ export default function OutfitStudioView({
     effectiveGender,
   ]);
 
+  const isBasketUnavailable = Boolean(
+    weather.reading !== 'pending' && weatherPayload?.laundryBasketUnavailable
+  );
   const isLaundryEmptyRecommendations = Boolean(
     weather.reading !== 'pending' &&
+      !isBasketUnavailable &&
       recommendations.length === 0 &&
       (localLaundryExcludedCount > 0 ||
         (weatherPayload?.requestExcludeIdsKey === excludeIdsKey &&
@@ -2309,7 +2355,7 @@ export default function OutfitStudioView({
       selectedVariantByLookRef.current = next;
       return next;
     });
-    if (weather.reading === 'pending') return;
+    if (weather.reading === 'pending' || weatherPayload?.laundryBasketUnavailable) return;
 
     const nextRecs = curateStyledRecommendations({
       rawRecs: weatherPayload?.recommendations,
@@ -3441,6 +3487,7 @@ export default function OutfitStudioView({
           onSelectLookVariant={handleSelectLookVariant}
           isSampleOutfitWorn={isDemoShowcaseOutfitEquipped}
           laundryExcludedEmpty={isLaundryEmptyRecommendations}
+          laundryBasketUnavailable={isBasketUnavailable}
           onOpenMorningLook={
             isMorningClosetMine &&
             scenarioKey === 'live' &&

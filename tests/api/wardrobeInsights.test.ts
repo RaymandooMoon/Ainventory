@@ -426,7 +426,15 @@ describe('API: Wardrobe Insights Routes (Weather H-05, RBAC M-03, Analytics Prot
         `${baseUrl}/api/weather/recommendations?closet=${encodeURIComponent(member.defaultCloset)}&city=seoul&scenario=crisp_autumn`,
         { headers: { Authorization: `Bearer ${member.token}` } }
       );
-      assert.ok(brokenRes.status >= 500);
+      assert.equal(brokenRes.status, 200);
+      const brokenBody = (await brokenRes.json()) as {
+        weather?: unknown;
+        laundryBasketUnavailable?: boolean;
+        recommendations?: unknown[];
+      };
+      assert.ok(brokenBody.weather);
+      assert.equal(brokenBody.laundryBasketUnavailable, true);
+      assert.deepEqual(brokenBody.recommendations, []);
     } finally {
       await dbMod.default.exec('ALTER TABLE laundry_basket_items RENAME COLUMN in_basket_hidden_test TO in_basket');
     }

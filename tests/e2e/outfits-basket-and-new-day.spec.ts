@@ -125,6 +125,8 @@ async function mockWeather(page: Page, day: string) {
     day,
     fixture: WEATHER_FIXTURES.cold as FirstScreenWeatherFixture,
     failing: false,
+    basketUnavailable: false,
+    savedBasket: null as number[] | null,
   };
   const requests: URL[] = [];
   const dates = () =>
@@ -152,7 +154,12 @@ async function mockWeather(page: Page, day: string) {
     if (state.failing) return route.abort();
     const payload = buildApiRecommendationsPayload(state.fixture, 'finished');
     return route.fulfill({
-      json: { ...payload, weather: { ...payload.weather, date: state.day } },
+      json: {
+        ...payload,
+        weather: { ...payload.weather, date: state.day },
+        ...(state.basketUnavailable ? { laundryBasketUnavailable: true } : {}),
+        ...(state.savedBasket ? { laundryBasketIds: state.savedBasket } : {}),
+      },
     });
   });
   return { state, requests };
@@ -316,6 +323,40 @@ test.describe('Outfit suggestions follow the laundry basket and the new day', ()
         'data-flatlay-item-id',
         String(ids.linenPants)
       );
+    }
+  );
+
+  test(
+    journeyTitle(
+      'UPM-STUDIO-03',
+      'leaves out what the server holds even when the basket itself cannot be read, and waits when the server cannot read it'
+    ),
+    async ({ page, request }) => {
+      const { ids } = await createMember(page, request);
+      const weather = await mockWeather(page, '2027-01-12');
+      await page.route('**/api/laundry-basket*', (route) => route.abort());
+      weather.state.savedBasket = [ids.knitA];
+      await page.clock.install({ time: new Date('2027-01-12T23:50:00+09:00') });
+      await page.goto('/outfits', { waitUntil: 'domcontentloaded' });
+      const top = wornId(page, 'top');
+      await expect(top).toHaveAttribute('data-flatlay-item-id', String(ids.knitB), {
+        timeout: 20_000,
+      });
+
+      weather.state.day = '2027-01-13';
+      weather.state.fixture = WARM;
+      weather.state.basketUnavailable = true;
+      const before = weather.requests.length;
+      await page.clock.fastForward('15:00');
+      await expect.poll(() => weather.requests.length, { timeout: 20_000 }).toBeGreaterThan(before);
+      await page.waitForTimeout(1000);
+      await expect(top).toHaveAttribute('data-flatlay-item-id', String(ids.knitB));
+
+      weather.state.basketUnavailable = false;
+      await page.clock.fastForward('07:00');
+      await expect(top).toHaveAttribute('data-flatlay-item-id', String(ids.linenShirt), {
+        timeout: 20_000,
+      });
     }
   );
 });

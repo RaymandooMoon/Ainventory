@@ -215,19 +215,34 @@ async function loadExcludedGarmentIdsForWeather(ctx) {
       }
     }
   } catch (err) {
-    // Only an older database without the table counts as "no basket". Any other failure must not
-    // pass as an empty basket, or clothes in the wash would be suggested.
+    // Only an older database without the table counts as "no basket". After any other failure the
+    // basket is unknown, and the caller holds the suggestions back.
     const dbError = /** @type {{ code?: unknown, message?: unknown } | null} */ (err);
     const isMissingTable =
       String(dbError?.code || '') === '42P01' ||
       /no such table/i.test(String(dbError?.message || ''));
-    if (!isMissingTable) throw err;
+    if (!isMissingTable) {
+      console.warn('[Weather] Laundry basket could not be read:', String(dbError?.code || 'error'));
+      return null;
+    }
   }
   return { excludedIds, basketIds };
 }
 
 async function buildPopulatedWeatherRecommendations(req, ctx, weather, garments, requesterProfile, baseStyleOptions, deps) {
-  const { excludedIds, basketIds } = await loadExcludedGarmentIdsForWeather(ctx);
+  const excluded = await loadExcludedGarmentIdsForWeather(ctx);
+  if (!excluded) {
+    return {
+      weather,
+      recommendations: [],
+      laundryBasketUnavailable: true,
+      laundryExcludedCount: 0,
+      isClosetEmpty: false,
+      isSampleDemo: ctx.isSampleCloset,
+      isPremiumAccess: ctx.isPremiumAccess,
+    };
+  }
+  const { excludedIds, basketIds } = excluded;
   const laundryExcludedCount =
     excludedIds.size > 0
       ? garments.filter((g) => g && (!g.status || g.status === 'active') && excludedIds.has(Number(g.id)))
