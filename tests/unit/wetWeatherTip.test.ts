@@ -166,12 +166,16 @@ describe('wetWeatherTip', () => {
   });
 
   it('ignores a precipitation type that comes with a low chance', () => {
-    const read = (now: [string, number, string], day: [number, string]) =>
+    type Period = [string, number, string?];
+    const period = ([type, percent, precipitation]: Period) => ({
+      weatherCondition: { type },
+      precipitation: { probability: { percent, type: precipitation } },
+    });
+    const read = (now: Period, day: Period, night: Period = ['CLEAR', 0, 'RAIN'], dayTarget = 'today') =>
       normalizeGoogleWeatherResponses({
         currentPayload: {
           temperature: { degrees: 1 },
-          weatherCondition: { type: now[0] },
-          precipitation: { probability: { percent: now[1], type: now[2] } },
+          ...period(now),
         },
         dailyPayload: {
           timeZone: { id: 'Asia/Seoul' },
@@ -180,29 +184,37 @@ describe('wetWeatherTip', () => {
               displayDate: { year: 2026, month: 12, day: 25 },
               minTemperature: { degrees: -2 },
               maxTemperature: { degrees: 3 },
-              daytimeForecast: { precipitation: { probability: { percent: day[0], type: day[1] } } },
+              daytimeForecast: period(day),
+              nighttimeForecast: period(night),
             },
           ],
         },
         alertsPayload: { weatherAlerts: [] },
         targetDateStr: '2026-12-25',
-        nowMs: Date.parse('2026-12-25T03:00:00Z'),
+        nowMs: Date.parse(dayTarget === 'today' ? '2026-12-25T03:00:00Z' : '2026-12-24T03:00:00Z'),
         lat: 37.57,
         lon: 126.98,
         cityKey: 'seoul',
         cityName: '서울',
-        dayTarget: 'today',
+        dayTarget,
       });
-    const clearDay = read(['CLEAR', 0, 'SNOW'], [5, 'RAIN']);
+    const clearDay = read(['CLEAR', 0, 'SNOW'], ['CLEAR', 5, 'RAIN']);
     assert.equal(clearDay?.precipitationType, 'NONE');
     assert.equal(clearDay?.isSnowy, false);
     assert.equal(clearDay?.isRainy, false);
     // The type of the likeliest period counts when precipitation is likely.
-    const snowLater = read(['CLOUDY', 10, 'RAIN'], [80, 'SNOW']);
+    const snowLater = read(['CLOUDY', 10, 'RAIN'], ['SNOW', 80, 'SNOW']);
     assert.equal(snowLater?.precipitationType, 'SNOW');
     assert.equal(snowLater?.isSnowy, true);
     // Falling now counts whatever the chance says.
-    assert.equal(read(['LIGHT_SNOW', 20, 'SNOW'], [20, 'SNOW'])?.isSnowy, true);
+    assert.equal(read(['LIGHT_SNOW', 20, 'SNOW'], ['CLOUDY', 20, 'SNOW'])?.isSnowy, true);
+    // Rain now stays rain when snow is due tonight.
+    assert.equal(read(['RAIN', 20, 'RAIN'], ['RAIN', 50, 'RAIN'], ['SNOW', 80, 'SNOW'])?.precipitationType, 'RAIN');
+    // A clear day with snow forecast at night keeps the snow, also at 40 percent.
+    const snowNight = read(['CLEAR', 0, 'RAIN'], ['CLEAR', 5, 'RAIN'], ['SNOW', 40, 'SNOW'], 'tomorrow');
+    assert.equal(snowNight?.precipitationType, 'SNOW');
+    // A high chance without a type does not borrow the type of a dry period.
+    assert.equal(read(['CLOUDY', 0, 'SNOW'], ['CLOUDY', 80])?.precipitationType, 'NONE');
   });
 
   it('keeps rain showers as rain', async () => {

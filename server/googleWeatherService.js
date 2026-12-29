@@ -199,16 +199,23 @@ export function estimateFeelsLikeTemp({ tempC, windSpeedKmh = 10, humidity = 50 
 }
 
 /**
- * The provider names a precipitation type even at 0 percent, so the type of the likeliest period
- * counts only when precipitation is likely or falling now.
+ * The provider names a precipitation type even at 0 percent, so a period counts only when its own
+ * chance is 45 percent or more, or its own condition is wet. What falls now comes first, then the
+ * likeliest period.
  */
-function pickPrecipitationType(probabilities, precipProb, code) {
-  const isWetCode = code >= 51;
-  if (precipProb !== null && precipProb < 45 && !isWetCode) return 'NONE';
-  const typed = probabilities
-    .filter((entry) => entry?.type)
-    .sort((a, b) => (readFiniteNumber(b.percent) ?? 0) - (readFiniteNumber(a.percent) ?? 0));
-  return typed.length > 0 ? String(typed[0].type).toUpperCase() : 'NONE';
+function pickPrecipitationType(currentPeriod, laterPeriods) {
+  const read = (period) => {
+    const type = String(period?.precipitation?.probability?.type || 'NONE').toUpperCase();
+    const percent = readFiniteNumber(period?.precipitation?.probability?.percent) ?? 0;
+    const isWet = (mapGoogleConditionToWmo(period?.weatherCondition?.type)?.code ?? 0) >= 51;
+    return { type, percent, isWet, counts: type !== 'NONE' && (isWet || percent >= 45) };
+  };
+  const now = read(currentPeriod);
+  if (now.counts && now.isWet) return now.type;
+  const [likeliest] = [now, ...laterPeriods.map(read)]
+    .filter((period) => period.counts)
+    .sort((x, y) => y.percent - x.percent);
+  return likeliest?.type ?? 'NONE';
 }
 
 export function mapGoogleConditionToWmo(conditionType) {
@@ -380,15 +387,7 @@ export function normalizeGoogleWeatherResponses({
   const precipProb =
     precipCandidates.length > 0 ? Math.round(Math.max(...precipCandidates)) : null;
 
-  const precipitationType = pickPrecipitationType(
-    [
-      useCurrent ? currentPayload?.precipitation?.probability : null,
-      daytime?.precipitation?.probability,
-      nighttime?.precipitation?.probability,
-    ],
-    precipProb,
-    mappedCond.code
-  );
+  const precipitationType = pickPrecipitationType(useCurrent ? currentPayload : null, [daytime, nighttime]);
 
   const currentWindSpeed = useCurrent
     ? readSpeedKmh(currentPayload?.wind?.speed)
