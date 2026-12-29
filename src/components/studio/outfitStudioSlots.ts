@@ -133,7 +133,8 @@ function resolveWearableGarment(
   raw: StudioGarmentLike | null | undefined
 ): StudioGarmentLike | null {
   if (!raw) return null;
-  const candidate = byId.get(Number(raw.id)) || raw;
+  const candidate = byId.get(Number(raw.id));
+  if (!candidate) return null;
   return isWearableStudioGarment(candidate) ? candidate : null;
 }
 
@@ -409,7 +410,8 @@ export function buildInitialStudioSlots(
 
 export function readCachedInitialStudioSlots(
   scopeKey: string | null | undefined,
-  garments: readonly StudioGarmentLike[] | null | undefined
+  garments: readonly StudioGarmentLike[] | null | undefined,
+  excludeGarmentIds: ReadonlySet<number> | readonly number[] | null = null
 ): StudioSlotsMap | null {
   if (typeof window === 'undefined' || !window.localStorage || !scopeKey) return null;
   if (!Array.isArray(garments) || garments.length === 0) return null;
@@ -422,17 +424,24 @@ export function readCachedInitialStudioSlots(
     if (payload.scopeKey !== scopeKey || !payload.slotIds || typeof payload.slotIds !== 'object') {
       return null;
     }
+    const excludeSet = new Set<number>();
+    if (excludeGarmentIds instanceof Set || Array.isArray(excludeGarmentIds)) {
+      for (const rawId of excludeGarmentIds) {
+        const id = Number(rawId);
+        if (Number.isSafeInteger(id) && id > 0) excludeSet.add(id);
+      }
+    }
     const byId = createGarmentLookupMap(garments);
     const hydrated: StudioSlotsMap = { ...EMPTY_STUDIO_SLOTS };
     let matchedCount = 0;
     for (const slotKey of ALL_EQUIPPABLE_SLOT_KEYS) {
       const idNum = Number(payload.slotIds[slotKey]);
       if (!Number.isFinite(idNum) || idNum <= 0) continue;
+      if (excludeSet.has(idNum)) return null;
       const found = byId.get(idNum);
-      if (found && isWearableStudioGarment(found)) {
-        hydrated[slotKey] = found;
-        matchedCount += 1;
-      }
+      if (!found || !isWearableStudioGarment(found)) return null;
+      hydrated[slotKey] = found;
+      matchedCount += 1;
     }
     if (matchedCount === 0 || (!hydrated.top && !hydrated.onepiece && !hydrated.bottom)) {
       return null;

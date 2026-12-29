@@ -119,6 +119,21 @@ import {
   resolveKnownStudioGender,
 } from './studio/outfitStudioRecommendations.ts';
 import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.js';
+import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
+import {
+  LAUNDRY_BASKET_EVENT,
+  loadLaundryBasket,
+  syncLaundryBasketWithServer,
+} from '../services/laundryBasketStore.ts';
+import {
+  buildExcludeIdsKey,
+  dropAutoLiveSnapshots,
+  hasBasketGarmentInSlots,
+  normalizeBasketIdsKey,
+  parseBasketIdsKey,
+  shouldRepickAutoLook,
+  shouldRetryPendingDateWeather,
+} from './studio/autoLookRepick.ts';
 
 import {
   buildMorningLooks,
@@ -244,6 +259,37 @@ export default function OutfitStudioView({
     return keys.length > 0 ? keys : null;
   }, [realClosets]);
 
+  const [laundryBasketKey, setLaundryBasketKey] = useState(() =>
+    normalizeBasketIdsKey(loadLaundryBasket(activeCloset).garmentIds)
+  );
+  const laundryBasketIdSet = useMemo(
+    () => parseBasketIdsKey(laundryBasketKey),
+    [laundryBasketKey]
+  );
+  const laundryBasketIdSetRef = useRef(laundryBasketIdSet);
+  useEffect(() => {
+    laundryBasketIdSetRef.current = laundryBasketIdSet;
+  }, [laundryBasketIdSet]);
+  const excludeIdsKey = useMemo(
+    () => buildExcludeIdsKey(laundryBasketIdSet, garments),
+    [laundryBasketIdSet, garments]
+  );
+  const recommendableGarments = useMemo(() => {
+    if (laundryBasketIdSet.size === 0 || garments.length === 0) return garments;
+    const filtered = garments.filter((g) => !laundryBasketIdSet.has(Number(g?.id)));
+    return filtered.length === garments.length ? garments : filtered;
+  }, [garments, laundryBasketIdSet]);
+  const localLaundryExcludedCount = useMemo(() => {
+    if (laundryBasketIdSet.size === 0 || garments.length === 0) return 0;
+    return garments.filter(
+      (g) => g && (!g.status || g.status === 'active') && laundryBasketIdSet.has(Number(g.id))
+    ).length;
+  }, [garments, laundryBasketIdSet]);
+  const garmentsRef = useRef(garments);
+  useEffect(() => {
+    garmentsRef.current = garments;
+  }, [garments]);
+
   const [rawSlots, setSlots] = useState(() => {
     if (preEquippedGarment) {
       return buildInitialStudioSlots(garments, preEquippedGarment, isDemoShowcaseAccount);
@@ -255,7 +301,11 @@ export default function OutfitStudioView({
       const knownGender = resolveKnownStudioGender({ user, bodySpec, skinProfile });
       const storedLookStyle = readStoredLookStyleConfig().look1Style;
       const scopeKey = `${activeCloset || 'sample'}:${knownGender || 'unset'}:${storedLookStyle}:${getLocalDateKey()}`;
-      const cached = readCachedInitialStudioSlots(scopeKey, garments);
+      const cached = readCachedInitialStudioSlots(
+        scopeKey,
+        recommendableGarments,
+        laundryBasketIdSet
+      );
       if (cached) return cached;
     }
     return { ...EMPTY_STUDIO_SLOTS };
@@ -313,6 +363,14 @@ export default function OutfitStudioView({
   const [underwearSimModalOpen, setUnderwearSimModalOpen] = useState(false);
 
   const userModifiedSlotsRef = useRef(Boolean(preEquippedGarment));
+  const memberPickedLookRef = useRef(false);
+  const pendingDateRepickRef = useRef(false);
+  const lastDateRetryAtRef = useRef(0);
+  const [dateRetryTick, setDateRetryTick] = useState(0);
+  const rawSlotsRef = useRef(rawSlots);
+  useEffect(() => {
+    rawSlotsRef.current = rawSlots;
+  }, [rawSlots]);
   const provisionalInitialSlotsRef = useRef(
     Boolean(!preEquippedGarment && !isDemoShowcaseAccount && garments.length > 0)
   );
@@ -327,6 +385,10 @@ export default function OutfitStudioView({
 
   const [cityKey] = useState('seoul');
   const [scenarioKey, setScenarioKey] = useState('live');
+  const scenarioKeyRef = useRef(scenarioKey);
+  useEffect(() => {
+    scenarioKeyRef.current = scenarioKey;
+  }, [scenarioKey]);
   // Counts the outfits that a weather choice put on by itself, however late its answer came.
   const [weatherLookNonce, setWeatherLookNonce] = useState(0);
   const [dayTarget, setDayTarget] = useState('today');
@@ -334,17 +396,78 @@ export default function OutfitStudioView({
   const [selectedPlace, setSelectedPlace] = useState(() => getStoredSelectedPlace());
   const [lastZonedPlace, setLastZonedPlace] = useState(null);
   const [localDateKey, setLocalDateKey] = useState(() => getLocalDateKey());
+  const localDateKeyRef = useRef(localDateKey);
+  useEffect(() => {
+    localDateKeyRef.current = localDateKey;
+  }, [localDateKey]);
   const [placeDayCount, setPlaceDayCount] = useState(0);
   const weatherForDayCheckRef = useRef(null);
+
+  useEffect(() => {
+    const cleanCloset = String(activeCloset || '').trim();
+    const syncBasket = (ev) => {
+      if (ev?.type !== 'storage') {
+        const detail = ev?.detail;
+        if (detail?.closetKey && detail.closetKey !== cleanCloset) return;
+        if (detail?.memberId && detail.memberId !== getCurrentDeviceMemberId()) return;
+      }
+      const nextKey = normalizeBasketIdsKey(loadLaundryBasket(activeCloset).garmentIds);
+      setLaundryBasketKey((prev) => (prev === nextKey ? prev : nextKey));
+    };
+    window.addEventListener(LAUNDRY_BASKET_EVENT, syncBasket);
+    window.addEventListener('storage', syncBasket);
+    return () => {
+      window.removeEventListener(LAUNDRY_BASKET_EVENT, syncBasket);
+      window.removeEventListener('storage', syncBasket);
+    };
+  }, [activeCloset]);
+
+  // The basket may have been filled on another device, so read the server's copy as the closet screen does.
+  const isBasketMember = Boolean(
+    user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
+  );
+  useEffect(() => {
+    const readBasket = () => {
+      const nextKey = normalizeBasketIdsKey(loadLaundryBasket(activeCloset).garmentIds);
+      setLaundryBasketKey((prev) => (prev === nextKey ? prev : nextKey));
+    };
+    readBasket();
+    if (!isBasketMember || !activeCloset) return undefined;
+    let cancelled = false;
+    const memberAtSync = getCurrentDeviceMemberId();
+    void syncLaundryBasketWithServer(activeCloset, apiFetch).then(() => {
+      if (!cancelled && getCurrentDeviceMemberId() === memberAtSync) readBasket();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCloset, isBasketMember]);
 
   useEffect(() => {
     const syncLocalDate = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const nextKey = getLocalDateKey();
       setLocalDateKey((prev) => (prev === nextKey ? prev : nextKey));
+      let placeDayChanged = false;
       if (hasPlaceDayPassed(weatherForDayCheckRef.current)) {
         weatherForDayCheckRef.current = null;
+        placeDayChanged = true;
         setPlaceDayCount((n) => n + 1);
+      }
+      const nowMs = Date.now();
+      if (
+        !placeDayChanged &&
+        nextKey === localDateKeyRef.current &&
+        shouldRetryPendingDateWeather({
+          pendingDateRepick: pendingDateRepickRef.current,
+          scenarioKey: scenarioKeyRef.current,
+          isPageVisible: typeof document === 'undefined' || document.visibilityState !== 'hidden',
+          lastRetryAtMs: lastDateRetryAtRef.current,
+          nowMs,
+        })
+      ) {
+        lastDateRetryAtRef.current = nowMs;
+        setDateRetryTick((n) => n + 1);
       }
     };
     const handleVisibility = () => {
@@ -359,6 +482,33 @@ export default function OutfitStudioView({
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
+
+  const dayToken = `${localDateKey}#${placeDayCount}`;
+  const prevDayTokenRef = useRef(dayToken);
+  useEffect(() => {
+    if (prevDayTokenRef.current === dayToken) return;
+    prevDayTokenRef.current = dayToken;
+    scenarioSnapshotsRef.current = dropAutoLiveSnapshots(scenarioSnapshotsRef.current);
+    if (scenarioKeyRef.current !== 'live' || isDemoShowcaseAccount) return;
+    const decision = shouldRepickAutoLook({
+      isDemoShowcase: isDemoShowcaseAccount,
+      scenarioKey: scenarioKeyRef.current,
+      dateChanged: true,
+      pendingDateRepick: pendingDateRepickRef.current,
+      basketHitEquipped: false,
+      userModified: userModifiedSlotsRef.current,
+      memberPicked: memberPickedLookRef.current,
+      weatherReading: 'pending',
+    });
+    if (decision.promoteMemberPicked) {
+      userModifiedSlotsRef.current = true;
+      setUserEditedFromRec(true);
+      pendingDateRepickRef.current = false;
+    } else if (decision.nextPendingDateRepick) {
+      pendingDateRepickRef.current = true;
+      lastDateRetryAtRef.current = Date.now();
+    }
+  }, [dayToken, isDemoShowcaseAccount]);
 
   const weatherPlace = useMemo(
     () => resolveStudioWeatherPlace({ cityKey, selectedPlace, gpsCoords }),
@@ -595,11 +745,14 @@ export default function OutfitStudioView({
   const weatherSnapshotScopeKey = `${scenarioKey}:${dayTarget}`;
 
   useEffect(() => {
+    if (pendingDateRepickRef.current) return;
     if (Object.values(rawSlots).some(Boolean)) {
       scenarioSnapshotsRef.current[weatherSnapshotScopeKey] = {
         rawSlots,
         activeRecId,
         manualRainUmbrellaCleared,
+        memberPicked: memberPickedLookRef.current,
+        userModified: userModifiedSlotsRef.current,
       };
     }
   }, [weatherSnapshotScopeKey, rawSlots, activeRecId, manualRainUmbrellaCleared]);
@@ -656,7 +809,7 @@ export default function OutfitStudioView({
   // on a cold boot without a cached Look 1, wait cleanly for /weather/recommendations instead of
   // flashing arbitrary first-in-array placeholder garments that immediately swap out.
   useEffect(() => {
-    if (garments.length === 0 || userModifiedSlotsRef.current) return;
+    if (garments.length === 0 || userModifiedSlotsRef.current || memberPickedLookRef.current) return;
     setSlots((prev) => {
       if (isDemoShowcaseAccount) {
         provisionalInitialSlotsRef.current = false;
@@ -670,14 +823,25 @@ export default function OutfitStudioView({
         return prev;
       }
       if (Object.values(prev).some(Boolean)) return prev;
-      const cached = readCachedInitialStudioSlots(initialLookCacheScopeKey, garments);
+      const cached = readCachedInitialStudioSlots(
+        initialLookCacheScopeKey,
+        recommendableGarments,
+        laundryBasketIdSet
+      );
       if (cached) {
         provisionalInitialSlotsRef.current = true;
         return cached;
       }
       return prev;
     });
-  }, [garments, preEquippedGarment, isDemoShowcaseAccount, initialLookCacheScopeKey]);
+  }, [
+    garments,
+    recommendableGarments,
+    laundryBasketIdSet,
+    preEquippedGarment,
+    isDemoShowcaseAccount,
+    initialLookCacheScopeKey,
+  ]);
 
   const [weatherSurfaceState, setWeatherSurfaceState] = useState(() =>
     getCurrentWeatherSurfaceState()
@@ -710,6 +874,9 @@ export default function OutfitStudioView({
     }
     if (skinProfile?.skinToneHex) {
       params.set('skin_tone_hex', skinProfile.skinToneHex);
+    }
+    if (excludeIdsKey) {
+      params.set('exclude_ids', excludeIdsKey);
     }
     if (selectedPlace && Number.isFinite(selectedPlace.lat) && Number.isFinite(selectedPlace.lng)) {
       params.set('lat', String(selectedPlace.lat));
@@ -825,7 +992,11 @@ export default function OutfitStudioView({
             },
           };
         }
-        setWeatherPayload(data);
+        const nextWeatherPayload = {
+          ...data,
+          requestExcludeIdsKey: excludeIdsKey,
+        };
+        setWeatherPayload(nextWeatherPayload);
         if (scenarioKey === 'live' && data?.weather?.timezone) {
           setLastZonedPlace(withStudioPlaceTimezone(weatherPlace, data.weather));
         }
@@ -843,12 +1014,19 @@ export default function OutfitStudioView({
         const effectivePremium = Boolean(isPremiumUser);
         const skippedReason =
           data?.aiSkippedReason || data?.directorMeta?.aiSkippedReason || null;
+        const serverLaundryExcludedCount = Number(
+          /** @type {any} */ (data)?.laundryExcludedCount || 0
+        );
+        const serverReturnedEmptyDueToLaundry =
+          Array.isArray(data?.recommendations) &&
+          data.recommendations.length === 0 &&
+          serverLaundryExcludedCount > 0;
         const recs =
-          effectiveW.reading === 'pending'
+          effectiveW.reading === 'pending' || serverReturnedEmptyDueToLaundry
             ? []
             : curateStyledRecommendations({
                 rawRecs: data?.recommendations,
-                garments,
+                garments: recommendableGarments,
                 weather: effectiveW,
                 fallbackAvgTemp:
                   effectiveW.reading === 'unavailable'
@@ -862,14 +1040,47 @@ export default function OutfitStudioView({
                 tpoCategory: selectedPlace?.tpoCategory || 'daily',
                 gender: isDemoShowcaseAccount ? null : effectiveGender,
                 aiSkippedReason: skippedReason,
+                dropEmptyLooks: localLaundryExcludedCount > 0 || serverLaundryExcludedCount > 0,
               });
 
         const shouldForceOverwriteSlots = Boolean(forceAutoApplyWeatherRef.current);
         forceAutoApplyWeatherRef.current = false;
-        if (
-          recs.length > 0 &&
-          (shouldForceOverwriteSlots || !userModifiedSlotsRef.current)
-        ) {
+        const isAutoLook = !userModifiedSlotsRef.current && !memberPickedLookRef.current;
+        const basketHitEquipped = hasBasketGarmentInSlots(
+          rawSlotsRef.current,
+          laundryBasketIdSetRef.current
+        );
+        const repickDecision = shouldRepickAutoLook({
+          isDemoShowcase: isDemoShowcaseAccount,
+          scenarioKey,
+          dateChanged: false,
+          pendingDateRepick: pendingDateRepickRef.current,
+          basketHitEquipped,
+          userModified: userModifiedSlotsRef.current,
+          memberPicked: memberPickedLookRef.current,
+          weatherReading: effectiveW.reading,
+        });
+        pendingDateRepickRef.current = repickDecision.nextPendingDateRepick;
+        if (repickDecision.promoteMemberPicked) {
+          userModifiedSlotsRef.current = true;
+          setUserEditedFromRec(true);
+        }
+        const forceReplace = shouldForceOverwriteSlots || repickDecision.shouldRepick;
+        const hasEquippedRawSlots = Object.values(rawSlotsRef.current).some(Boolean);
+        const canInitialAutoApply =
+          isAutoLook &&
+          !pendingDateRepickRef.current &&
+          (!hasEquippedRawSlots || provisionalInitialSlotsRef.current);
+        const shouldApplyRecSlots =
+          forceReplace ||
+          canInitialAutoApply ||
+          (isDemoShowcaseAccount && isAutoLook);
+        const isEmptyDueToLaundry =
+          recs.length === 0 &&
+          effectiveW.reading !== 'pending' &&
+          (localLaundryExcludedCount > 0 || serverLaundryExcludedCount > 0);
+
+        if (recs.length > 0 && shouldApplyRecSlots) {
           const chosenRecIdx = Math.max(
             0,
             recs.findIndex((r) => r.id === activeRecIdRef.current)
@@ -884,9 +1095,12 @@ export default function OutfitStudioView({
             chosenRec.variants[activeVarIdx].available !== false
               ? chosenRec.variants[activeVarIdx]
               : chosenRec;
-          const rawMappedSlots = mapWeatherRecToSlots(activeVariant, garments, internalCalcWeather, {
-            allowOutdoorUmbrella: isEquippedStageOutdoor,
-          });
+          const rawMappedSlots = mapWeatherRecToSlots(
+            activeVariant,
+            recommendableGarments,
+            internalCalcWeather,
+            { allowOutdoorUmbrella: isEquippedStageOutdoor }
+          );
           const mappedSlots = applyStylingDensityFilter(
             rawMappedSlots,
             stylingPrefRef.current,
@@ -896,14 +1110,14 @@ export default function OutfitStudioView({
             autoEquippedUmbrellaIdRef.current = null;
           }
           setSlots((prev) => {
-            if (isDemoShowcaseAccount && !shouldForceOverwriteSlots && !userModifiedSlotsRef.current) {
+            if (isDemoShowcaseAccount && !shouldForceOverwriteSlots && isAutoLook) {
               provisionalInitialSlotsRef.current = false;
               return Object.values(prev).some(Boolean)
                 ? prev
-                : buildInitialStudioSlots(garments, preEquippedGarment || null, true);
+                : buildInitialStudioSlots(garmentsRef.current, preEquippedGarment || null, true);
             }
             if (
-              !shouldForceOverwriteSlots &&
+              !forceReplace &&
               !provisionalInitialSlotsRef.current &&
               Object.values(prev).some(Boolean)
             ) {
@@ -912,27 +1126,51 @@ export default function OutfitStudioView({
             provisionalInitialSlotsRef.current = false;
             return mappedSlots;
           });
-          if (shouldForceOverwriteSlots) setWeatherLookNonce((n) => n + 1);
+          if (forceReplace) setWeatherLookNonce((n) => n + 1);
           if (
             !isDemoShowcaseAccount &&
             scenarioKey === 'live' &&
             dayTarget === 'today' &&
             chosenRecIdx === 0 &&
-            activeVarIdx === 0
+            activeVarIdx === 0 &&
+            effectiveW.reading === 'live'
           ) {
             writeCachedInitialStudioSlots(initialLookCacheScopeKey, mappedSlots);
           }
           setHasExplicitSlotState(true);
           setInitialWeatherResolved(true);
+          memberPickedLookRef.current = false;
           activeRecIdRef.current = chosenRec.id;
           setActiveRecId(chosenRec.id);
           setLastAppliedLookIdx(chosenRecIdx);
           setUserEditedFromRec(false);
-        } else if (recs.length === 0 && !userModifiedSlotsRef.current && garments.length > 0) {
+        } else if (recs.length === 0 && isEmptyDueToLaundry && !isDemoShowcaseAccount) {
+          if (repickDecision.shouldRepick && isAutoLook) {
+            provisionalInitialSlotsRef.current = false;
+            setSlots({ ...EMPTY_STUDIO_SLOTS });
+            setWeatherLookNonce((n) => n + 1);
+            memberPickedLookRef.current = false;
+            activeRecIdRef.current = null;
+            setActiveRecId(null);
+          }
+          setHasExplicitSlotState(true);
+          setInitialWeatherResolved(true);
+        } else if (
+          recs.length === 0 &&
+          isAutoLook &&
+          !pendingDateRepickRef.current &&
+          !isEmptyDueToLaundry &&
+          recommendableGarments.length > 0
+        ) {
           setSlots((prev) =>
             Object.values(prev).some(Boolean)
               ? prev
-              : buildInitialStudioSlots(garments, null, isDemoShowcaseAccount, effectiveGender)
+              : buildInitialStudioSlots(
+                  isDemoShowcaseAccount ? garmentsRef.current : recommendableGarments,
+                  null,
+                  isDemoShowcaseAccount,
+                  effectiveGender
+                )
           );
           setHasExplicitSlotState(true);
           setInitialWeatherResolved(true);
@@ -943,6 +1181,7 @@ export default function OutfitStudioView({
       .catch(() => {
         if (!cancelled) {
           setWeatherPayload({
+            requestExcludeIdsKey: excludeIdsKey,
             weather: {
               cityKey,
               ...(scenarioKey === 'live' ? weatherPlace : { cityName: weatherPlace.cityName }),
@@ -958,11 +1197,22 @@ export default function OutfitStudioView({
             },
             recommendations: [],
           });
-          if (!userModifiedSlotsRef.current && garments.length > 0) {
+          if (
+            !userModifiedSlotsRef.current &&
+            !memberPickedLookRef.current &&
+            !pendingDateRepickRef.current &&
+            localLaundryExcludedCount === 0 &&
+            recommendableGarments.length > 0
+          ) {
             setSlots((prev) =>
               Object.values(prev).some(Boolean)
                 ? prev
-                : buildInitialStudioSlots(garments, null, isDemoShowcaseAccount, effectiveGender)
+                : buildInitialStudioSlots(
+                    isDemoShowcaseAccount ? garmentsRef.current : recommendableGarments,
+                    null,
+                    isDemoShowcaseAccount,
+                    effectiveGender
+                  )
             );
             setHasExplicitSlotState(true);
           }
@@ -984,7 +1234,10 @@ export default function OutfitStudioView({
     selectedPlace,
     skinProfile,
     effectiveGender,
-    garments,
+    recommendableGarments,
+    excludeIdsKey,
+    localLaundryExcludedCount,
+    dateRetryTick,
     lookStyleConfig,
     isEquippedStageOutdoor,
     isDemoShowcaseAccount,
@@ -1019,6 +1272,8 @@ export default function OutfitStudioView({
   const handleDestinationPlaceSelected = useCallback((nextPlace) => {
     scenarioSnapshotsRef.current = {};
     userModifiedSlotsRef.current = false;
+    memberPickedLookRef.current = false;
+    pendingDateRepickRef.current = false;
     forceAutoApplyWeatherRef.current = true;
     setSelectedPlace(nextPlace);
     saveStoredSelectedPlace(nextPlace);
@@ -1098,7 +1353,12 @@ export default function OutfitStudioView({
     const hasRawSelection = Object.values(rawSlots).some(Boolean);
     const baseSlots =
       !hasRawSelection && !hasExplicitSlotState && garments.length > 0
-        ? buildInitialStudioSlots(garments, null, isDemoShowcaseAccount, effectiveGender)
+        ? buildInitialStudioSlots(
+            isDemoShowcaseAccount ? garments : recommendableGarments,
+            null,
+            isDemoShowcaseAccount,
+            effectiveGender
+          )
         : rawSlots;
 
     /** @type {import('./studio/outfitStudioSlots.ts').StudioSlotsMap} */
@@ -1129,7 +1389,8 @@ export default function OutfitStudioView({
       !(isDemoShowcaseAccount && scenarioKey === 'live');
     if (shouldAutoEquipUmbrella && !manualRainUmbrellaCleared && !next.acc_umbrella) {
       const firstUmbrella =
-        garments.find((g) => isWearableStudioGarment(g) && isUmbrellaGarment(g)) || null;
+        recommendableGarments.find((g) => isWearableStudioGarment(g) && isUmbrellaGarment(g)) ||
+        null;
       if (firstUmbrella) {
         next.acc_umbrella = firstUmbrella;
         autoEquippedUmbrellaIdRef.current = firstUmbrella.id;
@@ -1148,6 +1409,7 @@ export default function OutfitStudioView({
     rawSlots,
     hasExplicitSlotState,
     garments,
+    recommendableGarments,
     wishlistGarments,
     isDemoShowcaseAccount,
     effectiveGender,
@@ -1460,9 +1722,15 @@ export default function OutfitStudioView({
 
   const recommendations = useMemo(() => {
     if (weather.reading === 'pending') return [];
+    const serverReturnedEmptyDueToLaundry =
+      weatherPayload?.requestExcludeIdsKey === excludeIdsKey &&
+      Array.isArray(weatherPayload?.recommendations) &&
+      weatherPayload.recommendations.length === 0 &&
+      Number(weatherPayload?.laundryExcludedCount || 0) > 0;
+    if (serverReturnedEmptyDueToLaundry) return [];
     return curateStyledRecommendations({
       rawRecs: weatherPayload?.recommendations,
-      garments,
+      garments: recommendableGarments,
       weather,
       fallbackAvgTemp:
         weather.reading === 'unavailable' ? LIVE_WEATHER_FALLBACK_DEFAULTS.avgTemp : undefined,
@@ -1474,11 +1742,15 @@ export default function OutfitStudioView({
       tpoCategory: selectedPlace?.tpoCategory || 'daily',
       gender: isDemoShowcaseAccount ? null : effectiveGender,
       aiSkippedReason: weatherAiSkippedReason,
+      dropEmptyLooks:
+        localLaundryExcludedCount > 0 || Number(weatherPayload?.laundryExcludedCount || 0) > 0,
     });
   }, [
     weatherPayload,
     weatherAiSkippedReason,
-    garments,
+    excludeIdsKey,
+    localLaundryExcludedCount,
+    recommendableGarments,
     weather,
     lookStyleConfig,
     isEquippedStageOutdoor,
@@ -1489,6 +1761,14 @@ export default function OutfitStudioView({
     isDemoShowcaseAccount,
     effectiveGender,
   ]);
+
+  const isLaundryEmptyRecommendations = Boolean(
+    weather.reading !== 'pending' &&
+      recommendations.length === 0 &&
+      (localLaundryExcludedCount > 0 ||
+        (weatherPayload?.requestExcludeIdsKey === excludeIdsKey &&
+          Number(weatherPayload?.laundryExcludedCount || 0) > 0))
+  );
 
   const activeRecommendation =
     recommendations.find((r) => r.id === activeRecId) || recommendations[0] || null;
@@ -1518,12 +1798,19 @@ export default function OutfitStudioView({
   }, [effectiveActiveRec, activeVariantIdx]);
 
   const originalVariantItemIds = useMemo(() => {
-    if (weather.reading === 'pending' || !activeVariantObj || garments.length === 0) {
+    if (
+      weather.reading === 'pending' ||
+      !activeVariantObj ||
+      recommendableGarments.length === 0
+    ) {
       return new Set();
     }
-    const rawMapped = mapWeatherRecToSlots(activeVariantObj, garments, dressingWeather, {
-      allowOutdoorUmbrella: isEquippedStageOutdoor,
-    });
+    const rawMapped = mapWeatherRecToSlots(
+      activeVariantObj,
+      recommendableGarments,
+      dressingWeather,
+      { allowOutdoorUmbrella: isEquippedStageOutdoor }
+    );
     const filtered = applyStylingDensityFilter(rawMapped, stylingPref, dressingWeather);
     return new Set(
       Object.values(filtered)
@@ -1531,7 +1818,14 @@ export default function OutfitStudioView({
         .map((g) => Number(g.id))
         .filter((n) => Number.isFinite(n) && n > 0)
     );
-  }, [activeVariantObj, garments, weather, dressingWeather, isEquippedStageOutdoor, stylingPref]);
+  }, [
+    activeVariantObj,
+    recommendableGarments,
+    weather,
+    dressingWeather,
+    isEquippedStageOutdoor,
+    stylingPref,
+  ]);
 
   const isActiveVariantCustomEdited = useMemo(
     () =>
@@ -1593,11 +1887,13 @@ export default function OutfitStudioView({
 
   const handleSelectScenario = (nextScenario) => {
     if (!nextScenario || nextScenario === scenarioKey) return;
-    if (Object.values(rawSlots).some(Boolean)) {
+    if (!pendingDateRepickRef.current && Object.values(rawSlots).some(Boolean)) {
       scenarioSnapshotsRef.current[weatherSnapshotScopeKey] = {
         rawSlots,
         activeRecId,
         manualRainUmbrellaCleared,
+        memberPicked: memberPickedLookRef.current,
+        userModified: userModifiedSlotsRef.current,
       };
     }
 
@@ -1621,7 +1917,12 @@ export default function OutfitStudioView({
       activeRecIdRef.current = savedSnap.activeRecId ?? null;
       setManualRainUmbrellaCleared(Boolean(savedSnap.manualRainUmbrellaCleared));
       setHasExplicitSlotState(true);
-      userModifiedSlotsRef.current = true;
+      // A look the app picked by itself stays automatic when its weather comes back,
+      // so that a new day can still replace it.
+      userModifiedSlotsRef.current = Boolean(savedSnap.userModified);
+      memberPickedLookRef.current = Boolean(savedSnap.memberPicked);
+      setUserEditedFromRec(Boolean(savedSnap.userModified));
+      pendingDateRepickRef.current = false;
       forceAutoApplyWeatherRef.current = false;
       setScenarioKey(nextScenario);
       triggerHaptic('selection');
@@ -1629,6 +1930,8 @@ export default function OutfitStudioView({
     }
 
     userModifiedSlotsRef.current = false;
+    memberPickedLookRef.current = false;
+    pendingDateRepickRef.current = false;
     forceAutoApplyWeatherRef.current = true;
     setManualRainUmbrellaCleared(false);
     activeRecIdRef.current = null;
@@ -1639,7 +1942,7 @@ export default function OutfitStudioView({
     }
     setScenarioKey(nextScenario);
     if (nextScenario === 'rainy_cool' && isEquippedStageOutdoor) {
-      const firstUmbrella = garments.find(
+      const firstUmbrella = recommendableGarments.find(
         (g) => isWearableStudioGarment(g) && isUmbrellaGarment(g)
       );
       if (firstUmbrella) {
@@ -1654,17 +1957,21 @@ export default function OutfitStudioView({
   const handleSelectDayTarget = (nextDayTarget) => {
     const normalized = nextDayTarget === 'tomorrow' ? 'tomorrow' : 'today';
     if (normalized === dayTarget) return;
-    if (Object.values(rawSlots).some(Boolean)) {
+    if (!pendingDateRepickRef.current && Object.values(rawSlots).some(Boolean)) {
       scenarioSnapshotsRef.current[weatherSnapshotScopeKey] = {
         rawSlots,
         activeRecId,
         manualRainUmbrellaCleared,
+        memberPicked: memberPickedLookRef.current,
+        userModified: userModifiedSlotsRef.current,
       };
     }
     scenarioSnapshotsRef.current = {
       ...scenarioSnapshotsRef.current,
     };
     userModifiedSlotsRef.current = false;
+    memberPickedLookRef.current = false;
+    pendingDateRepickRef.current = false;
     forceAutoApplyWeatherRef.current = true;
     setManualRainUmbrellaCleared(false);
     activeRecIdRef.current = null;
@@ -1747,6 +2054,8 @@ export default function OutfitStudioView({
       triggerHaptic('selection');
       markTodayOutfitGenerated();
       userModifiedSlotsRef.current = false;
+      memberPickedLookRef.current = true;
+      pendingDateRepickRef.current = false;
       setUserEditedFromRec(false);
       const applyShowcase = isDemoShowcaseAccount && recIndex === 0 && targetVarIdx === 0;
       setManualRainUmbrellaCleared(applyShowcase);
@@ -1772,9 +2081,12 @@ export default function OutfitStudioView({
         triggerGoldTitleAnimation();
         return;
       }
-      const rawMapped = mapWeatherRecToSlots(targetVariant, garments, dressingWeather, {
-        allowOutdoorUmbrella: isEquippedStageOutdoor,
-      });
+      const rawMapped = mapWeatherRecToSlots(
+        targetVariant,
+        recommendableGarments,
+        dressingWeather,
+        { allowOutdoorUmbrella: isEquippedStageOutdoor }
+      );
       const mapped = applyStylingDensityFilter(rawMapped, stylingPrefRef.current, dressingWeather);
       const resolvedStyleKey =
         rec.styleKey ||
@@ -1790,6 +2102,7 @@ export default function OutfitStudioView({
       effectivePremiumAccess,
       onRequestPremiumFeature,
       garments,
+      recommendableGarments,
       dressingWeather,
       isEquippedStageOutdoor,
       lookStyleConfig.look1Style,
@@ -1922,7 +2235,7 @@ export default function OutfitStudioView({
         Array.isArray(activeRecommendation.variants[activeVarIdx].items)
           ? activeRecommendation.variants[activeVarIdx]
           : activeRecommendation;
-      const rawMapped = mapWeatherRecToSlots(activeVar, garments, dressingWeather, {
+      const rawMapped = mapWeatherRecToSlots(activeVar, recommendableGarments, dressingWeather, {
         allowOutdoorUmbrella: isEquippedStageOutdoor,
       });
       const filtered = applyStylingDensityFilter(rawMapped, nextPref, dressingWeather);
@@ -1939,6 +2252,7 @@ export default function OutfitStudioView({
   const handleToggleUvAccessorySlot = (slotKey, garment, isEquipped) => {
     if (!slotKey || !garment) return;
     userModifiedSlotsRef.current = true;
+    pendingDateRepickRef.current = false;
     setUserEditedFromRec(true);
     setHasExplicitSlotState(true);
     forceAutoApplyWeatherRef.current = false;
@@ -1973,7 +2287,7 @@ export default function OutfitStudioView({
 
     const nextRecs = curateStyledRecommendations({
       rawRecs: weatherPayload?.recommendations,
-      garments,
+      garments: recommendableGarments,
       weather,
       fallbackAvgTemp:
         weather.reading === 'unavailable' ? LIVE_WEATHER_FALLBACK_DEFAULTS.avgTemp : undefined,
@@ -1985,6 +2299,8 @@ export default function OutfitStudioView({
       tpoCategory: selectedPlace?.tpoCategory || 'daily',
       gender: isDemoShowcaseAccount ? null : effectiveGender,
       aiSkippedReason: weatherAiSkippedReason,
+      dropEmptyLooks:
+        localLaundryExcludedCount > 0 || Number(weatherPayload?.laundryExcludedCount || 0) > 0,
     });
     const targetRec = nextRecs[lookIndex];
     const prevRecAtIdx = recommendations[lookIndex];
@@ -1995,6 +2311,8 @@ export default function OutfitStudioView({
     );
     if (targetRec && isTargetLookActive) {
       userModifiedSlotsRef.current = false;
+      memberPickedLookRef.current = true;
+      pendingDateRepickRef.current = false;
       setUserEditedFromRec(false);
       setManualRainUmbrellaCleared(false);
       activeRecIdRef.current = targetRec.id;
@@ -2003,7 +2321,7 @@ export default function OutfitStudioView({
       setHasExplicitSlotState(true);
       forceAutoApplyWeatherRef.current = false;
       setUserLookChangeTick((n) => n + 1);
-      const rawMapped = mapWeatherRecToSlots(targetRec, garments, dressingWeather, {
+      const rawMapped = mapWeatherRecToSlots(targetRec, recommendableGarments, dressingWeather, {
         allowOutdoorUmbrella: isEquippedStageOutdoor,
       });
       const mapped = applyStylingDensityFilter(rawMapped, stylingPrefRef.current, dressingWeather);
@@ -2125,6 +2443,7 @@ export default function OutfitStudioView({
 
     setSelectedInspectorId(item?.id ?? null);
     userModifiedSlotsRef.current = true;
+    pendingDateRepickRef.current = false;
     setUserEditedFromRec(true);
     markTodayOutfitGenerated();
     setActiveRecId(null);
@@ -2145,6 +2464,7 @@ export default function OutfitStudioView({
       setSelectedInspectorId((prev) => (prev === removedId ? null : prev));
     }
     userModifiedSlotsRef.current = true;
+    pendingDateRepickRef.current = false;
     setUserEditedFromRec(true);
     setActiveRecId(null);
     setHasExplicitSlotState(true);
@@ -2416,6 +2736,7 @@ export default function OutfitStudioView({
   const handleApplySavedOutfit = (outfit) => {
     const next = buildSlotsFromSavedOutfit(outfit, garments);
     userModifiedSlotsRef.current = true;
+    pendingDateRepickRef.current = false;
     setUserEditedFromRec(true);
     setActiveRecId(null);
     setHasExplicitSlotState(true);
@@ -2433,6 +2754,7 @@ export default function OutfitStudioView({
       const restored = buildSlotsFromHistoryIds(slotGarmentIds, garments);
       if (!restored) return false;
       userModifiedSlotsRef.current = true;
+      pendingDateRepickRef.current = false;
       setUserEditedFromRec(true);
       setActiveRecId(null);
       setHasExplicitSlotState(true);
@@ -2594,6 +2916,7 @@ export default function OutfitStudioView({
     if (!precheck.ok || !precheck.swappedGarment) return;
     const ownedMatch = precheck.swappedGarment;
     userModifiedSlotsRef.current = true;
+    pendingDateRepickRef.current = false;
     setUserEditedFromRec(true);
     setHasExplicitSlotState(true);
     forceAutoApplyWeatherRef.current = false;
@@ -3091,6 +3414,7 @@ export default function OutfitStudioView({
           onApplyRecommendation={handleApplyRecommendation}
           onSelectLookVariant={handleSelectLookVariant}
           isSampleOutfitWorn={isDemoShowcaseOutfitEquipped}
+          laundryExcludedEmpty={isLaundryEmptyRecommendations}
           onOpenMorningLook={
             isMorningClosetMine &&
             scenarioKey === 'live' &&

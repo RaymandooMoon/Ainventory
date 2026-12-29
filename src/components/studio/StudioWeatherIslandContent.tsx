@@ -88,6 +88,7 @@ export interface StudioWeatherIslandContentProps {
   readonly onSelectLookVariant: (lookIndex: number, variantIdx: number) => void;
   readonly onOpenMorningLook?: () => void;
   readonly isSampleOutfitWorn?: boolean;
+  readonly laundryExcludedEmpty?: boolean;
 }
 
 function formatWeatherEnvMetaText(
@@ -621,6 +622,19 @@ function WeatherLooksSection(props: StudioWeatherIslandContentProps & { readonly
             lang,
             '날씨를 확인하고 코디를 고르고 있어요',
             'Checking the weather to pick outfits'
+          )}
+        </p>
+      </div>
+    );
+  }
+  if (props.laundryExcludedEmpty) {
+    return (
+      <div className="weather-popup-section">
+        <p className="weather-popup-tip" data-weather-laundry-empty-looks="true">
+          {tx(
+            lang,
+            '세탁 바구니에 담은 옷을 빼면 추천할 코디가 없어요.',
+            'No outfit is left to suggest without the clothes in your laundry basket.'
           )}
         </p>
       </div>

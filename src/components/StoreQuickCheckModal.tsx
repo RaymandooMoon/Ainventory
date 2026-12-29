@@ -1168,11 +1168,6 @@ export default function StoreQuickCheckModal({
   const isUnknownVerdict = Boolean(
     analysis && String(analysis.verdict).toLowerCase() === 'unknown'
   );
-  const isPartialUncompared = Boolean(
-    isUnknownVerdict &&
-      (Number(analysis?.comparedCount) || 0) > 0 &&
-      (Number(analysis?.uncomparedCount) || 0) > 0
-  );
   // Disable decisions when comparable inputs differ from the last check.
   const comparedInputsChanged = Boolean(
     analysis &&
@@ -1510,46 +1505,105 @@ export default function StoreQuickCheckModal({
             </div>
           ) : (
             /* Step 2: Variant B Editorial Maison Story Report */
-            <>
-              {/* Top Editorial Verdict Showcase Card */}
-              <section
-                className="store-check-verdict-card"
-                data-store-check-step="result"
-                role="status"
-                aria-live="polite"
-                style={
-                  comparedInputsChanged
-                    ? { flexDirection: 'column', alignItems: 'stretch', gap: 10 }
-                    : undefined
-                }
-              >
-                {comparedInputsChanged ? (
-                  <p className="store-check-stale-note">
-                    {tx(lang, '바꾸기 전 내용의 결과예요.', 'Result for the previous details.')}
-                  </p>
-                ) : null}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 14, width: '100%' }}>
-                  <div className="store-check-scanned-thumb-wrap">
-                    <img
-                      src={scannedThumbSrc}
-                      alt={candidateName || tx(lang, '방금 찍은 옷', 'Scanned garment')}
-                      className="store-check-scanned-thumb"
-                    />
-                    <span className="store-check-scanned-badge">
-                      {tx(lang, '방금 찍은 옷', 'Scanned')}
-                    </span>
+            <div className="store-check-result" data-store-check-step="result">
+              {comparedInputsChanged ? (
+                <p className="store-check-stale-note is-top" role="status">
+                  {tx(lang, '바꾸기 전 내용의 결과예요.', 'Result for the previous details.')}
+                </p>
+              ) : null}
+
+              {/* Similar Owned Garments Story Rail (with scanned photo pinned at start) */}
+              <section className="store-check-section" data-store-check-similar-section="true">
+                <div className="store-check-section-head">
+                  <h3 className="store-check-section-title">
+                    {tx(lang, '내 옷장 비슷한 옷', 'Similar in Your Closet')}
+                  </h3>
+                  <span className="store-check-section-count tabular-nums">
+                    {tx(lang, `${similarItems.length}벌`, `${similarItems.length} items`)}
+                  </span>
+                </div>
+
+                <div
+                  className={`store-check-compare-row ${similarItems.length === 0 ? 'is-empty' : ''}`}
+                >
+                  <div className="store-check-scanned-card">
+                    <div className="store-check-scanned-thumb-wrap">
+                      <img
+                        src={scannedThumbSrc}
+                        alt={candidateName || tx(lang, '방금 찍은 옷', 'Scanned garment')}
+                        className="store-check-scanned-thumb"
+                      />
+                      <span className="store-check-scanned-badge">
+                        {tx(lang, '방금 찍은 옷', 'Scanned')}
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="store-check-verdict-content">
-                    <span
-                      className={`store-check-verdict-pill tabular-nums ${verdictUi?.isClear ? 'is-clear' : ''}`}
-                      data-store-check-verdict-pill="true"
-                    >
-                      <span className="store-check-verdict-dot" aria-hidden="true" />
-                      <span>{verdictUi?.pillText}</span>
-                    </span>
-                    <p className="store-check-verdict-copy">{verdictUi?.guidance}</p>
-                  </div>
+                  {similarItems.length > 0 ? (
+                    <div className="store-check-similar-rail">
+                      {similarItems.map((item) => {
+                        const simPct = Math.round(Number(item.similarity) || 0);
+                        const wearCount = Math.max(0, Number(item.wear_count) || 0);
+                        const itemTitle = localizeGarmentName(item.name, lang);
+                        const sleeperSuffix =
+                          wearCount === 0 ? tx(lang, ' · 잠자는 옷', ' · Unworn') : '';
+                        return (
+                          <article
+                            key={item.id}
+                            className="store-check-item-card"
+                            data-store-check-similar-card={item.id}
+                          >
+                            <div className="store-check-item-media">
+                              <img
+                                src={resolveAssetUrl(item.image_url, item.category, item.subcategory)}
+                                alt={itemTitle}
+                                className="store-check-item-img"
+                                loading="lazy"
+                              />
+                              <span
+                                className={`store-check-sim-badge tabular-nums ${simPct >= 80 ? 'is-high' : ''}`}
+                              >
+                                {simPct}%
+                              </span>
+                            </div>
+                            <div className="store-check-item-meta">
+                              <span className="store-check-item-name">{itemTitle}</span>
+                              <span className="store-check-item-wear tabular-nums">
+                                {tx(lang, `${wearCount}회 착용`, `Worn ${wearCount}×`)}
+                                {sleeperSuffix}
+                              </span>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  ) : !isUnknownVerdict ? (
+                    <div className="store-check-empty-box store-check-similar-empty">
+                      {tx(
+                        lang,
+                        '비슷한 옷이 없어요. 지금 옷장과 겹치지 않는 스타일이에요.',
+                        'No closely matching items found in your closet.'
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              </section>
+
+              {/* Editorial Verdict Showcase Card (advice only; scanned photo sits with similar clothes above) */}
+              <section
+                className="store-check-verdict-card"
+                role="status"
+                aria-live="polite"
+              >
+                <div className="store-check-verdict-content">
+                  <span
+                    className={`store-check-verdict-pill tabular-nums ${verdictUi?.isClear ? 'is-clear' : ''}`}
+                    data-store-check-verdict-pill="true"
+                  >
+                    <span className="store-check-verdict-dot" aria-hidden="true" />
+                    <span>{verdictUi?.pillText}</span>
+                  </span>
+                  <p className="store-check-verdict-copy">{verdictUi?.guidance}</p>
                 </div>
               </section>
 
@@ -1595,7 +1649,14 @@ export default function StoreQuickCheckModal({
                     const target =
                       document.querySelector(`[data-store-check-similar-card="${gid}"]`) ||
                       document.querySelector('[data-store-check-pairing-section="true"]');
-                    target?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+                    const reducedMotion =
+                      typeof window !== 'undefined' &&
+                      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+                    target?.scrollIntoView({
+                      behavior: reducedMotion ? 'auto' : 'smooth',
+                      block: 'nearest',
+                      inline: 'center',
+                    });
                   }}
                 />
               ) : null}
@@ -1704,80 +1765,6 @@ export default function StoreQuickCheckModal({
                 </div>
               ) : null}
 
-              {/* Middle Section: Similar Owned Garments Story Rail */}
-              <section className="store-check-section" data-store-check-similar-section="true">
-                <div className="store-check-section-head">
-                  <h3 className="store-check-section-title">
-                    {tx(lang, '내 옷장 비슷한 옷', 'Similar in Your Closet')}
-                  </h3>
-                  <span className="store-check-section-count tabular-nums">
-                    {tx(lang, `${similarItems.length}벌`, `${similarItems.length} items`)}
-                  </span>
-                </div>
-
-                {similarItems.length > 0 ? (
-                  <div className="store-check-similar-rail">
-                    {similarItems.map((item) => {
-                      const simPct = Math.round(Number(item.similarity) || 0);
-                      const wearCount = Math.max(0, Number(item.wear_count) || 0);
-                      const itemTitle = localizeGarmentName(item.name, lang);
-                      const sleeperSuffix =
-                        wearCount === 0 ? tx(lang, ' · 잠자는 옷', ' · Unworn') : '';
-                      return (
-                        <article
-                          key={item.id}
-                          className="store-check-item-card"
-                          data-store-check-similar-card={item.id}
-                        >
-                          <div className="store-check-item-media">
-                            <img
-                              src={resolveAssetUrl(item.image_url, item.category, item.subcategory)}
-                              alt={itemTitle}
-                              className="store-check-item-img"
-                              loading="lazy"
-                            />
-                            <span
-                              className={`store-check-sim-badge tabular-nums ${simPct >= 80 ? 'is-high' : ''}`}
-                            >
-                              {simPct}%
-                            </span>
-                          </div>
-                          <div className="store-check-item-meta">
-                            <span className="store-check-item-name">{itemTitle}</span>
-                            <span className="store-check-item-wear tabular-nums">
-                              {tx(lang, `${wearCount}회 착용`, `Worn ${wearCount}×`)}
-                              {sleeperSuffix}
-                            </span>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                ) : isUnknownVerdict ? (
-                  <div className="store-check-empty-box">
-                    {isPartialUncompared
-                      ? tx(
-                          lang,
-                          '비교한 옷 가운데 비슷한 옷은 없었어요.',
-                          'No close match among the compared clothes.'
-                        )
-                      : tx(
-                          lang,
-                          '비교하지 못했어요. 옷장이나 옷 종류를 확인한 뒤 다시 비교해 주세요.',
-                          'Could not compare. Check your closet or item type and try again.'
-                        )}
-                  </div>
-                ) : (
-                  <div className="store-check-empty-box">
-                    {tx(
-                      lang,
-                      '비슷한 옷이 없어요. 지금 옷장과 겹치지 않는 스타일이에요.',
-                      'No closely matching items found in your closet.'
-                    )}
-                  </div>
-                )}
-              </section>
-
               {/* Lower Section: Selectable Pairing Outfits Story Rail */}
               <section className="store-check-section" data-store-check-pairing-section="true">
                 <div className="store-check-section-head">
@@ -1857,7 +1844,7 @@ export default function StoreQuickCheckModal({
                   </div>
                 )}
               </section>
-            </>
+            </div>
           )}
         </div>
 

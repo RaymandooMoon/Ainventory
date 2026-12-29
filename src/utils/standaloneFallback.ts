@@ -1386,6 +1386,22 @@ function computeStandaloneShoppingAnalysis(
   };
 }
 
+const MAX_STANDALONE_EXCLUDE_IDS = 200;
+
+function parseStandaloneExcludeIds(raw: string | null): Set<number> {
+  const ids = new Set<number>();
+  if (!raw) return ids;
+  for (const part of raw.split(',')) {
+    const trimmed = part.trim();
+    if (!/^\d+$/.test(trimmed)) continue;
+    const id = Number(trimmed);
+    if (!Number.isSafeInteger(id) || id <= 0) continue;
+    ids.add(id);
+    if (ids.size >= MAX_STANDALONE_EXCLUDE_IDS) break;
+  }
+  return ids;
+}
+
 export async function handleStandaloneApiFallback(
   path: string,
   options: { method?: string; body?: unknown; headers?: Record<string, string> } = {}
@@ -2357,13 +2373,23 @@ export async function handleStandaloneApiFallback(
       hasExtremeHeatAlert: normalizedScKey === 'summer_heatwave',
     };
 
+    const excludeIds = parseStandaloneExcludeIds(params.get('exclude_ids'));
+    const laundryExcludedCount =
+      excludeIds.size > 0
+        ? activeSeededGarments.filter((g) => excludeIds.has(Number(g.id))).length
+        : 0;
+    const recommendableGarments =
+      excludeIds.size > 0
+        ? activeSeededGarments.filter((g) => !excludeIds.has(Number(g.id)))
+        : activeSeededGarments;
+
     const recommendations = (() => {
-      if (!activeSeededGarments.length) return [];
+      if (!recommendableGarments.length) return [];
       const cooldownCtx = extractCooldownContext([], targetDateStr);
 
       const look1Pool = generateStyledLookCandidates({
         weatherCtx,
-        garments: activeSeededGarments,
+        garments: recommendableGarments,
         presetKey: look1Style,
         lookId: 'commute',
         lookIdx: 0,
@@ -2387,7 +2413,7 @@ export async function handleStandaloneApiFallback(
 
       const look2Pool = generateStyledLookCandidates({
         weatherCtx,
-        garments: activeSeededGarments,
+        garments: recommendableGarments,
         presetKey: look2Style,
         lookId: 'daily',
         lookIdx: 1,
@@ -2510,6 +2536,7 @@ export async function handleStandaloneApiFallback(
         titleEn: p.titleEn,
       })),
       recommendations,
+      laundryExcludedCount,
       isClosetEmpty: activeSeededGarments.length === 0,
       isSampleDemo: closet === 'sample',
       isPremiumAccess,

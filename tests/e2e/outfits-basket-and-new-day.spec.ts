@@ -1,0 +1,241 @@
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import {
+  buildApiRecommendationsPayload,
+  buildOpenMeteoFixturePayload,
+  WEATHER_FIXTURES,
+  type FirstScreenWeatherFixture,
+} from './helpers/firstScreenChecks.ts';
+import { grantAiConsentForE2e } from './helpers/liveAuth.ts';
+import { journeyTitle, pureDomLaunchOptions } from './helpers/processMap.ts';
+
+test.use({
+  deviceScaleFactor: 1,
+  serviceWorkers: 'block',
+  launchOptions: pureDomLaunchOptions(),
+  timezoneId: 'Asia/Seoul',
+  viewport: { width: 390, height: 844 },
+});
+
+const DAY_MS = 86_400_000;
+const WARM: FirstScreenWeatherFixture = {
+  ...WEATHER_FIXTURES.clear,
+  temp: 27,
+  tempMin: 23,
+  tempMax: 31,
+};
+
+type GarmentKey = 'knitA' | 'knitB' | 'linenShirt' | 'woolSlacks' | 'linenPants' | 'loafers';
+
+const GARMENTS: ReadonlyArray<
+  readonly [GarmentKey, string, string, string, string, number, number]
+> = [
+  ['knitA', '차콜 울 니트', 'top', 'knit', 'wool', -15, 12],
+  ['knitB', '네이비 울 니트', 'top', 'knit', 'wool', -15, 12],
+  ['linenShirt', '화이트 린넨 셔츠', 'top', 'shirt', 'linen', 20, 38],
+  ['woolSlacks', '블랙 울 슬랙스', 'bottom', 'slacks', 'wool', -15, 15],
+  ['linenPants', '베이지 린넨 팬츠', 'bottom', 'pants', 'linen', 18, 38],
+  ['loafers', '블랙 로퍼', 'shoes', 'loafers', 'leather', -15, 38],
+];
+
+interface Member {
+  readonly token: string;
+  readonly closet: string;
+  readonly ids: Record<GarmentKey, number>;
+}
+
+async function createMember(page: Page, request: APIRequestContext): Promise<Member> {
+  const email = `new-day-e2e-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@example.com`;
+  const otp = await (await request.post('/api/auth/send-verification', { data: { email } })).json();
+  const regRes = await request.post('/api/auth/register-email', {
+    data: {
+      email,
+      code: String(otp.devPreviewCode || otp.code || ''),
+      password: 'Password123!',
+      displayName: 'NewDayTester',
+      gender: 'male',
+    },
+  });
+  expect(regRes.ok()).toBeTruthy();
+  const reg = await regRes.json();
+  const headers = { Authorization: `Bearer ${reg.token}` };
+  const onboarding = await request.post('/api/auth/onboarding/complete', {
+    headers,
+    data: {
+      steps: {
+        photo_capture: 'manual',
+        identity_body: true,
+        closet_seed: 'empty',
+        first_tryon: true,
+      },
+    },
+  });
+  expect(onboarding.ok()).toBeTruthy();
+  const onboardingBody = await onboarding.json().catch(() => ({}));
+  const aiProcessingConsentAt = await grantAiConsentForE2e(request, reg.token);
+  const user = {
+    ...reg.user,
+    ...(onboardingBody?.user || {}),
+    aiProcessingConsentAt,
+    onboardingCompleted: true,
+    profileCompleted: true,
+  };
+
+  const ids = {} as Record<GarmentKey, number>;
+  for (const [key, name, category, subcategory, fabric, min_temp, max_temp] of GARMENTS) {
+    const res = await request.post('/api/garments', {
+      headers,
+      data: {
+        closet_owner: reg.user.defaultCloset,
+        name,
+        category,
+        subcategory,
+        fabric,
+        min_temp,
+        max_temp,
+        color_name: '블랙',
+        color_hex: '#1C1C1E',
+        price: 10000,
+        seasons: ['봄', '여름', '가을', '겨울'],
+      },
+    });
+    expect(res.ok()).toBeTruthy();
+    const body = await res.json();
+    ids[key] = Number(body.garment?.id ?? body.id);
+  }
+
+  await page.addInitScript(
+    ({ authToken, authUser }) => {
+      localStorage.setItem('ainventory_auth_token', authToken);
+      localStorage.setItem('ainventory_token', authToken);
+      localStorage.setItem('ainventory_user', JSON.stringify(authUser));
+      localStorage.setItem('ainventory_lang_v1', 'ko');
+      localStorage.setItem('ainventory_onboarding_done', '1');
+      localStorage.setItem('ainventory_onboarding_v2_done', '1');
+      localStorage.setItem('ainventory_studio_tutorial_seen', '1');
+      localStorage.setItem('ainventory_morning_auto_open', 'off');
+    },
+    { authToken: String(reg.token), authUser: user }
+  );
+  return { token: String(reg.token), closet: String(reg.user.defaultCloset), ids };
+}
+
+/** Weather the test can change; the looks come from the app's own rules, as when the server sends none. */
+async function mockWeather(page: Page, day: string) {
+  const state = { day, fixture: WEATHER_FIXTURES.cold as FirstScreenWeatherFixture };
+  const requests: URL[] = [];
+  const dates = () =>
+    [0, 1, 2].map((o) => new Date(Date.parse(state.day) + o * DAY_MS).toISOString().slice(0, 10));
+  await page.route('https://api.open-meteo.com/v1/forecast*', (route) => {
+    const payload = buildOpenMeteoFixturePayload(state.fixture);
+    return route.fulfill({
+      json: {
+        ...payload,
+        daily: {
+          ...payload.daily,
+          time: dates(),
+          sunrise: dates().map((d) => `${d}T07:30`),
+          sunset: dates().map((d) => `${d}T17:15`),
+        },
+      },
+    });
+  });
+  await page.route('https://air-quality-api.open-meteo.com/v1/air-quality*', (route) =>
+    route.fulfill({ json: { current: { pm10: 25, pm2_5: 10, dust: 5 } } })
+  );
+  await page.route('**/api/weather/recommendations*', (route) => {
+    requests.push(new URL(route.request().url()));
+    const payload = buildApiRecommendationsPayload(state.fixture, 'finished');
+    return route.fulfill({
+      json: { ...payload, weather: { ...payload.weather, date: state.day } },
+    });
+  });
+  return { state, requests };
+}
+
+const wornId = (page: Page, slot: string) =>
+  page.locator(`[data-flatlay-item-slot="${slot}"]`).first();
+
+test.describe('Outfit suggestions follow the laundry basket and the new day', () => {
+  test.beforeEach(({ page: _page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'ios-notch', 'one phone width is enough');
+  });
+
+  test(
+    journeyTitle(
+      'UPM-STUDIO-03',
+      'picks today’s outfit again after midnight, and keeps the one the member chose'
+    ),
+    async ({ page, request }) => {
+      const { ids } = await createMember(page, request);
+      const weather = await mockWeather(page, '2027-01-12');
+      await page.clock.install({ time: new Date('2027-01-12T23:50:00+09:00') });
+      await page.goto('/outfits', { waitUntil: 'domcontentloaded' });
+
+      await expect(wornId(page, 'bottom')).toHaveAttribute(
+        'data-flatlay-item-id',
+        String(ids.woolSlacks),
+        { timeout: 20_000 }
+      );
+
+      weather.state.day = '2027-01-13';
+      weather.state.fixture = WARM;
+      await page.clock.fastForward('15:00');
+      await expect(wornId(page, 'top')).toHaveAttribute(
+        'data-flatlay-item-id',
+        String(ids.linenShirt),
+        { timeout: 20_000 }
+      );
+      await expect(wornId(page, 'bottom')).toHaveAttribute(
+        'data-flatlay-item-id',
+        String(ids.linenPants)
+      );
+
+      // The member takes the trousers off: that outfit is theirs, and the next midnight leaves it alone.
+      await wornId(page, 'bottom').getByRole('button').first().click();
+      await expect(wornId(page, 'bottom')).toHaveCount(0);
+      const before = weather.requests.length;
+      weather.state.day = '2027-01-14';
+      weather.state.fixture = WEATHER_FIXTURES.cold;
+      await page.clock.fastForward('24:00:00');
+      await expect.poll(() => weather.requests.length, { timeout: 20_000 }).toBeGreaterThan(before);
+      await page.waitForTimeout(1500);
+      await expect(wornId(page, 'top')).toHaveAttribute(
+        'data-flatlay-item-id',
+        String(ids.linenShirt)
+      );
+      await expect(wornId(page, 'bottom')).toHaveCount(0);
+    }
+  );
+
+  test(
+    journeyTitle(
+      'UPM-STUDIO-03',
+      'leaves out clothes that another device put in the laundry basket'
+    ),
+    async ({ page, request }) => {
+      const { token, closet, ids } = await createMember(page, request);
+      const put = await request.put('/api/laundry-basket', {
+        headers: { Authorization: `Bearer ${token}` },
+        data: { closet_owner: closet, garmentIds: [ids.knitA, ids.knitB], lastWashedByGarmentId: {} },
+      });
+      expect(put.ok()).toBeTruthy();
+      const weather = await mockWeather(page, '2027-01-12');
+      await page.clock.install({ time: new Date('2027-01-12T12:00:00+09:00') });
+      await page.goto('/outfits', { waitUntil: 'domcontentloaded' });
+
+      await expect(wornId(page, 'bottom')).toHaveAttribute(
+        'data-flatlay-item-id',
+        String(ids.woolSlacks),
+        { timeout: 20_000 }
+      );
+      await expect
+        .poll(() => weather.requests.at(-1)?.searchParams.get('exclude_ids') || '', {
+          timeout: 20_000,
+        })
+        .toBe([ids.knitA, ids.knitB].sort((a, b) => a - b).join(','));
+      for (const id of [ids.knitA, ids.knitB]) {
+        await expect(page.locator(`[data-flatlay-item-id="${id}"]`)).toHaveCount(0);
+      }
+    }
+  );
+});

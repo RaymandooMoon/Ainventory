@@ -167,21 +167,96 @@ function buildWeatherStyleOptions(ctx, requesterProfile) {
   };
 }
 
+const MAX_WEATHER_EXCLUDE_IDS = 200;
+
+/**
+ * Parses a comma-separated `exclude_ids` query param into at most 200 unique
+ * safe positive integer garment IDs, ignoring invalid entries.
+ *
+ * @param {unknown} raw
+ * @returns {Set<number>}
+ */
+export function parseExcludeIdsQuery(raw) {
+  /** @type {Set<number>} */
+  const ids = new Set();
+  const rawText = Array.isArray(raw)
+    ? raw.filter((v) => typeof v === 'string').join(',')
+    : typeof raw === 'string'
+      ? raw
+      : '';
+  if (!rawText) return ids;
+  for (const part of rawText.split(',')) {
+    const trimmed = part.trim();
+    if (!/^\d+$/.test(trimmed)) continue;
+    const id = Number(trimmed);
+    if (!Number.isSafeInteger(id) || id <= 0) continue;
+    ids.add(id);
+    if (ids.size >= MAX_WEATHER_EXCLUDE_IDS) break;
+  }
+  return ids;
+}
+
+async function loadExcludedGarmentIdsForWeather(ctx) {
+  const excludedIds = parseExcludeIdsQuery(ctx.query?.exclude_ids);
+  if (ctx.isSampleCloset || ctx.isUnauthOrDemoSession) {
+    return excludedIds;
+  }
+  try {
+    const laundryRows = await db
+      .prepare('SELECT garment_id FROM laundry_basket_items WHERE closet_owner = ? AND in_basket = 1')
+      .all(ctx.closetOwner);
+    for (const row of laundryRows || []) {
+      const id = Number(row?.garment_id);
+      if (Number.isSafeInteger(id) && id > 0) {
+        excludedIds.add(id);
+      }
+    }
+  } catch {
+    // Table may not exist yet in older databases.
+  }
+  return excludedIds;
+}
+
 async function buildPopulatedWeatherRecommendations(req, ctx, weather, garments, requesterProfile, baseStyleOptions, deps) {
+  const excludedIds = await loadExcludedGarmentIdsForWeather(ctx);
+  const laundryExcludedCount =
+    excludedIds.size > 0
+      ? garments.filter((g) => g && (!g.status || g.status === 'active') && excludedIds.has(Number(g.id)))
+          .length
+      : 0;
+  const recommendableGarments =
+    excludedIds.size > 0
+      ? garments.filter((g) => !excludedIds.has(Number(g?.id)))
+      : garments;
   const { recentLogs, previousDayCachedIds } = await loadWeatherCooldownHistory(
     ctx.closetOwner,
     weather?.date || null
   );
-  const plan = prepareWeatherRecommendationPlan(weather, garments, recentLogs, requesterProfile, {
-    ...baseStyleOptions,
-    previousDayItemIds: previousDayCachedIds,
-  });
-  const directorOut = await curateWeatherPlanWithDirector(req, ctx, plan, garments, weather, deps);
+  const plan = prepareWeatherRecommendationPlan(
+    weather,
+    recommendableGarments,
+    recentLogs,
+    requesterProfile,
+    {
+      ...baseStyleOptions,
+      previousDayItemIds: previousDayCachedIds,
+      excludeGarmentIds: excludedIds,
+    }
+  );
+  const directorOut = await curateWeatherPlanWithDirector(
+    req,
+    ctx,
+    plan,
+    recommendableGarments,
+    weather,
+    deps
+  );
   const result = assembleWeatherRecommendationsResponse(plan, weather, requesterProfile, directorOut);
   const aiSkippedReason = directorOut?.directorMeta?.aiSkippedReason || null;
   return {
     ...result,
     ...(aiSkippedReason ? { aiSkippedReason } : {}),
+    laundryExcludedCount,
     isClosetEmpty: false,
     isSampleDemo: ctx.isSampleCloset,
     isPremiumAccess: ctx.isPremiumAccess,
@@ -220,6 +295,7 @@ async function handleWeatherRecommendations(req, res, deps) {
     const emptyResult = buildWeatherRecommendations(weather, [], [], requesterProfile, baseStyleOptions);
     return res.json({
       ...emptyResult,
+      laundryExcludedCount: 0,
       isClosetEmpty: true,
       isSampleDemo: ctx.isSampleCloset,
       isPremiumAccess: ctx.isPremiumAccess,
