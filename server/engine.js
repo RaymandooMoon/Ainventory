@@ -1444,8 +1444,17 @@ export function prepareWeatherRecommendationPlan(
   userProfile = null,
   options = {}
 ) {
+  const rawExcludeIds = /** @type {any} */ (options)?.excludeGarmentIds;
+  /** @type {Set<number>} */
+  const excludedIdSet = new Set();
+  if (rawExcludeIds instanceof Set || Array.isArray(rawExcludeIds)) {
+    for (const rawId of rawExcludeIds) {
+      const id = Number(rawId);
+      if (Number.isSafeInteger(id) && id > 0) excludedIdSet.add(id);
+    }
+  }
   const rawActive = (Array.isArray(closetGarments) ? closetGarments : []).filter(
-    (g) => g && (!g.status || g.status === 'active')
+    (g) => g && (!g.status || g.status === 'active') && !excludedIdSet.has(Number(g.id))
   );
   const rawGender = String(options?.gender || userProfile?.gender || '')
     .trim()

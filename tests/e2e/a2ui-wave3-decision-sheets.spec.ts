@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { installWeatherMocks } from './helpers/firstScreenChecks.ts';
 import { grantAiConsentForE2e } from './helpers/liveAuth.ts';
 import {
   assertJourneyEntry,
@@ -260,6 +261,236 @@ test.describe('Wave 3 Variant B — A2UI 1.0 Mobile Decision Sheets E2E', () => 
 
   test(
     journeyTitle(
+      'UPM-CLOSET-04',
+      'shows similar garments with scanned photo before the verdict pill across skip, consider, and buy verdicts on a 360px screen'
+    ),
+    async ({ page }) => {
+      await page.setViewportSize({ width: 360, height: 740 });
+      const firstTopId = seededTopIds[0];
+      expect(firstTopId).toBeGreaterThan(0);
+
+      type MockAnalyzeBody = {
+        checkId: null;
+        candidate: {
+          candidate_name: string;
+          category: string;
+          subcategory: string;
+          color_name: string;
+          color_hex: string;
+          price: number;
+        };
+        analysis: {
+          verdict: 'skip' | 'consider' | 'buy';
+          similarCount: number;
+          maxSimilarity: number;
+          comparedCount: number;
+          uncomparedCount: number;
+          similarItems: Array<{
+            id: number;
+            name: string;
+            category: string;
+            subcategory: string;
+            wear_count: number;
+            similarity: number;
+          }>;
+          pairingOutfits: Array<Record<string, never>>;
+          compatibleCount: number;
+        };
+      };
+
+      const cases: Array<{
+        verdict: 'skip' | 'consider' | 'buy';
+        expectedPill: string;
+        body: MockAnalyzeBody;
+      }> = [
+        {
+          verdict: 'skip',
+          expectedPill: '비슷한 옷 1벌 있어요 · 중복도 88%',
+          body: {
+            checkId: null,
+            candidate: {
+              candidate_name: '차콜 메리노 크루넥 니트',
+              category: 'top',
+              subcategory: 'knit',
+              color_name: '차콜',
+              color_hex: '#36383B',
+              price: 89000,
+            },
+            analysis: {
+              verdict: 'skip',
+              similarCount: 1,
+              maxSimilarity: 88,
+              comparedCount: 4,
+              uncomparedCount: 0,
+              similarItems: [
+                {
+                  id: firstTopId,
+                  name: '차콜 메리노 크루넥 니트',
+                  category: 'top',
+                  subcategory: 'knit',
+                  wear_count: 0,
+                  similarity: 88,
+                },
+              ],
+              pairingOutfits: [],
+              compatibleCount: 2,
+            },
+          },
+        },
+        {
+          verdict: 'consider',
+          expectedPill: '비슷한 옷 1벌 있어요 · 중복도 72%',
+          body: {
+            checkId: null,
+            candidate: {
+              candidate_name: '네이비 피케 니트',
+              category: 'top',
+              subcategory: 'knit',
+              color_name: '네이비',
+              color_hex: '#1E273B',
+              price: 79000,
+            },
+            analysis: {
+              verdict: 'consider',
+              similarCount: 1,
+              maxSimilarity: 72,
+              comparedCount: 4,
+              uncomparedCount: 0,
+              similarItems: [
+                {
+                  id: firstTopId,
+                  name: '차콜 메리노 크루넥 니트',
+                  category: 'top',
+                  subcategory: 'knit',
+                  wear_count: 2,
+                  similarity: 72,
+                },
+              ],
+              pairingOutfits: [],
+              compatibleCount: 2,
+            },
+          },
+        },
+        {
+          verdict: 'buy',
+          expectedPill: '겹치는 옷이 없어요 · 새로운 스타일',
+          body: {
+            checkId: null,
+            candidate: {
+              candidate_name: '올리브 코튼 셔츠',
+              category: 'top',
+              subcategory: 'shirt',
+              color_name: '올리브',
+              color_hex: '#556B2F',
+              price: 69000,
+            },
+            analysis: {
+              verdict: 'buy',
+              similarCount: 0,
+              maxSimilarity: 18,
+              comparedCount: 4,
+              uncomparedCount: 0,
+              similarItems: [],
+              pairingOutfits: [],
+              compatibleCount: 3,
+            },
+          },
+        },
+      ];
+
+      let activeBody: MockAnalyzeBody = cases[0].body;
+      await page.route('**/api/garments/vision-analyze', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: true, analysis: {} }),
+        })
+      );
+      await page.route('**/api/shopping/analyze', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(activeBody),
+        })
+      );
+
+      await page.goto('/closet', { waitUntil: 'domcontentloaded' });
+      await assertJourneyEntry(page, 'UPM-CLOSET-04');
+      await page.locator('[data-store-quick-check-btn="true"]').click();
+      await assertJourneyExit(page, 'UPM-CLOSET-04', { timeout: 10000 });
+
+      for (const tc of cases) {
+        activeBody = tc.body;
+        await expect(page.locator('[data-store-check-step="capture"]')).toBeVisible();
+        await page.locator('[data-store-check-cat="top"]').click();
+        await page.locator('[data-store-check-camera-input="true"]').setInputFiles({
+          name: `${tc.verdict}.png`,
+          mimeType: 'image/png',
+          buffer: TINY_PNG_BUFFER,
+        });
+
+        await expect(page.locator('[data-store-check-step="result"]')).toBeVisible({
+          timeout: 15000,
+        });
+        await expect(page.locator('[data-store-check-verdict-pill="true"]')).toContainText(
+          tc.expectedPill
+        );
+
+        const layout = await page.evaluate((hasSimilarCard) => {
+          const similar = document.querySelector('[data-store-check-similar-section="true"]');
+          const pill = document.querySelector('[data-store-check-verdict-pill="true"]');
+          const scannedCard = document.querySelector('.store-check-scanned-card');
+          const thumb = document.querySelector('.store-check-scanned-thumb');
+          const badge = document.querySelector('.store-check-scanned-badge');
+          const verdictCard = document.querySelector('.store-check-verdict-card');
+          if (!similar || !pill || !scannedCard || !thumb || !badge || !verdictCard) {
+            return { ok: false, reason: 'missing_element' };
+          }
+          const similarBeforePill = Boolean(
+            similar.compareDocumentPosition(pill) & Node.DOCUMENT_POSITION_FOLLOWING
+          );
+          const thumbInSimilar = similar.contains(thumb);
+          const badgeInSimilar = similar.contains(badge);
+          const thumbOutsideVerdict = !verdictCard.contains(thumb);
+          let fit360 = true;
+          let noOverlap = true;
+          if (hasSimilarCard) {
+            const firstCard = similar.querySelector('[data-store-check-similar-card]');
+            if (!firstCard) return { ok: false, reason: 'missing_similar_card' };
+            const simRect = similar.getBoundingClientRect();
+            const sRect = scannedCard.getBoundingClientRect();
+            const fRect = firstCard.getBoundingClientRect();
+            fit360 = sRect.left >= simRect.left - 1 && fRect.right <= simRect.right + 1;
+            noOverlap = sRect.right <= fRect.left + 1;
+          }
+          return {
+            ok: true,
+            similarBeforePill,
+            thumbInSimilar,
+            badgeInSimilar,
+            thumbOutsideVerdict,
+            fit360,
+            noOverlap,
+          };
+        }, tc.body.analysis.similarItems.length > 0);
+
+        expect(layout, `verdict=${tc.verdict}`).toEqual({
+          ok: true,
+          similarBeforePill: true,
+          thumbInSimilar: true,
+          badgeInSimilar: true,
+          thumbOutsideVerdict: true,
+          fit360: true,
+          noOverlap: true,
+        });
+
+        await page.getByRole('button', { name: '다른 옷 찍기' }).click();
+      }
+    }
+  );
+
+  test(
+    journeyTitle(
       'UPM-CAL-03',
       'renders Variant B Travel Capsule rail, laundry basket warning, A2UI controlled checklist sync, and persists 1-tap clean swap'
     ),
@@ -413,6 +644,8 @@ test.describe('Wave 3 Variant B — A2UI 1.0 Mobile Decision Sheets E2E', () => 
       'renders Variant B OutfitExplanationPopup with A2UI 1.0 1-tap swap drawer, live item breakdown update, and clean restore'
     ),
     async ({ page }) => {
+      // Swap ideas follow the weather: on a freezing day none of this closet's tops is offered.
+      await installWeatherMocks(page, 'finished', 'clear');
       await page.goto('/', { waitUntil: 'domcontentloaded' });
       const var1Btn = page.locator('[data-stage-look-variant-btn="1"]').first();
       await expect(var1Btn).toBeVisible({ timeout: 20000 });

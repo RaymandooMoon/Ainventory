@@ -331,6 +331,86 @@ describe('outfitStudioRecommendations (pure Look 1/2 curation, paywall & explana
     assert.equal(emptyWearable[0].variants.length, 3);
   });
 
+  it('refills stale server recs containing excluded garments and returns empty when nothing can form an outfit', () => {
+    const staleRec = {
+      id: 'commute',
+      stylePreset: 'business_casual',
+      presetKey: 'business_casual',
+      title: '예전 서버 추천',
+      items: [sampleGarments[2], sampleGarments[5], sampleGarments[7]],
+      loadoutBySlot: {
+        top: sampleGarments[2],
+        bottom: sampleGarments[5],
+        shoes: sampleGarments[7],
+      },
+      variants: [
+        {
+          id: 'commute_v1',
+          variantIndex: 0,
+          slotNumber: 1,
+          available: true,
+          locked: false,
+          items: [sampleGarments[2], sampleGarments[5], sampleGarments[7]],
+        },
+        {
+          id: 'commute_v2',
+          variantIndex: 1,
+          slotNumber: 2,
+          available: true,
+          locked: false,
+          items: [sampleGarments[3], sampleGarments[5], sampleGarments[7]],
+        },
+        {
+          id: 'commute_v3',
+          variantIndex: 2,
+          slotNumber: 3,
+          available: false,
+          locked: false,
+        },
+      ],
+    };
+
+    const withoutSlacks31 = sampleGarments.filter((g) => g.id !== 31);
+    const refilled = curateStyledRecommendations({
+      rawRecs: [staleRec],
+      garments: withoutSlacks31,
+      weather: { avgTemp: 12, tempMin: 8, tempMax: 16, cityKey: 'seoul' },
+      lookStyleConfig: DEFAULT_LOOK_STYLE_CONFIG,
+      isPremium: true,
+    });
+    assert.ok(refilled.length >= 1);
+    for (const look of refilled) {
+      for (const item of look.items || []) {
+        assert.notEqual(item?.id, 31);
+      }
+      for (const variant of look.variants || []) {
+        for (const item of variant.items || []) {
+          assert.notEqual(item?.id, 31);
+        }
+      }
+    }
+
+    const emptiedByBasket = curateStyledRecommendations({
+      rawRecs: [staleRec],
+      garments: [],
+      dropEmptyLooks: true,
+      weather: { avgTemp: 12, tempMin: 8, tempMax: 16, cityKey: 'seoul' },
+      lookStyleConfig: DEFAULT_LOOK_STYLE_CONFIG,
+      isPremium: true,
+    });
+    assert.deepEqual(emptiedByBasket, []);
+
+    const oneGarmentLeft = curateStyledRecommendations({
+      rawRecs: [staleRec],
+      garments: [sampleGarments[2]],
+      dropEmptyLooks: true,
+      weather: { avgTemp: 12, tempMin: 8, tempMax: 16, cityKey: 'seoul' },
+      lookStyleConfig: DEFAULT_LOOK_STYLE_CONFIG,
+      isPremium: true,
+    });
+    assert.deepEqual(oneGarmentLeft, []);
+  });
+
   it('detects active variant custom edits and builds outfit explanation data only when popup is open', () => {
     const baseRec = {
       id: 'commute',

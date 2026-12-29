@@ -39,7 +39,7 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     assert.match(modalSrc, /\/shopping\/history\?closet=/);
     assert.match(modalSrc, /apiFetch\('\/shopping\/decision'/);
 
-    // Step 2: Top Verdict Summary Card + Middle Similar Garments + Lower Pairing Outfits
+    // Step 2: Similar Garments (with scanned photo) + Verdict Summary Card + Pairing Outfits
     assert.match(modalSrc, /방금 찍은 옷/);
     assert.match(modalSrc, /비슷한 옷 \$\{similarCount\}벌 있어요 · 중복도 \$\{maxSim\}%/);
     assert.match(modalSrc, /겹치는 옷이 없어요 · 새로운 스타일/);
@@ -70,17 +70,17 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     assert.match(modalSrc, /내 옷장에 등록했어요\./);
   });
 
-  it('syncs sheet and floating pill surfaces live with --hig-nav-bg-opacity and --hig-overlay-blur in light & dark themes', () => {
+  it('keeps the sheet opaque and syncs floating pill surfaces live with --hig-nav-bg-opacity and --hig-overlay-blur in light & dark themes', () => {
     const css = readRepoFile('src/components/StoreQuickCheckModal.css');
 
-    // Sheet & dark theme opacity sync
+    // The sheet is opaque in both themes: page text behind must not show through
     assert.match(
       css,
-      /\.store-check-sheet\s*\{[\s\S]*?var\(--hig-nav-bg-opacity,\s*0\.72\)[\s\S]*?blur\(var\(--hig-overlay-blur,\s*8px\)\)/
+      /\n\.store-check-sheet\s*\{[^}]*background: rgb\(252, 252, 254\);[^}]*\}/
     );
     assert.match(
       css,
-      /\[data-theme='dark'\]\s+\.store-check-sheet[\s\S]*?var\(--hig-nav-bg-opacity,\s*0\.72\)/
+      /\[data-theme='dark'\]\s+\.store-check-sheet\s*\{[^}]*background: rgb\(22, 22, 24\);/
     );
 
     // Floating pills, sticky bar, and quick entry button opacity sync
@@ -720,7 +720,7 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     assert.match(modalSrc, /else if \(visionCategory === nextCategory\)/);
 
     const adjustStart = modalSrc.indexOf('className="store-check-adjust-box"');
-    const adjustEnd = modalSrc.indexOf('data-store-check-similar-section="true"', adjustStart);
+    const adjustEnd = modalSrc.indexOf('data-store-check-pairing-section="true"', adjustStart);
     assert.ok(adjustStart >= 0 && adjustEnd > adjustStart);
     const adjustBlock = modalSrc.slice(adjustStart, adjustEnd);
     assert.match(
@@ -847,6 +847,115 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     assert.match(
       detailSrc,
       /isPartialUnknownDup\s*\?\s*`비교한 \$\{dupComparedCount\}벌 가운데 비슷한 옷은 없었어요\. \$\{dupUncomparedCount\}벌은 종류와 색이 없어 비교하지 못했어요\.`\s*:\s*dupAnalysis\.summary \|\| '옷 종류나 옷장을 읽지 못해 비교하지 못했어요\.'/
+    );
+  });
+
+  it('orders Step 2 with stale note, similar garments containing the scanned photo, then verdict pill/advice across skip, consider, and buy verdicts', () => {
+    const modalSrc = readRepoFile('src/components/StoreQuickCheckModal.tsx');
+    const cssSrc = readRepoFile('src/components/StoreQuickCheckModal.css');
+
+    const resultStart = modalSrc.indexOf('data-store-check-step="result"');
+    const footerStart = modalSrc.indexOf('data-store-check-decision-bar="true"', resultStart);
+    assert.ok(resultStart >= 0 && footerStart > resultStart);
+    const resultBlock = modalSrc.slice(resultStart, footerStart);
+
+    const staleIdx = resultBlock.indexOf('바꾸기 전 내용의 결과예요.');
+    const similarIdx = resultBlock.indexOf('data-store-check-similar-section="true"');
+    const verdictCardIdx = resultBlock.indexOf('className="store-check-verdict-card"');
+    const verdictPillIdx = resultBlock.indexOf('data-store-check-verdict-pill="true"');
+    const accordionIdx = resultBlock.indexOf('<StoreQuickCheckA2uiAccordion');
+    const statusIdx = resultBlock.indexOf('data-store-check-decision-confirm=');
+    const utilityIdx = resultBlock.indexOf('className="store-check-utility-row"');
+    const adjustIdx = resultBlock.indexOf('className="store-check-adjust-box"');
+    const pairingIdx = resultBlock.indexOf('<section className="store-check-section" data-store-check-pairing-section="true"');
+
+    assert.ok(staleIdx > 0 && staleIdx < similarIdx, 'Stale note must appear above the similar section');
+    assert.ok(similarIdx > 0 && similarIdx < verdictCardIdx, 'Similar section must precede the verdict card');
+    assert.ok(verdictCardIdx < verdictPillIdx, 'Verdict pill must live inside the verdict card');
+    assert.ok(verdictPillIdx < accordionIdx, 'Verdict card must precede the A2UI accordion');
+    assert.ok(accordionIdx < statusIdx, 'A2UI accordion must precede decision status banner');
+    assert.ok(statusIdx < utilityIdx, 'Decision status banner must precede utility row');
+    assert.ok(utilityIdx < adjustIdx, 'Utility row must precede adjust box');
+    assert.ok(adjustIdx < pairingIdx, 'Adjust box must precede pairing outfits section');
+
+    const similarEnd = resultBlock.indexOf('</section>', similarIdx);
+    const verdictEnd = resultBlock.indexOf('</section>', verdictCardIdx);
+    assert.ok(similarEnd > similarIdx && verdictEnd > verdictCardIdx);
+    const similarBlock = resultBlock.slice(similarIdx, similarEnd);
+    const verdictBlock = resultBlock.slice(verdictCardIdx, verdictEnd);
+
+    assert.match(similarBlock, /className="store-check-scanned-card"/);
+    assert.match(similarBlock, /className="store-check-scanned-thumb"/);
+    assert.match(similarBlock, /방금 찍은 옷/);
+    assert.doesNotMatch(verdictBlock, /store-check-scanned-/);
+    assert.doesNotMatch(verdictBlock, /바꾸기 전 내용의 결과예요\./);
+    assert.match(verdictBlock, /role="status"\s+aria-live="polite"/);
+
+    // Unknown verdicts omit the duplicate empty-box message so reason text appears once in the verdict card.
+    assert.match(similarBlock, /\) : !isUnknownVerdict \? \(/);
+    assert.doesNotMatch(similarBlock, /비교한 옷 가운데 비슷한 옷은 없었어요\./);
+    assert.doesNotMatch(similarBlock, /비교하지 못했어요\. 옷장이나 옷 종류를 확인한 뒤 다시 비교해 주세요\./);
+
+    // Heading hierarchy stays sensible inside Step 2 (h3 sections under modal h2).
+    const hTags = [...resultBlock.matchAll(/<h([1-6])\b/g)].map((m) => Number(m[1]));
+    assert.deepEqual(hTags, [3, 3]);
+
+    // Highlight scroll uses block: 'nearest' and honors prefers-reduced-motion.
+    assert.match(
+      modalSrc,
+      /onHighlightSimilarGarment=\{\(gid\) => \{[\s\S]*?prefers-reduced-motion:\s*reduce[\s\S]*?block:\s*'nearest'/
+    );
+
+    // Same Step 2 layout applies identically to skip, consider, and buy verdicts.
+    const presStart = modalSrc.indexOf('function buildVerdictPresentation(');
+    const presEnd = modalSrc.indexOf('\nasync function compressPhotoToWebp(', presStart);
+    assert.ok(presStart >= 0 && presEnd > presStart);
+    const buildVerdictPresentation = runInNewContext(
+      `${stripTypeScriptTypes(modalSrc.slice(presStart, presEnd))}\n;buildVerdictPresentation`,
+      {
+        tx,
+        localizeGarmentName: (name: string) => name,
+        hasKoreanBatchim: () => false,
+      }
+    ) as (
+      analysis: {
+        verdict: string;
+        similarCount: number;
+        maxSimilarity: number;
+        similarItems?: Array<{ id: number; name: string }>;
+      },
+      lang: string
+    ) => { pillText: string; guidance: string; isClear: boolean };
+
+    for (const verdict of ['skip', 'consider', 'buy'] as const) {
+      const presentation = buildVerdictPresentation(
+        verdict === 'buy'
+          ? { verdict, similarCount: 0, maxSimilarity: 18, similarItems: [] }
+          : {
+              verdict,
+              similarCount: 1,
+              maxSimilarity: verdict === 'skip' ? 88 : 72,
+              similarItems: [{ id: 1, name: '차콜 울 니트' }],
+            },
+        'ko'
+      );
+      assert.ok(presentation.pillText.length > 0, `Expected pillText for ${verdict}`);
+      assert.ok(presentation.guidance.length > 0, `Expected guidance for ${verdict}`);
+    }
+    assert.doesNotMatch(resultBlock, /verdict\s*===\s*'(?:skip|consider|buy)'/);
+
+    // 360px phone layout: scanned card (112px) + gap (12px) + first card (162px) = 286px <= 318px body inner width.
+    assert.match(cssSrc, /\.store-check-compare-row\s*\{[\s\S]*?gap:\s*12px;/);
+    assert.match(cssSrc, /\.store-check-scanned-card\s*\{[\s\S]*?flex:\s*0 0 112px;/);
+    assert.match(cssSrc, /\.store-check-item-card\s*\{[\s\S]*?flex:\s*0 0 162px;/);
+    assert.match(cssSrc, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+    assert.match(
+      cssSrc,
+      /\[data-theme='dark'\]\s+\.store-check-scanned-card[\s\S]*?var\(--hig-nav-bg-opacity,\s*0\.72\)/
+    );
+    assert.match(
+      cssSrc,
+      /\[data-theme='dark'\]\s+\.store-check-stale-note\.is-top[\s\S]*?var\(--hig-nav-bg-opacity,\s*0\.72\)/
     );
   });
 });

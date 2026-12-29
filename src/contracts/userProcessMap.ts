@@ -928,6 +928,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
         'tests/e2e/inclusive-isometric-vton.spec.ts',
         'tests/e2e/vton-2d-viewer.spec.ts',
         'tests/e2e/a2ui-wave3-decision-sheets.spec.ts',
+        'tests/e2e/outfits-basket-and-new-day.spec.ts',
       ],
       api: [
         'tests/api/garmentMetadataCrud.test.ts',

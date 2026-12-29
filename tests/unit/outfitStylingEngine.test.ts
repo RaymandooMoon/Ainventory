@@ -903,4 +903,132 @@ describe('Outfit Styling Engine — Laws #1 & #2, Street vs Hip-Hop & 3-Variant 
       globalThis.fetch = origFetch;
     }
   });
+
+  it('filters excludeGarmentIds before gender fallback and respects them in standaloneFallback exclude_ids', async () => {
+    const umbrella = makeGarment({
+      id: 991,
+      name: '투명 우산',
+      category: 'accessory',
+      subcategory: 'umbrella',
+      slot_key: 'acc_umbrella',
+      min_temp: -30,
+      max_temp: 40,
+    });
+    const maleTop = makeGarment({
+      id: 811,
+      name: '남성 셔츠',
+      category: 'top',
+      subcategory: 'shirt',
+      gender: 'male',
+      min_temp: 0,
+      max_temp: 30,
+    });
+    const femaleTop = makeGarment({
+      id: 812,
+      name: '여성 블라우스',
+      category: 'top',
+      subcategory: 'blouse',
+      gender: 'female',
+      min_temp: 0,
+      max_temp: 30,
+    });
+    const femaleBottom = makeGarment({
+      id: 813,
+      name: '여성 슬랙스',
+      category: 'bottom',
+      subcategory: 'slacks',
+      slot_key: 'bottom',
+      gender: 'female',
+      min_temp: 0,
+      max_temp: 30,
+    });
+    const femaleShoes = makeGarment({
+      id: 814,
+      name: '여성 로퍼',
+      category: 'shoes',
+      subcategory: 'loafers',
+      slot_key: 'shoes',
+      gender: 'female',
+      min_temp: 0,
+      max_temp: 30,
+    });
+    const rainyWeather = {
+      date: '2026-03-10',
+      cityKey: 'seoul',
+      cityName: '서울',
+      condition: '비',
+      tempMin: 10,
+      tempMax: 15,
+      precipProb: 80,
+      isRainy: true,
+      windSpeed: 10,
+    };
+
+    const withArrayExclude = buildWeatherRecommendations(
+      rainyWeather,
+      [maleTop, femaleTop, femaleBottom, femaleShoes, umbrella],
+      [],
+      null,
+      { gender: 'male', excludeGarmentIds: [811, 991], isPremium: true }
+    );
+    const look1Ids = new Set(
+      (withArrayExclude.recommendations[0]?.items || []).map((g: { id: number }) => Number(g.id))
+    );
+    assert.equal(look1Ids.has(811), false);
+    assert.equal(look1Ids.has(991), false);
+    // Leaving clothes out by id gives the same looks as a closet that never held them.
+    const withoutThem = buildWeatherRecommendations(
+      rainyWeather,
+      [femaleTop, femaleBottom, femaleShoes],
+      [],
+      null,
+      { gender: 'male', isPremium: true }
+    );
+    assert.ok(look1Ids.size > 0);
+    assert.deepEqual(withArrayExclude.recommendations, withoutThem.recommendations);
+
+    const allExcluded = buildWeatherRecommendations(
+      rainyWeather,
+      [maleTop, femaleBottom, femaleShoes, umbrella],
+      [],
+      null,
+      { excludeGarmentIds: new Set([811, 813, 814, 991]), isPremium: true }
+    );
+    assert.deepEqual(allExcluded.recommendations, []);
+
+    const sampleBaseline = await handleStandaloneApiFallback(
+      '/weather/recommendations?closet=sample&scenario=crisp_autumn'
+    );
+    const sampleItems = (sampleBaseline.recommendations as Array<{ items?: Array<{ id: number }> }>)
+      .flatMap((r) => r.items || []);
+    assert.ok(sampleItems.length > 0);
+    const excludedId = Number(sampleItems[0].id);
+
+    const standaloneFiltered = await handleStandaloneApiFallback(
+      `/weather/recommendations?closet=sample&scenario=crisp_autumn&exclude_ids=${excludedId},invalid,-5,0,1.5,99999999999999999999`
+    );
+    assert.equal(standaloneFiltered.laundryExcludedCount, 1);
+    for (const rec of standaloneFiltered.recommendations as Array<{ items?: Array<{ id: number }> }>) {
+      for (const item of rec.items || []) {
+        assert.notEqual(Number(item.id), excludedId);
+      }
+    }
+
+    const fullGarmentRes = await handleStandaloneApiFallback('/garments?closet=sample');
+    const allSampleIds = Array.from(
+      new Set(((fullGarmentRes.garments as Array<{ id: number }>) || []).map((g) => Number(g.id)))
+    ).filter((id) => Number.isSafeInteger(id) && id > 0);
+    assert.ok(allSampleIds.length >= 2);
+    const dummy199 = Array.from({ length: 199 }, (_, i) => 900_000 + i);
+    const capQuery = [...dummy199, allSampleIds[0], allSampleIds[1]].join(',');
+    const cappedRes = await handleStandaloneApiFallback(
+      `/weather/recommendations?closet=sample&scenario=crisp_autumn&exclude_ids=${capQuery}`
+    );
+    assert.equal(cappedRes.laundryExcludedCount, 1);
+    for (const rec of cappedRes.recommendations as Array<{ items?: Array<{ id: number }> }>) {
+      for (const item of rec.items || []) {
+        assert.notEqual(Number(item.id), allSampleIds[0]);
+      }
+    }
+  });
 });

@@ -270,7 +270,31 @@ describe('outfitStudioSlots (pure slot mapping, caching & transition rules)', ()
       assert.equal(hydrated.shoes?.id, 401);
 
       assert.equal(readCachedInitialStudioSlots('user:other:seoul', closet), null);
+      // Cached look containing a basket garment must be ignored via either 3-arg exclude list or filtered closet.
+      assert.equal(readCachedInitialStudioSlots('user:1:seoul', closet, new Set([201])), null);
+      assert.equal(
+        readCachedInitialStudioSlots('user:1:seoul', [topShirt, loafers]),
+        null
+      );
     });
+  });
+
+  it('drops raw recommendation items that are missing from allGarments instead of leaking stale items', () => {
+    const mapped = mapWeatherRecToSlots(
+      {
+        loadoutBySlot: {
+          top: topShirt,
+          bottom: tailoredSlacks,
+          shoes: loafers,
+        },
+        items: [topShirt, tailoredSlacks, loafers],
+      },
+      [topShirt, loafers],
+      { avgTemp: 15 }
+    );
+    assert.equal(mapped.top?.id, 101);
+    assert.equal(mapped.bottom, null);
+    assert.equal(mapped.shoes?.id, 401);
   });
 
   it('computes toggled equip transitions, saved outfit opposite-side slots, and history restoration cleanly', () => {
