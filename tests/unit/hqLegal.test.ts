@@ -46,7 +46,7 @@ describe('parseLegalMarkdown', () => {
 
   it('parses every published document with a title and no raw placeholders', () => {
     const names = ['PRIVACY_POLICY.ko', 'PRIVACY_POLICY.en', 'TERMS_OF_SERVICE.ko', 'TERMS_OF_SERVICE.en'];
-    for (const name of [...names, ...names.map((n) => `2027-01-04/${n}`)]) {
+    for (const name of [...names, ...names.map((n) => `2027-01-04/${n}`), ...names.map((n) => `2027-01-27/${n}`)]) {
       const lang = name.endsWith('.ko') ? 'ko' : 'en';
       const blocks = parseLegalMarkdown(readFileSync(`docs/legal/hq/${name}.md`, 'utf8'), lang);
       assert.equal(blocks[0].kind, 'h1', name);
@@ -118,8 +118,10 @@ it('sets 14 for sign-up and 16 for admin keys in both next policies, terms and n
     assert.ok(blocks('TERMS_OF_SERVICE').some(b => b.kind === 'list' && b.items.some(item => rule.test(item))));
     assert.ok(tables[1].rows.some(row => row[1].includes(ko ? '다른 사람 사무실' : 'someone else’s office') && date.test(row[1])));
     assert.match(ACCOUNT_COPY[lang].goesNote, date);
-    assert.equal(ADMIN_KEY_NOTICE[lang].changes.length, 3);
+    assert.equal(ADMIN_KEY_NOTICE[lang].changes.length, 4);
     assert.match(ADMIN_KEY_NOTICE[lang].changes[0], rule);
+    assert.match(ADMIN_KEY_NOTICE[lang].changes[2], ko ? /계정과 키를 잇는 기록이 없어/ : /we keep no lasting record of who added it/);
+    assert.match(ADMIN_KEY_NOTICE[lang].changes[3], date);
     for (const line of ADMIN_KEY_NOTICE[lang].changes) {
       assert.ok(POLICY_NOTICE_COPY[lang].changes.includes(line));
     }
@@ -146,10 +148,39 @@ it('keeps the present texts until the announced moment and switches every addres
   const at = Date.parse(HQ_POLICY_FROM);
   assert.equal(new Date(at).toISOString(), '2027-01-03T15:00:00.000Z');
   assert.deepEqual([at - 1, at].map((ms) => isNewHqPolicyInForce(ms)), [false, true]);
-  assert.equal(resolveLegalVersion('?view=terms', false), 'current');
-  assert.equal(resolveLegalVersion('?view=terms&version=next', false), 'next');
-  assert.equal(resolveLegalVersion('?view=terms', true), 'updated');
-  assert.equal(resolveLegalVersion('?view=terms&version=next', true), 'updated');
+  const j4 = '2027-01-04', j27 = '2027-01-27';
+  for (const [address, inForce, shown, coming, following] of [
+    ['', 'first', 'first', false, j4],
+    ['&version=next', 'first', j4, true, j27],
+    [`&version=${j4}`, 'first', j4, true, j27],
+    [`&version=${j27}`, 'first', j27, true, null],
+    ['', j4, j4, false, j27],
+    [`&version=${j4}`, j4, j4, false, j27],
+    ['&version=next', j4, j27, true, null],
+    ['', j27, j27, false, null],
+    ['&version=next', j27, j27, false, null],
+    [`&version=${j4}`, j27, j27, false, null],
+    ['&version=first', j4, j4, false, j27],
+    ['&version=2030-01-01', 'first', 'first', false, j4],
+  ] as const) {
+    assert.deepEqual(resolveLegalVersion(`?view=terms${address}`, inForce), { shown, coming, following }, `${address} ${inForce}`);
+  }
+});
+
+it('changes only the sign-up provider and the old admin key wording in the 27 January texts', () => {
+  const read = (date: string, name: string) => readFileSync(`docs/legal/hq/${date}/${name}.md`, 'utf8').split('\n');
+  for (const [name, changed] of [['PRIVACY_POLICY.ko', 8], ['PRIVACY_POLICY.en', 8], ['TERMS_OF_SERVICE.ko', 2], ['TERMS_OF_SERVICE.en', 2]] as const) {
+    const before = read('2027-01-04', name);
+    const after = read('2027-01-27', name);
+    assert.equal(before.filter((line) => !after.includes(line)).length, changed, name);
+    assert.equal(before.length - after.length, name.startsWith('PRIVACY') ? 1 : 0, name);
+    const text = after.join('\n');
+    assert.doesNotMatch(text, /GitHub|등록한 사람 기록이 없|have no record of who/, name);
+    assert.match(text, /시행일: 2027년 1월 27일|Effective date: 27 January 2027/, name);
+    assert.match(text, name.endsWith('ko')
+      ? (name.startsWith('TERMS') ? /- Google 계정으로 가입합니다\./ : /계정과 키를 잇는 기록이 없어/)
+      : (name.startsWith('TERMS') ? /- You sign up with a Google account\./ : /we keep no lasting record of who added it/), name);
+  }
 });
 
 it('keeps the sign-up policy in force while the admin key rule waits until 27 January KST', () => {

@@ -28,22 +28,37 @@ for (const lang of ['ko', 'en'] as const) {
     await expect(notice).toContainText(keyDate);
     await notice.locator('a[href*="view=terms"]').click();
     await expect(page.getByTestId('hq-legal-version')).toContainText(policy);
-    await expect(page.getByTestId('hq-legal-terms')).toContainText(keyDate);
+    await expect(page.getByTestId('hq-legal-terms')).toContainText('GitHub');
+    await expect(page.getByTestId('hq-legal-following')).toContainText(keyDate);
+    await page.getByTestId('hq-legal-following').getByRole('link').click();
+    await expect(page.getByTestId('hq-legal-version')).toContainText(keyDate);
+    await expect(page.getByTestId('hq-legal-following')).toHaveCount(0);
+    await expect(page.getByTestId('hq-legal-terms')).toContainText(ko ? 'Google 계정으로 가입합니다.' : 'You sign up with a Google account.');
+    await expect(page.getByTestId('hq-legal-terms')).not.toContainText('GitHub');
 
     await page.clock.setFixedTime(new Date('2027-01-03T15:00:00Z'));
     await page.goto(`/hq/?lang=${lang}`);
     await expect(notice).toContainText(keyDate);
     await expect(notice).not.toContainText(policy);
     await notice.locator('a[href*="view=privacy"]').click();
-    await expect(page.getByTestId('hq-legal-privacy')).toContainText(keyDate);
+    await expect(page.getByTestId('hq-legal-version')).toContainText(keyDate);
+    await expect(page.getByTestId('hq-legal-privacy')).toContainText(ko ? '계정과 키를 잇는 기록이 없어' : 'we keep no lasting record of who added it');
+    await page.goto(`/hq/?view=privacy&lang=${lang}`);
+    await expect(page.getByTestId('hq-legal-privacy')).toContainText(ko ? `시행일: ${policy}` : `Effective date: ${policy}`);
     await expect(page.getByTestId('hq-legal-version')).toHaveCount(0);
+    await expect(page.getByTestId('hq-legal-following')).toContainText(keyDate);
     await page.goto(`/hq/?lang=${lang}&signup=age`);
     await expect(page.getByTestId('hq-connect-confirm-age')).toContainText('14');
+    await page.locator('a[href*="view=terms"][href*="version="]').first().click();
+    await expect(page.getByTestId('hq-legal-terms')).toContainText(ko ? `시행일: ${policy}` : `Effective date: ${policy}`);
 
     await page.clock.setFixedTime(new Date('2027-01-26T15:00:00Z'));
     await page.goto(`/hq/?lang=${lang}`);
     await expect(page.getByTestId('hq-connect-page')).toBeVisible();
     await expect(notice).toHaveCount(0);
+    await page.goto(`/hq/?view=terms&lang=${lang}&version=2027-01-04`);
+    await expect(page.getByTestId('hq-legal-terms')).toContainText(ko ? `시행일: ${keyDate}` : `Effective date: ${keyDate}`);
+    await expect(page.locator('.hq-legal-note a')).toHaveCount(0);
   });
 }
 
@@ -80,12 +95,12 @@ test('[UPM-HQ-05] an open account page offers existing-key confirmation at midni
 test('[UPM-HQ-05] an open terms page switches on visibilitychange after the policy date', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2027-01-03T14:00:00Z'));
   await page.goto('/hq/?view=terms&lang=en');
-  await expect(page.getByTestId('hq-legal-version')).toContainText('4 January 2027');
+  await expect(page.getByTestId('hq-legal-following')).toContainText('changes on 4 January 2027');
   await expect(page.getByTestId('hq-legal-terms')).not.toContainText('27 January 2027');
 
   await page.clock.setFixedTime(new Date('2027-01-03T15:00:01Z'));
-  await expect(page.getByTestId('hq-legal-version')).toContainText('4 January 2027');
+  await expect(page.getByTestId('hq-legal-following')).toContainText('changes on 4 January 2027');
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await expect(page.getByTestId('hq-legal-version')).toHaveCount(0);
-  await expect(page.getByTestId('hq-legal-terms')).toContainText('27 January 2027');
+  await expect(page.getByTestId('hq-legal-following')).toContainText('changes on 27 January 2027');
+  await expect(page.getByTestId('hq-legal-terms')).toContainText('Effective date: 4 January 2027');
 });
