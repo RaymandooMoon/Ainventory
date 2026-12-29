@@ -198,13 +198,27 @@ export function estimateFeelsLikeTemp({ tempC, windSpeedKmh = 10, humidity = 50 
   return Math.round(t);
 }
 
+/**
+ * The provider names a precipitation type even at 0 percent, so the type of the likeliest period
+ * counts only when precipitation is likely or falling now.
+ */
+function pickPrecipitationType(probabilities, precipProb, code) {
+  const isWetCode = code >= 51;
+  if (precipProb !== null && precipProb < 45 && !isWetCode) return 'NONE';
+  const typed = probabilities
+    .filter((entry) => entry?.type)
+    .sort((a, b) => (readFiniteNumber(b.percent) ?? 0) - (readFiniteNumber(a.percent) ?? 0));
+  return typed.length > 0 ? String(typed[0].type).toUpperCase() : 'NONE';
+}
+
 export function mapGoogleConditionToWmo(conditionType) {
   const type = String(conditionType || '').trim().toUpperCase();
   if (!type) return null;
   if (/THUNDER|STORM/.test(type)) return { code: 95, ko: '뇌우 · 소나기' };
+  if (/RAIN_AND_SNOW/.test(type)) return { code: 67, ko: '진눈깨비 · 빙판' };
   if (/HEAVY_SNOW|BLOWING_SNOW|SNOWSTORM/.test(type)) return { code: 75, ko: '강한 눈' };
   if (/SNOW|FLURRIES/.test(type)) return { code: 73, ko: '눈' };
-  if (/RAIN_AND_SNOW|SLEET|HAIL|ICE|FREEZING/.test(type)) return { code: 67, ko: '진눈깨비 · 빙판' };
+  if (/SLEET|HAIL|ICE|FREEZING/.test(type)) return { code: 67, ko: '진눈깨비 · 빙판' };
   if (/HEAVY_RAIN|POURING/.test(type)) return { code: 65, ko: '강한 비' };
   if (/RAIN|SHOWER|DRIZZLE/.test(type)) return { code: 61, ko: '비' };
   if (/FOG|MIST|HAZE/.test(type)) return { code: 45, ko: '안개' };
@@ -366,13 +380,15 @@ export function normalizeGoogleWeatherResponses({
   const precipProb =
     precipCandidates.length > 0 ? Math.round(Math.max(...precipCandidates)) : null;
 
-  const precipitationType = String(
-    (useCurrent
-      ? currentPayload?.precipitation?.probability?.type
-      : daytime?.precipitation?.probability?.type) ||
-      daytime?.precipitation?.probability?.type ||
-      'NONE'
-  ).toUpperCase();
+  const precipitationType = pickPrecipitationType(
+    [
+      useCurrent ? currentPayload?.precipitation?.probability : null,
+      daytime?.precipitation?.probability,
+      nighttime?.precipitation?.probability,
+    ],
+    precipProb,
+    mappedCond.code
+  );
 
   const currentWindSpeed = useCurrent
     ? readSpeedKmh(currentPayload?.wind?.speed)

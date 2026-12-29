@@ -53,8 +53,9 @@ const isRainWeatherCode = (code) => (code >= 51 && code <= 65) || (code >= 80 &&
 export function resolveWetWeatherKind(input = {}) {
   const { isRainy, isSnowy, weatherCode, precipitationType } = input;
   const type = typeof precipitationType === 'string' ? precipitationType.trim().toUpperCase() : '';
-  const isSleetSignal = type === 'SLEET' || type === 'RAIN_AND_SNOW' || (isReading(weatherCode) && SLEET_CODES.has(weatherCode));
-  if ((isRainy || isSnowy) && isSleetSignal) return 'sleet';
+  const isSleetType = type === 'SLEET' || type === 'RAIN_AND_SNOW';
+  const isSleetCode = isReading(weatherCode) && SLEET_CODES.has(weatherCode);
+  if (isSleetCode || (isSleetType && (isRainy || isSnowy))) return 'sleet';
   const isSnowSignal = type.includes('SNOW') || isSnowWeatherCode(weatherCode);
   if (isSnowSignal) return 'snow';
   const isRainSignal = type === 'RAIN' || (isReading(weatherCode) && isRainWeatherCode(weatherCode));
@@ -66,16 +67,16 @@ export function resolveWetWeatherKind(input = {}) {
 }
 
 /**
- * True when snow or sleet really falls. isSnowy alone also comes from an ice advisory, so a known
- * weather code or precipitation type decides; without either the flag stands.
+ * The kind of snowfall, or null when none falls. The precipitation type and the weather code decide;
+ * isSnowy also comes from an ice advisory, so it counts only when neither of them is known.
  * @param {WetWeatherKindInput} [input]
- * @returns {boolean}
+ * @returns {'snow' | 'sleet' | null}
  */
-export function hasSnowfall(input = {}) {
-  if (!input.isSnowy && !isSnowWeatherCode(input.weatherCode)) return false;
-  if (!isReading(input.weatherCode) && !input.precipitationType) return true;
+export function resolveSnowfallKind(input = {}) {
   const kind = resolveWetWeatherKind(input);
-  return kind === 'snow' || kind === 'sleet';
+  if (kind === 'snow' || kind === 'sleet') return kind;
+  const isUnknown = !isReading(input.weatherCode) && !input.precipitationType;
+  return isUnknown && input.isSnowy ? 'snow' : null;
 }
 
 /**

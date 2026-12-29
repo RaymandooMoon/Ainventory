@@ -1,5 +1,5 @@
 import { hasStrictPremiumAccess } from '../shared/premiumFeatures.js';
-import { hasSnowfall } from '../shared/wetWeatherTip.js';
+import { resolveSnowfallKind } from '../shared/wetWeatherTip.js';
 import { fetchDirectOpenMeteoWeather, hasPlaceDayPassed, type OpenMeteoAirQuality } from './liveWeatherClient.ts';
 import { computeSolarEphemeris } from './stageLightingEngine.ts';
 import { type AirParticleKind, classifyAirParticles } from './airParticleKind.ts';
@@ -94,6 +94,7 @@ export interface LiveWeatherSurfaceInput {
   readonly isSimulated?: boolean;
   readonly weatherCode?: number | null;
   readonly currentWeatherCode?: number | null;
+  readonly precipitationType?: string | null;
   readonly condition?: string | null;
   readonly tempC?: number | null;
   readonly currentTemp?: number | null;
@@ -509,12 +510,9 @@ export function classifyWeatherSurface(
       : 'night';
 
   const isThunderCode = code !== undefined && code >= 95 && code <= 99;
-  const isSleetCode = code !== undefined && (code === 56 || code === 57 || code === 66 || code === 67 || code === 77);
   const isDrizzleCode = code !== undefined && code >= 51 && code <= 55;
   const isRainCode =
     code !== undefined && ((code >= 61 && code <= 65) || (code >= 80 && code <= 82));
-  const isSnowCode =
-    code !== undefined && ((code >= 71 && code <= 75) || code === 85 || code === 86);
   const isFogCode = code !== undefined && (code === 45 || code === 48);
 
   const seismicMagnitude = toFiniteNumber(input.seismicMagnitude);
@@ -523,9 +521,17 @@ export function classifyWeatherSurface(
     explicitCurrentCode !== undefined
       ? explicitCurrentCode < 51 && precipMm <= 0
       : code !== undefined && code < 51 && precipMm <= 0 && input.isRaining !== true;
+  const codeSnowfall = resolveSnowfallKind({ weatherCode: code });
+  const snowfall = resolveSnowfallKind({
+    isSnowy: Boolean(input.isSnowy),
+    isRainy: Boolean(input.isRainy),
+    weatherCode: code,
+    // The type can describe the whole day, so it does not turn a dry or rainy moment into snow.
+    precipitationType: explicitCurrentCode === undefined || codeSnowfall ? input.precipitationType : null,
+  });
+  const isFreezingDrizzleCode = code === 56 || code === 57;
   const hasSnowSignal =
-    isSnowCode ||
-    hasSnowfall({ isSnowy: Boolean(input.isSnowy), isRainy: Boolean(input.isRainy), weatherCode: code ?? null }) ||
+    snowfall === 'snow' ||
     /눈|대설|폭설|snow|blizzard/.test(cond);
   const hasRainSignal =
     isRainCode ||
@@ -576,7 +582,8 @@ export function classifyWeatherSurface(
     surface = 'thunderstorm';
     severity = 'heavy';
   } else if (
-    isSleetCode ||
+    snowfall === 'sleet' ||
+    isFreezingDrizzleCode ||
     /진눈깨비|어는\s*비|우박|sleet|freezing\s*rain|hail/.test(cond) ||
     (hasRainSignal && !hasSnowSignal && tempC !== undefined && tempC >= -1.5 && tempC <= 2.5)
   ) {
