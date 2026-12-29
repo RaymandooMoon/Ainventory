@@ -33,6 +33,7 @@ import {
   syncLaundryBasketWithServer,
 } from '../services/laundryBasketStore.ts';
 import { getLocalTodayIso } from '../shared/calendarDateRules.js';
+import { withRo } from '../shared/koreanParticle.js';
 import { apiFetch, PackingWriteSupersededError, writePackingList } from '../utils/api.ts';
 import { englishGarmentName, localizeApiMessage, tx } from '../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
@@ -423,7 +424,7 @@ export default function TravelPackingSheet({
         showToast?.(
           tx(
             lang,
-            `${replacement.name}(으)로 바로 교체했어요.`,
+            `${withRo(replacement.name)} 바로 교체했어요.`,
             `Swapped to ${replacementEn}.`
           )
         );
@@ -895,12 +896,12 @@ export default function TravelPackingSheet({
                                   data-packing-swap-btn={index}
                                   aria-label={tx(
                                     lang,
-                                    `${swapCandidate.name}로 교체`,
+                                    `${withRo(swapCandidate.name)} 교체`,
                                     `Swap to ${swapCandidateEn}`
                                   )}
                                   title={tx(
                                     lang,
-                                    `${swapCandidate.name}로 바로 교체`,
+                                    `${withRo(swapCandidate.name)} 바로 교체`,
                                     `Swap with ${swapCandidateEn}`
                                   )}
                                   onClick={() => void handleSwapPackingItem(index, swapCandidate)}

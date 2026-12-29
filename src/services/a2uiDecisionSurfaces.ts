@@ -30,6 +30,8 @@ import {
 } from '../a2ui/a2uiTypes.ts';
 import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
 import { normalizeWardrobeCategoryKey } from '../contracts/carbonDesignContract.ts';
+import { withRo } from '../shared/koreanParticle.js';
+import { classifyItemThermalTier } from '../shared/outfitStylingScoring.js';
 import { englishGarmentName } from '../utils/i18n.ts';
 import type { WardrobeGapRecommendation } from './wardrobeGapEngine.ts';
 import type { OutfitExplanationData } from '../components/studio/OutfitExplanationPopup.tsx';
@@ -650,7 +652,7 @@ export function buildTravelPackingA2uiMessages(params: {
         ? {
             swapGarmentId: Number(swap.id),
             slotKey: safeSlotKey,
-            swapLabel: isEn ? `Swap with ${swapName}` : `${swapName}로 1탭 교체`,
+            swapLabel: isEn ? `Swap with ${swapName}` : `${withRo(swapName)} 1탭 교체`,
           }
         : {}),
     };
@@ -951,10 +953,19 @@ export function buildStudioSwapSuggestions(params: {
     readonly avgTemp?: number;
     readonly isRainy?: boolean;
     readonly isRaining?: boolean;
+    readonly isSnowy?: boolean;
+    readonly isWindy?: boolean;
+    readonly hasSnowIceAlert?: boolean;
+    readonly hasExtremeHeatAlert?: boolean;
     readonly precipProb?: number | null;
   } | null;
 }): StudioSwapSuggestion[] {
   const { data, garments, weather } = params;
+  const garmentById = new Map<number, GarmentRecord>();
+  for (const g of garments || []) {
+    const gid = Number(g.id);
+    if (Number.isSafeInteger(gid) && gid > 0) garmentById.set(gid, g);
+  }
   const activeOwned = (garments || []).filter(
     (g) =>
       Number.isSafeInteger(Number(g.id)) &&
@@ -973,11 +984,27 @@ export function buildStudioSwapSuggestions(params: {
     Boolean(
       weather?.isRainy || weather?.isRaining || (Number(weather?.precipProb) || 0) >= 40
     );
+  const isSnowy = isWeatherKnown && Boolean(weather?.isSnowy);
+  const isWindy = isWeatherKnown && Boolean(weather?.isWindy);
+  const hasSnowIceAlert = isWeatherKnown && Boolean(weather?.hasSnowIceAlert);
+  const hasExtremeHeatAlert = isWeatherKnown && Boolean(weather?.hasExtremeHeatAlert);
+  const thermalCtx =
+    avgTemp !== null
+      ? {
+          avgTemp,
+          isRainy,
+          isSnowy,
+          isWindy,
+          hasSnowIceAlert,
+          hasExtremeHeatAlert,
+        }
+      : null;
   const suggestions: StudioSwapSuggestion[] = [];
   const usedSlots = new Set<string>();
 
   const findReplacement = (
     slotKey: string,
+    currentGarmentId: number,
     predicate: (g: GarmentRecord) => boolean
   ): GarmentRecord | null => {
     const matches = activeOwned.filter(
@@ -986,7 +1013,25 @@ export function buildStudioSwapSuggestions(params: {
         isGarmentCompatibleWithStudioSlot(slotKey, g) &&
         predicate(g)
     );
-    return matches[0] || null;
+    if (!thermalCtx) {
+      return matches[0] || null;
+    }
+    const currentGarment = garmentById.get(Number(currentGarmentId));
+    const currentTier = currentGarment
+      ? classifyItemThermalTier(currentGarment, thermalCtx)
+      : 2;
+    const maxTier = Math.min(2, currentTier);
+    let best: GarmentRecord | null = null;
+    let bestTier = Infinity;
+    for (const candidate of matches) {
+      const tier = classifyItemThermalTier(candidate, thermalCtx);
+      if (tier >= 3 || tier > maxTier) continue;
+      if (tier < bestTier) {
+        best = candidate;
+        bestTier = tier;
+      }
+    }
+    return best;
   };
 
   for (const item of (data.itemReasons || []).slice(0, 20)) {
@@ -1000,6 +1045,7 @@ export function buildStudioSwapSuggestions(params: {
       if (needsProtection) {
         const rep = findReplacement(
           item.slotKey,
+          item.garmentId,
           (g) =>
             Boolean(g.water_resistant) ||
             WATERPROOF_RE.test(`${g.name || ''} ${g.fabric || ''} ${g.subcategory || ''}`)
@@ -1012,7 +1058,7 @@ export function buildStudioSwapSuggestions(params: {
             key: `rain_swap_${item.slotKey}_${rep.id}`,
             slotKey: item.slotKey,
             reasonType: 'rain',
-            labelKo: `비 오는 날 대비 ${repNameKo}로 교체`,
+            labelKo: `비 오는 날 대비 ${withRo(repNameKo)} 교체`,
             labelEn: `Swap to ${repNameEn} for rain`,
             captionKo: `${safeStr(item.name, '', 50)} 대신 방수·가죽 소재로 비 오염을 줄여요.`,
             captionEn: `Replaces ${safeStr(englishGarmentName({ name: item.nameEn || item.name }), '', 50)} with weather-ready protection.`,
@@ -1028,6 +1074,7 @@ export function buildStudioSwapSuggestions(params: {
     if (avgTemp !== null && avgTemp <= 6 && (item.slotKey === 'outer' || item.slotKey === 'top')) {
       const rep = findReplacement(
         item.slotKey,
+        item.garmentId,
         (g) =>
           (typeof g.min_temp === 'number' && g.min_temp <= avgTemp) ||
           WARM_FABRIC_RE.test(`${g.name || ''} ${g.fabric || ''} ${g.subcategory || ''}`)
@@ -1040,7 +1087,7 @@ export function buildStudioSwapSuggestions(params: {
           key: `cold_swap_${item.slotKey}_${rep.id}`,
           slotKey: item.slotKey,
           reasonType: 'cold',
-          labelKo: `추위 대비 ${repNameKo}로 보온 강화`,
+          labelKo: `추위 대비 ${withRo(repNameKo)} 보온 강화`,
           labelEn: `Swap to warmer ${repNameEn}`,
           captionKo: `기온 ${Math.round(avgTemp)}°C에 맞춰 보온성이 높은 보유 옷으로 바꿔요.`,
           captionEn: `Better thermal coverage for ${Math.round(avgTemp)}°C weather.`,
@@ -1056,6 +1103,7 @@ export function buildStudioSwapSuggestions(params: {
       if (WARM_FABRIC_RE.test(itemText)) {
         const rep = findReplacement(
           item.slotKey,
+          item.garmentId,
           (g) =>
             COOL_FABRIC_RE.test(`${g.name || ''} ${g.fabric || ''} ${g.subcategory || ''}`) ||
             (typeof g.max_temp === 'number' && g.max_temp >= avgTemp)
@@ -1068,7 +1116,7 @@ export function buildStudioSwapSuggestions(params: {
             key: `heat_swap_${item.slotKey}_${rep.id}`,
             slotKey: item.slotKey,
             reasonType: 'heat',
-            labelKo: `더운 날 대비 ${repNameKo}로 가볍게 교체`,
+            labelKo: `더운 날 대비 ${withRo(repNameKo)} 가볍게 교체`,
             labelEn: `Swap to lighter ${repNameEn}`,
             captionKo: `${Math.round(avgTemp)}°C 날씨에 통기성이 좋은 소재로 바꿔요.`,
             captionEn: `More breathable choice for ${Math.round(avgTemp)}°C heat.`,
@@ -1082,8 +1130,10 @@ export function buildStudioSwapSuggestions(params: {
 
     // 4. VPL / Sheer bright-bottom contrast check
     if (item.slotKey === 'bottom' && LIGHT_COLOR_RE.test(item.colorName || item.name)) {
-      const rep = findReplacement(item.slotKey, (g) =>
-        DARK_COLOR_RE.test(`${g.color_name || ''} ${g.name || ''}`)
+      const rep = findReplacement(
+        item.slotKey,
+        item.garmentId,
+        (g) => DARK_COLOR_RE.test(`${g.color_name || ''} ${g.name || ''}`)
       );
       if (rep) {
         usedSlots.add(item.slotKey);
@@ -1093,7 +1143,7 @@ export function buildStudioSwapSuggestions(params: {
           key: `vpl_swap_${item.slotKey}_${rep.id}`,
           slotKey: item.slotKey,
           reasonType: 'vpl',
-          labelKo: `비침·오염 걱정 줄이는 ${repNameKo}로 교체`,
+          labelKo: `비침·오염 걱정 줄이는 ${withRo(repNameKo)} 교체`,
           labelEn: `Swap light bottom to ${repNameEn}`,
           captionKo: '밝은 하의 비침이 신경 쓰일 때 톤다운 하의로 바로 바꿀 수 있어요.',
           captionEn: 'Reduces sheer/VPL worry with a grounded dark neutral bottom.',
@@ -1109,7 +1159,11 @@ export function buildStudioSwapSuggestions(params: {
       suggestions.length < 2 &&
       (item.slotKey === 'top' || item.slotKey === 'outer' || item.slotKey === 'shoes')
     ) {
-      const rep = findReplacement(item.slotKey, (g) => safeInt(g.wear_count, 0) <= 3);
+      const rep = findReplacement(
+        item.slotKey,
+        item.garmentId,
+        (g) => safeInt(g.wear_count, 0) <= 3
+      );
       if (rep) {
         usedSlots.add(item.slotKey);
         const repNameKo = safeStr(rep.name, '대체 옷', 60);
@@ -1118,7 +1172,7 @@ export function buildStudioSwapSuggestions(params: {
           key: `rotation_swap_${item.slotKey}_${rep.id}`,
           slotKey: item.slotKey,
           reasonType: 'rotation',
-          labelKo: `덜 입은 ${repNameKo}로 분위기 전환`,
+          labelKo: `덜 입은 ${withRo(repNameKo)} 분위기 전환`,
           labelEn: `Rotate in ${repNameEn}`,
           captionKo: `${safeStr(item.name, '', 50)} 대신 활용도가 낮은 보유 옷으로 바로 입어보세요.`,
           captionEn: `Try a fresher piece from your closet in place of ${safeStr(englishGarmentName({ name: item.nameEn || item.name }), '', 50)}.`,
@@ -1149,7 +1203,7 @@ export function buildOutfitNotesA2uiMessages(params: {
           swapGarmentId: Number(s.replacementGarment.id),
           swapLabel: isEn
             ? `Swap slot to ${safeStr(englishGarmentName(s.replacementGarment), 'item', 60)}`
-            : `${safeStr(s.replacementGarment.name, '아이템', 60)}로 바로 교체`,
+            : `${withRo(safeStr(s.replacementGarment.name, '아이템', 60))} 바로 교체`,
         }))
       : [
           {
