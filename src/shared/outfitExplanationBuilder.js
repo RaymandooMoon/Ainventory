@@ -642,15 +642,15 @@ export function buildOutfitExplanation({
     } else {
       const paletteLineKo =
         distinctColors.length >= 2
-          ? `${distinctColors.slice(0, 3).join(' · ')} 컬러 조합으로 단조로움을 피했고, 어제 입은 옷과 겹치지 않게 새로 꾸렸어요.`
-          : '어제 입은 옷과 겹치지 않으면서 차분한 톤온톤 밸런스로 정리했어요.';
+          ? `${distinctColors.slice(0, 3).join(' · ')} 컬러 조합으로 단조로움을 피했어요.`
+          : '차분한 톤온톤 밸런스로 정리했어요.';
       overallSummaryKo = `${weatherLeadKo} ${styleGrammar.ko} ${paletteLineKo}`;
     }
 
     if (directorSummaryEn) {
       overallSummaryEn = `${directorSummaryEn} ${styleGrammar.en}`;
     } else {
-      overallSummaryEn = `${weatherLeadEn} ${styleGrammar.en} Rotated to avoid repeating yesterday's pieces.`;
+      overallSummaryEn = `${weatherLeadEn} ${styleGrammar.en}`;
     }
   }
 
