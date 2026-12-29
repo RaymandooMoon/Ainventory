@@ -118,8 +118,11 @@ it('sets 14 for sign-up and 16 for admin keys in both next policies, terms and n
     assert.ok(blocks('TERMS_OF_SERVICE').some(b => b.kind === 'list' && b.items.some(item => rule.test(item))));
     assert.ok(tables[1].rows.some(row => row[1].includes(ko ? '다른 사람 사무실' : 'someone else’s office') && date.test(row[1])));
     assert.match(ACCOUNT_COPY[lang].goesNote, date);
-    assert.match(ADMIN_KEY_NOTICE[lang].change, rule);
-    assert.ok(POLICY_NOTICE_COPY[lang].changes.includes(ADMIN_KEY_NOTICE[lang].change));
+    assert.equal(ADMIN_KEY_NOTICE[lang].changes.length, 3);
+    assert.match(ADMIN_KEY_NOTICE[lang].changes[0], rule);
+    for (const line of ADMIN_KEY_NOTICE[lang].changes) {
+      assert.ok(POLICY_NOTICE_COPY[lang].changes.includes(line));
+    }
   }
 });
 
