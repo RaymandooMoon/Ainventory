@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { installWeatherMocks } from './helpers/firstScreenChecks.ts';
 import { grantAiConsentForE2e } from './helpers/liveAuth.ts';
 import {
   assertJourneyEntry,
@@ -643,6 +644,8 @@ test.describe('Wave 3 Variant B — A2UI 1.0 Mobile Decision Sheets E2E', () => 
       'renders Variant B OutfitExplanationPopup with A2UI 1.0 1-tap swap drawer, live item breakdown update, and clean restore'
     ),
     async ({ page }) => {
+      // Swap ideas follow the weather: on a freezing day none of this closet's tops is offered.
+      await installWeatherMocks(page, 'finished', 'clear');
       await page.goto('/', { waitUntil: 'domcontentloaded' });
       const var1Btn = page.locator('[data-stage-look-variant-btn="1"]').first();
       await expect(var1Btn).toBeVisible({ timeout: 20000 });
