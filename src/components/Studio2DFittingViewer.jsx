@@ -1844,6 +1844,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
   const pendingFacePhotoApproveRef = useRef(null);
   const prevEffectiveWeatherRef = useRef(vtonEffectiveWeather);
   const pendingWeatherApproveRef = useRef(null);
+  // The look a weather change led to: missing pictures of it wait for the button.
+  const weatherWaitsForPressKeyRef = useRef(null);
   const prevScenarioKeyRef = useRef(normalizedScenarioKey);
   const pendingScenarioApproveRef = useRef(null);
   const pendingScenarioSlotHydrationRef = useRef(false);
@@ -2284,6 +2286,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
         lookJustApproved ||
         facePhotoJustApplied
     );
+    if (isUserApproved) {
+      weatherWaitsForPressKeyRef.current = null;
+    } else if (weatherTabJustChanged) {
+      weatherWaitsForPressKeyRef.current = scenarioVtonKey;
+    }
 
     if (
       isProvisionalInitialSlots &&
@@ -2625,7 +2632,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
         !resumingIncompleteCache &&
         !isUserApproved &&
         !isDirectDemoClick &&
-        !hasSiblingComboSlice &&
+        (!hasSiblingComboSlice || weatherWaitsForPressKeyRef.current === scenarioVtonKey) &&
         ((hasInitialAutoRunRef.current && !firstLookPreGenActiveRef.current) ||
           userCanceledPreGenRef.current) &&
         !autoGenEnabled &&

@@ -147,10 +147,13 @@ describe('Calendar route ownership & validation faults', () => {
       otherWishlistName,
       other.defaultCloset,
       other.wishlistClosetKey,
-      String(otherGarmentId),
-      String(otherWishlistGarmentId),
     ]) {
       assert.equal(serialized.includes(secret), false, `${label} leaked foreign token: ${secret}`);
+    }
+    // A garment number is matched whole: the milliseconds of a saved time can hold the same digits.
+    for (const id of [otherGarmentId, otherWishlistGarmentId]) {
+      const whole = new RegExp(`(?<![\\d.])${id}(?!\\d)`);
+      assert.equal(whole.test(serialized), false, `${label} leaked foreign garment number: ${id}`);
     }
   }
 
