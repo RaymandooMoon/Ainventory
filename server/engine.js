@@ -1725,6 +1725,8 @@ export function assembleWeatherRecommendationsResponse(
       isRaining: plan.weatherCtx.isRainy,
       isSnowy: plan.weatherCtx.isSnowy,
       isWindy: plan.weatherCtx.isWindy,
+      hasSnowIceAlert: Boolean(plan.weatherCtx.hasSnowIceAlert),
+      hasExtremeHeatAlert: Boolean(plan.weatherCtx.hasExtremeHeatAlert),
       humidity: weather.humidity ?? null,
       summary: plan.weatherTip,
       weatherTip: plan.weatherTip,

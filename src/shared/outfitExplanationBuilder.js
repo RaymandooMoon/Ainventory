@@ -456,7 +456,6 @@ export function buildItemSelectionReason({
       garment?.name_en,
       garment?.fabric,
       garment?.subcategory,
-      garment?.notes,
     ]
       .filter(Boolean)
       .join(' ');

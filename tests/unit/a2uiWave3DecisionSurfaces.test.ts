@@ -1436,6 +1436,126 @@ describe('[UPM-STUDIO-03] Track 3D — Studio Outfit Notes 1-Tap Swap Suggestion
     });
     assert.equal(snowSuggestions[0]?.replacementGarment.id, 703);
 
+    // Rule 3 (heat): skips tier-3 candidates at 35°C and still suggests a linen shirt
+    const heatWoolKnit = makeGarment({
+      id: 801,
+      name: '차콜 울 니트',
+      category: 'top',
+      subcategory: 'knit',
+      fabric: 'wool',
+      min_temp: 0,
+      max_temp: 16,
+      wear_count: 8,
+    });
+    const fleeceTee = makeGarment({
+      id: 802,
+      name: '블랙 코튼 기모 티셔츠',
+      category: 'top',
+      subcategory: 'tshirt',
+      fabric: 'cotton fleece',
+      min_temp: 4,
+      max_temp: 18,
+      wear_count: 0,
+    });
+    const linenShirt = makeGarment({
+      id: 803,
+      name: '화이트 린넨 셔츠',
+      category: 'top',
+      subcategory: 'shirt',
+      fabric: 'linen',
+      min_temp: 22,
+      max_temp: 36,
+      wear_count: 0,
+    });
+    const heatWoolLook: OutfitExplanationData = {
+      ...baseLook,
+      itemReasons: [
+        {
+          slotKey: 'top',
+          slotLabelKo: '상의',
+          slotLabelEn: 'TOP',
+          garmentId: 801,
+          name: heatWoolKnit.name,
+          nameEn: 'Charcoal Wool Knit',
+          imageUrl: '',
+          colorName: '차콜',
+          colorHex: '#36383B',
+          brand: '',
+          isUserPicked: false,
+          reasonKo: '울 니트예요.',
+          reasonEn: 'Wool knit.',
+        },
+      ],
+    };
+    assert.equal(
+      buildStudioSwapSuggestions({
+        data: heatWoolLook,
+        garments: [heatWoolKnit, fleeceTee],
+        weather: { avgTemp: 35, isRainy: false },
+      }).length,
+      0
+    );
+    const heatLinenSuggestions = buildStudioSwapSuggestions({
+      data: heatWoolLook,
+      garments: [heatWoolKnit, linenShirt],
+      weather: { avgTemp: 35, isRainy: false },
+    });
+    assert.equal(heatLinenSuggestions.length, 1);
+    assert.equal(heatLinenSuggestions[0]?.reasonType, 'heat');
+    assert.equal(heatLinenSuggestions[0]?.replacementGarment.id, 803);
+
+    // Rule 4 (light bottom): skips tier-2 dark bottom when wearing a tier-1 light winter bottom
+    const whiteWinterBottom = makeGarment({
+      id: 504,
+      name: '아이보리 울 윈터 팬츠',
+      category: 'bottom',
+      subcategory: 'slacks',
+      color_name: '아이보리',
+      fabric: 'wool',
+      min_temp: -5,
+      max_temp: 12,
+      wear_count: 6,
+    });
+    const darkMidBottom = makeGarment({
+      id: 505,
+      name: '차콜 간절기 슬랙스',
+      category: 'bottom',
+      subcategory: 'slacks',
+      color_name: '차콜',
+      fabric: 'cotton',
+      min_temp: 6,
+      max_temp: 20,
+      wear_count: 0,
+    });
+    const whiteWinterBottomLook: OutfitExplanationData = {
+      ...baseLook,
+      itemReasons: [
+        {
+          slotKey: 'bottom',
+          slotLabelKo: '하의',
+          slotLabelEn: 'BOTTOM',
+          garmentId: 504,
+          name: whiteWinterBottom.name,
+          nameEn: 'Ivory Wool Winter Pants',
+          imageUrl: '',
+          colorName: '아이보리',
+          colorHex: '#F4F1EA',
+          brand: '',
+          isUserPicked: false,
+          reasonKo: '밝은 겨울 하의예요.',
+          reasonEn: 'Light winter bottom.',
+        },
+      ],
+    };
+    assert.equal(
+      buildStudioSwapSuggestions({
+        data: whiteWinterBottomLook,
+        garments: [whiteWinterBottom, darkMidBottom],
+        weather: { avgTemp: 1, isRainy: false },
+      }).length,
+      0
+    );
+
     // Travel packing A2UI swapLabel uses withRo
     const packingMsgs = buildTravelPackingA2uiMessages({
       listId: 9,

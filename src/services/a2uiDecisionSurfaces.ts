@@ -1004,8 +1004,8 @@ export function buildStudioSwapSuggestions(params: {
 
   const findReplacement = (
     slotKey: string,
-    predicate: (g: GarmentRecord) => boolean,
-    thermalOptions?: { readonly checkThermal?: boolean; readonly maxTier?: number }
+    currentGarmentId: number,
+    predicate: (g: GarmentRecord) => boolean
   ): GarmentRecord | null => {
     const matches = activeOwned.filter(
       (g) =>
@@ -1013,10 +1013,14 @@ export function buildStudioSwapSuggestions(params: {
         isGarmentCompatibleWithStudioSlot(slotKey, g) &&
         predicate(g)
     );
-    if (!thermalCtx || !thermalOptions?.checkThermal) {
+    if (!thermalCtx) {
       return matches[0] || null;
     }
-    const maxTier = Math.min(2, thermalOptions.maxTier ?? 2);
+    const currentGarment = garmentById.get(Number(currentGarmentId));
+    const currentTier = currentGarment
+      ? classifyItemThermalTier(currentGarment, thermalCtx)
+      : 2;
+    const maxTier = Math.min(2, currentTier);
     let best: GarmentRecord | null = null;
     let bestTier = Infinity;
     for (const candidate of matches) {
@@ -1041,10 +1045,10 @@ export function buildStudioSwapSuggestions(params: {
       if (needsProtection) {
         const rep = findReplacement(
           item.slotKey,
+          item.garmentId,
           (g) =>
             Boolean(g.water_resistant) ||
-            WATERPROOF_RE.test(`${g.name || ''} ${g.fabric || ''} ${g.subcategory || ''}`),
-          { checkThermal: true }
+            WATERPROOF_RE.test(`${g.name || ''} ${g.fabric || ''} ${g.subcategory || ''}`)
         );
         if (rep) {
           usedSlots.add(item.slotKey);
@@ -1070,10 +1074,10 @@ export function buildStudioSwapSuggestions(params: {
     if (avgTemp !== null && avgTemp <= 6 && (item.slotKey === 'outer' || item.slotKey === 'top')) {
       const rep = findReplacement(
         item.slotKey,
+        item.garmentId,
         (g) =>
           (typeof g.min_temp === 'number' && g.min_temp <= avgTemp) ||
-          WARM_FABRIC_RE.test(`${g.name || ''} ${g.fabric || ''} ${g.subcategory || ''}`),
-        { checkThermal: true }
+          WARM_FABRIC_RE.test(`${g.name || ''} ${g.fabric || ''} ${g.subcategory || ''}`)
       );
       if (rep && !WARM_FABRIC_RE.test(itemText)) {
         usedSlots.add(item.slotKey);
@@ -1099,6 +1103,7 @@ export function buildStudioSwapSuggestions(params: {
       if (WARM_FABRIC_RE.test(itemText)) {
         const rep = findReplacement(
           item.slotKey,
+          item.garmentId,
           (g) =>
             COOL_FABRIC_RE.test(`${g.name || ''} ${g.fabric || ''} ${g.subcategory || ''}`) ||
             (typeof g.max_temp === 'number' && g.max_temp >= avgTemp)
@@ -1127,8 +1132,8 @@ export function buildStudioSwapSuggestions(params: {
     if (item.slotKey === 'bottom' && LIGHT_COLOR_RE.test(item.colorName || item.name)) {
       const rep = findReplacement(
         item.slotKey,
-        (g) => DARK_COLOR_RE.test(`${g.color_name || ''} ${g.name || ''}`),
-        { checkThermal: true }
+        item.garmentId,
+        (g) => DARK_COLOR_RE.test(`${g.color_name || ''} ${g.name || ''}`)
       );
       if (rep) {
         usedSlots.add(item.slotKey);
@@ -1154,15 +1159,10 @@ export function buildStudioSwapSuggestions(params: {
       suggestions.length < 2 &&
       (item.slotKey === 'top' || item.slotKey === 'outer' || item.slotKey === 'shoes')
     ) {
-      const currentGarment = garmentById.get(Number(item.garmentId));
-      const maxTier =
-        thermalCtx && currentGarment
-          ? classifyItemThermalTier(currentGarment, thermalCtx)
-          : 2;
       const rep = findReplacement(
         item.slotKey,
-        (g) => safeInt(g.wear_count, 0) <= 3,
-        { checkThermal: true, maxTier }
+        item.garmentId,
+        (g) => safeInt(g.wear_count, 0) <= 3
       );
       if (rep) {
         usedSlots.add(item.slotKey);

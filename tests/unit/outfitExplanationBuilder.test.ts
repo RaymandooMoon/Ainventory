@@ -668,7 +668,7 @@ describe('item selection reason accuracy', () => {
     assert.equal(reason.reasonEn, 'Adds black between hem and footwear.');
   });
 
-  it('limits cold-weather warmth claims on underwear to thermal items and ignores non-fabric 울 words and brands', () => {
+  it('limits cold-weather warmth claims on underwear to thermal items and ignores non-fabric 울 words, notes, and brands', () => {
     const nonThermalItems = [
       {
         name: '실리콘 누드 브라',
@@ -678,6 +678,8 @@ describe('item selection reason accuracy', () => {
         notes: '겨울 드레스용',
       },
       { name: '서울 코튼 이너', notes: '거울 앞에서 핏 확인' },
+      { name: '코튼 이너', notes: '보온용 아님' },
+      { name: '이너', notes: 'merino blend' },
       { name: '울트라 씬 심리스 브라' },
       { name: '블랙 히트텍 이너', fabric: 'poly', subcategory: 'inner' },
     ];
@@ -704,7 +706,6 @@ describe('item selection reason accuracy', () => {
       { name: '울 100% 이너' },
       { name: '울혼방 이너' },
       { name: '메리노 이너' },
-      { name: '이너', notes: 'merino blend' },
     ];
     for (const garment of thermalItems) {
       const reason = buildItemSelectionReason({
