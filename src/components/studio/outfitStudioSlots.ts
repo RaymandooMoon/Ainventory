@@ -552,3 +552,46 @@ export function buildSlotsFromHistoryIds(
   if (matchedCount === 0) return null;
   return { nextSlots: next, matchedCount };
 }
+
+function parsePositiveSafeId(rawId: unknown): number | null {
+  if (rawId == null || String(rawId).trim() === '') return null;
+  const id = Number(rawId);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+// Collect positive safe garment ids belonging to the present closet or wishlist.
+export function collectSeenClosetIds(
+  closetKey: string,
+  garments: readonly StudioGarmentLike[] | null | undefined,
+  wishlistGarments: readonly StudioGarmentLike[] | null | undefined = []
+): Set<number> {
+  const ids = new Set<number>();
+  if (!closetKey) return ids;
+  for (const g of garments || []) {
+    if (g?.closet_owner !== closetKey) continue;
+    const id = parsePositiveSafeId(g.id);
+    if (id !== null) ids.add(id);
+  }
+  for (const g of wishlistGarments || []) {
+    const id = parsePositiveSafeId(g?.id);
+    if (id !== null) ids.add(id);
+  }
+  return ids;
+}
+
+// Return slot keys whose garment was seen before and is missing now.
+export function findGarmentsThatLeft(
+  seenIds: ReadonlySet<number>,
+  currentIds: ReadonlySet<number>,
+  slots: Partial<StudioSlotsMap> | null | undefined
+): FittingSlotKey[] {
+  if (!slots || seenIds.size === 0) return [];
+  const left: FittingSlotKey[] = [];
+  for (const slotKey of ALL_EQUIPPABLE_SLOT_KEYS) {
+    const id = parsePositiveSafeId(slots[slotKey]?.id);
+    if (id !== null && seenIds.has(id) && !currentIds.has(id)) {
+      left.push(slotKey);
+    }
+  }
+  return left;
+}
