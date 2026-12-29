@@ -380,6 +380,21 @@ const ALL_WEATHER_SCENARIO_KEYS = [
   'warm_spring',
 ] as const;
 
+/** A change of weather or of an indoor/outdoor stage makes no picture until the button is pressed. */
+async function pressFittingAfterWeatherChange(page: Page): Promise<void> {
+  const canvas = page.locator(`#${CARBON_DOM_CONTRACT.studio25dCanvasId}`);
+  const button = canvas.locator('[data-vton-generate-btn="true"]');
+  await expect(button).toBeVisible({ timeout: 10000 });
+  await button.click();
+  const confirmStyle = page.locator('[data-fitting-style-confirm="true"]');
+  // Looks with a top that can be tucked ask for the hem first; the others start at once.
+  await expect
+    .poll(async () => (await confirmStyle.isVisible()) || (await button.count()) === 0)
+    .toBe(true);
+  if (await confirmStyle.isVisible()) await confirmStyle.click();
+  await expect(canvas.locator('[data-ai-vton-img="true"]')).toBeVisible({ timeout: 30000 });
+}
+
 async function selectWeatherScenarioViaCapsulePopup(
   page: Page,
   scenarioKey: (typeof ALL_WEATHER_SCENARIO_KEYS)[number]
@@ -1277,6 +1292,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
   test('9. Twin/duplicate model isolation on wide 2x2 slice, user face photo upload -> portraitDataUrl VTON identity lock, and rainy weather rain layer + auto-umbrella', async ({
     page,
   }) => {
+    test.slow();
     // Build a 256x288 2x2 sheet whose 180° (bottom-right, 128x144) quadrant intentionally contains TWO side-by-side twin figures
     const buildTwinTurnaroundPng = (): string => {
       const width = 256;
@@ -1541,6 +1557,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     await selectWeatherScenarioViaCapsulePopup(page, 'rainy_cool');
     await expect(studioCanvas).toHaveAttribute('data-stage-lighting', 'indoor-ivory');
     await expect(studioCanvas.locator('[data-indoor-ivory-light="true"]')).toBeVisible();
+    await pressFittingAfterWeatherChange(page);
     const threeStageLayer = studioCanvas.locator('[data-testid="studio-three-stage-layer"]');
     await expect(threeStageLayer).toHaveAttribute('data-stage-outdoor', 'false');
     await expect(threeStageLayer).toHaveAttribute('data-weather-mode', 'indoor-ivory');
@@ -1567,6 +1584,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     });
     await expect(studioCanvas).toHaveAttribute('data-stage-bg-id', 'b_brick_courtyard');
     await expect(studioCanvas).toHaveAttribute('data-stage-lighting', 'outdoor-sky');
+    await pressFittingAfterWeatherChange(page);
     await expect(threeStageLayer).toHaveAttribute('data-stage-outdoor', 'true');
     await expect(threeStageLayer).toHaveAttribute('data-aura-tier', 'B+');
     await expect(threeStageLayer).toHaveAttribute('data-weather-mode', 'rain');
@@ -1762,6 +1780,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
   test('11. [UPM-STUDIO-03] 3-Layer Weather Fitting Room & V4 Hole-Aware Cutout: 45° horizontal camera lock, wide-open umbrella rain physics, enclosed interior hole (#94A3B8 -> alpha 0) matting, and top Refresh cache-bypass', async ({
     page,
   }) => {
+    test.slow();
     // (A) Unit-verify weather prompt builder, 45° horizontal full-body camera lock & realtime normalization rules
     expect(
       resolveEffectiveWeather({
@@ -2015,6 +2034,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     // (F) Verify indoor vs open-sky outdoor Three.js weather gating on `비` (`rainy_cool`):
     //     Indoors keeps weather readout `rain` but sets Three.js stage to `indoor-ivory` + warm ivory ambient light
     await selectWeatherScenarioViaCapsulePopup(page, 'rainy_cool');
+    await pressFittingAfterWeatherChange(page);
     await expect(studioCanvas).toHaveAttribute('data-effective-weather', 'rain');
     await expect(studioCanvas).toHaveAttribute('data-stage-lighting', 'indoor-ivory');
     await expect(studioCanvas.locator('[data-indoor-ivory-light="true"]')).toBeVisible();
@@ -2043,6 +2063,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
       window.dispatchEvent(new CustomEvent('ainventory:economy-updated', { detail: next }));
     });
     await expect(studioCanvas).toHaveAttribute('data-stage-lighting', 'outdoor-sky');
+    await pressFittingAfterWeatherChange(page);
     await expect(threeLayer).toHaveAttribute('data-stage-outdoor', 'true');
     await expect(threeLayer).toHaveAttribute('data-aura-tier', 'A+');
     await expect(threeLayer).toHaveAttribute('data-weather-mode', 'rain');
@@ -2050,6 +2071,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
 
     // (G) Switch to `한파` (`winter_cold`) -> verify coldwave Three.js mode + sub-zero `-10°/-4°` badge + VTON trigger
     await selectWeatherScenarioViaCapsulePopup(page, 'winter_cold');
+    await pressFittingAfterWeatherChange(page);
     await expect(studioCanvas).toHaveAttribute('data-effective-weather', 'coldwave');
     await expect(threeLayer).toHaveAttribute('data-weather-mode', 'coldwave');
     const coldwaveBadge = studioCanvas.locator('[data-weather-stage-badge="coldwave"]');
@@ -2062,13 +2084,16 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
 
     // (H) Verify `눈` (`snowy_winter`), `흐림` (`cloudy_overcast`), and `폭염` (`summer_heatwave`) tabs
     await selectWeatherScenarioViaCapsulePopup(page, 'snowy_winter');
+    await pressFittingAfterWeatherChange(page);
     await expect(studioCanvas).toHaveAttribute('data-effective-weather', 'snow');
     await expect(threeLayer).toHaveAttribute('data-weather-mode', 'snow');
 
     await selectWeatherScenarioViaCapsulePopup(page, 'cloudy_overcast');
+    await pressFittingAfterWeatherChange(page);
     await expect(studioCanvas).toHaveAttribute('data-effective-weather', 'cloudy');
 
     await selectWeatherScenarioViaCapsulePopup(page, 'summer_heatwave');
+    await pressFittingAfterWeatherChange(page);
     await expect(studioCanvas).toHaveAttribute('data-effective-weather', 'heatwave');
 
     // (I) Verify Top Refresh & Reset buttons are removed and Store button resides on the left side of top bar
@@ -2561,9 +2586,9 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     await expect(studioCanvas).toHaveAttribute('data-effective-weather', 'rain');
     await rainLook;
     await page.waitForTimeout(800);
-    await expect(studioCanvas.locator('[data-vton-generate-btn="true"]')).toHaveCount(0);
-    // The umbrella came first with its own picture; the late clothes ask for another one.
-    await expect.poll(() => rainSynthCount, { timeout: 15000 }).toBeGreaterThanOrEqual(2);
+    // The new weather waits for the button; nothing is made before it is pressed.
+    expect(rainSynthCount).toBe(0);
+    await pressFittingAfterWeatherChange(page);
     await expect.poll(() => rainSynthCount, { timeout: 15000 }).toBeGreaterThanOrEqual(1);
     await expect(studioCanvas).toHaveAttribute('data-vton-loading', 'false', { timeout: 15000 });
     await expect(aiImg).toBeVisible({ timeout: 20000 });

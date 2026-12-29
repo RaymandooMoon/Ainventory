@@ -792,8 +792,21 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     await page.keyboard.press('Escape');
     await expect(weatherPanel).toHaveCount(0);
     await expect(studioCanvas).toHaveAttribute('data-weather-scenario', 'crisp_autumn');
-    await expect(studioCanvas.locator('[data-studio-slot="top"]')).toBeVisible();
+    // The look of this weather is either stored already or waits for the button.
+    await expect
+      .poll(async () => (await aiImg.isVisible()) || (await genBtn.isVisible()), { timeout: 10000 })
+      .toBe(true);
+    // The clothes of the new weather can arrive a moment later and change the look once more.
+    await page.waitForTimeout(800);
+    if (await genBtn.isVisible()) {
+      await genBtn.click();
+      await expect
+        .poll(async () => (await confirmStyleBtn.isVisible()) || (await genBtn.count()) === 0)
+        .toBe(true);
+      if (await confirmStyleBtn.isVisible()) await confirmStyleBtn.click();
+    }
     await expect(aiImg).toBeVisible({ timeout: 10000 });
+    await expect(studioCanvas.locator('[data-studio-slot="top"]')).toBeVisible();
     const crispImgSrc = await aiImg.getAttribute('src');
     expect(crispImgSrc).not.toBe(liveCustomImgSrc);
 
@@ -1087,6 +1100,10 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     });
     await expect(studioCanvas).toHaveAttribute('data-stage-lighting', 'outdoor-sky');
     await expect(studioCanvas).toHaveAttribute('data-effective-weather', 'rain');
+    // The rain changed the look, and a new picture comes only on the press.
+    await studioCanvas.locator('[data-vton-generate-btn="true"]').click();
+    const confirmStyleBtn = page.locator('[data-fitting-style-confirm="true"]');
+    if (await confirmStyleBtn.isVisible({ timeout: 2500 }).catch(() => false)) await confirmStyleBtn.click();
     await expect(studioCanvas.locator('[data-wet-mirror-reflection="true"]')).toBeVisible();
   });
 
@@ -1407,6 +1424,115 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
 
     await page.keyboard.press('Escape');
     await expect(weatherPanel).toHaveCount(0);
+
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+
+  test('11b. Changing weather without a stored picture shows staged apply button without synthesizing until pressed', async ({
+    page,
+  }) => {
+    await page.route('https://api.open-meteo.com/v1/forecast*', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          latitude: 37.5665,
+          longitude: 126.978,
+          timezone: 'Asia/Seoul',
+          current: {
+            temperature_2m: 12,
+            relative_humidity_2m: 55,
+            weather_code: 1,
+            wind_speed_10m: 8,
+            cloud_cover: 20,
+            visibility: 20000,
+            is_day: 1,
+            precipitation: 0,
+            direct_radiation: 320,
+            diffuse_radiation: 60,
+          },
+          daily: {
+            ...openMeteoDays(),
+            weather_code: [1, 1, 0],
+            temperature_2m_max: [15, 14, 15],
+            temperature_2m_min: [6, 6, 5],
+            precipitation_probability_max: [5, 10, 0],
+            wind_speed_10m_max: [10, 10, 8],
+            shortwave_radiation_sum: [10, 12, 14],
+          },
+        }),
+      });
+    });
+    await page.route('https://air-quality-api.open-meteo.com/v1/air-quality*', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ current: { pm10: 20, pm2_5: 8, dust: 2 } }),
+      });
+    });
+
+    let synthCount = 0;
+    await page.route('**/api/vton/synthesize', async (route) => {
+      synthCount += 1;
+      const seed = synthCount;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          cached: false,
+          mode: '2d-vton',
+          provider: 'gemini-vton',
+          model: 'gemini-3.1-flash-image',
+          layout: 'turnaround_2x2',
+          styleMode: 'stylized_isometric',
+          geminiUsed: true,
+          compositeImageUrl: buildPortraitTurnaround2x2PngDataUrl(seed),
+        }),
+      });
+    });
+
+    const initialRecsResp = page.waitForResponse(
+      (r) =>
+        r.url().includes('/api/weather/recommendations') &&
+        r.request().method() === 'GET' &&
+        r.status() === 200
+    );
+    await page.goto('/outfits');
+    await initialRecsResp;
+
+    const studioCanvas = page.locator(`#${CARBON_DOM_CONTRACT.studio25dCanvasId}`);
+    const aiImg = studioCanvas.locator('[data-ai-vton-img="true"]');
+    const weatherCapsule = studioCanvas.locator('[data-atelier-weather-capsule="true"]');
+    const weatherPanel = page.locator(`#${CARBON_DOM_CONTRACT.weatherRecommendPanelId}`);
+
+    await expect(studioCanvas).toBeVisible();
+    await expect(studioCanvas.locator('[data-studio-slot="top"]')).toBeVisible();
+    await expect(aiImg).toBeVisible({ timeout: 20000 });
+    await expect(studioCanvas).toHaveAttribute('data-vton-loading', 'false');
+    const countBeforeWeatherChange = synthCount;
+    expect(countBeforeWeatherChange).toBeGreaterThanOrEqual(1);
+
+    await weatherCapsule.click();
+    await expect(weatherPanel).toBeVisible();
+    await weatherPanel
+      .locator('select[data-weather-scenario-select="true"]')
+      .selectOption('snowy_winter');
+    await page.keyboard.press('Escape');
+    await expect(weatherPanel).toHaveCount(0);
+    await expect(studioCanvas).toHaveAttribute('data-weather-scenario', 'snowy_winter');
+
+    const genBtn = studioCanvas.locator('[data-vton-generate-btn="true"]');
+    await expect(genBtn).toBeVisible({ timeout: 10000 });
+    expect(synthCount).toBe(countBeforeWeatherChange);
+
+    await genBtn.click();
+    const confirmStyleBtn = page.locator('[data-fitting-style-confirm="true"]');
+    if (await confirmStyleBtn.isVisible({ timeout: 2500 }).catch(() => false)) {
+      await confirmStyleBtn.click();
+    }
+    await expect(aiImg).toBeVisible({ timeout: 10000 });
+    expect(synthCount).toBe(countBeforeWeatherChange + 1);
 
     await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
