@@ -2277,12 +2277,12 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
       delete scenarioVtonSnapshotsRef.current[scenarioVtonKey];
       completedProgressiveKeysRef.current.delete(scenarioVtonKey);
     }
+    // A weather change is not a request for a new picture.
     const isUserApproved = Boolean(
       isForceBypass ||
         (ownedApprovedRef && ownedApprovedRef.value) ||
         lookJustApproved ||
-        facePhotoJustApplied ||
-        weatherTabJustChanged
+        facePhotoJustApplied
     );
 
     if (
@@ -2631,6 +2631,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
         !autoGenEnabled &&
         !demoShowcaseActiveForRun
       ) {
+        pendingWeatherApproveRef.current = null;
+        pendingScenarioApproveRef.current = null;
         clearFirstLookCountdown();
         setAiLoading(false);
         setProgressiveBgAnglesLoading(false);
