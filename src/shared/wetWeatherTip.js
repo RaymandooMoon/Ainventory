@@ -1,7 +1,7 @@
 // Wet weather kind and advice sentence, shared by the server and the web client.
 
 /**
- * @typedef {'rain' | 'snow' | 'sleet'} WetWeatherKind
+ * @typedef {'rain' | 'snow' | 'sleet' | 'ice'} WetWeatherKind
  */
 
 /**
@@ -46,7 +46,7 @@ export function isSnowWeatherCode(code) {
 const isRainWeatherCode = (code) => (code >= 51 && code <= 65) || (code >= 80 && code <= 82) || code >= 95;
 
 /**
- * Returns 'sleet', 'snow', 'rain', or null from precipitation flags and code.
+ * Returns 'sleet', 'snow', 'rain', 'ice', or null from precipitation flags and code.
  * @param {WetWeatherKindInput} [input]
  * @returns {WetWeatherKind | null}
  */
@@ -55,17 +55,18 @@ export function resolveWetWeatherKind(input = {}) {
   const type = typeof precipitationType === 'string' ? precipitationType.trim().toUpperCase() : '';
   const isSleetSignal = type === 'SLEET' || type === 'RAIN_AND_SNOW' || (isReading(weatherCode) && SLEET_CODES.has(weatherCode));
   if ((isRainy || isSnowy) && isSleetSignal) return 'sleet';
-  // An ice alert sets isSnowy too, and is not a forecast of snow by itself.
   const isSnowSignal = type.includes('SNOW') || isSnowWeatherCode(weatherCode);
   if (isSnowSignal) return 'snow';
   const isRainSignal = type === 'RAIN' || (isReading(weatherCode) && isRainWeatherCode(weatherCode));
-  if (isSnowy && isRainy && !isRainSignal) return 'sleet';
+  if (isRainSignal && isRainy) return 'rain';
+  // Only a snow or ice advisory is left when isSnowy is on without any sign of snowfall.
+  if (isSnowy) return 'ice';
   if (isRainy) return 'rain';
   return null;
 }
 
 /**
- * Builds wet weather advice in Korean and English for rain, snow, or sleet.
+ * Builds wet weather advice in Korean and English for rain, snow, sleet, or a snow or ice advisory.
  * @param {WetWeatherTipInput} [input]
  * @returns {{ ko: string, en: string }}
  */
@@ -80,6 +81,12 @@ export function buildWetWeatherTip(input = {}) {
     return {
       ko: `${dayKo} 눈 소식${probKo}이 있습니다. 스웨이드 슈즈는 피하고 보온이 되는 아우터와 미끄럽지 않은 신발을 준비하세요.`,
       en: `Snow is in the forecast ${dayEn}${probEn}. Avoid suede shoes, and go with warm outerwear and shoes with good grip.`,
+    };
+  }
+  if (kind === 'ice') {
+    return {
+      ko: `${dayKo} 눈이나 결빙 특보가 있습니다. 길이 미끄러울 수 있으니 미끄럽지 않은 신발과 보온이 되는 아우터를 준비하세요.`,
+      en: `A snow or ice advisory is in place ${dayEn}. Roads can be slippery, so go with shoes with good grip and warm outerwear.`,
     };
   }
   if (kind === 'sleet') {

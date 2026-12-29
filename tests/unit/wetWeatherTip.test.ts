@@ -61,11 +61,10 @@ describe('wetWeatherTip', () => {
     assert.equal(resolveWetWeatherKind({ isRainy: false, isSnowy: false, precipitationType: 'SLEET' }), null);
     assert.equal(resolveWetWeatherKind({ isSnowy: true, precipitationType: 'RAIN_AND_SNOW' }), 'sleet');
     assert.equal(resolveWetWeatherKind({ isRainy: true, weatherCode: 61 }), 'rain');
-    // Rain with an ice alert stays rain; without a clear signal it can be either.
+    // Rain with an ice alert stays rain; without a sign of rain or snow it is an advisory.
     assert.equal(resolveWetWeatherKind({ isRainy: true, isSnowy: true, weatherCode: 61 }), 'rain');
-    assert.equal(resolveWetWeatherKind({ isRainy: true, isSnowy: true, weatherCode: 3 }), 'sleet');
-    // An ice alert on a dry day is not a forecast of snow.
-    assert.equal(resolveWetWeatherKind({ isRainy: false, isSnowy: true, weatherCode: 1 }), null);
+    assert.equal(resolveWetWeatherKind({ isRainy: true, isSnowy: true, weatherCode: 3 }), 'ice');
+    assert.equal(resolveWetWeatherKind({ isRainy: false, isSnowy: true, weatherCode: 1 }), 'ice');
     assert.equal(resolveWetWeatherKind({ isRainy: false, isSnowy: false, weatherCode: 1 }), null);
   });
 
@@ -81,6 +80,10 @@ describe('wetWeatherTip', () => {
     assert.deepEqual(buildWetWeatherTip({ dayTarget: 'today', precipProb: 70, kind: 'sleet' }), {
       ko: '오늘 눈이나 비 소식(70%)이 있습니다. 스웨이드 슈즈는 피하고 물에 강한 아우터와 미끄럽지 않은 신발을 준비하세요.',
       en: 'Snow or rain is in the forecast today (70%). Avoid suede shoes, and go with water-resistant outerwear and shoes with good grip.',
+    });
+    assert.deepEqual(buildWetWeatherTip({ dayTarget: 'today', precipProb: 50, kind: 'ice' }), {
+      ko: '오늘 눈이나 결빙 특보가 있습니다. 길이 미끄러울 수 있으니 미끄럽지 않은 신발과 보온이 되는 아우터를 준비하세요.',
+      en: 'A snow or ice advisory is in place today. Roads can be slippery, so go with shoes with good grip and warm outerwear.',
     });
     assert.deepEqual(buildWetWeatherTip({ dayTarget: 'today', precipProb: null, kind: 'snow' }), {
       ko: '오늘 눈 소식이 있습니다. 스웨이드 슈즈는 피하고 보온이 되는 아우터와 미끄럽지 않은 신발을 준비하세요.',
