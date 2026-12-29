@@ -656,3 +656,100 @@ describe('missing-outer notice in outfit explanation summaries', () => {
     assert.equal(unknownChip?.en, 'Weather unavailable');
   });
 });
+
+describe('item selection reason accuracy', () => {
+  it('describes socks color placement cleanly in Korean and English', () => {
+    const reason = buildItemSelectionReason({
+      garment: { id: 801, name: '블랙 양말', color_name: '블랙' },
+      slotKey: 'socks',
+      weather: { avgTemp: 5 },
+    });
+    assert.equal(reason.reasonKo, '신발과 하의 사이에 블랙 컬러를 더했어요.');
+    assert.equal(reason.reasonEn, 'Adds black between hem and footwear.');
+  });
+
+  it('limits cold-weather warmth claims on underwear to thermal items and ignores non-fabric 울 words, notes, and brands', () => {
+    const nonThermalItems = [
+      {
+        name: '실리콘 누드 브라',
+        name_en: 'Silicone Nude Bra',
+        fabric: 'silicone',
+        subcategory: 'bra',
+        notes: '겨울 드레스용',
+      },
+      { name: '서울 코튼 이너', notes: '거울 앞에서 핏 확인' },
+      { name: '코튼 이너', notes: '보온용 아님' },
+      { name: '이너', notes: 'merino blend' },
+      { name: '울트라 씬 심리스 브라' },
+      { name: '블랙 히트텍 이너', fabric: 'poly', subcategory: 'inner' },
+    ];
+    for (const garment of nonThermalItems) {
+      const reason = buildItemSelectionReason({
+        garment,
+        slotKey: 'underwear',
+        weather: { avgTemp: 1 },
+      });
+      assert.equal(reason.reasonKo, '겉옷 실루엣이 깔끔하게 떨어지도록 받쳐주는 기본 이너예요.');
+      assert.equal(reason.reasonEn, "Base layer that keeps the drape clean under today's outfit.");
+    }
+
+    const thermalItems = [
+      { name: '발열 이너탑' },
+      { name: '기모 긴팔 이너' },
+      { name: '겨울 내복 상의' },
+      { name: '보온 이너' },
+      { name: '써멀 탑' },
+      { name: '이너', name_en: 'Thermal top' },
+      { name: '이너', fabric: 'fleece' },
+      { name: '이너', fabric: 'wool' },
+      { name: '블랙 울 이너' },
+      { name: '울 100% 이너' },
+      { name: '울혼방 이너' },
+      { name: '메리노 이너' },
+    ];
+    for (const garment of thermalItems) {
+      const reason = buildItemSelectionReason({
+        garment,
+        slotKey: 'underwear_top',
+        weather: { avgTemp: 1 },
+      });
+      assert.match(reason.reasonKo, /속보온/);
+      assert.match(reason.reasonEn, /base warmth/i);
+    }
+
+    const warmDayThermal = buildItemSelectionReason({
+      garment: { name: '울 이너탑', fabric: 'wool' },
+      slotKey: 'underwear_top',
+      weather: { avgTemp: 15 },
+    });
+    assert.equal(
+      warmDayThermal.reasonKo,
+      '겉옷 실루엣이 깔끔하게 떨어지도록 받쳐주는 기본 이너예요.'
+    );
+    assert.equal(
+      warmDayThermal.reasonEn,
+      "Base layer that keeps the drape clean under today's outfit."
+    );
+  });
+
+  it('omits low-temperature wording for gloves above 10°C', () => {
+    const gloves = { id: 901, name: '블랙 가죽 장갑', color_name: '블랙' };
+    const mild = buildItemSelectionReason({
+      garment: gloves,
+      slotKey: 'acc_gloves',
+      weather: { avgTemp: 15 },
+    });
+    assert.equal(mild.reasonKo, '외출 시 손 보온을 챙기면서 전체 블랙 톤과 어우러지게 매치했어요.');
+    assert.equal(mild.reasonEn, 'Keeps hands warm in a coordinated black finish.');
+    assert.doesNotMatch(mild.reasonKo, /낮아|15°C/);
+    assert.doesNotMatch(mild.reasonEn, /15°C/);
+
+    const cool = buildItemSelectionReason({
+      garment: gloves,
+      slotKey: 'acc_gloves',
+      weather: { avgTemp: 10 },
+    });
+    assert.match(cool.reasonKo, /기온이 10°C로 낮아/);
+    assert.match(cool.reasonEn, /at 10°C/);
+  });
+});

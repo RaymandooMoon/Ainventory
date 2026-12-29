@@ -2446,7 +2446,11 @@ export async function handleStandaloneApiFallback(
 
     return {
       weather: directLiveWeather
-        ? { ...directLiveWeather }
+        ? {
+            ...directLiveWeather,
+            hasSnowIceAlert: Boolean(weatherCtx.hasSnowIceAlert),
+            hasExtremeHeatAlert: Boolean(weatherCtx.hasExtremeHeatAlert),
+          }
         : {
             cityKey,
             cityName: resolvedCityName,
@@ -2469,6 +2473,8 @@ export async function handleStandaloneApiFallback(
             isRaining: isRainy,
             isSnowy,
             isWindy,
+            hasSnowIceAlert: Boolean(weatherCtx.hasSnowIceAlert),
+            hasExtremeHeatAlert: Boolean(weatherCtx.hasExtremeHeatAlert),
             summary: spec.weatherTip,
             weatherTip: spec.weatherTip,
             weatherTipEn: spec.weatherTipEn,

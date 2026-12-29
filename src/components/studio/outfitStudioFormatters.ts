@@ -120,6 +120,8 @@ export interface StudioWeatherData {
   readonly isRaining?: boolean;
   readonly isSnowy?: boolean;
   readonly isWindy?: boolean;
+  readonly hasSnowIceAlert?: boolean;
+  readonly hasExtremeHeatAlert?: boolean;
   readonly latitude?: number;
   readonly longitude?: number;
   readonly timezone?: string;

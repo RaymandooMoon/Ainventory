@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { buildWeatherRecommendations } from '../../server/engine.js';
+import { handleStandaloneApiFallback } from '../../src/utils/standaloneFallback.ts';
 import { LUXURY_STREET_CATALOG } from '../../src/shared/luxuryStreetCatalog.js';
 import {
   MISSING_OUTER_RATIONALE_EN,
@@ -796,5 +797,110 @@ describe('Outfit Styling Engine — Laws #1 & #2, Street vs Hip-Hop & 3-Variant 
     assert.equal(mixedFree?.variants[0].outerMissing, true);
     assert.equal(mixedFree?.variants[1].locked, true);
     assert.equal('outerMissing' in (mixedFree?.variants[1] || {}), false);
+  });
+
+  it('includes boolean hasSnowIceAlert and hasExtremeHeatAlert in server and standalone weather responses', async () => {
+    const closet = buildColdwaveCloset();
+    const baseWeather = {
+      date: '2026-01-15',
+      cityKey: 'seoul',
+      cityName: '서울',
+      condition: '맑음',
+      tempMin: 10,
+      tempMax: 18,
+      precipProb: 10,
+      windSpeed: 8,
+    };
+
+    const snowDirectiveRes = buildWeatherRecommendations(
+      { ...baseWeather, alertStylingDirectives: ['snow_ice'] },
+      closet
+    );
+    assert.equal(snowDirectiveRes.weather.hasSnowIceAlert, true);
+    assert.equal(snowDirectiveRes.weather.hasExtremeHeatAlert, false);
+
+    const snowAlertListRes = buildWeatherRecommendations(
+      { ...baseWeather, dayTarget: 'tomorrow', alerts: [{ stylingDirective: 'snow_ice' }] },
+      closet
+    );
+    assert.equal(snowAlertListRes.weather.dayTarget, 'tomorrow');
+    assert.equal(snowAlertListRes.weather.hasSnowIceAlert, true);
+    assert.equal(snowAlertListRes.weather.hasExtremeHeatAlert, false);
+
+    const heatDirectiveRes = buildWeatherRecommendations(
+      { ...baseWeather, alertStylingDirectives: ['extreme_heat'] },
+      closet
+    );
+    assert.equal(heatDirectiveRes.weather.hasSnowIceAlert, false);
+    assert.equal(heatDirectiveRes.weather.hasExtremeHeatAlert, true);
+
+    const mildRes = buildWeatherRecommendations(baseWeather, closet);
+    assert.equal(mildRes.weather.hasSnowIceAlert, false);
+    assert.equal(mildRes.weather.hasExtremeHeatAlert, false);
+
+    const standaloneCases = [
+      { scenario: 'snowy_winter', dayTarget: 'today', snowIce: true, extremeHeat: false },
+      { scenario: 'sleet', dayTarget: 'tomorrow', snowIce: true, extremeHeat: false },
+      { scenario: 'summer_heatwave', dayTarget: 'today', snowIce: false, extremeHeat: true },
+      { scenario: 'crisp_autumn', dayTarget: 'today', snowIce: false, extremeHeat: false },
+    ];
+    for (const c of standaloneCases) {
+      const res = await handleStandaloneApiFallback(
+        `/weather/recommendations?scenario=${c.scenario}&day_target=${c.dayTarget}`
+      );
+      const w = res.weather as Record<string, unknown>;
+      assert.equal(w.hasSnowIceAlert, c.snowIce, `scenario=${c.scenario} hasSnowIceAlert`);
+      assert.equal(w.hasExtremeHeatAlert, c.extremeHeat, `scenario=${c.scenario} hasExtremeHeatAlert`);
+    }
+
+    const origFetch = globalThis.fetch;
+    const seoulDate = (offsetDays: number) => {
+      const dt = new Date(Date.now() + offsetDays * 86_400_000);
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Seoul',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(dt);
+    };
+    const todayIso = seoulDate(0);
+    const tomorrowIso = seoulDate(1);
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes('air-quality-api.open-meteo.com')) {
+        return new Response(null, { status: 404 });
+      }
+      return new Response(
+        JSON.stringify({
+          timezone: 'Asia/Seoul',
+          current: {
+            temperature_2m: 12,
+            relative_humidity_2m: 50,
+            weather_code: 1,
+            wind_speed_10m: 8,
+          },
+          daily: {
+            time: [todayIso, tomorrowIso],
+            weather_code: [1, 1],
+            temperature_2m_min: [8, 9],
+            temperature_2m_max: [16, 17],
+            precipitation_probability_max: [10, 10],
+            wind_speed_10m_max: [12, 12],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+    try {
+      const liveRes = await handleStandaloneApiFallback(
+        '/weather/recommendations?scenario=live&lat=35.10&lon=129.00'
+      );
+      const liveW = liveRes.weather as Record<string, unknown>;
+      assert.equal(liveW.isSimulated, false);
+      assert.equal(liveW.hasSnowIceAlert, false);
+      assert.equal(liveW.hasExtremeHeatAlert, false);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });
