@@ -52,6 +52,26 @@ describe('runLatestMooncrewLoad', () => {
     assert.deepEqual(applied, [{ kind: 'ready', workspaceId: 'ws_new', agents: [], approvals: [] }]);
   });
 
+  it('turns a read that never answers into an error, and a later read still works', async () => {
+    const guard = createLatestPollGuard();
+    const applied: MooncrewOfficeLoad[] = [];
+    let signalSeen: AbortSignal | undefined;
+    await runLatestMooncrewLoad({
+      guard,
+      timeoutMs: 5,
+      load: (_fetchImpl, signal) => {
+        signalSeen = signal;
+        return new Promise<MooncrewOfficeLoad>(() => {});
+      },
+      onApply: (load) => applied.push(load),
+    });
+    assert.deepEqual(applied, [{ kind: 'error' }]);
+    assert.equal(signalSeen?.aborted, true);
+    const ready: MooncrewOfficeLoad = { kind: 'ready', workspaceId: 'ws_1', agents: [], approvals: [] };
+    await runLatestMooncrewLoad({ guard, load: async () => ready, onApply: (load) => applied.push(load) });
+    assert.deepEqual(applied, [{ kind: 'error' }, ready]);
+  });
+
   it('ignores an in-flight response after cancel', async () => {
     const guard = createLatestPollGuard();
     const pending = deferred<MooncrewOfficeLoad>();

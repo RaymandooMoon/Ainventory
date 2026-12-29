@@ -136,6 +136,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
         return;
       }
       if (!res.ok) {
+        if (readNo < shownReadRef.current) return;
         setServerReadOk(false);
         setReadError(true);
         return;
@@ -154,7 +155,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
         setReadError(true);
       }
     } catch {
-      if (scope === fetchScopeRef.current) {
+      if (scope === fetchScopeRef.current && readNo >= shownReadRef.current) {
         setServerReadOk(false);
         setReadError(true);
       }
