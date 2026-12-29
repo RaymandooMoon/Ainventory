@@ -472,7 +472,9 @@ export function registerShoppingRoutes(router, deps) {
             freshCheck.id
           );
 
-          if (!shouldAddToCloset) return { notFound: false, wasBought, createdGarment: null };
+          if (!shouldAddToCloset) {
+            return { notFound: false, wasBought, verdict: freshCheck.verdict, createdGarment: null };
+          }
 
           // The picture may have left with a garment since the check was saved.
           const checkImageUrl = String(freshCheck.image_url || '');
@@ -520,7 +522,7 @@ export function registerShoppingRoutes(router, deps) {
           const createdGarment = parseGarmentRow(
             await conn.prepare('SELECT * FROM garments WHERE id = ?').get(addedGarmentId)
           );
-          return { notFound: false, createdGarment };
+          return { notFound: false, verdict: freshCheck.verdict, createdGarment };
         }
       );
     } catch (err) {
@@ -542,10 +544,13 @@ export function registerShoppingRoutes(router, deps) {
     const createdGarment = decisionOutcome.createdGarment;
 
     let xpAward = null;
+    // Skipping an uncompared check earns no impulse_defend XP.
+    const isUnknownVerdict = String(decisionOutcome.verdict || '').trim().toLowerCase() === 'unknown';
     if (
       isSkipDecision &&
       // Correcting "bought" to "skipped" is fine, but it earns nothing.
       !decisionOutcome.wasBought &&
+      !isUnknownVerdict &&
       Number(req.user?.id) > 0 &&
       req.user?.role !== SITE_DEMO_ROLE_CODE
     ) {

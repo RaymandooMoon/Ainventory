@@ -1022,6 +1022,20 @@
   background: rgba(22, 22, 24, clamp(0.66, var(--hig-nav-bg-opacity, 0.72), 0.96));
 }
 
+.store-check-stale-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-align: center;
+  color: rgba(29, 29, 31, 0.72);
+}
+
+[data-theme='dark'] .store-check-stale-note,
+.store-check-backdrop[data-theme='dark'] .store-check-stale-note {
+  color: rgba(245, 245, 247, 0.72);
+}
+
 .store-check-btn-secondary,
 .store-check-btn-primary {
   display: inline-flex;

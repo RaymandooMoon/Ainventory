@@ -417,6 +417,12 @@ export default function StoreQuickCheckModal({
   const [analyzeStatusText, setAnalyzeStatusText] = useState<string>('');
   const [errorText, setErrorText] = useState<string>('');
   const [result, setResult] = useState<ShoppingAnalyzeResponse | null>(null);
+  const [comparedInputs, setComparedInputs] = useState<{
+    category: WardrobeCategoryKey;
+    subcategory: string;
+    colorName: string;
+    colorHex: string;
+  } | null>(null);
   const [selectedPairingIdx, setSelectedPairingIdx] = useState<number>(0);
   const [adjustOpen, setAdjustOpen] = useState<boolean>(false);
   const [decisionBusy, setDecisionBusy] = useState<'skip' | 'bought' | null>(null);
@@ -509,6 +515,7 @@ export default function StoreQuickCheckModal({
     setPhotoPreview('');
     setProcessedImage('');
     setResult(null);
+    setComparedInputs(null);
     setSelectedPairingIdx(0);
     setErrorText('');
     setAdjustOpen(false);
@@ -553,6 +560,12 @@ export default function StoreQuickCheckModal({
       });
       if (!mountedRef.current || runIdRef.current !== params.runId) return;
       setResult(res);
+      setComparedInputs({
+        category: params.category,
+        subcategory: params.subcategory.trim(),
+        colorName: params.colorName.trim(),
+        colorHex: params.colorHex.trim(),
+      });
       setSelectedPairingIdx(0);
       setDecisionStatus(null);
       setAwardedSkipXp(null);
@@ -575,6 +588,7 @@ export default function StoreQuickCheckModal({
     cutoutAbortRef.current = cutoutController;
     setErrorText('');
     setResult(null);
+    setComparedInputs(null);
     setDecisionStatus(null);
     setAwardedSkipXp(null);
     boughtCreateKeyRef.current = null;
@@ -759,6 +773,16 @@ export default function StoreQuickCheckModal({
       });
     } catch (err) {
       if (!mountedRef.current || runIdRef.current !== runId) return;
+      // Keep the image before clearing the stale result and checkId.
+      if (!photoPreview && imgSource) {
+        setPhotoPreview(imgSource);
+      }
+      setResult(null);
+      setComparedInputs(null);
+      setDecisionStatus(null);
+      setAwardedSkipXp(null);
+      boughtCreateKeyRef.current = null;
+      boughtPendingDecisionRef.current = null;
       const msg =
         localizeApiMessage((err as Error)?.message, lang) ||
         tx(lang, '다시 비교하지 못했어요.', 'Could not re-run comparison.');
@@ -836,7 +860,10 @@ export default function StoreQuickCheckModal({
         }
       }
       if (!mountedRef.current || runIdRef.current !== startRunId) return false;
-      if (hasServerCheckId && nextAwardedXp !== null) {
+      const isUnknownCheck = String(result?.analysis?.verdict || '').toLowerCase() === 'unknown';
+      if (isUnknownCheck) {
+        setAwardedSkipXp(null);
+      } else if (hasServerCheckId && nextAwardedXp !== null) {
         setAwardedSkipXp({ checkId: sentCheckId, xp: nextAwardedXp });
       } else {
         setAwardedSkipXp((prev) =>
@@ -848,11 +875,13 @@ export default function StoreQuickCheckModal({
         decision: 'skip',
         ...(selectedCategory ? { category: selectedCategory } : {}),
       });
-      const msg = tx(
-        lang,
-        '패스로 기록했어요. 중복 구매를 막았네요!',
-        'Marked as skipped. Good call avoiding a duplicate!'
-      );
+      const msg = isUnknownCheck
+        ? tx(lang, '안 사기로 기록했어요.', 'Marked as skipped.')
+        : tx(
+            lang,
+            '패스로 기록했어요. 중복 구매를 막았네요!',
+            'Marked as skipped. Good call avoiding a duplicate!'
+          );
       setDecisionStatus({ type: 'skip', message: msg });
       showToast?.(msg);
       return true;
@@ -1125,6 +1154,15 @@ export default function StoreQuickCheckModal({
   const isUnknownVerdict = Boolean(
     analysis && String(analysis.verdict).toLowerCase() === 'unknown'
   );
+  // Disable decisions when comparable inputs differ from the last check.
+  const comparedInputsChanged = Boolean(
+    analysis &&
+      comparedInputs &&
+      ((selectedCategory || '') !== comparedInputs.category ||
+        subcategory.trim() !== comparedInputs.subcategory ||
+        colorName.trim() !== comparedInputs.colorName ||
+        colorHex.trim() !== comparedInputs.colorHex)
+  );
   const verdictUi = analysis ? buildVerdictPresentation(analysis, lang) : null;
   const similarItems = Array.isArray(analysis?.similarItems) ? analysis.similarItems : [];
   const pairingOutfits = Array.isArray(analysis?.pairingOutfits) ? analysis.pairingOutfits : [];
@@ -1282,6 +1320,7 @@ export default function StoreQuickCheckModal({
                     const dateLabel = formatHistoryDate(row.created_at, lang);
                     const simPct = Math.round(Number(row.max_similarity) || 0);
                     const simCount = Number(row.similar_count) || 0;
+                    const isUnknownRow = String(row.verdict || '').toLowerCase() === 'unknown';
                     return (
                       <div
                         key={row.id}
@@ -1299,11 +1338,13 @@ export default function StoreQuickCheckModal({
                               tx(lang, '매장 확인 아이템', 'Checked Item')}
                           </span>
                           <span className="store-check-history-sub tabular-nums">
-                            {tx(
-                              lang,
-                              `비슷한 옷 ${simCount}벌 · 중복도 ${simPct}%${dateLabel ? ` · ${dateLabel}` : ''}`,
-                              `${simCount} similar · ${simPct}% match${dateLabel ? ` · ${dateLabel}` : ''}`
-                            )}
+                            {isUnknownRow
+                              ? `${tx(lang, '비교하지 못함', 'Not compared')}${dateLabel ? ` · ${dateLabel}` : ''}`
+                              : tx(
+                                  lang,
+                                  `비슷한 옷 ${simCount}벌 · 중복도 ${simPct}%${dateLabel ? ` · ${dateLabel}` : ''}`,
+                                  `${simCount} similar · ${simPct}% match${dateLabel ? ` · ${dateLabel}` : ''}`
+                                )}
                           </span>
                         </div>
                         <span
@@ -1516,7 +1557,7 @@ export default function StoreQuickCheckModal({
                   awardedXp={visibleAwardedSkipXp}
                   garments={garments}
                   lang={lang === 'en' ? 'en' : 'ko'}
-                  busy={decisionBusy !== null}
+                  busy={decisionBusy !== null || comparedInputsChanged}
                   onSkipDecision={handleSkipDecision}
                   onTrySelectedPairing={onTryInStudio ? triggerStudioTryWithSelectedPairing : undefined}
                   onHighlightSimilarGarment={(gid) => {
@@ -1786,11 +1827,16 @@ export default function StoreQuickCheckModal({
         {/* Sticky Bottom 2-Button Decision Bar (Visible on Result Step) */}
         {viewTab === 'check' && analysis && !analyzing ? (
           <footer className="store-check-sticky-bar" data-store-check-decision-bar="true">
+            {comparedInputsChanged ? (
+              <p className="store-check-stale-note" role="status">
+                {tx(lang, '바꾼 내용으로 다시 비교해 주세요.', 'Compare again with your changes.')}
+              </p>
+            ) : null}
             <button
               type="button"
               className="store-check-btn-secondary"
               data-store-check-skip-btn="true"
-              disabled={decisionBusy !== null || (decisionStatus !== null && decisionStatus.type !== 'error')}
+              disabled={comparedInputsChanged || decisionBusy !== null || (decisionStatus !== null && decisionStatus.type !== 'error')}
               onClick={() => void handleSkipDecision()}
             >
               {decisionBusy === 'skip' ? (
@@ -1803,6 +1849,7 @@ export default function StoreQuickCheckModal({
               className="store-check-btn-primary"
               data-store-check-bought-btn="true"
               disabled={
+                comparedInputsChanged ||
                 decisionBusy !== null ||
                 decisionStatus?.type === 'bought' ||
                 decisionStatus?.type === 'queued'

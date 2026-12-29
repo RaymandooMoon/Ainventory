@@ -15,6 +15,7 @@ import {
 import {
   RELATED_SUBCATEGORIES,
   computeColorSimilarityRatio,
+  decideShoppingVerdict,
   scoreOwnedItem,
 } from '../src/shared/shoppingSimilarity.js';
 import {
@@ -755,64 +756,64 @@ export function analyzeShoppingCandidate(candidate, closetGarments, partnerGarme
     .sort((a, b) => b.similarity - a.similarity);
 
   const similarItems = scored.filter((i) => i.similarity >= 68);
-  const nearDuplicates = scored.filter((i) => i.colorCompared && i.similarity >= 83);
-  const maxSimilarity = scored.length > 0 ? scored[0].similarity : 0;
+  const { verdict, similarCount, maxSimilarity, uncomparedCount } = decideShoppingVerdict(scored);
   const unwornSimilar = similarItems.filter((i) => i.wear_count <= 2);
-  const noneComparable =
-    scored.length > 0 && scored.every((i) => !i.colorCompared && !i.subcategoryKnown);
+  const allUncompared = scored.length > 0 && uncomparedCount === scored.length;
 
-  let verdict = 'buy';
   let headline = '';
   let summary = '';
   let confidenceLabel = '';
 
-  if (noneComparable) {
-    verdict = 'unknown';
+  if (verdict === 'unknown') {
     confidenceLabel = '비교하지 못함';
-    headline = '옷 정보가 부족해 비교하지 못했습니다';
-    summary = '옷의 세부 종류나 색을 적은 뒤 다시 확인해 주세요.';
-  } else if (nearDuplicates.length >= 1 && similarItems.length >= 2) {
-    verdict = 'skip';
-    confidenceLabel = '중복 구매 주의 · 보유 아이템 활용 권장';
-    headline = `내 옷장에 비슷한 옷이 ${similarItems.length}벌 있습니다`;
-    const primaryCompared = Boolean(similarItems[0]?.colorCompared && cleanColorName);
-    const sleepingText =
-      unwornSimilar.length > 0
-        ? ` 특히 보유 중인 '${unwornSimilar[0].name}'은(는) 착용 횟수가 ${unwornSimilar[0].wear_count}회뿐이라, 새 옷 구매 대신 기존 옷을 먼저 꺼내 입으시는 걸 추천합니다.`
-        : primaryCompared
-          ? ` '${similarItems[0].name}'(유사도 ${similarItems[0].similarity}%)과 색감·카테고리가 크게 겹쳐 구매 보류를 지지합니다.`
-          : ` '${similarItems[0].name}'(유사도 ${similarItems[0].similarity}%)과 카테고리가 크게 겹쳐 구매 보류를 지지합니다.`;
-    summary = primaryCompared
-      ? `촬영하신 ${cleanColorName} 톤 ${getCategoryLabel(cleanCategory)} 아이템은 이미 옷장에 충분한 대안이 있습니다.${sleepingText}`
-      : `촬영하신 ${getCategoryLabel(cleanCategory)} 아이템은 이미 옷장에 충분한 대안이 있습니다.${sleepingText}`;
-  } else if (nearDuplicates.length === 1 || similarItems.length >= 1) {
-    const match = similarItems[0];
-    const matchColorCompared = Boolean(match?.colorCompared);
-    if (matchColorCompared && match.similarity >= 86) {
-      verdict = 'skip';
+    if (allUncompared) {
+      headline = '옷 정보가 부족해 비교하지 못했습니다';
+      summary = '옷의 세부 종류나 색을 적은 뒤 다시 확인해 주세요.';
+    } else {
+      headline = `옷장의 ${uncomparedCount}벌은 비교하지 못했습니다`;
+      summary = '비교한 옷 가운데 비슷한 옷은 없었습니다. 비교하지 못한 옷은 세부 종류와 색을 적으면 비교할 수 있습니다.';
+    }
+  } else if (verdict === 'skip') {
+    if (similarCount >= 2) {
+      confidenceLabel = '중복 구매 주의 · 보유 아이템 활용 권장';
+      headline = `내 옷장에 비슷한 옷이 ${similarCount}벌 있습니다`;
+      const primaryCompared = Boolean(similarItems[0]?.colorCompared && cleanColorName);
+      const sleepingText =
+        unwornSimilar.length > 0
+          ? ` 특히 보유 중인 '${unwornSimilar[0].name}'은(는) 착용 횟수가 ${unwornSimilar[0].wear_count}회뿐이라, 새 옷 구매 대신 기존 옷을 먼저 꺼내 입으시는 걸 추천합니다.`
+          : primaryCompared
+            ? ` '${similarItems[0].name}'(유사도 ${similarItems[0].similarity}%)과 색감·카테고리가 크게 겹쳐 구매 보류를 지지합니다.`
+            : ` '${similarItems[0].name}'(유사도 ${similarItems[0].similarity}%)과 카테고리가 크게 겹쳐 구매 보류를 지지합니다.`;
+      summary = primaryCompared
+        ? `촬영하신 ${cleanColorName} 톤 ${getCategoryLabel(cleanCategory)} 아이템은 이미 옷장에 충분한 대안이 있습니다.${sleepingText}`
+        : `촬영하신 ${getCategoryLabel(cleanCategory)} 아이템은 이미 옷장에 충분한 대안이 있습니다.${sleepingText}`;
+    } else {
+      const match = similarItems[0];
       confidenceLabel = '종류와 색이 거의 같은 옷 보유 중';
       headline = `종류와 색이 거의 같은 옷이 1벌 있습니다 (유사도 ${match.similarity}%)`;
       summary = `'${match.name}'과(와) 종류와 색이 매우 비슷합니다. 핏과 소재는 비교하지 않았으니 직접 확인해 주세요.`;
-    } else {
-      verdict = 'consider';
-      confidenceLabel =
-        similarItems.length > 1
-          ? `비슷한 무드 ${similarItems.length}벌 보유 · 디테일 비교 권장`
-          : '비슷한 무드 1벌 보유 · 디테일 비교 권장';
-      headline =
-        similarItems.length > 1
-          ? matchColorCompared
-            ? `비슷한 계열의 옷이 ${similarItems.length}벌 있습니다 (최대 유사도 ${match.similarity}%)`
-            : `비슷한 종류의 옷이 ${similarItems.length}벌 있습니다 (최대 유사도 ${match.similarity}%)`
-          : matchColorCompared
-            ? `비슷한 계열의 옷이 1벌 있습니다 (유사도 ${match.similarity}%)`
-            : `비슷한 종류의 옷이 1벌 있습니다 (유사도 ${match.similarity}%)`;
-      summary = matchColorCompared
+    }
+  } else if (verdict === 'consider') {
+    const match = similarItems[0];
+    const matchColorCompared = Boolean(match?.colorCompared);
+    confidenceLabel =
+      similarCount > 1
+        ? `비슷한 무드 ${similarCount}벌 보유 · 디테일 비교 권장`
+        : '비슷한 무드 1벌 보유 · 디테일 비교 권장';
+    headline =
+      similarCount > 1
+        ? matchColorCompared
+          ? `비슷한 계열의 옷이 ${similarCount}벌 있습니다 (최대 유사도 ${match.similarity}%)`
+          : `비슷한 종류의 옷이 ${similarCount}벌 있습니다 (최대 유사도 ${match.similarity}%)`
+        : matchColorCompared
+          ? `비슷한 계열의 옷이 1벌 있습니다 (유사도 ${match.similarity}%)`
+          : `비슷한 종류의 옷이 1벌 있습니다 (유사도 ${match.similarity}%)`;
+    summary = !match?.subcategoryKnown
+      ? `보유 중인 '${match.name}'과(와) 색이 비슷합니다. 세부 종류가 적혀 있지 않아 같은 옷인지는 직접 확인해 주세요.`
+      : matchColorCompared
         ? `보유 중인 '${match.name}'과 같은 계열이지만 소재감이나 디테일에 차이가 있다면 교차 착용용으로 고려해볼 만합니다.`
         : `보유 중인 '${match.name}'과 같은 종류이지만 소재감이나 디테일에 차이가 있다면 교차 착용용으로 고려해볼 만합니다.`;
-    }
   } else {
-    verdict = 'buy';
     confidenceLabel = '옷장 빈틈 채우기 · 구매 적극 지지';
     headline = '내 옷장에 비슷한 옷이 없습니다. 사셔도 좋습니다!';
     const targetKindLabel = getSubcategoryLabel(cleanSubcategory) || getCategoryLabel(cleanCategory);
@@ -846,10 +847,10 @@ export function analyzeShoppingCandidate(candidate, closetGarments, partnerGarme
     confidenceLabel,
     headline,
     summary,
-    similarCount: noneComparable ? 0 : similarItems.length,
-    maxSimilarity: noneComparable ? 0 : maxSimilarity,
+    similarCount,
+    maxSimilarity,
     similarItems: similarItems.slice(0, 4),
-    closestOtherItems: !noneComparable && similarItems.length === 0 ? scored.slice(0, 2) : [],
+    closestOtherItems: !allUncompared && similarItems.length === 0 ? scored.slice(0, 2) : [],
     compatibleCount: complementaryItems.length,
     pairingOutfits,
     partnerInsight,

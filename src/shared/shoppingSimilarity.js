@@ -25,6 +25,19 @@ import {
  * }} OwnedItemScore
  */
 
+/**
+ * @typedef {'buy' | 'consider' | 'skip' | 'unknown'} ShoppingVerdict
+ */
+
+/**
+ * @typedef {{
+ *   verdict: ShoppingVerdict,
+ *   similarCount: number,
+ *   maxSimilarity: number,
+ *   uncomparedCount: number,
+ * }} ShoppingVerdictResult
+ */
+
 /** @type {Readonly<Record<string, readonly string[]>>} */
 export const RELATED_SUBCATEGORIES = {
   knit: ['cardigan', 'sweatshirt', 'hoodie'],
@@ -152,5 +165,45 @@ export function scoreOwnedItem(candidate, item) {
     similarity,
     colorCompared,
     subcategoryKnown,
+  };
+}
+
+/**
+ * Decides the shopping verdict from scored same-category items.
+ * @param {readonly OwnedItemScore[]} scored
+ * @returns {ShoppingVerdictResult}
+ */
+export function decideShoppingVerdict(scored) {
+  const sorted = (Array.isArray(scored) ? [...scored] : []).sort(
+    (a, b) => b.similarity - a.similarity
+  );
+  const similar = sorted.filter((i) => i.similarity >= 68);
+  const near = sorted.filter((i) => i.colorCompared && i.subcategoryKnown && i.similarity >= 83);
+  const uncomparedCount = sorted.filter((i) => !i.colorCompared && !i.subcategoryKnown).length;
+  const allUncompared = sorted.length > 0 && uncomparedCount === sorted.length;
+  const maxSimilarity = sorted.length > 0 && !allUncompared ? sorted[0].similarity : 0;
+  const topSimilar = similar[0];
+  const topIsStrongNear = Boolean(
+    topSimilar &&
+      topSimilar.colorCompared &&
+      topSimilar.subcategoryKnown &&
+      topSimilar.similarity >= 86
+  );
+
+  /** @type {ShoppingVerdict} */
+  let verdict = 'buy';
+  if ((near.length >= 1 && similar.length >= 2) || topIsStrongNear) {
+    verdict = 'skip';
+  } else if (similar.length >= 1) {
+    verdict = 'consider';
+  } else if (uncomparedCount >= 1) {
+    verdict = 'unknown';
+  }
+
+  return {
+    verdict,
+    similarCount: similar.length,
+    maxSimilarity,
+    uncomparedCount,
   };
 }

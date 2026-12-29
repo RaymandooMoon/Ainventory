@@ -6,7 +6,7 @@
 
 import type { GarmentRecord, UserProfile } from '../contracts/carbonDesignContract.ts';
 import { ACCOUNT_CHANGED, matchesMember } from '../shared/memberConfirmation.js';
-import { scoreOwnedItem } from '../shared/shoppingSimilarity.js';
+import { decideShoppingVerdict, scoreOwnedItem } from '../shared/shoppingSimilarity.js';
 import { mergeGarmentDetails } from '../shared/garmentEditPatch.js';
 import { costPerWear } from '../shared/costPerWear.js';
 import { filterActiveClosetGarments, normalizeGarmentStatus } from '../shared/garmentStatus.js';
@@ -1306,38 +1306,40 @@ function computeStandaloneShoppingAnalysis(
     .sort((a, b) => b.similarity - a.similarity);
 
   const similarItems = scored.filter((i) => i.similarity >= 68);
-  const hasColorComparedMatch = similarItems.some((i) => i.colorCompared);
   const topMatch = similarItems[0];
-  const maxSimilarity = scored[0]?.similarity ?? 0;
-  const noneComparable =
-    scored.length > 0 && scored.every((i) => !i.colorCompared && !i.subcategoryKnown);
+  const { verdict, similarCount, maxSimilarity, uncomparedCount } = decideShoppingVerdict(scored);
+  const allUncompared = scored.length > 0 && uncomparedCount === scored.length;
 
-  let verdict: 'buy' | 'consider' | 'skip' | 'unknown' = 'buy';
   let confidenceLabel = '옷장 빈틈 채우기 · 구매 적극 지지';
   let headline = '내 옷장에 비슷한 옷이 없습니다. 사셔도 좋습니다!';
   let summary = colorName
     ? `현재 옷장에 ${colorName} 톤의 동일 카테고리 중복 아이템이 없습니다. 옷장 활용도를 높여줄 선택입니다.`
     : '현재 옷장에 동일 카테고리 중복 아이템이 없습니다. 옷장 활용도를 높여줄 선택입니다.';
 
-  if (noneComparable) {
-    verdict = 'unknown';
+  if (verdict === 'unknown') {
     confidenceLabel = '비교하지 못함';
-    headline = '옷 정보가 부족해 비교하지 못했습니다';
-    summary = '옷의 세부 종류나 색을 적은 뒤 다시 확인해 주세요.';
-  } else if (hasColorComparedMatch && (similarItems.length >= 2 || maxSimilarity >= 86)) {
-    verdict = 'skip';
+    if (allUncompared) {
+      headline = '옷 정보가 부족해 비교하지 못했습니다';
+      summary = '옷의 세부 종류나 색을 적은 뒤 다시 확인해 주세요.';
+    } else {
+      headline = `옷장의 ${uncomparedCount}벌은 비교하지 못했습니다`;
+      summary = '비교한 옷 가운데 비슷한 옷은 없었습니다. 비교하지 못한 옷은 세부 종류와 색을 적으면 비교할 수 있습니다.';
+    }
+  } else if (verdict === 'skip') {
     confidenceLabel = '중복 구매 주의 · 보유 아이템 활용 권장';
-    headline = `내 옷장에 비슷한 옷이 ${similarItems.length}벌 있습니다 (최대 유사도 ${maxSimilarity}%)`;
+    headline = `내 옷장에 비슷한 옷이 ${similarCount}벌 있습니다 (최대 유사도 ${maxSimilarity}%)`;
     summary = topMatch?.colorCompared
       ? `'${topMatch.name || '보유 의류'}'와(과) 색과 종류가 거의 겹칩니다. 기존 옷을 먼저 활용하시는 것을 권장합니다.`
       : `'${topMatch?.name || '보유 의류'}'와(과) 종류가 겹칩니다. 기존 옷을 먼저 활용하시는 것을 권장합니다.`;
-  } else if (similarItems.length >= 1) {
-    verdict = 'consider';
+  } else if (verdict === 'consider') {
     confidenceLabel = '비슷한 무드 보유 · 디테일 비교 권장';
-    headline = `비슷한 옷이 ${similarItems.length}벌 있습니다 (유사도 ${maxSimilarity}%)`;
-    summary = topMatch?.colorCompared
-      ? `보유 중인 '${topMatch.name || '보유 의류'}'과 같은 계열이지만 소재나 두께감이 다르다면 교차 착용용으로 고려해볼 만합니다.`
-      : `보유 중인 '${topMatch?.name || '보유 의류'}'과 같은 종류입니다. 소재나 두께감이 다르다면 교차 착용용으로 고려해볼 만합니다.`;
+    headline = `비슷한 옷이 ${similarCount}벌 있습니다 (유사도 ${maxSimilarity}%)`;
+    const matchName = topMatch?.name || '보유 의류';
+    summary = !topMatch?.subcategoryKnown
+      ? `보유 중인 '${matchName}'과(와) 색이 비슷합니다. 세부 종류가 적혀 있지 않아 같은 옷인지는 직접 확인해 주세요.`
+      : topMatch?.colorCompared
+        ? `보유 중인 '${matchName}'과 같은 계열이지만 소재나 두께감이 다르다면 교차 착용용으로 고려해볼 만합니다.`
+        : `보유 중인 '${matchName}'과 같은 종류입니다. 소재나 두께감이 다르다면 교차 착용용으로 고려해볼 만합니다.`;
   }
 
   const pairingPool = closetItems.filter((g) => g.category !== category).slice(0, 3);
@@ -1370,10 +1372,10 @@ function computeStandaloneShoppingAnalysis(
       confidenceLabel,
       headline,
       summary,
-      similarCount: noneComparable ? 0 : similarItems.length,
-      maxSimilarity: noneComparable ? 0 : maxSimilarity,
+      similarCount,
+      maxSimilarity,
       similarItems: similarItems.slice(0, 4),
-      closestOtherItems: !noneComparable && similarItems.length === 0 ? scored.slice(0, 2) : [],
+      closestOtherItems: !allUncompared && similarItems.length === 0 ? scored.slice(0, 2) : [],
       compatibleCount: closetItems.filter((g) => g.category !== category).length,
       pairingOutfits,
       partnerInsight: null,

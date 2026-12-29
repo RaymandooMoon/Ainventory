@@ -306,11 +306,17 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     const createHarness = (opts: {
       lang?: 'ko' | 'en';
       checkId?: number | null;
+      verdict?: string;
       apiFetch: (path: string, init: Record<string, unknown>) => Promise<unknown>;
     }) => {
-      let result: { checkId: number | null; candidate?: { candidate_name?: string } } | null = {
+      let result: {
+        checkId: number | null;
+        candidate?: { candidate_name?: string };
+        analysis?: { verdict?: string };
+      } | null = {
         checkId: opts.checkId === undefined ? 10 : opts.checkId,
         candidate: { candidate_name: '네이비 자켓' },
+        ...(opts.verdict ? { analysis: { verdict: opts.verdict } } : {}),
       };
       let decisionBusy: 'skip' | 'bought' | null = null;
       let decisionStatus: { type: string; message: string } | null = null;
@@ -514,6 +520,29 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     assert.equal(lateSkip.state().awardedSkipXp, null);
     assert.equal(lateSkip.state().decisionStatus, null);
 
+    // 4b) Skipping an unknown verdict records plain skip copy and awards no XP.
+    const unknownKo = createHarness({
+      lang: 'ko',
+      checkId: 12,
+      verdict: 'unknown',
+      apiFetch: async () => ({ ok: true, xpAward: { awarded: true, xpDelta: 25 } }),
+    });
+    assert.equal(await unknownKo.skip(), true);
+    assert.equal(unknownKo.state().decisionStatus?.message, '안 사기로 기록했어요.');
+    assert.equal(unknownKo.state().awardedSkipXp, null);
+    assert.equal(unknownKo.state().visibleXp, null);
+
+    const unknownEn = createHarness({
+      lang: 'en',
+      checkId: 13,
+      verdict: 'unknown',
+      apiFetch: async () => ({ ok: true, xpAward: { awarded: true, xpDelta: 25 } }),
+    });
+    assert.equal(await unknownEn.skip(), true);
+    assert.equal(unknownEn.state().decisionStatus?.message, 'Marked as skipped.');
+    assert.equal(unknownEn.state().awardedSkipXp, null);
+    assert.equal(unknownEn.state().visibleXp, null);
+
     // 5) Add to closet offline-queued says waiting for connection, does not add or log bought decision.
     const addQueued = createHarness({
       lang: 'en',
@@ -668,11 +697,11 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     assert.match(modalSrc, /if \(decisionBusy \|\| decisionStatus\?\.type === 'bought' \|\| decisionStatus\?\.type === 'queued'\) return;/);
     assert.match(
       modalSrc,
-      /data-store-check-skip-btn="true"\s+disabled=\{decisionBusy !== null \|\| \(decisionStatus !== null && decisionStatus\.type !== 'error'\)\}/
+      /data-store-check-skip-btn="true"\s+disabled=\{comparedInputsChanged \|\| decisionBusy !== null \|\| \(decisionStatus !== null && decisionStatus\.type !== 'error'\)\}/
     );
     assert.match(
       modalSrc,
-      /data-store-check-bought-btn="true"\s+disabled=\{\s*decisionBusy !== null \|\|\s*decisionStatus\?\.type === 'bought' \|\|\s*decisionStatus\?\.type === 'queued'\s*\}/
+      /data-store-check-bought-btn="true"\s+disabled=\{\s*comparedInputsChanged \|\|\s*decisionBusy !== null \|\|\s*decisionStatus\?\.type === 'bought' \|\|\s*decisionStatus\?\.type === 'queued'\s*\}/
     );
     assert.match(
       modalSrc,
