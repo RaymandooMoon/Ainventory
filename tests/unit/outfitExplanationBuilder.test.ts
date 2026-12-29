@@ -5,6 +5,11 @@ import {
   buildItemSelectionReason,
   buildOutfitExplanation,
 } from '../../src/shared/outfitExplanationBuilder.js';
+import {
+  MISSING_OUTER_RATIONALE_EN,
+  MISSING_OUTER_RATIONALE_KO,
+  buildLookRecommendationPayload,
+} from '../../src/shared/outfitStylingEngine.js';
 
 const FORBIDDEN_COPY_REGEX =
   /혁신적|압도적|차세대|누끼|파편화된|원천\s*차단|seamless|revolutionary|effortlessly|delve|tapestry/i;
@@ -315,5 +320,339 @@ describe('styling note covers every worn piece', () => {
     assert.equal(byId.get(8)?.slotLabelKo, '장갑');
     assert.match(byId.get(8)?.reasonKo ?? '', /손 보온/);
     assert.equal(byId.get(9)?.slotLabelKo, '목걸이');
+  });
+});
+
+describe('missing-outer notice in outfit explanation summaries', () => {
+  const countOccurrences = (text: string, needle: string) => text.split(needle).length - 1;
+
+  const noOuterCand = {
+    candidateId: 'C1',
+    items: [SAMPLE_SLOTS.top, SAMPLE_SLOTS.bottom, SAMPLE_SLOTS.shoes],
+    loadoutBySlot: {
+      top: SAMPLE_SLOTS.top,
+      bottom: SAMPLE_SLOTS.bottom,
+      shoes: SAMPLE_SLOTS.shoes,
+    },
+    ensembleScore: 90,
+    directorRationaleKo: '차분한 니트 중심 조합이에요.',
+    directorRationaleEn: 'A calm knit-led outfit.',
+  };
+
+  const withOuterCand = {
+    ...noOuterCand,
+    items: [SAMPLE_SLOTS.outer, ...noOuterCand.items],
+    loadoutBySlot: { outer: SAMPLE_SLOTS.outer, ...noOuterCand.loadoutBySlot },
+  };
+
+  it('starts summaries with the notice once when AI is agreed with director text, and omits it when an outer is present or not needed', () => {
+    const missingOuterRec = buildLookRecommendationPayload({
+      lookId: 'commute',
+      lookIdx: 0,
+      presetKey: 'minimal_daily',
+      selectedVariants: [noOuterCand],
+      weatherCtx: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
+      isPremium: true,
+    });
+    assert.ok(missingOuterRec);
+    const missingOuterExplanation = buildOutfitExplanation({
+      rec: missingOuterRec,
+      variant: missingOuterRec.variants[0],
+      equippedSlots: missingOuterRec.variants[0].loadoutBySlot,
+      weather: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
+      lookIdx: 0,
+      variantIdx: 0,
+      styleKey: 'minimal_daily',
+    });
+    assert.equal(countOccurrences(missingOuterExplanation.overallSummaryKo, MISSING_OUTER_RATIONALE_KO), 1);
+    assert.equal(countOccurrences(missingOuterExplanation.overallSummaryEn, MISSING_OUTER_RATIONALE_EN), 1);
+    assert.ok(missingOuterExplanation.overallSummaryKo.startsWith(`${MISSING_OUTER_RATIONALE_KO} 차분한 니트 중심 조합이에요.`));
+    assert.ok(missingOuterExplanation.overallSummaryEn.startsWith(`${MISSING_OUTER_RATIONALE_EN} A calm knit-led outfit.`));
+    assert.match(missingOuterExplanation.overallSummaryKo, /미니멀|뉴트럴 톤/);
+    assert.match(missingOuterExplanation.overallSummaryEn, /neutral tonal contrast/i);
+    const weatherChip = missingOuterExplanation.highlights.find((h) => h.key === 'weather');
+    assert.equal(weatherChip?.ko, '10°C · 겉옷 없음');
+    assert.equal(weatherChip?.en, '10°C · No coat');
+
+    // Already-noticed director text is deduplicated to one leading notice
+    const dupDirectorExplanation = buildOutfitExplanation({
+      rec: { ...missingOuterRec, directorRationaleKo: `차분한 니트 중심 조합이에요. ${MISSING_OUTER_RATIONALE_KO}`, directorRationaleEn: `A calm knit-led outfit. ${MISSING_OUTER_RATIONALE_EN}` },
+      variant: {
+        ...missingOuterRec.variants[0],
+        directorRationaleKo: `차분한 니트 중심 조합이에요. ${MISSING_OUTER_RATIONALE_KO}`,
+        directorRationaleEn: `A calm knit-led outfit. ${MISSING_OUTER_RATIONALE_EN}`,
+      },
+      equippedSlots: missingOuterRec.variants[0].loadoutBySlot,
+      weather: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
+      lookIdx: 0,
+      variantIdx: 0,
+      styleKey: 'minimal_daily',
+    });
+    assert.equal(countOccurrences(dupDirectorExplanation.overallSummaryKo, MISSING_OUTER_RATIONALE_KO), 1);
+    assert.equal(countOccurrences(dupDirectorExplanation.overallSummaryEn, MISSING_OUTER_RATIONALE_EN), 1);
+    assert.ok(dupDirectorExplanation.overallSummaryKo.startsWith(`${MISSING_OUTER_RATIONALE_KO} 차분한 니트 중심 조합이에요.`));
+    assert.ok(dupDirectorExplanation.overallSummaryEn.startsWith(`${MISSING_OUTER_RATIONALE_EN} A calm knit-led outfit.`));
+
+    const withOuterRec = buildLookRecommendationPayload({
+      lookId: 'commute',
+      lookIdx: 0,
+      presetKey: 'minimal_daily',
+      selectedVariants: [withOuterCand],
+      weatherCtx: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
+      isPremium: true,
+    });
+    assert.ok(withOuterRec);
+    const withOuterExplanation = buildOutfitExplanation({
+      rec: withOuterRec,
+      variant: withOuterRec.variants[0],
+      equippedSlots: withOuterRec.variants[0].loadoutBySlot,
+      weather: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
+      lookIdx: 0,
+      variantIdx: 0,
+      styleKey: 'minimal_daily',
+    });
+    assert.equal(countOccurrences(withOuterExplanation.overallSummaryKo, MISSING_OUTER_RATIONALE_KO), 0);
+    assert.equal(countOccurrences(withOuterExplanation.overallSummaryEn, MISSING_OUTER_RATIONALE_EN), 0);
+
+    const warmRec = buildLookRecommendationPayload({
+      lookId: 'commute',
+      lookIdx: 0,
+      presetKey: 'minimal_daily',
+      selectedVariants: [noOuterCand],
+      weatherCtx: { avgTemp: 22, tempMin: 18, tempMax: 26, needOuter: false },
+      isPremium: true,
+    });
+    assert.ok(warmRec);
+    const warmExplanation = buildOutfitExplanation({
+      rec: warmRec,
+      variant: warmRec.variants[0],
+      equippedSlots: warmRec.variants[0].loadoutBySlot,
+      weather: { avgTemp: 22, tempMin: 18, tempMax: 26, needOuter: false },
+      lookIdx: 0,
+      variantIdx: 0,
+      styleKey: 'minimal_daily',
+    });
+    assert.equal(countOccurrences(warmExplanation.overallSummaryKo, MISSING_OUTER_RATIONALE_KO), 0);
+    assert.equal(countOccurrences(warmExplanation.overallSummaryEn, MISSING_OUTER_RATIONALE_EN), 0);
+  });
+
+  it('shows the notice once in ko and en with no coat or comfort claim when AI is not agreed on a snowy day without a coat', () => {
+    const snowyWeather = { avgTemp: 0, tempMin: -3, tempMax: 2, isSnowy: true, needOuter: true };
+    const noConsentRec = {
+      id: 'commute',
+      outerMissing: true,
+      aiSkippedReason: 'AI_CONSENT_REQUIRED',
+      directorRationaleKo: null,
+      directorRationaleEn: null,
+    };
+    const noConsentVariant = {
+      slotNumber: 1,
+      outerMissing: true,
+      aiSkippedReason: 'AI_CONSENT_REQUIRED',
+      directorRationaleKo: null,
+      directorRationaleEn: null,
+    };
+    const noOuterSlots = {
+      top: SAMPLE_SLOTS.top,
+      bottom: SAMPLE_SLOTS.bottom,
+      shoes: SAMPLE_SLOTS.shoes,
+    };
+
+    const explanation = buildOutfitExplanation({
+      rec: noConsentRec,
+      variant: noConsentVariant,
+      equippedSlots: noOuterSlots,
+      weather: snowyWeather,
+      lookIdx: 0,
+      variantIdx: 0,
+      styleKey: 'minimal_daily',
+    });
+    assert.equal(countOccurrences(explanation.overallSummaryKo, MISSING_OUTER_RATIONALE_KO), 1);
+    assert.equal(countOccurrences(explanation.overallSummaryEn, MISSING_OUTER_RATIONALE_EN), 1);
+    assert.ok(explanation.overallSummaryKo.startsWith(MISSING_OUTER_RATIONALE_KO));
+    assert.ok(explanation.overallSummaryEn.startsWith(MISSING_OUTER_RATIONALE_EN));
+    assert.doesNotMatch(explanation.overallSummaryKo, /보온이 확실한|아우터와|최우선으로|쾌적한 보온감/);
+    assert.doesNotMatch(explanation.overallSummaryEn, /warm insulation|sturdy footwear|comfortable layering|outer layer/i);
+    assert.match(explanation.overallSummaryKo, /뉴트럴 톤/);
+    assert.match(explanation.overallSummaryEn, /neutral tonal contrast/i);
+    const snowChip = explanation.highlights.find((h) => h.key === 'weather');
+    assert.equal(snowChip?.ko, '0°C · 보온 보완 권장');
+    assert.equal(snowChip?.en, '0°C · Add Warmth');
+
+    // Non-coldwave weather without outer uses the dedicated no-coat highlight
+    const mildMissing = buildOutfitExplanation({
+      rec: noConsentRec,
+      variant: noConsentVariant,
+      equippedSlots: noOuterSlots,
+      weather: { avgTemp: 10, tempMin: 6, tempMax: 14, isWindy: true, needOuter: true },
+      lookIdx: 0,
+      variantIdx: 0,
+      styleKey: 'minimal_daily',
+    });
+    assert.ok(mildMissing.overallSummaryKo.startsWith(MISSING_OUTER_RATIONALE_KO));
+    assert.ok(mildMissing.overallSummaryEn.startsWith(MISSING_OUTER_RATIONALE_EN));
+    assert.doesNotMatch(mildMissing.overallSummaryKo, /방풍 레이어드|쾌적한 보온감/);
+    assert.doesNotMatch(mildMissing.overallSummaryEn, /wind-shielding layers|comfortable layering/i);
+    const mildChip = mildMissing.highlights.find((h) => h.key === 'weather');
+    assert.equal(mildChip?.ko, '10°C · 겉옷 없음');
+    assert.equal(mildChip?.en, '10°C · No coat');
+
+    // Even when director text is present on the input object, aiSkippedReason keeps it hidden while showing the notice
+    const withSkippedDirector = buildOutfitExplanation({
+      rec: {
+        ...noConsentRec,
+        directorRationaleKo: '숨겨져야 할 디렉터 문구입니다.',
+        directorRationaleEn: 'Hidden director text.',
+      },
+      variant: {
+        ...noConsentVariant,
+        directorRationaleKo: '숨겨져야 할 디렉터 문구입니다.',
+        directorRationaleEn: 'Hidden director text.',
+      },
+      equippedSlots: noOuterSlots,
+      weather: snowyWeather,
+      lookIdx: 0,
+      variantIdx: 0,
+      styleKey: 'minimal_daily',
+    });
+    assert.equal(countOccurrences(withSkippedDirector.overallSummaryKo, MISSING_OUTER_RATIONALE_KO), 1);
+    assert.equal(countOccurrences(withSkippedDirector.overallSummaryEn, MISSING_OUTER_RATIONALE_EN), 1);
+    assert.equal(withSkippedDirector.overallSummaryKo.includes('숨겨져야 할 디렉터 문구입니다.'), false);
+    assert.equal(withSkippedDirector.overallSummaryEn.includes('Hidden director text.'), false);
+  });
+
+  it('omits the notice when the member added an outer afterwards and still shows it on custom edits missing an outer', () => {
+    const baseRec = { id: 'commute', outerMissing: true };
+    const baseVariant = { slotNumber: 1, outerMissing: true };
+    const addedOuterSlots = { ...SAMPLE_SLOTS };
+
+    for (const isCustomEdited of [false, true]) {
+      const addedExplanation = buildOutfitExplanation({
+        rec: baseRec,
+        variant: baseVariant,
+        equippedSlots: addedOuterSlots,
+        weather: { avgTemp: 10, tempMin: 6, tempMax: 14, isSnowy: false, needOuter: true },
+        lookIdx: 0,
+        variantIdx: 0,
+        styleKey: 'minimal_daily',
+        isCustomEdited,
+      });
+      assert.equal(countOccurrences(addedExplanation.overallSummaryKo, MISSING_OUTER_RATIONALE_KO), 0);
+      assert.equal(countOccurrences(addedExplanation.overallSummaryEn, MISSING_OUTER_RATIONALE_EN), 0);
+      const chip = addedExplanation.highlights.find((h) => h.key === 'weather');
+      assert.equal(chip?.ko, '체감 10°C 적정');
+      assert.equal(chip?.en, '10°C Weather Fit');
+    }
+
+    // Adding an outer_mid piece also clears the missing-coat notice
+    const addedMidOuter = buildOutfitExplanation({
+      rec: baseRec,
+      variant: baseVariant,
+      equippedSlots: {
+        outer_mid: { ...SAMPLE_SLOTS.outer, id: 109, name: '울 자켓' },
+        top: SAMPLE_SLOTS.top,
+        bottom: SAMPLE_SLOTS.bottom,
+        shoes: SAMPLE_SLOTS.shoes,
+      },
+      weather: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
+      lookIdx: 0,
+      variantIdx: 0,
+      styleKey: 'minimal_daily',
+      isCustomEdited: true,
+    });
+    assert.equal(countOccurrences(addedMidOuter.overallSummaryKo, MISSING_OUTER_RATIONALE_KO), 0);
+    assert.equal(countOccurrences(addedMidOuter.overallSummaryEn, MISSING_OUTER_RATIONALE_EN), 0);
+
+    // Custom edit that still has no outer must lead with the notice and not claim weather comfort
+    const customStillMissing = buildOutfitExplanation({
+      rec: baseRec,
+      variant: baseVariant,
+      equippedSlots: {
+        top: SAMPLE_SLOTS.top,
+        bottom: SAMPLE_SLOTS.bottom,
+        shoes: SAMPLE_SLOTS.shoes,
+      },
+      weather: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
+      lookIdx: 0,
+      variantIdx: 0,
+      styleKey: 'minimal_daily',
+      isCustomEdited: true,
+    });
+    assert.equal(countOccurrences(customStillMissing.overallSummaryKo, MISSING_OUTER_RATIONALE_KO), 1);
+    assert.equal(countOccurrences(customStillMissing.overallSummaryEn, MISSING_OUTER_RATIONALE_EN), 1);
+    assert.ok(customStillMissing.overallSummaryKo.startsWith(MISSING_OUTER_RATIONALE_KO));
+    assert.ok(customStillMissing.overallSummaryEn.startsWith(MISSING_OUTER_RATIONALE_EN));
+    assert.doesNotMatch(customStillMissing.overallSummaryKo, /무리 없이 잘 맞아요/);
+    assert.doesNotMatch(customStillMissing.overallSummaryEn, /fits today's|comfortably/i);
+    const missingChip = customStillMissing.highlights.find((h) => h.key === 'weather');
+    assert.equal(missingChip?.ko, '10°C · 겉옷 없음');
+    assert.equal(missingChip?.en, '10°C · No coat');
+  });
+
+  it('scopes outerMissing strictly to the shown variant (or rec for variant 0 only) and keeps unknown-weather highlights intact', () => {
+    const noOuterSlots = {
+      top: SAMPLE_SLOTS.top,
+      bottom: SAMPLE_SLOTS.bottom,
+      shoes: SAMPLE_SLOTS.shoes,
+    };
+
+    const variant0Fallback = buildOutfitExplanation({
+      rec: { id: 'commute', outerMissing: true },
+      variant: { slotNumber: 1 },
+      equippedSlots: noOuterSlots,
+      weather: { avgTemp: 10, tempMin: 6, tempMax: 14 },
+      lookIdx: 0,
+      variantIdx: 0,
+      styleKey: 'minimal_daily',
+    });
+    assert.ok(variant0Fallback.overallSummaryKo.startsWith(MISSING_OUTER_RATIONALE_KO));
+
+    const variant0ExplicitFalse = buildOutfitExplanation({
+      rec: { id: 'commute', outerMissing: true },
+      variant: { slotNumber: 1, outerMissing: false },
+      equippedSlots: noOuterSlots,
+      weather: { avgTemp: 10, tempMin: 6, tempMax: 14 },
+      lookIdx: 0,
+      variantIdx: 0,
+      styleKey: 'minimal_daily',
+    });
+    assert.equal(countOccurrences(variant0ExplicitFalse.overallSummaryKo, MISSING_OUTER_RATIONALE_KO), 0);
+
+    const variant1NoBleed = buildOutfitExplanation({
+      rec: { id: 'commute', outerMissing: true },
+      variant: { slotNumber: 2 },
+      equippedSlots: noOuterSlots,
+      weather: { avgTemp: 10, tempMin: 6, tempMax: 14 },
+      lookIdx: 0,
+      variantIdx: 1,
+      styleKey: 'minimal_daily',
+    });
+    assert.equal(countOccurrences(variant1NoBleed.overallSummaryKo, MISSING_OUTER_RATIONALE_KO), 0);
+
+    const variant1ExplicitTrue = buildOutfitExplanation({
+      rec: { id: 'commute', outerMissing: false },
+      variant: { slotNumber: 2, outerMissing: true },
+      equippedSlots: noOuterSlots,
+      weather: { avgTemp: 10, tempMin: 6, tempMax: 14 },
+      lookIdx: 0,
+      variantIdx: 1,
+      styleKey: 'minimal_daily',
+    });
+    assert.ok(variant1ExplicitTrue.overallSummaryKo.startsWith(MISSING_OUTER_RATIONALE_KO));
+
+    const unknownTempMissing = buildOutfitExplanation({
+      rec: { id: 'commute', outerMissing: true },
+      variant: { slotNumber: 1, outerMissing: true },
+      equippedSlots: noOuterSlots,
+      weather: { reading: 'unavailable' },
+      lookIdx: 0,
+      variantIdx: 0,
+      styleKey: 'minimal_daily',
+    });
+    assert.ok(unknownTempMissing.overallSummaryKo.startsWith(MISSING_OUTER_RATIONALE_KO));
+    assert.ok(unknownTempMissing.overallSummaryEn.startsWith(MISSING_OUTER_RATIONALE_EN));
+    const unknownChip = unknownTempMissing.highlights.find((h) => h.key === 'weather');
+    assert.equal(unknownChip?.ko, '날씨를 읽지 못했어요');
+    assert.equal(unknownChip?.en, 'Weather unavailable');
   });
 });

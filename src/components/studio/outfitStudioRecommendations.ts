@@ -49,6 +49,7 @@ export interface StudioRecommendationVariant extends WeatherRecommendationLike {
   readonly directorItemNotes?: Record<string, unknown> | null;
   readonly directorUsed?: boolean;
   readonly aiSkippedReason?: string | null;
+  readonly outerMissing?: boolean;
   readonly itemIds?: readonly number[];
   readonly rationale?: string;
   readonly [key: string]: unknown;
@@ -65,6 +66,7 @@ export interface StudioRecommendationLike extends WeatherRecommendationLike {
   readonly directorItemNotes?: Record<string, unknown> | null;
   readonly directorUsed?: boolean;
   readonly aiSkippedReason?: string | null;
+  readonly outerMissing?: boolean;
   readonly rationale?: string;
   readonly stylePreset?: string;
   readonly presetKey?: string;
@@ -236,6 +238,7 @@ export function normalizeServerVariants(
     itemIds: rawItems.map((it) => Number(it?.id)),
     loadoutBySlot: rawRec?.loadoutBySlot || {},
     rationale: rawRec?.rationale || '',
+    ...(typeof rawRec?.outerMissing === 'boolean' ? { outerMissing: rawRec.outerMissing } : {}),
   };
   const primary = sanitizeVariant(primaryBase);
 

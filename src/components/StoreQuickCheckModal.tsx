@@ -280,7 +280,7 @@ function buildVerdictPresentation(
         guidance:
           lang === 'en'
             ? `No close match among the ${comparedCount} compared. ${uncomparedCount} could not be compared because the type and color are missing.`
-            : analysis.summary || '옷 종류나 옷장을 읽지 못해 비교하지 못했어요.',
+            : `비교한 ${comparedCount}벌 가운데 비슷한 옷은 없었어요. ${uncomparedCount}벌은 종류와 색이 없어 비교하지 못했어요.`,
       };
     }
     return {

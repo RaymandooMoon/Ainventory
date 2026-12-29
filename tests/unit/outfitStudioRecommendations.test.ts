@@ -6,8 +6,13 @@ import {
   curateStyledRecommendations,
   normalizeServerVariants,
   readStoredLookStyleConfig,
+  stripDirectorFields,
   writeStoredLookStyleConfig,
 } from '../../src/components/studio/outfitStudioRecommendations.ts';
+import {
+  MISSING_OUTER_RATIONALE_EN,
+  MISSING_OUTER_RATIONALE_KO,
+} from '../../src/shared/outfitStylingEngine.js';
 import {
   DEFAULT_LOOK_STYLE_CONFIG,
   EMPTY_STUDIO_SLOTS,
@@ -429,5 +434,143 @@ describe('outfitStudioRecommendations (pure Look 1/2 curation, paywall & explana
     assert.equal(notes?.itemReasons[0]?.name, '실버 초커');
     assert.equal(notes?.isCustomEdited, false);
     assert.doesNotMatch(JSON.stringify(notes), /직접 (편집|바꾸신)|custom mix|Edited \(/u);
+  });
+
+  it('preserves outerMissing when stripping AI text fields and normalizing variants, and surfaces the notice once on snowy coatless recommendations', () => {
+    const countOccurrences = (text: string | undefined, needle: string) =>
+      text ? text.split(needle).length - 1 : 0;
+
+    const strippedTrue = stripDirectorFields(
+      {
+        id: 'commute',
+        outerMissing: true,
+        directorTitleKo: 'AI 제목',
+        directorTitleEn: 'AI Title',
+        directorRationaleKo: 'AI 해설',
+        directorRationaleEn: 'AI Rationale',
+        directorItemNotes: { '21': { ko: '메모', en: 'Note' } },
+        directorUsed: true,
+      },
+      'AI_CONSENT_REQUIRED'
+    );
+    assert.equal(strippedTrue.outerMissing, true);
+    assert.equal(strippedTrue.directorRationaleKo, null);
+    assert.equal(strippedTrue.directorRationaleEn, null);
+    assert.equal((strippedTrue as Record<string, unknown>).aiSkippedReason, 'AI_CONSENT_REQUIRED');
+
+    const strippedFalse = stripDirectorFields(
+      { id: 'daily', outerMissing: false, directorRationaleKo: 'AI 해설' },
+      'AI_CONSENT_REQUIRED'
+    );
+    assert.equal(strippedFalse.outerMissing, false);
+
+    // normalizeServerVariants preserves outerMissing on primaryBase when fewer than 3 variants exist
+    const preset = LOOK_STYLE_PRESETS[0];
+    const singleVariant = normalizeServerVariants(
+      {
+        id: 'commute',
+        outerMissing: true,
+        items: [sampleGarments[2], sampleGarments[5], sampleGarments[7]],
+        loadoutBySlot: {
+          top: sampleGarments[2],
+          bottom: sampleGarments[5],
+          shoes: sampleGarments[7],
+        },
+      },
+      preset,
+      true,
+      'AI_CONSENT_REQUIRED'
+    );
+    assert.equal(singleVariant[0].outerMissing, true);
+    assert.equal(singleVariant[0].aiSkippedReason, 'AI_CONSENT_REQUIRED');
+    assert.equal(singleVariant[0].directorTitleKo, null);
+
+    // normalizeServerVariants keeps outerMissing on unlocked variants and strips it on locked Free variants
+    const threeVariantMasked = normalizeServerVariants(
+      {
+        id: 'commute',
+        outerMissing: true,
+        items: [sampleGarments[2], sampleGarments[5], sampleGarments[7]],
+        variants: [
+          { id: 'v1', variantIndex: 0, slotNumber: 1, available: true, outerMissing: true, items: [sampleGarments[2]] },
+          { id: 'v2', variantIndex: 1, slotNumber: 2, available: true, outerMissing: false, items: [sampleGarments[3]] },
+          { id: 'v3', variantIndex: 2, slotNumber: 3, available: true, outerMissing: true, items: [sampleGarments[4]] },
+        ],
+      },
+      preset,
+      false,
+      'AI_CONSENT_REQUIRED'
+    );
+    assert.equal(threeVariantMasked[0].outerMissing, true);
+    assert.equal(threeVariantMasked[1].locked, true);
+    assert.equal('outerMissing' in threeVariantMasked[1], false);
+
+    // End-to-end: AI not agreed + snowy + coatless closet -> notice once in ko & en, omitted after adding an outer
+    const coatlessGarments = sampleGarments.filter((g) => g.category !== 'outer');
+    const snowyWeather = {
+      avgTemp: 0,
+      tempMin: -3,
+      tempMax: 2,
+      isSnowy: true,
+      scenarioKey: 'snowy_winter',
+      cityKey: 'seoul',
+    };
+    const curated = curateStyledRecommendations({
+      rawRecs: [],
+      garments: coatlessGarments,
+      weather: snowyWeather,
+      lookStyleConfig: DEFAULT_LOOK_STYLE_CONFIG,
+      isPremium: true,
+      aiSkippedReason: 'AI_CONSENT_REQUIRED',
+    });
+    assert.equal(curated[0].outerMissing, true);
+    assert.equal(curated[0].variants[0].outerMissing, true);
+    assert.equal(curated[0].aiSkippedReason, 'AI_CONSENT_REQUIRED');
+
+    const slotsWithoutOuter = {
+      ...EMPTY_STUDIO_SLOTS,
+      top: sampleGarments[2],
+      bottom: sampleGarments[5],
+      shoes: sampleGarments[7],
+    };
+    const missingNote = buildStudioOutfitExplanation({
+      explanationPopupOpen: true,
+      effectiveActiveRec: curated[0],
+      activeVariantObj: curated[0].variants[0],
+      slots: slotsWithoutOuter,
+      weather: snowyWeather,
+      activeLookIdx: 0,
+      activeVariantIdx: 0,
+      lookStyleConfig: DEFAULT_LOOK_STYLE_CONFIG,
+      outfitTitle: '',
+      lang: 'ko',
+      isActiveVariantCustomEdited: false,
+      originalVariantItemIds: new Set<number>([21, 31, 41]),
+    });
+    assert.ok(missingNote);
+    assert.equal(countOccurrences(missingNote.overallSummaryKo, MISSING_OUTER_RATIONALE_KO), 1);
+    assert.equal(countOccurrences(missingNote.overallSummaryEn, MISSING_OUTER_RATIONALE_EN), 1);
+    assert.ok(missingNote.overallSummaryKo.startsWith(MISSING_OUTER_RATIONALE_KO));
+    assert.ok(missingNote.overallSummaryEn.startsWith(MISSING_OUTER_RATIONALE_EN));
+    assert.doesNotMatch(missingNote.overallSummaryKo, /보온이 확실한|아우터와|최우선으로/);
+    assert.doesNotMatch(missingNote.overallSummaryEn, /warm insulation|sturdy footwear|outer layer/i);
+
+    const addedOuterNote = buildStudioOutfitExplanation({
+      explanationPopupOpen: true,
+      effectiveActiveRec: curated[0],
+      activeVariantObj: curated[0].variants[0],
+      slots: { ...slotsWithoutOuter, outer: sampleGarments[0] },
+      weather: snowyWeather,
+      activeLookIdx: 0,
+      activeVariantIdx: 0,
+      lookStyleConfig: DEFAULT_LOOK_STYLE_CONFIG,
+      outfitTitle: '',
+      lang: 'ko',
+      isActiveVariantCustomEdited: true,
+      originalVariantItemIds: new Set<number>([21, 31, 41]),
+    });
+    assert.ok(addedOuterNote);
+    assert.equal(countOccurrences(addedOuterNote.overallSummaryKo, MISSING_OUTER_RATIONALE_KO), 0);
+    assert.equal(countOccurrences(addedOuterNote.overallSummaryEn, MISSING_OUTER_RATIONALE_EN), 0);
   });
 });
