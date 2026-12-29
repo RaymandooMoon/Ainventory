@@ -332,7 +332,7 @@ test.describe('Outfit suggestions follow the laundry basket and the new day', ()
       'leaves out what the server holds even when the basket itself cannot be read, and waits when the server cannot read it'
     ),
     async ({ page, request }) => {
-      const { ids } = await createMember(page, request);
+      const { closet, ids } = await createMember(page, request);
       const weather = await mockWeather(page, '2027-01-12');
       await page.route('**/api/laundry-basket*', (route) => route.abort());
       weather.state.savedBasket = [ids.knitA];
@@ -342,6 +342,25 @@ test.describe('Outfit suggestions follow the laundry basket and the new day', ()
       await expect(top).toHaveAttribute('data-flatlay-item-id', String(ids.knitB), {
         timeout: 20_000,
       });
+
+      // A basket change on this device must not bring back what only the server is known to hold.
+      await page.evaluate(
+        ({ closetKey, garmentId }) => {
+          const member = JSON.parse(localStorage.getItem('ainventory_user') || '{}').id;
+          localStorage.setItem(
+            `ainventory_laundry_basket_v1:${encodeURIComponent(String(member))}:${encodeURIComponent(closetKey)}`,
+            JSON.stringify({ garmentIds: [garmentId], lastWashedByGarmentId: {} })
+          );
+          window.dispatchEvent(new StorageEvent('storage'));
+        },
+        { closetKey: closet, garmentId: ids.linenPants }
+      );
+      await expect
+        .poll(() => weather.requests.at(-1)?.searchParams.get('exclude_ids') || '', {
+          timeout: 20_000,
+        })
+        .toBe([ids.knitA, ids.linenPants].sort((a, b) => a - b).join(','));
+      await expect(top).toHaveAttribute('data-flatlay-item-id', String(ids.knitB));
 
       weather.state.day = '2027-01-13';
       weather.state.fixture = WARM;

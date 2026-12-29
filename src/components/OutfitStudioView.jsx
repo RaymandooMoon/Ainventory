@@ -130,6 +130,7 @@ import {
   dropAutoLiveSnapshots,
   hasBasketGarmentInSlots,
   isBasketOutOfDate,
+  keepServerBasketExtras,
   normalizeBasketIdsKey,
   parseBasketIdsKey,
   shouldRepickAutoLook,
@@ -273,6 +274,10 @@ export default function OutfitStudioView({
   useEffect(() => {
     localBasketIdSetRef.current = parseBasketIdsKey(laundryBasketKey);
   }, [laundryBasketKey]);
+  const serverBasketExtraKeyRef = useRef(serverBasketExtraKey);
+  useEffect(() => {
+    serverBasketExtraKeyRef.current = serverBasketExtraKey;
+  }, [serverBasketExtraKey]);
   // The same difference is read again only once, or a push that keeps failing would never let it rest.
   const lastBasketMismatchRef = useRef('');
   const basketUnavailableRef = useRef(false);
@@ -418,9 +423,13 @@ export default function OutfitStudioView({
         if (detail?.memberId && detail.memberId !== getCurrentDeviceMemberId()) return;
       }
       const nextKey = normalizeBasketIdsKey(loadLaundryBasket(activeCloset).garmentIds);
+      const before = localBasketIdSetRef.current;
+      localBasketIdSetRef.current = parseBasketIdsKey(nextKey);
       setLaundryBasketKey((prev) => (prev === nextKey ? prev : nextKey));
-      // This device now holds the newest basket, changed here or read from the server.
-      setServerBasketExtraKey('');
+      // A change here says nothing about the other clothes the server holds, so those stay left out.
+      setServerBasketExtraKey((prev) =>
+        keepServerBasketExtras(prev, before, parseBasketIdsKey(nextKey))
+      );
     };
     window.addEventListener(LAUNDRY_BASKET_EVENT, syncBasket);
     window.addEventListener('storage', syncBasket);
@@ -446,9 +455,18 @@ export default function OutfitStudioView({
       if (!isBasketMember || !activeCloset || inFlight) return;
       inFlight = true;
       const memberAtSync = getCurrentDeviceMemberId();
-      void syncLaundryBasketWithServer(activeCloset, apiFetch)
+      let serverAnswered = false;
+      const fetcher = async (path, init) => {
+        const answer = await apiFetch(path, init);
+        serverAnswered = true;
+        return answer;
+      };
+      void syncLaundryBasketWithServer(activeCloset, fetcher)
         .then(() => {
-          if (!cancelled && getCurrentDeviceMemberId() === memberAtSync) readBasket();
+          if (cancelled || getCurrentDeviceMemberId() !== memberAtSync) return;
+          readBasket();
+          // Only a basket that really came from the server lifts what the server had left out.
+          if (serverAnswered) setServerBasketExtraKey('');
         })
         .finally(() => {
           inFlight = false;
@@ -487,7 +505,8 @@ export default function OutfitStudioView({
         !placeDayChanged &&
         nextKey === localDateKeyRef.current &&
         shouldRetryPendingDateWeather({
-          pendingDateRepick: pendingDateRepickRef.current || basketUnavailableRef.current,
+          pendingDateRepick: pendingDateRepickRef.current,
+          basketUnavailable: basketUnavailableRef.current,
           scenarioKey: scenarioKeyRef.current,
           isPageVisible: typeof document === 'undefined' || document.visibilityState !== 'hidden',
           lastRetryAtMs: lastDateRetryAtRef.current,
@@ -1028,11 +1047,10 @@ export default function OutfitStudioView({
         // The server left out another basket than the one kept here: read it again, then pick again.
         const savedBasketIds = /** @type {any} */ (data)?.laundryBasketIds;
         const localBasketIdSet = localBasketIdSetRef.current;
-        const serverExtraKey = normalizeBasketIdsKey(
-          (Array.isArray(savedBasketIds) ? savedBasketIds : []).filter(
-            (id) => !localBasketIdSet.has(Number(id))
-          )
-        );
+        // An answer without the basket (it could not be read) keeps what was known before.
+        const serverExtraKey = Array.isArray(savedBasketIds)
+          ? normalizeBasketIdsKey(savedBasketIds.filter((id) => !localBasketIdSet.has(Number(id))))
+          : serverBasketExtraKeyRef.current;
         setServerBasketExtraKey(serverExtraKey);
         if (isBasketOutOfDate(savedBasketIds, localBasketIdSet, garmentsRef.current)) {
           const mismatchKey = `${normalizeBasketIdsKey(savedBasketIds)}|${normalizeBasketIdsKey(localBasketIdSet)}`;

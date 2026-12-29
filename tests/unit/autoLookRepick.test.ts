@@ -6,6 +6,7 @@ import {
   dropAutoLiveSnapshots,
   hasBasketGarmentInSlots,
   isBasketOutOfDate,
+  keepServerBasketExtras,
   normalizeBasketIdsKey,
   parseBasketIdsKey,
   shouldRepickAutoLook,
@@ -304,5 +305,29 @@ describe('autoLookRepick (midnight/place-day re-pick & laundry basket key helper
     assert.equal(isBasketOutOfDate([2, 1], new Set([1, 2]), garments), false);
     assert.equal(isBasketOutOfDate([1, 99], new Set([1]), garments), false);
     assert.equal(isBasketOutOfDate(undefined, new Set([1]), garments), false);
+  });
+
+  it('keeps clothes only the server is known to hold until this device holds them or the member takes them out', () => {
+    const set = (...ids: number[]) => new Set(ids);
+    assert.equal(keepServerBasketExtras('2', set(), set(1)), '2');
+    assert.equal(keepServerBasketExtras('2,3', set(), set(3)), '2');
+    assert.equal(keepServerBasketExtras('2,3', set(3), set()), '2');
+    assert.equal(keepServerBasketExtras('2', set(1), set(1)), '2');
+    assert.equal(keepServerBasketExtras('', set(1), set()), '');
+  });
+
+  it('retries under any weather while the basket is unknown, but not on a hidden page', () => {
+    const base = {
+      pendingDateRepick: false,
+      basketUnavailable: true,
+      scenarioKey: 'rainy_cool',
+      isPageVisible: true,
+      lastRetryAtMs: 1_000,
+      nowMs: 1_000 + 5 * 60_000,
+    };
+    assert.equal(shouldRetryPendingDateWeather(base), true);
+    assert.equal(shouldRetryPendingDateWeather({ ...base, nowMs: 2_000 }), false);
+    assert.equal(shouldRetryPendingDateWeather({ ...base, isPageVisible: false }), false);
+    assert.equal(shouldRetryPendingDateWeather({ ...base, basketUnavailable: false }), false);
   });
 });

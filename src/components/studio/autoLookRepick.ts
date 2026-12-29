@@ -18,6 +18,8 @@ export interface ShouldRepickAutoLookResult {
 
 export interface ShouldRetryPendingDateWeatherInput {
   readonly pendingDateRepick: boolean;
+  /** The server could not read the basket, so suggestions wait under any weather, not only the live one. */
+  readonly basketUnavailable?: boolean;
   readonly scenarioKey: string;
   readonly isPageVisible: boolean;
   readonly lastRetryAtMs: number;
@@ -108,6 +110,20 @@ export function isBasketOutOfDate(
   const known = (ids: Iterable<unknown>) =>
     normalizeBasketIdsKey([...ids].filter((id) => inCloset.has(Number(id))));
   return known(serverIds) !== known(localIdSet);
+}
+
+/**
+ * Keeps the clothes that only the server is known to hold when the basket on this device changes.
+ * One is let go when this device now holds it too, or the member just took it out here.
+ */
+export function keepServerBasketExtras(
+  extraKey: string,
+  localBefore: ReadonlySet<number>,
+  localAfter: ReadonlySet<number>
+): string {
+  return normalizeBasketIdsKey(
+    [...parseBasketIdsKey(extraKey)].filter((id) => !localAfter.has(id) && !localBefore.has(id))
+  );
 }
 
 export function dropAutoLiveSnapshots<T extends ScenarioSnapshotLike>(
@@ -207,7 +223,8 @@ export function shouldRepickAutoLook(
 export function shouldRetryPendingDateWeather(
   input: ShouldRetryPendingDateWeatherInput
 ): boolean {
-  if (!input.pendingDateRepick || input.scenarioKey !== 'live' || !input.isPageVisible) {
+  const waitsForNewDay = input.pendingDateRepick && input.scenarioKey === 'live';
+  if (!(waitsForNewDay || input.basketUnavailable) || !input.isPageVisible) {
     return false;
   }
   const interval = input.retryIntervalMs ?? DATE_REPICK_RETRY_INTERVAL_MS;
