@@ -5,7 +5,7 @@
  */
 export const HQ_POLICY_FROM = '2027-01-04T00:00:00+09:00';
 
-/** Age checks for new, replacement and existing admin keys start after the general policy update. */
+/** Age checks for new, replacement and existing admin keys start after the general policy update, together with the texts of 27 January 2027. */
 export const HQ_ADMIN_KEY_AGE_FROM = '2027-01-27T00:00:00+09:00';
 
 /**
