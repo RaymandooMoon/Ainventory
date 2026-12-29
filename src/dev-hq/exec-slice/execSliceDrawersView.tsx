@@ -485,7 +485,7 @@ export function renderBottomDock(
               }}
             >
               {sandboxMode
-                ? (en ? 'Close sandbox ▾' : '샌드박스 닫기 ▾')
+                ? (en ? 'Close scene test controls ▾' : '연출 시험 조작 닫기 ▾')
                 : (en ? 'Scene test controls ▴' : '연출 시험 조작 ▴')}
             </button>
           </div>
