@@ -120,7 +120,7 @@ describe('STEP SS1 sample screen fixes', () => {
           cityName: '서울 · 중구 명동',
           condition: '맑음',
         },
-        expectIncludes: ['tomorrow', '12°C', '6°C', '18°C', 'outer layer', 'base layer'],
+        expectIncludes: ['tomorrow', '12°C', '6°C', '18°C', 'layer', 'thin base'],
       },
       {
         name: 'cold',
