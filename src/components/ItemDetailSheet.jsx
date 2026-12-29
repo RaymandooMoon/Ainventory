@@ -1722,12 +1722,21 @@ function ItemDetailContent({
 
           {dupAnalysis && (() => {
             const isUnknownDup = String(dupAnalysis.verdict || '').toLowerCase() === 'unknown';
+            const dupComparedCount = Number(dupAnalysis.comparedCount) || 0;
+            const dupUncomparedCount = Number(dupAnalysis.uncomparedCount) || 0;
+            const isPartialUnknownDup = isUnknownDup && dupComparedCount > 0 && dupUncomparedCount > 0;
             return (
             <div className="sc-dup-result-box" role="status" data-item-dup-result="true">
               <div className="flex items-center justify-between font-semibold">
                 <span>
                   {isUnknownDup
-                    ? tx(lang, '비교하지 못했어요', 'Could not compare')
+                    ? isPartialUnknownDup
+                      ? tx(
+                          lang,
+                          `${dupUncomparedCount}벌은 비교하지 못했어요`,
+                          `${dupUncomparedCount} not compared`
+                        )
+                      : tx(lang, '비교하지 못했어요', 'Could not compare')
                     : dupAnalysis.similarCount > 0
                       ? tx(
                           lang,
@@ -1745,7 +1754,9 @@ function ItemDetailContent({
               {isUnknownDup ? (
                 <p className="text-xs opacity-75 m-0">
                   {lang === 'en'
-                    ? 'Your closet or the item type could not be read, so nothing was compared.'
+                    ? isPartialUnknownDup
+                      ? `No close match among the ${dupComparedCount} compared. ${dupUncomparedCount} could not be compared because the type and color are missing.`
+                      : 'Your closet or the item type could not be read, so nothing was compared.'
                     : dupAnalysis.summary || '옷 종류나 옷장을 읽지 못해 비교하지 못했어요.'}
                 </p>
               ) : (

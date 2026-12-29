@@ -126,7 +126,7 @@ describe('Shopping Check Privacy & Decision Validation', () => {
     assert.equal(res.status, 200);
     return (await res.json()) as {
       checkId: number;
-      analysis: { partnerInsight?: string | null };
+      analysis: { verdict?: string; partnerInsight?: string | null };
     };
   }
 
@@ -391,5 +391,46 @@ describe('Shopping Check Privacy & Decision Validation', () => {
 
     const validMissing = await postDecision(user.token, { checkId: '999999', decision: 'skip' });
     assert.equal(validMissing.status, 404);
+  });
+
+  it('returns xpAward null when skipping an unknown verdict check and awards XP for buy', async () => {
+    const user = await registerEmailUser('verdict-xp-user@example.com', '판정XP회원');
+
+    const buyCheck = await analyzeCandidate(user.token, user.defaultCloset, {
+      category: 'top',
+      subcategory: '',
+      color_name: '',
+      color_hex: '',
+      price: 70000,
+    });
+    assert.equal(buyCheck.analysis.verdict, 'buy');
+    const buySkipRes = await postDecision(user.token, {
+      checkId: buyCheck.checkId,
+      decision: 'skip',
+    });
+    assert.equal(buySkipRes.status, 200);
+    assert.equal(buySkipRes.body.xpAward?.awarded, true);
+    assert.equal(buySkipRes.body.xpAward?.xpDelta, 35);
+
+    await createGarment(user.token, user.defaultCloset, '미분류 상의', {
+      category: 'top',
+      subcategory: '',
+      color_name: '',
+      color_hex: '',
+    });
+    const unknownCheck = await analyzeCandidate(user.token, user.defaultCloset, {
+      category: 'top',
+      subcategory: '',
+      color_name: '',
+      color_hex: '',
+      price: 70000,
+    });
+    assert.equal(unknownCheck.analysis.verdict, 'unknown');
+    const unknownSkipRes = await postDecision(user.token, {
+      checkId: unknownCheck.checkId,
+      decision: 'skip',
+    });
+    assert.equal(unknownSkipRes.status, 200);
+    assert.equal(unknownSkipRes.body.xpAward, null);
   });
 });

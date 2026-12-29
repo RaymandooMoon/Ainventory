@@ -67,6 +67,8 @@ export interface ShoppingAnalysisPayload {
   recommendation?: string;
   similarCount: number;
   maxSimilarity: number;
+  uncomparedCount?: number;
+  comparedCount?: number;
   similarItems: SimilarGarmentMatch[];
   closestOtherItems?: SimilarGarmentMatch[];
   compatibleCount?: number;
@@ -269,6 +271,18 @@ function buildVerdictPresentation(
   lang: string
 ): { pillText: string; guidance: string; isClear: boolean } {
   if (String(analysis.verdict).toLowerCase() === 'unknown') {
+    const comparedCount = Number(analysis.comparedCount) || 0;
+    const uncomparedCount = Number(analysis.uncomparedCount) || 0;
+    if (comparedCount > 0 && uncomparedCount > 0) {
+      return {
+        isClear: false,
+        pillText: tx(lang, `${uncomparedCount}벌은 비교하지 못했어요`, `${uncomparedCount} not compared`),
+        guidance:
+          lang === 'en'
+            ? `No close match among the ${comparedCount} compared. ${uncomparedCount} could not be compared because the type and color are missing.`
+            : analysis.summary || '옷 종류나 옷장을 읽지 못해 비교하지 못했어요.',
+      };
+    }
     return {
       isClear: false,
       pillText: tx(lang, '비교하지 못했어요', 'Could not compare'),
@@ -1154,6 +1168,11 @@ export default function StoreQuickCheckModal({
   const isUnknownVerdict = Boolean(
     analysis && String(analysis.verdict).toLowerCase() === 'unknown'
   );
+  const isPartialUncompared = Boolean(
+    isUnknownVerdict &&
+      (Number(analysis?.comparedCount) || 0) > 0 &&
+      (Number(analysis?.uncomparedCount) || 0) > 0
+  );
   // Disable decisions when comparable inputs differ from the last check.
   const comparedInputsChanged = Boolean(
     analysis &&
@@ -1498,27 +1517,39 @@ export default function StoreQuickCheckModal({
                 data-store-check-step="result"
                 role="status"
                 aria-live="polite"
+                style={
+                  comparedInputsChanged
+                    ? { flexDirection: 'column', alignItems: 'stretch', gap: 10 }
+                    : undefined
+                }
               >
-                <div className="store-check-scanned-thumb-wrap">
-                  <img
-                    src={scannedThumbSrc}
-                    alt={candidateName || tx(lang, '방금 찍은 옷', 'Scanned garment')}
-                    className="store-check-scanned-thumb"
-                  />
-                  <span className="store-check-scanned-badge">
-                    {tx(lang, '방금 찍은 옷', 'Scanned')}
-                  </span>
-                </div>
+                {comparedInputsChanged ? (
+                  <p className="store-check-stale-note">
+                    {tx(lang, '바꾸기 전 내용의 결과예요.', 'Result for the previous details.')}
+                  </p>
+                ) : null}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 14, width: '100%' }}>
+                  <div className="store-check-scanned-thumb-wrap">
+                    <img
+                      src={scannedThumbSrc}
+                      alt={candidateName || tx(lang, '방금 찍은 옷', 'Scanned garment')}
+                      className="store-check-scanned-thumb"
+                    />
+                    <span className="store-check-scanned-badge">
+                      {tx(lang, '방금 찍은 옷', 'Scanned')}
+                    </span>
+                  </div>
 
-                <div className="store-check-verdict-content">
-                  <span
-                    className={`store-check-verdict-pill tabular-nums ${verdictUi?.isClear ? 'is-clear' : ''}`}
-                    data-store-check-verdict-pill="true"
-                  >
-                    <span className="store-check-verdict-dot" aria-hidden="true" />
-                    <span>{verdictUi?.pillText}</span>
-                  </span>
-                  <p className="store-check-verdict-copy">{verdictUi?.guidance}</p>
+                  <div className="store-check-verdict-content">
+                    <span
+                      className={`store-check-verdict-pill tabular-nums ${verdictUi?.isClear ? 'is-clear' : ''}`}
+                      data-store-check-verdict-pill="true"
+                    >
+                      <span className="store-check-verdict-dot" aria-hidden="true" />
+                      <span>{verdictUi?.pillText}</span>
+                    </span>
+                    <p className="store-check-verdict-copy">{verdictUi?.guidance}</p>
+                  </div>
                 </div>
               </section>
 
@@ -1724,11 +1755,17 @@ export default function StoreQuickCheckModal({
                   </div>
                 ) : isUnknownVerdict ? (
                   <div className="store-check-empty-box">
-                    {tx(
-                      lang,
-                      '비교하지 못했어요. 옷장이나 옷 종류를 확인한 뒤 다시 비교해 주세요.',
-                      'Could not compare. Check your closet or item type and try again.'
-                    )}
+                    {isPartialUncompared
+                      ? tx(
+                          lang,
+                          '비교한 옷 가운데 비슷한 옷은 없었어요.',
+                          'No close match among the compared clothes.'
+                        )
+                      : tx(
+                          lang,
+                          '비교하지 못했어요. 옷장이나 옷 종류를 확인한 뒤 다시 비교해 주세요.',
+                          'Could not compare. Check your closet or item type and try again.'
+                        )}
                   </div>
                 ) : (
                   <div className="store-check-empty-box">

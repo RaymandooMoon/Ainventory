@@ -14,6 +14,8 @@ interface OfflineShoppingAnalysis {
   summary?: string;
   similarCount?: number;
   maxSimilarity?: number;
+  uncomparedCount?: number;
+  comparedCount?: number;
   similarItems?: unknown[];
   closestOtherItems?: unknown[];
   compatibleCount?: number;
@@ -126,6 +128,10 @@ describe('shoppingSimilarity shared scoring and offline parity', () => {
     assert.equal(offlineRes.analysis?.verdict, serverRes.verdict);
     assert.equal(offlineRes.analysis?.similarCount, serverRes.similarCount);
     assert.equal(offlineRes.analysis?.maxSimilarity, serverRes.maxSimilarity);
+    assert.equal(serverRes.uncomparedCount, 0);
+    assert.equal(serverRes.comparedCount, 2);
+    assert.equal(offlineRes.analysis?.uncomparedCount, 0);
+    assert.equal(offlineRes.analysis?.comparedCount, 2);
   });
 
   it('returns unknown offline when a personal closet was never cached, even with device-only items', async () => {
@@ -148,6 +154,8 @@ describe('shoppingSimilarity shared scoring and offline parity', () => {
     assert.equal(res.analysis?.summary, '인터넷에 연결된 뒤 다시 확인해 주세요.');
     assert.equal(res.analysis?.similarCount, 0);
     assert.equal(res.analysis?.maxSimilarity, 0);
+    assert.equal(res.analysis?.uncomparedCount, 0);
+    assert.equal(res.analysis?.comparedCount, 0);
     assert.deepEqual(res.analysis?.similarItems, []);
     assert.deepEqual(res.analysis?.closestOtherItems, []);
     assert.equal(res.analysis?.compatibleCount, 0);
@@ -193,6 +201,8 @@ describe('shoppingSimilarity shared scoring and offline parity', () => {
       assert.equal(partialRes.analysis?.verdict, 'unknown');
       assert.equal(partialRes.analysis?.similarCount, 0);
       assert.equal(partialRes.analysis?.maxSimilarity, 0);
+      assert.equal(partialRes.analysis?.uncomparedCount, 0);
+      assert.equal(partialRes.analysis?.comparedCount, 0);
     } finally {
       if (prevStorageDesc) {
         Object.defineProperty(globalThis, 'localStorage', prevStorageDesc);
@@ -271,6 +281,8 @@ describe('shoppingSimilarity shared scoring and offline parity', () => {
     assert.equal(res.summary, '옷의 세부 종류나 색을 적은 뒤 다시 확인해 주세요.');
     assert.equal(res.similarCount, 0);
     assert.equal(res.maxSimilarity, 0);
+    assert.equal(res.uncomparedCount, 1);
+    assert.equal(res.comparedCount, 0);
     assert.deepEqual(res.closestOtherItems, []);
 
     const emptyRes = analyzeShoppingCandidate(
@@ -279,6 +291,8 @@ describe('shoppingSimilarity shared scoring and offline parity', () => {
       []
     );
     assert.equal(emptyRes.verdict, 'buy');
+    assert.equal(emptyRes.uncomparedCount, 0);
+    assert.equal(emptyRes.comparedCount, 0);
   });
 
   it('returns unknown offline when cached same-category items cannot be compared', async () => {
@@ -316,6 +330,8 @@ describe('shoppingSimilarity shared scoring and offline parity', () => {
     assert.equal(res.analysis?.summary, '옷의 세부 종류나 색을 적은 뒤 다시 확인해 주세요.');
     assert.equal(res.analysis?.similarCount, 0);
     assert.equal(res.analysis?.maxSimilarity, 0);
+    assert.equal(res.analysis?.uncomparedCount, 1);
+    assert.equal(res.analysis?.comparedCount, 0);
     assert.deepEqual(res.analysis?.closestOtherItems, []);
 
     const otherCatKey = 'closet_no_same_cat_offline_test';
@@ -347,6 +363,8 @@ describe('shoppingSimilarity shared scoring and offline parity', () => {
       }),
     })) as { analysis?: OfflineShoppingAnalysis };
     assert.equal(otherCatRes.analysis?.verdict, 'buy');
+    assert.equal(otherCatRes.analysis?.uncomparedCount, 0);
+    assert.equal(otherCatRes.analysis?.comparedCount, 0);
   });
 
   it('decides shopping verdicts across every branch', () => {
@@ -549,6 +567,10 @@ describe('shoppingSimilarity shared scoring and offline parity', () => {
     assert.equal(offlineRes.analysis?.summary, expectedSummary);
     assert.equal(serverRes.similarCount, 0);
     assert.equal(offlineRes.analysis?.similarCount, 0);
+    assert.equal(serverRes.uncomparedCount, 1);
+    assert.equal(offlineRes.analysis?.uncomparedCount, 1);
+    assert.equal(serverRes.comparedCount, 1);
+    assert.equal(offlineRes.analysis?.comparedCount, 1);
     assert.ok(serverRes.maxSimilarity > 0 && serverRes.maxSimilarity < 68);
     assert.equal(offlineRes.analysis?.maxSimilarity, serverRes.maxSimilarity);
   });
