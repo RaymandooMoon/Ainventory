@@ -99,6 +99,7 @@ import {
 } from './studio/outfitStudioFormatters.ts';
 import {
   buildInitialStudioSlots,
+  collectSeenClosetIds,
   doesSlotsMatchDemoShowcase,
   buildSlotsFromHistoryIds,
   buildSlotsFromSavedOutfit,
@@ -642,7 +643,7 @@ export default function OutfitStudioView({
     }
 
     const nextSeenIds = new Set(prevSeenIds);
-    for (const id of currentIds) {
+    for (const id of collectSeenClosetIds(closetKey, garments, wishlistGarments)) {
       nextSeenIds.add(id);
     }
     seenClosetIdsRef.current = { closet: closetKey, ids: nextSeenIds };

@@ -4,6 +4,7 @@ import {
   buildInitialStudioSlots,
   buildSlotsFromHistoryIds,
   buildSlotsFromSavedOutfit,
+  collectSeenClosetIds,
   computeToggledEquipSlots,
   doesSlotsMatchDemoShowcase,
   findGarmentsThatLeft,
@@ -340,5 +341,48 @@ describe('outfitStudioSlots (pure slot mapping, caching & transition rules)', ()
     // Empty seen set or missing slots gives an empty result.
     assert.deepEqual(findGarmentsThatLeft(new Set<number>(), new Set([201]), slots), []);
     assert.deepEqual(findGarmentsThatLeft(new Set([101]), new Set<number>(), null), []);
+  });
+
+  it('ignores ids that are not positive safe integers in findGarmentsThatLeft', () => {
+    const slots = {
+      ...EMPTY_STUDIO_SLOTS,
+      top: { id: -1234, category: 'top', name: 'Offline Top' },
+      bottom: { id: 0, category: 'bottom', name: 'Zero Id' },
+      outer: { id: 1.5, category: 'outer', name: 'Float Id' },
+      shoes: { id: Number.MAX_SAFE_INTEGER + 1, category: 'shoes', name: 'Unsafe Id' },
+    };
+    assert.deepEqual(
+      findGarmentsThatLeft(
+        new Set([-1234, 0, 1.5, Number.MAX_SAFE_INTEGER + 1]),
+        new Set<number>(),
+        slots
+      ),
+      []
+    );
+  });
+
+  it('collects only own closet and wishlist positive safe ids', () => {
+    const oldClosetGarments = [
+      { ...topShirt, closet_owner: 'old-closet' },
+      { ...tailoredSlacks, closet_owner: 'old-closet' },
+    ];
+    // Old closet's list under a new key gives an empty set.
+    assert.deepEqual(collectSeenClosetIds('new-closet', oldClosetGarments, []), new Set<number>());
+
+    const mixedGarments = [
+      { ...topShirt, closet_owner: 'my-closet' },
+      { ...tailoredSlacks, closet_owner: 'other-closet' },
+      { ...loafers },
+      { id: -1234, category: 'top', name: 'Offline Top', closet_owner: 'my-closet' },
+      { id: 0, category: 'bottom', name: 'Zero Bottom', closet_owner: 'my-closet' },
+    ];
+    const wishlist = [
+      { id: 701, category: 'outer', name: 'Wishlist Coat', closet_owner: 'wish-closet' },
+      { id: -55, category: 'shoes', name: 'Offline Wishlist Shoes', closet_owner: 'wish-closet' },
+    ];
+    assert.deepEqual(
+      collectSeenClosetIds('my-closet', mixedGarments, wishlist),
+      new Set([101, 701])
+    );
   });
 });
