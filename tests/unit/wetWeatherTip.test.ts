@@ -210,6 +210,9 @@ describe('wetWeatherTip', () => {
     assert.equal(read(['LIGHT_SNOW', 20, 'SNOW'], ['CLOUDY', 20, 'SNOW'])?.isSnowy, true);
     // Rain now stays rain when snow is due tonight.
     assert.equal(read(['RAIN', 20, 'RAIN'], ['RAIN', 50, 'RAIN'], ['SNOW', 80, 'SNOW'])?.precipitationType, 'RAIN');
+    // A wet condition without a named type still counts.
+    assert.equal(read(['RAIN', 20], ['RAIN', 50, 'RAIN'], ['SNOW', 80, 'SNOW'])?.precipitationType, 'RAIN');
+    assert.equal(read(['CLEAR', 0, 'RAIN'], ['CLEAR', 5, 'RAIN'], ['SNOW', 40], 'tomorrow')?.precipitationType, 'SNOW');
     // A clear day with snow forecast at night keeps the snow, also at 40 percent.
     const snowNight = read(['CLEAR', 0, 'RAIN'], ['CLEAR', 5, 'RAIN'], ['SNOW', 40, 'SNOW'], 'tomorrow');
     assert.equal(snowNight?.precipitationType, 'SNOW');

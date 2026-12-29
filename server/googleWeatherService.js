@@ -205,9 +205,13 @@ export function estimateFeelsLikeTemp({ tempC, windSpeedKmh = 10, humidity = 50 
  */
 function pickPrecipitationType(currentPeriod, laterPeriods) {
   const read = (period) => {
-    const type = String(period?.precipitation?.probability?.type || 'NONE').toUpperCase();
+    const code = mapGoogleConditionToWmo(period?.weatherCondition?.type)?.code ?? 0;
+    const isWet = code >= 51;
+    // A wet condition without a named type still says what falls.
+    const conditionType = !isWet ? 'NONE' : isSnowWeatherCode(code) ? 'SNOW' : code === 67 ? 'RAIN_AND_SNOW' : 'RAIN';
+    const namedType = String(period?.precipitation?.probability?.type || 'NONE').toUpperCase();
+    const type = namedType === 'NONE' ? conditionType : namedType;
     const percent = readFiniteNumber(period?.precipitation?.probability?.percent) ?? 0;
-    const isWet = (mapGoogleConditionToWmo(period?.weatherCondition?.type)?.code ?? 0) >= 51;
     return { type, percent, isWet, counts: type !== 'NONE' && (isWet || percent >= 45) };
   };
   const now = read(currentPeriod);
