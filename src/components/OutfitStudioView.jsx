@@ -22,6 +22,7 @@ import {
   resolveParentFittingTab,
 } from '../services/fittingRenderer.ts';
 import { SEASON_BEST_SWATCHES } from '../services/skinToneAnalyzer.ts';
+import { withRo } from '../shared/koreanParticle.js';
 import { VALID_LOOK_STYLE_KEYS } from '../shared/outfitStylingEngine.js';
 import { hasPremiumFeatureAccess } from '../shared/premiumFeatures.js';
 import {
@@ -2614,7 +2615,7 @@ export default function OutfitStudioView({
     showToast?.(
       tx(
         lang,
-        `${ownedMatch.name}(으)로 바로 교체했어요.`,
+        `${withRo(ownedMatch.name)} 바로 교체했어요.`,
         `Swapped to ${englishGarmentName(ownedMatch)}.`
       )
     );

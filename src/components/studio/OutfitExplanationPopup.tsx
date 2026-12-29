@@ -59,6 +59,10 @@ export interface OutfitExplanationWeatherContext {
   avgTemp?: number;
   isRainy?: boolean;
   isRaining?: boolean;
+  isSnowy?: boolean;
+  isWindy?: boolean;
+  hasSnowIceAlert?: boolean;
+  hasExtremeHeatAlert?: boolean;
   precipProb?: number | null;
 }
 

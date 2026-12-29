@@ -85,6 +85,9 @@ function resolveReasonSlotKey(slotKey, garment) {
   return /^jwl_|jewel/.test(`${slotKey} ${kind}`) ? 'jewelry' : 'accessory';
 }
 
+const THERMAL_UNDERWEAR_RE =
+  /발열|기모|내복|보온|써멀|메리노|(?:^|[^가-힣])울(?:(?![가-힣])|(?=(?:니트|혼방|소재|원단|이너|티셔츠|내의|블렌드)))|thermal|fleece|wool|merino/i;
+
 const STYLE_GRAMMAR_SUMMARIES = {
   business_casual: {
     ko: '단정한 테일러링과 편안한 소재를 섞어 출근과 모임 모두 자연스럽게 소화하도록 구성했어요.',
@@ -423,11 +426,11 @@ export function buildItemSelectionReason({
   if (slotKey === 'acc_gloves') {
     return {
       reasonKo:
-        avgTemp !== null
+        avgTemp !== null && avgTemp <= 10
           ? `기온이 ${avgTemp}°C로 낮아 외출 시 손 보온을 챙기면서 전체 ${colorKo} 톤과 어우러지게 매치했어요.`
           : `외출 시 손 보온을 챙기면서 전체 ${colorKo} 톤과 어우러지게 매치했어요.`,
       reasonEn:
-        avgTemp !== null
+        avgTemp !== null && avgTemp <= 10
           ? `Keeps hands warm at ${avgTemp}°C in a coordinated ${colorEn} finish.`
           : `Keeps hands warm in a coordinated ${colorEn} finish.`,
     };
@@ -442,21 +445,30 @@ export function buildItemSelectionReason({
 
   if (slotKey === 'socks') {
     return {
-      reasonKo: `신발과 바지 사이에서 ${colorKo} 컬러가 자연스럽게 이어지도록(또는 포인트가 되도록) 조합했어요.`,
-      reasonEn: `Bridges hem and footwear cleanly with a ${colorEn} finish.`,
+      reasonKo: `신발과 하의 사이에 ${colorKo} 컬러를 더했어요.`,
+      reasonEn: `Adds ${colorEn} between hem and footwear.`,
     };
   }
 
   if (slotKey === 'underwear' || slotKey === 'underwear_top') {
+    const garmentText = [
+      garment?.name,
+      garment?.name_en,
+      garment?.fabric,
+      garment?.subcategory,
+      garment?.notes,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const useWarmthClaim =
+      avgTemp !== null && avgTemp <= 8 && THERMAL_UNDERWEAR_RE.test(garmentText);
     return {
-      reasonKo:
-        avgTemp !== null && avgTemp <= 8
-          ? `체감 ${avgTemp}°C 추위에서 겉옷 핏을 해치지 않으면서 속보온을 챙겨주는 이너 레이어예요.`
-          : `겉옷 실루엣이 깔끔하게 떨어지도록 쾌적한 착용감의 기본 이너로 맞췄어요.`,
-      reasonEn:
-        avgTemp !== null && avgTemp <= 8
-          ? `Adds invisible base warmth at ${avgTemp}°C without adding bulk under outer layers.`
-          : `Smooth base layer chosen for comfort and clean drape under today's outfit.`,
+      reasonKo: useWarmthClaim
+        ? `체감 ${avgTemp}°C 추위에서 겉옷 핏을 해치지 않으면서 속보온을 챙겨주는 이너 레이어예요.`
+        : '겉옷 실루엣이 깔끔하게 떨어지도록 받쳐주는 기본 이너예요.',
+      reasonEn: useWarmthClaim
+        ? `Adds invisible base warmth at ${avgTemp}°C without adding bulk under outer layers.`
+        : "Base layer that keeps the drape clean under today's outfit.",
     };
   }
 
