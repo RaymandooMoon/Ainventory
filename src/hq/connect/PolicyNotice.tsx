@@ -15,7 +15,7 @@ export function PolicyNotice({ lang }: { lang: HqLang }) {
   return (
     <section className="hq-policy-notice" data-testid="hq-policy-notice" aria-labelledby="hq-policy-notice-title">
       <h2 id="hq-policy-notice-title">{updated ? key.title : t.title}</h2>
-      {updated ? <p>{key.change}</p> : (
+      {updated ? <ul>{key.changes.map((change) => <li key={change}>{change}</li>)}</ul> : (
         <>
           <ul>{t.changes.map((change) => <li key={change}>{change}</li>)}</ul>
           <p>{t.until}</p>
