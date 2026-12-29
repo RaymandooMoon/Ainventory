@@ -8,6 +8,7 @@
 | [PRIVACY_POLICY.ko.md](PRIVACY_POLICY.ko.md) · [PRIVACY_POLICY.en.md](PRIVACY_POLICY.en.md) | 개인정보처리방침 (PIPA·GDPR) |
 | [TERMS_OF_SERVICE.ko.md](TERMS_OF_SERVICE.ko.md) · [TERMS_OF_SERVICE.en.md](TERMS_OF_SERVICE.en.md) | 이용약관 (무료 베타) |
 | [2027-01-04/](2027-01-04/) | 2027년 1월 4일부터 적용되는 방침과 약관 4개. 그 전까지 `/hq/`에 7일 전 공지를 띄우고 `&version=next`로 미리 보여 준다. 이날부터 가입할 때 만 14세 이상인지 묻는다. 관리자 키 등록·교체와 기존 키에 대한 사무실 소유자의 만 16세 확인은 2027년 1월 27일 0시(한국 시간)부터 적용하고, 그 전까지 키 공지를 유지한다. 두 날짜는 `src/shared/hqPolicyDate.js`에서 정한다 |
+| [2027-01-27/](2027-01-27/) | 2027년 1월 27일부터 적용되는 방침과 약관 4개. 가입 방법을 Google 계정 하나로 바로잡고(GitHub 가입은 열려 있지 않음), 다른 사람 사무실에 남는 관리자 키는 "계정과 키를 잇는 기록이 없어" 남는다고 적는다. 그 전까지 `&version=2027-01-27`로 미리 보여 준다. GitHub 가입을 열려면 이 문장들부터 고치고 미리 알려야 한다 |
 | [PLAY_DATA_SAFETY.md](PLAY_DATA_SAFETY.md) | Google Play Console 데이터 보안 양식 답변 |
 
 ## 채워야 할 자리

@@ -2,19 +2,21 @@ import type { HqLang } from '../hqCopy.ts';
 
 export const ADMIN_KEY_NOTICE = {
   en: {
-    title: 'Age requirement for admin keys',
+    title: 'Our terms and privacy policy change on 27 January 2027 (Korean time)',
     changes: [
       'From 27 January 2027 (KST), you must be at least 16 to add or replace an OpenAI or Anthropic admin key. From that date, we also ask office owners to confirm they’re 16 or older for existing keys.',
       'We keep your account ID and the time you confirm for each key. Keys already added keep working while they wait for this answer.',
-      'If you added or replaced one in someone else’s office before that date, it stays there when you delete your account, because we have no record of who added it.',
+      'If you added or replaced one in someone else’s office before that date, it stays there when you delete your account, because we keep no lasting record of who added it.',
+      'From 27 January 2027 (KST), the terms and privacy policy name a Google account as the only way to sign up. GitHub sign-up isn’t available.',
     ],
   },
   ko: {
-    title: '관리자 키 연령 요건 안내',
+    title: '2027년 1월 27일(한국 시간)에 이용약관과 개인정보처리방침이 바뀝니다',
     changes: [
       '2027년 1월 27일(한국 시간)부터 OpenAI 또는 Anthropic 관리자 키를 등록하거나 교체하려면 만 16세 이상이어야 합니다. 이날부터 이미 등록된 키에 대해서도 사무실 소유자에게 만 16세 이상인지 묻습니다.',
       '키마다 확인한 사람의 계정 ID와 확인 시각을 보관합니다. 이미 등록된 키는 확인을 기다리는 동안에도 계속 동작합니다.',
-      '2027년 1월 27일 전에 다른 사람 사무실에 등록하거나 교체한 키는 등록한 사람 기록이 없어, 계정을 삭제해도 그 사무실에 남습니다.',
+      '2027년 1월 27일 전에 다른 사람 사무실에 등록하거나 교체한 키는 계정과 키를 잇는 기록이 없어, 계정을 삭제해도 그 사무실에 남습니다.',
+      '2027년 1월 27일(한국 시간)부터 이용약관과 개인정보처리방침에 가입 방법을 Google 계정으로만 적습니다. GitHub 가입은 열려 있지 않습니다.',
     ],
   },
 } as const;

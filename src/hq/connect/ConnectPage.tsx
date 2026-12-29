@@ -257,7 +257,7 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
   const signupNotice = ageAnswer === 'failed' ? t.authFailed : signupNoticeFor(search, lang);
   const askAge = asksForAge(search) && ageAnswer !== 'failed';
   // The server asks only under the new texts, so link those even when this device's clock runs behind.
-  const askedVersion = askAge ? '&version=next' : '';
+  const askedVersion = askAge ? '&version=2027-01-04' : '';
   const confirmAge = async () => {
     setAgeAnswer('sending');
     const next = await confirmSignupAge();
