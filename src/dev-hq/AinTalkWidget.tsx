@@ -99,6 +99,8 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   } | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const fetchScopeRef = useRef<number>(0);
+  const readNoRef = useRef(0);
+  const shownReadRef = useRef(0);
   const streamAbortRef = useRef<AbortController | null>(null);
 
   const normalizedApiBase = apiBasePath.replace(/\/+$/, '');
@@ -121,6 +123,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
 
   const loadMessages = useCallback(async () => {
     const scope = fetchScopeRef.current;
+    const readNo = ++readNoRef.current;
     try {
       const headers: Record<string, string> = { Accept: 'application/json' };
       if (chairmanToken) headers['X-Chairman-Token'] = chairmanToken;
@@ -139,7 +142,10 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
       }
       const data = (await res.json()) as { ok?: boolean; messages?: AinTalkServerMessage[] };
       if (scope !== fetchScopeRef.current) return;
+      // A read that began before a newer read or a sent message holds an older list.
+      if (readNo < shownReadRef.current) return;
       if (data.ok && Array.isArray(data.messages)) {
+        shownReadRef.current = readNo;
         setServerMessages(data.messages);
         setServerReadOk(true);
         setReadError(false);
@@ -312,6 +318,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
           }
           if (outcome.reply) appended.push(outcome.reply);
           if (appended.length > 0) {
+            shownReadRef.current = ++readNoRef.current;
             setServerMessages((prev) => mergeAinTalkMessages(prev, appended));
           }
           onChairmanMessageSent?.(activeRoomId, cleanText || `[첨부] ${activeAttachment?.name || ''}`);

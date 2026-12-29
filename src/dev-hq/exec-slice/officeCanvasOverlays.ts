@@ -200,7 +200,7 @@ function drawMooncrewOledWall(
 
       octx.fillStyle = dotColor;
       octx.font = '600 10.5px Inter, -apple-system, sans-serif';
-      octx.fillText(cleanOledLine(item.statusText, 18, '연결 안 됨'), x + 12, y + 46);
+      octx.fillText(cleanOledLine(item.statusText, 18, '최근 보고 없음'), x + 12, y + 46);
     });
   }
 
@@ -219,7 +219,7 @@ function drawMooncrewOledWall(
         `작업 ${summary.workingCount}`,
         `휴식 ${summary.breakCount}`,
         `막힘 ${summary.blockedCount}`,
-        `연결 안 됨 ${summary.notConnectedCount}`,
+        `최근 보고 없음 ${summary.notConnectedCount}`,
         ...(summary.connectedAgents > summary.items.length
           ? [`외 ${summary.connectedAgents - summary.items.length}명`]
           : []),
