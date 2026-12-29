@@ -12,6 +12,286 @@ import {
 } from '../../src/shared/googleCalendarLink.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
+const SOURCE_EXTENSIONS = new Set(['.js', '.jsx', '.ts', '.tsx']);
+const REGEX_START_KEYWORDS = new Set([
+  'return',
+  'throw',
+  'case',
+  'delete',
+  'void',
+  'typeof',
+  'yield',
+  'await',
+  'in',
+  'instanceof',
+  'new',
+  'of',
+  'else',
+  'do',
+]);
+const STRING_PRECEDING_KEYWORDS = new Set([
+  'return',
+  'case',
+  'in',
+  'of',
+  'typeof',
+  'void',
+  'delete',
+  'throw',
+  'yield',
+  'await',
+  'else',
+]);
+
+function collectSourceFiles(dirPath: string): string[] {
+  const files: string[] = [];
+  for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+    if (entry.name === 'node_modules') continue;
+    const fullPath = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...collectSourceFiles(fullPath));
+    } else if (entry.isFile() && SOURCE_EXTENSIONS.has(path.extname(entry.name))) {
+      files.push(fullPath);
+    }
+  }
+  return files.sort();
+}
+
+function countPrecedingBackslashes(text: string, index: number): number {
+  let count = 0;
+  for (let i = index - 1; i >= 0 && text[i] === '\\'; i -= 1) {
+    count += 1;
+  }
+  return count;
+}
+
+function isLikelyContraction(source: string, index: number): boolean {
+  if (source[index] !== "'" || index === 0 || index + 1 >= source.length) return false;
+  if (!/[A-Za-z]/.test(source[index - 1]) || !/[A-Za-z]/.test(source[index + 1])) return false;
+  let start = index - 1;
+  while (start > 0 && /[A-Za-z0-9_$]/.test(source[start - 1])) {
+    start -= 1;
+  }
+  return !STRING_PRECEDING_KEYWORDS.has(source.slice(start, index));
+}
+
+function findLookbehindLocations(source: string): { line: number; token: string }[] {
+  const hits: { line: number; token: string }[] = [];
+  let line = 1;
+  let i = 0;
+  let canStartRegex = true;
+  const braceStack: number[] = [];
+
+  const checkLookbehind = (mode: 'code' | 'regex' | 'string'): void => {
+    const token = source.slice(i, i + 4);
+    if (token !== '(?<=' && token !== '(?<!') return;
+    const backslashes = countPrecedingBackslashes(source, i);
+    if (mode === 'regex' && backslashes % 2 === 1) return;
+    if (mode === 'string' && backslashes % 4 === 2) return;
+    hits.push({ line, token });
+  };
+
+  const scanTemplateText = (): void => {
+    while (i < source.length) {
+      const ch = source[i];
+      if (ch === '\\') {
+        const escaped = source[i + 1];
+        if (escaped === '\r' && source[i + 2] === '\n') {
+          line += 1;
+          i += 3;
+        } else if (escaped === '\n' || escaped === '\r') {
+          line += 1;
+          i += 2;
+        } else {
+          i += 2;
+        }
+        continue;
+      }
+      if (ch === '\r') {
+        line += 1;
+        i += source[i + 1] === '\n' ? 2 : 1;
+        continue;
+      }
+      if (ch === '\n') {
+        line += 1;
+        i += 1;
+        continue;
+      }
+      if (ch === '`') {
+        i += 1;
+        canStartRegex = false;
+        return;
+      }
+      if (ch === '$' && source[i + 1] === '{') {
+        braceStack.push(0);
+        i += 2;
+        canStartRegex = true;
+        return;
+      }
+      checkLookbehind('string');
+      i += 1;
+    }
+  };
+
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+
+    if (ch === '\r') {
+      line += 1;
+      i += next === '\n' ? 2 : 1;
+      continue;
+    }
+    if (ch === '\n') {
+      line += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < source.length && source[i] !== '\n' && source[i] !== '\r') {
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < source.length) {
+        if (source[i] === '*' && source[i + 1] === '/') {
+          i += 2;
+          break;
+        }
+        if (source[i] === '\r') {
+          line += 1;
+          i += source[i + 1] === '\n' ? 2 : 1;
+          continue;
+        }
+        if (source[i] === '\n') {
+          line += 1;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '"' || (ch === "'" && !isLikelyContraction(source, i))) {
+      const quote = ch;
+      i += 1;
+      while (i < source.length) {
+        const sc = source[i];
+        if (sc === '\\') {
+          const escaped = source[i + 1];
+          if (escaped === '\r' && source[i + 2] === '\n') {
+            line += 1;
+            i += 3;
+          } else if (escaped === '\n' || escaped === '\r') {
+            line += 1;
+            i += 2;
+          } else {
+            i += 2;
+          }
+          continue;
+        }
+        if (sc === '\n' || sc === '\r') break;
+        if (sc === quote) {
+          i += 1;
+          break;
+        }
+        checkLookbehind('string');
+        i += 1;
+      }
+      canStartRegex = false;
+      continue;
+    }
+    if (ch === '`') {
+      i += 1;
+      scanTemplateText();
+      continue;
+    }
+    if (ch === '{' && braceStack.length > 0) {
+      braceStack[braceStack.length - 1] += 1;
+      canStartRegex = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '}' && braceStack.length > 0) {
+      if (braceStack[braceStack.length - 1] === 0) {
+        braceStack.pop();
+        i += 1;
+        scanTemplateText();
+        continue;
+      }
+      braceStack[braceStack.length - 1] -= 1;
+      canStartRegex = false;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && canStartRegex) {
+      i += 1;
+      let inCharClass = false;
+      while (i < source.length) {
+        const rc = source[i];
+        if (rc === '\n' || rc === '\r') break;
+        if (rc === '\\') {
+          if (source[i + 1] === '\n' || source[i + 1] === '\r') break;
+          i += 2;
+          continue;
+        }
+        if (rc === '[') {
+          inCharClass = true;
+          i += 1;
+          continue;
+        }
+        if (rc === ']') {
+          inCharClass = false;
+          i += 1;
+          continue;
+        }
+        if (rc === '/' && !inCharClass) {
+          i += 1;
+          break;
+        }
+        checkLookbehind('regex');
+        i += 1;
+      }
+      canStartRegex = false;
+      continue;
+    }
+    if (ch === ' ' || ch === '\t' || ch === '\f' || ch === '\v') {
+      i += 1;
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      let end = i + 1;
+      while (end < source.length && /[A-Za-z0-9_$]/.test(source[end])) {
+        end += 1;
+      }
+      canStartRegex = REGEX_START_KEYWORDS.has(source.slice(i, end));
+      i = end;
+      continue;
+    }
+    if (/[0-9]/.test(ch)) {
+      canStartRegex = false;
+      i += 1;
+      continue;
+    }
+    if (ch === '(') {
+      checkLookbehind('code');
+      canStartRegex = true;
+      i += 1;
+      continue;
+    }
+    if ('[{,;:=!?&|^~+-*%'.includes(ch)) {
+      canStartRegex = true;
+    } else if (ch === '>' && source[i - 1] === '=') {
+      canStartRegex = true;
+    } else if (')]}>.<'.includes(ch)) {
+      canStartRegex = false;
+    }
+    i += 1;
+  }
+
+  return hits;
+}
 
 describe('Google Calendar one-tap template link helper', () => {
   it('formats all-day events as YYYYMMDD/YYYYMMDD(next day) including month, year, and leap boundaries', () => {
@@ -398,5 +678,112 @@ describe('Google Calendar one-tap template link helper', () => {
     assert.doesNotMatch(clickHandlerMatch[0], /onRequestPremiumFeature\('calendar_export',/);
     assert.match(clickHandlerMatch[0], /window\.open\(url,\s*'_blank',\s*'noopener,noreferrer'\)/);
     assert.doesNotMatch(calSrc, /const openGoogleCalendar\b/);
+  });
+
+  it('masks adjacent international phone numbers and body measurements without losing boundary rules', () => {
+    // Adjacent phone numbers
+    assert.equal(sanitizeCalendarDetails('+14155550199 +442079460958'), '');
+    assert.equal(sanitizeCalendarDetails('+14155550199,+442079460958'), '');
+    assert.equal(sanitizeCalendarDetails('+14155550199/+442079460958'), '');
+    assert.equal(sanitizeCalendarDetails('+14155550199+442079460958'), '');
+    assert.equal(sanitizeCalendarDetails('phone: +14155550199, tel: +442079460958'), '');
+    assert.equal(sanitizeCalendarDetails('전화:+14155550199,연락처:+442079460958'), '');
+    assert.equal(sanitizeCalendarDetails('a,+14155550199,+442079460958,b'), 'a, b');
+
+    // Adjacent Korean body measurements
+    assert.equal(sanitizeCalendarDetails('키 170cm 몸무게 60kg'), '');
+    assert.equal(sanitizeCalendarDetails('키170 체중60'), '');
+    assert.equal(sanitizeCalendarDetails('키170체중60'), '');
+    assert.equal(sanitizeCalendarDetails('키170,체중60'), '');
+    assert.equal(sanitizeCalendarDetails('코디 키 170cm 몸무게 60kg 메모'), '코디 메모');
+    assert.equal(sanitizeCalendarDetails('허리둘레 32인치키 170'), '');
+    assert.equal(sanitizeCalendarDetails('허리둘레 32인치카키 170'), '카키 170');
+
+    // Garment color words containing "키" stay intact
+    assert.equal(sanitizeCalendarDetails('카키 170'), '카키 170');
+    assert.equal(sanitizeCalendarDetails('카키 170 트렌치 코트'), '카키 170 트렌치 코트');
+    assert.equal(sanitizeCalendarDetails('카키 170cm'), '카키 170cm');
+    assert.equal(sanitizeCalendarDetails('카키 170, 키 178cm'), '카키 170');
+
+    // Phone numbers right after a letter or digit keep the same boundary behavior as before
+    assert.equal(sanitizeCalendarDetails('a+14155550199'), 'a+14155550199');
+    assert.equal(sanitizeCalendarDetails('Z+14155550199'), 'Z+14155550199');
+    assert.equal(sanitizeCalendarDetails('0+14155550199'), '0+14155550199');
+    assert.equal(sanitizeCalendarDetails('9+442079460958'), '9+442079460958');
+    assert.equal(sanitizeCalendarDetails('phone+14155550199'), 'phone+14155550199');
+    assert.equal(sanitizeCalendarDetails('xphone:+14155550199 ok'), 'xphone: ok');
+    assert.equal(sanitizeCalendarDetails('x전화번호+14155550199'), 'x');
+    assert.equal(sanitizeCalendarDetails('김+14155550199'), '김');
+
+    // Numbers (and optional labels) at the start of the text
+    assert.equal(sanitizeCalendarDetails('+14155550199'), '');
+    assert.equal(sanitizeCalendarDetails('+44 20 7946 0958 봄 코디'), '봄 코디');
+    assert.equal(sanitizeCalendarDetails('+14155550199\n봄 코디'), '봄 코디');
+    assert.equal(sanitizeCalendarDetails('phone:+14155550199'), '');
+    assert.equal(sanitizeCalendarDetails('tel: +44 20 7946 0958'), '');
+    assert.equal(sanitizeCalendarDetails('mobile +14155550199'), '');
+    assert.equal(sanitizeCalendarDetails('연락처:+81312345678'), '');
+    assert.equal(sanitizeCalendarDetails('전화번호+14155550199'), '');
+    assert.equal(sanitizeCalendarDetails('키 170'), '');
+    assert.equal(sanitizeCalendarDetails('키170 봄 코디'), '봄 코디');
+    assert.equal(sanitizeCalendarDetails('170'), '170');
+  });
+
+  it('has no regex lookbehind outside comments in src/ (unsupported in Safari before 16.4)', () => {
+    assert.deepEqual(
+      findLookbehindLocations('const r = /(?<name>a)/; // (?<=b)\n/* (?<!c) */'),
+      []
+    );
+    assert.deepEqual(
+      findLookbehindLocations('const r = /\\(?<=a)/; const s = "\\\\(?<!b)";'),
+      []
+    );
+    assert.deepEqual(
+      findLookbehindLocations('const r = (x) => /\\(?<!a)/;'),
+      []
+    );
+    assert.deepEqual(
+      findLookbehindLocations("<div>Don't {/* (?<!a) */}</div>"),
+      []
+    );
+    assert.deepEqual(
+      findLookbehindLocations('const r = /(?<=a)b/;\nconst s = /(?<!c)d/;'),
+      [
+        { line: 1, token: '(?<=' },
+        { line: 2, token: '(?<!' },
+      ]
+    );
+    assert.deepEqual(
+      findLookbehindLocations('const r = new RegExp("(?<!a)b");\nconst s = `(?<=c)d`;'),
+      [
+        { line: 1, token: '(?<!' },
+        { line: 2, token: '(?<=' },
+      ]
+    );
+
+    const srcDir = path.join(REPO_ROOT, 'src');
+    const sourceFiles = collectSourceFiles(srcDir);
+    assert.ok(sourceFiles.length > 0, 'Expected source files under src/');
+
+    const violations: string[] = [];
+    for (const filePath of sourceFiles) {
+      const content = fs.readFileSync(filePath, 'utf8');
+      const hits = findLookbehindLocations(content);
+      if (hits.length > 0) {
+        const relPath = path.relative(REPO_ROOT, filePath).replace(/\\/g, '/');
+        for (const hit of hits) {
+          violations.push(`${relPath}:${hit.line} (${hit.token})`);
+        }
+      }
+    }
+
+    assert.deepEqual(
+      violations,
+      [],
+      [
+        'Regex lookbehind is not supported in Safari before 16.4 (fails to parse on iOS 15.0+):',
+        ...violations,
+      ].join('\n')
+    );
   });
 });
