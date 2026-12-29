@@ -296,7 +296,7 @@ describe('review4 API fixes: empty fields, shopping analyze, idempotency, calend
     assert.equal(json.candidate.subcategory, '');
     assert.equal(json.candidate.color_name, '');
     assert.equal(json.candidate.color_hex, '');
-    assert.equal(json.analysis.verdict, 'buy');
+    assert.equal(json.analysis.verdict, 'unknown');
     assert.doesNotMatch(`${json.analysis.headline} ${json.analysis.summary}`, /네이비|컬러|색감|톤/);
 
     const stored = await dbRef

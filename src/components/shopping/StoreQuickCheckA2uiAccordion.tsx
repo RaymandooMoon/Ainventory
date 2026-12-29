@@ -128,9 +128,11 @@ export default function StoreQuickCheckA2uiAccordion({
   onHighlightSimilarGarment,
 }: StoreQuickCheckA2uiAccordionProps) {
   const [drawerOpen, setDrawerOpen] = useState(true);
-  const verifiedAwardedXp = normalizeAwardedXp(awardedXp);
   const verdictLower = String(verdict || 'consider').toLowerCase();
-  const isBuyFresh = verdictLower === 'buy' || (similarCount === 0 && maxSimilarity < 40);
+  const isUnknownVerdict = verdictLower === 'unknown';
+  const verifiedAwardedXp = isUnknownVerdict ? null : normalizeAwardedXp(awardedXp);
+  const isBuyFresh =
+    !isUnknownVerdict && (verdictLower === 'buy' || (similarCount === 0 && maxSimilarity < 40));
   const cpw10 =
     estimatedCpw10Wears !== null && estimatedCpw10Wears !== undefined
       ? Math.max(0, Math.round(Number(estimatedCpw10Wears) || 0))
@@ -160,6 +162,7 @@ export default function StoreQuickCheckA2uiAccordion({
     // Use server-emitted surface on initial pairing when not yet skipped, stripping any
     // unverified XP bonus metric until the server confirms XP was awarded for this check.
     if (
+      !isUnknownVerdict &&
       selectedPairingIdx === 0 &&
       !decisionPassed &&
       verifiedAwardedXp === null &&
@@ -191,6 +194,7 @@ export default function StoreQuickCheckA2uiAccordion({
     });
   }, [
     serverMessages,
+    isUnknownVerdict,
     selectedPairingIdx,
     decisionPassed,
     verifiedAwardedXp,
@@ -257,16 +261,20 @@ export default function StoreQuickCheckA2uiAccordion({
         </div>
         <div className="editorial-stat-cell">
           <span className="editorial-stat-label">
-            {isBuyFresh
-              ? tx(lang, '호환 보유 옷', 'Closet Matches')
-              : tx(lang, '패스 시 절약', 'Skip Savings')}
+            {isUnknownVerdict
+              ? tx(lang, '비교 상태', 'Comparison')
+              : isBuyFresh
+                ? tx(lang, '호환 보유 옷', 'Closet Matches')
+                : tx(lang, '패스 시 절약', 'Skip Savings')}
           </span>
-          <span className="editorial-stat-value is-positive">
-            {isBuyFresh
-              ? tx(lang, `${compatibleCount}벌`, `${compatibleCount} pcs`)
-              : price > 0
-                ? formatKRW(price)
-                : tx(lang, '중복 방지', 'Saved')}
+          <span className={isUnknownVerdict ? 'editorial-stat-value' : 'editorial-stat-value is-positive'}>
+            {isUnknownVerdict
+              ? tx(lang, '비교하지 못함', 'Not compared')
+              : isBuyFresh
+                ? tx(lang, `${compatibleCount}벌`, `${compatibleCount} pcs`)
+                : price > 0
+                  ? formatKRW(price)
+                  : tx(lang, '중복 방지', 'Saved')}
           </span>
         </div>
         {verifiedAwardedXp !== null ? (

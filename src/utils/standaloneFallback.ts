@@ -6,7 +6,7 @@
 
 import type { GarmentRecord, UserProfile } from '../contracts/carbonDesignContract.ts';
 import { ACCOUNT_CHANGED, matchesMember } from '../shared/memberConfirmation.js';
-import { colorSimilarityScore } from '../shared/colorMath.js';
+import { decideShoppingVerdict, scoreOwnedItem } from '../shared/shoppingSimilarity.js';
 import { mergeGarmentDetails } from '../shared/garmentEditPatch.js';
 import { costPerWear } from '../shared/costPerWear.js';
 import { filterActiveClosetGarments, normalizeGarmentStatus } from '../shared/garmentStatus.js';
@@ -1296,44 +1296,50 @@ function computeStandaloneShoppingAnalysis(
   const sameCat = closetItems.filter((g) => g.category === category);
   const scored = sameCat
     .map((item) => {
-      const subScore =
-        subcategory && item.subcategory === subcategory ? 45 : 22;
-      const cScore = colorSimilarityScore(colorHex, item.color_hex);
-      const colorCompared = cScore !== null;
-      const similarity = colorCompared
-        ? Math.min(98, subScore + Math.round((cScore / 100) * 53))
-        : Math.round((subScore / 45) * 80);
+      const { similarity, colorCompared, subcategoryKnown } = scoreOwnedItem(
+        { subcategory, color_name: colorName, color_hex: colorHex },
+        item
+      );
       const cpw = costPerWear(item.price, item.wear_count);
-      return { ...item, similarity, cpw, colorCompared };
+      return { ...item, similarity, cpw, colorCompared, subcategoryKnown };
     })
     .sort((a, b) => b.similarity - a.similarity);
 
   const similarItems = scored.filter((i) => i.similarity >= 68);
-  const hasColorComparedMatch = similarItems.some((i) => i.colorCompared);
   const topMatch = similarItems[0];
-  const maxSimilarity = scored[0]?.similarity ?? 0;
+  const { verdict, similarCount, maxSimilarity, uncomparedCount } = decideShoppingVerdict(scored);
+  const allUncompared = scored.length > 0 && uncomparedCount === scored.length;
 
-  let verdict: 'buy' | 'consider' | 'skip' = 'buy';
   let confidenceLabel = '옷장 빈틈 채우기 · 구매 적극 지지';
   let headline = '내 옷장에 비슷한 옷이 없습니다. 사셔도 좋습니다!';
   let summary = colorName
     ? `현재 옷장에 ${colorName} 톤의 동일 카테고리 중복 아이템이 없습니다. 옷장 활용도를 높여줄 선택입니다.`
     : '현재 옷장에 동일 카테고리 중복 아이템이 없습니다. 옷장 활용도를 높여줄 선택입니다.';
 
-  if (hasColorComparedMatch && (similarItems.length >= 2 || maxSimilarity >= 86)) {
-    verdict = 'skip';
+  if (verdict === 'unknown') {
+    confidenceLabel = '비교하지 못함';
+    if (allUncompared) {
+      headline = '옷 정보가 부족해 비교하지 못했습니다';
+      summary = '옷의 세부 종류나 색을 적은 뒤 다시 확인해 주세요.';
+    } else {
+      headline = `옷장의 ${uncomparedCount}벌은 비교하지 못했습니다`;
+      summary = '비교한 옷 가운데 비슷한 옷은 없었습니다. 비교하지 못한 옷은 세부 종류와 색을 적으면 비교할 수 있습니다.';
+    }
+  } else if (verdict === 'skip') {
     confidenceLabel = '중복 구매 주의 · 보유 아이템 활용 권장';
-    headline = `내 옷장에 비슷한 옷이 ${similarItems.length}벌 있습니다 (최대 유사도 ${maxSimilarity}%)`;
+    headline = `내 옷장에 비슷한 옷이 ${similarCount}벌 있습니다 (최대 유사도 ${maxSimilarity}%)`;
     summary = topMatch?.colorCompared
-      ? `'${topMatch.name || '보유 의류'}'와 색감·실루엣이 크게 겹칩니다. 기존 옷을 먼저 활용하시는 것을 권장합니다.`
-      : `'${topMatch?.name || '보유 의류'}'와 종류·실루엣이 크게 겹칩니다. 기존 옷을 먼저 활용하시는 것을 권장합니다.`;
-  } else if (similarItems.length >= 1) {
-    verdict = 'consider';
+      ? `'${topMatch.name || '보유 의류'}'와(과) 색과 종류가 거의 겹칩니다. 기존 옷을 먼저 활용하시는 것을 권장합니다.`
+      : `'${topMatch?.name || '보유 의류'}'와(과) 종류가 겹칩니다. 기존 옷을 먼저 활용하시는 것을 권장합니다.`;
+  } else if (verdict === 'consider') {
     confidenceLabel = '비슷한 무드 보유 · 디테일 비교 권장';
-    headline = `비슷한 옷이 ${similarItems.length}벌 있습니다 (유사도 ${maxSimilarity}%)`;
-    summary = topMatch?.colorCompared
-      ? `보유 중인 '${topMatch.name || '보유 의류'}'과 같은 계열이지만 소재나 두께감이 다르다면 교차 착용용으로 고려해볼 만합니다.`
-      : `보유 중인 '${topMatch?.name || '보유 의류'}'과 같은 종류입니다. 소재나 두께감이 다르다면 교차 착용용으로 고려해볼 만합니다.`;
+    headline = `비슷한 옷이 ${similarCount}벌 있습니다 (유사도 ${maxSimilarity}%)`;
+    const matchName = topMatch?.name || '보유 의류';
+    summary = !topMatch?.subcategoryKnown
+      ? `보유 중인 '${matchName}'과(와) 색이 비슷합니다. 세부 종류가 적혀 있지 않아 같은 옷인지는 직접 확인해 주세요.`
+      : topMatch?.colorCompared
+        ? `보유 중인 '${matchName}'과 같은 계열이지만 소재나 두께감이 다르다면 교차 착용용으로 고려해볼 만합니다.`
+        : `보유 중인 '${matchName}'과 같은 종류입니다. 소재나 두께감이 다르다면 교차 착용용으로 고려해볼 만합니다.`;
   }
 
   const pairingPool = closetItems.filter((g) => g.category !== category).slice(0, 3);
@@ -1366,10 +1372,12 @@ function computeStandaloneShoppingAnalysis(
       confidenceLabel,
       headline,
       summary,
-      similarCount: similarItems.length,
+      similarCount,
       maxSimilarity,
+      uncomparedCount,
+      comparedCount: scored.length - uncomparedCount,
       similarItems: similarItems.slice(0, 4),
-      closestOtherItems: similarItems.length === 0 ? scored.slice(0, 2) : [],
+      closestOtherItems: !allUncompared && similarItems.length === 0 ? scored.slice(0, 2) : [],
       compatibleCount: closetItems.filter((g) => g.category !== category).length,
       pairingOutfits,
       partnerInsight: null,
@@ -2169,6 +2177,44 @@ export async function handleStandaloneApiFallback(
     const cachedDemo = await readCachedResponse<{ garments?: GarmentRecord[] }>(
       `demo:/garments?closet=${encodeURIComponent(targetCloset)}`
     );
+    const hasSavedCloset =
+      Array.isArray(cachedAuth?.garments) ||
+      Array.isArray(cachedDemo?.garments) ||
+      isBuiltInStandaloneCloset(targetCloset);
+    if (!hasSavedCloset) {
+      // Uncached personal closets (including partial device-only items) cannot be compared offline.
+      const price = Math.max(0, Number(body.price) || 0);
+      return {
+        checkId: null,
+        isSampleDemo: true,
+        candidate: {
+          closet_owner: targetCloset,
+          candidate_name: String(body.candidate_name || '매장 촬영 새 옷'),
+          category: String(body.category || 'top'),
+          subcategory: String(body.subcategory || ''),
+          color_name: String(body.color_name ?? '').trim(),
+          color_hex: String(body.color_hex ?? '').trim(),
+          price,
+          image_url: String(body.image_data || body.image_url || '/seed/store-navy-sweater.jpg'),
+        },
+        analysis: {
+          verdict: 'unknown',
+          confidenceLabel: '비교하지 못함',
+          headline: '옷장을 읽지 못해 비교하지 못했습니다',
+          summary: '인터넷에 연결된 뒤 다시 확인해 주세요.',
+          similarCount: 0,
+          maxSimilarity: 0,
+          uncomparedCount: 0,
+          comparedCount: 0,
+          similarItems: [],
+          closestOtherItems: [],
+          compatibleCount: 0,
+          pairingOutfits: [],
+          partnerInsight: null,
+          estimatedCpw10Wears: price > 0 ? Math.round(price / 10) : null,
+        },
+      };
+    }
     const rawPool =
       cachedAuth?.garments ||
       cachedDemo?.garments ||
