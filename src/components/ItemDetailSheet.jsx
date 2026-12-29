@@ -744,9 +744,9 @@ function ItemDetailContent({
           save_history: isMember,
           candidate_name: name.trim() || garment.name,
           category,
-          subcategory: garment.subcategory || 'knit',
-          color_name: garment.color_name || '차콜',
-          color_hex: garment.color_hex || '#2F3136',
+          subcategory: garment.subcategory || '',
+          color_name: garment.color_name || '',
+          color_hex: garment.color_hex || '',
           price: Math.max(0, Number(String(price).replace(/[^0-9]/g, '')) || 0),
           image_url: garment.image_url,
         }),
@@ -1720,23 +1720,37 @@ function ItemDetailContent({
             </button>
           </div>
 
-          {dupAnalysis && (
+          {dupAnalysis && (() => {
+            const isUnknownDup = String(dupAnalysis.verdict || '').toLowerCase() === 'unknown';
+            return (
             <div className="sc-dup-result-box" role="status" data-item-dup-result="true">
               <div className="flex items-center justify-between font-semibold">
                 <span>
-                  {dupAnalysis.similarCount > 0
-                    ? tx(
-                        lang,
-                        `옷장에 비슷한 옷이 ${dupAnalysis.similarCount}벌 있어요`,
-                        `${dupAnalysis.similarCount} similar item(s) in your closet`
-                      )
-                    : tx(lang, '옷장에 겹치는 옷이 없어요', 'No duplicate items found')}
+                  {isUnknownDup
+                    ? tx(lang, '비교하지 못했어요', 'Could not compare')
+                    : dupAnalysis.similarCount > 0
+                      ? tx(
+                          lang,
+                          `옷장에 비슷한 옷이 ${dupAnalysis.similarCount}벌 있어요`,
+                          `${dupAnalysis.similarCount} similar item(s) in your closet`
+                        )
+                      : tx(lang, '옷장에 겹치는 옷이 없어요', 'No duplicate items found')}
                 </span>
                 <span className="tabular-nums">
-                  {tx(lang, `유사도 ${dupAnalysis.maxSimilarity || 0}%`, `${dupAnalysis.maxSimilarity || 0}% match`)}
+                  {isUnknownDup
+                    ? tx(lang, '비교하지 못함', 'Not compared')
+                    : tx(lang, `유사도 ${dupAnalysis.maxSimilarity || 0}%`, `${dupAnalysis.maxSimilarity || 0}% match`)}
                 </span>
               </div>
-              {dupAnalysis.summary && <p className="text-xs opacity-75 m-0">{dupAnalysis.summary}</p>}
+              {isUnknownDup ? (
+                <p className="text-xs opacity-75 m-0">
+                  {lang === 'en'
+                    ? 'Your closet or the item type could not be read, so nothing was compared.'
+                    : dupAnalysis.summary || '옷 종류나 옷장을 읽지 못해 비교하지 못했어요.'}
+                </p>
+              ) : (
+                dupAnalysis.summary && <p className="text-xs opacity-75 m-0">{dupAnalysis.summary}</p>
+              )}
 
               {Array.isArray(dupAnalysis.similarItems) && dupAnalysis.similarItems.length > 0 && (
                 <div data-item-dup-similar="true">
@@ -1827,6 +1841,7 @@ function ItemDetailContent({
                 </div>
               )}
 
+              {!isUnknownDup && (
               <div className="sc-dup-decision-row" data-item-dup-decisions="true">
                 <button
                   type="button"
@@ -1849,8 +1864,10 @@ function ItemDetailContent({
                   <span>{tx(lang, '구매할게요', "I'll buy it")}</span>
                 </button>
               </div>
+              )}
             </div>
-          )}
+            );
+          })()}
 
           {promoteOpen && realClosets.length > 0 && (
             <div className="sc-card-box" data-wish-promote-panel="true">

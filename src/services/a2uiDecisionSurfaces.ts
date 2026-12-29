@@ -181,6 +181,7 @@ export function buildStoreQuickCheckA2uiMessages(
 ): A2uiAgentToRendererMessage[] {
   const isEn = params.lang === 'en';
   const verdictLower = String(params.verdict || 'consider').toLowerCase();
+  const isUnknown = verdictLower === 'unknown';
   const verdictTone =
     verdictLower === 'skip' ? 'skip' : verdictLower === 'buy' ? 'buy' : 'caution';
   const maxSim = Math.max(0, Math.min(100, safeInt(params.maxSimilarity, 0)));
@@ -188,6 +189,7 @@ export function buildStoreQuickCheckA2uiMessages(
   const price = Math.max(0, safeInt(params.price, 0));
   const rawAwardedXp = Number(params.awardedXp);
   const awardedXp =
+    !isUnknown &&
     params.awardedXp !== null &&
     params.awardedXp !== undefined &&
     Number.isFinite(rawAwardedXp) &&
@@ -208,42 +210,53 @@ export function buildStoreQuickCheckA2uiMessages(
   const sleeper = boundedSimilar.find((it) => safeInt(it.wear_count, 0) === 0);
 
   const checklistItems: Array<Record<string, unknown>> = [];
-  if (sleeper) {
-    const sleeperName = safeStr(isEn ? englishGarmentName(sleeper) : sleeper.name, isEn ? 'Owned item' : '보유 옷', 60);
+  if (isUnknown) {
     checklistItems.push({
-      key: `sleeper_${safeInt(sleeper.id, 1)}`,
+      key: 'retry_compare',
       label: isEn
-        ? `Wear unworn "${sleeperName}" once before buying`
-        : `잠자는 "${sleeperName}" 먼저 1회 입기`,
-      caption: isEn ? '0 wears logged in your closet' : '보유 중 · 0회 착용 기록',
+        ? 'Check your connection or item type, then compare again'
+        : '인터넷 연결이나 옷 종류를 확인한 뒤 다시 비교해 보세요',
+      caption: isEn ? 'Not compared yet' : '아직 비교하지 못함',
       checked: false,
     });
-  } else if (topSimilar) {
-    const topName = safeStr(isEn ? englishGarmentName(topSimilar) : topSimilar.name, isEn ? 'Owned item' : '보유 옷', 60);
+  } else {
+    if (sleeper) {
+      const sleeperName = safeStr(isEn ? englishGarmentName(sleeper) : sleeper.name, isEn ? 'Owned item' : '보유 옷', 60);
+      checklistItems.push({
+        key: `sleeper_${safeInt(sleeper.id, 1)}`,
+        label: isEn
+          ? `Wear unworn "${sleeperName}" once before buying`
+          : `잠자는 "${sleeperName}" 먼저 1회 입기`,
+        caption: isEn ? '0 wears logged in your closet' : '보유 중 · 0회 착용 기록',
+        checked: false,
+      });
+    } else if (topSimilar) {
+      const topName = safeStr(isEn ? englishGarmentName(topSimilar) : topSimilar.name, isEn ? 'Owned item' : '보유 옷', 60);
+      checklistItems.push({
+        key: `compare_${topSimilarId || 1}`,
+        label: isEn
+          ? `Compare fit with "${topName}"`
+          : `보유한 "${topName}"과 핏·소재 비교`,
+        caption: isEn ? `${maxSim}% similarity` : `유사도 ${maxSim}%`,
+        checked: false,
+      });
+    }
     checklistItems.push({
-      key: `compare_${topSimilarId || 1}`,
+      key: 'check_pairing_versatility',
       label: isEn
-        ? `Compare fit with "${topName}"`
-        : `보유한 "${topName}"과 핏·소재 비교`,
-      caption: isEn ? `${maxSim}% similarity` : `유사도 ${maxSim}%`,
+        ? 'Confirm 2+ pairings with your current wardrobe'
+        : '보유 옷으로 2가지 이상 코디 조합 확인',
+      caption:
+        params.selectedPairingGarmentIds && params.selectedPairingGarmentIds.length > 0
+          ? isEn
+            ? `${params.selectedPairingGarmentIds.length} owned items ready to preview`
+            : `보유 ${params.selectedPairingGarmentIds.length}벌 스튜디오 시착 준비됨`
+          : isEn
+            ? 'Check outerwear and bottom balance'
+            : '보유 아우터·하의와 톤 균형 확인',
       checked: false,
     });
   }
-  checklistItems.push({
-    key: 'check_pairing_versatility',
-    label: isEn
-      ? 'Confirm 2+ pairings with your current wardrobe'
-      : '보유 옷으로 2가지 이상 코디 조합 확인',
-    caption:
-      params.selectedPairingGarmentIds && params.selectedPairingGarmentIds.length > 0
-        ? isEn
-          ? `${params.selectedPairingGarmentIds.length} owned items ready to preview`
-          : `보유 ${params.selectedPairingGarmentIds.length}벌 스튜디오 시착 준비됨`
-        : isEn
-          ? 'Check outerwear and bottom balance'
-          : '보유 아우터·하의와 톤 균형 확인',
-    checked: false,
-  });
 
   const pairingIds = (params.selectedPairingGarmentIds || [])
     .filter((id) => Number.isSafeInteger(id) && id > 0)
@@ -274,8 +287,11 @@ export function buildStoreQuickCheckA2uiMessages(
       estimatedSavingKrw: { '@path': '/candidate/price' },
       passed: { '@path': '/verdict/passed' },
       primaryAction: {
-        label:
-          price > 0
+        label: isUnknown
+          ? isEn
+            ? 'Skip'
+            : '패스하기'
+          : price > 0
             ? isEn
               ? `Skip & Save ${formatKrw(price, 'en')}`
               : `패스하고 ${formatKrw(price, 'ko')} 절약 기록`
@@ -326,8 +342,11 @@ export function buildStoreQuickCheckA2uiMessages(
     });
   }
 
-  const verdictBadge =
-    verdictTone === 'skip'
+  const verdictBadge = isUnknown
+    ? isEn
+      ? 'Not compared'
+      : '비교하지 못함'
+    : verdictTone === 'skip'
       ? isEn
         ? `Pass Advised · ${maxSim}% match`
         : `패스 권장 · 유사도 ${maxSim}%`
@@ -339,8 +358,11 @@ export function buildStoreQuickCheckA2uiMessages(
           ? `Compare Fit · ${maxSim}% match`
           : `핏 비교 권장 · 유사도 ${maxSim}%`;
 
-  const headline =
-    verdictTone === 'skip'
+  const headline = isUnknown
+    ? isEn
+      ? 'Could not compare with your closet yet'
+      : '옷장과 비교하지 못했어요'
+    : verdictTone === 'skip'
       ? isEn
         ? `You already own ${Math.max(1, similarCount)} similar item${similarCount > 1 ? 's' : ''}`
         : `이미 비슷한 옷 ${Math.max(1, similarCount)}벌이 옷장에 있어요`
@@ -382,17 +404,22 @@ export function buildStoreQuickCheckA2uiMessages(
               label: isEn ? 'Est. 10-Wear CPW' : '10회 예상 CPW',
               value: cpw10 > 0 ? formatKrw(cpw10, params.lang) : isEn ? 'Add price' : '가격 입력',
             },
-            verdictTone === 'buy'
+            isUnknown
               ? {
-                  label: isEn ? 'Compatible Closet' : '호환 보유 옷',
-                  value: isEn
-                    ? `${Math.max(0, safeInt(params.compatibleCount, 0))} pcs`
-                    : `${Math.max(0, safeInt(params.compatibleCount, 0))}벌`,
+                  label: isEn ? 'Comparison' : '비교 상태',
+                  value: isEn ? 'Not compared' : '비교하지 못함',
                 }
-              : {
-                  label: isEn ? 'Save by Skipping' : '패스 시 절약',
-                  value: price > 0 ? formatKrw(price, params.lang) : isEn ? 'Avoid dup' : '중복 방지',
-                },
+              : verdictTone === 'buy'
+                ? {
+                    label: isEn ? 'Compatible Closet' : '호환 보유 옷',
+                    value: isEn
+                      ? `${Math.max(0, safeInt(params.compatibleCount, 0))} pcs`
+                      : `${Math.max(0, safeInt(params.compatibleCount, 0))}벌`,
+                  }
+                : {
+                    label: isEn ? 'Save by Skipping' : '패스 시 절약',
+                    value: price > 0 ? formatKrw(price, params.lang) : isEn ? 'Avoid dup' : '중복 방지',
+                  },
             ...(awardedXp !== null
               ? [
                   {

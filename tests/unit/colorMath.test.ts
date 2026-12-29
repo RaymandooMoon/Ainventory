@@ -158,8 +158,8 @@ describe('colorMath isomorphic color conversions', () => {
       emptySubCloset,
       []
     );
-    assert.equal(emptySubResult.verdict, 'buy');
-    assert.equal(emptySubResult.maxSimilarity, 25);
+    assert.equal(emptySubResult.verdict, 'unknown');
+    assert.equal(emptySubResult.maxSimilarity, 0);
     assert.equal(emptySubResult.summary.includes('  '), false);
     assert.doesNotMatch(`${emptySubResult.headline} ${emptySubResult.summary}`, /컬러|색감|톤|계열|그레이|차콜/);
 
@@ -174,8 +174,8 @@ describe('colorMath isomorphic color conversions', () => {
       closet,
       []
     );
-    assert.equal(omittedSubResult.verdict, 'buy');
-    assert.equal(omittedSubResult.maxSimilarity, 25);
+    assert.equal(omittedSubResult.verdict, 'unknown');
+    assert.equal(omittedSubResult.maxSimilarity, 0);
   });
 
   it('matches closest canonical palette entry without mutating COLOR_PALETTE', () => {

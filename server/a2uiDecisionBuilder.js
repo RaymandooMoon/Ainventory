@@ -93,6 +93,7 @@ export function buildShoppingDecisionA2uiSurface({
 } = {}) {
   const isEn = lang === 'en';
   const verdict = String(analysis.verdict || 'consider').toLowerCase();
+  const isUnknown = verdict === 'unknown';
   const verdictTone = verdict === 'skip' ? 'skip' : verdict === 'buy' ? 'buy' : 'caution';
   const maxSim = Math.max(0, Math.min(100, safeInt(analysis.maxSimilarity, 0)));
   const similarCount = Math.max(0, safeInt(analysis.similarCount, 0));
@@ -119,8 +120,11 @@ export function buildShoppingDecisionA2uiSurface({
   );
   const partnerInsight = safeStr(analysis.partnerInsight || '', '', 220);
 
-  const verdictBadge =
-    verdictTone === 'skip'
+  const verdictBadge = isUnknown
+    ? isEn
+      ? 'Not compared'
+      : '비교하지 못함'
+    : verdictTone === 'skip'
       ? isEn
         ? `Pass Advised · ${maxSim}% match`
         : `패스 권장 · 유사도 ${maxSim}%`
@@ -132,8 +136,11 @@ export function buildShoppingDecisionA2uiSurface({
           ? `Compare Fit · ${maxSim}% match`
           : `핏 비교 권장 · 유사도 ${maxSim}%`;
 
-  const headline =
-    verdictTone === 'skip'
+  const headline = isUnknown
+    ? isEn
+      ? 'Could not compare with your closet yet'
+      : '옷장과 비교하지 못했어요'
+    : verdictTone === 'skip'
       ? isEn
         ? `You already own ${Math.max(1, similarCount)} similar item${similarCount > 1 ? 's' : ''}`
         : `이미 비슷한 옷 ${Math.max(1, similarCount)}벌이 옷장에 있어요`
@@ -151,56 +158,77 @@ export function buildShoppingDecisionA2uiSurface({
       value: cpw10 > 0 ? formatKrwLabel(cpw10, lang) : isEn ? 'Add price' : '가격 입력',
       tone: 'neutral',
     },
-    verdictTone === 'buy'
+    isUnknown
       ? {
-          label: isEn ? 'Compatible Pieces' : '어울리는 보유 옷',
-          value: isEn
-            ? `${Math.max(0, safeInt(analysis.compatibleCount, 0))} items`
-            : `${Math.max(0, safeInt(analysis.compatibleCount, 0))}벌`,
-          tone: 'low',
+          label: isEn ? 'Comparison' : '비교 상태',
+          value: isEn ? 'Not compared' : '비교하지 못함',
+          tone: 'neutral',
         }
-      : {
-          label: isEn ? 'Save by Skipping' : '패스 시 절약',
-          value: price > 0 ? formatKrwLabel(price, lang) : isEn ? 'Avoid dup' : '중복 방지',
-          tone: 'low',
-        },
-    {
-      label: isEn ? 'Skip Bonus' : '절약 보너스',
-      value: '+35 XP',
-      tone: verdictTone === 'skip' ? 'low' : 'neutral',
-    },
+      : verdictTone === 'buy'
+        ? {
+            label: isEn ? 'Compatible Pieces' : '어울리는 보유 옷',
+            value: isEn
+              ? `${Math.max(0, safeInt(analysis.compatibleCount, 0))} items`
+              : `${Math.max(0, safeInt(analysis.compatibleCount, 0))}벌`,
+            tone: 'low',
+          }
+        : {
+            label: isEn ? 'Save by Skipping' : '패스 시 절약',
+            value: price > 0 ? formatKrwLabel(price, lang) : isEn ? 'Avoid dup' : '중복 방지',
+            tone: 'low',
+          },
+    ...(isUnknown
+      ? []
+      : [
+          {
+            label: isEn ? 'Skip Bonus' : '절약 보너스',
+            value: '+35 XP',
+            tone: verdictTone === 'skip' ? 'low' : 'neutral',
+          },
+        ]),
   ];
 
   const checklistItems = [];
-  if (sleeperSimilar && safeStr(sleeperSimilar.name)) {
+  if (isUnknown) {
     checklistItems.push({
-      key: `wear_sleeper_${safeInt(sleeperSimilar.id, 1)}`,
+      key: 'retry_compare',
       label: isEn
-        ? `Wear unworn "${safeStr(sleeperSimilar.name, '', 60)}" once before buying`
-        : `잠자는 "${safeStr(sleeperSimilar.name, '', 60)}" 먼저 1회 입기`,
-      caption: isEn ? '0 wears recorded in your closet' : '보유 중 · 0회 착용 기록',
+        ? 'Check your connection or item type, then compare again'
+        : '인터넷 연결이나 옷 종류를 확인한 뒤 다시 비교해 보세요',
+      caption: isEn ? 'Not compared yet' : '아직 비교하지 못함',
       checked: false,
     });
-  } else if (topSimilar && safeStr(topSimilar.name)) {
+  } else {
+    if (sleeperSimilar && safeStr(sleeperSimilar.name)) {
+      checklistItems.push({
+        key: `wear_sleeper_${safeInt(sleeperSimilar.id, 1)}`,
+        label: isEn
+          ? `Wear unworn "${safeStr(sleeperSimilar.name, '', 60)}" once before buying`
+          : `잠자는 "${safeStr(sleeperSimilar.name, '', 60)}" 먼저 1회 입기`,
+        caption: isEn ? '0 wears recorded in your closet' : '보유 중 · 0회 착용 기록',
+        checked: false,
+      });
+    } else if (topSimilar && safeStr(topSimilar.name)) {
+      checklistItems.push({
+        key: `compare_similar_${topSimilarId || 1}`,
+        label: isEn
+          ? `Compare silhouette with "${safeStr(topSimilar.name, '', 60)}"`
+          : `보유한 "${safeStr(topSimilar.name, '', 60)}"과 핏·소재 비교`,
+        caption: isEn ? `${maxSim}% similarity` : `유사도 ${maxSim}%`,
+        checked: false,
+      });
+    }
     checklistItems.push({
-      key: `compare_similar_${topSimilarId || 1}`,
+      key: 'check_pairing_fit',
       label: isEn
-        ? `Compare silhouette with "${safeStr(topSimilar.name, '', 60)}"`
-        : `보유한 "${safeStr(topSimilar.name, '', 60)}"과 핏·소재 비교`,
-      caption: isEn ? `${maxSim}% similarity` : `유사도 ${maxSim}%`,
+        ? 'Check at least 2 outfits with owned closet items'
+        : '보유한 하의·아우터와 2가지 이상 코디 확인',
+      caption: isEn
+        ? `${Array.isArray(analysis.pairingOutfits) ? analysis.pairingOutfits.length : 0} pairing combinations ready`
+        : `${Array.isArray(analysis.pairingOutfits) ? analysis.pairingOutfits.length : 0}개 매칭 조합 준비됨`,
       checked: false,
     });
   }
-  checklistItems.push({
-    key: 'check_pairing_fit',
-    label: isEn
-      ? 'Check at least 2 outfits with owned closet items'
-      : '보유한 하의·아우터와 2가지 이상 코디 확인',
-    caption: isEn
-      ? `${Array.isArray(analysis.pairingOutfits) ? analysis.pairingOutfits.length : 0} pairing combinations ready`
-      : `${Array.isArray(analysis.pairingOutfits) ? analysis.pairingOutfits.length : 0}개 매칭 조합 준비됨`,
-    checked: false,
-  });
 
   const pairingOutfits = Array.isArray(analysis.pairingOutfits) ? analysis.pairingOutfits : [];
   const firstPairing = pairingOutfits[0] || null;
@@ -236,8 +264,11 @@ export function buildShoppingDecisionA2uiSurface({
       colorHex: { '@path': '/candidate/colorHex' },
       estimatedSavingKrw: { '@path': '/candidate/price' },
       primaryAction: {
-        label:
-          price > 0
+        label: isUnknown
+          ? isEn
+            ? 'Skip'
+            : '패스하기'
+          : price > 0
             ? isEn
               ? `Skip & Save ${formatKrwLabel(price, 'en')}`
               : `패스하고 ${formatKrwLabel(price, 'ko')} 절약 기록`

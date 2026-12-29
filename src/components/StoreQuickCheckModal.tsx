@@ -268,6 +268,17 @@ function buildVerdictPresentation(
   analysis: ShoppingAnalysisPayload,
   lang: string
 ): { pillText: string; guidance: string; isClear: boolean } {
+  if (String(analysis.verdict).toLowerCase() === 'unknown') {
+    return {
+      isClear: false,
+      pillText: tx(lang, '비교하지 못했어요', 'Could not compare'),
+      guidance:
+        lang === 'en'
+          ? 'Your closet or the item type could not be read, so nothing was compared.'
+          : analysis.summary || '옷 종류나 옷장을 읽지 못해 비교하지 못했어요.',
+    };
+  }
+
   const similarCount = Number(analysis.similarCount) || 0;
   const maxSim = Math.max(0, Math.min(100, Math.round(Number(analysis.maxSimilarity) || 0)));
   const topMatch = Array.isArray(analysis.similarItems) ? analysis.similarItems[0] : undefined;
@@ -1111,6 +1122,9 @@ export default function StoreQuickCheckModal({
   if (!open) return null;
 
   const analysis = result?.analysis || null;
+  const isUnknownVerdict = Boolean(
+    analysis && String(analysis.verdict).toLowerCase() === 'unknown'
+  );
   const verdictUi = analysis ? buildVerdictPresentation(analysis, lang) : null;
   const similarItems = Array.isArray(analysis?.similarItems) ? analysis.similarItems : [];
   const pairingOutfits = Array.isArray(analysis?.pairingOutfits) ? analysis.pairingOutfits : [];
@@ -1666,6 +1680,14 @@ export default function StoreQuickCheckModal({
                         </article>
                       );
                     })}
+                  </div>
+                ) : isUnknownVerdict ? (
+                  <div className="store-check-empty-box">
+                    {tx(
+                      lang,
+                      '비교하지 못했어요. 옷장이나 옷 종류를 확인한 뒤 다시 비교해 주세요.',
+                      'Could not compare. Check your closet or item type and try again.'
+                    )}
                   </div>
                 ) : (
                   <div className="store-check-empty-box">
