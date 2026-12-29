@@ -225,9 +225,10 @@ function pickPrecipitationType(currentPeriod, laterPeriods) {
 export function mapGoogleConditionToWmo(conditionType) {
   const type = String(conditionType || '').trim().toUpperCase();
   if (!type) return null;
-  if (/THUNDER|STORM/.test(type)) return { code: 95, ko: '뇌우 · 소나기' };
   if (/RAIN_AND_SNOW/.test(type)) return { code: 67, ko: '진눈깨비 · 빙판' };
+  // Snowstorms come before thunderstorms, since both names hold STORM.
   if (/HEAVY_SNOW|BLOWING_SNOW|SNOWSTORM/.test(type)) return { code: 75, ko: '강한 눈' };
+  if (/THUNDER|STORM/.test(type)) return { code: 95, ko: '뇌우 · 소나기' };
   if (/SNOW|FLURRIES/.test(type)) return { code: 73, ko: '눈' };
   if (/SLEET|HAIL|ICE|FREEZING/.test(type)) return { code: 67, ko: '진눈깨비 · 빙판' };
   if (/HEAVY_RAIN|POURING/.test(type)) return { code: 65, ko: '강한 비' };

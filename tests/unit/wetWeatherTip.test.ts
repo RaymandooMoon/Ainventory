@@ -163,6 +163,9 @@ describe('wetWeatherTip', () => {
     assert.notEqual(surface({ weatherCode: 1, isSnowy: true, precipProb: 10, precipitationType: 'NONE' }), 'snow');
     assert.notEqual(surface({ weatherCode: 1, currentWeatherCode: 1, isSnowy: true, precipitationType: 'SNOW' }), 'snow');
     assert.equal(mapGoogleConditionToWmo('RAIN_AND_SNOW')?.code, 67);
+    assert.equal(mapGoogleConditionToWmo('SNOWSTORM')?.code, 75);
+    assert.equal(mapGoogleConditionToWmo('HEAVY_SNOW_STORM')?.code, 75);
+    assert.equal(mapGoogleConditionToWmo('THUNDERSTORM')?.code, 95);
   });
 
   it('ignores a precipitation type that comes with a low chance', () => {
