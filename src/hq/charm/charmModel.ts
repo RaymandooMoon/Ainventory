@@ -5,6 +5,7 @@
  * recently the AI itself did something.
  */
 import { computeLevelFromXp } from '../../shared/progressionEngine.js';
+import { HQ_ACTIVITY_TIME_ZONE, hqActivityDay } from '../../shared/hqActivityDay.js';
 import type { HqAvatarPose } from '../avatar/avatarCatalog.ts';
 import type { HqLang } from '../hqCopy.ts';
 import { CHARM_COPY, fillCharmCopy } from './charmCopy.ts';
@@ -166,16 +167,16 @@ export function deriveCharmMood(input: {
 }
 
 function streakEndingNow(activeDays: ReadonlySet<string>, now: Date): number {
-  const start = activeDays.has(utcDay(now)) ? 0 : 1;
+  const start = activeDays.has(hqActivityDay(now.getTime())) ? 0 : 1;
   let streak = 0;
-  while (activeDays.has(utcDay(new Date(now.getTime() - (start + streak) * DAY_MS)))) streak += 1;
+  while (activeDays.has(hqActivityDay(now.getTime() - (start + streak) * DAY_MS))) streak += 1;
   return streak;
 }
 
 /** A stored streak still counts if its last active day is today or yesterday. */
 function liveLifetimeStreak(lifetime: CharmLifetimeProgress | null | undefined, now: Date): number {
   if (!lifetime?.lastActiveDay) return 0;
-  const yesterday = utcDay(new Date(now.getTime() - DAY_MS));
+  const yesterday = hqActivityDay(now.getTime() - DAY_MS);
   return lifetime.lastActiveDay >= yesterday ? lifetime.streakDays : 0;
 }
 
@@ -187,10 +188,12 @@ export function computeCharmProgress(input: {
   lifetime?: CharmLifetimeProgress | null;
 }): CharmProgress {
   const own = input.audit.filter((entry) => entry.actor === input.agentId);
-  const activeDays = new Set([
-    ...own.map((entry) => entry.at.slice(0, 10)),
-    ...input.usage.filter((row) => row.agentId === input.agentId).map((row) => row.day),
-  ]);
+  const activeDays = new Set(own.map(entry => Date.parse(entry.at)).filter(Number.isFinite).map(hqActivityDay));
+  // The server already counts usage reports at the time they arrive. UTC billing
+  // dates can split a single Seoul morning, so only fall back to them on older APIs.
+  if (!input.lifetime) {
+    for (const row of input.usage) if (row.agentId === input.agentId) activeDays.add(row.day);
+  }
   const streakDays = Math.max(streakEndingNow(activeDays, input.now), liveLifetimeStreak(input.lifetime, input.now));
   const tasks = Math.max(own.length, input.lifetime?.tasksTotal ?? 0);
   const level = computeLevelFromXp(tasks * XP_PER_TASK + streakDays * XP_PER_STREAK_DAY);
@@ -267,7 +270,7 @@ function formatWorkDateParts(iso: string, lang: HqLang, timeZone?: string): Loca
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
-    ...(timeZone ? { timeZone } : {}),
+    timeZone: timeZone ?? HQ_ACTIVITY_TIME_ZONE,
   };
   const parts = new Intl.DateTimeFormat(lang === 'ko' ? 'ko-KR' : 'en-US', options).formatToParts(date);
   const pick = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? '';

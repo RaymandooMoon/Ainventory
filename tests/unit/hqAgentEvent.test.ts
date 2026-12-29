@@ -636,6 +636,7 @@ describe('demoData', () => {
       }
       assert.equal(DEMO_COPY[lang].banner, lang === 'ko' ? '시연 · 가짜 자료' : 'Demo · made-up data');
       assert.equal(DEMO_COPY[lang].shortBanner, lang === 'ko' ? '시연' : 'Demo');
+      assert.equal(DEMO_COPY[lang].wordlessToggle, lang === 'ko' ? '글 대신 기호로 보기' : 'Show icons instead of text');
     }
   });
 
