@@ -6,6 +6,7 @@ import {
   buildSlotsFromSavedOutfit,
   computeToggledEquipSlots,
   doesSlotsMatchDemoShowcase,
+  findGarmentsThatLeft,
   isBottomBeltAllowed,
   mapWeatherRecToSlots,
   readCachedInitialStudioSlots,
@@ -308,5 +309,36 @@ describe('outfitStudioSlots (pure slot mapping, caching & transition rules)', ()
     assert.equal(restored.nextSlots.top?.id, 101);
     assert.equal(restored.nextSlots.shoes?.id, 401);
     assert.equal(buildSlotsFromHistoryIds({}, [topShirt]), null);
+  });
+
+  it('finds only slot keys whose garment was seen before and is missing now', () => {
+    const slots = {
+      ...EMPTY_STUDIO_SLOTS,
+      top: topShirt,
+      bottom: tailoredSlacks,
+      shoes: { id: 999, category: 'shoes', name: 'New Unseen Shoes' },
+    };
+
+    // Garment 101 was seen before and left; 999 was never seen.
+    assert.deepEqual(
+      findGarmentsThatLeft(new Set([101, 201]), new Set([201]), slots),
+      ['top']
+    );
+
+    // Garment never seen is kept even when missing from currentIds.
+    assert.deepEqual(
+      findGarmentsThatLeft(new Set([201]), new Set([201]), slots),
+      []
+    );
+
+    // Unchanged list gives an empty result.
+    assert.deepEqual(
+      findGarmentsThatLeft(new Set([101, 201]), new Set([101, 201]), slots),
+      []
+    );
+
+    // Empty seen set or missing slots gives an empty result.
+    assert.deepEqual(findGarmentsThatLeft(new Set<number>(), new Set([201]), slots), []);
+    assert.deepEqual(findGarmentsThatLeft(new Set([101]), new Set<number>(), null), []);
   });
 });

@@ -552,3 +552,22 @@ export function buildSlotsFromHistoryIds(
   if (matchedCount === 0) return null;
   return { nextSlots: next, matchedCount };
 }
+
+// Return slot keys whose garment was seen before and is missing now.
+export function findGarmentsThatLeft(
+  seenIds: ReadonlySet<number>,
+  currentIds: ReadonlySet<number>,
+  slots: Partial<StudioSlotsMap> | null | undefined
+): FittingSlotKey[] {
+  if (!slots || seenIds.size === 0) return [];
+  const left: FittingSlotKey[] = [];
+  for (const slotKey of ALL_EQUIPPABLE_SLOT_KEYS) {
+    const rawId = slots[slotKey]?.id;
+    if (rawId == null || String(rawId).trim() === '') continue;
+    const id = Number(rawId);
+    if (Number.isFinite(id) && seenIds.has(id) && !currentIds.has(id)) {
+      left.push(slotKey);
+    }
+  }
+  return left;
+}

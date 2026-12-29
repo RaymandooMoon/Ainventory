@@ -103,6 +103,7 @@ import {
   buildSlotsFromHistoryIds,
   buildSlotsFromSavedOutfit,
   computeToggledEquipSlots,
+  findGarmentsThatLeft,
   mapWeatherRecToSlots,
   readCachedInitialStudioSlots,
   writeCachedInitialStudioSlots,
@@ -319,6 +320,7 @@ export default function OutfitStudioView({
   // True while a weather choice waits for its clothes. A choice by hand in the meantime ends the wait.
   const forceAutoApplyWeatherRef = useRef(false);
   const scenarioSnapshotsRef = useRef({});
+  const seenClosetIdsRef = useRef({ closet: '', ids: new Set() });
   const ensuredSeedClosetsRef = useRef(new Set());
 
   const [cityKey] = useState('seoul');
@@ -599,6 +601,52 @@ export default function OutfitStudioView({
       };
     }
   }, [weatherSnapshotScopeKey, rawSlots, activeRecId, manualRainUmbrellaCleared]);
+
+  // Track garment ids seen per closet and drop equipped ones that left the list.
+  useEffect(() => {
+    const closetKey = activeCloset || 'sample';
+    if (seenClosetIdsRef.current.closet !== closetKey) {
+      seenClosetIdsRef.current = { closet: closetKey, ids: new Set() };
+    }
+    if (garments.length === 0) return;
+
+    const currentIds = new Set();
+    for (const g of [...garments, ...wishlistGarments]) {
+      const rawId = g?.id;
+      if (rawId == null || String(rawId).trim() === '') continue;
+      const id = Number(rawId);
+      if (Number.isFinite(id)) currentIds.add(id);
+    }
+
+    const prevSeenIds = seenClosetIdsRef.current.ids;
+    if (prevSeenIds.size > 0) {
+      setSlots((prev) => {
+        const leftKeys = findGarmentsThatLeft(prevSeenIds, currentIds, prev);
+        if (leftKeys.length === 0) return prev;
+        const next = { ...prev };
+        for (const key of leftKeys) {
+          next[key] = null;
+        }
+        return next;
+      });
+      // Clear departed garments from saved snapshots so switching back cannot restore them.
+      for (const [scopeKey, snap] of Object.entries(scenarioSnapshotsRef.current)) {
+        const snapLeftKeys = findGarmentsThatLeft(prevSeenIds, currentIds, snap?.rawSlots);
+        if (snapLeftKeys.length === 0) continue;
+        const nextRawSlots = { ...snap.rawSlots };
+        for (const key of snapLeftKeys) {
+          nextRawSlots[key] = null;
+        }
+        scenarioSnapshotsRef.current[scopeKey] = { ...snap, rawSlots: nextRawSlots };
+      }
+    }
+
+    const nextSeenIds = new Set(prevSeenIds);
+    for (const id of currentIds) {
+      nextSeenIds.add(id);
+    }
+    seenClosetIdsRef.current = { closet: closetKey, ids: nextSeenIds };
+  }, [activeCloset, garments, wishlistGarments]);
 
   const initialLookCacheScopeKey = `${activeCloset || 'sample'}:${effectiveGender || 'unset'}:${lookStyleConfig.look1Style}:${localDateKey}`;
 
