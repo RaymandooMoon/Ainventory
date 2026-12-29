@@ -129,6 +129,7 @@ import {
   buildExcludeIdsKey,
   dropAutoLiveSnapshots,
   hasBasketGarmentInSlots,
+  isBasketOutOfDate,
   normalizeBasketIdsKey,
   parseBasketIdsKey,
   shouldRepickAutoLook,
@@ -426,20 +427,37 @@ export default function OutfitStudioView({
   const isBasketMember = Boolean(
     user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
   );
+  const refreshBasketRef = useRef(() => {});
   useEffect(() => {
+    let cancelled = false;
+    let inFlight = false;
     const readBasket = () => {
       const nextKey = normalizeBasketIdsKey(loadLaundryBasket(activeCloset).garmentIds);
       setLaundryBasketKey((prev) => (prev === nextKey ? prev : nextKey));
     };
+    const refreshBasket = () => {
+      if (!isBasketMember || !activeCloset || inFlight) return;
+      inFlight = true;
+      const memberAtSync = getCurrentDeviceMemberId();
+      void syncLaundryBasketWithServer(activeCloset, apiFetch)
+        .then(() => {
+          if (!cancelled && getCurrentDeviceMemberId() === memberAtSync) readBasket();
+        })
+        .finally(() => {
+          inFlight = false;
+        });
+    };
+    const handleReturn = () => {
+      if (document.visibilityState === 'visible') refreshBasket();
+    };
     readBasket();
-    if (!isBasketMember || !activeCloset) return undefined;
-    let cancelled = false;
-    const memberAtSync = getCurrentDeviceMemberId();
-    void syncLaundryBasketWithServer(activeCloset, apiFetch).then(() => {
-      if (!cancelled && getCurrentDeviceMemberId() === memberAtSync) readBasket();
-    });
+    refreshBasket();
+    refreshBasketRef.current = refreshBasket;
+    document.addEventListener('visibilitychange', handleReturn);
     return () => {
       cancelled = true;
+      refreshBasketRef.current = () => {};
+      document.removeEventListener('visibilitychange', handleReturn);
     };
   }, [activeCloset, isBasketMember]);
 
@@ -997,6 +1015,11 @@ export default function OutfitStudioView({
           requestExcludeIdsKey: excludeIdsKey,
         };
         setWeatherPayload(nextWeatherPayload);
+        // The server left out another basket than the one kept here: read it again, then pick again.
+        const savedBasketIds = /** @type {any} */ (data)?.laundryBasketIds;
+        if (isBasketOutOfDate(savedBasketIds, laundryBasketIdSetRef.current, garmentsRef.current)) {
+          refreshBasketRef.current();
+        }
         if (scenarioKey === 'live' && data?.weather?.timezone) {
           setLastZonedPlace(withStudioPlaceTimezone(weatherPlace, data.weather));
         }
@@ -1931,7 +1954,10 @@ export default function OutfitStudioView({
 
     userModifiedSlotsRef.current = false;
     memberPickedLookRef.current = false;
-    pendingDateRepickRef.current = false;
+    // Back to the live weather with no outfit kept for it (none yet, or yesterday's was dropped):
+    // the tried-out weather's outfit must not stay when the forecast is late, so keep trying.
+    pendingDateRepickRef.current = nextScenario === 'live' && !isDemoShowcaseAccount;
+    lastDateRetryAtRef.current = Date.now();
     forceAutoApplyWeatherRef.current = true;
     setManualRainUmbrellaCleared(false);
     activeRecIdRef.current = null;

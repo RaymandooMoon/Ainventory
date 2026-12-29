@@ -1519,7 +1519,9 @@ export default function StoreQuickCheckModal({
                     {tx(lang, '내 옷장 비슷한 옷', 'Similar in Your Closet')}
                   </h3>
                   <span className="store-check-section-count tabular-nums">
-                    {tx(lang, `${similarItems.length}벌`, `${similarItems.length} items`)}
+                    {isUnknownVerdict && similarItems.length === 0
+                      ? tx(lang, '비교하지 못함', 'Not compared')
+                      : tx(lang, `${similarItems.length}벌`, `${similarItems.length} items`)}
                   </span>
                 </div>
 

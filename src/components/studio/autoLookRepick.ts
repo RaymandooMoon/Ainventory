@@ -97,6 +97,19 @@ export function hasBasketGarmentInSlots(
   return false;
 }
 
+/** True when the basket saved on the server differs from the one on this device, for clothes in this closet. */
+export function isBasketOutOfDate(
+  serverIds: unknown,
+  localIdSet: ReadonlySet<number>,
+  garments: readonly { readonly id?: unknown }[] | null | undefined
+): boolean {
+  if (!Array.isArray(serverIds)) return false;
+  const inCloset = new Set((garments || []).map((g) => Number(g?.id)));
+  const known = (ids: Iterable<unknown>) =>
+    normalizeBasketIdsKey([...ids].filter((id) => inCloset.has(Number(id))));
+  return known(serverIds) !== known(localIdSet);
+}
+
 export function dropAutoLiveSnapshots<T extends ScenarioSnapshotLike>(
   snapshots: Readonly<Record<string, T | undefined>> | null | undefined
 ): Record<string, T> {

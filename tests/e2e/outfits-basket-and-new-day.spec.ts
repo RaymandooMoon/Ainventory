@@ -121,11 +121,16 @@ async function createMember(page: Page, request: APIRequestContext): Promise<Mem
 
 /** Weather the test can change; the looks come from the app's own rules, as when the server sends none. */
 async function mockWeather(page: Page, day: string) {
-  const state = { day, fixture: WEATHER_FIXTURES.cold as FirstScreenWeatherFixture };
+  const state = {
+    day,
+    fixture: WEATHER_FIXTURES.cold as FirstScreenWeatherFixture,
+    failing: false,
+  };
   const requests: URL[] = [];
   const dates = () =>
     [0, 1, 2].map((o) => new Date(Date.parse(state.day) + o * DAY_MS).toISOString().slice(0, 10));
   await page.route('https://api.open-meteo.com/v1/forecast*', (route) => {
+    if (state.failing) return route.abort();
     const payload = buildOpenMeteoFixturePayload(state.fixture);
     return route.fulfill({
       json: {
@@ -144,6 +149,7 @@ async function mockWeather(page: Page, day: string) {
   );
   await page.route('**/api/weather/recommendations*', (route) => {
     requests.push(new URL(route.request().url()));
+    if (state.failing) return route.abort();
     const payload = buildApiRecommendationsPayload(state.fixture, 'finished');
     return route.fulfill({
       json: { ...payload, weather: { ...payload.weather, date: state.day } },
@@ -236,6 +242,80 @@ test.describe('Outfit suggestions follow the laundry basket and the new day', ()
       for (const id of [ids.knitA, ids.knitB]) {
         await expect(page.locator(`[data-flatlay-item-id="${id}"]`)).toHaveCount(0);
       }
+    }
+  );
+
+  test(
+    journeyTitle(
+      'UPM-STUDIO-03',
+      'takes a garment off when it goes into the basket on another device while this screen is open'
+    ),
+    async ({ page, request }) => {
+      const { token, closet, ids } = await createMember(page, request);
+      await mockWeather(page, '2027-01-12');
+      await page.clock.install({ time: new Date('2027-01-12T12:00:00+09:00') });
+      await page.goto('/outfits', { waitUntil: 'domcontentloaded' });
+      const top = wornId(page, 'top');
+      await expect(top).toHaveAttribute('data-flatlay-item-id', /\d+/, { timeout: 20_000 });
+      const first = Number(await top.getAttribute('data-flatlay-item-id'));
+      expect([ids.knitA, ids.knitB]).toContain(first);
+      const other = first === ids.knitA ? ids.knitB : ids.knitA;
+
+      const put = await request.put('/api/laundry-basket', {
+        headers: { Authorization: `Bearer ${token}` },
+        data: { closet_owner: closet, garmentIds: [first], lastWashedByGarmentId: {} },
+      });
+      expect(put.ok()).toBeTruthy();
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await expect(top).toHaveAttribute('data-flatlay-item-id', String(other), { timeout: 20_000 });
+    }
+  );
+
+  test(
+    journeyTitle(
+      'UPM-STUDIO-03',
+      'coming back from a tried-out weather after midnight keeps trying until today’s forecast is there'
+    ),
+    async ({ page, request }) => {
+      const { ids } = await createMember(page, request);
+      const weather = await mockWeather(page, '2027-01-12');
+      await page.clock.install({ time: new Date('2027-01-12T23:50:00+09:00') });
+      await page.goto('/outfits', { waitUntil: 'domcontentloaded' });
+      await expect(wornId(page, 'bottom')).toHaveAttribute(
+        'data-flatlay-item-id',
+        String(ids.woolSlacks),
+        { timeout: 20_000 }
+      );
+
+      await page.locator('[data-atelier-weather-capsule="true"]').first().click();
+      const picker = page.locator('[data-weather-scenario-select="true"]');
+      await expect(picker).toBeVisible({ timeout: 10_000 });
+      const scenario = await picker
+        .locator('option[data-weather-scenario]')
+        .last()
+        .getAttribute('value');
+      await picker.selectOption(String(scenario));
+      await expect(page.locator('[data-weather-scenario="live"]').first()).toBeVisible();
+
+      weather.state.day = '2027-01-13';
+      weather.state.fixture = WARM;
+      weather.state.failing = true;
+      await page.clock.fastForward('15:00');
+      await page.locator('button[data-weather-scenario="live"]').click();
+      const before = weather.requests.length;
+      await page.waitForTimeout(800);
+      weather.state.failing = false;
+      await page.clock.fastForward('07:00');
+      await expect.poll(() => weather.requests.length, { timeout: 20_000 }).toBeGreaterThan(before);
+      await expect(wornId(page, 'top')).toHaveAttribute(
+        'data-flatlay-item-id',
+        String(ids.linenShirt),
+        { timeout: 20_000 }
+      );
+      await expect(wornId(page, 'bottom')).toHaveAttribute(
+        'data-flatlay-item-id',
+        String(ids.linenPants)
+      );
     }
   );
 });

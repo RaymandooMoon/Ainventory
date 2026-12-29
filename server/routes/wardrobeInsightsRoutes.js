@@ -199,8 +199,10 @@ export function parseExcludeIdsQuery(raw) {
 async function loadExcludedGarmentIdsForWeather(ctx) {
   const excludedIds = parseExcludeIdsQuery(ctx.query?.exclude_ids);
   if (ctx.isSampleCloset || ctx.isUnauthOrDemoSession) {
-    return excludedIds;
+    return { excludedIds, basketIds: null };
   }
+  /** @type {Set<number>} */
+  const basketIds = new Set();
   try {
     const laundryRows = await db
       .prepare('SELECT garment_id FROM laundry_basket_items WHERE closet_owner = ? AND in_basket = 1')
@@ -209,16 +211,23 @@ async function loadExcludedGarmentIdsForWeather(ctx) {
       const id = Number(row?.garment_id);
       if (Number.isSafeInteger(id) && id > 0) {
         excludedIds.add(id);
+        basketIds.add(id);
       }
     }
-  } catch {
-    // Table may not exist yet in older databases.
+  } catch (err) {
+    // Only an older database without the table counts as "no basket". Any other failure must not
+    // pass as an empty basket, or clothes in the wash would be suggested.
+    const dbError = /** @type {{ code?: unknown, message?: unknown } | null} */ (err);
+    const isMissingTable =
+      String(dbError?.code || '') === '42P01' ||
+      /no such table/i.test(String(dbError?.message || ''));
+    if (!isMissingTable) throw err;
   }
-  return excludedIds;
+  return { excludedIds, basketIds };
 }
 
 async function buildPopulatedWeatherRecommendations(req, ctx, weather, garments, requesterProfile, baseStyleOptions, deps) {
-  const excludedIds = await loadExcludedGarmentIdsForWeather(ctx);
+  const { excludedIds, basketIds } = await loadExcludedGarmentIdsForWeather(ctx);
   const laundryExcludedCount =
     excludedIds.size > 0
       ? garments.filter((g) => g && (!g.status || g.status === 'active') && excludedIds.has(Number(g.id)))
@@ -257,6 +266,15 @@ async function buildPopulatedWeatherRecommendations(req, ctx, weather, garments,
     ...result,
     ...(aiSkippedReason ? { aiSkippedReason } : {}),
     laundryExcludedCount,
+    // The saved basket of this closet, so a device that still holds an older copy can catch up.
+    ...(basketIds
+      ? {
+          laundryBasketIds: garments
+            .map((g) => Number(g?.id))
+            .filter((id) => basketIds.has(id))
+            .sort((a, b) => a - b),
+        }
+      : {}),
     isClosetEmpty: false,
     isSampleDemo: ctx.isSampleCloset,
     isPremiumAccess: ctx.isPremiumAccess,

@@ -5,6 +5,7 @@ import {
   buildExcludeIdsKey,
   dropAutoLiveSnapshots,
   hasBasketGarmentInSlots,
+  isBasketOutOfDate,
   normalizeBasketIdsKey,
   parseBasketIdsKey,
   shouldRepickAutoLook,
@@ -294,5 +295,14 @@ describe('autoLookRepick (midnight/place-day re-pick & laundry basket key helper
 
     assert.equal(hasBasketGarmentInSlots({ top: { id: 10 }, bottom: { id: 20 } }, new Set([20])), true);
     assert.equal(hasBasketGarmentInSlots({ top: { id: 10 }, bottom: { id: 20 } }, new Set([30])), false);
+  });
+
+  it('sees when the saved basket differs from this device, only for clothes in this closet', () => {
+    const garments = [{ id: 1 }, { id: 2 }, { id: 3 }];
+    assert.equal(isBasketOutOfDate([1], new Set(), garments), true);
+    assert.equal(isBasketOutOfDate([], new Set([2]), garments), true);
+    assert.equal(isBasketOutOfDate([2, 1], new Set([1, 2]), garments), false);
+    assert.equal(isBasketOutOfDate([1, 99], new Set([1]), garments), false);
+    assert.equal(isBasketOutOfDate(undefined, new Set([1]), garments), false);
   });
 });

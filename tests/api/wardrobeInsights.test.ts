@@ -285,6 +285,7 @@ describe('API: Wardrobe Insights Routes (Weather H-05, RBAC M-03, Analytics Prot
     const topA = await insertGarment('Top A', 'top', 'shirt');
     const topB = await insertGarment('Top B', 'top', 'knit');
     const bottomA = await insertGarment('Bottom A', 'bottom', 'slacks');
+    const bottomB = await insertGarment('Bottom B', 'bottom', 'slacks');
     const shoesA = await insertGarment('Shoes A', 'shoes', 'loafers');
     const archivedTop = await insertGarment('Archived Top', 'top', 'shirt', 'archived');
 
@@ -331,19 +332,28 @@ describe('API: Wardrobe Insights Routes (Weather H-05, RBAC M-03, Analytics Prot
     const body = (await res.json()) as {
       laundryExcludedCount?: number;
       isClosetEmpty?: boolean;
-      recommendations?: Array<{ items?: Array<{ id: number }> }>;
+      laundryBasketIds?: number[];
+      recommendations?: Array<{
+        items?: Array<{ id: number }>;
+        variants?: Array<{ items?: Array<{ id: number }> }>;
+      }>;
     };
     assert.equal(body.laundryExcludedCount, 2);
+    // Only the saved basket, never the ids that the request itself asked to leave out.
+    assert.deepEqual(body.laundryBasketIds, [topA, archivedTop].sort((a, b) => a - b));
+    assert.ok((body.recommendations || []).length > 0);
     assert.equal(body.isClosetEmpty, false);
     for (const rec of body.recommendations || []) {
-      for (const item of rec.items || []) {
+      const shown = [rec, ...(rec.variants || [])].flatMap((look) => look.items || []);
+      assert.ok(shown.length > 0);
+      for (const item of shown) {
         assert.notEqual(Number(item.id), topA);
         assert.notEqual(Number(item.id), bottomA);
       }
     }
 
     const allRes = await fetch(
-      `${baseUrl}/api/weather/recommendations?closet=${encodeURIComponent(member.defaultCloset)}&city=seoul&scenario=crisp_autumn&exclude_ids=${topB},${bottomA},${shoesA}`,
+      `${baseUrl}/api/weather/recommendations?closet=${encodeURIComponent(member.defaultCloset)}&city=seoul&scenario=crisp_autumn&exclude_ids=${topB},${bottomA},${bottomB},${shoesA}`,
       { headers: { Authorization: `Bearer ${member.token}` } }
     );
     assert.equal(allRes.status, 200);
@@ -353,7 +363,7 @@ describe('API: Wardrobe Insights Routes (Weather H-05, RBAC M-03, Analytics Prot
       recommendations?: unknown[];
     };
     assert.deepEqual(allBody.recommendations, []);
-    assert.equal(allBody.laundryExcludedCount, 4);
+    assert.equal(allBody.laundryExcludedCount, 5);
     assert.equal(allBody.isClosetEmpty, false);
 
     // Sample closet must ignore DB basket rows and honor ONLY exclude_ids.
@@ -407,6 +417,18 @@ describe('API: Wardrobe Insights Routes (Weather H-05, RBAC M-03, Analytics Prot
       assert.equal(missingTableBody.laundryExcludedCount, 1);
     } finally {
       await dbMod.default.exec('ALTER TABLE laundry_basket_items_hidden_test RENAME TO laundry_basket_items');
+    }
+
+    // Any other database failure must not pass as an empty basket.
+    await dbMod.default.exec('ALTER TABLE laundry_basket_items RENAME COLUMN in_basket TO in_basket_hidden_test');
+    try {
+      const brokenRes = await fetch(
+        `${baseUrl}/api/weather/recommendations?closet=${encodeURIComponent(member.defaultCloset)}&city=seoul&scenario=crisp_autumn`,
+        { headers: { Authorization: `Bearer ${member.token}` } }
+      );
+      assert.ok(brokenRes.status >= 500);
+    } finally {
+      await dbMod.default.exec('ALTER TABLE laundry_basket_items RENAME COLUMN in_basket_hidden_test TO in_basket');
     }
   });
 });
