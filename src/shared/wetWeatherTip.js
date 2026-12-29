@@ -66,6 +66,19 @@ export function resolveWetWeatherKind(input = {}) {
 }
 
 /**
+ * True when snow or sleet really falls. isSnowy alone also comes from an ice advisory, so a known
+ * weather code or precipitation type decides; without either the flag stands.
+ * @param {WetWeatherKindInput} [input]
+ * @returns {boolean}
+ */
+export function hasSnowfall(input = {}) {
+  if (!input.isSnowy && !isSnowWeatherCode(input.weatherCode)) return false;
+  if (!isReading(input.weatherCode) && !input.precipitationType) return true;
+  const kind = resolveWetWeatherKind(input);
+  return kind === 'snow' || kind === 'sleet';
+}
+
+/**
  * Builds wet weather advice in Korean and English for rain, snow, sleet, or a snow or ice advisory.
  * @param {WetWeatherTipInput} [input]
  * @returns {{ ko: string, en: string }}

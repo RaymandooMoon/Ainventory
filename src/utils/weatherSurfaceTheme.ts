@@ -1,4 +1,5 @@
 import { hasStrictPremiumAccess } from '../shared/premiumFeatures.js';
+import { hasSnowfall } from '../shared/wetWeatherTip.js';
 import { fetchDirectOpenMeteoWeather, hasPlaceDayPassed, type OpenMeteoAirQuality } from './liveWeatherClient.ts';
 import { computeSolarEphemeris } from './stageLightingEngine.ts';
 import { type AirParticleKind, classifyAirParticles } from './airParticleKind.ts';
@@ -522,7 +523,10 @@ export function classifyWeatherSurface(
     explicitCurrentCode !== undefined
       ? explicitCurrentCode < 51 && precipMm <= 0
       : code !== undefined && code < 51 && precipMm <= 0 && input.isRaining !== true;
-  const hasSnowSignal = isSnowCode || Boolean(input.isSnowy) || /눈|대설|폭설|snow|blizzard/.test(cond);
+  const hasSnowSignal =
+    isSnowCode ||
+    hasSnowfall({ isSnowy: Boolean(input.isSnowy), isRainy: Boolean(input.isRainy), weatherCode: code ?? null }) ||
+    /눈|대설|폭설|snow|blizzard/.test(cond);
   const hasRainSignal =
     isRainCode ||
     isDrizzleCode ||

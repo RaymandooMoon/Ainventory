@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { buildWeatherRecommendations, fetchTomorrowWeather } from '../../server/engine.js';
-import { buildWetWeatherTip, isSnowWeatherCode, resolveWetWeatherKind } from '../../src/shared/wetWeatherTip.js';
+import { buildWetWeatherTip, hasSnowfall, isSnowWeatherCode, resolveWetWeatherKind } from '../../src/shared/wetWeatherTip.js';
+import { resolveEffectiveWeatherFromRaw } from '../../src/services/weatherPromptBuilder.ts';
 import { parseOpenMeteoForecastPayload } from '../../src/utils/liveWeatherClient.ts';
 
 const sampleCloset = [
@@ -132,6 +133,21 @@ describe('wetWeatherTip', () => {
   it('counts 80 to 82 as rain showers, not snow', () => {
     assert.deepEqual([71, 77, 85, 86].map(isSnowWeatherCode), [true, true, true, true]);
     assert.deepEqual([61, 80, 81, 82, 95].map(isSnowWeatherCode), [false, false, false, false, false]);
+  });
+
+  it('draws snow on the stage only when snow really falls', () => {
+    const day = { tempMin: 2, tempMax: 6 };
+    const mode = (raw: Record<string, unknown>) => resolveEffectiveWeatherFromRaw({ ...day, ...raw });
+    // A snow day whose chance of precipitation is high is snow, not sleet.
+    assert.equal(mode({ weatherCode: 73, isSnowy: true, isRainy: true, precipProb: 85 }), 'snow');
+    assert.equal(mode({ weatherCode: 73, isSnowy: true, isRainy: true, precipitationType: 'SLEET' }), 'sleet');
+    // An ice advisory sets isSnowy without snowfall.
+    assert.equal(mode({ weatherCode: 1, isSnowy: true, isRainy: false, precipitationType: 'NONE' }), 'clear');
+    assert.equal(mode({ weatherCode: 61, isSnowy: true, isRainy: true, precipitationType: 'RAIN' }), 'rain');
+    // Without a code or a type the flags stand.
+    assert.equal(mode({ isSnowy: true }), 'snow');
+    assert.equal(hasSnowfall({ isSnowy: true, weatherCode: 1 }), false);
+    assert.equal(hasSnowfall({ weatherCode: 86 }), true);
   });
 
   it('keeps rain showers as rain', async () => {

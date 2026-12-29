@@ -1,5 +1,6 @@
 import type { StudioWeatherData } from '../components/studio/outfitStudioFormatters.ts';
 import { classifyInBodyType } from '../shared/inbodyBodyType.js';
+import { hasSnowfall, resolveWetWeatherKind } from '../shared/wetWeatherTip.js';
 import { getKnownStudioTemps } from '../utils/studioKnownTemps.ts';
 import { resolveBagCarryAnatomy, type DominantHand } from './vtonQualityControl.ts';
 
@@ -305,6 +306,16 @@ export function resolveEffectiveWeather(
   return input.liveCondition ?? 'clear';
 }
 
+function wetInputFromRaw(raw: Record<string, unknown>) {
+  const code = Number(raw.weatherCode ?? raw.code ?? NaN);
+  return {
+    isRainy: Boolean(raw.isRainy || raw.isRaining),
+    isSnowy: Boolean(raw.isSnowy || raw.isSnowing),
+    weatherCode: Number.isFinite(code) ? code : null,
+    precipitationType: typeof raw.precipitationType === 'string' ? raw.precipitationType : null,
+  };
+}
+
 function inferLiveConditionFromRaw(raw: Record<string, unknown>): EffectiveWeatherMode {
   const condText = String(
     raw.condition || raw.conditionKo || raw.label || raw.mood || raw.scenarioKey || ''
@@ -353,8 +364,10 @@ function inferLiveConditionFromRaw(raw: Record<string, unknown>): EffectiveWeath
     return 'sunshower';
   }
 
-  if (raw.isSnowy || raw.isSnowing) {
-    if (raw.isRainy || raw.isRaining) return 'sleet';
+  const wetInput = wetInputFromRaw(raw);
+  if (wetInput.isSnowy && hasSnowfall(wetInput)) {
+    // A high chance of precipitation also sets isRainy, so a snow code stays snow.
+    if (wetInput.isRainy && resolveWetWeatherKind(wetInput) !== 'snow') return 'sleet';
     return 'snow';
   }
   if (raw.isRainy || raw.isRaining) return 'rain';
@@ -602,8 +615,10 @@ export function normalizeRawWeatherToContext(rawWeather?: unknown): WeatherConte
     }
 
     // Direct flags when scenarioKey was omitted
-    if (Boolean(rec.isSnowy) || Boolean(rec.isSnowing)) {
-      return { mode: 'snow', temperature, feelsLike, liveCondition: 'snow' };
+    const wetInput = wetInputFromRaw(rec);
+    if (wetInput.isSnowy && hasSnowfall(wetInput)) {
+      const wetMode = resolveWetWeatherKind(wetInput) === 'sleet' ? 'sleet' : 'snow';
+      return { mode: wetMode, temperature, feelsLike, liveCondition: wetMode };
     }
     if (Boolean(rec.isRainy) || Boolean(rec.isRaining)) {
       return { mode: 'rain', temperature, feelsLike, liveCondition: 'rain' };
