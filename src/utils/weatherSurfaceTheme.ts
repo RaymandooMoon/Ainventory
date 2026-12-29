@@ -1407,8 +1407,8 @@ export function describeWeatherSurfaceReason(
       return {
         label: baseLabel,
         reason: isEn
-          ? 'Previewing this weather. The app keeps a calm overcast tone without snow or frost effects.'
-          : '선택한 날씨 미리보기예요. 앱에서는 눈과 얼음 효과 없이 차분한 흐림 톤만 유지해요.',
+          ? 'Previewing this weather. Snow and cold show only on the outfit stage with an outdoor backdrop, not on buttons or sheets.'
+          : '선택한 날씨 미리보기예요. 눈과 추위 효과는 야외 배경의 코디 무대에만 보이고, 버튼과 창에는 넣지 않아요.',
       };
     }
     return {
@@ -1426,16 +1426,16 @@ export function describeWeatherSurfaceReason(
     sunshower: '비가 내리면서 햇빛이 비치는 날씨라 여우비 효과가 켜졌어요.',
     yellow_dust: '미세먼지·황사 농도가 높아 황사 주의 효과가 적용됐어요.',
     sleet_freezing: isAppIcy
-      ? '진눈깨비 날씨지만 앱에서는 차분한 흐림 톤을 유지하고 있어요.'
+      ? '진눈깨비 날씨예요. 효과는 야외 배경의 코디 무대에만 보여요.'
       : '영하권 기온과 강수가 겹쳐 진눈깨비·빙결 효과가 켜졌어요.',
     thunderstorm: '천둥·번개와 비가 감지되어 뇌우 효과가 적용됐어요.',
     rain: '현재 강수가 감지되어 빗방울 효과가 적용됐어요.',
     drizzle: '약한 비가 내려 가벼운 이슬비 효과가 켜졌어요.',
     blizzard_coldwave: isAppIcy
-      ? '기온이 매우 낮지만 앱에서는 차분한 흐림 톤을 유지하고 있어요.'
+      ? '기온이 매우 낮은 날씨예요. 추위 효과는 야외 배경의 코디 무대에만 보여요.'
       : '기온이나 체감온도가 매우 낮거나 눈보라가 쳐서 한파 효과가 적용됐어요.',
     snow: isAppIcy
-      ? '눈이 오는 날씨지만 앱에서는 차분한 흐림 톤을 유지하고 있어요.'
+      ? '눈이 오는 날씨예요. 눈은 야외 배경의 코디 무대에만 내려요.'
       : '적설·강설이 감지되어 눈송이 효과가 켜졌어요.',
     frost_morning: isAppIcy
       ? '기온이 낮고 습도가 높지만 앱에서는 차분한 흐림 톤을 유지하고 있어요.'
@@ -1457,16 +1457,16 @@ export function describeWeatherSurfaceReason(
     sunshower: 'Rain with active daylight sun triggered sunshower caustics.',
     yellow_dust: 'Elevated PM10 / fine dust triggered the dust overlay.',
     sleet_freezing: isAppIcy
-      ? 'Sleet keeps a calm overcast tone in the app.'
+      ? 'Sleet shows only on the outfit stage with an outdoor backdrop.'
       : 'Near-freezing precipitation triggered sleet and frost.',
     thunderstorm: 'Thunderstorm activity detected in current weather.',
     rain: 'Active rainfall detected in current weather.',
     drizzle: 'Light rain / drizzle detected in current weather.',
     blizzard_coldwave: isAppIcy
-      ? 'Very cold weather keeps a calm overcast tone in the app.'
+      ? 'Very cold weather shows only on the outfit stage with an outdoor backdrop.'
       : 'Very low temperature or a snowstorm triggered the cold wave effect.',
     snow: isAppIcy
-      ? 'Snowy weather keeps a calm overcast tone in the app.'
+      ? 'Snow falls only on the outfit stage with an outdoor backdrop.'
       : 'Active snowfall detected in current weather.',
     frost_morning: isAppIcy
       ? 'Cold humid morning keeps a calm overcast tone in the app.'

@@ -612,20 +612,20 @@ export function buildOutfitExplanation({
     const weatherLeadKo =
       avgTemp === null
         ? '날씨 정보가 확인되지 않아 실루엣과 컬러 균형 중심으로 정리한 조합이에요.'
-        : isRainy
-          ? `강수 예보와 체감 ${tempRangeKo}에 맞춰 비 걱정 없는 실용 레이어드로 구성했어요.`
-          : isSnowy
-            ? `눈·추위(${avgTemp}°C)에 대비해 보온이 확실한 아우터와 안정감 있는 슈즈를 최우선으로 맞췄어요.`
+        : isSnowy
+          ? `눈·추위(${avgTemp}°C)에 대비해 보온이 확실한 아우터와 안정감 있는 슈즈를 최우선으로 맞췄어요.`
+          : isRainy
+            ? `강수 예보와 체감 ${tempRangeKo}에 맞춰 비 걱정 없는 실용 레이어드로 구성했어요.`
             : isWindy
               ? `바람이 부는 체감 ${avgTemp}°C 날씨에 방풍 레이어드를 중심으로 체온을 지키게 조합했어요.`
               : `오늘 체감 ${tempRangeKo} 기온에 가장 쾌적한 보온감으로 맞춘 조합이에요.`;
     const weatherLeadEn =
       avgTemp === null
         ? 'Built around silhouette and palette balance while live weather is unavailable.'
-        : isRainy
-          ? `Built for rain and ${tempRangeEn} with weather-ready layers.`
-          : isSnowy
-            ? `Prioritizes warm insulation and sturdy footwear for snowy ${avgTemp}°C conditions.`
+        : isSnowy
+          ? `Prioritizes warm insulation and sturdy footwear for snowy ${avgTemp}°C conditions.`
+          : isRainy
+            ? `Built for rain and ${tempRangeEn} with weather-ready layers.`
             : isWindy
               ? `Centered on wind-shielding layers to stay comfortable at ${avgTemp}°C.`
               : `Tuned for comfortable layering across today's ${tempRangeEn} forecast.`;

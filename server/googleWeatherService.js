@@ -7,6 +7,7 @@
  * Reference: https://developers.google.com/maps/documentation/weather/overview?utm_campaign=gmp_mcp_codeassist_v1_aistudio
  */
 
+import { isSnowWeatherCode } from '../src/shared/wetWeatherTip.js';
 import { getServerGoogleMapsApiKey } from './mapsProxyService.js';
 import { consumeDistributedRateLimit } from './rateLimitStore.js';
 
@@ -425,7 +426,7 @@ export function normalizeGoogleWeatherResponses({
   const isSnowy =
     precipitationType === 'SNOW' ||
     precipitationType === 'RAIN_AND_SNOW' ||
-    (mappedCond.code >= 71 && mappedCond.code <= 86) ||
+    isSnowWeatherCode(mappedCond.code) ||
     alertStylingDirectives.includes('snow_ice');
   const isRainy =
     precipitationType === 'RAIN' ||

@@ -1,5 +1,6 @@
 import { costPerWear } from '../src/shared/costPerWear.js';
 import { buildHeatWeatherTip } from '../src/shared/heatWeatherTip.js';
+import { buildWetWeatherTip, isSnowWeatherCode, resolveWetWeatherKind } from '../src/shared/wetWeatherTip.js';
 import {
   HOURLY_FORECAST_PARAM,
   hasSameClockTimeZonesForDate,
@@ -1380,9 +1381,11 @@ async function fetchTomorrowWeatherWithRetry(
         uvIndex: estimatedUv,
         uvLevel: classifyUvLevel(estimatedUv),
         precipitationType:
-          code >= 71 && code <= 86
+          isSnowWeatherCode(code)
             ? 'SNOW'
-            : (precipProb !== null && precipProb >= 45) || (code >= 51 && code <= 69)
+            : (precipProb !== null && precipProb >= 45) ||
+                (code >= 51 && code <= 69) ||
+                (code >= 80 && code <= 82)
               ? 'RAIN'
               : 'NONE',
         ...(currentWeatherCode !== undefined ? { currentWeatherCode } : {}),
@@ -1493,7 +1496,9 @@ export function prepareWeatherRecommendationPlan(
     weather.precipProb >= 45 ||
     (weather.weatherCode >= 51 && weather.weatherCode <= 82);
   const isSnowy = Boolean(
-    hasSnowIceAlert || weather.isSnowy || (weather.weatherCode >= 71 && weather.weatherCode <= 86)
+    hasSnowIceAlert ||
+      weather.isSnowy ||
+      isSnowWeatherCode(weather.weatherCode)
   );
   const isWindy =
     hasColdWindAlert ||
@@ -1615,14 +1620,22 @@ export function prepareWeatherRecommendationPlan(
     feelsLikeMax: weather.feelsLikeMax,
     feelsLikeTemp: weather.feelsLikeTemp,
   });
+  const wetKind = resolveWetWeatherKind({
+    isRainy,
+    isSnowy,
+    weatherCode: weather.weatherCode,
+    precipitationType: weather.precipitationType,
+  });
   let weatherTip = '';
   let weatherTipEn = '';
-  if (isRainy) {
-    const hasProb = typeof weather.precipProb === 'number' && Number.isFinite(weather.precipProb);
-    const probPart = hasProb ? `(${Math.round(weather.precipProb)}%)` : '';
-    const probPartEn = hasProb ? ` (${Math.round(weather.precipProb)}%)` : '';
-    weatherTip = `${dayLabelKo} 비 소식${probPart}이 있습니다. 밝은 밑단 바지나 스웨이드 슈즈는 피하고 발수 아우터·가죽 슈즈 위주로 준비하세요.`;
-    weatherTipEn = `Rain is in the forecast ${dayLabelEn}${probPartEn}. Avoid light-colored hems and suede shoes, and go with water-resistant outerwear and leather shoes.`;
+  if (wetKind) {
+    const wetTip = buildWetWeatherTip({
+      dayTarget: weather?.dayTarget,
+      precipProb: weather.precipProb,
+      kind: wetKind,
+    });
+    weatherTip = wetTip.ko;
+    weatherTipEn = wetTip.en;
   } else if (heatTip) {
     weatherTip = heatTip.ko;
     weatherTipEn = heatTip.en;

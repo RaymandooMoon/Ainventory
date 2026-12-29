@@ -1,5 +1,6 @@
 import { CITY_COORDS } from '../shared/garmentTaxonomy.js';
 import { buildHeatWeatherTip } from '../shared/heatWeatherTip.js';
+import { buildWetWeatherTip, resolveWetWeatherKind } from '../shared/wetWeatherTip.js';
 import {
   HOURLY_FORECAST_PARAM,
   pickHourlyFeelsLikeMax,
@@ -366,13 +367,21 @@ export function parseOpenMeteoForecastPayload(
     tempMax,
     hourlyFeelsLikeMax,
   });
+  const wetKind = resolveWetWeatherKind({
+    isRainy,
+    isSnowy,
+    weatherCode: code,
+  });
   let weatherTip = '';
   let weatherTipEn = '';
-  if (isRainy) {
-    const probPart = precipProb !== null ? `(${precipProb}%)` : '';
-    const probPartEn = precipProb !== null ? ` (${precipProb}%)` : '';
-    weatherTip = `${dayLabelKo} 비 소식${probPart}이 있습니다. 밝은 밑단 바지나 스웨이드 슈즈는 피하고 발수 아우터·가죽 슈즈 위주로 준비하세요.`;
-    weatherTipEn = `Rain is in the forecast ${dayLabelEn}${probPartEn}. Avoid light-colored hems and suede shoes, and go with water-resistant outerwear and leather shoes.`;
+  if (wetKind) {
+    const wetTip = buildWetWeatherTip({
+      dayTarget: options.dayTarget,
+      precipProb,
+      kind: wetKind,
+    });
+    weatherTip = wetTip.ko;
+    weatherTipEn = wetTip.en;
   } else if (heatTip) {
     weatherTip = heatTip.ko;
     weatherTipEn = heatTip.en;
