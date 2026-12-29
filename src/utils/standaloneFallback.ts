@@ -2139,7 +2139,8 @@ export async function handleStandaloneApiFallback(
   ) {
     const rawScKey = params.get('scenario') || 'live';
     const dayTarget = params.get('day_target') === 'tomorrow' ? 'tomorrow' : 'today';
-    const normalizedScKey = rawScKey === 'mild_spring' ? 'warm_spring' : rawScKey;
+    const normalizedScKey =
+      rawScKey === 'mild_spring' ? 'warm_spring' : rawScKey === 'sleet' ? 'sleet_freezing' : rawScKey;
     const cityKey = params.get('city') || 'seoul';
     const matchedCity = CITY_COORDS.find((c) => c.key === cityKey) || CITY_COORDS[0];
     const resolvedCityName =
@@ -2257,9 +2258,9 @@ export async function handleStandaloneApiFallback(
         normalizedScKey === 'sunshower' ||
         normalizedScKey === 'thunderstorm' ||
         normalizedScKey === 'mud_rain' ||
-        normalizedScKey === 'sleet' ||
+        normalizedScKey === 'sleet_freezing' ||
         normalizedScKey === 'typhoon',
-      hasSnowIceAlert: normalizedScKey === 'snowy_winter' || normalizedScKey === 'sleet',
+      hasSnowIceAlert: normalizedScKey === 'snowy_winter' || normalizedScKey === 'sleet_freezing',
       hasExtremeHeatAlert: normalizedScKey === 'summer_heatwave',
     };
 

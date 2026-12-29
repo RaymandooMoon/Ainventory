@@ -1011,8 +1011,10 @@ async function fetchTomorrowWeatherWithRetry(
   const targetDateStr =
     formatDateKeyInTimeZone(requestNowMs, 'Asia/Seoul', resolvedDayTarget) || '';
 
-  if (scenario && scenario !== 'live' && Object.hasOwn(WEATHER_SCENARIOS, scenario)) {
-    const preset = WEATHER_SCENARIOS[scenario];
+  // 'sleet' is the older name of the sleet preview; the answer keeps the name that was asked for.
+  const presetKey = scenario === 'sleet' ? 'sleet_freezing' : scenario;
+  if (presetKey && presetKey !== 'live' && Object.hasOwn(WEATHER_SCENARIOS, presetKey)) {
+    const preset = WEATHER_SCENARIOS[presetKey];
     return {
       cityKey: hasCustom ? 'gps' : safeCityKey,
       cityName: city.name,

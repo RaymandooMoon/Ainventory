@@ -137,6 +137,9 @@ describe('wetWeatherTip', () => {
     assert.equal(sleet.scenarioKey, 'sleet_freezing');
     assert.equal(sleet.condition, '진눈깨비');
     assert.equal(sleet.isSimulated, true);
+    const olderName = await fetchTomorrowWeather('seoul', 'sleet');
+    assert.equal(olderName.scenarioKey, 'sleet');
+    assert.equal(olderName.condition, '진눈깨비');
     const plan = buildWeatherRecommendations(sleet, sampleCloset, [], null, { isPremium: true });
     assert.equal(plan.weather.weatherTip.includes('눈이나 비 소식(85%)'), true);
     assert.equal(resolveEffectiveWeatherFromRaw({ scenarioKey: 'sleet_freezing', weatherCode: 1, tempMin: -6, tempMax: 2 }), 'sleet');
