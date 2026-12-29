@@ -5,6 +5,7 @@ import {
   buildItemSelectionReason,
   buildOutfitExplanation,
 } from '../../src/shared/outfitExplanationBuilder.js';
+import { buildLookRecommendationPayload } from '../../src/shared/outfitStylingEngine.js';
 
 const FORBIDDEN_COPY_REGEX =
   /혁신적|압도적|차세대|누끼|파편화된|원천\s*차단|seamless|revolutionary|effortlessly|delve|tapestry/i;
@@ -315,5 +316,94 @@ describe('styling note covers every worn piece', () => {
     assert.equal(byId.get(8)?.slotLabelKo, '장갑');
     assert.match(byId.get(8)?.reasonKo ?? '', /손 보온/);
     assert.equal(byId.get(9)?.slotLabelKo, '목걸이');
+  });
+});
+
+describe('missing-outer notice in outfit explanation summaries', () => {
+  it('shows the notice once in Korean and English when needOuter is true and no outer is equipped, and omits it otherwise', () => {
+    const noticeKo = '겉옷이 필요한 날씨지만 옷장에서 알맞은 겉옷을 찾지 못해 겉옷 없이 구성했습니다.';
+    const noticeEn = 'The weather calls for a coat, but no suitable one was found in your closet, so this outfit goes without one.';
+    const countOccurrences = (text: string, needle: string) => text.split(needle).length - 1;
+
+    const noOuterCand = {
+      candidateId: 'C1',
+      items: [SAMPLE_SLOTS.top, SAMPLE_SLOTS.bottom, SAMPLE_SLOTS.shoes],
+      loadoutBySlot: {
+        top: SAMPLE_SLOTS.top,
+        bottom: SAMPLE_SLOTS.bottom,
+        shoes: SAMPLE_SLOTS.shoes,
+      },
+      ensembleScore: 90,
+      directorRationaleKo: '차분한 니트 중심 조합이에요.',
+      directorRationaleEn: 'A calm knit-led outfit.',
+    };
+    const withOuterCand = {
+      ...noOuterCand,
+      items: [SAMPLE_SLOTS.outer, ...noOuterCand.items],
+      loadoutBySlot: { outer: SAMPLE_SLOTS.outer, ...noOuterCand.loadoutBySlot },
+    };
+
+    const missingOuterRec = buildLookRecommendationPayload({
+      lookId: 'commute',
+      lookIdx: 0,
+      presetKey: 'minimal_daily',
+      selectedVariants: [noOuterCand],
+      weatherCtx: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
+      isPremium: true,
+    });
+    assert.ok(missingOuterRec);
+    const missingOuterExplanation = buildOutfitExplanation({
+      rec: missingOuterRec,
+      variant: missingOuterRec.variants[0],
+      equippedSlots: missingOuterRec.variants[0].loadoutBySlot,
+      weather: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
+      lookIdx: 0,
+      variantIdx: 0,
+      styleKey: 'minimal_daily',
+    });
+    assert.equal(countOccurrences(missingOuterExplanation.overallSummaryKo, noticeKo), 1);
+    assert.equal(countOccurrences(missingOuterExplanation.overallSummaryEn, noticeEn), 1);
+
+    const withOuterRec = buildLookRecommendationPayload({
+      lookId: 'commute',
+      lookIdx: 0,
+      presetKey: 'minimal_daily',
+      selectedVariants: [withOuterCand],
+      weatherCtx: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
+      isPremium: true,
+    });
+    assert.ok(withOuterRec);
+    const withOuterExplanation = buildOutfitExplanation({
+      rec: withOuterRec,
+      variant: withOuterRec.variants[0],
+      equippedSlots: withOuterRec.variants[0].loadoutBySlot,
+      weather: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
+      lookIdx: 0,
+      variantIdx: 0,
+      styleKey: 'minimal_daily',
+    });
+    assert.equal(countOccurrences(withOuterExplanation.overallSummaryKo, noticeKo), 0);
+    assert.equal(countOccurrences(withOuterExplanation.overallSummaryEn, noticeEn), 0);
+
+    const warmRec = buildLookRecommendationPayload({
+      lookId: 'commute',
+      lookIdx: 0,
+      presetKey: 'minimal_daily',
+      selectedVariants: [noOuterCand],
+      weatherCtx: { avgTemp: 22, tempMin: 18, tempMax: 26, needOuter: false },
+      isPremium: true,
+    });
+    assert.ok(warmRec);
+    const warmExplanation = buildOutfitExplanation({
+      rec: warmRec,
+      variant: warmRec.variants[0],
+      equippedSlots: warmRec.variants[0].loadoutBySlot,
+      weather: { avgTemp: 22, tempMin: 18, tempMax: 26, needOuter: false },
+      lookIdx: 0,
+      variantIdx: 0,
+      styleKey: 'minimal_daily',
+    });
+    assert.equal(countOccurrences(warmExplanation.overallSummaryKo, noticeKo), 0);
+    assert.equal(countOccurrences(warmExplanation.overallSummaryEn, noticeEn), 0);
   });
 });

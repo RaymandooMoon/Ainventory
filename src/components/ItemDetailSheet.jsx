@@ -1757,7 +1757,9 @@ function ItemDetailContent({
                     ? isPartialUnknownDup
                       ? `No close match among the ${dupComparedCount} compared. ${dupUncomparedCount} could not be compared because the type and color are missing.`
                       : 'Your closet or the item type could not be read, so nothing was compared.'
-                    : dupAnalysis.summary || '옷 종류나 옷장을 읽지 못해 비교하지 못했어요.'}
+                    : isPartialUnknownDup
+                      ? `비교한 ${dupComparedCount}벌 가운데 비슷한 옷은 없었어요. ${dupUncomparedCount}벌은 종류와 색이 없어 비교하지 못했어요.`
+                      : dupAnalysis.summary || '옷 종류나 옷장을 읽지 못해 비교하지 못했어요.'}
                 </p>
               ) : (
                 dupAnalysis.summary && <p className="text-xs opacity-75 m-0">{dupAnalysis.summary}</p>

@@ -643,4 +643,121 @@ describe('Outfit Styling Engine — Laws #1 & #2, Street vs Hip-Hop & 3-Variant 
     });
     assert.equal(noOuterUnknownTemp?.rationale, '겉옷 없이 구성했습니다.');
   });
+
+  it('appends the missing-outer notice once to director KO/EN rationales without mutating candidates, and omits it when an outer is present or not needed', () => {
+    const noticeKo = '겉옷이 필요한 날씨지만 옷장에서 알맞은 겉옷을 찾지 못해 겉옷 없이 구성했습니다.';
+    const noticeEn = 'The weather calls for a coat, but no suitable one was found in your closet, so this outfit goes without one.';
+    const countOccurrences = (text: string | null | undefined, needle: string) =>
+      text ? text.split(needle).length - 1 : 0;
+
+    const topItem = makeGarment({ id: 711, name: '코튼 셔츠', category: 'top' });
+    const outerItem = makeGarment({ id: 712, name: '울 코트', category: 'outer' });
+
+    const directorNoOuter = Object.freeze({
+      candidateId: 'C1',
+      items: [topItem],
+      loadoutBySlot: Object.freeze({ top: topItem }),
+      ensembleScore: 90,
+      directorRationaleKo: '단정한 단품 조합입니다.',
+      directorRationaleEn: 'A clean single-layer pairing.',
+    });
+
+    const missingOuterRec = buildLookRecommendationPayload({
+      lookId: 'commute',
+      lookIdx: 0,
+      presetKey: 'minimal_daily',
+      selectedVariants: [directorNoOuter],
+      weatherCtx: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
+      isPremium: true,
+    });
+    assert.equal(missingOuterRec?.rationale, `단정한 단품 조합입니다. ${noticeKo}`);
+    assert.equal(missingOuterRec?.directorRationaleKo, `단정한 단품 조합입니다. ${noticeKo}`);
+    assert.equal(missingOuterRec?.directorRationaleEn, `A clean single-layer pairing. ${noticeEn}`);
+    assert.equal(missingOuterRec?.rationaleEn, `A clean single-layer pairing. ${noticeEn}`);
+    assert.equal(missingOuterRec?.variants[0].rationale, `단정한 단품 조합입니다. ${noticeKo}`);
+    assert.equal(missingOuterRec?.variants[0].directorRationaleKo, `단정한 단품 조합입니다. ${noticeKo}`);
+    assert.equal(missingOuterRec?.variants[0].directorRationaleEn, `A clean single-layer pairing. ${noticeEn}`);
+    assert.equal(missingOuterRec?.variants[0].rationaleEn, `A clean single-layer pairing. ${noticeEn}`);
+    assert.equal(directorNoOuter.directorRationaleKo, '단정한 단품 조합입니다.');
+    assert.equal(directorNoOuter.directorRationaleEn, 'A clean single-layer pairing.');
+
+    // Already containing the notices must not duplicate them
+    const alreadyNoticed = Object.freeze({
+      ...directorNoOuter,
+      directorRationaleKo: `단정한 단품 조합입니다. ${noticeKo}`,
+      directorRationaleEn: `A clean single-layer pairing. ${noticeEn}`,
+    });
+    const dedupedRec = buildLookRecommendationPayload({
+      lookId: 'commute',
+      lookIdx: 0,
+      presetKey: 'minimal_daily',
+      selectedVariants: [alreadyNoticed],
+      weatherCtx: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
+      isPremium: true,
+    });
+    assert.equal(countOccurrences(dedupedRec?.rationale, noticeKo), 1);
+    assert.equal(countOccurrences(dedupedRec?.directorRationaleKo, noticeKo), 1);
+    assert.equal(countOccurrences(dedupedRec?.directorRationaleEn, noticeEn), 1);
+    assert.equal(countOccurrences(dedupedRec?.rationaleEn, noticeEn), 1);
+
+    // No director text + needOuter + no outer still exposes KO/EN notices once
+    const noDirectorNoOuter = Object.freeze({
+      candidateId: 'C1',
+      items: [topItem],
+      loadoutBySlot: Object.freeze({ top: topItem }),
+      ensembleScore: 90,
+    });
+    const noDirectorRec = buildLookRecommendationPayload({
+      lookId: 'commute',
+      lookIdx: 0,
+      presetKey: 'minimal_daily',
+      selectedVariants: [noDirectorNoOuter],
+      weatherCtx: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
+      isPremium: true,
+    });
+    assert.equal(noDirectorRec?.rationale, noticeKo);
+    assert.equal(noDirectorRec?.directorRationaleKo, noticeKo);
+    assert.equal(noDirectorRec?.directorRationaleEn, noticeEn);
+    assert.equal(noDirectorRec?.rationaleEn, noticeEn);
+
+    // With outer present: notices must be absent
+    const directorWithOuter = Object.freeze({
+      candidateId: 'C1',
+      items: [outerItem, topItem],
+      loadoutBySlot: Object.freeze({ outer: outerItem, top: topItem }),
+      ensembleScore: 92,
+      directorRationaleKo: '단정한 코트 조합입니다.',
+      directorRationaleEn: 'A clean coated pairing.',
+    });
+    const withOuterRec = buildLookRecommendationPayload({
+      lookId: 'commute',
+      lookIdx: 0,
+      presetKey: 'minimal_daily',
+      selectedVariants: [directorWithOuter],
+      weatherCtx: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
+      isPremium: true,
+    });
+    assert.equal(withOuterRec?.rationale, '단정한 코트 조합입니다.');
+    assert.equal(withOuterRec?.directorRationaleKo, '단정한 코트 조합입니다.');
+    assert.equal(withOuterRec?.directorRationaleEn, 'A clean coated pairing.');
+    assert.equal(withOuterRec?.rationaleEn, 'A clean coated pairing.');
+    assert.equal(countOccurrences(withOuterRec?.rationale, noticeKo), 0);
+    assert.equal(countOccurrences(withOuterRec?.directorRationaleEn, noticeEn), 0);
+
+    // Without needOuter: notices must be absent even when no outer is equipped
+    const withoutNeedOuterRec = buildLookRecommendationPayload({
+      lookId: 'commute',
+      lookIdx: 0,
+      presetKey: 'minimal_daily',
+      selectedVariants: [directorNoOuter],
+      weatherCtx: { avgTemp: 22, tempMin: 18, tempMax: 26, needOuter: false },
+      isPremium: true,
+    });
+    assert.equal(withoutNeedOuterRec?.rationale, '단정한 단품 조합입니다.');
+    assert.equal(withoutNeedOuterRec?.directorRationaleKo, '단정한 단품 조합입니다.');
+    assert.equal(withoutNeedOuterRec?.directorRationaleEn, 'A clean single-layer pairing.');
+    assert.equal(withoutNeedOuterRec?.rationaleEn, 'A clean single-layer pairing.');
+    assert.equal(countOccurrences(withoutNeedOuterRec?.rationale, noticeKo), 0);
+    assert.equal(countOccurrences(withoutNeedOuterRec?.directorRationaleEn, noticeEn), 0);
+  });
 });

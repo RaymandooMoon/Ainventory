@@ -42,6 +42,16 @@ const HEAD_SUBS = new Set(['headwear', 'cap', 'hat', 'beanie', 'beret', 'bucket_
 const NECK_SUBS = new Set(['neckwear', 'scarf', 'muffler', 'tie', 'necktie']);
 const GLOVE_SUBS = new Set(['gloves', 'leather_gloves', 'mittens']);
 const MID_OUTER_SUBS = new Set(['blazer', 'jacket', 'denim_jacket', 'leather_jacket', 'field_jacket']);
+const MISSING_OUTER_RATIONALE_KO =
+  '겉옷이 필요한 날씨지만 옷장에서 알맞은 겉옷을 찾지 못해 겉옷 없이 구성했습니다.';
+const MISSING_OUTER_RATIONALE_EN =
+  'The weather calls for a coat, but no suitable one was found in your closet, so this outfit goes without one.';
+
+function withMissingOuterNotice(text, notice) {
+  const base = String(text || '').trim();
+  if (!base) return notice;
+  return base.includes(notice) ? base : `${base} ${notice}`;
+}
 
 function isUmbrellaItem(g) {
   return String(g?.subcategory || '') === 'umbrella' || /우산|양산|umbrella|parasol/i.test(`${g?.name || ''} ${g?.name_en || ''}`);
@@ -626,8 +636,15 @@ export function buildLookRecommendationPayload({
   const safeSelected = Array.isArray(selectedVariants) ? selectedVariants : [];
   if (safeSelected.length === 0) return null;
 
+  const isMissingOuter = (cand) => Boolean(weatherCtx?.needOuter && !cand?.loadoutBySlot?.outer);
+
   const buildRationale = (cand, variantIdx) => {
-    if (cand.directorRationaleKo) return cand.directorRationaleKo;
+    const missingOuter = isMissingOuter(cand);
+    if (cand.directorRationaleKo) {
+      return missingOuter
+        ? withMissingOuterNotice(cand.directorRationaleKo, MISSING_OUTER_RATIONALE_KO)
+        : cand.directorRationaleKo;
+    }
     const reasons = [];
     const chosenOuter = cand.loadoutBySlot?.outer || null;
     if (weatherCtx?.needOuter && chosenOuter) {
@@ -648,8 +665,8 @@ export function buildLookRecommendationPayload({
           `체감 온도 약 ${weatherCtx.avgTemp}°C에 알맞은 보온감의 '${chosenOuter.name}' 중심 레이어드입니다.`
         );
       }
-    } else if (weatherCtx?.needOuter && !chosenOuter) {
-      reasons.push('겉옷이 필요한 날씨지만 옷장에서 알맞은 겉옷을 찾지 못해 겉옷 없이 구성했습니다.');
+    } else if (missingOuter) {
+      reasons.push(MISSING_OUTER_RATIONALE_KO);
     } else if (typeof weatherCtx?.tempMax === 'number' && Number.isFinite(weatherCtx.tempMax)) {
       reasons.push(
         `낮 기온이 ${weatherCtx.tempMax}°C까지 올라 아우터 없이 쾌적한 단품 실루엣을 구성했습니다.`
@@ -710,6 +727,13 @@ export function buildLookRecommendationPayload({
       };
     }
 
+    const missingOuter = isMissingOuter(cand);
+    const directorRationaleKo = missingOuter
+      ? withMissingOuterNotice(cand.directorRationaleKo, MISSING_OUTER_RATIONALE_KO)
+      : cand.directorRationaleKo || null;
+    const directorRationaleEn = missingOuter
+      ? withMissingOuterNotice(cand.directorRationaleEn, MISSING_OUTER_RATIONALE_EN)
+      : cand.directorRationaleEn || null;
     const pcSync = computePcSync(cand.items);
     const suitabilityScore = Math.min(99, Math.max(82, 97 - lookIdx * 2 - vIdx * 2));
     return {
@@ -729,9 +753,9 @@ export function buildLookRecommendationPayload({
       itemIds: cand.items.map((it) => Number(it.id)),
       loadoutBySlot: cand.loadoutBySlot,
       rationale: buildRationale(cand, vIdx),
-      rationaleEn: cand.directorRationaleEn || null,
-      directorRationaleKo: cand.directorRationaleKo || null,
-      directorRationaleEn: cand.directorRationaleEn || null,
+      rationaleEn: directorRationaleEn,
+      directorRationaleKo,
+      directorRationaleEn,
       directorItemNotes: cand.directorItemNotes || null,
       suitabilityScore,
       personalColorSync: pcSync,

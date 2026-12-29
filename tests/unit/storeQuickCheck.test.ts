@@ -787,4 +787,66 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     assert.equal(analyzing, false);
     assert.equal(analyzeStatusText, '');
   });
+
+  it('includes the compared count in Korean partial-unknown guidance in StoreQuickCheckModal and ItemDetailSheet', () => {
+    const modalSrc = readRepoFile('src/components/StoreQuickCheckModal.tsx');
+    const start = modalSrc.indexOf('function buildVerdictPresentation(');
+    const end = modalSrc.indexOf('\nasync function compressPhotoToWebp(', start);
+    assert.ok(start >= 0 && end > start);
+
+    const buildVerdictPresentation = runInNewContext(
+      `${stripTypeScriptTypes(modalSrc.slice(start, end))}\n;buildVerdictPresentation`,
+      {
+        tx,
+        localizeGarmentName: (name: string) => name,
+        hasKoreanBatchim: () => false,
+      }
+    ) as (
+      analysis: {
+        verdict: string;
+        comparedCount?: number;
+        uncomparedCount?: number;
+        summary?: string;
+      },
+      lang: string
+    ) => { pillText: string; guidance: string; isClear: boolean };
+
+    const partialKo = buildVerdictPresentation(
+      { verdict: 'unknown', comparedCount: 4, uncomparedCount: 2, summary: '서버 요약' },
+      'ko'
+    );
+    assert.equal(partialKo.isClear, false);
+    assert.equal(partialKo.pillText, '2벌은 비교하지 못했어요');
+    assert.equal(
+      partialKo.guidance,
+      '비교한 4벌 가운데 비슷한 옷은 없었어요. 2벌은 종류와 색이 없어 비교하지 못했어요.'
+    );
+
+    const partialEn = buildVerdictPresentation(
+      { verdict: 'unknown', comparedCount: 4, uncomparedCount: 2 },
+      'en'
+    );
+    assert.equal(
+      partialEn.guidance,
+      'No close match among the 4 compared. 2 could not be compared because the type and color are missing.'
+    );
+
+    const fullyUnknownKo = buildVerdictPresentation(
+      { verdict: 'unknown', comparedCount: 0, uncomparedCount: 2, summary: '서버 요약' },
+      'ko'
+    );
+    assert.equal(fullyUnknownKo.guidance, '서버 요약');
+
+    const fullyUnknownFallbackKo = buildVerdictPresentation(
+      { verdict: 'unknown', comparedCount: 2, uncomparedCount: 0 },
+      'ko'
+    );
+    assert.equal(fullyUnknownFallbackKo.guidance, '옷 종류나 옷장을 읽지 못해 비교하지 못했어요.');
+
+    const detailSrc = readRepoFile('src/components/ItemDetailSheet.jsx');
+    assert.match(
+      detailSrc,
+      /isPartialUnknownDup\s*\?\s*`비교한 \$\{dupComparedCount\}벌 가운데 비슷한 옷은 없었어요\. \$\{dupUncomparedCount\}벌은 종류와 색이 없어 비교하지 못했어요\.`\s*:\s*dupAnalysis\.summary \|\| '옷 종류나 옷장을 읽지 못해 비교하지 못했어요\.'/
+    );
+  });
 });
