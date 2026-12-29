@@ -26,6 +26,8 @@ export type MooncrewOfficeLoad =
 const POLL_WITH_SOCKET_MS = 60_000;
 const RECONNECT_MS = [2_000, 5_000, 15_000, 60_000] as const;
 const PING_MS = 25_000;
+/** Shorter than one poll: a read that hangs must end as an error, or the old status would stay on screen. */
+export const MOONCREW_READ_TIMEOUT_MS = 10_000;
 
 const HEADLINE_KO: Record<Exclude<MooncrewOfficeLoad['kind'], 'ready'>, string> = {
   closed: 'Mooncrew가 아직 열리지 않았습니다',
@@ -75,13 +77,49 @@ export async function runLatestMooncrewLoad(opts: {
   readonly guard: ReturnType<typeof createLatestPollGuard>;
   readonly load?: (fetchImpl?: typeof fetch, signal?: AbortSignal) => Promise<MooncrewOfficeLoad>;
   readonly fetchImpl?: typeof fetch;
+  readonly timeoutMs?: number;
   readonly onApply: (load: MooncrewOfficeLoad) => void;
 }): Promise<void> {
   const token = opts.guard.next();
   const loadFn = opts.load ?? loadMooncrewOffice;
-  const loaded = await loadFn(opts.fetchImpl, token.controller.signal);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<MooncrewOfficeLoad>((resolve) => {
+    timer = setTimeout(() => resolve({ kind: 'error' }), opts.timeoutMs ?? MOONCREW_READ_TIMEOUT_MS);
+  });
+  const loaded = await Promise.race([loadFn(opts.fetchImpl, token.controller.signal), timedOut]);
+  clearTimeout(timer);
   if (!opts.guard.isCurrent(token)) return;
+  token.controller.abort(); // ends a read that is still hanging; no effect on a finished one
   opts.onApply(loaded);
+}
+
+/**
+ * Lets one read run at a time. Asks that come while it runs share one follow-up read, so frequent
+ * realtime events can neither keep canceling a slow read nor get lost.
+ */
+export function createSingleFlight(): (run: () => Promise<void>) => Promise<void> {
+  let current: Promise<void> | null = null;
+  let next: (() => Promise<void>) | null = null;
+  const loop = async (first: () => Promise<void>): Promise<void> => {
+    let run: (() => Promise<void>) | null = first;
+    try {
+      while (run) {
+        next = null;
+        await run();
+        run = next;
+      }
+    } finally {
+      current = null;
+    }
+  };
+  return (run) => {
+    if (current) {
+      next = run;
+      return current;
+    }
+    current = loop(run);
+    return current;
+  };
 }
 
 /**
@@ -165,14 +203,18 @@ export function useMooncrewOfficeSource(opts: {
   const prevRef = useRef<MooncrewOfficeSnapshot | null>(null);
   const rosterRef = useRef<string | null>(null);
   const pollGuardRef = useRef(createLatestPollGuard());
+  const flightRef = useRef(createSingleFlight());
+  const enabledRef = useRef(false);
 
   useEffect(() => {
     const guard = pollGuardRef.current;
+    enabledRef.current = enabled;
     if (!enabled) {
       guard.cancel();
       return undefined;
     }
     return () => {
+      enabledRef.current = false;
       guard.cancel();
     };
   }, [enabled]);
@@ -198,7 +240,10 @@ export function useMooncrewOfficeSource(opts: {
 
   const refresh = useCallback(async () => {
     if (!enabled) return;
-    await runLatestMooncrewLoad({ guard: pollGuardRef.current, onApply: apply });
+    await flightRef.current(async () => {
+      if (!enabledRef.current) return;
+      await runLatestMooncrewLoad({ guard: pollGuardRef.current, onApply: apply });
+    });
   }, [enabled, apply]);
 
   const workspaceId = office?.kind === 'ready' ? office.workspaceId : null;

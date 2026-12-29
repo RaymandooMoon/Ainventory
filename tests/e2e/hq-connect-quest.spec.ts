@@ -202,7 +202,7 @@ test('[UPM-HQ-02] agent card shows reported status, offline when stale, and hide
   await expect(page.getByTestId('hq-connect-agent')).toContainText('CI failing');
 
   await page.getByTestId('hq-connect-agent-tab-a3').click();
-  await expect(page.getByTestId('hq-connect-agent-status')).toHaveText('Offline');
+  await expect(page.getByTestId('hq-connect-agent-status')).toHaveText('No recent report');
   await expect(page.getByTestId('hq-connect-agent')).not.toContainText('no desk yet');
   await expect(page.getByTestId('hq-connect-agent')).not.toContainText('Old');
 });

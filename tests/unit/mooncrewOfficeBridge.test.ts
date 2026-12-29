@@ -85,8 +85,8 @@ describe('mooncrewStatusKo', () => {
   });
   it('falls back to not connected when the report is stale or missing', () => {
     const stale = { status: 'working' as const, note: null, updatedAt: '2026-12-12T08:00:00.000Z' };
-    assert.equal(mooncrewStatusKo(agent('a', { reportedStatus: stale }), NOW), '연결 안 됨');
-    assert.equal(mooncrewStatusKo(agent('a'), NOW), '연결 안 됨');
+    assert.equal(mooncrewStatusKo(agent('a', { reportedStatus: stale }), NOW), '최근 보고 없음');
+    assert.equal(mooncrewStatusKo(agent('a'), NOW), '최근 보고 없음');
   });
 });
 
@@ -208,7 +208,7 @@ describe('mooncrewStatusChips', () => {
     assert.deepEqual(chips, {
       'mc-a': { tone: 'approval', text: '승인 요청 1건', source: 'measured' },
       'mc-b': { tone: 'blocked', text: 'CI 실패', source: 'self_reported' },
-      'mc-c': { tone: 'idle', text: '연결 안 됨', source: 'not_connected' },
+      'mc-c': { tone: 'idle', text: '최근 보고 없음', source: 'not_connected' },
     });
   });
 
@@ -308,8 +308,8 @@ describe('applyMooncrewOfficeLoad and hidden approval count', () => {
 
   it('never calls an AI connected in the headline while its chip says it is not', () => {
     const agents = [agent('a', { reportedStatus: fresh('working') }), agent('b')];
-    assert.equal(mooncrewHeadlineKo({ agents, approvals: [] }, NOW), 'AI 2명 · 작업 중 1명 · 연결 안 됨 1명');
-    assert.equal(mooncrewHeadlineKo({ agents: [agent('b')], approvals: [] }, NOW), 'AI 1명 · 연결 안 됨 1명');
+    assert.equal(mooncrewHeadlineKo({ agents, approvals: [] }, NOW), 'AI 2명 · 작업 중 1명 · 최근 보고 없음 1명');
+    assert.equal(mooncrewHeadlineKo({ agents: [agent('b')], approvals: [] }, NOW), 'AI 1명 · 최근 보고 없음 1명');
   });
 
   it('gives the canvas the same empty pack on every failing poll', () => {

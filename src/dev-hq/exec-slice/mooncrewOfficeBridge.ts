@@ -76,7 +76,8 @@ const STATUS_KO: Readonly<Record<MooncrewReportedStatus['status'], string>> = {
   break: '휴식 중',
   blocked: '막힘',
 };
-const IDLE_LABEL = { ko: '연결 안 됨', en: 'Not connected' } as const;
+// An AI can be connected and still not report: say only what is known.
+const IDLE_LABEL = { ko: '최근 보고 없음', en: 'No recent report' } as const;
 const IDLE_KO = IDLE_LABEL.ko;
 
 /** Extra agents (4..6) wait in the boardroom, as white-label packs already do. */

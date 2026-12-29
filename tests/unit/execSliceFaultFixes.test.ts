@@ -205,7 +205,7 @@ test('Mooncrew boardroom OLED wall renders Mooncrew summary instead of iNVTRY in
   assert.ok(off.texts.includes('AI 2명 · 승인 1건'));
   assert.ok(off.texts.includes('Alpha'));
   assert.ok(off.texts.includes('Beta'));
-  assert.ok(off.texts.some((t) => t.includes('작업 1 · 휴식 0 · 막힘 1 · 연결 안 됨 0')));
+  assert.ok(off.texts.some((t) => t.includes('작업 1 · 휴식 0 · 막힘 1 · 최근 보고 없음 0')));
   assert.equal(off.texts.some((t) => t.includes('github') || t.includes('읽지 못함') || t.includes('연동 상태를 읽는 중')), false);
 });
 

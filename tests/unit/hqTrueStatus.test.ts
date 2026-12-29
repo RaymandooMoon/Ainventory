@@ -132,8 +132,8 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
 
     const now = new Date('2026-12-25T10:00:00Z');
     const idleAgent = { id: 'a1', displayName: 'Helper', toolKind: 'cursor', reportedStatus: null };
-    assert.equal(mooncrewStatusKo(idleAgent, now), '연결 안 됨');
-    assert.equal(mooncrewStatusText(idleAgent, now, 'en'), 'Not connected');
+    assert.equal(mooncrewStatusKo(idleAgent, now), '최근 보고 없음');
+    assert.equal(mooncrewStatusText(idleAgent, now, 'en'), 'No recent report');
 
     const monitorSrc = readSrc('src/dev-hq/exec-slice/LiveProjectMonitorDrawer.tsx');
     assert.ok(monitorSrc.includes("gcpOk ? integrations.gcp?.metric || 'GCP OK' : notCheckedLabel"));
