@@ -1093,6 +1093,13 @@ export function buildWeatherPosePromptDirectives(
   };
 }
 
+// Preview weather labels shown on the stage weather button.
+export const PREVIEW_WEATHER_WORDS: Readonly<Record<string, { ko: string; en: string }>> = {
+  yellow_dust: { ko: '황사', en: 'Yellow Dust' },
+  fog_mist: { ko: '안개', en: 'Fog & Mist' },
+  golden_hour: { ko: '골든아워', en: 'Golden Hour' },
+};
+
 export interface WeatherStageBadgeMeta {
   effectiveWeather: EffectiveWeatherMode;
   curationLabel: string;
@@ -1231,8 +1238,20 @@ export function getWeatherStageBadgeMeta(
           ? `${knownTemps.avg}°`
           : '';
 
+  const scenarioKey = rawWeather?.scenarioKey;
+  const previewWord =
+    typeof scenarioKey === 'string' && Object.hasOwn(PREVIEW_WEATHER_WORDS, scenarioKey)
+      ? PREVIEW_WEATHER_WORDS[scenarioKey]
+      : null;
+
   const curationLabel = isEn ? entry.enCuration : entry.koCuration;
-  const weatherLabel = isEn ? entry.enWeather : entry.koWeather;
+  const weatherLabel = previewWord
+    ? isEn
+      ? previewWord.en
+      : previewWord.ko
+    : isEn
+      ? entry.enWeather
+      : entry.koWeather;
 
   return {
     effectiveWeather,

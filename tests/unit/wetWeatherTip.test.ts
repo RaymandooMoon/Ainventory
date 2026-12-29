@@ -4,7 +4,10 @@ import { buildWeatherRecommendations, fetchTomorrowWeather } from '../../server/
 import { buildWetWeatherTip, isSnowWeatherCode, resolveSnowfallKind, resolveWetWeatherKind } from '../../src/shared/wetWeatherTip.js';
 import { mapGoogleConditionToWmo, normalizeGoogleWeatherResponses } from '../../server/googleWeatherService.js';
 import { classifyWeatherSurface } from '../../src/utils/weatherSurfaceTheme.ts';
-import { resolveEffectiveWeatherFromRaw } from '../../src/services/weatherPromptBuilder.ts';
+import {
+  getWeatherStageBadgeMeta,
+  resolveEffectiveWeatherFromRaw,
+} from '../../src/services/weatherPromptBuilder.ts';
 import { parseOpenMeteoForecastPayload } from '../../src/utils/liveWeatherClient.ts';
 import { DEFAULT_SCENARIOS } from '../../src/components/studio/outfitStudioConstants.ts';
 
@@ -253,5 +256,35 @@ describe('wetWeatherTip', () => {
     });
     assert.match(showers.weather.weatherTip, /비 소식/);
     assert.equal(showers.weather.weatherTip.includes('눈'), false);
+  });
+
+  it('names dust, fog, and golden hour previews on the stage weather badge', () => {
+    const yellowDust = {
+      scenarioKey: 'yellow_dust',
+      condition: '황사 · 미세먼지',
+      weatherCode: 2,
+      tempMin: 10,
+      tempMax: 19,
+    };
+    assert.equal(getWeatherStageBadgeMeta(yellowDust).weatherLabel, '황사');
+    assert.equal(
+      getWeatherStageBadgeMeta({ scenarioKey: 'fog_mist', condition: '안개', weatherCode: 45 }).weatherLabel,
+      '안개'
+    );
+    assert.equal(
+      getWeatherStageBadgeMeta({ scenarioKey: 'golden_hour', condition: '맑음', weatherCode: 0 }).weatherLabel,
+      '골든아워'
+    );
+    assert.equal(getWeatherStageBadgeMeta(yellowDust, 'en').weatherLabel, 'Yellow Dust');
+    assert.equal(
+      getWeatherStageBadgeMeta({
+        scenarioKey: 'live',
+        condition: '맑음',
+        weatherCode: 1,
+        tempMin: 8,
+        tempMax: 17,
+      }).weatherLabel,
+      '맑음'
+    );
   });
 });

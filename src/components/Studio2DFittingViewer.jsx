@@ -126,6 +126,7 @@ import {
   resolveStageAuraTier,
 } from '../services/vtonQualityControl.ts';
 import {
+  PREVIEW_WEATHER_WORDS,
   getWeatherStageBadgeMeta,
   resolveEffectiveWeatherFromRaw,
 } from '../services/weatherPromptBuilder.ts';
@@ -4444,6 +4445,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
     }
     if (weatherReading === 'unavailable') {
       return isEn ? 'Weather unavailable' : '날씨를 읽지 못했어요';
+    }
+    if (typeof scenarioKey === 'string' && Object.hasOwn(PREVIEW_WEATHER_WORDS, scenarioKey)) {
+      const previewWord = PREVIEW_WEATHER_WORDS[scenarioKey];
+      return isEn ? previewWord.en : previewWord.ko;
     }
     if (scenarioKey === 'warm_spring') {
       return isEn ? WEATHER_CAPSULE_SHORT_LABELS.mild.en : WEATHER_CAPSULE_SHORT_LABELS.mild.ko;
