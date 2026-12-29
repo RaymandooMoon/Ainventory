@@ -1230,6 +1230,53 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     weatherTipEn:
       'For quick evacuation during an earthquake, low-heeled sneakers, comfortable pants, and light outerwear are recommended.',
   },
+  yellow_dust: {
+    key: 'yellow_dust',
+    label: '황사 · 미세먼지',
+    cityName: '서울',
+    condition: '황사 · 미세먼지',
+    weatherCode: 2,
+    tempMin: 10,
+    tempMax: 19,
+    windSpeed: 14,
+    precipProb: 5,
+    humidity: 38,
+    recommendedMotion: 'idle',
+    weatherTip: '황사와 미세먼지가 짙은 날입니다. 먼지가 잘 붙지 않는 매끈한 아우터와 세탁하기 쉬운 옷을 추천합니다.',
+    weatherTipEn:
+      'Yellow dust and fine dust are heavy today. A smooth outer layer that holds less dust and easy-to-wash clothes are recommended.',
+  },
+  fog_mist: {
+    key: 'fog_mist',
+    label: '안개 · 습기',
+    cityName: '서울',
+    condition: '안개',
+    weatherCode: 45,
+    tempMin: 9,
+    tempMax: 15,
+    windSpeed: 5,
+    precipProb: 20,
+    humidity: 95,
+    recommendedMotion: 'idle',
+    weatherTip: '안개가 끼고 습한 날입니다. 가벼운 겉옷과 물기에 강한 신발을 추천합니다.',
+    weatherTipEn: 'It is foggy and damp. A light outer layer and shoes that handle moisture are recommended.',
+  },
+  golden_hour: {
+    key: 'golden_hour',
+    label: '노을 · 골든아워',
+    cityName: '서울',
+    condition: '맑음',
+    weatherCode: 0,
+    tempMin: 13,
+    tempMax: 22,
+    windSpeed: 7,
+    precipProb: 0,
+    humidity: 48,
+    recommendedMotion: 'idle',
+    weatherTip: '해 질 무렵의 맑은 날씨입니다. 저녁에 쌀쌀해질 수 있어 가벼운 겉옷을 추천합니다.',
+    weatherTipEn:
+      'Clear weather around sunset. It can get chilly in the evening, so a light outer layer is recommended.',
+  },
 };
 
 function computeStandaloneShoppingAnalysis(

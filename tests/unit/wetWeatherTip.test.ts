@@ -6,6 +6,7 @@ import { mapGoogleConditionToWmo, normalizeGoogleWeatherResponses } from '../../
 import { classifyWeatherSurface } from '../../src/utils/weatherSurfaceTheme.ts';
 import { resolveEffectiveWeatherFromRaw } from '../../src/services/weatherPromptBuilder.ts';
 import { parseOpenMeteoForecastPayload } from '../../src/utils/liveWeatherClient.ts';
+import { DEFAULT_SCENARIOS } from '../../src/components/studio/outfitStudioConstants.ts';
 
 const sampleCloset = [
   {
@@ -143,6 +144,15 @@ describe('wetWeatherTip', () => {
     const plan = buildWeatherRecommendations(sleet, sampleCloset, [], null, { isPremium: true });
     assert.equal(plan.weather.weatherTip.includes('눈이나 비 소식(85%)'), true);
     assert.equal(resolveEffectiveWeatherFromRaw({ scenarioKey: 'sleet_freezing', weatherCode: 1, tempMin: -6, tempMax: 2 }), 'sleet');
+  });
+
+  it('answers every preview scenario except live with its own simulated weather', async () => {
+    const previewKeys = DEFAULT_SCENARIOS.map((scenario) => scenario.key).filter((key) => key !== 'live');
+    for (const key of previewKeys) {
+      const weather = await fetchTomorrowWeather('seoul', key);
+      assert.equal(weather.scenarioKey, key, key);
+      assert.equal(weather.isSimulated, true, key);
+    }
   });
 
   it('counts 80 to 82 as rain showers, not snow', () => {
