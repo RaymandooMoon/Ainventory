@@ -648,10 +648,14 @@ export function buildLookRecommendationPayload({
           `체감 온도 약 ${weatherCtx.avgTemp}°C에 알맞은 보온감의 '${chosenOuter.name}' 중심 레이어드입니다.`
         );
       }
-    } else {
+    } else if (weatherCtx?.needOuter && !chosenOuter) {
+      reasons.push('겉옷이 필요한 날씨지만 옷장에서 알맞은 겉옷을 찾지 못해 겉옷 없이 구성했습니다.');
+    } else if (typeof weatherCtx?.tempMax === 'number' && Number.isFinite(weatherCtx.tempMax)) {
       reasons.push(
-        `낮 기온이 ${weatherCtx?.tempMax ?? 22}°C까지 올라 아우터 없이 쾌적한 단품 실루엣을 구성했습니다.`
+        `낮 기온이 ${weatherCtx.tempMax}°C까지 올라 아우터 없이 쾌적한 단품 실루엣을 구성했습니다.`
       );
+    } else {
+      reasons.push('겉옷 없이 구성했습니다.');
     }
 
     if (cand.beltExcludedReason) reasons.push(cand.beltExcludedReason);
