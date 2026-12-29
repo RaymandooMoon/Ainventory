@@ -444,7 +444,7 @@ const WEATHER_SCENARIOS = {
     alertStylingDirectives: ['rain_storm'],
     isSimulated: true,
   },
-  sleet: {
+  sleet_freezing: {
     label: '눈과 비가 섞인 진눈깨비',
     condition: '진눈깨비',
     weatherCode: 68,
@@ -547,6 +547,63 @@ const WEATHER_SCENARIOS = {
       },
     ],
     alertStylingDirectives: ['disaster_earthquake'],
+    isSimulated: true,
+  },
+  yellow_dust: {
+    label: '황사 · 미세먼지',
+    condition: '황사 · 미세먼지',
+    weatherCode: 2,
+    tempMin: 10,
+    tempMax: 19,
+    feelsLikeMin: 9,
+    feelsLikeMax: 19,
+    feelsLikeTemp: 16,
+    uvIndex: 4,
+    uvLevel: 'moderate',
+    precipitationType: 'NONE',
+    precipProb: 5,
+    windSpeed: 14,
+    humidity: 38,
+    alerts: [],
+    alertStylingDirectives: [],
+    isSimulated: true,
+  },
+  fog_mist: {
+    label: '안개 · 습기',
+    condition: '안개',
+    weatherCode: 45,
+    tempMin: 9,
+    tempMax: 15,
+    feelsLikeMin: 8,
+    feelsLikeMax: 15,
+    feelsLikeTemp: 12,
+    uvIndex: 1,
+    uvLevel: 'low',
+    precipitationType: 'NONE',
+    precipProb: 20,
+    windSpeed: 5,
+    humidity: 95,
+    alerts: [],
+    alertStylingDirectives: [],
+    isSimulated: true,
+  },
+  golden_hour: {
+    label: '노을 · 골든아워',
+    condition: '맑음',
+    weatherCode: 0,
+    tempMin: 13,
+    tempMax: 22,
+    feelsLikeMin: 13,
+    feelsLikeMax: 22,
+    feelsLikeTemp: 20,
+    uvIndex: 2,
+    uvLevel: 'low',
+    precipitationType: 'NONE',
+    precipProb: 0,
+    windSpeed: 7,
+    humidity: 48,
+    alerts: [],
+    alertStylingDirectives: [],
     isSimulated: true,
   },
 };
@@ -1011,8 +1068,10 @@ async function fetchTomorrowWeatherWithRetry(
   const targetDateStr =
     formatDateKeyInTimeZone(requestNowMs, 'Asia/Seoul', resolvedDayTarget) || '';
 
-  if (scenario && scenario !== 'live' && Object.hasOwn(WEATHER_SCENARIOS, scenario)) {
-    const preset = WEATHER_SCENARIOS[scenario];
+  // 'sleet' is the older name of the sleet preview; the answer keeps the name that was asked for.
+  const presetKey = scenario === 'sleet' ? 'sleet_freezing' : scenario;
+  if (presetKey && presetKey !== 'live' && Object.hasOwn(WEATHER_SCENARIOS, presetKey)) {
+    const preset = WEATHER_SCENARIOS[presetKey];
     return {
       cityKey: hasCustom ? 'gps' : safeCityKey,
       cityName: city.name,

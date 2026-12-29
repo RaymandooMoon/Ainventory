@@ -6,6 +6,7 @@ import { mapGoogleConditionToWmo, normalizeGoogleWeatherResponses } from '../../
 import { classifyWeatherSurface } from '../../src/utils/weatherSurfaceTheme.ts';
 import { resolveEffectiveWeatherFromRaw } from '../../src/services/weatherPromptBuilder.ts';
 import { parseOpenMeteoForecastPayload } from '../../src/utils/liveWeatherClient.ts';
+import { DEFAULT_SCENARIOS } from '../../src/components/studio/outfitStudioConstants.ts';
 
 const sampleCloset = [
   {
@@ -130,6 +131,28 @@ describe('wetWeatherTip', () => {
     assert.equal(server.weather.weatherTip.includes('비 소식'), false);
     assert.equal(web.weatherTip, server.weather.weatherTip);
     assert.equal(web.weatherTipEn, server.weather.weatherTipEn);
+  });
+
+  it('answers the sleet preview with sleet, not with the live forecast', async () => {
+    const sleet = await fetchTomorrowWeather('seoul', 'sleet_freezing');
+    assert.equal(sleet.scenarioKey, 'sleet_freezing');
+    assert.equal(sleet.condition, '진눈깨비');
+    assert.equal(sleet.isSimulated, true);
+    const olderName = await fetchTomorrowWeather('seoul', 'sleet');
+    assert.equal(olderName.scenarioKey, 'sleet');
+    assert.equal(olderName.condition, '진눈깨비');
+    const plan = buildWeatherRecommendations(sleet, sampleCloset, [], null, { isPremium: true });
+    assert.equal(plan.weather.weatherTip.includes('눈이나 비 소식(85%)'), true);
+    assert.equal(resolveEffectiveWeatherFromRaw({ scenarioKey: 'sleet_freezing', weatherCode: 1, tempMin: -6, tempMax: 2 }), 'sleet');
+  });
+
+  it('answers every preview scenario except live with its own simulated weather', async () => {
+    const previewKeys = DEFAULT_SCENARIOS.map((scenario) => scenario.key).filter((key) => key !== 'live');
+    for (const key of previewKeys) {
+      const weather = await fetchTomorrowWeather('seoul', key);
+      assert.equal(weather.scenarioKey, key, key);
+      assert.equal(weather.isSimulated, true, key);
+    }
   });
 
   it('counts 80 to 82 as rain showers, not snow', () => {
