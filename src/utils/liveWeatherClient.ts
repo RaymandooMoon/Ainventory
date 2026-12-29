@@ -391,8 +391,8 @@ export function parseOpenMeteoForecastPayload(
     weatherTip = `강한 바람${windPart}이 예보되어 있습니다. 바람을 막아주는 트렌치·오버코트와 머플러 레이어드를 추천합니다.`;
     weatherTipEn = `Strong winds${windPartEn} are forecast. Layer a wind-blocking trench or overcoat with a scarf.`;
   } else if (diurnalSwing >= 9 && avgTemp > 4) {
-    weatherTip = `${dayLabelKo} 최저(${tempMin}°C)와 최고(${tempMax}°C) 기온 차가 ${diurnalSwing}°C로 큽니다. 얇은 이너 위에 탈착하기 좋은 아우터가 필수입니다.`;
-    weatherTipEn = `There is a wide ${diurnalSwing}°C swing ${dayLabelEn} between a low of ${tempMin}°C and a high of ${tempMax}°C. An easy-to-remove outer layer over a thin base layer is essential.`;
+    weatherTip = `${dayLabelKo} 최저(${tempMin}°C)와 최고(${tempMax}°C) 기온 차가 ${diurnalSwing}°C로 큽니다. 얇은 옷 위에 입고 벗기 편한 겉옷이 있으면 좋습니다.`;
+    weatherTipEn = `There is a wide ${diurnalSwing}°C swing ${dayLabelEn} between a low of ${tempMin}°C and a high of ${tempMax}°C. An easy-to-remove layer over a thin base helps.`;
   } else if (avgTemp <= 4) {
     weatherTip = `${dayLabelKo}은 최저 ${tempMin}°C, 최고 ${tempMax}°C로 춥습니다. 캐시미어·울 니트와 머플러·장갑 레이어드로 체온을 지켜 주세요.`;
     weatherTipEn = `It will be cold ${dayLabelEn} with a low of ${tempMin}°C and a high of ${tempMax}°C. Stay warm with cashmere or wool knits, a scarf, and gloves.`;

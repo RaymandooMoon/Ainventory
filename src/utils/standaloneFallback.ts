@@ -1161,9 +1161,9 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     precipProb: 8,
     humidity: 36,
     recommendedMotion: 'idle',
-    weatherTip: '비는 없지만 마른 하늘에 불규칙한 낙뢰 위험이 있습니다. 금속 액세서리를 줄이고 개활지를 피하세요.',
+    weatherTip: '비는 없지만 마른 하늘에 낙뢰 위험이 있습니다. 트인 곳을 피하고 실내로 들어가 주세요.',
     weatherTipEn:
-      'There is no rain, but irregular dry lightning is possible. Minimize metal accessories and avoid open areas.',
+      'There is no rain, but lightning is possible. Avoid open areas and go indoors.',
   },
   mud_rain: {
     key: 'mud_rain',
@@ -1210,9 +1210,9 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     precipProb: 100,
     humidity: 96,
     recommendedMotion: 'wind',
-    weatherTip: '강풍과 폭우가 동반된 태풍 경보입니다. 우산 대신 방수 레인코트와 젖지 않는 신발을 준비하고 외출을 자제하세요.',
+    weatherTip: '강풍과 폭우가 동반된 태풍 경보입니다. 외출을 자제하고, 꼭 나가야 하면 우산 대신 방수 레인코트와 젖지 않는 신발을 챙기세요.',
     weatherTipEn:
-      'Typhoon warning with strong winds and heavy rain. Choose a waterproof raincoat and water-resistant shoes instead of an umbrella, and avoid going out.',
+      'Typhoon warning with strong winds and heavy rain. Avoid going out. If you must, take a waterproof raincoat and water-resistant shoes instead of an umbrella.',
   },
   earthquake: {
     key: 'earthquake',
@@ -1226,9 +1226,9 @@ const WEATHER_SCENARIOS: Record<string, StandaloneScenarioSpec> = {
     precipProb: 5,
     humidity: 48,
     recommendedMotion: 'idle',
-    weatherTip: '지진 발생 시 신속히 대피할 수 있도록 굽 낮은 운동화와 활동하기 편한 팬츠·가벼운 아우터를 권장합니다.',
+    weatherTip: '지진 재난 경보입니다. 옷보다 대피가 먼저입니다. 낙하물을 피해 안전한 곳으로 이동하고, 신발은 굽 낮은 운동화가 좋습니다.',
     weatherTipEn:
-      'For quick evacuation during an earthquake, low-heeled sneakers, comfortable pants, and light outerwear are recommended.',
+      'Earthquake warning. Getting to safety comes before clothes. Keep away from falling objects, and choose low-heeled sneakers.',
   },
   yellow_dust: {
     key: 'yellow_dust',

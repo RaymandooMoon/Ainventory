@@ -597,4 +597,50 @@ describe('Outfit Styling Engine — Laws #1 & #2, Street vs Hip-Hop & 3-Variant 
     assert.equal('directorItemNotes' in downgraded.variants[1], false);
     assert.equal('directorRationaleKo' in downgraded.variants[2], false);
   });
+
+  it('explains missing outerwear when needOuter is true and checks finite tempMax otherwise', () => {
+    const baseVariants = [
+      {
+        candidateId: 'C1',
+        items: [makeGarment({ id: 701, name: '코튼 셔츠', category: 'top' })],
+        loadoutBySlot: { top: makeGarment({ id: 701, name: '코튼 셔츠', category: 'top' }) },
+        ensembleScore: 90,
+      },
+    ];
+    const missingOuter = buildLookRecommendationPayload({
+      lookId: 'commute',
+      lookIdx: 0,
+      presetKey: 'minimal_daily',
+      selectedVariants: baseVariants,
+      weatherCtx: { avgTemp: 10, tempMin: 6, tempMax: 14, needOuter: true },
+      isPremium: true,
+    });
+    assert.equal(
+      missingOuter?.rationale,
+      '겉옷이 필요한 날씨지만 옷장에서 알맞은 겉옷을 찾지 못해 겉옷 없이 구성했습니다.'
+    );
+
+    const noOuterWarm = buildLookRecommendationPayload({
+      lookId: 'commute',
+      lookIdx: 0,
+      presetKey: 'minimal_daily',
+      selectedVariants: baseVariants,
+      weatherCtx: { avgTemp: 22, tempMin: 18, tempMax: 26, needOuter: false },
+      isPremium: true,
+    });
+    assert.equal(
+      noOuterWarm?.rationale,
+      '낮 기온이 26°C까지 올라 아우터 없이 쾌적한 단품 실루엣을 구성했습니다.'
+    );
+
+    const noOuterUnknownTemp = buildLookRecommendationPayload({
+      lookId: 'commute',
+      lookIdx: 0,
+      presetKey: 'minimal_daily',
+      selectedVariants: baseVariants,
+      weatherCtx: { avgTemp: 22, tempMin: 18, tempMax: Number.NaN, needOuter: false },
+      isPremium: true,
+    });
+    assert.equal(noOuterUnknownTemp?.rationale, '겉옷 없이 구성했습니다.');
+  });
 });
