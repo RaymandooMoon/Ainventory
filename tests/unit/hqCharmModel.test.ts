@@ -119,6 +119,39 @@ describe('deriveCharmMood', () => {
 });
 
 describe('computeCharmProgress', () => {
+  it('uses the same Seoul dates for Past work and streaks across midnight and 09:00', () => {
+    const midnight = '2026-12-26T15:00:00.000Z';
+    const nine = '2026-12-27T00:00:00.000Z';
+    const before = (iso: string) => new Date(Date.parse(iso) - 1).toISOString();
+    const streak = (start: string, end: string) => computeCharmProgress({
+      agentId: 'a1', now: new Date(end), usage: [],
+      audit: [start, end].map(at => audit('a1', 'approval.request', at)),
+    }).streakDays;
+    assert.equal(streak(before(midnight), midnight), 2);
+    assert.equal(streak(before(nine), nine), 1);
+    assert.equal(charmActivityTime(midnight, 'ko'), '12월 27일 00:00');
+    assert.equal(charmWorkTime({ startedAt: before(midnight), endedAt: midnight }, 'en'), 'Dec 26, 23:59 to Dec 27, 00:00');
+    assert.equal(charmWorkTime({ startedAt: before(nine), endedAt: nine }, 'ko'), '12월 27일 08:59 ~ 09:00');
+  });
+
+  it('expires a stored streak at Seoul midnight, even when a UTC usage row still looks recent', () => {
+    const progress = (at: string) => computeCharmProgress({
+      agentId: 'a1', now: new Date(at), audit: [], usage: [usage('a1', '2026-12-25')],
+      lifetime: { tasksTotal: 5, streakDays: 3, lastActiveDay: '2026-12-25' },
+    });
+    assert.equal(progress('2026-12-26T14:59:59.999Z').streakDays, 3);
+    assert.equal(progress('2026-12-26T15:00:00.000Z').streakDays, 0);
+  });
+
+  it('does not count a single Seoul morning twice when usage spans UTC midnight', () => {
+    const result = computeCharmProgress({
+      agentId: 'a1', now: new Date('2026-12-27T00:00:00.000Z'), audit: [],
+      usage: [usage('a1', '2026-12-26'), usage('a1', '2026-12-27')],
+      lifetime: { tasksTotal: 0, streakDays: 1, lastActiveDay: '2026-12-27' },
+    });
+    assert.equal(result.streakDays, 1);
+  });
+
   it('counts own tasks, the active-day streak and the tasks left to the next look', () => {
     const entries = [
       audit('a1', 'approval.request', '2026-12-11T09:00:00.000Z'),
@@ -369,8 +402,8 @@ describe('charmWorkTime and charmWorkLines', () => {
   });
 
   it('provides the 90-day self-report notice in both languages', () => {
-    assert.equal(CHARM_COPY.ko.pastWorkNotice, 'AI가 직접 적은 기록이고, 시각은 보고가 도착한 때입니다. 90일 뒤에 지워집니다.');
-    assert.equal(CHARM_COPY.en.pastWorkNotice, 'Written by the AI itself; the times are when its reports arrived. Deleted after 90 days.');
+    assert.equal(CHARM_COPY.ko.pastWorkNotice, 'AI가 직접 적은 기록이고, 시각은 보고가 도착한 한국 시간입니다. 90일 뒤에 지워집니다.');
+    assert.equal(CHARM_COPY.en.pastWorkNotice, 'Written by the AI itself; the times are when its reports arrived, in Korean time (KST). Deleted after 90 days.');
   });
 });
 

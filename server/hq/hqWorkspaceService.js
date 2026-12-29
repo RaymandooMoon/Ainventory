@@ -230,7 +230,7 @@ export async function listAgents(db, workspaceId) {
     .prepare(
       `SELECT a.*, s.status AS status_value, s.note AS status_note, s.updated_at AS status_updated_at, c.character_key AS character_value,
               t.report_state AS key_report_state,
-              p.tasks_total AS progress_tasks, p.streak_days AS progress_streak, p.best_streak AS progress_best, p.last_active_day AS progress_day
+              p.tasks_total AS progress_tasks, p.streak_days AS progress_streak, p.best_streak AS progress_best, p.updated_at AS progress_at
        FROM hq_agents a LEFT JOIN hq_agent_status s ON s.agent_id = a.id AND s.workspace_id = a.workspace_id
        LEFT JOIN hq_agent_tokens t ON t.agent_id = a.id AND t.workspace_id = a.workspace_id
        LEFT JOIN hq_agent_character c ON c.agent_id = a.id AND c.workspace_id = a.workspace_id

@@ -66,7 +66,7 @@ export const DEMO_COPY: Readonly<Record<HqLang, DemoCopy>> = Object.freeze({
   en: Object.freeze({
     shortBanner: 'Demo',
     banner: 'Demo · made-up data',
-    wordlessToggle: 'Show icons',
+    wordlessToggle: 'Show icons instead of text',
     wordlessActive: 'Showing symbols and numbers',
     prev: 'Previous',
     next: 'Next',
@@ -128,7 +128,7 @@ export const DEMO_COPY: Readonly<Record<HqLang, DemoCopy>> = Object.freeze({
   ko: Object.freeze({
     shortBanner: '시연',
     banner: '시연 · 가짜 자료',
-    wordlessToggle: '기호로 보기',
+    wordlessToggle: '글 대신 기호로 보기',
     wordlessActive: '기호와 숫자 표시 중',
     prev: '이전',
     next: '다음',

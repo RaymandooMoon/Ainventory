@@ -64,11 +64,11 @@ test('[UPM-OPS-06] resolveBoardSource maps GitHub data to measured with measured
     assert.equal(info.timeKind, 'measured', kind);
     assert.equal(info.missingTime, false, kind);
     assert.equal(info.missingOutcome, false, kind);
-    assert.ok(info.srText.includes('측정됨') && info.srText.includes('측정'), info.srText);
+    assert.ok(info.srText.includes('실제 측정') && info.srText.includes('측정'), info.srText);
 
     const en = resolveBoardSource({ kind, readable: true, timestampIso: ago(0), outcome: 'passed', locale: 'en' }, now);
     assert.equal(en.kind, 'measured', kind);
-    assert.ok(en.srText.includes('Measured') && en.srText.includes('measured'), en.srText);
+    assert.ok(en.srText.includes('Measured directly') && en.srText.includes('measured'), en.srText);
   }
 });
 
@@ -77,11 +77,11 @@ test('[UPM-OPS-06] resolveBoardSource maps Claude tasks and engine activity to s
     const info = resolveBoardSource({ kind, readable: true, timestampIso: ago(0), outcome: 'working' }, now);
     assert.equal(info.kind, 'self_reported', kind);
     assert.equal(info.timeKind, 'written', kind);
-    assert.ok(info.srText.includes('AI 자체 보고') && info.srText.includes('기록'), info.srText);
+    assert.ok(info.srText.includes('AI가 보고') && info.srText.includes('기록'), info.srText);
 
     const en = resolveBoardSource({ kind, readable: true, timestampIso: ago(0), outcome: 'working', locale: 'en' }, now);
     assert.equal(en.kind, 'self_reported', kind);
-    assert.ok(en.srText.includes('Self-reported') && en.srText.includes('written'), en.srText);
+    assert.ok(en.srText.includes('Reported by AI') && en.srText.includes('written'), en.srText);
   }
 });
 
@@ -271,8 +271,8 @@ test('[UPM-OPS-06] ko and en copy objects contain every source-key, reason, outc
     assert.ok(c.chipLabels.thinking && c.chipLabels.coffeeBreak && c.chipLabels.stagedBoardroom && c.chipLabels.stagedWalking, lang);
     assert.ok(c.chipLabels.approvalCount(2).includes('2'), lang);
   }
-  assert.equal(BOARD_ACTIVITY_COPY.ko.sourceKey.labels.staged, '연출');
-  assert.equal(BOARD_ACTIVITY_COPY.en.sourceKey.labels.staged, 'Staged');
+  assert.equal(BOARD_ACTIVITY_COPY.ko.sourceKey.labels.staged, '예시 연출');
+  assert.equal(BOARD_ACTIVITY_COPY.en.sourceKey.labels.staged, 'Staged example');
   assert.equal(BOARD_ACTIVITY_COPY.ko.sourceKey.descriptions.measured, 'GitHub 검사·배포처럼 직접 읽은 것');
   assert.equal(BOARD_ACTIVITY_COPY.ko.sourceKey.descriptions.self_reported, 'AI나 작업이 스스로 알린 것');
   assert.equal(BOARD_ACTIVITY_COPY.ko.sourceKey.descriptions.staged, '사무실 캐릭터의 걷기·대화 등 움직임');
