@@ -6,6 +6,7 @@ import {
   dropAutoLiveSnapshots,
   hasBasketGarmentInSlots,
   isBasketOutOfDate,
+  isFreshBasketAnswer,
   keepServerBasketExtras,
   normalizeBasketIdsKey,
   parseBasketIdsKey,
@@ -329,5 +330,12 @@ describe('autoLookRepick (midnight/place-day re-pick & laundry basket key helper
     assert.equal(shouldRetryPendingDateWeather({ ...base, nowMs: 2_000 }), false);
     assert.equal(shouldRetryPendingDateWeather({ ...base, isPageVisible: false }), false);
     assert.equal(shouldRetryPendingDateWeather({ ...base, basketUnavailable: false }), false);
+  });
+
+  it('takes only a basket that came from the server just now as read', () => {
+    assert.equal(isFreshBasketAnswer({ ok: true, basket: { garmentIds: [] } }), true);
+    assert.equal(isFreshBasketAnswer({ basket: { garmentIds: [] }, _fromOfflineCache: true }), false);
+    assert.equal(isFreshBasketAnswer({ ok: true }), false);
+    assert.equal(isFreshBasketAnswer(null), false);
   });
 });

@@ -130,6 +130,7 @@ import {
   dropAutoLiveSnapshots,
   hasBasketGarmentInSlots,
   isBasketOutOfDate,
+  isFreshBasketAnswer,
   keepServerBasketExtras,
   normalizeBasketIdsKey,
   parseBasketIdsKey,
@@ -281,6 +282,8 @@ export default function OutfitStudioView({
   // The same difference is read again only once, or a push that keeps failing would never let it rest.
   const lastBasketMismatchRef = useRef('');
   const basketUnavailableRef = useRef(false);
+  // Counts the weather answers that carried the saved basket.
+  const serverBasketHintRef = useRef(0);
   const excludeIdsKey = useMemo(
     () => buildExcludeIdsKey(laundryBasketIdSet, garments),
     [laundryBasketIdSet, garments]
@@ -455,18 +458,26 @@ export default function OutfitStudioView({
       if (!isBasketMember || !activeCloset || inFlight) return;
       inFlight = true;
       const memberAtSync = getCurrentDeviceMemberId();
+      const hintAtStart = serverBasketHintRef.current;
       let serverAnswered = false;
       const fetcher = async (path, init) => {
         const answer = await apiFetch(path, init);
-        serverAnswered = true;
+        if (!init?.method || init.method === 'GET') {
+          // Offline, the last stored copy comes back as a normal answer. It may be older than what is known here.
+          if (!isFreshBasketAnswer(answer)) throw new Error('laundry basket not read from the server');
+          serverAnswered = true;
+        }
         return answer;
       };
       void syncLaundryBasketWithServer(activeCloset, fetcher)
         .then(() => {
           if (cancelled || getCurrentDeviceMemberId() !== memberAtSync) return;
           readBasket();
-          // Only a basket that really came from the server lifts what the server had left out.
-          if (serverAnswered) setServerBasketExtraKey('');
+          // Only a basket that really came from the server lifts what the server had left out,
+          // and only when no later answer has named clothes since this read began.
+          if (serverAnswered && serverBasketHintRef.current === hintAtStart) {
+            setServerBasketExtraKey('');
+          }
         })
         .finally(() => {
           inFlight = false;
@@ -1042,10 +1053,19 @@ export default function OutfitStudioView({
         const nextWeatherPayload = {
           ...data,
           requestExcludeIdsKey: excludeIdsKey,
+          laundryBasketUnavailable: Boolean(
+            /** @type {any} */ (data)?.laundryBasketUnavailable &&
+              !(/** @type {any} */ (data)?._fromOfflineCache)
+          ),
         };
         setWeatherPayload(nextWeatherPayload);
         // The server left out another basket than the one kept here: read it again, then pick again.
-        const savedBasketIds = /** @type {any} */ (data)?.laundryBasketIds;
+        // A stored answer from an earlier visit says nothing about the basket of now.
+        const isStoredAnswer = Boolean(/** @type {any} */ (data)?._fromOfflineCache);
+        const savedBasketIds = isStoredAnswer
+          ? undefined
+          : /** @type {any} */ (data)?.laundryBasketIds;
+        if (Array.isArray(savedBasketIds)) serverBasketHintRef.current += 1;
         const localBasketIdSet = localBasketIdSetRef.current;
         // An answer without the basket (it could not be read) keeps what was known before.
         const serverExtraKey = Array.isArray(savedBasketIds)
@@ -1070,7 +1090,7 @@ export default function OutfitStudioView({
           ? recommendableGarments.filter((g) => !responseBasketIdSet.has(Number(g?.id)))
           : recommendableGarments;
         // The server could not read the basket: suggest nothing rather than clothes in the wash.
-        const basketUnavailable = Boolean(/** @type {any} */ (data)?.laundryBasketUnavailable);
+        const basketUnavailable = nextWeatherPayload.laundryBasketUnavailable;
         basketUnavailableRef.current = basketUnavailable;
         if (basketUnavailable) lastDateRetryAtRef.current = Date.now();
         if (scenarioKey === 'live' && data?.weather?.timezone) {

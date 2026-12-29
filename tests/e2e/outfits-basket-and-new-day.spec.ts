@@ -334,16 +334,20 @@ test.describe('Outfit suggestions follow the laundry basket and the new day', ()
     async ({ page, request }) => {
       const { closet, ids } = await createMember(page, request);
       const weather = await mockWeather(page, '2027-01-12');
-      await page.route('**/api/laundry-basket*', (route) => route.abort());
-      weather.state.savedBasket = [ids.knitA];
-      await page.clock.install({ time: new Date('2027-01-12T23:50:00+09:00') });
+      await page.clock.install({ time: new Date('2027-01-12T23:45:00+09:00') });
       await page.goto('/outfits', { waitUntil: 'domcontentloaded' });
       const top = wornId(page, 'top');
+      await expect(top).toHaveAttribute('data-flatlay-item-id', /\d+/, { timeout: 20_000 });
+      // From here on the app only has its stored, empty copy of the basket.
+      await page.route('**/api/laundry-basket*', (route) => route.abort());
+      weather.state.savedBasket = [ids.knitA];
+      await page.reload({ waitUntil: 'domcontentloaded' });
       await expect(top).toHaveAttribute('data-flatlay-item-id', String(ids.knitB), {
         timeout: 20_000,
       });
 
       // A basket change on this device must not bring back what only the server is known to hold.
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
       await page.evaluate(
         ({ closetKey, garmentId }) => {
           const member = JSON.parse(localStorage.getItem('ainventory_user') || '{}').id;

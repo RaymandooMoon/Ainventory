@@ -99,6 +99,13 @@ export function hasBasketGarmentInSlots(
   return false;
 }
 
+/** True for a basket the server sent just now, not the copy the app keeps for offline use. */
+export function isFreshBasketAnswer(answer: unknown): boolean {
+  if (!answer || typeof answer !== 'object') return false;
+  const { basket, _fromOfflineCache } = answer as { basket?: unknown; _fromOfflineCache?: unknown };
+  return !_fromOfflineCache && Boolean(basket) && typeof basket === 'object';
+}
+
 /** True when the basket saved on the server differs from the one on this device, for clothes in this closet. */
 export function isBasketOutOfDate(
   serverIds: unknown,
