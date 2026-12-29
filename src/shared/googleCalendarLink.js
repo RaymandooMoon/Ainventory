@@ -21,13 +21,18 @@ const ISO_NAIVE_DATETIME_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\
 const ISO_OFFSET_DATETIME_RE =
   /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})$/i;
 
+/** @type {readonly (RegExp | { pattern: RegExp, preservePrefix: true })[]} */
 const PERSONAL_DATA_PATTERNS = [
   // Email addresses (with optional preceding KO/EN label)
   /(?:(?:e-?mail|이메일)\s*[:：=-]?\s*)?[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
   // Korean phone / mobile numbers (with optional preceding label)
   /(?:(?:전화(?:번호)?|연락처|휴대폰|핸드폰|phone|tel|mobile)\s*[:：=-]?\s*)?(?:\+82[\s.-]?0?|\b0)(?:1[016789]|2|[3-6][1-5]|70)[\s.-]?\d{3,4}[\s.-]?\d{4}\b/gi,
   // Compact and formatted international E.164 phone numbers (e.g. +14155550199, +44 20 7946 0958)
-  /(?:(?:전화(?:번호)?|연락처|휴대폰|핸드폰|\b(?:phone|tel|mobile))\s*[:：=-]?\s*)?(?<![A-Za-z0-9])\+[1-9](?:[\s.-]?(?:\(\d{1,4}\)|\d)){6,14}\b/gi,
+  {
+    pattern:
+      /(?:(?:전화(?:번호)?|연락처|휴대폰|핸드폰)\s*[:：=-]?\s*|\b(?:phone|tel|mobile)(?:\s*[:：=-]\s*|\s+)|(^|[^A-Za-z0-9]))\+[1-9](?:[\s.-]?(?:\(\d{1,4}\)|\d)){6,14}\b/gi,
+    preservePrefix: true,
+  },
   // North American / local grouped phone numbers (with optional preceding label)
   /(?:(?:\b(?:phone|tel|mobile))\s*[:：=-]?\s*)?(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\b\d{3}[\s.-])\d{3,4}[\s.-]\d{4}\b/gi,
   // Explicitly labeled addresses (KO/EN)
@@ -36,8 +41,12 @@ const PERSONAL_DATA_PATTERNS = [
   /(?:서울(?:특별시|시)?|부산(?:광역시|시)?|대구(?:광역시|시)?|인천(?:광역시|시)?|광주(?:광역시|시)?|대전(?:광역시|시)?|울산(?:광역시|시)?|세종(?:특별자치시|시)?|경기도?|강원(?:특별자치도|도)?|충청?[남북]도?|전라?[남북]도?|전북(?:특별자치도)?|경상?[남북]도?|제주(?:특별자치도|도)?)\s+[가-힣0-9]+(?:시|군|구)\s+[가-힣0-9-]{1,24}(?:\s+[가-힣0-9-]{1,24})?(?:로|길|동|읍|면)\s*\d{1,5}(?:-\d{1,5})?(?:\s+[가-힣0-9-]{1,16}(?:호|층|동))?/g,
   // English numbered street addresses
   /\b\d{1,5}\s+[A-Za-z0-9.\s]{2,40}\b(?:Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Boulevard|Blvd\.?|Drive|Dr\.?|Lane|Ln\.?|Way|Court|Ct\.?)(?=\s|,|;|$)(?:\s*,?\s*(?:Apt|Suite|Ste|Unit|#)\.?\s*[A-Za-z0-9-]+)?/gi,
-  // Korean body measurements (lookbehind prevents matching garment colors like "카키")
-  /(?<![가-힣])(?:신체\s*치수|체형\s*치수|신장|키|체중|몸무게|가슴둘레|허리둘레|엉덩이둘레|어깨너비|다리길이|인심|팔길이)\s*[:：=-]?\s*\d+(?:\.\d+)?\s*(?:cm|kg|in|inch|인치)?/gi,
+  // Korean body measurements (requires a non-Hangul boundary to keep garment words like "카키")
+  {
+    pattern:
+      /(^|[^가-힣])(?:신체\s*치수|체형\s*치수|신장|키|체중|몸무게|가슴둘레|허리둘레|엉덩이둘레|어깨너비|다리길이|인심|팔길이)\s*[:：=-]?\s*\d+(?:\.\d+)?\s*(?:cm|kg|in|inch|인치)?/gi,
+    preservePrefix: true,
+  },
   // English labeled body measurements
   /\b(?:height|weight|chest|bust|waist|hips?|inseam|shoulder(?:\s*width)?|bmi|body\s*measurements?)\b\s*[:=]\s*[^\n,;]+/gi,
   /\b(?:height|weight|chest|bust|waist|hips?|inseam|bmi)\s+\d+(?:\.\d+)?\s*(?:cm|kg|lbs?|in|inch|inches|ft)\b/gi,
@@ -516,6 +525,23 @@ function truncateText(text, maxLength) {
 }
 
 /**
+ * Repeatedly removes matches while restoring captured leading boundary characters.
+ * Looping ensures a consumed character does not hide an adjacent match.
+ * @param {string} text
+ * @param {RegExp} pattern
+ * @returns {string}
+ */
+function stripPreservingPrefix(text, pattern) {
+  let current = text;
+  let next = current.replace(pattern, (_, prefix = '') => prefix);
+  while (next !== current) {
+    current = next;
+    next = current.replace(pattern, (_, prefix = '') => prefix);
+  }
+  return current;
+}
+
+/**
  * Strips emails, phone numbers, street addresses, and body measurements.
  * @param {unknown} raw
  * @returns {string}
@@ -523,8 +549,12 @@ function truncateText(text, maxLength) {
 function stripPersonalData(raw) {
   if (typeof raw !== 'string') return '';
   let text = raw.replace(/\r\n?/g, '\n');
-  for (const pattern of PERSONAL_DATA_PATTERNS) {
-    text = text.replace(pattern, '');
+  for (const entry of PERSONAL_DATA_PATTERNS) {
+    if (entry instanceof RegExp) {
+      text = text.replace(entry, '');
+    } else if (entry.preservePrefix) {
+      text = stripPreservingPrefix(text, entry.pattern);
+    }
   }
   const cleanedLines = [];
   for (const rawLine of text.split('\n')) {
