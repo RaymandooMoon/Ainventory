@@ -61,6 +61,9 @@ describe('wetWeatherTip', () => {
     assert.equal(resolveWetWeatherKind({ isRainy: false, isSnowy: false, precipitationType: 'SLEET' }), null);
     assert.equal(resolveWetWeatherKind({ isSnowy: true, precipitationType: 'RAIN_AND_SNOW' }), 'sleet');
     assert.equal(resolveWetWeatherKind({ isRainy: true, weatherCode: 61 }), 'rain');
+    // Rain with an ice alert stays rain; without a clear signal it can be either.
+    assert.equal(resolveWetWeatherKind({ isRainy: true, isSnowy: true, weatherCode: 61 }), 'rain');
+    assert.equal(resolveWetWeatherKind({ isRainy: true, isSnowy: true, weatherCode: 3 }), 'sleet');
     // An ice alert on a dry day is not a forecast of snow.
     assert.equal(resolveWetWeatherKind({ isRainy: false, isSnowy: true, weatherCode: 1 }), null);
     assert.equal(resolveWetWeatherKind({ isRainy: false, isSnowy: false, weatherCode: 1 }), null);

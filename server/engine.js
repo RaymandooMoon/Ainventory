@@ -942,7 +942,7 @@ function weatherCodeToKorean(code) {
   if (code === 3) return '흐림';
   if (code >= 45 && code <= 48) return '안개';
   if (code >= 51 && code <= 67) return '비 예보';
-  if (code >= 71 && code <= 77) return '눈 예보';
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return '눈 예보';
   if (code >= 80 && code <= 82) return '소나기 가능성';
   if (code >= 95) return '뇌우 동반 비';
   return '구름 조금';
