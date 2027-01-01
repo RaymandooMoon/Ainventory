@@ -1,3 +1,4 @@
+import { formatCityName } from '../../src/dev-hq/exec-slice/liveWeatherSync.ts';
 // Tests for English/Korean text inside the /dev HQ canvas engine, helpers, and source-level coverage.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -598,5 +599,14 @@ describe('HQ canvas English/Korean localization', () => {
     }
 
     assert.deepEqual(violations, []);
+  });
+});
+
+describe('office weather badge city', () => {
+  it('names the two office pack cities in English and keeps Korean by default', () => {
+    assert.equal(formatCityName('seoul', '서울', 'en'), 'Seoul');
+    assert.equal(formatCityName('san-francisco', '샌프란시스코', 'en'), 'San Francisco');
+    assert.equal(formatCityName('seoul', '서울'), '서울');
+    assert.equal(formatCityName('busan', '부산', 'en'), '부산');
   });
 });

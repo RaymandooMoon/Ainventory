@@ -36,7 +36,9 @@ export interface CharmWorkLogEntry {
 export interface CharmUsageRow {
   agentId: string;
   day: string;
-  costUsd: number;
+  tokensIn?: number | null;
+  tokensOut?: number | null;
+  costUsd: number | null;
   errors: number;
 }
 
@@ -109,19 +111,24 @@ const STATE_POSE: Readonly<Record<CharmState, HqAvatarPose>> = Object.freeze({
 
 const utcDay = (date: Date) => date.toISOString().slice(0, 10);
 
-function costByDay(usage: readonly CharmUsageRow[], agentId: string): Map<string, { cost: number; errors: number }> {
-  return usage
-    .filter((row) => row.agentId === agentId)
-    .reduce((acc, row) => {
-      const prev = acc.get(row.day) ?? { cost: 0, errors: 0 };
-      return new Map(acc).set(row.day, { cost: prev.cost + row.costUsd, errors: prev.errors + row.errors });
-    }, new Map<string, { cost: number; errors: number }>());
+type DailyUsage = { cost: number | null; errors: number };
+
+function costByDay(usage: readonly CharmUsageRow[], agentId: string): Map<string, DailyUsage> {
+  const days = new Map<string, DailyUsage>();
+  for (const row of usage) {
+    if (row.agentId !== agentId) continue;
+    const prev = days.get(row.day) ?? { cost: 0, errors: 0 };
+    const cost = prev.cost === null || row.costUsd === null ? null : prev.cost + row.costUsd;
+    days.set(row.day, { cost, errors: prev.errors + row.errors });
+  }
+  return days;
 }
 
-function isCostSpike(days: Map<string, { cost: number }>, today: string): boolean {
-  const todayCost = days.get(today)?.cost ?? 0;
-  const earlier = [...days.entries()].filter(([day]) => day < today).map(([, v]) => v.cost);
-  if (todayCost < SPIKE_MIN_USD || earlier.length === 0) return false;
+function isCostSpike(days: Map<string, DailyUsage>, today: string): boolean {
+  const todayCost = days.get(today)?.cost;
+  if (todayCost == null || todayCost < SPIKE_MIN_USD) return false;
+  const earlier = [...days].flatMap(([day, { cost }]) => day < today && cost !== null ? [cost] : []);
+  if (earlier.length === 0) return false;
   const average = earlier.reduce((sum, cost) => sum + cost, 0) / earlier.length;
   return todayCost > average * SPIKE_RATIO;
 }
@@ -160,7 +167,7 @@ export function deriveCharmMood(input: {
     state,
     pose: STATE_POSE[state],
     costSpike: isCostSpike(days, today),
-    todayCostUsd: todayUsage ? Math.round(todayUsage.cost * 100) / 100 : null,
+    todayCostUsd: todayUsage?.cost == null ? null : Math.round(todayUsage.cost * 100) / 100,
     pendingApproval,
     statusNote: report?.note ?? null,
   };
@@ -192,7 +199,10 @@ export function computeCharmProgress(input: {
   // The server already counts usage reports at the time they arrive. UTC billing
   // dates can split a single Seoul morning, so only fall back to them on older APIs.
   if (!input.lifetime) {
-    for (const row of input.usage) if (row.agentId === input.agentId) activeDays.add(row.day);
+    for (const row of input.usage) {
+      if (row.agentId !== input.agentId) continue;
+      if (row.costUsd != null || row.tokensIn != null || row.tokensOut != null || row.errors > 0) activeDays.add(row.day);
+    }
   }
   const streakDays = Math.max(streakEndingNow(activeDays, input.now), liveLifetimeStreak(input.lifetime, input.now));
   const tasks = Math.max(own.length, input.lifetime?.tasksTotal ?? 0);

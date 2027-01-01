@@ -3,48 +3,37 @@
  * Cost report `amount` is a decimal string in cents (lowest currency unit), so
  * it is divided by 100. Input tokens include uncached, cache-write and cache-read.
  */
-import { fetchCollectorPages, mergeDailyRows, toDay } from './collectorHttp.js';
+import { collectorWindow, dailyBuckets, decimalAmount, fetchCollectorPages, mergeDailyRows, sumResults, toDay, tokenTotals } from './collectorHttp.js';
 
 const BASE = 'https://api.anthropic.com/v1/organizations';
 const API_VERSION = '2023-06-01';
 
 function inputTokens(r) {
-  const cacheCreation = r?.cache_creation || {};
-  return (
-    Number(r?.uncached_input_tokens || 0) +
-    Number(r?.cache_read_input_tokens || 0) +
-    Number(cacheCreation.ephemeral_5m_input_tokens || 0) +
-    Number(cacheCreation.ephemeral_1h_input_tokens || 0)
-  );
+  if (!Number.isFinite(r?.uncached_input_tokens)) return null;
+  const { cache_read_input_tokens: read = 0, cache_creation: cache = {} } = r;
+  if (!cache || typeof cache !== 'object' || Array.isArray(cache)) return null;
+  const { ephemeral_5m_input_tokens: short = 0, ephemeral_1h_input_tokens: long = 0 } = cache;
+  return [read, short, long].every(Number.isFinite) ? r.uncached_input_tokens + read + short + long : null;
 }
 
 export function parseAnthropicUsage(body) {
-  return (Array.isArray(body?.data) ? body.data : []).map((bucket) => {
-    const results = Array.isArray(bucket?.results) ? bucket.results : [];
-    return {
-      day: toDay(bucket.starting_at),
-      tokensIn: results.reduce((s, r) => s + inputTokens(r), 0),
-      tokensOut: results.reduce((s, r) => s + Number(r?.output_tokens || 0), 0),
-    };
-  });
+  return dailyBuckets(body).map((bucket) => ({
+    day: toDay(bucket.starting_at), ...tokenTotals(bucket.results, inputTokens),
+  }));
 }
 
 export function parseAnthropicCost(body) {
-  return (Array.isArray(body?.data) ? body.data : []).map((bucket) => {
-    const results = Array.isArray(bucket?.results) ? bucket.results : [];
-    const cents = results.reduce((s, r) => s + Number(r?.amount || 0), 0);
-    return { day: toDay(bucket.starting_at), costUsd: cents / 100 };
+  return dailyBuckets(body).map((bucket) => {
+    const cents = sumResults(bucket.results, (r) => decimalAmount(r?.amount));
+    return { day: toDay(bucket.starting_at), costUsd: cents == null ? null : cents / 100 };
   });
 }
 
 export async function collectAnthropicUsage({ adminKey, days = 7, now = new Date(), fetchImpl = fetch }) {
-  const safeDays = Math.min(31, Math.max(1, Math.floor(Number(days) || 7)));
-  const startIso =
-    new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - (safeDays - 1)))
-      .toISOString()
-      .slice(0, 10) + 'T00:00:00Z';
+  const { start, limit } = collectorWindow(now, days);
+  const startIso = new Date(start).toISOString().slice(0, 10) + 'T00:00:00Z';
   const headers = { 'x-api-key': adminKey, 'anthropic-version': API_VERSION };
-  const qs = `starting_at=${encodeURIComponent(startIso)}&bucket_width=1d&limit=${safeDays}`;
+  const qs = `starting_at=${encodeURIComponent(startIso)}&bucket_width=1d&limit=${limit}`;
   const [usage, cost] = await Promise.all([
     fetchCollectorPages(fetchImpl, `${BASE}/usage_report/messages?${qs}`, headers, 'Anthropic usage', parseAnthropicUsage),
     fetchCollectorPages(fetchImpl, `${BASE}/cost_report?${qs}`, headers, 'Anthropic cost', parseAnthropicCost),

@@ -10,7 +10,7 @@ import { openOfficeLiveStream } from './officeLiveStream.ts';
 import { useCallback, useEffect, useRef } from 'react';
 import '../devHq.css';
 import './execSuiteSlice.css';
-import { startLiveWeatherSync } from './liveWeatherSync.ts';
+import { formatCityName, startLiveWeatherSync } from './liveWeatherSync.ts';
 import { type DeskPropId, type ExecId } from './execSuiteSceneData.ts';
 import { mountExecSuiteSlice, type PlatformBridgeVisualEvent } from './execSuiteRenderer.ts';
 import type { HqAgentSourceKind } from '../../shared/hqAgentEvent.ts';
@@ -483,7 +483,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     () =>
       startLiveWeatherSync({
         cityKey: pack.tenant.cityKey,
-        cityName: pack.tenant.cityNameKo,
+        cityName: formatCityName(pack.tenant.cityKey, pack.tenant.cityNameKo, locale),
         lat: pack.tenant.lat,
         lon: pack.tenant.lon,
         locale,

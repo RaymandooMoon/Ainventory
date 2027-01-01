@@ -6,6 +6,13 @@ import {
 import type { SliceWeatherKind, SliceWeatherLevel } from './execAutonomousLife.ts';
 import { formatLiveWeatherBadge, resolveSliceWeather } from './sliceWeatherMapping.ts';
 
+const CITY_NAMES_EN: Record<string, string> = { seoul: 'Seoul', 'san-francisco': 'San Francisco' };
+
+/** City name for the weather badge. An unknown city keeps the name its office pack gives. */
+export function formatCityName(cityKey: string, cityNameKo: string, locale: 'ko' | 'en' = 'ko'): string {
+  return locale === 'en' ? (CITY_NAMES_EN[cityKey] ?? cityNameKo) : cityNameKo;
+}
+
 export const LIVE_WEATHER_RETRY_MS = Object.freeze([15_000, 60_000]);
 
 export function formatWeatherUnavailableBadge(cityName: string, locale: 'ko' | 'en' = 'ko'): string {
