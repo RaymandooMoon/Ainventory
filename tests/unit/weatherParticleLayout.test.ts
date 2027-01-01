@@ -9,8 +9,6 @@ import {
   STAGE_FIGURE_WEATHER_OPACITY,
   buildGlassMaskSvgUrl,
   computeStageFigureZones,
-  generatePrecipSeeds,
-  projectPrecipOriginToScreen,
   resolveStageWeatherProfile,
   resolveWeatherDeviceTier,
 } from '../../src/utils/weatherParticleLayout.ts';
@@ -159,104 +157,6 @@ test('profile enforces WX3 sizes, opacities, monotonic progression, wind tilt, a
   assert.ok(windySnow.tilt > calmSnow.tilt + 0.2);
 });
 
-test('projectPrecipOriginToScreen keeps >= 85% inside frame across 360x640, 393x640, 900x700 and hits visible count targets', () => {
-  const viewports = [
-    { w: 360, h: 640 },
-    { w: 393, h: 640 },
-    { w: 900, h: 700 },
-  ] as const;
-
-  const measureVisible = (
-    count: number,
-    aspect: number,
-    mode: 'fall' | 'wind',
-    tilt: number,
-    timeSec: number,
-    speed: number,
-    onlyEven = false
-  ) => {
-    const seeds = generatePrecipSeeds(count).filter((s) => (!onlyEven ? true : !s.isSpeckSlot));
-    let inside = 0;
-    for (const s of seeds) {
-      const p = projectPrecipOriginToScreen({
-        normX: s.normX,
-        normY: s.normY,
-        z: s.z,
-        aspect,
-        mode,
-        tilt,
-        timeSec,
-        speed: s.speed * speed,
-      });
-      if (p.inFrame) inside += 1;
-    }
-    return { inside, total: seeds.length, share: seeds.length > 0 ? inside / seeds.length : 0 };
-  };
-
-  for (const vp of viewports) {
-    const aspect = vp.w / vp.h;
-    const sampleFall = measureVisible(260, aspect, 'fall', 0.18, 1.25, 1.1);
-    assert.ok(
-      sampleFall.share >= 0.85,
-      `${vp.w}x${vp.h} fall inside share ${(sampleFall.share * 100).toFixed(1)}% < 85%`
-    );
-    const sampleWind = measureVisible(40, aspect, 'wind', 0.04, 1.25, 1.15);
-    assert.ok(
-      sampleWind.share >= 0.85,
-      `${vp.w}x${vp.h} wind inside share ${(sampleWind.share * 100).toFixed(1)}% < 85%`
-    );
-  }
-
-  const aspect393 = 393 / 640;
-  const rainTargets = [
-    { precip: 0.4, min: 38, max: 52, lowMin: 26, lowMax: 38 },
-    { precip: 2.0, min: 70, max: 90, lowMin: 48, lowMax: 64 },
-    { precip: 6.0, min: 118, max: 144, lowMin: 80, lowMax: 102 },
-  ] as const;
-  let prevRainVis = 0;
-  for (const t of rainTargets) {
-    const mid = resolveStageWeatherProfile({ weatherMode: 'rain', currentPrecipitation: t.precip, tier: 'mid' });
-    const low = resolveStageWeatherProfile({ weatherMode: 'rain', currentPrecipitation: t.precip, tier: 'low' });
-    const midVis = measureVisible(mid.count, aspect393, 'fall', mid.tilt, 1.25, mid.speed);
-    const lowVis = measureVisible(low.count, aspect393, 'fall', low.tilt, 1.25, low.speed);
-    assert.ok(midVis.inside >= t.min && midVis.inside <= t.max, `rain mid ${mid.level} visible ${midVis.inside}`);
-    assert.ok(lowVis.inside >= t.lowMin && lowVis.inside <= t.lowMax, `rain low ${low.level} visible ${lowVis.inside}`);
-    assert.ok(midVis.inside > prevRainVis);
-    prevRainVis = midVis.inside;
-  }
-
-  const snowTargets = [
-    { snowfall: 0.2, min: 38, max: 52, lowMin: 26, lowMax: 38 },
-    { snowfall: 1.0, min: 66, max: 84, lowMin: 46, lowMax: 60 },
-    { snowfall: 3.5, min: 108, max: 134, lowMin: 74, lowMax: 94 },
-  ] as const;
-  let prevSnowVis = 0;
-  for (const t of snowTargets) {
-    const mid = resolveStageWeatherProfile({ weatherMode: 'snow', currentSnowfall: t.snowfall, tier: 'mid' });
-    const low = resolveStageWeatherProfile({ weatherMode: 'snow', currentSnowfall: t.snowfall, tier: 'low' });
-    const midVis = measureVisible(mid.count, aspect393, 'fall', mid.tilt, 1.25, mid.speed);
-    const lowVis = measureVisible(low.count, aspect393, 'fall', low.tilt, 1.25, low.speed);
-    assert.ok(midVis.inside >= t.min && midVis.inside <= t.max, `snow mid ${mid.level} visible ${midVis.inside}`);
-    assert.ok(lowVis.inside >= t.lowMin && lowVis.inside <= t.lowMax, `snow low ${low.level} visible ${lowVis.inside}`);
-    assert.ok(midVis.inside > prevSnowVis);
-    prevSnowVis = midVis.inside;
-  }
-
-  const windTargets = [
-    { windSpeedMs: 3, minWisps: 6 },
-    { windSpeedMs: 9, minWisps: 10 },
-    { windSpeedMs: 16, minWisps: 16 },
-  ] as const;
-  for (const t of windTargets) {
-    const mid = resolveStageWeatherProfile({ weatherMode: 'wind', windSpeedMs: t.windSpeedMs, tier: 'mid' });
-    const low = resolveStageWeatherProfile({ weatherMode: 'wind', windSpeedMs: t.windSpeedMs, tier: 'low' });
-    const midWisps = measureVisible(mid.count, aspect393, 'wind', mid.tilt, 1.25, mid.speed, true);
-    const lowWisps = measureVisible(low.count, aspect393, 'wind', low.tilt, 1.25, low.speed, true);
-    assert.ok(midWisps.inside >= t.minWisps, `wind mid ${mid.level} wisps ${midWisps.inside} < ${t.minWisps}`);
-    assert.ok(lowWisps.inside >= t.minWisps, `wind low ${low.level} wisps ${lowWisps.inside} < ${t.minWisps}`);
-  }
-});
-
 test('resolveWeatherDeviceTier and figure readability zones enforce budget, face <= 0.3, clothes <= 0.45', () => {
   assert.equal(resolveWeatherDeviceTier({ isSoftwareGl: true, hardwareConcurrency: 16, deviceMemory: 16 }), 'low');
   assert.equal(resolveWeatherDeviceTier({ hardwareConcurrency: 4, deviceMemory: 8 }), 'low');
@@ -290,29 +190,13 @@ test('buildGlassMaskSvgUrl punches transparent holes for text/icon boxes and omi
   assert.match(url, /fill='black'/);
 });
 
-test('stage weather, theme-independent light colors, neutral floor reflection, reduced-motion, and glass masks are wired', () => {
+test('stage weather, theme-independent light colors, reduced-motion, and glass masks are wired', () => {
   const stageSrc = fs.readFileSync(
     path.join(ROOT, 'src/components/three/StudioThreeStageLayer.tsx'),
     'utf8'
   );
-  assert.match(stageSrc, /FLOOR_REFLECTION_FRAG/);
-  assert.match(stageSrc, /smoothstep\(0\.0, 0\.72, r\)/);
-  assert.doesNotMatch(stageSrc, /floorMat\.color\.copy\(\s*isSunshower \? _targetBeamColor : p\.isOutdoor \? _targetSkyColor/);
-  assert.match(stageSrc, /resolveStageWeatherProfile/);
+  assert.match(stageSrc, /floorDisc\.visible = !p\.isOutdoor;/);
   assert.match(stageSrc, /if \(isSoftwareGl \|\| prefersReduced\)/);
-  assert.doesNotMatch(stageSrc, /precipUniforms\.uLightMode/);
-  assert.doesNotMatch(stageSrc, /rippleUniforms\.uLightMode/);
-  assert.match(stageSrc, /0xe6f0fb/);
-  assert.match(stageSrc, /0xeef4fa/);
-
-  const shaderSrc = fs.readFileSync(
-    path.join(ROOT, 'src/three/studioWeatherShaders.ts'),
-    'utf8'
-  );
-  assert.doesNotMatch(shaderSrc, /uLightMode/);
-  assert.match(shaderSrc, /generatePrecipSeeds/);
-  assert.match(shaderSrc, /uFaceOpacityScale/);
-  assert.match(shaderSrc, /uClothesOpacityScale/);
 
   const canvasSrc = fs.readFileSync(
     path.join(ROOT, 'src/components/WeatherCanvasOverlay.tsx'),

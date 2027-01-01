@@ -684,9 +684,9 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
     assert.match(glassShaderSrc, /evalSeismicBurst/);
     assert.match(glassShaderSrc, /glassFractureCracks/);
     assert.match(glassShaderSrc, /cDist > 0\.001 \? atan\(cornerVec\.y, cornerVec\.x\) : 0\.0/);
-    assert.match(studioShaderSrc, /r > 0\.0001 \? atan\(p\.y, p\.x\) : 0\.0/);
-    assert.match(studioShaderSrc, /isSleetSnow/);
-    assert.match(studioShaderSrc, /uTyphoon/);
+    // The stage weather shaders keep the same Metal rule: no undefined smoothstep or negative pow base.
+    const stageWeatherSrc = fs.readFileSync(path.join(ROOT, 'src/stageWeather/stageWeatherGl.ts'), 'utf8');
+    assert.doesNotMatch(stripComments(stageWeatherSrc), /smoothstep\(|pow\(\(/);
 
     // Verify Option B Scissor overlay safety guardrails, v2.0 uniforms & real modal backdrop occlusion
     const overlaySrc = fs.readFileSync(
@@ -734,12 +734,10 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
       path.join(ROOT, 'src/components/three/StudioThreeStageLayer.tsx'),
       'utf8'
     );
-    assert.match(studioSrc, /createStudioPrecipSystem/);
-    assert.match(studioSrc, /createStudioRippleSystem/);
+    // Outdoor weather left the three.js scene for src/stageWeather; the room, its motes and the quake stay.
+    assert.doesNotMatch(studioSrc, /Precip|Ripple|LightningFlash/);
     assert.match(studioSrc, /createStudioBokehMoteSystem/);
-    assert.match(studioSrc, /evalStudioLightningFlash/);
     assert.match(studioSrc, /evalStudioSeismicJitter/);
-    assert.match(studioSrc, /precipUniforms\.uTyphoon\.value/);
     assert.match(studioSrc, /subscribeWeatherSurface/);
     assert.doesNotMatch(studioSrc, /new THREE\.CylinderGeometry\(/);
     assert.doesNotMatch(studioSrc, /new THREE\.RingGeometry\(/);

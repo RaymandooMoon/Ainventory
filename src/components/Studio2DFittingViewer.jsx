@@ -211,6 +211,7 @@ import './Studio2DFittingViewer.css';
 import './weather/WeatherDynamicIsland.css';
 
 const StudioThreeStageLayer = lazy(() => import('./three/StudioThreeStageLayer.tsx'));
+const StageWeatherLayer = lazy(() => import('../stageWeather/StageWeatherLayer.tsx'));
 
 const STAGE_POPOVER_MIN_HEIGHT_PX = 120;
 
@@ -1109,6 +1110,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
   const zoom = 1;
   const pan = useMemo(() => ({ x: 0, y: 0 }), []);
   const [threeStageAvailable, setThreeStageAvailable] = useState(false);
+  // True until WebGL says no: the 2D overlay must not flash up while the weather layer loads.
+  const [stageWeatherAvailable, setStageWeatherAvailable] = useState(true);
   const viewerContainerRef = useRef(null);
   const [threeStageMountReady, setThreeStageMountReady] = useState(false);
   const [embedVisible, setEmbedVisible] = useState(() =>
@@ -5106,6 +5109,35 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
           </Suspense>
         )}
 
+      {/* Layer 1C (z-13 behind, z-22 in front of the figure): stage weather, loaded after first paint */}
+      {threeStageMountReady &&
+        isStageOutdoor &&
+        !isWeatherUnknown &&
+        (embedVisible || !isIosSafariRuntime()) && (
+          <Suspense fallback={null}>
+            <StageWeatherLayer
+              weatherMode={stageEffectiveWeather}
+              weather={weather}
+              weatherSurface={weatherSurface}
+              isOutdoor={isStageOutdoor}
+              backgroundId={resolvedBgItem.id}
+              hasPlaceBackdrop={Boolean(placeBackdrop?.active)}
+              timeOfDay={timeOfDay}
+              theme={resolvedTheme}
+              soleStageTopPct={floorPlacement.soleStageTopPct}
+              modelImageUrl={resolvedAiImageUrl}
+              mirrorX={angleSpec.mirrorX || pinnedHistoryForceMirrorX}
+              showFigure={
+                Boolean(resolvedAiImageUrl) && stageMode === 'ai-vton' && !canReturnToCharacter
+              }
+              paused={!embedVisible}
+              still={stageStill}
+              layoutKey={`${backdropParallaxReady}|${floorPlacement.renderedContentW}|${floorPlacement.renderedContentH}|${placeBackdrop?.imageUrl || ''}|${stageLightingFrame.backdropBrightness}`}
+              onAvailabilityChange={setStageWeatherAvailable}
+            />
+          </Suspense>
+        )}
+
       {/* Top Status Pill:
           1) Initial recommended flat-lay First-Look reverse countdown (auto pre-gen notice; touch any garment to cancel)
           2) Active 0° front synthesis status
@@ -5885,8 +5917,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer(/** @type {Rec
         />
       )}
 
-      {/* Layer 3 (z-30): 2D foreground weather overlay — WebGL-lost fallback only; three.js owns weather otherwise */}
-      {shouldRenderWeatherOverlay({ canReturnToCharacter: Boolean(canReturnToCharacter), threeStageAvailable }) && (
+      {/* Layer 3 (z-30): 2D foreground weather overlay — only when the WebGL weather layer cannot draw */}
+      {shouldRenderWeatherOverlay({ canReturnToCharacter: Boolean(canReturnToCharacter), stageWeatherAvailable }) && (
         <WeatherCanvasOverlay
           weather={stageEffectiveWeather}
           isDark={resolvedTheme === 'dark'}

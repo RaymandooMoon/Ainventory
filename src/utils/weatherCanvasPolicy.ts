@@ -26,24 +26,24 @@ export function resolveOverlayWeather(weather: OverlayWeatherMode, isIndoorStage
 }
 
 /**
- * Clear weather mounts no foreground `<canvas>`: the studio stays canvas-free apart from
- * the three.js stage and the character relight layer (UPM-STUDIO-02 stage contract).
+ * Clear weather mounts no 2D overlay `<canvas>`: the studio stays canvas-free apart from the
+ * three.js stage, the WebGL weather layer and the character relight layer (UPM-STUDIO-02).
  */
 export function shouldMountWeatherCanvas(activeWeather: OverlayWeatherMode): boolean {
   return activeWeather !== 'clear';
 }
 
 /**
- * The three.js stage owns outdoor weather (rain, wet mirror, umbrella). The 2D foreground
- * overlay is the fallback for when WebGL is unavailable or was lost, and it stays hidden
- * while the character-return flow covers the stage.
+ * `src/stageWeather` draws outdoor weather in WebGL. The 2D foreground overlay is the fallback
+ * for when WebGL is unavailable or was lost, and it stays hidden while the character-return
+ * flow covers the stage.
  */
 export function shouldRenderWeatherOverlay({
   canReturnToCharacter,
-  threeStageAvailable,
+  stageWeatherAvailable,
 }: {
   canReturnToCharacter: boolean;
-  threeStageAvailable: boolean;
+  stageWeatherAvailable: boolean;
 }): boolean {
-  return !canReturnToCharacter && !threeStageAvailable;
+  return !canReturnToCharacter && !stageWeatherAvailable;
 }

@@ -480,9 +480,9 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     const studioCanvas = page.locator(`#${CARBON_DOM_CONTRACT.studio25dCanvasId}`);
     await expect(studioCanvas).toBeVisible();
     await expect(
-      // The character relight WebGL layer is an intentional stage canvas; everything else stays canvas-free.
+      // The character relight and stage weather WebGL layers are intentional; everything else stays canvas-free.
       studioCanvas.locator(
-        'canvas:not(.studio-three-stage-mount canvas):not(.studio-character-relight-webgl-canvas)'
+        'canvas:not(.studio-three-stage-mount canvas):not(.studio-character-relight-webgl-canvas):not(.stage-weather-canvas)'
       )
     ).toHaveCount(0);
     await expect(

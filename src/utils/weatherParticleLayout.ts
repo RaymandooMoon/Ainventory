@@ -36,17 +36,6 @@ export interface StageWeatherProfile {
   readonly tilt: number;
 }
 
-export interface PrecipSeed {
-  readonly normX: number;
-  readonly normY: number;
-  readonly z: number;
-  readonly speed: number;
-  readonly phase: number;
-  readonly depthTier: 0 | 1 | 2;
-  readonly sizeJitter: number;
-  readonly isSpeckSlot: boolean;
-}
-
 export interface PaneMaskRect {
   readonly left: number;
   readonly top: number;
@@ -63,16 +52,6 @@ export const STAGE_DEPTH_OPACITY = {
   far: 0.62,
   mid: 0.85,
   near: 1.0,
-} as const;
-
-export const STAGE_PRECIP_CAMERA = {
-  fovDeg: 38,
-  camPosY: 1.42,
-  camPosZ: 4.55,
-  lookAtY: 1.02,
-  marginX: 1.12,
-  marginY: 1.02,
-  minDepth: 1.4,
 } as const;
 
 export interface ParticleSeed {
@@ -244,11 +223,7 @@ function normalizeStageWeatherKind(mode: string, scenario: string): StageWeather
   }
   if (
     mode === 'wind' ||
-    mode === 'coldwave' ||
-    mode === 'yellow_dust' ||
-    scenario === 'windy_gale' ||
-    scenario === 'winter_cold' ||
-    scenario === 'yellow_dust'
+    scenario === 'windy_gale'
   ) {
     return 'wind';
   }
@@ -326,170 +301,8 @@ const COUNT_TABLE: Readonly<
   },
 };
 
-function seededPrecipHash(n: number): number {
-  const s = Math.sin(n) * 43758.5453123;
-  return s - Math.floor(s);
-}
-
 /**
- * Deterministic interleaved precipitation seeds shared by the GPU shader and unit tests.
- * `normX` uses golden-ratio spacing across [-0.5, 0.5] so every prefix and wind split
- * keeps uniform frame coverage; odd indices double as wind specks.
- */
-export function generatePrecipSeeds(count: number): PrecipSeed[] {
-  const total = Math.max(0, Math.floor(count));
-  const seeds: PrecipSeed[] = [];
-  for (let i = 0; i < total; i += 1) {
-    const f1 = seededPrecipHash((i + 1) * 12.9898);
-    const f2 = seededPrecipHash((i + 7) * 78.233);
-    const f3 = seededPrecipHash((i + 19) * 37.719);
-    const f4 = seededPrecipHash((i + 31) * 53.173);
-
-    const isSpeckSlot = i % 2 === 1;
-    const slotIdx = Math.floor(i / 2);
-    const rawX = slotIdx * 0.61803398875 + (isSpeckSlot ? 0.37 : 0.09);
-    const normX = rawX - Math.floor(rawX) - 0.5;
-
-    const tierSlot = i % 10;
-    const depthTier: 0 | 1 | 2 = tierSlot < 4 ? 0 : tierSlot < 8 ? 1 : 2;
-    const z =
-      depthTier === 0
-        ? -2.4 + f3 * 1.15
-        : depthTier === 1
-          ? -0.8 + f3 * 1.3
-          : 0.85 + f3 * 0.8;
-
-    seeds.push({
-      normX,
-      normY: f2,
-      z,
-      speed: 0.78 + f4 * 0.44,
-      phase: f1,
-      depthTier,
-      sizeJitter: 0.78 + (i % 5) * 0.11,
-      isSpeckSlot,
-    });
-  }
-  return seeds;
-}
-
-/**
- * Visible frustum bounds and spawn spans (width + 12%) at world depth `z`.
- */
-export function computePrecipDepthBounds(input: {
-  z: number;
-  aspect: number;
-  lookAtY?: number;
-  fovDeg?: number;
-  camPosY?: number;
-  camPosZ?: number;
-  marginX?: number;
-  marginY?: number;
-}): {
-  depthAtZ: number;
-  visW: number;
-  visH: number;
-  spanX: number;
-  spanY: number;
-  centerY: number;
-  topY: number;
-} {
-  const fovDeg = input.fovDeg ?? STAGE_PRECIP_CAMERA.fovDeg;
-  const camPosY = input.camPosY ?? STAGE_PRECIP_CAMERA.camPosY;
-  const camPosZ = input.camPosZ ?? STAGE_PRECIP_CAMERA.camPosZ;
-  const lookAtY = input.lookAtY ?? STAGE_PRECIP_CAMERA.lookAtY;
-  const marginX = input.marginX ?? STAGE_PRECIP_CAMERA.marginX;
-  const marginY = input.marginY ?? STAGE_PRECIP_CAMERA.marginY;
-  const tanHalfFov = Math.tan((fovDeg * 0.5 * Math.PI) / 180);
-  const depthAtZ = Math.max(STAGE_PRECIP_CAMERA.minDepth, camPosZ - input.z);
-  const visH = 2 * depthAtZ * tanHalfFov;
-  const visW = visH * Math.max(0.1, input.aspect);
-  const centerY = camPosY + (depthAtZ / camPosZ) * (lookAtY - camPosY);
-  const spanX = visW * marginX;
-  const spanY = visH * marginY;
-  const topY = centerY + spanY * 0.5;
-  return { depthAtZ, visW, visH, spanX, spanY, centerY, topY };
-}
-
-/**
- * Projects a normalized precipitation origin to top-down screen UV matching STUDIO_PRECIP_VERT.
- */
-export function projectPrecipOriginToScreen(input: {
-  normX: number;
-  normY: number;
-  z: number;
-  aspect: number;
-  mode?: 'fall' | 'wind';
-  timeSec?: number;
-  speed?: number;
-  tilt?: number;
-  lookAtY?: number;
-}): {
-  x: number;
-  y: number;
-  z: number;
-  u: number;
-  v: number;
-  inFrame: boolean;
-  spanX: number;
-  spanY: number;
-} {
-  const { camPosY, camPosZ, fovDeg } = STAGE_PRECIP_CAMERA;
-  const lookAtY = input.lookAtY ?? STAGE_PRECIP_CAMERA.lookAtY;
-  const bounds = computePrecipDepthBounds({
-    z: input.z,
-    aspect: input.aspect,
-    lookAtY,
-  });
-  const timeSec = input.timeSec ?? 0;
-  const speed = input.speed ?? 0;
-  const tilt = input.tilt ?? 0;
-  const fract = (n: number) => n - Math.floor(n);
-
-  let x: number;
-  let y: number;
-  if (input.mode === 'wind') {
-    const prog = fract(input.normX + 0.5 + (timeSec * speed) / bounds.spanX);
-    x = (prog - 0.5) * bounds.spanX;
-    y = bounds.centerY + (input.normY - 0.5) * (bounds.visH * 0.86);
-  } else {
-    const prog = fract(input.normY + (timeSec * speed) / bounds.spanY);
-    y = bounds.topY - prog * bounds.spanY;
-    const xShift = ((y - bounds.centerY) * tilt) / bounds.spanX;
-    x = (fract(input.normX + 0.5 - xShift) - 0.5) * bounds.spanX;
-  }
-
-  const fy = lookAtY - camPosY;
-  const fz = -camPosZ;
-  const fLen = Math.hypot(fy, fz) || 1;
-  const fwdY = fy / fLen;
-  const fwdZ = fz / fLen;
-  const upY = -fwdZ;
-  const upZ = fwdY;
-
-  const relY = y - camPosY;
-  const relZ = input.z - camPosZ;
-  const depth = relY * fwdY + relZ * fwdZ;
-  const camY = relY * upY + relZ * upZ;
-  const tanHalfFov = Math.tan((fovDeg * 0.5 * Math.PI) / 180);
-  const halfH = Math.max(0.0001, depth * tanHalfFov);
-  const halfW = halfH * Math.max(0.1, input.aspect);
-  const u = 0.5 + 0.5 * (x / halfW);
-  const v = 0.5 - 0.5 * (camY / halfH);
-  return {
-    x,
-    y,
-    z: input.z,
-    u,
-    v,
-    inFrame: depth > 0 && u >= 0 && u <= 1 && v >= 0 && v <= 1,
-    spanX: bounds.spanX,
-    spanY: bounds.spanY,
-  };
-}
-
-/**
- * Pure weather particle profile resolver for the outfit stage (3D WebGL & 2D fallback).
+ * Pure weather particle profile resolver for the outfit stage (2D fallback).
  * Thresholds: rain <1 / 1..4 / >4 mm/h, snow <0.5 / 0.5..2 / >2 cm/h, wind <6 / 6..12 / >12 m/s.
  */
 export function resolveStageWeatherProfile(input: StageWeatherInput): StageWeatherProfile {

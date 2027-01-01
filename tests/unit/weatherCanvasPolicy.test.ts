@@ -35,7 +35,7 @@ test('snow, sleet and cold over the outfit picture hang on one switch', () => {
 });
 
 test('[UPM-STUDIO-02] the 2D weather overlay is only a fallback when the three.js stage is unavailable', () => {
-  assert.equal(shouldRenderWeatherOverlay({ canReturnToCharacter: false, threeStageAvailable: true }), false);
-  assert.equal(shouldRenderWeatherOverlay({ canReturnToCharacter: false, threeStageAvailable: false }), true);
-  assert.equal(shouldRenderWeatherOverlay({ canReturnToCharacter: true, threeStageAvailable: false }), false);
+  assert.equal(shouldRenderWeatherOverlay({ canReturnToCharacter: false, stageWeatherAvailable: true }), false);
+  assert.equal(shouldRenderWeatherOverlay({ canReturnToCharacter: false, stageWeatherAvailable: false }), true);
+  assert.equal(shouldRenderWeatherOverlay({ canReturnToCharacter: true, stageWeatherAvailable: false }), false);
 });

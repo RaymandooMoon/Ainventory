@@ -445,9 +445,9 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
 
     // Strictly ZERO procedural drawing <canvas>, legacy 2D weather canvas, or SVG human fallback elements on stage
     await expect(
-      // The character relight WebGL layer is an intentional stage canvas; everything else stays canvas-free.
+      // The character relight and stage weather WebGL layers are intentional; everything else stays canvas-free.
       studioCanvas.locator(
-        'canvas:not(.studio-three-stage-mount canvas):not(.studio-character-relight-webgl-canvas)'
+        'canvas:not(.studio-three-stage-mount canvas):not(.studio-character-relight-webgl-canvas):not(.stage-weather-canvas)'
       )
     ).toHaveCount(0);
     await expect(
@@ -545,9 +545,9 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
       await expect(studioCanvas).toHaveAttribute('data-view-angle', expectedDeg);
       await expect(modelStage).toHaveAttribute('data-view-angle', expectedDeg);
       await expect(
-        // The character relight WebGL layer is an intentional stage canvas; everything else stays canvas-free.
+        // The character relight and stage weather WebGL layers are intentional; everything else stays canvas-free.
       studioCanvas.locator(
-        'canvas:not(.studio-three-stage-mount canvas):not(.studio-character-relight-webgl-canvas)'
+        'canvas:not(.studio-three-stage-mount canvas):not(.studio-character-relight-webgl-canvas):not(.stage-weather-canvas)'
       )
       ).toHaveCount(0);
     }
@@ -758,9 +758,9 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     await expect(studioCanvas.locator('[data-vton-status-toast="true"]')).toBeVisible();
     await expect(studioCanvas.locator('[data-flatlay-board="true"]')).toBeVisible();
     await expect(
-      // The character relight WebGL layer is an intentional stage canvas; everything else stays canvas-free.
+      // The character relight and stage weather WebGL layers are intentional; everything else stays canvas-free.
       studioCanvas.locator(
-        'canvas:not(.studio-three-stage-mount canvas):not(.studio-character-relight-webgl-canvas)'
+        'canvas:not(.studio-three-stage-mount canvas):not(.studio-character-relight-webgl-canvas):not(.stage-weather-canvas)'
       )
     ).toHaveCount(0);
 
