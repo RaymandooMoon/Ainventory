@@ -333,4 +333,15 @@ describe('CBT Triage Backfill (--all-pending) & Pipeline Wiring Contracts', () =
     assert.match(setupSrc, /--rotate/);
     execFileSync('bash', ['-n', setupScriptPath], { stdio: 'pipe' });
   });
+
+  it('counts every category by its own name and an unknown one as other', () => {
+    const summary = summarizeCbtFeedbackReports(
+      ['bug', 'improvement', 'crash', 'other', 'unknown'].map((category, i) => ({
+        ...SAMPLE_REPORTS[0],
+        id: 200 + i,
+        category,
+      }))
+    );
+    assert.deepEqual(summary.byCategory, { bug: 1, improvement: 1, crash: 1, other: 2 });
+  });
 });

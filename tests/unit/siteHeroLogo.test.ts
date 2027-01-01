@@ -326,3 +326,17 @@ test('the first screen wires the budget: the glass waits, the logo asks first an
   assert.match(marble, /ignorePointerDownSelector: '[^']*\.l3d\.is-live'/);
   assert.match(marble, /onWave: \(u, v, strength\) => waveLink\?\.onWave\?\.\(u, v, strength\)/);
 });
+
+test('the page asks early for the very picture the first screen shows', () => {
+  const logo = read('src/site/heroLogo/SiteHeroLogo.tsx');
+  const sizes = logo.match(/HERO_LOGO_SIZES = '([^']+)'/)?.[1];
+  const html = read('site/index.html');
+  const early = html.match(/<link\s+rel="preload"\s+as="image"[^>]*>/g) ?? [];
+  assert.equal(early.length, 1, 'one early picture, the page opens in the dark ground');
+  const picture = (w: number) => `/assets/logo3d/v1/first-dark-${w}.webp`;
+  assert.ok(early[0].includes(`href="${picture(1220)}"`));
+  assert.ok(early[0].includes(`imagesrcset="${picture(680)} 680w, ${picture(1220)} 1220w"`));
+  // A different size list would fetch a second picture.
+  assert.ok(sizes && early[0].includes(`imagesizes="${sizes}"`));
+  for (const w of [680, 1220]) assert.ok(fs.existsSync(path.join(ROOT, 'public', picture(w))) || fs.existsSync(path.join(ROOT, 'site/public', picture(w))));
+});
