@@ -436,6 +436,30 @@
   cursor: pointer;
 }
 
+.pro-cta-secondary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.pro-load-error-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink-secondary, #515154);
+}
+
+.pro-retry-btn {
+  width: auto;
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 0.78rem;
+  flex-shrink: 0;
+}
+
 .pro-cta-footnote {
   text-align: center;
   font-size: 0.72rem;

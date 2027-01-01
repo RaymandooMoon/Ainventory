@@ -207,7 +207,7 @@ describe('Pro modal snapshot refresh scheduling across year boundary', () => {
     assert.match(src, /window\.addEventListener\('focus', handleReturn\);/);
     assert.match(src, /document\.removeEventListener\('visibilitychange', handleReturn\);/);
     assert.match(src, /window\.removeEventListener\('focus', handleReturn\);/);
-    assert.match(src, /return quotaRes && statusRes \? 'ok' : 'failed';/);
+    assert.match(src, /return quotaOk && statusOk \? 'ok' : 'failed';/);
     assert.doesNotMatch(src, /attemptedRefreshTargetsRef/);
     assert.doesNotMatch(src, /retryCountsRef/);
     assert.doesNotMatch(src, /snapshotSeqRef/);
