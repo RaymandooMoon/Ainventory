@@ -82,24 +82,25 @@ const OUTFIT_PROMPT = [
   '2. One entry for each garment: outerwear, each visible top layer, bottom or dress or jumpsuit, shoes (a pair is one entry), bag, hat, scarf, belt, jewelry, glasses. A one-piece jumpsuit or dress is part "dress", never a top plus a bottom.',
   '3. Leave out paper or plastic shopping bags, phones, cups, umbrellas, helmets, vehicles, face masks, and anything nobody wears or carries.',
   '4. Never guess a garment that you cannot see. If shoes or a bag are outside the picture, leave them out.',
-  '5. box_2d is [ymin, xmin, ymax, xmax] normalized to 0-1000 around the visible part of that garment only. outline is a polygon of 12 to 40 points [y, x], normalized to 0-1000 of the whole photo, that follows the visible edge of that garment, without skin, hair, hands or other garments.',
+  '5. box_2d is [ymin, xmin, ymax, xmax] normalized to 0-1000 around the visible part of that garment only. outlines holds one polygon of [y, x] points, normalized to 0-1000 of the whole photo, for each separate visible piece of that garment: two shoes are two polygons, trousers cut in two by a coat are two polygons. Put a point wherever the edge turns, 15 to 50 points each, close to the cloth, and leave out skin, hair, hands, held things and other garments.',
   '6. visible: "full" when nearly the whole garment shows, "partly" when another garment, an arm or the picture edge hides a good part, "little" when only a small piece shows.',
   '7. type_certain and color_certain are false when you would not bet on them, for example because of coloured light, blur, darkness or a hidden part.',
   'Names are natural and short: name_ko in Korean, name_en in English, with the real colour of the garment.',
+  'A black top over black trousers or a black skirt is two garments when a waistband, hem or different cloth shows; only a real one-piece is part "dress".',
 ].join('\n');
 const OUTFIT_SCHEMA = {
   type: Type.OBJECT, required: ['people', 'items'],
   properties: {
     people: { type: Type.INTEGER },
     items: { type: Type.ARRAY, items: { type: Type.OBJECT,
-      required: ['person', 'part', 'name_ko', 'name_en', 'color_name', 'color_hex', 'box_2d', 'outline', 'visible', 'type_certain', 'color_certain'],
+      required: ['person', 'part', 'name_ko', 'name_en', 'color_name', 'color_hex', 'box_2d', 'outlines', 'visible', 'type_certain', 'color_certain'],
       properties: {
         person: { type: Type.INTEGER },
         part: S('One of: outer, top, bottom, dress, shoes, bag, hat, accessory, jewelry'),
         subcategory: S('Specific subtype, e.g. coat, knit, denim, sneakers'), name_ko: S('Korean name'), name_en: S('English name'),
         color_name: S('Korean colour name'), color_hex: S('#RRGGBB'), material: S('Material if visible, else empty'),
         box_2d: { type: Type.ARRAY, items: { type: Type.INTEGER } },
-        outline: { type: Type.ARRAY, items: { type: Type.ARRAY, items: { type: Type.INTEGER } } },
+        outlines: { type: Type.ARRAY, items: { type: Type.ARRAY, items: { type: Type.ARRAY, items: { type: Type.INTEGER } } } },
         visible: S('full, partly or little'), type_certain: { type: Type.BOOLEAN }, color_certain: { type: Type.BOOLEAN },
       } } },
   },
@@ -163,7 +164,7 @@ async function runOutfit() {
     total.wrong += rows.filter((x) => x.verdict === 'wrong').length; total.trap += rows.filter((x) => x.verdict === 'trap').length;
     total.peopleRight += Number(r.json.people === photo.people);
     out('outfit', { id: photo.id, people: [photo.people, r.json.people], s: Math.round(r.ms / 1000), usage: r.usage, usd: r.usd, missed: missed.map((m) => `${m.who || 'main'}: ${m.what}`),
-      items: rows.map((x) => ({ v: x.verdict, t: x.truth, p: x.person, part: x.part, ko: x.name_ko, c: x.color_name, hex: x.color_hex, vis: x.visible, tc: x.type_certain, cc: x.color_certain, box: x.box_2d, line: x.outline })) });
+      items: rows.map((x) => ({ v: x.verdict, t: x.truth, p: x.person, part: x.part, ko: x.name_ko, c: x.color_name, hex: x.color_hex, vis: x.visible, tc: x.type_certain, cc: x.color_certain, box: x.box_2d, lines: x.outlines })) });
   }
   const good = results.filter((r) => !r.error);
   out('outfit-total', { pictures: good.length, ...total, usdPerPhoto: mean(good.map((r) => r.usd)), seconds: mean(good.map((r) => r.ms)) / 1000, output: mean(good.map((r) => r.usage.outputTokens)), thought: mean(good.map((r) => r.usage.thoughtTokens)), prompt: mean(good.map((r) => r.usage.promptTokens)) });
