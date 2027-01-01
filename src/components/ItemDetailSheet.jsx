@@ -38,8 +38,8 @@ import { fetchPickupConfig } from '../services/pickupClient.ts';
 import { getPickupAccountKey } from '../services/pickupRequestModel.ts';
 import { verifyGarmentPossession } from '../services/possessionCaptureService.ts';
 import {
+  buildResaleKitGarmentWithUnsavedEdits,
   formatGarmentAuthenticityEditedLabel,
-  withUnsavedCertifiedEditState,
 } from '../shared/authenticityEditStatus.js';
 import { buildGarmentEditPatch, mergeGarmentDetails, overlayEditedFields } from '../shared/garmentEditPatch.js';
 import { costPerWear } from '../shared/costPerWear.js';
@@ -2919,7 +2919,9 @@ function ItemDetailContent({
             ...garment,
             price: garment.price > 0 ? garment.price : garment.purchase_price,
           };
-          const overlaidGarment = {
+          const basePriceValue =
+            editPrice === editBase.price ? (parseSafePriceKrw(price) ?? 0) : editBase.price;
+          const overlaid = {
             ...overlayEditedFields(
               savedResaleBase,
               {
@@ -2933,23 +2935,29 @@ function ItemDetailContent({
               },
               {
                 ...editBase,
-                price: editPrice === editBase.price ? (parseSafePriceKrw(price) ?? 0) : editBase.price,
+                price: basePriceValue,
               }
             ),
-            name,
-            brand,
             garment_details: {
               ...(garmentDetails && typeof garmentDetails === 'object' ? garmentDetails : {}),
               care_profile: careProfile,
             },
           };
-          // Untouched localized display brand must not look like an unsaved edit.
-          const brandUnchanged =
-            String(brand ?? '').trim() === String(editBase.brand ?? '').trim();
-          const savedForDiff = brandUnchanged
-            ? { ...savedResaleBase, brand }
-            : savedResaleBase;
-          return withUnsavedCertifiedEditState(savedForDiff, overlaidGarment);
+          return buildResaleKitGarmentWithUnsavedEdits(
+            { ...overlaid, price: savedResaleBase.price },
+            {
+              name,
+              brand,
+              price: overlaid.price,
+              localizedName: localizeGarmentName(garment.name || '', lang),
+              localizedBrand: localizeBrandName(garment.brand || '', lang),
+            },
+            {
+              name: editBase.name,
+              brand: editBase.brand,
+              price: basePriceValue,
+            }
+          );
         })()}
         closetGarments={closetGarments}
         onGarmentsUpdated={(updatedList) => {

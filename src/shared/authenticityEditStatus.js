@@ -123,6 +123,100 @@ export function withUnsavedCertifiedEditState(saved, candidate) {
   };
 }
 
+/**
+ * Builds the garment object for the resale listing kit by overlaying only fields
+ * the user edited relative to `editBase`. Untouched name and brand use the latest
+ * saved garment's localized display values while unsaved edit comparison always
+ * checks raw saved values (so localization never looks edited and remote refreshes
+ * are never replaced by stale form inputs).
+ *
+ * @template {Record<string, any>} T
+ * @param {T} savedGarment
+ * @param {{
+ *   name?: string | null;
+ *   brand?: string | null;
+ *   price?: number | string | null;
+ *   image_url?: string | null;
+ *   localizedName?: string | null;
+ *   localizedBrand?: string | null;
+ * }} draftValues
+ * @param {{
+ *   name?: string | null;
+ *   brand?: string | null;
+ *   price?: number | string | null;
+ *   image_url?: string | null;
+ * }} editBase
+ * @returns {T}
+ */
+export function buildResaleKitGarmentWithUnsavedEdits(savedGarment, draftValues, editBase) {
+  const nameChanged =
+    String(draftValues?.name ?? '').trim() !== String(editBase?.name ?? '').trim();
+  const brandChanged =
+    String(draftValues?.brand ?? '').trim() !== String(editBase?.brand ?? '').trim();
+  const priceChanged =
+    draftValues?.price !== undefined &&
+    editBase?.price !== undefined &&
+    normalizeCertifiedPrice(draftValues.price) !== normalizeCertifiedPrice(editBase.price);
+  const imageChanged =
+    draftValues?.image_url !== undefined &&
+    editBase?.image_url !== undefined &&
+    normalizeCertifiedImageUrl(draftValues.image_url) !==
+      normalizeCertifiedImageUrl(editBase.image_url);
+
+  /** @type {Record<string, any>} */
+  const next = {
+    ...savedGarment,
+    name: nameChanged
+      ? String(draftValues?.name ?? '')
+      : (draftValues?.localizedName ?? savedGarment?.name),
+    brand: brandChanged
+      ? String(draftValues?.brand ?? '')
+      : (draftValues?.localizedBrand ?? savedGarment?.brand),
+  };
+  if (priceChanged) {
+    next.price = draftValues.price;
+  }
+  if (imageChanged) {
+    next.image_url = draftValues.image_url;
+  }
+
+  // Compare untouched localized display brand as clean; compare edited brand against raw saved value.
+  const savedForDiff = brandChanged
+    ? savedGarment
+    : { ...savedGarment, brand: next.brand };
+  return /** @type {T} */ (withUnsavedCertifiedEditState(savedForDiff, next));
+}
+
+/**
+ * Computes the edited disclosure label shown on an authenticity certificate.
+ * Before a reload completes for updated parent garment props (or when either side
+ * reports an edit), treats the garment as edited if either source says so.
+ *
+ * @param {AuthenticityComparableGarment | null | undefined} garment
+ * @param {{ status?: string | null; garmentEdited?: boolean; garmentEditedAt?: string | null } | null | undefined} submission
+ * @param {string} [lang]
+ * @param {{ isReloading?: boolean }} [options]
+ * @returns {string}
+ */
+export function resolveCertificateEditedLabel(garment, submission, lang = 'ko', options = {}) {
+  const subIsAuthentic = String(submission?.status || '').trim().toLowerCase() === 'authentic';
+  const subEdited = subIsAuthentic && submission?.garmentEdited === true;
+  const garmentIsAuthentic =
+    String(garment?.authenticity_status || '').trim().toLowerCase() === 'authentic';
+  const garmentEdited = garmentIsAuthentic && garment?.authenticity_edited === true;
+  const isReloading = Boolean(options?.isReloading);
+
+  if (!subEdited && !garmentEdited) return '';
+  const editedAt = isReloading
+    ? garmentEdited
+      ? (garment?.authenticity_edited_at ?? submission?.garmentEditedAt ?? null)
+      : (submission?.garmentEditedAt ?? null)
+    : subEdited
+      ? (submission?.garmentEditedAt ?? garment?.authenticity_edited_at ?? null)
+      : (garment?.authenticity_edited_at ?? null);
+  return formatAuthenticityEditedLabel(true, editedAt, lang);
+}
+
 const KST_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Seoul',
   year: 'numeric',

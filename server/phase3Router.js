@@ -354,6 +354,7 @@ export function registerPhase3Routes(
       }
       const outcome = await applyAuthenticityVerdict(db, {
         submissionId: existing.id,
+        memberUserId: req.user.id,
         verdict: req.body?.verdict || 'authentic',
         confidence: req.body?.verdict === 'inconclusive' ? 45 : 99,
         notes: '샌드박스 감정 시뮬레이션 완료 (테스트/개발 환경 전용)',

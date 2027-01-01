@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   areCertifiedValuesEqual,
   buildCertifiedSnapshot,
+  buildResaleKitGarmentWithUnsavedEdits,
   diffCertifiedFields,
   evaluateAuthenticityEditState,
   formatAuthenticityEditedDateKst,
@@ -14,6 +15,7 @@ import {
   normalizeCertifiedImageUrl,
   normalizeCertifiedPrice,
   parseCertifiedSnapshot,
+  resolveCertificateEditedLabel,
   withUnsavedCertifiedEditState,
 } from '../../src/shared/authenticityEditStatus.js';
 import { computeGarmentInventoryGrade } from '../../src/shared/inventoryRarityEngine.js';
@@ -539,5 +541,159 @@ describe('Post-certification edit detection and disclosure helpers', () => {
     for (const status of ['unverified', 'inconclusive', 'counterfeit', 'cancelled', '', null]) {
       assert.equal(isAuthenticityBaselineTrackedStatus(status), false);
     }
+  });
+
+  it('keeps untouched fields on latest saved values, ignores localized brand, and OR-merges certificate state while reloading', () => {
+    const refreshedSaved: ResaleGarmentInput = {
+      id: 202,
+      name: 'Double-Face Coat',
+      brand: 'Hermès',
+      price: 5800000,
+      image_url: '/uploads/new-front.webp?token=2',
+      authenticity_status: 'authentic',
+      authenticity_edited: false,
+      authenticity_edited_at: null,
+    };
+
+    // Remote save updated name, brand, and price while form still holds stale editBase values
+    const untouchedAfterRefresh = buildResaleKitGarmentWithUnsavedEdits(
+      refreshedSaved,
+      {
+        name: 'Old Coat Name',
+        brand: 'Old Brand',
+        price: 4900000,
+        localizedName: '더블 페이스 코트',
+        localizedBrand: '에르메스',
+      },
+      {
+        name: 'Old Coat Name',
+        brand: 'Old Brand',
+        price: 4900000,
+      }
+    );
+    assert.equal(untouchedAfterRefresh.name, '더블 페이스 코트');
+    assert.equal(untouchedAfterRefresh.brand, '에르메스');
+    assert.equal(untouchedAfterRefresh.price, 5800000);
+    assert.equal(untouchedAfterRefresh.authenticity_edited, false);
+    assert.equal(getResaleSpecCardEditedLabel(untouchedAfterRefresh, 'ko'), '');
+
+    // Changing only price keeps untouched localized brand clean and marks unsaved price edit
+    const priceOnlyEdit = buildResaleKitGarmentWithUnsavedEdits(
+      refreshedSaved,
+      {
+        name: 'Old Coat Name',
+        brand: '에르메스',
+        price: 6100000,
+        localizedName: '더블 페이스 코트',
+        localizedBrand: '에르메스',
+      },
+      {
+        name: 'Old Coat Name',
+        brand: '에르메스',
+        price: 5800000,
+      }
+    );
+    assert.equal(priceOnlyEdit.brand, '에르메스');
+    assert.equal(priceOnlyEdit.price, 6100000);
+    assert.equal(priceOnlyEdit.authenticity_edited, true);
+    assert.equal(priceOnlyEdit.authenticity_edited_at, null);
+    assert.equal(getResaleSpecCardEditedLabel(priceOnlyEdit, 'ko'), '확인 뒤 수정됨');
+
+    // Editing brand compares against raw saved value (not localized display name)
+    const editedToOtherBrand = buildResaleKitGarmentWithUnsavedEdits(
+      refreshedSaved,
+      {
+        name: 'Old Coat Name',
+        brand: 'Gucci',
+        price: 5800000,
+        localizedName: '더블 페이스 코트',
+        localizedBrand: '에르메스',
+      },
+      {
+        name: 'Old Coat Name',
+        brand: '에르메스',
+        price: 5800000,
+      }
+    );
+    assert.equal(editedToOtherBrand.brand, 'Gucci');
+    assert.equal(editedToOtherBrand.authenticity_edited, true);
+    assert.equal(editedToOtherBrand.authenticity_edited_at, null);
+
+    const editedToRawMatch = buildResaleKitGarmentWithUnsavedEdits(
+      refreshedSaved,
+      {
+        name: 'Old Coat Name',
+        brand: '  hermès  ',
+        price: 5800000,
+        localizedName: '더블 페이스 코트',
+        localizedBrand: '에르메스',
+      },
+      {
+        name: 'Old Coat Name',
+        brand: '에르메스',
+        price: 5800000,
+      }
+    );
+    assert.equal(editedToRawMatch.authenticity_edited, false);
+
+    // Editing only name keeps untouched fields on latest saved values and stays clean
+    const nameOnlyEdit = buildResaleKitGarmentWithUnsavedEdits(
+      refreshedSaved,
+      {
+        name: 'My Updated Name',
+        brand: 'Old Brand',
+        price: 4900000,
+        localizedName: '더블 페이스 코트',
+        localizedBrand: '에르메스',
+      },
+      {
+        name: 'Old Coat Name',
+        brand: 'Old Brand',
+        price: 4900000,
+      }
+    );
+    assert.equal(nameOnlyEdit.name, 'My Updated Name');
+    assert.equal(nameOnlyEdit.brand, '에르메스');
+    assert.equal(nameOnlyEdit.price, 5800000);
+    assert.equal(nameOnlyEdit.authenticity_edited, false);
+
+    // Certificate display OR-merges parent garment and submission while reloading or stale
+    const ts = '2026-12-31T15:30:00.000Z';
+    assert.equal(
+      resolveCertificateEditedLabel(
+        { authenticity_status: 'authentic', authenticity_edited: true, authenticity_edited_at: ts },
+        { status: 'authentic', garmentEdited: false, garmentEditedAt: null },
+        'ko',
+        { isReloading: true }
+      ),
+      '확인 뒤 수정됨 2027.01.01'
+    );
+    assert.equal(
+      resolveCertificateEditedLabel(
+        { authenticity_status: 'authentic', authenticity_edited: false, authenticity_edited_at: null },
+        { status: 'authentic', garmentEdited: true, garmentEditedAt: ts },
+        'ko',
+        { isReloading: true }
+      ),
+      '확인 뒤 수정됨 2027.01.01'
+    );
+    assert.equal(
+      resolveCertificateEditedLabel(
+        { authenticity_status: 'authentic', authenticity_edited: true, authenticity_edited_at: ts },
+        { status: 'authentic', garmentEdited: false, garmentEditedAt: null },
+        'en',
+        { isReloading: false }
+      ),
+      'Edited after certification 2027.01.01'
+    );
+    assert.equal(
+      resolveCertificateEditedLabel(
+        { authenticity_status: 'authentic', authenticity_edited: false, authenticity_edited_at: null },
+        { status: 'authentic', garmentEdited: false, garmentEditedAt: null },
+        'ko',
+        { isReloading: false }
+      ),
+      ''
+    );
   });
 });

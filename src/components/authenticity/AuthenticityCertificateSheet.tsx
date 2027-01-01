@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Award, Camera, Check, Copy, Info, RefreshCw, ShieldCheck, Sparkles, X } from 'lucide-react';
 import {
   fetchAuthenticityPartners,
@@ -12,8 +12,10 @@ import {
   type CapturedLiveAnglePayload,
 } from '../../services/authenticityGuardService.ts';
 import {
-  formatAuthenticityEditedLabel,
-  formatGarmentAuthenticityEditedLabel,
+  normalizeCertifiedBrand,
+  normalizeCertifiedImageUrl,
+  normalizeCertifiedPrice,
+  resolveCertificateEditedLabel,
 } from '../../shared/authenticityEditStatus.js';
 import { checkWaitMessage, formatCheckPrice, paymentMessage } from './authenticityAction.ts';
 import { localizeApiMessage, tx } from '../../utils/i18n.ts';
@@ -25,6 +27,8 @@ interface GarmentSummary {
   id: number | string;
   name?: string;
   brand?: string;
+  price?: number | string | null;
+  image_url?: string | null;
   custom_rune_note?: string | null;
   authenticity_status?: string | null;
   authenticity_edited?: boolean | null;
@@ -68,24 +72,48 @@ export default function AuthenticityCertificateSheet({
   const [extraCaptures, setExtraCaptures] = useState<Record<string, CapturedLiveAnglePayload>>({});
   const [activeExtraAngle, setActiveExtraAngle] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [loadedRefreshKey, setLoadedRefreshKey] = useState('');
+  const requestSeqRef = useRef(0);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [subsRes, partnerRes] = await Promise.all([
-        fetchAuthenticitySubmissions(garment.id),
-        fetchAuthenticityPartners().catch(() => null),
-      ]);
-      setSubmission(subsRes?.submissions?.[0] || null);
-      setRunewordUnlocked(Boolean(partnerRes?.perks?.runewordForging));
-      setSandboxSimulationAllowed(Boolean(partnerRes?.sandboxSimulationAllowed));
-    } catch {
-      setSubmission(null);
-      setActionError(tx(lang, '감정 상태를 확인하지 못했어요.', 'Could not check the request status.'));
-    } finally {
-      setLoading(false);
-    }
-  }, [garment.id, lang]);
+  const garmentRefreshKey = JSON.stringify([
+    garment.id,
+    lang,
+    String(garment?.authenticity_status ?? '').trim().toLowerCase(),
+    Boolean(garment?.authenticity_edited),
+    garment?.authenticity_edited_at ?? '',
+    normalizeCertifiedImageUrl(garment?.image_url),
+    normalizeCertifiedBrand(garment?.brand),
+    normalizeCertifiedPrice(garment?.price),
+  ]);
+  const isSubmissionStale = open && loadedRefreshKey !== garmentRefreshKey;
+
+  const loadData = useCallback(
+    async (targetKey: string) => {
+      const seq = requestSeqRef.current + 1;
+      requestSeqRef.current = seq;
+      setLoading(true);
+      try {
+        const [subsRes, partnerRes] = await Promise.all([
+          fetchAuthenticitySubmissions(garment.id),
+          fetchAuthenticityPartners().catch(() => null),
+        ]);
+        if (requestSeqRef.current !== seq) return;
+        setSubmission(subsRes?.submissions?.[0] || null);
+        setLoadedRefreshKey(targetKey);
+        setRunewordUnlocked(Boolean(partnerRes?.perks?.runewordForging));
+        setSandboxSimulationAllowed(Boolean(partnerRes?.sandboxSimulationAllowed));
+      } catch {
+        if (requestSeqRef.current !== seq) return;
+        setSubmission(null);
+        setActionError(tx(lang, '감정 상태를 확인하지 못했어요.', 'Could not check the request status.'));
+      } finally {
+        if (requestSeqRef.current === seq) {
+          setLoading(false);
+        }
+      }
+    },
+    [garment.id, lang]
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -93,8 +121,12 @@ export default function AuthenticityCertificateSheet({
     setExtraCaptures({});
     setActiveExtraAngle(null);
     setActionError(null);
-    void loadData();
-  }, [open, garment?.custom_rune_note, loadData]);
+  }, [open, garment?.custom_rune_note]);
+
+  useEffect(() => {
+    if (!open) return;
+    void loadData(garmentRefreshKey);
+  }, [open, garmentRefreshKey, loadData]);
 
   useEffect(() => {
     if (!open) return;
@@ -129,10 +161,10 @@ export default function AuthenticityCertificateSheet({
         setSubmission(result.submission);
         onVerdictApplied?.(result);
       } else {
-        await loadData();
+        await loadData(garmentRefreshKey);
       }
     } catch {
-      await loadData();
+      await loadData(garmentRefreshKey);
       setActionError(tx(lang, '감정 취소 여부를 확인해 주세요.', 'Please check whether the request was cancelled.'));
     } finally {
       setBusy(false);
@@ -393,10 +425,12 @@ export default function AuthenticityCertificateSheet({
           </header>
 
           <div className="ag-body">
-            {loading ? (
+            {loading && !submission ? (
               <p className="ag-desc">{tx(lang, '인증서 정보를 확인하는 중…', 'Loading certificate…')}</p>
             ) : actionError && !submission ? (
-              <button type="button" className="ag-ghost-btn" onClick={loadData}>{tx(lang, '다시 확인', 'Retry')}</button>
+              <button type="button" className="ag-ghost-btn" onClick={() => void loadData(garmentRefreshKey)}>
+                {tx(lang, '다시 확인', 'Retry')}
+              </button>
             ) : !submission ? (
               <p className="ag-desc">
                 {tx(lang, '아직 등록된 정가품 검사 내역이 없습니다.', 'No authenticity check recorded for this item yet.')}
@@ -583,15 +617,12 @@ export default function AuthenticityCertificateSheet({
                         : garment.rarity?.tokens?.labelKo || '정품 인증'}
                     </span>
                     {(() => {
-                      const certEditedLabel =
-                        submission.status === 'authentic' &&
-                        typeof submission.garmentEdited === 'boolean'
-                          ? formatAuthenticityEditedLabel(
-                              submission.garmentEdited,
-                              submission.garmentEditedAt ?? null,
-                              lang
-                            )
-                          : formatGarmentAuthenticityEditedLabel(garment, lang);
+                      const certEditedLabel = resolveCertificateEditedLabel(
+                        garment,
+                        submission,
+                        lang,
+                        { isReloading: isSubmissionStale }
+                      );
                       return certEditedLabel ? (
                         <span className="ag-edited-note" data-auth-edited-note="true">
                           {certEditedLabel}

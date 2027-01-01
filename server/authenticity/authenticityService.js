@@ -704,13 +704,12 @@ LEFT JOIN garments g
  )`;
 
 /**
- * Formats a submission row with allowlisted fields plus the garment's current
- * post-certification edit disclosure (never exposing authenticity_certified_json).
+ * Formats a submission row with allowlisted base fields (omitting garment edit state
+ * for external partner webhook responses).
  *
  * @param {any} row
- * @param {any} [garmentOverride]
  */
-function formatSubmissionRow(row, garmentOverride = null) {
+function formatBaseSubmissionRow(row) {
   if (!row) return null;
   let capturedAngles = [];
   let requestedAdditionalAngles = [];
@@ -724,25 +723,6 @@ function formatSubmissionRow(row, garmentOverride = null) {
   } catch {
     requestedAdditionalAngles = [];
   }
-  const hasJoinedGarment =
-    garmentOverride !== null ||
-    (row.garment_authenticity_status !== undefined && row.garment_authenticity_status !== null);
-  const garmentForEdit = garmentOverride
-    ? garmentOverride
-    : hasJoinedGarment
-      ? {
-          image_url: row.garment_image_url,
-          brand: row.garment_brand,
-          price: row.garment_price,
-          authenticity_status: row.garment_authenticity_status,
-          authenticity_certified_json: row.garment_authenticity_certified_json,
-          authenticity_edited_at: row.garment_authenticity_edited_at,
-        }
-      : null;
-  const editState = garmentForEdit ? evaluateAuthenticityEditState(garmentForEdit) : null;
-  const garmentEdited = editState ? Boolean(editState.edited) : false;
-  const garmentEditedAt = editState ? editState.editedAt : null;
-
   return {
     id: Number(row.id),
     submissionUid: row.submission_uid,
@@ -763,13 +743,40 @@ function formatSubmissionRow(row, garmentOverride = null) {
     verdictNotes: row.verdict_notes || null,
     certificateCode: row.certificate_code || null,
     certificateSha256: row.certificate_sha256 || null,
-    garmentEdited,
-    garmentEditedAt,
     capturedAngles,
     requestedAdditionalAngles,
     createdAt: row.created_at,
     completedAt: row.completed_at || null,
     updatedAt: row.updated_at,
+  };
+}
+
+/**
+ * Formats a submission row with allowlisted fields plus the garment's current
+ * post-certification edit disclosure strictly from MEMBER_SUBMISSION joined columns
+ * (never exposing authenticity_certified_json).
+ *
+ * @param {any} row
+ */
+function formatSubmissionRow(row) {
+  const base = formatBaseSubmissionRow(row);
+  if (!base) return null;
+  const hasJoinedGarment =
+    row.garment_authenticity_status !== undefined && row.garment_authenticity_status !== null;
+  const editState = hasJoinedGarment
+    ? evaluateAuthenticityEditState({
+        image_url: row.garment_image_url,
+        brand: row.garment_brand,
+        price: row.garment_price,
+        authenticity_status: row.garment_authenticity_status,
+        authenticity_certified_json: row.garment_authenticity_certified_json,
+        authenticity_edited_at: row.garment_authenticity_edited_at,
+      })
+    : null;
+  return {
+    ...base,
+    garmentEdited: editState ? Boolean(editState.edited) : false,
+    garmentEditedAt: editState ? editState.editedAt : null,
   };
 }
 
@@ -2359,6 +2366,7 @@ export async function stopWaitingForAuthenticity(db, { userId, submissionId, now
  * @param {{
  *   submissionId?: number | null;
  *   stopUserId?: number | null;
+ *   memberUserId?: number | null;
  *   partnerId?: string | null;
  *   externalOrderId?: string | null;
  *   externalReferenceId?: string | null;
@@ -2391,6 +2399,7 @@ export async function applyAuthenticityVerdict(
     requestedAngles = [],
     webhookEvent = null,
     stopUserId = null,
+    memberUserId = null,
     recordLateVerdict = false,
     nowMs = Date.now(),
   }
@@ -2734,35 +2743,47 @@ export async function applyAuthenticityVerdict(
       .get(txOutcome.row.payment_order_id, txOutcome.row.id, txOutcome.row.user_id);
     txOutcome.row.payment_status = order?.status || null;
   }
-  if (txOutcome.alreadyFinalized) {
-    let alreadyEdited = false;
-    let alreadyEditedAt = null;
-    let gRow = null;
-    if (String(txOutcome.row?.status || '') === 'authentic') {
-      gRow = await db
-        .prepare(
-          'SELECT image_url, brand, price, authenticity_status, authenticity_certified_json, authenticity_edited_at FROM garments WHERE id = ? AND closet_owner = ?'
-        )
-        .get(Number(txOutcome.row.garment_id), txOutcome.row.closet_owner);
-      const editState = evaluateAuthenticityEditState(gRow);
-      alreadyEdited = Boolean(editState.edited);
-      alreadyEditedAt = editState.editedAt;
+  const isWebhookResponse = Boolean(webhookEvent);
+  const buildVerdictResponseFields = async (baseRow) => {
+    if (isWebhookResponse) {
+      return {
+        submission: formatBaseSubmissionRow(baseRow),
+        memberEditFields: {},
+      };
     }
+    // Always re-read through MEMBER_SUBMISSION so closet membership/ownership is enforced.
+    const viewerId = parsePositiveInt(memberUserId ?? stopUserId ?? baseRow?.user_id);
+    const memberSub = viewerId
+      ? await getUserAuthenticitySubmissionById(db, {
+          userId: viewerId,
+          submissionId: Number(baseRow.id),
+        })
+      : null;
+    const submission = memberSub || formatSubmissionRow(baseRow);
+    const edited = Boolean(submission?.garmentEdited);
+    const editedAt = edited ? (submission?.garmentEditedAt ?? null) : null;
+    return {
+      submission,
+      memberEditFields: {
+        authenticityEdited: edited,
+        authenticityEditedAt: editedAt,
+      },
+    };
+  };
+
+  if (txOutcome.alreadyFinalized) {
+    const { submission: finalSub, memberEditFields } = await buildVerdictResponseFields(txOutcome.row);
     return {
       ok: true,
       alreadyFinalized: true,
-      submission: formatSubmissionRow(txOutcome.row, gRow),
-      authenticityEdited: alreadyEdited,
-      authenticityEditedAt: alreadyEditedAt,
+      submission: finalSub,
+      ...memberEditFields,
     };
   }
 
   const row = txOutcome.row;
   let promotedRarity = null;
   let xpAward = null;
-  let authenticityEdited = false;
-  let authenticityEditedAt = null;
-  let garmentForResponse = null;
 
   if (cleanVerdict === 'authentic') {
     const closetGarments = await db
@@ -2770,10 +2791,6 @@ export async function applyAuthenticityVerdict(
       .all(row.closet_owner);
     const updatedGarment = (closetGarments || []).find((g) => Number(g.id) === Number(row.garment_id));
     if (updatedGarment) {
-      garmentForResponse = updatedGarment;
-      const editState = evaluateAuthenticityEditState(updatedGarment);
-      authenticityEdited = Boolean(editState.edited);
-      authenticityEditedAt = editState.editedAt;
       const benchmarks = await getCategoryPriceBenchmarks(db);
       let activePerks = {};
       try {
@@ -2811,13 +2828,13 @@ export async function applyAuthenticityVerdict(
     }
   }
 
+  const { submission: finalSub, memberEditFields } = await buildVerdictResponseFields(row);
   return {
     ok: true,
-    submission: formatSubmissionRow(row, garmentForResponse),
+    submission: finalSub,
     promotedRarity,
     xpAward,
-    authenticityEdited,
-    authenticityEditedAt,
+    ...memberEditFields,
   };
 }
 
@@ -3008,6 +3025,7 @@ export async function syncAuthenticitySubmissionStatus(
 
   const applied = await applyAuthenticityVerdict(db, {
     submissionId: submission.id,
+    memberUserId: userId,
     verdict: poll.verdict,
     confidence: poll.confidence ?? null,
     notes: poll.notes || '',

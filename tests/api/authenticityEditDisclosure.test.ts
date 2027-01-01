@@ -15,6 +15,9 @@ process.env.FORCE_SQLJS = '1';
 process.env.NODE_ENV = 'test';
 process.env.ALLOW_DEV_OTP_PREVIEW = 'true';
 process.env.POSSESSION_PROOF_SECRET = ['auth', 'edit', 'api', 'test', 'secret'].join('-');
+process.env.KR_AUTH_PARTNER_ENABLED = '1';
+const KR_WEBHOOK_SECRET = ['auth', 'edit', 'kr', 'webhook', 'secret'].join('-');
+process.env.KR_AUTH_PARTNER_WEBHOOK_SECRET = KR_WEBHOOK_SECRET;
 delete process.env.CBT_INVITE_GATE_ENABLED;
 delete process.env.RESEND_API_KEY;
 
@@ -857,5 +860,90 @@ describe('API & MCP post-certification edit disclosure', () => {
         }),
       /missing required authenticity edit columns/
     );
+  });
+
+  it('omits edit disclosure from partner webhook responses and returns false/null when a member loses closet access', async () => {
+    const owner = await registerUser('auth-edit-webhook-owner@example.com', 'Webhook Owner');
+    const other = await registerUser('auth-edit-webhook-other@example.com', 'Webhook Other');
+    const garment = await createGarmentViaApi(owner, {
+      name: 'Maison Margiela Coat',
+      brand: 'Maison Margiela',
+      price: 2500000,
+    });
+
+    const capturedAngles = await Promise.all(
+      ['front_overall', 'brand_neck_label', 'care_wash_tag', 'stitching_hardware'].map((k) =>
+        mintFreshLiveProof(owner, garment.id, k, 'kr-webhook')
+      )
+    );
+    const subRes = await fetch(`${baseUrl}/api/authenticity/submissions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        garmentId: garment.id,
+        partnerId: 'kr_atelier_partner',
+        turnaroundTier: 'standard',
+        useProCredit: true,
+        capturedAngles,
+      }),
+    });
+    assert.equal(subRes.status, 201);
+    const subBody = (await subRes.json()) as {
+      submission: { id: number; partnerOrderId: string };
+    };
+
+    // Edit while pending before partner webhook arrives
+    await patchGarment(owner, garment.id, { price: 2700000 });
+
+    const webhookPayload = JSON.stringify({
+      event_id: `evt_auth_edit_${subBody.submission.id}`,
+      order_id: subBody.submission.partnerOrderId,
+      verdict: 'authentic',
+      confidence: 99,
+    });
+    const validSig = crypto
+      .createHmac('sha256', KR_WEBHOOK_SECRET)
+      .update(webhookPayload)
+      .digest('hex');
+    const webhookRes = await fetch(`${baseUrl}/api/authenticity/webhooks/kr_atelier_partner`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Authenticity-Signature': `sha256=${validSig}`,
+      },
+      body: webhookPayload,
+    });
+    assert.equal(webhookRes.status, 200);
+    const webhookJson = (await webhookRes.json()) as {
+      ok: boolean;
+      submission: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    assert.equal(webhookJson.ok, true);
+    assert.equal(Object.hasOwn(webhookJson, 'authenticityEdited'), false);
+    assert.equal(Object.hasOwn(webhookJson, 'authenticityEditedAt'), false);
+    assert.equal(Object.hasOwn(webhookJson.submission, 'garmentEdited'), false);
+    assert.equal(Object.hasOwn(webhookJson.submission, 'garmentEditedAt'), false);
+
+    // Move garment out of owner's closet; member-facing verdict re-read returns false/null
+    await db
+      .prepare('UPDATE garments SET closet_owner = ? WHERE id = ?')
+      .run(other.defaultCloset, garment.id);
+    const memberRevokedRes = (await authenticityServiceMod.applyAuthenticityVerdict(db, {
+      submissionId: subBody.submission.id,
+      memberUserId: owner.id,
+      verdict: 'authentic',
+      confidence: 99,
+    })) as {
+      ok: boolean;
+      authenticityEdited?: boolean;
+      authenticityEditedAt?: string | null;
+      submission?: { garmentEdited?: boolean; garmentEditedAt?: string | null };
+    };
+    assert.equal(memberRevokedRes.ok, true);
+    assert.equal(memberRevokedRes.authenticityEdited, false);
+    assert.equal(memberRevokedRes.authenticityEditedAt, null);
+    assert.equal(memberRevokedRes.submission?.garmentEdited, false);
+    assert.equal(memberRevokedRes.submission?.garmentEditedAt, null);
   });
 });
