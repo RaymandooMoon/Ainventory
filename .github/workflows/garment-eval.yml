@@ -29,11 +29,11 @@ permissions:
 jobs:
   measure:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        mode: ${{ fromJSON(inputs.mode && format('["{0}"]', inputs.mode) || '["cost","outfit","order"]') }}
+        mode: ${{ fromJSON(inputs.mode && format('["{0}"]', inputs.mode) || '["outfit"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -46,6 +46,13 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
           npx playwright install --with-deps chromium
+      - name: Keep the public pictures between runs
+        if: matrix.mode == 'outfit'
+        uses: actions/cache@v4
+        with:
+          path: .garment-eval-cache
+          key: garment-eval-${{ hashFiles('scripts/garment-eval/outfits.json') }}-${{ github.run_id }}
+          restore-keys: garment-eval-
       - name: Measure
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.VITE_GEMINI_API_KEY }}

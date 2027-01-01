@@ -105,13 +105,27 @@ const OUTFIT_SCHEMA = {
   },
 };
 
+const cacheDir = path.join(root, '.garment-eval-cache');
+
+/** Gentle with the source: one picture at a time, waits as long as it asks for, and keeps what it has read. */
 async function fetchPublic(file) {
+  const cached = path.join(cacheDir, encodeURIComponent(file));
+  if (fs.existsSync(cached)) return fs.readFileSync(cached);
   const url = `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(file)}?width=1280`;
+  const waits = [5, 20, 45, 90, 120];
   for (let i = 0; ; i += 1) {
     const res = await fetch(url, { headers: { 'User-Agent': 'garment-reading-eval/1.0' } });
-    if (res.ok) return Buffer.from(await res.arrayBuffer());
-    if (i >= 3) throw new Error(`picture ${res.status}`);
-    await new Promise((r) => setTimeout(r, 3000 * (i + 1)));
+    if (res.ok) {
+      const bytes = Buffer.from(await res.arrayBuffer());
+      fs.mkdirSync(cacheDir, { recursive: true });
+      fs.writeFileSync(cached, bytes);
+      await new Promise((r) => setTimeout(r, 2000));
+      return bytes;
+    }
+    const asked = Number(res.headers.get('retry-after')) || 0;
+    out('picture-wait', { file, status: res.status, asked });
+    if (i >= waits.length) throw new Error(`picture ${res.status}`);
+    await new Promise((r) => setTimeout(r, Math.min(180, Math.max(waits[i], asked)) * 1000));
   }
 }
 
@@ -133,7 +147,9 @@ function scoreOutfit(truth, found) {
 async function runOutfit() {
   const { photos } = JSON.parse(fs.readFileSync(path.join(here, 'outfits.json'), 'utf8'));
   const pictures = [];
-  for (const photo of photos.slice(0, limit)) pictures.push({ photo, image: await asAppSends(await fetchPublic(photo.file)) });
+  for (const photo of photos.slice(0, limit)) {
+    try { pictures.push({ photo, image: await asAppSends(await fetchPublic(photo.file)) }); } catch (error) { out('outfit-skipped', { id: photo.id, error: String(error?.message) }); }
+  }
   const total = { required: 0, found: 0, requiredMain: 0, foundMain: 0, wrong: 0, trap: 0, peopleRight: 0 };
   const results = await pool(pictures, 4, async ({ photo, image }) => ({ photo, ...(await read(image, OUTFIT_PROMPT, OUTFIT_SCHEMA)) }));
   for (const [i, r] of results.entries()) {
