@@ -86,7 +86,6 @@ const OUTFIT_PROMPT = [
   '6. visible: "full" when nearly the whole garment shows, "partly" when another garment, an arm or the picture edge hides a good part, "little" when only a small piece shows.',
   '7. type_certain and color_certain are false when you would not bet on them, for example because of coloured light, blur, darkness or a hidden part.',
   'Names are natural and short: name_ko in Korean, name_en in English, with the real colour of the garment.',
-  'A black top over black trousers or a black skirt is two garments when a waistband, hem or different cloth shows; only a real one-piece is part "dress".',
 ].join('\n');
 const OUTFIT_SCHEMA = {
   type: Type.OBJECT, required: ['people', 'items'],
