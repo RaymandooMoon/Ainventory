@@ -205,6 +205,10 @@ const ADDED_COLUMNS = Object.freeze([
   // NULL for existing keys until their workspace owner confirms being at least 16.
   ['hq_connector_credentials', 'age_confirmed_at TEXT'],
   ['hq_connector_credentials', 'age_confirmed_by TEXT'],
+  // Pre-migration totals have no record of missing buckets. Keep their numeric values.
+  ['hq_usage_daily', 'tokens_known INTEGER NOT NULL DEFAULT 1'],
+  ['hq_usage_daily', 'cost_known INTEGER NOT NULL DEFAULT 1'],
+  ['hq_usage_daily', 'connector_id TEXT'],
   ['hq_maintenance_state', 'claim_token TEXT'],
   ['hq_maintenance_state', 'claim_expires_at_ms BIGINT'],
   ['hq_maintenance_state', 'pending_ok INTEGER'],

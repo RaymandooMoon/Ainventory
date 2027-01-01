@@ -2,19 +2,54 @@
 export async function fetchCollectorJson(fetchImpl, url, headers, label) {
   const res = await fetchImpl(url, { headers, signal: AbortSignal.timeout(10_000) });
   if (res.status === 401 || res.status === 403) {
-    const err = new Error(`${label}: admin key rejected (${res.status})`);
-    err.code = 'COLLECTOR_AUTH_REJECTED';
-    throw err;
+    throw Object.assign(new Error(`${label}: admin key rejected (${res.status})`), { code: 'COLLECTOR_AUTH_REJECTED' });
   }
   if (!res.ok) {
-    const err = new Error(`${label}: HTTP ${res.status}`);
-    err.code = `COLLECTOR_HTTP_${res.status}`;
-    throw err;
+    throw Object.assign(new Error(`${label}: HTTP ${res.status}`), { code: `COLLECTOR_HTTP_${res.status}` });
   }
   return res.json();
 }
 
-const MAX_COLLECTOR_PAGES = 20;
+// Allow even one bucket per page for the entire inclusive window.
+export const MAX_USAGE_DAYS = 31;
+const MAX_COLLECTOR_PAGES = MAX_USAGE_DAYS;
+
+// Count today as one bucket so even at 23:59 UTC the oldest day is less than 31 days old.
+// The page size only limits each request. Keep the same start across all pages.
+export function collectorWindow(now, days) {
+  const count = Math.min(MAX_USAGE_DAYS, Math.max(1, Math.floor(Number(days) || 7)));
+  const start = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - (count - 1));
+  return { start, limit: Math.min(count, 30) };
+}
+
+/**
+ * Only an actual results list (including []) establishes a bucket total. A bucket without
+ * one yields a null entry, so its day stays unknown instead of looking like a smaller total.
+ */
+export function dailyBuckets(body) {
+  if (!Array.isArray(body?.data)) return [];
+  return body.data.filter(Boolean).map((bucket) => (Array.isArray(bucket.results) ? bucket : { ...bucket, results: [null] }));
+}
+
+/** Money may arrive as a JSON number or a decimal string. Anything else is not a known amount. */
+export const decimalAmount = (value) =>
+  typeof value === 'string' && /^-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?$/.test(value) ? Number(value) : value;
+
+export function sumResults(results, read) {
+  let sum = 0;
+  for (const result of results) {
+    const value = read(result);
+    if (!Number.isFinite(value)) return null;
+    sum += value;
+  }
+  return Number.isFinite(sum) ? sum : null;
+}
+
+export function tokenTotals(results, readInput) {
+  const tokensIn = sumResults(results, readInput);
+  const tokensOut = sumResults(results, (r) => r?.output_tokens);
+  return tokensIn == null || tokensOut == null ? { tokensIn: null, tokensOut: null } : { tokensIn, tokensOut };
+}
 
 /** Follows `{ data, has_more, next_page }` pages and returns all parsed rows. */
 export async function fetchCollectorPages(fetchImpl, baseUrl, headers, label, parsePage) {
@@ -43,18 +78,26 @@ export async function fetchCollectorPages(fetchImpl, baseUrl, headers, label, pa
 export const toDay = (unixOrIso) =>
   (typeof unixOrIso === 'number' ? new Date(unixOrIso * 1000) : new Date(String(unixOrIso))).toISOString().slice(0, 10);
 
-/** Merges `{day, ...numbers}` partial rows into one row per day. */
+// An absent field belongs to the other report. A null invalidates all pages of this part.
+function addPart(previous, value) {
+  if (previous === null || value === null) return null;
+  if (value === undefined) return previous;
+  return (previous ?? 0) + value;
+}
+
 export function mergeDailyRows(...lists) {
   const byDay = new Map();
   for (const row of lists.flat()) {
-    const prev = byDay.get(row.day) || { day: row.day, tokensIn: 0, tokensOut: 0, costUsd: 0, errors: 0 };
+    const prev = byDay.get(row.day) ?? {};
     byDay.set(row.day, {
       day: row.day,
-      tokensIn: prev.tokensIn + (row.tokensIn || 0),
-      tokensOut: prev.tokensOut + (row.tokensOut || 0),
-      costUsd: Math.round((prev.costUsd + (row.costUsd || 0)) * 1e6) / 1e6,
-      errors: prev.errors,
+      tokensIn: addPart(prev.tokensIn, row.tokensIn),
+      tokensOut: addPart(prev.tokensOut, row.tokensOut),
+      costUsd: addPart(prev.costUsd, row.costUsd),
     });
   }
-  return [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
+  return [...byDay.values()].map(({ day, tokensIn, tokensOut, costUsd }) => ({
+    day, tokensIn: tokensIn ?? null, tokensOut: tokensOut ?? null,
+    costUsd: costUsd == null ? null : Math.round(costUsd * 1e6) / 1e6, errors: 0,
+  })).sort((a, b) => a.day.localeCompare(b.day));
 }
