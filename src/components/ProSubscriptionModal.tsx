@@ -14,6 +14,12 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../utils/api.ts';
 import { AI_QUOTA_UPDATED_EVENT } from '../utils/visionQuotaNotice.ts';
+import { formatKstClock, formatKstDateTime } from '../shared/kstDateTime.js';
+import {
+  planSnapshotRefreshTimer,
+  resolveNextRefreshTargetMs,
+  shouldThrottleSnapshotRefresh,
+} from '../utils/quotaRefreshSchedule.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import {
   isNativeCapacitorApp,
@@ -37,22 +43,6 @@ interface QuotaSnapshotResponse {
   vton?: QuotaMetric;
   vision?: QuotaMetric;
   totalRefunded?: number;
-}
-
-function formatQuotaResetTime(resetAtIso: string | undefined, lang: string): string {
-  if (!resetAtIso) return '';
-  const parsed = Date.parse(resetAtIso);
-  if (!Number.isFinite(parsed)) return '';
-  try {
-    return new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'ko-KR', {
-      month: 'numeric',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(new Date(parsed));
-  } catch {
-    return '';
-  }
 }
 
 interface BillingStatusResponse {
@@ -113,23 +103,37 @@ export default function ProSubscriptionModal({
     billingStatus?.providerConfig?.cbtFreeUpgradeAvailable ??
     user?.cbtFreeUpgradeAvailable !== false;
 
-  const loadSnapshot = useCallback(async () => {
+  const snapshotInFlightRef = useRef(false);
+  const snapshotSeqRef = useRef(0);
+  const lastSnapshotFetchAtRef = useRef(0);
+  const attemptedRefreshTargetsRef = useRef<Set<number>>(new Set());
+
+  const loadSnapshot = useCallback(async ({ force = true }: { force?: boolean } = {}) => {
+    if (!force && snapshotInFlightRef.current) return;
+    const reqSeq = ++snapshotSeqRef.current;
+    snapshotInFlightRef.current = true;
+    lastSnapshotFetchAtRef.current = Date.now();
     setLoading(true);
     try {
       const [quotaRes, statusRes] = await Promise.all([
         apiFetch<QuotaSnapshotResponse>('/auth/quota').catch(() => null),
         apiFetch<BillingStatusResponse>('/billing/status').catch(() => null),
       ]);
+      if (reqSeq !== snapshotSeqRef.current) return;
       if (quotaRes) setQuota(quotaRes);
       if (statusRes) setBillingStatus(statusRes);
     } finally {
-      setLoading(false);
+      if (reqSeq === snapshotSeqRef.current) {
+        snapshotInFlightRef.current = false;
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     if (!open) return;
     let active = true;
+    attemptedRefreshTargetsRef.current.clear();
     setStatusMessage('');
     trackProductEvent('pro_modal_viewed', { isPro });
     void loadSnapshot();
@@ -145,6 +149,87 @@ export default function ProSubscriptionModal({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  const expiresAtIso = billingStatus?.subscription?.expiresAt ?? null;
+  const vtonResetAtIso = quota?.vton?.resetAtIso ?? null;
+  const vtonUsedCount = quota?.vton?.used ?? 0;
+  const visionResetAtIso = quota?.vision?.resetAtIso ?? null;
+  const visionUsedCount = quota?.vision?.used ?? 0;
+
+  useEffect(() => {
+    if (!open) return undefined;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const clearScheduledTimer = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+    const scheduleForTarget = () => {
+      clearScheduledTimer();
+      const targetMs = resolveNextRefreshTargetMs(
+        {
+          expiresAt: expiresAtIso,
+          vtonResetAtIso,
+          vtonUsed: vtonUsedCount,
+          visionResetAtIso,
+          visionUsed: visionUsedCount,
+        },
+        Date.now(),
+        attemptedRefreshTargetsRef.current
+      );
+      if (targetMs === null) return;
+      const tickTarget = () => {
+        timerId = null;
+        const plan = planSnapshotRefreshTimer({
+          targetMs,
+          nowMs: Date.now(),
+          lastFetchAtMs: lastSnapshotFetchAtRef.current,
+        });
+        if (plan.action === 'wait') {
+          timerId = setTimeout(tickTarget, plan.delayMs);
+          return;
+        }
+        attemptedRefreshTargetsRef.current.add(targetMs);
+        void loadSnapshot({ force: false });
+      };
+      const initialPlan = planSnapshotRefreshTimer({
+        targetMs,
+        nowMs: Date.now(),
+        lastFetchAtMs: lastSnapshotFetchAtRef.current,
+      });
+      timerId = setTimeout(tickTarget, initialPlan.action === 'wait' ? initialPlan.delayMs : 1);
+    };
+    const handleReturn = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (shouldThrottleSnapshotRefresh(Date.now(), lastSnapshotFetchAtRef.current)) return;
+      void loadSnapshot({ force: false });
+    };
+    scheduleForTarget();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleReturn);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', handleReturn);
+    }
+    return () => {
+      clearScheduledTimer();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleReturn);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', handleReturn);
+      }
+    };
+  }, [
+    open,
+    expiresAtIso,
+    vtonResetAtIso,
+    vtonUsedCount,
+    visionResetAtIso,
+    visionUsedCount,
+    loadSnapshot,
+  ]);
 
   useEffect(() => {
     if (!open || typeof window === 'undefined') return undefined;
@@ -385,9 +470,7 @@ export default function ProSubscriptionModal({
       if (res?.user) onUserUpdated?.(res.user);
       await loadSnapshot();
       triggerHaptic('selection');
-      const graceEnd = res?.subscription?.expiresAt
-        ? String(res.subscription.expiresAt).slice(0, 10)
-        : '';
+      const graceEnd = formatKstDateTime(res?.subscription?.expiresAt);
       const msg = res?.subscription?.cancelAtPeriodEnd
         ? tx(
             lang,
@@ -427,9 +510,10 @@ export default function ProSubscriptionModal({
   const visionPct =
     visionQuota.limit > 0 ? Math.min(100, Math.round((visionQuota.remaining / visionQuota.limit) * 100)) : 0;
   const vtonResetLabel =
-    !loading && vtonQuota.used > 0 ? formatQuotaResetTime(vtonQuota.resetAtIso, lang) : '';
+    !loading && vtonQuota.used > 0 ? formatKstClock(vtonQuota.resetAtIso, lang) : '';
   const visionResetLabel =
-    !loading && visionQuota.used > 0 ? formatQuotaResetTime(visionQuota.resetAtIso, lang) : '';
+    !loading && visionQuota.used > 0 ? formatKstClock(visionQuota.resetAtIso, lang) : '';
+  const cancelGraceEnd = formatKstDateTime(billingStatus?.subscription?.expiresAt);
 
   const modalNode = (
     <div
@@ -786,11 +870,11 @@ export default function ProSubscriptionModal({
                 {cancelAtPeriodEnd
                   ? tx(
                       lang,
-                      billingStatus?.subscription?.expiresAt
-                        ? `해지 예약됨 (${String(billingStatus.subscription.expiresAt).slice(0, 10)}까지 이용 가능)`
+                      cancelGraceEnd
+                        ? `해지 예약됨 (${cancelGraceEnd}까지 이용 가능)`
                         : '구독 해지 예약됨',
-                      billingStatus?.subscription?.expiresAt
-                        ? `Cancellation Scheduled (Active through ${String(billingStatus.subscription.expiresAt).slice(0, 10)})`
+                      cancelGraceEnd
+                        ? `Cancellation Scheduled (Active through ${cancelGraceEnd})`
                         : 'Cancellation Scheduled'
                     )
                   : tx(lang, '구독 해지하기', 'Cancel Subscription')}

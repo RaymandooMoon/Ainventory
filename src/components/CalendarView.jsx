@@ -50,6 +50,7 @@ import {
   ATTENDANCE_STREAK_7_BONUS_I,
   ECONOMY_STATE_EVENT,
   claimDailyAttendance,
+  computeAttendanceStreakFromDates,
   hasOwnedStoredEconomyState,
   loadStoredEconomyState,
   saveStoredEconomyState,
@@ -95,6 +96,11 @@ import {
   isFutureWornDisallowed,
 } from '../shared/calendarDateRules.js';
 import { filterActiveClosetGarments, isActiveClosetGarment } from '../shared/garmentStatus.js';
+import { getSeoulTodayIso } from '../shared/garmentLifePolicy.js';
+import {
+  getMsUntilNextKstMidnight,
+  resolveCalendarRolloverDate,
+} from '../shared/kstDateTime.js';
 import {
   buildGoogleCalendarUrl,
   selectPrimaryCalendarEntry,
@@ -106,7 +112,6 @@ import {
   ALL_INACTIVE_OUTFIT_KO,
   buildCalendarGarmentMap,
   fetchCalendarRangePages,
-  formatIsoDateLocal,
   getCalendarMonthRangeByKey,
   getHiddenItemCount,
   getVisibleCalendarRange,
@@ -453,10 +458,64 @@ export default function CalendarView({
   // 저장 창이 열려 있으면 알림 캡슐이 창 뒤에 가려집니다. 실패는 창 안에 적습니다.
   const [drawerError, setDrawerError] = useState('');
 
-  const [todayStr] = useState(() => formatIsoDateLocal(new Date()));
+  const [todayStr, setTodayStr] = useState(() => getSeoulTodayIso());
   const [viewMode, setViewMode] = useState('month');
   const [cursorDate, setCursorDate] = useState(todayStr);
   const [selectedDate, setSelectedDate] = useState(todayStr);
+  const todayStrRef = useRef(todayStr);
+  useEffect(() => {
+    todayStrRef.current = todayStr;
+  }, [todayStr]);
+
+  const syncCalendarToday = useCallback(() => {
+    const nextToday = getSeoulTodayIso();
+    const prevToday = todayStrRef.current;
+    if (nextToday === prevToday) return nextToday;
+    todayStrRef.current = nextToday;
+    setTodayStr(nextToday);
+    setCursorDate((prev) => resolveCalendarRolloverDate(prev, prevToday, nextToday));
+    setSelectedDate((prev) => resolveCalendarRolloverDate(prev, prevToday, nextToday));
+    return nextToday;
+  }, []);
+
+  useEffect(() => {
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let timerId = null;
+    const scheduleNextMidnight = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
+      // Small buffer avoids firing just before 00:00:00 KST due to timer jitter.
+      const delayMs = getMsUntilNextKstMidnight(Date.now()) + 50;
+      timerId = setTimeout(() => {
+        syncCalendarToday();
+        scheduleNextMidnight();
+      }, delayMs);
+    };
+    const handleReturn = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      syncCalendarToday();
+      scheduleNextMidnight();
+    };
+    scheduleNextMidnight();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleReturn);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', handleReturn);
+    }
+    return () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleReturn);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', handleReturn);
+      }
+    };
+  }, [syncCalendarToday]);
   const [drawerEntryId, setDrawerEntryId] = useState(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   useEffect(() => {
@@ -620,6 +679,7 @@ export default function CalendarView({
   }, [isMemberAccount, user?.id]);
 
   const attendanceClaimedToday = economyState.attendanceDates.includes(todayStr);
+  const currentAttendanceStreak = computeAttendanceStreakFromDates(economyState.attendanceDates);
 
   const showAttendanceToast = useCallback(
     (reward) => {
@@ -2006,7 +2066,7 @@ export default function CalendarView({
             <span className="cal-ed-attendance-streak tabular-nums" data-calendar-streak="true">
               <Flame size={13} aria-hidden="true" />
               <span>
-                {tx(lang, `연속 ${economyState.attendanceStreak}일`, `${economyState.attendanceStreak}d Streak`)}
+                {tx(lang, `연속 ${currentAttendanceStreak}일`, `${currentAttendanceStreak}d Streak`)}
               </span>
             </span>
           </div>
