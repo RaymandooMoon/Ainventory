@@ -931,6 +931,7 @@ test('[UPM-HQ-02] MCP proposal, usage, approval, progress and collector writes l
   const liveAgents = new Set<string>(['agt_1']);
   const connectors = new Map<string, Json>();
   const usageRows = new Map<string, Json>();
+  const unansweredDays: string[] = []; // workspaces that got "this day was not reported" rows
   const progressRows = new Map<string, Json>();
   const approvals = new Map<string, Json>();
   const audits: Array<{ workspaceId: string; actor: string; action: string }> = [];
@@ -997,6 +998,8 @@ test('[UPM-HQ-02] MCP proposal, usage, approval, progress and collector writes l
         audits.push({ workspaceId: String(args[1]), actor: String(args[2]), action: String(args[3]) });
       } else if (sql.startsWith('INSERT INTO hq_agent_progress')) {
         progressRows.set(String(args[0]), { workspace_id: args[1], tasks_total: args[2] });
+      } else if (sql.startsWith('INSERT INTO hq_usage_daily') && sql.endsWith('DO NOTHING')) {
+        unansweredDays.push(String(args[0]));
       } else if (sql.startsWith('INSERT INTO hq_usage_daily')) {
         usageRows.set(`${String(args[0])}:${String(args[1])}:${String(args[2])}:${String(args[3])}`, { tokensIn: args[4] });
       } else if (sql.startsWith('INSERT INTO hq_connector_credentials')) {
@@ -1145,6 +1148,7 @@ test('[UPM-HQ-02] MCP proposal, usage, approval, progress and collector writes l
   assert.equal(summary.rows, 1);
   assert.equal(summary.failures.length, 0);
   assert.deepEqual([...usageRows.keys()], ['ws_2:connector:anthropic:2026-12-25:anthropic']);
+  assert.deepEqual(unansweredDays, ['ws_2']);
   assert.deepEqual(lastPolled.map((p) => [p.id, p.workspaceId]), [[c2.id, 'ws_2']]);
   const ws2Slice = pg.ops.slice(start);
   const ws2Locks = ws2Slice.filter((op) => /\bFOR UPDATE\b/i.test(op.sql) && String(op.args[0]) !== 'ws_1');
