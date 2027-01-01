@@ -1329,4 +1329,290 @@ describe('Authenticity Recheck API', () => {
     assert.equal(doubleApproved.authenticityEdited, true);
     assert.equal(doubleApproved.authenticityEditedAt, secondEditedAt);
   });
+
+  it('paginates past 25 eligible paid orders, locks confirming refunds, handles whitespace paid_at, and rechecks review list without needless hashes', async () => {
+    const authServiceMod = await import('../../server/authenticity/authenticityService.js');
+    const aiCredMod = await import('../../server/aiCredentialService.js');
+    const user = await seedUser('sweep-review-v2');
+    await grantExtraCredits(user.id, aiCredMod.getCurrentPeriodYm(), 10);
+
+    const baseMs = Date.now();
+    const expiresIso = new Date(baseMs + 3600_000).toISOString();
+
+    // 1. 25 older eligible paid orders must not starve a newer ineligible paid order.
+    const gEligible = await seedGarment(user, { name: 'Eligible Sweep Coat', brand: 'Base', price: 1000000 });
+    await authenticateInitial(user, gEligible, 'sw2-elig');
+    await fetch(`${baseUrl}/api/garments/${gEligible}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ price: 1250000 }),
+    });
+    const eligibleOrderIds: string[] = [];
+    for (let i = 0; i < 25; i += 1) {
+      const oid = `authpay_sw2_elig_${String(i).padStart(2, '0')}`;
+      eligibleOrderIds.push(oid);
+      const paidIso = new Date(baseMs - (90 - i) * 60_000).toISOString();
+      await db
+        .prepare(
+          `INSERT INTO authenticity_payment_orders (
+            order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, discount_krw,
+            provider, status, payment_key, submission_id, expires_at, paid_at, created_at
+          ) VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 0, 'sandbox', 'paid', ?, NULL, ?, ?, ?)`
+        )
+        .run(oid, user.id, gEligible, `auth_sbx_${oid}`, expiresIso, paidIso, paidIso);
+    }
+
+    const gIneligible = await seedGarment(user, { name: 'Ineligible Sweep Coat', brand: 'Base', price: 1000000 });
+    await authenticateInitial(user, gIneligible, 'sw2-inelig');
+    const ineligOrderId = `authpay_sw2_inelig_${crypto.randomBytes(4).toString('hex')}`;
+    const ineligPaidIso = new Date(baseMs - 40 * 60_000).toISOString();
+    await db
+      .prepare(
+        `INSERT INTO authenticity_payment_orders (
+          order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, discount_krw,
+          provider, status, payment_key, submission_id, expires_at, paid_at, created_at
+        ) VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 0, 'sandbox', 'paid', ?, NULL, ?, ?, ?)`
+      )
+      .run(ineligOrderId, user.id, gIneligible, `auth_sbx_${ineligOrderId}`, expiresIso, ineligPaidIso, ineligPaidIso);
+
+    const sweepPage = await authServiceMod.sweepStaleConfirmingPaymentOrders(db, { nowMs: baseMs });
+    assert.equal(sweepPage.refundPending, 1);
+    assert.equal(
+      (await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(ineligOrderId))?.status,
+      'refund_pending'
+    );
+    for (const oid of eligibleOrderIds) {
+      assert.equal(
+        (await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(oid))?.status,
+        'paid'
+      );
+    }
+    const sweepPageRepeat = await authServiceMod.sweepStaleConfirmingPaymentOrders(db, { nowMs: baseMs });
+    assert.equal(sweepPageRepeat.refundPending, 0);
+
+    // 2. Confirming sweep re-checks eligibility under lock: editing just before refund leaves order paid.
+    const gConfirmRace = await seedGarment(user, { name: 'Confirm Race Coat', brand: 'Base', price: 1000000 });
+    await authenticateInitial(user, gConfirmRace, 'sw2-conf-race');
+    const confirmRaceOrderId = `authpay_sw2_conf_${crypto.randomBytes(4).toString('hex')}`;
+    await db
+      .prepare(
+        `INSERT INTO authenticity_payment_orders (
+          order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, discount_krw,
+          provider, status, payment_key, confirm_claim_token, expires_at, created_at
+        ) VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 0, 'toss_portone', 'confirming', ?, ?, ?, ?)`
+      )
+      .run(
+        confirmRaceOrderId,
+        user.id,
+        gConfirmRace,
+        `pk_${confirmRaceOrderId}`,
+        `tok_${confirmRaceOrderId}`,
+        expiresIso,
+        new Date(baseMs - 20 * 60_000).toISOString()
+      );
+
+    const origPrepare = db.prepare.bind(db);
+    let confirmEditInjected = false;
+    db.prepare = ((sql: string) => {
+      const stmt = origPrepare(sql);
+      if (!confirmEditInjected && sql.includes('SELECT id, authenticity_status FROM garments WHERE id = ?')) {
+        return {
+          ...stmt,
+          async get(...params: unknown[]) {
+            const row = await stmt.get(...params);
+            if (!confirmEditInjected && Number(params[0]) === gConfirmRace) {
+              confirmEditInjected = true;
+              await origPrepare('UPDATE garments SET price = ?, authenticity_edited_at = ? WHERE id = ?').run(
+                1550000,
+                new Date(baseMs).toISOString(),
+                gConfirmRace
+              );
+            }
+            return row;
+          },
+        };
+      }
+      return stmt;
+    }) as typeof db.prepare;
+    let sweepConfirmRace;
+    try {
+      sweepConfirmRace = await authServiceMod.sweepStaleConfirmingPaymentOrders(db, {
+        nowMs: baseMs,
+        lookupPaymentImpl: async ({ orderId, amountKrw }) => ({
+          ok: true,
+          state: 'paid',
+          providerPaymentId: `pg_${orderId}`,
+          amountKrw,
+        }),
+      });
+    } finally {
+      db.prepare = origPrepare;
+    }
+    assert.equal(confirmEditInjected, true);
+    assert.equal(sweepConfirmRace.settledPaid, 1);
+    assert.equal(sweepConfirmRace.refundPending, 0);
+    assert.equal(
+      (await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(confirmRaceOrderId))?.status,
+      'paid'
+    );
+
+    // 3. Whitespace-only paid_at falls back to created_at in both SQL and JS.
+    const gBlankOld = await seedGarment(user, { name: 'Blank Paid Old', brand: 'Base', price: 1000000 });
+    const gBlankFresh = await seedGarment(user, { name: 'Blank Paid Fresh', brand: 'Base', price: 1000000 });
+    await authenticateInitial(user, gBlankOld, 'sw2-blank-old');
+    await authenticateInitial(user, gBlankFresh, 'sw2-blank-fresh');
+    const blankOldOrderId = `authpay_sw2_blank_old_${crypto.randomBytes(4).toString('hex')}`;
+    const blankFreshOrderId = `authpay_sw2_blank_fresh_${crypto.randomBytes(4).toString('hex')}`;
+    const blankOldCreatedIso = new Date(baseMs - 35 * 60_000).toISOString();
+    const blankFreshCreatedIso = new Date(baseMs - 10 * 60_000).toISOString();
+    await db
+      .prepare(
+        `INSERT INTO authenticity_payment_orders (
+          order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, discount_krw,
+          provider, status, payment_key, submission_id, expires_at, paid_at, created_at
+        ) VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 0, 'sandbox', 'paid', ?, NULL, ?, '   ', ?)`
+      )
+      .run(blankOldOrderId, user.id, gBlankOld, `auth_sbx_${blankOldOrderId}`, expiresIso, blankOldCreatedIso);
+    await db
+      .prepare(
+        `INSERT INTO authenticity_payment_orders (
+          order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, discount_krw,
+          provider, status, payment_key, submission_id, expires_at, paid_at, created_at
+        ) VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 0, 'sandbox', 'paid', ?, NULL, ?, '   ', ?)`
+      )
+      .run(blankFreshOrderId, user.id, gBlankFresh, `auth_sbx_${blankFreshOrderId}`, expiresIso, blankFreshCreatedIso);
+
+    const reviewBlank = await authServiceMod.listAuthenticityReview(db, baseMs);
+    const matchedBlankOld = reviewBlank.find((r) => r.number === blankOldOrderId);
+    assert.ok(matchedBlankOld);
+    assert.equal(matchedBlankOld.status, 'payment_review');
+    assert.equal(matchedBlankOld.since, blankOldCreatedIso);
+    assert.equal(reviewBlank.some((r) => r.number === blankFreshOrderId), false);
+
+    const sweepBlank = await authServiceMod.sweepStaleConfirmingPaymentOrders(db, { nowMs: baseMs });
+    assert.equal(sweepBlank.refundPending, 1);
+    assert.equal(
+      (await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(blankOldOrderId))?.status,
+      'refund_pending'
+    );
+    assert.equal(
+      (await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(blankFreshOrderId))?.status,
+      'paid'
+    );
+
+    // 4. listAuthenticityReview drops orders attached mid-scan and skips image hashing when non-image fields suffice.
+    const gReviewRace = await seedGarment(user, { name: 'Review Race Coat', brand: 'Base', price: 1000000 });
+    await authenticateInitial(user, gReviewRace, 'sw2-rev-race');
+    const reviewRaceOrderId = `authpay_sw2_revrace_${crypto.randomBytes(4).toString('hex')}`;
+    const oldPaidIso = new Date(baseMs - 40 * 60_000).toISOString();
+    await db
+      .prepare(
+        `INSERT INTO authenticity_payment_orders (
+          order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, discount_krw,
+          provider, status, payment_key, submission_id, expires_at, paid_at, created_at
+        ) VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 0, 'sandbox', 'paid', ?, NULL, ?, ?, ?)`
+      )
+      .run(reviewRaceOrderId, user.id, gReviewRace, `auth_sbx_${reviewRaceOrderId}`, expiresIso, oldPaidIso, oldPaidIso);
+
+    let attachInjected = false;
+    db.prepare = ((sql: string) => {
+      const stmt = origPrepare(sql);
+      if (!attachInjected && sql.includes('SELECT * FROM garments WHERE id = ?')) {
+        return {
+          ...stmt,
+          async get(...params: unknown[]) {
+            const row = await stmt.get(...params);
+            if (!attachInjected && Number(params[0]) === gReviewRace) {
+              attachInjected = true;
+              await origPrepare('UPDATE authenticity_payment_orders SET submission_id = 777 WHERE order_id = ?').run(
+                reviewRaceOrderId
+              );
+            }
+            return row;
+          },
+        };
+      }
+      return stmt;
+    }) as typeof db.prepare;
+    let reviewRace;
+    try {
+      reviewRace = await authServiceMod.listAuthenticityReview(db, baseMs);
+    } finally {
+      db.prepare = origPrepare;
+    }
+    assert.equal(attachInjected, true);
+    assert.equal(reviewRace.some((r) => r.number === reviewRaceOrderId), false);
+
+    const gHashBrandDiff = await seedGarment(user, {
+      name: 'Hash Skip Brand',
+      brand: 'NewBrand',
+      price: 1000000,
+      image_url: '/uploads/new-photo.webp',
+    });
+    const gHashSameUrl = await seedGarment(user, {
+      name: 'Hash Skip Same URL',
+      brand: 'SameBrand',
+      price: 1000000,
+      image_url: '/uploads/same-photo.webp',
+    });
+    await db
+      .prepare("UPDATE garments SET authenticity_status = 'authentic', authenticity_certified_json = ? WHERE id = ?")
+      .run(
+        JSON.stringify({
+          image_url: '/uploads/old-photo.webp',
+          brand: 'oldbrand',
+          price: 1000000,
+          image_sha256: 'a'.repeat(64),
+        }),
+        gHashBrandDiff
+      );
+    await db
+      .prepare("UPDATE garments SET authenticity_status = 'authentic', authenticity_certified_json = ? WHERE id = ?")
+      .run(
+        JSON.stringify({
+          image_url: '/uploads/same-photo.webp',
+          brand: 'samebrand',
+          price: 1000000,
+          image_sha256: 'c'.repeat(64),
+        }),
+        gHashSameUrl
+      );
+    const hashDiffOrderId = `authpay_sw2_hdiff_${crypto.randomBytes(4).toString('hex')}`;
+    const hashSameOrderId = `authpay_sw2_hsame_${crypto.randomBytes(4).toString('hex')}`;
+    await db
+      .prepare(
+        `INSERT INTO authenticity_payment_orders (
+          order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, discount_krw,
+          provider, status, payment_key, submission_id, expires_at, paid_at, created_at
+        ) VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 0, 'sandbox', 'paid', ?, NULL, ?, ?, ?)`
+      )
+      .run(hashDiffOrderId, user.id, gHashBrandDiff, `auth_sbx_${hashDiffOrderId}`, expiresIso, oldPaidIso, oldPaidIso);
+    await db
+      .prepare(
+        `INSERT INTO authenticity_payment_orders (
+          order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, discount_krw,
+          provider, status, payment_key, submission_id, expires_at, paid_at, created_at
+        ) VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 0, 'sandbox', 'paid', ?, NULL, ?, ?, ?)`
+      )
+      .run(hashSameOrderId, user.id, gHashSameUrl, `auth_sbx_${hashSameOrderId}`, expiresIso, oldPaidIso, oldPaidIso);
+
+    const origReadUploadBuffer = dbMod.storage.readUploadBuffer.bind(dbMod.storage);
+    let hashReads = 0;
+    dbMod.storage.readUploadBuffer = async (filename: string) => {
+      hashReads += 1;
+      return origReadUploadBuffer(filename);
+    };
+    let reviewHashCheck;
+    try {
+      reviewHashCheck = await authServiceMod.listAuthenticityReview(db, baseMs);
+    } finally {
+      dbMod.storage.readUploadBuffer = origReadUploadBuffer;
+    }
+    assert.equal(hashReads, 0);
+    assert.equal(reviewHashCheck.some((r) => r.number === hashDiffOrderId), false);
+    assert.equal(
+      reviewHashCheck.some((r) => r.number === hashSameOrderId && r.status === 'payment_review'),
+      true
+    );
+  });
 });
