@@ -1,6 +1,7 @@
 // Change history of a garment: written with the edit, off by default, seen by the owner only.
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
+import { reconcileCalendarMutationStatsInTx } from '../../server/calendarStatsService.js';
 import {
   ensureGarmentChangeTable,
   forgetEarlierOwnersValues,
@@ -17,6 +18,7 @@ describe('garment change history', () => {
   let ben: TestUser;
   let id = 0;
   const today = getSeoulTodayIso();
+  const image_data = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
   const db = () => ctx.db as any;
   const call = (method: string, path: string, user: TestUser, body?: unknown) =>
@@ -71,6 +73,25 @@ describe('garment change history', () => {
     assert.equal((await lines()).some(([field]: any) => field === 'brand'), false, 'set back on the same day');
     const row = await db().prepare('SELECT * FROM garment_changes LIMIT 1').get();
     assert.deepEqual(Object.keys(row).sort(), ['changed_day', 'field', 'garment_id', 'id', 'new_value', 'old_value']);
+  });
+
+  it('ignores identical current bytes at a new address even without a certificate', async () => {
+    const uploaded = await ctx.media.saveDataUrlImage(image_data, ann.defaultCloset);
+    assert.ok(uploaded.url);
+    await db().prepare('UPDATE garments SET image_url = ? WHERE id = ?').run(uploaded.url, id);
+    await edit(ann, id, { image_data });
+    assert.deepEqual(await lines(), []);
+  });
+
+  it('notes a return to the certified photo when the current photo differs', async () => {
+    const photo = await ctx.media.saveDataUrlImage(image_data, ann.defaultCloset, '', { includeSha256: true });
+    assert.ok(photo.url && 'sha256' in photo && photo.sha256);
+    await db().prepare(`UPDATE garments SET authenticity_status = 'authentic', authenticity_certified_json = ?,
+      image_url = '/seed/navy-shirt.jpg', original_front_url = NULL WHERE id = ?`)
+      .run(JSON.stringify({ image_url: photo.url, image_sha256: photo.sha256, brand: 'A', price: 1000 }), id);
+    const restored = await edit(ann, id, { image_data });
+    assert.equal(restored.body.garment.authenticity_edited, false);
+    assert.deepEqual(await lines(), [['photo', null, null, today]]);
   });
 
   it('notes that the photo changed, not which picture it was', async () => {
@@ -133,6 +154,70 @@ describe('garment change history', () => {
       { garmentId: id, field: 'price', before: '1000', after: '9', day: today },
     ]);
     assert.deepEqual((await call('GET', '/account/export', ben)).body.backup.garmentChanges, []);
+  });
+
+  it('keeps a cleared line separate from same-day edits, including an initially empty field', async () => {
+    await edit(ann, id, { brand: 'B' });
+    await forgetEarlierOwnersValues(ctx.db, ann.defaultCloset, ben.id);
+    await db().prepare('UPDATE garments SET owner_user_id = ?, closet_owner = ? WHERE id = ?')
+      .run(ben.id, ben.defaultCloset, id);
+    await edit(ben, id, { brand: 'C', size: 'S' });
+    await edit(ben, id, { brand: '', size: 'M' });
+    assert.deepEqual(await lines(), [
+      ['brand', null, null, today],
+      ['brand', 'B', null, today],
+      ['size', null, 'M', today],
+    ]);
+    await edit(ben, id, { brand: 'B', size: '' });
+    assert.deepEqual(await lines(), [['brand', null, null, today]]);
+  });
+
+  it('checks the current owner when reading history during a download', async (t) => {
+    const prepare = db().prepare.bind(db());
+    let transferred = false;
+    t.mock.method(db(), 'prepare', (sql: string) => {
+      const stmt = prepare(sql);
+      if (!/FROM garment_changes/i.test(sql)) return stmt;
+      return { ...stmt, async all(...args: unknown[]) {
+        await prepare('UPDATE garments SET closet_owner = ?, owner_user_id = ? WHERE id = ?')
+          .run(ben.defaultCloset, ben.id, id);
+        await edit(ben, id, { price: 47 });
+        transferred = true;
+        return stmt.all(...args);
+      } };
+    });
+    const download = await call('GET', '/account/export', ann);
+    assert.equal(transferred, true);
+    assert.equal(download.body.backup.garmentChanges.some((c: any) => c.garmentId === id), false);
+  });
+
+  it('exports ownerless history only while the default closet belongs to one member', async () => {
+    await edit(ann, id, { price: 12 });
+    await db().prepare('UPDATE garments SET owner_user_id = NULL WHERE id = ?').run(id);
+    const included = async () => (await call('GET', '/account/export', ann)).body.backup.garmentChanges
+      .some((c: any) => c.garmentId === id);
+    assert.equal(await included(), true);
+    await db().prepare('UPDATE users SET default_closet = ? WHERE id = ?').run(ann.defaultCloset, ben.id);
+    try {
+      assert.equal(await included(), false);
+    } finally {
+      await db().prepare('UPDATE users SET default_closet = ? WHERE id = ?').run(ben.defaultCloset, ben.id);
+    }
+  });
+
+  it('locks garments before clearing history or reconciling a removed wear on PostgreSQL', async () => {
+    const queries: string[] = [];
+    const conn = { dialect: 'postgres', prepare(sql: string) {
+      queries.push(sql);
+      return { all: async () => [], run: async () => ({ changes: 1 }) };
+    } };
+    await forgetEarlierOwnersValues(conn, ann.defaultCloset, ben.id);
+    assert.match(queries[0], /FROM garments .*ORDER BY id FOR UPDATE/s);
+    assert.match(queries[1], /UPDATE garment_changes/);
+    await reconcileCalendarMutationStatsInTx(conn, {
+      prevLog: { status: 'worn', worn_date: today, item_ids: [id] },
+    });
+    assert.match(queries[2], /FROM garments .*ORDER BY id FOR UPDATE/s);
   });
 
   it('hides the values from others in a shared closet and drops them for a new owner', async () => {

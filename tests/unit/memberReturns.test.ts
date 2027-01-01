@@ -13,6 +13,7 @@ import {
   koreanDayNumber,
   MEMBER_RETURN_RECORD_FROM,
   registerMemberReturnRoute,
+  weeklyReturningMembers,
 } from '../../server/memberReturnService.js';
 
 const OWNER = 'owner@example.com';
@@ -142,6 +143,24 @@ describe('the totals', () => {
     countReturningMembers(db, { recordFrom, ownerEmail: OWNER, now: noon(day) });
 
   // Day 0 is Friday 1 January 2027, so Mondays are days 3, 10, 17, 24, 31, 38.
+  it('holds both weeks when one member changes groups with unchanged totals', async () => {
+    const weekly = (day: number) => weeklyReturningMembers(db, { recordFrom: FROM, now: noon(day) });
+    for (let id = 1; id <= 12; id += 1) {
+      await member(id, at(0));
+      if (id <= 6) {
+        await clothes(id, 1, at(1));
+        await visit(id, 8);
+      }
+    }
+    const first = await weekly(17);
+    await db.prepare('DELETE FROM garments WHERE owner_user_id = 1').run();
+    const next = await weekly(24);
+    assert.deepEqual(next.weeks, first.weeks);
+    assert.equal(next.weeksAsOf, first.asOf);
+    await db.prepare('DELETE FROM garments').run();
+    assert.equal((await weekly(31)).weeks[0].groups[0].members, 12);
+  });
+
   it('counts a member only when the window is over, as of the last Monday', async () => {
     for (let id = 1; id <= 6; id += 1) await member(id, at(0));
     for (const id of [1, 2, 3]) await visit(id, 9);
