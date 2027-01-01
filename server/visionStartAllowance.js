@@ -8,10 +8,19 @@ export async function ensureVisionStartSchema(db) {
       updated_at TEXT NOT NULL
     )
   `);
-  try {
-    await db.exec('ALTER TABLE ai_usage_logs ADD COLUMN quota_bucket TEXT');
-  } catch (err) {
-    if (err?.code !== '42701' && !/duplicate column/i.test(String(err?.message))) throw err;
+  // The last three follow one debit: which log row it is, how many answers are still on
+  // their way (the first one and its free retries), and whether any of them arrived.
+  for (const column of [
+    'ai_usage_logs ADD COLUMN quota_bucket TEXT',
+    'ai_quota_reservations ADD COLUMN start_log_id INTEGER',
+    'ai_quota_reservations ADD COLUMN answers_open INTEGER NOT NULL DEFAULT 0',
+    'ai_quota_reservations ADD COLUMN answered INTEGER NOT NULL DEFAULT 0',
+  ]) {
+    try {
+      await db.exec(`ALTER TABLE ${column}`);
+    } catch (err) {
+      if (err?.code !== '42701' && !/duplicate column/i.test(String(err?.message))) throw err;
+    }
   }
 }
 

@@ -1131,7 +1131,7 @@ export async function reserveAiQuotaSlot(
     const existingReservation = requestKey
       ? await txDb
           .prepare(
-            'SELECT status, units, replay_count, created_at FROM ai_quota_reservations WHERE request_key = ?'
+            'SELECT status, units, replay_count, created_at, start_log_id FROM ai_quota_reservations WHERE request_key = ?'
           )
           .get(requestKey)
       : null;
@@ -1184,13 +1184,14 @@ export async function reserveAiQuotaSlot(
       await txDb
         .prepare(
           `UPDATE ai_quota_reservations
-           SET replay_count = ?, updated_at = ?
+           SET replay_count = ?, answers_open = answers_open + 1, updated_at = ?
            WHERE request_key = ?`
         )
         .run(nextReplayCount, nowIso, requestKey);
       return {
         allowed: true,
         idempotentReplay: true,
+        usesStartAllowance: Boolean(existingReservation.start_log_id),
         startAllowance,
         replayCount: nextReplayCount,
         usageLogId: null,
@@ -1237,17 +1238,18 @@ export async function reserveAiQuotaSlot(
       await txDb
         .prepare(
           `UPDATE ai_quota_reservations
-           SET status = 'pending', units = ?, replay_count = ?, created_at = ?, updated_at = ?
+           SET status = 'pending', units = ?, replay_count = ?, created_at = ?, updated_at = ?,
+               start_log_id = ?, answers_open = 1, answered = 0
            WHERE request_key = ?`
         )
-        .run(normalizedUnits, nextStoredReplayCount, nowIso, nowIso, requestKey);
+        .run(normalizedUnits, nextStoredReplayCount, nowIso, nowIso, usesStartAllowance ? usageLogId : null, requestKey);
     } else if (requestKey) {
       await txDb
         .prepare(
-          `INSERT INTO ai_quota_reservations (request_key, user_id, feature, units, status, replay_count, created_at, updated_at)
-           VALUES (?, ?, ?, ?, 'pending', 0, ?, ?)`
+          `INSERT INTO ai_quota_reservations (request_key, user_id, feature, units, status, replay_count, created_at, updated_at, start_log_id, answers_open)
+           VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?, 1)`
         )
-        .run(requestKey, normalizedUserId, normalizedFeature, normalizedUnits, nowIso, nowIso);
+        .run(requestKey, normalizedUserId, normalizedFeature, normalizedUnits, nowIso, nowIso, usesStartAllowance ? usageLogId : null);
     }
 
     const usedAfter = usesStartAllowance ? usedBefore : usedBefore + normalizedUnits;
@@ -1424,13 +1426,66 @@ export async function settleAiQuotaSlot(
 }
 
 /**
+ * Ends one answer of a settled registration analysis: the first one or a free retry of it.
+ * The debit is taken back once no answer is on its way any more and none has arrived, so a
+ * member never pays for an analysis they did not get, and keeps paying for one they did.
+ *
+ * @param {any} db
+ * @param {{
+ *   userId: string | number;
+ *   delivered: boolean;
+ *   usageLogId?: number | null;
+ *   requestId?: string | null;
+ *   reservedAtIso?: string | null;
+ * }} params
+ */
+export async function finishVisionStartAnswer(
+  db,
+  { userId, delivered, usageLogId = null, requestId = null, reservedAtIso = null }
+) {
+  await ensureAiQuotaTableLazy(db);
+  const normalizedUserId = String(userId ?? '').trim();
+  const normalizedRequestId = normalizeRequestId(requestId);
+  const requestKey = normalizedRequestId
+    ? buildRequestKey(normalizedUserId, 'garment_vision', normalizedRequestId)
+    : null;
+  return runInTransaction(db, async (txDb) => {
+    await lockUserFeature(txDb, normalizedUserId, 'garment_vision');
+    if (!(await checkMemberExistsForQuota(txDb, normalizedUserId))) return { returned: false };
+    const nowIso = new Date().toISOString();
+    let logId = Number(usageLogId || 0);
+    if (requestKey) {
+      const row = await txDb.prepare(`SELECT start_log_id, answers_open, answered FROM ai_quota_reservations
+        WHERE request_key = ? AND created_at = ? AND status = 'consumed'`).get(requestKey, reservedAtIso);
+      if (!row?.start_log_id) return { returned: false };
+      logId = Number(row.start_log_id);
+      const open = Math.max(0, Number(row.answers_open) - 1);
+      const answered = delivered || Number(row.answered) === 1;
+      const unpaid = open === 0 && !answered;
+      await txDb.prepare(`UPDATE ai_quota_reservations
+        SET answers_open = ?, answered = ?, status = ?, updated_at = ? WHERE request_key = ?`)
+        .run(open, answered ? 1 : 0, unpaid ? 'released' : 'consumed', nowIso, requestKey);
+      if (!unpaid) return { returned: false };
+    } else if (delivered) {
+      return { returned: false };
+    }
+    const undone = await txDb.prepare(`UPDATE ai_usage_logs SET status = 'released'
+      WHERE id = ? AND user_id = ? AND feature = 'garment_vision'
+        AND quota_bucket = 'start' AND status = 'ok'`).run(logId, normalizedUserId);
+    if (!undone.changes) return { returned: false };
+    await txDb.prepare(`UPDATE vision_start_allowances SET used = used - 1, updated_at = ?
+      WHERE user_id = ? AND used > 0`).run(nowIso, Number(normalizedUserId));
+    return { returned: true };
+  });
+}
+
+/**
  * Releases a pending slot after failure, refusal, or timeout so it counts as 0.
  *
  * @param {any} db
  * @param {{
  *   userId: string | number;
  *   feature: string;
- *   undelivered?: boolean;
  *   usageLogId: number | null | undefined;
  *   requestId?: string | null;
  *   reservedAtIso?: string | null;
@@ -1443,7 +1498,6 @@ export async function releaseAiQuotaSlot(
     userId,
     feature,
     usageLogId,
-    undelivered = false,
     requestId = null,
     reservedAtIso = null,
     nowMs = Date.now(),
@@ -1469,26 +1523,6 @@ export async function releaseAiQuotaSlot(
     const memberExists = await checkMemberExistsForQuota(txDb, normalizedUserId);
     if (!memberExists) {
       return { released: false, userDeleted: true };
-    }
-    // A disconnect or serialization error can occur between settling and
-    // finishing the HTTP response. Reverse that specific debit only once, and not when a
-    // retry of the same pictures was already let through: that retry carries the answer.
-    if (undelivered && normalizedFeature === 'garment_vision') {
-      const undone = await txDb.prepare(`UPDATE ai_usage_logs SET status = 'released'
-        WHERE id = ? AND user_id = ? AND feature = 'garment_vision'
-          AND quota_bucket = 'start' AND status = 'ok'
-          AND NOT EXISTS (SELECT 1 FROM ai_quota_reservations
-            WHERE request_key = ? AND replay_count > 0)`).run(logId, normalizedUserId, requestKey ?? '');
-      if (undone.changes) {
-        await txDb.prepare(`UPDATE vision_start_allowances SET used = used - 1, updated_at = ?
-          WHERE user_id = ?`).run(nowIso, Number(normalizedUserId));
-        if (requestKey && reservedAtIso) {
-          await txDb.prepare(`UPDATE ai_quota_reservations SET status = 'released', updated_at = ?
-            WHERE request_key = ? AND status = 'consumed' AND created_at = ?`)
-            .run(nowIso, requestKey, reservedAtIso);
-        }
-        return { released: true };
-      }
     }
     const flip = await txDb
       .prepare(

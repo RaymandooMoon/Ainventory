@@ -17,7 +17,7 @@ const { ensureCbtGateTables } = await import('../../server/cbtGateService.js');
 const {
   ensureAiQuotaTable,
   getAiUsageDailySummary,
-  releaseAiQuotaSlot,
+  finishVisionStartAnswer,
   reserveAiQuotaSlot,
   settleAiQuotaSlot,
   sweepExpiredAiUsageRows,
@@ -1177,15 +1177,48 @@ describe('registration vision allowance', () => {
     }
   });
 
-  it('keeps the debit when a retry of the same pictures was let through before the first answer failed', async () => {
-    const { user } = await createTestUser();
-    const ask = { userId: user.id, subscriptionTier: 'free', feature: 'garment_vision', purpose: 'register', requestId: 'crossing' };
-    const first = await reserveAiQuotaSlot(db, ask);
-    const hold = { userId: user.id, feature: 'garment_vision', usageLogId: first.usageLogId, requestId: first.requestId, reservedAtIso: first.reservedAtIso };
-    assert.equal((await settleAiQuotaSlot(db, { ...hold, subscriptionTier: 'free' })).settled, true);
-    assert.equal((await reserveAiQuotaSlot(db, ask)).idempotentReplay, true);
-    await releaseAiQuotaSlot(db, { ...hold, undelivered: true });
+  it('takes a debit back only when neither the first answer nor a retry of it arrived', async () => {
+    for (const [arrivals, expected] of [
+      [[false, true], 1], [[false, false], 0], [[true, false], 1], [[false, false, true], 1], [[false], 0],
+    ] as const) {
+      const { user } = await createTestUser();
+      const ask = { userId: user.id, subscriptionTier: 'free', feature: 'garment_vision', purpose: 'register', requestId: 'crossing' };
+      const first = await reserveAiQuotaSlot(db, ask);
+      const debit = { userId: user.id, usageLogId: first.usageLogId, requestId: first.requestId, reservedAtIso: first.reservedAtIso };
+      assert.equal((await settleAiQuotaSlot(db, { ...debit, subscriptionTier: 'free', feature: 'garment_vision' })).settled, true);
+      for (let i = 1; i < arrivals.length; i++) {
+        const retry = await reserveAiQuotaSlot(db, ask);
+        assert.equal(retry.idempotentReplay, true);
+        assert.equal(retry.usesStartAllowance, true);
+      }
+      for (const delivered of arrivals) await finishVisionStartAnswer(db, { ...debit, delivered });
+      assert.equal((await lifetime(user.id)).used, expected);
+      // A new debit after the free retries starts its own count.
+      for (let i = arrivals.length; expected && i <= 2; i++) {
+        assert.equal((await reserveAiQuotaSlot(db, ask)).idempotentReplay, true);
+        await finishVisionStartAnswer(db, { ...debit, delivered: false });
+      }
+      if (!expected) continue;
+      await new Promise(resolve => setTimeout(resolve, 2));
+      const next = await reserveAiQuotaSlot(db, ask);
+      assert.equal(next.idempotentReplay, false);
+      const second = { userId: user.id, usageLogId: next.usageLogId, requestId: next.requestId, reservedAtIso: next.reservedAtIso };
+      await settleAiQuotaSlot(db, { ...second, subscriptionTier: 'free', feature: 'garment_vision' });
+      assert.equal((await lifetime(user.id)).used, 2);
+      await finishVisionStartAnswer(db, { ...second, delivered: false });
+      assert.equal((await lifetime(user.id)).used, 1);
+    }
+  });
+
+  it('follows the free retries over HTTP: a failed retry of a delivered answer changes nothing', async () => {
+    const { token, user } = await createTestUser();
+    currentAnalyzeStub = success;
+    assert.equal((await register(token, 'http-retry')).status, 200);
+    currentAnalyzeStub = async () => { throw Object.assign(new Error('refused'), { status: 502 }); };
+    assert.equal((await register(token, 'http-retry')).status, 502);
     assert.equal((await lifetime(user.id)).used, 1);
+    const row = await db.prepare('SELECT status, answered, answers_open FROM ai_quota_reservations WHERE user_id = ?').get(String(user.id));
+    assert.deepEqual({ ...row }, { status: 'consumed', answered: 1, answers_open: 0 });
   });
 
   it('never stores more than 40, even when two settles cross at the last slot', async () => {
