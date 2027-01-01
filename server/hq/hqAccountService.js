@@ -4,7 +4,7 @@
  * The audit trail keeps only a salted hash of the deleted user id.
  */
 import crypto from 'node:crypto';
-import { HQ_USAGE_SELECT } from './hqUsage.js';
+import { HQ_USAGE_EXPORT_SELECT } from './hqUsage.js';
 import { ensureHqSchema } from './hqSchema.js';
 import { ensureScaleGuardTables } from '../rateLimitStore.js';
 import { appendHqAudit } from './hqAuditLog.js';
@@ -41,7 +41,7 @@ async function exportWorkspace(db, workspaceId, userId) {
     db.prepare('SELECT id, name, template_id, plan, region, created_at FROM hq_workspaces WHERE id = ?').get(workspaceId),
     db.prepare('SELECT id, display_name, tool_kind, appearance_json, appearance_reason, created_at FROM hq_agents WHERE workspace_id = ?').all(workspaceId),
     db.prepare('SELECT * FROM hq_entitlements WHERE workspace_id = ?').get(workspaceId),
-    db.prepare(HQ_USAGE_SELECT).all(workspaceId),
+    db.prepare(HQ_USAGE_EXPORT_SELECT).all(workspaceId),
     db.prepare('SELECT actor, action, meta_json, at FROM hq_audit_log WHERE workspace_id = ? ORDER BY at ASC').all(workspaceId),
   ]);
   // Export only this member's confirmation, never the ciphertext or another member's answer.
@@ -66,7 +66,9 @@ async function exportWorkspace(db, workspaceId, userId) {
     db.prepare('SELECT user_id, role, created_at FROM hq_members WHERE workspace_id = ?').all(workspaceId),
   ]);
   return {
-    workspace, agents, agentStatus, agentCharacters, agentProgress, agentWorkLog, approvals, entitlements, usage, connectors,
+    workspace, agents, agentStatus, agentCharacters, agentProgress, agentWorkLog, approvals, entitlements, connectors,
+    // Nothing was read for an unknown day, so its count of errors is not known either.
+    usage: usage.map((u) => (u.state === 'unknown' ? { ...u, errors: null } : u)),
     members: members.map((m) => ({ ...m, user_id: maskOthers(m.user_id, userId) })),
     audit: audit.map((a) => ({ ...a, actor: maskOthers(a.actor, userId) })),
   };
@@ -92,6 +94,27 @@ export async function summarizeHqAccount(db, userId) {
   return { workspaces: ids.length, agents, workLog, keys, connectors, otherWorkspaces: Number(memberships?.n || 0) };
 }
 
+const SHARED_OFFICES_NOTE =
+  'Offices that belong to someone else. Here are your role, the approvals you decided with your own notes, and your activity. ' +
+  'What the requests said, which AIs they came from and the details of each activity belong to that office and are left out.';
+
+/** In an office of somebody else, only what this member did and what describes the member. Never the rows or words of others. */
+async function exportSharedOffices(db, userId) {
+  const offices = await db
+    .prepare(`SELECT w.id, w.name, m.role, m.created_at FROM hq_members m JOIN hq_workspaces w ON w.id = m.workspace_id
+              WHERE m.user_id = ? AND w.owner_user_id <> ? ORDER BY m.created_at ASC, w.id ASC`)
+    .all(userId, userId);
+  const shared = [];
+  for (const { id, name, role, created_at } of offices) {
+    const [approvals, audit] = await Promise.all([
+      db.prepare('SELECT status, decision_note, decided_at FROM hq_approvals WHERE workspace_id = ? AND decided_by = ? ORDER BY decided_at ASC, id ASC').all(id, userId),
+      db.prepare('SELECT action, at FROM hq_audit_log WHERE workspace_id = ? AND actor = ? ORDER BY at ASC, id ASC').all(id, userId),
+    ]);
+    shared.push({ name, role, joined_at: created_at, approvals, audit });
+  }
+  return shared;
+}
+
 export async function exportHqAccount(db, userId, now = new Date()) {
   await ensureHqSchema(db);
   const user = await db.prepare('SELECT * FROM hq_users WHERE id = ? AND deleted_at IS NULL').get(userId);
@@ -107,8 +130,10 @@ export async function exportHqAccount(db, userId, now = new Date()) {
     .all(userId, userId);
   return {
     format: 'hq-account-export/v1', exportedAt: now.toISOString(),
-    user: { ...toPublicUser(user), ageConfirmedAt: user.age_confirmed_at ?? null, otherWorkspaceKeyConfirmations },
+    user: { ...toPublicUser(user), providerUserId: String(user.provider_subject), ageConfirmedAt: user.age_confirmed_at ?? null, otherWorkspaceKeyConfirmations },
     workspaces,
+    sharedOffices: await exportSharedOffices(db, userId),
+    sharedOfficesNote: SHARED_OFFICES_NOTE,
   };
 }
 

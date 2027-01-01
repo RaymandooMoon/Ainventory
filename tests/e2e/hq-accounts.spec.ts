@@ -1,6 +1,12 @@
 // [UPM-HQ-01] Mooncrew accounts: beta closed gate, Google sign-in entry, signup risk/pause notices, and workspace agent tabs
 import { expect, test } from '@playwright/test';
 
+const accountSummary = (id: string) => ({
+  user: { id, email: `${id}@example.com`, displayName: null, provider: 'google' },
+  counts: { workspaces: 1, agents: 3, workLog: 1234, keys: 1, connectors: 0, otherWorkspaces: 1 },
+  freshSignIn: true,
+});
+
 test.describe('[UPM-HQ-01] Mooncrew accounts and signup gates', () => {
   test('[UPM-HQ-01] shows closed beta state when HQ_ENABLED is off (404)', async ({ page }) => {
     await page.route('**/api/hq/v1/me', (route) =>
@@ -59,11 +65,6 @@ test.describe('[UPM-HQ-01] Mooncrew accounts and signup gates', () => {
   });
 
   test('[UPM-HQ-01] the delete screen fits a phone and never carries a typed word to another account', async ({ page }) => {
-    const summary = (id: string) => ({
-      user: { id, email: `${id}@example.com`, displayName: null, provider: 'google' },
-      counts: { workspaces: 1, agents: 3, workLog: 1234, keys: 1, connectors: 0, otherWorkspaces: 1 },
-      freshSignIn: true,
-    });
     let shown = 'member-a';
     const deletes: unknown[] = [];
     await page.route('**/api/hq/v1/**', async (route) => {
@@ -71,7 +72,7 @@ test.describe('[UPM-HQ-01] Mooncrew accounts and signup gates', () => {
       const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
       if (req.url().endsWith('/account/summary')) {
         if (shown === 'member-b') await new Promise((done) => setTimeout(done, 500));
-        return json(summary(shown));
+        return json(accountSummary(shown));
       }
       if (req.url().endsWith('/account') && req.method() === 'DELETE') {
         deletes.push(req.postDataJSON());
@@ -107,5 +108,60 @@ test.describe('[UPM-HQ-01] Mooncrew accounts and signup gates', () => {
       { confirm: 'DELETE', accountId: 'member-a' },
       { confirm: 'DELETE', accountId: 'member-b' },
     ]);
+  });
+
+  test('[UPM-HQ-01] a download that fails says so and can be tried again, and only real data becomes a file', async ({ page }) => {
+    const answers: Array<() => [number, string]> = [
+      () => [500, '{}'],
+      () => [409, '{}'],
+      () => [200, '<html></html>'],
+      () => [200, JSON.stringify({ format: 'hq-account-export/v1', exportedAt: '2027-01-02T00:00:00.000Z', user: { id: 'member-a' }, workspaces: [], sharedOffices: [], sharedOfficesNote: '' })],
+    ];
+    await page.route('**/api/hq/v1/**', async (route) => {
+      const url = route.request().url();
+      if (url.endsWith('/account/summary')) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(accountSummary('member-a')) });
+      if (!url.includes('/account/export')) return route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
+      await new Promise((done) => setTimeout(done, 300));
+      const [status, body] = answers.shift()!();
+      return route.fulfill({ status, body });
+    });
+    const saved: string[] = [];
+    page.on('download', (file) => saved.push(file.suggestedFilename()));
+    await page.goto('/hq/?view=account&lang=ko');
+    const button = page.getByTestId('hq-account-download');
+    for (const words of ['내려받지 못했습니다', '다른 계정으로 로그인됐습니다', '내려받지 못했습니다']) {
+      await button.click();
+      await expect(button).toContainText('내려받는 중');
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      await expect(page.getByRole('alert')).toContainText(words);
+      await expect(button).toBeFocused();
+    }
+    expect(saved).toEqual([]);
+    await button.click();
+    await expect(page.getByRole('status').filter({ hasText: '파일을 준비했습니다' })).toBeVisible();
+    await expect.poll(() => saved).toEqual(['hq-account-export.json']);
+  });
+
+  test('[UPM-HQ-01] a deletion without an answer stays "not confirmed" when the next read only says signed out', async ({ page }) => {
+    let summary = 200;
+    await page.route('**/api/hq/v1/**', (route) => {
+      const req = route.request();
+      if (req.method() === 'DELETE') {
+        summary = 500;
+        return route.abort('connectionreset');
+      }
+      const body = summary === 200 ? accountSummary('member-a') : {};
+      return route.fulfill({ status: req.url().endsWith('/account/summary') ? summary : 404, contentType: 'application/json', body: JSON.stringify(body) });
+    });
+    await page.goto('/hq/?view=account&do=delete&lang=ko');
+    await page.getByTestId('hq-account-word').fill('삭제');
+    await page.getByTestId('hq-account-delete').click();
+    const notice = page.getByTestId('hq-account-unconfirmed');
+    await expect(notice).toContainText('삭제됐는지 확인하지 못했습니다');
+    summary = 401;
+    await page.getByRole('button', { name: '다시 시도' }).click();
+    await expect(notice).toContainText('이미 지워졌을 수 있습니다');
+    await expect(page.getByTestId('hq-account-page')).not.toContainText('로그인하면 계정을 볼 수 있습니다');
+    await expect(page.getByTestId('hq-account-deleted')).toHaveCount(0);
   });
 });
