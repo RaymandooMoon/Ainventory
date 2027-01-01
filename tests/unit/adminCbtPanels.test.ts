@@ -175,50 +175,53 @@ describe('Admin CBT Feedback & Gate Panels + App Shell Integration', () => {
     }
   });
 
-  it('counts a user who signed up 20 days ago and returned only on day 15 in d7Pct and labels AdminCbtAnalyticsPanel with 7일 이후', async () => {
+  it('counts users who signed up 20 days ago and returned only on day 15 in d7Pct, shows no rate for fewer than five, and labels AdminCbtAnalyticsPanel with 7일 이후', async () => {
     const DAY_MS = 86_400_000;
     const now = Date.now();
     const signedUpAt = new Date(now - 20 * DAY_MS).toISOString();
     const returnedOnDay15At = new Date(now - 5 * DAY_MS).toISOString();
 
-    const stubDb = {
+    const stubDb = (members: number) => ({
       async exec() {},
       prepare(sql: string) {
         return {
           async all() {
+            const ids = Array.from({ length: members }, (_, i) => 101 + i);
             if (sql.includes('FROM users')) {
-              return [
-                {
-                  id: 101,
-                  username: 'day15_returner',
-                  role: 'member',
-                  default_closet: 'closet_101',
-                  onboarding_status: 'completed',
-                  created_at: signedUpAt,
-                  last_active_at: null,
-                },
-              ];
+              return ids.map((id) => ({
+                id,
+                username: `day15_returner_${id}`,
+                role: 'member',
+                default_closet: `closet_${id}`,
+                onboarding_status: 'completed',
+                // Member 106, the sixth, signed up a week earlier and never came back.
+                created_at: id > 105 ? new Date(Date.parse(signedUpAt) - 7 * 86_400_000).toISOString() : signedUpAt,
+                last_active_at: null,
+              }));
             }
             if (sql.includes('FROM product_events')) {
-              return [
-                {
-                  user_id: 101,
-                  event_name: 'app_session_ping',
-                  created_at: returnedOnDay15At,
-                },
-              ];
+              return ids.filter((id) => id <= 105).map((id) => ({ user_id: id, event_name: 'outfit_saved', created_at: returnedOnDay15At }));
             }
             return [];
           },
         };
       },
-    };
+    });
 
-    const report = await computeCbtAnalyticsReport(stubDb);
+    const report = await computeCbtAnalyticsReport(stubDb(5));
     assert.equal(report.cohorts.length, 1);
     assert.equal(report.cohorts[0].d7Pct, 100);
     assert.equal(report.kpis.d7RetentionPct, 100);
     assert.equal(report.cohorts[0].d28Pct, null);
+
+    const small = await computeCbtAnalyticsReport(stubDb(4));
+    assert.equal(small.cohorts[0].cohortSize, 4);
+    assert.equal(small.cohorts[0].d7Pct, null);
+    assert.equal(small.kpis.d7RetentionPct, null);
+
+    const oneAlone = await computeCbtAnalyticsReport(stubDb(6));
+    assert.deepEqual(oneAlone.cohorts.map((c: any) => [c.cohortSize, c.d7Pct]), [[5, 100], [1, null]]);
+    assert.equal(oneAlone.kpis.d7RetentionPct, 100, 'the overall rate does not give the single member away');
 
     const panelSrc = readText('src/components/admin/AdminCbtAnalyticsPanel.tsx');
     assert.ok(panelSrc.includes('7일 이후'));

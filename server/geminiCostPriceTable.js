@@ -15,16 +15,18 @@
  */
 
 export const GEMINI_PRICE_TABLE = Object.freeze({
-  version: '2026-12-21-estimate',
+  version: '2027-01-02-estimate',
   note: 'Estimates only (USD per 1M tokens). Not billing data.',
   models: Object.freeze([
     // Image-output families: image tokens are billed far above text tokens.
     Object.freeze({ match: 'gemini-3-pro-image', inputPerMTok: 2.0, cachedInputPerMTok: 0.2, outputPerMTok: 12.0, imageOutputPerMTok: 120.0 }),
-    Object.freeze({ match: 'gemini-nano-banana-3', inputPerMTok: 0.5, cachedInputPerMTok: 0.05, outputPerMTok: 3.0, imageOutputPerMTok: 60.0 }),
+    // No cached price is published for this model, so cached input counts at the full input price.
+    Object.freeze({ match: 'gemini-nano-banana-3', inputPerMTok: 1.5, cachedInputPerMTok: 1.5, outputPerMTok: 7.5, imageOutputPerMTok: 30.0 }),
     Object.freeze({ match: 'gemini-nano-banana', inputPerMTok: 0.3, cachedInputPerMTok: 0.03, outputPerMTok: 2.5, imageOutputPerMTok: 30.0 }),
     Object.freeze({ match: 'gemini-3.1-flash-lite-image', inputPerMTok: 0.3, cachedInputPerMTok: 0.03, outputPerMTok: 2.5, imageOutputPerMTok: 30.0 }),
     Object.freeze({ match: 'gemini-2.5-flash-image', inputPerMTok: 0.3, cachedInputPerMTok: 0.03, outputPerMTok: 2.5, imageOutputPerMTok: 30.0 }),
     // Text families.
+    Object.freeze({ match: 'gemini-4-hydrogen', inputPerMTok: 1.5, cachedInputPerMTok: 0.075, outputPerMTok: 7.5 }),
     Object.freeze({ match: 'gemini-4', inputPerMTok: 2.0, cachedInputPerMTok: 0.2, outputPerMTok: 12.0 }),
     Object.freeze({ match: 'gemini-3.1-flash-lite', inputPerMTok: 0.25, cachedInputPerMTok: 0.025, outputPerMTok: 1.5 }),
     Object.freeze({ match: 'gemini-3-pro', inputPerMTok: 2.0, cachedInputPerMTok: 0.2, outputPerMTok: 12.0 }),

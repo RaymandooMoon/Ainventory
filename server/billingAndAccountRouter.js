@@ -24,11 +24,14 @@ import {
   upsertNotificationPrefs,
   upsertPushSubscription,
 } from './pushNotificationService.js';
+import { isMultiAddEnabled } from './multiAdd.js';
 import { getUserAiQuotaSnapshot } from './aiQuotaService.js';
 import { dedupePositiveIntIds, parseCountedWears } from './calendarStatsService.js';
 import { isChildProfilesEnabled, listChildProfiles } from './childProfileService.js';
 import { isWishlistClosetKey } from './closetService.js';
+import { listGarmentChanges } from './garmentChangeHistoryService.js';
 import { listGarmentLifeEventsForClosets } from './garmentLifeEventService.js';
+import { getMemberReturnWeeks } from './memberReturnService.js';
 import { getPickupDataForAccountExport, isPickupRequestsEnabled } from './pickupService.js';
 import {
   isOnboardingDemoAccount,
@@ -271,7 +274,7 @@ export function registerBillingAndAccountRoutes(
       role: userRow?.role || req.user.role || 'member',
       subscriptionTier: resolveQuotaTierForUser(userRow, effectiveSub.tier),
     });
-    res.json({ ok: true, ...snapshot });
+    res.json({ ok: true, ...snapshot, multiAdd: isMultiAddEnabled() });
   });
 
   // Wave 3: User Subscription & Toss/PortOne Checkout Lifecycle
@@ -577,13 +580,16 @@ export function registerBillingAndAccountRoutes(
     const mayIncludeOtherMembers = isDefaultClosetShared
       ? ['outfits', 'wearLogs', 'packingLists']
       : [];
-    const [garmentLifeEvents, notificationPrefs, effectiveSub, childProfiles, pickupData] =
+    const [garmentLifeEvents, notificationPrefs, effectiveSub, childProfiles, pickupData, returnedWeeks, garmentChanges] =
       await Promise.all([
         listGarmentLifeEventsForClosets(db, ownedClosets, { authorUserId: userId }),
         getNotificationPrefs(db, userId),
         resolveEffectiveSubscription(db, userRow),
         isChildProfilesEnabled() ? listChildProfiles(db, userId) : Promise.resolve(null),
         getPickupDataForAccountExport(db, userId),
+        getMemberReturnWeeks(db, userId),
+        // Of the member's own clothes only, not of what others keep in a shared closet.
+        listGarmentChanges(db, garments.map((g) => Number(g.id)), userId),
       ]);
     const includePickup =
       isPickupRequestsEnabled() ||
@@ -626,7 +632,9 @@ export function registerBillingAndAccountRoutes(
         wearLogs,
         packingLists,
         garmentLifeEvents,
+        garmentChanges,
         notificationPrefs,
+        returnedWeeks,
         ...(childProfiles ? { childProfiles } : {}),
         ...(includePickup
           ? {

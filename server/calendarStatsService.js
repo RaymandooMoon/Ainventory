@@ -12,6 +12,7 @@
  *  - Tracks remaining worn log counts across all closets so same-day or newer
  *    manual direct wears (`POST /garments/:id/wear`) are strictly preserved.
  */
+import { isGarmentChangeRecording } from './garmentChangeHistoryService.js';
 
 export function dedupePositiveIntIds(rawIds) {
   if (!Array.isArray(rawIds)) return [];
@@ -175,16 +176,18 @@ async function insertWearCredits(db, credits) {
   }
 }
 
-async function loadEntityOwners(db, table, ids) {
+async function loadEntityOwners(db, table, ids, forUpdate = false) {
   /** @type {Map<number, string>} */
   const map = new Map();
   const cleanIds = dedupePositiveIntIds(ids);
+  const lock = forUpdate && db.dialect === 'postgres' ? ' ORDER BY id FOR UPDATE' : '';
+  if (lock) cleanIds.sort((a, b) => a - b);
   const chunkSize = 200;
   for (let i = 0; i < cleanIds.length; i += chunkSize) {
     const chunk = cleanIds.slice(i, i + chunkSize);
     const placeholders = chunk.map(() => '?').join(', ');
     const rows = await db
-      .prepare(`SELECT id, closet_owner FROM ${table} WHERE id IN (${placeholders})`)
+      .prepare(`SELECT id, closet_owner FROM ${table} WHERE id IN (${placeholders})${lock}`)
       .all(...chunk);
     for (const row of rows) {
       map.set(Number(row.id), String(row.closet_owner || ''));
@@ -643,6 +646,7 @@ export async function preserveWearCreditsBeforePurge(db, closetsToPurge) {
  *   skipCountedPersist?: boolean,
  * }} [params]
  * @returns {Promise<{
+ *   movedWears: Array<{ id: number, from: string, to: string | null }>,
  *   skippedGarmentIds: number[],
  *   skippedOutfitIds: number[],
  *   wearCountSkipped: boolean,
@@ -670,7 +674,11 @@ export async function reconcileCalendarMutationStatsInTx(
     ...prevStoredCredits.filter((c) => c.kind === 'o').map((c) => c.id),
     nextLog?.outfit_id,
   ]);
-  const garmentOwnerMap = await loadEntityOwners(db, 'garments', allGarmentIds);
+  // Moving a worn day can leave both stats unchanged, so no later UPDATE would lock the garment.
+  // Only the change history needs that lock: an account deletion takes the same rows in the other order.
+  const lockForHistory = isGarmentChangeRecording()
+    && (prevWorn || prevStoredCredits.length > 0);
+  const garmentOwnerMap = await loadEntityOwners(db, 'garments', allGarmentIds, lockForHistory);
   const outfitOwnerMap = await loadEntityOwners(db, 'outfits', allOutfitIds);
 
   const prevCredits = await resolveCountedWearsForLogRow(
@@ -852,7 +860,18 @@ export async function reconcileCalendarMutationStatsInTx(
     }
   }
 
+  // Worn days taken off a garment or moved to another day.
+  const movedWears = [];
+  for (const id of garmentDeltas.keys()) {
+    if (skippedGarmentIds.includes(id)) continue;
+    const before = new Set((prevByEntity.get(`g:${id}`) || []).map((c) => c.date));
+    const after = new Set((desiredByEntity.get(`g:${id}`) || []).map((c) => c.date));
+    const added = [...after].filter((date) => !before.has(date));
+    for (const date of before) if (!after.has(date)) movedWears.push({ id, from: date, to: added.shift() || null });
+  }
+
   return {
+    movedWears,
     skippedGarmentIds,
     skippedOutfitIds,
     wearCountSkipped: skippedGarmentIds.length > 0 || skippedOutfitIds.length > 0,

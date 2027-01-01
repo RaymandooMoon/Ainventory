@@ -113,22 +113,47 @@
         margin: 0;
         background: #000000;
       }
+      /* Until the app starts: the logo (#site-first-logo). The plain overview covers it when a
+         script fails or the app needs more than 5 seconds, and as soon as a key reaches one of its
+         links. Without scripts it shows at once (noscript below). */
+      #site-first-logo {
+        position: fixed;
+        top: 33%;
+        left: 50%;
+        width: min(77vw, 523px);
+        transform: translate(-50%, -33%);
+      }
       @keyframes ainvtryPrerenderReveal {
-        0%,
-        80% {
+        from {
           opacity: 0;
-        }
-        100% {
-          opacity: 1;
         }
       }
       #site-prerender-summary {
-        animation: ainvtryPrerenderReveal 1.2s ease forwards;
+        position: relative;
+        animation: ainvtryPrerenderReveal 0.3s ease 5s backwards;
+      }
+      /* Not animation: none, which would start the 5 seconds again when the focus leaves. */
+      #site-prerender-summary:focus-within {
+        opacity: 1 !important;
       }
     </style>
+    <noscript>
+      <style>
+        #site-prerender-summary {
+          animation: none;
+        }
+      </style>
+    </noscript>
   </head>
   <body>
     <div id="root">
+      <img
+        id="site-first-logo"
+        src="/assets/logo3d/v1/first-dark-680.webp"
+        srcset="/assets/logo3d/v1/first-dark-680.webp 680w, /assets/logo3d/v1/first-dark-1220.webp 1220w"
+        sizes="min(77vw, 523px)"
+        alt=""
+      />
       <!-- AUTO-SYNC:SITE-SEO:PRERENDER:START -->
       <main
         id="site-prerender-summary"

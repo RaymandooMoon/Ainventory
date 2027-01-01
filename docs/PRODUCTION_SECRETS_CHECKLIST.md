@@ -4,7 +4,7 @@
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
 - **최종 갱신일**: `2026-12-22`
-- **미등록(대기) 항목**: **51건** (P0: 8건 · P1: 20건 · P2: 23건)
+- **미등록(대기) 항목**: **52건** (P0: 8건 · P1: 20건 · P2: 24건)
 - **체크리스트 내 완료 항목**: 12건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
@@ -88,6 +88,7 @@ iOS TestFlight 자동 업로드, 해외 Stripe 결제, AI 쿼터 커스터마이
 | ⬜ 미등록 | `APPLE_CERTIFICATE_BASE64 / APPLE_PROVISIONING_PROFILE_BASE64 / APP_STORE_CONNECT_API_KEY` | GitHub Actions Secret | GitHub Actions(`ios-testflight.yml`)에서 서명된 iOS IPA를 빌드해 Apple TestFlight로 자동 업로드합니다. | Apple Developer Program 가입 후 Distribution 인증서(.p12), Provisioning Profile(.mobileprovision), App Store Connect API Key(.p8)를 Base64 인코딩해 등록하세요. |
 | ⬜ 미등록 | `STRIPE_PUBLISHABLE_KEY / STRIPE_SECRET_KEY` | GCP Secret Manager (Cloud Run), Render Env | 해외 사용자 대상 달러 결제(Stripe)를 열 때 사용합니다. 국내 CBT·초기 런칭 단계에서는 토스/포트원만으로 충분합니다. | Stripe Dashboard -> Developers -> API keys에서 발급하세요. |
 | ⬜ 미등록 | `FREE_DAILY_VTON_LIMIT / PRO_MONTHLY_VTON_LIMIT / PRO_MONTHLY_VISION_LIMIT` | Cloud Run Env, Render Env | 기본 한도(Free VTON 일 3회·비전 24시간 15회, 첫 등록 분석은 별도 / Pro VTON 월 60회·비전 월 300회)를 운영 상황에 맞게 조정할 때만 설정합니다. | 숫자 값으로 직접 지정 (예: FREE_DAILY_VTON_LIMIT=3, PRO_MONTHLY_VTON_LIMIT=60) |
+| ⬜ 미등록 | `MULTI_ADD_ENABLED` | Cloud Run Env, Render Env | 착장 사진과 주문 화면 캡처로 옷을 등록하는 기능을 켭니다. 기본값은 꺼짐입니다. 얼굴과 신체, 이름과 주소 및 전화번호 전송을 알리는 동의 문구와 개인정보 처리방침을 먼저 공개해야 합니다. | 선택 설정입니다. 값을 비워 두면 꺼지고 1, true, on 중 하나로 설정하면 켜집니다. |
 | ⬜ 미등록 | `FREE_VISION_START_ALLOWANCE` | Cloud Run Env, Render Env | 선택 설정입니다. 이메일 인증을 마친 무료 계정에서 처음 옷을 등록할 때 24시간 한도에서 제외할 분석 횟수입니다. 계정당 기본 40회이며 0으로 설정하면 꺼집니다. | 0 이상의 정수로 지정합니다. |
 | ⬜ 미등록 | `NEWSLETTER_WEBHOOK_URL / NEWSLETTER_WEBHOOK_SECRET / NEWSLETTER_SYNC_SECRET` | GCP Secret Manager (Cloud Run), Render Env | 공식 홈페이지 뉴스레터 구독자를 외부 CRM(Notion/Slack/Zapier 등)으로 자동 동기화할 때 설정합니다. | 연동할 외부 웹훅 URL과 서명 검증용 무작위 시크릿을 생성해 등록하세요. |
 | ⬜ 미등록 | `APPLE_TEAM_ID / ANDROID_SHA256_CERT_FINGERPRINT` | Cloudflare Workers Variable | https://ainvtry.com/.well-known/apple-app-site-association 및 assetlinks.json에 정식 앱 서명 ID를 주입해 iOS Universal Links와 Android App Links를 활성화합니다. | Apple Developer Membership Team ID(10자리)와 Google Play App Signing SHA-256 지문을 Cloudflare Workers 환경변수에 등록하세요. |

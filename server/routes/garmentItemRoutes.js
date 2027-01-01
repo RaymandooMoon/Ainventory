@@ -56,6 +56,7 @@ import {
   deleteGarmentLifeEventsForGarment,
   getSeoulTodayIso,
 } from '../garmentLifeEventService.js';
+import { isGarmentChangeRecording, listGarmentEdits, recordGarmentChanges } from '../garmentChangeHistoryService.js';
 import { createIdempotencyMiddleware } from '../idempotencyStore.js';
 import {
   areUploadsUsableInCloset,
@@ -280,12 +281,14 @@ export function registerGarmentItemRoutes(router, deps) {
     }
 
     const existingAuthStatus = String(existing.authenticity_status || '').trim().toLowerCase();
-    const existingImageSha256 =
+    const trackCertificate = isAuthenticityBaselineTrackedStatus(existingAuthStatus);
+    const previousImageSha256 =
       uploadedImageUrl &&
       incomingImageSha256 &&
-      isAuthenticityBaselineTrackedStatus(existingAuthStatus)
+      (trackCertificate || isGarmentChangeRecording())
         ? await readUploadSha256(existing.image_url)
         : null;
+    const existingImageSha256 = trackCertificate ? previousImageSha256 : null;
 
     let patchOutcome;
     try {
@@ -667,6 +670,16 @@ export function registerGarmentItemRoutes(router, deps) {
                WHERE g.id = ? AND g.closet_owner = ?`
             )
             .get(id, closetOwner);
+          if (!isWishlistClosetKey(closetOwner) && isGarmentChangeRecording()) {
+            // A concurrent upload can change which file is current before we lock the row.
+            const currentSha = didChangeImage && incomingImageSha256
+              ? freshMatchesExistingImg ? previousImageSha256 : await readUploadSha256(fresh.image_url)
+              : null;
+            await recordGarmentChanges(conn, id, listGarmentEdits(
+              fresh,
+              currentSha && currentSha === incomingImageSha256 ? { ...updated, image_url: fresh.image_url } : updated
+            ));
+          }
           return { updated, replacedOldImageUrl, discardUploadedUrl };
         },
         { need: 'editor' }

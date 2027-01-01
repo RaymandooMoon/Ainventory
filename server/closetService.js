@@ -11,6 +11,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
+import { forgetEarlierOwnersValues } from './garmentChangeHistoryService.js';
 import { clearNonMemberLifeEventDetails } from './garmentLifeEventService.js';
 import { hasPermission, SITE_DEMO_ROLE_CODE, storedUserHasPermission } from './rbac.js';
 import { getSeoulTodayIso } from '../src/shared/garmentLifePolicy.js';
@@ -2405,6 +2406,7 @@ async function performMemberDepartureInTx(
       .filter((n) => Number.isSafeInteger(n) && n > 0);
     if (stayingIds.length > 0) {
       // 개인 옷장으로 바꿀 때 다른 사람이 둔 옷도 마지막 멤버 소유로 넘겨 다시 들어와 나가도 가져가지 못하게 해요.
+      await forgetEarlierOwnersValues(conn, closet.closet_key, userId);
       await conn
         .prepare(
           `UPDATE garments
@@ -2497,6 +2499,7 @@ async function performMemberDepartureInTx(
 
     if (remainingIds.length > 0) {
       // 옮겨 가는 옷 중 다른 사람 소유였던 옷은 마지막 멤버 소유·개인 범위로 바꿔 다시 들어와 나가도 가져가지 못하게 해요.
+      await forgetEarlierOwnersValues(conn, closet.closet_key, userId);
       await conn
         .prepare(
           `UPDATE garments
