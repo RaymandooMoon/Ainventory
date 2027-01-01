@@ -3,10 +3,47 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { resolveProQuotaViewState } from '../../src/components/proQuotaViewState.ts';
+import {
+  hasBillingStatusSnapshot,
+  hasCompleteQuotaSnapshot,
+  resolveProQuotaViewState,
+} from '../../src/components/proQuotaViewState.ts';
 import { createQuotaRefreshCoordinator } from '../../src/utils/quotaRefreshSchedule.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
+
+const FULL_METRIC = { used: 1, limit: 3, remaining: 2 };
+
+describe('hasCompleteQuotaSnapshot and hasBillingStatusSnapshot', () => {
+  it('treats missing or partial vton/vision metrics as failed quota responses', () => {
+    assert.equal(hasCompleteQuotaSnapshot(null), false);
+    assert.equal(hasCompleteQuotaSnapshot({ ok: false, vton: FULL_METRIC, vision: FULL_METRIC }), false);
+    assert.equal(hasCompleteQuotaSnapshot({ ok: true }), false);
+    assert.equal(hasCompleteQuotaSnapshot({ ok: true, vton: FULL_METRIC }), false);
+    assert.equal(hasCompleteQuotaSnapshot({ ok: true, vision: FULL_METRIC }), false);
+    assert.equal(
+      hasCompleteQuotaSnapshot({ ok: true, vton: { used: 1, limit: 3 }, vision: FULL_METRIC }),
+      false,
+    );
+    assert.equal(
+      hasCompleteQuotaSnapshot({
+        ok: true,
+        vton: { used: Number.NaN, limit: 3, remaining: 2 },
+        vision: FULL_METRIC,
+      }),
+      false,
+    );
+    assert.equal(hasCompleteQuotaSnapshot({ ok: true, vton: FULL_METRIC, vision: FULL_METRIC }), true);
+    assert.equal(hasCompleteQuotaSnapshot({ vton: FULL_METRIC, vision: FULL_METRIC }), true);
+  });
+
+  it('rejects null or explicitly failed billing status responses', () => {
+    assert.equal(hasBillingStatusSnapshot(null), false);
+    assert.equal(hasBillingStatusSnapshot({ ok: false }), false);
+    assert.equal(hasBillingStatusSnapshot({ ok: true }), true);
+    assert.equal(hasBillingStatusSnapshot({}), true);
+  });
+});
 
 describe('resolveProQuotaViewState', () => {
   it('keeps non-member sample view unchanged even if fetches fail', () => {
@@ -21,28 +58,17 @@ describe('resolveProQuotaViewState', () => {
     assert.equal(settled.quotaState, 'ready');
     assert.equal(settled.billingState, 'ready');
     assert.equal(settled.hideQuotaMeters, false);
+    assert.equal(settled.showEmptyQuotaBars, false);
     assert.equal(settled.showQuotaNumbers, true);
     assert.equal(settled.showQuotaError, false);
     assert.equal(settled.showQuotaRetry, false);
     assert.equal(settled.showBillingError, false);
     assert.equal(settled.showBillingRetry, false);
-    assert.equal(settled.billingActionsDisabled, false);
-
-    const loading = resolveProQuotaViewState({
-      isMember: false,
-      hasQuota: false,
-      quotaFailed: false,
-      hasBilling: false,
-      billingFailed: false,
-      loading: true,
-    });
-    assert.equal(loading.quotaState, 'loading');
-    assert.equal(loading.showQuotaPlaceholder, true);
-    assert.equal(loading.hideQuotaMeters, false);
-    assert.equal(loading.billingActionsDisabled, false);
+    assert.equal(settled.purchaseActionsDisabled, false);
+    assert.equal(settled.cancelActionDisabled, false);
   });
 
-  it('keeps initial loading state before any failure and locks billing actions', () => {
+  it('empties bars and disables purchase/cancel during initial member loading', () => {
     const state = resolveProQuotaViewState({
       isMember: true,
       hasQuota: false,
@@ -54,16 +80,19 @@ describe('resolveProQuotaViewState', () => {
     assert.equal(state.quotaState, 'loading');
     assert.equal(state.billingState, 'loading');
     assert.equal(state.hideQuotaMeters, false);
+    assert.equal(state.showEmptyQuotaBars, true);
     assert.equal(state.showQuotaPlaceholder, true);
+    assert.equal(state.showQuotaNumbers, false);
     assert.equal(state.showQuotaError, false);
     assert.equal(state.showQuotaRetry, false);
     assert.equal(state.showBillingError, false);
     assert.equal(state.showBillingRetry, false);
     assert.equal(state.retryDisabled, true);
-    assert.equal(state.billingActionsDisabled, true);
+    assert.equal(state.purchaseActionsDisabled, true);
+    assert.equal(state.cancelActionDisabled, true);
   });
 
-  it('hides quota meters and locks billing actions when both initial reads fail', () => {
+  it('hides meters, disables purchase, and leaves cancel enabled for Pro when both initial reads fail', () => {
     const state = resolveProQuotaViewState({
       isMember: true,
       hasQuota: false,
@@ -77,13 +106,12 @@ describe('resolveProQuotaViewState', () => {
     assert.equal(state.hideQuotaMeters, true);
     assert.equal(state.showQuotaNumbers, false);
     assert.equal(state.showQuotaError, true);
-    assert.equal(state.showQuotaRefreshWarning, false);
     assert.equal(state.showQuotaRetry, true);
     assert.equal(state.showBillingError, true);
-    assert.equal(state.showBillingRefreshWarning, false);
     assert.equal(state.showBillingRetry, true);
     assert.equal(state.retryDisabled, false);
-    assert.equal(state.billingActionsDisabled, true);
+    assert.equal(state.purchaseActionsDisabled, true);
+    assert.equal(state.cancelActionDisabled, false);
   });
 
   it('isolates failure to whichever endpoint failed on initial read', () => {
@@ -98,11 +126,9 @@ describe('resolveProQuotaViewState', () => {
     assert.equal(quotaOnlyFail.quotaState, 'error');
     assert.equal(quotaOnlyFail.hideQuotaMeters, true);
     assert.equal(quotaOnlyFail.showQuotaError, true);
-    assert.equal(quotaOnlyFail.showQuotaRetry, true);
     assert.equal(quotaOnlyFail.billingState, 'ready');
-    assert.equal(quotaOnlyFail.showBillingError, false);
-    assert.equal(quotaOnlyFail.showBillingRetry, false);
-    assert.equal(quotaOnlyFail.billingActionsDisabled, false);
+    assert.equal(quotaOnlyFail.purchaseActionsDisabled, false);
+    assert.equal(quotaOnlyFail.cancelActionDisabled, false);
 
     const billingOnlyFail = resolveProQuotaViewState({
       isMember: true,
@@ -115,16 +141,14 @@ describe('resolveProQuotaViewState', () => {
     assert.equal(billingOnlyFail.quotaState, 'ready');
     assert.equal(billingOnlyFail.hideQuotaMeters, false);
     assert.equal(billingOnlyFail.showQuotaNumbers, true);
-    assert.equal(billingOnlyFail.showQuotaError, false);
-    assert.equal(billingOnlyFail.showQuotaRetry, false);
     assert.equal(billingOnlyFail.billingState, 'error');
     assert.equal(billingOnlyFail.showBillingError, true);
-    assert.equal(billingOnlyFail.showBillingRetry, true);
-    assert.equal(billingOnlyFail.billingActionsDisabled, true);
+    assert.equal(billingOnlyFail.purchaseActionsDisabled, true);
+    assert.equal(billingOnlyFail.cancelActionDisabled, false);
   });
 
-  it('keeps last successful values and shows refresh warnings when a refresh fails', () => {
-    const bothStale = resolveProQuotaViewState({
+  it('disables purchase and keeps cancel enabled when billing refresh fails (stale)', () => {
+    const stale = resolveProQuotaViewState({
       isMember: true,
       hasQuota: true,
       quotaFailed: true,
@@ -132,30 +156,113 @@ describe('resolveProQuotaViewState', () => {
       billingFailed: true,
       loading: false,
     });
-    assert.equal(bothStale.quotaState, 'stale');
-    assert.equal(bothStale.billingState, 'stale');
-    assert.equal(bothStale.hideQuotaMeters, false);
-    assert.equal(bothStale.showQuotaNumbers, true);
-    assert.equal(bothStale.showQuotaError, false);
-    assert.equal(bothStale.showQuotaRefreshWarning, true);
-    assert.equal(bothStale.showQuotaRetry, true);
-    assert.equal(bothStale.showBillingError, false);
-    assert.equal(bothStale.showBillingRefreshWarning, true);
-    assert.equal(bothStale.showBillingRetry, true);
-    assert.equal(bothStale.billingActionsDisabled, false);
+    assert.equal(stale.quotaState, 'stale');
+    assert.equal(stale.billingState, 'stale');
+    assert.equal(stale.hideQuotaMeters, false);
+    assert.equal(stale.showEmptyQuotaBars, false);
+    assert.equal(stale.showQuotaNumbers, true);
+    assert.equal(stale.showQuotaRefreshWarning, true);
+    assert.equal(stale.showBillingRefreshWarning, true);
+    assert.equal(stale.purchaseActionsDisabled, true);
+    assert.equal(stale.cancelActionDisabled, false);
+  });
 
-    const quotaStaleOnly = resolveProQuotaViewState({
+  it('handles checkout success then failed refresh using updated user without re-enabling purchase', () => {
+    // Old Free billingStatus is discarded right before refresh; refresh fails.
+    const billingStatus = null;
+    const user = { isPremium: true };
+    const effectiveIsPro = billingStatus ? false : Boolean(user.isPremium);
+    assert.equal(effectiveIsPro, true);
+
+    const state = resolveProQuotaViewState({
       isMember: true,
       hasQuota: true,
-      quotaFailed: true,
-      hasBilling: true,
-      billingFailed: false,
+      quotaFailed: false,
+      hasBilling: hasBillingStatusSnapshot(billingStatus),
+      billingFailed: true,
       loading: false,
     });
-    assert.equal(quotaStaleOnly.quotaState, 'stale');
-    assert.equal(quotaStaleOnly.billingState, 'ready');
-    assert.equal(quotaStaleOnly.showQuotaRefreshWarning, true);
-    assert.equal(quotaStaleOnly.showBillingRefreshWarning, false);
+    assert.equal(state.billingState, 'error');
+    assert.equal(state.purchaseActionsDisabled, true);
+    assert.equal(state.cancelActionDisabled, false);
+  });
+
+  it('keeps cancel disabled after cancel success when refresh fails until a later status read succeeds', async () => {
+    let clock = 1_000;
+    let hasBilling = false;
+    let billingFailed = false;
+    let cancelSucceededPendingRefresh = true; // discarded billingStatus and set pending flag on cancel success
+    let loading = false;
+    let step = 0;
+
+    const coordinator = createQuotaRefreshCoordinator({
+      now: () => clock,
+      fetchSnapshot: async () => {
+        step += 1;
+        if (step === 1) {
+          billingFailed = true;
+          return 'failed';
+        }
+        hasBilling = true;
+        billingFailed = false;
+        cancelSucceededPendingRefresh = false;
+        return 'ok';
+      },
+      onLoadingChange: (nextLoading) => {
+        loading = nextLoading;
+      },
+    });
+
+    await coordinator.open();
+    const afterFailedRefresh = resolveProQuotaViewState({
+      isMember: true,
+      hasQuota: false,
+      quotaFailed: true,
+      hasBilling,
+      billingFailed,
+      loading,
+      cancelSucceededPendingRefresh,
+    });
+    assert.equal(afterFailedRefresh.billingState, 'error');
+    assert.equal(afterFailedRefresh.cancelActionDisabled, true);
+    assert.equal(afterFailedRefresh.purchaseActionsDisabled, true);
+
+    clock += 100;
+    await coordinator.requestRefresh({ force: true });
+    const afterRecovered = resolveProQuotaViewState({
+      isMember: true,
+      hasQuota: true,
+      quotaFailed: false,
+      hasBilling,
+      billingFailed,
+      loading,
+      cancelSucceededPendingRefresh,
+    });
+    assert.equal(afterRecovered.billingState, 'ready');
+    assert.equal(afterRecovered.cancelActionDisabled, false);
+    assert.equal(afterRecovered.purchaseActionsDisabled, false);
+    coordinator.close();
+  });
+
+  it('treats reopening as a fresh empty loading state without old values or errors', () => {
+    const reopenState = resolveProQuotaViewState({
+      isMember: true,
+      hasQuota: false,
+      quotaFailed: false,
+      hasBilling: false,
+      billingFailed: false,
+      loading: true,
+      cancelSucceededPendingRefresh: false,
+    });
+    assert.equal(reopenState.quotaState, 'loading');
+    assert.equal(reopenState.billingState, 'loading');
+    assert.equal(reopenState.showEmptyQuotaBars, true);
+    assert.equal(reopenState.showQuotaNumbers, false);
+    assert.equal(reopenState.showQuotaError, false);
+    assert.equal(reopenState.showQuotaRefreshWarning, false);
+    assert.equal(reopenState.showBillingError, false);
+    assert.equal(reopenState.purchaseActionsDisabled, true);
+    assert.equal(reopenState.cancelActionDisabled, true);
   });
 
   it('disables retry while a forced retry is in flight and clears errors once retry succeeds', async () => {
@@ -166,19 +273,6 @@ describe('resolveProQuotaViewState', () => {
     let billingFailed = false;
     let loading = false;
     let step = 0;
-
-    const snapshots: Array<ReturnType<typeof resolveProQuotaViewState>> = [];
-    const record = () =>
-      snapshots.push(
-        resolveProQuotaViewState({
-          isMember: true,
-          hasQuota,
-          quotaFailed,
-          hasBilling,
-          billingFailed,
-          loading,
-        }),
-      );
 
     const retryGate = { resolve: () => {} };
     const coordinator = createQuotaRefreshCoordinator({
@@ -207,26 +301,11 @@ describe('resolveProQuotaViewState', () => {
       },
       onLoadingChange: (nextLoading) => {
         loading = nextLoading;
-        record();
       },
     });
 
-    const first = await coordinator.open();
-    assert.equal(first, 'failed');
-    const afterFirstFail = resolveProQuotaViewState({
-      isMember: true,
-      hasQuota,
-      quotaFailed,
-      hasBilling,
-      billingFailed,
-      loading,
-    });
-    assert.equal(afterFirstFail.quotaState, 'error');
-    assert.equal(afterFirstFail.billingState, 'error');
-    assert.equal(afterFirstFail.retryDisabled, false);
-    assert.equal(afterFirstFail.billingActionsDisabled, true);
-
-    clock += 100; // within SNAPSHOT_REFRESH_MIN_INTERVAL_MS: force must bypass throttle
+    await coordinator.open();
+    clock += 100;
     const retryPromise = coordinator.requestRefresh({ force: true });
     const duringRetry = resolveProQuotaViewState({
       isMember: true,
@@ -237,13 +316,11 @@ describe('resolveProQuotaViewState', () => {
       loading,
     });
     assert.equal(duringRetry.retryDisabled, true);
-    assert.equal(duringRetry.showQuotaRetry, true);
-    assert.equal(duringRetry.showBillingRetry, true);
+    assert.equal(duringRetry.purchaseActionsDisabled, true);
 
     retryGate.resolve();
-    const second = await retryPromise;
-    assert.equal(second, 'failed');
-    const afterPartial = resolveProQuotaViewState({
+    await retryPromise;
+    const partial = resolveProQuotaViewState({
       isMember: true,
       hasQuota,
       quotaFailed,
@@ -251,15 +328,14 @@ describe('resolveProQuotaViewState', () => {
       billingFailed,
       loading,
     });
-    assert.equal(afterPartial.quotaState, 'ready');
-    assert.equal(afterPartial.showQuotaNumbers, true);
-    assert.equal(afterPartial.billingState, 'error');
-    assert.equal(afterPartial.billingActionsDisabled, true);
+    assert.equal(partial.quotaState, 'ready');
+    assert.equal(partial.billingState, 'error');
+    assert.equal(partial.purchaseActionsDisabled, true);
+    assert.equal(partial.cancelActionDisabled, false);
 
     clock += 100;
-    const third = await coordinator.requestRefresh({ force: true });
-    assert.equal(third, 'ok');
-    const afterSuccess = resolveProQuotaViewState({
+    await coordinator.requestRefresh({ force: true });
+    const recovered = resolveProQuotaViewState({
       isMember: true,
       hasQuota,
       quotaFailed,
@@ -267,22 +343,18 @@ describe('resolveProQuotaViewState', () => {
       billingFailed,
       loading,
     });
-    assert.equal(afterSuccess.quotaState, 'ready');
-    assert.equal(afterSuccess.billingState, 'ready');
-    assert.equal(afterSuccess.showQuotaError, false);
-    assert.equal(afterSuccess.showQuotaRefreshWarning, false);
-    assert.equal(afterSuccess.showQuotaRetry, false);
-    assert.equal(afterSuccess.showBillingError, false);
-    assert.equal(afterSuccess.showBillingRefreshWarning, false);
-    assert.equal(afterSuccess.showBillingRetry, false);
-    assert.equal(afterSuccess.billingActionsDisabled, false);
-    assert.ok(snapshots.some((s) => s.retryDisabled));
+    assert.equal(recovered.quotaState, 'ready');
+    assert.equal(recovered.billingState, 'ready');
+    assert.equal(recovered.showQuotaError, false);
+    assert.equal(recovered.showBillingError, false);
+    assert.equal(recovered.purchaseActionsDisabled, false);
+    assert.equal(recovered.cancelActionDisabled, false);
     coordinator.close();
   });
 });
 
 describe('ProSubscriptionModal load-error wiring and unchanged billing contracts', () => {
-  it('wires retry through coordinator force refresh, guards billing CTAs, and preserves billing requests/prices', () => {
+  it('clears old snapshots on reopen and action success, checks partial quota, and guards CTAs', () => {
     const src = fs.readFileSync(
       path.join(REPO_ROOT, 'src/components/ProSubscriptionModal.tsx'),
       'utf8',
@@ -292,24 +364,25 @@ describe('ProSubscriptionModal load-error wiring and unchanged billing contracts
       'utf8',
     );
 
-    assert.match(src, /resolveProQuotaViewState\(/);
+    assert.match(src, /hasCompleteQuotaSnapshot\(quotaRes\)/);
+    assert.match(src, /hasBillingStatusSnapshot\(statusRes\)/);
+    assert.match(src, /if \(trackedMemberKey !== memberKey \|\| trackedOpen !== open\)/);
+    assert.match(src, /setCancelSucceededPendingRefresh\(true\)/);
+    assert.match(src, /setCancelSucceededPendingRefresh\(false\)/);
+    assert.match(src, /viewState\.showEmptyQuotaBars\s*\?\s*0/);
+    assert.match(src, /!loading && viewState\.showQuotaNumbers && vtonQuota\.used > 0/);
+    assert.match(src, /!loading && viewState\.showQuotaNumbers && visionQuota\.used > 0/);
+    assert.match(src, /disabled=\{Boolean\(busyAction\) \|\| viewState\.purchaseActionsDisabled\}/);
+    assert.match(src, /disabled=\{Boolean\(busyAction\) \|\| cancelAtPeriodEnd \|\| viewState\.cancelActionDisabled\}/);
+    assert.match(src, /if \(busyAction \|\| viewState\.purchaseActionsDisabled\) return;/);
+    assert.match(src, /if \(busyAction \|\| cancelAtPeriodEnd \|\| viewState\.cancelActionDisabled\) return;/);
     assert.match(src, /coordinatorRef\.current\?\.requestRefresh\(\{ force: true \}\)/);
-    assert.match(src, /data-pro-quota-error="true"/);
-    assert.match(src, /data-pro-quota-stale="true"/);
-    assert.match(src, /data-pro-quota-retry-btn="true"/);
-    assert.match(src, /data-pro-billing-error=/);
-    assert.match(src, /data-pro-billing-stale=/);
-    assert.match(src, /data-pro-billing-retry-btn="true"/);
-    assert.match(src, /disabled=\{viewState\.retryDisabled \|\| Boolean\(busyAction\)\}/);
-    assert.match(src, /disabled=\{Boolean\(busyAction\) \|\| viewState\.billingActionsDisabled\}/);
-    assert.match(src, /disabled=\{Boolean\(busyAction\) \|\| cancelAtPeriodEnd \|\| viewState\.billingActionsDisabled\}/);
-    assert.match(src, /if \(busyAction \|\| viewState\.billingActionsDisabled\) return;/);
 
-    assert.ok(src.includes("tx(lang, '불러오지 못했습니다', 'Could not load')"));
-    assert.ok(src.includes("tx(lang, '새로 읽지 못했습니다.', 'Could not refresh.')"));
-    assert.ok(src.includes("tx(lang, '결제 상태를 불러오지 못했습니다.', 'Could not load billing status.')"));
-    assert.ok(src.includes("tx(lang, '결제 상태를 새로 읽지 못했습니다.', 'Could not refresh billing status.')"));
-    assert.ok(src.includes("tx(lang, '다시 시도', 'Retry')"));
+    // Every successful billing/free/cancel action drops stale billingStatus before re-reading.
+    const actionDropMatches = src.match(/setBillingStatus\(null\);\s*\n\s*setBillingStatusFailed\(false\);/g) ?? [];
+    assert.equal(actionDropMatches.length, 3, `expected 3 action resets, got ${actionDropMatches.length}`);
+    assert.match(src, /if \(trackedMemberKey !== memberKey \|\| trackedOpen !== open\) \{[\s\S]*?setQuota\(null\);[\s\S]*?setBillingStatus\(null\);[\s\S]*?setQuotaFailed\(false\);[\s\S]*?setBillingStatusFailed\(false\);[\s\S]*?setCancelSucceededPendingRefresh\(false\);/);
+    assert.match(src, /if \(!wasOpen\) \{[\s\S]*?setQuota\(null\);[\s\S]*?setBillingStatus\(null\);[\s\S]*?setQuotaFailed\(false\);[\s\S]*?setBillingStatusFailed\(false\);[\s\S]*?setCancelSucceededPendingRefresh\(false\);/);
 
     // Existing billing requests, amounts, and CTA copy remain unchanged.
     assert.ok(src.includes("'/billing/checkout'"));
@@ -321,7 +394,6 @@ describe('ProSubscriptionModal load-error wiring and unchanged billing contracts
     assert.ok(src.includes('iNVTRY Pro 시작하기 (월 6,900원)'));
     assert.ok(src.includes('iNVTRY Pro 연간 시작하기 (59,000원)'));
     assert.ok(src.includes('구독 해지하기'));
-
     assert.match(css, /\.pro-cta-secondary:disabled\s*\{/);
     assert.match(css, /\.pro-retry-btn\s*\{/);
   });

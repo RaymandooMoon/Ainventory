@@ -26,7 +26,11 @@ import {
   triggerHaptic,
 } from '../utils/nativeBridge.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
-import { resolveProQuotaViewState } from './proQuotaViewState.ts';
+import {
+  hasBillingStatusSnapshot,
+  hasCompleteQuotaSnapshot,
+  resolveProQuotaViewState,
+} from './proQuotaViewState.ts';
 import './ProSubscriptionModal.css';
 
 interface QuotaMetric {
@@ -92,8 +96,29 @@ export default function ProSubscriptionModal({
   const [billingStatus, setBillingStatus] = useState<BillingStatusResponse | null>(null);
   const [quotaFailed, setQuotaFailed] = useState(false);
   const [billingStatusFailed, setBillingStatusFailed] = useState(false);
+  const [cancelSucceededPendingRefresh, setCancelSucceededPendingRefresh] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [isNativeShell, setIsNativeShell] = useState<boolean>(false);
+
+  const memberKey = String(user?.id ?? '');
+  const isMember = Boolean(memberKey);
+  const [trackedMemberKey, setTrackedMemberKey] = useState(memberKey);
+  const [trackedOpen, setTrackedOpen] = useState(open);
+  if (trackedMemberKey !== memberKey || trackedOpen !== open) {
+    if (trackedMemberKey !== memberKey) setTrackedMemberKey(memberKey);
+    if (trackedOpen !== open) setTrackedOpen(open);
+    setQuota(null);
+    setBillingStatus(null);
+    setQuotaFailed(false);
+    setBillingStatusFailed(false);
+    setCancelSucceededPendingRefresh(false);
+    setStatusMessage('');
+    if (open && isMember) {
+      setLoading(true);
+    } else if (!open) {
+      setLoading(false);
+    }
+  }
 
   const isPro = billingStatus?.subscription
     ? Boolean(billingStatus.subscription.isPremium)
@@ -105,25 +130,15 @@ export default function ProSubscriptionModal({
     billingStatus?.providerConfig?.cbtFreeUpgradeAvailable ??
     user?.cbtFreeUpgradeAvailable !== false;
 
-  const memberKey = String(user?.id ?? '');
-  const isMember = Boolean(memberKey);
   const viewState = resolveProQuotaViewState({
     isMember,
-    hasQuota: Boolean(quota),
+    hasQuota: hasCompleteQuotaSnapshot(quota),
     quotaFailed,
-    hasBilling: Boolean(billingStatus),
+    hasBilling: hasBillingStatusSnapshot(billingStatus),
     billingFailed: billingStatusFailed,
     loading,
+    cancelSucceededPendingRefresh,
   });
-  const [trackedMemberKey, setTrackedMemberKey] = useState(memberKey);
-  if (trackedMemberKey !== memberKey) {
-    setTrackedMemberKey(memberKey);
-    setQuota(null);
-    setBillingStatus(null);
-    setQuotaFailed(false);
-    setBillingStatusFailed(false);
-    setStatusMessage('');
-  }
   const prevOpenRef = useRef(false);
   const coordinatorRef = useRef<QuotaRefreshCoordinator | null>(null);
 
@@ -139,8 +154,11 @@ export default function ProSubscriptionModal({
     let active = true;
     if (!wasOpen) {
       setStatusMessage('');
+      setQuota(null);
+      setBillingStatus(null);
       setQuotaFailed(false);
       setBillingStatusFailed(false);
+      setCancelSucceededPendingRefresh(false);
       trackProductEvent('pro_modal_viewed', { isPro });
     }
     const coordinator = createQuotaRefreshCoordinator({
@@ -150,8 +168,8 @@ export default function ProSubscriptionModal({
           apiFetch<BillingStatusResponse>('/billing/status').catch(() => null),
         ]);
         if (!isCurrent()) return 'cancelled';
-        const quotaOk = Boolean(quotaRes && quotaRes.ok !== false);
-        const statusOk = Boolean(statusRes && statusRes.ok !== false);
+        const quotaOk = hasCompleteQuotaSnapshot(quotaRes);
+        const statusOk = hasBillingStatusSnapshot(statusRes);
         if (quotaOk && quotaRes) {
           setQuota(quotaRes);
           setQuotaFailed(false);
@@ -161,6 +179,7 @@ export default function ProSubscriptionModal({
         if (statusOk && statusRes) {
           setBillingStatus(statusRes);
           setBillingStatusFailed(false);
+          setCancelSucceededPendingRefresh(false);
         } else {
           setBillingStatusFailed(true);
         }
@@ -281,7 +300,7 @@ export default function ProSubscriptionModal({
   };
 
   const handleTossProCheckout = async () => {
-    if (busyAction || viewState.billingActionsDisabled) return;
+    if (busyAction || viewState.purchaseActionsDisabled) return;
     setBusyAction('checkout');
     coordinatorRef.current?.setBusy(true);
     setStatusMessage('');
@@ -387,6 +406,8 @@ export default function ProSubscriptionModal({
       if (confirmRes?.user) {
         onUserUpdated?.(confirmRes.user);
       }
+      setBillingStatus(null);
+      setBillingStatusFailed(false);
       await coordinatorRef.current?.requestRefresh({ force: true, allowWhileBusy: true });
       triggerHaptic('medium');
       const msg = confirmRes?.sandbox
@@ -415,7 +436,7 @@ export default function ProSubscriptionModal({
   };
 
   const handleCbtFreeUpgrade = async () => {
-    if (busyAction || viewState.billingActionsDisabled) return;
+    if (busyAction || viewState.purchaseActionsDisabled) return;
     setBusyAction('cbt');
     coordinatorRef.current?.setBusy(true);
     setStatusMessage('');
@@ -431,6 +452,8 @@ export default function ProSubscriptionModal({
       if (res?.user) {
         onUserUpdated?.(res.user);
       }
+      setBillingStatus(null);
+      setBillingStatusFailed(false);
       await coordinatorRef.current?.requestRefresh({ force: true, allowWhileBusy: true });
       triggerHaptic('medium');
       const msg = tx(
@@ -452,7 +475,7 @@ export default function ProSubscriptionModal({
   };
 
   const handleCancelPlan = async () => {
-    if (busyAction || viewState.billingActionsDisabled) return;
+    if (busyAction || cancelAtPeriodEnd || viewState.cancelActionDisabled) return;
     setBusyAction('cancel');
     coordinatorRef.current?.setBusy(true);
     setStatusMessage('');
@@ -467,6 +490,9 @@ export default function ProSubscriptionModal({
         body: JSON.stringify({}),
       });
       if (res?.user) onUserUpdated?.(res.user);
+      setBillingStatus(null);
+      setBillingStatusFailed(false);
+      setCancelSucceededPendingRefresh(true);
       await coordinatorRef.current?.requestRefresh({ force: true, allowWhileBusy: true });
       triggerHaptic('selection');
       const graceEnd = formatKstDateTime(res?.subscription?.expiresAt);
@@ -506,13 +532,24 @@ export default function ProSubscriptionModal({
     period: isPro ? 'monthly' : 'daily',
   };
 
-  const vtonPct = vtonQuota.limit > 0 ? Math.min(100, Math.round((vtonQuota.remaining / vtonQuota.limit) * 100)) : 0;
-  const visionPct =
-    visionQuota.limit > 0 ? Math.min(100, Math.round((visionQuota.remaining / visionQuota.limit) * 100)) : 0;
+  const vtonPct = viewState.showEmptyQuotaBars
+    ? 0
+    : vtonQuota.limit > 0
+      ? Math.min(100, Math.round((vtonQuota.remaining / vtonQuota.limit) * 100))
+      : 0;
+  const visionPct = viewState.showEmptyQuotaBars
+    ? 0
+    : visionQuota.limit > 0
+      ? Math.min(100, Math.round((visionQuota.remaining / visionQuota.limit) * 100))
+      : 0;
   const vtonResetLabel =
-    !loading && vtonQuota.used > 0 ? formatKstClock(vtonQuota.resetAtIso, lang) : '';
+    !loading && viewState.showQuotaNumbers && vtonQuota.used > 0
+      ? formatKstClock(vtonQuota.resetAtIso, lang)
+      : '';
   const visionResetLabel =
-    !loading && visionQuota.used > 0 ? formatKstClock(visionQuota.resetAtIso, lang) : '';
+    !loading && viewState.showQuotaNumbers && visionQuota.used > 0
+      ? formatKstClock(visionQuota.resetAtIso, lang)
+      : '';
   const cancelGraceEnd = formatKstDateTime(billingStatus?.subscription?.expiresAt);
 
   const modalNode = (
@@ -889,7 +926,7 @@ export default function ProSubscriptionModal({
                   type="button"
                   className="pro-cta-primary"
                   data-pro-checkout-btn="true"
-                  disabled={Boolean(busyAction) || viewState.billingActionsDisabled}
+                  disabled={Boolean(busyAction) || viewState.purchaseActionsDisabled}
                   onClick={() => void handleTossProCheckout()}
                 >
                   {busyAction === 'checkout' ? (
@@ -907,7 +944,7 @@ export default function ProSubscriptionModal({
                   type="button"
                   className={isNativeShell ? 'pro-cta-primary' : 'pro-cta-secondary'}
                   data-pro-cbt-free-btn="true"
-                  disabled={Boolean(busyAction) || viewState.billingActionsDisabled}
+                  disabled={Boolean(busyAction) || viewState.purchaseActionsDisabled}
                   onClick={() => void handleCbtFreeUpgrade()}
                 >
                   {busyAction === 'cbt' ? <Loader2 size={14} className="animate-spin" /> : null}
@@ -922,7 +959,7 @@ export default function ProSubscriptionModal({
               type="button"
               className="pro-cta-secondary"
               data-pro-cancel-btn="true"
-              disabled={Boolean(busyAction) || cancelAtPeriodEnd || viewState.billingActionsDisabled}
+              disabled={Boolean(busyAction) || cancelAtPeriodEnd || viewState.cancelActionDisabled}
               onClick={() => void handleCancelPlan()}
             >
               {busyAction === 'cancel' ? <Loader2 size={14} className="animate-spin" /> : null}

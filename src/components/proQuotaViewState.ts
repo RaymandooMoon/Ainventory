@@ -2,6 +2,48 @@
 
 export type ProLoadSectionState = 'loading' | 'ready' | 'stale' | 'error';
 
+export interface QuotaMetricShape {
+  readonly used?: unknown;
+  readonly limit?: unknown;
+  readonly remaining?: unknown;
+}
+
+export interface QuotaSnapshotShape {
+  readonly ok?: boolean;
+  readonly vton?: QuotaMetricShape | null;
+  readonly vision?: QuotaMetricShape | null;
+}
+
+function isCompleteMetric(metric: QuotaMetricShape | null | undefined): boolean {
+  return Boolean(
+    metric &&
+      typeof metric === 'object' &&
+      typeof metric.used === 'number' &&
+      Number.isFinite(metric.used) &&
+      typeof metric.limit === 'number' &&
+      Number.isFinite(metric.limit) &&
+      typeof metric.remaining === 'number' &&
+      Number.isFinite(metric.remaining),
+  );
+}
+
+/** A quota snapshot counts as loaded only when both `vton` and `vision` metrics are present and finite. */
+export function hasCompleteQuotaSnapshot(res: QuotaSnapshotShape | null | undefined): boolean {
+  return Boolean(
+    res &&
+      res.ok !== false &&
+      isCompleteMetric(res.vton) &&
+      isCompleteMetric(res.vision),
+  );
+}
+
+/** A billing status snapshot counts as loaded when the response is present and not explicitly `ok: false`. */
+export function hasBillingStatusSnapshot(
+  res: { readonly ok?: boolean } | null | undefined,
+): boolean {
+  return Boolean(res && res.ok !== false);
+}
+
 export interface ProQuotaViewInput {
   readonly isMember: boolean;
   readonly hasQuota: boolean;
@@ -9,12 +51,14 @@ export interface ProQuotaViewInput {
   readonly hasBilling: boolean;
   readonly billingFailed: boolean;
   readonly loading: boolean;
+  readonly cancelSucceededPendingRefresh?: boolean;
 }
 
 export interface ProQuotaViewState {
   readonly quotaState: ProLoadSectionState;
   readonly billingState: ProLoadSectionState;
   readonly hideQuotaMeters: boolean;
+  readonly showEmptyQuotaBars: boolean;
   readonly showQuotaPlaceholder: boolean;
   readonly showQuotaNumbers: boolean;
   readonly showQuotaError: boolean;
@@ -24,7 +68,10 @@ export interface ProQuotaViewState {
   readonly showBillingRefreshWarning: boolean;
   readonly showBillingRetry: boolean;
   readonly retryDisabled: boolean;
-  readonly billingActionsDisabled: boolean;
+  /** Checkout and free CBT upgrade buttons stay enabled only when billing status is freshly loaded (`ready`). */
+  readonly purchaseActionsDisabled: boolean;
+  /** Cancel stays enabled even on stale/error when the user is Pro, except while loading or after a cancel pending refresh. */
+  readonly cancelActionDisabled: boolean;
 }
 
 export function resolveProQuotaViewState(input: ProQuotaViewInput): ProQuotaViewState {
@@ -33,6 +80,7 @@ export function resolveProQuotaViewState(input: ProQuotaViewInput): ProQuotaView
       quotaState: input.loading ? 'loading' : 'ready',
       billingState: input.loading ? 'loading' : 'ready',
       hideQuotaMeters: false,
+      showEmptyQuotaBars: false,
       showQuotaPlaceholder: input.loading,
       showQuotaNumbers: !input.loading,
       showQuotaError: false,
@@ -42,7 +90,8 @@ export function resolveProQuotaViewState(input: ProQuotaViewInput): ProQuotaView
       showBillingRefreshWarning: false,
       showBillingRetry: false,
       retryDisabled: input.loading,
-      billingActionsDisabled: false,
+      purchaseActionsDisabled: false,
+      cancelActionDisabled: false,
     };
   }
 
@@ -66,6 +115,7 @@ export function resolveProQuotaViewState(input: ProQuotaViewInput): ProQuotaView
     quotaState,
     billingState,
     hideQuotaMeters: quotaState === 'error',
+    showEmptyQuotaBars: quotaState === 'loading',
     showQuotaPlaceholder: quotaState === 'loading',
     showQuotaNumbers: quotaState === 'ready' || quotaState === 'stale',
     showQuotaError: quotaState === 'error',
@@ -75,6 +125,7 @@ export function resolveProQuotaViewState(input: ProQuotaViewInput): ProQuotaView
     showBillingRefreshWarning: billingState === 'stale',
     showBillingRetry: billingState === 'error' || billingState === 'stale',
     retryDisabled: input.loading,
-    billingActionsDisabled: billingState === 'loading' || billingState === 'error',
+    purchaseActionsDisabled: billingState !== 'ready',
+    cancelActionDisabled: Boolean(input.cancelSucceededPendingRefresh) || billingState === 'loading',
   };
 }
