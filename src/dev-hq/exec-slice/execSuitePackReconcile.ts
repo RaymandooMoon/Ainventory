@@ -11,6 +11,7 @@ import {
 } from './execAutonomousLife.ts';
 import type { ActorSpriteKey } from './execCrewSprites.ts';
 import {
+  formatDefaultStatus,
   isFixedDeskId,
   type AgentSlotType,
   type DeskId,
@@ -23,16 +24,21 @@ export function initialOledTelemetryForTenant(opts: {
   readonly tenantId?: string;
   readonly brandName?: string;
   readonly accentHex?: string;
+  readonly locale?: 'ko' | 'en';
 }): OledWarRoomTelemetry {
   const isMooncrew = opts.tenantId === 'mooncrew';
+  const en = opts.locale === 'en';
   return {
     tenantId: opts.tenantId,
+    ...(opts.locale ? { locale: opts.locale } : {}),
     brandName: opts.brandName || 'iNVTRY',
     accentHex: opts.accentHex || '#D6B889',
     pendingApprovals: null,
     pendingCommands: null,
     integrationsRead: false,
-    latestHeadline: isMooncrew ? 'AI 동료 상태를 읽는 중' : '연동 상태를 읽는 중',
+    latestHeadline: isMooncrew
+      ? (en ? 'Loading AI crew status' : 'AI 동료 상태를 읽는 중')
+      : (en ? 'Loading connector status' : '연동 상태를 읽는 중'),
     integrations: {},
     mooncrewSummary: null,
   };
@@ -129,8 +135,9 @@ export function reconcilePackAgents(opts: {
   readonly tenantChanged: boolean;
   readonly actorSourceAppByExec: ReadonlyMap<string, string | null>;
   readonly toValidSpriteKey: (raw: string) => ActorSpriteKey;
+  readonly locale?: 'ko' | 'en';
 }): SimExecutiveAgent[] {
-  const { agents, nextPack, tenantChanged, actorSourceAppByExec, toValidSpriteKey } = opts;
+  const { agents, nextPack, tenantChanged, actorSourceAppByExec, toValidSpriteKey, locale = 'ko' } = opts;
   const desiredPackAgents = nextPack.agents.slice(0, 6);
   const nextAgents: SimExecutiveAgent[] = [];
 
@@ -167,12 +174,12 @@ export function reconcilePackAgents(opts: {
         existing.u = pSpec.seatUV.u;
         existing.v = pSpec.seatUV.v;
         if (!actorSourceAppByExec.get(existing.bp.id)) {
-          existing.statusKo = pSpec.defaultStatusKo;
+          existing.statusKo = formatDefaultStatus(pSpec.defaultStatusKo, locale);
         }
       }
       nextAgents.push(existing);
     } else {
-      nextAgents.push(createAgentFromBlueprint(nextBp, idx));
+      nextAgents.push(createAgentFromBlueprint(nextBp, idx, undefined, locale));
     }
   });
 

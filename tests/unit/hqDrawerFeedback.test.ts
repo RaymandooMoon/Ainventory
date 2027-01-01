@@ -17,7 +17,7 @@ test('a tenant id typed with capitals or spaces still matches the form the serve
 });
 
 test('a copy made for one company never marks the same button of another', () => {
-  const late = { scope: 'aa', id: 'mcp', label: '✓ 복사됨 / Copied' };
+  const late = { scope: 'aa', id: 'mcp', ok: true };
   assert.equal(feedbackInScope('bb', late), null);
   assert.equal(feedbackInScope('aa', late), late);
   assert.equal(feedbackInScope('aa', null), null);

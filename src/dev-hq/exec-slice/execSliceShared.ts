@@ -122,8 +122,10 @@ export const APP_EVENTS: readonly { kind: SliceAppEventKind; label: string; high
 
 export function createTenantDefaultIntegrations(
   repo = 'RaymandooMoon/Ainventory',
-  siteUrl = 'https://ainvtry.com/'
+  siteUrl = 'https://ainvtry.com/',
+  locale: 'ko' | 'en' = 'ko',
 ): Record<string, LiveIntegrationStatus> {
+  const unread = locale === 'en' ? 'Unreadable' : '읽지 못함';
   return {
     github: {
       id: 'github',
@@ -132,7 +134,7 @@ export function createTenantDefaultIntegrations(
       connection: 'unknown',
       connectionCheckedAtIso: null,
       ciStatus: 'unknown',
-      summary: '읽지 못함',
+      summary: unread,
       metric: '–',
       updatedAtIso: null,
       externalUrl: `https://github.com/${repo}`,
@@ -143,7 +145,7 @@ export function createTenantDefaultIntegrations(
       status: 'idle',
       connection: 'unknown',
       connectionCheckedAtIso: null,
-      summary: '읽지 못함',
+      summary: unread,
       metric: '–',
       updatedAtIso: null,
       externalUrl: null,
@@ -156,7 +158,7 @@ export function createTenantDefaultIntegrations(
       connectionCheckedAtIso: null,
       metaFileSource: null,
       metaFileDate: null,
-      summary: '읽지 못함',
+      summary: unread,
       metric: '–',
       updatedAtIso: null,
       externalUrl: null,
@@ -167,7 +169,7 @@ export function createTenantDefaultIntegrations(
       status: 'idle',
       connection: 'unknown',
       connectionCheckedAtIso: null,
-      summary: '읽지 못함',
+      summary: unread,
       metric: '–',
       updatedAtIso: null,
       externalUrl: null,
@@ -178,7 +180,7 @@ export function createTenantDefaultIntegrations(
       status: 'idle',
       connection: 'unknown',
       connectionCheckedAtIso: null,
-      summary: '읽지 못함',
+      summary: unread,
       metric: '–',
       updatedAtIso: null,
       externalUrl: siteUrl,
@@ -189,7 +191,7 @@ export function createTenantDefaultIntegrations(
       status: 'idle',
       connection: 'unknown',
       connectionCheckedAtIso: null,
-      summary: '읽지 못함',
+      summary: unread,
       metric: '–',
       updatedAtIso: null,
       externalUrl: null,

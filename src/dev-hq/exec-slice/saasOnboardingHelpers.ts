@@ -50,10 +50,12 @@ export interface WorkspacePackShape {
 export async function applyQuickWorkspacePack<TPack extends WorkspacePackShape>(opts: {
   readonly pack: TPack;
   readonly next: { readonly tenantId: string; readonly brandName: string; readonly githubRepo: string };
+  readonly locale?: 'ko' | 'en';
   readonly fetchImpl?: typeof fetch;
   readonly onApplied: (nextPack: TPack) => void;
 }): Promise<{ ok: boolean; message: string }> {
-  const { pack, next, onApplied } = opts;
+  const { pack, next, onApplied, locale = 'ko' } = opts;
+  const en = locale === 'en';
   const fetchFn = opts.fetchImpl ?? fetch;
   const nextPack = {
     ...pack,
@@ -78,15 +80,27 @@ export async function applyQuickWorkspacePack<TPack extends WorkspacePackShape>(
         ok: false,
         message:
           res.status === 401 || res.status === 403
-            ? '워크스페이스를 저장하지 못했어요. 의장 로그인이나 API 키를 확인해 주세요.'
+            ? (en
+                ? 'Could not save the workspace. Check Chairman sign-in or API key.'
+                : '워크스페이스를 저장하지 못했어요. 의장 로그인이나 API 키를 확인해 주세요.')
             : !res.ok
-              ? `워크스페이스를 저장하지 못했어요. (HTTP ${res.status})`
-              : '워크스페이스를 저장하지 못했어요.',
+              ? (en ? `Could not save the workspace. (HTTP ${res.status})` : `워크스페이스를 저장하지 못했어요. (HTTP ${res.status})`)
+              : (en ? 'Could not save the workspace.' : '워크스페이스를 저장하지 못했어요.'),
       };
     }
     onApplied(nextPack);
-    return { ok: true, message: `${next.brandName} (${next.tenantId}) 라이브 워크스페이스를 발행했어요.` };
+    return {
+      ok: true,
+      message: en
+        ? `Published live workspace ${next.brandName} (${next.tenantId}).`
+        : `${next.brandName} (${next.tenantId}) 라이브 워크스페이스를 발행했어요.`,
+    };
   } catch {
-    return { ok: false, message: '서버에 연결하지 못해 워크스페이스를 저장하지 못했어요.' };
+    return {
+      ok: false,
+      message: en
+        ? 'Could not reach the server to save the workspace.'
+        : '서버에 연결하지 못해 워크스페이스를 저장하지 못했어요.',
+    };
   }
 }

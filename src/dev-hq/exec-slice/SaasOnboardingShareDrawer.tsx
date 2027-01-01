@@ -65,7 +65,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
   const [workspaceNotice, setWorkspaceNotice] = useState<OnboardingNotice | null>(null);
   const [sendingSignal, setSendingSignal] = useState(false);
   const [signalNotice, setSignalNotice] = useState<OnboardingNotice | null>(null);
-  const { copy: copyValue, copiedKey, copyLabel } = useCopyFeedback(tenantId);
+  const { copy: copyValue, copiedKey, copyLabel } = useCopyFeedback(tenantId, locale);
   const [snapshot, setPublicStatus] = useState<PublicStatusSnapshot | null>(null);
   const publicStatus = currentPublicStatus(tenantId, snapshot);
   const [badgeNonce, setBadgeNonce] = useState<number>(() => Date.now());

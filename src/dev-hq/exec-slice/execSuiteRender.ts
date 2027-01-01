@@ -567,7 +567,7 @@ export function createExecRender(
       ctx.restore();
 
       if (speech?.bubble && sx >= 0 && sx <= vpW && sy >= 0 && sy - targetH < vpH) {
-        const box = drawSpeechChip(ctx, speech, st.moreLabel || '더 보기', sx, badgeY - bh, vpW, isNoirDom, faces);
+        const box = drawSpeechChip(ctx, speech, st.moreLabel || (st.locale === 'en' ? 'More' : '더 보기'), sx, badgeY - bh, vpW, isNoirDom, faces);
         if (box) {
           faces.push(box);
           st.speechHits.push({ id: ag.bp.id, ...box });

@@ -63,3 +63,13 @@ export const SPATIAL_ZONE_HINT_KO: Readonly<Record<SpatialInteractiveZone, strin
   'coffee-bar': '커피바 클릭 · 임원 커피 브레이크',
   'oled-wall': 'OLED 워룸 클릭 · 모니터 열기',
 });
+
+export const SPATIAL_ZONE_HINT_EN: Readonly<Record<SpatialInteractiveZone, string>> = Object.freeze({
+  window: 'Click window · open/close curtains',
+  'coffee-bar': 'Click coffee bar · coffee break',
+  'oled-wall': 'Click OLED wall · open monitor',
+});
+
+export function spatialZoneHint(zone: SpatialInteractiveZone, locale: 'ko' | 'en' = 'ko'): string {
+  return locale === 'en' ? SPATIAL_ZONE_HINT_EN[zone] : SPATIAL_ZONE_HINT_KO[zone];
+}

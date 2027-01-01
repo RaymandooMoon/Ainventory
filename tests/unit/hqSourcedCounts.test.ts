@@ -186,7 +186,8 @@ it('the meeting-room wall never prints an unread value as zero, and the door cou
   const effects = readFileSync(new URL('../../src/dev-hq/exec-slice/execSliceLiveEffects.ts', import.meta.url), 'utf8');
   assert.match(effects, /pendingApprovals:\s*officeStateRead === 'read' \|\| officeStateRead === 'stale' \? countRealPending\(approvals\) : null/);
   const draw = readFileSync(new URL('../../src/dev-hq/exec-slice/execSuiteDraw.ts', import.meta.url), 'utf8');
-  assert.match(draw, /대회의실 이동 →\$\{targetCount > 0 \? ` △ \$\{targetCount\}`/);
+  assert.match(draw, /\$\{en \? 'Go to boardroom →' : '대회의실 이동 →'\}\$\{targetCount > 0 \? ` △ \$\{targetCount\}` : ''\}/);
+  assert.match(draw, /\$\{en \? '← Back to suite' : '← 임원실 복귀'\}\$\{targetCount > 0 \? ` △ \$\{targetCount\}` : ''\}/);
 });
 
 it('default integrations in execSliceShared have no digits in metric for the local queue', () => {
@@ -200,7 +201,8 @@ it('default integrations in execSliceShared have no digits in metric for the loc
     assert.equal(metric, '–');
     assert.ok(!/\d/.test(metric));
   }
-  assert.match(block, /antigravity:[\s\S]*?summary:\s*'읽지 못함'[\s\S]*?metric:\s*'–'/);
+  assert.match(block, /const unread = locale === 'en' \? 'Unreadable' : '읽지 못함';/);
+  assert.match(block, /antigravity:[\s\S]*?summary:\s*unread[\s\S]*?metric:\s*'–'/);
 });
 
 it('guards /state hydration sequence and skips polling after 401/403 refusal', () => {

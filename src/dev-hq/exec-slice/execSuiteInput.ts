@@ -23,7 +23,7 @@ import {
   DEFAULT_STAGE_FOCUS_U,
 } from './stageCameraMath.ts';
 import { seatedHeightScale } from './execCrewSprites.ts';
-import { SPATIAL_ZONE_HINT_KO, hitTestSpatialInteractiveZone } from './execSpatialHotspots.ts';
+import { hitTestSpatialInteractiveZone, spatialZoneHint } from './execSpatialHotspots.ts';
 import {
   isCoffeeBarLockedByBoard,
   isDeskPropInteractive,
@@ -136,8 +136,8 @@ export function createExecInput(s: ExecScene) {
         speechAt(pt.x, pt.y) || overPortal || overProp || (hoverZone !== null && !coffeeLocked) ? 'pointer' : 'grab';
       canvas.title = hoverZone
         ? coffeeLocked
-          ? '현황판 연동 중 · 커피바 이동 제한'
-          : SPATIAL_ZONE_HINT_KO[hoverZone]
+          ? (st.locale === 'en' ? 'Board active · coffee bar paused' : '현황판 연동 중 · 커피바 이동 제한')
+          : spatialZoneHint(hoverZone, st.locale)
         : '';
       return;
     }

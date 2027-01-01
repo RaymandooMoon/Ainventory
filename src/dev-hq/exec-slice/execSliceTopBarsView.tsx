@@ -180,7 +180,7 @@ export function renderControlBar(
           {/* Tier 1: Primary Bar (Brand · Room Switch · Live Weather · Key Actions) */}
           <div className="exec-slice-header-primary">
             <div className="exec-slice-header-left">
-              <SliceBrand tenant={pack.tenant} accent={activePackKey !== 'invtry'} isNoir={isNoir} />
+              <SliceBrand tenant={pack.tenant} locale={v.locale} accent={activePackKey !== 'invtry'} isNoir={isNoir} />
 
               {/* Seamless Multi-Room Switcher Segmented Control */}
               <div

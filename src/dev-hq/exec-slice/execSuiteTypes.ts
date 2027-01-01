@@ -66,6 +66,7 @@ export interface ExecLiveActorState {
   readonly slotType: AgentSlotType;
   readonly hasFixedDesk: boolean;
   readonly roleKo: string;
+  readonly roleEn?: string;
   readonly laptopModelKo: string;
   readonly hasDualMonitor: boolean;
   readonly portraitSrc: string;
@@ -90,6 +91,7 @@ export interface ExecLiveActorState {
   readonly targetRef: string | null;
   readonly actionMeaningKo: string | null;
   readonly actionLocationLabelKo: string;
+  readonly actionLocationLabel?: string;
   readonly statusSource: HqAgentSourceKind;
   readonly speechSource: HqAgentSourceKind;
 }
@@ -189,6 +191,7 @@ export interface PortalHitBox {
 
 /** Mutable scene state shared by the renderer modules (formerly closure `let`s). */
 export interface ExecSceneMutableState {
+  locale: 'ko' | 'en';
   activePack: OfficePackManifest | null;
   activeRoomId: RoomId;
   followActorId: ExecId | null;
@@ -230,6 +233,7 @@ export interface ExecSceneMutableState {
 }
 
 export type ExecSuiteMountOptions = {
+    locale?: 'ko' | 'en';
     initialRoomId?: RoomId;
     initialHour?: number;
     initialWeather?: SliceWeatherKind;

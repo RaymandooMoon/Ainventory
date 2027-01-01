@@ -7,24 +7,39 @@ export function currentPublicStatus<T extends { tenantId: string }>(tenantId: st
   return status && sameTenantForm(status.tenantId) === sameTenantForm(tenantId) ? status : null;
 }
 
-const COPIED = '✓ 복사됨 / Copied';
-const FAILED = '복사 실패 / Copy failed';
+const COPIED_KO = '✓ 복사됨 / Copied';
+const FAILED_KO = '복사 실패 / Copy failed';
+const COPIED_EN = '✓ Copied';
+const FAILED_EN = 'Copy failed';
 
-export async function copyFeedback(text: string, clipboard?: Pick<Clipboard, 'writeText'> | null) {
+function copyLabelText(ok: boolean, locale: 'ko' | 'en'): string {
+  if (locale === 'en') return ok ? COPIED_EN : FAILED_EN;
+  return ok ? COPIED_KO : FAILED_KO;
+}
+
+async function copyOutcome(text: string, clipboard?: Pick<Clipboard, 'writeText'> | null): Promise<boolean> {
   try {
     const target = clipboard === undefined ? navigator.clipboard : clipboard;
-    if (!target?.writeText) return FAILED;
+    if (!target?.writeText) return false;
     await target.writeText(text);
-    return COPIED;
+    return true;
   } catch {
-    return FAILED;
+    return false;
   }
+}
+
+export async function copyFeedback(
+  text: string,
+  clipboard?: Pick<Clipboard, 'writeText'> | null,
+  locale: 'ko' | 'en' = 'ko',
+) {
+  return copyLabelText(await copyOutcome(text, clipboard), locale);
 }
 
 interface CopyFeedback {
   readonly scope: string;
   readonly id: string;
-  readonly label: string;
+  readonly ok: boolean;
 }
 
 /** A copy made for one company never marks a button of another. */
@@ -32,7 +47,7 @@ export function feedbackInScope(scope: string, feedback: CopyFeedback | null): C
   return feedback?.scope === scope ? feedback : null;
 }
 
-export function useCopyFeedback(scope: string) {
+export function useCopyFeedback(scope: string, locale: 'ko' | 'en' = 'ko') {
   const attempt = useRef(0);
   const [lastFeedback, setFeedback] = useState<CopyFeedback | null>(null);
   const feedback = feedbackInScope(scope, lastFeedback);
@@ -46,13 +61,13 @@ export function useCopyFeedback(scope: string) {
   async function copy(id: string, text: string) {
     const current = ++attempt.current;
     setFeedback(null);
-    const label = await copyFeedback(text);
-    if (current === attempt.current) setFeedback({ scope, id, label });
+    const ok = await copyOutcome(text);
+    if (current === attempt.current) setFeedback({ scope, id, ok });
   }
 
   return {
     copy,
-    copiedKey: feedback?.label === COPIED ? feedback.id : null,
-    copyLabel: (id: string, fallback: string) => feedback?.id === id ? feedback.label : fallback,
+    copiedKey: feedback?.ok ? feedback.id : null,
+    copyLabel: (id: string, fallback: string) => feedback?.id === id ? copyLabelText(feedback.ok, locale) : fallback,
   };
 }

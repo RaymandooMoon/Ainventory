@@ -2,7 +2,7 @@ import '../devHq.css';
 import { SourceShapeSvg } from '../../hq/AgentSymbols.tsx';
 import { seoulTime } from './devLiveBoardModel.ts';
 import './execSuiteSlice.css';
-import { DESK_PROP_IDS, DESK_PROP_LABELS_KO } from './execSuiteSceneData.ts';
+import { DESK_PROP_IDS, DESK_PROP_LABELS_EN, DESK_PROP_LABELS_KO, formatLaptopModel } from './execSuiteSceneData.ts';
 import { QUICK_COMMAND_CHIPS, formatBrainModelLabel } from './execSliceShared.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
@@ -34,14 +34,6 @@ const QUICK_CHIP_LABELS_EN: Record<string, string> = {
   qa: 'Virtual browser QA',
   infra: 'GCP · CF check',
   stitch: 'Stitch design check',
-};
-
-const DESK_PROP_LABELS_EN: Record<string, string> = {
-  coffee: 'Coffee',
-  notebook: 'Notebook',
-  tablet: 'Tablet',
-  documents: 'Documents',
-  headphones: 'Headphones',
 };
 
 function formatVmClock(iso: string): string {
@@ -110,7 +102,7 @@ export function renderActorInspector(
                     {selectedLive.roleBadge}
                   </span>
                 </div>
-                <div style={{ fontSize: 11, opacity: 0.72 }}>{selectedLive.roleKo}</div>
+                <div style={{ fontSize: 11, opacity: 0.72 }}>{en ? (selectedLive.roleEn || selectedLive.roleKo) : selectedLive.roleKo}</div>
               </div>
               <button
                 type="button"
@@ -149,7 +141,7 @@ export function renderActorInspector(
                     : (en ? 'Executive Suite' : '임원실 (Executive Suite)')}
                 </strong>
               </div>
-              <div>{en ? 'Device: ' : '장비: '}{selectedLive.laptopModelKo}</div>
+              <div>{en ? 'Device: ' : '장비: '}{en ? formatLaptopModel(selectedLive.laptopModelKo, 'en') : selectedLive.laptopModelKo}</div>
               {selectedLive.hasFixedDesk && (
                 <div>
                   {en ? 'Screen sync: ' : '화면 싱크: '}

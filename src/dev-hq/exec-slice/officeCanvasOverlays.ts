@@ -74,6 +74,24 @@ export interface OverlayStageRect {
 
 const TILE_ORDER = ['github', 'antigravity', 'stitch', 'gemini-browser', 'cloudflare', 'gcp'] as const;
 
+const INTEGRATION_LABELS_EN: Readonly<Record<string, string>> = Object.freeze({
+  github: 'GitHub PR/CI',
+  antigravity: 'Agent bridge',
+  stitch: 'Google Stitch',
+  'gemini-browser': 'Gemini browser',
+  cloudflare: 'Cloudflare Edge',
+  gcp: 'GCP server',
+});
+
+export function formatIntegrationLabel(
+  id: string,
+  labelKo: string | undefined,
+  locale: 'ko' | 'en' = 'ko',
+): string {
+  if (locale === 'en') return INTEGRATION_LABELS_EN[id] ?? labelKo ?? id;
+  return labelKo || id;
+}
+
 const STATUS_DOT_COLOR: Record<IntegrationHealthStatus, string> = {
   ok: '#4ADE80',
   active: '#38BDF8',
@@ -358,7 +376,7 @@ export function renderBoardroomLiveOledWall(
       octx.fillStyle = '#E4E4E7';
       octx.font = '700 10.5px Inter, -apple-system, sans-serif';
       octx.textAlign = 'left';
-      octx.fillText(cleanOledLine(item?.labelKo || id, 15, id), x + 23, y + 17);
+      octx.fillText(cleanOledLine(formatIntegrationLabel(id, item?.labelKo, telemetry.locale ?? 'ko'), 15, id), x + 23, y + 17);
 
       // Metric value (tabular-nums style)
       octx.fillStyle = dotColor;

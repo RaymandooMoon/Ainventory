@@ -32,6 +32,7 @@ import {
 import { createInitialChairEntities, loadChairSpriteBank } from './chairEntities.ts';
 import {
   createInitialExecutiveAgents,
+  describeAgentActionLocation,
   describeAgentActionLocationKo,
   type AutonomousDecisionLog,
   type MultiRoomNavGrids,
@@ -88,6 +89,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
     'boardroom-suite': buildBoardroomWalkmaskGrid(),
   };
 
+  st.locale = options.locale ?? 'ko';
   st.activePack = options.officePack ?? null;
   st.activeRoomId = options.initialRoomId ?? 'exec-suite';
   st.followActorId = null;
@@ -160,6 +162,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
     tenantId: st.activePack?.tenant.tenantId,
     brandName: st.activePack?.tenant.brandName,
     accentHex: st.activePack?.tenant.accentHex,
+    locale: st.locale,
   });
 
   const actorExternalUrlByExec = new Map<string, string | null>();
@@ -169,9 +172,12 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
   const logs: AutonomousDecisionLog[] = [
     {
       id: 'init-1',
-      timeLabel: '방금',
+      timeLabel: st.locale === 'en' ? 'Now' : '방금',
       actorNickname: 'Forge',
-      reasonKo: '스페이스 블랙 16" 프로 + 27" 듀얼모니터 활성화 (실전 브리지 연결)',
+      reasonKo:
+        st.locale === 'en'
+          ? 'Space black 16" Pro + 27" dual monitor active (live bridge ready)'
+          : '스페이스 블랙 16" 프로 + 27" 듀얼모니터 활성화 (실전 브리지 연결)',
     },
   ];
   st.logSeq = 2;
@@ -400,7 +406,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
 
   const chairSprites = loadChairSpriteBank(loadImg);
   const chairEntities = createInitialChairEntities();
-  const agents: SimExecutiveAgent[] = createInitialExecutiveAgents(20261209);
+  const agents: SimExecutiveAgent[] = createInitialExecutiveAgents(20261209, st.locale);
   const screenPowerByExec = new Map<string, number>();
   const propAlphasByExec = new Map<string, Record<DeskPropId, number>>();
 
@@ -505,7 +511,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
       });
       st.statusChips = {};
       st.thinkingAgentId = null;
-      st.oledTelemetry = initialOledTelemetryForTenant(nextPack.tenant);
+      st.oledTelemetry = initialOledTelemetryForTenant({ ...nextPack.tenant, locale: st.locale });
     }
 
     st.activePack = nextPack;
@@ -559,6 +565,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
       tenantChanged: scopeChanged,
       actorSourceAppByExec,
       toValidSpriteKey,
+      locale: st.locale,
     });
     for (const ag of nextAgents) ensureAgentRenderState(ag);
 
@@ -575,7 +582,9 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
 
     pushLog(
       nextPack.tenant.brandName,
-      `화이트라벨 팩 [${nextPack.packId}] (${agents.length}명) 실시간 바인딩 완료`
+      st.locale === 'en'
+        ? `Bound white-label pack [${nextPack.packId}] (${agents.length} agent${agents.length === 1 ? '' : 's'})`
+        : `화이트라벨 팩 [${nextPack.packId}] (${agents.length}명) 실시간 바인딩 완료`
     );
     options.onSnapshot?.(buildSnapshot());
   }
@@ -617,6 +626,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
       slotType: a.bp.slotType ?? (isFixedDeskId(a.bp.deskId) ? 'exec-desk' : 'boardroom-seat'),
       hasFixedDesk: isFixedDeskId(a.bp.deskId),
       roleKo: a.bp.roleKo,
+      roleEn: a.bp.roleEn,
       laptopModelKo: a.bp.laptopModelKo,
       hasDualMonitor: a.bp.hasDualMonitor,
       portraitSrc: a.bp.portraitSrc,
@@ -641,6 +651,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
       targetRef: a.targetRef,
       actionMeaningKo: a.actionMeaningKo,
       actionLocationLabelKo: describeAgentActionLocationKo(a),
+      actionLocationLabel: describeAgentActionLocation(a, st.locale),
       statusSource: a.statusSource,
       speechSource: a.speechSource,
     };
