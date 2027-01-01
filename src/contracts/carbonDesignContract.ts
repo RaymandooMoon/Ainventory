@@ -305,6 +305,8 @@ export interface GarmentRecord {
   authenticity_status?: string | null;
   authenticity_edited?: boolean | null;
   authenticity_edited_at?: string | null;
+  authenticity_recheck_status?: string | null;
+  authenticity_recheck_notes?: string | null;
   offlinePending?: boolean;
   wearCountUnresolved?: boolean;
 }

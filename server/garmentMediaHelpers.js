@@ -488,7 +488,38 @@ function buildGarmentProofAndOwnershipFields(row, imageUrl, manifestSpec, bagSpe
   };
 }
 
-export function parseGarmentRow(row) {
+/**
+ * Whether owner-only authenticity recheck fields may be attached to a garment DTO
+ * for the current requester. Always returns false for shared closets, sample demo,
+ * wishlists, and garments owned by another user.
+ *
+ * @param {any} req
+ * @param {any} row
+ * @returns {boolean}
+ */
+export function canIncludeOwnerRecheckFields(req, row) {
+  if (!row || req?.isSampleGuest || req?.isSampleDemo) return false;
+  const uid = Number(req?.user?.id);
+  if (!Number.isInteger(uid) || uid <= 0 || req?.user?.role === 'site_demo') return false;
+  const closet = String(row.closet_owner || '').trim();
+  if (!closet || closet === 'sample' || closet.startsWith('shared_') || isWishlistClosetKey(closet)) {
+    return false;
+  }
+  const sharedClosets = Array.isArray(req?.userClosetAuth?.sharedClosets)
+    ? req.userClosetAuth.sharedClosets
+    : [];
+  if (sharedClosets.includes(closet)) return false;
+  if (row.owner_user_id !== null && row.owner_user_id !== undefined) {
+    return Number(row.owner_user_id) === uid;
+  }
+  return closet === String(req?.user?.defaultCloset || '').trim();
+}
+
+/**
+ * @param {any} row
+ * @param {{ includeRecheck?: boolean }} [options]
+ */
+export function parseGarmentRow(row, options = undefined) {
   if (!row) return null;
   const editState = evaluateAuthenticityEditState(row);
   const { authenticity_certified_json: _omitCertifiedBaseline, ...publicRow } = row;
@@ -497,6 +528,17 @@ export function parseGarmentRow(row) {
   const bagSpec = inferBagCarrySpec(row);
   const resolvedNotes = row.notes || '';
   const cpw = costPerWear(row.price, row.wear_count);
+  const opts = options && typeof options === 'object' ? options : null;
+  const includeRecheck =
+    opts?.includeRecheck === true ||
+    Object.prototype.hasOwnProperty.call(row, 'authenticity_recheck_status') ||
+    Object.prototype.hasOwnProperty.call(row, 'authenticity_recheck_notes');
+  const recheckFields = includeRecheck
+    ? {
+        authenticity_recheck_status: row.authenticity_recheck_status ?? null,
+        authenticity_recheck_notes: row.authenticity_recheck_notes ?? null,
+      }
+    : {};
 
   return {
     ...publicRow,
@@ -531,6 +573,7 @@ export function parseGarmentRow(row) {
     ...buildGarmentProofAndOwnershipFields(row, imageUrl, manifestSpec, bagSpec),
     authenticity_edited: Boolean(editState.edited),
     authenticity_edited_at: editState.editedAt,
+    ...recheckFields,
     cpw,
   };
 }

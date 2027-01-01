@@ -119,6 +119,7 @@ export interface AuthenticitySubmissionRecord {
   certificateSha256: string | null;
   garmentEdited?: boolean;
   garmentEditedAt?: string | null;
+  isRecheck?: boolean;
   capturedAngles: Array<{ angleKey: string; labelKo: string; imageSha256: string; supplemental?: boolean }>;
   requestedAdditionalAngles?: string[];
   createdAt: string;

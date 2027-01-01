@@ -1361,36 +1361,106 @@ function ItemDetailContent({
             </div>
           )}
           {canUseAuthenticityGuard && (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 6, borderTop: '1px solid var(--ag-border, rgba(255,255,255,0.1))' }}>
-              <span style={{ fontSize: '0.75rem', opacity: 0.78 }}>
-                {authenticityAction?.description ?? tx(lang, '글로벌·국내 제휴 정가품 검사', 'Global & Domestic Authenticity Guard')}
-              </span>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, paddingTop: 6, borderTop: '1px solid var(--ag-border, rgba(255,255,255,0.1))' }}>
+              <div style={{ flex: '1 1 180px', minWidth: 0 }}>
+                <span style={{ fontSize: '0.75rem', opacity: 0.78 }}>
+                  {authenticityAction?.description ?? tx(lang, '글로벌·국내 제휴 정가품 검사', 'Global & Domestic Authenticity Guard')}
+                </span>
+                {authenticityAction?.recheckNotes && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      setAuthCertOpen(true);
+                    }}
+                    style={{
+                      display: 'block',
+                      width: '100%',
+                      marginTop: 2,
+                      padding: 0,
+                      border: 'none',
+                      background: 'none',
+                      color: 'inherit',
+                      font: 'inherit',
+                      fontSize: '0.72rem',
+                      opacity: 0.85,
+                      textAlign: 'left',
+                      whiteSpace: 'normal',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span
+                      data-auth-recheck-notes="true"
+                      style={{
+                        display: '-webkit-box',
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: 'vertical',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        overflowWrap: 'anywhere',
+                        lineHeight: 1.38,
+                      }}
+                    >
+                      {authenticityAction.recheckNotes}
+                    </span>
+                  </button>
+                )}
+              </div>
               {authenticityAction ? (
-                <button
-                  type="button"
-                  data-open-auth-certificate-btn="true"
-                  onClick={() => {
-                    triggerHaptic('selection');
-                    setAuthCertOpen(true);
-                  }}
-                  style={{
-                    height: 32,
-                    padding: '0 12px',
-                    borderRadius: 9999,
-                    border: '1px solid var(--rarity-unique-border)',
-                    background: 'var(--rarity-unique-pill-bg)',
-                    color: 'var(--rarity-unique-text)',
-                    fontSize: '0.75rem',
-                    fontWeight: 660,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    cursor: 'pointer',
-                  }}
-                >
-                  <ShieldCheck size={13} aria-hidden="true" />
-                  <span>{authenticityAction.label}</span>
-                </button>
+                <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    data-open-auth-certificate-btn="true"
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      setAuthCertOpen(true);
+                    }}
+                    style={{
+                      height: 32,
+                      padding: '0 12px',
+                      borderRadius: 9999,
+                      border: '1px solid var(--rarity-unique-border)',
+                      background: 'var(--rarity-unique-pill-bg)',
+                      color: 'var(--rarity-unique-text)',
+                      fontSize: '0.75rem',
+                      fontWeight: 660,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <ShieldCheck size={13} aria-hidden="true" />
+                    <span>{authenticityAction.label}</span>
+                  </button>
+                  {authenticityAction.canReapply && (
+                    <button
+                      type="button"
+                      data-reapply-authenticity-btn="true"
+                      onClick={() => {
+                        triggerHaptic('selection');
+                        setAuthGuardOpen(true);
+                      }}
+                      style={{
+                        height: 32,
+                        padding: '0 12px',
+                        borderRadius: 9999,
+                        border: '1px solid var(--rarity-unique-border)',
+                        background: 'var(--rarity-unique-pill-bg)',
+                        color: 'var(--rarity-unique-text)',
+                        fontSize: '0.75rem',
+                        fontWeight: 660,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <ShieldCheck size={13} aria-hidden="true" />
+                      <span>{tx(lang, '다시 인증 신청', 'Apply again')}</span>
+                    </button>
+                  )}
+                </div>
               ) : (
                 <button
                   type="button"
@@ -1430,15 +1500,44 @@ function ItemDetailContent({
           lang={lang}
           onClose={() => setAuthGuardOpen(false)}
           onSubmitted={(submission) => {
-            onUpdated?.({
-              ...garment,
-              authenticity_status: submission.status === 'cancelled' ? 'unverified' : submission.status,
-              authenticity_partner: submission.status === 'cancelled' ? null : submission.partnerId,
-              authenticity_submission_id: submission.status === 'cancelled' ? null : submission.id,
-              authenticity_edited: false,
-              authenticity_edited_at: null,
-              possession_verified: true,
-            });
+            const isRecheck =
+              Boolean(submission.isRecheck) ||
+              String(garment.authenticity_status || '').trim().toLowerCase() === 'authentic';
+            if (isRecheck && submission.status !== 'authentic' && submission.status !== 'counterfeit') {
+              const isRejected =
+                submission.status === 'cancelled' || submission.status === 'inconclusive';
+              onUpdated?.({
+                ...garment,
+                authenticity_recheck_status: submission.status,
+                authenticity_recheck_notes: isRejected ? (submission.verdictNotes || null) : null,
+              });
+            } else if (isRecheck && submission.status === 'authentic') {
+              onUpdated?.({
+                ...garment,
+                authenticity_status: 'authentic',
+                authenticity_partner: submission.partnerId,
+                authenticity_submission_id: submission.id,
+                authenticity_verified_at: submission.completedAt ?? garment.authenticity_verified_at,
+                authenticity_edited: Boolean(submission.garmentEdited),
+                authenticity_edited_at: submission.garmentEdited
+                  ? (submission.garmentEditedAt ?? null)
+                  : null,
+                authenticity_recheck_status: null,
+                authenticity_recheck_notes: null,
+              });
+            } else {
+              onUpdated?.({
+                ...garment,
+                authenticity_status: submission.status === 'cancelled' ? 'unverified' : submission.status,
+                authenticity_partner: submission.status === 'cancelled' ? null : submission.partnerId,
+                authenticity_submission_id: submission.status === 'cancelled' ? null : submission.id,
+                authenticity_edited: false,
+                authenticity_edited_at: null,
+                authenticity_recheck_status: null,
+                authenticity_recheck_notes: null,
+                possession_verified: true,
+              });
+            }
             setAuthCertOpen(true);
           }}
         />
@@ -1461,6 +1560,18 @@ function ItemDetailContent({
             authenticityEdited,
             authenticityEditedAt,
           }) => {
+            const isRecheck = Boolean(submission.isRecheck);
+            if (isRecheck && submission.status !== 'authentic' && submission.status !== 'counterfeit') {
+              const isRejected =
+                submission.status === 'cancelled' || submission.status === 'inconclusive';
+              onUpdated?.({
+                ...garment,
+                authenticity_recheck_status: submission.status,
+                authenticity_recheck_notes: isRejected ? (submission.verdictNotes || null) : null,
+              });
+              if (xpAward) onXpAwarded?.(xpAward);
+              return;
+            }
             const nextStatus =
               submission.status === 'cancelled' ? 'unverified' : submission.status;
             const nextEdited =
@@ -1486,6 +1597,8 @@ function ItemDetailContent({
                   : garment.authenticity_verified_at,
               authenticity_edited: nextEdited,
               authenticity_edited_at: nextEditedAt,
+              authenticity_recheck_status: null,
+              authenticity_recheck_notes: null,
               inventory_grade: promotedRarity?.tier || garment.inventory_grade,
               rarity: promotedRarity || garment.rarity,
             });
