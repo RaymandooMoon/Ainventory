@@ -6945,6 +6945,7 @@ html[data-vibrancy-fallback='solid']
   }
 
   .studio-status-capsule-quiet {
+    min-width: 44px;
     padding: 0 4px;
   }
 
@@ -8649,6 +8650,7 @@ html[data-vibrancy-fallback='solid']
   }
 
   .studio-status-capsule-quiet {
+    min-width: 44px;
     padding: 0 4px;
   }
 
