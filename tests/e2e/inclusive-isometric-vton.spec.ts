@@ -317,7 +317,15 @@ async function performStageSwipe(
     direction === 'right'
       ? Math.round(box!.x + box!.width * 0.32)
       : Math.round(box!.x + box!.width * 0.68);
-  const startY = Math.round(box!.y + box!.height * 0.52);
+  // A swipe that starts on a card's remove button belongs to the button, so start just beside it.
+  const startY = await page.evaluate(
+    ({ x, y }) => {
+      const onButton = (at: number) => Boolean(document.elementFromPoint(x, at)?.closest('button'));
+      for (let off = 0; off <= 60; off += 6) if (!onButton(y + off)) return y + off;
+      return y;
+    },
+    { x: startX, y: Math.round(box!.y + box!.height * 0.52) }
+  );
   const endX = direction === 'right' ? startX + deltaPx : startX - deltaPx;
 
   if (speed === 'slow') {
