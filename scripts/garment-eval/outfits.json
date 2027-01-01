@@ -17,7 +17,7 @@
       { "part": ["accessory"], "what": "sunglasses", "at": [0.51, 0.25], "optional": true } ] },
     { "id": "P03", "file": "Dalicam_photo_archive_3.jpg", "people": 2, "items": [
       { "who": "main", "part": ["outer"], "what": "blue denim jacket", "at": [0.68, 0.37] },
-      { "who": "main", "part": ["dress", "bottom"], "what": "red dress", "at": [0.63, 0.59] },
+      { "who": "main", "part": ["dress"], "what": "red dress", "at": [0.63, 0.59] },
       { "who": "main", "part": ["shoes"], "what": "red leopard heels", "at": [0.58, 0.85] },
       { "who": "main", "part": ["bag"], "what": "rattan basket bag", "at": [0.48, 0.6] },
       { "who": "main", "part": ["accessory"], "what": "bracelet or anklet", "at": [0.6, 0.6], "optional": true },

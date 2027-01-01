@@ -31,6 +31,27 @@ describe('garment photo scoring', () => {
     assert.equal(scoreOutfit(truth, [at(2, 'top', 0.6, 0.4), at(1, 'bottom', 0.6, 0.7), at(1, 'top', 0.3, 0.4)]).missed.length, 1);
   });
 
+  it('does not accept a dress read as trousers, a turned box or the whole picture as a box', () => {
+    const dress = { part: ['dress'], what: 'red dress', at: [0.5, 0.5] };
+    assert.equal(scoreOutfit([dress], [{ person: 1, part: 'bottom', box_2d: box(0.5, 0.5) }]).missed.length, 1);
+    assert.equal(scoreOutfit([shirt], [{ person: 1, part: 'top', box_2d: [600, 600, 400, 400] }]).missed.length, 1);
+    assert.equal(scoreOutfit([shirt], [{ person: 1, part: 'top', box_2d: [0, 0, 1000, 1000] }]).missed.length, 1);
+  });
+
+  it('gives the same count in any order of the answer', () => {
+    const truth = [{ part: ['top'], what: 'shirt', at: [0.5, 0.4] }, { part: ['top'], what: 'vest', at: [0.5, 0.58] }];
+    const middle = { person: 1, part: 'top', box_2d: box(0.5, 0.48) };
+    const high = { person: 1, part: 'top', box_2d: box(0.5, 0.25) };
+    assert.equal(scoreOutfit(truth, [middle, high]).missed.length, 0);
+    assert.equal(scoreOutfit(truth, [high, middle]).missed.length, 0);
+  });
+
+  it('counts the same small thing listed twice as wrong', () => {
+    const glasses = { part: ['accessory'], what: 'glasses', at: [0.5, 0.2] };
+    const read = { person: 1, part: 'accessory', box_2d: box(0.5, 0.2) };
+    assert.deepEqual(scoreOutfit([glasses], [read, read]).rows.map((r: { verdict: string }) => r.verdict).sort(), ['found', 'wrong']);
+  });
+
   it('counts every garment of an unread photo as missed', () => {
     assert.equal(scoreOutfit([shirt], []).missed.length, 1);
   });

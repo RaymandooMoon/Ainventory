@@ -200,7 +200,7 @@ async function runOrder() {
     pictures.push({ screen, image: await asAppSends(shot) });
   }
   await browser.close();
-  const total = { lines: 0, found: 0, wrongLines: 0, fields: 0, fieldsRight: 0, split: 0, splitRight: 0, leaks: 0, nameOnlyPartly: 0, failedPictures: 0 };
+  const total = { lines: 0, found: 0, wrongLines: 0, fields: 0, fieldsRight: 0, split: 0, splitRight: 0, leaks: 0, nameOnlyPartly: 0, failedPictures: 0, fieldsNotRead: 0 };
   const results = await pool(pictures, 4, async ({ image }) => read(image, ORDER_PROMPT, ORDER_SCHEMA));
   for (const [i, r] of results.entries()) {
     const { screen } = pictures[i];
@@ -211,7 +211,7 @@ async function runOrder() {
     for (const t of screen.items) {
       total.lines += 1;
       const l = take(t.name);
-      if (!l || (!l.kept && !t.anyPlace)) { problems.push(`missed: ${t.name}`); if (l) l.used = true; continue; }
+      if (!l || (!l.kept && !t.anyPlace)) { problems.push(`missed: ${t.name}`); total.fieldsNotRead += 6; if (l) l.used = true; continue; }
       l.used = true; total.found += 1;
       if (plain(l.name) !== plain(t.name)) total.nameOnlyPartly += 1;
       const want = { name: t.name, brand: t.brand, size: t.size, price_amount: t.amount, purchase_date: t.date, quantity: t.quantity || 1 };
