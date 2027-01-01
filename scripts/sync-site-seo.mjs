@@ -258,11 +258,11 @@ export function renderSiteSeoMetaBlock(snapshot) {
     '      crossorigin',
     '      href="/assets/fonts/pretendard/pretendard.css"',
     '    />',
+    // The logo picture of the first screen. No high priority, so that the first text comes before it, and no
+    // href: a browser that cannot read imagesrcset would fetch one picture here and another in the page.
     '    <link',
     '      rel="preload"',
     '      as="image"',
-    '      fetchpriority="high"',
-    '      href="/assets/logo3d/v1/first-dark-1220.webp"',
     '      imagesrcset="/assets/logo3d/v1/first-dark-680.webp 680w, /assets/logo3d/v1/first-dark-1220.webp 1220w"',
     '      imagesizes="min(77vw, 523px)"',
     '    />',
