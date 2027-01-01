@@ -339,7 +339,7 @@ float sp=q(uB.y*(.7+.6*t.x)*.14),ph=r.y+D*sp,f=fract(ph);
 vec3 u=h3(id,10u+uint(mod(floor(ph),max(1.,256.*sp))));
 float sd=u.x*2.-1.;if(sd>0.)f=1.-f;${/* 왼쪽은 모여들고 오른쪽은 빠져나가 모두 오른쪽으로 흐른다 */''}
 float zs=.62+f*5.2,ze=zs+uB.z*(.6+.8*u.z)*(.5+.5*uT.w)*zs*.7;
-float X=min(.95,(sd<0.?uW.x:uW.y)*.93)*sign(sd)*pow(abs(sd),.55),Y=uC.x*pow(u.y,uC.y)+.01;
+float X=min(min(.95,1.1*uR.x/uR.y),(sd<0.?uW.x:uW.y)*.93)*sign(sd)*pow(abs(sd),.55),Y=uC.x*pow(u.y,uC.y)+.01;
 float bow=.04;
 vec2 a0=vec2(uV.x+(X+bow*zs*.2)/zs,uV.y+(cam-Y)/zs),b0=vec2(uV.x+(X+bow*ze)/ze,uV.y+(cam-Y)/ze);
 vec2 A0=px(a0),B0=px(b0),dir=normalize(B0-A0+1e-4),nn=vec2(-dir.y,dir.x);
@@ -425,7 +425,7 @@ o=body(cl,(A+st)*al);
 }else{${/* 소실점 빛줄기 */''}
 float y=w.x/w.y,g=(c.x+1.)*.5;
 A=(exp(-y*y*3.)*.45+exp(-y*y*26.)*.55)*S(0.,.6,g)*S(1.,.6,g)*(.45+.6*e.x);
-o=body(mix(neon*(.4+1.6*pw),mix(vec3(1),sp(c.x*.3+w.y*.1),.3),1.-uE.x),A*al);
+o=body(mix(mix(vec3(.72,.82,.95),neon,S(.05,.25,pw))*max(.7,.4+1.6*pw),mix(vec3(1),sp(c.x*.3+w.y*.1),.3),1.-uE.x),A*al);
 }
 if(uF.z>0.){${/* 얼굴과 상체에는 0, 다리에는 옅게 */''}
 vec2 p=vec2(gl_FragCoord.x/(uR.x*uR.z),1.-gl_FragCoord.y/(uR.y*uR.z));

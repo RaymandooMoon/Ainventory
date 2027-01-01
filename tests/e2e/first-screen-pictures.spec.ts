@@ -996,35 +996,50 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
   }
 
   /**
-   * Share of small bright marks (drops, flakes, wisps) on the calm floor left and right of the figure.
+   * Share of small bright marks (drops, flakes, glints) on the calm floor left and right of the figure.
    * A pixel counts when it is clearly brighter than the median of its 13 px surroundings, so light,
    * colour and a figure that turned a little do not count.
+   * With `againstBase64` it counts pixels whose small detail, bright or dark, differs from that picture:
+   * a clear stage has glints of its own, and wind shows leaves and trails instead of white marks.
    */
   async function measureStageParticles(
     page: import('@playwright/test').Page,
     pngBase64: string,
-    stageBox: { x: number; y: number; width: number; height: number }
+    stageBox: { x: number; y: number; width: number; height: number },
+    againstBase64: string | null = null
   ): Promise<number> {
     return page.evaluate(
-      async ({ base, box }) => {
-        const img = new Image();
-        await new Promise<void>((resolve, reject) => {
-          img.onload = () => resolve();
-          img.onerror = () => reject(new Error('Failed to decode stage screenshot'));
-          img.src = `data:image/png;base64,${base}`;
-        });
-        const canvas = document.createElement('canvas');
-        canvas.width = window.innerWidth;
-        canvas.height = window.innerHeight;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) throw new Error('No 2D context');
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const luma = (x: number, y: number) => {
-          const p = (y * canvas.width + x) * 4;
-          return data[p] * 0.299 + data[p + 1] * 0.587 + data[p + 2] * 0.114;
+      async ({ base, box, against }) => {
+        const read = async (png: string) => {
+          const img = new Image();
+          await new Promise<void>((resolve, reject) => {
+            img.onload = () => resolve();
+            img.onerror = () => reject(new Error('Failed to decode stage screenshot'));
+            img.src = `data:image/png;base64,${png}`;
+          });
+          const canvas = document.createElement('canvas');
+          canvas.width = window.innerWidth;
+          canvas.height = window.innerHeight;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('No 2D context');
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const luma = (x: number, y: number) => {
+            const p = (y * canvas.width + x) * 4;
+            return data[p] * 0.299 + data[p + 1] * 0.587 + data[p + 2] * 0.114;
+          };
+          return (x: number, y: number) => {
+            const around: number[] = [];
+            for (let dy = -6; dy <= 6; dy += 1) {
+              for (let dx = -6; dx <= 6; dx += 1) around.push(luma(x + dx, y + dy));
+            }
+            around.sort((m, n) => m - n);
+            return luma(x, y) - around[84];
+          };
         };
+        const detail = await read(base);
+        const other = against ? await read(against) : null;
         const y0 = Math.round(box.y + box.height * 0.41);
         const y1 = Math.round(box.y + box.height * 0.84);
         let bright = 0;
@@ -1037,19 +1052,15 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
           const x1 = Math.round(box.x + box.width * to);
           for (let y = y0; y < y1; y += 1) {
             for (let x = x0; x < x1; x += 1) {
-              const around: number[] = [];
-              for (let dy = -6; dy <= 6; dy += 1) {
-                for (let dx = -6; dx <= 6; dx += 1) around.push(luma(x + dx, y + dy));
-              }
-              around.sort((a, b) => a - b);
-              if (luma(x, y) - around[84] > 14) bright += 1;
+              const mark = detail(x, y);
+              if (other ? Math.abs(mark - other(x, y)) > 14 : mark > 14) bright += 1;
               total += 1;
             }
           }
         }
         return total > 0 ? bright / total : 0;
       },
-      { base: pngBase64, box: stageBox }
+      { base: pngBase64, box: stageBox, against: againstBase64 }
     );
   }
 
@@ -1196,13 +1207,15 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
         clearPngBase64 = fullPngBase64;
       } else {
         expect(clearPngBase64.length, 'missing clear baseline screenshot').toBeGreaterThan(0);
-        const clearShare = await measureStageParticles(page, clearPngBase64, stageBox!);
-        const minExtra = weather === 'wind' ? 0.006 : 0.001;
+        const against = weather === 'wind' ? clearPngBase64 : null;
+        const clearShare = await measureStageParticles(page, clearPngBase64, stageBox!, against);
+        // Against itself the clear picture scores 0, so 0.3% of the floor is a real difference.
+        const minExtra = weather === 'wind' ? 0.003 : 0.001;
         // One frame shows a random moment: up to three frames may show the particles.
-        let share = await measureStageParticles(page, fullPngBase64, stageBox!);
+        let share = await measureStageParticles(page, fullPngBase64, stageBox!, against);
         for (let extra = 0; extra < 2 && share < clearShare + minExtra; extra += 1) {
           const next = await captureFullPngOnce(page, label, false);
-          share = Math.max(share, await measureStageParticles(page, next, stageBox!));
+          share = Math.max(share, await measureStageParticles(page, next, stageBox!, against));
         }
         expect(
           share,
