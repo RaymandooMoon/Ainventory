@@ -205,6 +205,7 @@ it('skips removed photos during preparation and aborts only the removed request'
       queuedIdsRef: ref(new Set()),
       inFlightIdsRef: ref(new Set()),
       rowAttemptsRef: ref(rows.createBatchRowAttemptStore()),
+      filesRef: ref(new Map()), repickIdRef: ref(null),
       AbortController, analysisControllers: { current: controllers }, mountedRef: { current: true },
       queueEpochRef: { current: 0 }, useCallback: (fn: unknown) => fn, lang: 'en', items: [],
       submitting: false, PROCESSING_CONCURRENCY: 2, MAX_BATCH_UPLOAD_ITEMS: 10,

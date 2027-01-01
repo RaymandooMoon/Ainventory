@@ -193,6 +193,30 @@ describe('AddGarmentModal registration faults', () => {
     );
   });
 
+  it('offers the bulk sheet in the chooser opened from the closet and from the guide', () => {
+    const modalSrc = readRepoFile('src/components/AddGarmentModal.jsx');
+    assert.match(modalSrc, /data-acq-entry="batch"/);
+    assert.match(modalSrc, /tx\(lang, '사진 여러 장 한꺼번에', 'Add Several Photos at Once'\)/);
+    assert.match(
+      readRepoFile('src/components/WardrobeView.jsx'),
+      /onOpenBatchUpload=\{\(\) => \{\s*setAddModalOpen\(false\);\s*setBatchUploadOpen\(true\);/
+    );
+    assert.match(
+      readRepoFile('src/App.jsx'),
+      /onOpenBatchUpload=\{\(\) => \{\s*setFirstGuideAddModalOpen\(false\);\s*setBatchUploadRequested\(true\);\s*navigateTab\('closet'\);/
+    );
+  });
+
+  it('opens each step at its top and lets an empty name fall back', () => {
+    const modalSrc = readRepoFile('src/components/AddGarmentModal.jsx');
+    assert.match(
+      modalSrc,
+      /formRef\.current\?\.closest\('\.ui-sheet-content'\)\?\.scrollTo\?\.\(\{ top: 0 \}\);\s*\}, \[step\]\);/
+    );
+    const nameInput = modalSrc.slice(modalSrc.indexOf('id="add-garment-name-input"'));
+    assert.doesNotMatch(nameInput.slice(0, nameInput.indexOf('/>')), /\brequired\b/);
+  });
+
   it('passes wishlistClosetKey to AddGarmentModal in WardrobeView and App', () => {
     const wardrobeSrc = readRepoFile('src/components/WardrobeView.jsx');
     assert.match(wardrobeSrc, /\bwishlistClosetKey = null,/);

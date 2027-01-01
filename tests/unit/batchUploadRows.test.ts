@@ -5,6 +5,9 @@ import test from 'node:test';
 import {
   BATCH_CATEGORY_OPTIONS,
   BATCH_NEEDS_REVIEW_MESSAGE,
+  BATCH_PAUSED_MESSAGE,
+  BATCH_PAUSED_NO_IMAGE_MESSAGE,
+  BATCH_SAVE_INTERRUPTED_MESSAGE,
   applyBatchRowCategorySelection,
   applyVisionAnalysisResult,
   buildBatchGarmentPayload,
@@ -18,6 +21,7 @@ import {
   getRemainingBatchSlots,
   getSubmittableBatchRows,
   isBatchRowHandedOver,
+  isBatchRowPaused,
   isBatchRowSubmittable,
   isDefiniteClientRefusal,
   isOfflineQueuedGarmentResponse,
@@ -28,6 +32,7 @@ import {
   markBatchRowSaved,
   nextBatchCategoryInCycle,
   parseVisionCategory,
+  restoreBatchRow,
   shouldCloseBatchSheetAfterSubmit,
 } from '../../src/services/batchUploadRows.ts';
 import { WARDROBE_CATEGORY_OPTIONS } from '../../src/contracts/carbonDesignContract.ts';
@@ -692,7 +697,7 @@ test('closing clears handed-over rows, preserves pending and failed rows, and co
     ['ready', 'save_err', 'read_err', 'review', 'saving', 'proc_empty']
   );
 
-  // On close (abortProcessing), previewed processing rows stop as needs_review/ready and empty ones are cleared.
+  // When a run is stopped (abortProcessing), no waiting picture is dropped and none is called unreadable.
   const closeResult = clearHandedOverBatchRows(
     [...all, processingWithPreview, processingWithCategory],
     { savedIds, queuedIds, abortProcessing: true, lang: 'ko' }
@@ -702,11 +707,10 @@ test('closing clears handed-over rows, preserves pending and failed rows, and co
     'queued',
     'saved_by_set',
     'queued_by_set',
-    'proc_empty',
   ]);
   assert.deepEqual(
     closeResult.kept.map((it) => it.id),
-    ['ready', 'save_err', 'read_err', 'review', 'saving', 'proc_preview', 'proc_cat']
+    ['ready', 'save_err', 'read_err', 'review', 'saving', 'proc_empty', 'proc_preview', 'proc_cat']
   );
   const keptReady = closeResult.kept.find((it) => it.id === 'ready');
   const keptSaveFailed = closeResult.kept.find((it) => it.id === 'save_err');
@@ -719,9 +723,12 @@ test('closing clears handed-over rows, preserves pending and failed rows, and co
 
   const keptProcPreview = closeResult.kept.find((it) => it.id === 'proc_preview');
   assert.equal(keptProcPreview?.status, 'needs_review');
-  assert.equal(keptProcPreview?.failureKind, 'analysis');
-  assert.equal(keptProcPreview?.stageText, '확인 필요');
-  assert.equal(keptProcPreview?.errorMessage, BATCH_NEEDS_REVIEW_MESSAGE.ko);
+  assert.equal(keptProcPreview?.failureKind, 'paused');
+  assert.equal(keptProcPreview?.stageText, '멈춤');
+  assert.equal(keptProcPreview?.errorMessage, BATCH_PAUSED_MESSAGE.ko);
+  const keptProcEmpty = closeResult.kept.find((it) => it.id === 'proc_empty');
+  assert.equal(keptProcEmpty?.status, 'needs_review');
+  assert.equal(keptProcEmpty?.errorMessage, BATCH_PAUSED_NO_IMAGE_MESSAGE.ko);
   assert.equal(keptProcPreview?.colorName, '아이보리');
   assert.equal(keptProcPreview?.brand, 'Archive');
 
@@ -842,7 +849,6 @@ test('BatchGarmentUploadSheet guards completion callbacks, toast, and close with
   );
 
   assert.match(sheetSrc, /mountedRef\.current = false;\s*queueEpochRef\.current \+= 1;/);
-  assert.match(sheetSrc, /if \(open\) return;\s*queueEpochRef\.current \+= 1;/);
   assert.match(sheetSrc, /\[memberId, activeCloset, wishlistClosetKey\]/);
 
   const submitStart = sheetSrc.indexOf('const handleSubmitBatch = async');
@@ -866,11 +872,12 @@ test('BatchGarmentUploadSheet guards completion callbacks, toast, and close with
     submitBody,
     /mountedRef\.current &&\s*memberEpochRef\.current === startMemberEpoch &&\s*submitEpochRef\.current === epoch &&\s*getCurrentDeviceMemberId\(\) === startMemberId[\s\S]*?if \(submitMessage\)\s*\{\s*showToast\?\.\(submitMessage\);/
   );
-  // Closing the sheet stops the analysis, not a running save.
-  assert.match(
-    sheetSrc,
-    /if \(open\) return;(?:(?!submitEpochRef)[\s\S])*?setItems\(kept\);/
-  );
+  // Closing the sheet stops neither the analysis nor a running save. It only clears handed-over cards.
+  const closeStart = sheetSrc.indexOf('if (open) return;');
+  const closeBody = sheetSrc.slice(closeStart, sheetSrc.indexOf('}, [open]);', closeStart));
+  assert.ok(closeStart > 0);
+  assert.match(closeBody, /clearHandedOverBatchRows\(/);
+  assert.doesNotMatch(closeBody, /queueEpochRef|submitEpochRef|abort/);
 });
 
 test('BatchGarmentUploadSheet keeps saving rows until settled on closet change and isolates per-member stores', () => {
@@ -953,6 +960,7 @@ test('BatchGarmentUploadSheet keeps saving rows until settled on closet change a
     [
       ['p-prev', 'needs_review'],
       ['p-cat', 'ready'],
+      ['p-empty', 'needs_review'],
       ['r-saving', 'saving'],
       ['r-saved', 'saved'],
       ['r-queued', 'queued'],
@@ -1264,7 +1272,7 @@ test('BatchGarmentUploadSheet worker continues to next photo when a single row i
   );
 
   const processStart = sheetSrc.indexOf('const processBatchEntries = useCallback');
-  const processEnd = sheetSrc.indexOf('const handleRetryAnalysis =', processStart);
+  const processEnd = sheetSrc.indexOf('const startAnalysis =', processStart);
   assert.ok(processStart >= 0 && processEnd > processStart);
   const processBody = sheetSrc.slice(processStart, processEnd);
   const catchStart = processBody.indexOf('} catch {');
@@ -1355,4 +1363,42 @@ test('executeBatchRowSaveAttempt requires a garment with positive id, keeps queu
 
   assert.equal(isSavedGarmentResponse({ garment: { id: 12 } }), true);
   assert.equal(isOfflineQueuedGarmentResponse({ garment: { id: -1 }, offlineQueued: true }), true);
+});
+
+test('restoreBatchRow never restarts an analysis or a save by itself', () => {
+  const empty = createEmptyBatchRow({ id: 'r', fileName: 'r.jpg', preparingLabel: 'Preparing' });
+  const paused = restoreBatchRow({ ...empty, previewUrl: 'data:image/jpeg;base64,p', name: '내 셔츠' }, 'ko');
+  assert.equal(isBatchRowPaused(paused), true);
+  assert.equal(paused.errorMessage, BATCH_PAUSED_MESSAGE.ko);
+  assert.equal(paused.name, '내 셔츠');
+  assert.equal(restoreBatchRow(empty, 'en').errorMessage, BATCH_PAUSED_NO_IMAGE_MESSAGE.en);
+
+  const ready = applyVisionAnalysisResult(empty, {
+    cutoutUrl: 'data:image/webp;base64,c',
+    analysis: { category: 'top' },
+    lang: 'ko',
+  });
+  assert.equal(restoreBatchRow(ready, 'ko'), ready);
+
+  const interrupted = restoreBatchRow({ ...ready, status: 'saving' }, 'ko');
+  assert.equal(interrupted.status, 'error');
+  assert.equal(interrupted.failureKind, 'save');
+  assert.equal(interrupted.errorMessage, BATCH_SAVE_INTERRUPTED_MESSAGE.ko);
+  assert.equal(isBatchRowSubmittable(interrupted), true);
+
+  // A paused card with a hand-picked type can be saved without another analysis.
+  assert.equal(isBatchRowSubmittable(applyBatchRowCategorySelection(paused, 'top', 'ko')), true);
+});
+
+test('BatchGarmentUploadSheet saves ready cards while others are analysed and offers a way out of an unreadable file', () => {
+  const sheetSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', '..', 'src/components/BatchGarmentUploadSheet.tsx'),
+    'utf8'
+  );
+  assert.match(sheetSrc, /disabled=\{submitting \|\| counts\.submitCount === 0\}/);
+  assert.match(sheetSrc, /processingCount > 0 && counts\.submitCount === 0 \?/);
+  assert.doesNotMatch(sheetSrc, /submittingRef\.current \|\| processingCount > 0/);
+  // The spinner belongs to a running card only.
+  assert.match(sheetSrc, /item\.status !== 'processing' \? \(\s*<ImageOff/);
+  assert.match(sheetSrc, /data-batch-repick-btn="true"/);
 });

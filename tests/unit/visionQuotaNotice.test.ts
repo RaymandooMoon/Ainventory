@@ -444,8 +444,8 @@ describe('vision quota client handling', () => {
     const skipped: Record<string, boolean> = {};
     let apiCalls = 0;
 
-    const { processBatchEntries, handleRetryAnalysis } = runInNewContext(
-      stripTypeScriptTypes(handlers) + '\n;({ processBatchEntries, handleRetryAnalysis })',
+    const { processBatchEntries, startAnalysis } = runInNewContext(
+      stripTypeScriptTypes(handlers) + '\n;({ processBatchEntries, startAnalysis })',
       {
         ...rows,
         AbortController,
@@ -498,7 +498,7 @@ describe('vision quota client handling', () => {
       }
     ) as {
       processBatchEntries: (entries: Array<{ id: string; file: File }>, epoch: number) => Promise<void>;
-      handleRetryAnalysis: (id: string) => void;
+      startAnalysis: (ids: string[]) => void;
     };
 
     await processBatchEntries(
@@ -519,7 +519,7 @@ describe('vision quota client handling', () => {
       ['My Coat', 'My Shirt', 'My Pants']
     );
 
-    handleRetryAnalysis('r2');
+    startAnalysis(['r2']);
     assert.equal(apiCalls, 1);
   });
 

@@ -16,7 +16,7 @@ import {
 
 export const GARMENT_DRAFT_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const IDB_NAME = 'ainventory_garment_drafts_v1';
-const IDB_STORE = 'drafts';
+export const GARMENT_DRAFT_STORE = 'drafts';
 const IDB_VERSION = 1;
 
 export interface AddGarmentExistingDraft {
@@ -244,7 +244,7 @@ export function buildDraftSummaryTitle(
   return isEn ? 'Live camera item draft' : '실물 등록 입력 중';
 }
 
-function openDraftDb(): Promise<IDBDatabase | null> {
+export function openGarmentDraftDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined' || !indexedDB) {
     return Promise.resolve(null);
   }
@@ -253,8 +253,8 @@ function openDraftDb(): Promise<IDBDatabase | null> {
       const req = indexedDB.open(IDB_NAME, IDB_VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
-        if (!db.objectStoreNames.contains(IDB_STORE)) {
-          db.createObjectStore(IDB_STORE, { keyPath: 'scopeKey' });
+        if (!db.objectStoreNames.contains(GARMENT_DRAFT_STORE)) {
+          db.createObjectStore(GARMENT_DRAFT_STORE, { keyPath: 'scopeKey' });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -267,7 +267,7 @@ function openDraftDb(): Promise<IDBDatabase | null> {
 }
 
 async function putDraftInIdb(draft: GarmentRegistrationDraft): Promise<void> {
-  const db = await openDraftDb();
+  const db = await openGarmentDraftDb();
   if (!db) return;
   await new Promise<void>((resolve) => {
     let settled = false;
@@ -282,8 +282,8 @@ async function putDraftInIdb(draft: GarmentRegistrationDraft): Promise<void> {
       resolve();
     };
     try {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).put(draft);
+      const tx = db.transaction(GARMENT_DRAFT_STORE, 'readwrite');
+      tx.objectStore(GARMENT_DRAFT_STORE).put(draft);
       tx.oncomplete = finish;
       tx.onerror = finish;
       tx.onabort = finish;
@@ -297,7 +297,7 @@ async function deleteDraftFromIdb(
   scopeKey: string,
   expectedOwnerId: string = getCurrentDeviceMemberId()
 ): Promise<void> {
-  const db = await openDraftDb();
+  const db = await openGarmentDraftDb();
   if (!db) return;
   await new Promise<void>((resolve) => {
     let settled = false;
@@ -312,8 +312,8 @@ async function deleteDraftFromIdb(
       resolve();
     };
     try {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      const store = tx.objectStore(IDB_STORE);
+      const tx = db.transaction(GARMENT_DRAFT_STORE, 'readwrite');
+      const store = tx.objectStore(GARMENT_DRAFT_STORE);
       const getReq = store.get(scopeKey);
       getReq.onsuccess = () => {
         const existing = getReq.result as GarmentRegistrationDraft | undefined;
@@ -333,12 +333,12 @@ async function deleteDraftFromIdb(
 }
 
 async function getDraftFromIdb(scopeKey: string): Promise<GarmentRegistrationDraft | null> {
-  const db = await openDraftDb();
+  const db = await openGarmentDraftDb();
   if (!db) return null;
   return new Promise((resolve) => {
     try {
-      const tx = db.transaction(IDB_STORE, 'readonly');
-      const req = tx.objectStore(IDB_STORE).get(scopeKey);
+      const tx = db.transaction(GARMENT_DRAFT_STORE, 'readonly');
+      const req = tx.objectStore(GARMENT_DRAFT_STORE).get(scopeKey);
       req.onsuccess = () => {
         const result = (req.result as GarmentRegistrationDraft | undefined) ?? null;
         db.close();
@@ -467,7 +467,7 @@ export async function clearAllGarmentDrafts(): Promise<void> {
   pendingIdbTimers.clear();
   memoryDrafts.clear();
 
-  const db = await openDraftDb();
+  const db = await openGarmentDraftDb();
   if (!db) return;
 
   await new Promise<void>((resolve) => {
@@ -483,15 +483,15 @@ export async function clearAllGarmentDrafts(): Promise<void> {
       resolve();
     };
     try {
-      if (db.objectStoreNames && !db.objectStoreNames.contains(IDB_STORE)) {
+      if (db.objectStoreNames && !db.objectStoreNames.contains(GARMENT_DRAFT_STORE)) {
         finish();
         return;
       }
-      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const tx = db.transaction(GARMENT_DRAFT_STORE, 'readwrite');
       tx.oncomplete = finish;
       tx.onerror = finish;
       tx.onabort = finish;
-      const req = tx.objectStore(IDB_STORE).clear();
+      const req = tx.objectStore(GARMENT_DRAFT_STORE).clear();
       if (req && typeof req === 'object') {
         req.onerror = finish;
       }

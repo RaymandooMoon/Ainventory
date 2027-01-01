@@ -6,6 +6,7 @@ import {
   Check,
   ChevronLeft,
   Globe,
+  Images,
   Loader2,
   Lock,
   RotateCcw,
@@ -310,6 +311,11 @@ function AddGarmentForm({
       ? initialDraft.step
       : 0
   );
+  const formRef = useRef(null);
+  // Each step starts at its top, so the sticky preview never covers the step tabs or the AI status line.
+  useEffect(() => {
+    formRef.current?.closest('.ui-sheet-content')?.scrollTo?.({ top: 0 });
+  }, [step]);
   const [liveCameraOpen, setLiveCameraOpen] = useState(false);
   const [captureProofToken, setCaptureProofToken] = useState(
     () => initialDraft?.captureProofToken ?? ''
@@ -1944,7 +1950,11 @@ function AddGarmentForm({
   );
 
   return (
-    <form onSubmit={handleSubmit} className="hig-add-garment-form hig-guided-reg-form">
+    <form
+      ref={formRef}
+      onSubmit={handleSubmit}
+      className="hig-add-garment-form hig-guided-reg-form"
+    >
       {/* Live Camera-Only Inputs (Zero Gallery Upload Policy) */}
       <input
         id={CARBON_DOM_CONTRACT.wardrobeCameraInputId}
@@ -2617,7 +2627,6 @@ function AddGarmentForm({
                     setName(e.target.value);
                   }}
                   maxLength={120}
-                  required
                 />
               </div>
 
@@ -3561,6 +3570,7 @@ function AddGarmentModalContent({
   lang = 'ko',
   onClose,
   onRegistered,
+  onOpenBatchUpload,
   showToast,
 }) {
   const effectiveRealCloset = realClosetKey || activeCloset;
@@ -3765,6 +3775,39 @@ function AddGarmentModalContent({
           </div>
 
           <div className="acq-mode-grid">
+            {onOpenBatchUpload && !isWishlistMode ? (
+              <button
+                type="button"
+                className="acq-mode-card"
+                data-acq-entry="batch"
+                onClick={() => {
+                  triggerHaptic('selection');
+                  onOpenBatchUpload();
+                }}
+              >
+                <span className="acq-mode-icon" aria-hidden="true">
+                  <Images size={21} />
+                </span>
+                <span className="acq-mode-body">
+                  <span className="acq-mode-row">
+                    <span className="acq-mode-name">
+                      {tx(lang, '사진 여러 장 한꺼번에', 'Add Several Photos at Once')}
+                    </span>
+                    <span className="acq-mode-pill">
+                      {tx(lang, '최대 10장', 'Up to 10')}
+                    </span>
+                  </span>
+                  <p className="acq-mode-copy">
+                    {tx(
+                      lang,
+                      '갤러리에 있는 옷 사진을 골라 여러 벌을 한 번에 등록해요. 옷이 많으면 이 방법이 가장 빨라요.',
+                      'Pick clothing photos from your gallery and add several items together. Fastest when you have a lot to add.'
+                    )}
+                  </p>
+                </span>
+              </button>
+            ) : null}
+
             <button
               type="button"
               className="acq-mode-card is-primary"
@@ -3969,6 +4012,7 @@ export default function AddGarmentModal({
   lang = 'ko',
   onClose,
   onRegistered,
+  onOpenBatchUpload = null,
   showToast,
 }) {
   if (!open) return null;
@@ -3983,6 +4027,7 @@ export default function AddGarmentModal({
       lang={lang}
       onClose={onClose}
       onRegistered={onRegistered}
+      onOpenBatchUpload={onOpenBatchUpload}
       showToast={showToast}
     />
   );

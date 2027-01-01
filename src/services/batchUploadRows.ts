@@ -12,7 +12,7 @@ export type BatchUploadRowStatus =
   | 'saved'
   | 'error';
 
-export type BatchUploadFailureKind = 'read' | 'analysis' | 'save';
+export type BatchUploadFailureKind = 'read' | 'analysis' | 'paused' | 'save';
 
 export interface BatchCategoryOption {
   key: WardrobeCategoryKey;
@@ -41,6 +41,21 @@ export const BATCH_CATEGORY_OPTIONS: ReadonlyArray<BatchCategoryOption> =
 export const BATCH_NEEDS_REVIEW_MESSAGE = {
   ko: '사진을 읽지 못했어요. 종류를 골라 주세요.',
   en: "We couldn't read this photo. Pick a type.",
+} as const;
+
+export const BATCH_PAUSED_MESSAGE = {
+  ko: '분석이 멈췄어요. 이어서 분석하거나 종류를 골라 주세요.',
+  en: 'Analysis stopped. Continue it or pick a type.',
+} as const;
+
+export const BATCH_PAUSED_NO_IMAGE_MESSAGE = {
+  ko: '분석이 멈췄어요. 이어서 분석해 주세요.',
+  en: 'Analysis stopped. Continue it to add this photo.',
+} as const;
+
+export const BATCH_SAVE_INTERRUPTED_MESSAGE = {
+  ko: '저장이 끝나기 전에 멈췄어요. 다시 등록해 주세요.',
+  en: 'Saving stopped before it finished. Add it again.',
 } as const;
 
 export interface BatchUploadQueueItem {
@@ -272,6 +287,36 @@ export function markBatchRowReadFailed(
     errorMessage,
     failureKind: 'read',
   };
+}
+
+/** Stops a running analysis without dropping the card. The member decides when to start it again. */
+export function pauseBatchRow(item: BatchUploadQueueItem, lang: string): BatchUploadQueueItem {
+  if (item.status !== 'processing') return item;
+  const message =
+    item.cutoutUrl || item.previewUrl ? BATCH_PAUSED_MESSAGE : BATCH_PAUSED_NO_IMAGE_MESSAGE;
+  return {
+    ...item,
+    status: 'needs_review',
+    stageText: localized(lang, '멈춤', 'Paused'),
+    errorMessage: localized(lang, message.ko, message.en),
+    failureKind: 'paused',
+  };
+}
+
+/** Brings a card kept on this device back to a state that waits for the member. */
+export function restoreBatchRow(item: BatchUploadQueueItem, lang: string): BatchUploadQueueItem {
+  if (item.status === 'saving') {
+    return markBatchRowSaveFailed(
+      item,
+      localized(lang, BATCH_SAVE_INTERRUPTED_MESSAGE.ko, BATCH_SAVE_INTERRUPTED_MESSAGE.en),
+      lang
+    );
+  }
+  return pauseBatchRow(item, lang);
+}
+
+export function isBatchRowPaused(item: BatchUploadQueueItem): boolean {
+  return item.status === 'needs_review' && item.failureKind === 'paused';
 }
 
 export function markBatchRowSaveFailed(
@@ -542,11 +587,6 @@ export function clearHandedOverBatchRows(
       continue;
     }
     if (abortProcessing && item.status === 'processing') {
-      // Aborted processing rows without a preview cannot be retried or submitted.
-      if (!item.cutoutUrl && !item.previewUrl) {
-        clearedIds.push(item.id);
-        continue;
-      }
       if (item.category) {
         kept.push({
           ...item,
@@ -556,17 +596,7 @@ export function clearHandedOverBatchRows(
           failureKind: undefined,
         });
       } else {
-        kept.push({
-          ...item,
-          status: 'needs_review',
-          stageText: localized(lang, '확인 필요', 'Needs review'),
-          errorMessage: localized(
-            lang,
-            BATCH_NEEDS_REVIEW_MESSAGE.ko,
-            BATCH_NEEDS_REVIEW_MESSAGE.en
-          ),
-          failureKind: 'analysis',
-        });
+        kept.push(pauseBatchRow(item, lang));
       }
       continue;
     }

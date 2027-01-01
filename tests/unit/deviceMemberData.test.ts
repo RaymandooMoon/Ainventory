@@ -30,6 +30,13 @@ import {
   saveStoredSkinProfile,
 } from '../../src/services/skinProfileStore.ts';
 import {
+  BATCH_DRAFT_TTL_MS,
+  loadBatchDraftRows,
+  removeBatchDraftRow,
+  saveBatchDraftRow,
+} from '../../src/services/batchUploadDraftStore.ts';
+import { createEmptyBatchRow } from '../../src/services/batchUploadRows.ts';
+import {
   CHARACTER_IDENTITY_ANCHOR_STORAGE_KEY,
   clearCharacterIdentityAnchors,
   getStoredCharacterIdentityAnchor,
@@ -630,6 +637,46 @@ describe('deviceMemberData', () => {
     restoreGlobalProperty('indexedDB', prevIndexedDb);
     restoreGlobalProperty('sessionStorage', prevSessionStorage);
     restoreGlobalProperty('localStorage', prevLocalStorage);
+  });
+
+  it('여러 벌 등록 카드는 회원별로 기기에 남고, 저장·제거·로그아웃 때 지워진다', async () => {
+    const row = (id: string) => ({
+      item: {
+        ...createEmptyBatchRow({ id, fileName: `${id}.jpg`, preparingLabel: '사진 준비 중' }),
+        previewUrl: `data:image/jpeg;base64,${id}`,
+      },
+    });
+    const loadedIds = async (owner: string) =>
+      (await loadBatchDraftRows(owner)).map(({ item }) => item.id);
+
+    setCurrentDeviceMemberId(101);
+    void saveBatchDraftRow('101', row('batch-1-0'));
+    void saveBatchDraftRow('101', row('batch-1-1'));
+    void saveBatchDraftRow('101', row('batch-1-2'));
+    void removeBatchDraftRow('101', 'batch-1-1');
+    assert.deepEqual(await loadedIds('101'), ['batch-1-0', 'batch-1-2']);
+    // The single-add draft in the same store is left alone.
+    assert.equal(await loadGarmentDraft('closet-a'), null);
+
+    // Another member neither reads them nor is written to by a late save of the first member.
+    setCurrentDeviceMemberId(202);
+    assert.deepEqual(await loadedIds('202'), []);
+    assert.deepEqual(await loadedIds('101'), []);
+    await saveBatchDraftRow('101', row('batch-1-3'));
+    assert.equal(fakeIndexedDb.getStoreSize(GARMENT_DRAFT_DB_NAME, GARMENT_DRAFT_STORE_NAME), 2);
+
+    // Cards older than the limit are removed when they are read.
+    setCurrentDeviceMemberId(101);
+    assert.deepEqual(await loadBatchDraftRows('101', Date.now() + BATCH_DRAFT_TTL_MS + 1000), []);
+    assert.equal(fakeIndexedDb.getStoreSize(GARMENT_DRAFT_DB_NAME, GARMENT_DRAFT_STORE_NAME), 0);
+
+    await saveBatchDraftRow('101', row('batch-2-0'));
+    await purgeAllLocalUserData();
+    assert.equal(fakeIndexedDb.getStoreSize(GARMENT_DRAFT_DB_NAME, GARMENT_DRAFT_STORE_NAME), 0);
+
+    // Without a signed-in member nothing is kept.
+    await saveBatchDraftRow(GUEST_DEVICE_OWNER_ID, row('batch-3-0'));
+    assert.equal(fakeIndexedDb.getStoreSize(GARMENT_DRAFT_DB_NAME, GARMENT_DRAFT_STORE_NAME), 0);
   });
 
   it('다른 회원이 로그인하면 이전 기기 미디어를 모두 비우고 새 소유자를 기록한다', async () => {

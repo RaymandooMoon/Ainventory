@@ -2,7 +2,7 @@ import { useModalA11y } from '../hooks/useModalA11y.ts';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, Check, Loader2, Plus, RotateCcw, X } from 'lucide-react';
+import { ArrowRight, Check, ImageOff, Loader2, Plus, RotateCcw, X } from 'lucide-react';
 import type { GarmentRecord, WardrobeCategoryKey } from '../contracts/carbonDesignContract.ts';
 import {
   BATCH_CATEGORY_OPTIONS,
@@ -21,13 +21,21 @@ import {
   getBatchRowCounts,
   getRemainingBatchSlots,
   getSubmittableBatchRows,
+  isBatchRowHandedOver,
+  isBatchRowPaused,
   markBatchRowQueued,
   markBatchRowReadFailed,
   markBatchRowSaveFailed,
   markBatchRowSaved,
   nextBatchCategoryInCycle,
+  restoreBatchRow,
   shouldCloseBatchSheetAfterSubmit,
 } from '../services/batchUploadRows.ts';
+import {
+  loadBatchDraftRows,
+  removeBatchDraftRow,
+  saveBatchDraftRow,
+} from '../services/batchUploadDraftStore.ts';
 import {
   prepareUploadPreview,
   runOnDeviceMlCutoutWithDeadline,
@@ -69,6 +77,14 @@ export interface BatchGarmentUploadSheetProps {
   showToast?: (message: string) => void;
 }
 
+/** A picture waiting for analysis. Steps whose result is already given are skipped. */
+interface BatchQueueEntry {
+  id: string;
+  file?: File;
+  previewUrl?: string;
+  cutoutUrl?: string;
+}
+
 const CUTOUT_DEADLINE_MS = 9500;
 const BATCH_QUOTA_LEFTOVER_COPY = {
   ko: '자동 분석 횟수를 다 써서 남겨 두었어요. 종류를 직접 골라 주세요.',
@@ -91,7 +107,7 @@ export default function BatchGarmentUploadSheet({
   const analysisControllers = useRef(new Map<string, AbortController>());
   const queueEpochRef = useRef(0);
   const memberEpochRef = useRef(0);
-  // Closing the sheet stops the analysis but not a running save, so saves count by closet and account.
+  // A closet change stops the analysis but not a running save, so saves count by closet and account.
   const submitEpochRef = useRef(0);
 
   const [saveTarget, setSaveTarget] = useState<'closet' | 'wishlist'>(
@@ -109,6 +125,13 @@ export default function BatchGarmentUploadSheet({
   const inFlightIdsRef = useRef(new Set<string>());
   const rowAttemptsRef = useRef(createBatchRowAttemptStore());
   const itemsRef = useRef(items);
+  // Picked photos that have no preview yet, so a stopped card can still be started again.
+  const filesRef = useRef(new Map<string, File>());
+  // Cards as last kept on this device, and the list of an earlier member that must not be kept.
+  const keptRowsRef = useRef(new Map<string, BatchUploadQueueItem>());
+  const staleItemsRef = useRef<BatchUploadQueueItem[] | null>(null);
+  // Card whose unreadable photo is being picked again.
+  const repickIdRef = useRef<string | null>(null);
   const langRef = useRef(lang);
   const memberId = getCurrentDeviceMemberId();
   const scopeRef = useRef({ memberId, activeCloset, wishlistClosetKey });
@@ -146,6 +169,10 @@ export default function BatchGarmentUploadSheet({
       queuedIdsRef.current = new Set<string>();
       inFlightIdsRef.current = new Set<string>();
       rowAttemptsRef.current = createBatchRowAttemptStore();
+      // The earlier member's cards stay on this device under that member only.
+      filesRef.current = new Map();
+      keptRowsRef.current = new Map();
+      staleItemsRef.current = itemsRef.current;
       setItems([]);
       setBgKeptOriginalMap({});
       setQuotaSkippedMap({});
@@ -191,20 +218,64 @@ export default function BatchGarmentUploadSheet({
     };
   }, []);
 
-  // 창을 닫으면 진행 중인 분석은 멈추고, 이미 넘긴 항목(등록됨, 저장 대기)만 비워요.
+  // Cards kept on this device come back as they were. A stopped analysis waits for the member.
+  useEffect(() => {
+    let active = true;
+    void loadBatchDraftRows(memberId).then((rows) => {
+      if (!active) return;
+      const known = new Set(itemsRef.current.map((it) => it.id));
+      const added = rows.filter((row) => !known.has(row.item.id));
+      if (added.length === 0) return;
+      for (const { item, file, frozenAttempt, nextAttempt } of added) {
+        keptRowsRef.current.set(item.id, item);
+        if (file) filesRef.current.set(item.id, file);
+        if (frozenAttempt) {
+          rowAttemptsRef.current.frozen.set(item.id, { ...frozenAttempt, outcome: 'unknown' });
+        }
+        if (nextAttempt) rowAttemptsRef.current.nextAttempt.set(item.id, nextAttempt);
+      }
+      const restored = added.map((row) => restoreBatchRow(row.item, langRef.current));
+      setItems((prev) => [...restored, ...prev]);
+    });
+    return () => {
+      active = false;
+    };
+  }, [memberId]);
+
+  // Every changed card is kept on this device until it is saved, queued or removed.
+  useEffect(() => {
+    if (items === staleItemsRef.current) return;
+    const keptRows = keptRowsRef.current;
+    const files = filesRef.current;
+    const pendingIds = new Set<string>();
+    for (const item of items) {
+      if (item.previewUrl) files.delete(item.id);
+      if (isBatchRowHandedOver(item)) continue;
+      pendingIds.add(item.id);
+      if (keptRows.get(item.id) === item) continue;
+      keptRows.set(item.id, item);
+      void saveBatchDraftRow(memberId, {
+        item,
+        file: files.get(item.id),
+        frozenAttempt: rowAttemptsRef.current.frozen.get(item.id),
+        nextAttempt: rowAttemptsRef.current.nextAttempt.get(item.id),
+      });
+    }
+    for (const id of [...keptRows.keys()]) {
+      if (pendingIds.has(id)) continue;
+      keptRows.delete(id);
+      files.delete(id);
+      void removeBatchDraftRow(memberId, id);
+    }
+  }, [items, memberId]);
+
+  // 창을 닫아도 분석은 이어지고, 이미 넘긴 항목(등록됨, 저장 대기)만 비워요.
   useEffect(() => {
     if (open) return;
-    queueEpochRef.current += 1;
-    if (analysisControllers.current.size > 0) {
-      for (const controller of analysisControllers.current.values()) controller.abort();
-      analysisControllers.current.clear();
-    }
     const prev = itemsRef.current;
     const { kept, clearedIds } = clearHandedOverBatchRows(prev, {
       savedIds: savedIdsRef.current,
       queuedIds: queuedIdsRef.current,
-      abortProcessing: true,
-      lang: langRef.current,
     });
     for (const id of clearedIds) {
       savedIdsRef.current.delete(id);
@@ -213,8 +284,9 @@ export default function BatchGarmentUploadSheet({
       rowAttemptsRef.current.frozen.delete(id);
       rowAttemptsRef.current.nextAttempt.delete(id);
     }
-    if (kept.length !== prev.length || kept.some((item, idx) => item !== prev[idx])) {
-      setItems(kept);
+    if (kept.length !== prev.length) {
+      const cleared = new Set(clearedIds);
+      setItems((curr) => curr.filter((it) => !cleared.has(it.id)));
       if (clearedIds.length > 0) {
         setBgKeptOriginalMap((curr) => {
           const next = { ...curr };
@@ -231,8 +303,24 @@ export default function BatchGarmentUploadSheet({
     }
   }, [open]);
 
+  const closeSheet = useCallback(() => {
+    const hasUnsaved = itemsRef.current.some(
+      (it) => !isBatchRowHandedOver(it, savedIdsRef.current, queuedIdsRef.current)
+    );
+    if (hasUnsaved) {
+      showToast?.(
+        tx(
+          lang,
+          '등록 전 사진을 이 기기에 남겨 뒀어요.',
+          'Unsaved photos stay on this device.'
+        )
+      );
+    }
+    onClose();
+  }, [lang, onClose, showToast]);
+
   const dialogRef = useRef<HTMLDivElement>(null);
-  useModalA11y({ open, containerRef: dialogRef, onClose, closeDisabled: submitting });
+  useModalA11y({ open, containerRef: dialogRef, onClose: closeSheet, closeDisabled: submitting });
 
   useEffect(() => {
     if (!open) return;
@@ -244,10 +332,10 @@ export default function BatchGarmentUploadSheet({
   useEffect(() => {
     if (!open) return undefined;
     return pushBackHandler(() => {
-      if (!submitting) onClose();
+      if (!submitting) closeSheet();
       return true;
     });
-  }, [open, onClose, submitting]);
+  }, [open, closeSheet, submitting]);
 
   const runVisionAnalysisForRow = useCallback(
     async (
@@ -343,7 +431,7 @@ export default function BatchGarmentUploadSheet({
 
   const processBatchEntries = useCallback(
     async (
-      entries: Array<{ id: string; file: File }>,
+      entries: BatchQueueEntry[],
       epoch: number
     ) => {
       let cursor = 0;
@@ -357,7 +445,9 @@ export default function BatchGarmentUploadSheet({
           if (!controller) continue;
           const { signal } = controller;
           try {
-            const previewUrl = await prepareUploadPreview(entry.file, 1200, 0.86);
+            const previewUrl =
+              entry.previewUrl ||
+              (entry.file ? await prepareUploadPreview(entry.file, 1200, 0.86) : '');
             if (signal.aborted) continue;
             if (!previewUrl) throw new Error('empty_preview');
 
@@ -374,12 +464,9 @@ export default function BatchGarmentUploadSheet({
               )
             );
 
-            const cutout = await runOnDeviceMlCutoutWithDeadline(
-              previewUrl,
-              {},
-              CUTOUT_DEADLINE_MS,
-              signal
-            );
+            const cutout = entry.cutoutUrl
+              ? { cutoutDataUrl: entry.cutoutUrl }
+              : await runOnDeviceMlCutoutWithDeadline(previewUrl, {}, CUTOUT_DEADLINE_MS, signal);
             const cutoutUrl = cutout?.cutoutDataUrl || previewUrl;
             const bgKeptOriginal = !cutout?.cutoutDataUrl;
             if (!mountedRef.current || queueEpochRef.current !== epoch) return;
@@ -425,51 +512,45 @@ export default function BatchGarmentUploadSheet({
     [lang, runVisionAnalysisForRow]
   );
 
-  const handleRetryAnalysis = (id: string) => {
+  const startAnalysis = (ids: string[]) => {
     if (submittingRef.current || visionQuotaExceededRef.current) return;
-    const target = items.find((it) => it.id === id);
-    const imageUrl = target?.cutoutUrl || target?.previewUrl || '';
-    if (
-      !target ||
-      !imageUrl ||
-      target.status === 'saved' ||
-      target.status === 'saving' ||
-      target.status === 'queued'
-    ) {
-      return;
+    const entries: BatchQueueEntry[] = [];
+    for (const it of items) {
+      if (!ids.includes(it.id) || it.status !== 'needs_review') continue;
+      const file = filesRef.current.get(it.id);
+      if (!it.cutoutUrl && !it.previewUrl && !file) continue;
+      entries.push({ id: it.id, file, previewUrl: it.previewUrl, cutoutUrl: it.cutoutUrl });
     }
+    if (entries.length === 0) return;
 
     triggerHaptic('selection');
     clearAiConsentDeclineCooldown();
-    analysisControllers.current.get(id)?.abort();
-    const controller = new AbortController();
-    analysisControllers.current.set(id, controller);
-    const epoch = queueEpochRef.current;
-
+    for (const { id } of entries) {
+      analysisControllers.current.get(id)?.abort();
+      analysisControllers.current.set(id, new AbortController());
+    }
+    const startedIds = new Set(entries.map((entry) => entry.id));
     setItems((prev) =>
       prev.map((it) =>
-        it.id === id
+        startedIds.has(it.id)
           ? {
               ...it,
               status: 'processing',
-              stageText: tx(lang, '자동 분류 중', 'Tagging'),
+              stageText: tx(lang, '순서 기다리는 중', 'Waiting'),
               errorMessage: undefined,
               failureKind: undefined,
             }
           : it
       )
     );
-
-    void runVisionAnalysisForRow(id, imageUrl, controller.signal, epoch).finally(() => {
-      if (analysisControllers.current.get(id) === controller) {
-        analysisControllers.current.delete(id);
-      }
-    });
+    void processBatchEntries(entries, queueEpochRef.current);
   };
 
   const handleSelectFiles = (e: ChangeEvent<HTMLInputElement>) => {
     const selectedFiles = Array.from(e.target.files || []);
     e.target.value = '';
+    const repickId = repickIdRef.current;
+    repickIdRef.current = null;
     const picked: File[] = [];
     const skippedNames: string[] = [];
     for (const f of selectedFiles) {
@@ -492,9 +573,10 @@ export default function BatchGarmentUploadSheet({
       );
     }
     if (picked.length === 0) return;
+    if (repickId) handleRemoveItem(repickId);
 
     const remainingSlots = getRemainingBatchSlots(
-      items,
+      items.filter((it) => it.id !== repickId),
       MAX_BATCH_UPLOAD_ITEMS,
       savedIdsRef.current,
       queuedIdsRef.current
@@ -523,10 +605,11 @@ export default function BatchGarmentUploadSheet({
 
     triggerHaptic('selection');
     const epoch = queueEpochRef.current;
-    const newEntries: Array<{ id: string; file: File }> = [];
+    const newEntries: BatchQueueEntry[] = [];
     const placeholders: BatchUploadQueueItem[] = accepted.map((file, idx) => {
       const id = `batch-${Date.now()}-${idx}-${Math.random().toString(16).slice(2, 7)}`;
       analysisControllers.current.set(id, new AbortController());
+      filesRef.current.set(id, file);
       newEntries.push({ id, file });
       return createEmptyBatchRow({
         id,
@@ -556,6 +639,11 @@ export default function BatchGarmentUploadSheet({
       delete next[id];
       return next;
     });
+  };
+
+  const handleRepick = (id: string) => {
+    repickIdRef.current = id;
+    fileInputRef.current?.click();
   };
 
   const handleSelectCategory = (id: string, category: WardrobeCategoryKey) => {
@@ -610,9 +698,10 @@ export default function BatchGarmentUploadSheet({
 
   const counts = useMemo(() => getBatchRowCounts(items), [items]);
   const processingCount = counts.processingCount;
+  const pausedIds = items.filter(isBatchRowPaused).map((it) => it.id);
 
   const handleSubmitBatch = async () => {
-    if (submittingRef.current || processingCount > 0) return;
+    if (submittingRef.current) return;
     const savedIds = savedIdsRef.current;
     const queuedIds = queuedIdsRef.current;
     const inFlightIds = inFlightIdsRef.current;
@@ -818,7 +907,7 @@ export default function BatchGarmentUploadSheet({
       className="batch-upload-backdrop"
       data-batch-upload-sheet="true"
       onClick={() => {
-        if (!submitting) onClose();
+        if (!submitting) closeSheet();
       }}
     >
       <div
@@ -854,7 +943,7 @@ export default function BatchGarmentUploadSheet({
             className="batch-upload-close-btn"
             aria-label={tx(lang, '닫기', 'Close')}
             disabled={submitting}
-            onClick={onClose}
+            onClick={closeSheet}
           >
             <X size={18} aria-hidden="true" />
           </button>
@@ -950,6 +1039,24 @@ export default function BatchGarmentUploadSheet({
               {visionQuotaNotice}
             </div>
           ) : null}
+          {pausedIds.length > 1 && !visionQuotaNotice ? (
+            <button
+              type="button"
+              className="batch-upload-retry-btn batch-upload-resume-all-btn tabular-nums"
+              data-batch-resume-all-btn="true"
+              disabled={submitting}
+              onClick={() => startAnalysis(pausedIds)}
+            >
+              <RotateCcw size={14} aria-hidden="true" />
+              <span>
+                {tx(
+                  lang,
+                  `멈춘 사진 ${pausedIds.length}장 이어서 분석`,
+                  `Continue analysis of ${pausedIds.length} photos`
+                )}
+              </span>
+            </button>
+          ) : null}
           <div className="batch-upload-grid">
             {items.map((item, idx) => {
               const catMeta = item.category ? getBatchCategoryMeta(item.category) : null;
@@ -960,6 +1067,7 @@ export default function BatchGarmentUploadSheet({
                 item.status === 'saving' ||
                 item.status === 'queued';
               const isNeedsReview = item.status === 'needs_review';
+              const isReadFailed = item.status === 'error' && item.failureKind === 'read';
               const metaSummary = [item.colorName, item.brand || item.fabric].filter(Boolean).join(' · ');
               return (
                 <article
@@ -981,7 +1089,7 @@ export default function BatchGarmentUploadSheet({
                       </button>
                     ) : (
                       <span className="batch-upload-status-chip">
-                        {item.status === 'processing'
+                        {item.status === 'processing' || isReadFailed || isBatchRowPaused(item)
                           ? item.stageText
                           : tx(lang, '확인 필요', 'Review')}
                       </span>
@@ -1000,6 +1108,8 @@ export default function BatchGarmentUploadSheet({
                   <div className="batch-upload-media">
                     {thumb ? (
                       <img src={thumb} alt={item.name || item.fileName} />
+                    ) : item.status !== 'processing' ? (
+                      <ImageOff size={22} className="batch-upload-no-image" aria-hidden="true" />
                     ) : (
                       <Loader2 size={22} className="animate-spin" aria-hidden="true" />
                     )}
@@ -1042,41 +1152,59 @@ export default function BatchGarmentUploadSheet({
                         {item.errorMessage ||
                           tx(lang, BATCH_NEEDS_REVIEW_MESSAGE.ko, BATCH_NEEDS_REVIEW_MESSAGE.en)}
                       </p>
-                      <div
-                        className="batch-upload-review-cats"
-                        role="group"
-                        aria-label={tx(lang, '옷 종류 선택', 'Pick clothing type')}
-                      >
-                        {BATCH_CATEGORY_OPTIONS.map((opt) => (
-                          <button
-                            key={opt.key}
-                            type="button"
-                            className="batch-upload-review-cat-btn"
-                            data-batch-review-cat={opt.key}
-                            aria-pressed={item.category === opt.key}
-                            disabled={submitting}
-                            onClick={() => handleSelectCategory(item.id, opt.key)}
-                          >
-                            {lang === 'en' ? opt.en : opt.ko}
-                          </button>
-                        ))}
-                      </div>
+                      {thumb ? (
+                        <div
+                          className="batch-upload-review-cats"
+                          role="group"
+                          aria-label={tx(lang, '옷 종류 선택', 'Pick clothing type')}
+                        >
+                          {BATCH_CATEGORY_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              className="batch-upload-review-cat-btn"
+                              data-batch-review-cat={opt.key}
+                              aria-pressed={item.category === opt.key}
+                              disabled={submitting}
+                              onClick={() => handleSelectCategory(item.id, opt.key)}
+                            >
+                              {lang === 'en' ? opt.en : opt.ko}
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
                       {!visionQuotaNotice && !quotaSkippedMap[item.id] ? (
                         <button
                           type="button"
                           className="batch-upload-retry-btn"
                           data-batch-retry-analysis-btn="true"
                           disabled={submitting}
-                          onClick={() => handleRetryAnalysis(item.id)}
+                          onClick={() => startAnalysis([item.id])}
                         >
                           <RotateCcw size={14} aria-hidden="true" />
-                          <span>{tx(lang, '다시 시도', 'Try again')}</span>
+                          <span>
+                            {isBatchRowPaused(item)
+                              ? tx(lang, '이어서 분석', 'Continue')
+                              : tx(lang, '다시 시도', 'Try again')}
+                          </span>
                         </button>
                       ) : null}
                     </div>
                   ) : item.status === 'error' ? (
                     <div className="batch-upload-error-line">
                       {item.errorMessage || tx(lang, '다시 시도해 주세요.', 'Please try again.')}
+                      {isReadFailed ? (
+                        <button
+                          type="button"
+                          className="batch-upload-retry-btn"
+                          data-batch-repick-btn="true"
+                          disabled={submitting}
+                          onClick={() => handleRepick(item.id)}
+                        >
+                          <RotateCcw size={14} aria-hidden="true" />
+                          <span>{tx(lang, '다시 고르기', 'Pick again')}</span>
+                        </button>
+                      ) : null}
                     </div>
                   ) : metaSummary ? (
                     <div className="batch-upload-meta-line">{metaSummary}</div>
@@ -1090,7 +1218,10 @@ export default function BatchGarmentUploadSheet({
                 type="button"
                 className={`batch-upload-add-tile ${items.length === 0 ? 'is-full-span' : ''}`}
                 data-batch-pick-btn="true"
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => {
+                  repickIdRef.current = null;
+                  fileInputRef.current?.click();
+                }}
               >
                 <Plus size={24} strokeWidth={2} aria-hidden="true" />
                 <span className="batch-upload-add-label">
@@ -1128,7 +1259,7 @@ export default function BatchGarmentUploadSheet({
             type="button"
             className="batch-upload-submit-btn tabular-nums"
             data-batch-submit-btn="true"
-            disabled={submitting || counts.submitCount === 0 || processingCount > 0}
+            disabled={submitting || counts.submitCount === 0}
             onClick={() => void handleSubmitBatch()}
           >
             {submitting ? (
@@ -1136,7 +1267,7 @@ export default function BatchGarmentUploadSheet({
                 <Loader2 size={15} className="animate-spin" aria-hidden="true" />
                 <span>{tx(lang, '등록 중...', 'Saving...')}</span>
               </>
-            ) : processingCount > 0 ? (
+            ) : processingCount > 0 && counts.submitCount === 0 ? (
               <>
                 <Loader2 size={15} className="animate-spin" aria-hidden="true" />
                 <span>{tx(lang, `정리 중 (${processingCount})`, `Processing (${processingCount})`)}</span>

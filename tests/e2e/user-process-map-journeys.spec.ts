@@ -1018,7 +1018,9 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
       await expect(sheet.locator('[data-batch-item-card="1"]')).toBeVisible({ timeout: 15000 });
 
       const submitBtn = sheet.locator('[data-batch-submit-btn="true"]');
-      await expect(submitBtn).toBeEnabled({ timeout: 25000 });
+      // The button works as soon as one card is ready, so wait until both are.
+      await expect(submitBtn).toHaveText(/2벌 등록|Add 2 Items/, { timeout: 25000 });
+      await expect(submitBtn).toBeEnabled();
 
       const savePromise = page.waitForResponse(
         (res) => res.url().includes('/api/garments') && res.request().method() === 'POST',

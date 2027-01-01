@@ -396,4 +396,100 @@ test.describe('Guided 2-Photo Garment Registration, Hybrid Cutout, Web Match & M
 
     expect(pageErrors).toEqual([]);
   });
+
+  test('2. [UPM-CLOSET-02] Chooser -> bulk sheet keeps every picture after closing and reloading, and saves ready cards first', async ({
+    page,
+  }) => {
+    await page.route('**/*imgly*', (route) => route.abort());
+    let analyses = 0;
+    let holdAnswers = true;
+    await page.route('**/api/garments/vision-analyze', async (route) => {
+      analyses += 1;
+      // The first picture is answered. The next ones stay open until the page is reloaded.
+      if (analyses > 1 && holdAnswers) return;
+      await route.fulfill({
+        json: { analysis: { category: 'top', name_ko: `한꺼번에 ${analyses}`, color_name: '네이비' } },
+      });
+    });
+    const createdIds: number[] = [];
+    page.on('response', async (res) => {
+      if (res.request().method() !== 'POST' || !/\/api\/garments$/.test(res.url())) return;
+      const body = await res.json().catch(() => null);
+      if (body?.garment?.id) createdIds.push(body.garment.id);
+    });
+
+    try {
+      await page.goto('/closet', { waitUntil: 'domcontentloaded' });
+      await page.locator(`#${CARBON_DOM_CONTRACT.wardrobeOpenAddBtnId}`).click();
+      await page.locator('[data-acq-entry="batch"]').click();
+      const sheet = page.locator('[data-batch-upload-sheet="true"]');
+      const cards = sheet.locator('[data-batch-item-status]');
+      const submitBtn = sheet.locator('[data-batch-submit-btn="true"]');
+      await expect(sheet).toBeVisible();
+
+      const photo = (name: string, rgb: [number, number, number]) => ({
+        name,
+        mimeType: 'image/png',
+        buffer: makeFlatlayPngBuffer([240, 240, 240], rgb),
+      });
+      await sheet.locator('[data-batch-file-input="true"]').setInputFiles([
+        photo('one.png', [30, 40, 90]),
+        photo('two.png', [120, 40, 40]),
+        photo('three.png', [40, 90, 40]),
+        photo('four.png', [90, 90, 90]),
+        { name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('not a picture') },
+      ]);
+
+      // One card is ready and can be saved while the others are still analysed.
+      await expect(submitBtn).toHaveText(/1벌 등록/, { timeout: 25000 });
+      await expect(submitBtn).toBeEnabled();
+
+      // A tap outside drops nothing and calls no running picture unreadable.
+      await page.mouse.click(5, 5);
+      await expect(sheet).toHaveCount(0);
+      await page.locator('[data-batch-upload-btn="true"]').click();
+      await expect(cards).toHaveCount(5);
+      await expect(sheet.locator('[data-batch-item-status="needs_review"]')).toHaveCount(0);
+
+      const sentBeforeReload = analyses;
+      holdAnswers = false;
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.locator('[data-batch-upload-btn="true"]').click();
+      await expect(cards).toHaveCount(5);
+      await expect(sheet.locator('[data-batch-item-status="ready"]')).toHaveCount(1);
+      await expect(sheet.locator('[data-batch-item-status="processing"]')).toHaveCount(0);
+      expect(analyses).toBe(sentBeforeReload);
+
+      // The unreadable file has stopped spinning on its own card and can be replaced or removed.
+      await submitBtn.click();
+      await expect(sheet.locator('[data-batch-item-status="saved"]')).toHaveCount(1);
+      const broken = sheet.locator('[data-batch-item-status="error"]');
+      if ((await broken.count()) === 0) {
+        await sheet.locator('[data-batch-resume-all-btn="true"]').click();
+      }
+      await expect(broken).toHaveCount(1, { timeout: 25000 });
+      await expect(broken.locator('.animate-spin')).toHaveCount(0);
+      await expect(broken.locator('[data-batch-repick-btn="true"]')).toBeVisible();
+      await broken.getByRole('button', { name: '항목 제거' }).click();
+
+      const resumeAll = sheet.locator('[data-batch-resume-all-btn="true"]');
+      if (await resumeAll.isVisible()) await resumeAll.click();
+      await expect(submitBtn).toHaveText(/3벌 등록/, { timeout: 25000 });
+      await submitBtn.click();
+      await expect(sheet).toHaveCount(0, { timeout: 15000 });
+      await expect.poll(() => createdIds.length).toBe(4);
+
+      // Saved cards do not come back.
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.locator('[data-batch-upload-btn="true"]').click();
+      await expect(sheet).toBeVisible();
+      await expect(cards).toHaveCount(0);
+    } finally {
+      for (const id of createdIds) {
+        await page.request.delete(`/api/garments/${id}`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+      }
+    }
+  });
 });
