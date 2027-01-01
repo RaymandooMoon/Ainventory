@@ -174,6 +174,7 @@ describe('Wave 6 API: GET /api/account/export & Wave 6 Telemetry Events', () => 
     assert.equal('salt' in body.backup.user, false, 'must never expose salt');
     assert.ok(body.backup.summary.garmentCount >= 1);
     assert.ok(body.backup.summary.packingListCount >= 1);
+    assert.deepEqual((body.backup as any).returnedWeeks, []);
     assert.equal(body.backup.garments[0]?.name, '캐시미어 크루넥 니트');
     assert.ok(Array.isArray(body.backup.garments[0]?.seasons));
     assert.equal(body.backup.packingLists[0]?.title, '서울 주말 2박');

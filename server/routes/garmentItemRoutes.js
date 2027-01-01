@@ -56,6 +56,7 @@ import {
   deleteGarmentLifeEventsForGarment,
   getSeoulTodayIso,
 } from '../garmentLifeEventService.js';
+import { listGarmentEdits, recordGarmentChanges } from '../garmentChangeHistoryService.js';
 import { createIdempotencyMiddleware } from '../idempotencyStore.js';
 import {
   areUploadsUsableInCloset,
@@ -667,6 +668,13 @@ export function registerGarmentItemRoutes(router, deps) {
                WHERE g.id = ? AND g.closet_owner = ?`
             )
             .get(id, closetOwner);
+          if (!isWishlistClosetKey(closetOwner)) {
+            await recordGarmentChanges(conn, id, listGarmentEdits(
+              fresh,
+              // The same file under a new address is the same photo.
+              certifiedPhotoMoved ? { ...updated, image_url: fresh.image_url } : updated
+            ));
+          }
           return { updated, replacedOldImageUrl, discardUploadedUrl };
         },
         { need: 'editor' }

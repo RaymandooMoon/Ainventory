@@ -628,7 +628,7 @@ export function buildCbtFeedbackTriageA2uiMessages({ report, lang = 'ko' }) {
  *
  * @param {{
  *   report: {
- *     kpis?: { totalRegisteredUsers?: number, activeUsers7d?: number, d7RetentionPct?: number, avgWardrobeItems?: number },
+ *     kpis?: { totalRegisteredUsers?: number, activeUsers7d?: number, d7RetentionPct?: number | null, avgWardrobeItems?: number },
  *     funnel?: Array<{ key: string, labelKo: string, labelEn: string, count: number, pct: number }>,
  *   },
  *   pendingApprovalCount?: number,
@@ -645,7 +645,9 @@ export function buildCbtAnalyticsDiagnosticA2uiMessages({
   const kpis = report?.kpis || {};
   const funnel = Array.isArray(report?.funnel) ? report.funnel : [];
   const totalUsers = Number(kpis.totalRegisteredUsers || 0);
-  const d7Pct = Number(kpis.d7RetentionPct || 0);
+  const d7Text = Number.isFinite(kpis.d7RetentionPct)
+    ? `${kpis.d7RetentionPct}%`
+    : isKo ? '5명 미만' : 'Under 5 members';
   const pendingCount = Math.max(0, Number(pendingApprovalCount || 0));
 
   let worstDrop = 0;
@@ -686,7 +688,7 @@ export function buildCbtAnalyticsDiagnosticA2uiMessages({
     },
     {
       label: isKo ? '7일 이후 재방문율' : 'Returned on day 7 or later',
-      value: `${d7Pct}%`,
+      value: d7Text,
     },
     {
       label: isKo ? '즉시 조치 대상' : 'Pending Review',

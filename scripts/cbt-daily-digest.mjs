@@ -608,13 +608,18 @@ function wrapEmailHtml({
 </html>`;
 }
 
+// The server sends no rate for fewer than five members.
+function formatReturnRate(value) {
+  return Number.isFinite(value) ? `${value.toFixed(1)}%` : '5명 미만';
+}
+
 function renderRetentionSummaryHtml(retentionSummary) {
   if (!retentionSummary || typeof retentionSummary !== 'object') return '';
   const kpi = retentionSummary.kpis || retentionSummary.kpi || {};
   const funnel = Array.isArray(retentionSummary.funnel) ? retentionSummary.funnel.slice(0, 7) : [];
   const totalUsers = Number(kpi.totalRegisteredUsers ?? kpi.totalMembers ?? 0);
   const wau = Number(kpi.activeUsers7d ?? kpi.wau ?? 0);
-  const d7 = Number(kpi.d7RetentionPct ?? 0).toFixed(1);
+  const d7 = formatReturnRate(kpi.d7RetentionPct);
   const avgItems = Number(kpi.avgWardrobeItems ?? 0).toFixed(1);
 
   const funnelRows = funnel
@@ -638,7 +643,7 @@ function renderRetentionSummaryHtml(retentionSummary) {
     <tr>
       <td style="padding:14px 16px;">
         <div style="font-size:12px;color:#3f3f46;margin-bottom:10px;font-variant-numeric:tabular-nums;">
-          가입 <strong style="color:#111114;">${totalUsers}명</strong> · 7일 활성(WAU) <strong style="color:#111114;">${wau}명</strong> · 7일 이후 재방문 <strong style="color:#111114;">${d7}%</strong> · 1인 평균 옷 <strong style="color:#111114;">${avgItems}벌</strong>
+          가입 <strong style="color:#111114;">${totalUsers}명</strong> · 7일 활성(WAU) <strong style="color:#111114;">${wau}명</strong> · 7일 이후 재방문 <strong style="color:#111114;">${d7}</strong> · 1인 평균 옷 <strong style="color:#111114;">${avgItems}벌</strong>
         </div>
         ${
           funnelRows
@@ -657,7 +662,7 @@ function renderRetentionSummaryText(retentionSummary) {
   const lines = [
     '',
     '[CBT 활성화 · 리텐션 요약 (최근 30일)]',
-    `- 가입: ${Number(kpi.totalRegisteredUsers ?? kpi.totalMembers ?? 0)}명 | 7일 활성(WAU): ${Number(kpi.activeUsers7d ?? kpi.wau ?? 0)}명 | 7일 이후 재방문: ${Number(kpi.d7RetentionPct ?? 0).toFixed(1)}% | 1인 평균 옷: ${Number(kpi.avgWardrobeItems ?? 0).toFixed(1)}벌`,
+    `- 가입: ${Number(kpi.totalRegisteredUsers ?? kpi.totalMembers ?? 0)}명 | 7일 활성(WAU): ${Number(kpi.activeUsers7d ?? kpi.wau ?? 0)}명 | 7일 이후 재방문: ${formatReturnRate(kpi.d7RetentionPct)} | 1인 평균 옷: ${Number(kpi.avgWardrobeItems ?? 0).toFixed(1)}벌`,
   ];
   for (const step of funnel) {
     lines.push(

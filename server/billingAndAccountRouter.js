@@ -28,7 +28,9 @@ import { getUserAiQuotaSnapshot } from './aiQuotaService.js';
 import { dedupePositiveIntIds, parseCountedWears } from './calendarStatsService.js';
 import { isChildProfilesEnabled, listChildProfiles } from './childProfileService.js';
 import { isWishlistClosetKey } from './closetService.js';
+import { listGarmentChanges } from './garmentChangeHistoryService.js';
 import { listGarmentLifeEventsForClosets } from './garmentLifeEventService.js';
+import { getMemberReturnWeeks } from './memberReturnService.js';
 import { getPickupDataForAccountExport, isPickupRequestsEnabled } from './pickupService.js';
 import {
   isOnboardingDemoAccount,
@@ -577,13 +579,18 @@ export function registerBillingAndAccountRoutes(
     const mayIncludeOtherMembers = isDefaultClosetShared
       ? ['outfits', 'wearLogs', 'packingLists']
       : [];
-    const [garmentLifeEvents, notificationPrefs, effectiveSub, childProfiles, pickupData] =
+    const [garmentLifeEvents, notificationPrefs, effectiveSub, childProfiles, pickupData, returnedWeeks, garmentChanges] =
       await Promise.all([
         listGarmentLifeEventsForClosets(db, ownedClosets, { authorUserId: userId }),
         getNotificationPrefs(db, userId),
         resolveEffectiveSubscription(db, userRow),
         isChildProfilesEnabled() ? listChildProfiles(db, userId) : Promise.resolve(null),
         getPickupDataForAccountExport(db, userId),
+        getMemberReturnWeeks(db, userId),
+        // Of the member's own clothes only, not of what others keep in a shared closet.
+        listGarmentChanges(db, [...ownedGarmentRows, ...sharedGarmentRows]
+          .filter((g) => (g.owner_user_id ? Number(g.owner_user_id) === Number(userId) : !isDefaultClosetShared))
+          .map((g) => Number(g.id))),
       ]);
     const includePickup =
       isPickupRequestsEnabled() ||
@@ -626,7 +633,9 @@ export function registerBillingAndAccountRoutes(
         wearLogs,
         packingLists,
         garmentLifeEvents,
+        garmentChanges,
         notificationPrefs,
+        returnedWeeks,
         ...(childProfiles ? { childProfiles } : {}),
         ...(includePickup
           ? {
