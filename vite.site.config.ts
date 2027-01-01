@@ -266,12 +266,8 @@ export default defineConfig(({ mode }) => {
             if (normId.includes('node_modules/lucide-react/')) {
               return 'vendor-icons';
             }
-            if (
-              normId.includes('node_modules/@imgly/') ||
-              normId.includes('node_modules/onnxruntime-web/')
-            ) {
-              return 'vendor-imgly';
-            }
+            // No chunk of its own for the background remover: the small loader that every page needs would land in
+            // it, and the homepage would fetch all of it before its first text. It loads on demand by itself.
             if (normId.includes('node_modules/@mediapipe/')) {
               return 'vendor-mediapipe';
             }

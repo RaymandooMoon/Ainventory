@@ -10,6 +10,7 @@ import {
   resolveAppPreviewSrc,
   resolveDeviceSiteLang,
   SITE_COPY,
+  copyrightYears,
   SITE_IR_DECK_HREF,
   SITE_META,
   SPECS_3D_PILLAR_LABELS,
@@ -496,6 +497,15 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       assert.ok(copy.newsletter.consentLabel.length > 0);
       assert.ok(copy.newsletter.successTitle.length > 0);
       assert.ok(copy.newsletter.unsubscribeCta.length > 0);
+    }
+  });
+
+  it('names the first year and the current year in the footer, by the calendar in Seoul', () => {
+    assert.equal(copyrightYears(new Date('2026-12-31T14:59:59Z')), '2026');
+    assert.equal(copyrightYears(new Date('2026-12-31T15:00:00Z')), '2026–2027');
+    assert.equal(copyrightYears(new Date('2030-06-01T00:00:00Z')), '2026–2030');
+    for (const lang of ['en', 'ko'] as const) {
+      assert.equal(SITE_COPY[lang].footer.rights, `© ${copyrightYears()} Ainvtry. All rights reserved.`);
     }
   });
 

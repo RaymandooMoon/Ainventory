@@ -112,6 +112,12 @@ export const SITE_META: SiteMeta = {
   copyrightYear: '2026',
 };
 
+/** "2026" in the first year, then "2026–2027" and on, by the calendar in Seoul. */
+export function copyrightYears(now: Date = new Date()): string {
+  const year = new Date(now.getTime() + 9 * 3_600_000).getUTCFullYear();
+  return year > Number(SITE_META.copyrightYear) ? `${SITE_META.copyrightYear}–${year}` : SITE_META.copyrightYear;
+}
+
 export const SITE_IR_DECK_HREF = '/ir/';
 
 export const BRAND_LOGO_ASSETS = {
@@ -2115,7 +2121,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       irDeckCta: 'Business Plan',
     },
     footer: {
-      rights: '© 2026 Ainvtry. All rights reserved.',
+      rights: `© ${copyrightYears()} Ainvtry. All rights reserved.`,
       newsletter: 'Newsletter',
       newsletterShort: 'Updates',
       privacy: 'Privacy Policy',
@@ -3600,7 +3606,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       irDeckCta: '사업기획서',
     },
     footer: {
-      rights: '© 2026 Ainvtry. All rights reserved.',
+      rights: `© ${copyrightYears()} Ainvtry. All rights reserved.`,
       newsletter: '뉴스레터 받기',
       newsletterShort: '뉴스레터',
       privacy: '개인정보처리방침',
