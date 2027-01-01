@@ -779,10 +779,11 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'src/components/SmartLaundryBasketModal.jsx',
       'server/routes/garmentLifeRoutes.js',
       'server/garmentLifeEventService.js',
+      'server/garmentChangeHistoryService.js',
     ],
     coverage: {
       e2e: ['tests/e2e/garment-life.spec.ts'],
-      api: [],
+      api: ['tests/api/garmentChangeHistory.test.ts'],
       unit: ['tests/unit/garmentLife.test.ts'],
     },
   },
