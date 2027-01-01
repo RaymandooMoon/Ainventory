@@ -23,6 +23,14 @@ export function formatHqClock(nowMs: number, cityKey?: string | null): string {
   }).format(nowMs);
 }
 
+const BOARDROOM_PRESET_LABELS_EN: Partial<Record<SliceCameraPreset, string>> = {
+  ALL: 'All',
+  TABLE: 'Table',
+  OLED: 'OLED wall',
+  WINDOW: 'Window · Curtains',
+  DOOR: 'Door',
+};
+
 /** Derived view values and small UI handlers. */
 export function useSliceViewModel(
   s: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects>,
@@ -48,23 +56,33 @@ export function useSliceViewModel(
     setLatestHeadline,
     loadPackByKeyOrUrl,
   } = s;
+  const locale: DevHqLocale = new URLSearchParams(window.location.search).get('lang') === 'en' ? 'en' : 'ko';
+  const en = locale === 'en';
   const isNoir = resolveOfficeIsNoir(solarHour, officeSkinId);
   const execPresets = useMemo<readonly { key: SliceCameraPreset; label: string }[]>(() => {
     const ceoNick = pack.agents.find((a) => a.id === 'exec-ceo')?.nickname || 'Anchor';
     const aroNick = pack.agents.find((a) => a.id === 'exec-aro')?.nickname || 'Mirror';
     const ctoNick = pack.agents.find((a) => a.id === 'exec-cto')?.nickname || 'Forge';
     return [
-      { key: 'ALL', label: '전체' },
+      { key: 'ALL', label: en ? 'All' : '전체' },
       { key: 'CEO', label: ceoNick },
       { key: 'ARO', label: aroNick },
       { key: 'CTO', label: ctoNick },
-      { key: 'WINDOW', label: '창문·커튼' },
-      { key: 'DOOR', label: '자동문' },
-      { key: 'ESPRESSO', label: '커피바' },
+      { key: 'WINDOW', label: en ? 'Window · Curtains' : '창문·커튼' },
+      { key: 'DOOR', label: en ? 'Door' : '자동문' },
+      { key: 'ESPRESSO', label: en ? 'Coffee bar' : '커피바' },
     ];
-  }, [pack.agents]);
+  }, [pack.agents, en]);
 
-  const activePresets = activeRoomId === 'boardroom-suite' ? BOARDROOM_PRESETS : execPresets;
+  const activePresets = useMemo(
+    () =>
+      activeRoomId === 'boardroom-suite'
+        ? en
+          ? BOARDROOM_PRESETS.map((p) => ({ ...p, label: BOARDROOM_PRESET_LABELS_EN[p.key] ?? p.label }))
+          : BOARDROOM_PRESETS
+        : execPresets,
+    [activeRoomId, en, execPresets],
+  );
   const execCount = snapshot?.roomCounts['exec-suite'] ?? 3;
   const boardroomCount = snapshot?.roomCounts['boardroom-suite'] ?? 1;
 
@@ -133,14 +151,14 @@ export function useSliceViewModel(
         fromName: nick,
         fromRoleKo,
         toId: 'all-hands',
-        toName: fromId === 'dept-cto-stitch' ? '대회의실' : '임원실',
+        toName: fromId === 'dept-cto-stitch' ? (en ? 'Boardroom' : '대회의실') : (en ? 'Executive Suite' : '임원실'),
         toRoleKo: fromId === 'dept-cto-stitch' ? '대회의실' : '임원실',
         messageKo: entry.reasonKo,
         messageEn: entry.reasonKo,
         channel: 'OPS',
       };
     });
-  }, [snapshot?.logs, pack.agents]);
+  }, [snapshot?.logs, pack.agents, en]);
 
   const handleFocusActorFromAinTalk = (actorId: string) => {
     const normalized = actorId.toLowerCase();
@@ -174,7 +192,7 @@ export function useSliceViewModel(
   const handleAinTalkMessageSent = (_roomId: AinTalkRoomId, text: string) => {
     const preview = text.trim().slice(0, 48);
     if (preview) {
-      setLatestHeadline(`AIN Talk 지시 · ${preview}`);
+      setLatestHeadline(en ? `AIN Talk command · ${preview}` : `AIN Talk 지시 · ${preview}`);
     }
   };
 
@@ -205,7 +223,6 @@ export function useSliceViewModel(
     return () => window.clearInterval(timer);
   }, []);
   const hourDisplay = formatHqClock(nowMs, pack.tenant.cityKey);
-  const locale: DevHqLocale = new URLSearchParams(window.location.search).get('lang') === 'en' ? 'en' : 'ko';
   const selectedLive = selected ? snapshot?.actors.find((a) => a.id === selected.id) ?? selected : null;
   const integrationChecks = useMemo(
     () => summarizeIntegrationChecks(integrations),

@@ -89,10 +89,14 @@ for (const lang of ['ko', 'en'] as const) {
     }
   });
 
-  it(`keeps the demo word outside text hidden in icon mode (${lang})`, () => {
+  it(`keeps the full demo banner outside text hidden in icon mode (${lang})`, () => {
     const html = renderToStaticMarkup(createElement(DemoPage, { initialLang: lang }));
     const banner = html.match(/<p class="hq-demo-banner".*?<\/p>/)?.[0] ?? '';
-    assert.ok(banner.replace(/<span class="hq-demo-word">.*?<\/span>/g, '').includes(en ? 'Demo' : '시연'));
+    assert.ok(
+      banner
+        .replace(/<span class="hq-demo-word">.*?<\/span>/g, '')
+        .includes(en ? 'Demo · made-up data' : '시연 · 가짜 자료')
+    );
   });
 
   it(`explains the limits of the practice signal (${lang})`, () => {

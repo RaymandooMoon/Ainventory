@@ -19,6 +19,31 @@ const VM_ACTION_LABELS_KO: Record<string, string> = {
   VM_ERROR: '중단',
 };
 
+const VM_ACTION_LABELS_EN: Record<string, string> = {
+  VM_SESSION: 'Session',
+  VM_CHAT: 'Reply',
+  VM_CODE: 'Code',
+  VM_VERIFY: 'Verify',
+  VM_AUDIT: 'Audit',
+  VM_DONE: 'Done',
+  VM_ERROR: 'Stopped',
+};
+
+const QUICK_CHIP_LABELS_EN: Record<string, string> = {
+  pr: 'Open PR review',
+  qa: 'Virtual browser QA',
+  infra: 'GCP · CF check',
+  stitch: 'Stitch design check',
+};
+
+const DESK_PROP_LABELS_EN: Record<string, string> = {
+  coffee: 'Coffee',
+  notebook: 'Notebook',
+  tablet: 'Tablet',
+  documents: 'Documents',
+  headphones: 'Headphones',
+};
+
 function formatVmClock(iso: string): string {
   try {
     const d = new Date(iso);
@@ -33,6 +58,8 @@ function formatVmClock(iso: string): string {
 export function renderActorInspector(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
+  const en = v.locale === 'en';
+  const vmActionLabels = en ? VM_ACTION_LABELS_EN : VM_ACTION_LABELS_KO;
   const { ctrlRef, hudHidden, publicViewMode, setSelected, snapshot, activityLog, commandInput, setCommandInput, commandSending, commandFeedback, brainModels, agentBrainProfiles, workerStatus, brainThinkingAgentId, brainErrorByAgent, triggerAgentBrainThink, handleUpdateAgentBrain, sendDirectiveText, handleSendDirectCommand, isNoir, handleToggleFollow, selectedLive } = v;
   const speech = selectedLive && v.devBoard.speech[selectedLive.id];
   return (
@@ -104,7 +131,7 @@ export function renderActorInspector(
                           <span className="dev-board-src" data-kind="self_reported">
                             <SourceShapeSvg kind="self_reported" size={12} cutoutColor={isNoir ? '#0E0F12' : '#FFFFFF'} label={v.devBoard.copy.sourceKey.labels.self_reported} />
                           </span>
-                          <time dateTime={line.atIso}>{seoulTime(line.atIso, v.devBoard.now)}</time>
+                          <time dateTime={line.atIso}>{seoulTime(line.atIso, v.devBoard.now, v.locale)}</time>
                         </td>
                         <td>{line.text}</td>
                       </tr>
@@ -115,21 +142,25 @@ export function renderActorInspector(
             )}
             <div style={{ marginTop: 9, fontSize: 11, opacity: 0.85, display: 'flex', flexDirection: 'column', gap: 4 }}>
               <div>
-                현재 공간:{' '}
-                <strong>{selectedLive.roomId === 'boardroom-suite' ? '대회의실 (Grand Boardroom)' : '임원실 (Executive Suite)'}</strong>
+                {en ? 'Room: ' : '현재 공간: '}
+                <strong>
+                  {selectedLive.roomId === 'boardroom-suite'
+                    ? (en ? 'Boardroom' : '대회의실 (Grand Boardroom)')
+                    : (en ? 'Executive Suite' : '임원실 (Executive Suite)')}
+                </strong>
               </div>
-              <div>장비: {selectedLive.laptopModelKo}</div>
+              <div>{en ? 'Device: ' : '장비: '}{selectedLive.laptopModelKo}</div>
               {selectedLive.hasFixedDesk && (
                 <div>
-                  화면 싱크:{' '}
+                  {en ? 'Screen sync: ' : '화면 싱크: '}
                   <strong style={{ color: selectedLive.screenPoweredOn ? '#4ADE80' : '#A1A1AA' }}>
                     {selectedLive.deskState === 'nolaptop'
-                      ? '노트북 지참 이동 (모니터 절전 OFF)'
+                      ? (en ? 'Laptop carried away (monitor sleep OFF)' : '노트북 지참 이동 (모니터 절전 OFF)')
                       : selectedLive.screenPoweredOn
                         ? selectedLive.hasDualMonitor
-                          ? '● ON (노트북 + 27" 듀얼모니터)'
-                          : '● ON (1:1 화면 점등)'
-                        : '○ 절전 OFF (자리 비움)'}
+                          ? (en ? '● ON (laptop + 27" dual monitor)' : '● ON (노트북 + 27" 듀얼모니터)')
+                          : (en ? '● ON (1:1 screen lit)' : '● ON (1:1 화면 점등)')
+                        : (en ? '○ Sleep OFF (away)' : '○ 절전 OFF (자리 비움)')}
                   </strong>
                 </div>
               )}
@@ -147,18 +178,24 @@ export function renderActorInspector(
               const isOAuthEngine = /^(opencode|codex|claude):/.test(prof.modelId);
               const engineKey = isOAuthEngine ? prof.modelId.split(':')[0] : null;
               const engineQuota = engineKey ? workerStatus?.engines?.[engineKey] : null;
-              const workerLabel = workerStatus?.online ? '작업기 응답함' : '작업기 응답 없음';
+              const workerLabel = workerStatus?.online
+                ? (en ? 'Worker online' : '작업기 응답함')
+                : (en ? 'Worker offline' : '작업기 응답 없음');
               const engineConnectionLabel = (() => {
-                if (!isOAuthEngine || !engineQuota) return '확인 안 됨';
-                if (engineQuota.tier === 'OFFLINE' || engineQuota.loggedIn === false) return '엔진 연결 안 됨';
-                if (!workerStatus?.online || engineQuota.tier === 'UNPROBED') return '확인 안 됨';
+                if (!isOAuthEngine || !engineQuota) return en ? 'Not checked' : '확인 안 됨';
+                if (engineQuota.tier === 'OFFLINE' || engineQuota.loggedIn === false) {
+                  return en ? 'Engine not connected' : '엔진 연결 안 됨';
+                }
+                if (!workerStatus?.online || engineQuota.tier === 'UNPROBED') {
+                  return en ? 'Not checked' : '확인 안 됨';
+                }
                 if (
                   engineQuota.loggedIn === true &&
                   (engineQuota.tier === 'GREEN' || engineQuota.tier === 'YELLOW' || engineQuota.tier === 'RED')
                 ) {
-                  return `엔진 연결됨 (${engineQuota.tier})`;
+                  return en ? `Engine connected (${engineQuota.tier})` : `엔진 연결됨 (${engineQuota.tier})`;
                 }
-                return '확인 안 됨';
+                return en ? 'Not checked' : '확인 안 됨';
               })();
               const agentVmLogs = activityLog
                 .filter(
@@ -183,7 +220,9 @@ export function renderActorInspector(
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                     <span style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.78 }}>
-                      담당 AI 엔진 ({workerLabel} · 엔진 연결: {engineConnectionLabel})
+                      {en
+                        ? `Assigned AI engine (${workerLabel} · Engine: ${engineConnectionLabel})`
+                        : `담당 AI 엔진 (${workerLabel} · 엔진 연결: ${engineConnectionLabel})`}
                     </span>
                     <button
                       type="button"
@@ -208,12 +247,12 @@ export function renderActorInspector(
                         cursor: 'pointer',
                       }}
                     >
-                      {prof.autonomyEnabled ? '자율 ON' : '자율 OFF'}
+                      {prof.autonomyEnabled ? (en ? 'Auto ON' : '자율 ON') : (en ? 'Auto OFF' : '자율 OFF')}
                     </button>
                   </div>
                   <select
                     data-testid="slice-agent-model-select"
-                    aria-label="에이전트 개별 모델 선택"
+                    aria-label={en ? 'Choose model for agent' : '에이전트 개별 모델 선택'}
                     value={prof.modelId}
                     onChange={(e) => void handleUpdateAgentBrain(selectedLive.id, { modelId: e.target.value })}
                     style={{
@@ -238,11 +277,17 @@ export function renderActorInspector(
                       data-testid="slice-agent-oauth-status"
                       style={{ fontSize: 10, opacity: 0.74, fontVariantNumeric: 'tabular-nums' }}
                     >
-                      {`${workerStatus?.online ? (workerStatus.hostLabel || workerLabel) : '작업기 응답 없음'} · 엔진 연결: ${engineConnectionLabel}${
-                        workerStatus?.online && typeof engineQuota?.fiveHourRemainingPct === 'number'
-                          ? ` (5h ${engineQuota.fiveHourRemainingPct}% 남음)`
-                          : ''
-                      }`}
+                      {en
+                        ? `${workerStatus?.online ? (workerStatus.hostLabel || workerLabel) : 'Worker offline'} · Engine: ${engineConnectionLabel}${
+                            workerStatus?.online && typeof engineQuota?.fiveHourRemainingPct === 'number'
+                              ? ` (5h ${engineQuota.fiveHourRemainingPct}% left)`
+                              : ''
+                          }`
+                        : `${workerStatus?.online ? (workerStatus.hostLabel || workerLabel) : '작업기 응답 없음'} · 엔진 연결: ${engineConnectionLabel}${
+                            workerStatus?.online && typeof engineQuota?.fiveHourRemainingPct === 'number'
+                              ? ` (5h ${engineQuota.fiveHourRemainingPct}% 남음)`
+                              : ''
+                          }`}
                     </div>
                   )}
                   <div
@@ -258,16 +303,20 @@ export function renderActorInspector(
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10 }}>
-                      <span style={{ fontWeight: 700, opacity: 0.78 }}>VM 세션 로그</span>
+                      <span style={{ fontWeight: 700, opacity: 0.78 }}>{en ? 'VM session log' : 'VM 세션 로그'}</span>
                       <span style={{ opacity: 0.62, fontVariantNumeric: 'tabular-nums' }}>
-                        {agentVmLogs.length > 0 ? `최근 ${agentVmLogs.length}건` : workerStatus?.online ? '기록 없음' : '작업기 응답 없음'}
+                        {agentVmLogs.length > 0
+                          ? (en ? `Recent ${agentVmLogs.length}` : `최근 ${agentVmLogs.length}건`)
+                          : workerStatus?.online
+                            ? (en ? 'None' : '기록 없음')
+                            : (en ? 'Worker offline' : '작업기 응답 없음')}
                       </span>
                     </div>
                     {agentVmLogs.length === 0 ? (
                       <div style={{ fontSize: 10, opacity: 0.64, lineHeight: 1.38 }}>
                         {workerStatus?.online
-                          ? '표시할 작업 로그가 아직 없습니다.'
-                          : '작업기 응답이 없어 작업 로그를 읽지 못했습니다.'}
+                          ? (en ? 'No task logs to show yet.' : '표시할 작업 로그가 아직 없습니다.')
+                          : (en ? 'Worker is offline, so task logs could not be read.' : '작업기 응답이 없어 작업 로그를 읽지 못했습니다.')}
                       </div>
                     ) : (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 3.5 }}>
@@ -287,7 +336,7 @@ export function renderActorInspector(
                           >
                             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, opacity: 0.72 }}>
                               <span style={{ fontWeight: 700 }}>
-                                {VM_ACTION_LABELS_KO[log.action] || '세션'}
+                                {vmActionLabels[log.action] || (en ? 'Session' : '세션')}
                                 {log.modelId ? ` · ${log.modelId}` : ''}
                               </span>
                               <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatVmClock(log.timestampIso)}</span>
@@ -315,14 +364,16 @@ export function renderActorInspector(
                       opacity: brainThinkingAgentId && !isThinking ? 0.55 : 1,
                     }}
                   >
-                    {isThinking ? '모델 사고 중...' : '지금 스스로 생각하고 행동하기'}
+                    {isThinking
+                      ? (en ? 'Thinking…' : '모델 사고 중...')
+                      : (en ? 'Think and act now' : '지금 스스로 생각하고 행동하기')}
                   </button>
                   {!speech && selectedLive.lastBrainThought && (
                     <div
                       data-testid="slice-agent-last-thought"
                       style={{ fontSize: 10.5, opacity: 0.78, lineHeight: 1.38 }}
                     >
-                      최근 판단: “{selectedLive.lastBrainThought}”
+                      {en ? `Recent decision: “${selectedLive.lastBrainThought}”` : `최근 판단: “${selectedLive.lastBrainThought}”`}
                     </div>
                   )}
                   {brainErr && (
@@ -340,7 +391,9 @@ export function renderActorInspector(
             {/* Context Quick Command Chips + Direct Natural-Language Command Bar */}
             <form onSubmit={(e) => void handleSendDirectCommand(e)} style={{ marginTop: 9 }}>
               <div style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.68, marginBottom: 4 }}>
-                직접 업무 지시 ({workerStatus?.online ? '작업기 응답함' : '작업기 응답 없음'})
+                {en
+                  ? `Direct command (${workerStatus?.online ? 'worker online' : 'worker offline'})`
+                  : `직접 업무 지시 (${workerStatus?.online ? '작업기 응답함' : '작업기 응답 없음'})`}
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}>
                 {QUICK_COMMAND_CHIPS.map((chip) => (
@@ -361,7 +414,7 @@ export function renderActorInspector(
                       cursor: commandSending ? 'wait' : 'pointer',
                     }}
                   >
-                    ⚡ {chip.label}
+                    ⚡ {en ? (QUICK_CHIP_LABELS_EN[chip.id] ?? chip.label) : chip.label}
                   </button>
                 ))}
               </div>
@@ -375,7 +428,7 @@ export function renderActorInspector(
                   data-testid="slice-direct-command-input"
                   value={commandInput}
                   onChange={(e) => setCommandInput(e.target.value)}
-                  placeholder={`${selectedLive.nickname}에게 바로 지시 입력...`}
+                  placeholder={en ? `Command ${selectedLive.nickname}…` : `${selectedLive.nickname}에게 바로 지시 입력...`}
                   style={{
                     flex: 1,
                     minWidth: 0,
@@ -404,7 +457,7 @@ export function renderActorInspector(
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  전송
+                  {en ? 'Send' : '전송'}
                 </button>
               </div>
               {commandFeedback && (
@@ -418,7 +471,7 @@ export function renderActorInspector(
             {selectedLive.hasFixedDesk && (
               <div style={{ marginTop: 9 }}>
                 <div style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.65, marginBottom: 5 }}>
-                  책상 위 라이브 소품 (서류 · 태블릿 클릭 연동)
+                  {en ? 'Live desk props (click documents or tablet)' : '책상 위 라이브 소품 (서류 · 태블릿 클릭 연동)'}
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4.5 }}>
                   {DESK_PROP_IDS.map((pid) => {
@@ -445,7 +498,7 @@ export function renderActorInspector(
                         }}
                       >
                         {active ? '✓ ' : '+ '}
-                        {DESK_PROP_LABELS_KO[pid]}
+                        {en ? (DESK_PROP_LABELS_EN[pid] ?? DESK_PROP_LABELS_KO[pid]) : DESK_PROP_LABELS_KO[pid]}
                       </button>
                     );
                   })}
@@ -484,7 +537,7 @@ export function renderActorInspector(
                       data-testid="slice-actor-external-link"
                       style={{ fontSize: 11, fontWeight: 700, color: '#38BDF8', textDecoration: 'none' }}
                     >
-                      원본 PR · 아티팩트 열기 ↗
+                      {en ? 'Open source PR · artifact ↗' : '원본 PR · 아티팩트 열기 ↗'}
                     </a>
                   </div>
                 )}
@@ -514,10 +567,10 @@ export function renderActorInspector(
                 }}
               >
                 {snapshot?.followActorId === selectedLive.id
-                  ? '● 카메라 추적 활성 (해제)'
+                  ? (en ? '● Following camera (stop)' : '● 카메라 추적 활성 (해제)')
                   : selectedLive.activity === 'WALKING'
-                    ? '이동 경로 따라가기'
-                    : '카메라 추적 고정'}
+                    ? (en ? 'Follow path' : '이동 경로 따라가기')
+                    : (en ? 'Lock camera on agent' : '카메라 추적 고정')}
               </button>
             </div>
           </aside>

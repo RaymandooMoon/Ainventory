@@ -20,6 +20,37 @@ import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
 import type { useSliceViewModel } from './execSliceViewModel.ts';
 import { COMMAND_LIMIT, type createSliceCommandActions } from './execSliceCommandActions.ts';
 
+const TIME_PRESET_LABELS_EN: Record<number, string> = {
+  9.5: 'Morning 09:00',
+  13.5: 'Day 13:00',
+  17.8: 'Dusk 18:00',
+  21.5: 'Night 22:00',
+};
+
+const WEATHER_LABELS_EN: Record<string, string> = {
+  clear: 'Clear',
+  rain: 'Rain',
+  snow: 'Snow',
+  yellow_dust: 'Dust',
+  haze: 'Haze',
+  fog: 'Fog',
+  thunderstorm: 'Storm',
+};
+
+const WEATHER_LEVEL_LABELS_EN: Record<number, string> = {
+  1: 'Light',
+  2: 'Mid',
+  3: 'Heavy',
+};
+
+const APP_EVENT_LABELS_EN: Record<string, string> = {
+  'boardroom-council': 'Call all to boardroom',
+  'meeting-laptop': 'Bring laptop to meeting',
+  'busy-sprint': 'Focus sprint (dual screen)',
+  'espresso-break': 'Coffee break',
+  'exec-huddle': 'Executive huddle',
+};
+
 /** Right-side drawers. */
 export function renderDrawers(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
@@ -182,10 +213,10 @@ export function renderBottomDock(
   const inboxHasPending = (officeStateRead === 'read' || officeStateRead === 'stale') && realPendingCount > 0;
   const integrationStatusText =
     integrationsRead === 'read' || integrationsRead === 'stale'
-      ? formatIntegrationCheckSummary(integrationChecks, 'ko')
+      ? formatIntegrationCheckSummary(integrationChecks, v.locale)
       : integrationsRead === 'unread'
-        ? '연동 읽지 못함'
-        : '연동 측정 중';
+        ? (en ? 'Connectors unread' : '연동 읽지 못함')
+        : (en ? 'Checking connectors' : '연동 측정 중');
   const integrationKind =
     integrationsRead === 'read'
       ? 'measured'
@@ -251,7 +282,7 @@ export function renderBottomDock(
               className="exec-slice-slash-input"
               value={globalCommandInput}
               onChange={(e) => setGlobalCommandInput(e.target.value)}
-              placeholder="/goal 목표 입력 (CEO→CTO→ARO 자동 분해) · /meeting · /deploy · /status"
+              placeholder={en ? '/goal Enter goal (split for CEO→CTO→ARO) · /meeting · /deploy · /status' : '/goal 목표 입력 (CEO→CTO→ARO 자동 분해) · /meeting · /deploy · /status'}
               style={{
                 flex: 1,
                 minWidth: 160,
@@ -281,8 +312,8 @@ export function renderBottomDock(
                 whiteSpace: 'nowrap',
               }}
             >
-              <span className="exec-slice-label-desktop">{commandSending ? '전송 중' : '명령 실행'}</span>
-              <span className="exec-slice-label-mobile">{commandSending ? '전송' : '실행'}</span>
+              <span className="exec-slice-label-desktop">{commandSending ? (en ? 'Sending' : '전송 중') : (en ? 'Run command' : '명령 실행')}</span>
+              <span className="exec-slice-label-mobile">{commandSending ? (en ? 'Send' : '전송') : (en ? 'Run' : '실행')}</span>
             </button>
             {!v.chairmanAuthenticated && (
               <small id="slice-command-access" style={{ fontSize: 11 }}>
@@ -316,10 +347,14 @@ export function renderBottomDock(
             <div className="exec-slice-ops-status" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap', fontSize: 11, minWidth: 0, overflowX: 'auto' }}>
               <span style={{ fontWeight: 700, color: bridgeConnected ? '#4ADE80' : '#D6B889', whiteSpace: 'nowrap' }}>
                 <span className="exec-slice-label-desktop">
-                  {bridgeConnected ? '● 사옥 신호 연결됨' : '○ 사옥 신호 연결 안 됨'}
+                  {bridgeConnected
+                    ? (en ? '● Office signal connected' : '● 사옥 신호 연결됨')
+                    : (en ? '○ Office signal disconnected' : '○ 사옥 신호 연결 안 됨')}
                 </span>
                 <span className="exec-slice-label-mobile">
-                  {bridgeConnected ? '● 신호 연결' : '○ 신호 없음'}
+                  {bridgeConnected
+                    ? (en ? '● Connected' : '● 신호 연결')
+                    : (en ? '○ No signal' : '○ 신호 없음')}
                 </span>
               </span>
               <button
@@ -350,11 +385,13 @@ export function renderBottomDock(
                   <SourceMark
                     kind={approvalCountView.kind}
                     isNoir={isNoir}
-                    label={readMarkLabel(officeStateRead, boardCopy.sourceKey.labels)}
+                    label={readMarkLabel(officeStateRead, boardCopy.sourceKey.labels, v.locale)}
                   />
                 ) : null}
                 <span>
-                  결재 대기 {approvalCountView.text} · 명령 큐 {commandCountView.text}
+                  {en
+                    ? `Approvals ${approvalCountView.text} · Queue ${commandCountView.text}`
+                    : `결재 대기 ${approvalCountView.text} · 명령 큐 ${commandCountView.text}`}
                 </span>
               </button>
               <span
@@ -372,11 +409,11 @@ export function renderBottomDock(
                   <SourceMark
                     kind={integrationKind}
                     isNoir={isNoir}
-                    label={readMarkLabel(integrationsRead, boardCopy.sourceKey.labels)}
+                    label={readMarkLabel(integrationsRead, boardCopy.sourceKey.labels, v.locale)}
                   />
                 ) : null}
                 <span>
-                  {integrationStatusText} · 연출 캐릭터 {pack.agents.length}명
+                  {integrationStatusText} · {en ? `${pack.agents.length} staged character${pack.agents.length === 1 ? '' : 's'}` : `연출 캐릭터 ${pack.agents.length}명`}
                 </span>
               </span>
               {(integrationsRead === 'read' || integrationsRead === 'stale') && waitingWorkText && (
@@ -384,7 +421,7 @@ export function renderBottomDock(
                   data-testid="slice-waiting-work-text"
                   style={{ opacity: 0.78, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
                 >
-                  · 대기 작업: {waitingWorkText}
+                  · {en ? 'Waiting: ' : '대기 작업: '}{waitingWorkText}
                 </span>
               )}
               <span
@@ -399,7 +436,9 @@ export function renderBottomDock(
                 }}
               >
                 {brainThinkingAgentId
-                  ? `AI 브레인 자율 판단 중 (${snapshot?.actors.find((a) => a.id === brainThinkingAgentId)?.nickname ?? brainThinkingAgentId})…`
+                  ? en
+                    ? `AI deciding (${snapshot?.actors.find((a) => a.id === brainThinkingAgentId)?.nickname ?? brainThinkingAgentId})…`
+                    : `AI 브레인 자율 판단 중 (${snapshot?.actors.find((a) => a.id === brainThinkingAgentId)?.nickname ?? brainThinkingAgentId})…`
                   : lastBrainBanner || latestHeadline}
               </span>
             </div>
@@ -442,7 +481,7 @@ export function renderBottomDock(
                 whiteSpace: 'nowrap',
               }}
             >
-              오토 카메라 {snapshot?.autoDirectorEnabled ? 'ON' : 'OFF'}
+              {en ? 'Auto camera ' : '오토 카메라 '}{snapshot?.autoDirectorEnabled ? 'ON' : 'OFF'}
             </button>
 
             <button
@@ -461,7 +500,7 @@ export function renderBottomDock(
                 whiteSpace: 'nowrap',
               }}
             >
-              동선
+              {en ? 'Paths' : '동선'}
             </button>
 
             <button
@@ -523,12 +562,12 @@ export function renderBottomDock(
                       cursor: 'pointer',
                     }}
                   >
-                    {tp.label}
+                    {en ? (TIME_PRESET_LABELS_EN[tp.hour] ?? tp.label) : tp.label}
                   </button>
                 ))}
                 <input
                   type="range"
-                  aria-label="태양 시간 조절"
+                  aria-label={en ? 'Solar time' : '태양 시간 조절'}
                   min={0}
                   max={23.9}
                   step={0.25}
@@ -558,13 +597,13 @@ export function renderBottomDock(
                       cursor: 'pointer',
                     }}
                   >
-                    {wo.label}
+                    {en ? (WEATHER_LABELS_EN[wo.key] ?? wo.label) : wo.label}
                   </button>
                 ))}
                 {weatherHasLevels(weather) && (
                   <div
                     role="group"
-                    aria-label="날씨 강도"
+                    aria-label={en ? 'Weather intensity' : '날씨 강도'}
                     data-testid="slice-weather-level-group"
                     style={{
                       display: 'inline-flex',
@@ -598,7 +637,7 @@ export function renderBottomDock(
                             whiteSpace: 'nowrap',
                           }}
                         >
-                          {lo.label}
+                          {en ? (WEATHER_LEVEL_LABELS_EN[lo.level] ?? lo.label) : lo.label}
                         </button>
                       );
                     })}
@@ -614,7 +653,7 @@ export function renderBottomDock(
                   type="button"
                   data-testid={`slice-event-${ev.kind}`}
                   disabled={boardLocksActors}
-                  title={boardLocksActors ? '현황판이 임원을 움직이는 중이라 사용할 수 없어요.' : undefined}
+                  title={boardLocksActors ? (en ? 'Unavailable while the board is moving executives.' : '현황판이 임원을 움직이는 중이라 사용할 수 없어요.') : undefined}
                   onClick={() => ctrlRef.current?.triggerAppEvent(ev.kind)}
                   style={{
                     padding: '4.5px 10.5px',
@@ -636,7 +675,7 @@ export function renderBottomDock(
                     cursor: boardLocksActors ? 'not-allowed' : 'pointer',
                   }}
                 >
-                  {ev.label}
+                  {en ? (APP_EVENT_LABELS_EN[ev.kind] ?? ev.label) : ev.label}
                 </button>
               ))}
               {boardroomCount > 0 && (
@@ -644,7 +683,7 @@ export function renderBottomDock(
                   type="button"
                   data-testid="slice-event-recall-exec-suite"
                   disabled={boardLocksActors}
-                  title={boardLocksActors ? '현황판이 임원을 움직이는 중이라 사용할 수 없어요.' : undefined}
+                  title={boardLocksActors ? (en ? 'Unavailable while the board is moving executives.' : '현황판이 임원을 움직이는 중이라 사용할 수 없어요.') : undefined}
                   onClick={() => ctrlRef.current?.triggerAppEvent('recall-exec-suite')}
                   style={{
                     padding: '4.5px 10.5px',
@@ -658,7 +697,7 @@ export function renderBottomDock(
                     cursor: boardLocksActors ? 'not-allowed' : 'pointer',
                   }}
                 >
-                  임원실 전원 복귀
+                  {en ? 'Return all to suite' : '임원실 전원 복귀'}
                 </button>
               )}
               <button
@@ -676,14 +715,16 @@ export function renderBottomDock(
                   cursor: 'pointer',
                 }}
               >
-                외부 MCP 승인 요청 테스트
+                {en ? 'Test external MCP approval' : '외부 MCP 승인 요청 테스트'}
               </button>
               {boardLocksActors && (
                 <span
                   data-testid="slice-sandbox-board-notice"
                   style={{ width: '100%', textAlign: 'center', fontSize: 10.5, opacity: 0.78 }}
                 >
-                  현황판이 임원을 움직이는 중이라 이동 · 집중 연출 버튼이 꺼져 있어요.
+                  {en
+                    ? 'Movement and focus scene buttons are off while the board is moving executives.'
+                    : '현황판이 임원을 움직이는 중이라 이동 · 집중 연출 버튼이 꺼져 있어요.'}
                 </span>
               )}
             </div>

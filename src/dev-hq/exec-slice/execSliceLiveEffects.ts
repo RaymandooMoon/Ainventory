@@ -116,14 +116,22 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           const nextClosed = !ctrlRef.current?.getSnapshot().curtainsClosed;
           ctrlRef.current?.setCurtainsClosed(nextClosed);
           setCurtainsClosed(nextClosed);
-          setSpatialToast(nextClosed ? '창문 커튼을 닫았어요.' : '창문 커튼을 열었어요.');
+          setSpatialToast(
+            nextClosed
+              ? (locale === 'en' ? 'Curtains closed.' : '창문 커튼을 닫았어요.')
+              : (locale === 'en' ? 'Curtains opened.' : '창문 커튼을 열었어요.')
+          );
         } else if (zone === 'coffee-bar') {
           if (isCoffeeBarLockedByBoardActors(ctrlRef.current?.getSnapshot().actors, boardOfficeRef.current)) {
-            setSpatialToast('현황판이 임원을 움직이는 중이라 커피바 이동을 멈췄어요.');
+            setSpatialToast(
+              locale === 'en'
+                ? 'Coffee break paused while the board is moving executives.'
+                : '현황판이 임원을 움직이는 중이라 커피바 이동을 멈췄어요.'
+            );
           } else {
             ctrlRef.current?.triggerAppEvent('espresso-break');
             ctrlRef.current?.focusPreset('ESPRESSO');
-            setSpatialToast('커피바 휴식을 시작했어요.');
+            setSpatialToast(locale === 'en' ? 'Started a coffee break.' : '커피바 휴식을 시작했어요.');
           }
         } else if (zone === 'oled-wall') {
           if (mooncrewModeRef.current || publicViewModeRef.current) return;
@@ -449,6 +457,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     ctrlRef.current?.setOledTelemetry(
       buildOledWarRoomTelemetry({
         tenantId: pack.tenant.tenantId || 'invtry-hq',
+        locale,
         brandName: pack.tenant.brandName,
         accentHex: pack.tenant.accentHex,
         pendingApprovals: officeStateRead === 'read' || officeStateRead === 'stale' ? countRealPending(approvals) : null,
@@ -463,7 +472,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         mooncrewOffice: mooncrew.office,
       })
     );
-  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.accentHex, approvals, commands, latestHeadline, integrations, officeStateRead, integrationsRead, mooncrew.office]);
+  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.accentHex, locale, approvals, commands, latestHeadline, integrations, officeStateRead, integrationsRead, mooncrew.office]);
 
   // 1:1 Live Weather Sync driven by tenant's `OfficePackManifest` lat/lon
   useEffect(
@@ -473,13 +482,14 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         cityName: pack.tenant.cityNameKo,
         lat: pack.tenant.lat,
         lon: pack.tenant.lon,
+        locale,
         onBadge: setLiveWeatherBadge,
         onWeather: (nextWeather, nextLevel) => {
           setWeather(nextWeather);
           if (nextLevel !== null) setWeatherLevel(nextLevel);
         },
       }),
-    [pack.tenant.cityKey, pack.tenant.cityNameKo, pack.tenant.lat, pack.tenant.lon]
+    [pack.tenant.cityKey, pack.tenant.cityNameKo, pack.tenant.lat, pack.tenant.lon, locale]
   );
 
   // Live 6/6 Infrastructure Probe (Strictly Tenant-Isolated Repo & Probe URL)
@@ -522,7 +532,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           const waitingText = formatWaitingWorkItems(data.integrations, locale).join(' · ');
           setLatestHeadline(
             waitingText
-              ? `${pack.tenant.brandName} · ${checkText} · 대기 작업: ${waitingText}`
+              ? `${pack.tenant.brandName} · ${checkText} · ${locale === 'en' ? 'Waiting: ' : '대기 작업: '}${waitingText}`
               : `${pack.tenant.brandName} · ${checkText}`
           );
         }
@@ -534,7 +544,11 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         if (!readOk) {
           setIntegrationsRead((prev) => (prev === 'read' || prev === 'stale' ? 'stale' : 'unread'));
           setLatestHeadline((prev) =>
-            prev === '연동 상태를 읽는 중' ? '연동 상태를 읽지 못했어요. 의장 로그인 뒤에 보여요.' : prev
+            prev === '연동 상태를 읽는 중' || prev === 'Loading connector status'
+              ? (locale === 'en'
+                  ? 'Could not read connector status. Available after Chairman sign-in.'
+                  : '연동 상태를 읽지 못했어요. 의장 로그인 뒤에 보여요.')
+              : prev
           );
         }
         setProbing(false);
@@ -604,7 +618,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     }
     resetThinkingState(switched || signedOut);
     if (switched || signedOut) {
-      setLatestHeadline('연동 상태를 읽는 중');
+      setLatestHeadline(locale === 'en' ? 'Loading connector status' : '연동 상태를 읽는 중');
       s.setSyncNotice(null);
       setProjectRead(null);
     }
@@ -630,7 +644,11 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
 
     // The public view shows what a visitor sees, so a signed-in operator's records and stream stay out of it.
     if (publicViewMode && !readTok) {
-      setLatestHeadline('연동 상태를 읽지 못했어요. 의장 로그인 뒤에 보여요.');
+      setLatestHeadline(
+        locale === 'en'
+          ? 'Could not read connector status. Available after Chairman sign-in.'
+          : '연동 상태를 읽지 못했어요. 의장 로그인 뒤에 보여요.'
+      );
       setInitialProbeDone(true);
       setOfficeStateRead('unread');
       setIntegrationsRead('unread');
@@ -769,7 +787,10 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           liveChanges += 1;
           setAllApprovals((prev) => applyApprovalUpdate(prev, item));
           if (item.status === 'pending') {
-            notifyIfEnabledRef.current(`${pack.tenant.brandName} · 결재 요청`, item.title);
+            notifyIfEnabledRef.current(
+              `${pack.tenant.brandName} · ${locale === 'en' ? 'Approval request' : '결재 요청'}`,
+              item.title
+            );
           }
         } catch {
           // ignore
@@ -855,7 +876,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       window.clearInterval(refreshTimer);
       es?.close();
     };
-  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, handleRunLiveProbe, mooncrewMode, publicViewMode, chairmanAuthenticated, tenantGenerationRef, rehydrateStateRef, resetThinkingState]);
+  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, locale, handleRunLiveProbe, mooncrewMode, publicViewMode, chairmanAuthenticated, tenantGenerationRef, rehydrateStateRef, resetThinkingState]);
 
   useEffect(() => {
     if (publicViewMode) return;

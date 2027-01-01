@@ -304,11 +304,27 @@ export function isLongApprovalDetail(detail: string): boolean {
   return Array.from(detail).length > LONG_DETAIL_CHARS || detail.split('\n').length > LONG_DETAIL_LINES;
 }
 
-/** "12월 28일 16:02" in the reader's own time zone; empty when the time is missing or unreadable. */
-export function approvalTimeKo(createdAt: string | undefined, timeZone?: string): string {
+/** "12월 28일 16:02" (or "Dec 28, 16:02" in English) in the reader's own time zone; empty when unreadable. */
+export function approvalTime(
+  createdAt: string | undefined,
+  locale: 'ko' | 'en' = 'ko',
+  timeZone?: string,
+): string {
   const at = new Date(createdAt ?? '');
   if (Number.isNaN(at.getTime())) return '';
-  return new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(at);
+  return new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : 'ko-KR', {
+    month: locale === 'en' ? 'short' : 'long',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone,
+  }).format(at);
+}
+
+/** "12월 28일 16:02" in the reader's own time zone; empty when the time is missing or unreadable. */
+export function approvalTimeKo(createdAt: string | undefined, timeZone?: string): string {
+  return approvalTime(createdAt, 'ko', timeZone);
 }
 
 export function mooncrewHiddenApprovalsCount(totalApprovals: number): number {

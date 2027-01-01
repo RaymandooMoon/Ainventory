@@ -104,7 +104,7 @@ export function renderMissionStrip(
               >
                 <span style={{ width: 6.5, height: 6.5, borderRadius: '50%', background: gcpOk ? '#4ADE80' : '#71717A' }} />
                 <span>
-                  실 프로젝트 동작 모니터
+                  {locale === 'en' ? 'Project activity monitor' : '실 프로젝트 동작 모니터'}
                   {projectSnapshot ? ` · ${missionP0Label(projectSnapshot.secrets, locale)}` : ''}
                   {!gcpOk ? (locale === 'en' ? ' · Not checked' : ' · 확인 전') : ''}
                 </span>
@@ -124,7 +124,7 @@ export function renderMissionStrip(
                     padding: 0,
                   }}
                 >
-                  상세 ↗
+                  {locale === 'en' ? 'Details ↗' : '상세 ↗'}
                 </button>
               )}
             </div>
@@ -178,7 +178,7 @@ export function renderMissionStrip(
                                   : '#52525B',
                           }}
                         >
-                          {isThinking ? '실무 판단 중...' : actor.actionLocationLabelKo}
+                          {isThinking ? (locale === 'en' ? 'Deciding…' : '실무 판단 중...') : actor.actionLocationLabelKo}
                         </span>
                       </div>
                       <div
@@ -207,18 +207,19 @@ export function renderZoomControls(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
   const { ctrlRef, setPreset, snapshot, isNoir } = v;
+  const en = v.locale === 'en';
   return (
         <div
           data-testid="slice-zoom-dock"
           className={`exec-slice-zoom-dock ${isNoir ? 'is-noir' : 'is-day'}`}
           role="group"
-          aria-label="화면 줌 조절"
+          aria-label={en ? 'Zoom controls' : '화면 줌 조절'}
         >
           <button
             type="button"
             data-testid="slice-zoom-out"
             className="exec-slice-zoom-btn"
-            aria-label="축소"
+            aria-label={en ? 'Zoom out' : '축소'}
             onClick={() => ctrlRef.current?.zoomBy(0.82)}
           >
             −
@@ -227,7 +228,7 @@ export function renderZoomControls(
             type="button"
             data-testid="slice-zoom-reset"
             className="exec-slice-zoom-btn exec-slice-zoom-readout"
-            aria-label="화면 배율 초기화"
+            aria-label={en ? 'Reset zoom' : '화면 배율 초기화'}
             onClick={() => {
               setPreset('ALL');
               ctrlRef.current?.resetCamera();
@@ -239,7 +240,7 @@ export function renderZoomControls(
             type="button"
             data-testid="slice-zoom-in"
             className="exec-slice-zoom-btn"
-            aria-label="확대"
+            aria-label={en ? 'Zoom in' : '확대'}
             onClick={() => ctrlRef.current?.zoomBy(1.22)}
           >
             +
@@ -253,6 +254,7 @@ export function renderHudRestore(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
   const { hudHidden, setHudHidden, publicViewMode, officeStateRead, approvals, toggleRightDrawer } = v;
+  const en = v.locale === 'en';
   const realPendingCount = countRealPending(approvals);
   const showPendingBadge = (officeStateRead === 'read' || officeStateRead === 'stale') && realPendingCount > 0;
   return (
@@ -290,7 +292,9 @@ hudHidden && (
                   fontVariantNumeric: 'tabular-nums',
                 }}
               >
-                ● 결재 대기 {realPendingCount}건 바로 확인
+                {en
+                  ? `● Review ${realPendingCount} pending approval${realPendingCount === 1 ? '' : 's'}`
+                  : `● 결재 대기 ${realPendingCount}건 바로 확인`}
               </button>
             )}
             <button
@@ -310,7 +314,7 @@ hudHidden && (
                 boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
               }}
             >
-              HUD 복원 (H)
+              {en ? 'Show HUD (H)' : 'HUD 복원 (H)'}
             </button>
           </div>
         )
@@ -322,6 +326,7 @@ export function renderApprovalCard(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
   const { rightDrawer, ainTalkOpen, hudHidden, publicViewMode, officeStateRead, approvalHighlight, approvals, toggleRightDrawer, handleApprovalDecision, isNoir, selectedLive } = v;
+  const en = v.locale === 'en';
   const topApproval = approvals[0];
   const decisionLocked = Boolean(topApproval && officeStateRead !== 'read' && !topApproval.isSimulated);
   return (
@@ -354,10 +359,11 @@ export function renderApprovalCard(
               <span style={{ fontSize: 10.5, fontWeight: 700, color: '#D6B889' }}>
                 {topApproval.isSimulated ? (
                   <>
-                    <span data-source="staged">△ 연출</span> · 외부 AI 승인 요청 ({topApproval.sourceApp})
+                    <span data-source="staged">{en ? '△ Staged' : '△ 연출'}</span> ·{' '}
+                    {en ? `External AI approval (${topApproval.sourceApp})` : `외부 AI 승인 요청 (${topApproval.sourceApp})`}
                   </>
                 ) : (
-                  `● 외부 AI 승인 요청 (${topApproval.sourceApp})`
+                  en ? `● External AI approval (${topApproval.sourceApp})` : `● 외부 AI 승인 요청 (${topApproval.sourceApp})`
                 )}
               </span>
               {topApproval.externalUrl && (
@@ -368,7 +374,7 @@ export function renderApprovalCard(
                   data-testid="slice-approval-external-link"
                   style={{ fontSize: 10.5, fontWeight: 700, color: '#38BDF8', textDecoration: 'none' }}
                 >
-                  원본 확인 ↗
+                  {en ? 'View source ↗' : '원본 확인 ↗'}
                 </a>
               )}
             </div>
@@ -403,10 +409,10 @@ export function renderApprovalCard(
                 }}
               >
                 {topApproval.actionType && topApproval.actionType !== 'standard'
-                  ? '2단계 안전 확인 →'
+                  ? (en ? 'Step 2 safety check →' : '2단계 안전 확인 →')
                   : topApproval.isSimulated
-                    ? v.locale === 'en' ? 'Practice approval' : '연습 승인'
-                    : v.locale === 'en' ? 'Approve' : '승인'}
+                    ? en ? 'Practice approval' : '연습 승인'
+                    : en ? 'Approve' : '승인'}
               </button>
               <button
                 type="button"
@@ -425,12 +431,12 @@ export function renderApprovalCard(
                   cursor: decisionLocked ? 'not-allowed' : 'pointer',
                 }}
               >
-                반려
+                {en ? 'Decline' : '반려'}
               </button>
             </div>
             {decisionLocked && (
               <div style={{ fontSize: 10.5, opacity: 0.78, marginTop: 8, lineHeight: 1.4 }}>
-                연결을 다시 확인하는 중이라 지금은 결재할 수 없어요.
+                {en ? 'Reconnecting right now, so approvals are paused.' : '연결을 다시 확인하는 중이라 지금은 결재할 수 없어요.'}
               </div>
             )}
           </aside>
@@ -456,19 +462,20 @@ export function renderMooncrewFunnelCard(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
   const { hudHidden, publicViewMode, mooncrewMode, chairmanAuthenticated, setCastingStudioOpen } = v;
+  const en = v.locale === 'en';
   if (hudHidden || mooncrewMode || chairmanAuthenticated || !publicViewMode) return null;
   return (
-    <aside className="exec-slice-funnel-card" data-testid="slice-mooncrew-funnel-cta" aria-label="Mooncrew 시작 안내">
+    <aside className="exec-slice-funnel-card" data-testid="slice-mooncrew-funnel-cta" aria-label={en ? 'Get started with Mooncrew' : 'Mooncrew 시작 안내'}>
       <span className="exec-slice-funnel-eyebrow">MOONCREW STUDIO</span>
-      <p className="exec-slice-funnel-copy">내 AI 동료도 이 사무실에 앉혀 보세요</p>
-      <a className="exec-slice-funnel-primary" href="/hq/">Mooncrew 시작하기</a>
+      <p className="exec-slice-funnel-copy">{en ? 'Seat your own AI team in this office' : '내 AI 동료도 이 사무실에 앉혀 보세요'}</p>
+      <a className="exec-slice-funnel-primary" href="/hq/">{en ? 'Start Mooncrew' : 'Mooncrew 시작하기'}</a>
       <button
         type="button"
         className="exec-slice-funnel-secondary"
         data-testid="slice-funnel-avatar-preview"
         onClick={() => setCastingStudioOpen(true)}
       >
-        아바타 미리 고르기
+        {en ? 'Preview avatars' : '아바타 미리 고르기'}
       </button>
     </aside>
   );

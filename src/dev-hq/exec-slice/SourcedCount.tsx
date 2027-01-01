@@ -7,10 +7,11 @@ export interface SourceMarkProps {
   readonly isNoir: boolean;
   readonly onLight?: boolean;
   readonly label?: string;
+  readonly locale?: 'ko' | 'en';
 }
 
-export function SourceMark({ kind, isNoir, onLight, label }: SourceMarkProps) {
-  const text = label ?? BOARD_ACTIVITY_COPY.ko.sourceKey.labels[kind];
+export function SourceMark({ kind, isNoir, onLight, label, locale = 'ko' }: SourceMarkProps) {
+  const text = label ?? BOARD_ACTIVITY_COPY[locale].sourceKey.labels[kind];
   const cutoutColor = (onLight ?? !isNoir) ? '#FFFFFF' : '#0E0F12';
   return (
     <span

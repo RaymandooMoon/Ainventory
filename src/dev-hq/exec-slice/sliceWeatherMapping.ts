@@ -246,10 +246,24 @@ const LEVEL_LABELS_KO: Readonly<Record<Exclude<SliceWeatherKind, 'clear'>, Reado
   yellow_dust: { 1: '황사 · 약', 2: '황사 · 중', 3: '황사 · 강' },
 };
 
-/** Natural Korean label including the intensity level. */
-export function formatSliceWeatherLabel(weather: SliceWeatherKind, level: SliceWeatherLevel | null): string {
-  if (weather === 'clear') return '맑음';
-  return LEVEL_LABELS_KO[weather][level ?? 2];
+const LEVEL_LABELS_EN: Readonly<Record<Exclude<SliceWeatherKind, 'clear'>, Readonly<Record<SliceWeatherLevel, string>>>> = {
+  rain: { 1: 'Light rain', 2: 'Rain', 3: 'Heavy rain' },
+  snow: { 1: 'Light snow', 2: 'Snow', 3: 'Heavy snow' },
+  thunderstorm: { 1: 'Light storm', 2: 'Storm', 3: 'Heavy storm' },
+  fog: { 1: 'Light fog', 2: 'Fog', 3: 'Dense fog' },
+  haze: { 1: 'Moderate dust', 2: 'Poor air', 3: 'Very poor air' },
+  yellow_dust: { 1: 'Dust · light', 2: 'Dust · mid', 3: 'Dust · heavy' },
+};
+
+/** Weather label including the intensity level. */
+export function formatSliceWeatherLabel(
+  weather: SliceWeatherKind,
+  level: SliceWeatherLevel | null,
+  locale: 'ko' | 'en' = 'ko',
+): string {
+  if (weather === 'clear') return locale === 'en' ? 'Clear' : '맑음';
+  const table = locale === 'en' ? LEVEL_LABELS_EN : LEVEL_LABELS_KO;
+  return table[weather][level ?? 2];
 }
 
 /** Formats the /dev live weather header badge using the window weather and its intensity level. */
@@ -260,21 +274,23 @@ export function formatLiveWeatherBadge(params: {
   readonly weather: SliceWeatherKind;
   readonly level: SliceWeatherLevel | null;
   readonly air?: AirParticleReading | string | null;
+  readonly locale?: 'ko' | 'en';
 }): string {
-  const { cityName, tempC, condition, weather, level, air } = params;
+  const { cityName, tempC, condition, weather, level, air, locale = 'ko' } = params;
   const temp = `${Math.round(tempC)}°`;
   if (weather === 'clear') {
-    return `${cityName} ${temp} · ${condition?.trim() || '맑음'}`;
+    const clearLabel = locale === 'en' ? 'Clear' : '맑음';
+    return `${cityName} ${temp} · ${condition?.trim() || clearLabel}`;
   }
-  const primary = formatSliceWeatherLabel(weather, level);
+  const primary = formatSliceWeatherLabel(weather, level, locale);
   if (weather !== 'yellow_dust' && weather !== 'haze' && air) {
     const reading = toAirReading(air);
     const airKind = classifyAirParticles(reading);
     if (airKind === 'yellow_dust') {
-      return `${cityName} ${temp} · ${primary} · ${formatSliceWeatherLabel('yellow_dust', yellowDustLevelFromReading(reading))}`;
+      return `${cityName} ${temp} · ${primary} · ${formatSliceWeatherLabel('yellow_dust', yellowDustLevelFromReading(reading), locale)}`;
     }
     if (airKind === 'fine_dust') {
-      return `${cityName} ${temp} · ${primary} · ${formatSliceWeatherLabel('haze', fineDustLevelFromReading(reading) ?? 2)}`;
+      return `${cityName} ${temp} · ${primary} · ${formatSliceWeatherLabel('haze', fineDustLevelFromReading(reading) ?? 2, locale)}`;
     }
   }
   return `${cityName} ${temp} · ${primary}`;

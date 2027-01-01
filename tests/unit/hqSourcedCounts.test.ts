@@ -171,8 +171,9 @@ describe('execSliceTopBarsView inbox source mark', () => {
       'utf8'
     );
     assert.match(src, /resolveReadCount\(officeStateRead,\s*countRealPending\(approvals\)\)/);
-    assert.match(src, /인박스 \(\{inboxCount\.text\}\)/);
+    assert.match(src, /`Inbox \(\$\{inboxCount\.text\}\)` : `인박스 \(\$\{inboxCount\.text\}\)`/);
     assert.ok(!src.includes('인박스 ({approvals.length})'));
+    assert.doesNotMatch(src, /(?:인박스|Inbox) \(\$?\{approvals\.length\}\)/);
   });
 });
 
@@ -233,8 +234,8 @@ it('rehydrates approvals through /state on sync and keeps the MCP approval butto
   assert.ok(!mcpBlock.includes('fetch('));
   assert.ok(!mcpBlock.includes('externalUrl'));
   assert.match(mcpBlock, /isSimulated:\s*true/);
-  assert.match(mcpBlock, /title:\s*'연습용 결재 \(연출\)'/);
-  assert.match(mcpBlock, /summary:\s*'화면 반응을 보는 연습입니다\. 승인해도 아무것도 실행되지 않아요\.'/);
+  assert.match(mcpBlock, /title:\s*en \? 'Practice approval \(staged\)' : '연습용 결재 \(연출\)'/);
+  assert.match(mcpBlock, /summary:\s*en \? 'Practice only\. Approving this runs nothing\.' : '화면 반응을 보는 연습입니다\. 승인해도 아무것도 실행되지 않아요\.'/);
   assert.match(mcpBlock, /sourceKind:\s*'staged'/);
 });
 

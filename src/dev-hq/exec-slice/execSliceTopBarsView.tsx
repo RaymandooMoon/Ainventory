@@ -70,6 +70,7 @@ export function renderPublicTopBar(
               isNoir={isNoir}
               mooncrewMode={mooncrewMode}
               stagedLabel={boardCopy.sourceKey.labels.staged}
+              locale={v.locale}
               onSwitchRoom={handleSwitchRoom}
             />
             <span
@@ -123,7 +124,7 @@ export function renderPublicTopBar(
                 cursor: 'pointer',
               }}
             >
-              관제 도구 열기
+              {v.locale === 'en' ? 'Open controls' : '관제 도구 열기'}
             </button>
             )}
           </div>
@@ -137,6 +138,7 @@ export function renderControlBar(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
   const { ctrlRef, pack, activePackKey, activeRoomId, liveWeatherBadge, curtainsClosed, lightsMode, preset, rightDrawer, setRightDrawer, hudHidden, integrationsRead, setHudHidden, ainTalkOpen, setAinTalkOpen, setCastingStudioOpen, chairmanAuthenticated, publicViewMode, setPublicViewMode, notificationsEnabled, setSelected, snapshot, bridgeConnected, officeStateRead, approvals, activeSkin, toggleRightDrawer, handleToggleNotifications, isNoir, activePresets, execCount, boardroomCount, handleSwitchRoom, handlePreset, handleToggleCurtains, handleCycleLights, handleSwitchWhiteLabelPack, hourDisplay, integrationChecks, boardCopy } = v;
+  const en = v.locale === 'en';
   const monitorReady = v.showsDevBoard
     ? v.devBoard.status === 'ready'
     : !!v.projectSnapshot && v.projectSnapshot.linked !== false;
@@ -146,11 +148,15 @@ export function renderControlBar(
   const integrationText =
     integrationsRead === 'read' || integrationsRead === 'stale'
       ? integrationChecks.checked > 0
-        ? `확인 ${integrationChecks.checked} · 정상 ${integrationChecks.ok}${integrationChecks.failed > 0 ? ` · 실패 ${integrationChecks.failed}` : ''}${integrationChecks.unchecked > 0 ? ` · 미확인 ${integrationChecks.unchecked}` : ''}`
-        : `확인 0 · 미확인 ${integrationChecks.unchecked}`
+        ? en
+          ? `${integrationChecks.checked} checked · ${integrationChecks.ok} OK${integrationChecks.failed > 0 ? ` · ${integrationChecks.failed} failed` : ''}${integrationChecks.unchecked > 0 ? ` · ${integrationChecks.unchecked} unchecked` : ''}`
+          : `확인 ${integrationChecks.checked} · 정상 ${integrationChecks.ok}${integrationChecks.failed > 0 ? ` · 실패 ${integrationChecks.failed}` : ''}${integrationChecks.unchecked > 0 ? ` · 미확인 ${integrationChecks.unchecked}` : ''}`
+        : en
+          ? `0 checked · ${integrationChecks.unchecked} unchecked`
+          : `확인 0 · 미확인 ${integrationChecks.unchecked}`
       : integrationsRead === 'unread'
         ? '–'
-        : '측정 중';
+        : en ? 'Checking' : '측정 중';
   const integrationKind =
     integrationsRead === 'read'
       ? 'measured'
@@ -179,7 +185,7 @@ export function renderControlBar(
               {/* Seamless Multi-Room Switcher Segmented Control */}
               <div
                 role="tablist"
-                aria-label="사옥 공간 전환"
+                aria-label={en ? 'Switch office room' : '사옥 공간 전환'}
                 className="exec-slice-room-tabs"
                 style={{
                   display: 'inline-flex',
@@ -194,8 +200,8 @@ export function renderControlBar(
               >
                 {(
                   [
-                    { id: 'exec-suite' as RoomId, label: '임원실', count: execCount },
-                    { id: 'boardroom-suite' as RoomId, label: '대회의실', count: boardroomCount },
+                    { id: 'exec-suite' as RoomId, label: en ? 'Suite' : '임원실', count: execCount },
+                    { id: 'boardroom-suite' as RoomId, label: en ? 'Boardroom' : '대회의실', count: boardroomCount },
                   ] as const
                 ).map((rm) => {
                   const active = activeRoomId === rm.id;
@@ -205,7 +211,11 @@ export function renderControlBar(
                       type="button"
                       role="tab"
                       aria-selected={active}
-                      aria-label={`${rm.label}, 연출 캐릭터 ${rm.count}명`}
+                      aria-label={
+                        en
+                          ? `${rm.label}, ${rm.count} staged character${rm.count === 1 ? '' : 's'}`
+                          : `${rm.label}, 연출 캐릭터 ${rm.count}명`
+                      }
                       data-testid={`slice-room-${rm.id}`}
                       className="exec-slice-room-tab"
                       onClick={() => handleSwitchRoom(rm.id)}
@@ -282,14 +292,14 @@ export function renderControlBar(
               >
                 <span className="exec-slice-label-desktop">
                   {snapshot?.doorOpen
-                    ? '● 자동문 열림'
+                    ? (en ? '● Door open' : '● 자동문 열림')
                     : activeRoomId === 'boardroom-suite' && snapshot?.boardroomOledActive
-                      ? '● OLED 워룸 가동'
-                      : `${bridgeConnected ? (v.locale === 'en' ? '● Connected ' : '● 연결됨 ') : ''}${hourDisplay} · ${liveWeatherBadge}`}
+                      ? (en ? '● OLED war room active' : '● OLED 워룸 가동')
+                      : `${bridgeConnected ? (en ? '● Connected ' : '● 연결됨 ') : ''}${hourDisplay} · ${liveWeatherBadge}`}
                 </span>
                 <span className="exec-slice-label-mobile">
                   {snapshot?.doorOpen
-                    ? '● 자동문'
+                    ? (en ? '● Door' : '● 자동문')
                     : activeRoomId === 'boardroom-suite' && snapshot?.boardroomOledActive
                       ? '● OLED'
                       : `${bridgeConnected ? '● ' : ''}${hourDisplay}`}
@@ -314,7 +324,7 @@ export function renderControlBar(
                   whiteSpace: 'nowrap',
                 }}
               >
-                아바타 스튜디오
+                {en ? 'Avatar studio' : '아바타 스튜디오'}
               </button>
 
               <button
@@ -346,13 +356,13 @@ export function renderControlBar(
                   whiteSpace: 'nowrap',
                 }}
               >
-                <span>인박스 ({inboxCount.text})</span>
+                <span>{en ? `Inbox (${inboxCount.text})` : `인박스 (${inboxCount.text})`}</span>
                 {inboxCount.kind ? (
                   <SourceMark
                     kind={inboxCount.kind}
                     isNoir={isNoir}
                     onLight={rightDrawer === 'inbox' ? true : !isNoir}
-                    label={readMarkLabel(officeStateRead, boardCopy.sourceKey.labels)}
+                    label={readMarkLabel(officeStateRead, boardCopy.sourceKey.labels, v.locale)}
                   />
                 ) : null}
               </button>
@@ -404,12 +414,12 @@ export function renderControlBar(
                   whiteSpace: 'nowrap',
                 }}
               >
-                감상 모드
+                {en ? 'Showcase' : '감상 모드'}
               </button>
 
               {chairmanAuthenticated ? (
                 <>
-                <OfficeReadLinkButton tenantId={pack.tenant.tenantId || 'invtry-hq'} isNoir={isNoir} />
+                <OfficeReadLinkButton tenantId={pack.tenant.tenantId || 'invtry-hq'} isNoir={isNoir} locale={v.locale} />
                 <span
                   data-testid="slice-chairman-auth-btn"
                   style={{
@@ -423,7 +433,7 @@ export function renderControlBar(
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  ● 의장 관제
+                  {en ? '● Chairman' : '● 의장 관제'}
                 </span>
                 </>
               ) : (
@@ -441,7 +451,7 @@ export function renderControlBar(
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  의장 로그인
+                  {en ? 'Chairman Sign-In' : '의장 로그인'}
                 </a>
               )}
             </div>
@@ -479,7 +489,7 @@ export function renderControlBar(
                 data-testid="slice-pack-switch"
                 className="exec-slice-pack-switch-btn"
                 onClick={handleSwitchWhiteLabelPack}
-                title="코드 수정 없이 다른 고객사 화이트라벨 사옥 팩으로 즉시 전환"
+                title={en ? 'Switch to another customer white-label pack without changing code' : '코드 수정 없이 다른 고객사 화이트라벨 사옥 팩으로 즉시 전환'}
                 style={{
                   padding: '3.5px 8px',
                   borderRadius: 999,
@@ -493,10 +503,12 @@ export function renderControlBar(
                 }}
               >
                 <span className="exec-slice-label-desktop">
-                  {activePackKey === 'acme' ? '← iNVTRY 복귀' : '고객사 팩 ⇄'}
+                  {activePackKey === 'acme'
+                    ? (en ? '← Back to iNVTRY' : '← iNVTRY 복귀')
+                    : (en ? 'Customer pack ⇄' : '고객사 팩 ⇄')}
                 </span>
                 <span className="exec-slice-label-mobile">
-                  {activePackKey === 'acme' ? '← iN' : '팩 ⇄'}
+                  {activePackKey === 'acme' ? '← iN' : (en ? 'Pack ⇄' : '팩 ⇄')}
                 </span>
               </button>
 
@@ -539,13 +551,13 @@ export function renderControlBar(
                   whiteSpace: 'nowrap',
                 }}
               >
-                <span>연동 허브 ({integrationText})</span>
+                <span>{en ? `Connectors (${integrationText})` : `연동 허브 (${integrationText})`}</span>
                 {integrationKind ? (
                   <SourceMark
                     kind={integrationKind}
                     isNoir={isNoir}
                     onLight={rightDrawer === 'integrations' ? true : !isNoir}
-                    label={readMarkLabel(integrationsRead, boardCopy.sourceKey.labels)}
+                    label={readMarkLabel(integrationsRead, boardCopy.sourceKey.labels, v.locale)}
                   />
                 ) : null}
               </button>
@@ -585,7 +597,7 @@ export function renderControlBar(
                   whiteSpace: 'nowrap',
                 }}
               >
-                {curtainsClosed ? '커튼 닫힘' : '커튼 열림'}
+                {curtainsClosed ? (en ? 'Curtains closed' : '커튼 닫힘') : (en ? 'Curtains open' : '커튼 열림')}
               </button>
 
               <button
@@ -604,7 +616,9 @@ export function renderControlBar(
                   whiteSpace: 'nowrap',
                 }}
               >
-                조명: {lightsMode === 'auto' ? '자동' : lightsMode === 'on' ? '켜짐' : '꺼짐'}
+                {en
+                  ? `Lights: ${lightsMode === 'auto' ? 'Auto' : lightsMode === 'on' ? 'On' : 'Off'}`
+                  : `조명: ${lightsMode === 'auto' ? '자동' : lightsMode === 'on' ? '켜짐' : '꺼짐'}`}
               </button>
 
               <button
@@ -623,14 +637,14 @@ export function renderControlBar(
                   whiteSpace: 'nowrap',
                 }}
               >
-                {snapshot?.soundEnabled ? '사운드 ON' : '음소거'}
+                {snapshot?.soundEnabled ? (en ? 'Sound ON' : '사운드 ON') : (en ? 'Muted' : '음소거')}
               </button>
 
               <button
                 type="button"
                 data-testid="slice-toggle-notify"
                 onClick={() => void handleToggleNotifications()}
-                title="백그라운드 탭 결재·경보 OS 알림 토글"
+                title={en ? 'Toggle OS alerts for approvals and alerts in background tabs' : '백그라운드 탭 결재·경보 OS 알림 토글'}
                 style={{
                   padding: '3.5px 8px',
                   borderRadius: 999,
@@ -643,7 +657,7 @@ export function renderControlBar(
                   whiteSpace: 'nowrap',
                 }}
               >
-                {notificationsEnabled ? '알림 ON' : '알림'}
+                {notificationsEnabled ? (en ? 'Alerts ON' : '알림 ON') : (en ? 'Alerts' : '알림')}
               </button>
 
               <button
@@ -662,7 +676,7 @@ export function renderControlBar(
                   whiteSpace: 'nowrap',
                 }}
               >
-                로그
+                {en ? 'Log' : '로그'}
               </button>
 
               <button
@@ -673,7 +687,7 @@ export function renderControlBar(
                   setRightDrawer('none');
                   setSelected(null);
                 }}
-                title="순수 2D 사옥 월페이퍼 모드 전환 (단축키 H)"
+                title={en ? 'Switch to pure wallpaper mode (shortcut H)' : '순수 2D 사옥 월페이퍼 모드 전환 (단축키 H)'}
                 style={{
                   padding: '3.5px 8px',
                   borderRadius: 999,
@@ -686,7 +700,7 @@ export function renderControlBar(
                   whiteSpace: 'nowrap',
                 }}
               >
-                HUD 숨김
+                {en ? 'Hide HUD' : 'HUD 숨김'}
               </button>
 
               <a
@@ -702,7 +716,7 @@ export function renderControlBar(
                   whiteSpace: 'nowrap',
                 }}
               >
-                납품 에디터 ↗
+                {en ? 'Delivery editor ↗' : '납품 에디터 ↗'}
               </a>
             </div>
           </div>

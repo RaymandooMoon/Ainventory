@@ -635,7 +635,7 @@ describe('demoData', () => {
         assert.equal(DEMO_COPY[lang].unknownLabels[key], HQ_AGENT_UNKNOWN_LABELS[key][lang], `${lang}:${key}`);
       }
       assert.equal(DEMO_COPY[lang].banner, lang === 'ko' ? '시연 · 가짜 자료' : 'Demo · made-up data');
-      assert.equal(DEMO_COPY[lang].shortBanner, lang === 'ko' ? '시연' : 'Demo');
+      assert.equal('shortBanner' in DEMO_COPY[lang], false);
       assert.equal(DEMO_COPY[lang].wordlessToggle, lang === 'ko' ? '글 대신 기호로 보기' : 'Show icons instead of text');
     }
   });
@@ -647,6 +647,8 @@ describe('demoData', () => {
     assert.match(pageSrc, /if \(num > step\)/);
     assert.match(pageSrc, /className="is-future"/);
     assert.match(pageSrc, /<SourceShapeSvg kind="staged" size=\{18\} \/>\s*<UiIcon kind="flask" size=\{18\} \/>/);
+    assert.match(pageSrc, /<span>\{t\.banner\}<\/span>/);
+    assert.doesNotMatch(pageSrc, /shortBanner/);
     assert.match(pageSrc, /<UiIcon kind="thumb-up" size=\{20\} \/>/);
     assert.match(pageSrc, /<UiIcon kind="thumb-down" size=\{20\} \/>/);
     assert.doesNotMatch(pageSrc, /<StateShapeSvg state="done" size=\{20\} onDark \/>/);

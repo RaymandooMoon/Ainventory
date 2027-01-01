@@ -12,6 +12,7 @@ type Props = {
   readonly isNoir: boolean;
   readonly mooncrewMode: boolean;
   readonly stagedLabel: string;
+  readonly locale?: 'ko' | 'en';
   readonly onSwitchRoom: (roomId: RoomId) => void;
 };
 
@@ -22,17 +23,19 @@ export function PublicRoomTabs({
   isNoir,
   mooncrewMode,
   stagedLabel,
+  locale = 'ko',
   onSwitchRoom,
 }: Props) {
+  const en = locale === 'en';
   const rooms = [
-    { id: 'exec-suite' as RoomId, label: '임원실', count: execCount },
-    { id: 'boardroom-suite' as RoomId, label: '대회의실', count: boardroomCount },
+    { id: 'exec-suite' as RoomId, label: en ? 'Suite' : '임원실', count: execCount },
+    { id: 'boardroom-suite' as RoomId, label: en ? 'Boardroom' : '대회의실', count: boardroomCount },
   ] as const;
 
   return (
     <div
       role="tablist"
-      aria-label="사옥 공간 전환"
+      aria-label={en ? 'Switch office room' : '사옥 공간 전환'}
       className={mooncrewMode ? 'exec-slice-room-tabs mc-room-tabs' : 'exec-slice-room-tabs'}
       onKeyDown={(e) => {
         if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -57,8 +60,10 @@ export function PublicRoomTabs({
           rm.count === null
             ? rm.label
             : mooncrewMode
-              ? `${rm.label}, AI ${rm.count}명`
-              : `${rm.label}, 연출 캐릭터 ${rm.count}명`;
+              ? (en ? `${rm.label}, ${rm.count} AI` : `${rm.label}, AI ${rm.count}명`)
+              : (en
+                  ? `${rm.label}, ${rm.count} staged character${rm.count === 1 ? '' : 's'}`
+                  : `${rm.label}, 연출 캐릭터 ${rm.count}명`);
         return (
           <button
             key={rm.id}

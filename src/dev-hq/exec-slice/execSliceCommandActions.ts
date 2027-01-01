@@ -156,10 +156,12 @@ export function createSliceCommandActions(
       if (explicitText === undefined) {
         setGlobalCommandInput((current) => current === globalCommandInput ? '' : current);
       }
+      const en = s.locale === 'en';
+      const target = parsed.targetAgentId.replace('exec-', '').toUpperCase();
       setGlobalCommandNotice({
         text: parsed.kind === 'goal'
-          ? `CEO→CTO→ARO 3단계 분해 및 큐 적재 완료`
-          : `지시 전송 완료 (${parsed.targetAgentId.replace('exec-', '').toUpperCase()})`,
+          ? (en ? 'Split for CEO→CTO→ARO and queued' : `CEO→CTO→ARO 3단계 분해 및 큐 적재 완료`)
+          : (en ? `Command sent (${target})` : `지시 전송 완료 (${target})`),
       });
     } catch {
       if (gen !== tenantGenerationRef.current) return;
@@ -281,12 +283,13 @@ export function createSliceCommandActions(
   };
 
   const handleExecuteApproval = async (item: PendingApprovalItem, note?: string) => {
+    const en = s.locale === 'en';
     if (item.isSimulated) {
       setAllApprovals((prev) =>
         prev.map((a) => (a.id === item.id ? { ...a, status: 'approved', executionStatus: 'executed' } : a))
       );
       ctrlRef.current?.playSoundCue('approved');
-      return { ok: true, summary: '연출 항목을 로컬에서만 승인 처리했습니다.' };
+      return { ok: true, summary: en ? 'Approved locally for this staged item only.' : '연출 항목을 로컬에서만 승인 처리했습니다.' };
     }
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
     const gen = tenantGenerationRef.current;
@@ -318,29 +321,30 @@ export function createSliceCommandActions(
       }
       if (res.ok && data.ok) {
         ctrlRef.current?.playSoundCue('approved');
-        return { ok: true, summary: data.execution?.summary || '2단계 실행 완료' };
+        return { ok: true, summary: data.execution?.summary || (en ? 'Step 2 complete' : '2단계 실행 완료') };
       }
       ctrlRef.current?.playSoundCue('alert');
       return {
         ok: false,
-        error: data.error || data.execution?.error || `실행 실패 (HTTP ${res.status})`,
+        error: data.error || data.execution?.error || (en ? `Run failed (HTTP ${res.status})` : `실행 실패 (HTTP ${res.status})`),
         manualUrl: data.manualUrl || data.execution?.manualUrl || item.externalUrl || null,
       };
     } catch {
-      return { ok: false, error: '실행 API 연결에 실패했습니다.', manualUrl: item.externalUrl || null };
+      return { ok: false, error: en ? 'Could not reach the execution API.' : '실행 API 연결에 실패했습니다.', manualUrl: item.externalUrl || null };
     }
   };
 
   /** 연습 신호는 서버로 보내지 않습니다. 실제 결재함과 연동 상태에 지어낸 값이 섞이지 않게 합니다. */
   const handleTriggerAdapterSample = (source: 'github' | 'stitch' | 'gemini-browser' | 'cloudflare' | 'gcp') => {
+    const en = s.locale === 'en';
     if (source === 'github') {
       const sample: PendingApprovalItem = {
         id: `apr_local_${Date.now()}`,
         agentId: 'exec-cto',
         sourceApp: 'github',
         actionType: 'standard',
-        title: '[연습] GitHub 결재가 오면 이렇게 보여요',
-        summary: '승인해도 아무것도 실행되지 않아요.',
+        title: en ? '[Practice] Preview of a GitHub approval' : '[연습] GitHub 결재가 오면 이렇게 보여요',
+        summary: en ? 'Approving this runs nothing.' : '승인해도 아무것도 실행되지 않아요.',
         externalUrl: `https://github.com/${pack.tenant.githubRepo || 'RaymandooMoon/Ainventory'}/pulls`,
         status: 'pending',
         isSimulated: true,
@@ -352,19 +356,20 @@ export function createSliceCommandActions(
       action: source === 'github' ? 'APPROVAL_REQUEST' : 'WORKING',
       sourceApp: source,
       sourceKind: 'staged',
-      title: `[연습] ${source} 신호가 오면 이렇게 움직여요`,
+      title: en ? `[Practice] Preview of a ${source} signal` : `[연습] ${source} 신호가 오면 이렇게 움직여요`,
       deskProps: source === 'github' ? { documents: true, tablet: true } : { tablet: true },
     });
   };
 
   const handleTriggerLiveMcpApproval = () => {
+    const en = s.locale === 'en';
     const localItem: PendingApprovalItem = {
       id: `apr_local_${Date.now()}`,
       agentId: 'exec-cto',
       sourceApp: 'github',
       actionType: 'standard',
-      title: '연습용 결재 (연출)',
-      summary: '화면 반응을 보는 연습입니다. 승인해도 아무것도 실행되지 않아요.',
+      title: en ? 'Practice approval (staged)' : '연습용 결재 (연출)',
+      summary: en ? 'Practice only. Approving this runs nothing.' : '화면 반응을 보는 연습입니다. 승인해도 아무것도 실행되지 않아요.',
       status: 'pending',
       isSimulated: true,
     };
@@ -380,6 +385,7 @@ export function createSliceCommandActions(
   };
 
   const handleApprovalDecision = async (item: PendingApprovalItem, kind: 'approve' | 'reject') => {
+    const en = s.locale === 'en';
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
     const gen = tenantGenerationRef.current;
     const markDecided = () => {
@@ -395,7 +401,9 @@ export function createSliceCommandActions(
         action: 'COMPLETE',
         sourceApp: 'human-command',
         sourceKind: 'staged',
-        title: kind === 'approve' ? '연습용 승인을 눌렀어요. 실행된 것은 없어요.' : '연습용 반려를 눌렀어요.',
+        title: kind === 'approve'
+          ? (en ? 'Practice approval pressed. Nothing ran.' : '연습용 승인을 눌렀어요. 실행된 것은 없어요.')
+          : (en ? 'Practice decline pressed.' : '연습용 반려를 눌렀어요.'),
         deskProps: { documents: false },
       });
       return;
@@ -406,7 +414,11 @@ export function createSliceCommandActions(
     const failed = (reason: string) => {
       if (gen !== tenantGenerationRef.current) return;
       ctrlRef.current?.playSoundCue('alert');
-      setSpatialToast(`${kind === 'approve' ? '승인' : '반려'}하지 못했어요. ${reason}`);
+      setSpatialToast(
+        en
+          ? `Could not ${kind === 'approve' ? 'approve' : 'decline'}. ${reason}`
+          : `${kind === 'approve' ? '승인' : '반려'}하지 못했어요. ${reason}`
+      );
       window.setTimeout(() => setSpatialToast(null), 5000);
       rehydrateStateRef.current?.();
     };
@@ -422,18 +434,18 @@ export function createSliceCommandActions(
       if (!res.ok || data?.ok === false) {
         failed(
           data?.error === 'APPROVAL_IN_PROGRESS'
-            ? '다른 곳에서 처리하는 중이에요. 2분 뒤에도 남아 있으면 다시 눌러 주세요.'
+            ? (en ? 'Being handled elsewhere. Try again if it stays after 2 minutes.' : '다른 곳에서 처리하는 중이에요. 2분 뒤에도 남아 있으면 다시 눌러 주세요.')
             : res.status === 409
-            ? '이미 처리된 결재예요.'
+            ? (en ? 'Already handled.' : '이미 처리된 결재예요.')
             : res.status === 401 || res.status === 403
-              ? '의장 로그인을 다시 해 주세요.'
-              : '잠시 뒤 다시 눌러 주세요.'
+              ? (en ? 'Please sign in as Chairman again.' : '의장 로그인을 다시 해 주세요.')
+              : (en ? 'Please try again in a moment.' : '잠시 뒤 다시 눌러 주세요.')
         );
         return;
       }
       markDecided();
     } catch {
-      failed('연결을 확인해 주세요.');
+      failed(en ? 'Check your connection.' : '연결을 확인해 주세요.');
     } finally {
       decidingApprovalRef.current = null;
     }

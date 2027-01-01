@@ -49,6 +49,7 @@ export interface MooncrewOledSummary {
 
 export interface OledWarRoomTelemetry {
   readonly tenantId?: string;
+  readonly locale?: 'ko' | 'en';
   readonly brandName: string;
   readonly accentHex: string;
   /** null이면 서버에서 읽지 못한 값입니다. 0으로 적지 않습니다. */
@@ -133,6 +134,7 @@ function drawMooncrewOledWall(
   telemetry: OledWarRoomTelemetry,
   now: number,
 ): void {
+  const en = telemetry.locale === 'en';
   const summary = telemetry.mooncrewSummary ?? null;
   // Green only for AIs that report right now; a seat without a recent report is not one.
   const reporting = summary ? summary.connectedAgents - summary.notConnectedCount : 0;
@@ -140,9 +142,13 @@ function drawMooncrewOledWall(
   octx.font = '700 13px Inter, -apple-system, sans-serif';
   octx.textAlign = 'left';
   octx.textBaseline = 'middle';
-  octx.fillText(`${telemetry.brandName} · 내 AI 동료`, 30, 18);
+  octx.fillText(en ? `${telemetry.brandName} · My AI crew` : `${telemetry.brandName} · 내 AI 동료`, 30, 18);
 
-  const badgeText = summary ? `AI ${summary.connectedAgents}명 · 승인 ${summary.pendingApprovals}건` : '–';
+  const badgeText = summary
+    ? en
+      ? `${summary.connectedAgents} AI · ${summary.pendingApprovals} approval${summary.pendingApprovals === 1 ? '' : 's'}`
+      : `AI ${summary.connectedAgents}명 · 승인 ${summary.pendingApprovals}건`
+    : '–';
   octx.fillStyle = !summary
     ? '#A1A1AA'
     : summary.pendingApprovals > 0
@@ -162,8 +168,10 @@ function drawMooncrewOledWall(
     octx.textAlign = 'center';
     octx.fillText(
       !summary
-        ? cleanOledLine(telemetry.latestHeadline, 36, 'AI 동료 상태를 읽는 중')
-        : '연결된 AI가 아직 없어요',
+        ? cleanOledLine(telemetry.latestHeadline, 36, en ? 'Loading AI crew status' : 'AI 동료 상태를 읽는 중')
+        : en
+          ? 'No AI connected yet'
+          : '연결된 AI가 아직 없어요',
       W * 0.5,
       H * 0.5,
     );
@@ -200,7 +208,7 @@ function drawMooncrewOledWall(
 
       octx.fillStyle = dotColor;
       octx.font = '600 10.5px Inter, -apple-system, sans-serif';
-      octx.fillText(cleanOledLine(item.statusText, 18, '최근 보고 없음'), x + 12, y + 46);
+      octx.fillText(cleanOledLine(item.statusText, 18, en ? 'No recent report' : '최근 보고 없음'), x + 12, y + 46);
     });
   }
 
@@ -215,16 +223,27 @@ function drawMooncrewOledWall(
   octx.font = '600 11px Inter, -apple-system, sans-serif';
   octx.textAlign = 'left';
   const ticker = summary
-    ? [
-        `작업 ${summary.workingCount}`,
-        `휴식 ${summary.breakCount}`,
-        `막힘 ${summary.blockedCount}`,
-        `최근 보고 없음 ${summary.notConnectedCount}`,
-        ...(summary.connectedAgents > summary.items.length
-          ? [`외 ${summary.connectedAgents - summary.items.length}명`]
-          : []),
-      ].join(' · ')
-    : cleanOledLine(telemetry.latestHeadline, 54, 'AI 동료 상태를 읽는 중');
+    ? (en
+        ? [
+            `Working ${summary.workingCount}`,
+            `Break ${summary.breakCount}`,
+            `Blocked ${summary.blockedCount}`,
+            `No recent report ${summary.notConnectedCount}`,
+            ...(summary.connectedAgents > summary.items.length
+              ? [`+${summary.connectedAgents - summary.items.length} more`]
+              : []),
+          ]
+        : [
+            `작업 ${summary.workingCount}`,
+            `휴식 ${summary.breakCount}`,
+            `막힘 ${summary.blockedCount}`,
+            `최근 보고 없음 ${summary.notConnectedCount}`,
+            ...(summary.connectedAgents > summary.items.length
+              ? [`외 ${summary.connectedAgents - summary.items.length}명`]
+              : []),
+          ]
+      ).join(' · ')
+    : cleanOledLine(telemetry.latestHeadline, 54, en ? 'Loading AI crew status' : 'AI 동료 상태를 읽는 중');
   octx.fillText(ticker, 28, H - 16);
 }
 
@@ -267,6 +286,7 @@ export function renderBoardroomLiveOledWall(
   if (telemetry.tenantId === 'mooncrew') {
     drawMooncrewOledWall(octx, W, H, telemetry, now);
   } else {
+    const en = telemetry.locale === 'en';
     octx.fillStyle = '#F4F4F5';
     octx.font = '700 13px Inter, -apple-system, sans-serif';
     octx.textAlign = 'left';
@@ -275,15 +295,17 @@ export function renderBoardroomLiveOledWall(
     const hasIntegrations = telemetry.integrationsRead;
     const anyStale = Boolean(telemetry.stateStale || telemetry.integrationsStale);
     const headerLabel = anyStale
-      ? `${telemetry.brandName} · 마지막으로 읽은 값`
+      ? (en ? `${telemetry.brandName} · Last read value` : `${telemetry.brandName} · 마지막으로 읽은 값`)
       : hasState && hasIntegrations
         ? `${telemetry.brandName} · OPS WAR ROOM`
         : hasState || hasIntegrations
-          ? `${telemetry.brandName} · 일부만 읽음`
-          : `${telemetry.brandName} · 연결 안 됨`;
+          ? (en ? `${telemetry.brandName} · Partially read` : `${telemetry.brandName} · 일부만 읽음`)
+          : (en ? `${telemetry.brandName} · Not connected` : `${telemetry.brandName} · 연결 안 됨`);
     octx.fillText(headerLabel, 30, 18);
 
-    const badgeText = `결재 ${telemetry.pendingApprovals ?? '–'} · 명령 ${telemetry.pendingCommands ?? '–'}`;
+    const badgeText = en
+      ? `Approvals ${telemetry.pendingApprovals ?? '–'} · Queue ${telemetry.pendingCommands ?? '–'}`
+      : `결재 ${telemetry.pendingApprovals ?? '–'} · 명령 ${telemetry.pendingCommands ?? '–'}`;
     octx.fillStyle =
       telemetry.pendingApprovals === null
         ? '#A1A1AA'
@@ -346,7 +368,11 @@ export function renderBoardroomLiveOledWall(
       // Compact summary (clean host & service label with zero broken URL truncation)
       octx.fillStyle = 'rgba(228, 228, 231, 0.72)';
       octx.font = '500 9px Inter, -apple-system, sans-serif';
-      octx.fillText(cleanOledLine(telemetry.integrationsRead ? item?.summary : '읽지 못함', 24, '대기 중'), x + 12, y + 56);
+      octx.fillText(
+        cleanOledLine(telemetry.integrationsRead ? item?.summary : (en ? 'Unreadable' : '읽지 못함'), 24, en ? 'Standby' : '대기 중'),
+        x + 12,
+        y + 56,
+      );
     });
 
     // Bottom live event ticker bar
@@ -361,7 +387,7 @@ export function renderBoardroomLiveOledWall(
     octx.font = '600 11px Inter, -apple-system, sans-serif';
     octx.textAlign = 'left';
     octx.fillText(
-      cleanOledLine(telemetry.latestHeadline, 54, '새 소식 없음'),
+      cleanOledLine(telemetry.latestHeadline, 54, en ? 'No updates' : '새 소식 없음'),
       28,
       H - 16
     );
