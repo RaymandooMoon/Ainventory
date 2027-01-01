@@ -132,8 +132,9 @@
         position: relative;
         animation: ainvtryPrerenderReveal 0.3s ease 5s backwards;
       }
+      /* Not animation: none, which would start the 5 seconds again when the focus leaves. */
       #site-prerender-summary:focus-within {
-        animation: none;
+        opacity: 1 !important;
       }
     </style>
     <noscript>
