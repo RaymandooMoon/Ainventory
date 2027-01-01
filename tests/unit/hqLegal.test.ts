@@ -1,4 +1,5 @@
 // [UPM-HQ-05] Mooncrew legal pages published as-is for the beta (decision D12)
+import { HQ_FALLBACK_RETENTION_DAYS, HQ_WORK_LOG_RETENTION_DAYS } from '../../server/hq/hqRetention.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -118,7 +119,8 @@ it('sets 14 for sign-up and 16 for admin keys in both next policies, terms and n
     assert.ok(blocks('TERMS_OF_SERVICE').some(b => b.kind === 'list' && b.items.some(item => rule.test(item))));
     assert.ok(tables[1].rows.some(row => row[1].includes(ko ? '다른 사람 사무실' : 'someone else’s office') && date.test(row[1])));
     assert.match(ACCOUNT_COPY[lang].goesNote, date);
-    assert.equal(ADMIN_KEY_NOTICE[lang].changes.length, 4);
+    assert.equal(ADMIN_KEY_NOTICE[lang].changes.length, 5);
+    assert.match(ADMIN_KEY_NOTICE[lang].changes[4], ko ? /7일.*90일.*바뀌지 않습니다/ : /7 days.*90 days.*doesn’t change/);
     assert.match(ADMIN_KEY_NOTICE[lang].changes[0], rule);
     assert.match(ADMIN_KEY_NOTICE[lang].changes[2], ko ? /계정과 키를 잇는 기록이 없어/ : /we keep no lasting record of who added it/);
     assert.match(ADMIN_KEY_NOTICE[lang].changes[3], date);
@@ -167,9 +169,9 @@ it('keeps the present texts until the announced moment and switches every addres
   }
 });
 
-it('changes only the sign-up provider and the old admin key wording in the 27 January texts', () => {
+it('changes only the sign-up provider, the retention line and the old admin key wording in the 27 January texts', () => {
   const read = (date: string, name: string) => readFileSync(`docs/legal/hq/${date}/${name}.md`, 'utf8').split('\n');
-  for (const [name, changed] of [['PRIVACY_POLICY.ko', 8], ['PRIVACY_POLICY.en', 8], ['TERMS_OF_SERVICE.ko', 2], ['TERMS_OF_SERVICE.en', 2]] as const) {
+  for (const [name, changed] of [['PRIVACY_POLICY.ko', 8], ['PRIVACY_POLICY.en', 8], ['TERMS_OF_SERVICE.ko', 3], ['TERMS_OF_SERVICE.en', 3]] as const) {
     const before = read('2027-01-04', name);
     const after = read('2027-01-27', name);
     assert.equal(before.filter((line) => !after.includes(line)).length, changed, name);
@@ -181,6 +183,12 @@ it('changes only the sign-up provider and the old admin key wording in the 27 Ja
       ? (name.startsWith('TERMS') ? /- Google 계정으로 가입합니다\./ : /계정과 키를 잇는 기록이 없어/)
       : (name.startsWith('TERMS') ? /- You sign up with a Google account\./ : /we keep no lasting record of who added it/), name);
   }
+});
+
+it('gives the retention periods the purge job really uses in the 27 January terms', () => {
+  const [ko, en] = ['ko', 'en'].map((lang) => readFileSync(`docs/legal/hq/2027-01-27/TERMS_OF_SERVICE.${lang}.md`, 'utf8'));
+  assert.ok(ko.includes(`감사 로그 ${HQ_FALLBACK_RETENTION_DAYS}일 보관. AI별 지난 일 기록은 ${HQ_WORK_LOG_RETENTION_DAYS}일`));
+  assert.ok(en.includes(`${HQ_FALLBACK_RETENTION_DAYS} days of usage`) && en.includes(`past work logs for ${HQ_WORK_LOG_RETENTION_DAYS} days`));
 });
 
 it('keeps the sign-up policy in force while the admin key rule waits until 27 January KST', () => {
