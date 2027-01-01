@@ -226,6 +226,47 @@ export function stripGeneratedLinesFromDraft(
   return { text: kept.join(newline), leftover };
 }
 
+// 직접 고친 초안에서 이전 자동 구매 줄이 글자 그대로 있으면 새 줄로 바꾸거나 지웁니다.
+export function syncEditedPurchaseLineInDraft(
+  draft: string,
+  previousLine: string | null | undefined,
+  nextLine: string | null | undefined
+): string {
+  const prevTrimmed = String(previousLine ?? '').trim();
+  const nextTrimmed = String(nextLine ?? '').trim();
+  if (!prevTrimmed || prevTrimmed === nextTrimmed) {
+    return draft;
+  }
+  const newline = draft.includes('\r\n') ? '\r\n' : '\n';
+  const lines = draft.split(/\r?\n/);
+  const updated: string[] = [];
+  let replaced = false;
+  let changed = false;
+
+  for (const line of lines) {
+    if (line.trim() === prevTrimmed) {
+      changed = true;
+      if (nextTrimmed && !replaced) {
+        updated.push(nextTrimmed);
+        replaced = true;
+      }
+      continue;
+    }
+    updated.push(line);
+  }
+
+  return changed ? updated.join(newline) : draft;
+}
+
+// 현재 증빙에 영수증이 없는데 직접 고친 글에 영수증 표현이 남아 있는지 확인합니다.
+export function hasStaleReceiptMentionInDraft(
+  draft: string,
+  hasReceipt: boolean
+): boolean {
+  if (hasReceipt) return false;
+  return /영수증|receipt/i.test(draft);
+}
+
 export function generateResaleListingCopy(
   garment: ResaleGarmentInput,
   platform: ResalePlatformKey = 'danggeun',

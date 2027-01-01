@@ -47,6 +47,7 @@ export interface WhitelistedPurchaseProof {
   readonly hasData: boolean;
   readonly hasReceipt: boolean;
   readonly purchaseMonth: string | null;
+  readonly receiptMonth: string | null;
   readonly storeName: string | null;
   readonly storeChannelKey: string | null;
   readonly priceKrw: number | null;
@@ -72,6 +73,7 @@ export interface ResaleListingProofBundle {
     readonly hasData: boolean;
     readonly hasReceipt: boolean;
     readonly purchaseMonth: string | null;
+    readonly receiptMonth: string | null;
     readonly storeOrChannel: string | null;
     readonly priceKrw: number | null;
     readonly receiptTotalKrw: number | null;

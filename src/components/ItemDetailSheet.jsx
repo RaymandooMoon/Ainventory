@@ -37,7 +37,7 @@ import {
 import { fetchPickupConfig } from '../services/pickupClient.ts';
 import { getPickupAccountKey } from '../services/pickupRequestModel.ts';
 import { verifyGarmentPossession } from '../services/possessionCaptureService.ts';
-import { buildGarmentEditPatch, mergeGarmentDetails } from '../shared/garmentEditPatch.js';
+import { buildGarmentEditPatch, mergeGarmentDetails, overlayEditedFields } from '../shared/garmentEditPatch.js';
 import { costPerWear } from '../shared/costPerWear.js';
 import { computeGarmentInventoryGrade, isSampleOrStarterGarment } from '../shared/inventoryRarityEngine.js';
 import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
@@ -2872,16 +2872,21 @@ function ItemDetailContent({
         onClose={() => setResaleKitOpen(false)}
         initialTab="resale"
         garment={{
-          ...garment,
+          ...overlayEditedFields(
+            { ...garment, price: garment.price > 0 ? garment.price : garment.purchase_price },
+            {
+              fabric: effectiveFabric,
+              size: size.trim(),
+              material_composition: materialComposition.trim(),
+              price: parseSafePriceKrw(price) ?? 0,
+              purchase_date: purchaseDate.trim(),
+              purchase_store: purchaseStore.trim(),
+              care_tip: careTip.trim(),
+            },
+            editBase
+          ),
           name,
           brand,
-          fabric: effectiveFabric,
-          size: size.trim(),
-          material_composition: materialComposition.trim(),
-          price: parseSafePriceKrw(price) ?? 0,
-          purchase_date: purchaseDate.trim(),
-          purchase_store: purchaseStore.trim(),
-          care_tip: careTip.trim(),
           garment_details: {
             ...(garmentDetails && typeof garmentDetails === 'object' ? garmentDetails : {}),
             care_profile: careProfile,

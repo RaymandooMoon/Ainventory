@@ -35,8 +35,10 @@ import {
   formatResaleFabricLabel,
   generateResaleListingCopy,
   getResaleSpecCardHeaderLabel,
+  hasStaleReceiptMentionInDraft,
   renderResaleSpecCardPng,
   stripGeneratedLinesFromDraft,
+  syncEditedPurchaseLineInDraft,
 } from '../utils/resaleListingKit.ts';
 import { resolveBrandLogoSources } from '../utils/brandLogoSources.ts';
 import { localizeGarmentName, tx } from '../utils/i18n.ts';
@@ -191,12 +193,36 @@ export default function ResaleListingKitModal({
   const [draftEdited, setDraftEdited] = useState(false);
   const [leftoverFlags, setLeftoverFlags] = useState({ purchase: false, care: false });
   const leftoverWarning = leftoverFlags.purchase || leftoverFlags.care;
+  const activePurchaseLine = includePurchaseProof
+    ? proofBundle?.purchase.bulletLine ?? null
+    : null;
+  const prevPurchaseLineRef = useRef<string | null>(activePurchaseLine);
+  const prevPurchaseContextRef = useRef({ open, garmentId: targetGarmentId });
+  const staleReceiptMention =
+    draftEdited &&
+    hasStaleReceiptMentionInDraft(editableCopy, Boolean(proofBundle?.purchase.hasReceipt));
 
   useEffect(() => {
     if (!draftEdited) {
       setEditableCopy(generated.body);
     }
   }, [generated.body, draftEdited]);
+
+  useEffect(() => {
+    const prevLine = prevPurchaseLineRef.current;
+    const prevCtx = prevPurchaseContextRef.current;
+    prevPurchaseLineRef.current = activePurchaseLine;
+    prevPurchaseContextRef.current = { open, garmentId: targetGarmentId };
+
+    if (!open || !prevCtx.open || prevCtx.garmentId !== targetGarmentId) {
+      return;
+    }
+    if (draftEdited && prevLine !== activePurchaseLine) {
+      setEditableCopy((current) =>
+        syncEditedPurchaseLineInDraft(current, prevLine, activePurchaseLine)
+      );
+    }
+  }, [open, targetGarmentId, activePurchaseLine, draftEdited]);
 
   useEffect(() => {
     if (open) {
@@ -602,9 +628,9 @@ export default function ResaleListingKitModal({
                 ) : null}
               </div>
 
-              {proofBundle && (proofBundle.purchase.hasData || proofBundle.care.hasData || lifeLoadFailed) ? (
+              {((proofBundle && (proofBundle.purchase.hasData || proofBundle.care.hasData)) || lifeLoadFailed || staleReceiptMention) ? (
                 <div className="resale-proof-options" data-resale-proof-options="true">
-                  {proofBundle.purchase.hasData ? (
+                  {proofBundle && proofBundle.purchase.hasData ? (
                     <label
                       className="resale-proof-option"
                       data-resale-proof-option="purchase"
@@ -649,7 +675,7 @@ export default function ResaleListingKitModal({
                     </label>
                   ) : null}
 
-                  {proofBundle.purchase.receiptDateMismatch ? (
+                  {proofBundle && proofBundle.purchase.receiptDateMismatch ? (
                     <p
                       className="resale-proof-preview"
                       role="status"
@@ -664,7 +690,22 @@ export default function ResaleListingKitModal({
                     </p>
                   ) : null}
 
-                  {proofBundle.care.hasData ? (
+                  {staleReceiptMention ? (
+                    <p
+                      className="resale-proof-preview"
+                      role="status"
+                      data-resale-stale-receipt-mention="true"
+                      style={{ margin: 0, padding: '0 4px' }}
+                    >
+                      {tx(
+                        lang,
+                        '직접 고친 글에 영수증 이야기가 남아 있어요. 확인해 주세요.',
+                        'Your edited text still mentions a receipt. Please check it.'
+                      )}
+                    </p>
+                  ) : null}
+
+                  {proofBundle && proofBundle.care.hasData ? (
                     <label
                       className="resale-proof-option"
                       data-resale-proof-option="care"
