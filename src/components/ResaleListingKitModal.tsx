@@ -196,8 +196,17 @@ export default function ResaleListingKitModal({
   const [draftDetailsChanged, setDraftDetailsChanged] = useState(false);
   const editableCopyRef = useRef(editableCopy);
   editableCopyRef.current = editableCopy;
+  // 화면 선택과 상관없는 옷 자체의 값입니다. 선택과 값이 한꺼번에 바뀌어도 안내를 놓치지 않게 견줍니다.
+  const garmentFacts = JSON.stringify([
+    targetGarment?.price ?? null,
+    targetGarment?.purchase_date ?? null,
+    targetGarment?.wear_count ?? null,
+    proofBundle?.purchase.receiptTotalKrw ?? null,
+    proofBundle?.purchase.hasReceipt ?? null,
+  ]);
   const prevGeneratedRef = useRef({
     body: generated.body,
+    garmentFacts,
     open,
     garmentId: targetGarmentId,
     platform,
@@ -219,6 +228,7 @@ export default function ResaleListingKitModal({
     const prev = prevGeneratedRef.current;
     prevGeneratedRef.current = {
       body: generated.body,
+      garmentFacts,
       open,
       garmentId: targetGarmentId,
       platform,
@@ -237,6 +247,9 @@ export default function ResaleListingKitModal({
       prev.includePurchaseProof !== includePurchaseProof ||
       prev.includeCareHistory !== includeCareHistory
     ) {
+      if (draftEdited && prev.garmentFacts !== garmentFacts) {
+        setDraftDetailsChanged(true);
+      }
       return;
     }
     if (draftEdited && prev.body !== generated.body) {
@@ -253,7 +266,7 @@ export default function ResaleListingKitModal({
         setDraftDetailsChanged(true);
       }
     }
-  }, [open, targetGarmentId, generated.body, platform, lang, includePurchaseProof, includeCareHistory, draftEdited]);
+  }, [open, targetGarmentId, generated.body, garmentFacts, platform, lang, includePurchaseProof, includeCareHistory, draftEdited]);
 
   useEffect(() => {
     if (open) {
