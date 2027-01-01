@@ -19,7 +19,7 @@ import {
   getResaleSpecCardHeaderLabel,
   hasStaleReceiptMentionInDraft,
   isResaleGarmentAuthenticated,
-  syncEditedPurchaseLineInDraft,
+  syncEditedDraftWithGenerated,
 } from '../../src/utils/resaleListingKit.ts';
 
 const ROOT = path.resolve(process.cwd());
@@ -947,6 +947,7 @@ describe('Resale listing purchase proof & care history', () => {
     assert.equal(monthConflict.receiptMonth, null);
     assert.equal(monthConflict.receiptTotalKrw, null);
     assert.equal(monthConflict.receiptDateMismatch, false);
+    assert.equal(monthConflict.receiptConflict, true);
 
     const totalConflict = whitelistPurchaseProof({
       id: 909,
@@ -959,6 +960,7 @@ describe('Resale listing purchase proof & care history', () => {
     assert.equal(totalConflict.hasReceipt, false);
     assert.equal(totalConflict.receiptMonth, null);
     assert.equal(totalConflict.receiptTotalKrw, null);
+    assert.equal(totalConflict.receiptConflict, true);
 
     const legacyUnchecked = whitelistPurchaseProof({
       id: 910,
@@ -1026,41 +1028,92 @@ describe('Resale listing purchase proof & care history', () => {
     const sheetSrc = fs.readFileSync(path.join(ROOT, 'src/components/ItemDetailSheet.jsx'), 'utf8');
     assert.ok(sheetSrc.includes('overlayEditedFields('));
     assert.ok(sheetSrc.includes('price: parseSafePriceKrw(price) ?? 0'));
+    assert.ok(sheetSrc.includes('editPrice === editBase.price'));
+
+    const decimalInput = '50000.5';
+    const decimalEditPrice = Math.max(0, Number(String(decimalInput).replace(/[^0-9]/g, '')) || 0);
+    const decimalBase = { purchase_date: '2025-10-01', price: decimalEditPrice };
+    const decimalUntouched = overlayEditedFields(
+      { id: 914, purchase_date: '2025-10-01', price: 80000 },
+      { purchase_date: '2025-10-01', price: 50001 },
+      { ...decimalBase, price: decimalEditPrice === decimalBase.price ? 50001 : decimalBase.price }
+    );
+    assert.equal(decimalUntouched.price, 80000);
+    const decimalEdited = overlayEditedFields(
+      { id: 914, purchase_date: '2025-10-01', price: 80000 },
+      { purchase_date: '2025-10-01', price: 60000 },
+      { ...decimalBase, price: 60000 === decimalBase.price ? 60000 : decimalBase.price }
+    );
+    assert.equal(decimalEdited.price, 60000);
   });
 
-  it('updates verbatim purchase lines in edited drafts and flags stale receipt mentions without blocking copy', () => {
-    const oldLine = '• 구매 영수증 보유 (2025-12, 공식 온라인, 가격 ₩50,000, 영수증 합계 ₩120,000)';
-    const newLine = '• 구매 이력: 2026-01, 공식 온라인, 가격 ₩50,000';
+  it('syncs changed generated lines in edited drafts, flags unmatched edits, and shows conflict notice without blocking copy', () => {
+    const oldCopy = generateResaleListingCopy(
+      {
+        id: 915,
+        name: '코튼 셔츠',
+        price: 50000,
+        purchase_date: '2025-12-03',
+        acquisition_type: 'new_online_url',
+        wear_count: 0,
+      },
+      'danggeun',
+      'ko'
+    );
+    const newCopy = generateResaleListingCopy(
+      {
+        id: 915,
+        name: '코튼 셔츠',
+        price: 80000,
+        purchase_date: '2025-12-03',
+        acquisition_type: 'new_online_url',
+        wear_count: 0,
+      },
+      'danggeun',
+      'ko'
+    );
+    assert.notEqual(oldCopy.body, newCopy.body);
 
-    assert.equal(
-      syncEditedPurchaseLineInDraft(`제목\n  ${oldLine}  \n메모`, oldLine, newLine),
-      `제목\n${newLine}\n메모`
+    const verbatimUpdated = syncEditedDraftWithGenerated(
+      `${oldCopy.body}\n직접 적은 메모`,
+      oldCopy.body,
+      newCopy.body
     );
-    assert.equal(
-      syncEditedPurchaseLineInDraft(`제목\n${oldLine}\n${oldLine}\n메모`, oldLine, newLine),
-      `제목\n${newLine}\n메모`
+    assert.equal(verbatimUpdated.unmatchedChange, false);
+    assert.ok(verbatimUpdated.text.includes('가격 ₩80,000'));
+    assert.ok(verbatimUpdated.text.includes(`${newCopy.recommendedPrice.toLocaleString('ko-KR')}원`));
+    assert.equal(verbatimUpdated.text.includes('가격 ₩50,000'), false);
+    assert.ok(verbatimUpdated.text.endsWith('\n직접 적은 메모'));
+
+    const editedPurchaseLine = oldCopy.body.replace(
+      '• 구매 이력: 2025-12, 공식 온라인, 가격 ₩50,000',
+      '• 구매 이력: 5만 원쯤 (직접 수정)'
     );
-    assert.equal(
-      syncEditedPurchaseLineInDraft(`제목\r\n${oldLine}\r\n메모`, oldLine, null),
-      '제목\r\n메모'
+    const unmatchedUpdated = syncEditedDraftWithGenerated(
+      editedPurchaseLine,
+      oldCopy.body,
+      newCopy.body
     );
-    assert.equal(
-      syncEditedPurchaseLineInDraft('제목\n• 구매 영수증 있음 (직접 수정)\n메모', oldLine, newLine),
-      '제목\n• 구매 영수증 있음 (직접 수정)\n메모'
-    );
-    assert.equal(
-      syncEditedPurchaseLineInDraft(`제목\n${oldLine}\n메모`, oldLine, oldLine),
-      `제목\n${oldLine}\n메모`
-    );
+    assert.equal(unmatchedUpdated.unmatchedChange, true);
+    assert.ok(unmatchedUpdated.text.includes('• 구매 이력: 5만 원쯤 (직접 수정)'));
+    assert.ok(unmatchedUpdated.text.includes(`${newCopy.recommendedPrice.toLocaleString('ko-KR')}원`));
 
     assert.equal(hasStaleReceiptMentionInDraft('• 구매 영수증 있음', false), true);
     assert.equal(hasStaleReceiptMentionInDraft('Receipt included from winter', false), true);
-    assert.equal(hasStaleReceiptMentionInDraft(newLine, false), false);
-    assert.equal(hasStaleReceiptMentionInDraft(oldLine, true), false);
+    assert.equal(hasStaleReceiptMentionInDraft(newCopy.body, false), false);
+    assert.equal(hasStaleReceiptMentionInDraft('• 구매 영수증 보유', true), false);
 
     const modalSrc = fs.readFileSync(path.join(ROOT, 'src/components/ResaleListingKitModal.tsx'), 'utf8');
-    assert.ok(modalSrc.includes('syncEditedPurchaseLineInDraft('));
+    assert.ok(modalSrc.includes('syncEditedDraftWithGenerated('));
+    assert.equal(modalSrc.includes('syncEditedPurchaseLineInDraft('), false);
     assert.ok(modalSrc.includes('hasStaleReceiptMentionInDraft('));
+    assert.ok(modalSrc.includes('proofBundle.purchase.receiptConflict'));
+    assert.ok(modalSrc.includes('data-resale-receipt-conflict="true"'));
+    assert.ok(modalSrc.includes('영수증 기록끼리 달라 영수증 표시를 뺐어요.'));
+    assert.ok(modalSrc.includes('Receipt left out because its records disagree.'));
+    assert.ok(modalSrc.includes('data-resale-draft-details-changed="true"'));
+    assert.ok(modalSrc.includes('옷 정보가 바뀌었어요. 직접 고친 글을 확인해 주세요.'));
+    assert.ok(modalSrc.includes("This garment's details changed. Please check your edited text."));
     assert.ok(modalSrc.includes('data-resale-stale-receipt-mention="true"'));
     assert.ok(modalSrc.includes('직접 고친 글에 영수증 이야기가 남아 있어요. 확인해 주세요.'));
     assert.ok(modalSrc.includes('Your edited text still mentions a receipt. Please check it.'));
@@ -1068,5 +1121,7 @@ describe('Resale listing purchase proof & care history', () => {
     const copyEnd = modalSrc.indexOf('const handleExportResaleCard', copyStart);
     const copyBlock = modalSrc.slice(copyStart, copyEnd);
     assert.equal(copyBlock.includes('staleReceiptMention'), false);
+    assert.equal(copyBlock.includes('draftDetailsChanged'), false);
+    assert.equal(copyBlock.includes('receiptConflict'), false);
   });
 });

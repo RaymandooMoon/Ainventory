@@ -38,7 +38,7 @@ import {
   hasStaleReceiptMentionInDraft,
   renderResaleSpecCardPng,
   stripGeneratedLinesFromDraft,
-  syncEditedPurchaseLineInDraft,
+  syncEditedDraftWithGenerated,
 } from '../utils/resaleListingKit.ts';
 import { resolveBrandLogoSources } from '../utils/brandLogoSources.ts';
 import { localizeGarmentName, tx } from '../utils/i18n.ts';
@@ -193,11 +193,18 @@ export default function ResaleListingKitModal({
   const [draftEdited, setDraftEdited] = useState(false);
   const [leftoverFlags, setLeftoverFlags] = useState({ purchase: false, care: false });
   const leftoverWarning = leftoverFlags.purchase || leftoverFlags.care;
-  const activePurchaseLine = includePurchaseProof
-    ? proofBundle?.purchase.bulletLine ?? null
-    : null;
-  const prevPurchaseLineRef = useRef<string | null>(activePurchaseLine);
-  const prevPurchaseContextRef = useRef({ open, garmentId: targetGarmentId });
+  const [draftDetailsChanged, setDraftDetailsChanged] = useState(false);
+  const editableCopyRef = useRef(editableCopy);
+  editableCopyRef.current = editableCopy;
+  const prevGeneratedRef = useRef({
+    body: generated.body,
+    open,
+    garmentId: targetGarmentId,
+    platform,
+    lang,
+    includePurchaseProof,
+    includeCareHistory,
+  });
   const staleReceiptMention =
     draftEdited &&
     hasStaleReceiptMentionInDraft(editableCopy, Boolean(proofBundle?.purchase.hasReceipt));
@@ -209,20 +216,44 @@ export default function ResaleListingKitModal({
   }, [generated.body, draftEdited]);
 
   useEffect(() => {
-    const prevLine = prevPurchaseLineRef.current;
-    const prevCtx = prevPurchaseContextRef.current;
-    prevPurchaseLineRef.current = activePurchaseLine;
-    prevPurchaseContextRef.current = { open, garmentId: targetGarmentId };
+    const prev = prevGeneratedRef.current;
+    prevGeneratedRef.current = {
+      body: generated.body,
+      open,
+      garmentId: targetGarmentId,
+      platform,
+      lang,
+      includePurchaseProof,
+      includeCareHistory,
+    };
 
-    if (!open || !prevCtx.open || prevCtx.garmentId !== targetGarmentId) {
+    if (!open || !prev.open || prev.garmentId !== targetGarmentId) {
       return;
     }
-    if (draftEdited && prevLine !== activePurchaseLine) {
-      setEditableCopy((current) =>
-        syncEditedPurchaseLineInDraft(current, prevLine, activePurchaseLine)
-      );
+    // 판매처, 언어, 포함 여부를 바꾼 것은 옷 정보가 바뀐 것이 아닙니다.
+    if (
+      prev.platform !== platform ||
+      prev.lang !== lang ||
+      prev.includePurchaseProof !== includePurchaseProof ||
+      prev.includeCareHistory !== includeCareHistory
+    ) {
+      return;
     }
-  }, [open, targetGarmentId, activePurchaseLine, draftEdited]);
+    if (draftEdited && prev.body !== generated.body) {
+      const result = syncEditedDraftWithGenerated(
+        editableCopyRef.current,
+        prev.body,
+        generated.body
+      );
+      if (result.text !== editableCopyRef.current) {
+        editableCopyRef.current = result.text;
+        setEditableCopy(result.text);
+      }
+      if (result.unmatchedChange) {
+        setDraftDetailsChanged(true);
+      }
+    }
+  }, [open, targetGarmentId, generated.body, platform, lang, includePurchaseProof, includeCareHistory, draftEdited]);
 
   useEffect(() => {
     if (open) {
@@ -231,6 +262,7 @@ export default function ResaleListingKitModal({
       setIncludePurchaseProof(true);
       setIncludeCareHistory(true);
       setDraftEdited(false);
+      setDraftDetailsChanged(false);
       setLeftoverFlags({ purchase: false, care: false });
     }
   }, [open, initialTab, targetGarment?.id]);
@@ -370,6 +402,7 @@ export default function ResaleListingKitModal({
   const handleResetGeneratedCopy = () => {
     triggerHaptic('selection');
     setDraftEdited(false);
+    setDraftDetailsChanged(false);
     setLeftoverFlags({ purchase: false, care: false });
     setEditableCopy(generated.body);
   };
@@ -628,7 +661,7 @@ export default function ResaleListingKitModal({
                 ) : null}
               </div>
 
-              {((proofBundle && (proofBundle.purchase.hasData || proofBundle.care.hasData)) || lifeLoadFailed || staleReceiptMention) ? (
+              {((proofBundle && (proofBundle.purchase.hasData || proofBundle.care.hasData || proofBundle.purchase.receiptConflict)) || lifeLoadFailed || draftDetailsChanged || staleReceiptMention) ? (
                 <div className="resale-proof-options" data-resale-proof-options="true">
                   {proofBundle && proofBundle.purchase.hasData ? (
                     <label
@@ -690,7 +723,35 @@ export default function ResaleListingKitModal({
                     </p>
                   ) : null}
 
-                  {staleReceiptMention ? (
+                  {proofBundle && proofBundle.purchase.receiptConflict ? (
+                    <p
+                      className="resale-proof-preview"
+                      role="status"
+                      data-resale-receipt-conflict="true"
+                      style={{ margin: 0, padding: '0 4px' }}
+                    >
+                      {tx(
+                        lang,
+                        '영수증 기록끼리 달라 영수증 표시를 뺐어요.',
+                        'Receipt left out because its records disagree.'
+                      )}
+                    </p>
+                  ) : null}
+
+                  {draftDetailsChanged ? (
+                    <p
+                      className="resale-proof-preview"
+                      role="status"
+                      data-resale-draft-details-changed="true"
+                      style={{ margin: 0, padding: '0 4px' }}
+                    >
+                      {tx(
+                        lang,
+                        '옷 정보가 바뀌었어요. 직접 고친 글을 확인해 주세요.',
+                        "This garment's details changed. Please check your edited text."
+                      )}
+                    </p>
+                  ) : staleReceiptMention ? (
                     <p
                       className="resale-proof-preview"
                       role="status"
@@ -798,6 +859,7 @@ export default function ResaleListingKitModal({
                   setDraftEdited(isEdited);
                   if (!isEdited) {
                     setLeftoverFlags({ purchase: false, care: false });
+                    setDraftDetailsChanged(false);
                   }
                 }}
               />

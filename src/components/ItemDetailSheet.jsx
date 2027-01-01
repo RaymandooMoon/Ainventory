@@ -2883,7 +2883,10 @@ function ItemDetailContent({
               purchase_store: purchaseStore.trim(),
               care_tip: careTip.trim(),
             },
-            editBase
+            {
+              ...editBase,
+              price: editPrice === editBase.price ? (parseSafePriceKrw(price) ?? 0) : editBase.price,
+            }
           ),
           name,
           brand,

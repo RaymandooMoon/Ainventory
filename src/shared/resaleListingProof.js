@@ -268,6 +268,7 @@ export function whitelistPurchaseProof(garment, receiptOverride = null) {
     priceKrw,
     receiptTotalKrw,
     receiptDateMismatch,
+    receiptConflict,
   });
 }
 
@@ -609,6 +610,7 @@ export function buildResaleListingProof(garment, options = {}) {
       priceKrw: purchase.priceKrw,
       receiptTotalKrw: purchase.receiptTotalKrw,
       receiptDateMismatch: purchase.receiptDateMismatch,
+      receiptConflict: purchase.receiptConflict,
       summary,
       bulletLine,
     }),

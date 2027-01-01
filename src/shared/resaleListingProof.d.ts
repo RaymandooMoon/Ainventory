@@ -53,6 +53,7 @@ export interface WhitelistedPurchaseProof {
   readonly priceKrw: number | null;
   readonly receiptTotalKrw: number | null;
   readonly receiptDateMismatch: boolean;
+  readonly receiptConflict: boolean;
 }
 
 export interface WhitelistedCareHistory {
@@ -78,6 +79,7 @@ export interface ResaleListingProofBundle {
     readonly priceKrw: number | null;
     readonly receiptTotalKrw: number | null;
     readonly receiptDateMismatch: boolean;
+    readonly receiptConflict: boolean;
     readonly summary: string | null;
     readonly bulletLine: string | null;
   };
