@@ -111,7 +111,7 @@ frame?.remove();frame=next;document.body.append(next);main.hidden=true};
 const load=async()=>{
 if(busy)return;busy=true;
 try{
-const res=await fetch('${OWNER_PAGE_DATA_PATH}',{credentials:'same-origin',cache:'no-store'});
+const res=await fetch('${OWNER_PAGE_DATA_PATH}',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(15000)});
 if(res.status===401)say('로그인이 필요한 페이지입니다.','Google로 로그인',signIn);
 else if(res.status===403)say('이 계정으로는 볼 수 없는 페이지입니다.','다른 계정으로 로그인',signIn);
 else if(res.status===404)say('아직 올라온 내용이 없습니다.');
