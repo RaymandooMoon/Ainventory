@@ -22,7 +22,7 @@ import {
 } from './hqHttp.js';
 import { registerHqConnectRoutes } from './hqConnectRoutes.js';
 import { registerHqMaintenanceRoutes } from './hqMaintenance.js';
-import { forgetRoomToClose } from './hqRoomClosures.js';
+import { forgetMemberToClose, forgetRoomToClose } from './hqRoomClosures.js';
 import { createHqMcpHandler } from './hqMcp.js';
 import { createHqRealtimePublisher, registerHqRealtimeRoutes } from './hqRealtime.js';
 import { isHqSessionFresh } from './hqUserStore.js';
@@ -109,7 +109,13 @@ function registerAccountRoutes(router, { db, env, publish }) {
           .then((closed) => (closed ? forgetRoomToClose(db, workspaceId) : undefined))
           .catch(() => console.warn('[hq-realtime] closed room not cleared'));
       }
-      else void publish.revokeUser(workspaceId, req.hqUser.id);
+      else {
+        // The same for this person in an office of somebody else, in hq_member_closures.
+        void publish
+          .revokeUser(workspaceId, req.hqUser.id)
+          .then((closed) => (closed ? forgetMemberToClose(db, workspaceId, req.hqUser.id) : undefined))
+          .catch(() => console.warn('[hq-realtime] closed member not cleared'));
+      }
     }
     res.clearCookie(hqSessionCookieName(env), cookieOptions(env));
     return res.json({ ok: true, deletedWorkspaces });
