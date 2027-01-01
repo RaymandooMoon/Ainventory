@@ -214,10 +214,15 @@ describe('garment change history', () => {
     await forgetEarlierOwnersValues(conn, ann.defaultCloset, ben.id);
     assert.match(queries[0], /FROM garments .*ORDER BY id FOR UPDATE/s);
     assert.match(queries[1], /UPDATE garment_changes/);
-    await reconcileCalendarMutationStatsInTx(conn, {
-      prevLog: { status: 'worn', worn_date: today, item_ids: [id] },
-    });
-    assert.match(queries[2], /FROM garments .*ORDER BY id FOR UPDATE/s);
+    const firstRead = async (status: string) => {
+      queries.length = 0;
+      await reconcileCalendarMutationStatsInTx(conn, { prevLog: { status, worn_date: today, item_ids: [id] } });
+      return queries[0];
+    };
+    assert.match(await firstRead('worn'), /FROM garments .*ORDER BY id FOR UPDATE/s);
+    assert.doesNotMatch(await firstRead('planned'), /FOR UPDATE/);
+    setGarmentChangeRecordFromForTests(null);
+    assert.doesNotMatch(await firstRead('worn'), /FOR UPDATE/, 'nothing changes while recording is off');
   });
 
   it('hides the values from others in a shared closet and drops them for a new owner', async () => {

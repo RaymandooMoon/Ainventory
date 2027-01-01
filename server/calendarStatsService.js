@@ -12,6 +12,7 @@
  *  - Tracks remaining worn log counts across all closets so same-day or newer
  *    manual direct wears (`POST /garments/:id/wear`) are strictly preserved.
  */
+import { isGarmentChangeRecording } from './garmentChangeHistoryService.js';
 
 export function dedupePositiveIntIds(rawIds) {
   if (!Array.isArray(rawIds)) return [];
@@ -674,7 +675,10 @@ export async function reconcileCalendarMutationStatsInTx(
     nextLog?.outfit_id,
   ]);
   // Moving a worn day can leave both stats unchanged, so no later UPDATE would lock the garment.
-  const garmentOwnerMap = await loadEntityOwners(db, 'garments', allGarmentIds, Boolean(prevLog));
+  // Only the change history needs that lock: an account deletion takes the same rows in the other order.
+  const lockForHistory = isGarmentChangeRecording()
+    && (prevWorn || prevStoredCredits.length > 0);
+  const garmentOwnerMap = await loadEntityOwners(db, 'garments', allGarmentIds, lockForHistory);
   const outfitOwnerMap = await loadEntityOwners(db, 'outfits', allOutfitIds);
 
   const prevCredits = await resolveCountedWearsForLogRow(
