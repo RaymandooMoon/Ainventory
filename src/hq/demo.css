@@ -61,9 +61,10 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   min-height: 44px;
   margin: 0;
-  padding: 0 12px;
+  padding: 6px 12px;
   background: var(--q-gold);
   color: var(--q-ink);
   border: 2px dashed var(--q-ink);
@@ -71,8 +72,10 @@
   font: 700 13px/1.2 var(--q-mono);
 }
 .hq-demo-banner svg { flex: none; }
+.hq-demo-banner span { min-width: 0; overflow-wrap: break-word; }
 .hq-demo-counter {
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   min-width: 56px;
@@ -330,7 +333,7 @@
 }
 .hq-demo.is-wordless .hq-demo-kind-chip { display: none; }
 .hq-demo.is-wordless .hq-demo-icon-btn { padding: 0; width: 44px; }
-.hq-demo.is-wordless .hq-demo-banner { padding: 0 12px; width: auto; min-width: 44px; justify-content: center; }
+.hq-demo.is-wordless .hq-demo-banner { padding: 6px 12px; width: auto; min-width: 44px; justify-content: center; }
 
 @media (max-width: 520px) {
   .hq-demo-brand { font-size: 20px; gap: 8px; }
@@ -339,7 +342,7 @@
 
 @media (max-width: 480px) {
   .hq-demo { padding: 16px 12px 40px; }
-  .hq-demo-banner { padding: 0 10px; gap: 6px; }
+  .hq-demo-banner { padding: 6px 10px; gap: 6px; }
   .hq-demo-card { padding: 16px; }
   .hq-demo-heading { font-size: 21px; }
   .hq-demo-big-symbol { width: 84px; height: 84px; }
