@@ -1,4 +1,3 @@
-import { getSeoulTodayIso } from '../../src/shared/garmentLifePolicy.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,6 +6,7 @@ import type http from 'node:http';
 import { after, before, describe, it } from 'node:test';
 import express from 'express';
 import { shiftDateKeyDays } from '../../src/shared/economyAttendance.js';
+import { getSeoulTodayIso } from '../../src/shared/garmentLifePolicy.js';
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-wave-c-'));
 const dbFile = path.join(tempDir, 'wave-c.sqlite');
@@ -122,6 +122,7 @@ describe('[UPM-STUDIO-04][UPM-CAL-02] Wave C API: Server-authoritative economy l
 
   it('losslessly migrates pre-ledger version=0 users, blocks stale Device B balance resurrection, and handles concurrent Day 7 single payout', async () => {
     const member = await registerMember('wavec-legacy@example.com', 'LegacyUser');
+    // The streak counts days in Korea.
     const todayKst = getSeoulTodayIso();
     const sixDaysBeforeToday = [-6, -5, -4, -3, -2, -1].map((d) => shiftDateKeyDays(todayKst, d));
     const yesterdayKst = sixDaysBeforeToday[sixDaysBeforeToday.length - 1];

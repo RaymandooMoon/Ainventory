@@ -1429,6 +1429,7 @@ export async function settleAiQuotaSlot(
  * Ends one answer of a settled registration analysis: the first one or a free retry of it.
  * The debit is taken back once no answer is on its way any more and none has arrived, so a
  * member never pays for an analysis they did not get, and keeps paying for one they did.
+ * Limit: when the server stops before this runs, or this write itself fails, the debit stays.
  *
  * @param {any} db
  * @param {{
