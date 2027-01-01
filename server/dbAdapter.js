@@ -9,6 +9,7 @@ const UTC_NOW_PG_EXPR =
 const TABLES_WITHOUT_AUTO_ID = new Set([
   'sessions',
   'vision_start_allowances',
+  'member_return_weeks',
   'profile_configs',
   'roles',
   'permissions',

@@ -537,6 +537,7 @@ async function purgeExtendedComplianceTables(userId, userEmail) {
     userId
   );
   await deleteOptionalUserTableRow(db, 'DELETE FROM product_events WHERE user_id = ?', userId);
+  await deleteOptionalUserTableRow(db, 'DELETE FROM member_return_weeks WHERE user_id = ?', userId);
   await deleteOptionalUserTableRow(db, 'DELETE FROM vton_jobs WHERE user_id = ?', userId);
   await deleteOptionalUserTableRow(db, 'DELETE FROM vision_start_allowances WHERE user_id = ?', userId);
   await deleteOptionalUserTableRow(db, 'DELETE FROM ai_usage_logs WHERE user_id = ?', strUserId);

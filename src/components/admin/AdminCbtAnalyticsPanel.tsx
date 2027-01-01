@@ -35,7 +35,7 @@ interface CbtAnalyticsReport {
   kpis: {
     totalRegisteredUsers: number;
     activeUsers7d: number;
-    d7RetentionPct: number;
+    d7RetentionPct: number | null;
     avgWardrobeItems: number;
   };
   funnel: FunnelStep[];
@@ -113,7 +113,7 @@ export default function AdminCbtAnalyticsPanel({
   const kpis = report?.kpis || {
     totalRegisteredUsers: 0,
     activeUsers7d: 0,
-    d7RetentionPct: 0,
+    d7RetentionPct: null,
     avgWardrobeItems: 0,
   };
 
@@ -190,7 +190,7 @@ export default function AdminCbtAnalyticsPanel({
           {
             key: 'd7',
             label: tx(lang, '7일 이후 재방문율', 'Returned on day 7 or later'),
-            val: `${kpis.d7RetentionPct}%`,
+            val: kpis.d7RetentionPct === null ? '-' : `${kpis.d7RetentionPct}%`,
             sub: tx(lang, '가입 7일 이후 재방문', 'Active from day 7 onward'),
           },
           {
@@ -365,6 +365,14 @@ export default function AdminCbtAnalyticsPanel({
               </table>
             </div>
           )}
+
+          <p style={{ margin: 0, fontSize: '0.72rem', opacity: 0.68 }}>
+            {tx(
+              lang,
+              '옷 등록이나 코디 저장 같은 활동만 셉니다. 앱을 열기만 한 날은 기록이 없어 빠집니다. 셀 회원이 5명보다 적으면 -로 둡니다.',
+              'Counts actions such as adding clothes or saving a look, not days the app was only opened. Shows - when fewer than 5 members can be counted.'
+            )}
+          </p>
 
           {report && report.topEvents.length > 0 ? (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, paddingTop: 4 }}>
