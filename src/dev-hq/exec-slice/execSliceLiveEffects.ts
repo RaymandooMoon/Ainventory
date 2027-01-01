@@ -89,7 +89,8 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
   const notifyIfEnabledRef = useRef(notifyIfEnabled);
   useEffect(() => { notifyIfEnabledRef.current = notifyIfEnabled; }, [notifyIfEnabled]);
 
-  const mooncrew = useMooncrewOfficeSource({ enabled: mooncrewMode, basePack: mooncrewBasePack, ctrlRef, setPack, setLatestHeadline });
+  const locale: DevHqLocale = new URLSearchParams(window.location.search).get('lang') === 'en' ? 'en' : 'ko';
+  const mooncrew = useMooncrewOfficeSource({ enabled: mooncrewMode, basePack: mooncrewBasePack, ctrlRef, setPack, setLatestHeadline, locale });
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
@@ -154,7 +155,6 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     };
   }, [triggerAgentBrainThink]);
 
-  const locale: DevHqLocale = new URLSearchParams(window.location.search).get('lang') === 'en' ? 'en' : 'ko';
   // Client packs and public viewers keep their existing movement and telemetry.
   const showsDevBoard = !mooncrewMode && !publicViewMode && (pack.tenant.tenantId || 'invtry-hq') === 'invtry-hq';
   const devBoard = useDevLiveBoard({

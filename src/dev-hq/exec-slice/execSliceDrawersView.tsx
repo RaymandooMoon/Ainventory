@@ -21,10 +21,10 @@ import type { useSliceViewModel } from './execSliceViewModel.ts';
 import { COMMAND_LIMIT, type createSliceCommandActions } from './execSliceCommandActions.ts';
 
 const TIME_PRESET_LABELS_EN: Record<number, string> = {
-  9.5: 'Morning 09:00',
-  13.5: 'Day 13:00',
-  17.8: 'Dusk 18:00',
-  21.5: 'Night 22:00',
+  9.5: 'Morning 09:30',
+  13.5: 'Day 13:30',
+  17.8: 'Dusk 17:48',
+  21.5: 'Night 21:30',
 };
 
 const WEATHER_LABELS_EN: Record<string, string> = {

@@ -3,7 +3,7 @@ import { SourceShapeSvg } from '../../hq/AgentSymbols.tsx';
 import { seoulTime } from './devLiveBoardModel.ts';
 import './execSuiteSlice.css';
 import { DESK_PROP_IDS, DESK_PROP_LABELS_KO } from './execSuiteSceneData.ts';
-import { QUICK_COMMAND_CHIPS } from './execSliceShared.ts';
+import { QUICK_COMMAND_CHIPS, formatBrainModelLabel } from './execSliceShared.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
 import type { useSliceViewModel } from './execSliceViewModel.ts';
@@ -268,7 +268,7 @@ export function renderActorInspector(
                   >
                     {brainModels.map((m) => (
                       <option key={m.id} value={m.id}>
-                        {m.label}
+                        {formatBrainModelLabel(m, v.locale)}
                       </option>
                     ))}
                   </select>

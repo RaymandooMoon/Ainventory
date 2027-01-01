@@ -50,6 +50,8 @@ const {
 } = await import('../../src/dev-hq/exec-slice/execSliceStageOverlaysView.tsx');
 const { MooncrewOfficePanel, MooncrewApprovalItem } = await import('../../src/dev-hq/exec-slice/MooncrewOfficePanel.tsx');
 const { MooncrewCharacterPicker } = await import('../../src/dev-hq/exec-slice/MooncrewCharacterPicker.tsx');
+const { DEFAULT_BRAIN_MODELS, TIME_PRESETS, formatBrainModelLabel } = await import('../../src/dev-hq/exec-slice/execSliceShared.ts');
+const { mooncrewHeadlines } = await import('../../src/dev-hq/exec-slice/useMooncrewOfficeSource.ts');
 views.deregister();
 
 function baseViewModel(overrides: Record<string, unknown> = {}) {
@@ -638,5 +640,72 @@ describe('Remaining /dev HQ screens and helpers in English and Korean', () => {
     await new Promise((r) => setTimeout(r, 0));
     stop();
     assert.deepEqual(badges, ['Seoul checking weather', 'Seoul weather unavailable']);
+  });
+
+  it('localizes default brain models, Mooncrew headlines without restarting polling, and aligns all time preset labels', () => {
+    for (const model of DEFAULT_BRAIN_MODELS) {
+      assert.equal(formatBrainModelLabel(model), model.label);
+      assert.equal(formatBrainModelLabel(model, 'ko'), model.label);
+      assert.doesNotMatch(formatBrainModelLabel(model, 'en'), HANGUL_RE, model.id);
+      assert.doesNotMatch(
+        formatBrainModelLabel({ id: model.id, label: model.label }, 'en'),
+        HANGUL_RE,
+        `fallback ${model.id}`,
+      );
+    }
+
+    const inspectorDefaultModelsEn = renderToStaticMarkup(
+      renderActorInspector(
+        baseViewModel({
+          locale: 'en',
+          brainModels: DEFAULT_BRAIN_MODELS,
+          selectedLive: {
+            id: 'exec-cto',
+            roomId: 'exec-suite',
+            name: 'Marcus',
+            nickname: 'Forge',
+            roleBadge: 'CTO',
+            roleKo: 'CTO',
+            portraitSrc: '/x.png',
+            laptopModelKo: 'Laptop',
+            hasFixedDesk: true,
+            deskState: 'clean',
+            screenPoweredOn: true,
+            hasDualMonitor: true,
+            deskProps: { coffee: false, notebook: false, tablet: false, documents: false, headphones: false },
+            lastBrainThought: null,
+            statusSource: 'measured',
+            statusKo: 'Working',
+            latestExternalUrl: null,
+            activity: 'SEATED',
+          },
+        }) as unknown as Parameters<typeof renderActorInspector>[0],
+      ),
+    );
+    assert.ok(inspectorDefaultModelsEn.includes('OAuth subscription'));
+    assert.ok(inspectorDefaultModelsEn.includes('Cloud fallback'));
+    assert.doesNotMatch(inspectorDefaultModelsEn, HANGUL_RE);
+
+    for (const kind of ['closed', 'signed-out', 'error'] as const) {
+      assert.doesNotMatch(mooncrewHeadlines('en')[kind], HANGUL_RE, kind);
+      assert.match(mooncrewHeadlines('ko')[kind], HANGUL_RE, kind);
+    }
+    const effectsSrc = readFileSync(new URL('../../src/dev-hq/exec-slice/execSliceLiveEffects.ts', import.meta.url), 'utf8');
+    const sourceSrc = readFileSync(new URL('../../src/dev-hq/exec-slice/useMooncrewOfficeSource.ts', import.meta.url), 'utf8');
+    const drawersSrc = readFileSync(new URL('../../src/dev-hq/exec-slice/execSliceDrawersView.tsx', import.meta.url), 'utf8');
+    assert.match(effectsSrc, /useMooncrewOfficeSource\(\{[^}]*locale\s*\}\)/);
+    assert.match(sourceSrc, /headlines:\s*mooncrewHeadlines\(localeRef\.current\)/);
+    assert.match(sourceSrc, /\[\s*basePack,\s*ctrlRef,\s*setPack,\s*setLatestHeadline\s*\]/);
+
+    const toClock = (hour: number) => {
+      const h = Math.floor(hour);
+      const m = Math.round((hour - h) * 60);
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    };
+    for (const tp of TIME_PRESETS) {
+      const clock = toClock(tp.hour);
+      assert.ok(tp.label.includes(clock), `${tp.hour} -> ${tp.label}`);
+      assert.match(drawersSrc, new RegExp(`${String(tp.hour).replace('.', '\\.')}: '[^']*${clock}'`));
+    }
   });
 });

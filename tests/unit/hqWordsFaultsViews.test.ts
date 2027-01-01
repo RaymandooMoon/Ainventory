@@ -471,7 +471,10 @@ describe('English UI renders for DevLiveBoard, monitor, setup drawer, and bottom
     assert.ok(dockEn.includes('Approvals 0 · Queue 1'));
     assert.ok(dockEn.includes('1 staged character'));
     assert.ok(dockEn.includes('Waiting: Open PRs 2'));
-    assert.ok(dockEn.includes('Morning 09:00'));
+    assert.ok(dockEn.includes('Morning 09:30'));
+    assert.ok(dockEn.includes('Day 13:30'));
+    assert.ok(dockEn.includes('Dusk 17:48'));
+    assert.ok(dockEn.includes('Night 21:30'));
     assert.ok(dockEn.includes('Clear'));
     assert.ok(dockEn.includes('Light'));
     assert.ok(dockEn.includes('Call all to boardroom'));

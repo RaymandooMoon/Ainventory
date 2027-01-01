@@ -35,6 +35,18 @@ const HEADLINE_KO: Record<Exclude<MooncrewOfficeLoad['kind'], 'ready'>, string> 
   error: 'Mooncrew 사무실을 불러오지 못했습니다. 잠시 후 다시 시도합니다',
 };
 
+const HEADLINE_EN: Record<Exclude<MooncrewOfficeLoad['kind'], 'ready'>, string> = {
+  closed: 'Mooncrew is not open yet',
+  'signed-out': 'Sign in to Mooncrew to seat your AI crew in this office',
+  error: 'Could not load the Mooncrew office. Retrying shortly',
+};
+
+export function mooncrewHeadlines(
+  locale: 'ko' | 'en' = 'ko',
+): Readonly<Record<Exclude<MooncrewOfficeLoad['kind'], 'ready'>, string>> {
+  return locale === 'en' ? HEADLINE_EN : HEADLINE_KO;
+}
+
 const hqUrl = (path: string) => `${HQ_CLIENT_BRAND.apiBase}${path}`;
 
 async function getJson<T>(
@@ -197,9 +209,14 @@ export function useMooncrewOfficeSource(opts: {
   readonly ctrlRef: MutableRefObject<ExecSuiteController | null>;
   readonly setPack: (pack: OfficePackManifest) => void;
   readonly setLatestHeadline: (text: string) => void;
+  readonly locale?: 'ko' | 'en';
 }) {
-  const { enabled, basePack, ctrlRef, setPack, setLatestHeadline } = opts;
+  const { enabled, basePack, ctrlRef, setPack, setLatestHeadline, locale = 'ko' } = opts;
   const [office, setOffice] = useState<MooncrewOfficeLoad | null>(null);
+  const officeRef = useRef<MooncrewOfficeLoad | null>(null);
+  officeRef.current = office;
+  const localeRef = useRef<'ko' | 'en'>(locale);
+  localeRef.current = locale;
   const prevRef = useRef<MooncrewOfficeSnapshot | null>(null);
   const rosterRef = useRef<string | null>(null);
   const pollGuardRef = useRef(createLatestPollGuard());
@@ -219,6 +236,13 @@ export function useMooncrewOfficeSource(opts: {
     };
   }, [enabled]);
 
+  useEffect(() => {
+    if (!enabled) return;
+    const current = officeRef.current;
+    if (!current || current.kind === 'ready') return;
+    setLatestHeadline(mooncrewHeadlines(locale)[current.kind]);
+  }, [enabled, locale, setLatestHeadline]);
+
   const apply = useCallback(
     (load: MooncrewOfficeLoad) => {
       setOffice(load);
@@ -230,7 +254,7 @@ export function useMooncrewOfficeSource(opts: {
         ctrl: ctrlRef.current,
         setPack,
         setLatestHeadline,
-        headlines: HEADLINE_KO,
+        headlines: mooncrewHeadlines(localeRef.current),
       });
       prevRef.current = state.prev;
       rosterRef.current = state.rosterKey;
