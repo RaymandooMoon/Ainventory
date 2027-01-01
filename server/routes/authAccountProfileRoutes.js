@@ -538,6 +538,7 @@ async function purgeExtendedComplianceTables(userId, userEmail) {
   );
   await deleteOptionalUserTableRow(db, 'DELETE FROM product_events WHERE user_id = ?', userId);
   await deleteOptionalUserTableRow(db, 'DELETE FROM vton_jobs WHERE user_id = ?', userId);
+  await deleteOptionalUserTableRow(db, 'DELETE FROM vision_start_allowances WHERE user_id = ?', userId);
   await deleteOptionalUserTableRow(db, 'DELETE FROM ai_usage_logs WHERE user_id = ?', strUserId);
   await deleteOptionalUserTableRow(db, 'DELETE FROM ai_quota_reservations WHERE user_id = ?', strUserId);
   const feedbackFileKeys = await collectFeedbackAttachmentKeys(strUserId, cleanEmail);

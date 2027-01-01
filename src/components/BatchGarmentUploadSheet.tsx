@@ -36,10 +36,12 @@ import {
   clearAiConsentDeclineCooldown,
   isAiConsentRequiredError,
 } from '../services/aiConsentGate.ts';
+import { VisionStartAllowanceNotice } from './common/VisionStartAllowanceNotice.tsx';
 import { AI_CONSENT_REFUSED_COPY } from './common/aiConsentCopy.ts';
 import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import { apiFetch } from '../utils/api.ts';
 import {
+  type VisionAllowanceQuota,
   buildVisionRequestId,
   emitAiQuotaUpdated,
   getVisionQuotaExceededMessage,
@@ -269,6 +271,7 @@ export default function BatchGarmentUploadSheet({
             () =>
               apiFetch<{
                 analysis?: VisionGarmentAnalysis;
+                quota?: VisionAllowanceQuota;
               }>('/garments/vision-analyze', {
                 method: 'POST',
                 headers: {
@@ -277,6 +280,7 @@ export default function BatchGarmentUploadSheet({
                 },
                 signal,
                 body: JSON.stringify({
+                  purpose: 'register',
                   front_image: cutoutUrl,
                   back_image: null,
                   tag_images: [],
@@ -286,7 +290,7 @@ export default function BatchGarmentUploadSheet({
             { signal }
           );
           if (!mountedRef.current || queueEpochRef.current !== epoch || signal.aborted) return;
-          emitAiQuotaUpdated();
+          emitAiQuotaUpdated(visionRes?.quota);
           analysis = visionRes?.analysis ?? null;
         } catch (err) {
           if (!mountedRef.current || queueEpochRef.current !== epoch || signal.aborted) return;
@@ -839,6 +843,11 @@ export default function BatchGarmentUploadSheet({
                 'Add up to 10 items from photos you already have'
               )}
             </p>
+            <VisionStartAllowanceNotice
+              lang={lang}
+              className="batch-upload-sub tabular-nums"
+              batchRunning={processingCount > 0}
+            />
           </div>
           <button
             type="button"

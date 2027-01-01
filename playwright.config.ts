@@ -57,6 +57,8 @@ export default defineConfig({
   },
   use: {
     baseURL: BASE_URL,
+    // The app counts days in Korea. A machine on UTC is a day behind from 00:00 to 09:00 KST, so the browser runs on Korean time.
+    timezoneId: 'Asia/Seoul',
     // 회원의 아침 화면은 오전 5시부터 11시 전에 저절로 뜹니다. 시험이 도는 시각에 따라 결과가 달라지지 않게 꺼 둡니다.
     storageState: {
       cookies: [],

@@ -265,7 +265,7 @@ export function registerBillingAndAccountRoutes(
         'SELECT id, username, auth_provider, role, subscription_tier, subscription_source, premium_upgraded_at, subscription_expires_at FROM users WHERE id = ?'
       )
       .get(req.user.id);
-    const effectiveSub = await resolveEffectiveSubscription(db, userRow || req.user.id);
+    const effectiveSub = await resolveEffectiveSubscription(db, userRow || req.user.id, { syncExpired: false });
     const snapshot = await getUserAiQuotaSnapshot(db, {
       userId: resolveQuotaUserIdForUser(userRow, req.user.id),
       role: userRow?.role || req.user.role || 'member',

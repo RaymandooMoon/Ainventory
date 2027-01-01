@@ -976,6 +976,7 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
           back_image: null,
           tag_images: [],
           lang: expect.stringMatching(/^(ko|en)$/),
+          purpose: 'register',
         });
         await route.fulfill({
           status: 200,
