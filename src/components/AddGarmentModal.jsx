@@ -87,6 +87,7 @@ import {
 } from './GarmentRegistrationBanner.jsx';
 import OfficialInfoSyncModal from './OfficialInfoSyncModal.jsx';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
+import { VisionStartAllowanceNotice } from './common/VisionStartAllowanceNotice.tsx';
 import { AI_CONSENT_REFUSED_COPY } from './common/aiConsentCopy.ts';
 import { sanitizeCareLabelText } from '../shared/careLabelText.js';
 import { buildGarmentRegistrationStepperState } from '../utils/garmentRegistrationStepper.ts';
@@ -962,6 +963,7 @@ function AddGarmentForm({
               method: 'POST',
               headers: { 'X-Idempotency-Key': labelRequestId },
               body: JSON.stringify({
+                purpose: 'register',
                 front_image: labelFrontImage,
                 back_image: labelBackImage,
                 tag_images: tagPreviews,
@@ -973,7 +975,7 @@ function AddGarmentForm({
           }
         );
         if (!mountedRef.current || photoSeqRef.current !== photoSeq) return;
-        emitAiQuotaUpdated();
+        emitAiQuotaUpdated(visionRes?.quota);
         const a = visionRes?.analysis;
         if (a) {
           if (a.brand && !dirtyFieldsRef.current.has('brand')) setBrand(a.brand);
@@ -1155,6 +1157,7 @@ function AddGarmentForm({
               headers: { 'X-Idempotency-Key': visionRequestId },
               signal: cutoutController.signal,
               body: JSON.stringify({
+                purpose: 'register',
                 front_image: visionFrontImage,
                 back_image: visionBackImage,
                 tag_images: tagPreviews,
@@ -1164,7 +1167,7 @@ function AddGarmentForm({
           { signal: cutoutController.signal, shouldStop: isStale }
         );
         if (isStale()) return;
-        emitAiQuotaUpdated();
+        emitAiQuotaUpdated(res?.quota);
         const a = /** @type {Record<string, any> | null | undefined} */ (res?.analysis);
         if (!a) {
           setAnalysisStatus('fallback');
@@ -2068,6 +2071,7 @@ function AddGarmentForm({
             );
           })}
         </ol>
+        <VisionStartAllowanceNotice lang={lang} className="hig-ai-status-line tabular-nums" />
       </nav>
 
       {/* ==================== STEP 0: MANDATORY FRONT + BACK + OPTIONAL TAG CAPTURE ==================== */}

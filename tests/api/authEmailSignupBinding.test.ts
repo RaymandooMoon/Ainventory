@@ -119,6 +119,11 @@ describe('API: Email OTP Signup Binding (C-01), Atomic Consume (H-09) & Race Pro
       }),
     });
     assert.equal(okRes.status, 201);
+    const start = await dbMod.default.prepare(`
+      SELECT a.used FROM vision_start_allowances a JOIN users u ON u.id = a.user_id
+      WHERE u.email = ?
+    `).get(email);
+    assert.equal(start?.used, 0);
 
     // 4) Replay of consumed OTP must be rejected
     const replayRes = await fetch(`${baseUrl}/api/auth/register-email`, {

@@ -1199,6 +1199,13 @@ export async function initDb() {
 
     CREATE INDEX IF NOT EXISTS idx_user_identities_user ON user_identities(user_id);
 
+    CREATE TABLE IF NOT EXISTS vision_start_allowances (
+      user_id INTEGER PRIMARY KEY,
+      used INTEGER NOT NULL DEFAULT 0 CHECK (used >= 0),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS profile_configs (
       profile_key TEXT PRIMARY KEY,
       user_id INTEGER DEFAULT NULL,

@@ -394,6 +394,7 @@ export function registerGarmentIngestRoutes(router, deps) {
       subscriptionTier: quotaTier,
       feature: 'garment_vision',
       units: 1,
+      purpose: req.body?.purpose,
       requestId: reservationRequestId,
     });
     if (reservation.userDeleted) {
@@ -427,6 +428,7 @@ export function registerGarmentIngestRoutes(router, deps) {
         await releaseAiQuotaSlot(targetDb, {
           userId: quotaUserId,
           feature: 'garment_vision',
+          undelivered: reservation.usesStartAllowance,
           usageLogId: reservation.usageLogId,
           requestId: reservation.requestId,
           reservedAtIso: reservation.reservedAtIso,
@@ -508,7 +510,22 @@ export function registerGarmentIngestRoutes(router, deps) {
       if (settled && 'userDeleted' in settled && settled.userDeleted) {
         return res.status(401).json({ error: '정식 로그인 계정에서만 사용할 수 있는 기능입니다.' });
       }
+      if (reservation.usesStartAllowance && !settled?.settled) {
+        throw Object.assign(new Error('Photo analysis timed out.'), {
+          status: 504, code: 'VISION_ANALYSIS_TIMEOUT',
+        });
+      }
+      if (clientDisconnected || res.destroyed) {
+        await releasePendingOnce();
+        return;
+      }
+      if (reservation.usesStartAllowance) {
+        res.once('close', () => {
+          if (!res.writableFinished) void releasePendingOnce();
+        });
+      }
       const quotaSummary = {
+        startAllowance: settled ? settled.startAllowance : reservation.startAllowance ?? null,
         used: settled?.used ?? reservation.used,
         limit: settled?.limit ?? reservation.limit,
         remaining: settled?.remaining ?? reservation.remaining,

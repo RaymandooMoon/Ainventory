@@ -12,6 +12,7 @@ import {
   VISION_QUOTA_EXCEEDED_CODE,
   buildVisionRequestId,
   emitAiQuotaUpdated,
+  formatVisionStartAllowance,
   getVisionQuotaExceededMessage,
   isAnalysisInProgressError,
   isVisionQuotaExceededError,
@@ -667,5 +668,84 @@ describe('vision quota client handling', () => {
     assert.equal(resolveTimeout('/shopping/analyze'), 45_000);
     assert.equal(resolveTimeout('/garments/web-lookup'), 45_000);
     assert.equal(resolveTimeout('/garments'), 15_000);
+  });
+});
+
+describe('registration allowance', () => {
+  it('uses only complete, available Free balances and counts analyses in both languages', () => {
+    const startAllowance = { total: 40, used: 13, remaining: 27 };
+    const free = { tier: 'free', startAllowance };
+    assert.match(formatVisionStartAllowance(free, 'ko'), /40회.*27회 남음/);
+    assert.match(formatVisionStartAllowance(free, 'en'), /40.*analyses.*27 left/);
+    assert.match(formatVisionStartAllowance({
+      tier: 'free', startAllowance: { total: 10, used: 9, remaining: 1 },
+    }, 'en'), /10.*1 left/);
+    assert.match(formatVisionStartAllowance({
+      tier: 'free', startAllowance: { total: 1, used: 0, remaining: 1 },
+    }, 'en'), /first registration analysis.*1 left/);
+    for (const unavailable of [
+      undefined, null, {}, { tier: 'free', startAllowance: null },
+      { ...free, _fromOfflineCache: true },
+      { ...free, tier: 'pro' }, { ...free, tier: 'demo' }, { ...free, isAdmin: true },
+      { ...free, startAllowance: { total: 40, used: 40, remaining: 0 } },
+      { ...free, startAllowance: { ...startAllowance, remaining: 42 } },
+      { ...free, startAllowance: { ...startAllowance, remaining: NaN } },
+    ]) {
+      assert.equal(formatVisionStartAllowance(unavailable, 'ko'), '');
+    }
+  });
+
+  it('keeps a late quota read from replacing a newer analysis and unsubscribes on close', async () => {
+    const src = fs.readFileSync(
+      path.resolve(import.meta.dirname, '../../src/components/common/VisionStartAllowanceNotice.tsx'),
+      'utf8'
+    );
+    const effect = src.slice(src.indexOf('useEffect(() =>'), src.indexOf('  if (snapshot?.'));
+    const events = new EventTarget();
+    const snapshots: { quota: unknown }[] = [];
+    const reads: string[] = [];
+    const initial = { tier: 'free', startAllowance: { total: 40, used: 0, remaining: 40 } };
+    const latest = { tier: 'free', startAllowance: { total: 40, used: 1, remaining: 39 } };
+    const cleanup = runInNewContext(stripTypeScriptTypes(effect), {
+      useEffect: (setup: () => () => void) => setup(),
+      window: events,
+      AbortController,
+      GUEST_DEVICE_OWNER_ID: 'guest',
+      AI_QUOTA_UPDATED_EVENT,
+      batchRunning: false,
+      memberId: '123',
+      getCurrentDeviceMemberId: () => '123',
+      setSnapshot: (snapshot: { quota: unknown }) => snapshots.push(snapshot),
+      apiFetch: async (url: string) => {
+        reads.push(url);
+        return initial;
+      },
+    });
+    events.dispatchEvent(new CustomEvent(AI_QUOTA_UPDATED_EVENT, { detail: latest }));
+    await new Promise((resolve) => setImmediate(resolve));
+    cleanup();
+    events.dispatchEvent(new CustomEvent(AI_QUOTA_UPDATED_EVENT, { detail: initial }));
+    assert.deepEqual(reads, ['/auth/quota']);
+    assert.equal(snapshots.length, 1);
+    assert.equal(snapshots[0].quota, latest);
+  });
+
+  it('marks both single add requests and each batch row, leaving shop checks unmarked', () => {
+    const read = (file: string) => fs.readFileSync(
+      path.resolve(import.meta.dirname, '../../src/components', file), 'utf8'
+    );
+    for (const [file, count] of [
+      ['AddGarmentModal.jsx', 2], ['BatchGarmentUploadSheet.tsx', 1],
+    ] as const) {
+      const src = read(file);
+      const requests = src.split("'/garments/vision-analyze'").slice(1);
+      assert.equal(requests.length, count);
+      for (const request of requests) {
+        assert.match(request.split('}),')[0], /purpose: 'register'/);
+        assert.match(request, /emitAiQuotaUpdated\(\w+\?\.quota\)/);
+      }
+      assert.match(src, /<VisionStartAllowanceNotice/);
+    }
+    assert.doesNotMatch(read('StoreQuickCheckModal.tsx'), /purpose: 'register'/);
   });
 });

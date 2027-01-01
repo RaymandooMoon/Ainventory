@@ -6,6 +6,7 @@
  *
  * Autonomous runner policy: BLOCKED (^server/routes/(?:auth|admin|maps|newsletter)[A-Za-z0-9_-]*\.js$).
  */
+import { initializeVisionStartForSignup } from '../aiQuotaService.js';
 import crypto from 'node:crypto';
 import { WEB_DELETION_PATH } from '../../src/shared/accountDeletionPath.js';
 import { isOnboardingDemoAccount } from '../onboardingDemoAccount.js';
@@ -224,6 +225,7 @@ async function insertAppleUserRow({ username, resolvedSub, resolvedEmail, displa
          VALUES (?, 'apple', ?, ?, 1)`
       )
       .run(createdId, resolvedSub, resolvedEmail);
+    await initializeVisionStartForSignup(db, createdId);
     await assignUserRole(db, createdId, 'member');
   }
   return db.prepare("SELECT * FROM users WHERE apple_sub = ? AND auth_provider = 'apple'").get(resolvedSub);

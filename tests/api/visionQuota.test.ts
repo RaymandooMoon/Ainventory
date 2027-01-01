@@ -16,6 +16,7 @@ const { ensureBillingTables } = await import('../../server/billingService.js');
 const { ensureCbtGateTables } = await import('../../server/cbtGateService.js');
 const {
   ensureAiQuotaTable,
+  getAiUsageDailySummary,
   reserveAiQuotaSlot,
   settleAiQuotaSlot,
   sweepExpiredAiUsageRows,
@@ -927,70 +928,73 @@ describe('garment vision quota API', () => {
     );
   });
 
-  it('aborts, releases, and counts 0 when the client disconnects before analysis ends', async () => {
-    const { token, user } = await createTestUser();
-    let markEntered!: () => void;
-    let markAborted!: () => void;
-    const entered = new Promise<void>((resolve) => {
-      markEntered = resolve;
-    });
-    const abortedPromise = new Promise<void>((resolve) => {
-      markAborted = resolve;
-    });
-    let aborted = false;
-    currentAnalyzeStub = async (args) =>
-      new Promise((_resolve, reject) => {
-        const signal = args.signal as AbortSignal | undefined;
-        signal?.addEventListener('abort', () => {
-          aborted = true;
-          markAborted();
-          reject(new Error('aborted'));
-        });
-        markEntered();
+  for (const purpose of [undefined, 'register']) {
+    it(`aborts, releases, and counts 0 when the client disconnects before analysis ends (${purpose ?? 'window'})`, async () => {
+      const { token, user } = await createTestUser();
+      let markEntered!: () => void;
+      let markAborted!: () => void;
+      const entered = new Promise<void>((resolve) => {
+        markEntered = resolve;
       });
+      const abortedPromise = new Promise<void>((resolve) => {
+        markAborted = resolve;
+      });
+      let aborted = false;
+      currentAnalyzeStub = async (args) =>
+        new Promise((_resolve, reject) => {
+          const signal = args.signal as AbortSignal | undefined;
+          signal?.addEventListener('abort', () => {
+            aborted = true;
+            markAborted();
+            reject(new Error('aborted'));
+          });
+          markEntered();
+        });
 
-    const parsed = new URL(`${baseUrl}/api/garments/vision-analyze`);
-    const body = JSON.stringify({ front_image: 'data:image/webp;base64,GONE1', lang: 'ko' });
-    const req = http.request({
-      hostname: parsed.hostname,
-      port: parsed.port,
-      path: parsed.pathname,
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(body),
-        'X-Idempotency-Key': 'client-gone-key-1',
-      },
+      const parsed = new URL(`${baseUrl}/api/garments/vision-analyze`);
+      const body = JSON.stringify({ purpose, front_image: 'data:image/webp;base64,GONE1', lang: 'ko' });
+      const req = http.request({
+        hostname: parsed.hostname,
+        port: parsed.port,
+        path: parsed.pathname,
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body),
+          'X-Idempotency-Key': 'client-gone-key-1',
+        },
+      });
+      req.on('error', () => {
+        // Expected after req.destroy() simulates client disconnect.
+      });
+      req.write(body);
+      req.end();
+
+      await entered;
+      req.destroy();
+      await abortedPromise;
+
+      let usageRow: { status?: string } | undefined;
+      let resRow: { status?: string } | undefined;
+      for (let i = 0; i < 100; i += 1) {
+        usageRow = (await db
+          .prepare("SELECT status FROM ai_usage_logs WHERE user_id = ? AND feature = 'garment_vision'")
+          .get(String(user.id))) as { status?: string } | undefined;
+        resRow = (await db
+          .prepare("SELECT status FROM ai_quota_reservations WHERE user_id = ? AND feature = 'garment_vision'")
+          .get(String(user.id))) as { status?: string } | undefined;
+        if (usageRow?.status === 'released' && resRow?.status === 'released') break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+
+      assert.equal(aborted, true);
+      assert.equal(usageRow?.status, 'released');
+      assert.equal(resRow?.status, 'released');
+      assert.equal(((await callApi('GET', '/api/auth/quota', token)).json.vision as { used: number }).used, 0);
+      if (purpose) assert.deepEqual((await snapshot(token)).startAllowance, balance(0));
     });
-    req.on('error', () => {
-      // Expected after req.destroy() simulates client disconnect.
-    });
-    req.write(body);
-    req.end();
-
-    await entered;
-    req.destroy();
-    await abortedPromise;
-
-    let usageRow: { status?: string } | undefined;
-    let resRow: { status?: string } | undefined;
-    for (let i = 0; i < 100; i += 1) {
-      usageRow = (await db
-        .prepare("SELECT status FROM ai_usage_logs WHERE user_id = ? AND feature = 'garment_vision'")
-        .get(String(user.id))) as { status?: string } | undefined;
-      resRow = (await db
-        .prepare("SELECT status FROM ai_quota_reservations WHERE user_id = ? AND feature = 'garment_vision'")
-        .get(String(user.id))) as { status?: string } | undefined;
-      if (usageRow?.status === 'released' && resRow?.status === 'released') break;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-
-    assert.equal(aborted, true);
-    assert.equal(usageRow?.status, 'released');
-    assert.equal(resRow?.status, 'released');
-    assert.equal(((await callApi('GET', '/api/auth/quota', token)).json.vision as { used: number }).used, 0);
-  });
+  }
 
   it('writes no rows when the account is deleted while analysis runs or before reserve', async () => {
     const { token, user } = await createTestUser();
@@ -1085,5 +1089,229 @@ describe('garment vision quota API', () => {
       .get(String(user.id));
     assert.equal(Number(usageLeft?.cnt ?? 0), 0);
     assert.equal(Number(resLeft?.cnt ?? 0), 0);
+  });
+});
+
+const registerPath = '/api/garments/vision-analyze';
+const registrationBody = { purpose: 'register', front_image: 'data:image/webp;base64,TEST' };
+const register = (token: string, key?: string) => callApi('POST', registerPath, token, {
+  body: registrationBody,
+  headers: key ? { 'X-Idempotency-Key': key } : {},
+});
+const snapshot = async (token: string) => (await callApi('GET', '/api/auth/quota', token)).json;
+const balance = (used: number, total = 40) => ({ total, used, remaining: total - used });
+const lifetime = (id: number) => db.prepare('SELECT used FROM vision_start_allowances WHERE user_id = ?').get(id);
+const success = async () => ({ category: 'top', missing_fields: [] });
+
+describe('registration vision allowance', () => {
+  it('keeps shop and registration usage independent, through registrations 40 and 41', async () => {
+    const { token, user } = await createTestUser();
+    currentAnalyzeStub = success;
+    assert.deepEqual((await snapshot(token)).startAllowance, balance(0));
+    assert.ok(!(await lifetime(user.id)));
+    const shop = await callApi('POST', registerPath, token, { body: { front_image: 'shop' } });
+    assert.equal((shop.json.quota as { used: number }).used, 1);
+    assert.ok(!(await lifetime(user.id)));
+    for (let i = 1; i <= 41; i++) {
+      const result = await register(token);
+      assert.equal(result.status, 200);
+      const quota = result.json.quota as { used: number; remaining: number; startAllowance: unknown };
+      assert.equal(quota.used, i <= 40 ? 1 : 2);
+      assert.equal(quota.remaining, 15 - quota.used);
+      assert.deepEqual(quota.startAllowance, balance(Math.min(i, 40)));
+    }
+    assert.deepEqual((await snapshot(token)).startAllowance, balance(40));
+  });
+
+  it('uses exactly three remaining slots for ten simultaneous requests with a full window', async () => {
+    const { token, user } = await createTestUser();
+    await seedUsageRows(String(user.id), 22, new Date(Date.now() - 2 * 86400000).toISOString());
+    await seedUsageRows(String(user.id), 15, new Date().toISOString());
+    assert.deepEqual((await snapshot(token)).startAllowance, balance(37));
+    assert.ok(!(await lifetime(user.id)));
+    currentAnalyzeStub = async () => {
+      await new Promise(resolve => setTimeout(resolve, 30));
+      return success();
+    };
+    const results = await Promise.all(Array.from({ length: 10 }, () => register(token)));
+    assert.equal(results.filter(r => r.status === 200).length, 3);
+    assert.equal(results.filter(r => r.status === 429 && r.json.code === 'VISION_QUOTA_EXCEEDED').length, 7);
+    assert.equal((await lifetime(user.id)).used, 40);
+    assert.equal(((await snapshot(token)).vision as { used: number }).used, 15);
+  });
+
+  it('seeds once from owned garments, including shared items and legacy personal rows', async () => {
+    const { token, user } = await createTestUser();
+    const other = await createTestUser();
+    const insert = db.prepare(`INSERT INTO garments
+      (closet_owner, owner_user_id, name, category, subcategory, color_name, color_hex, image_url)
+      VALUES (?, ?, 'top', 'top', 'tee', 'black', '#000000', '')`);
+    await insert.run(user.default_closet, null);
+    await insert.run('shared_test', user.id);
+    await insert.run('shared_test', other.user.id);
+    await insert.run('shared_test', null);
+    await insert.run(user.default_closet, other.user.id);
+    await seedUsageRows(String(user.id), 1, new Date().toISOString());
+    await seedUsageRows(String(user.id), 5, new Date().toISOString(), 'released');
+    assert.deepEqual((await snapshot(token)).startAllowance, balance(2));
+    assert.ok(!(await lifetime(user.id)));
+    currentAnalyzeStub = success;
+    await register(token);
+    await db.prepare('DELETE FROM garments WHERE closet_owner IN (?, ?)').run(user.default_closet, 'shared_test');
+    assert.deepEqual((await snapshot(token)).startAllowance, balance(3));
+  });
+
+  it('returns failed and timed out holds, preserving the request replay budget', async () => {
+    const { token } = await createTestUser();
+    currentAnalyzeStub = async () => { throw Object.assign(new Error('refused'), { status: 502 }); };
+    assert.equal((await register(token, 'retry')).status, 502);
+    currentAnalyzeStub = async () => new Promise(() => {});
+    assert.equal((await callApi('POST', '/api-timeout/garments/vision-analyze', token,
+      { body: registrationBody })).status, 504);
+    assert.deepEqual((await snapshot(token)).startAllowance, balance(0));
+    currentAnalyzeStub = success;
+    for (const used of [1, 1, 1, 2]) {
+      const response = await register(token, 'retry');
+      assert.deepEqual((response.json.quota as { startAllowance: unknown }).startAllowance, balance(used));
+    }
+  });
+
+  it('reverses settlement if the response cannot be delivered', async () => {
+    const { token, user } = await createTestUser();
+    currentAnalyzeStub = async () => ({ invalid: BigInt(1) });
+    assert.equal((await register(token, 'serialize')).status, 500);
+    assert.equal((await lifetime(user.id)).used, 0);
+    currentAnalyzeStub = success;
+    assert.equal((await register(token, 'serialize')).status, 200);
+    assert.equal((await lifetime(user.id)).used, 1);
+  });
+
+  it('never spends an expired slot after a replacement reserves the last place', async () => {
+    const { user } = await createTestUser();
+    const nowMs = Date.now();
+    await seedUsageRows(String(user.id), 39, new Date(nowMs - 86400001).toISOString());
+    const params = { userId: user.id, feature: 'garment_vision', purpose: 'register',
+      subscriptionTier: 'free', requestId: 'expiry' };
+    const first = await reserveAiQuotaSlot(db, { ...params, nowMs });
+    const later = nowMs + PENDING_QUOTA_TTL_MS + 1;
+    const replacement = await reserveAiQuotaSlot(db, { ...params, nowMs: later });
+    assert.equal(replacement.allowed, true);
+    for (const [slot, expected] of [[first, false], [replacement, true], [replacement, false]] as const) {
+      const result = await settleAiQuotaSlot(db, { ...params, usageLogId: slot.usageLogId,
+        reservedAtIso: slot.reservedAtIso, nowMs: later + 1 });
+      assert.equal(result.settled, expected);
+    }
+    assert.equal((await lifetime(user.id)).used, 40);
+    assert.equal((await getUserAiQuotaSnapshot(db, { userId: user.id, nowMs: later + 2 })).vision.used, 0);
+  });
+});
+
+describe('registration eligibility and lifetime', () => {
+  it('previews expired plans without writing to the account or seeding the allowance', async () => {
+    const { token } = await createTestUser({
+      subscriptionTier: 'premium', subscriptionSource: 'promo',
+      subscriptionExpiresAt: new Date(Date.now() - 86400000).toISOString(),
+    });
+    const before = await db.prepare('SELECT total_changes() AS writes').get();
+    assert.deepEqual((await snapshot(token)).startAllowance, balance(0));
+    const after = await db.prepare('SELECT total_changes() AS writes').get();
+    assert.equal(after.writes, before.writes);
+  });
+
+  it('keeps Pro, admin and unverified accounts on their usual policies', async () => {
+    const pro = await createTestUser({
+      subscriptionTier: 'premium', subscriptionSource: 'promo',
+      subscriptionExpiresAt: new Date(Date.now() + 86400000).toISOString(),
+    });
+    const admin = await createTestUser({ role: 'admin' });
+    const unverified = await createTestUser();
+    await db.prepare('UPDATE users SET verified_at = NULL, verification_hash = NULL WHERE id = ?')
+      .run(unverified.user.id);
+    currentAnalyzeStub = success;
+    for (const { token, user } of [admin, pro, unverified]) {
+      assert.equal((await snapshot(token)).startAllowance, null);
+      const result = await register(token);
+      assert.equal(result.status, 200);
+      const quota = result.json.quota as { startAllowance: unknown; used: number; limit: number };
+      assert.equal(quota.startAllowance, null);
+      assert.equal(quota.used, 1);
+      if (token === pro.token) assert.equal(quota.limit, 300);
+      if (token === unverified.token) assert.equal(quota.limit, 15);
+      assert.ok(!(await lifetime(user.id)));
+    }
+    await db.prepare("UPDATE users SET subscription_tier = 'free', subscription_source = NULL WHERE id = ?")
+      .run(pro.user.id);
+    assert.deepEqual((await snapshot(pro.token)).startAllowance, balance(0));
+    await db.prepare(`INSERT INTO user_identities (user_id, provider, provider_sub, provider_email, email_verified)
+      VALUES (?, 'social', 'verified-sub', ?, 1)`).run(unverified.user.id, unverified.user.email);
+    assert.deepEqual((await snapshot(unverified.token)).startAllowance, balance(0));
+  });
+
+  it('shares the original daily pool between demo and visitor, including registration', async () => {
+    const shared = await createTestUser({ username: 'onboarding_demo', authProvider: 'onboarding_demo' });
+    const visitor = await createTestUser({
+      username: 'onboarding_demo_v_1234123412341234', authProvider: 'onboarding_demo',
+    });
+    await db.prepare('DELETE FROM ai_usage_logs WHERE user_id = ?').run(ONBOARDING_DEMO_QUOTA_POOL);
+    await seedUsageRows(ONBOARDING_DEMO_QUOTA_POOL, 14, new Date().toISOString());
+    currentAnalyzeStub = success;
+    assert.equal((await snapshot(shared.token)).startAllowance, null);
+    assert.equal((await snapshot(visitor.token)).startAllowance, null);
+    const last = await register(shared.token);
+    assert.equal(last.status, 200);
+    assert.equal((last.json.quota as { startAllowance: unknown }).startAllowance, null);
+    assert.equal((await register(visitor.token)).status, 429);
+  });
+
+  it('supports 0 and 10 without reseeding when the size changes', async () => {
+    const previous = process.env.FREE_VISION_START_ALLOWANCE;
+    const { token, user } = await createTestUser();
+    currentAnalyzeStub = success;
+    try {
+      process.env.FREE_VISION_START_ALLOWANCE = '0';
+      assert.equal((await snapshot(token)).startAllowance, null);
+      const disabled = await register(token);
+      assert.equal((disabled.json.quota as { used: number }).used, 1);
+      assert.ok(!(await lifetime(user.id)));
+      process.env.FREE_VISION_START_ALLOWANCE = '10';
+      for (let i = 0; i < 10; i++) assert.equal((await register(token)).status, 200);
+      assert.deepEqual((await snapshot(token)).startAllowance, balance(10, 10));
+      assert.equal(((await register(token)).json.quota as { used: number }).used, 2);
+      process.env.FREE_VISION_START_ALLOWANCE = '40';
+      assert.deepEqual((await snapshot(token)).startAllowance, balance(10));
+    } finally {
+      if (previous === undefined) delete process.env.FREE_VISION_START_ALLOWANCE;
+      else process.env.FREE_VISION_START_ALLOWANCE = previous;
+    }
+  });
+
+  it('caps the seed and never counts more than the configured total', async () => {
+    const { token, user } = await createTestUser();
+    await seedUsageRows(String(user.id), 42, new Date(Date.now() - 2 * 86400000).toISOString());
+    assert.deepEqual((await snapshot(token)).startAllowance, balance(40));
+    currentAnalyzeStub = success;
+    assert.equal(((await register(token)).json.quota as { used: number }).used, 1);
+    assert.equal((await lifetime(user.id)).used, 40);
+  });
+
+  it('includes registration in daily usage, expires the logs at 41 days and purges the counter on deletion', async () => {
+    const { token, user } = await createTestUser();
+    currentAnalyzeStub = success;
+    const calls = async () => (await getAiUsageDailySummary(db)).byFeature.garment_vision?.calls ?? 0;
+    const beforeCalls = await calls();
+    await register(token, 'retention');
+    assert.equal(await calls(), beforeCalls + 1);
+    const oldIso = new Date(Date.now() - 41 * 86400000).toISOString();
+    for (const table of ['ai_usage_logs', 'ai_quota_reservations']) {
+      await db.prepare(`UPDATE ${table} SET created_at = ? WHERE user_id = ?`).run(oldIso, String(user.id));
+    }
+    const sweep = await sweepExpiredAiUsageRows(db);
+    assert.equal(sweep.deletedUsageRows, 1);
+    assert.equal(sweep.deletedReservations, 1);
+    assert.deepEqual((await snapshot(token)).startAllowance, balance(1));
+    assert.equal((await callApi('DELETE', '/api/auth/account', token, {
+      body: { confirmPermanentDelete: true, expectedMemberId: user.id },
+    })).status, 200);
+    assert.ok(!(await lifetime(user.id)));
   });
 });
