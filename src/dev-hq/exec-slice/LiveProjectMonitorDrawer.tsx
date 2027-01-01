@@ -600,7 +600,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                         color: isMoving ? (isNoir ? '#86EFAC' : '#166534') : 'inherit',
                       }}
                     >
-                      {isThinking ? (en ? 'Deciding…' : '실무 판단 중...') : actor.actionLocationLabelKo}
+                      {isThinking ? (en ? 'Deciding…' : '실무 판단 중...') : (en ? (actor.actionLocationLabel ?? actor.actionLocationLabelKo) : actor.actionLocationLabelKo)}
                     </span>
                   </div>
 

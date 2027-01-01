@@ -80,6 +80,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
   const brainReadGenRef = useRef<number>(0);
   const localHeadlineLoadingRef = useRef<boolean>(true);
   const headlineLoadingRef = s.headlineLoadingRef ?? localHeadlineLoadingRef;
+  const publicNoTokenRef = useRef<boolean>(false);
   const appliedDevStateRef = useRef<boolean>(false);
   const prevChairmanAuthedRef = useRef(chairmanAuthenticated);
   const previousTenant = useRef(pack.tenant.tenantId || 'invtry-hq');
@@ -622,9 +623,13 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       s.setGlobalCommandInput('');
     }
     resetThinkingState(switched || signedOut);
-    if (switched || signedOut) {
+    const leavingPublicNoToken = publicNoTokenRef.current && !(publicViewMode && !readTok);
+    if (switched || signedOut || leavingPublicNoToken) {
+      publicNoTokenRef.current = false;
       headlineLoadingRef.current = true;
       setLatestHeadline(locale === 'en' ? 'Loading connector status' : '연동 상태를 읽는 중');
+    }
+    if (switched || signedOut) {
       s.setSyncNotice(null);
       setProjectRead(null);
     }
@@ -651,6 +656,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
 
     // The public view shows what a visitor sees, so a signed-in operator's records and stream stay out of it.
     if (publicViewMode && !readTok) {
+      publicNoTokenRef.current = true;
       headlineLoadingRef.current = false;
       setLatestHeadline(
         locale === 'en'

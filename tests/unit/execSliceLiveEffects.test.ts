@@ -673,3 +673,111 @@ test('/api/dev-hq/state fills only our own board and is cleared on scope change'
   assert.deepEqual(values.setLiveOpsTasks, emptyOps);
   assert.deepEqual(values.setLiveTelemetryChips, {});
 });
+
+test('returning from unauthenticated public preview resets headlineLoadingRef without overwriting real news', async t => {
+  const rehydrateStateRef = { current: null };
+  const tenantGenerationRef = { current: 0 };
+  const refs: { current: unknown }[] = [];
+  let index = 0;
+  const effects = new Map<number, { deps: unknown[]; cleanup?: () => void }>();
+  const liveHooks = {
+    useRef(current: unknown) { return refs[index++] ??= { current }; },
+    useCallback(fn: Function, deps: unknown[]) {
+      const slot = index++;
+      if (!effects.has(slot) || deps.some((v, i) => v !== effects.get(slot)?.deps[i])) {
+        effects.set(slot, { deps });
+        refs[slot] = { current: fn };
+      }
+      return refs[slot].current;
+    },
+    useEffect(run: () => (() => void) | undefined, deps: unknown[]) {
+      if (!deps.includes(rehydrateStateRef)) return;
+      const slot = index++;
+      const prev = effects.get(slot);
+      if (prev && deps.every((v, i) => v === prev.deps[i])) return;
+      prev?.cleanup?.();
+      effects.set(slot, { deps, cleanup: run() });
+    },
+  };
+  const streams: Source[] = [];
+  class Source {
+    listeners = new Map<string, (msg: { data: string }) => void>();
+    constructor() { streams.push(this); }
+    close() {}
+    addEventListener(name: string, fn: (msg: { data: string }) => void) { this.listeners.set(name, fn); }
+    emit(name: string, payload: unknown) { this.listeners.get(name)?.({ data: JSON.stringify(payload) }); }
+  }
+  Object.assign(globalThis, {
+    liveHooks,
+    EventSource: Source,
+    window: { location: { search: '' }, setInterval() {}, clearInterval() {}, setTimeout() {} },
+  });
+  t.after(() => {
+    effects.forEach(e => e.cleanup?.());
+    for (const key of ['liveHooks', 'EventSource', 'window']) Reflect.deleteProperty(globalThis, key);
+  });
+  const { useSliceLiveEffects } = await import('../../src/dev-hq/exec-slice/execSliceLiveEffects.ts');
+  const probeReads: Array<(r: Response) => void> = [];
+  t.mock.method(globalThis, 'fetch', (url: string) => {
+    if (url.endsWith('/live-probe')) {
+      return new Promise<Response>(resolve => probeReads.push(resolve));
+    }
+    return new Promise<Response>(() => {});
+  });
+  const tenant = { tenantId: 'company-a', brandName: 'HQ', githubRepo: '', probeUrl: '' };
+  const values: Record<string, unknown> = {};
+  const state = new Proxy<Record<string, unknown>>({
+    pack: { tenant },
+    ctrlRef: { current: null },
+    liveOpsTasks: {},
+    rehydrateStateRef,
+    tenantGenerationRef,
+    chairmanAuthenticated: true,
+    mooncrewMode: false,
+    publicViewMode: false,
+    resetThinkingState() {},
+  }, {
+    get(obj, prop: string) {
+      if (prop.startsWith('set')) return (v: unknown) => { values[prop] = typeof v === 'function' ? v(values[prop]) : v; };
+      return obj[prop];
+    },
+  });
+  const flush = async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  function Page(publicViewMode: boolean) {
+    index = 0;
+    state.publicViewMode = publicViewMode;
+    useSliceLiveEffects(state as unknown as Parameters<typeof useSliceLiveEffects>[0]);
+  }
+
+  // Enter public preview with no token -> sign-in notice is set.
+  Page(true);
+  assert.equal(values.setLatestHeadline, '연동 상태를 읽지 못했어요. 의장 로그인 뒤에 보여요.');
+
+  // Return to the same company authenticated -> resets to loading, then failure applies failure notice.
+  Page(false);
+  assert.equal(values.setLatestHeadline, '연동 상태를 읽는 중');
+  probeReads.at(-1)!(new Response(null, { status: 500 }));
+  await flush();
+  assert.equal(values.setLatestHeadline, '연동 상태를 읽지 못했어요. 의장 로그인 뒤에 보여요.');
+
+  // Return again, receive real news before failing probe settles -> real news is kept.
+  Page(true);
+  assert.equal(values.setLatestHeadline, '연동 상태를 읽지 못했어요. 의장 로그인 뒤에 보여요.');
+  Page(false);
+  assert.equal(values.setLatestHeadline, '연동 상태를 읽는 중');
+  streams.at(-1)!.emit('office_event', { sourceApp: 'live', title: 'real news' });
+  assert.equal(values.setLatestHeadline, '[live] real news');
+  probeReads.at(-1)!(new Response(null, { status: 500 }));
+  await flush();
+  assert.equal(values.setLatestHeadline, '[live] real news');
+
+  // Subsequent failed probe on the same authenticated screen does not overwrite real news.
+  tenant.brandName = 'HQ 2';
+  Page(false);
+  probeReads.at(-1)!(new Response(null, { status: 500 }));
+  await flush();
+  assert.equal(values.setLatestHeadline, '[live] real news');
+});
