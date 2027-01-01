@@ -6,6 +6,7 @@
  *
  * Autonomous runner policy: BLOCKED (^server/routes/(?:auth|admin|maps|newsletter)[A-Za-z0-9_-]*\.js$).
  */
+import { initializeVisionStartForSignup } from '../aiQuotaService.js';
 import crypto from 'node:crypto';
 import { WEB_DELETION_PATH } from '../../src/shared/accountDeletionPath.js';
 import { isOnboardingDemoAccount } from '../onboardingDemoAccount.js';
@@ -147,7 +148,7 @@ async function resolveAppleCredentials(body, verifyAppleIdentityToken) {
   return { ok: true, resolvedSub: creds.resolvedSub, resolvedEmail: finalEmail, gateEmail: creds.gateEmail };
 }
 
-async function findExistingAppleUser(resolvedSub, resolvedEmail) {
+async function findExistingAppleUser(resolvedSub, resolvedEmail, gateEmail = '') {
   const appleIdentity = await db
     .prepare("SELECT user_id FROM user_identities WHERE provider = 'apple' AND provider_sub = ?")
     .get(resolvedSub);
@@ -159,9 +160,9 @@ async function findExistingAppleUser(resolvedSub, resolvedEmail) {
     await db
       .prepare(
         `INSERT OR IGNORE INTO user_identities (user_id, provider, provider_sub, provider_email, email_verified)
-         VALUES (?, 'apple', ?, ?, 1)`
+         VALUES (?, 'apple', ?, ?, ?)`
       )
-      .run(user.id, resolvedSub, resolvedEmail || user.email || null);
+      .run(user.id, resolvedSub, resolvedEmail || user.email || null, gateEmail ? 1 : 0);
   }
   return user || null;
 }
@@ -183,7 +184,7 @@ async function allocateAppleUsername(resolvedSub) {
   return username;
 }
 
-async function insertAppleUserRow({ username, resolvedSub, resolvedEmail, displayName, gateCheck }) {
+async function insertAppleUserRow({ username, resolvedSub, resolvedEmail, gateEmail, displayName, gateCheck }) {
   if (gateCheck?.matchedBy === 'invite_code') {
     const redeemed = await redeemCbtInviteCode(db, gateCheck.inviteCode);
     if (!redeemed.ok) {
@@ -221,9 +222,10 @@ async function insertAppleUserRow({ username, resolvedSub, resolvedEmail, displa
     await db
       .prepare(
         `INSERT INTO user_identities (user_id, provider, provider_sub, provider_email, email_verified)
-         VALUES (?, 'apple', ?, ?, 1)`
+         VALUES (?, 'apple', ?, ?, ?)`
       )
-      .run(createdId, resolvedSub, resolvedEmail);
+      .run(createdId, resolvedSub, resolvedEmail, gateEmail ? 1 : 0);
+    await initializeVisionStartForSignup(db, createdId);
     await assignUserRole(db, createdId, 'member');
   }
   return db.prepare("SELECT * FROM users WHERE apple_sub = ? AND auth_provider = 'apple'").get(resolvedSub);
@@ -238,7 +240,7 @@ async function insertAppleUserTransactional(params) {
       return { ok: false, status: err.resolvedFailure.status, body: err.resolvedFailure.body };
     }
     if (isUniqueConstraintError(err)) {
-      const racedUser = await findExistingAppleUser(params.resolvedSub, params.resolvedEmail);
+      const racedUser = await findExistingAppleUser(params.resolvedSub, params.resolvedEmail, params.gateEmail);
       if (racedUser && racedUser.role !== 'admin') {
         return { ok: true, user: racedUser };
       }
@@ -256,7 +258,7 @@ async function createAppleUserWithCbtGate(
     .prepare('SELECT id, role, auth_provider FROM users WHERE lower(email) = ?')
     .get(resolvedEmail);
   if (emailOwner) {
-    const racedUser = await findExistingAppleUser(resolvedSub, resolvedEmail);
+    const racedUser = await findExistingAppleUser(resolvedSub, resolvedEmail, gateEmail);
     if (racedUser && racedUser.role !== 'admin') return { ok: true, user: racedUser };
     return {
       ok: false,
@@ -275,7 +277,7 @@ async function createAppleUserWithCbtGate(
       inviteCode: extractInviteCode(req),
     });
     if (!gateCheck.allowed) {
-      const racedUser = await findExistingAppleUser(resolvedSub, resolvedEmail);
+      const racedUser = await findExistingAppleUser(resolvedSub, resolvedEmail, gateEmail);
       if (racedUser && racedUser.role !== 'admin') return { ok: true, user: racedUser };
       return {
         ok: false,
@@ -287,7 +289,7 @@ async function createAppleUserWithCbtGate(
 
   const username = await allocateAppleUsername(resolvedSub);
   const displayName = String(fullName || '').trim().slice(0, 60) || 'Apple 사용자';
-  return insertAppleUserTransactional({ username, resolvedSub, resolvedEmail, displayName, gateCheck });
+  return insertAppleUserTransactional({ username, resolvedSub, resolvedEmail, gateEmail, displayName, gateCheck });
 }
 
 async function handleAppleSignIn(req, res, deps) {
@@ -303,7 +305,7 @@ async function handleAppleSignIn(req, res, deps) {
   const creds = await resolveAppleCredentials(req.body, deps.verifyAppleIdentityToken);
   if (!creds.ok) return res.status(creds.status).json(creds.body);
 
-  let user = await findExistingAppleUser(creds.resolvedSub, creds.resolvedEmail);
+  let user = await findExistingAppleUser(creds.resolvedSub, creds.resolvedEmail, creds.gateEmail);
   if (user && user.role === 'admin') {
     return res.status(403).json({ error: '관리자 계정은 소셜 로그인 연동이 허용되지 않습니다.' });
   }

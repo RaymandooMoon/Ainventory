@@ -593,6 +593,8 @@ export async function ensureClosetSchemaAndBackfill(db) {
     }
   }
 
+  await db.exec('CREATE INDEX IF NOT EXISTS idx_garments_owner_closet ON garments (owner_user_id, closet_owner)');
+
   // Idempotent backfill for existing users
   const allUsers = await db
     .prepare('SELECT id, username, display_name, role, default_closet, closet_name FROM users')

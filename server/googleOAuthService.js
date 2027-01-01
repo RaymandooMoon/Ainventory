@@ -1,3 +1,4 @@
+import { initializeVisionStartForSignup } from './aiQuotaService.js';
 import crypto from 'node:crypto';
 import { WEB_DELETION_PATH } from '../src/shared/accountDeletionPath.js';
 
@@ -661,6 +662,7 @@ export async function resolveOrCreateGoogleUser(
            VALUES (?, 'google', ?, ?, 1)`
         )
         .run(newUserId, resolvedSub, resolvedEmail || null);
+      await initializeVisionStartForSignup(db, newUserId);
       if (typeof assignUserRole === 'function') {
         await assignUserRole(db, newUserId, 'member');
       }

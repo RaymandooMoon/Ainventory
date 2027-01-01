@@ -8,6 +8,21 @@
  */
 
 import crypto from 'node:crypto';
+import { resolveStartAllowanceTotal, resolveTierQuotaPolicy } from './aiQuotaService.js';
+
+function freeVisionLabels() {
+  const { limit } = resolveTierQuotaPolicy('garment_vision', 'free');
+  const total = resolveStartAllowanceTotal();
+  const ko = `옷 사진 분석은 24시간에 ${limit}회.`;
+  const en = `${limit} garment ${limit === 1 ? 'scan' : 'scans'} per 24 hours.`;
+  if (!total) return { ko, en };
+  return {
+    ko: `${ko} 이메일 인증 후 옷 등록 시 첫 ${total}회는 한도에 포함되지 않아요.`,
+    en: total === 1
+      ? `${en} With a verified email, your first scan to add clothes doesn’t count.`
+      : `${en} With a verified email, your first ${total} scans to add clothes don’t count.`,
+  };
+}
 
 export const BILLING_PLANS = Object.freeze({
   free: Object.freeze({
@@ -20,10 +35,14 @@ export const BILLING_PLANS = Object.freeze({
     monthlyEquivalentKrw: 0,
     vtonLimitLabelKo: '360° 8각도 피팅 최근 24시간 3회',
     vtonLimitLabelEn: '3 360° try-ons / 24h',
-    visionLimitLabelKo: '의류 자동 분석 최근 24시간 15회',
-    visionLimitLabelEn: '15 garment scans / 24h',
-    featuresKo: ['360° 8각도 피팅 최근 24시간 3회', '의류 분석 최근 24시간 15회', '옷장 · 캘린더 무제한'],
-    featuresEn: ['3 360° try-ons / 24h', '15 garment scans / 24h', 'Unlimited closet & calendar'],
+    get visionLimitLabelKo() { return freeVisionLabels().ko; },
+    get visionLimitLabelEn() { return freeVisionLabels().en; },
+    get featuresKo() {
+      return [this.vtonLimitLabelKo, this.visionLimitLabelKo, '옷장 · 캘린더 무제한'];
+    },
+    get featuresEn() {
+      return [this.vtonLimitLabelEn, this.visionLimitLabelEn, 'Unlimited closet & calendar'];
+    },
   }),
   pro_monthly: Object.freeze({
     key: 'pro_monthly',

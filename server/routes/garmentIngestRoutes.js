@@ -17,6 +17,7 @@ import {
   MAX_AI_QUOTA_REQUEST_ID_LEN,
   formatVisionQuotaExceededPayload,
   normalizeAiQuotaRequestId,
+  finishVisionStartAnswer,
   releaseAiQuotaSlot,
   reserveAiQuotaSlot,
   settleAiQuotaSlot,
@@ -394,6 +395,7 @@ export function registerGarmentIngestRoutes(router, deps) {
       subscriptionTier: quotaTier,
       feature: 'garment_vision',
       units: 1,
+      purpose: req.body?.purpose,
       requestId: reservationRequestId,
     });
     if (reservation.userDeleted) {
@@ -420,7 +422,28 @@ export function registerGarmentIngestRoutes(router, deps) {
     /** @type {((err: Error) => void) | null} */
     let rejectDisconnect = null;
 
+    // From here on a registration debit follows its answer: it is taken back when nothing arrives.
+    let startAnswerOpen = reservation.usesStartAllowance && reservation.idempotentReplay;
+    const finishStartAnswer = async (delivered) => {
+      if (!startAnswerOpen) return;
+      startAnswerOpen = false;
+      try {
+        await finishVisionStartAnswer(targetDb, {
+          userId: quotaUserId,
+          delivered,
+          usageLogId: reservation.usageLogId,
+          requestId: reservation.requestId,
+          reservedAtIso: reservation.reservedAtIso,
+        });
+      } catch (finishErr) {
+        console.warn(
+          '[garmentVision] Failed to record the end of a registration answer:',
+          finishErr instanceof Error ? finishErr.message : String(finishErr)
+        );
+      }
+    };
     const releasePendingOnce = async () => {
+      if (startAnswerOpen) return finishStartAnswer(false);
       if (pendingReleased || reservation.idempotentReplay || !reservation.usageLogId) return;
       pendingReleased = true;
       try {
@@ -508,7 +531,24 @@ export function registerGarmentIngestRoutes(router, deps) {
       if (settled && 'userDeleted' in settled && settled.userDeleted) {
         return res.status(401).json({ error: '정식 로그인 계정에서만 사용할 수 있는 기능입니다.' });
       }
+      if (reservation.usesStartAllowance && !reservation.idempotentReplay) {
+        if (!settled?.settled) {
+          throw Object.assign(new Error('Photo analysis timed out.'), {
+            status: 504, code: 'VISION_ANALYSIS_TIMEOUT',
+          });
+        }
+        startAnswerOpen = true;
+      }
+      if (clientDisconnected || res.destroyed) {
+        await releasePendingOnce();
+        return;
+      }
+      if (startAnswerOpen) {
+        res.once('finish', () => void finishStartAnswer(true));
+        res.once('close', () => void finishStartAnswer(res.writableFinished));
+      }
       const quotaSummary = {
+        startAllowance: settled ? settled.startAllowance : reservation.startAllowance ?? null,
         used: settled?.used ?? reservation.used,
         limit: settled?.limit ?? reservation.limit,
         remaining: settled?.remaining ?? reservation.remaining,

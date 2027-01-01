@@ -6,6 +6,7 @@
  *
  * Autonomous runner policy: BLOCKED (^server/routes/(?:auth|admin|maps|newsletter)[A-Za-z0-9_-]*\.js$).
  */
+import { initializeVisionStartForSignup } from '../aiQuotaService.js';
 import crypto from 'node:crypto';
 import db, {
   computeVerificationHash,
@@ -133,7 +134,10 @@ async function insertRegisteredUserWithCbtTx({
         nowIso
       );
     const createdId = Number(inserted?.lastInsertRowid || 0);
-    if (createdId > 0) await assignUserRole(db, createdId, 'member');
+    if (createdId > 0) {
+      await initializeVisionStartForSignup(db, createdId);
+      await assignUserRole(db, createdId, 'member');
+    }
   });
 }
 
