@@ -1,7 +1,7 @@
 /**
  * What was changed on a garment after it was added: the field, the value before and after, and
  * the Korean day. Not kept: the time of day, who did it, and any picture. Members can't delete
- * single lines; all of them go with the garment.
+ * single lines; all of them go with the garment. Adding a worn day is not a change and is not kept.
  */
 import { normalizeCertifiedImageUrl } from '../src/shared/authenticityEditStatus.js';
 import { getSeoulTodayIso } from '../src/shared/garmentLifePolicy.js';
@@ -14,6 +14,10 @@ import { getSeoulTodayIso } from '../src/shared/garmentLifePolicy.js';
 export const GARMENT_CHANGE_RECORD_FROM = null;
 
 let recordFrom = GARMENT_CHANGE_RECORD_FROM;
+
+export function isGarmentChangeRecording(day = getSeoulTodayIso()) {
+  return recordFrom !== null && day >= recordFrom;
+}
 
 /**
  * Tests turn recording on with this; nothing else may.
@@ -96,11 +100,13 @@ const ONCE_A_DAY = new Set(['brand', 'size', 'price', 'purchase_date', 'wear_cou
  */
 export async function recordGarmentChanges(conn, garmentId, changes) {
   const today = getSeoulTodayIso();
-  if (!recordFrom || today < recordFrom) return;
+  if (!isGarmentChangeRecording(today)) return;
   for (const { field, from, to } of changes) {
     const sameDay = ONCE_A_DAY.has(field) || field === 'photo'
       ? await conn
-          .prepare('SELECT id, old_value FROM garment_changes WHERE garment_id = ? AND field = ? AND changed_day = ?')
+          .prepare(`SELECT id, old_value FROM garment_changes
+            WHERE garment_id = ? AND field = ? AND changed_day = ?
+              AND (field = 'photo' OR old_value IS NOT NULL OR new_value IS NOT NULL)`)
           .get(garmentId, field, today)
       : null;
     if (!sameDay) {
@@ -126,9 +132,14 @@ export async function recordGarmentChanges(conn, garmentId, changes) {
  */
 export async function forgetEarlierOwnersValues(conn, closetKey, newOwnerId) {
   if (!recordFrom) return;
+  const transferring = 'SELECT id FROM garments WHERE closet_owner = ? AND (owner_user_id IS NULL OR owner_user_id != ?)';
+  // Wait for pending edits before the UPDATE takes its snapshot of the history.
+  if (conn.dialect === 'postgres') {
+    await conn.prepare(`${transferring} ORDER BY id FOR UPDATE`).all(closetKey, newOwnerId);
+  }
   await conn
     .prepare(`UPDATE garment_changes SET old_value = NULL, new_value = NULL
-      WHERE garment_id IN (SELECT id FROM garments WHERE closet_owner = ? AND (owner_user_id IS NULL OR owner_user_id != ?))`)
+      WHERE garment_id IN (${transferring})`)
     .run(closetKey, newOwnerId);
 }
 
@@ -136,16 +147,24 @@ export async function forgetEarlierOwnersValues(conn, closetKey, newOwnerId) {
  * The lines of these garments, oldest first, for the owner's own data download.
  * @param {any} db
  * @param {number[]} garmentIds
+ * @param {number} userId
  */
-export async function listGarmentChanges(db, garmentIds) {
+export async function listGarmentChanges(db, garmentIds, userId) {
   /** @type {Array<{ garmentId: number, field: string, before: string | null, after: string | null, day: string }>} */
   const lines = [];
   for (let i = 0; i < garmentIds.length; i += 200) {
     const ids = garmentIds.slice(i, i + 200);
     const rows = await db
-      .prepare(`SELECT garment_id, field, old_value, new_value, changed_day FROM garment_changes
-        WHERE garment_id IN (${ids.map(() => '?').join(', ')}) ORDER BY id`)
-      .all(...ids);
+      .prepare(`SELECT h.garment_id, h.field, h.old_value, h.new_value, h.changed_day FROM garment_changes h
+        JOIN garments g ON g.id = h.garment_id
+        WHERE h.garment_id IN (${ids.map(() => '?').join(', ')})
+          AND (g.owner_user_id = ? OR (g.owner_user_id IS NULL
+            AND g.closet_owner = (SELECT default_closet FROM users WHERE id = ?)
+            AND NOT EXISTS (SELECT 1 FROM users WHERE default_closet = g.closet_owner AND id <> ?)
+            AND NOT EXISTS (SELECT 1 FROM closets c LEFT JOIN closet_members cm ON cm.closet_id = c.id
+              WHERE c.closet_key = g.closet_owner AND (c.closet_type = 'shared' OR cm.user_id <> ?))))
+        ORDER BY h.id`)
+      .all(...ids, userId, userId, userId, userId);
     for (const row of rows) {
       lines.push({
         garmentId: Number(row.garment_id),

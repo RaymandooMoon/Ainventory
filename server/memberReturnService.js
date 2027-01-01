@@ -227,12 +227,12 @@ export async function countReturningMembers(db, {
 
 /** Numbers of the two weeks may replace the shown ones only when no change in them is small. */
 function mayReplace(shown, fresh) {
-  return !shown || fresh.every(({ total }, i) => {
-    const before = shown[i].total;
-    if (before.hidden || total.hidden) return true;
-    const same = before.members === total.members && before.returned === total.returned;
-    return same || Math.abs(before.members - total.members) >= MIN_GROUP_MEMBERS;
-  });
+  const safe = (before, after) => before.hidden || after.hidden ||
+    (before.members === after.members && before.returned === after.returned) ||
+    Math.abs(before.members - after.members) >= MIN_GROUP_MEMBERS;
+  return !shown || fresh.every(({ total, groups }, i) =>
+    safe(shown[i].total, total) && groups.every((group, j) => safe(shown[i].groups[j], group))
+  );
 }
 
 /**
