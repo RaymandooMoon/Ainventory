@@ -4,7 +4,7 @@ import { normalizeOrderScreenshot, normalizeOutfitPhoto } from '../../server/mul
 import { cleanOrderText, normalizePurchaseDate, normalizeLinePrice } from '../../server/orderPrivacy.js';
 
 const line = { name: '[Label] 501 진', size: 'Size M', price_amount: '₩39,900', currency: 'KRW',
-  price_basis: 'paid', purchase_date: '2024.2.29', status: 'bought', is_wearable: true, quantity: 2, part: 'bottom', cut_off: false };
+  price_basis: 'paid', purchase_date: '2024.2.29', status: 'bought', is_wearable: true, quantity: 1, part: 'bottom', cut_off: false };
 const order = (...lines: unknown[]) => normalizeOrderScreenshot({ is_order_history: true, lines }, '2026-01-01');
 const garment = { person: 1, part: 'top', name_en: 'Shirt', name_ko: '셔츠', subcategory: 'shirt',
   color_name: '회색', color_hex: '#abc', box_2d: [0,0,500,500], visible: 'full', type_certain: true, color_certain: true };
@@ -51,7 +51,7 @@ describe('multi garment readings', () => {
   });
   it('takes the line amount unchanged, unwraps the brand and normalizes the last size', () => {
     const [item, changed] = order(line, { ...line, size: 'L → XL', price_amount: null, order_total: 99000, purchase_date: '2026-01-02' }).items;
-    assert.deepEqual([item.name, item.brand, item.size, item.quantity, item.purchase_date, item.sure], ['501 진', 'Label', 'M', 2, '2024-02-29', true]);
+    assert.deepEqual([item.name, item.brand, item.size, item.quantity, item.purchase_date, item.sure], ['501 진', 'Label', 'M', 1, '2024-02-29', true]);
     assert.deepEqual(item.price, { amount: 39900, currency: 'KRW', basis: 'paid' });
     assert.deepEqual(item.proof, { kind: 'order_screenshot', verified: false });
     assert.equal(changed.size, 'XL');
@@ -62,6 +62,14 @@ describe('multi garment readings', () => {
     assert.equal(normalizeLinePrice({ ...line, price_amount: '1234 5678 9012 3456' }), null);
     assert.equal(normalizePurchaseDate('2023-02-29'), null);
     assert.equal(normalizePurchaseDate('2024년 3월 1일'), '2024-03-01');
+  });
+  it('never reads the sum of several pieces as the price of one', () => {
+    const [item] = order({ ...line, quantity: 2, price_amount: 78000 }).items;
+    assert.deepEqual([item.quantity, item.price, item.sure, item.check], [2, null, false, ['price_uncertain']]);
+  });
+  it('leaves out a garment without a name or a place in the photo', () => {
+    const items = [{ ...garment, name_ko: ' ', name_en: '' }, { ...garment, box_2d: [] }, { ...garment, name_ko: '' }];
+    assert.deepEqual(normalizeOutfitPhoto({ people: 1, items }).items.map(i => i.name), ['Shirt']);
   });
   it('sets aside returns, cancellations and non-clothes, flags exchanges and clipped names', () => {
     const result = order(...['returned','cancelled','exchanged'].map(status => ({ ...line, status })),
@@ -77,7 +85,7 @@ describe('multi garment readings', () => {
     for (const secret of ['010.1234.5678', '+82 10 9876 5432', '0 1 0 1 2 3 4 5 6 7 8', '(555) 123-4567',
       'sample+1@example.invalid', 'email: test @ example.invalid', 'Order ID: ABC-789', 'ORDER_NO: 1234567', '주문번호 AB-1234-5678', 'Order #X123456', 'ORD-2024-12345', '12345678',
       '4111 1111 1111 1111', '1234.5678.9012.3456', '**** **** **** 1234', '1234 xxxx xxxx 9876', 'P.O. Box 456', '101동 304호', '카드 1234-****-****-5678',
-      '서울특별시 강남구 예시로 123 101동 102호', '123 Example Street', '배송지: 예시동 45-6', '수령인: 가가가']) {
+      '서울특별시 강남구 예시로 123 101동 102호', '123 Example Street', '배송지: 예시동 45-6', '수령인: 가가가', 'Recipient: Jane Roe', 'Address: Example Lane', 'Ship to Jane Roe']) {
       assert.equal(cleanOrderText(secret), '', secret);
       const name = 'Knit ' + secret;
       const product = { ...line, name, size: secret, brand: secret, color_name: secret, subcategory: secret };
@@ -87,6 +95,6 @@ describe('multi garment readings', () => {
       assert.deepEqual(result.items.map(i => [i.name, i.brand, i.size, i.color_name, i.subcategory]), [['Knit','','','','']], secret);
     }
     assert.equal(cleanOrderText('W32 L30 010.1234.5678 denim'), 'W32 L30 denim');
-    for (const name of ['201ml', '501 진', 'W32 L30']) assert.equal(cleanOrderText(name), name);
+    for (const name of ['201ml', '501 진', 'W32 L30', 'Address Print T-Shirt', 'Order Made Jacket', 'Customer Service Cap']) assert.equal(cleanOrderText(name), name);
   });
 });

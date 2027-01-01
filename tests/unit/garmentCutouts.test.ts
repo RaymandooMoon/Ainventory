@@ -77,7 +77,8 @@ describe('outfit cut-outs', () => {
   it('counts only the mask area inside the box and rejects overlapping pieces', async () => {
     const narrowBox = [100, 100, 900, 500];
     assert.equal((await makeCutout(await photo, narrowBox, [rectangle(450, 700)]))?.kind, 'crop');
-    assert.equal((await makeCutout(await photo, narrowBox, [rectangle(400, 700)]))?.kind, 'mask');
+    assert.equal((await makeCutout(await photo, narrowBox, [rectangle(200, 540)]))?.kind, 'mask');
+    assert.equal((await makeCutout(await photo, narrowBox, [rectangle(400, 700)]))?.kind, 'crop', 'mostly outside its box');
     assert.equal((await makeCutout(await photo, box, [rectangle(100, 350), rectangle(300, 500)]))?.kind, 'crop');
   });
 

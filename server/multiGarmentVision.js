@@ -133,9 +133,11 @@ function selectedGarments(raw, point) {
   if (!Array.isArray(raw?.items)) return [];
   const selected = raw.items.filter(item => {
     if (!categoryOf(item?.part)) return false;
-    if (!point) return item.person === 1;
+    // Nothing to register without a name and a place in the photo: such an answer counts as empty.
     const box = normalizedBox(item.box_2d);
-    return box && point.x >= box.x && point.x <= box.x + box.w && point.y >= box.y &&
+    if (!box || !(text(item.name_ko) || text(item.name_en))) return false;
+    if (!point) return item.person === 1;
+    return point.x >= box.x && point.x <= box.x + box.w && point.y >= box.y &&
       point.y <= box.y + box.h && pointInOutlines(point, item.outlines) !== false;
   });
   return selected.sort((a, b) => {
@@ -158,7 +160,7 @@ function outfitItem(item, index, lang, cutout) {
   return {
     id: 'g' + (index + 1), part: item.part === 'jewelry' ? 'accessory' : item.part,
     category: categoryOf(item.part), subcategory: subtype(item.part, item.subcategory),
-    name: text(lang === 'en' ? item.name_en : item.name_ko),
+    name: lang === 'en' ? text(item.name_en) || text(item.name_ko) : text(item.name_ko) || text(item.name_en),
     color_name: text(item.color_name), color_hex: normalizeHex(text(item.color_hex), ''),
     material: material ?? '', fit: ALLOWED_FITS.has(item.fit) ? item.fit : '',
     seasons: Array.isArray(item.seasons) ? [...new Set(item.seasons.filter(s => ALLOWED_SEASONS.has(s)))] : [],
@@ -178,9 +180,12 @@ export function normalizeOutfitPhoto(raw, { lang = 'ko', point = null, cutouts =
 
 export async function prepareOutfit(raw, buffer, { lang, point, signal }) {
   const cutouts = [];
+  // Decode the full picture once; each cut-out then starts from a copy of at most 2400 px.
+  const photo = await sharp(buffer, { limitInputPixels: 50_000_000 }).autoOrient()
+    .resize(2400, 2400, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 95 }).toBuffer();
   for (const item of selectedGarments(raw, point)) {
     signal.throwIfAborted();
-    cutouts.push(await makeCutout(buffer, item.box_2d, item.outlines));
+    cutouts.push(await makeCutout(photo, item.box_2d, item.outlines));
   }
   const result = normalizeOutfitPhoto(raw, { lang, point, cutouts });
   // Reserve room for duplicate hints, messages and quota fields.
@@ -201,7 +206,9 @@ function orderItem(line, index, name, brand, today) {
   const check = [];
   const sizes = cleanOrderText(line.size).split(/→|->|⇒/u);
   const size = sizes.at(-1).replace(/^(?:size\b|사이즈)\s*:?\s*/iu, '').trim();
-  const price = normalizeLinePrice(line);
+  const quantity = Number.isInteger(line.quantity) && line.quantity > 0 && line.quantity < 10000 ? line.quantity : 1;
+  // A line of several pieces may print the sum, so it is never read as the price of one garment.
+  const price = quantity > 1 ? null : normalizeLinePrice(line);
   const purchase_date = normalizePurchaseDate(line.purchase_date, today);
   const status = line.status === 'bought' ? 'bought' : 'unknown';
   if (line.cut_off) check.push('name_cut_off');
@@ -212,7 +219,7 @@ function orderItem(line, index, name, brand, today) {
   if (status === 'unknown') check.push('status_unclear');
   return {
     id: 'o' + (index + 1), name, brand, size, color_name: cleanOrderText(line.color_name),
-    price, quantity: Number.isInteger(line.quantity) && line.quantity > 0 && line.quantity < 10000 ? line.quantity : 1,
+    price, quantity,
     purchase_date, category: categoryOf(line.part), subcategory: subtype(line.part, cleanOrderText(line.subcategory)),
     status, sure: !check.length, check,
     // A predicted rectangle cannot guarantee that recipient details stay out of a thumbnail.

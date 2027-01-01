@@ -6,6 +6,7 @@
 import path from 'node:path';
 import { loadAuthenticityRecheckMap } from '../authenticity/authenticityService.js';
 import { canIncludeOwnerRecheckFields, prepareGarmentDetails, safeParseJsonObject } from '../garmentMediaHelpers.js';
+import { isMultiAddEnabled } from '../multiAdd.js';
 import { cleanOrderText, normalizeLinePrice, normalizePurchaseDate } from '../orderPrivacy.js';
 import {
   getStudioSeedImageForGarment,
@@ -430,7 +431,7 @@ export function registerGarmentCrudRoutes(router, deps) {
         retryAfterSec: writeRate.retryAfterSec,
       });
     }
-    const order = req.body?.ownership_proof_method === 'order_screenshot'
+    const order = isMultiAddEnabled() && req.body?.ownership_proof_method === 'order_screenshot'
       ? orderScreenshotMeta(req.body)
       : null;
     const {

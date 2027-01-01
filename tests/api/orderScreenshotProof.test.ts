@@ -21,11 +21,17 @@ describe('[UPM-CLOSET-10] order capture as an unverified purchase record', () =>
   let ctx: CoreApiContext;
   let member: TestUser;
 
+  const switchBefore = process.env.MULTI_ADD_ENABLED;
   before(async () => {
+    process.env.MULTI_ADD_ENABLED = '1';
     ctx = await startCoreApiServer();
     member = await ctx.registerUser('capture@example.com', 'member');
   });
-  after(async () => { await ctx.close(); });
+  after(async () => {
+    if (switchBefore === undefined) delete process.env.MULTI_ADD_ENABLED;
+    else process.env.MULTI_ADD_ENABLED = switchBefore;
+    await ctx.close();
+  });
 
   function save(fields: Record<string, unknown>) {
     return ctx.request('POST', '/api/garments', {
@@ -76,6 +82,18 @@ describe('[UPM-CLOSET-10] order capture as an unverified purchase record', () =>
     const stats = JSON.parse((rpc.result as { content: { text: string }[] }).content[0].text);
     assert.ok(stats.totalGarments >= 1);
     assert.equal(stats.verifiedPhysicalCount, 0);
+  });
+
+  it('stores nothing of an order screenshot while the switch is off', async () => {
+    delete process.env.MULTI_ADD_ENABLED;
+    try {
+      const { status, body } = await save({ receipt_meta: { kind: method, shop, price, purchase_date } });
+      assert.equal(status, 201);
+      assert.equal(body.garment.ownership_proof_method, 'none');
+      assert.doesNotMatch(JSON.stringify(body.garment), /order_screenshot/);
+    } finally {
+      process.env.MULTI_ADD_ENABLED = '1';
+    }
   });
 
   it('accepts flat corrected purchase fields and excludes totals, private text and impossible dates', async () => {

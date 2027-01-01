@@ -103,6 +103,9 @@ function maskBounds(rings, box) {
   const areas = rings.map((ring) => areaInsideBox(ring, box));
   if (areas.includes(0)) return null;
   const area = areas.reduce((total, value) => total + value, 0);
+  const whole = rings.reduce((total, ring) => total + areaInsideBox(ring, [0, 0, SCALE, SCALE]), 0);
+  // An outline that runs far out of its box covers something else as well.
+  if (area < whole * 0.8) return null;
   const coverage = area / ((bottom - top) * (right - left));
   if (coverage < 0.25 || coverage > 0.98) return null;
   const ys = rings.flat().map(([y]) => y), xs = rings.flat().map(([, x]) => x);
