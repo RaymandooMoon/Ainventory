@@ -51,6 +51,11 @@ interface QuotaSnapshotResponse {
 
 interface BillingStatusResponse {
   ok?: boolean;
+  plans?: Array<{
+    key: string;
+    visionLimitLabelKo: string;
+    visionLimitLabelEn: string;
+  }>;
   providerConfig?: {
     mode: 'live' | 'sandbox';
     cbtFreeUpgradeAvailable: boolean;
@@ -123,6 +128,7 @@ export default function ProSubscriptionModal({
   const isPro = billingStatus?.subscription
     ? Boolean(billingStatus.subscription.isPremium)
     : Boolean(user?.isPremium);
+  const freePlan = billingStatus?.plans?.find((plan) => plan.key === 'free');
   const cancelAtPeriodEnd = Boolean(
     billingStatus?.subscription?.cancelAtPeriodEnd ?? user?.cancelAtPeriodEnd
   );
@@ -656,7 +662,11 @@ export default function ProSubscriptionModal({
 
               <div className="pro-meter-block">
                 <div className="pro-meter-row">
-                  <span>{tx(lang, '옷 사진 자동 분석', 'Auto Garment Scan')}</span>
+                  <span>
+                    {isPro
+                      ? tx(lang, '옷 사진 자동 분석', 'Auto Garment Scan')
+                      : tx(lang, '옷 사진 분석 · 최근 24시간', 'Garment scans · Last 24 hours')}
+                  </span>
                   <span className="pro-meter-num" data-pro-vision-remaining="true">
                     {viewState.showQuotaPlaceholder
                       ? '…'
@@ -749,7 +759,13 @@ export default function ProSubscriptionModal({
               </li>
               <li>
                 <Check size={14} aria-hidden="true" />
-                <span>{tx(lang, '의류 분석 최근 24시간 15회', '15 garment scans / 24h')}</span>
+                <span>
+                  {tx(
+                    lang,
+                    freePlan?.visionLimitLabelKo ?? '옷 사진 자동 분석',
+                    freePlan?.visionLimitLabelEn ?? 'Automatic garment scans'
+                  )}
+                </span>
               </li>
               <li>
                 <Check size={14} aria-hidden="true" />

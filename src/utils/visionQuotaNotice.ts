@@ -5,6 +5,32 @@ export const VISION_QUOTA_EXCEEDED_CODE = 'VISION_QUOTA_EXCEEDED';
 export const ANALYSIS_IN_PROGRESS_CODE = 'ANALYSIS_IN_PROGRESS';
 export const AI_QUOTA_UPDATED_EVENT = 'ainventory:ai-quota-updated';
 
+export interface VisionAllowanceQuota {
+  tier?: string;
+  isAdmin?: boolean;
+  _fromOfflineCache?: boolean;
+  startAllowance?: { total: number; used: number; remaining: number } | null;
+}
+
+export function formatVisionStartAllowance(
+  quota: VisionAllowanceQuota | null | undefined,
+  lang: string
+): string {
+  if (quota?.tier !== 'free' || quota.isAdmin || quota._fromOfflineCache || !quota.startAllowance) return '';
+  const { total, used, remaining } = quota.startAllowance;
+  if (
+    ![total, used, remaining].every(Number.isSafeInteger) ||
+    remaining <= 0 || used < 0 || used + remaining !== total
+  ) return '';
+  return tx(
+    lang,
+    `옷 등록 분석은 처음 ${total}회까지 하루 한도에 포함되지 않아요 · ${remaining}회 남음`,
+    total === 1
+      ? `Your first registration analysis doesn’t count toward the daily limit · ${remaining} left`
+      : `Your first ${total} registration analyses don’t count toward the daily limit · ${remaining} left`
+  );
+}
+
 interface VisionQuotaErrorPayload {
   code?: unknown;
   error?: unknown;
@@ -216,7 +242,7 @@ export async function runVisionAnalyzeWithInProgressRetry<T>(
   }
 }
 
-export function emitAiQuotaUpdated(): void {
+export function emitAiQuotaUpdated(quota?: VisionAllowanceQuota): void {
   if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
-  window.dispatchEvent(new CustomEvent(AI_QUOTA_UPDATED_EVENT));
+  window.dispatchEvent(new CustomEvent(AI_QUOTA_UPDATED_EVENT, { detail: quota }));
 }

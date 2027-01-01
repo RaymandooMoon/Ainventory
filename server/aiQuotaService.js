@@ -21,6 +21,7 @@
  */
 
 import crypto from 'node:crypto';
+import { ensureVisionStartSchema, readStartAllowance } from './visionStartAllowance.js';
 import { formatKstClock } from '../src/shared/kstDateTime.js';
 
 export const QUOTA_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -112,6 +113,11 @@ function readPositiveIntEnv(envName) {
     return Math.floor(parsed);
   }
   return null;
+}
+
+export function resolveStartAllowanceTotal() {
+  const total = readPositiveIntEnv('FREE_VISION_START_ALLOWANCE');
+  return total !== null && total <= 2147483647 ? total : 40;
 }
 
 export function normalizeQuotaTier(rawTier) {
@@ -259,6 +265,7 @@ export async function ensureAiQuotaTable(db) {
       ON ai_quota_reservations (created_at)
   `);
 
+  await ensureVisionStartSchema(db);
   initializedDbs.add(db);
 }
 
@@ -314,6 +321,16 @@ async function lockUserFeature(txDb, userId, feature) {
     .get(`ai_quota|${userId}|${feature}`);
 }
 
+// Called only inside a new member's signup transaction, before onboarding
+// can import starter garments. Existing members seed on first registration.
+export async function initializeVisionStartForSignup(txDb, userId) {
+  if (!resolveStartAllowanceTotal()) return;
+  await lockUserFeature(txDb, String(userId), 'garment_vision');
+  const now = new Date().toISOString();
+  await txDb.prepare(`INSERT INTO vision_start_allowances (user_id, used, created_at, updated_at)
+    VALUES (?, 0, ?, ?)`).run(userId, now, now);
+}
+
 async function runInTransaction(db, work) {
   if (typeof db.transaction === 'function') {
     return db.transaction(work);
@@ -330,6 +347,7 @@ async function readNetUsage(txDb, userId, feature, sinceIso) {
        FROM ai_usage_logs
        WHERE user_id = ?
          AND feature = ?
+         AND COALESCE(quota_bucket, 'window') <> 'start'
          AND status IN ('ok', 'refunded')
          AND created_at >= ?`
     )
@@ -372,6 +390,7 @@ async function readActiveUsage(txDb, userId, feature, sinceIso, pendingCutoffIso
        FROM ai_usage_logs
        WHERE user_id = ?
          AND feature = ?
+         AND COALESCE(quota_bucket, 'window') <> 'start'
          AND status IN ('ok', 'pending', 'refunded')
          AND created_at >= ?`
     )
@@ -882,9 +901,13 @@ export async function getUserAiQuotaSnapshot(
     };
   };
 
-  const [vton, vision] = await Promise.all([
+  const [vton, vision, startAllowance] = await Promise.all([
     readFeature('vton_synthesize'),
     readFeature('garment_vision'),
+    readStartAllowance(db, {
+      userId: normalizedUserId, feature: 'garment_vision', tier: effectiveTier,
+      role, total: resolveStartAllowanceTotal(), pendingCutoffIso,
+    }),
   ]);
 
   return {
@@ -893,6 +916,7 @@ export async function getUserAiQuotaSnapshot(
     isAdmin,
     vton,
     vision,
+    startAllowance,
     totalRefunded: vton.refunded + vision.refunded,
     generatedAtIso: new Date(currentMs).toISOString(),
   };
@@ -1002,12 +1026,15 @@ async function checkMemberExistsForQuota(txDb, normalizedUserId) {
  *   subscriptionTier?: string | null;
  *   feature: string;
  *   units?: number;
+ *   purpose?: string;
  *   requestId?: string | null;
  *   maxFreeReplays?: number;
  *   nowMs?: number;
  * }} params
  * @returns {Promise<{
  *   allowed: boolean;
+ *   startAllowance?: { total: number; used: number; remaining: number } | null;
+ *   usesStartAllowance?: boolean;
  *   inProgress?: boolean;
  *   userDeleted?: boolean;
  *   idempotentReplay: boolean;
@@ -1031,6 +1058,7 @@ export async function reserveAiQuotaSlot(
     subscriptionTier = null,
     feature,
     units = 1,
+    purpose = null,
     requestId = null,
     maxFreeReplays = MAX_IDEMPOTENCY_FREE_REPEATS,
     nowMs = Date.now(),
@@ -1103,7 +1131,7 @@ export async function reserveAiQuotaSlot(
     const existingReservation = requestKey
       ? await txDb
           .prepare(
-            'SELECT status, units, replay_count, created_at FROM ai_quota_reservations WHERE request_key = ?'
+            'SELECT status, units, replay_count, created_at, start_log_id FROM ai_quota_reservations WHERE request_key = ?'
           )
           .get(requestKey)
       : null;
@@ -1143,18 +1171,28 @@ export async function reserveAiQuotaSlot(
       };
     }
 
-    if (isActiveConsumedWindow && priorReplayCount < allowedFreeReplays) {
+    const register = purpose === 'register' && normalizedUnits === 1;
+    const replay = isActiveConsumedWindow && priorReplayCount < allowedFreeReplays;
+    const startAllowance = await readStartAllowance(txDb, {
+      userId: normalizedUserId, feature: normalizedFeature, tier: normalizeQuotaTier(subscriptionTier),
+      role: isAdmin ? 'admin' : role, total: resolveStartAllowanceTotal(), pendingCutoffIso,
+      seedAt: register && !replay ? nowIso : null,
+    });
+
+    if (replay) {
       const nextReplayCount = priorReplayCount + 1;
       await txDb
         .prepare(
           `UPDATE ai_quota_reservations
-           SET replay_count = ?, updated_at = ?
+           SET replay_count = ?, answers_open = answers_open + 1, updated_at = ?
            WHERE request_key = ?`
         )
         .run(nextReplayCount, nowIso, requestKey);
       return {
         allowed: true,
         idempotentReplay: true,
+        usesStartAllowance: Boolean(existingReservation.start_log_id),
+        startAllowance,
         replayCount: nextReplayCount,
         usageLogId: null,
         reservedAtIso: existingReservation.created_at,
@@ -1168,7 +1206,8 @@ export async function reserveAiQuotaSlot(
       };
     }
 
-    if (!isAdmin && usedBefore + normalizedUnits > limit) {
+    const usesStartAllowance = register && Boolean(startAllowance?.remaining);
+    if (!usesStartAllowance && !isAdmin && usedBefore + normalizedUnits > limit) {
       return {
         allowed: false,
         idempotentReplay: false,
@@ -1187,10 +1226,10 @@ export async function reserveAiQuotaSlot(
 
     const insertRes = await txDb
       .prepare(
-        `INSERT INTO ai_usage_logs (user_id, feature, units, status, meta_json, created_at)
-         VALUES (?, ?, ?, 'pending', NULL, ?)`
+        `INSERT INTO ai_usage_logs (user_id, feature, units, status, meta_json, created_at, quota_bucket)
+         VALUES (?, ?, ?, 'pending', NULL, ?, ?)`
       )
-      .run(normalizedUserId, normalizedFeature, normalizedUnits, nowIso);
+      .run(normalizedUserId, normalizedFeature, normalizedUnits, nowIso, usesStartAllowance ? 'start' : 'window');
     const usageLogId = Number(insertRes?.lastInsertRowid ?? 0);
 
     const nextStoredReplayCount = priorReplayCount;
@@ -1199,20 +1238,21 @@ export async function reserveAiQuotaSlot(
       await txDb
         .prepare(
           `UPDATE ai_quota_reservations
-           SET status = 'pending', units = ?, replay_count = ?, created_at = ?, updated_at = ?
+           SET status = 'pending', units = ?, replay_count = ?, created_at = ?, updated_at = ?,
+               start_log_id = ?, answers_open = 1, answered = 0
            WHERE request_key = ?`
         )
-        .run(normalizedUnits, nextStoredReplayCount, nowIso, nowIso, requestKey);
+        .run(normalizedUnits, nextStoredReplayCount, nowIso, nowIso, usesStartAllowance ? usageLogId : null, requestKey);
     } else if (requestKey) {
       await txDb
         .prepare(
-          `INSERT INTO ai_quota_reservations (request_key, user_id, feature, units, status, replay_count, created_at, updated_at)
-           VALUES (?, ?, ?, ?, 'pending', 0, ?, ?)`
+          `INSERT INTO ai_quota_reservations (request_key, user_id, feature, units, status, replay_count, created_at, updated_at, start_log_id, answers_open)
+           VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?, 1)`
         )
-        .run(requestKey, normalizedUserId, normalizedFeature, normalizedUnits, nowIso, nowIso);
+        .run(requestKey, normalizedUserId, normalizedFeature, normalizedUnits, nowIso, nowIso, usesStartAllowance ? usageLogId : null);
     }
 
-    const usedAfter = usedBefore + normalizedUnits;
+    const usedAfter = usesStartAllowance ? usedBefore : usedBefore + normalizedUnits;
     const effectiveResetAtIso = computeQuotaResetAtIso({
       settledUnits: settledBefore,
       usedUnits: usedAfter,
@@ -1234,7 +1274,11 @@ export async function reserveAiQuotaSlot(
       remaining: isAdmin ? limit : Math.max(0, limit - usedAfter),
       period,
       tier,
-      resetAtIso: effectiveResetAtIso,
+      resetAtIso: usesStartAllowance ? resetAtIso : effectiveResetAtIso,
+      usesStartAllowance,
+      startAllowance: usesStartAllowance
+        ? { ...startAllowance, used: startAllowance.used + 1, remaining: startAllowance.remaining - 1 }
+        : startAllowance,
       requestId: normalizedRequestId,
     };
   });
@@ -1242,8 +1286,8 @@ export async function reserveAiQuotaSlot(
 
 /**
  * Transitions a pending reservation to completed (`status = 'ok'` / `'consumed'`).
- * If the 5-minute pending place already expired (or was released/missing), still records
- * one `'ok'` row so a delivered analysis is always counted even if it exceeds the limit by 1.
+ * Window usage counts late deliveries as before. An expired registration allowance
+ * hold cannot be settled, since its place may have been reserved again.
  *
  * @param {any} db
  * @param {{
@@ -1267,7 +1311,7 @@ export async function settleAiQuotaSlot(
     usageLogId,
     requestId = null,
     reservedAtIso = null,
-    nowMs = Date.now(),
+    nowMs = null,
   }
 ) {
   await ensureAiQuotaTableLazy(db);
@@ -1281,42 +1325,51 @@ export async function settleAiQuotaSlot(
 
   const isAdmin = String(role || '').trim().toLowerCase() === 'admin';
   const policy = resolveTierQuotaPolicy(normalizedFeature, subscriptionTier);
-  const currentMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
-  const nowIso = new Date(currentMs).toISOString();
-  const sinceIso = new Date(currentMs - policy.windowMs).toISOString();
-  const pendingCutoffIso = new Date(currentMs - PENDING_QUOTA_TTL_MS).toISOString();
   const requestKey = normalizedRequestId
     ? buildRequestKey(normalizedUserId, normalizedFeature, normalizedRequestId)
     : null;
 
   return runInTransaction(db, async (txDb) => {
     await lockUserFeature(txDb, normalizedUserId, normalizedFeature);
+    // Read the clock only once the member's lock is held. A settle that waited for the lock
+    // must see its own hold as expired when a newer one has already taken its place.
+    const currentMs = nowMs !== null && Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+    const nowIso = new Date(currentMs).toISOString();
+    const sinceIso = new Date(currentMs - policy.windowMs).toISOString();
+    const pendingCutoffIso = new Date(currentMs - PENDING_QUOTA_TTL_MS).toISOString();
     const memberExists = await checkMemberExistsForQuota(txDb, normalizedUserId);
     if (!memberExists) {
       return { settled: false, userDeleted: true };
     }
-    const flip = await txDb
-      .prepare(
-        `UPDATE ai_usage_logs
-         SET status = 'ok'
-         WHERE id = ? AND user_id = ? AND feature = ? AND status = 'pending'`
-      )
-      .run(logId, normalizedUserId, normalizedFeature);
-
-    let settled = Number(flip?.changes ?? 0) > 0;
-    if (!settled) {
-      const existingLog = await txDb
-        .prepare('SELECT status FROM ai_usage_logs WHERE id = ? AND user_id = ? AND feature = ?')
-        .get(logId, normalizedUserId, normalizedFeature);
-      if (existingLog?.status !== 'ok') {
-        await txDb
-          .prepare(
-            `INSERT INTO ai_usage_logs (user_id, feature, units, status, meta_json, created_at)
-             VALUES (?, ?, 1, 'ok', NULL, ?)`
-          )
-          .run(normalizedUserId, normalizedFeature, nowIso);
-        settled = true;
+    const log = await txDb.prepare(
+      'SELECT status, quota_bucket, created_at FROM ai_usage_logs WHERE id = ? AND user_id = ? AND feature = ?'
+    ).get(logId, normalizedUserId, normalizedFeature);
+    const fromStart = log?.quota_bucket === 'start';
+    // A stale hold may have already been replaced. Never debit the window
+    // or mint an extra successful registration when it arrives late.
+    if (fromStart && (log.status !== 'pending' || log.created_at < pendingCutoffIso)) {
+      return { settled: false, expired: log.status === 'pending' };
+    }
+    if (!log && normalizedFeature === 'garment_vision' && reservedAtIso &&
+        !isWithinMsWindow(reservedAtIso, currentMs, AI_USAGE_RETENTION_MS)) {
+      return { settled: false, expired: true };
+    }
+    let settled = false;
+    if (log?.status === 'pending') {
+      if (fromStart) {
+        // The stored counter itself never passes the total, whatever the clocks of two servers say.
+        const debit = await txDb.prepare(`UPDATE vision_start_allowances SET used = used + 1, updated_at = ?
+          WHERE user_id = ? AND used < ?`).run(nowIso, Number(normalizedUserId), resolveStartAllowanceTotal());
+        if (!debit.changes) return { settled: false, expired: true };
       }
+      await txDb.prepare("UPDATE ai_usage_logs SET status = 'ok' WHERE id = ?").run(logId);
+      settled = true;
+    } else if (log?.status !== 'ok') {
+      await txDb.prepare(
+        `INSERT INTO ai_usage_logs (user_id, feature, units, status, meta_json, created_at, quota_bucket)
+         VALUES (?, ?, 1, 'ok', NULL, ?, 'window')`
+      ).run(normalizedUserId, normalizedFeature, nowIso);
+      settled = true;
     }
 
     if (settled && requestKey) {
@@ -1350,6 +1403,10 @@ export async function settleAiQuotaSlot(
     const settledUnits = Math.max(0, Number(usageRow?.settled_units ?? 0));
     return {
       settled,
+      startAllowance: await readStartAllowance(txDb, {
+        userId: normalizedUserId, feature: normalizedFeature, tier: normalizeQuotaTier(subscriptionTier),
+        role: isAdmin ? 'admin' : role, total: resolveStartAllowanceTotal(), pendingCutoffIso,
+      }),
       used,
       limit: policy.limit,
       remaining: isAdmin ? policy.limit : Math.max(0, policy.limit - used),
@@ -1365,6 +1422,61 @@ export async function settleAiQuotaSlot(
         windowMs: policy.windowMs,
       }),
     };
+  });
+}
+
+/**
+ * Ends one answer of a settled registration analysis: the first one or a free retry of it.
+ * The debit is taken back once no answer is on its way any more and none has arrived, so a
+ * member never pays for an analysis they did not get, and keeps paying for one they did.
+ * Limit: when the server stops before this runs, or this write itself fails, the debit stays.
+ *
+ * @param {any} db
+ * @param {{
+ *   userId: string | number;
+ *   delivered: boolean;
+ *   usageLogId?: number | null;
+ *   requestId?: string | null;
+ *   reservedAtIso?: string | null;
+ * }} params
+ */
+export async function finishVisionStartAnswer(
+  db,
+  { userId, delivered, usageLogId = null, requestId = null, reservedAtIso = null }
+) {
+  await ensureAiQuotaTableLazy(db);
+  const normalizedUserId = String(userId ?? '').trim();
+  const normalizedRequestId = normalizeRequestId(requestId);
+  const requestKey = normalizedRequestId
+    ? buildRequestKey(normalizedUserId, 'garment_vision', normalizedRequestId)
+    : null;
+  return runInTransaction(db, async (txDb) => {
+    await lockUserFeature(txDb, normalizedUserId, 'garment_vision');
+    if (!(await checkMemberExistsForQuota(txDb, normalizedUserId))) return { returned: false };
+    const nowIso = new Date().toISOString();
+    let logId = Number(usageLogId || 0);
+    if (requestKey) {
+      const row = await txDb.prepare(`SELECT start_log_id, answers_open, answered FROM ai_quota_reservations
+        WHERE request_key = ? AND created_at = ? AND status = 'consumed'`).get(requestKey, reservedAtIso);
+      if (!row?.start_log_id) return { returned: false };
+      logId = Number(row.start_log_id);
+      const open = Math.max(0, Number(row.answers_open) - 1);
+      const answered = delivered || Number(row.answered) === 1;
+      const unpaid = open === 0 && !answered;
+      await txDb.prepare(`UPDATE ai_quota_reservations
+        SET answers_open = ?, answered = ?, status = ?, updated_at = ? WHERE request_key = ?`)
+        .run(open, answered ? 1 : 0, unpaid ? 'released' : 'consumed', nowIso, requestKey);
+      if (!unpaid) return { returned: false };
+    } else if (delivered) {
+      return { returned: false };
+    }
+    const undone = await txDb.prepare(`UPDATE ai_usage_logs SET status = 'released'
+      WHERE id = ? AND user_id = ? AND feature = 'garment_vision'
+        AND quota_bucket = 'start' AND status = 'ok'`).run(logId, normalizedUserId);
+    if (!undone.changes) return { returned: false };
+    await txDb.prepare(`UPDATE vision_start_allowances SET used = used - 1, updated_at = ?
+      WHERE user_id = ? AND used > 0`).run(nowIso, Number(normalizedUserId));
+    return { returned: true };
   });
 }
 

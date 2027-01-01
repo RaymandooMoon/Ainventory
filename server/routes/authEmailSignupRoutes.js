@@ -10,6 +10,7 @@
  * Autonomous runner policy: BLOCKED (`^server/routes/auth*.js`).
  */
 
+import { initializeVisionStartForSignup } from '../aiQuotaService.js';
 import crypto from 'node:crypto';
 import db, { computeVerificationHash, hashPassword } from '../db.js';
 import { isClosetKeyTaken } from '../closetService.js';
@@ -392,7 +393,10 @@ async function createEmailMemberTx(params) {
         profile.cleanWeightKg, profile.cleanBodyShape, nowIso
       );
     const createdId = Number(inserted?.lastInsertRowid || 0);
-    if (createdId > 0) await assignUserRole(db, createdId, 'member');
+    if (createdId > 0) {
+      await initializeVisionStartForSignup(db, createdId);
+      await assignUserRole(db, createdId, 'member');
+    }
     return db.prepare('SELECT * FROM users WHERE username = ?').get(cleanUsername);
   });
 }

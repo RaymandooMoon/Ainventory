@@ -12,6 +12,7 @@ import {
   isFutureWornDisallowed,
   isValidIsoCalendarDate,
 } from '../../src/shared/calendarDateRules.js';
+import { getSeoulTodayIso } from '../../src/shared/garmentLifePolicy.js';
 import {
   WEATHER_MAX_AGE_MS,
   buildCalendarDrawerInitialState,
@@ -359,8 +360,8 @@ describe('Calendar Date, Weather, Selection & Analytics Rules', () => {
   });
 
   it('enforces future-date planned-only rule in demoCalendarStore while allowing memo edits on old rows', () => {
-    const today = getLocalTodayIso();
-    const futureDate = shiftIsoDate(today, 1);
+    // The store counts days in Korea; the machine's own date is a day behind there from 15:00 UTC.
+    const futureDate = shiftIsoDate(getSeoulTodayIso(), 1);
 
     withMockLocalStorage((store) => {
       const blocked = saveDemoCalendarLog({
