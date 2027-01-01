@@ -7,8 +7,8 @@ import { HQ_ADMIN_KEY_AGE_FROM } from '../../shared/hqPolicyDate.js';
 import { usePolicyInForce } from '../usePolicyInForce.ts';
 import { AdminKeys } from './AdminKeys.tsx';
 import type { AccountCopy } from './accountCopy.ts';
-import { accountExportUrl, deleteHqAccount, loadHqAccount, signInAgainUrl } from './hqAccountApi.ts';
-import type { HqAccountState, HqDeleteOutcome } from './hqAccountApi.ts';
+import { deleteHqAccount, fetchHqAccountExport, loadHqAccount, signInAgainUrl, unconfirmedDeletion } from './hqAccountApi.ts';
+import type { HqAccountState, HqDeleteOutcome, HqExportOutcome } from './hqAccountApi.ts';
 import '../connect/connect.css';
 import './account.css';
 
@@ -27,13 +27,50 @@ function Who({ account, t }: { account: ReadyAccount; t: AccountCopy }) {
   );
 }
 
+function saveFile(file: Blob) {
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'hq-account-export.json';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  // Some browsers read the address only after the click has returned.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** The button stays where it was, so pressing it again is the retry. `note` makes it a row of the account list. */
+function DownloadButton({ accountId, lang, t, label, note, testId }: { accountId: string; lang: HqLang; t: AccountCopy; label: string; note?: string; testId: string }) {
+  const [phase, setPhase] = useState<'idle' | 'pending' | HqExportOutcome['kind']>('idle');
+  const pending = phase === 'pending';
+  const problem = phase === 'failed' ? t.downloadFailed : phase === 'signed-out' ? t.downloadSignedOut : phase === 'account-changed' ? t.downloadOtherAccount : null;
+
+  const download = async () => {
+    if (pending) return;
+    setPhase('pending');
+    const outcome = await fetchHqAccountExport(accountId);
+    if (outcome.kind === 'ready') saveFile(outcome.file);
+    setPhase(outcome.kind);
+  };
+
+  const text = pending ? t.downloading : label;
+  return (
+    <div className="hq-account-download">
+      {/* aria-disabled and not disabled: a disabled button would drop the keyboard focus. */}
+      <button type="button" className={note ? 'hq-account-row' : 'hq-connect-btn'} aria-disabled={pending} onClick={() => void download()} data-testid={testId}>
+        {note ? <><strong>{text}</strong><small>{note}</small></> : text}
+      </button>
+      <p role="status" className={phase === 'ready' ? undefined : 'hq-connect-visually-hidden'}>{pending ? t.downloading : phase === 'ready' ? t.downloaded : ''}</p>
+      {problem ? <p role="alert">{problem}</p> : null}
+      {phase === 'signed-out' ? <a className="hq-connect-btn is-ghost" href={`/hq/?lang=${lang}`}>{t.signIn}</a> : null}
+    </div>
+  );
+}
+
 function AccountList({ account, lang, t }: { account: ReadyAccount; lang: HqLang; t: AccountCopy }) {
   return (
     <nav className="hq-account-rows" aria-label={t.title}>
-      <a className="hq-account-row" href={accountExportUrl(account.id)} download="hq-account-export.json" data-testid="hq-account-download">
-        <strong>{t.download}</strong>
-        <small>{t.downloadNote}</small>
-      </a>
+      <DownloadButton accountId={account.id} lang={lang} t={t} label={t.download} note={t.downloadNote} testId="hq-account-download" />
       <a className="hq-account-row" href={`/hq/?view=account&do=delete&lang=${lang}`} data-testid="hq-account-delete-row">
         <strong>{t.deleteRow}</strong>
         <small>{t.deleteRowNote}</small>
@@ -86,7 +123,7 @@ function DeleteScreen({ account, lang, t, notice, onDeleted, onStale }: {
           <li>{t.staysIp}</li>
         </ul>
       </section>
-      <a className="hq-connect-btn" href={accountExportUrl(account.id)} download="hq-account-export.json" data-testid="hq-account-download-first">{t.downloadFirst}</a>
+      <DownloadButton accountId={account.id} lang={lang} t={t} label={t.downloadFirst} testId="hq-account-download-first" />
       <div className="hq-account-confirm">
         {notice ? <p role="alert">{notice}</p> : null}
         {account.freshSignIn ? (
@@ -117,6 +154,8 @@ export function AccountPage({ lang, search }: { lang: HqLang; search: string }) 
   const [deleted, setDeleted] = useState(false);
   const askKeyAge = usePolicyInForce(HQ_ADMIN_KEY_AGE_FROM);
   const [outcome, setOutcome] = useState<HqDeleteOutcome | null>(null);
+  // Kept while the page is open: a later 401 must not turn "not confirmed" into a plain "sign in".
+  const [unconfirmedId, setUnconfirmedId] = useState<string | null>(null);
 
   const load = useCallback(async () => setAccount(await loadHqAccount()), []);
   useEffect(() => {
@@ -129,7 +168,9 @@ export function AccountPage({ lang, search }: { lang: HqLang; search: string }) 
     };
   }, []);
 
-  const outcomeNotice = outcome === 'account-changed' ? t.accountChanged : outcome === 'failed' ? t.failed : null;
+  const unconfirmedKey = unconfirmedDeletion(account, unconfirmedId);
+  const unconfirmed = unconfirmedKey && t[unconfirmedKey];
+  const outcomeNotice = unconfirmed ?? (outcome === 'account-changed' ? t.accountChanged : outcome === 'failed' ? t.failed : null);
 
   if (deleted) {
     return (
@@ -147,10 +188,11 @@ export function AccountPage({ lang, search }: { lang: HqLang; search: string }) 
         <h1>{deleting ? t.deleteTitle : t.title}</h1>
         <a href={deleting ? `/hq/?view=account&lang=${lang}` : `/hq/?lang=${lang}`}>{deleting ? t.deleteBack : t.back}</a>
       </header>
+      {unconfirmed && account?.kind !== 'ready' ? <p role="alert" data-testid="hq-account-unconfirmed">{unconfirmed}</p> : null}
       {account === null ? <p role="status">{t.loading}</p> : null}
       {account?.kind === 'signed-out' ? (
         <>
-          <p role="status">{t.signedOut}</p>
+          {unconfirmed ? null : <p role="status">{t.signedOut}</p>}
           <a className="hq-connect-btn" href={`/hq/?lang=${lang}`}>{t.signIn}</a>
         </>
       ) : null}
@@ -174,6 +216,7 @@ export function AccountPage({ lang, search }: { lang: HqLang; search: string }) 
               onStale={(next) => {
                 // The screen goes away until the account is read again, so a word typed for one account never counts for another.
                 setOutcome(next);
+                if (next === 'failed') setUnconfirmedId(account.id);
                 setAccount(null);
                 void load();
               }}
