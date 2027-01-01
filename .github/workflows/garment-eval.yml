@@ -1,0 +1,55 @@
+name: Measure Garment Photo Reading
+
+# Started by hand only. Uses public or self-made pictures, never a member's picture.
+# The log holds token counts and the readings of those test pictures.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: What to measure
+        type: choice
+        options: [cost, outfit, order]
+        default: cost
+      limit:
+        description: At most this many pictures
+        default: '40'
+      thinking:
+        description: Thinking level of the reading (outfit and order)
+        type: choice
+        options: [low, medium]
+        default: low
+
+  push:
+    branches: [tool/garment-eval]
+    paths: ['scripts/garment-eval/**', '.github/workflows/garment-eval.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ${{ fromJSON(inputs.mode && format('["{0}"]', inputs.mode) || '["cost","outfit","order"]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Browser and Korean font for the order screens
+        if: matrix.mode == 'order'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
+          npx playwright install --with-deps chromium
+      - name: Measure
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.VITE_GEMINI_API_KEY }}
+          MODE: ${{ matrix.mode }}
+          LIMIT: ${{ inputs.limit || '40' }}
+          THINKING: ${{ inputs.thinking || 'low' }}
+        run: node --experimental-strip-types scripts/garment-eval/run.mjs "--mode=$MODE" "--limit=$LIMIT" "--thinking=$THINKING"
