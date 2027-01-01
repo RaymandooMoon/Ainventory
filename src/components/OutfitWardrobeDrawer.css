@@ -71,7 +71,10 @@
 /* 2. Responsive Split Architecture:
       - Desktop / Tablet / Unfolded Foldable (>= 600px): 58% Stage : 42% Smoked-Glass Drawer
       - Narrow Mobile (< 600px, incl. 375px~393px): 100% Stage + Smoked-Glass Bottom Sheet */
-/* Tall PC windows: the stage takes the height that is there, and the screen widens with it so the
+/* --stage-top is measured (hooks/useStageRoom.ts): a notice above the stage takes its own height
+ * out of the stage, here and in the guide bar rules below.
+ *
+ * Tall PC windows: the stage takes the height that is there, and the screen widens with it so the
  * picture (3:4) is not squeezed into a narrow strip. Up to 1080px high nothing gets wider. */
 @media (min-width: 1024px) {
   .hig-native-viewport:has(.hig-outfits-screen) {
@@ -146,7 +149,7 @@
     /* Reserve top bar (up to 113px with free-draw bubble), floating tab bar (66px + bottom inset), and >= 8px gap. */
     height: clamp(
       460px,
-      calc(100dvh - 194px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px))),
+      calc(100dvh - max(194px, calc(var(--stage-top, 0px) + 81px)) - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px))),
       var(--atelier-stage-max-h, 1640px)
     );
     min-height: 460px;
@@ -165,7 +168,7 @@
     height: 100%;
     max-height: clamp(
       460px,
-      calc(100dvh - 194px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px))),
+      calc(100dvh - max(194px, calc(var(--stage-top, 0px) + 81px)) - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px))),
       var(--atelier-stage-max-h, 1640px)
     );
     overflow: hidden;
@@ -394,7 +397,7 @@
     height: clamp(
       300px,
       calc(
-        100dvh - 158px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
+        100dvh - max(158px, calc(var(--stage-top, 0px) + 63px)) - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
           var(--first-guide-strip-h, 82px)
       ),
       var(--atelier-stage-max-h, 1640px)
@@ -405,7 +408,7 @@
     max-height: clamp(
       300px,
       calc(
-        100dvh - 158px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
+        100dvh - max(158px, calc(var(--stage-top, 0px) + 63px)) - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
           var(--first-guide-strip-h, 82px)
       ),
       var(--atelier-stage-max-h, 1640px)
@@ -420,7 +423,7 @@
     height: clamp(
       300px,
       calc(
-        100dvh - 166px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
+        100dvh - max(166px, calc(var(--stage-top, 0px) + 63px)) - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
           var(--first-guide-strip-h, 82px)
       ),
       var(--atelier-stage-max-h, 1640px)
@@ -431,7 +434,7 @@
     max-height: clamp(
       300px,
       calc(
-        100dvh - 166px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
+        100dvh - max(166px, calc(var(--stage-top, 0px) + 63px)) - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
           var(--first-guide-strip-h, 82px)
       ),
       var(--atelier-stage-max-h, 1640px)
@@ -446,7 +449,7 @@
     height: clamp(
       300px,
       calc(
-        100dvh - 176px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
+        100dvh - max(176px, calc(var(--stage-top, 0px) + 63px)) - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
           var(--first-guide-strip-h, 82px)
       ),
       var(--atelier-stage-max-h, 1640px)
@@ -457,7 +460,7 @@
     max-height: clamp(
       300px,
       calc(
-        100dvh - 176px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
+        100dvh - max(176px, calc(var(--stage-top, 0px) + 63px)) - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
           var(--first-guide-strip-h, 82px)
       ),
       var(--atelier-stage-max-h, 1640px)
