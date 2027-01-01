@@ -17,6 +17,7 @@ interface Counted {
 interface Report {
   minGroup: number;
   asOf: string;
+  weeksAsOf: string;
   recordingFrom: string | null;
   members: Counted;
   weeks: (Counted & { week: number; firstDay: number; lastDay: number })[];
@@ -126,8 +127,8 @@ export function ReturningMembersPanel({
           {report.recordingFrom ? (
             <p className="devhq-retention-note">
               {isKo
-                ? '탈퇴한 회원은 빠져 있어 비율이 실제보다 높게 나옵니다.'
-                : 'Deleted accounts are missing, so the shares read higher than they are.'}
+                ? `${report.weeksAsOf} 0시 기준입니다. 셀 회원이 ${report.minGroup}명 이상 달라질 때만 새 숫자로 바꿉니다. 탈퇴한 회원은 빠져 있어 비율이 실제보다 높게 나옵니다.`
+                : `As of ${report.weeksAsOf} 00:00 in Korea. They change only when at least ${report.minGroup} members make the difference. Deleted accounts are missing, so the shares read higher than they are.`}
             </p>
           ) : null}
           {report.recordingFrom ? (
@@ -150,8 +151,8 @@ export function ReturningMembersPanel({
           {block(isKo ? '지금 회원' : 'Members now', report.members, (c) => (c.hidden ? tooFew : people(c.members)))}
           <p className="devhq-retention-note">
             {isKo
-              ? `${report.asOf} 0시 기준이고 월요일마다 바뀝니다. 옷 수는 지금 남아 있는 옷으로 셉니다. ${report.minGroup}명보다 적은 묶음이 하나라도 있으면 옷 수별 숫자를 모두 가립니다. 관리자, 의장, 체험 계정은 뺍니다.`
-              : `As of ${report.asOf} 00:00 in Korea, updated on Mondays. Groups go by the clothes members still have. If any group has fewer than ${report.minGroup} members, the whole split by clothes is hidden. Admin, owner and demo accounts are left out.`}
+              ? `지금 회원은 ${report.asOf} 0시 기준이고 월요일마다 바뀝니다. 옷 수는 지금 남아 있는 옷으로 셉니다. ${report.minGroup}명보다 적은 묶음이 하나라도 있으면 옷 수별 숫자를 모두 가립니다. 관리자, 의장, 체험 계정은 뺍니다.`
+              : `Members now: as of ${report.asOf} 00:00 in Korea, updated on Mondays. Groups go by the clothes members still have. If any group has fewer than ${report.minGroup} members, the whole split by clothes is hidden. Admin, owner and demo accounts are left out.`}
             {report.recordingFrom ? (isKo ? ` ${report.recordingFrom}부터 기록했습니다.` : ` Recorded since ${report.recordingFrom}.`) : ''}
           </p>
         </>

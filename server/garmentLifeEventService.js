@@ -10,6 +10,7 @@ import {
   getSeoulTodayIso,
   isGarmentRepairOpen,
 } from '../src/shared/garmentLifePolicy.js';
+import { recordGarmentChanges } from './garmentChangeHistoryService.js';
 
 export { GARMENT_REPAIR_OPENS_ON, getSeoulTodayIso, isGarmentRepairOpen };
 
@@ -741,6 +742,9 @@ export async function removeGarmentLifeEvent(
       }
     }
 
+    const removed = await conn
+      .prepare('SELECT kind, event_date FROM garment_life_events WHERE id = ? AND garment_id = ?')
+      .get(cleanEventId, gid);
     const result = cleanExpected
       ? await conn
           .prepare(
@@ -767,6 +771,11 @@ export async function removeGarmentLifeEvent(
         }
       }
       return { ok: false, status: 404, error: '세탁·수선 기록을 찾을 수 없습니다.' };
+    }
+    if (removed) {
+      await recordGarmentChanges(conn, gid, [
+        { field: 'care_record', from: `${removed.kind} ${removed.event_date}`, to: null },
+      ]);
     }
     return { ok: true };
   };

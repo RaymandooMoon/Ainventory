@@ -175,6 +175,7 @@ import {
   ensureScaleGuardTables,
 } from './rateLimitStore.js';
 import { ensureClosetAiHistoryTables } from './closetAiHistoryRepository.js';
+import { ensureGarmentChangeTable } from './garmentChangeHistoryService.js';
 import { ensureGarmentLifeEventTable } from './garmentLifeEventService.js';
 import { ensureIdempotencyTable } from './idempotencyStore.js';
 import { ensurePickupTables, isPickupRequestsEnabled } from './pickupService.js';
@@ -228,6 +229,7 @@ await ensureMinigameLeaderboardTable(db);
 await ensurePickupTables(db);
 await ensureGarmentLifeEventTable(db);
 await ensureMemberReturnTable(db);
+await ensureGarmentChangeTable(db);
 
 // Curated 4-Season + Multi-Part Accessories & Jewelry Capsule Catalog
 export const SAMPLE_CAPSULE_CATALOG = [

@@ -37,8 +37,16 @@ import {
 } from '../closetService.js';
 import db from '../db.js';
 import { createIdempotencyMiddleware } from '../idempotencyStore.js';
+import { recordGarmentChanges } from '../garmentChangeHistoryService.js';
 import { awardProgressionXp } from '../progressionService.js';
 import { SITE_DEMO_ROLE_CODE } from '../rbac.js';
+
+/** @param {any} conn @param {Array<{ id: number, from: string, to: string | null }>} moved */
+async function recordMovedWears(conn, moved) {
+  for (const { id, from, to } of moved) {
+    await recordGarmentChanges(conn, id, [{ field: 'wear_record', from, to }]);
+  }
+}
 
 /**
  * @param {import('express').Router} router
@@ -1371,7 +1379,8 @@ export function registerCalendarRoutes(router, deps) {
                 allowedClosets: writableClosets,
                 logId: id,
               })
-            : { wearCountSkipped: false };
+            : { wearCountSkipped: false, movedWears: [] };
+          await recordMovedWears(conn, statsOutcome.movedWears);
 
           const rawUpdated = await conn.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
           if (!rawUpdated) return null;
@@ -1515,6 +1524,7 @@ export function registerCalendarRoutes(router, deps) {
             nextLog: null,
             allowedClosets: writableClosets,
           });
+          await recordMovedWears(conn, statsOutcome.movedWears);
           return {
             status: 'deleted',
             wearCountSkipped: Boolean(statsOutcome.wearCountSkipped),

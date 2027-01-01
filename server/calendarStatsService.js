@@ -643,6 +643,7 @@ export async function preserveWearCreditsBeforePurge(db, closetsToPurge) {
  *   skipCountedPersist?: boolean,
  * }} [params]
  * @returns {Promise<{
+ *   movedWears: Array<{ id: number, from: string, to: string | null }>,
  *   skippedGarmentIds: number[],
  *   skippedOutfitIds: number[],
  *   wearCountSkipped: boolean,
@@ -852,7 +853,18 @@ export async function reconcileCalendarMutationStatsInTx(
     }
   }
 
+  // Worn days taken off a garment or moved to another day.
+  const movedWears = [];
+  for (const id of garmentDeltas.keys()) {
+    if (skippedGarmentIds.includes(id)) continue;
+    const before = new Set((prevByEntity.get(`g:${id}`) || []).map((c) => c.date));
+    const after = new Set((desiredByEntity.get(`g:${id}`) || []).map((c) => c.date));
+    const added = [...after].filter((date) => !before.has(date));
+    for (const date of before) if (!after.has(date)) movedWears.push({ id, from: date, to: added.shift() || null });
+  }
+
   return {
+    movedWears,
     skippedGarmentIds,
     skippedOutfitIds,
     wearCountSkipped: skippedGarmentIds.length > 0 || skippedOutfitIds.length > 0,

@@ -25,6 +25,7 @@ import {
   deleteGarmentLifeEventsForClosets,
   ensureGarmentLifeEventTable,
 } from './garmentLifeEventService.js';
+import { ensureGarmentChangeTable } from './garmentChangeHistoryService.js';
 import { ensurePickupTables } from './pickupService.js';
 import { createStorageAdapter } from './storageAdapter.js';
 import {
@@ -1674,6 +1675,7 @@ export async function initDb() {
       }
     }
     await ensureGarmentLifeEventTable(targetDb);
+    await ensureGarmentChangeTable(targetDb);
     await targetDb.exec(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
         version TEXT PRIMARY KEY,
@@ -1688,6 +1690,7 @@ export async function initDb() {
       ['20261201_004_wave4_push_scale', 'Wave 4 push_subscriptions, notification_prefs & rate_limit_buckets'],
       ['20261222_005_pickup_requests', 'Doorstep pickup requests & consent tables'],
       ['20261224_006_garment_life_events', 'Garment wash and repair life event history'],
+      ['20270102_007_garment_changes', 'Garment change history'],
     ];
     const nowIso = new Date().toISOString();
     const recordMigration = targetDb.prepare(
