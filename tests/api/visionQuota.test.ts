@@ -17,6 +17,7 @@ const { ensureCbtGateTables } = await import('../../server/cbtGateService.js');
 const {
   ensureAiQuotaTable,
   getAiUsageDailySummary,
+  releaseAiQuotaSlot,
   reserveAiQuotaSlot,
   settleAiQuotaSlot,
   sweepExpiredAiUsageRows,
@@ -1173,6 +1174,48 @@ describe('registration vision allowance', () => {
     for (const used of [1, 1, 1, 2]) {
       const response = await register(token, 'retry');
       assert.deepEqual((response.json.quota as { startAllowance: unknown }).startAllowance, balance(used));
+    }
+  });
+
+  it('keeps the debit when a retry of the same pictures was let through before the first answer failed', async () => {
+    const { user } = await createTestUser();
+    const ask = { userId: user.id, subscriptionTier: 'free', feature: 'garment_vision', purpose: 'register', requestId: 'crossing' };
+    const first = await reserveAiQuotaSlot(db, ask);
+    const hold = { userId: user.id, feature: 'garment_vision', usageLogId: first.usageLogId, requestId: first.requestId, reservedAtIso: first.reservedAtIso };
+    assert.equal((await settleAiQuotaSlot(db, { ...hold, subscriptionTier: 'free' })).settled, true);
+    assert.equal((await reserveAiQuotaSlot(db, ask)).idempotentReplay, true);
+    await releaseAiQuotaSlot(db, { ...hold, undelivered: true });
+    assert.equal((await lifetime(user.id)).used, 1);
+  });
+
+  it('never stores more than 40, even when two settles cross at the last slot', async () => {
+    const { user } = await createTestUser();
+    const ask = { userId: user.id, subscriptionTier: 'free', feature: 'garment_vision', purpose: 'register' };
+    const early = Date.now() - 20 * 60 * 1000;
+    const late = await reserveAiQuotaSlot(db, { ...ask, nowMs: early });
+    await db.prepare('UPDATE vision_start_allowances SET used = 39 WHERE user_id = ?').run(user.id);
+    const next = await reserveAiQuotaSlot(db, ask);
+    assert.equal(next.usesStartAllowance, true);
+    const settle = (slot: typeof late, nowMs?: number) => settleAiQuotaSlot(db, {
+      userId: user.id, subscriptionTier: 'free', feature: 'garment_vision', usageLogId: slot.usageLogId, ...(nowMs ? { nowMs } : {}),
+    });
+    assert.equal((await settle(next)).settled, true);
+    assert.equal((await settle(late, early + 1000)).settled, false);
+    assert.equal((await lifetime(user.id)).used, 40);
+  });
+
+  it('needs a real address from Apple, not the placeholder of a sign-in without one', async () => {
+    const identity = db.prepare(`INSERT INTO user_identities (user_id, provider, provider_sub, provider_email, email_verified)
+      VALUES (?, 'apple', ?, ?, ?)`);
+    for (const [address, verified, expected] of [
+      ['apple_0123456789ab@privaterelay.appleid.com', 1, null],
+      ['k2v9x7q4tz@privaterelay.appleid.com', 0, null],
+      ['k2v9x7q4tz@privaterelay.appleid.com', 1, balance(0)],
+    ] as const) {
+      const { token, user } = await createTestUser();
+      await db.prepare("UPDATE users SET auth_provider = 'apple' WHERE id = ?").run(user.id);
+      await identity.run(user.id, `sub-${user.id}`, address, verified);
+      assert.deepEqual((await snapshot(token)).startAllowance, expected);
     }
   });
 

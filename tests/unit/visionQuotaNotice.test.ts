@@ -695,20 +695,26 @@ describe('registration allowance', () => {
     }
   });
 
-  it('keeps a late quota read from replacing a newer analysis and unsubscribes on close', async () => {
+  it('shows only the newest answer of the server, however the updates cross, and stops on close', async () => {
     const src = fs.readFileSync(
       path.resolve(import.meta.dirname, '../../src/components/common/VisionStartAllowanceNotice.tsx'),
       'utf8'
     );
     const effect = src.slice(src.indexOf('useEffect(() =>'), src.indexOf('  if (snapshot?.'));
     const events = new EventTarget();
+    const timers: (() => void)[] = [];
     const snapshots: { quota: unknown }[] = [];
-    const reads: string[] = [];
-    const initial = { tier: 'free', startAllowance: { total: 40, used: 0, remaining: 40 } };
-    const latest = { tier: 'free', startAllowance: { total: 40, used: 1, remaining: 39 } };
+    const reads: ((quota: unknown) => void)[] = [];
+    const quota = (used: number) => ({ tier: 'free', startAllowance: { total: 40, used, remaining: 40 - used } });
+    const settleReads = () => new Promise((resolve) => setImmediate(resolve));
     const cleanup = runInNewContext(stripTypeScriptTypes(effect), {
       useEffect: (setup: () => () => void) => setup(),
-      window: events,
+      window: {
+        addEventListener: events.addEventListener.bind(events),
+        removeEventListener: events.removeEventListener.bind(events),
+        setTimeout: (run: () => void) => timers.push(run),
+        clearTimeout: () => { timers.length = 0; },
+      },
       AbortController,
       GUEST_DEVICE_OWNER_ID: 'guest',
       AI_QUOTA_UPDATED_EVENT,
@@ -716,18 +722,32 @@ describe('registration allowance', () => {
       memberId: '123',
       getCurrentDeviceMemberId: () => '123',
       setSnapshot: (snapshot: { quota: unknown }) => snapshots.push(snapshot),
-      apiFetch: async (url: string) => {
-        reads.push(url);
-        return initial;
+      apiFetch: (url: string) => {
+        assert.equal(url, '/auth/quota');
+        return new Promise((resolve) => reads.push(resolve));
       },
     });
-    events.dispatchEvent(new CustomEvent(AI_QUOTA_UPDATED_EVENT, { detail: latest }));
-    await new Promise((resolve) => setImmediate(resolve));
-    cleanup();
-    events.dispatchEvent(new CustomEvent(AI_QUOTA_UPDATED_EVENT, { detail: initial }));
-    assert.deepEqual(reads, ['/auth/quota']);
+    const update = (detail?: unknown) => events.dispatchEvent(new CustomEvent(AI_QUOTA_UPDATED_EVENT, { detail }));
+    reads[0](quota(0));
+    await settleReads();
+    // Answers arrive as 38 left, then an older 39 left, then an update without numbers: one new read.
+    update(quota(2));
+    update(quota(1));
+    update();
+    assert.equal(timers.length, 1);
     assert.equal(snapshots.length, 1);
-    assert.equal(snapshots[0].quota, latest);
+    timers.pop()!();
+    update(quota(2));
+    timers.pop()!();
+    reads[2](quota(2));
+    await settleReads();
+    reads[1](quota(1));
+    await settleReads();
+    assert.deepEqual(snapshots.map((s) => (s.quota as ReturnType<typeof quota>).startAllowance.remaining), [40, 38]);
+    cleanup();
+    update(quota(3));
+    assert.equal(timers.length, 0);
+    assert.equal(reads.length, 3);
   });
 
   it('marks both single add requests and each batch row, leaving shop checks unmarked', () => {

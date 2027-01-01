@@ -15,6 +15,10 @@ export async function ensureVisionStartSchema(db) {
   }
 }
 
+// An Apple sign-in may come without an address. The account then holds a made-up
+// apple_<12 hex>@privaterelay.appleid.com, which is no verified e-mail, so Apple members
+// qualify by their identity row alone and never by that address.
+//
 // Run under the garment_vision lock when seeding. The same query previews the
 // balance without writes. Only pre-rollout logs have a NULL bucket, so a shop
 // check or a Pro analysis never reduces a future registration balance.
@@ -42,10 +46,11 @@ export async function readStartAllowance(db, {
           AND status = 'pending' AND created_at >= ?) AS held
     FROM users u LEFT JOIN vision_start_allowances a ON a.user_id = u.id
     WHERE u.id = ? AND u.role NOT IN ('admin', 'site_demo') AND u.auth_provider <> 'onboarding_demo'
-      AND ((NULLIF(u.verified_at, '') IS NOT NULL AND NULLIF(u.verification_hash, '') IS NOT NULL
+      AND ((u.auth_provider <> 'apple' AND NULLIF(u.verified_at, '') IS NOT NULL AND NULLIF(u.verification_hash, '') IS NOT NULL
             AND NULLIF(TRIM(u.email), '') IS NOT NULL)
         OR EXISTS (SELECT 1 FROM user_identities i WHERE i.user_id = u.id
-          AND i.email_verified = 1 AND NULLIF(TRIM(i.provider_email), '') IS NOT NULL))
+          AND i.email_verified = 1 AND NULLIF(TRIM(i.provider_email), '') IS NOT NULL
+          AND NOT (i.provider = 'apple' AND i.provider_email LIKE 'apple!_____________@privaterelay.appleid.com' ESCAPE '!')))
   `).get(`wishlist_u${userId}`, userId, userId, pendingCutoffIso, Number(userId));
   if (!row) return null;
   const settled = Math.min(total, Math.max(Number(row.garments), Number(row.analyses)));

@@ -26,28 +26,29 @@ export function VisionStartAllowanceNotice({
 
   useEffect(() => {
     if (memberId === GUEST_DEVICE_OWNER_ID) return;
-    const controller = new AbortController();
-    const publish = (quota: VisionAllowanceQuota | null) => {
-      if (memberId === getCurrentDeviceMemberId()) setSnapshot({ memberId, quota });
+    let controller: AbortController | null = null;
+    let timer = 0;
+    // Answers of parallel analyses can arrive out of order, so an update only says "ask again":
+    // the number shown is always the server's own, from the newest request.
+    const load = () => {
+      controller?.abort();
+      const current = new AbortController();
+      controller = current;
+      const publish = (quota: VisionAllowanceQuota | null) => {
+        if (!current.signal.aborted && memberId === getCurrentDeviceMemberId()) setSnapshot({ memberId, quota });
+      };
+      apiFetch<VisionAllowanceQuota>('/auth/quota', { signal: current.signal }).then(publish, () => publish(null));
     };
-    const onUpdate = (event: Event) => {
-      // An earlier GET must not replace a newer analysis response.
-      controller.abort();
-      publish((event as CustomEvent<VisionAllowanceQuota | null>).detail);
+    const onUpdate = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(load, 300);
     };
     window.addEventListener(AI_QUOTA_UPDATED_EVENT, onUpdate);
     // Recheck once the batch finishes, since parallel rows may have held and released slots.
-    if (!batchRunning) {
-      void apiFetch<VisionAllowanceQuota>('/auth/quota', { signal: controller.signal })
-        .then((quota) => {
-          if (!controller.signal.aborted) publish(quota);
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) publish(null);
-        });
-    }
+    if (!batchRunning) load();
     return () => {
-      controller.abort();
+      window.clearTimeout(timer);
+      controller?.abort();
       window.removeEventListener(AI_QUOTA_UPDATED_EVENT, onUpdate);
     };
   }, [batchRunning, memberId]);

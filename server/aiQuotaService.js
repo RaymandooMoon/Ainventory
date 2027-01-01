@@ -1309,7 +1309,7 @@ export async function settleAiQuotaSlot(
     usageLogId,
     requestId = null,
     reservedAtIso = null,
-    nowMs = Date.now(),
+    nowMs = null,
   }
 ) {
   await ensureAiQuotaTableLazy(db);
@@ -1323,16 +1323,18 @@ export async function settleAiQuotaSlot(
 
   const isAdmin = String(role || '').trim().toLowerCase() === 'admin';
   const policy = resolveTierQuotaPolicy(normalizedFeature, subscriptionTier);
-  const currentMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
-  const nowIso = new Date(currentMs).toISOString();
-  const sinceIso = new Date(currentMs - policy.windowMs).toISOString();
-  const pendingCutoffIso = new Date(currentMs - PENDING_QUOTA_TTL_MS).toISOString();
   const requestKey = normalizedRequestId
     ? buildRequestKey(normalizedUserId, normalizedFeature, normalizedRequestId)
     : null;
 
   return runInTransaction(db, async (txDb) => {
     await lockUserFeature(txDb, normalizedUserId, normalizedFeature);
+    // Read the clock only once the member's lock is held. A settle that waited for the lock
+    // must see its own hold as expired when a newer one has already taken its place.
+    const currentMs = nowMs !== null && Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+    const nowIso = new Date(currentMs).toISOString();
+    const sinceIso = new Date(currentMs - policy.windowMs).toISOString();
+    const pendingCutoffIso = new Date(currentMs - PENDING_QUOTA_TTL_MS).toISOString();
     const memberExists = await checkMemberExistsForQuota(txDb, normalizedUserId);
     if (!memberExists) {
       return { settled: false, userDeleted: true };
@@ -1352,11 +1354,13 @@ export async function settleAiQuotaSlot(
     }
     let settled = false;
     if (log?.status === 'pending') {
-      await txDb.prepare("UPDATE ai_usage_logs SET status = 'ok' WHERE id = ?").run(logId);
       if (fromStart) {
-        await txDb.prepare(`UPDATE vision_start_allowances SET used = used + 1, updated_at = ?
-          WHERE user_id = ?`).run(nowIso, Number(normalizedUserId));
+        // The stored counter itself never passes the total, whatever the clocks of two servers say.
+        const debit = await txDb.prepare(`UPDATE vision_start_allowances SET used = used + 1, updated_at = ?
+          WHERE user_id = ? AND used < ?`).run(nowIso, Number(normalizedUserId), resolveStartAllowanceTotal());
+        if (!debit.changes) return { settled: false, expired: true };
       }
+      await txDb.prepare("UPDATE ai_usage_logs SET status = 'ok' WHERE id = ?").run(logId);
       settled = true;
     } else if (log?.status !== 'ok') {
       await txDb.prepare(
@@ -1467,11 +1471,14 @@ export async function releaseAiQuotaSlot(
       return { released: false, userDeleted: true };
     }
     // A disconnect or serialization error can occur between settling and
-    // finishing the HTTP response. Reverse that specific debit only once.
+    // finishing the HTTP response. Reverse that specific debit only once, and not when a
+    // retry of the same pictures was already let through: that retry carries the answer.
     if (undelivered && normalizedFeature === 'garment_vision') {
       const undone = await txDb.prepare(`UPDATE ai_usage_logs SET status = 'released'
         WHERE id = ? AND user_id = ? AND feature = 'garment_vision'
-          AND quota_bucket = 'start' AND status = 'ok'`).run(logId, normalizedUserId);
+          AND quota_bucket = 'start' AND status = 'ok'
+          AND NOT EXISTS (SELECT 1 FROM ai_quota_reservations
+            WHERE request_key = ? AND replay_count > 0)`).run(logId, normalizedUserId, requestKey ?? '');
       if (undone.changes) {
         await txDb.prepare(`UPDATE vision_start_allowances SET used = used - 1, updated_at = ?
           WHERE user_id = ?`).run(nowIso, Number(normalizedUserId));
