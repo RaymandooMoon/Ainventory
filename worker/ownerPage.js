@@ -14,6 +14,7 @@ export const OWNER_PAGE_DATA_PATH = '/api/office-platform/v1/tenants/invtry-hq/o
 /** Sign-in may only come back to paths under /dev, so this one sends the owner on to the page. */
 export const OWNER_PAGE_RETURN_PATH = '/dev/team';
 
+const SESSION_HEADERS = ['cookie', 'user-agent', 'accept-language', 'cf-connecting-ip', 'x-forwarded-for'];
 const NO_INDEX = 'noindex, nofollow, noarchive, nosnippet, noai, noimageai';
 
 /** @param {string} pathname */
@@ -59,7 +60,13 @@ export function normalizeOwnerPage(raw) {
  */
 export async function handleOwnerPageData(request, env, askApi) {
   if (request.method !== 'GET') return json({ ok: false, error: 'METHOD_NOT_ALLOWED' }, 405, { Allow: 'GET' });
-  const gate = await askApi(new Request(new URL(DEV_BOARD_PATH, request.url), { headers: request.headers }));
+  // Only the signed-in session counts here: the board's other keys (headers) are not passed on.
+  const headers = new Headers();
+  for (const name of SESSION_HEADERS) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  const gate = await askApi(new Request(new URL(DEV_BOARD_PATH, request.url), { headers }));
   const open = gate.status === 200 ? (await gate.json().catch(() => null))?.ok === true : false;
   if (!open) {
     if (gate.status === 401 || gate.status === 403) return json({ ok: false, error: 'CHAIRMAN_SESSION_REQUIRED' }, gate.status);
@@ -110,9 +117,10 @@ else if(res.status===403)say('이 계정으로는 볼 수 없는 페이지입니
 else if(res.status===404)say('아직 올라온 내용이 없습니다.');
 else if(!res.ok)throw new Error('unavailable');
 else{const text=await res.text();if(text!==shown){show(JSON.parse(text).page);shown=text}}
-}catch{if(!frame)say('지금은 확인할 수 없습니다. 잠시 뒤 다시 열어 주세요.','다시 시도','/team')}
+}catch{say('지금은 확인할 수 없습니다. 잠시 뒤 다시 열어 주세요.','다시 시도','/team')}
 finally{busy=false}};
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void load()});
+setInterval(()=>{if(document.visibilityState==='visible')void load()},300000);
 void load()}`;
 
 function newNonce() {

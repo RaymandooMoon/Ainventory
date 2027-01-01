@@ -102,6 +102,23 @@ test('[UPM-OPS-06] without the owner\'s session the data address gives the refus
   }
 });
 
+test('[UPM-OPS-06] the board\'s other keys are not passed on, so only a signed-in session opens it', async () => {
+  const passed: string[][] = [];
+  const handler = createWorkerHandler((async (_input: string, init: RequestInit) => {
+    passed.push([...new Headers(init.headers).keys()]);
+    return Response.json({ ok: false }, { status: 401 });
+  }) as never);
+  const keys = ['authorization', 'x-chairman-token', 'x-dev-hq-worker-token', 'x-office-api-key', 'x-office-read-token'];
+  const res = await handler.fetch(
+    new Request(ORIGIN + OWNER_PAGE_DATA_PATH, { headers: { 'user-agent': 'Mozilla/5.0', cookie: SESSION, ...Object.fromEntries(keys.map((k) => [k, 'value'])) } }),
+    {} as never
+  );
+  assert.equal(res.status, 401);
+  assert.equal(passed.length, 1);
+  assert.ok(passed[0].includes('cookie'));
+  for (const key of keys) assert.equal(passed[0].includes(key), false, key);
+});
+
 test('[UPM-OPS-06] anything but a clear yes from the API stays closed', async () => {
   const answers: Array<() => Response> = [
     () => Response.json({ ok: false, error: 'BOARD_READER_CHECK_FAILED' }, { status: 503 }),
