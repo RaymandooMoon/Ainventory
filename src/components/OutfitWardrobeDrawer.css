@@ -71,6 +71,14 @@
 /* 2. Responsive Split Architecture:
       - Desktop / Tablet / Unfolded Foldable (>= 600px): 58% Stage : 42% Smoked-Glass Drawer
       - Narrow Mobile (< 600px, incl. 375px~393px): 100% Stage + Smoked-Glass Bottom Sheet */
+/* Tall PC windows: the stage takes the height that is there, and the screen widens with it so the
+ * picture (3:4) is not squeezed into a narrow strip. Up to 1080px high nothing gets wider. */
+@media (min-width: 1024px) {
+  .hig-native-viewport:has(.hig-outfits-screen) {
+    max-width: clamp(1160px, calc(128dvh - 230px), 1640px);
+  }
+}
+
 @media (min-width: 600px) {
   .hig-outfits-screen .studio-25d-layout {
     position: relative;
@@ -139,7 +147,7 @@
     height: clamp(
       460px,
       calc(100dvh - 194px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px))),
-      740px
+      var(--atelier-stage-max-h, 1640px)
     );
     min-height: 460px;
     aspect-ratio: auto;
@@ -158,7 +166,7 @@
     max-height: clamp(
       460px,
       calc(100dvh - 194px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px))),
-      740px
+      var(--atelier-stage-max-h, 1640px)
     );
     overflow: hidden;
     padding: 14px 10px 12px;
@@ -389,7 +397,7 @@
         100dvh - 158px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
           var(--first-guide-strip-h, 82px)
       ),
-      740px
+      var(--atelier-stage-max-h, 1640px)
     );
   }
 
@@ -400,7 +408,7 @@
         100dvh - 158px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
           var(--first-guide-strip-h, 82px)
       ),
-      740px
+      var(--atelier-stage-max-h, 1640px)
     );
   }
 }
@@ -415,7 +423,7 @@
         100dvh - 166px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
           var(--first-guide-strip-h, 82px)
       ),
-      740px
+      var(--atelier-stage-max-h, 1640px)
     );
   }
 
@@ -426,7 +434,7 @@
         100dvh - 166px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
           var(--first-guide-strip-h, 82px)
       ),
-      740px
+      var(--atelier-stage-max-h, 1640px)
     );
   }
 }
@@ -441,7 +449,7 @@
         100dvh - 176px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
           var(--first-guide-strip-h, 82px)
       ),
-      740px
+      var(--atelier-stage-max-h, 1640px)
     );
   }
 
@@ -452,7 +460,7 @@
         100dvh - 176px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
           var(--first-guide-strip-h, 82px)
       ),
-      740px
+      var(--atelier-stage-max-h, 1640px)
     );
   }
 }
