@@ -113,17 +113,24 @@
         margin: 0;
         background: #000000;
       }
+      /* Until the app starts: the logo. The plain text below is for visitors without scripts,
+         and for everyone when the app has not started after 10 seconds. */
+      body:has(#site-prerender-summary) {
+        background: #000000 url('/assets/logo3d/v1/first-dark-680.webp') center 33% / min(77vw, 523px)
+          no-repeat fixed;
+      }
       @keyframes ainvtryPrerenderReveal {
-        0%,
-        80% {
+        from {
           opacity: 0;
-        }
-        100% {
-          opacity: 1;
         }
       }
       #site-prerender-summary {
-        animation: ainvtryPrerenderReveal 1.2s ease forwards;
+        animation: ainvtryPrerenderReveal 0.3s ease 10s backwards;
+      }
+      @media (scripting: none) {
+        #site-prerender-summary {
+          animation: none;
+        }
       }
     </style>
   </head>
