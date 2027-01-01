@@ -1,6 +1,7 @@
 import { Cloud, CloudRain, CloudSun, Snowflake, Sun } from 'lucide-react';
 import { getCurrentLookItemIds } from '../../services/currentLook.ts';
 import { isFutureCalendarDate, isValidIsoCalendarDate } from '../../shared/calendarDateRules.js';
+import { getSeoulTodayIso } from '../../shared/garmentLifePolicy.js';
 import {
   filterActiveClosetGarments,
   isActiveClosetGarment,
@@ -196,8 +197,8 @@ export function resolveDrawerWeatherOnDateChange({
 export function parseIsoDateLocal(dateStr) {
   const match = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) {
-    const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const [y, m, d] = getSeoulTodayIso().split('-').map(Number);
+    return new Date(y, m - 1, d);
   }
   return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
 }

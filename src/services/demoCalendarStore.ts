@@ -8,12 +8,12 @@
  */
 
 import {
-  getLocalTodayIso,
   isFutureCalendarDate,
   isFutureWornDisallowed,
   isValidIsoCalendarDate,
 } from '../shared/calendarDateRules.js';
 import { costPerWear } from '../shared/costPerWear.js';
+import { getSeoulTodayIso } from '../shared/garmentLifePolicy.js';
 import { isActiveClosetGarment } from '../shared/garmentStatus.js';
 
 export type DemoCalendarLog = {
@@ -145,7 +145,7 @@ export function saveDemoCalendarLogWithResult(
   const existingIndex =
     input.id != null ? rows.findIndex((row) => Number(row.id) === Number(input.id)) : -1;
   const existing = existingIndex >= 0 ? rows[existingIndex] : null;
-  const localToday = getLocalTodayIso();
+  const todayKst = getSeoulTodayIso();
   const wornDate = String(input.worn_date || '').trim();
   if (!isValidIsoCalendarDate(wornDate)) {
     return { ok: false, code: 'INVALID_DATE', skipped_inactive_ids: [] };
@@ -153,12 +153,12 @@ export function saveDemoCalendarLogWithResult(
   const status =
     input.status === 'planned' || input.status === 'worn'
       ? input.status
-      : isFutureCalendarDate(wornDate, localToday)
+      : isFutureCalendarDate(wornDate, todayKst)
         ? 'planned'
         : String(input.status || 'worn');
   const dateChanged = !existing || wornDate !== String(existing.worn_date || '').slice(0, 10);
   const statusChanged = !existing || status !== String(existing.status || 'worn');
-  if ((dateChanged || statusChanged) && isFutureWornDisallowed(wornDate, status, localToday)) {
+  if ((dateChanged || statusChanged) && isFutureWornDisallowed(wornDate, status, todayKst)) {
     return { ok: false, code: 'FUTURE_WORN', skipped_inactive_ids: [] };
   }
   const outfitId =

@@ -106,7 +106,9 @@ export function computeStreakEndingAt(attendanceDates, targetDateKey) {
 /**
  * Computes the active consecutive attendance streak purely from attendanceDates
  * as of `todayDateKey` (defaults to the current Asia/Seoul date, YYYY-MM-DD).
- * Returns 0 unless the latest attendance date is today or yesterday.
+ * Dates after `todayDateKey` are ignored only for the active streak count so
+ * legacy device-local dates do not zero out an active streak.
+ * Returns 0 unless the latest attendance date on or before today is today or yesterday.
  * @param {readonly string[] | null | undefined} attendanceDates
  * @param {string} [todayDateKey]
  * @returns {number}
@@ -115,10 +117,12 @@ export function computeAttendanceStreakFromDates(attendanceDates, todayDateKey) 
   const normalized = normalizeAttendanceDates(attendanceDates);
   if (normalized.length === 0) return 0;
   const effectiveToday = isValidEconomyDateKey(todayDateKey) ? todayDateKey : getSeoulTodayIso();
-  const lastDate = normalized[normalized.length - 1];
+  const upToToday = normalized.filter((dateKey) => dateKey <= effectiveToday);
+  if (upToToday.length === 0) return 0;
+  const lastDate = upToToday[upToToday.length - 1];
   const yesterday = shiftDateKeyDays(effectiveToday, -1);
   if (lastDate !== effectiveToday && lastDate !== yesterday) return 0;
-  return computeStreakEndingAt(normalized, lastDate);
+  return computeStreakEndingAt(upToToday, lastDate);
 }
 
 /**

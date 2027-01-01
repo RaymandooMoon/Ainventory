@@ -16,7 +16,9 @@ import { apiFetch } from '../utils/api.ts';
 import { AI_QUOTA_UPDATED_EVENT } from '../utils/visionQuotaNotice.ts';
 import { formatKstClock, formatKstDateTime } from '../shared/kstDateTime.js';
 import {
+  type SnapshotLoadStatus,
   planSnapshotRefreshTimer,
+  resolveBoundaryRefreshFollowUp,
   resolveNextRefreshTargetMs,
   shouldThrottleSnapshotRefresh,
 } from '../utils/quotaRefreshSchedule.ts';
@@ -103,40 +105,91 @@ export default function ProSubscriptionModal({
     billingStatus?.providerConfig?.cbtFreeUpgradeAvailable ??
     user?.cbtFreeUpgradeAvailable !== false;
 
+  const memberKey = String(user?.id ?? '');
+  const isOpenRef = useRef(open);
+  const memberKeyRef = useRef(memberKey);
+  const busyActionRef = useRef(busyAction);
+  const prevOpenMemberRef = useRef<{ open: boolean; memberKey: string }>({
+    open: false,
+    memberKey,
+  });
   const snapshotInFlightRef = useRef(false);
   const snapshotSeqRef = useRef(0);
   const lastSnapshotFetchAtRef = useRef(0);
   const attemptedRefreshTargetsRef = useRef<Set<number>>(new Set());
+  const retryCountsRef = useRef<Map<number, number>>(new Map());
 
-  const loadSnapshot = useCallback(async ({ force = true }: { force?: boolean } = {}) => {
-    if (!force && snapshotInFlightRef.current) return;
-    const reqSeq = ++snapshotSeqRef.current;
-    snapshotInFlightRef.current = true;
-    lastSnapshotFetchAtRef.current = Date.now();
-    setLoading(true);
-    try {
-      const [quotaRes, statusRes] = await Promise.all([
-        apiFetch<QuotaSnapshotResponse>('/auth/quota').catch(() => null),
-        apiFetch<BillingStatusResponse>('/billing/status').catch(() => null),
-      ]);
-      if (reqSeq !== snapshotSeqRef.current) return;
-      if (quotaRes) setQuota(quotaRes);
-      if (statusRes) setBillingStatus(statusRes);
-    } finally {
-      if (reqSeq === snapshotSeqRef.current) {
-        snapshotInFlightRef.current = false;
-        setLoading(false);
-      }
-    }
+  const invalidateSnapshotRequests = useCallback(() => {
+    snapshotSeqRef.current += 1;
+    snapshotInFlightRef.current = false;
+    setLoading(false);
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    busyActionRef.current = busyAction;
+  }, [busyAction]);
+
+  const loadSnapshot = useCallback(
+    async ({ force = true }: { force?: boolean } = {}): Promise<SnapshotLoadStatus> => {
+      if (!isOpenRef.current) return 'cancelled';
+      if (!force && busyActionRef.current) return 'skipped_busy';
+      if (!force && snapshotInFlightRef.current) return 'skipped_in_flight';
+      const reqSeq = ++snapshotSeqRef.current;
+      const reqMemberKey = memberKeyRef.current;
+      snapshotInFlightRef.current = true;
+      lastSnapshotFetchAtRef.current = Date.now();
+      setLoading(true);
+      try {
+        const [quotaRes, statusRes] = await Promise.all([
+          apiFetch<QuotaSnapshotResponse>('/auth/quota').catch(() => null),
+          apiFetch<BillingStatusResponse>('/billing/status').catch(() => null),
+        ]);
+        if (
+          !isOpenRef.current ||
+          reqSeq !== snapshotSeqRef.current ||
+          reqMemberKey !== memberKeyRef.current
+        ) {
+          return 'cancelled';
+        }
+        if (quotaRes) setQuota(quotaRes);
+        if (statusRes) setBillingStatus(statusRes);
+        return quotaRes && statusRes ? 'ok' : 'failed';
+      } finally {
+        if (reqSeq === snapshotSeqRef.current) {
+          snapshotInFlightRef.current = false;
+          setLoading(false);
+        }
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    isOpenRef.current = open;
+    const prev = prevOpenMemberRef.current;
+    const memberChanged = prev.memberKey !== memberKey;
+    prevOpenMemberRef.current = { open, memberKey };
+    if (memberChanged) {
+      memberKeyRef.current = memberKey;
+      invalidateSnapshotRequests();
+      attemptedRefreshTargetsRef.current.clear();
+      retryCountsRef.current.clear();
+      setQuota(null);
+      setBillingStatus(null);
+      setStatusMessage('');
+    }
+    if (!open) {
+      invalidateSnapshotRequests();
+      return undefined;
+    }
     let active = true;
-    attemptedRefreshTargetsRef.current.clear();
-    setStatusMessage('');
-    trackProductEvent('pro_modal_viewed', { isPro });
-    void loadSnapshot();
+    if (!prev.open) {
+      attemptedRefreshTargetsRef.current.clear();
+      retryCountsRef.current.clear();
+      setStatusMessage('');
+      trackProductEvent('pro_modal_viewed', { isPro });
+    }
+    void loadSnapshot({ force: true });
     void isNativeCapacitorApp()
       .then((native) => {
         if (active) setIsNativeShell(native);
@@ -146,9 +199,11 @@ export default function ProSubscriptionModal({
       });
     return () => {
       active = false;
+      isOpenRef.current = false;
+      invalidateSnapshotRequests();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, memberKey]);
 
   const expiresAtIso = billingStatus?.subscription?.expiresAt ?? null;
   const vtonResetAtIso = quota?.vton?.resetAtIso ?? null;
@@ -157,7 +212,8 @@ export default function ProSubscriptionModal({
   const visionUsedCount = quota?.vision?.used ?? 0;
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || busyAction) return undefined;
+    let disposed = false;
     let timerId: ReturnType<typeof setTimeout> | null = null;
     const clearScheduledTimer = () => {
       if (timerId !== null) {
@@ -165,8 +221,49 @@ export default function ProSubscriptionModal({
         timerId = null;
       }
     };
+    const scheduleTarget = (targetMs: number) => {
+      clearScheduledTimer();
+      const tickTarget = () => {
+        timerId = null;
+        if (disposed) return;
+        const plan = planSnapshotRefreshTimer({
+          targetMs,
+          nowMs: Date.now(),
+          lastFetchAtMs: lastSnapshotFetchAtRef.current,
+        });
+        if (plan.action === 'wait') {
+          timerId = setTimeout(tickTarget, plan.delayMs);
+          return;
+        }
+        void loadSnapshot({ force: false }).then((status) => {
+          if (disposed) return;
+          const retriesUsed = retryCountsRef.current.get(targetMs) ?? 0;
+          const followUp = resolveBoundaryRefreshFollowUp({ status, retriesUsed });
+          if (followUp.markAttempted) {
+            attemptedRefreshTargetsRef.current.add(targetMs);
+            retryCountsRef.current.delete(targetMs);
+            scheduleForTarget();
+            return;
+          }
+          if (followUp.retryDelayMs !== null) {
+            retryCountsRef.current.set(targetMs, followUp.nextRetriesUsed);
+            timerId = setTimeout(tickTarget, followUp.retryDelayMs);
+          }
+        });
+      };
+      const initialPlan = planSnapshotRefreshTimer({
+        targetMs,
+        nowMs: Date.now(),
+        lastFetchAtMs: lastSnapshotFetchAtRef.current,
+      });
+      timerId = setTimeout(
+        tickTarget,
+        initialPlan.action === 'wait' ? initialPlan.delayMs : 1
+      );
+    };
     const scheduleForTarget = () => {
       clearScheduledTimer();
+      if (disposed) return;
       const targetMs = resolveNextRefreshTargetMs(
         {
           expiresAt: expiresAtIso,
@@ -179,28 +276,10 @@ export default function ProSubscriptionModal({
         attemptedRefreshTargetsRef.current
       );
       if (targetMs === null) return;
-      const tickTarget = () => {
-        timerId = null;
-        const plan = planSnapshotRefreshTimer({
-          targetMs,
-          nowMs: Date.now(),
-          lastFetchAtMs: lastSnapshotFetchAtRef.current,
-        });
-        if (plan.action === 'wait') {
-          timerId = setTimeout(tickTarget, plan.delayMs);
-          return;
-        }
-        attemptedRefreshTargetsRef.current.add(targetMs);
-        void loadSnapshot({ force: false });
-      };
-      const initialPlan = planSnapshotRefreshTimer({
-        targetMs,
-        nowMs: Date.now(),
-        lastFetchAtMs: lastSnapshotFetchAtRef.current,
-      });
-      timerId = setTimeout(tickTarget, initialPlan.action === 'wait' ? initialPlan.delayMs : 1);
+      scheduleTarget(targetMs);
     };
     const handleReturn = () => {
+      if (disposed || busyActionRef.current) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (shouldThrottleSnapshotRefresh(Date.now(), lastSnapshotFetchAtRef.current)) return;
       void loadSnapshot({ force: false });
@@ -213,6 +292,7 @@ export default function ProSubscriptionModal({
       window.addEventListener('focus', handleReturn);
     }
     return () => {
+      disposed = true;
       clearScheduledTimer();
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleReturn);
@@ -223,6 +303,7 @@ export default function ProSubscriptionModal({
     };
   }, [
     open,
+    busyAction,
     expiresAtIso,
     vtonResetAtIso,
     vtonUsedCount,
@@ -234,6 +315,7 @@ export default function ProSubscriptionModal({
   useEffect(() => {
     if (!open || typeof window === 'undefined') return undefined;
     const handleQuotaUpdated = () => {
+      if (busyActionRef.current) return;
       void loadSnapshot();
     };
     window.addEventListener(AI_QUOTA_UPDATED_EVENT, handleQuotaUpdated);

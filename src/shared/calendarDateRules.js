@@ -49,16 +49,22 @@ export function getLatestLocalToday(nowMs = Date.now()) {
 }
 
 /**
- * Resolves a calendar wear date, defaulting omitted or blank values to today in
- * Asia/Seoul (KST). Explicit dates are trimmed and returned as sent.
+ * Resolves a calendar wear date, defaulting only omitted, null, or blank strings
+ * to today in Asia/Seoul (KST). Non-string values return an empty string so
+ * `isValidIsoCalendarDate` rejects them instead of turning them into a date.
  * @param {unknown} wornDate
  * @param {number} [nowMs]
  * @returns {string}
  */
 export function resolveDefaultWornDate(wornDate, nowMs = Date.now()) {
-  const hasExplicitWornDate =
-    wornDate !== undefined && wornDate !== null && String(wornDate).trim() !== '';
-  return hasExplicitWornDate ? String(wornDate).trim() : getSeoulTodayIso(nowMs);
+  if (wornDate === undefined || wornDate === null) {
+    return getSeoulTodayIso(nowMs);
+  }
+  if (typeof wornDate !== 'string') {
+    return '';
+  }
+  const trimmed = wornDate.trim();
+  return trimmed === '' ? getSeoulTodayIso(nowMs) : trimmed;
 }
 
 /**

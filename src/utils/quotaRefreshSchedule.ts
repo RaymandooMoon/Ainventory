@@ -1,6 +1,15 @@
 export const MAX_TIMEOUT_MS = 2_147_483_647;
 export const SNAPSHOT_REFRESH_MIN_INTERVAL_MS = 10_000;
 export const SNAPSHOT_REFRESH_BUFFER_MS = 50;
+export const SNAPSHOT_REFRESH_MAX_RETRIES = 2;
+export const SNAPSHOT_REFRESH_RETRY_INTERVAL_MS = 30_000;
+
+export type SnapshotLoadStatus =
+  | 'ok'
+  | 'failed'
+  | 'skipped_in_flight'
+  | 'skipped_busy'
+  | 'cancelled';
 
 export interface QuotaRefreshSources {
   expiresAt?: string | null;
@@ -95,4 +104,59 @@ export function shouldThrottleSnapshotRefresh(
     return false;
   }
   return nowMs - lastFetchAtMs < minIntervalMs;
+}
+
+/**
+ * Returns the bounded retry delay (>= 30s) when fewer than `maxRetries` retries
+ * have been used, or null once retries are exhausted.
+ */
+export function resolveSnapshotRefreshRetryDelayMs(
+  retriesUsed: number,
+  maxRetries: number = SNAPSHOT_REFRESH_MAX_RETRIES,
+  retryIntervalMs: number = SNAPSHOT_REFRESH_RETRY_INTERVAL_MS
+): number | null {
+  if (!Number.isFinite(retriesUsed) || retriesUsed < 0) return null;
+  if (retriesUsed >= maxRetries) return null;
+  return Math.max(SNAPSHOT_REFRESH_RETRY_INTERVAL_MS, retryIntervalMs);
+}
+
+/**
+ * Decides whether a boundary target should be marked attempted, retried after a
+ * bounded backoff, or left untouched after cancellation.
+ */
+export function resolveBoundaryRefreshFollowUp(params: {
+  status: SnapshotLoadStatus;
+  retriesUsed: number;
+  maxRetries?: number;
+  retryIntervalMs?: number;
+}): {
+  markAttempted: boolean;
+  nextRetriesUsed: number;
+  retryDelayMs: number | null;
+} {
+  const {
+    status,
+    retriesUsed,
+    maxRetries = SNAPSHOT_REFRESH_MAX_RETRIES,
+    retryIntervalMs = SNAPSHOT_REFRESH_RETRY_INTERVAL_MS,
+  } = params;
+  if (status === 'ok') {
+    return { markAttempted: true, nextRetriesUsed: 0, retryDelayMs: null };
+  }
+  if (status === 'cancelled') {
+    return { markAttempted: false, nextRetriesUsed: retriesUsed, retryDelayMs: null };
+  }
+  const retryDelayMs = resolveSnapshotRefreshRetryDelayMs(
+    retriesUsed,
+    maxRetries,
+    retryIntervalMs
+  );
+  if (retryDelayMs === null) {
+    return { markAttempted: true, nextRetriesUsed: retriesUsed, retryDelayMs: null };
+  }
+  return {
+    markAttempted: false,
+    nextRetriesUsed: retriesUsed + 1,
+    retryDelayMs,
+  };
 }

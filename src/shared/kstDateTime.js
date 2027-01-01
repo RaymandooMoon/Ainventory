@@ -87,3 +87,79 @@ export function resolveCalendarRolloverDate(currentDate, prevToday, nextToday) {
   if (!nextToday || prevToday === nextToday) return currentDate;
   return currentDate === prevToday ? nextToday : currentDate;
 }
+
+/**
+ * Computes next calendar today/view dates and deferred rollover when KST today
+ * changes. While an editing drawer is open, `todayStr` advances immediately
+ * (re-enabling attendance) while `selectedDate` and `cursorDate` stay put so
+ * the drawer session key does not reset unsaved edits.
+ * @param {{
+ *   todayStr: string,
+ *   cursorDate: string,
+ *   selectedDate: string,
+ *   pendingRollover: { fromToday: string, toToday: string } | null,
+ *   nextToday: string,
+ *   editorOpen: boolean,
+ * }} state
+ * @returns {{
+ *   todayStr: string,
+ *   cursorDate: string,
+ *   selectedDate: string,
+ *   pendingRollover: { fromToday: string, toToday: string } | null,
+ * }}
+ */
+export function applyCalendarTodayChange(state) {
+  const { todayStr, cursorDate, selectedDate, pendingRollover, nextToday, editorOpen } = state;
+  if (!nextToday || nextToday === todayStr) {
+    return { todayStr, cursorDate, selectedDate, pendingRollover };
+  }
+  const fromToday = pendingRollover ? pendingRollover.fromToday : todayStr;
+  if (editorOpen) {
+    return {
+      todayStr: nextToday,
+      cursorDate,
+      selectedDate,
+      pendingRollover: { fromToday, toToday: nextToday },
+    };
+  }
+  return {
+    todayStr: nextToday,
+    cursorDate: resolveCalendarRolloverDate(cursorDate, fromToday, nextToday),
+    selectedDate: resolveCalendarRolloverDate(selectedDate, fromToday, nextToday),
+    pendingRollover: null,
+  };
+}
+
+/**
+ * Applies any deferred midnight rollover after the editing drawer closes,
+ * preserving dates that were already different from the previous today.
+ * @param {{
+ *   cursorDate: string,
+ *   selectedDate: string,
+ *   pendingRollover: { fromToday: string, toToday: string } | null,
+ * }} state
+ * @returns {{
+ *   cursorDate: string,
+ *   selectedDate: string,
+ *   pendingRollover: null,
+ * }}
+ */
+export function flushDeferredCalendarRollover(state) {
+  const { cursorDate, selectedDate, pendingRollover } = state;
+  if (!pendingRollover) {
+    return { cursorDate, selectedDate, pendingRollover: null };
+  }
+  return {
+    cursorDate: resolveCalendarRolloverDate(
+      cursorDate,
+      pendingRollover.fromToday,
+      pendingRollover.toToday
+    ),
+    selectedDate: resolveCalendarRolloverDate(
+      selectedDate,
+      pendingRollover.fromToday,
+      pendingRollover.toToday
+    ),
+    pendingRollover: null,
+  };
+}

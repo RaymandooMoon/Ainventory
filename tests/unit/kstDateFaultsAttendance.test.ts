@@ -88,7 +88,7 @@ describe('attendance streak KST cutoff across year boundary', () => {
     );
     assert.equal(
       computeAttendanceStreakFromDates([...ACTIVE_YESTERDAY_DATES, '2027-01-02'], '2027-01-01'),
-      0
+      3
     );
     assert.equal(computeAttendanceStreakFromDates([]), 0);
   });
