@@ -91,9 +91,10 @@ test.describe('[UPM-STUDIO-06] Morning look', () => {
   });
 
   test('[UPM-STUDIO-06] opens by itself once in the morning for a member, and the switch turns it off', async ({ page }) => {
-    // 07:30 on today's date in Korea, the browser's time zone in these tests.
-    const koreanDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date());
-    await page.clock.install({ time: new Date(`${koreanDay}T07:30:00+09:00`) });
+    // 브라우저는 한국 시간으로 돕니다. 시험 컴퓨터의 시간대와 상관없이 한국 오전 7시 30분으로 둡니다.
+    const koreanDay = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Seoul' });
+    const morning = new Date(`${koreanDay}T07:30:00+09:00`);
+    await page.clock.install({ time: morning });
     await loginAsLiveMember(page);
     // 다른 시험이 남긴 오늘 기록과 상관없이, 읽기는 빈 캘린더로 답합니다.
     await page.route('**/api/calendar?**', (route) =>
