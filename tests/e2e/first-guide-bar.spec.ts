@@ -40,6 +40,33 @@ test.describe('First guide bar', () => {
     const navBox = (await page.locator('.hig-bottom-tab-bar, nav').last().boundingBox())!;
     expect(sliderBox.y + sliderBox.height).toBeLessThanOrEqual(barBox.y);
     expect(barBox.y + barBox.height).toBeLessThanOrEqual(navBox.y);
+
+    // A tall window: the stage and the wardrobe panel end just above the guide bar, not half way down.
+    await page.setViewportSize({ width: 1366, height: 1392 });
+    const expectStageEndsAboveGuide = async () => {
+      await expect(async () => {
+        const [stage, panel, guide] = await Promise.all([
+          page.locator('#studio-25d-canvas').boundingBox(),
+          page.locator('#studio-slot-picker').boundingBox(),
+          bar.boundingBox(),
+        ]);
+        for (const box of [stage!, panel!]) {
+          const gap = guide!.y - (box.y + box.height);
+          expect(gap).toBeGreaterThanOrEqual(0);
+          expect(gap).toBeLessThanOrEqual(40);
+        }
+        expect(stage!.width / stage!.height).toBeGreaterThan(0.55);
+      }).toPass({ timeout: 20_000 });
+    };
+    await expectStageEndsAboveGuide();
+
+    // A notice above the stage (setup not finished, photo missing) pushes it down by its own height.
+    await page.evaluate(() => {
+      const notice = document.createElement('div');
+      notice.style.height = '54px';
+      document.querySelector('.hig-native-viewport')!.prepend(notice);
+    });
+    await expectStageEndsAboveGuide();
   });
 
   test('on a phone the feedback button leaves the guide card free and the top buttons stay on screen', async ({
