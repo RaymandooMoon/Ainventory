@@ -169,6 +169,9 @@ describe('Resume page at /ceo/', () => {
     assert.equal(/\.cb \.(pre \.)?cnt/.test(source), false, 'no count rule waits for the phone look');
     const counts = [...source.matchAll(/data-cnt="(\d)"><b aria-hidden="true">(\d+)<\/b>/g)].map((m) => Number(m[2]));
     assert.deepEqual(counts, [16, 19, 16, 13, 40, 19]);
+    // 2023.09 to 2026.12: the page closes at the end of a year, so no month is still running.
+    assert.equal((2026 - 2023) * 12 + (12 - 9) + 1, counts[4]);
+    assert.doesNotMatch(source, /진행 중입니다|still in progress/);
   });
   it('draws short canvases on phones and at ?3d=1&card=b&v=2, and nowhere else', () => {
     const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');

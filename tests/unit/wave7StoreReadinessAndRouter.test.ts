@@ -67,12 +67,14 @@ describe('Wave 7: Native Store Branding, IAP Guideline 3.1.1 Guard, Bundle Prelo
   });
 
   it('keeps @imgly / onnxruntime strictly lazy-loaded out of dist/index.html (863KB mobile boot savings)', () => {
-    const viteCfg = fs.readFileSync(path.join(ROOT, 'vite.config.ts'), 'utf8');
-    assert.equal(
-      viteCfg.includes("return 'vendor-imgly'"),
-      false,
-      'vite.config.ts must not force @imgly/onnxruntime into a manualChunk that traps preload-helper'
-    );
+    for (const config of ['vite.config.ts', 'vite.site.config.ts']) {
+      const viteCfg = fs.readFileSync(path.join(ROOT, config), 'utf8');
+      assert.equal(
+        viteCfg.includes("return 'vendor-imgly'"),
+        false,
+        `${config} must not force @imgly/onnxruntime into a manualChunk that traps preload-helper`
+      );
+    }
 
     const distIndexPath = path.join(ROOT, 'dist', 'index.html');
     if (fs.existsSync(distIndexPath)) {
