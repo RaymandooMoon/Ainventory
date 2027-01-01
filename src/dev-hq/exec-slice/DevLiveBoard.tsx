@@ -6,21 +6,21 @@ import './devLiveBoard.css';
 import type { DevLiveBoardState } from './useDevLiveBoard.ts';
 import { formatLastCheckedLabel } from './execLiveTelemetryBridge.ts';
 import {
-  CHECK_STATE_KO,
   NO_CLAUDE,
   TASKS_OLD_AFTER_MS,
-  TASK_STATE_KO,
   boardCounts,
+  checkStateLabel,
   formatOpenPrCount,
   checkStateToSymbolState,
   claudeReasonText,
   computeBoardKeyCounts,
-  deployTextKo,
+  deployText,
   mapLiveTaskToDisplay,
   newestValidIso,
   readReasonText,
   resolveBoardSource,
   seoulTime,
+  taskStateLabel,
   type BoardKeyCounts,
   type BoardRepo,
   type BoardSourceInfo,
@@ -200,14 +200,24 @@ export const RecentEndedList: React.FC<{
 };
 
 function Locked({ lock, copy, locale, isNoir }: { lock: DevBoardLock | null; copy: typeof BOARD_ACTIVITY_COPY.ko; locale: DevHqLocale; isNoir: boolean }) {
+  const en = locale === 'en';
   const reason = copy.lockedReason[lock?.kind ?? 'signed_out'];
   const src = resolveBoardSource({ kind: 'github_repo', readable: false, reasonText: reason, locale });
   if (lock?.kind === 'other_account') {
     return (
       <p className="dev-board-note" data-testid="dev-board-locked" role="status">
         <SourceTag info={src} isNoir={isNoir} />
-        {lock.account ? `${lock.account} 계정으로 로그인했어요. ` : '로그인은 됐어요. '}
-        의장 계정이 아니라서 현황을 볼 수 없어요. <a href={LOGIN_HREF}>다른 계정으로 로그인</a>
+        {en ? (
+          <>
+            {lock.account ? `Signed in as ${lock.account}. ` : 'Signed in. '}
+            This is not the Chairman account, so the board is hidden. <a href={LOGIN_HREF}>Sign in with another account</a>
+          </>
+        ) : (
+          <>
+            {lock.account ? `${lock.account} 계정으로 로그인했어요. ` : '로그인은 됐어요. '}
+            의장 계정이 아니라서 현황을 볼 수 없어요. <a href={LOGIN_HREF}>다른 계정으로 로그인</a>
+          </>
+        )}
       </p>
     );
   }
@@ -215,15 +225,28 @@ function Locked({ lock, copy, locale, isNoir }: { lock: DevBoardLock | null; cop
     return (
       <p className="dev-board-note" data-testid="dev-board-locked" role="status">
         <SourceTag info={src} isNoir={isNoir} />
-        Google 로그인은 됐는데 로그인 상태를 확인하지 못했어요. <a href={LOGIN_HREF}>다시 로그인</a>해 보고,
-        또 이러면 브라우저의 쿠키 차단을 확인해 주세요.
+        {en ? (
+          <>
+            Google sign-in finished, but the session could not be verified. Try <a href={LOGIN_HREF}>signing in again</a>,
+            or check if cookies are blocked.
+          </>
+        ) : (
+          <>
+            Google 로그인은 됐는데 로그인 상태를 확인하지 못했어요. <a href={LOGIN_HREF}>다시 로그인</a>해 보고,
+            또 이러면 브라우저의 쿠키 차단을 확인해 주세요.
+          </>
+        )}
       </p>
     );
   }
   return (
     <p className="dev-board-note" data-testid="dev-board-locked">
       <SourceTag info={src} isNoir={isNoir} />
-      <a href={LOGIN_HREF}>의장 로그인</a>을 하면 실제 개발 현황이 보여요.
+      {en ? (
+        <><a href={LOGIN_HREF}>Sign in as Chairman</a> to view live development status.</>
+      ) : (
+        <><a href={LOGIN_HREF}>의장 로그인</a>을 하면 실제 개발 현황이 보여요.</>
+      )}
     </p>
   );
 }
@@ -253,7 +276,7 @@ function Count({
 }
 
 function Counts({ board, locale, now, isNoir }: { board: DevBoardDto; locale: DevHqLocale; now: number; isNoir: boolean }) {
-  const c = boardCounts(board);
+  const c = boardCounts(board, locale);
   const claude = board.claude ?? NO_CLAUDE;
   const readableRepos = board.github.repos.filter((r) => r.status === 'ok');
   const checkRepos = readableRepos.filter((r) => !r.stale && !r.failuresReason);
@@ -296,18 +319,21 @@ function Counts({ board, locale, now, isNoir }: { board: DevBoardDto; locale: De
     now,
   );
 
+  const en = locale === 'en';
   return (
     <div>
       <dl className="dev-board-counts" data-testid="dev-board-counts">
-        <Count label="작업 중" value={c.working} source={workingSrc} isNoir={isNoir} />
-        <Count label="내 확인" value={c.needsYou} source={needsYouSrc} isNoir={isNoir} tone="ask" />
+        <Count label={en ? 'Working' : '작업 중'} value={c.working} source={workingSrc} isNoir={isNoir} />
+        <Count label={en ? 'Needs your input' : '내 확인'} value={c.needsYou} source={needsYouSrc} isNoir={isNoir} tone="ask" />
         <Count label={locale === 'ko' ? '열린 PR' : 'Open PRs'} value={formatOpenPrCount(c, locale)} source={openPrsSrc} isNoir={isNoir} />
-        <Count label="실패한 검사" value={c.failing} source={failingSrc} isNoir={isNoir} tone="bad" />
+        <Count label={en ? 'Failed checks' : '실패한 검사'} value={c.failing} source={failingSrc} isNoir={isNoir} tone="bad" />
       </dl>
       {c.missingRepos.length > 0 && (
         <p className="dev-board-note" data-testid="dev-board-partial">
           <SourceTag info={partialSrc} isNoir={isNoir} />
-          {c.missingRepos.join(', ')} 저장소의 검사 기록을 읽지 못해 실패한 검사 수에 들어가지 않았어요. {c.missingReasons.join(' · ')}
+          {en
+            ? `Checks for ${c.missingRepos.join(', ')} could not be read and are excluded from failed checks. ${c.missingReasons.join(' · ')}`
+            : `${c.missingRepos.join(', ')} 저장소의 검사 기록을 읽지 못해 실패한 검사 수에 들어가지 않았어요. ${c.missingReasons.join(' · ')}`}
         </p>
       )}
     </div>
@@ -356,6 +382,7 @@ function Activity({ state, isNoir, folded = false }: { state: DevLiveBoardState;
 export const DevLiveBoardStrip: React.FC<StripProps> = ({ state, isNoir, collapsed, onToggle, onOpen }) => {
   const [keyOpen, setKeyOpen] = useState(false);
   const { status, board, lock, locale, copy, now, recentEndedTasks } = state;
+  const en = locale === 'en';
   const claude = board?.claude ?? NO_CLAUDE;
   const active = claude.tasks.filter((t) => t.state === 'needs_you' || t.state === 'working');
   const shown = [...active].sort((a, b) => Number(b.state === 'needs_you') - Number(a.state === 'needs_you')).slice(0, 4);
@@ -404,7 +431,7 @@ export const DevLiveBoardStrip: React.FC<StripProps> = ({ state, isNoir, collaps
           {status === 'error' && (
             <p className="dev-board-note" role="status">
               <SourceTag info={errorSrc} isNoir={isNoir} />
-              {copy.errorReason}.{board ? ' 아래는 마지막으로 읽은 값이에요.' : ''}
+              {copy.errorReason}.{board ? (en ? ' Showing the last read values below.' : ' 아래는 마지막으로 읽은 값이에요.') : ''}
             </p>
           )}
           {board && (
@@ -431,7 +458,7 @@ export const DevLiveBoardStrip: React.FC<StripProps> = ({ state, isNoir, collaps
                             <span className="dev-board-ellipsis">{t.title}</span>
                           </span>
                           <span className="dev-board-state" data-tone={t.state === 'needs_you' ? 'ask' : undefined}>
-                            {TASK_STATE_KO[t.state]}
+                            {taskStateLabel(t.state, locale)}
                           </span>
                         </li>
                       );
@@ -458,7 +485,7 @@ export const DevLiveBoardStrip: React.FC<StripProps> = ({ state, isNoir, collaps
                       info={resolveBoardSource({ kind: 'github_deploy', readable: true, timestampIso: newestValidIso(live.map((p) => p.deployedAtIso)), locale }, now)}
                       isNoir={isNoir}
                     />
-                    배포 {live.map((p) => `${p.labelKo} ${seoulTime(p.deployedAtIso, now)}`).join(' · ')}
+                    {en ? 'Deploy ' : '배포 '}{live.map((p) => `${p.labelKo} ${seoulTime(p.deployedAtIso, now, locale)}`).join(' · ')}
                   </span>
                 )}
                 <span>
@@ -466,7 +493,7 @@ export const DevLiveBoardStrip: React.FC<StripProps> = ({ state, isNoir, collaps
                     info={resolveBoardSource({ kind: 'github_repo', readable: board.github.repos.some((r) => r.status === 'ok'), reason: board.github.repos[0]?.reason, timestampIso: measuredAt(board), locale }, now)}
                     isNoir={isNoir}
                   />
-                  GitHub {seoulTime(measuredAt(board), now)} 측정
+                  GitHub {seoulTime(measuredAt(board), now, locale)} {en ? 'measured' : '측정'}
                 </span>
                 {claude.status === 'ok' && (
                   <span>
@@ -474,7 +501,7 @@ export const DevLiveBoardStrip: React.FC<StripProps> = ({ state, isNoir, collaps
                       info={resolveBoardSource({ kind: 'claude_task', readable: true, timestampIso: claude.writtenAtIso, locale }, now)}
                       isNoir={isNoir}
                     />
-                    작업 {seoulTime(claude.writtenAtIso, now)} 기록
+                    {en ? 'Tasks ' : '작업 '}{seoulTime(claude.writtenAtIso, now, locale)} {en ? 'written' : '기록'}
                   </span>
                 )}
               </p>
@@ -514,12 +541,15 @@ function PrLink({ number, title, url }: { number: number; title: string; url: st
 }
 
 function RepoTables({ repo, locale, now, isNoir }: { repo: BoardRepo; locale: DevHqLocale; now: number; isNoir: boolean }) {
+  const en = locale === 'en';
   const cutout = symbolCutout(isNoir);
-  const when = `${seoulTime(repo.measuredAtIso, now)} 측정${repo.stale ? ' · 이후 읽지 못함' : ''}`;
+  const when = en
+    ? `${seoulTime(repo.measuredAtIso, now, locale)} measured${repo.stale ? ' · unread since' : ''}`
+    : `${seoulTime(repo.measuredAtIso, now, locale)} 측정${repo.stale ? ' · 이후 읽지 못함' : ''}`;
   if (repo.status !== 'ok') {
     const src = resolveBoardSource({ kind: 'github_repo', readable: false, reason: repo.reason, timestampIso: repo.measuredAtIso, locale }, now);
     return (
-      <Section title={`${repo.labelKo} 저장소`} when={when}>
+      <Section title={en ? `${repo.labelKo} repository` : `${repo.labelKo} 저장소`} when={when}>
         <p className="dev-board-note" data-testid={`dev-board-unreadable-${repo.id}`}>
           <SourceTag info={src} isNoir={isNoir} />
           {readReasonText(repo.reason, locale)}
@@ -539,10 +569,10 @@ function RepoTables({ repo, locale, now, isNoir }: { repo: BoardRepo; locale: De
             info={resolveBoardSource({ kind: 'github_repo', readable: false, reason: repo.reason, timestampIso: repo.measuredAtIso, locale }, now)}
             isNoir={isNoir}
           />
-          {repo.labelKo}: {readReasonText(repo.reason, locale)}. 아래는 마지막으로 읽은 값이에요.
+          {repo.labelKo}: {readReasonText(repo.reason, locale)}.{en ? ' Showing the last read values below.' : ' 아래는 마지막으로 읽은 값이에요.'}
         </p>
       )}
-      <Section title={`${repo.labelKo} 실패한 검사`} when={when}>
+      <Section title={en ? `${repo.labelKo} failed checks` : `${repo.labelKo} 실패한 검사`} when={when}>
         {repo.failuresReason ? (
           <p className="dev-board-note">
             <SourceTag
@@ -557,13 +587,21 @@ function RepoTables({ repo, locale, now, isNoir }: { repo: BoardRepo; locale: De
               info={resolveBoardSource({ kind: 'github_check', readable: true, timestampIso: repo.measuredAtIso, outcome: 'passed', locale }, now)}
               isNoir={isNoir}
             />
-            지금 실패한 채로 남은 검사는 없어요.
-            {repo.failuresSinceIso ? ` (main은 ${seoulTime(repo.failuresSinceIso, now)}부터의 실행 기준)` : ''}
+            {en ? 'No checks are failing right now.' : '지금 실패한 채로 남은 검사는 없어요.'}
+            {repo.failuresSinceIso
+              ? en
+                ? ` (main runs since ${seoulTime(repo.failuresSinceIso, now, locale)})`
+                : ` (main은 ${seoulTime(repo.failuresSinceIso, now, locale)}부터의 실행 기준)`
+              : ''}
           </p>
         ) : (
           <table>
             <thead>
-              <tr><th>검사</th><th>위치</th><th>실패 시각</th></tr>
+              <tr>
+                <th>{en ? 'Check' : '검사'}</th>
+                <th>{en ? 'Where' : '위치'}</th>
+                <th>{en ? 'Failed at' : '실패 시각'}</th>
+              </tr>
             </thead>
             <tbody>
               {failures.map((f) => {
@@ -574,11 +612,11 @@ function RepoTables({ repo, locale, now, isNoir }: { repo: BoardRepo; locale: De
                       <SourceTag info={src} isNoir={isNoir} />
                       {f.url ? <a href={f.url} target="_blank" rel="noopener noreferrer">{f.name}</a> : f.name}
                     </td>
-                    <td className="is-fit">{f.where}{f.retrying ? ' · 재시도 중' : ''}</td>
+                    <td className="is-fit">{f.where}{f.retrying ? (en ? ' · retrying' : ' · 재시도 중') : ''}</td>
                     <td className="is-fit" data-tone="bad">
                       <span className="dev-board-outcome">
                         <StateShapeSvg state="failed" size={12} cutoutColor={cutout} />
-                        <span>{seoulTime(f.failedAtIso, now)}</span>
+                        <span>{seoulTime(f.failedAtIso, now, locale)}</span>
                       </span>
                     </td>
                   </tr>
@@ -588,19 +626,23 @@ function RepoTables({ repo, locale, now, isNoir }: { repo: BoardRepo; locale: De
           </table>
         )}
       </Section>
-      <Section title={`${repo.labelKo} 열린 PR`} when={when}>
+      <Section title={en ? `${repo.labelKo} open PRs` : `${repo.labelKo} 열린 PR`} when={when}>
         {openPrs.length === 0 ? (
           <p className="dev-board-note">
             <SourceTag
               info={resolveBoardSource({ kind: 'github_pr', readable: true, timestampIso: repo.measuredAtIso, locale }, now)}
               isNoir={isNoir}
             />
-            열린 PR이 없어요.
+            {en ? 'No open PRs.' : '열린 PR이 없어요.'}
           </p>
         ) : (
           <table data-testid={`dev-board-open-${repo.id}`}>
             <thead>
-              <tr><th>PR</th><th>검사</th><th>갱신</th></tr>
+              <tr>
+                <th>PR</th>
+                <th>{en ? 'Checks' : '검사'}</th>
+                <th>{en ? 'Updated' : '갱신'}</th>
+              </tr>
             </thead>
             <tbody>
               {openPrs.map((pr) => {
@@ -609,15 +651,15 @@ function RepoTables({ repo, locale, now, isNoir }: { repo: BoardRepo; locale: De
                   <tr key={pr.number} data-source={src.kind}>
                     <td>
                       <SourceTag info={src} isNoir={isNoir} />
-                      <PrLink {...pr} />{pr.draft ? ' (초안)' : ''}
+                      <PrLink {...pr} />{pr.draft ? (en ? ' (draft)' : ' (초안)') : ''}
                     </td>
                     <td className="is-fit" data-tone={pr.checks.state === 'failed' ? 'bad' : undefined}>
                       <span className="dev-board-outcome">
                         <StateShapeSvg state={checkStateToSymbolState(pr.checks.state)} size={12} cutoutColor={cutout} />
-                        <span>{CHECK_STATE_KO[pr.checks.state]}</span>
+                        <span>{checkStateLabel(pr.checks.state, locale)}</span>
                       </span>
                     </td>
-                    <td className="is-fit">{seoulTime(pr.updatedAtIso, now)}</td>
+                    <td className="is-fit">{seoulTime(pr.updatedAtIso, now, locale)}</td>
                   </tr>
                 );
               })}
@@ -625,7 +667,7 @@ function RepoTables({ repo, locale, now, isNoir }: { repo: BoardRepo; locale: De
           </table>
         )}
       </Section>
-      <Section title={`${repo.labelKo} 최근 병합`} when={when}>
+      <Section title={en ? `${repo.labelKo} recent merges` : `${repo.labelKo} 최근 병합`} when={when}>
         {repo.mergedReason ? (
           <p className="dev-board-note">
             <SourceTag
@@ -640,16 +682,20 @@ function RepoTables({ repo, locale, now, isNoir }: { repo: BoardRepo; locale: De
               info={resolveBoardSource({ kind: 'github_pr', readable: true, timestampIso: repo.measuredAtIso, locale }, now)}
               isNoir={isNoir}
             />
-            최근 병합한 PR이 없어요.
+            {en ? 'No recently merged PRs.' : '최근 병합한 PR이 없어요.'}
           </p>
         ) : (
           <table data-testid={`dev-board-merged-${repo.id}`}>
             <thead>
-              <tr><th>PR</th><th>병합</th><th>배포</th></tr>
+              <tr>
+                <th>PR</th>
+                <th>{en ? 'Merged' : '병합'}</th>
+                <th>{en ? 'Deploy' : '배포'}</th>
+              </tr>
             </thead>
             <tbody>
               {merged.map((pr) => {
-                const deploy = deployTextKo(pr.deploy);
+                const deploy = deployText(pr.deploy, locale);
                 const hasUnknownDeploy = pr.deploy.some((d) => d.state === 'unknown');
                 const src = resolveBoardSource(
                   { kind: 'github_pr', readable: true, timestampIso: pr.mergedAtIso, outcome: hasUnknownDeploy ? 'unknown' : 'passed', locale },
@@ -661,7 +707,7 @@ function RepoTables({ repo, locale, now, isNoir }: { repo: BoardRepo; locale: De
                       <SourceTag info={src} isNoir={isNoir} />
                       <PrLink {...pr} />
                     </td>
-                    <td className="is-fit">{seoulTime(pr.mergedAtIso, now)}</td>
+                    <td className="is-fit">{seoulTime(pr.mergedAtIso, now, locale)}</td>
                     <td className="is-fit" data-tone={deploy.waiting ? 'ask' : undefined}>{deploy.text}</td>
                   </tr>
                 );
@@ -670,10 +716,14 @@ function RepoTables({ repo, locale, now, isNoir }: { repo: BoardRepo; locale: De
           </table>
         )}
       </Section>
-      <Section title={`${repo.labelKo} 운영 배포`} when={when}>
+      <Section title={en ? `${repo.labelKo} production deploy` : `${repo.labelKo} 운영 배포`} when={when}>
         <table>
           <thead>
-            <tr><th>대상</th><th>지금 라이브인 버전</th><th>배포 시각</th></tr>
+            <tr>
+              <th>{en ? 'Target' : '대상'}</th>
+              <th>{en ? 'Live version' : '지금 라이브인 버전'}</th>
+              <th>{en ? 'Deployed at' : '배포 시각'}</th>
+            </tr>
           </thead>
           <tbody>
             {production.map((p) => {
@@ -690,9 +740,9 @@ function RepoTables({ repo, locale, now, isNoir }: { repo: BoardRepo; locale: De
                   <td>
                     {!p.ok ? readReasonText(p.reason, locale) : p.sha ? (
                       <><span className="dev-board-num">{p.sha.slice(0, 7)}</span> {p.title}</>
-                    ) : 'GitHub에 배포 기록이 없어요'}
+                    ) : en ? 'No deploy record on GitHub' : 'GitHub에 배포 기록이 없어요'}
                   </td>
-                  <td className="is-fit">{p.deployedAtIso ? seoulTime(p.deployedAtIso, now) : '—'}</td>
+                  <td className="is-fit">{p.deployedAtIso ? seoulTime(p.deployedAtIso, now, locale) : '—'}</td>
                 </tr>
               );
             })}
@@ -709,7 +759,11 @@ function RepoTables({ repo, locale, now, isNoir }: { repo: BoardRepo; locale: De
             />
             <span className="dev-board-outcome">
               <StateShapeSvg state={checkStateToSymbolState(repo.mainChecks.state)} size={12} cutoutColor={cutout} />
-              <span>main 최신 커밋 검사: {CHECK_STATE_KO[repo.mainChecks.state]}</span>
+              <span>
+                {en
+                  ? `Latest main commit check: ${checkStateLabel(repo.mainChecks.state, locale)}`
+                  : `main 최신 커밋 검사: ${checkStateLabel(repo.mainChecks.state, locale)}`}
+              </span>
             </span>
           </p>
         )}
@@ -722,12 +776,15 @@ function RepoTables({ repo, locale, now, isNoir }: { repo: BoardRepo; locale: De
 export const DevLiveBoardPanel: React.FC<{ state: DevLiveBoardState; isNoir: boolean }> = ({ state, isNoir }) => {
   const [keyOpen, setKeyOpen] = useState(false);
   const { status, board, lock, locale, copy, now, recentEndedTasks } = state;
+  const en = locale === 'en';
   const claude = board?.claude ?? NO_CLAUDE;
   const writtenMs = Date.parse(claude.writtenAtIso ?? '');
   const old = Number.isFinite(writtenMs) && now - writtenMs > TASKS_OLD_AFTER_MS;
   const asks = claude.tasks.filter((t) => t.state === 'needs_you');
   const others = claude.tasks.filter((t) => t.state !== 'needs_you');
-  const written = `${seoulTime(claude.writtenAtIso, now)} 기록${old ? ' · 6시간 넘게 갱신 안 됨' : ''}`;
+  const written = en
+    ? `${seoulTime(claude.writtenAtIso, now, locale)} written${old ? ' · not updated for over 6h' : ''}`
+    : `${seoulTime(claude.writtenAtIso, now, locale)} 기록${old ? ' · 6시간 넘게 갱신 안 됨' : ''}`;
   const keyCounts = computeBoardKeyCounts({
     board,
     status,
@@ -751,7 +808,7 @@ export const DevLiveBoardPanel: React.FC<{ state: DevLiveBoardState; isNoir: boo
       {status === 'error' && (
         <p className="dev-board-note" role="status">
           <SourceTag info={errorSrc} isNoir={isNoir} />
-          {copy.errorReason}.{board ? ' 아래는 마지막으로 읽은 값이에요.' : ''}
+          {copy.errorReason}.{board ? (en ? ' Showing the last read values below.' : ' 아래는 마지막으로 읽은 값이에요.') : ''}
         </p>
       )}
       {board && (
@@ -767,7 +824,7 @@ export const DevLiveBoardPanel: React.FC<{ state: DevLiveBoardState; isNoir: boo
             stale={state.recentEndedStale}
             lastCheckedIso={state.recentEndedLastCheckedIso}
           />
-          <Section title="내 확인이 필요한 것" when={claude.status === 'ok' ? written : undefined}>
+          <Section title={en ? 'Needs your input' : '내 확인이 필요한 것'} when={claude.status === 'ok' ? written : undefined}>
             {claude.status !== 'ok' && (
               <p className="dev-board-note">
                 <SourceTag info={claudeMissingSrc} isNoir={isNoir} />
@@ -775,12 +832,15 @@ export const DevLiveBoardPanel: React.FC<{ state: DevLiveBoardState; isNoir: boo
               </p>
             )}
             {claude.status === 'ok' && asks.length + board.approvals.count === 0 && (
-              <p className="dev-board-note">기다리는 항목이 없어요.</p>
+              <p className="dev-board-note">{en ? 'Nothing waiting.' : '기다리는 항목이 없어요.'}</p>
             )}
             {asks.length + board.approvals.items.length > 0 && (
               <table>
                 <thead>
-                  <tr><th>항목</th><th>할 일</th></tr>
+                  <tr>
+                    <th>{en ? 'Item' : '항목'}</th>
+                    <th>{en ? 'Action' : '할 일'}</th>
+                  </tr>
                 </thead>
                 <tbody>
                   {asks.map((t) => {
@@ -791,7 +851,7 @@ export const DevLiveBoardPanel: React.FC<{ state: DevLiveBoardState; isNoir: boo
                           <SourceTag info={src} isNoir={isNoir} />
                           {t.title}
                         </td>
-                        <td data-tone="ask">{t.needs || t.step || '확인'}</td>
+                        <td data-tone="ask">{t.needs || t.step || (en ? 'Review' : '확인')}</td>
                       </tr>
                     );
                   })}
@@ -803,7 +863,7 @@ export const DevLiveBoardPanel: React.FC<{ state: DevLiveBoardState; isNoir: boo
                           <SourceTag info={src} isNoir={isNoir} />
                           {a.title}
                         </td>
-                        <td data-tone="ask">/dev 인박스에서 결재</td>
+                        <td data-tone="ask">{en ? 'Approve in /dev inbox' : '/dev 인박스에서 결재'}</td>
                       </tr>
                     );
                   })}
@@ -811,17 +871,25 @@ export const DevLiveBoardPanel: React.FC<{ state: DevLiveBoardState; isNoir: boo
               </table>
             )}
             {board.approvals.count > board.approvals.items.length && (
-              <p className="dev-board-note">인박스 결재 {board.approvals.count}건 중 {board.approvals.items.length}건만 보여요.</p>
+              <p className="dev-board-note">
+                {en
+                  ? `Showing ${board.approvals.items.length} of ${board.approvals.count} inbox approvals.`
+                  : `인박스 결재 ${board.approvals.count}건 중 ${board.approvals.items.length}건만 보여요.`}
+              </p>
             )}
           </Section>
           {claude.status === 'ok' && (
-            <Section title="Claude 작업" when={written}>
+            <Section title={en ? 'Claude tasks' : 'Claude 작업'} when={written}>
               {others.length === 0 ? (
-                <p className="dev-board-note">진행 중인 작업이 없어요.</p>
+                <p className="dev-board-note">{en ? 'No tasks in progress.' : '진행 중인 작업이 없어요.'}</p>
               ) : (
                 <table data-testid="dev-board-tasks">
                   <thead>
-                    <tr><th>작업</th><th>지금 단계</th><th>상태</th></tr>
+                    <tr>
+                      <th>{en ? 'Task' : '작업'}</th>
+                      <th>{en ? 'Current step' : '지금 단계'}</th>
+                      <th>{en ? 'Status' : '상태'}</th>
+                    </tr>
                   </thead>
                   <tbody>
                     {others.map((t) => {
@@ -832,8 +900,8 @@ export const DevLiveBoardPanel: React.FC<{ state: DevLiveBoardState; isNoir: boo
                             <SourceTag info={src} isNoir={isNoir} />
                             {t.title}{t.project ? <small>{t.project}</small> : null}
                           </td>
-                          <td>{t.step || '—'}{t.updatedAtIso ? <small>{seoulTime(t.updatedAtIso, now)}</small> : null}</td>
-                          <td className="is-fit" data-tone={t.state === 'blocked' ? 'bad' : undefined}>{TASK_STATE_KO[t.state]}</td>
+                          <td>{t.step || '—'}{t.updatedAtIso ? <small>{seoulTime(t.updatedAtIso, now, locale)}</small> : null}</td>
+                          <td className="is-fit" data-tone={t.state === 'blocked' ? 'bad' : undefined}>{taskStateLabel(t.state, locale)}</td>
                         </tr>
                       );
                     })}
@@ -846,10 +914,15 @@ export const DevLiveBoardPanel: React.FC<{ state: DevLiveBoardState; isNoir: boo
             <RepoTables key={repo.id} repo={repo} locale={locale} now={now} isNoir={isNoir} />
           ))}
           {claude.engines.length > 0 && (
-            <Section title="AI 엔진 남은 한도">
+            <Section title={en ? 'AI engine quota left' : 'AI 엔진 남은 한도'}>
               <table data-testid="dev-board-engines">
                 <thead>
-                  <tr><th>엔진</th><th>5시간</th><th>주간</th><th>잰 시각</th></tr>
+                  <tr>
+                    <th>{en ? 'Engine' : '엔진'}</th>
+                    <th>{en ? '5h' : '5시간'}</th>
+                    <th>{en ? 'Weekly' : '주간'}</th>
+                    <th>{en ? 'Measured' : '잰 시각'}</th>
+                  </tr>
                 </thead>
                 <tbody>
                   {claude.engines.map((e) => {
@@ -864,9 +937,9 @@ export const DevLiveBoardPanel: React.FC<{ state: DevLiveBoardState; isNoir: boo
                           <SourceTag info={src} isNoir={isNoir} />
                           {e.name}
                         </td>
-                        <td className="is-fit">{e.fiveHourLeftPct === null ? '읽지 못함' : `${e.fiveHourLeftPct}%`}</td>
-                        <td className="is-fit">{e.weeklyLeftPct === null ? '읽지 못함' : `${e.weeklyLeftPct}%`}</td>
-                        <td className="is-fit">{seoulTime(e.measuredAtIso, now)}</td>
+                        <td className="is-fit">{e.fiveHourLeftPct === null ? (en ? 'Unreadable' : '읽지 못함') : `${e.fiveHourLeftPct}%`}</td>
+                        <td className="is-fit">{e.weeklyLeftPct === null ? (en ? 'Unreadable' : '읽지 못함') : `${e.weeklyLeftPct}%`}</td>
+                        <td className="is-fit">{seoulTime(e.measuredAtIso, now, locale)}</td>
                       </tr>
                     );
                   })}
@@ -875,7 +948,9 @@ export const DevLiveBoardPanel: React.FC<{ state: DevLiveBoardState; isNoir: boo
             </Section>
           )}
           <p className="dev-board-note">
-            화면은 30초마다, GitHub 값은 {board.github.refreshSeconds < 60 ? `${board.github.refreshSeconds}초` : `${Math.round(board.github.refreshSeconds / 60)}분`}마다 새로 읽어요. 시각은 서울 기준이에요.
+            {en
+              ? `Screen refreshes every 30s and GitHub every ${board.github.refreshSeconds < 60 ? `${board.github.refreshSeconds}s` : `${Math.round(board.github.refreshSeconds / 60)}m`}. Times are in Seoul time.`
+              : `화면은 30초마다, GitHub 값은 ${board.github.refreshSeconds < 60 ? `${board.github.refreshSeconds}초` : `${Math.round(board.github.refreshSeconds / 60)}분`}마다 새로 읽어요. 시각은 서울 기준이에요.`}
           </p>
         </>
       )}

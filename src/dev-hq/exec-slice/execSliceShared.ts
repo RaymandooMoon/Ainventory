@@ -15,6 +15,7 @@ export const QUICK_COMMAND_CHIPS: readonly { id: string; label: string; prompt: 
 export interface AgentBrainModelOption {
   readonly id: string;
   readonly label: string;
+  readonly labelEn?: string;
   readonly tier?: string;
 }
 
@@ -46,16 +47,25 @@ export interface WorkerStatusState {
 }
 
 export const DEFAULT_BRAIN_MODELS: readonly AgentBrainModelOption[] = [
-  { id: 'opencode:gemini-4-neon', label: 'OpenCode Ultra · Gemini 4 Neon (구독 OAuth)', tier: 'subscription-oauth' },
-  { id: 'opencode:gemini-4-carbon', label: 'OpenCode Ultra · Gemini 4 Carbon + Stitch (구독 OAuth)', tier: 'subscription-oauth' },
-  { id: 'opencode:gemini-4-hydrogen', label: 'OpenCode Ultra · Gemini 4 Hydrogen (구독 OAuth)', tier: 'subscription-oauth' },
-  { id: 'codex:gpt-6.3-astra', label: 'Codex Business · GPT-6.3 Astra Fast (구독 OAuth)', tier: 'subscription-oauth' },
-  { id: 'claude:sonnet', label: 'Claude Pro · Sonnet (구독 OAuth)', tier: 'subscription-oauth' },
-  { id: 'claude:opus', label: 'Claude Pro · Opus (구독 OAuth)', tier: 'subscription-oauth' },
-  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (클라우드 폴백 · 균형)', tier: 'free-compatible' },
-  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite (클라우드 폴백 · 초고속)', tier: 'free-compatible' },
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (클라우드 폴백 · 안정형)', tier: 'free-compatible' },
+  { id: 'opencode:gemini-4-neon', label: 'OpenCode Ultra · Gemini 4 Neon (구독 OAuth)', labelEn: 'OpenCode Ultra · Gemini 4 Neon (OAuth subscription)', tier: 'subscription-oauth' },
+  { id: 'opencode:gemini-4-carbon', label: 'OpenCode Ultra · Gemini 4 Carbon + Stitch (구독 OAuth)', labelEn: 'OpenCode Ultra · Gemini 4 Carbon + Stitch (OAuth subscription)', tier: 'subscription-oauth' },
+  { id: 'opencode:gemini-4-hydrogen', label: 'OpenCode Ultra · Gemini 4 Hydrogen (구독 OAuth)', labelEn: 'OpenCode Ultra · Gemini 4 Hydrogen (OAuth subscription)', tier: 'subscription-oauth' },
+  { id: 'codex:gpt-6.3-astra', label: 'Codex Business · GPT-6.3 Astra Fast (구독 OAuth)', labelEn: 'Codex Business · GPT-6.3 Astra Fast (OAuth subscription)', tier: 'subscription-oauth' },
+  { id: 'claude:sonnet', label: 'Claude Pro · Sonnet (구독 OAuth)', labelEn: 'Claude Pro · Sonnet (OAuth subscription)', tier: 'subscription-oauth' },
+  { id: 'claude:opus', label: 'Claude Pro · Opus (구독 OAuth)', labelEn: 'Claude Pro · Opus (OAuth subscription)', tier: 'subscription-oauth' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (클라우드 폴백 · 균형)', labelEn: 'Gemini 4 Hydrogen (Cloud fallback · balanced)', tier: 'free-compatible' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite (클라우드 폴백 · 초고속)', labelEn: 'Gemini 3.1 Flash Lite (Cloud fallback · fast)', tier: 'free-compatible' },
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (클라우드 폴백 · 안정형)', labelEn: 'Gemini 2.5 Flash (Cloud fallback · stable)', tier: 'free-compatible' },
 ];
+
+export function formatBrainModelLabel(
+  model: AgentBrainModelOption,
+  locale: 'ko' | 'en' = 'ko',
+): string {
+  if (locale !== 'en') return model.label;
+  if (model.labelEn) return model.labelEn;
+  return DEFAULT_BRAIN_MODELS.find((m) => m.id === model.id)?.labelEn ?? model.label;
+}
 
 export const DEFAULT_BRAIN_PROFILES: Record<string, AgentBrainProfileState> = {
   'exec-ceo': { agentId: 'exec-ceo', modelId: 'opencode:gemini-4-neon', autonomyEnabled: true },
@@ -96,10 +106,10 @@ export const WEATHER_LEVEL_OPTIONS: readonly { level: SliceWeatherLevel; label: 
 ];
 
 export const TIME_PRESETS: readonly { hour: number; label: string }[] = [
-  { hour: 9.5, label: '아침 09시' },
-  { hour: 13.5, label: '낮 13시' },
-  { hour: 17.8, label: '노을 18시' },
-  { hour: 21.5, label: '야간 22시' },
+  { hour: 9.5, label: '아침 09:30' },
+  { hour: 13.5, label: '낮 13:30' },
+  { hour: 17.8, label: '노을 17:48' },
+  { hour: 21.5, label: '야간 21:30' },
 ];
 
 export const APP_EVENTS: readonly { kind: SliceAppEventKind; label: string; highlight?: boolean }[] = [

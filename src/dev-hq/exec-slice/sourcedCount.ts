@@ -1,4 +1,9 @@
 export const STALE_READ_LABEL = '마지막으로 읽은 값';
+export const STALE_READ_LABEL_EN = 'Last read value';
+
+export function staleReadLabel(locale: 'ko' | 'en' = 'ko'): string {
+  return locale === 'en' ? STALE_READ_LABEL_EN : STALE_READ_LABEL;
+}
 
 export type ReadState = 'pending' | 'read' | 'stale' | 'unread';
 
@@ -17,8 +22,9 @@ export function resolveReadCount(state: ReadState, count: number): ResolvedReadC
 export function readMarkLabel(
   state: ReadState,
   labels: Readonly<Record<'measured' | 'not_connected' | 'unknown', string>>,
+  locale: 'ko' | 'en' = 'ko',
 ): string | undefined {
-  if (state === 'stale') return STALE_READ_LABEL;
+  if (state === 'stale') return staleReadLabel(locale);
   if (state === 'read') return labels.measured;
   if (state === 'unread') return labels.not_connected;
   return undefined;

@@ -122,6 +122,18 @@ export const TASK_STATE_KO: Record<TaskState, string> = {
   done: '완료',
 };
 
+export const TASK_STATE_EN: Record<TaskState, string> = {
+  working: 'Working',
+  needs_you: 'Needs your input',
+  waiting: 'Waiting',
+  blocked: 'Blocked',
+  done: 'Done',
+};
+
+export function taskStateLabel(state: TaskState, locale: DevHqLocale = 'ko'): string {
+  return locale === 'en' ? TASK_STATE_EN[state] : TASK_STATE_KO[state];
+}
+
 export const CHECK_STATE_KO: Record<CheckState, string> = {
   passed: '통과',
   running: '진행 중',
@@ -131,6 +143,20 @@ export const CHECK_STATE_KO: Record<CheckState, string> = {
   none: '최근 기록 없음',
   unreadable: '읽지 못함',
 };
+
+export const CHECK_STATE_EN: Record<CheckState, string> = {
+  passed: 'Passed',
+  running: 'Running',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+  unknown: 'Unknown',
+  none: 'No recent run',
+  unreadable: 'Unreadable',
+};
+
+export function checkStateLabel(state: CheckState, locale: DevHqLocale = 'ko'): string {
+  return locale === 'en' ? CHECK_STATE_EN[state] : CHECK_STATE_KO[state];
+}
 
 export function readReasonText(reason: string | null | undefined, locale: DevHqLocale = 'ko'): string {
   const table: Record<string, string> = BOARD_ACTIVITY_COPY[locale].readReasons;
@@ -154,22 +180,35 @@ const DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'nu
 const CLOCK = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' });
 
 /** Seoul time: `06:41` today, `12/21 06:41` on another day. */
-export function seoulTime(iso: string | null | undefined, now: number = Date.now()): string {
+export function seoulTime(iso: string | null | undefined, now: number = Date.now(), locale: DevHqLocale = 'ko'): string {
   const ms = Date.parse(iso || '');
-  if (!Number.isFinite(ms)) return '시각 없음';
+  if (!Number.isFinite(ms)) return BOARD_ACTIVITY_COPY[locale].timeKinds.missing;
   const day = DAY.format(ms);
   const clock = CLOCK.format(ms);
   return day === DAY.format(now) ? clock : `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))} ${clock}`;
 }
 
 /** What a merge's deploy column says. */
-export function deployTextKo(deploy: readonly { labelKo: string; state: DeployState }[]): { text: string; waiting: boolean } {
-  if (deploy.length === 0) return { text: '배포 기록 없음', waiting: false };
+export function deployText(
+  deploy: readonly { labelKo: string; state: DeployState }[],
+  locale: DevHqLocale = 'ko',
+): { text: string; waiting: boolean } {
+  const en = locale === 'en';
+  if (deploy.length === 0) return { text: en ? 'No deploy record' : '배포 기록 없음', waiting: false };
   const waiting = deploy.filter((d) => d.state === 'waiting').map((d) => d.labelKo);
-  if (waiting.length > 0) return { text: `${waiting.join('·')} 배포 대기`, waiting: true };
-  if (deploy.some((d) => d.state === 'unknown')) return { text: '확인하지 못함', waiting: false };
-  if (deploy.every((d) => d.state === 'not_needed')) return { text: '배포할 것 없음', waiting: false };
-  return { text: '라이브', waiting: false };
+  if (waiting.length > 0) {
+    return {
+      text: en ? `${waiting.join(' · ')} deploy pending` : `${waiting.join('·')} 배포 대기`,
+      waiting: true,
+    };
+  }
+  if (deploy.some((d) => d.state === 'unknown')) return { text: en ? 'Could not verify' : '확인하지 못함', waiting: false };
+  if (deploy.every((d) => d.state === 'not_needed')) return { text: en ? 'Nothing to deploy' : '배포할 것 없음', waiting: false };
+  return { text: en ? 'Live' : '라이브', waiting: false };
+}
+
+export function deployTextKo(deploy: readonly { labelKo: string; state: DeployState }[]): { text: string; waiting: boolean } {
+  return deployText(deploy, 'ko');
 }
 
 export interface BoardCounts {
@@ -574,7 +613,7 @@ export function formatOpenPrCount(counts: BoardCounts, locale: DevHqLocale): str
   return locale === 'ko' ? `${counts.openPrs}건 이상` : `${counts.openPrs} or more`;
 }
 
-export function boardCounts(board: DevBoardDto): BoardCounts {
+export function boardCounts(board: DevBoardDto, locale: DevHqLocale = 'ko'): BoardCounts {
   const claude = board.claude ?? NO_CLAUDE;
   const readable = board.github.repos.filter((r) => r.status === 'ok');
   // A stale repo carries the last good list after a failed read, so it is not a current number.
@@ -592,7 +631,7 @@ export function boardCounts(board: DevBoardDto): BoardCounts {
     missingRepos: board.github.repos.filter((r) => !withChecks.includes(r)).map((r) => r.labelKo),
     missingReasons: board.github.repos
       .filter((r) => !withChecks.includes(r))
-      .map((r) => `${r.labelKo}: ${missingReasonKo((r as { failuresReason?: string | null; reason?: string | null }).failuresReason ?? (r as { reason?: string | null }).reason ?? null)}`),
+      .map((r) => `${r.labelKo}: ${missingReasonText((r as { failuresReason?: string | null; reason?: string | null }).failuresReason ?? (r as { reason?: string | null }).reason ?? null, locale)}`),
   };
 }
 

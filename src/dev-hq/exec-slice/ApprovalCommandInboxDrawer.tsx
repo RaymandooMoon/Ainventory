@@ -66,11 +66,11 @@ interface ApprovalCommandInboxDrawerProps {
   readonly onClose: () => void;
 }
 
-const ACTION_TYPE_META: Record<ApprovalActionType, { label: string; color: string; requiresTwoStep: boolean }> = {
-  github_merge: { label: 'GitHub PR 머지', color: '#38BDF8', requiresTwoStep: true },
-  github_workflow: { label: 'Actions 배포 실행', color: '#A78BFA', requiresTwoStep: true },
-  cbt_approve: { label: 'CBT 피드백 승인', color: '#4ADE80', requiresTwoStep: true },
-  standard: { label: '일반 AI 결재', color: '#D6B889', requiresTwoStep: false },
+const ACTION_TYPE_META: Record<ApprovalActionType, { label: string; labelEn: string; color: string; requiresTwoStep: boolean }> = {
+  github_merge: { label: 'GitHub PR 머지', labelEn: 'GitHub PR merge', color: '#38BDF8', requiresTwoStep: true },
+  github_workflow: { label: 'Actions 배포 실행', labelEn: 'Actions deploy run', color: '#A78BFA', requiresTwoStep: true },
+  cbt_approve: { label: 'CBT 피드백 승인', labelEn: 'CBT feedback approval', color: '#4ADE80', requiresTwoStep: true },
+  standard: { label: '일반 AI 결재', labelEn: 'AI approval', color: '#D6B889', requiresTwoStep: false },
 };
 
 export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProps> = ({
@@ -89,6 +89,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
   onTriggerRelayBriefing,
   onClose,
 }) => {
+  const en = locale === 'en';
   const [tab, setTab] = useState<'approvals' | 'commands'>(initialTab);
   useEffect(() => {
     setTab(initialTab);
@@ -122,7 +123,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
   const commandCountView = resolveReadCount(officeStateRead, commands.length);
   const approvalCountText = stateReadable ? approvalCountView.text : '–';
   const commandCountText = stateReadable ? commandCountView.text : '–';
-  const stateMarkLabel = readMarkLabel(officeStateRead, BOARD_ACTIVITY_COPY.ko.sourceKey.labels);
+  const stateMarkLabel = readMarkLabel(officeStateRead, BOARD_ACTIVITY_COPY[locale].sourceKey.labels, locale);
   const confirmCurrent = confirmItem ? approvals.find((a) => a.id === confirmItem.id) : undefined;
   const confirmStaleOrMissing = Boolean(confirmItem && (!confirmCurrent || confirmCurrent.status !== 'pending'));
   const confirmLocked = Boolean(confirmItem && !confirmItem.isSimulated && officeStateRead !== 'read');
@@ -148,7 +149,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
     if (!current || current.status !== 'pending') {
       setExecFeedback({
         ok: false,
-        message: '이미 처리된 결재예요. 목록을 다시 확인해 주세요.',
+        message: en ? 'Already handled. Please refresh the list.' : '이미 처리된 결재예요. 목록을 다시 확인해 주세요.',
       });
       return;
     }
@@ -158,7 +159,10 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
       const res = await onExecuteApproval(current, confirmNote.trim() || undefined);
       if (res.ok) {
         const executedId = current.id;
-        setExecFeedback({ ok: true, message: res.summary || '2단계 안전 확인 후 실행을 완료했습니다.' });
+        setExecFeedback({
+          ok: true,
+          message: res.summary || (en ? 'Executed after step 2 safety check.' : '2단계 안전 확인 후 실행을 완료했습니다.'),
+        });
         scheduleConfirmCloseTimer(closeTimerRef, timerApi, 1200, () => {
           if (!shouldCloseConfirmItem(confirmIdRef.current, executedId)) return;
           setConfirmItem(null);
@@ -167,7 +171,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
       } else {
         setExecFeedback({
           ok: false,
-          message: res.error || '실행 권한 또는 외부 API 응답을 확인해 주세요.',
+          message: res.error || (en ? 'Check execution permissions or the external API response.' : '실행 권한 또는 외부 API 응답을 확인해 주세요.'),
           manualUrl: res.manualUrl || current.externalUrl || null,
         });
       }
@@ -204,8 +208,12 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <div>
-            <div style={{ fontSize: 12.5, fontWeight: 700 }}>{brandName} · 통합 결재 · 명령 인박스</div>
-            <div style={{ fontSize: 10.5, opacity: 0.65 }}>실데이터 PR/CBT 2단계 실행 · 하이브리드 1차 브리핑</div>
+            <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+              {brandName} · {en ? 'Approvals · Command inbox' : '통합 결재 · 명령 인박스'}
+            </div>
+            <div style={{ fontSize: 10.5, opacity: 0.65 }}>
+              {en ? 'Live PR/CBT 2-step execution · 1st-pass briefings' : '실데이터 PR/CBT 2단계 실행 · 하이브리드 1차 브리핑'}
+            </div>
           </div>
           <button
             type="button"
@@ -255,7 +263,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
               fontVariantNumeric: 'tabular-nums',
             }}
           >
-            <span>결재 대기 ({approvalCountText})</span>
+            <span>{en ? `Approvals (${approvalCountText})` : `결재 대기 (${approvalCountText})`}</span>
             {approvalCountView.kind ? (
               <SourceMark
                 kind={approvalCountView.kind}
@@ -285,7 +293,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
               fontVariantNumeric: 'tabular-nums',
             }}
           >
-            <span>명령 타임라인 ({commandCountText})</span>
+            <span>{en ? `Commands (${commandCountText})` : `명령 타임라인 (${commandCountText})`}</span>
             {commandCountView.kind ? (
               <SourceMark
                 kind={commandCountView.kind}
@@ -317,7 +325,9 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                   cursor: syncingApprovals ? 'wait' : 'pointer',
                 }}
               >
-                {syncingApprovals ? 'PR · CBT 동기화 중...' : '↻ 실제 PR · CBT 동기화'}
+                {syncingApprovals
+                  ? (en ? 'Syncing PR · CBT…' : 'PR · CBT 동기화 중...')
+                  : (en ? '↻ Sync live PR · CBT' : '↻ 실제 PR · CBT 동기화')}
               </button>
               <button
                 type="button"
@@ -340,7 +350,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                   whiteSpace: 'nowrap',
                 }}
               >
-                3자 릴레이 브리핑
+                {en ? '3-way briefing' : '3자 릴레이 브리핑'}
               </button>
             </div>
 
@@ -372,11 +382,17 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                 }}
               >
                 {stateReadable ? (
-                  <>
-                    현재 대기 중인 결재가 없습니다. 상단 <strong>실제 PR · CBT 동기화</strong>를 누르면 열린 GitHub PR과 미결 CBT 피드백을 불러옵니다.
-                  </>
+                  en ? (
+                    <>
+                      No pending approvals right now. Press <strong>Sync live PR · CBT</strong> above to load open GitHub PRs and open CBT feedback.
+                    </>
+                  ) : (
+                    <>
+                      현재 대기 중인 결재가 없습니다. 상단 <strong>실제 PR · CBT 동기화</strong>를 누르면 열린 GitHub PR과 미결 CBT 피드백을 불러옵니다.
+                    </>
+                  )
                 ) : (
-                  '아직 읽지 못했어요. 의장 로그인 뒤에 보여요.'
+                  en ? 'Not read yet. Available after Chairman sign-in.' : '아직 읽지 못했어요. 의장 로그인 뒤에 보여요.'
                 )}
               </div>
             ) : (
@@ -403,10 +419,10 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                         <span style={{ fontSize: 10, fontWeight: 700, color: meta.color }}>
                           {item.isSimulated ? (
                             <>
-                              <span data-source="staged">△ 연출</span> · {meta.label} · {item.sourceApp}
+                              <span data-source="staged">{en ? '△ Staged' : '△ 연출'}</span> · {en ? meta.labelEn : meta.label} · {item.sourceApp}
                             </>
                           ) : (
-                            `● ${meta.label} · ${item.sourceApp}`
+                            `● ${en ? meta.labelEn : meta.label} · ${item.sourceApp}`
                           )}
                         </span>
                         {item.externalUrl && (
@@ -416,7 +432,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                             rel="noopener noreferrer"
                             style={{ fontSize: 10, fontWeight: 700, color: '#38BDF8', textDecoration: 'none' }}
                           >
-                            원본 ↗
+                            {en ? 'Source ↗' : '원본 ↗'}
                           </a>
                         )}
                       </div>
@@ -436,7 +452,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                                 rel="noopener noreferrer"
                                 style={{ color: '#38BDF8', fontWeight: 700 }}
                               >
-                                수동 열기 ↗
+                                {en ? 'Open manually ↗' : '수동 열기 ↗'}
                               </a>
                             </>
                           )}
@@ -461,7 +477,9 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                             cursor: decisionLocked ? 'not-allowed' : 'pointer',
                           }}
                         >
-                          {meta.requiresTwoStep ? '2단계 확인 · 실행' : '승인 확인'}
+                          {meta.requiresTwoStep
+                            ? (en ? 'Step 2 confirm · run' : '2단계 확인 · 실행')
+                            : (en ? 'Approve' : '승인 확인')}
                         </button>
                         <button
                           type="button"
@@ -479,12 +497,12 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                             cursor: decisionLocked ? 'not-allowed' : 'pointer',
                           }}
                         >
-                          반려
+                          {en ? 'Decline' : '반려'}
                         </button>
                       </div>
                       {decisionLocked && (
                         <div style={{ fontSize: 10.5, opacity: 0.78, marginTop: 2, lineHeight: 1.4 }}>
-                          연결을 다시 확인하는 중이라 지금은 결재할 수 없어요.
+                          {en ? 'Reconnecting right now, so approvals are paused.' : '연결을 다시 확인하는 중이라 지금은 결재할 수 없어요.'}
                         </div>
                       )}
                     </div>
@@ -495,7 +513,9 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
 
             {historyApprovals.length > 0 && (
               <div style={{ marginTop: 4 }}>
-                <div style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.6, marginBottom: 5 }}>최근 결재 처리 내역</div>
+                <div style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.6, marginBottom: 5 }}>
+                  {en ? 'Recent approval history' : '최근 결재 처리 내역'}
+                </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   {historyApprovals.map((item) => (
                     <div
@@ -511,7 +531,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                       }}
                     >
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {item.isSimulated ? <span data-source="staged">연출 · </span> : null}
+                        {item.isSimulated ? <span data-source="staged">{en ? 'Staged · ' : '연출 · '}</span> : null}
                         {item.title}
                       </span>
                       <span
@@ -544,13 +564,17 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                 }}
               >
                 {stateReadable
-                  ? '아직 보낸 지시가 없습니다. 임원에게 지시를 보내면 담당자, 실행 경로(OAuth 워커 또는 MCP), 진행 상태가 여기에 표시됩니다.'
-                  : '아직 읽지 못했어요. 의장 로그인 뒤에 보여요.'}
+                  ? en
+                    ? 'No commands sent yet. Send a command to see its owner, route (OAuth worker or MCP), and status here.'
+                    : '아직 보낸 지시가 없습니다. 임원에게 지시를 보내면 담당자, 실행 경로(OAuth 워커 또는 MCP), 진행 상태가 여기에 표시됩니다.'
+                  : en
+                    ? 'Not read yet. Available after Chairman sign-in.'
+                    : '아직 읽지 못했어요. 의장 로그인 뒤에 보여요.'}
               </div>
             ) : (
               commands.slice(0, 12).map((cmd) => {
-                const { label: statusLabel, color: statusColor } = describeCommandStatus(cmd);
-                const routeLine = describeCommandRoute(cmd);
+                const { label: statusLabel, color: statusColor } = describeCommandStatus(cmd, locale);
+                const routeLine = describeCommandRoute(cmd, locale);
                 return (
                   <div
                     key={cmd.id}
@@ -596,7 +620,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                         }}
                       >
                         <div style={{ fontSize: 9.5, fontWeight: 700, color: '#38BDF8', marginBottom: 2 }}>
-                          ● 1차 브리핑 ({describeBriefSource(cmd)})
+                          {en ? '● 1st briefing' : '● 1차 브리핑'} ({describeBriefSource(cmd, locale)})
                         </div>
                         {cmd.aiBrief}
                       </div>
@@ -648,7 +672,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
             }}
           >
             <div style={{ fontSize: 11, fontWeight: 700, color: '#D6B889' }}>
-              ● 2단계 안전 확인 · 실제 프로덕션 실행
+              {en ? '● Step 2 safety check · Live production run' : '● 2단계 안전 확인 · 실제 프로덕션 실행'}
             </div>
             <div style={{ fontSize: 14, fontWeight: 800, lineHeight: 1.35 }}>{confirmItem.title}</div>
             <div
@@ -661,22 +685,26 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
               }}
             >
               <div>
-                실행 유형:{' '}
-                <strong>{ACTION_TYPE_META[confirmItem.actionType ?? 'standard'].label}</strong>
+                {en ? 'Action type: ' : '실행 유형: '}
+                <strong>
+                  {en
+                    ? ACTION_TYPE_META[confirmItem.actionType ?? 'standard'].labelEn
+                    : ACTION_TYPE_META[confirmItem.actionType ?? 'standard'].label}
+                </strong>
               </div>
               {confirmItem.meta?.repo ? (
                 <div>
-                  대상 저장소: <strong>{String(confirmItem.meta.repo)}</strong>
+                  {en ? 'Repository: ' : '대상 저장소: '}<strong>{String(confirmItem.meta.repo)}</strong>
                 </div>
               ) : null}
               {confirmItem.meta?.pullNumber ? (
                 <div>
-                  대상 PR: <strong>#{String(confirmItem.meta.pullNumber)} (Squash Merge)</strong>
+                  {en ? 'Pull request: ' : '대상 PR: '}<strong>#{String(confirmItem.meta.pullNumber)} (Squash Merge)</strong>
                 </div>
               ) : null}
               {confirmItem.meta?.feedbackId ? (
                 <div>
-                  대상 CBT 리포트: <strong>#{String(confirmItem.meta.feedbackId)} → approved_for_dev</strong>
+                  {en ? 'CBT report: ' : '대상 CBT 리포트: '}<strong>#{String(confirmItem.meta.feedbackId)} → approved_for_dev</strong>
                 </div>
               ) : null}
               {confirmItem.summary && <div style={{ opacity: 0.78, marginTop: 4 }}>{confirmItem.summary}</div>}
@@ -687,7 +715,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
               data-testid="inbox-confirm-note-input"
               value={confirmNote}
               onChange={(e) => setConfirmNote(e.target.value)}
-              placeholder="선택: 감사 원장에 남길 승인 메모..."
+              placeholder={en ? 'Optional: approval note for the audit log…' : '선택: 감사 원장에 남길 승인 메모...'}
               style={{
                 width: '100%',
                 boxSizing: 'border-box',
@@ -721,7 +749,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                       rel="noopener noreferrer"
                       style={{ color: '#38BDF8', fontWeight: 700, textDecoration: 'none' }}
                     >
-                      외부 콘솔에서 수동 처리 ↗
+                      {en ? 'Handle manually in external console ↗' : '외부 콘솔에서 수동 처리 ↗'}
                     </a>
                   </div>
                 )}
@@ -730,13 +758,13 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
 
             {confirmLocked && (
               <div style={{ fontSize: 10.5, opacity: 0.78, lineHeight: 1.4 }}>
-                연결을 다시 확인하는 중이라 지금은 결재할 수 없어요.
+                {en ? 'Reconnecting right now, so approvals are paused.' : '연결을 다시 확인하는 중이라 지금은 결재할 수 없어요.'}
               </div>
             )}
 
             {confirmStaleOrMissing && !execFeedback && (
               <div style={{ fontSize: 10.5, opacity: 0.78, lineHeight: 1.4 }}>
-                이미 처리된 결재예요. 목록을 다시 확인해 주세요.
+                {en ? 'Already handled. Please refresh the list.' : '이미 처리된 결재예요. 목록을 다시 확인해 주세요.'}
               </div>
             )}
 
@@ -758,7 +786,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                   cursor: 'pointer',
                 }}
               >
-                취소
+                {en ? 'Cancel' : '취소'}
               </button>
               <button
                 type="button"
@@ -778,7 +806,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                   cursor: executing ? 'wait' : confirmLocked || confirmStaleOrMissing ? 'not-allowed' : 'pointer',
                 }}
               >
-                {executing ? '실행 중...' : '최종 실행 확인'}
+                {executing ? (en ? 'Running…' : '실행 중...') : (en ? 'Confirm and run' : '최종 실행 확인')}
               </button>
             </div>
           </div>

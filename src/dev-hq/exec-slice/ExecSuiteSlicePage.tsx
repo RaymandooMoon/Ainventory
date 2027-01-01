@@ -75,6 +75,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
     mooncrewMode,
     execCount: publicRooms.execCount,
     boardroomCount: publicRooms.boardroomCount,
+    locale: view.locale,
   });
   return (
     <div
@@ -151,6 +152,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
         <MooncrewOfficePanel
           office={mooncrew.office}
           live={mooncrew.live}
+          locale={view.locale}
           onChanged={() => void mooncrew.refresh()}
           onOpenCastingStudio={() => setCastingStudioOpen(true)}
         />
@@ -159,7 +161,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
       {castingStudioOpen && mooncrewMode && mooncrew.office?.kind === 'ready' ? (
         <AvatarCastingStudio
           mode="mooncrew"
-          lang="ko"
+          lang={view.locale}
           initialSlots={buildInitialMooncrewSlots(mooncrew.office.agents)}
           onCommit={async (nextSlots) => {
             if (mooncrew.office?.kind !== 'ready') return [];
@@ -174,7 +176,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
       {castingStudioOpen && !mooncrewMode ? (
         <AvatarCastingStudio
           mode="executive"
-          lang="ko"
+          lang={view.locale}
           initialSlots={buildInitialExecutiveSlots(pack)}
           onCommit={(nextSlots) => {
             handleApplyExecutiveCasting(nextSlots);
@@ -194,7 +196,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
             open={ainTalkOpen}
             onOpen={() => setAinTalkOpen(true)}
             onClose={() => setAinTalkOpen(false)}
-            locale="ko"
+            locale={view.locale}
             skin="clay-diorama"
             chairmanAuthenticated={!publicViewMode && chairmanAuthenticated}
             chairmanToken=""

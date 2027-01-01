@@ -5,12 +5,25 @@ export const READ_LINK_COPIED_LABEL = '복사됨';
 export const READ_LINK_FAILED_LABEL = '복사 실패';
 export const READ_LINK_RESET_MS = 2000;
 
+export function readLinkDefaultLabel(locale: 'ko' | 'en' = 'ko'): string {
+  return locale === 'en' ? 'Copy view link' : READ_LINK_DEFAULT_LABEL;
+}
+
+export function readLinkCopiedLabel(locale: 'ko' | 'en' = 'ko'): string {
+  return locale === 'en' ? 'Copied' : READ_LINK_COPIED_LABEL;
+}
+
+export function readLinkFailedLabel(locale: 'ko' | 'en' = 'ko'): string {
+  return locale === 'en' ? 'Copy failed' : READ_LINK_FAILED_LABEL;
+}
+
 export interface ReadLinkCopyDeps<TTimer = ReturnType<typeof setTimeout>> {
   readonly fetchImpl?: typeof fetch;
   readonly writeText?: (text: string) => Promise<void>;
   readonly setTimeoutImpl?: (cb: () => void, ms: number) => TTimer;
   readonly clearTimeoutImpl?: (id: TTimer) => void;
   readonly resetMs?: number;
+  readonly locale?: 'ko' | 'en';
   readonly onLabel: (label: string) => void;
 }
 
@@ -23,6 +36,7 @@ export interface ReadLinkCopyController {
 export function createReadLinkCopyController<TTimer = ReturnType<typeof setTimeout>>(
   deps: ReadLinkCopyDeps<TTimer>,
 ): ReadLinkCopyController {
+  const locale = deps.locale ?? 'ko';
   const fetchFn = deps.fetchImpl ?? fetch;
   const writeTextFn = deps.writeText ?? ((text: string) => navigator.clipboard.writeText(text));
   const setTimer = deps.setTimeoutImpl ?? ((cb, ms) => setTimeout(cb, ms) as unknown as TTimer);
@@ -57,18 +71,18 @@ export function createReadLinkCopyController<TTimer = ReturnType<typeof setTimeo
       }
       if (seq !== attempt) return ok;
       cancelTimer();
-      deps.onLabel(ok ? READ_LINK_COPIED_LABEL : READ_LINK_FAILED_LABEL);
+      deps.onLabel(ok ? readLinkCopiedLabel(locale) : readLinkFailedLabel(locale));
       timer = setTimer(() => {
         timer = null;
         if (seq !== attempt) return;
-        deps.onLabel(READ_LINK_DEFAULT_LABEL);
+        deps.onLabel(readLinkDefaultLabel(locale));
       }, resetMs);
       return ok;
     },
     reset(): void {
       attempt += 1;
       cancelTimer();
-      deps.onLabel(READ_LINK_DEFAULT_LABEL);
+      deps.onLabel(readLinkDefaultLabel(locale));
     },
     dispose(): void {
       attempt += 1;

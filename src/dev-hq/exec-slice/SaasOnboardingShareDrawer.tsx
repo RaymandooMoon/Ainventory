@@ -133,15 +133,26 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
     const cleanRepo = draftRepo.trim();
 
     if (!TENANT_SLUG_RE.test(cleanTenant)) {
-      setWorkspaceNotice({ ok: false, text: '워크스페이스 ID는 영문 소문자·숫자·하이픈(2~48자)만 가능해요.' });
+      setWorkspaceNotice({
+        ok: false,
+        text: en
+          ? 'Workspace ID must be 2–48 lowercase letters, numbers, or hyphens.'
+          : '워크스페이스 ID는 영문 소문자·숫자·하이픈(2~48자)만 가능해요.',
+      });
       return;
     }
     if (!cleanBrand) {
-      setWorkspaceNotice({ ok: false, text: '브랜드/프로젝트 이름을 입력해 주세요.' });
+      setWorkspaceNotice({
+        ok: false,
+        text: en ? 'Enter a brand or project name.' : '브랜드/프로젝트 이름을 입력해 주세요.',
+      });
       return;
     }
     if (cleanRepo && !REPO_SLUG_RE.test(cleanRepo)) {
-      setWorkspaceNotice({ ok: false, text: 'GitHub 저장소는 owner/repo 형식이어야 해요.' });
+      setWorkspaceNotice({
+        ok: false,
+        text: en ? 'GitHub repository must be in owner/repo format.' : 'GitHub 저장소는 owner/repo 형식이어야 해요.',
+      });
       return;
     }
 
@@ -216,7 +227,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
         </div>
         <button
           type="button"
-          aria-label="닫기"
+          aria-label={en ? 'Close' : '닫기'}
           onClick={onClose}
           style={{ border: 'none', background: 'transparent', color: 'inherit', opacity: 0.65, cursor: 'pointer', fontSize: 14 }}
         >
@@ -227,7 +238,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
       {/* Segmented Tabs */}
       <div
         role="tablist"
-        aria-label="SaaS 설정 탭"
+        aria-label={en ? 'Setup tabs' : 'SaaS 설정 탭'}
         style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(3, 1fr)',
@@ -287,15 +298,15 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
               gap: 7,
             }}
           >
-            <div style={{ fontSize: 11, fontWeight: 700 }}>① 내 프로젝트 워크스페이스 지정</div>
+            <div style={{ fontSize: 11, fontWeight: 700 }}>{en ? '① Set your project workspace' : '① 내 프로젝트 워크스페이스 지정'}</div>
             <div style={WORKSPACE_PAIR_GRID_STYLE}>
               <label style={WORKSPACE_PAIR_LABEL_STYLE}>
-                <span style={{ opacity: 0.7 }}>브랜드명</span>
+                <span style={{ opacity: 0.7 }}>{en ? 'Brand name' : '브랜드명'}</span>
                 <input
                   type="text"
                   value={draftBrand}
                   onChange={(e) => setDraftBrand(e.target.value)}
-                  placeholder="예: MyStudio"
+                  placeholder={en ? 'e.g. MyStudio' : '예: MyStudio'}
                   style={{
                     ...WORKSPACE_PAIR_INPUT_STYLE,
                     border: subtleBorder,
@@ -305,7 +316,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                 />
               </label>
               <label style={WORKSPACE_PAIR_LABEL_STYLE}>
-                <span style={{ opacity: 0.7 }}>테넌트 ID</span>
+                <span style={{ opacity: 0.7 }}>{en ? 'Tenant ID' : '테넌트 ID'}</span>
                 <input
                   type="text"
                   value={draftTenant}
@@ -321,7 +332,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
               </label>
             </div>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10 }}>
-              <span style={{ opacity: 0.7 }}>GitHub 저장소 (owner/repo)</span>
+              <span style={{ opacity: 0.7 }}>{en ? 'GitHub repository (owner/repo)' : 'GitHub 저장소 (owner/repo)'}</span>
               <input
                 type="text"
                 value={draftRepo}
@@ -353,7 +364,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                 cursor: applyingWorkspace ? 'wait' : 'pointer',
               }}
             >
-              {applyingWorkspace ? '워크스페이스 반영 중...' : en ? 'Apply to project' : '내 프로젝트에 적용'}
+              {applyingWorkspace ? (en ? 'Applying…' : '워크스페이스 반영 중...') : en ? 'Apply to project' : '내 프로젝트에 적용'}
             </button>
             {workspaceNotice && (
               <div
@@ -394,7 +405,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                   cursor: 'pointer',
                 }}
               >
-                {copyLabel('mcp', 'MCP JSON 복사')}
+                {copyLabel('mcp', en ? 'Copy MCP JSON' : 'MCP JSON 복사')}
               </button>
             </div>
             <pre
@@ -429,7 +440,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                   cursor: 'pointer',
                 }}
               >
-                {copyLabel('curl', '1줄 Heartbeat 복사')}
+                {copyLabel('curl', en ? 'Copy 1-line heartbeat' : '1줄 Heartbeat 복사')}
               </button>
               <button
                 type="button"
@@ -447,7 +458,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                   cursor: 'pointer',
                 }}
               >
-                {copyLabel('webhook', 'GitHub 웹훅 복사')}
+                {copyLabel('webhook', en ? 'Copy GitHub webhook' : 'GitHub 웹훅 복사')}
               </button>
             </div>
           </div>
@@ -551,7 +562,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                   cursor: 'pointer',
                 }}
               >
-                {copyLabel('badge-md', 'README 배지 복사')}
+                {copyLabel('badge-md', en ? 'Copy README badge' : 'README 배지 복사')}
               </button>
               <button
                 type="button"
@@ -569,7 +580,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                   cursor: 'pointer',
                 }}
               >
-                {copyLabel('embed', 'iframe 임베드 복사')}
+                {copyLabel('embed', en ? 'Copy iframe embed' : 'iframe 임베드 복사')}
               </button>
             </div>
           </div>
@@ -587,7 +598,9 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: 11, fontWeight: 700 }}>프라이버시 자동 마스킹 미리보기</span>
+              <span style={{ fontSize: 11, fontWeight: 700 }}>
+                {en ? 'Automatic privacy masking preview' : '프라이버시 자동 마스킹 미리보기'}
+              </span>
               <span
                 style={{
                   fontSize: 9.5,
@@ -603,12 +616,20 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
             </div>
             <div style={{ fontSize: 10.5, lineHeight: 1.45, fontVariantNumeric: 'tabular-nums' }}>
               <div>
-                <strong>공개:</strong> {publicStatus?.brandName || brandName} ·{' '}
-                {publicStatus ? `${publicStatus.activeAgents}/${publicStatus.totalAgents}명 활동` : '–'} ·{' '}
-                {publicStatus?.activityCategory || '확인 전 / Not checked'}
+                <strong>{en ? 'Public:' : '공개:'}</strong> {publicStatus?.brandName || brandName} ·{' '}
+                {publicStatus
+                  ? en
+                    ? `${publicStatus.activeAgents}/${publicStatus.totalAgents} active`
+                    : `${publicStatus.activeAgents}/${publicStatus.totalAgents}명 활동`
+                  : '–'}{' '}
+                ·{' '}
+                {publicStatus?.activityCategory || (en ? 'Not checked' : '확인 전 / Not checked')}
               </div>
               <div style={{ opacity: 0.68, marginTop: 3 }}>
-                <strong>차단됨:</strong> 커밋 메시지, PR 제목·URL, 결재 내역, 내부 명령, API 키는 공개 API에서 원천 제외됩니다.
+                <strong>{en ? 'Hidden:' : '차단됨:'}</strong>{' '}
+                {en
+                  ? 'Commit messages, PR titles/URLs, approvals, internal commands, and API keys are never included in the public API.'
+                  : '커밋 메시지, PR 제목·URL, 결재 내역, 내부 명령, API 키는 공개 API에서 원천 제외됩니다.'}
               </div>
             </div>
             <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
@@ -628,7 +649,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                   cursor: 'pointer',
                 }}
               >
-                {copyLabel('public-url', '공개 링크 복사')}
+                {copyLabel('public-url', en ? 'Copy public link' : '공개 링크 복사')}
               </button>
               <button
                 type="button"
@@ -646,7 +667,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                   cursor: 'pointer',
                 }}
               >
-                공개 뷰 미리보기 →
+                {en ? 'Preview public view →' : '공개 뷰 미리보기 →'}
               </button>
             </div>
           </div>
@@ -657,7 +678,9 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
       {tab === 'skins' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
           <div style={{ fontSize: 10.5, opacity: 0.72, lineHeight: 1.4 }}>
-            오피스 분위기와 HUD 톤을 즉시 전환합니다. 모든 스킨은 8pt 그리드와 높은 텍스트 대비를 유지합니다.
+            {en
+              ? 'Switch the office mood and HUD tone instantly. Every skin keeps an 8pt grid and high text contrast.'
+              : '오피스 분위기와 HUD 톤을 즉시 전환합니다. 모든 스킨은 8pt 그리드와 높은 텍스트 대비를 유지합니다.'}
           </div>
           {OFFICE_SKINS.map((skin) => {
             const active = activeSkinId === skin.id;
@@ -683,7 +706,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
               >
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span style={{ fontSize: 11.5, fontWeight: 700 }}>{skin.nameKo}</span>
+                    <span style={{ fontSize: 11.5, fontWeight: 700 }}>{en ? skin.nameEn : skin.nameKo}</span>
                     <span
                       style={{
                         fontSize: 9,
@@ -697,7 +720,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
                       {skin.tier}
                     </span>
                   </div>
-                  <div style={{ fontSize: 10, opacity: 0.68, marginTop: 2 }}>{skin.taglineKo}</div>
+                  <div style={{ fontSize: 10, opacity: 0.68, marginTop: 2 }}>{en ? skin.taglineEn : skin.taglineKo}</div>
                 </div>
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
                   {skin.previewSwatches.map((hex) => (

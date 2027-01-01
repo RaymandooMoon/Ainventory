@@ -92,19 +92,30 @@ export function describeOfficeCanvasAriaLabel(opts: {
   readonly mooncrewMode: boolean;
   readonly execCount: number | null;
   readonly boardroomCount: number | null;
+  readonly locale?: 'ko' | 'en';
 }): string {
-  const roomLabel = opts.activeRoomId === 'boardroom-suite' ? '대회의실' : '임원실';
+  const en = opts.locale === 'en';
+  const roomLabel = en
+    ? (opts.activeRoomId === 'boardroom-suite' ? 'Boardroom' : 'Executive Suite')
+    : (opts.activeRoomId === 'boardroom-suite' ? '대회의실' : '임원실');
   if (opts.mooncrewMode) {
     if (opts.execCount === null || opts.boardroomCount === null) {
-      return `${opts.brandName} AI 사무실, 현재 공간 ${roomLabel}. 상단 버튼으로 공간을 바꿀 수 있어요.`;
+      return en
+        ? `${opts.brandName} AI office, current room: ${roomLabel}. Use the buttons above to switch rooms.`
+        : `${opts.brandName} AI 사무실, 현재 공간 ${roomLabel}. 상단 버튼으로 공간을 바꿀 수 있어요.`;
     }
-    return `${opts.brandName} AI 사무실, 현재 공간 ${roomLabel}. 임원실 AI ${opts.execCount}명, 대회의실 AI ${opts.boardroomCount}명. 상단 버튼으로 공간을 바꿀 수 있어요.`;
+    return en
+      ? `${opts.brandName} AI office, current room: ${roomLabel}. Executive Suite ${opts.execCount} AI, Boardroom ${opts.boardroomCount} AI. Use the buttons above to switch rooms.`
+      : `${opts.brandName} AI 사무실, 현재 공간 ${roomLabel}. 임원실 AI ${opts.execCount}명, 대회의실 AI ${opts.boardroomCount}명. 상단 버튼으로 공간을 바꿀 수 있어요.`;
   }
-  return `${opts.brandName} AI 사무실, 현재 공간 ${roomLabel}. 임원실 캐릭터 ${opts.execCount ?? 0}명, 대회의실 캐릭터 ${opts.boardroomCount ?? 0}명.`;
+  return en
+    ? `${opts.brandName} AI office, current room: ${roomLabel}. Executive Suite ${opts.execCount ?? 0} characters, Boardroom ${opts.boardroomCount ?? 0} characters.`
+    : `${opts.brandName} AI 사무실, 현재 공간 ${roomLabel}. 임원실 캐릭터 ${opts.execCount ?? 0}명, 대회의실 캐릭터 ${opts.boardroomCount ?? 0}명.`;
 }
 
 export function buildOledWarRoomTelemetry(opts: {
   readonly tenantId: string;
+  readonly locale?: 'ko' | 'en';
   readonly brandName: string;
   readonly accentHex?: string;
   /** null when the server's list was not read. */
@@ -124,6 +135,7 @@ export function buildOledWarRoomTelemetry(opts: {
       : null;
   return {
     tenantId: opts.tenantId,
+    ...(opts.locale ? { locale: opts.locale } : {}),
     brandName: opts.brandName,
     accentHex: opts.accentHex || '#D6B889',
     pendingApprovals: opts.pendingApprovals,

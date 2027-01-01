@@ -83,7 +83,8 @@ export function useSliceCoreState() {
   const [solarHour, setSolarHour] = useState<number>(21.0);
   const [weather, setWeather] = useState<SliceWeatherKind>('clear');
   const [weatherLevel, setWeatherLevel] = useState<SliceWeatherLevel>(2);
-  const [liveWeatherBadge, setLiveWeatherBadge] = useState<string>('날씨 확인 중');
+  const isEn = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('lang') === 'en';
+  const [liveWeatherBadge, setLiveWeatherBadge] = useState<string>(isEn ? 'Checking weather' : '날씨 확인 중');
   const [curtainsClosed, setCurtainsClosed] = useState<boolean>(false);
   const [lightsMode, setLightsMode] = useState<LightsMode>('auto');
   const [preset, setPreset] = useState<SliceCameraPreset>('ALL');
@@ -145,7 +146,9 @@ export function useSliceCoreState() {
   const [integrationsRead, setIntegrationsRead] = useState<ReadState>('pending');
   const [initialProbeDone, setInitialProbeDone] = useState<boolean>(false);
   const [latestHeadline, setLatestHeadline] = useState<string>(() =>
-    isMooncrewOfficeSource(window.location.search) ? 'AI 동료 상태를 읽는 중' : '연동 상태를 읽는 중'
+    isMooncrewOfficeSource(window.location.search)
+      ? (isEn ? 'Loading AI crew status' : 'AI 동료 상태를 읽는 중')
+      : (isEn ? 'Loading connector status' : '연동 상태를 읽는 중')
   );
   const [probing, setProbing] = useState<boolean>(false);
   const [syncingApprovals, setSyncingApprovals] = useState<boolean>(false);
@@ -490,7 +493,7 @@ export function useSliceCoreState() {
         nextThinkAtByAgentRef.current[agentId] = Date.now() + 26_000;
         setBrainErrorByAgent((prev) => ({
           ...prev,
-          [agentId]: data.error || `AI 브레인 호출 실패 (HTTP ${res.status})`,
+          [agentId]: data.error || (isEn ? `AI request failed (HTTP ${res.status})` : `AI 브레인 호출 실패 (HTTP ${res.status})`),
         }));
       }
     } catch {
@@ -498,7 +501,7 @@ export function useSliceCoreState() {
       nextThinkAtByAgentRef.current[agentId] = Date.now() + 26_000;
       setBrainErrorByAgent((prev) => ({
         ...prev,
-        [agentId]: '서버 AI 브레인 API에 연결할 수 없습니다.',
+        [agentId]: isEn ? 'Could not reach the server AI API.' : '서버 AI 브레인 API에 연결할 수 없습니다.',
       }));
     } finally {
       if (isCurrent()) {
@@ -507,7 +510,7 @@ export function useSliceCoreState() {
         ctrlRef.current?.setThinkingAgent(null);
       }
     }
-  }, []);
+  }, [isEn]);
 
   const handleUpdateAgentBrain = useCallback(
     async (agentId: string, patch: { modelId?: string; autonomyEnabled?: boolean }) => {
@@ -557,18 +560,23 @@ export function useSliceCoreState() {
         setAgentBrainProfiles((prev) => ({ ...prev, [agentId]: prevProfile }));
         setBrainErrorByAgent((prev) => ({
           ...prev,
-          [agentId]: res.status === 401 || res.status === 503 ? '의장님 인증 후 변경이 저장됩니다.' : `모델 저장 실패 (HTTP ${res.status})`,
+          [agentId]:
+            res.status === 401 || res.status === 503
+              ? (isEn ? 'Changes save after Chairman sign-in.' : '의장님 인증 후 변경이 저장됩니다.')
+              : (isEn ? `Could not save model (HTTP ${res.status})` : `모델 저장 실패 (HTTP ${res.status})`),
         }));
       } catch {
         if (!isCurrent()) return;
         setAgentBrainProfiles((prev) => ({ ...prev, [agentId]: prevProfile }));
         setBrainErrorByAgent((prev) => ({
           ...prev,
-          [agentId]: '서버와 통신할 수 없어 이전 설정으로 되돌렸습니다.',
+          [agentId]: isEn
+            ? 'Could not reach the server, so the previous setting was restored.'
+            : '서버와 통신할 수 없어 이전 설정으로 되돌렸습니다.',
         }));
       }
     },
-    [pack.tenant.tenantId, agentBrainProfiles]
+    [pack.tenant.tenantId, agentBrainProfiles, isEn]
   );
 
   // Mount 2D Pre-Rendered Engine once and bind live pack & spatial prop click handler

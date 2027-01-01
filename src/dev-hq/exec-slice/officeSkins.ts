@@ -3,7 +3,9 @@ export type OfficeSkinId = 'apple-mono' | 'oled-noir' | 'atelier-gold' | 'midnig
 export interface OfficeSkinDefinition {
   readonly id: OfficeSkinId;
   readonly nameKo: string;
+  readonly nameEn: string;
   readonly taglineKo: string;
+  readonly taglineEn: string;
   readonly tier: 'FREE' | 'PRO';
   readonly accentHex: string;
   readonly surfaceTintNoir: string;
@@ -19,7 +21,9 @@ export const OFFICE_SKINS: readonly OfficeSkinDefinition[] = [
   {
     id: 'apple-mono',
     nameKo: 'Apple 모노크롬',
+    nameEn: 'Apple Monochrome',
     taglineKo: '기본 무채색 미니멀 · 높은 가독성',
+    taglineEn: 'Minimal neutral tones · high readability',
     tier: 'FREE',
     accentHex: '#FFFFFF',
     surfaceTintNoir: 'rgba(14, 15, 18, 0.90)',
@@ -31,7 +35,9 @@ export const OFFICE_SKINS: readonly OfficeSkinDefinition[] = [
   {
     id: 'atelier-gold',
     nameKo: '아틀리에 골드',
+    nameEn: 'Atelier Gold',
     taglineKo: '따뜻한 임원실 샴페인 브라스 톤',
+    taglineEn: 'Warm executive champagne brass tones',
     tier: 'FREE',
     accentHex: '#D6B889',
     surfaceTintNoir: 'rgba(20, 17, 14, 0.92)',
@@ -43,7 +49,9 @@ export const OFFICE_SKINS: readonly OfficeSkinDefinition[] = [
   {
     id: 'oled-noir',
     nameKo: 'OLED 워룸 누아르',
+    nameEn: 'OLED Warroom Noir',
     taglineKo: '퓨어 블랙 고대비 관제실 분위기',
+    taglineEn: 'Pure black high-contrast control room',
     tier: 'PRO',
     accentHex: '#E4E4E7',
     surfaceTintNoir: 'rgba(6, 7, 10, 0.95)',
@@ -55,7 +63,9 @@ export const OFFICE_SKINS: readonly OfficeSkinDefinition[] = [
   {
     id: 'midnight-cyan',
     nameKo: '미드나잇 시안',
+    nameEn: 'Midnight Cyan',
     taglineKo: '차분한 네이비 · 사이버 관제 포인트',
+    taglineEn: 'Calm navy · cyber ops accent',
     tier: 'PRO',
     accentHex: '#38BDF8',
     surfaceTintNoir: 'rgba(9, 16, 26, 0.93)',

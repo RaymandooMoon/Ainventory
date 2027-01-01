@@ -31,7 +31,6 @@ function buildDemoUnknownLabels(
 
 export interface DemoCopy {
   readonly banner: string;
-  readonly shortBanner: string;
   readonly wordlessToggle: string;
   readonly wordlessActive: string;
   readonly prev: string;
@@ -64,7 +63,6 @@ export interface DemoCopy {
 
 export const DEMO_COPY: Readonly<Record<HqLang, DemoCopy>> = Object.freeze({
   en: Object.freeze({
-    shortBanner: 'Demo',
     banner: 'Demo · made-up data',
     wordlessToggle: 'Show icons instead of text',
     wordlessActive: 'Showing symbols and numbers',
@@ -126,7 +124,6 @@ export const DEMO_COPY: Readonly<Record<HqLang, DemoCopy>> = Object.freeze({
     actionAria: 'Available action',
   }),
   ko: Object.freeze({
-    shortBanner: '시연',
     banner: '시연 · 가짜 자료',
     wordlessToggle: '글 대신 기호로 보기',
     wordlessActive: '기호와 숫자 표시 중',

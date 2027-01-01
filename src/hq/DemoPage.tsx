@@ -227,7 +227,7 @@ export function DemoPage({ initialLang }: { initialLang?: HqLang }) {
         <p className="hq-demo-banner" data-testid="hq-demo-banner">
           <SourceShapeSvg kind="staged" size={18} />
           <UiIcon kind="flask" size={18} />
-          <span>{symbolsOnly ? t.shortBanner : t.banner}</span>
+          <span>{t.banner}</span>
         </p>
         <span className="hq-demo-counter" data-testid="hq-demo-counter">
           {step}/{DEMO_STEP_COUNT}

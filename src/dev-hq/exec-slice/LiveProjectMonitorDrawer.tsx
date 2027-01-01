@@ -134,6 +134,18 @@ const AREA_LABELS_KO: Record<string, string> = {
   break: '리프레시',
 };
 
+const AREA_LABELS_EN: Record<string, string> = {
+  github: 'GitHub PR/CI',
+  secrets: 'P0 ops secrets',
+  cbt: 'CBT feedback',
+  stitch: 'Stitch design',
+  infra: 'Infra · Edge',
+  codebase: 'Live codebase',
+  commands: 'Agent command queue',
+  approvals: 'Approvals',
+  break: 'Break',
+};
+
 const ACTION_LABELS_KO: Record<string, string> = {
   WORK_FOCUS: '책상 집중',
   RETURN_DESK: '자리 복귀',
@@ -150,6 +162,24 @@ const ACTION_LABELS_KO: Record<string, string> = {
   VM_AUDIT: 'VM 감사',
   VM_DONE: 'VM 완료',
   VM_ERROR: 'VM 중단',
+};
+
+const ACTION_LABELS_EN: Record<string, string> = {
+  WORK_FOCUS: 'Desk focus',
+  RETURN_DESK: 'Back to desk',
+  BOARDROOM: 'To boardroom',
+  WINDOW: 'Window infra check',
+  CURTAIN_TOGGLE: 'Light · curtain',
+  FREE_ROAM: 'Floor check',
+  COFFEE: 'Espresso break',
+  TIDY_DESK: 'Tidy desk',
+  VM_SESSION: 'VM session',
+  VM_CHAT: 'VM reply',
+  VM_CODE: 'VM code',
+  VM_VERIFY: 'VM verify',
+  VM_AUDIT: 'VM audit',
+  VM_DONE: 'VM done',
+  VM_ERROR: 'VM stopped',
 };
 
 function isVmSessionRecord(item: ExecutiveActivityRecord): boolean {
@@ -207,6 +237,11 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
     return list.slice(0, 30);
   }, [activityLog, actorFilter, vmOnly]);
 
+  const boardLocale = devBoard?.locale ?? locale ?? 'ko';
+  const en = boardLocale === 'en';
+  const areaLabels = en ? AREA_LABELS_EN : AREA_LABELS_KO;
+  const actionLabels = en ? ACTION_LABELS_EN : ACTION_LABELS_KO;
+
   const handleInspectFile = async (relPath: string) => {
     const request = { loading: true, path: relPath, content: null };
     setFilePreview(request);
@@ -227,7 +262,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
           loading: false,
           path: relPath,
           content: null,
-          error: data.error || '파일 미리보기를 불러올 수 없습니다.',
+          error: data.error || (en ? 'Could not load file preview.' : '파일 미리보기를 불러올 수 없습니다.'),
         });
         return;
       }
@@ -245,7 +280,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
         loading: false,
         path: relPath,
         content: null,
-        error: '프로젝트 파일 미리보기 서버에 연결하지 못했습니다.',
+        error: en ? 'Could not reach the file preview server.' : '프로젝트 파일 미리보기 서버에 연결하지 못했습니다.',
       });
     }
   };
@@ -256,7 +291,6 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
   const cardBg = isNoir ? 'rgba(255,255,255,0.045)' : 'rgba(24,24,27,0.04)';
   const borderSubtle = isNoir ? '1px solid rgba(255,255,255,0.11)' : '1px solid rgba(24,24,27,0.12)';
   const mutedText = isNoir ? '#A1A1AA' : '#52525B';
-  const boardLocale = devBoard?.locale ?? locale ?? 'ko';
   const status = projectStatus(!!projectSnapshot, refreshing, boardLocale);
   const metrics = projectSnapshot && projectMetrics(projectSnapshot.secrets, projectSnapshot.cbt, boardLocale);
   const boardCopy = devBoard?.copy ?? BOARD_ACTIVITY_COPY[boardLocale];
@@ -311,13 +345,13 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
               }}
             />
             <span style={{ fontSize: 12.5, fontWeight: 700, letterSpacing: '-0.01em' }}>
-              {brandName} · {devBoard ? '개발 현황판' : '실 프로젝트 동작 모니터'}
+              {brandName} · {devBoard ? (en ? 'Development board' : '개발 현황판') : (en ? 'Project activity monitor' : '실 프로젝트 동작 모니터')}
               {!gcpOk ? ` · ${notCheckedLabel}` : ''}
             </span>
           </div>
           <div style={{ fontSize: 10.5, color: mutedText, marginTop: 1 }}>
             {notLinked ? notLinkedLabel : projectSnapshot
-              ? `${projectSnapshot.project.name} v${projectSnapshot.project.version} · 추적 파일 ${projectSnapshot.workspace.totalTrackedFiles}개`
+              ? `${projectSnapshot.project.name} v${projectSnapshot.project.version} · ${en ? `${projectSnapshot.workspace.totalTrackedFiles} tracked files` : `추적 파일 ${projectSnapshot.workspace.totalTrackedFiles}개`}`
               : status.message}
           </div>
         </div>
@@ -343,7 +377,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
           </button>
           <button
             type="button"
-            aria-label="모니터 닫기"
+            aria-label={en ? 'Close monitor' : '모니터 닫기'}
             onClick={onClose}
             style={{
               border: 'none',
@@ -388,7 +422,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
               cursor: 'pointer',
             }}
           >
-            개발 현황
+            {en ? 'Dev board' : '개발 현황'}
           </button>
         )}
         <button
@@ -423,7 +457,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
             cursor: 'pointer',
           }}
         >
-          {devBoard ? '코드·시크릿' : '실 프로젝트 현황'}
+          {devBoard ? (en ? 'Code · Secrets' : '코드·시크릿') : (en ? 'Project status' : '실 프로젝트 현황')}
         </button>
       </div>
 
@@ -457,18 +491,19 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                 opacity: 0.75,
               }}
             >
-              닫기
+              {en ? 'Close' : '닫기'}
             </button>
           </div>
           {filePreview.loading ? (
-            <div style={{ fontSize: 11, color: mutedText }}>읽기 전용 미리보기 불러오는 중...</div>
+            <div style={{ fontSize: 11, color: mutedText }}>{en ? 'Loading read-only preview…' : '읽기 전용 미리보기 불러오는 중...'}</div>
           ) : filePreview.error ? (
             <div style={{ fontSize: 11, color: '#F87171' }}>{filePreview.error}</div>
           ) : (
             <>
               <div style={{ fontSize: 10, color: mutedText }}>
-                총 {filePreview.lineCount ?? 0}줄 · {filePreview.sizeKb ?? 0}KB
-                {filePreview.truncated ? ' (상단 일부 표시)' : ''}
+                {en
+                  ? `${filePreview.lineCount ?? 0} lines · ${filePreview.sizeKb ?? 0}KB${filePreview.truncated ? ' (top excerpt)' : ''}`
+                  : `총 ${filePreview.lineCount ?? 0}줄 · ${filePreview.sizeKb ?? 0}KB${filePreview.truncated ? ' (상단 일부 표시)' : ''}`}
               </div>
               <pre
                 style={{
@@ -513,7 +548,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
           )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
             {actors.map((actor) => {
-              const areaLabel = AREA_LABELS_KO[actor.projectArea || ''] || '실무 운영';
+              const areaLabel = areaLabels[actor.projectArea || ''] || (en ? 'Operations' : '실무 운영');
               const isMoving = actor.activity === 'WALKING';
               const isThinking = thinkingAgentId === actor.id;
               const inspectable = isInspectableProjectPath(actor.targetRef);
@@ -565,7 +600,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                         color: isMoving ? (isNoir ? '#86EFAC' : '#166534') : 'inherit',
                       }}
                     >
-                      {isThinking ? '실무 판단 중...' : actor.actionLocationLabelKo}
+                      {isThinking ? (en ? 'Deciding…' : '실무 판단 중...') : actor.actionLocationLabelKo}
                     </span>
                   </div>
 
@@ -607,7 +642,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, color: mutedText }}>
                         <span style={{ fontWeight: 700 }}>
-                          {ACTION_LABELS_KO[latestVmLog.action] || 'VM 세션'}
+                          {actionLabels[latestVmLog.action] || (en ? 'VM session' : 'VM 세션')}
                           {latestVmLog.modelId ? ` · ${latestVmLog.modelId}` : ''}
                         </span>
                         <span style={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -649,7 +684,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                               textOverflow: 'ellipsis',
                               whiteSpace: 'nowrap',
                             }}
-                            title={`${actor.targetRef} 읽기 전용 열람`}
+                            title={en ? `View ${actor.targetRef} (read-only)` : `${actor.targetRef} 읽기 전용 열람`}
                           >
                             {actor.targetRef}
                           </button>
@@ -673,7 +708,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                           cursor: 'pointer',
                         }}
                       >
-                        포커스
+                        {en ? 'Focus' : '포커스'}
                       </button>
                       <button
                         type="button"
@@ -690,7 +725,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                           cursor: thinkingAgentId ? 'wait' : 'pointer',
                         }}
                       >
-                        실무 재판단
+                        {en ? 'Decide again' : '실무 재판단'}
                       </button>
                     </div>
                   </div>
@@ -705,7 +740,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
               <span style={{ fontSize: 11, fontWeight: 700 }}>{boardLocale === 'en' ? 'Movement and VM session log' : '이동 및 VM 세션 기록'}</span>
               <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}>
                 {[
-                  { id: 'ALL', label: '전체' },
+                  { id: 'ALL', label: en ? 'All' : '전체' },
                   { id: 'exec-ceo', label: 'Anchor' },
                   { id: 'exec-aro', label: 'Mirror' },
                   { id: 'exec-cto', label: 'Forge' },
@@ -745,7 +780,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                     cursor: 'pointer',
                   }}
                 >
-                  VM만
+                  {en ? 'VM only' : 'VM만'}
                 </button>
               </div>
             </div>
@@ -763,24 +798,26 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                 }}
               >
                 {vmOnly
-                  ? '표시할 VM 세션 로그가 아직 없습니다. AIN Talk이나 직접 지시를 보내면 담당자별 로그가 기록됩니다.'
+                  ? en
+                    ? 'No VM session logs yet. Send an AIN Talk or direct command to record logs per agent.'
+                    : '표시할 VM 세션 로그가 아직 없습니다. AIN Talk이나 직접 지시를 보내면 담당자별 로그가 기록됩니다.'
                   : boardLocale === 'en' ? 'No activity to show yet.' : '아직 표시할 활동이 없어요.'}
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 230, overflowY: 'auto' }}>
                 {filteredActivity.map((item) => {
-                  const actionKo = ACTION_LABELS_KO[item.action] || item.action;
-                  const areaKo = AREA_LABELS_KO[item.projectArea] || item.projectArea;
+                  const actionKo = actionLabels[item.action] || item.action;
+                  const areaKo = areaLabels[item.projectArea] || item.projectArea;
                   const canPreview = isInspectableProjectPath(item.targetRef);
                   const isVm = isVmSessionRecord(item);
                   const sourceLabel =
                     item.source === 'vm-session'
-                      ? 'VM 세션'
+                      ? (en ? 'VM session' : 'VM 세션')
                       : item.source === 'oauth-worker'
-                        ? 'OAuth 워커'
+                        ? (en ? 'OAuth worker' : 'OAuth 워커')
                         : item.source === 'ain-talk'
                           ? 'AIN Talk'
-                          : '자율';
+                          : (en ? 'Auto' : '자율');
                   return (
                     <div
                       key={item.id}
@@ -872,7 +909,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                 <div style={{ padding: 9, borderRadius: 10, background: cardBg, border: borderSubtle }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10, color: mutedText }}>
                     <SourceShapeSvg kind={projectSnapshot.collectedAtIso ? 'measured' : 'unknown'} size={11} cutoutColor={cutout} label={boardCopy.sourceKey.labels[projectSnapshot.collectedAtIso ? 'measured' : 'unknown']} />
-                    <span>실제 소스 파일</span>
+                    <span>{en ? 'Tracked source files' : '실제 소스 파일'}</span>
                   </div>
                   <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>
                     {projectSnapshot.workspace.totalTrackedFiles}
@@ -884,7 +921,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                 <div style={{ padding: 9, borderRadius: 10, background: cardBg, border: borderSubtle }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10, color: mutedText }}>
                     <SourceShapeSvg kind={projectSnapshot.secrets.available && projectSnapshot.collectedAtIso ? 'measured' : 'not_connected'} size={11} cutoutColor={cutout} label={boardCopy.sourceKey.labels[projectSnapshot.secrets.available && projectSnapshot.collectedAtIso ? 'measured' : 'not_connected']} />
-                    <span>운영 시크릿 준비율</span>
+                    <span>{en ? 'Ops secrets ready' : '운영 시크릿 준비율'}</span>
                   </div>
                   <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>
                     {metrics.readiness}
@@ -896,13 +933,13 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                 <div style={{ padding: 9, borderRadius: 10, background: cardBg, border: borderSubtle }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10, color: mutedText }}>
                     <SourceShapeSvg kind={projectSnapshot.stitch.available && projectSnapshot.collectedAtIso ? 'measured' : 'not_connected'} size={11} cutoutColor={cutout} label={boardCopy.sourceKey.labels[projectSnapshot.stitch.available && projectSnapshot.collectedAtIso ? 'measured' : 'not_connected']} />
-                    <span>Stitch · UPM 계약</span>
+                    <span>{en ? 'Stitch · UPM contract' : 'Stitch · UPM 계약'}</span>
                   </div>
                   <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>
-                    {projectSnapshot.stitch.screenCount} 스크린
+                    {en ? `${projectSnapshot.stitch.screenCount} screens` : `${projectSnapshot.stitch.screenCount} 스크린`}
                   </div>
                   <div style={{ fontSize: 10, color: mutedText, marginTop: 2 }}>
-                    DESIGN.md {projectSnapshot.stitch.hasDesignMd ? 'OK' : '없음'} · UPM {projectSnapshot.upm.flowCount}건
+                    DESIGN.md {projectSnapshot.stitch.hasDesignMd ? 'OK' : (en ? 'missing' : '없음')} · UPM {en ? `${projectSnapshot.upm.flowCount}` : `${projectSnapshot.upm.flowCount}건`}
                   </div>
                 </div>
                 <div style={{ padding: 9, borderRadius: 10, background: cardBg, border: borderSubtle }}>
@@ -911,7 +948,9 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                     <span>{boardLocale === 'en' ? 'Operations queue' : '운영 대기열'}</span>
                   </div>
                   <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>
-                    결재 {projectSnapshot.liveOps.pendingApprovalsCount} · 큐 {projectSnapshot.liveOps.pendingCommandsCount}
+                    {en
+                      ? `Approvals ${projectSnapshot.liveOps.pendingApprovalsCount} · Queue ${projectSnapshot.liveOps.pendingCommandsCount}`
+                      : `결재 ${projectSnapshot.liveOps.pendingApprovalsCount} · 큐 ${projectSnapshot.liveOps.pendingCommandsCount}`}
                   </div>
                   <div style={{ fontSize: 10, color: mutedText, marginTop: 2 }}>
                     {metrics.feedback} · {gcpOk ? integrations.gcp?.metric || 'GCP OK' : notCheckedLabel}
@@ -922,7 +961,9 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
               {/* Pending P0 Secrets (Names/Categories Only — Zero Values) */}
               <div style={{ padding: 9, borderRadius: 10, background: cardBg, border: borderSubtle }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
-                  <span style={{ fontSize: 11, fontWeight: 700 }}>미등록 P0 운영 시크릿 (키 이름만 표시)</span>
+                  <span style={{ fontSize: 11, fontWeight: 700 }}>
+                    {en ? 'Missing P0 ops secrets (keys only)' : '미등록 P0 운영 시크릿 (키 이름만 표시)'}
+                  </span>
                   {!p0NamesHidden && <button
                     type="button"
                     onClick={() => void handleInspectFile('docs/PRODUCTION_SECRETS_CHECKLIST.json')}
@@ -934,7 +975,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                       cursor: 'pointer',
                     }}
                   >
-                    체크리스트 보기
+                    {en ? 'View checklist' : '체크리스트 보기'}
                   </button>}
                 </div>
                 {p0NamesHidden ? (
@@ -994,7 +1035,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
               {/* Recently Modified Real Project Files */}
               <div style={{ padding: 9, borderRadius: 10, background: cardBg, border: borderSubtle }}>
                 <div style={{ fontSize: 11, fontWeight: 700, marginBottom: 6 }}>
-                  최근 수정된 실제 워크스페이스 파일 (클릭 시 열람)
+                  {en ? 'Recently changed workspace files (click to view)' : '최근 수정된 실제 워크스페이스 파일 (클릭 시 열람)'}
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   {projectSnapshot.workspace.recentFiles.slice(0, 8).map((f) => (

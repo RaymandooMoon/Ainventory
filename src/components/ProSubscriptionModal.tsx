@@ -26,6 +26,11 @@ import {
   triggerHaptic,
 } from '../utils/nativeBridge.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
+import {
+  hasBillingStatusSnapshot,
+  hasCompleteQuotaSnapshot,
+  resolveProQuotaViewState,
+} from './proQuotaViewState.ts';
 import './ProSubscriptionModal.css';
 
 interface QuotaMetric {
@@ -89,8 +94,31 @@ export default function ProSubscriptionModal({
   const [busyAction, setBusyAction] = useState<'checkout' | 'cbt' | 'cancel' | null>(null);
   const [quota, setQuota] = useState<QuotaSnapshotResponse | null>(null);
   const [billingStatus, setBillingStatus] = useState<BillingStatusResponse | null>(null);
+  const [quotaFailed, setQuotaFailed] = useState(false);
+  const [billingStatusFailed, setBillingStatusFailed] = useState(false);
+  const [cancelSucceededPendingRefresh, setCancelSucceededPendingRefresh] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [isNativeShell, setIsNativeShell] = useState<boolean>(false);
+
+  const memberKey = String(user?.id ?? '');
+  const isMember = Boolean(memberKey);
+  const [trackedMemberKey, setTrackedMemberKey] = useState(memberKey);
+  const [trackedOpen, setTrackedOpen] = useState(open);
+  if (trackedMemberKey !== memberKey || trackedOpen !== open) {
+    if (trackedMemberKey !== memberKey) setTrackedMemberKey(memberKey);
+    if (trackedOpen !== open) setTrackedOpen(open);
+    setQuota(null);
+    setBillingStatus(null);
+    setQuotaFailed(false);
+    setBillingStatusFailed(false);
+    setCancelSucceededPendingRefresh(false);
+    setStatusMessage('');
+    if (open && isMember) {
+      setLoading(true);
+    } else if (!open) {
+      setLoading(false);
+    }
+  }
 
   const isPro = billingStatus?.subscription
     ? Boolean(billingStatus.subscription.isPremium)
@@ -102,14 +130,15 @@ export default function ProSubscriptionModal({
     billingStatus?.providerConfig?.cbtFreeUpgradeAvailable ??
     user?.cbtFreeUpgradeAvailable !== false;
 
-  const memberKey = String(user?.id ?? '');
-  const [trackedMemberKey, setTrackedMemberKey] = useState(memberKey);
-  if (trackedMemberKey !== memberKey) {
-    setTrackedMemberKey(memberKey);
-    setQuota(null);
-    setBillingStatus(null);
-    setStatusMessage('');
-  }
+  const viewState = resolveProQuotaViewState({
+    isMember,
+    hasQuota: hasCompleteQuotaSnapshot(quota),
+    quotaFailed,
+    hasBilling: hasBillingStatusSnapshot(billingStatus),
+    billingFailed: billingStatusFailed,
+    loading,
+    cancelSucceededPendingRefresh,
+  });
   const prevOpenRef = useRef(false);
   const coordinatorRef = useRef<QuotaRefreshCoordinator | null>(null);
 
@@ -125,6 +154,11 @@ export default function ProSubscriptionModal({
     let active = true;
     if (!wasOpen) {
       setStatusMessage('');
+      setQuota(null);
+      setBillingStatus(null);
+      setQuotaFailed(false);
+      setBillingStatusFailed(false);
+      setCancelSucceededPendingRefresh(false);
       trackProductEvent('pro_modal_viewed', { isPro });
     }
     const coordinator = createQuotaRefreshCoordinator({
@@ -134,9 +168,22 @@ export default function ProSubscriptionModal({
           apiFetch<BillingStatusResponse>('/billing/status').catch(() => null),
         ]);
         if (!isCurrent()) return 'cancelled';
-        if (quotaRes) setQuota(quotaRes);
-        if (statusRes) setBillingStatus(statusRes);
-        return quotaRes && statusRes ? 'ok' : 'failed';
+        const quotaOk = hasCompleteQuotaSnapshot(quotaRes);
+        const statusOk = hasBillingStatusSnapshot(statusRes);
+        if (quotaOk && quotaRes) {
+          setQuota(quotaRes);
+          setQuotaFailed(false);
+        } else {
+          setQuotaFailed(true);
+        }
+        if (statusOk && statusRes) {
+          setBillingStatus(statusRes);
+          setBillingStatusFailed(false);
+          setCancelSucceededPendingRefresh(false);
+        } else {
+          setBillingStatusFailed(true);
+        }
+        return quotaOk && statusOk ? 'ok' : 'failed';
       },
       onLoadingChange: (nextLoading) => {
         if (active) setLoading(nextLoading);
@@ -247,8 +294,13 @@ export default function ProSubscriptionModal({
       document.head.appendChild(script);
     });
 
+  const handleRetryLoad = () => {
+    if (viewState.retryDisabled || busyAction) return;
+    void coordinatorRef.current?.requestRefresh({ force: true });
+  };
+
   const handleTossProCheckout = async () => {
-    if (busyAction) return;
+    if (busyAction || viewState.purchaseActionsDisabled) return;
     setBusyAction('checkout');
     coordinatorRef.current?.setBusy(true);
     setStatusMessage('');
@@ -354,6 +406,8 @@ export default function ProSubscriptionModal({
       if (confirmRes?.user) {
         onUserUpdated?.(confirmRes.user);
       }
+      setBillingStatus(null);
+      setBillingStatusFailed(false);
       await coordinatorRef.current?.requestRefresh({ force: true, allowWhileBusy: true });
       triggerHaptic('medium');
       const msg = confirmRes?.sandbox
@@ -382,7 +436,7 @@ export default function ProSubscriptionModal({
   };
 
   const handleCbtFreeUpgrade = async () => {
-    if (busyAction) return;
+    if (busyAction || viewState.purchaseActionsDisabled) return;
     setBusyAction('cbt');
     coordinatorRef.current?.setBusy(true);
     setStatusMessage('');
@@ -398,6 +452,8 @@ export default function ProSubscriptionModal({
       if (res?.user) {
         onUserUpdated?.(res.user);
       }
+      setBillingStatus(null);
+      setBillingStatusFailed(false);
       await coordinatorRef.current?.requestRefresh({ force: true, allowWhileBusy: true });
       triggerHaptic('medium');
       const msg = tx(
@@ -419,7 +475,7 @@ export default function ProSubscriptionModal({
   };
 
   const handleCancelPlan = async () => {
-    if (busyAction) return;
+    if (busyAction || cancelAtPeriodEnd || viewState.cancelActionDisabled) return;
     setBusyAction('cancel');
     coordinatorRef.current?.setBusy(true);
     setStatusMessage('');
@@ -434,6 +490,9 @@ export default function ProSubscriptionModal({
         body: JSON.stringify({}),
       });
       if (res?.user) onUserUpdated?.(res.user);
+      setBillingStatus(null);
+      setBillingStatusFailed(false);
+      setCancelSucceededPendingRefresh(true);
       await coordinatorRef.current?.requestRefresh({ force: true, allowWhileBusy: true });
       triggerHaptic('selection');
       const graceEnd = formatKstDateTime(res?.subscription?.expiresAt);
@@ -473,13 +532,24 @@ export default function ProSubscriptionModal({
     period: isPro ? 'monthly' : 'daily',
   };
 
-  const vtonPct = vtonQuota.limit > 0 ? Math.min(100, Math.round((vtonQuota.remaining / vtonQuota.limit) * 100)) : 0;
-  const visionPct =
-    visionQuota.limit > 0 ? Math.min(100, Math.round((visionQuota.remaining / visionQuota.limit) * 100)) : 0;
+  const vtonPct = viewState.showEmptyQuotaBars
+    ? 0
+    : vtonQuota.limit > 0
+      ? Math.min(100, Math.round((vtonQuota.remaining / vtonQuota.limit) * 100))
+      : 0;
+  const visionPct = viewState.showEmptyQuotaBars
+    ? 0
+    : visionQuota.limit > 0
+      ? Math.min(100, Math.round((visionQuota.remaining / visionQuota.limit) * 100))
+      : 0;
   const vtonResetLabel =
-    !loading && vtonQuota.used > 0 ? formatKstClock(vtonQuota.resetAtIso, lang) : '';
+    !loading && viewState.showQuotaNumbers && vtonQuota.used > 0
+      ? formatKstClock(vtonQuota.resetAtIso, lang)
+      : '';
   const visionResetLabel =
-    !loading && visionQuota.used > 0 ? formatKstClock(visionQuota.resetAtIso, lang) : '';
+    !loading && viewState.showQuotaNumbers && visionQuota.used > 0
+      ? formatKstClock(visionQuota.resetAtIso, lang)
+      : '';
   const cancelGraceEnd = formatKstDateTime(billingStatus?.subscription?.expiresAt);
 
   const modalNode = (
@@ -526,70 +596,106 @@ export default function ProSubscriptionModal({
         <div className="pro-usage-card" data-pro-usage-meter="true">
           <div className="pro-usage-top">
             <span className="pro-usage-heading">
-              {vtonQuota.period === 'monthly'
-                ? tx(lang, '최근 30일 남은 AI 횟수', 'AI credits left (last 30 days)')
-                : tx(lang, '최근 24시간 남은 AI 횟수', 'AI credits left (last 24 hours)')}
+              {viewState.hideQuotaMeters
+                ? tx(lang, '남은 AI 횟수', 'AI credits left')
+                : vtonQuota.period === 'monthly'
+                  ? tx(lang, '최근 30일 남은 AI 횟수', 'AI credits left (last 30 days)')
+                  : tx(lang, '최근 24시간 남은 AI 횟수', 'AI credits left (last 24 hours)')}
             </span>
             <span className="pro-usage-status-pill">
-              {isPro
-                ? user?.subscriptionSource === 'cbt_free'
-                  ? tx(lang, 'CBT 무료 체험 중', 'CBT Pro Active')
-                  : tx(lang, 'iNVTRY Pro 이용 중', 'iNVTRY Pro Active')
-                : tx(lang, 'Free 플랜', 'Free Plan')}
+              {viewState.showBillingError
+                ? tx(lang, '불러오지 못했습니다', 'Could not load')
+                : isPro
+                  ? user?.subscriptionSource === 'cbt_free'
+                    ? tx(lang, 'CBT 무료 체험 중', 'CBT Pro Active')
+                    : tx(lang, 'iNVTRY Pro 이용 중', 'iNVTRY Pro Active')
+                  : tx(lang, 'Free 플랜', 'Free Plan')}
             </span>
           </div>
 
-          <div className="pro-meter-block">
-            <div className="pro-meter-row">
-              <span>{tx(lang, '가상 피팅', 'AI Try-On')}</span>
-              <span className="pro-meter-num" data-pro-vton-remaining="true">
-                {loading
-                  ? '…'
-                  : tx(
-                      lang,
-                      `${vtonQuota.remaining} / ${vtonQuota.limit}회 남음`,
-                      `${vtonQuota.remaining} / ${vtonQuota.limit} left`
-                    )}
-              </span>
-            </div>
-            <div className="pro-meter-track">
-              <div className="pro-meter-fill" style={{ width: `${vtonPct}%` }} />
-            </div>
-            {vtonResetLabel ? (
-              <div
-                data-pro-vton-reset="true"
-                style={{ fontSize: 11, opacity: 0.68, marginTop: 4 }}
+          {viewState.hideQuotaMeters ? (
+            <div className="pro-load-error-row" role="alert" data-pro-quota-error="true">
+              <span>{tx(lang, '불러오지 못했습니다', 'Could not load')}</span>
+              <button
+                type="button"
+                className="pro-cta-secondary pro-retry-btn"
+                data-pro-quota-retry-btn="true"
+                disabled={viewState.retryDisabled || Boolean(busyAction)}
+                onClick={handleRetryLoad}
               >
-                {tx(lang, `다음 회복 예정: ${vtonResetLabel}`, `Next reset: ${vtonResetLabel}`)}
+                {tx(lang, '다시 시도', 'Retry')}
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="pro-meter-block">
+                <div className="pro-meter-row">
+                  <span>{tx(lang, '가상 피팅', 'AI Try-On')}</span>
+                  <span className="pro-meter-num" data-pro-vton-remaining="true">
+                    {viewState.showQuotaPlaceholder
+                      ? '…'
+                      : tx(
+                          lang,
+                          `${vtonQuota.remaining} / ${vtonQuota.limit}회 남음`,
+                          `${vtonQuota.remaining} / ${vtonQuota.limit} left`
+                        )}
+                  </span>
+                </div>
+                <div className="pro-meter-track">
+                  <div className="pro-meter-fill" style={{ width: `${vtonPct}%` }} />
+                </div>
+                {vtonResetLabel ? (
+                  <div
+                    data-pro-vton-reset="true"
+                    style={{ fontSize: 11, opacity: 0.68, marginTop: 4 }}
+                  >
+                    {tx(lang, `다음 회복 예정: ${vtonResetLabel}`, `Next reset: ${vtonResetLabel}`)}
+                  </div>
+                ) : null}
               </div>
-            ) : null}
-          </div>
 
-          <div className="pro-meter-block">
-            <div className="pro-meter-row">
-              <span>{tx(lang, '옷 사진 자동 분석', 'Auto Garment Scan')}</span>
-              <span className="pro-meter-num" data-pro-vision-remaining="true">
-                {loading
-                  ? '…'
-                  : tx(
-                      lang,
-                      `${visionQuota.remaining} / ${visionQuota.limit}회 남음`,
-                      `${visionQuota.remaining} / ${visionQuota.limit} left`
-                    )}
-              </span>
-            </div>
-            <div className="pro-meter-track">
-              <div className="pro-meter-fill" style={{ width: `${visionPct}%` }} />
-            </div>
-            {visionResetLabel ? (
-              <div
-                data-pro-vision-reset="true"
-                style={{ fontSize: 11, opacity: 0.68, marginTop: 4 }}
-              >
-                {tx(lang, `다음 회복 예정: ${visionResetLabel}`, `Next reset: ${visionResetLabel}`)}
+              <div className="pro-meter-block">
+                <div className="pro-meter-row">
+                  <span>{tx(lang, '옷 사진 자동 분석', 'Auto Garment Scan')}</span>
+                  <span className="pro-meter-num" data-pro-vision-remaining="true">
+                    {viewState.showQuotaPlaceholder
+                      ? '…'
+                      : tx(
+                          lang,
+                          `${visionQuota.remaining} / ${visionQuota.limit}회 남음`,
+                          `${visionQuota.remaining} / ${visionQuota.limit} left`
+                        )}
+                  </span>
+                </div>
+                <div className="pro-meter-track">
+                  <div className="pro-meter-fill" style={{ width: `${visionPct}%` }} />
+                </div>
+                {visionResetLabel ? (
+                  <div
+                    data-pro-vision-reset="true"
+                    style={{ fontSize: 11, opacity: 0.68, marginTop: 4 }}
+                  >
+                    {tx(lang, `다음 회복 예정: ${visionResetLabel}`, `Next reset: ${visionResetLabel}`)}
+                  </div>
+                ) : null}
               </div>
-            ) : null}
-          </div>
+
+              {viewState.showQuotaRefreshWarning ? (
+                <div className="pro-load-error-row" role="status" data-pro-quota-stale="true">
+                  <span>{tx(lang, '새로 읽지 못했습니다.', 'Could not refresh.')}</span>
+                  <button
+                    type="button"
+                    className="pro-cta-secondary pro-retry-btn"
+                    data-pro-quota-retry-btn="true"
+                    disabled={viewState.retryDisabled || Boolean(busyAction)}
+                    onClick={handleRetryLoad}
+                  >
+                    {tx(lang, '다시 시도', 'Retry')}
+                  </button>
+                </div>
+              ) : null}
+            </>
+          )}
 
           <div className="pro-usage-refund-note">
             <Info size={14} aria-hidden="true" />
@@ -763,6 +869,30 @@ export default function ProSubscriptionModal({
           </div>
         </div>
 
+        {viewState.showBillingError || viewState.showBillingRefreshWarning ? (
+          <div
+            className="pro-status-msg pro-load-error-row"
+            role={viewState.showBillingError ? 'alert' : 'status'}
+            data-pro-billing-error={viewState.showBillingError ? 'true' : undefined}
+            data-pro-billing-stale={viewState.showBillingRefreshWarning ? 'true' : undefined}
+          >
+            <span>
+              {viewState.showBillingError
+                ? tx(lang, '결제 상태를 불러오지 못했습니다.', 'Could not load billing status.')
+                : tx(lang, '결제 상태를 새로 읽지 못했습니다.', 'Could not refresh billing status.')}
+            </span>
+            <button
+              type="button"
+              className="pro-cta-secondary pro-retry-btn"
+              data-pro-billing-retry-btn="true"
+              disabled={viewState.retryDisabled || Boolean(busyAction)}
+              onClick={handleRetryLoad}
+            >
+              {tx(lang, '다시 시도', 'Retry')}
+            </button>
+          </div>
+        ) : null}
+
         {statusMessage ? (
           <div className="pro-status-msg" role="status" data-pro-status-message="true">
             {statusMessage}
@@ -796,7 +926,7 @@ export default function ProSubscriptionModal({
                   type="button"
                   className="pro-cta-primary"
                   data-pro-checkout-btn="true"
-                  disabled={Boolean(busyAction)}
+                  disabled={Boolean(busyAction) || viewState.purchaseActionsDisabled}
                   onClick={() => void handleTossProCheckout()}
                 >
                   {busyAction === 'checkout' ? (
@@ -814,7 +944,7 @@ export default function ProSubscriptionModal({
                   type="button"
                   className={isNativeShell ? 'pro-cta-primary' : 'pro-cta-secondary'}
                   data-pro-cbt-free-btn="true"
-                  disabled={Boolean(busyAction)}
+                  disabled={Boolean(busyAction) || viewState.purchaseActionsDisabled}
                   onClick={() => void handleCbtFreeUpgrade()}
                 >
                   {busyAction === 'cbt' ? <Loader2 size={14} className="animate-spin" /> : null}
@@ -829,7 +959,7 @@ export default function ProSubscriptionModal({
               type="button"
               className="pro-cta-secondary"
               data-pro-cancel-btn="true"
-              disabled={Boolean(busyAction) || cancelAtPeriodEnd}
+              disabled={Boolean(busyAction) || cancelAtPeriodEnd || viewState.cancelActionDisabled}
               onClick={() => void handleCancelPlan()}
             >
               {busyAction === 'cancel' ? <Loader2 size={14} className="animate-spin" /> : null}

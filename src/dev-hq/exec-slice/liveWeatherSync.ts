@@ -8,8 +8,8 @@ import { formatLiveWeatherBadge, resolveSliceWeather } from './sliceWeatherMappi
 
 export const LIVE_WEATHER_RETRY_MS = Object.freeze([15_000, 60_000]);
 
-export function formatWeatherUnavailableBadge(cityName: string): string {
-  return `${cityName} 날씨 확인 안 됨`;
+export function formatWeatherUnavailableBadge(cityName: string, locale: 'ko' | 'en' = 'ko'): string {
+  return locale === 'en' ? `${cityName} weather unavailable` : `${cityName} 날씨 확인 안 됨`;
 }
 
 /** A browser timer is a number, a Node one an object. */
@@ -20,6 +20,7 @@ export interface LiveWeatherSyncOptions {
   readonly cityName: string;
   readonly lat: number;
   readonly lon: number;
+  readonly locale?: 'ko' | 'en';
   readonly onBadge: (text: string) => void;
   readonly onWeather: (weather: SliceWeatherKind, level: SliceWeatherLevel | null) => void;
   readonly fetchWeather?: (options: DirectOpenMeteoOptions) => Promise<DirectOpenMeteoWeather | null>;
@@ -30,6 +31,7 @@ export interface LiveWeatherSyncOptions {
 
 /** Syncs live city weather: cleared on a city change, badge says when it could not be read, bounded retries. */
 export function startLiveWeatherSync(opts: LiveWeatherSyncOptions): () => void {
+  const locale = opts.locale ?? 'ko';
   const fetchWeather = opts.fetchWeather ?? fetchDirectOpenMeteoWeather;
   const retryMs = opts.retryMs ?? LIVE_WEATHER_RETRY_MS;
   const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
@@ -39,7 +41,7 @@ export function startLiveWeatherSync(opts: LiveWeatherSyncOptions): () => void {
 
   // The last city's weather goes first; a failed read later leaves a hand-picked sky alone.
   opts.onWeather('clear', 2);
-  opts.onBadge(`${opts.cityName} 날씨 확인 중`);
+  opts.onBadge(locale === 'en' ? `${opts.cityName} checking weather` : `${opts.cityName} 날씨 확인 중`);
 
   const load = async (attempt: number) => {
     let w: DirectOpenMeteoWeather | null = null;
@@ -56,7 +58,7 @@ export function startLiveWeatherSync(opts: LiveWeatherSyncOptions): () => void {
     }
     if (!active) return;
     if (!w) {
-      opts.onBadge(formatWeatherUnavailableBadge(opts.cityName));
+      opts.onBadge(formatWeatherUnavailableBadge(opts.cityName, locale));
       if (attempt < retryMs.length) {
         retryTimer = setTimer(() => {
           retryTimer = undefined;
@@ -81,6 +83,7 @@ export function startLiveWeatherSync(opts: LiveWeatherSyncOptions): () => void {
         weather: resolved.weather,
         level: resolved.level,
         air: w.airQuality ?? null,
+        locale,
       })
     );
     opts.onWeather(resolved.weather, resolved.level);
