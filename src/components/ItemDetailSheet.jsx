@@ -37,7 +37,10 @@ import {
 import { fetchPickupConfig } from '../services/pickupClient.ts';
 import { getPickupAccountKey } from '../services/pickupRequestModel.ts';
 import { verifyGarmentPossession } from '../services/possessionCaptureService.ts';
-import { formatGarmentAuthenticityEditedLabel } from '../shared/authenticityEditStatus.js';
+import {
+  formatGarmentAuthenticityEditedLabel,
+  withUnsavedCertifiedEditState,
+} from '../shared/authenticityEditStatus.js';
 import { buildGarmentEditPatch, mergeGarmentDetails, overlayEditedFields } from '../shared/garmentEditPatch.js';
 import { costPerWear } from '../shared/costPerWear.js';
 import { computeGarmentInventoryGrade, isSampleOrStarterGarment } from '../shared/inventoryRarityEngine.js';
@@ -2911,30 +2914,43 @@ function ItemDetailContent({
         open={resaleKitOpen}
         onClose={() => setResaleKitOpen(false)}
         initialTab="resale"
-        garment={{
-          ...overlayEditedFields(
-            { ...garment, price: garment.price > 0 ? garment.price : garment.purchase_price },
-            {
-              fabric: effectiveFabric,
-              size: size.trim(),
-              material_composition: materialComposition.trim(),
-              price: parseSafePriceKrw(price) ?? 0,
-              purchase_date: purchaseDate.trim(),
-              purchase_store: purchaseStore.trim(),
-              care_tip: careTip.trim(),
+        garment={(() => {
+          const savedResaleBase = {
+            ...garment,
+            price: garment.price > 0 ? garment.price : garment.purchase_price,
+          };
+          const overlaidGarment = {
+            ...overlayEditedFields(
+              savedResaleBase,
+              {
+                fabric: effectiveFabric,
+                size: size.trim(),
+                material_composition: materialComposition.trim(),
+                price: parseSafePriceKrw(price) ?? 0,
+                purchase_date: purchaseDate.trim(),
+                purchase_store: purchaseStore.trim(),
+                care_tip: careTip.trim(),
+              },
+              {
+                ...editBase,
+                price: editPrice === editBase.price ? (parseSafePriceKrw(price) ?? 0) : editBase.price,
+              }
+            ),
+            name,
+            brand,
+            garment_details: {
+              ...(garmentDetails && typeof garmentDetails === 'object' ? garmentDetails : {}),
+              care_profile: careProfile,
             },
-            {
-              ...editBase,
-              price: editPrice === editBase.price ? (parseSafePriceKrw(price) ?? 0) : editBase.price,
-            }
-          ),
-          name,
-          brand,
-          garment_details: {
-            ...(garmentDetails && typeof garmentDetails === 'object' ? garmentDetails : {}),
-            care_profile: careProfile,
-          },
-        }}
+          };
+          // Untouched localized display brand must not look like an unsaved edit.
+          const brandUnchanged =
+            String(brand ?? '').trim() === String(editBase.brand ?? '').trim();
+          const savedForDiff = brandUnchanged
+            ? { ...savedResaleBase, brand }
+            : savedResaleBase;
+          return withUnsavedCertifiedEditState(savedForDiff, overlaidGarment);
+        })()}
         closetGarments={closetGarments}
         onGarmentsUpdated={(updatedList) => {
           updatedList.forEach((item) => onUpdated?.(item));

@@ -18,6 +18,7 @@ import {
 import {
   areCertifiedValuesEqual,
   buildCertifiedSnapshot,
+  isAuthenticityBaselineTrackedStatus,
   normalizeCertifiedBrand,
   normalizeCertifiedImageUrl,
   normalizeCertifiedPrice,
@@ -256,7 +257,7 @@ export function registerGarmentItemRoutes(router, deps) {
     const existingImageSha256 =
       uploadedImageUrl &&
       incomingImageSha256 &&
-      (existingAuthStatus === 'authentic' || existingAuthStatus === 'pending')
+      isAuthenticityBaselineTrackedStatus(existingAuthStatus)
         ? await readUploadSha256(existing.image_url)
         : null;
 
@@ -453,7 +454,7 @@ export function registerGarmentItemRoutes(router, deps) {
               newlyUploadedUrl &&
                 incomingImageSha256 &&
                 !freshBaseline &&
-                freshAuthStatus === 'authentic' &&
+                isAuthenticityBaselineTrackedStatus(freshAuthStatus) &&
                 freshMatchesExistingImg &&
                 existingImageSha256 &&
                 incomingImageSha256 === existingImageSha256
@@ -520,7 +521,7 @@ export function registerGarmentItemRoutes(router, deps) {
               nextEditedAt = areCertifiedValuesEqual(baseline, nextComparable, null)
                 ? null
                 : nowIso;
-            } else if (freshAuthStatus === 'authentic') {
+            } else if (isAuthenticityBaselineTrackedStatus(freshAuthStatus)) {
               const priorSha = freshMatchesExistingImg ? existingImageSha256 : null;
               nextCertifiedJson = JSON.stringify(buildCertifiedSnapshot(fresh, priorSha));
               nextEditedAt = nowIso;

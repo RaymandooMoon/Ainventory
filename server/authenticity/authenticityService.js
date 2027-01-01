@@ -676,12 +676,41 @@ function needsPerson(row, nowMs) {
     nowMs - parseOrderCreatedMs(row.wait_started_at || row.updated_at || row.created_at) >= REVIEW_WAIT_MS;
 }
 
-const MEMBER_SUBMISSION = `SELECT s.*, (
-  SELECT o.status FROM authenticity_payment_orders o
-  WHERE o.order_id = s.payment_order_id AND o.user_id = s.user_id AND o.submission_id = s.id
-) AS payment_status FROM authenticity_submissions s`;
+const MEMBER_SUBMISSION = `SELECT s.*,
+  (
+    SELECT o.status FROM authenticity_payment_orders o
+    WHERE o.order_id = s.payment_order_id AND o.user_id = s.user_id AND o.submission_id = s.id
+  ) AS payment_status,
+  g.image_url AS garment_image_url,
+  g.brand AS garment_brand,
+  g.price AS garment_price,
+  g.authenticity_status AS garment_authenticity_status,
+  g.authenticity_certified_json AS garment_authenticity_certified_json,
+  g.authenticity_edited_at AS garment_authenticity_edited_at
+FROM authenticity_submissions s
+LEFT JOIN garments g
+  ON g.id = s.garment_id
+ AND g.closet_owner = s.closet_owner
+ AND (
+   EXISTS (
+     SELECT 1 FROM users u
+     WHERE u.id = s.user_id AND u.default_closet = g.closet_owner
+   )
+   OR EXISTS (
+     SELECT 1 FROM closets c
+     JOIN closet_members cm ON cm.closet_id = c.id
+     WHERE c.closet_key = g.closet_owner AND cm.user_id = s.user_id
+   )
+ )`;
 
-function formatSubmissionRow(row) {
+/**
+ * Formats a submission row with allowlisted fields plus the garment's current
+ * post-certification edit disclosure (never exposing authenticity_certified_json).
+ *
+ * @param {any} row
+ * @param {any} [garmentOverride]
+ */
+function formatSubmissionRow(row, garmentOverride = null) {
   if (!row) return null;
   let capturedAngles = [];
   let requestedAdditionalAngles = [];
@@ -695,6 +724,25 @@ function formatSubmissionRow(row) {
   } catch {
     requestedAdditionalAngles = [];
   }
+  const hasJoinedGarment =
+    garmentOverride !== null ||
+    (row.garment_authenticity_status !== undefined && row.garment_authenticity_status !== null);
+  const garmentForEdit = garmentOverride
+    ? garmentOverride
+    : hasJoinedGarment
+      ? {
+          image_url: row.garment_image_url,
+          brand: row.garment_brand,
+          price: row.garment_price,
+          authenticity_status: row.garment_authenticity_status,
+          authenticity_certified_json: row.garment_authenticity_certified_json,
+          authenticity_edited_at: row.garment_authenticity_edited_at,
+        }
+      : null;
+  const editState = garmentForEdit ? evaluateAuthenticityEditState(garmentForEdit) : null;
+  const garmentEdited = editState ? Boolean(editState.edited) : false;
+  const garmentEditedAt = editState ? editState.editedAt : null;
+
   return {
     id: Number(row.id),
     submissionUid: row.submission_uid,
@@ -715,6 +763,8 @@ function formatSubmissionRow(row) {
     verdictNotes: row.verdict_notes || null,
     certificateCode: row.certificate_code || null,
     certificateSha256: row.certificate_sha256 || null,
+    garmentEdited,
+    garmentEditedAt,
     capturedAngles,
     requestedAdditionalAngles,
     createdAt: row.created_at,
@@ -732,20 +782,20 @@ export async function listUserAuthenticitySubmissions(db, { userId, garmentId = 
     const rows = await db
       .prepare(
         `${MEMBER_SUBMISSION}
-         WHERE user_id = ? AND garment_id = ?
-         ORDER BY id DESC LIMIT 20`
+         WHERE s.user_id = ? AND s.garment_id = ?
+         ORDER BY s.id DESC LIMIT 20`
       )
       .all(uid, gid);
-    return (rows || []).map(formatSubmissionRow);
+    return (rows || []).map((row) => formatSubmissionRow(row));
   }
   const rows = await db
     .prepare(
       `${MEMBER_SUBMISSION}
-       WHERE user_id = ?
-       ORDER BY id DESC LIMIT 50`
+       WHERE s.user_id = ?
+       ORDER BY s.id DESC LIMIT 50`
     )
     .all(uid);
-  return (rows || []).map(formatSubmissionRow);
+  return (rows || []).map((row) => formatSubmissionRow(row));
 }
 
 export async function getUserAuthenticitySubmissionById(db, { userId, submissionId }) {
@@ -754,7 +804,7 @@ export async function getUserAuthenticitySubmissionById(db, { userId, submission
   const sid = parsePositiveInt(submissionId);
   if (!uid || !sid) return null;
   const row = await db
-    .prepare(`${MEMBER_SUBMISSION} WHERE id = ? AND user_id = ?`)
+    .prepare(`${MEMBER_SUBMISSION} WHERE s.id = ? AND s.user_id = ?`)
     .get(sid, uid);
   return formatSubmissionRow(row);
 }
@@ -2687,12 +2737,13 @@ export async function applyAuthenticityVerdict(
   if (txOutcome.alreadyFinalized) {
     let alreadyEdited = false;
     let alreadyEditedAt = null;
+    let gRow = null;
     if (String(txOutcome.row?.status || '') === 'authentic') {
-      const gRow = await db
+      gRow = await db
         .prepare(
-          'SELECT image_url, brand, price, authenticity_status, authenticity_certified_json, authenticity_edited_at FROM garments WHERE id = ?'
+          'SELECT image_url, brand, price, authenticity_status, authenticity_certified_json, authenticity_edited_at FROM garments WHERE id = ? AND closet_owner = ?'
         )
-        .get(Number(txOutcome.row.garment_id));
+        .get(Number(txOutcome.row.garment_id), txOutcome.row.closet_owner);
       const editState = evaluateAuthenticityEditState(gRow);
       alreadyEdited = Boolean(editState.edited);
       alreadyEditedAt = editState.editedAt;
@@ -2700,7 +2751,7 @@ export async function applyAuthenticityVerdict(
     return {
       ok: true,
       alreadyFinalized: true,
-      submission: formatSubmissionRow(txOutcome.row),
+      submission: formatSubmissionRow(txOutcome.row, gRow),
       authenticityEdited: alreadyEdited,
       authenticityEditedAt: alreadyEditedAt,
     };
@@ -2711,6 +2762,7 @@ export async function applyAuthenticityVerdict(
   let xpAward = null;
   let authenticityEdited = false;
   let authenticityEditedAt = null;
+  let garmentForResponse = null;
 
   if (cleanVerdict === 'authentic') {
     const closetGarments = await db
@@ -2718,6 +2770,7 @@ export async function applyAuthenticityVerdict(
       .all(row.closet_owner);
     const updatedGarment = (closetGarments || []).find((g) => Number(g.id) === Number(row.garment_id));
     if (updatedGarment) {
+      garmentForResponse = updatedGarment;
       const editState = evaluateAuthenticityEditState(updatedGarment);
       authenticityEdited = Boolean(editState.edited);
       authenticityEditedAt = editState.editedAt;
@@ -2760,7 +2813,7 @@ export async function applyAuthenticityVerdict(
 
   return {
     ok: true,
-    submission: formatSubmissionRow(row),
+    submission: formatSubmissionRow(row, garmentForResponse),
     promotedRarity,
     xpAward,
     authenticityEdited,
@@ -2899,16 +2952,23 @@ export async function syncAuthenticitySubmissionStatus(
   if (!submission) {
     return { ok: false, status: 404, code: 'SUBMISSION_NOT_FOUND', error: '감정 신청 내역을 찾을 수 없습니다.' };
   }
+  const unchangedResult = (current) => ({
+    ok: true,
+    unchanged: true,
+    submission: current,
+    authenticityEdited: Boolean(current?.garmentEdited),
+    authenticityEditedAt: current?.garmentEdited ? (current.garmentEditedAt ?? null) : null,
+  });
   if (!['submitted', 'in_review', 'additional_photos_needed', 'cancelled'].includes(String(submission.status))) {
-    return { ok: true, unchanged: true, submission };
+    return unchangedResult(submission);
   }
   if (!submission.partnerOrderId) {
-    return { ok: true, unchanged: true, submission };
+    return unchangedResult(submission);
   }
 
   const adapter = getAuthenticityPartnerAdapter(submission.partnerId, env);
   if (!adapter || typeof adapter.fetchOrderStatus !== 'function') {
-    return { ok: true, unchanged: true, submission };
+    return unchangedResult(submission);
   }
 
   /**
@@ -2939,11 +2999,11 @@ export async function syncAuthenticitySubmissionStatus(
     poll.verdict === 'submitted' ||
     poll.verdict === submission.status
   ) {
-    return { ok: true, unchanged: true, submission };
+    return unchangedResult(submission);
   }
 
   if (!ALLOWED_FINAL_VERDICTS.has(poll.verdict)) {
-    return { ok: true, unchanged: true, submission };
+    return unchangedResult(submission);
   }
 
   const applied = await applyAuthenticityVerdict(db, {
@@ -2958,7 +3018,7 @@ export async function syncAuthenticitySubmissionStatus(
   });
   if (!applied.ok) return applied;
   if (applied.alreadyFinalized) {
-    return { ok: true, unchanged: true, submission: applied.submission || submission };
+    return unchangedResult(applied.submission || submission);
   }
   return { ...applied, unchanged: false };
 }

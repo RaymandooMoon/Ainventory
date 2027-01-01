@@ -11,7 +11,10 @@ import {
   type AuthenticitySubmissionRecord,
   type CapturedLiveAnglePayload,
 } from '../../services/authenticityGuardService.ts';
-import { formatGarmentAuthenticityEditedLabel } from '../../shared/authenticityEditStatus.js';
+import {
+  formatAuthenticityEditedLabel,
+  formatGarmentAuthenticityEditedLabel,
+} from '../../shared/authenticityEditStatus.js';
 import { checkWaitMessage, formatCheckPrice, paymentMessage } from './authenticityAction.ts';
 import { localizeApiMessage, tx } from '../../utils/i18n.ts';
 import { emitStatusCapsule, triggerHaptic } from '../../utils/nativeBridge.ts';
@@ -144,7 +147,41 @@ export default function AuthenticityCertificateSheet({
       const res = await syncAuthenticitySubmissionStatus(submission.id);
       if (res?.ok === true && res.submission && !(res as { offlineQueued?: boolean }).offlineQueued) {
         setSubmission(res.submission);
+        const resolvedEdited =
+          typeof res.authenticityEdited === 'boolean'
+            ? res.authenticityEdited
+            : typeof res.submission.garmentEdited === 'boolean'
+              ? res.submission.garmentEdited
+              : undefined;
+        const resolvedEditedAt =
+          resolvedEdited === undefined
+            ? undefined
+            : resolvedEdited
+              ? res.authenticityEditedAt !== undefined
+                ? res.authenticityEditedAt
+                : (res.submission.garmentEditedAt ?? null)
+              : null;
         if (res.unchanged) {
+          const expectedStatus =
+            res.submission.status === 'cancelled' ? 'unverified' : res.submission.status;
+          const currentStatus = String(garment.authenticity_status || 'unverified')
+            .trim()
+            .toLowerCase();
+          const statusDiffers = currentStatus !== expectedStatus;
+          const editedDiffers =
+            resolvedEdited !== undefined && Boolean(garment.authenticity_edited) !== resolvedEdited;
+          const editedAtDiffers =
+            resolvedEdited !== undefined &&
+            (garment.authenticity_edited_at ?? null) !== (resolvedEditedAt ?? null);
+          if (statusDiffers || editedDiffers || editedAtDiffers) {
+            onVerdictApplied?.({
+              submission: res.submission,
+              promotedRarity: res.promotedRarity,
+              xpAward: res.xpAward,
+              authenticityEdited: resolvedEdited,
+              authenticityEditedAt: resolvedEditedAt,
+            });
+          }
           emitStatusCapsule(tx(lang, '상태가 바뀌지 않았어요.', 'No change in status.'));
         } else {
           triggerHaptic('medium');
@@ -153,8 +190,8 @@ export default function AuthenticityCertificateSheet({
             submission: res.submission,
             promotedRarity: res.promotedRarity,
             xpAward: res.xpAward,
-            authenticityEdited: res.authenticityEdited,
-            authenticityEditedAt: res.authenticityEditedAt,
+            authenticityEdited: resolvedEdited,
+            authenticityEditedAt: resolvedEditedAt,
           });
         }
       } else {
@@ -253,8 +290,14 @@ export default function AuthenticityCertificateSheet({
           submission: res.submission,
           promotedRarity: res.promotedRarity,
           xpAward: res.xpAward,
-          authenticityEdited: res.authenticityEdited,
-          authenticityEditedAt: res.authenticityEditedAt,
+          authenticityEdited:
+            typeof res.authenticityEdited === 'boolean'
+              ? res.authenticityEdited
+              : res.submission.garmentEdited,
+          authenticityEditedAt:
+            res.authenticityEditedAt !== undefined
+              ? res.authenticityEditedAt
+              : (res.submission.garmentEditedAt ?? null),
         });
       } else {
         const msg = tx(
@@ -539,11 +582,22 @@ export default function AuthenticityCertificateSheet({
                         ? garment.rarity?.tokens?.labelEn || 'Authentic'
                         : garment.rarity?.tokens?.labelKo || '정품 인증'}
                     </span>
-                    {formatGarmentAuthenticityEditedLabel(garment, lang) ? (
-                      <span className="ag-edited-note" data-auth-edited-note="true">
-                        {formatGarmentAuthenticityEditedLabel(garment, lang)}
-                      </span>
-                    ) : null}
+                    {(() => {
+                      const certEditedLabel =
+                        submission.status === 'authentic' &&
+                        typeof submission.garmentEdited === 'boolean'
+                          ? formatAuthenticityEditedLabel(
+                              submission.garmentEdited,
+                              submission.garmentEditedAt ?? null,
+                              lang
+                            )
+                          : formatGarmentAuthenticityEditedLabel(garment, lang);
+                      return certEditedLabel ? (
+                        <span className="ag-edited-note" data-auth-edited-note="true">
+                          {certEditedLabel}
+                        </span>
+                      ) : null;
+                    })()}
                   </div>
                 </div>
 

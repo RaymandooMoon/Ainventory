@@ -626,4 +626,236 @@ describe('API & MCP post-certification edit disclosure', () => {
     assert.equal(outfitText.includes('authenticityStatus'), false);
     assert.equal(outfitText.includes('authenticity_certified_json'), false);
   });
+
+  it('returns current garment edit state on submission list, single lookup, and unchanged sync without cross-user leaks', async () => {
+    const owner = await registerUser('auth-edit-sub-owner@example.com', 'Submission Owner');
+    const other = await registerUser('auth-edit-sub-other@example.com', 'Other Member');
+    const garment = await createGarmentViaApi(owner, {
+      name: 'Bottega Leather Coat',
+      brand: 'Bottega Veneta',
+      price: 4200000,
+    });
+
+    // Edit while pending, then complete verdict server-side
+    const capturedAngles = await Promise.all(
+      ['front_overall', 'brand_neck_label', 'care_wash_tag', 'stitching_hardware'].map((k) =>
+        mintFreshLiveProof(owner, garment.id, k, 'sub-sync')
+      )
+    );
+    const subRes = await fetch(`${baseUrl}/api/authenticity/submissions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        garmentId: garment.id,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'standard',
+        useProCredit: true,
+        capturedAngles,
+      }),
+    });
+    assert.equal(subRes.status, 201);
+    const subBody = (await subRes.json()) as { submission: { id: number } };
+    const submissionId = subBody.submission.id;
+
+    const editedWhilePending = await patchGarment(owner, garment.id, { price: 4500000 });
+    assert.equal(editedWhilePending.authenticity_edited, false);
+
+    const verdictRes = (await authenticityServiceMod.applyAuthenticityVerdict(db, {
+      submissionId,
+      verdict: 'authentic',
+      confidence: 99,
+    })) as {
+      ok: boolean;
+      authenticityEdited?: boolean;
+      authenticityEditedAt?: string | null;
+      submission?: { garmentEdited?: boolean; garmentEditedAt?: string | null };
+    };
+    assert.equal(verdictRes.ok, true);
+    assert.ok(verdictRes.submission);
+    assert.equal(verdictRes.authenticityEdited, true);
+    assert.ok(verdictRes.authenticityEditedAt);
+    assert.equal(verdictRes.submission.garmentEdited, true);
+    assert.equal(verdictRes.submission.garmentEditedAt, verdictRes.authenticityEditedAt);
+
+    // Filtered list and full list both include fresh edit disclosure in one query without leaking baseline JSON
+    const filteredListRes = await fetch(
+      `${baseUrl}/api/authenticity/submissions?garmentId=${garment.id}`,
+      { headers: { Authorization: `Bearer ${owner.token}` } }
+    );
+    assert.equal(filteredListRes.status, 200);
+    const filteredBody = (await filteredListRes.json()) as {
+      submissions: Array<Record<string, unknown>>;
+    };
+    const filteredSub = filteredBody.submissions.find((s) => Number(s.id) === submissionId);
+    assert.ok(filteredSub);
+    assert.equal(filteredSub.garmentEdited, true);
+    assert.equal(filteredSub.garmentEditedAt, verdictRes.authenticityEditedAt);
+    assert.equal(Object.hasOwn(filteredSub, 'authenticity_certified_json'), false);
+    assert.equal(Object.hasOwn(filteredSub, 'garment_authenticity_certified_json'), false);
+
+    const allListRes = await fetch(`${baseUrl}/api/authenticity/submissions`, {
+      headers: { Authorization: `Bearer ${owner.token}` },
+    });
+    assert.equal(allListRes.status, 200);
+    const allBody = (await allListRes.json()) as {
+      submissions: Array<Record<string, unknown>>;
+    };
+    const listedSub = allBody.submissions.find((s) => Number(s.id) === submissionId);
+    assert.ok(listedSub);
+    assert.equal(listedSub.garmentEdited, true);
+    assert.equal(listedSub.garmentEditedAt, verdictRes.authenticityEditedAt);
+
+    // Single submission lookup returns fresh edit disclosure
+    const singleSub = await authenticityServiceMod.getUserAuthenticitySubmissionById(db, {
+      userId: owner.id,
+      submissionId,
+    });
+    assert.ok(singleSub);
+    assert.equal(singleSub.garmentEdited, true);
+    assert.equal(singleSub.garmentEditedAt, verdictRes.authenticityEditedAt);
+
+    // Syncing an already-finalized submission returns unchanged=true along with current garment edit flags
+    const syncRes = await fetch(`${baseUrl}/api/authenticity/submissions/${submissionId}/sync`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}` },
+    });
+    assert.equal(syncRes.status, 200);
+    const syncBody = (await syncRes.json()) as {
+      unchanged: boolean;
+      authenticityEdited?: boolean;
+      authenticityEditedAt?: string | null;
+      submission: { garmentEdited?: boolean; garmentEditedAt?: string | null };
+    };
+    assert.equal(syncBody.unchanged, true);
+    assert.equal(syncBody.authenticityEdited, true);
+    assert.equal(syncBody.authenticityEditedAt, verdictRes.authenticityEditedAt);
+    assert.equal(syncBody.submission.garmentEdited, true);
+    assert.equal(syncBody.submission.garmentEditedAt, verdictRes.authenticityEditedAt);
+
+    // Cross-user isolation: once garment moves to another user's closet, submission must not leak edit state
+    await db
+      .prepare('UPDATE garments SET closet_owner = ? WHERE id = ?')
+      .run(other.defaultCloset, garment.id);
+    const afterMoveSub = await authenticityServiceMod.getUserAuthenticitySubmissionById(db, {
+      userId: owner.id,
+      submissionId,
+    });
+    assert.ok(afterMoveSub);
+    assert.equal(afterMoveSub.garmentEdited, false);
+    assert.equal(afterMoveSub.garmentEditedAt, null);
+    assert.equal(
+      await authenticityServiceMod.getUserAuthenticitySubmissionById(db, {
+        userId: other.id,
+        submissionId,
+      }),
+      null
+    );
+  });
+
+  it('captures baseline on first certified-field change for legacy pre-verdict garments without baseline', async () => {
+    const user = await registerUser('auth-edit-preverdict@example.com', 'Preverdict Member');
+
+    for (const status of [
+      'pending',
+      'submitted',
+      'in_review',
+      'action_required',
+      'additional_photos_needed',
+    ]) {
+      const item = await createGarmentViaApi(user, {
+        name: `Preverdict ${status}`,
+        brand: 'Lemaire',
+        price: 1200000,
+      });
+      await db
+        .prepare(
+          'UPDATE garments SET authenticity_status = ?, authenticity_certified_json = NULL, authenticity_edited_at = NULL WHERE id = ?'
+        )
+        .run(status, item.id);
+
+      // Unrelated edit does not create a baseline
+      const afterNote = await patchGarment(user, item.id, { notes: `note-${status}` });
+      assert.equal(afterNote.authenticity_edited, false);
+      const stillNull = await db
+        .prepare('SELECT authenticity_certified_json, authenticity_edited_at FROM garments WHERE id = ?')
+        .get(item.id);
+      assert.equal(stillNull.authenticity_certified_json, null);
+      assert.equal(stillNull.authenticity_edited_at, null);
+
+      // First brand change records immediately-prior values as baseline and sets edited_at
+      const afterBrand = await patchGarment(user, item.id, { brand: 'The Row' });
+      assert.equal(afterBrand.authenticity_edited, false);
+      const captured = await db
+        .prepare('SELECT authenticity_certified_json, authenticity_edited_at FROM garments WHERE id = ?')
+        .get(item.id);
+      assert.ok(captured.authenticity_certified_json);
+      assert.ok(captured.authenticity_edited_at);
+      const parsed = JSON.parse(String(captured.authenticity_certified_json)) as {
+        brand: string;
+        price: number;
+      };
+      assert.equal(parsed.brand, 'lemaire');
+      assert.equal(parsed.price, 1200000);
+
+      // When verdict later becomes authentic, preserved baseline immediately discloses the edit
+      await db
+        .prepare("UPDATE garments SET authenticity_status = 'authentic' WHERE id = ?")
+        .run(item.id);
+      const items = await listGarments(user);
+      const finalized = items.find((g) => Number(g.id) === Number(item.id));
+      assert.ok(finalized);
+      assert.equal(finalized.authenticity_edited, true);
+      assert.equal(finalized.authenticity_edited_at, captured.authenticity_edited_at);
+    }
+  });
+
+  it('verifies required authenticity edit columns exist and only ignores duplicate-column ALTER errors', async () => {
+    // Live initialized DB has both columns readable via LIMIT 0
+    await dbMod.verifyGarmentAuthenticityEditColumns(db);
+
+    // Duplicate-column errors are allowed; other ALTER failures throw with context
+    await dbMod.applyRequiredAlterAllowingDuplicate(
+      {
+        async exec() {
+          throw new Error('duplicate column name: authenticity_certified_json');
+        },
+      },
+      'ALTER TABLE garments ADD COLUMN authenticity_certified_json TEXT DEFAULT NULL'
+    );
+    await dbMod.applyRequiredAlterAllowingDuplicate(
+      {
+        async exec() {
+          throw new Error('column "authenticity_edited_at" of relation "garments" already exists');
+        },
+      },
+      'ALTER TABLE garments ADD COLUMN authenticity_edited_at TEXT DEFAULT NULL'
+    );
+    await assert.rejects(
+      () =>
+        dbMod.applyRequiredAlterAllowingDuplicate(
+          {
+            async exec() {
+              throw new Error('disk I/O error');
+            },
+          },
+          'ALTER TABLE garments ADD COLUMN authenticity_certified_json TEXT DEFAULT NULL'
+        ),
+      /Failed to apply required garments column migration/
+    );
+
+    // Missing column check halts initialization with a clear reason
+    await assert.rejects(
+      () =>
+        dbMod.verifyGarmentAuthenticityEditColumns({
+          prepare() {
+            return {
+              async all() {
+                throw new Error('no such column: authenticity_certified_json');
+              },
+            };
+          },
+        }),
+      /missing required authenticity edit columns/
+    );
+  });
 });

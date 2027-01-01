@@ -8,10 +8,13 @@ import {
   formatAuthenticityEditedDateKst,
   formatAuthenticityEditedLabel,
   formatGarmentAuthenticityEditedLabel,
+  hasCertifiedFieldDifference,
+  isAuthenticityBaselineTrackedStatus,
   normalizeCertifiedBrand,
   normalizeCertifiedImageUrl,
   normalizeCertifiedPrice,
   parseCertifiedSnapshot,
+  withUnsavedCertifiedEditState,
 } from '../../src/shared/authenticityEditStatus.js';
 import { computeGarmentInventoryGrade } from '../../src/shared/inventoryRarityEngine.js';
 import { getAuthenticityAction } from '../../src/components/authenticity/authenticityAction.ts';
@@ -449,6 +452,92 @@ describe('Post-certification edit detection and disclosure helpers', () => {
       assert.equal(uneditedNote, undefined);
     } finally {
       mock.restore();
+    }
+  });
+
+  it('flags unsaved certified-field edits for resale disclosure without inventing dates', () => {
+    const cleanCertified: ResaleGarmentInput = {
+      id: 101,
+      name: 'Cashmere Coat',
+      brand: 'Hermès',
+      price: 5800000,
+      image_url: '/uploads/coat-front.webp?X-Goog-Signature=1',
+      authenticity_status: 'authentic',
+      authenticity_edited: false,
+      authenticity_edited_at: null,
+    };
+
+    // Normalized-equal values stay clean
+    assert.equal(
+      hasCertifiedFieldDifference(cleanCertified, {
+        ...cleanCertified,
+        brand: '  hermès  ',
+        price: 5800000,
+        image_url: '/uploads/coat-front.webp?X-Goog-Signature=2',
+      }),
+      false
+    );
+    const untouched = withUnsavedCertifiedEditState(cleanCertified, {
+      ...cleanCertified,
+      brand: '  HERMÈS ',
+      price: 5800000,
+    });
+    assert.equal(getResaleSpecCardEditedLabel(untouched, 'ko'), '');
+
+    // Unsaved brand / price / image changes flip authenticity_edited true with null date
+    for (const candidate of [
+      { ...cleanCertified, brand: 'Different Brand' },
+      { ...cleanCertified, price: 6100000 },
+      { ...cleanCertified, image_url: '/uploads/coat-other.webp' },
+    ]) {
+      const overlaid = withUnsavedCertifiedEditState(cleanCertified, candidate);
+      assert.equal(overlaid.authenticity_edited, true);
+      assert.equal(overlaid.authenticity_edited_at, null);
+      assert.equal(getResaleSpecCardEditedLabel(overlaid, 'ko'), '확인 뒤 수정됨');
+      assert.equal(getResaleSpecCardEditedLabel(overlaid, 'en'), 'Edited after certification');
+      const koListingBody = generateResaleListingCopy(overlaid, 'danggeun', 'ko').body;
+      assert.ok(koListingBody.includes('• 정품 여부: (확인한 근거를 직접 적어 주세요)'));
+      assert.equal(koListingBody.includes('수정됨'), false);
+    }
+
+    // Already-edited saved garment preserves its saved edit timestamp
+    const alreadyEdited: ResaleGarmentInput = {
+      ...cleanCertified,
+      authenticity_edited: true,
+      authenticity_edited_at: '2026-12-31T15:30:00.000Z',
+    };
+    const overlaidExisting = withUnsavedCertifiedEditState(alreadyEdited, {
+      ...alreadyEdited,
+      price: 6200000,
+    });
+    assert.equal(overlaidExisting.authenticity_edited, true);
+    assert.equal(overlaidExisting.authenticity_edited_at, '2026-12-31T15:30:00.000Z');
+    assert.equal(getResaleSpecCardEditedLabel(overlaidExisting, 'ko'), '확인 뒤 수정됨 2027.01.01');
+
+    // Non-authentic garments are left untouched
+    const unverified: ResaleGarmentInput = {
+      ...cleanCertified,
+      authenticity_status: 'unverified',
+    };
+    const overlaidUnverified = withUnsavedCertifiedEditState(unverified, {
+      ...unverified,
+      brand: 'Other',
+    });
+    assert.equal(overlaidUnverified.authenticity_edited, false);
+
+    // Tracked status list covers authentic and pre-verdict statuses only
+    for (const status of [
+      'authentic',
+      'pending',
+      'submitted',
+      'in_review',
+      'action_required',
+      'additional_photos_needed',
+    ]) {
+      assert.equal(isAuthenticityBaselineTrackedStatus(status), true);
+    }
+    for (const status of ['unverified', 'inconclusive', 'counterfeit', 'cancelled', '', null]) {
+      assert.equal(isAuthenticityBaselineTrackedStatus(status), false);
     }
   });
 });

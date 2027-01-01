@@ -117,6 +117,8 @@ export interface AuthenticitySubmissionRecord {
   verdictNotes: string | null;
   certificateCode: string | null;
   certificateSha256: string | null;
+  garmentEdited?: boolean;
+  garmentEditedAt?: string | null;
   capturedAngles: Array<{ angleKey: string; labelKo: string; imageSha256: string; supplemental?: boolean }>;
   requestedAdditionalAngles?: string[];
   createdAt: string;

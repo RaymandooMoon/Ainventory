@@ -59,6 +59,70 @@ const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DOTTED_DATE_ONLY_RE = /^\d{4}\.\d{2}\.\d{2}$/;
 const SQLITE_UTC_DATETIME_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/;
 
+/**
+ * Authenticity statuses for which a missing baseline snapshot must be captured
+ * on the first mutation to image_url, brand, or price.
+ */
+export const AUTHENTICITY_BASELINE_TRACKED_STATUSES = Object.freeze([
+  'authentic',
+  'pending',
+  'submitted',
+  'in_review',
+  'action_required',
+  'additional_photos_needed',
+]);
+
+const BASELINE_TRACKED_STATUS_SET = new Set(AUTHENTICITY_BASELINE_TRACKED_STATUSES);
+
+/**
+ * @param {unknown} status
+ * @returns {boolean}
+ */
+export function isAuthenticityBaselineTrackedStatus(status) {
+  return BASELINE_TRACKED_STATUS_SET.has(String(status ?? '').trim().toLowerCase());
+}
+
+/**
+ * Returns whether any certified field (image_url, brand, price) differs between
+ * a saved garment and a candidate garment using the canonical normalizers.
+ *
+ * @param {AuthenticityComparableGarment | null | undefined} saved
+ * @param {AuthenticityComparableGarment | null | undefined} candidate
+ * @returns {boolean}
+ */
+export function hasCertifiedFieldDifference(saved, candidate) {
+  return (
+    normalizeCertifiedImageUrl(saved?.image_url) !==
+      normalizeCertifiedImageUrl(candidate?.image_url) ||
+    normalizeCertifiedBrand(saved?.brand) !== normalizeCertifiedBrand(candidate?.brand) ||
+    normalizeCertifiedPrice(saved?.price) !== normalizeCertifiedPrice(candidate?.price)
+  );
+}
+
+/**
+ * Returns a copy of `candidate` flagged as edited when unsaved image_url, brand,
+ * or price differs from a saved authentic garment. Preserves the saved edit date
+ * when the garment was already edited; otherwise omits the date.
+ *
+ * @template {AuthenticityComparableGarment} T
+ * @param {AuthenticityComparableGarment | null | undefined} saved
+ * @param {T} candidate
+ * @returns {T}
+ */
+export function withUnsavedCertifiedEditState(saved, candidate) {
+  const isAuthentic = String(saved?.authenticity_status || '').trim().toLowerCase() === 'authentic';
+  if (!isAuthentic || !hasCertifiedFieldDifference(saved, candidate)) {
+    return candidate;
+  }
+  const alreadyEdited = saved?.authenticity_edited === true;
+  return {
+    ...candidate,
+    authenticity_status: saved?.authenticity_status ?? candidate?.authenticity_status,
+    authenticity_edited: true,
+    authenticity_edited_at: alreadyEdited ? (saved?.authenticity_edited_at ?? null) : null,
+  };
+}
+
 const KST_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Seoul',
   year: 'numeric',
