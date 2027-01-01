@@ -6,13 +6,28 @@ import { tx } from '../../utils/i18n.ts';
 export interface AuthenticityEditDisclosure {
   authenticity_edited?: boolean | null;
   authenticity_edited_at?: string | null;
+  authenticity_recheck_status?: string | null;
+  authenticity_recheck_notes?: string | null;
+}
+
+export interface AuthenticityActionState {
+  description: string;
+  label: string;
+  canReapply?: boolean;
+  recheckNotes?: string | null;
+}
+
+export function getRecheckFallbackNote(status: string, lang: string): string {
+  return status === 'cancelled'
+    ? tx(lang, '접수가 취소됐어요', 'Request cancelled')
+    : tx(lang, '판정을 확정하지 못했어요', 'Could not reach a verdict');
 }
 
 export function getAuthenticityAction(
   status: string,
   lang: string,
   editInfo?: AuthenticityEditDisclosure | null
-) {
+): AuthenticityActionState | null {
   switch (status) {
     case 'authentic': {
       const baseDescription = tx(
@@ -23,9 +38,49 @@ export function getAuthenticityAction(
       const editedLabel = editInfo?.authenticity_edited
         ? formatAuthenticityEditedLabel(true, editInfo.authenticity_edited_at ?? null, lang)
         : '';
+      const baseWithEdited = editedLabel ? `${baseDescription} · ${editedLabel}` : baseDescription;
+      const recheckStatus = String(editInfo?.authenticity_recheck_status || '').trim().toLowerCase();
+      if (recheckStatus === 'submitted' || recheckStatus === 'in_review') {
+        return {
+          description: `${baseWithEdited} · ${tx(lang, '다시 확인 중', 'Being rechecked')}`,
+          label: tx(lang, '정품 인증서', 'Certificate'),
+          canReapply: false,
+          recheckNotes: null,
+        };
+      }
+      if (recheckStatus === 'additional_photos_needed') {
+        return {
+          description: `${baseWithEdited} · ${tx(lang, '다시 확인 중', 'Being rechecked')}`,
+          label: tx(lang, '사진 추가', 'Add photos'),
+          canReapply: false,
+          recheckNotes: null,
+        };
+      }
+      if (recheckStatus === 'inconclusive' || recheckStatus === 'cancelled') {
+        if (!editInfo?.authenticity_edited) {
+          return {
+            description: baseWithEdited,
+            label: tx(lang, '정품 인증서', 'Certificate'),
+            canReapply: false,
+            recheckNotes: null,
+          };
+        }
+        const rawNotes =
+          typeof editInfo?.authenticity_recheck_notes === 'string'
+            ? editInfo.authenticity_recheck_notes.trim()
+            : '';
+        return {
+          description: baseWithEdited,
+          label: tx(lang, '정품 인증서', 'Certificate'),
+          canReapply: true,
+          recheckNotes: rawNotes || getRecheckFallbackNote(recheckStatus, lang),
+        };
+      }
       return {
-        description: editedLabel ? `${baseDescription} · ${editedLabel}` : baseDescription,
+        description: baseWithEdited,
         label: tx(lang, '정품 인증서', 'Certificate'),
+        canReapply: Boolean(editInfo?.authenticity_edited),
+        recheckNotes: null,
       };
     }
     case 'pending':

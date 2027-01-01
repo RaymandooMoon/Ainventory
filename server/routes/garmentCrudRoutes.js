@@ -4,7 +4,8 @@
  */
 
 import path from 'node:path';
-import { prepareGarmentDetails } from '../garmentMediaHelpers.js';
+import { loadAuthenticityRecheckMap } from '../authenticity/authenticityService.js';
+import { canIncludeOwnerRecheckFields, prepareGarmentDetails } from '../garmentMediaHelpers.js';
 import {
   getStudioSeedImageForGarment,
   inferBagCarrySpec,
@@ -177,7 +178,45 @@ export function registerGarmentCrudRoutes(router, deps) {
     }
     sql += ' ORDER BY g.is_favorite DESC, g.id DESC';
 
-    const rawRows = (await db.prepare(sql).all(...params)).map(parseGarmentRow);
+    const rawDbRows = await db.prepare(sql).all(...params);
+    const allowRecheckRead =
+      !authz.isShared &&
+      !authz.isAllCouple &&
+      !authz.isWishlist &&
+      authz.primaryCloset !== 'sample';
+    const authenticRecheckIds = allowRecheckRead
+      ? rawDbRows
+          .filter(
+            (row) =>
+              canIncludeOwnerRecheckFields(req, row) &&
+              String(row.authenticity_status || '').trim().toLowerCase() === 'authentic'
+          )
+          .map((row) => row.id)
+      : [];
+    const recheckMap =
+      authenticRecheckIds.length > 0
+        ? await loadAuthenticityRecheckMap(db, {
+            userId: req.user.id,
+            garmentIds: authenticRecheckIds,
+          })
+        : new Map();
+    const rawRows = rawDbRows.map((dbRow) => {
+      if (allowRecheckRead && canIncludeOwnerRecheckFields(req, dbRow)) {
+        const recheck =
+          String(dbRow.authenticity_status || '').trim().toLowerCase() === 'authentic'
+            ? recheckMap.get(Number(dbRow.id)) || { status: null, notes: null }
+            : { status: null, notes: null };
+        return parseGarmentRow(
+          {
+            ...dbRow,
+            authenticity_recheck_status: recheck.status,
+            authenticity_recheck_notes: recheck.notes,
+          },
+          { includeRecheck: true }
+        );
+      }
+      return parseGarmentRow(dbRow);
+    });
     const benchmarks = await getCategoryPriceBenchmarks(db);
     let activePerks = {};
     if (req.user?.id && Number(req.user.id) > 0 && req.user?.role !== SITE_DEMO_ROLE_CODE) {

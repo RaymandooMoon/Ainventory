@@ -24,7 +24,9 @@ import {
   normalizeCertifiedPrice,
   parseCertifiedSnapshot,
 } from '../../src/shared/authenticityEditStatus.js';
+import { loadAuthenticityRecheckMap } from '../authenticity/authenticityService.js';
 import {
+  canIncludeOwnerRecheckFields,
   prepareGarmentDetails,
   readUploadSha256,
   safeParseJsonObject,
@@ -179,6 +181,30 @@ export function registerGarmentItemRoutes(router, deps) {
     unlinkUploadIfUnreferenced,
   } = deps;
 
+
+  async function parseOwnerGarmentWithRecheck(req, row) {
+    if (!canIncludeOwnerRecheckFields(req, row)) {
+      return parseGarmentRow(row);
+    }
+    const isAuthentic = String(row?.authenticity_status || '').trim().toLowerCase() === 'authentic';
+    const recheckMap = isAuthentic
+      ? await loadAuthenticityRecheckMap(db, {
+          userId: req.user.id,
+          garmentIds: [row.id],
+        })
+      : new Map();
+    const recheck = isAuthentic
+      ? recheckMap.get(Number(row.id)) || { status: null, notes: null }
+      : { status: null, notes: null };
+    return parseGarmentRow(
+      {
+        ...row,
+        authenticity_recheck_status: recheck.status,
+        authenticity_recheck_notes: recheck.notes,
+      },
+      { includeRecheck: true }
+    );
+  }
 
   router.patch(
     '/garments/:id',
@@ -675,7 +701,7 @@ export function registerGarmentItemRoutes(router, deps) {
       await unlinkUploadIfUnreferenced(patchOutcome.value.replacedOldImageUrl).catch(() => {});
     }
 
-    res.json({ garment: parseGarmentRow(patchOutcome.value.updated) });
+    res.json({ garment: await parseOwnerGarmentWithRecheck(req, patchOutcome.value.updated) });
   });
 
   async function checkGarmentWearReplayAccess({ req, body }) {
@@ -818,7 +844,7 @@ export function registerGarmentItemRoutes(router, deps) {
     if (wearOutcome.value.status === 'wishlist') {
       return res.status(400).json({ error: '사고 싶은 옷은 구매 완료 후 착용을 기록할 수 있습니다.' });
     }
-    res.json({ garment: parseGarmentRow(wearOutcome.value.updated) });
+    res.json({ garment: await parseOwnerGarmentWithRecheck(req, wearOutcome.value.updated) });
   });
 
   router.delete(

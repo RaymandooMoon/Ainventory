@@ -16,8 +16,10 @@
 
 import crypto from 'node:crypto';
 import {
+  areCertifiedValuesEqual,
   buildCertifiedSnapshot,
   evaluateAuthenticityEditState,
+  parseCertifiedSnapshot,
 } from '../../src/shared/authenticityEditStatus.js';
 import { computeGarmentInventoryGrade } from '../../src/shared/inventoryRarityEngine.js';
 import { readUploadSha256 } from '../garmentMediaHelpers.js';
@@ -82,6 +84,24 @@ class RollbackOutcomeError extends Error {
 function parsePositiveInt(val) {
   const n = Number(val);
   return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+/**
+ * Determines whether a garment is eligible to enter an authenticity check.
+ * Unauthenticated garments are eligible; authenticated garments are eligible only
+ * when they have a valid baseline snapshot and differ in photo, brand, or price.
+ *
+ * @param {any} garment
+ * @param {string | null} [currentImageSha256]
+ * @returns {{ eligible: boolean; isRecheck: boolean }}
+ */
+export function isGarmentEligibleForAuthenticityCheck(garment, currentImageSha256 = null) {
+  if (!garment) return { eligible: false, isRecheck: false };
+  const status = String(garment.authenticity_status || '').trim().toLowerCase();
+  if (status !== 'authentic') return { eligible: true, isRecheck: false };
+  const editState = evaluateAuthenticityEditState(garment, currentImageSha256);
+  const edited = Boolean(editState.edited);
+  return { eligible: edited, isRecheck: edited };
 }
 
 async function markPaidOrderRefundPending(
@@ -383,11 +403,24 @@ export async function sweepStaleConfirmingPaymentOrders(
           const garment = gid
             ? await db.prepare('SELECT id, authenticity_status FROM garments WHERE id = ?').get(gid)
             : null;
-          const unusableReason = !garment
-            ? 'GARMENT_NOT_FOUND'
-            : String(garment.authenticity_status || '').toLowerCase() === 'authentic'
-              ? 'ALREADY_AUTHENTIC'
-              : null;
+          let unusableReason = null;
+          if (!garment) {
+            unusableReason = 'GARMENT_NOT_FOUND';
+          } else if (String(garment.authenticity_status || '').toLowerCase() === 'authentic') {
+            const detail = await db
+              .prepare(
+                'SELECT id, image_url, brand, price, authenticity_status, authenticity_certified_json, authenticity_edited_at FROM garments WHERE id = ?'
+              )
+              .get(gid);
+            if (!detail) {
+              unusableReason = 'GARMENT_NOT_FOUND';
+            } else {
+              const currentSha = await readUploadSha256(detail.image_url);
+              if (!isGarmentEligibleForAuthenticityCheck(detail, currentSha).eligible) {
+                unusableReason = 'ALREADY_AUTHENTIC';
+              }
+            }
+          }
           if (unusableReason) {
             const marked = await runTx((tx) =>
               markPaidOrderRefundPending(tx || db, {
@@ -470,6 +503,9 @@ export async function ensureAuthenticityTables(db) {
       captured_angles_json TEXT NOT NULL DEFAULT '[]',
       additional_angles_requested_json TEXT NOT NULL DEFAULT '[]',
       possession_proof_ids_json TEXT NOT NULL DEFAULT '[]',
+      is_recheck INTEGER NOT NULL DEFAULT 0,
+      recheck_of_submission_id INTEGER DEFAULT NULL,
+      recheck_snapshot_json TEXT DEFAULT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       completed_at TEXT DEFAULT NULL,
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -483,6 +519,9 @@ export async function ensureAuthenticityTables(db) {
     'ALTER TABLE authenticity_submissions ADD COLUMN payment_provider TEXT DEFAULT NULL',
     'ALTER TABLE authenticity_submissions ADD COLUMN payment_verified_at TEXT DEFAULT NULL',
     "ALTER TABLE authenticity_submissions ADD COLUMN additional_angles_requested_json TEXT NOT NULL DEFAULT '[]'",
+    'ALTER TABLE authenticity_submissions ADD COLUMN is_recheck INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE authenticity_submissions ADD COLUMN recheck_of_submission_id INTEGER DEFAULT NULL',
+    'ALTER TABLE authenticity_submissions ADD COLUMN recheck_snapshot_json TEXT DEFAULT NULL',
   ];
   for (const stmt of submissionAlterStmts) {
     try {
@@ -745,6 +784,7 @@ function formatBaseSubmissionRow(row) {
     certificateSha256: row.certificate_sha256 || null,
     capturedAngles,
     requestedAdditionalAngles,
+    isRecheck: Number(row.is_recheck || 0) === 1,
     createdAt: row.created_at,
     completedAt: row.completed_at || null,
     updatedAt: row.updated_at,
@@ -814,6 +854,86 @@ export async function getUserAuthenticitySubmissionById(db, { userId, submission
     .prepare(`${MEMBER_SUBMISSION} WHERE s.id = ? AND s.user_id = ?`)
     .get(sid, uid);
   return formatSubmissionRow(row);
+}
+
+/**
+ * Batch-loads owner-only recheck status and rejection notes for a list of garments
+ * in a single query. Never call for shared closets, public links, MCP, A2UI, or exports.
+ *
+ * @param {any} db
+ * @param {{ userId: number | string | null | undefined; garmentIds: Array<number | string> }} params
+ * @returns {Promise<Map<number, { status: string | null; notes: string | null }>>}
+ */
+export async function loadAuthenticityRecheckMap(db, { userId, garmentIds }) {
+  /** @type {Map<number, { status: string | null; notes: string | null }>} */
+  const result = new Map();
+  const uid = parsePositiveInt(userId);
+  /** @type {number[]} */
+  const uniqueIds = [];
+  const seen = new Set();
+  for (const rawId of Array.isArray(garmentIds) ? garmentIds : []) {
+    const id = parsePositiveInt(rawId);
+    if (id !== null && !seen.has(id)) {
+      seen.add(id);
+      uniqueIds.push(id);
+    }
+  }
+  if (!uid || uniqueIds.length === 0) return result;
+  await ensureLazy(db);
+
+  const placeholders = uniqueIds.map(() => '?').join(', ');
+  const rows = await db
+    .prepare(
+      `SELECT id, garment_id, status, verdict_notes, is_recheck
+       FROM authenticity_submissions
+       WHERE user_id = ?
+         AND garment_id IN (${placeholders})
+         AND (COALESCE(is_recheck, 0) = 1 OR status = 'authentic')
+       ORDER BY id DESC`
+    )
+    .all(uid, ...uniqueIds);
+
+  /** @type {Map<number, { openStatus: string | null; lastAuthId: number; rejected: { id: number; status: string; notes: string | null } | null }>} */
+  const byGarment = new Map();
+  for (const row of rows || []) {
+    const gid = parsePositiveInt(row.garment_id);
+    if (gid === null) continue;
+    let entry = byGarment.get(gid);
+    if (!entry) {
+      entry = { openStatus: null, lastAuthId: 0, rejected: null };
+      byGarment.set(gid, entry);
+    }
+    const status = String(row.status || '').trim().toLowerCase();
+    const sid = Number(row.id || 0);
+    const isRecheck = Number(row.is_recheck || 0) === 1;
+    if (status === 'authentic' && sid > entry.lastAuthId) {
+      entry.lastAuthId = sid;
+    }
+    if (!isRecheck) continue;
+    if (
+      !entry.openStatus &&
+      (status === 'submitted' || status === 'in_review' || status === 'additional_photos_needed')
+    ) {
+      entry.openStatus = status;
+    } else if (!entry.rejected && (status === 'inconclusive' || status === 'cancelled')) {
+      const notes =
+        typeof row.verdict_notes === 'string' && row.verdict_notes.trim()
+          ? row.verdict_notes.trim()
+          : null;
+      entry.rejected = { id: sid, status, notes };
+    }
+  }
+
+  for (const [gid, entry] of byGarment.entries()) {
+    if (entry.openStatus) {
+      result.set(gid, { status: entry.openStatus, notes: null });
+    } else if (entry.rejected && entry.rejected.id > entry.lastAuthId) {
+      result.set(gid, { status: entry.rejected.status, notes: entry.rejected.notes });
+    } else {
+      result.set(gid, { status: null, notes: null });
+    }
+  }
+  return result;
 }
 
 function validateCheckPhotos({ garment, capturedAngles, uid, gid, env, nowMs }) {
@@ -1119,7 +1239,12 @@ export async function createAuthenticityCheckoutOrder(
       error: '실제로 보유한 옷장의 의류만 정가품 검사를 신청할 수 있습니다.',
     };
   }
-  if (String(garment.authenticity_status || '').toLowerCase() === 'authentic') {
+  const preloadedCheckoutImageUrl = garment.image_url;
+  const preloadedCheckoutImageSha256 =
+    String(garment.authenticity_status || '').toLowerCase() === 'authentic'
+      ? await readUploadSha256(preloadedCheckoutImageUrl)
+      : null;
+  if (!isGarmentEligibleForAuthenticityCheck(garment, preloadedCheckoutImageSha256).eligible) {
     return {
       ok: false,
       status: 409,
@@ -1173,8 +1298,22 @@ export async function createAuthenticityCheckoutOrder(
   const expiresAt = new Date(nowMs + PAYMENT_ORDER_TTL_MS).toISOString();
   try {
     const outcome = await withGarmentWrite(db, { user, userClosetAuth }, gid, async (conn, fresh, closet) => {
-      if (isWishlistClosetKey(closet) || fresh.authenticity_status === 'authentic') {
+      if (isWishlistClosetKey(closet)) {
         return { ok: false, status: 409, code: 'GARMENT_NOT_VERIFIABLE' };
+      }
+      const freshCheckoutSha =
+        fresh?.image_url === preloadedCheckoutImageUrl
+          ? preloadedCheckoutImageSha256
+          : String(fresh?.authenticity_status || '').toLowerCase() === 'authentic'
+            ? await readUploadSha256(fresh?.image_url)
+            : null;
+      if (!isGarmentEligibleForAuthenticityCheck(fresh, freshCheckoutSha).eligible) {
+        return {
+          ok: false,
+          status: 409,
+          code: 'ALREADY_AUTHENTIC',
+          error: '이미 정품 인증이 완료된 아이템입니다.',
+        };
       }
       const active = await conn.prepare(`SELECT id FROM authenticity_submissions WHERE garment_id = ?
         AND status IN ('submitted', 'in_review', 'additional_photos_needed') LIMIT 1`).get(gid);
@@ -1565,9 +1704,12 @@ export async function createAuthenticitySubmission(
   const submissionUid = `auth_${Date.now().toString(36)}_${crypto.randomBytes(6).toString('hex')}`;
   const nowIso = new Date(nowMs).toISOString();
 
+  const preloadedImageUrl = garment.image_url;
+  const preloadedImageSha256 = await readUploadSha256(preloadedImageUrl);
+
   // Pre-verify PG payment OUTSIDE DB transaction for live paid orders (never charge on invalid inputs)
   if (verifiedPayment) {
-    if (String(garment.authenticity_status || '').toLowerCase() === 'authentic') {
+    if (!isGarmentEligibleForAuthenticityCheck(garment, preloadedImageSha256).eligible) {
       const refundPending = await runTx((tx) =>
         markPaidOrderRefundPending(tx || db, {
           orderId: verifiedPayment.orderId,
@@ -1666,7 +1808,7 @@ export async function createAuthenticitySubmission(
           error: '결제 주문의 의류·기관·금액 정보가 현재 요청과 일치하지 않습니다.',
         };
       }
-      if (String(garment.authenticity_status || '').toLowerCase() === 'authentic') {
+      if (!isGarmentEligibleForAuthenticityCheck(garment, preloadedImageSha256).eligible) {
         const refundPending = await runTx((tx) =>
           markPaidOrderRefundPending(tx || db, {
             orderId: cleanPaymentOrderId,
@@ -1715,9 +1857,6 @@ export async function createAuthenticitySubmission(
     }
   }
 
-  const preloadedImageUrl = garment.image_url;
-  const preloadedImageSha256 = await readUploadSha256(preloadedImageUrl);
-
   let txResult;
   try {
     const gOutcome = await withGarmentWrite(
@@ -1733,7 +1872,12 @@ export async function createAuthenticitySubmission(
           error: '실제로 보유한 옷장의 의류만 정가품 검사를 신청할 수 있습니다.',
         });
       }
-      if (String(freshGarment?.authenticity_status || '').toLowerCase() === 'authentic') {
+      const freshImageSha256 =
+        freshGarment?.image_url === preloadedImageUrl
+          ? preloadedImageSha256
+          : await readUploadSha256(freshGarment?.image_url);
+      const eligibility = isGarmentEligibleForAuthenticityCheck(freshGarment, freshImageSha256);
+      if (!eligibility.eligible) {
         throw new RollbackOutcomeError({
           ok: false,
           status: 409,
@@ -1741,6 +1885,7 @@ export async function createAuthenticitySubmission(
           error: '이미 정품 인증이 완료된 아이템입니다.',
         });
       }
+      const isRecheck = eligibility.isRecheck;
 
       const activeOrder = await conn
         .prepare(
@@ -1855,14 +2000,23 @@ export async function createAuthenticitySubmission(
         imageSha256: f.imageSha256,
       }));
 
+      const recheckOfSubmissionId = isRecheck
+        ? parsePositiveInt(freshGarment?.authenticity_submission_id)
+        : null;
+      const recheckSnapshotJson = isRecheck
+        ? JSON.stringify(buildCertifiedSnapshot(freshGarment || garment, freshImageSha256))
+        : null;
+
       const ins = await conn
         .prepare(
           `INSERT INTO authenticity_submissions (
             submission_uid, user_id, garment_id, closet_owner, partner_id, partner_mode,
             turnaround_tier, payment_method, payment_order_id, payment_key, payment_provider, payment_verified_at,
             charged_krw, discount_krw, period_ym, status, wait_started_at,
-            captured_angles_json, possession_proof_ids_json, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitted', ?, ?, ?, ?, ?)`
+            captured_angles_json, possession_proof_ids_json,
+            is_recheck, recheck_of_submission_id, recheck_snapshot_json,
+            created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitted', ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           submissionUid,
@@ -1883,6 +2037,9 @@ export async function createAuthenticitySubmission(
           nowIso,
           JSON.stringify(angleSummary),
           JSON.stringify(consumedProofIds),
+          isRecheck ? 1 : 0,
+          recheckOfSubmissionId,
+          recheckSnapshotJson,
           nowIso,
           nowIso
         );
@@ -1963,39 +2120,42 @@ export async function createAuthenticitySubmission(
           .run(uid, periodYm, submissionId, nowIso);
       }
 
-      const baselineSha =
-        freshGarment?.image_url === preloadedImageUrl ? preloadedImageSha256 : null;
-      const certifiedSnapshotJson = JSON.stringify(
-        buildCertifiedSnapshot(freshGarment || garment, baselineSha)
-      );
-
-      const gUpd = await conn
-        .prepare(
-          `UPDATE garments
-           SET authenticity_status = 'pending',
-               authenticity_partner = ?,
-               authenticity_submission_id = ?,
-               possession_verified = 1,
-               possession_verified_at = COALESCE(possession_verified_at, ?),
-               authenticity_certified_json = ?,
-               authenticity_edited_at = NULL
-           WHERE id = ? AND closet_owner = ?`
-        )
-        .run(
-          adapter.meta.id,
-          submissionId,
-          nowIso,
-          certifiedSnapshotJson,
-          gid,
-          freshCloset
+      if (!isRecheck) {
+        const baselineSha =
+          freshGarment?.image_url === preloadedImageUrl ? preloadedImageSha256 : freshImageSha256;
+        const certifiedSnapshotJson = JSON.stringify(
+          buildCertifiedSnapshot(freshGarment || garment, baselineSha)
         );
-      if (Number(gUpd?.changes ?? 0) === 0) {
-        throw createGarmentMovedRetryError();
+
+        const gUpd = await conn
+          .prepare(
+            `UPDATE garments
+             SET authenticity_status = 'pending',
+                 authenticity_partner = ?,
+                 authenticity_submission_id = ?,
+                 possession_verified = 1,
+                 possession_verified_at = COALESCE(possession_verified_at, ?),
+                 authenticity_certified_json = ?,
+                 authenticity_edited_at = NULL
+             WHERE id = ? AND closet_owner = ?`
+          )
+          .run(
+            adapter.meta.id,
+            submissionId,
+            nowIso,
+            certifiedSnapshotJson,
+            gid,
+            freshCloset
+          );
+        if (Number(gUpd?.changes ?? 0) === 0) {
+          throw createGarmentMovedRetryError();
+        }
       }
 
       return {
         ok: true,
         submissionId,
+        isRecheck,
         pricing: effectivePricing,
         paymentOrderId: verifiedPayment?.orderId || null,
         paymentProvider: verifiedPayment?.provider || null,
@@ -2163,11 +2323,13 @@ export async function createAuthenticitySubmission(
         .run(dispatch.error || 'Partner dispatch failed', rollbackIso, txResult.submissionId);
       cancelledByRollback = Number(cancelRes?.changes ?? 0) > 0;
       if (cancelledByRollback) {
-        await conn
-          .prepare(
-            "UPDATE garments SET authenticity_status = 'unverified', authenticity_submission_id = NULL WHERE id = ? AND authenticity_submission_id = ?"
-          )
-          .run(gid, txResult.submissionId);
+        if (!txResult.isRecheck) {
+          await conn
+            .prepare(
+              "UPDATE garments SET authenticity_status = 'unverified', authenticity_submission_id = NULL WHERE id = ? AND authenticity_submission_id = ?"
+            )
+            .run(gid, txResult.submissionId);
+        }
         if (txResult.pricing.paymentMethod === 'pro_monthly_credit') {
           await conn
             .prepare(
@@ -2544,6 +2706,8 @@ export async function applyAuthenticityVerdict(
       return alreadyFinal(fresh);
     };
 
+    const isRecheck = Number(row.is_recheck || 0) === 1;
+
     if (cleanVerdict === 'additional_photos_needed') {
       const addUpd = await conn
         .prepare(
@@ -2567,15 +2731,17 @@ export async function applyAuthenticityVerdict(
         return handleZeroChanges();
       }
 
-      await conn
-        .prepare(
-          `UPDATE garments
-           SET authenticity_status = 'action_required',
-               authenticity_partner = ?,
-               authenticity_submission_id = ?
-           WHERE id = ?`
-        )
-        .run(row.partner_id, Number(row.id), Number(row.garment_id));
+      if (!isRecheck) {
+        await conn
+          .prepare(
+            `UPDATE garments
+             SET authenticity_status = 'action_required',
+                 authenticity_partner = ?,
+                 authenticity_submission_id = ?
+             WHERE id = ?`
+          )
+          .run(row.partner_id, Number(row.id), Number(row.garment_id));
+      }
 
       if (webhookEvent?.eventKey) {
         await conn
@@ -2671,9 +2837,63 @@ export async function applyAuthenticityVerdict(
     }
 
     if (cleanVerdict === 'cancelled') {
-      await conn.prepare(`UPDATE garments SET authenticity_status = 'unverified',
-        authenticity_partner = NULL, authenticity_submission_id = NULL
-        WHERE id = ? AND authenticity_submission_id = ?`).run(Number(row.garment_id), Number(row.id));
+      if (!isRecheck) {
+        await conn.prepare(`UPDATE garments SET authenticity_status = 'unverified',
+          authenticity_partner = NULL, authenticity_submission_id = NULL
+          WHERE id = ? AND authenticity_submission_id = ?`).run(Number(row.garment_id), Number(row.id));
+      }
+    } else if (isRecheck && cleanVerdict === 'inconclusive') {
+      // Preserve the existing authentic status, certificate baseline, and edited state on inconclusive rechecks.
+    } else if (isRecheck && cleanVerdict === 'authentic') {
+      const curGarment = await conn
+        .prepare(
+          'SELECT image_url, brand, price, authenticity_certified_json, authenticity_edited_at FROM garments WHERE id = ?'
+        )
+        .get(Number(row.garment_id));
+      const currSha = curGarment ? await readUploadSha256(curGarment.image_url) : null;
+      const recheckBaseline = parseCertifiedSnapshot(row.recheck_snapshot_json);
+      let nextCertifiedJson = null;
+      if (recheckBaseline) {
+        nextCertifiedJson = String(row.recheck_snapshot_json);
+      } else if (
+        curGarment?.authenticity_certified_json &&
+        String(curGarment.authenticity_certified_json).trim()
+      ) {
+        nextCertifiedJson = String(curGarment.authenticity_certified_json);
+      } else if (curGarment) {
+        nextCertifiedJson = JSON.stringify(buildCertifiedSnapshot(curGarment, currSha));
+      }
+      const nextBaseline = parseCertifiedSnapshot(nextCertifiedJson);
+      const editedAgain = Boolean(
+        curGarment && nextBaseline && !areCertifiedValuesEqual(nextBaseline, curGarment, currSha)
+      );
+      let nextEditedAt = null;
+      if (editedAgain && curGarment?.authenticity_edited_at) {
+        const editedMs = parseOrderCreatedMs(curGarment.authenticity_edited_at);
+        const submittedMs = parseOrderCreatedMs(row.created_at);
+        if (Number.isFinite(editedMs) && Number.isFinite(submittedMs) && editedMs > submittedMs) {
+          nextEditedAt = String(curGarment.authenticity_edited_at).trim();
+        }
+      }
+      await conn
+        .prepare(
+          `UPDATE garments
+           SET authenticity_status = 'authentic',
+               authenticity_partner = ?,
+               authenticity_submission_id = ?,
+               authenticity_verified_at = ?,
+               authenticity_certified_json = ?,
+               authenticity_edited_at = ?
+           WHERE id = ?`
+        )
+        .run(
+          row.partner_id,
+          Number(row.id),
+          nowIso,
+          nextCertifiedJson,
+          nextEditedAt,
+          Number(row.garment_id)
+        );
     } else {
       let fallbackCertifiedJson = null;
       if (cleanVerdict === 'authentic') {
@@ -3091,6 +3311,7 @@ export async function submitAdditionalAuthenticityPhotos(
     };
   }
 
+  const isRecheck = Number(existingRow.is_recheck || 0) === 1;
   const gid = Number(existingRow.garment_id);
   const validatedFrames = [];
   const seenChallengeIds = new Set();
@@ -3268,28 +3489,30 @@ export async function submitAdditionalAuthenticityPhotos(
         });
       }
 
-      const hasExistingBaseline = Boolean(
-        freshGarment?.authenticity_certified_json &&
-          String(freshGarment.authenticity_certified_json).trim()
-      );
-      const fallbackBaselineJson = hasExistingBaseline
-        ? null
-        : JSON.stringify(
-            buildCertifiedSnapshot(
-              freshGarment,
-              await readUploadSha256(freshGarment?.image_url)
-            )
-          );
-      const gUpd = await conn
-        .prepare(
-          `UPDATE garments
-           SET authenticity_status = 'pending',
-               authenticity_certified_json = COALESCE(NULLIF(TRIM(authenticity_certified_json), ''), ?)
-           WHERE id = ? AND authenticity_submission_id = ? AND closet_owner = ?`
-        )
-        .run(fallbackBaselineJson, gid, sid, freshCloset);
-      if (Number(gUpd?.changes ?? 0) === 0) {
-        throw createGarmentMovedRetryError();
+      if (!isRecheck) {
+        const hasExistingBaseline = Boolean(
+          freshGarment?.authenticity_certified_json &&
+            String(freshGarment.authenticity_certified_json).trim()
+        );
+        const fallbackBaselineJson = hasExistingBaseline
+          ? null
+          : JSON.stringify(
+              buildCertifiedSnapshot(
+                freshGarment,
+                await readUploadSha256(freshGarment?.image_url)
+              )
+            );
+        const gUpd = await conn
+          .prepare(
+            `UPDATE garments
+             SET authenticity_status = 'pending',
+                 authenticity_certified_json = COALESCE(NULLIF(TRIM(authenticity_certified_json), ''), ?)
+             WHERE id = ? AND authenticity_submission_id = ? AND closet_owner = ?`
+          )
+          .run(fallbackBaselineJson, gid, sid, freshCloset);
+        if (Number(gUpd?.changes ?? 0) === 0) {
+          throw createGarmentMovedRetryError();
+        }
       }
       return { ok: true };
     },
@@ -3331,9 +3554,11 @@ export async function submitAdditionalAuthenticityPhotos(
          WHERE id = ? AND status = 'in_review'`
       )
       .run(prevAnglesJson, prevRequestedJson, revertIso, sid);
-    await db
-      .prepare("UPDATE garments SET authenticity_status = 'action_required' WHERE id = ? AND authenticity_submission_id = ?")
-      .run(gid, sid);
+    if (!isRecheck) {
+      await db
+        .prepare("UPDATE garments SET authenticity_status = 'action_required' WHERE id = ? AND authenticity_submission_id = ?")
+        .run(gid, sid);
+    }
     return dispatch;
   }
 
