@@ -26,6 +26,50 @@ const EXPORT_TIMEOUT_MS = 60_000;
 
 /** A browser without this call waits as long as it did before. */
 const timeLimit = (ms: number) => (typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(ms) : undefined);
+
+function combineSignals(timeoutMs: number, signal?: AbortSignal): { signal: AbortSignal | undefined; cleanup: () => void } {
+  const noop = () => {};
+  const timeout = timeLimit(timeoutMs);
+  if (!signal || !timeout) return { signal: signal ?? timeout, cleanup: noop };
+  if (typeof AbortSignal.any === 'function') return { signal: AbortSignal.any([signal, timeout]), cleanup: noop };
+  const controller = new AbortController();
+  const onSignal = () => controller.abort(signal.reason);
+  const onTimeout = () => controller.abort(timeout.reason);
+  if (signal.aborted) {
+    onSignal();
+    return { signal: controller.signal, cleanup: noop };
+  }
+  if (timeout.aborted) {
+    onTimeout();
+    return { signal: controller.signal, cleanup: noop };
+  }
+  signal.addEventListener('abort', onSignal, { once: true });
+  timeout.addEventListener('abort', onTimeout, { once: true });
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      signal.removeEventListener('abort', onSignal);
+      timeout.removeEventListener('abort', onTimeout);
+    },
+  };
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function isExportShape(data: unknown, accountId: string): boolean {
+  if (!isRecord(data)) return false;
+  return (
+    data.format === 'hq-account-export/v1' &&
+    typeof data.exportedAt === 'string' &&
+    isRecord(data.user) &&
+    data.user.id === accountId &&
+    Array.isArray(data.workspaces) &&
+    Array.isArray(data.sharedOffices) &&
+    typeof data.sharedOfficesNote === 'string'
+  );
+}
+
 const api = (path: string) => `${HQ_CLIENT_BRAND.apiBase}${path}`;
 /** Names the account on the screen, so the server refuses when another one signed in meanwhile. */
 export const accountExportUrl = (id: string) => api(`/account/export?account=${encodeURIComponent(id)}`);
@@ -49,18 +93,29 @@ export async function loadHqAccount(fetchImpl: typeof fetch = fetch, timeoutMs =
 }
 
 /** Reads the whole file before anything is saved, so an error page or half a file never looks like the member's data. */
-export async function fetchHqAccountExport(accountId: string, fetchImpl: typeof fetch = fetch, timeoutMs = EXPORT_TIMEOUT_MS): Promise<HqExportOutcome> {
+export async function fetchHqAccountExport(
+  accountId: string,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = EXPORT_TIMEOUT_MS,
+  signal?: AbortSignal,
+): Promise<HqExportOutcome> {
+  if (signal?.aborted) return { kind: 'failed' };
+  const combined = combineSignals(timeoutMs, signal);
   try {
-    const res = await fetchImpl(accountExportUrl(accountId), { credentials: 'same-origin', cache: 'no-store', signal: timeLimit(timeoutMs) });
+    const res = await fetchImpl(accountExportUrl(accountId), { credentials: 'same-origin', cache: 'no-store', signal: combined.signal });
+    if (signal?.aborted) return { kind: 'failed' };
     if (res.status === 401) return { kind: 'signed-out' };
     if (res.status === 409) return { kind: 'account-changed' };
     if (!res.ok) return { kind: 'failed' };
     const text = await res.text();
-    const data = JSON.parse(text) as { format?: unknown; user?: { id?: unknown } } | null;
-    if (data?.format !== 'hq-account-export/v1' || data.user?.id !== accountId) return { kind: 'failed' };
+    if (signal?.aborted) return { kind: 'failed' };
+    const data: unknown = JSON.parse(text);
+    if (!isExportShape(data, accountId)) return { kind: 'failed' };
     return { kind: 'ready', file: new Blob([text], { type: 'application/json' }) };
   } catch {
     return { kind: 'failed' };
+  } finally {
+    combined.cleanup();
   }
 }
 

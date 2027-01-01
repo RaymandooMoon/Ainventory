@@ -1,5 +1,5 @@
 /** Account screen: download my data, and delete the account on a screen of its own (terms section 8, policy section 5). */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { HqLang } from '../hqCopy.ts';
 import { ACCOUNT_COPY, isDeleteWord } from './accountCopy.ts';
@@ -42,13 +42,28 @@ function saveFile(file: Blob) {
 /** The button stays where it was, so pressing it again is the retry. `note` makes it a row of the account list. */
 function DownloadButton({ accountId, lang, t, label, note, testId }: { accountId: string; lang: HqLang; t: AccountCopy; label: string; note?: string; testId: string }) {
   const [phase, setPhase] = useState<'idle' | 'pending' | HqExportOutcome['kind']>('idle');
+  const [shownAccountId, setShownAccountId] = useState(accountId);
+  const controllerRef = useRef<AbortController | null>(null);
+  if (shownAccountId !== accountId) {
+    setShownAccountId(accountId);
+    setPhase('idle');
+  }
   const pending = phase === 'pending';
   const problem = phase === 'failed' ? t.downloadFailed : phase === 'signed-out' ? t.downloadSignedOut : phase === 'account-changed' ? t.downloadOtherAccount : null;
 
+  useEffect(() => () => {
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+  }, [accountId]);
+
   const download = async () => {
-    if (pending) return;
+    if (controllerRef.current) return;
+    const controller = new AbortController();
+    controllerRef.current = controller;
     setPhase('pending');
-    const outcome = await fetchHqAccountExport(accountId);
+    const outcome = await fetchHqAccountExport(accountId, undefined, undefined, controller.signal);
+    if (controller.signal.aborted || controllerRef.current !== controller) return;
+    controllerRef.current = null;
     if (outcome.kind === 'ready') saveFile(outcome.file);
     setPhase(outcome.kind);
   };

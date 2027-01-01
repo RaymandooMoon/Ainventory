@@ -42,7 +42,14 @@ test('the screen shows the account of the session, or says why it cannot', async
 });
 
 test('the download hands over a file only when it is the data of the account on the screen', async () => {
-  const data = { format: 'hq-account-export/v1', user: { id: 'usr_1' }, workspaces: [] };
+  const data = {
+    format: 'hq-account-export/v1',
+    exportedAt: '2026-12-31T00:00:00.000Z',
+    user: { id: 'usr_1' },
+    workspaces: [],
+    sharedOffices: [],
+    sharedOfficesNote: 'note',
+  };
   const asked: Array<[string, RequestInit]> = [];
   const ok = (async (url: string, init: RequestInit) => {
     asked.push([url, init]);
@@ -56,10 +63,53 @@ test('the download hands over a file only when it is the data of the account on 
   for (const [status, kind] of [[401, 'signed-out'], [409, 'account-changed'], [500, 'failed'], [429, 'failed']] as const) {
     assert.deepEqual(await fetchHqAccountExport('usr_1', answer(status)), { kind });
   }
-  for (const body of [null, {}, { ...data, user: { id: 'usr_2' } }]) assert.deepEqual(await fetchHqAccountExport('usr_1', answer(200, body)), { kind: 'failed' });
+  for (const key of Object.keys(data)) {
+    const missing: Record<string, unknown> = { ...data };
+    delete missing[key];
+    assert.deepEqual(await fetchHqAccountExport('usr_1', answer(200, missing)), { kind: 'failed' }, `missing ${key}`);
+  }
+  for (const body of [
+    null,
+    {},
+    { ...data, format: 'hq-account-export/v2' },
+    { ...data, exportedAt: 123 },
+    { ...data, user: [] },
+    { ...data, user: { id: 'usr_2' } },
+    { ...data, workspaces: {} },
+    { ...data, sharedOffices: {} },
+    { ...data, sharedOfficesNote: [] },
+  ]) {
+    assert.deepEqual(await fetchHqAccountExport('usr_1', answer(200, body)), { kind: 'failed' });
+  }
   for (const text of ['', '<html></html>', JSON.stringify(data).slice(0, -3)]) {
     assert.deepEqual(await fetchHqAccountExport('usr_1', (async () => new Response(text)) as unknown as typeof fetch), { kind: 'failed' });
   }
+});
+
+test('an aborted export call stops and gives failed', { timeout: 5000 }, async () => {
+  const data = {
+    format: 'hq-account-export/v1',
+    exportedAt: '2026-12-31T00:00:00.000Z',
+    user: { id: 'usr_1' },
+    workspaces: [],
+    sharedOffices: [],
+    sharedOfficesNote: 'note',
+  };
+  const controller = new AbortController();
+  const waiting = ((_url: string, init: RequestInit) =>
+    new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(init.signal?.reason)))) as unknown as typeof fetch;
+  const pending = fetchHqAccountExport('usr_1', waiting, 60_000, controller.signal);
+  controller.abort();
+  assert.deepEqual(await pending, { kind: 'failed' });
+  const done = new AbortController();
+  done.abort();
+  let called = false;
+  const resolved = (async () => {
+    called = true;
+    return new Response(JSON.stringify(data));
+  }) as unknown as typeof fetch;
+  assert.deepEqual(await fetchHqAccountExport('usr_1', resolved, 60_000, done.signal), { kind: 'failed' });
+  assert.equal(called, false);
 });
 
 test('a request that is never answered ends by itself as not confirmed', { timeout: 5000 }, async () => {

@@ -120,15 +120,17 @@ export async function recordHqUsage(db, target, report, now = new Date(), { reco
   });
 }
 
-// Shared by the usage endpoint and account export. The original columns are NOT NULL.
-export const HQ_USAGE_COLUMNS = `agent_id, day, source,
+// Shared base columns for the usage endpoint and account export. The original columns are NOT NULL.
+const HQ_USAGE_BASE_COLUMNS = `agent_id, day, source,
   CASE WHEN tokens_known = 1 THEN tokens_in END AS tokens_in,
   CASE WHEN tokens_known = 1 THEN tokens_out END AS tokens_out,
-  CASE WHEN cost_known = 1 THEN cost_usd END AS cost_usd, errors`;
+  CASE WHEN cost_known = 1 THEN cost_usd END AS cost_usd`;
+export const HQ_USAGE_COLUMNS = `${HQ_USAGE_BASE_COLUMNS}, errors`;
 export const HQ_USAGE_SELECT = `SELECT ${HQ_USAGE_COLUMNS}
   FROM hq_usage_daily WHERE workspace_id = ? AND (tokens_known = 1 OR cost_known = 1 OR errors > 0)`;
 /** For the account export: also the days nothing could be read for, which the screens leave out. */
-export const HQ_USAGE_EXPORT_SELECT = `SELECT ${HQ_USAGE_COLUMNS},
+export const HQ_USAGE_EXPORT_SELECT = `SELECT ${HQ_USAGE_BASE_COLUMNS},
+  CASE WHEN tokens_known = 1 OR errors > 0 THEN errors END AS errors,
   CASE WHEN tokens_known = 1 AND cost_known = 1 THEN 'known'
        WHEN tokens_known = 1 OR cost_known = 1 OR errors > 0 THEN 'partial' ELSE 'unknown' END AS state
   FROM hq_usage_daily WHERE workspace_id = ? ORDER BY day ASC, agent_id ASC, source ASC`;
