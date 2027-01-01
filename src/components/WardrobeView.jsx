@@ -27,6 +27,7 @@ import {
   loadLaundryBasket,
   syncLaundryBasketWithServer,
 } from '../services/laundryBasketStore.ts';
+import { formatGarmentAuthenticityEditedLabel } from '../shared/authenticityEditStatus.js';
 import { computeGarmentInventoryGrade } from '../shared/inventoryRarityEngine.js';
 import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.js';
 import { filterActiveClosetGarments } from '../shared/garmentStatus.js';
@@ -879,6 +880,7 @@ export default function WardrobeView({
                       : '';
                 const pillClass =
                   rarity.tier !== 'normal' ? rarity.tokens.cssClass : 'inv-grade-unidentified';
+                const editedAuthLabel = formatGarmentAuthenticityEditedLabel(item, lang);
 
                 const myUid = Number(user?.id || 0);
                 const ownerBadge = isSharedCloset
@@ -933,8 +935,23 @@ export default function WardrobeView({
                           <span className="hig-garment-brand tabular-nums">{subtitle}</span>
                         ) : null}
                         {badgeText ? (
-                          <span className={`inv-rarity-pill ${pillClass}`} style={{ marginTop: 4, alignSelf: 'flex-start' }}>
-                            {badgeText}
+                          <div className="inv-rarity-badge-row">
+                            <span className={`inv-rarity-pill ${pillClass}`}>
+                              {badgeText}
+                            </span>
+                            {editedAuthLabel ? (
+                              <span className="inv-rarity-edited-note" data-auth-edited-note="true">
+                                {editedAuthLabel}
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : editedAuthLabel ? (
+                          <span
+                            className="inv-rarity-edited-note"
+                            data-auth-edited-note="true"
+                            style={{ marginTop: 4 }}
+                          >
+                            {editedAuthLabel}
                           </span>
                         ) : null}
                       </div>

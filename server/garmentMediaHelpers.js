@@ -28,6 +28,10 @@ import {
   normalizeAcquisitionType,
   normalizeOfficialMeasurementsPayload,
 } from '../src/shared/garmentAcquisition.js';
+import {
+  evaluateAuthenticityEditState,
+  normalizeCertifiedImageUrl,
+} from '../src/shared/authenticityEditStatus.js';
 
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const ALLOWED_DETAIL_STRING_KEYS = [
@@ -240,17 +244,28 @@ export async function prepareGarmentDetails(raw) {
   return { ok: true, details: { ...details, care_profile: { ...profile, careLabelImageUrl } } };
 }
 
-async function persistDataUrlUpload(trimmed, safeOwner, fallbackUrl, persistToDisk) {
+async function persistDataUrlUpload(
+  trimmed,
+  safeOwner,
+  fallbackUrl,
+  persistToDisk,
+  includeSha256 = false
+) {
   const decoded = await encodeUpload(trimmed);
   if (!decoded.ok) return decoded;
-  if (!persistToDisk) return { ok: true, url: fallbackUrl };
+  const sha256 = includeSha256
+    ? crypto.createHash('sha256').update(decoded.buffer).digest('hex')
+    : undefined;
+  if (!persistToDisk) {
+    return includeSha256 ? { ok: true, url: fallbackUrl, sha256 } : { ok: true, url: fallbackUrl };
+  }
 
   const filename = `${safeOwner}-${crypto.randomUUID()}.${decoded.ext}`;
   const contentType =
     decoded.ext === 'webp' ? 'image/webp' : decoded.ext === 'png' ? 'image/png' : 'image/jpeg';
   try {
     const stored = await storage.putUpload(filename, decoded.buffer, contentType);
-    return { ok: true, url: stored.url };
+    return includeSha256 ? { ok: true, url: stored.url, sha256 } : { ok: true, url: stored.url };
   } catch (err) {
     const msg = String(err?.message || err || '');
     if (/invalid upload filename/i.test(msg)) {
@@ -267,7 +282,7 @@ export async function saveDataUrlImage(
   fallbackUrl = '/seed/cream-knit.jpg',
   options = {}
 ) {
-  const { persistToDisk = true } = options;
+  const { persistToDisk = true, includeSha256 = false } = options;
   if (!dataUrl || typeof dataUrl !== 'string') return { ok: true, url: fallbackUrl };
 
   const trimmed = dataUrl.trim();
@@ -277,9 +292,30 @@ export async function saveDataUrlImage(
   const safeOwner = sanitizeOwnerPrefix(ownerPrefix);
   if (trimmed.startsWith('/uploads/')) return resolveOwnedUploadUrl(trimmed, ownerPrefix);
   if (trimmed.startsWith('data:')) {
-    return persistDataUrlUpload(trimmed, safeOwner, fallbackUrl, persistToDisk);
+    return persistDataUrlUpload(trimmed, safeOwner, fallbackUrl, persistToDisk, includeSha256);
   }
   return { ok: false, status: 400, error: '지원하지 않는 이미지 주소 형식입니다.' };
+}
+
+/**
+ * Computes lowercase SHA-256 hex digest of a stored `/uploads/<filename>` asset.
+ * Returns null for non-upload URLs, invalid filenames, missing assets, or errors.
+ *
+ * @param {unknown} imageUrl
+ * @returns {Promise<string | null>}
+ */
+export async function readUploadSha256(imageUrl) {
+  const normalizedUrl = normalizeCertifiedImageUrl(imageUrl);
+  if (!normalizedUrl || !normalizedUrl.startsWith('/uploads/')) return null;
+  const safeBase = path.basename(normalizedUrl);
+  if (normalizedUrl !== `/uploads/${safeBase}`) return null;
+  try {
+    const stored = await storage.readUploadBuffer(safeBase);
+    if (!stored?.buffer || stored.buffer.length === 0) return null;
+    return crypto.createHash('sha256').update(stored.buffer).digest('hex');
+  } catch {
+    return null;
+  }
 }
 
 export async function unlinkUploadIfUnreferenced(imageUrl) {
@@ -454,6 +490,8 @@ function buildGarmentProofAndOwnershipFields(row, imageUrl, manifestSpec, bagSpe
 
 export function parseGarmentRow(row) {
   if (!row) return null;
+  const editState = evaluateAuthenticityEditState(row);
+  const { authenticity_certified_json: _omitCertifiedBaseline, ...publicRow } = row;
   const imageUrl = resolveGarmentImageUrl(row);
   const manifestSpec = resolveManifestSlotAndGlb(row.category, row.subcategory);
   const bagSpec = inferBagCarrySpec(row);
@@ -461,7 +499,7 @@ export function parseGarmentRow(row) {
   const cpw = costPerWear(row.price, row.wear_count);
 
   return {
-    ...row,
+    ...publicRow,
     ...buildSeasonalOverlay(imageUrl),
     image_url: imageUrl,
     back_image_url: row.back_image_url || null,
@@ -491,6 +529,8 @@ export function parseGarmentRow(row) {
     barcode: row.barcode || '',
     official_measurements: normalizeOfficialMeasurementsPayload(row.official_measurements_json),
     ...buildGarmentProofAndOwnershipFields(row, imageUrl, manifestSpec, bagSpec),
+    authenticity_edited: Boolean(editState.edited),
+    authenticity_edited_at: editState.editedAt,
     cpw,
   };
 }

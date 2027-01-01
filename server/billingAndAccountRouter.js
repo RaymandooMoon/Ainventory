@@ -7,6 +7,7 @@
  * Extracted from server/api.js in Wave 7 with zero API behavior change.
  */
 
+import { evaluateAuthenticityEditState } from '../src/shared/authenticityEditStatus.js';
 import {
   BILLING_PLANS,
   cancelUserSubscription,
@@ -550,10 +551,16 @@ export function registerBillingAndAccountRoutes(
     }
     const garments = [...ownedGarmentRows, ...sharedGarmentRows]
       .sort((a, b) => Number(b.id) - Number(a.id))
-      .map((g) => ({
-        ...g,
-        seasons: safeParseJsonArray(g.seasons, []),
-      }));
+      .map((g) => {
+        const editState = evaluateAuthenticityEditState(g);
+        const { authenticity_certified_json: _omitCertifiedBaseline, ...publicGarment } = g;
+        return {
+          ...publicGarment,
+          authenticity_edited: Boolean(editState.edited),
+          authenticity_edited_at: editState.editedAt,
+          seasons: safeParseJsonArray(g.seasons, []),
+        };
+      });
     const sharedClosetGarmentCount =
       sharedGarmentRows.length +
       (isDefaultClosetShared

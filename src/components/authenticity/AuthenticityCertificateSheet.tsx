@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Award, Camera, Check, Copy, Info, RefreshCw, ShieldCheck, Sparkles, X } from 'lucide-react';
 import {
   fetchAuthenticityPartners,
@@ -11,6 +11,12 @@ import {
   type AuthenticitySubmissionRecord,
   type CapturedLiveAnglePayload,
 } from '../../services/authenticityGuardService.ts';
+import {
+  normalizeCertifiedBrand,
+  normalizeCertifiedImageUrl,
+  normalizeCertifiedPrice,
+  resolveCertificateEditedLabel,
+} from '../../shared/authenticityEditStatus.js';
 import { checkWaitMessage, formatCheckPrice, paymentMessage } from './authenticityAction.ts';
 import { localizeApiMessage, tx } from '../../utils/i18n.ts';
 import { emitStatusCapsule, triggerHaptic } from '../../utils/nativeBridge.ts';
@@ -21,7 +27,12 @@ interface GarmentSummary {
   id: number | string;
   name?: string;
   brand?: string;
+  price?: number | string | null;
+  image_url?: string | null;
   custom_rune_note?: string | null;
+  authenticity_status?: string | null;
+  authenticity_edited?: boolean | null;
+  authenticity_edited_at?: string | null;
   rarity?: { tier?: string; tokens?: { labelKo?: string; labelEn?: string } };
 }
 
@@ -35,6 +46,8 @@ export interface AuthenticityCertificateSheetProps {
     submission: AuthenticitySubmissionRecord;
     promotedRarity?: { tier: string } | null;
     xpAward?: { awarded: boolean; xpDelta: number } | null;
+    authenticityEdited?: boolean;
+    authenticityEditedAt?: string | null;
   }) => void;
   onInscriptionSaved?: (note: string | null) => void;
 }
@@ -59,24 +72,48 @@ export default function AuthenticityCertificateSheet({
   const [extraCaptures, setExtraCaptures] = useState<Record<string, CapturedLiveAnglePayload>>({});
   const [activeExtraAngle, setActiveExtraAngle] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [loadedRefreshKey, setLoadedRefreshKey] = useState('');
+  const requestSeqRef = useRef(0);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [subsRes, partnerRes] = await Promise.all([
-        fetchAuthenticitySubmissions(garment.id),
-        fetchAuthenticityPartners().catch(() => null),
-      ]);
-      setSubmission(subsRes?.submissions?.[0] || null);
-      setRunewordUnlocked(Boolean(partnerRes?.perks?.runewordForging));
-      setSandboxSimulationAllowed(Boolean(partnerRes?.sandboxSimulationAllowed));
-    } catch {
-      setSubmission(null);
-      setActionError(tx(lang, '감정 상태를 확인하지 못했어요.', 'Could not check the request status.'));
-    } finally {
-      setLoading(false);
-    }
-  }, [garment.id, lang]);
+  const garmentRefreshKey = JSON.stringify([
+    garment.id,
+    lang,
+    String(garment?.authenticity_status ?? '').trim().toLowerCase(),
+    Boolean(garment?.authenticity_edited),
+    garment?.authenticity_edited_at ?? '',
+    normalizeCertifiedImageUrl(garment?.image_url),
+    normalizeCertifiedBrand(garment?.brand),
+    normalizeCertifiedPrice(garment?.price),
+  ]);
+  const isSubmissionStale = open && loadedRefreshKey !== garmentRefreshKey;
+
+  const loadData = useCallback(
+    async (targetKey: string) => {
+      const seq = requestSeqRef.current + 1;
+      requestSeqRef.current = seq;
+      setLoading(true);
+      try {
+        const [subsRes, partnerRes] = await Promise.all([
+          fetchAuthenticitySubmissions(garment.id),
+          fetchAuthenticityPartners().catch(() => null),
+        ]);
+        if (requestSeqRef.current !== seq) return;
+        setSubmission(subsRes?.submissions?.[0] || null);
+        setLoadedRefreshKey(targetKey);
+        setRunewordUnlocked(Boolean(partnerRes?.perks?.runewordForging));
+        setSandboxSimulationAllowed(Boolean(partnerRes?.sandboxSimulationAllowed));
+      } catch {
+        if (requestSeqRef.current !== seq) return;
+        setSubmission(null);
+        setActionError(tx(lang, '감정 상태를 확인하지 못했어요.', 'Could not check the request status.'));
+      } finally {
+        if (requestSeqRef.current === seq) {
+          setLoading(false);
+        }
+      }
+    },
+    [garment.id, lang]
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -84,8 +121,12 @@ export default function AuthenticityCertificateSheet({
     setExtraCaptures({});
     setActiveExtraAngle(null);
     setActionError(null);
-    void loadData();
-  }, [open, garment?.custom_rune_note, loadData]);
+  }, [open, garment?.custom_rune_note]);
+
+  useEffect(() => {
+    if (!open) return;
+    void loadData(garmentRefreshKey);
+  }, [open, garmentRefreshKey, loadData]);
 
   useEffect(() => {
     if (!open) return;
@@ -120,10 +161,10 @@ export default function AuthenticityCertificateSheet({
         setSubmission(result.submission);
         onVerdictApplied?.(result);
       } else {
-        await loadData();
+        await loadData(garmentRefreshKey);
       }
     } catch {
-      await loadData();
+      await loadData(garmentRefreshKey);
       setActionError(tx(lang, '감정 취소 여부를 확인해 주세요.', 'Please check whether the request was cancelled.'));
     } finally {
       setBusy(false);
@@ -138,7 +179,41 @@ export default function AuthenticityCertificateSheet({
       const res = await syncAuthenticitySubmissionStatus(submission.id);
       if (res?.ok === true && res.submission && !(res as { offlineQueued?: boolean }).offlineQueued) {
         setSubmission(res.submission);
+        const resolvedEdited =
+          typeof res.authenticityEdited === 'boolean'
+            ? res.authenticityEdited
+            : typeof res.submission.garmentEdited === 'boolean'
+              ? res.submission.garmentEdited
+              : undefined;
+        const resolvedEditedAt =
+          resolvedEdited === undefined
+            ? undefined
+            : resolvedEdited
+              ? res.authenticityEditedAt !== undefined
+                ? res.authenticityEditedAt
+                : (res.submission.garmentEditedAt ?? null)
+              : null;
         if (res.unchanged) {
+          const expectedStatus =
+            res.submission.status === 'cancelled' ? 'unverified' : res.submission.status;
+          const currentStatus = String(garment.authenticity_status || 'unverified')
+            .trim()
+            .toLowerCase();
+          const statusDiffers = currentStatus !== expectedStatus;
+          const editedDiffers =
+            resolvedEdited !== undefined && Boolean(garment.authenticity_edited) !== resolvedEdited;
+          const editedAtDiffers =
+            resolvedEdited !== undefined &&
+            (garment.authenticity_edited_at ?? null) !== (resolvedEditedAt ?? null);
+          if (statusDiffers || editedDiffers || editedAtDiffers) {
+            onVerdictApplied?.({
+              submission: res.submission,
+              promotedRarity: res.promotedRarity,
+              xpAward: res.xpAward,
+              authenticityEdited: resolvedEdited,
+              authenticityEditedAt: resolvedEditedAt,
+            });
+          }
           emitStatusCapsule(tx(lang, '상태가 바뀌지 않았어요.', 'No change in status.'));
         } else {
           triggerHaptic('medium');
@@ -147,6 +222,8 @@ export default function AuthenticityCertificateSheet({
             submission: res.submission,
             promotedRarity: res.promotedRarity,
             xpAward: res.xpAward,
+            authenticityEdited: resolvedEdited,
+            authenticityEditedAt: resolvedEditedAt,
           });
         }
       } else {
@@ -245,6 +322,14 @@ export default function AuthenticityCertificateSheet({
           submission: res.submission,
           promotedRarity: res.promotedRarity,
           xpAward: res.xpAward,
+          authenticityEdited:
+            typeof res.authenticityEdited === 'boolean'
+              ? res.authenticityEdited
+              : res.submission.garmentEdited,
+          authenticityEditedAt:
+            res.authenticityEditedAt !== undefined
+              ? res.authenticityEditedAt
+              : (res.submission.garmentEditedAt ?? null),
         });
       } else {
         const msg = tx(
@@ -340,10 +425,12 @@ export default function AuthenticityCertificateSheet({
           </header>
 
           <div className="ag-body">
-            {loading ? (
+            {loading && !submission ? (
               <p className="ag-desc">{tx(lang, '인증서 정보를 확인하는 중…', 'Loading certificate…')}</p>
             ) : actionError && !submission ? (
-              <button type="button" className="ag-ghost-btn" onClick={loadData}>{tx(lang, '다시 확인', 'Retry')}</button>
+              <button type="button" className="ag-ghost-btn" onClick={() => void loadData(garmentRefreshKey)}>
+                {tx(lang, '다시 확인', 'Retry')}
+              </button>
             ) : !submission ? (
               <p className="ag-desc">
                 {tx(lang, '아직 등록된 정가품 검사 내역이 없습니다.', 'No authenticity check recorded for this item yet.')}
@@ -522,12 +609,27 @@ export default function AuthenticityCertificateSheet({
                     <div className="ag-cert-key">{garment.brand || 'ATELIER ARCHIVE'}</div>
                     <div className="ag-partner-name">{garment.name}</div>
                   </div>
-                  <span className="ag-pill is-gold">
-                    <ShieldCheck size={12} aria-hidden="true" />
-                    {lang === 'en'
-                      ? garment.rarity?.tokens?.labelEn || 'Authentic'
-                      : garment.rarity?.tokens?.labelKo || '정품 인증'}
-                  </span>
+                  <div className="ag-cert-badge-group">
+                    <span className="ag-pill is-gold">
+                      <ShieldCheck size={12} aria-hidden="true" />
+                      {lang === 'en'
+                        ? garment.rarity?.tokens?.labelEn || 'Authentic'
+                        : garment.rarity?.tokens?.labelKo || '정품 인증'}
+                    </span>
+                    {(() => {
+                      const certEditedLabel = resolveCertificateEditedLabel(
+                        garment,
+                        submission,
+                        lang,
+                        { isReloading: isSubmissionStale }
+                      );
+                      return certEditedLabel ? (
+                        <span className="ag-edited-note" data-auth-edited-note="true">
+                          {certEditedLabel}
+                        </span>
+                      ) : null;
+                    })()}
+                  </div>
                 </div>
 
                 <div className="ag-cert-divider" />

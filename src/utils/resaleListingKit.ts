@@ -1,4 +1,5 @@
 import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
+import { formatGarmentAuthenticityEditedLabel } from '../shared/authenticityEditStatus.js';
 import {
   GARMENT_COLOR_SWATCHES,
   normalizeGarmentMaterialKey,
@@ -43,6 +44,8 @@ export interface ResaleGarmentInput
   purchase_price?: number | null;
   acquisition_type?: string | null;
   authenticity_status?: string | null;
+  authenticity_edited?: boolean | null;
+  authenticity_edited_at?: string | null;
   ownership_proof_method?: string | null;
   receipt_image_url?: string | null;
   receipt_verified_at?: string | null;
@@ -101,6 +104,14 @@ export function getResaleSpecCardHeaderLabel(
   garment: ResaleGarmentInput | null | undefined
 ): string {
   return isResaleGarmentAuthenticated(garment) ? 'iNVTRY SPEC CERTIFIED' : 'iNVTRY listing';
+}
+
+// 감정 뒤 사진·브랜드·가격이 바뀐 인증 의류의 고지 문구를 반환합니다.
+export function getResaleSpecCardEditedLabel(
+  garment: ResaleGarmentInput | null | undefined,
+  lang: 'ko' | 'en' | string = 'ko'
+): string {
+  return formatGarmentAuthenticityEditedLabel(garment, lang);
 }
 
 // 소재 이름을 현재 언어에 맞게 변환합니다.
@@ -503,32 +514,43 @@ export async function renderResaleSpecCardPng(
   ctx.stroke();
 
   // 상단 헤더 행은 정품 감정 통과 시에만 인증 라벨을 표시합니다.
+  const editedAuthLabel = getResaleSpecCardEditedLabel(garment, lang);
+  const headerY = editedAuthLabel ? 104 : 108;
+  const stageTop = editedAuthLabel ? 156 : 140;
+  const stageHeight = editedAuthLabel ? 504 : 520;
+
   ctx.fillStyle = '#1D1D1F';
   ctx.font = '700 22px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
-  ctx.fillText(getResaleSpecCardHeaderLabel(garment), 84, 108);
+  ctx.fillText(getResaleSpecCardHeaderLabel(garment), 84, headerY);
 
   ctx.textAlign = 'right';
   ctx.fillStyle = '#515154';
   ctx.font = '600 20px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
   const wearLabel = wears === null ? '--' : String(wears).padStart(2, '0');
-  ctx.fillText(`WEAR ${wearLabel} · ${grade.code}`, size - 84, 108);
+  ctx.fillText(`WEAR ${wearLabel} · ${grade.code}`, size - 84, headerY);
   ctx.textAlign = 'left';
+
+  if (editedAuthLabel) {
+    ctx.fillStyle = '#515154';
+    ctx.font = '600 18px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
+    ctx.fillText(editedAuthLabel, 84, 134, size - 168);
+  }
 
   // Garment image stage
   ctx.fillStyle = '#F5F5F7';
   ctx.beginPath();
-  ctx.roundRect(84, 140, size - 168, 520, 28);
+  ctx.roundRect(84, stageTop, size - 168, stageHeight, 28);
   ctx.fill();
 
   const img = await loadImageSafe(imageSrc || String(garment?.image_url || ''));
   if (img) {
     const pad = 42;
     const boxW = size - 168 - pad * 2;
-    const boxH = 520 - pad * 2;
+    const boxH = stageHeight - pad * 2;
     const scale = Math.min(boxW / Math.max(1, img.width), boxH / Math.max(1, img.height));
     const drawW = img.width * scale;
     const drawH = img.height * scale;
-    ctx.drawImage(img, 84 + (size - 168 - drawW) / 2, 140 + (520 - drawH) / 2, drawW, drawH);
+    ctx.drawImage(img, 84 + (size - 168 - drawW) / 2, stageTop + (stageHeight - drawH) / 2, drawW, drawH);
   }
 
   // Title & size

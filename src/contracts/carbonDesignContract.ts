@@ -302,6 +302,9 @@ export interface GarmentRecord {
   base_glb?: string;
   physics_preset?: string;
   custom_texture?: boolean | number;
+  authenticity_status?: string | null;
+  authenticity_edited?: boolean | null;
+  authenticity_edited_at?: string | null;
   offlinePending?: boolean;
   wearCountUnresolved?: boolean;
 }

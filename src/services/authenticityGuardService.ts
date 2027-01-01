@@ -117,6 +117,8 @@ export interface AuthenticitySubmissionRecord {
   verdictNotes: string | null;
   certificateCode: string | null;
   certificateSha256: string | null;
+  garmentEdited?: boolean;
+  garmentEditedAt?: string | null;
   capturedAngles: Array<{ angleKey: string; labelKo: string; imageSha256: string; supplemental?: boolean }>;
   requestedAdditionalAngles?: string[];
   createdAt: string;
@@ -220,6 +222,8 @@ export async function syncAuthenticitySubmissionStatus(
   submission: AuthenticitySubmissionRecord;
   promotedRarity?: { tier: string; tokens?: Record<string, string> } | null;
   xpAward?: { awarded: boolean; xpDelta: number; leveledUp?: boolean; newLevel?: number } | null;
+  authenticityEdited?: boolean;
+  authenticityEditedAt?: string | null;
 }> {
   return apiFetch(`/authenticity/submissions/${encodeURIComponent(String(submissionId))}/sync`, {
     method: 'POST',
@@ -230,6 +234,8 @@ export async function syncAuthenticitySubmissionStatus(
     submission: AuthenticitySubmissionRecord;
     promotedRarity?: { tier: string; tokens?: Record<string, string> } | null;
     xpAward?: { awarded: boolean; xpDelta: number; leveledUp?: boolean; newLevel?: number } | null;
+    authenticityEdited?: boolean;
+    authenticityEditedAt?: string | null;
   }>;
 }
 
@@ -264,6 +270,8 @@ export async function simulateSandboxAuthenticityVerdict(
   submission: AuthenticitySubmissionRecord;
   promotedRarity?: { tier: string; tokens?: Record<string, string> } | null;
   xpAward?: { awarded: boolean; xpDelta: number; leveledUp?: boolean; newLevel?: number } | null;
+  authenticityEdited?: boolean;
+  authenticityEditedAt?: string | null;
 }> {
   return apiFetch(`/authenticity/submissions/${encodeURIComponent(String(submissionId))}/simulate-verdict`, {
     method: 'POST',
@@ -277,6 +285,8 @@ export async function simulateSandboxAuthenticityVerdict(
     submission: AuthenticitySubmissionRecord;
     promotedRarity?: { tier: string; tokens?: Record<string, string> } | null;
     xpAward?: { awarded: boolean; xpDelta: number; leveledUp?: boolean; newLevel?: number } | null;
+    authenticityEdited?: boolean;
+    authenticityEditedAt?: string | null;
   }>;
 }
 
