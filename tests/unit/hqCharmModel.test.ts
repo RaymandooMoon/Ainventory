@@ -116,6 +116,17 @@ describe('deriveCharmMood', () => {
     assert.equal(deriveCharmMood({ ...base, usage: [usage('a1', '2026-12-10', 1), usage('a2', '2026-12-11', 2)] }).todayCostUsd, null);
     assert.equal(deriveCharmMood({ ...base, usage: [usage('a1', '2026-12-11', 0)] }).todayCostUsd, 0);
   });
+
+  it('keeps an incomplete daily cost unknown and excludes it from the spike baseline without dropping errors', () => {
+    const base = { agentId: 'a1', approvals: [], audit: [], now: NOW };
+    const pending = { ...usage('a1', '2026-12-11', 0, 1), costUsd: null };
+    const mood = deriveCharmMood({ ...base, usage: [pending, usage('a1', pending.day, 1)] });
+    assert.equal(mood.todayCostUsd, null);
+    assert.equal(mood.state, 'ALERT');
+    const today = usage('a1', pending.day, 2);
+    assert.equal(deriveCharmMood({ ...base, usage: [{ ...pending, day: '2026-12-10' }, today] }).costSpike, false);
+    assert.equal(deriveCharmMood({ ...base, usage: [usage('a1', '2026-12-10', 0), today] }).costSpike, true);
+  });
 });
 
 describe('computeCharmProgress', () => {

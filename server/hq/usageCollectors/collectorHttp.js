@@ -2,19 +2,30 @@
 export async function fetchCollectorJson(fetchImpl, url, headers, label) {
   const res = await fetchImpl(url, { headers, signal: AbortSignal.timeout(10_000) });
   if (res.status === 401 || res.status === 403) {
-    const err = new Error(`${label}: admin key rejected (${res.status})`);
-    err.code = 'COLLECTOR_AUTH_REJECTED';
-    throw err;
+    throw Object.assign(new Error(`${label}: admin key rejected (${res.status})`), { code: 'COLLECTOR_AUTH_REJECTED' });
   }
   if (!res.ok) {
-    const err = new Error(`${label}: HTTP ${res.status}`);
-    err.code = `COLLECTOR_HTTP_${res.status}`;
-    throw err;
+    throw Object.assign(new Error(`${label}: HTTP ${res.status}`), { code: `COLLECTOR_HTTP_${res.status}` });
   }
   return res.json();
 }
 
-const MAX_COLLECTOR_PAGES = 20;
+// Allow even one bucket per page for the entire inclusive window.
+export const MAX_USAGE_DAYS = 31;
+const MAX_COLLECTOR_PAGES = MAX_USAGE_DAYS;
+
+// Count today as one bucket so even at 23:59 UTC the oldest day is less than 31 days old.
+// The page size only limits each request. Keep the same start across all pages.
+export function collectorWindow(now, days) {
+  const count = Math.min(MAX_USAGE_DAYS, Math.max(1, Math.floor(Number(days) || 7)));
+  const start = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - (count - 1));
+  return { start, limit: Math.min(count, 30) };
+}
+
+/** Only an actual results list (including []) establishes a bucket total. */
+export function dailyBuckets(body) {
+  return Array.isArray(body?.data) ? body.data.filter((bucket) => Array.isArray(bucket?.results)) : [];
+}
 
 /** Follows `{ data, has_more, next_page }` pages and returns all parsed rows. */
 export async function fetchCollectorPages(fetchImpl, baseUrl, headers, label, parsePage) {
@@ -47,13 +58,12 @@ export const toDay = (unixOrIso) =>
 export function mergeDailyRows(...lists) {
   const byDay = new Map();
   for (const row of lists.flat()) {
-    const prev = byDay.get(row.day) || { day: row.day, tokensIn: 0, tokensOut: 0, costUsd: 0, errors: 0 };
+    const prev = byDay.get(row.day) ?? { day: row.day, tokensIn: null, tokensOut: null, costUsd: null, errors: 0 };
     byDay.set(row.day, {
-      day: row.day,
-      tokensIn: prev.tokensIn + (row.tokensIn || 0),
-      tokensOut: prev.tokensOut + (row.tokensOut || 0),
-      costUsd: Math.round((prev.costUsd + (row.costUsd || 0)) * 1e6) / 1e6,
-      errors: prev.errors,
+      ...prev,
+      tokensIn: row.tokensIn == null ? prev.tokensIn : (prev.tokensIn ?? 0) + row.tokensIn,
+      tokensOut: row.tokensOut == null ? prev.tokensOut : (prev.tokensOut ?? 0) + row.tokensOut,
+      costUsd: row.costUsd == null ? prev.costUsd : Math.round(((prev.costUsd ?? 0) + row.costUsd) * 1e6) / 1e6,
     });
   }
   return [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));

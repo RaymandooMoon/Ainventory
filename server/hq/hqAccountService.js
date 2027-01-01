@@ -4,6 +4,7 @@
  * The audit trail keeps only a salted hash of the deleted user id.
  */
 import crypto from 'node:crypto';
+import { HQ_USAGE_COLUMNS } from './hqUsage.js';
 import { ensureHqSchema } from './hqSchema.js';
 import { ensureScaleGuardTables } from '../rateLimitStore.js';
 import { appendHqAudit } from './hqAuditLog.js';
@@ -40,7 +41,7 @@ async function exportWorkspace(db, workspaceId, userId) {
     db.prepare('SELECT id, name, template_id, plan, region, created_at FROM hq_workspaces WHERE id = ?').get(workspaceId),
     db.prepare('SELECT id, display_name, tool_kind, appearance_json, appearance_reason, created_at FROM hq_agents WHERE workspace_id = ?').all(workspaceId),
     db.prepare('SELECT * FROM hq_entitlements WHERE workspace_id = ?').get(workspaceId),
-    db.prepare('SELECT agent_id, day, source, tokens_in, tokens_out, cost_usd, errors FROM hq_usage_daily WHERE workspace_id = ?').all(workspaceId),
+    db.prepare(`SELECT ${HQ_USAGE_COLUMNS} FROM hq_usage_daily WHERE workspace_id = ?`).all(workspaceId),
     db.prepare('SELECT actor, action, meta_json, at FROM hq_audit_log WHERE workspace_id = ? ORDER BY at ASC').all(workspaceId),
   ]);
   // Export only this member's confirmation, never the ciphertext or another member's answer.

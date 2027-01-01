@@ -2,7 +2,7 @@
  * Usage-API connector credentials (OpenAI / Anthropic admin keys).
  * Encrypted with AES-256-GCM via aiCredentialService, keyed by HQ_CREDENTIAL_ENC_KEY
  * (separate from the wardrobe key) and bound to `workspace:provider` as AAD so a
- * ciphertext cannot be swapped between tenants. Plaintext never leaves this module.
+ * ciphertext cannot be swapped between tenants. Only the active collector receives plaintext.
  */
 import crypto from 'node:crypto';
 import { decryptCredentialSecret, encryptCredentialSecret, maskApiKeyPrefix } from '../aiCredentialService.js';
@@ -134,26 +134,50 @@ export async function deleteHqConnector(db, workspaceId, connectorId, { auditAct
   });
 }
 
-/**
- * Decrypts every connector for the collector. Rows that fail to decrypt are
- * returned separately by id and code (never ciphertext or key).
- */
-export async function loadDecryptedHqConnectors(db, env = process.env, { pauseUnconfirmed = PAUSE_UNCONFIRMED_KEYS } = {}) {
+const credentialVersion = (row) => crypto.createHash('sha256').update(row.ciphertext).digest('hex');
+
+/** Snapshot identity only. Re-saving a key normally changes the id, but also detect in-place replacements. */
+export async function listHqCollectionTargets(db, { pauseUnconfirmed = PAUSE_UNCONFIRMED_KEYS } = {}) {
   await ensureHqSchema(db);
   const filter = pauseUnconfirmed ? ' WHERE age_confirmed_at IS NOT NULL' : '';
   const rows = await db.prepare(`SELECT id, workspace_id, provider, ciphertext FROM hq_connector_credentials${filter}`).all();
-  const cryptoEnv = hqCryptoEnv(env);
+  return rows.map((row) => ({
+    id: row.id, workspaceId: row.workspace_id, provider: row.provider, version: credentialVersion(row),
+  }));
+}
+
+async function currentCredential(db, { id, workspaceId, provider, version }, lock = false) {
+  const suffix = lock && db.dialect === 'postgres' ? ' FOR UPDATE' : '';
+  const row = await db.prepare(
+    `SELECT provider, ciphertext, last_polled_at, last_error_at FROM hq_connector_credentials WHERE id = ? AND workspace_id = ?${suffix}`
+  ).get(id, workspaceId);
+  return row?.provider === provider && credentialVersion(row) === version ? row : null;
+}
+
+export async function hqCollectionState(db, target, lock = false) {
+  const row = await currentCredential(db, target, lock);
+  return row && { last_polled_at: row.last_polled_at, last_error_at: row.last_error_at };
+}
+
+export async function withHqConnectorKey(db, target, env, request) {
+  const row = await currentCredential(db, target);
+  if (!row) return null;
+  const adminKey = decryptCredentialSecret(row.ciphertext, hqCryptoEnv(env), aadFor(target.workspaceId, target.provider));
+  if (!adminKey) throw new HqError('CONNECTOR_DECRYPT_FAILED', 503);
+  return request(adminKey, row.last_polled_at);
+}
+
+/** Check decryptability for diagnostics without returning credentials. */
+export async function loadDecryptedHqConnectors(db, env = process.env, options = {}) {
   const connectors = [];
   const failures = [];
-  for (const r of rows) {
-    const id = String(r.id);
-    const workspaceId = String(r.workspace_id);
-    const provider = String(r.provider);
-    const adminKey = decryptCredentialSecret(String(r.ciphertext), cryptoEnv, aadFor(workspaceId, provider));
-    if (adminKey) {
-      connectors.push({ id, workspaceId, provider, adminKey });
-    } else {
-      failures.push({ connectorId: id, workspaceId, code: 'CONNECTOR_DECRYPT_FAILED' });
+  for (const target of await listHqCollectionTargets(db, options)) {
+    const { id, workspaceId, provider } = target;
+    try {
+      if (await withHqConnectorKey(db, target, env, () => true)) connectors.push({ id, workspaceId, provider });
+    } catch (err) {
+      if (err.code !== 'CONNECTOR_DECRYPT_FAILED') throw err;
+      failures.push({ connectorId: id, workspaceId, code: err.code });
     }
   }
   return { connectors, failures };
