@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { getDirectiveBadgeMeta, getRunningRunsLabel, getWorkflowRunBadgeMeta } from './devHqHelpers';
 import type { DevHqLocale } from './devHqTypes';
 import { HqRetentionDryRunPanel } from './HqRetentionDryRunPanel';
+import { ReturningMembersPanel } from './ReturningMembersPanel';
 
 interface DevMonitorWorkflowRun {
   id: number;
@@ -96,13 +97,13 @@ export const ChairmanDevDashboard: React.FC<ChairmanDevDashboardProps> = ({
   chairmanToken,
 }) => {
   const isKo = locale === 'ko';
-  const [tab, setTab] = useState<'runs' | 'directives' | 'commits' | 'retention'>('runs');
+  const [tab, setTab] = useState<'runs' | 'directives' | 'commits' | 'retention' | 'members'>('runs');
   const [data, setData] = useState<DevMonitorResponse | null>(null);
   const [readFailed, setReadFailed] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  // Signed out while on the retention tab → show 'runs' (derived, no extra effect).
-  const activeTab = !chairmanAuthenticated && tab === 'retention' ? 'runs' : tab;
+  // Signed out while on an owner-only tab → show 'runs' (derived, no extra effect).
+  const activeTab = !chairmanAuthenticated && (tab === 'retention' || tab === 'members') ? 'runs' : tab;
 
   const loadMonitor = async () => {
     setLoading(true);
@@ -307,6 +308,17 @@ export const ChairmanDevDashboard: React.FC<ChairmanDevDashboardProps> = ({
             {isKo ? '보관 정리' : 'Retention'}
           </button>
         )}
+        {chairmanAuthenticated && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'members'}
+            className={`devhq-devmon-tab ${activeTab === 'members' ? 'is-active' : ''}`}
+            onClick={() => setTab('members')}
+          >
+            {isKo ? '다시 온 회원' : 'Returning'}
+          </button>
+        )}
       </div>
 
       <div className="devhq-devmon-body">
@@ -461,6 +473,10 @@ export const ChairmanDevDashboard: React.FC<ChairmanDevDashboardProps> = ({
 
         {activeTab === 'retention' && chairmanAuthenticated && (
           <HqRetentionDryRunPanel locale={locale} chairmanToken={chairmanToken} />
+        )}
+
+        {activeTab === 'members' && chairmanAuthenticated && (
+          <ReturningMembersPanel locale={locale} chairmanToken={chairmanToken} />
         )}
       </div>
     </aside>

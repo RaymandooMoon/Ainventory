@@ -29,6 +29,7 @@ import { dedupePositiveIntIds, parseCountedWears } from './calendarStatsService.
 import { isChildProfilesEnabled, listChildProfiles } from './childProfileService.js';
 import { isWishlistClosetKey } from './closetService.js';
 import { listGarmentLifeEventsForClosets } from './garmentLifeEventService.js';
+import { getMemberReturnWeeks } from './memberReturnService.js';
 import { getPickupDataForAccountExport, isPickupRequestsEnabled } from './pickupService.js';
 import {
   isOnboardingDemoAccount,
@@ -577,13 +578,14 @@ export function registerBillingAndAccountRoutes(
     const mayIncludeOtherMembers = isDefaultClosetShared
       ? ['outfits', 'wearLogs', 'packingLists']
       : [];
-    const [garmentLifeEvents, notificationPrefs, effectiveSub, childProfiles, pickupData] =
+    const [garmentLifeEvents, notificationPrefs, effectiveSub, childProfiles, pickupData, returnedWeeks] =
       await Promise.all([
         listGarmentLifeEventsForClosets(db, ownedClosets, { authorUserId: userId }),
         getNotificationPrefs(db, userId),
         resolveEffectiveSubscription(db, userRow),
         isChildProfilesEnabled() ? listChildProfiles(db, userId) : Promise.resolve(null),
         getPickupDataForAccountExport(db, userId),
+        getMemberReturnWeeks(db, userId),
       ]);
     const includePickup =
       isPickupRequestsEnabled() ||
@@ -627,6 +629,7 @@ export function registerBillingAndAccountRoutes(
         packingLists,
         garmentLifeEvents,
         notificationPrefs,
+        returnedWeeks,
         ...(childProfiles ? { childProfiles } : {}),
         ...(includePickup
           ? {

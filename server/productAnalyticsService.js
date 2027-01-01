@@ -32,6 +32,11 @@ export const ALLOWED_PRODUCT_EVENTS = Object.freeze([
   'app_session_ping',
 ]);
 
+/** A return rate from fewer members than this says nothing about the app, and too much about them. */
+const MIN_RATE_MEMBERS = 5;
+const returnRate = (returned, members) =>
+  members >= MIN_RATE_MEMBERS ? Math.round((returned / members) * 100) : null;
+
 const ALLOWED_EVENT_SET = new Set(ALLOWED_PRODUCT_EVENTS);
 
 // 클라이언트 trackProductEvent 호출에서 실제로 보내는 속성 키만 허용한다.
@@ -483,16 +488,15 @@ export async function computeCbtAnalyticsReport(db, { lookbackDays = 56 } = {}) 
     .map((c) => ({
       cohortWeek: c.cohortWeek,
       cohortSize: c.cohortSize,
-      d1Pct: c.d1Eligible > 0 ? Math.round((c.d1Retained / c.d1Eligible) * 100) : null,
-      d7Pct: c.d7Eligible > 0 ? Math.round((c.d7Retained / c.d7Eligible) * 100) : null,
-      d28Pct: c.d28Eligible > 0 ? Math.round((c.d28Retained / c.d28Eligible) * 100) : null,
+      d1Pct: returnRate(c.d1Retained, c.d1Eligible),
+      d7Pct: returnRate(c.d7Retained, c.d7Eligible),
+      d28Pct: returnRate(c.d28Retained, c.d28Eligible),
     }));
 
   const eligibleD7Cohorts = Array.from(cohortMap.values()).filter((c) => c.d7Eligible > 0);
   const totalD7Eligible = eligibleD7Cohorts.reduce((acc, c) => acc + c.d7Eligible, 0);
   const totalD7Retained = eligibleD7Cohorts.reduce((acc, c) => acc + c.d7Retained, 0);
-  const d7RetentionPct =
-    totalD7Eligible > 0 ? Math.round((totalD7Retained / totalD7Eligible) * 100) : 0;
+  const d7RetentionPct = returnRate(totalD7Retained, totalD7Eligible);
 
   const pct = (n) => (totalRegisteredUsers > 0 ? Math.round((n / totalRegisteredUsers) * 100) : 0);
 

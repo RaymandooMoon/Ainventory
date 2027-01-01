@@ -104,6 +104,12 @@ import {
 import { registerBillingAndAccountRoutes } from './billingAndAccountRouter.js';
 import { ensureDevHqTables, registerDevHqRoutes } from './devHqRouter.js';
 import { registerHqRetentionPreviewRoute } from './devHqRetentionPreview.js';
+import { resolveChairmanRecipient } from './devHqReportMailer.js';
+import {
+  createMemberReturnRecorder,
+  ensureMemberReturnTable,
+  registerMemberReturnRoute,
+} from './memberReturnService.js';
 import { createOfficePlatformRouter } from './officePlatformRouter.js';
 import { resolveDevBoardReader } from './devBoardAccess.js';
 import { createHqRouter } from './hq/hqRouter.js';
@@ -221,6 +227,7 @@ await ensureAuthenticityTables(db);
 await ensureMinigameLeaderboardTable(db);
 await ensurePickupTables(db);
 await ensureGarmentLifeEventTable(db);
+await ensureMemberReturnTable(db);
 
 // Curated 4-Season + Multi-Part Accessories & Jewelry Capsule Catalog
 export const SAMPLE_CAPSULE_CATALOG = [
@@ -1608,6 +1615,7 @@ export function createApiRouter(options = {}) {
     resolveOptionalSessionUser,
   });
   registerHqRetentionPreviewRoute(router, { db, resolveOptionalSessionUser });
+  registerMemberReturnRoute(router, { db, resolveOptionalSessionUser });
 
   // Spatial AI HQ product API (/api/hq/v1/*) — 404 unless HQ_ENABLED=1 (masterplan workstream A)
   router.use('/hq/v1', createHqRouter({ db, env: process.env }));
@@ -1968,6 +1976,13 @@ export function createApiRouter(options = {}) {
 
   // Protected or Guest Sample Demo routes below
   router.use(requireAuth);
+
+  // The app asks for these two when it opens and when it comes back to the screen.
+  const noteMemberReturn = createMemberReturnRecorder(db, { ownerEmail: resolveChairmanRecipient(process.env) });
+  router.get(['/auth/me', '/closets'], (req, _res, next) => {
+    if (!req.isSampleGuest && !req.isSampleDemo) void noteMemberReturn(req.user?.id);
+    next();
+  });
 
   // These operations read personal garments directly, without a closet selector.
   const requireClosetRead = requirePermission('closet:read_own');

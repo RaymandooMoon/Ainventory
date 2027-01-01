@@ -1885,6 +1885,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
         'GET /api/dev-hq/ain-talk/directives/:id/approve',
         'POST /api/dev-hq/ain-talk/directives/:id/approve',
         'GET /api/dev-hq/hq-retention/dry-run',
+        'GET /api/dev-hq/returning-members',
       ],
     },
     sourceFiles: [
@@ -1900,6 +1901,8 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'src/dev-hq/ChairmanDevDashboard.tsx',
       'src/dev-hq/HqRetentionDryRunPanel.tsx',
       'src/dev-hq/hqRetentionDryRunApi.ts',
+      'src/dev-hq/ReturningMembersPanel.tsx',
+      'server/memberReturnService.js',
       'src/dev-hq/CharacterAvatarSvg.tsx',
       'src/dev-hq/deskDecorCatalog.ts',
       'src/dev-hq/officeCanvasRenderer.ts',
