@@ -1,3 +1,4 @@
+import { getSeoulTodayIso } from '../../src/shared/garmentLifePolicy.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -86,7 +87,7 @@ describe('[UPM-STUDIO-04][UPM-CAL-02] Wave C API: Server-authoritative economy l
       state: { synced: boolean; version: number };
     };
     assert.equal(seen.state.synced, false);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getSeoulTodayIso();
     const draw = (txId: string, baseVersion: number) =>
       fetch(`${baseUrl}/api/user/economy/tx`, {
         method: 'POST',
@@ -121,9 +122,9 @@ describe('[UPM-STUDIO-04][UPM-CAL-02] Wave C API: Server-authoritative economy l
 
   it('losslessly migrates pre-ledger version=0 users, blocks stale Device B balance resurrection, and handles concurrent Day 7 single payout', async () => {
     const member = await registerMember('wavec-legacy@example.com', 'LegacyUser');
-    const todayUtc = new Date().toISOString().slice(0, 10);
-    const sixDaysBeforeToday = [-6, -5, -4, -3, -2, -1].map((d) => shiftDateKeyDays(todayUtc, d));
-    const yesterdayUtc = sixDaysBeforeToday[sixDaysBeforeToday.length - 1];
+    const todayKst = getSeoulTodayIso();
+    const sixDaysBeforeToday = [-6, -5, -4, -3, -2, -1].map((d) => shiftDateKeyDays(todayKst, d));
+    const yesterdayKst = sixDaysBeforeToday[sixDaysBeforeToday.length - 1];
 
     // Seed pre-Wave-C legacy row directly (version = 0, 100 i, 6 consecutive attendance days ending yesterday)
     await fetch(`${baseUrl}/api/user/economy`, {
@@ -161,7 +162,7 @@ describe('[UPM-STUDIO-04][UPM-CAL-02] Wave C API: Server-authoritative economy l
     }).state;
     assert.equal(legacyState.iBalance, 100);
     assert.equal(legacyState.attendanceStreak, 6);
-    assert.equal(legacyState.lastAttendanceDate, yesterdayUtc);
+    assert.equal(legacyState.lastAttendanceDate, yesterdayKst);
     assert.equal(legacyState.version, 0);
     assert.equal(legacyState.synced, true);
 
@@ -282,7 +283,7 @@ describe('[UPM-STUDIO-04][UPM-CAL-02] Wave C API: Server-authoritative economy l
         body: JSON.stringify({
           txId: 'attendance-device-a-day7',
           txType: 'attendance_claim',
-          eventDate: todayUtc,
+          eventDate: todayKst,
         }),
       }),
       fetch(`${baseUrl}/api/user/economy/tx`, {
@@ -294,7 +295,7 @@ describe('[UPM-STUDIO-04][UPM-CAL-02] Wave C API: Server-authoritative economy l
         body: JSON.stringify({
           txId: 'attendance-device-b-day7',
           txType: 'attendance_claim',
-          eventDate: todayUtc,
+          eventDate: todayKst,
         }),
       }),
     ]);
@@ -330,19 +331,19 @@ describe('[UPM-STUDIO-04][UPM-CAL-02] Wave C API: Server-authoritative economy l
     assert.equal(afterDay7.iBalance, 150);
     assert.equal(afterDay7.version, 3);
     assert.equal(afterDay7.attendanceStreak, 7);
-    assert.equal(afterDay7.lastAttendanceDate, todayUtc);
+    assert.equal(afterDay7.lastAttendanceDate, todayKst);
   });
 
   it('enforces server-clock date window, exact prism decrement, inventory delta bounds, progression version bumps, and PIPA erasure', async () => {
     const member = await registerMember('wavec-guards@example.com', 'GuardUser');
-    const todayUtc = new Date().toISOString().slice(0, 10);
-    const yesterdayUtc = shiftDateKeyDays(todayUtc, -1);
+    const todayKst = getSeoulTodayIso();
+    const yesterdayKst = shiftDateKeyDays(todayKst, -1);
 
     // 0) Direct route-level auth (401) and txType validation (400) on POST /api/user/economy/tx
     const unauthTx = await fetch(`${baseUrl}/api/user/economy/tx`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ txType: 'attendance_claim', eventDate: todayUtc }),
+      body: JSON.stringify({ txType: 'attendance_claim', eventDate: todayKst }),
     });
     assert.equal(unauthTx.status, 401);
 
@@ -425,7 +426,7 @@ describe('[UPM-STUDIO-04][UPM-CAL-02] Wave C API: Server-authoritative economy l
         txId: 'cheat-multi-unlock',
         txType: 'gacha_draw',
         usedFreeDraw: true,
-        eventDate: todayUtc,
+        eventDate: todayKst,
         ownedBackgroundIds: [
           'c_atelier_plaster',
           's_grand_paris_atelier',
@@ -437,7 +438,7 @@ describe('[UPM-STUDIO-04][UPM-CAL-02] Wave C API: Server-authoritative economy l
     assert.equal(multiUnlockCheat.status, 409);
     assert.equal(((await multiUnlockCheat.json()) as { code: string }).code, 'INVALID_INVENTORY_DELTA');
 
-    // 5) Valid free daily draw on todayUtc succeeds once; same-day AND backdated yesterdayUtc retries are rejected
+    // 5) Valid free daily draw on todayKst succeeds once; same-day AND backdated yesterdayKst retries are rejected
     const free1 = await fetch(`${baseUrl}/api/user/economy/tx`, {
       method: 'POST',
       headers: {
@@ -448,14 +449,14 @@ describe('[UPM-STUDIO-04][UPM-CAL-02] Wave C API: Server-authoritative economy l
         txId: 'free-draw-1',
         txType: 'gacha_draw',
         usedFreeDraw: true,
-        eventDate: todayUtc,
+        eventDate: todayKst,
       }),
     });
     assert.equal(free1.status, 200);
 
     for (const [txId, eventDate] of [
-      ['free-draw-dup-today', todayUtc],
-      ['free-draw-backdate', yesterdayUtc],
+      ['free-draw-dup-today', todayKst],
+      ['free-draw-backdate', yesterdayKst],
     ]) {
       const retry = await fetch(`${baseUrl}/api/user/economy/tx`, {
         method: 'POST',

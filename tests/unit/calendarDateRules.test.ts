@@ -1,3 +1,4 @@
+import { getSeoulTodayIso } from '../../src/shared/garmentLifePolicy.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -359,7 +360,7 @@ describe('Calendar Date, Weather, Selection & Analytics Rules', () => {
   });
 
   it('enforces future-date planned-only rule in demoCalendarStore while allowing memo edits on old rows', () => {
-    const today = getLocalTodayIso();
+    const today = getSeoulTodayIso();
     const futureDate = shiftIsoDate(today, 1);
 
     withMockLocalStorage((store) => {
