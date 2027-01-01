@@ -120,7 +120,7 @@ it('sets 14 for sign-up and 16 for admin keys in both next policies, terms and n
     assert.ok(tables[1].rows.some(row => row[1].includes(ko ? '다른 사람 사무실' : 'someone else’s office') && date.test(row[1])));
     assert.match(ACCOUNT_COPY[lang].goesNote, date);
     assert.equal(ADMIN_KEY_NOTICE[lang].changes.length, 5);
-    assert.match(ADMIN_KEY_NOTICE[lang].changes[4], ko ? /7일.*90일.*바뀌지 않습니다/ : /7 days.*90 days.*doesn’t change/);
+    assert.match(ADMIN_KEY_NOTICE[lang].changes[4], ko ? /7일.*90일.*늘어나지는 않습니다/ : /7 days.*90 days.*does not extend/);
     assert.match(ADMIN_KEY_NOTICE[lang].changes[0], rule);
     assert.match(ADMIN_KEY_NOTICE[lang].changes[2], ko ? /계정과 키를 잇는 기록이 없어/ : /we keep no lasting record of who added it/);
     assert.match(ADMIN_KEY_NOTICE[lang].changes[3], date);
