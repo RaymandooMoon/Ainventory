@@ -2180,7 +2180,9 @@ async function proxyApiRequest(request, env, fetchImpl) {
   const isPushAudienceCandidatesGet =
     request.method === 'GET' &&
     incomingUrl.pathname === '/api/admin/notifications/audience-candidates';
+  const isMultiAdd = /^\/api\/garments\/(outfit|order)-ingest\/?$/i.test(incomingUrl.pathname);
   const allowedProxyHeaders = [
+    ...(isMultiAdd ? ['x-idempotency-key'] : []),
     'accept',
     'accept-language',
     'authorization',
@@ -2242,7 +2244,7 @@ async function proxyApiRequest(request, env, fetchImpl) {
   const proxyTimeoutMs =
     incomingUrl.pathname === '/api/vton/synthesize'
       ? VTON_UPSTREAM_TIMEOUT_MS
-      : incomingUrl.pathname === '/api/garments/vision-analyze'
+      : incomingUrl.pathname === '/api/garments/vision-analyze' || isMultiAdd
         ? GARMENT_VISION_UPSTREAM_TIMEOUT_MS
         : incomingUrl.pathname === '/api/auth/onboarding/analyze-photo' ||
             incomingUrl.pathname === '/api/shopping/analyze' ||

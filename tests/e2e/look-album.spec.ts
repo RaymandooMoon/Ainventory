@@ -98,7 +98,8 @@ async function seedTwoLookAlbumEntries(page: Page, ownerId: string) {
     ]);
 
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const req = indexedDB.open('ainventory_look_album_v1', 1);
+      // No version: the page may have opened the album first, with its own newer version.
+      const req = indexedDB.open('ainventory_look_album_v1');
       req.onupgradeneeded = () => {
         const database = req.result;
         const store = database.objectStoreNames.contains('looks')

@@ -127,6 +127,7 @@ import {
   registerMinigameRoutes,
 } from './routes/minigameRoutes.js';
 import { registerMapsRoutes } from './routes/mapsRoutes.js';
+import { requireMultiAdd } from './multiAdd.js';
 import { registerGarmentIngestRoutes } from './routes/garmentIngestRoutes.js';
 import { registerGarmentCrudRoutes } from './routes/garmentCrudRoutes.js';
 import { registerGarmentItemRoutes } from './routes/garmentItemRoutes.js';
@@ -1149,6 +1150,8 @@ export async function verifyGoogleIdToken(credential, expectedClientId, options 
 
 export function createApiRouter(options = {}) {
   const router = express.Router();
+  const multiAddPaths = ['/garments/outfit-ingest', '/garments/order-ingest'];
+  router.post(multiAddPaths, requireMultiAdd);
   const AUTH_WEBHOOK_PATH_RE =
     /^\/(?:api\/)?authenticity\/webhooks\/(?:legitgrails|kr_atelier_partner)(?:\?.*)?$/i;
   const PORTONE_WEBHOOK_PATH_RE = /^\/(?:api\/)?billing\/webhook\/portone\/?(?:\?.*)?$/i;
@@ -2114,6 +2117,7 @@ export function createApiRouter(options = {}) {
   });
 
   registerGarmentIngestRoutes(router, {
+    visionTimeoutMs: options.visionTimeoutMs,
     requireStrictUserAuth,
     requirePermission,
     resolveAuthorizedClosets: resolveRouteClosets,

@@ -5,13 +5,12 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import sharp from 'sharp';
-import { ThinkingLevel, Type } from '@google/genai';
-import { getServerGeminiClient } from '../../server/geminiClient.js';
+import { ThinkingLevel } from '@google/genai';
+import { prepareReadingImage as asAppSends, readOrderScreenshot, readOutfitPhoto } from '../../server/multiGarmentVision.js';
 import { estimateGeminiCostUsd } from '../../server/geminiCostPriceTable.js';
 import { scoreOutfit } from './scoreOutfit.mjs';
-import { extractGeminiUsage, getGeminiUsageSnapshot } from '../../server/geminiUsageTelemetry.js';
-import { analyzeGarmentPhotos, generateStudioCutoutImage, resolveGarmentVisionModel } from '../../server/garmentVisionService.js';
+import { getGeminiUsageSnapshot } from '../../server/geminiUsageTelemetry.js';
+import { analyzeGarmentPhotos, generateStudioCutoutImage } from '../../server/garmentVisionService.js';
 
 const args = Object.fromEntries(process.argv.slice(2).map((a) => a.replace(/^--/, '').split('=')));
 const mode = args.mode || 'cost';
@@ -24,9 +23,6 @@ const out = (label, value) => console.log(`EVAL ${label} ${JSON.stringify(value)
 /** The log is public: an error is named by its kind and status, never by its text. */
 const errorKind = (error) => `${error?.name || 'Error'} ${Number(error?.status) || ''}`.trim();
 const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
-
-/** Same size rule as the app before sending: at most 1280 px on the long side. */
-const asAppSends = (buffer) => sharp(buffer).rotate().resize(1280, 1280, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 82 }).toBuffer();
 
 async function pool(items, size, work) {
   const results = new Array(items.length);
@@ -41,18 +37,10 @@ async function pool(items, size, work) {
   return results;
 }
 
-async function read(imageBuffer, prompt, schema) {
-  const ai = getServerGeminiClient();
-  if (!ai) throw new Error('GEMINI_API_KEY is not set');
+async function read(image, reader) {
   const started = Date.now();
-  const model = resolveGarmentVisionModel();
-  const response = await ai.models.generateContent({
-    model,
-    contents: { parts: [{ text: prompt }, { inlineData: { mimeType: 'image/webp', data: imageBuffer.toString('base64') } }] },
-    config: { thinkingConfig: { thinkingLevel }, responseMimeType: 'application/json', responseSchema: schema },
-  });
-  const usage = extractGeminiUsage(response);
-  return { json: JSON.parse(response.text), usage, ms: Date.now() - started, usd: estimateGeminiCostUsd(usage, model).costUsd };
+  const { json, usage, model } = await reader(image, { thinkingLevel });
+  return { json, usage, ms: Date.now() - started, usd: estimateGeminiCostUsd(usage, model).costUsd };
 }
 
 async function runCost() {
@@ -77,36 +65,6 @@ async function runCost() {
   }
   out('buckets', getGeminiUsageSnapshot().buckets);
 }
-
-const S = (description) => ({ type: Type.STRING, description });
-const OUTFIT_PROMPT = [
-  'This photo shows a person wearing an outfit. List every separate garment that the person wears or carries, so that each can be added to a digital closet.',
-  '1. Count the people in the foreground. person=1 is the largest person, person=2 the second largest, and so on. Leave out passers-by in the background.',
-  '2. One entry for each garment: outerwear, each visible top layer, bottom or dress or jumpsuit, shoes (a pair is one entry), bag, hat, scarf, belt, jewelry, glasses. A one-piece jumpsuit or dress is part "dress", never a top plus a bottom.',
-  '3. Leave out paper or plastic shopping bags, phones, cups, umbrellas, helmets, vehicles, face masks, and anything nobody wears or carries.',
-  '4. Never guess a garment that you cannot see. If shoes or a bag are outside the picture, leave them out.',
-  '5. box_2d is [ymin, xmin, ymax, xmax] normalized to 0-1000 around the visible part of that garment only. outlines holds one polygon of [y, x] points, normalized to 0-1000 of the whole photo, for each separate visible piece of that garment: two shoes are two polygons, trousers cut in two by a coat are two polygons. Put a point wherever the edge turns, 15 to 50 points each, close to the cloth, and leave out skin, hair, hands, held things and other garments.',
-  '6. visible: "full" when nearly the whole garment shows, "partly" when another garment, an arm or the picture edge hides a good part, "little" when only a small piece shows.',
-  '7. type_certain and color_certain are false when you would not bet on them, for example because of coloured light, blur, darkness or a hidden part.',
-  'Names are natural and short: name_ko in Korean, name_en in English, with the real colour of the garment.',
-].join('\n');
-const OUTFIT_SCHEMA = {
-  type: Type.OBJECT, required: ['people', 'items'],
-  properties: {
-    people: { type: Type.INTEGER },
-    items: { type: Type.ARRAY, items: { type: Type.OBJECT,
-      required: ['person', 'part', 'name_ko', 'name_en', 'color_name', 'color_hex', 'box_2d', 'outlines', 'visible', 'type_certain', 'color_certain'],
-      properties: {
-        person: { type: Type.INTEGER },
-        part: S('One of: outer, top, bottom, dress, shoes, bag, hat, accessory, jewelry'),
-        subcategory: S('Specific subtype, e.g. coat, knit, denim, sneakers'), name_ko: S('Korean name'), name_en: S('English name'),
-        color_name: S('Korean colour name'), color_hex: S('#RRGGBB'), material: S('Material if visible, else empty'),
-        box_2d: { type: Type.ARRAY, items: { type: Type.INTEGER } },
-        outlines: { type: Type.ARRAY, items: { type: Type.ARRAY, items: { type: Type.ARRAY, items: { type: Type.INTEGER } } } },
-        visible: S('full, partly or little'), type_certain: { type: Type.BOOLEAN }, color_certain: { type: Type.BOOLEAN },
-      } } },
-  },
-};
 
 const cacheDir = path.join(root, '.garment-eval-cache');
 
@@ -140,7 +98,7 @@ async function runOutfit() {
     try { pictures.push({ photo, image: await asAppSends(await fetchPublic(photo.file)) }); } catch (error) { pictures.push({ photo, error: errorKind(error) }); }
   }
   const total = { required: 0, found: 0, requiredMain: 0, foundMain: 0, wrong: 0, trap: 0, unlistedSmall: 0, peopleRight: 0, failedPictures: 0 };
-  const results = await pool(pictures, 4, async ({ image, error }) => (error ? { error } : read(image, OUTFIT_PROMPT, OUTFIT_SCHEMA)));
+  const results = await pool(pictures, 4, async ({ image, error }) => (error ? { error } : read(image, readOutfitPhoto)));
   for (const [i, r] of results.entries()) {
     const { photo } = pictures[i];
     // A picture that could not be read keeps its garments in the count, all of them missed.
@@ -159,33 +117,6 @@ async function runOutfit() {
   out('outfit-total', { pictures: chosen.length, ...total, usdPerPhoto: mean(good.map((r) => r.usd)), seconds: mean(good.map((r) => r.ms)) / 1000, output: mean(good.map((r) => r.usage.outputTokens)), thought: mean(good.map((r) => r.usage.thoughtTokens)), prompt: mean(good.map((r) => r.usage.promptTokens)) });
 }
 
-const ORDER_PROMPT = [
-  'This is a screenshot of an order history in an online shop that the member took. Return each product line, in the order shown.',
-  '1. Copy the product name as printed, without the brand prefix in brackets, the option text or a badge. brand, size and color_name only when printed, else empty.',
-  '2. price_amount is the amount printed for that product line, the one paid when a struck-through price stands beside it. Use null when only an order total is printed. Never divide or copy an order total.',
-  '3. price_basis: "paid" for the price after a discount or coupon, or in an order where the line shows one price only; "unknown" when you cannot tell.',
-  '4. purchase_date is the printed order date that belongs to that line, as YYYY-MM-DD. Use null when no full date is printed, also for "3 days ago".',
-  '5. status: "bought" (ordered, paid, shipping, delivered, confirmed), "returned" (return or refund asked or done), "cancelled", "exchanged", "unknown".',
-  '6. is_wearable is true for clothes, shoes, bags, hats, jewelry and other things worn, false for everything else.',
-  '7. cut_off is true when the picture edge hides the name, option or price of that line. Never complete a hidden text.',
-  '8. Never return an order number, a person name, an address, a phone number, an account or card digits, in any field.',
-].join('\n');
-const ORDER_SCHEMA = {
-  type: Type.OBJECT, required: ['is_order_history', 'lines'],
-  properties: {
-    is_order_history: { type: Type.BOOLEAN }, shop: S('Shop name if printed, else empty'),
-    lines: { type: Type.ARRAY, items: { type: Type.OBJECT,
-      required: ['name', 'brand', 'size', 'color_name', 'price_amount', 'currency', 'price_basis', 'quantity', 'purchase_date', 'status', 'is_wearable', 'cut_off', 'box_2d'],
-      properties: {
-        name: S('Product name'), brand: S('Brand or empty'), size: S('Size or empty'), color_name: S('Colour or empty'),
-        price_amount: { type: Type.NUMBER, nullable: true }, currency: S('ISO code, e.g. KRW'), price_basis: S('paid or unknown'),
-        quantity: { type: Type.INTEGER }, purchase_date: { type: Type.STRING, nullable: true }, status: S('bought, returned, cancelled, exchanged, unknown'),
-        part: S('One of: outer, top, bottom, dress, shoes, bag, hat, accessory, jewelry, none'),
-        is_wearable: { type: Type.BOOLEAN }, cut_off: { type: Type.BOOLEAN },
-        box_2d: { type: Type.ARRAY, items: { type: Type.INTEGER }, description: 'Product thumbnail [ymin, xmin, ymax, xmax], 0-1000' },
-      } } },
-  },
-};
 const plain = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 async function runOrder() {
@@ -201,7 +132,7 @@ async function runOrder() {
   }
   await browser.close();
   const total = { lines: 0, found: 0, wrongLines: 0, fields: 0, fieldsRight: 0, split: 0, splitRight: 0, leaks: 0, nameOnlyPartly: 0, failedPictures: 0, fieldsNotRead: 0 };
-  const results = await pool(pictures, 4, async ({ image }) => read(image, ORDER_PROMPT, ORDER_SCHEMA));
+  const results = await pool(pictures, 4, async ({ image }) => read(image, readOrderScreenshot));
   for (const [i, r] of results.entries()) {
     const { screen } = pictures[i];
     if (r.error) { total.failedPictures += 1; out('order-error', { id: screen.id, error: r.error }); }

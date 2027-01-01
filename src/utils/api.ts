@@ -1192,7 +1192,8 @@ async function rawNetworkFetchOnce(
   }
   const defaultTimeoutMs = normalizedPath.startsWith('/vton/synthesize')
     ? 120_000
-    : normalizedPath === '/garments/vision-analyze'
+    : normalizedPath === '/garments/vision-analyze' ||
+        normalizedPath === '/garments/outfit-ingest' || normalizedPath === '/garments/order-ingest'
       ? 125_000
       : normalizedPath === '/auth/onboarding/analyze-photo' ||
           SERVER_ONLY_LOOKUP_PATHS.has(normalizedPath) ||
@@ -1408,6 +1409,8 @@ export const ACCOUNT_DELETE_UNCONFIRMED_MESSAGE =
   '계정이 삭제됐는지 확인하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.';
 const SERVER_ONLY_LOOKUP_PATHS = new Set([
   '/garments/vision-analyze',
+  '/garments/outfit-ingest',
+  '/garments/order-ingest',
   '/garments/web-lookup',
   '/garments/studio-cutout',
   '/garments/tag-inspect',
@@ -2013,6 +2016,8 @@ async function sendApiRequest<T = Record<string, unknown>>(
     isAiEndpoint ||
     path === '/garments/analyze' ||
     path === '/garments/vision-analyze' ||
+    path === '/garments/outfit-ingest' ||
+    path === '/garments/order-ingest' ||
     path === '/garments/web-lookup' ||
     path === '/garments/studio-cutout' ||
     path === '/garments/tag-inspect' ||

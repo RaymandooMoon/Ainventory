@@ -24,6 +24,7 @@ import {
   upsertNotificationPrefs,
   upsertPushSubscription,
 } from './pushNotificationService.js';
+import { isMultiAddEnabled } from './multiAdd.js';
 import { getUserAiQuotaSnapshot } from './aiQuotaService.js';
 import { dedupePositiveIntIds, parseCountedWears } from './calendarStatsService.js';
 import { isChildProfilesEnabled, listChildProfiles } from './childProfileService.js';
@@ -273,7 +274,7 @@ export function registerBillingAndAccountRoutes(
       role: userRow?.role || req.user.role || 'member',
       subscriptionTier: resolveQuotaTierForUser(userRow, effectiveSub.tier),
     });
-    res.json({ ok: true, ...snapshot });
+    res.json({ ok: true, ...snapshot, multiAdd: isMultiAddEnabled() });
   });
 
   // Wave 3: User Subscription & Toss/PortOne Checkout Lifecycle
