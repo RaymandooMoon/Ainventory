@@ -11,7 +11,7 @@ import { appendHqAudit } from './hqAuditLog.js';
 import { toPublicUser } from './hqUserStore.js';
 import { HqError } from './hqWorkspaceService.js';
 import { resolveHqRealtimeConfig } from './hqRealtime.js';
-import { rememberMemberToClose, rememberRoomsToClose } from './hqRoomClosures.js';
+import { rememberRoomsToClose } from './hqRoomClosures.js';
 
 const WORKSPACE_CHILD_TABLES = Object.freeze([
   'hq_agents',
@@ -26,7 +26,6 @@ const WORKSPACE_CHILD_TABLES = Object.freeze([
   'hq_agent_character',
   'hq_agent_progress',
   'hq_agent_work_log',
-  'hq_member_closures',
 ]);
 
 async function ownedWorkspaceIds(db, userId) {
@@ -161,9 +160,7 @@ export async function deleteHqAccount(db, userId, env = process.env) {
       }
       await tx.prepare('DELETE FROM hq_workspaces WHERE id = ?').run(id);
     }
-    const realtimeOn = resolveHqRealtimeConfig(env) !== null;
-    await rememberRoomsToClose(tx, ownedIds, realtimeOn);
-    await rememberMemberToClose(tx, memberIds.filter((id) => !ownedIds.includes(id)), userId, realtimeOn);
+    await rememberRoomsToClose(tx, ownedIds, resolveHqRealtimeConfig(env) !== null);
     // The policy promises that keys a member registered go with the account, also those in another office.
     await tx.prepare('DELETE FROM hq_connector_credentials WHERE age_confirmed_by = ?').run(userId);
     await tx.prepare('DELETE FROM hq_members WHERE user_id = ?').run(userId);

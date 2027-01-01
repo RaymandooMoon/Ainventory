@@ -1,8 +1,7 @@
 /**
  * POST /internal/maintenance — the scheduled HQ housekeeping pass
  * (masterplan H·I): retention purge, one usage-collection pass, then the
- * live rooms of deleted workspaces and the connections of deleted members
- * that are still to close.
+ * live rooms of deleted workspaces that are still to close.
  *
  * Only the ops scheduler may call it: OPS_CRON_TOKEN or a Cloud Scheduler
  * OIDC token, checked the same way as the ops briefing routes. The CBT batch
@@ -20,7 +19,7 @@ import { asyncRoute } from './hqHttp.js';
 import { recordMaintenanceOutcome } from './hqMaintenanceAlerts.js';
 import { purgeExpiredHqData } from './hqRetention.js';
 import { createHqRealtimePublisher } from './hqRealtime.js';
-import { closeRememberedConnections, forgetEndedMembers } from './hqRoomClosures.js';
+import { closeRememberedRooms } from './hqRoomClosures.js';
 import { runHqUsageCollection } from './usageCollectors/runUsageCollection.js';
 
 export const HQ_MAINTENANCE_TASKS = Object.freeze(['retention', 'usage', 'rooms']);
@@ -74,8 +73,7 @@ export function registerHqMaintenanceRoutes(router, { db, env, publish = createH
       result.usage = toUsageTaskResult(await runTask('usage', () => runHqUsageCollection(db, { env, now, ...(fetchImpl ? { fetchImpl } : {}) })));
     }
     // While realtime is off the task is left out: it neither worked nor failed, and a failure on record stays one.
-    if (tasks.includes('rooms') && publish.isOn()) result.rooms = await runTask('rooms', () => closeRememberedConnections(db, publish, now));
-    else if (tasks.includes('rooms')) await runTask('rooms', () => forgetEndedMembers(db, now));
+    if (tasks.includes('rooms') && publish.isOn()) result.rooms = await runTask('rooms', () => closeRememberedRooms(db, publish, now));
     const alerts = dryRun ? [] : await recordOutcome(db, result, { env, now, ...(fetchImpl ? { fetchImpl } : {}) });
     const ok = Object.values(result).every((r) => r.ok);
     return res.status(ok ? 200 : 500).json({ ok, dryRun, tasks, ...result, alerts });

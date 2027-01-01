@@ -2,11 +2,9 @@
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { HQ_REALTIME_TICKET_TTL_MS, verifyHqRealtimeEvent, verifyHqRealtimeTicket } from '../../src/shared/hqRealtimeTicket.js';
+import { verifyHqRealtimeEvent, verifyHqRealtimeTicket } from '../../src/shared/hqRealtimeTicket.js';
 import { createHqRealtimePublisher } from '../../server/hq/hqRealtime.js';
-import { ensureHqSchema } from '../../server/hq/hqSchema.js';
-import { MEMBER_CONNECTION_ENDS_MS, closeRememberedConnections, closeRememberedRooms, rememberMemberToClose } from '../../server/hq/hqRoomClosures.js';
-import { SOCKET_MAX_AGE_MS } from '../../workers/hq-realtime/src/workspaceRoom.js';
+import { closeRememberedRooms } from '../../server/hq/hqRoomClosures.js';
 import { HQ_TEST_ENV, deleteOwnAccount, hqClient, listenHq, mcpClient, startHqServer, toolCall } from './hqTestHarness.ts';
 
 const KEY = 's'.repeat(40);
@@ -239,70 +237,6 @@ test('[UPM-HQ-03] a room closed at once, or an office deleted before realtime wa
     } finally {
       await hq.close();
     }
-  }
-});
-
-test('[UPM-HQ-03] a member who left is disconnected from other offices later when the worker did not answer at once', async () => {
-  let up = false;
-  const sent: string[] = [];
-  const fetchImpl = (async (url: string, init: { body: string }) => {
-    if (JSON.parse(init.body).userId) sent.push(`${url} ${JSON.parse(init.body).userId}`);
-    return new Response('{}', { status: up ? 200 : 503 });
-  }) as unknown as typeof fetch;
-  const hq = await startHqServer(RT_ENV, { fetchImpl });
-  try {
-    const host = (await hqClient(hq.base)('POST', '/auth/mock', { subject: 'stays' })).json.workspace.id;
-    const leave = async (subject: string) => {
-      const call = hqClient(hq.base);
-      const { user } = (await call('POST', '/auth/mock', { subject })).json;
-      await hq.db.prepare('INSERT INTO hq_members (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)').run(host, user.id, 'viewer', new Date().toISOString());
-      assert.equal((await deleteOwnAccount(call)).status, 200, 'the deletion does not wait for the worker');
-      await new Promise((r) => setTimeout(r, 20));
-      return user.id as string;
-    };
-    const left = async () => (await hq.db.prepare('SELECT workspace_id, user_id FROM hq_member_closures ORDER BY user_id').all()).map((row: Record<string, string>) => [row.workspace_id, row.user_id]);
-    const publish = createHqRealtimePublisher({ env: RT_ENV, fetchImpl, logger: { warn() {} } });
-    const [one, two] = [await leave('one'), await leave('two')].sort();
-    assert.deepEqual(await left(), [[host, one], [host, two]]);
-    sent.length = 0;
-    await assert.rejects(closeRememberedConnections(hq.db, publish), { code: 'HQ_ROOM_CLOSE_FAILED' });
-    assert.equal((await left()).length, 2);
-    up = true;
-    assert.deepEqual(await closeRememberedConnections(hq.db, publish), { closedRooms: 2, closedMembers: 2 });
-    assert.deepEqual(await left(), []);
-    assert.deepEqual(sent.sort(), [one, one, two, two].map((id) => `https://rt.example/internal/workspaces/${host}/revoke ${id}`));
-    await leave('three');
-    assert.deepEqual(await left(), [], 'closed at once: nothing is kept');
-  } finally {
-    await hq.close();
-  }
-});
-
-test('[UPM-HQ-03] the id of a member who left is kept no longer than their connections can last, also while realtime is off', async () => {
-  assert.ok(MEMBER_CONNECTION_ENDS_MS >= SOCKET_MAX_AGE_MS + HQ_REALTIME_TICKET_TTL_MS);
-  const cron = { OPS_CRON_TOKEN: 'cron-'.repeat(8) };
-  const down = (async () => new Response('{}', { status: 503 })) as unknown as typeof fetch;
-  const on = await startHqServer({ ...RT_ENV, ...cron }, { fetchImpl: down });
-  const off = await listenHq(on.db, { ...HQ_TEST_ENV, ...cron }, down);
-  try {
-    await ensureHqSchema(on.db);
-    const now = new Date();
-    const ids = async () => (await on.db.prepare('SELECT user_id FROM hq_member_closures').all()).map((row: Record<string, string>) => row.user_id);
-    await rememberMemberToClose(on.db, ['ws_x'], 'usr_old', true, new Date(now.getTime() - MEMBER_CONNECTION_ENDS_MS));
-    await rememberMemberToClose(on.db, ['ws_x'], 'usr_new', true, now);
-    await rememberMemberToClose(on.db, ['ws_x'], 'usr_never', false, now);
-    const res = await fetch(`${off.base}/internal/maintenance`, {
-      method: 'POST', headers: { authorization: `Bearer ${cron.OPS_CRON_TOKEN}`, 'content-type': 'application/json' }, body: JSON.stringify({ tasks: ['rooms'] }),
-    });
-    assert.deepEqual([res.status, ((await res.json()) as Record<string, unknown>).rooms], [200, undefined]);
-    assert.deepEqual(await ids(), ['usr_new']);
-    const calls: string[] = [];
-    const publish = { closeRoom: async () => true, revokeUser: async (_ws: string, id: string) => calls.push(id) > 99 };
-    await closeRememberedConnections(on.db, publish, new Date(now.getTime() + MEMBER_CONNECTION_ENDS_MS));
-    assert.deepEqual([await ids(), calls], [[], []]);
-  } finally {
-    await off.close();
-    await on.close();
   }
 });
 
