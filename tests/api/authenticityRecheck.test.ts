@@ -938,4 +938,395 @@ describe('Authenticity Recheck API', () => {
       'unverified'
     );
   });
+
+  it('handles unattached paid orders after reverting an authentic garment (30-min wait, re-edit, idempotent sweep, review list)', async () => {
+    const authServiceMod = await import('../../server/authenticity/authenticityService.js');
+    const aiCredMod = await import('../../server/aiCredentialService.js');
+    const user = await seedUser('paid-revert');
+    await grantExtraCredits(user.id, aiCredMod.getCurrentPeriodYm(), 5);
+
+    const gRevert = await seedGarment(user, { name: 'Paid Revert Coat', brand: 'Base', price: 1000000 });
+    await authenticateInitial(user, gRevert, 'paid-rev-init');
+    await fetch(`${baseUrl}/api/garments/${gRevert}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ price: 1200000 }),
+    });
+
+    const baseMs = Date.now();
+    const orderId = `authpay_revert_${crypto.randomBytes(6).toString('hex')}`;
+    const under30Iso = new Date(baseMs - 25 * 60_000).toISOString();
+    await db
+      .prepare(
+        `INSERT INTO authenticity_payment_orders (
+          order_id, user_id, garment_id, partner_id, turnaround_tier, amount_krw, discount_krw,
+          provider, status, payment_key, submission_id, expires_at, paid_at, created_at
+        ) VALUES (?, ?, ?, 'legitgrails', 'standard', 19000, 0, 'sandbox', 'paid', ?, NULL, ?, ?, ?)`
+      )
+      .run(
+        orderId,
+        user.id,
+        gRevert,
+        `auth_sbx_${orderId}`,
+        new Date(baseMs + 3600_000).toISOString(),
+        under30Iso,
+        new Date(baseMs - 26 * 60_000).toISOString()
+      );
+
+    // Revert garment back to certified values right after paying.
+    const revertRes = await fetch(`${baseUrl}/api/garments/${gRevert}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ price: 1000000 }),
+    });
+    assert.equal(revertRes.status, 200);
+
+    // Member order readout marks the paid order unusable while garment is unedited.
+    const readUnusable = await (
+      await fetch(`${baseUrl}/api/authenticity/submissions?garmentId=${gRevert}`, {
+        headers: { Authorization: `Bearer ${user.token}` },
+      })
+    ).json();
+    assert.equal(readUnusable.order.orderId, orderId);
+    assert.equal(readUnusable.order.status, 'paid');
+    assert.equal(readUnusable.order.unusable, true);
+
+    // Under 30 minutes: neither sweep nor review list flags the order yet.
+    const sweepEarly = await authServiceMod.sweepStaleConfirmingPaymentOrders(db, { nowMs: baseMs });
+    assert.equal(sweepEarly.refundPending, 0);
+    assert.equal(
+      (await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(orderId))?.status,
+      'paid'
+    );
+    const reviewEarly = await authServiceMod.listAuthenticityReview(db, baseMs);
+    assert.equal(reviewEarly.some((r) => r.number === orderId), false);
+
+    // Re-editing restores usability, and even past 30 minutes an eligible order stays paid.
+    const reEditRes = await fetch(`${baseUrl}/api/garments/${gRevert}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ price: 1300000 }),
+    });
+    assert.equal(reEditRes.status, 200);
+    const readReusable = await (
+      await fetch(`${baseUrl}/api/authenticity/submissions?garmentId=${gRevert}`, {
+        headers: { Authorization: `Bearer ${user.token}` },
+      })
+    ).json();
+    assert.equal(readReusable.order.status, 'paid');
+    assert.equal(readReusable.order.unusable, undefined);
+
+    const over30Iso = new Date(baseMs - 31 * 60_000).toISOString();
+    await db
+      .prepare('UPDATE authenticity_payment_orders SET paid_at = ?, created_at = ? WHERE order_id = ?')
+      .run(over30Iso, new Date(baseMs - 32 * 60_000).toISOString(), orderId);
+    const sweepEligible = await authServiceMod.sweepStaleConfirmingPaymentOrders(db, { nowMs: baseMs });
+    assert.equal(sweepEligible.refundPending, 0);
+    assert.equal(
+      (await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(orderId))?.status,
+      'paid'
+    );
+
+    // Revert again after 30 minutes: review list flags it as payment_review, sweep marks refund_pending once.
+    await fetch(`${baseUrl}/api/garments/${gRevert}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ price: 1000000 }),
+    });
+    const reviewBefore = await authServiceMod.listAuthenticityReview(db, baseMs);
+    assert.equal(
+      reviewBefore.some((r) => r.number === orderId && r.status === 'payment_review'),
+      true
+    );
+
+    const sweepFirst = await authServiceMod.sweepStaleConfirmingPaymentOrders(db, { nowMs: baseMs });
+    assert.equal(sweepFirst.refundPending, 1);
+    assert.equal(
+      (await db.prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?').get(orderId))?.status,
+      'refund_pending'
+    );
+
+    const sweepSecond = await authServiceMod.sweepStaleConfirmingPaymentOrders(db, { nowMs: baseMs });
+    assert.equal(sweepSecond.refundPending, 0);
+    const refundEvtCnt = await db
+      .prepare('SELECT COUNT(*) AS cnt FROM payment_events WHERE event_id = ?')
+      .get(`auth_refund_pending:${orderId}`);
+    assert.equal(Number(refundEvtCnt?.cnt), 1);
+
+    const reviewAfter = await authServiceMod.listAuthenticityReview(db, baseMs);
+    const matchingAfter = reviewAfter.filter((r) => r.number === orderId);
+    assert.equal(matchingAfter.length, 1);
+    assert.equal(matchingAfter[0].status, 'refund_pending');
+
+    const readAfter = await (
+      await fetch(`${baseUrl}/api/authenticity/submissions?garmentId=${gRevert}`, {
+        headers: { Authorization: `Bearer ${user.token}` },
+      })
+    ).json();
+    assert.equal(readAfter.order.status, 'refund_pending');
+  });
+
+  it('dispatches the locked garment row to the partner and rejects category changes between pre-lock read and lock', async () => {
+    const authServiceMod = await import('../../server/authenticity/authenticityService.js');
+    const aiCredMod = await import('../../server/aiCredentialService.js');
+    const user = await seedUser('lock-dispatch');
+    await grantExtraCredits(user.id, aiCredMod.getCurrentPeriodYm(), 8);
+
+    const prevLgKey = process.env.LEGITGRAILS_API_KEY;
+    process.env.LEGITGRAILS_API_KEY = ['test', 'live', 'lg', 'key', 'lock'].join('-');
+    const origPrepare = db.prepare.bind(db);
+
+    const mutateAfterFirstSelect = (targetId: number, applySql: () => Promise<unknown>) => {
+      let mutated = false;
+      db.prepare = ((sql: string) => {
+        const stmt = origPrepare(sql);
+        if (!mutated && sql.includes('SELECT * FROM garments WHERE id = ?')) {
+          return {
+            ...stmt,
+            async get(...params: unknown[]) {
+              const row = await stmt.get(...params);
+              if (row && !mutated && Number(params[0]) === targetId) {
+                mutated = true;
+                await applySql();
+              }
+              return row;
+            },
+          };
+        }
+        return stmt;
+      }) as typeof db.prepare;
+      return () => {
+        db.prepare = origPrepare;
+        return mutated;
+      };
+    };
+
+    try {
+      // 1. Recheck: brand/name/price mutate after pre-lock read -> partner and recheck_snapshot_json match locked row.
+      const gRaceRecheck = await seedGarment(user, {
+        name: 'PreLock Recheck Coat',
+        brand: 'PreBrand',
+        price: 1000000,
+      });
+      await authenticateInitial(user, gRaceRecheck, 'lock-rc-init');
+      await fetch(`${baseUrl}/api/garments/${gRaceRecheck}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ brand: 'MidBrand', price: 1100000 }),
+      });
+      const rcAngles = await mintOuterAngles(user, gRaceRecheck, 'lock-rc');
+      const sentRecheck: { body: Record<string, unknown> | null } = { body: null };
+      const restoreRc = mutateAfterFirstSelect(gRaceRecheck, () =>
+        origPrepare('UPDATE garments SET brand = ?, name = ?, price = ? WHERE id = ?').run(
+          'LockedBrand',
+          'Locked Recheck Coat',
+          1750000,
+          gRaceRecheck
+        )
+      );
+      let rcOut;
+      try {
+        rcOut = await authServiceMod.createAuthenticitySubmission(db, {
+          user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
+          authorizedClosets: [user.defaultCloset],
+          garmentId: gRaceRecheck,
+          partnerId: 'legitgrails',
+          turnaroundTier: 'standard',
+          useProCredit: true,
+          capturedAngles: rcAngles,
+          fetchImpl: async (_url, init) => {
+            sentRecheck.body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+            return Response.json({ order_id: 'lg_lock_rc' });
+          },
+        });
+      } finally {
+        assert.equal(restoreRc(), true);
+      }
+      assert.equal(rcOut.ok, true);
+      assert.equal(sentRecheck.body?.brand, 'LockedBrand');
+      assert.equal(sentRecheck.body?.item_name, 'Locked Recheck Coat');
+      const rcSnapRow = await db
+        .prepare('SELECT recheck_snapshot_json FROM authenticity_submissions WHERE id = ?')
+        .get(rcOut.submission.id);
+      const rcSnap = JSON.parse(String(rcSnapRow.recheck_snapshot_json));
+      assert.equal(rcSnap.brand, 'lockedbrand');
+      assert.equal(rcSnap.price, 1750000);
+
+      // 2. First-time check: partner payload and certified baseline both come from locked row.
+      const gRaceFirst = await seedGarment(user, {
+        name: 'PreLock First Coat',
+        brand: 'FirstPre',
+        price: 900000,
+      });
+      const firstAngles = await mintOuterAngles(user, gRaceFirst, 'lock-first');
+      const sentFirst: { body: Record<string, unknown> | null } = { body: null };
+      const restoreFirst = mutateAfterFirstSelect(gRaceFirst, () =>
+        origPrepare('UPDATE garments SET brand = ?, name = ?, price = ? WHERE id = ?').run(
+          'FirstLocked',
+          'Locked First Coat',
+          1450000,
+          gRaceFirst
+        )
+      );
+      let firstOut;
+      try {
+        firstOut = await authServiceMod.createAuthenticitySubmission(db, {
+          user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
+          authorizedClosets: [user.defaultCloset],
+          garmentId: gRaceFirst,
+          partnerId: 'legitgrails',
+          turnaroundTier: 'standard',
+          useProCredit: true,
+          capturedAngles: firstAngles,
+          fetchImpl: async (_url, init) => {
+            sentFirst.body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+            return Response.json({ order_id: 'lg_lock_first' });
+          },
+        });
+      } finally {
+        assert.equal(restoreFirst(), true);
+      }
+      assert.equal(firstOut.ok, true);
+      assert.equal(sentFirst.body?.brand, 'FirstLocked');
+      assert.equal(sentFirst.body?.item_name, 'Locked First Coat');
+      const firstGarmentRow = await db
+        .prepare('SELECT authenticity_certified_json FROM garments WHERE id = ?')
+        .get(gRaceFirst);
+      const firstSnap = JSON.parse(String(firstGarmentRow.authenticity_certified_json));
+      assert.equal(firstSnap.brand, 'firstlocked');
+      assert.equal(firstSnap.price, 1450000);
+
+      // 3. Category changes angle group between pre-lock read and lock -> 409 GARMENT_MOVED_CONFLICT, no submission or credit debit.
+      const gAngleChange = await seedGarment(user, {
+        name: 'Angle Shift Item',
+        category: 'outer',
+        subcategory: 'coat',
+        brand: 'ShiftBrand',
+      });
+      const shiftAngles = await mintOuterAngles(user, gAngleChange, 'lock-shift');
+      const creditsBeforeShift = await authServiceMod.getMonthlyAuthCreditSummary(db, {
+        userId: user.id,
+        subscriptionTier: 'premium',
+      });
+      const restoreShift = mutateAfterFirstSelect(gAngleChange, () =>
+        origPrepare('UPDATE garments SET category = ?, subcategory = ? WHERE id = ?').run(
+          'shoes',
+          'sneakers',
+          gAngleChange
+        )
+      );
+      let shiftOut;
+      try {
+        shiftOut = await authServiceMod.createAuthenticitySubmission(db, {
+          user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
+          authorizedClosets: [user.defaultCloset],
+          garmentId: gAngleChange,
+          partnerId: 'legitgrails',
+          turnaroundTier: 'standard',
+          useProCredit: true,
+          capturedAngles: shiftAngles,
+          fetchImpl: async () => Response.json({ order_id: 'should_not_send' }),
+        });
+      } finally {
+        assert.equal(restoreShift(), true);
+      }
+      assert.equal(shiftOut.ok, false);
+      assert.equal(shiftOut.status, 409);
+      assert.equal(shiftOut.code, 'GARMENT_MOVED_CONFLICT');
+      const shiftSubs = await db
+        .prepare('SELECT COUNT(*) AS cnt FROM authenticity_submissions WHERE garment_id = ?')
+        .get(gAngleChange);
+      assert.equal(Number(shiftSubs?.cnt), 0);
+      const creditsAfterShift = await authServiceMod.getMonthlyAuthCreditSummary(db, {
+        userId: user.id,
+        subscriptionTier: 'premium',
+      });
+      assert.equal(creditsAfterShift.remaining, creditsBeforeShift.remaining);
+    } finally {
+      db.prepare = origPrepare;
+      if (prevLgKey === undefined) delete process.env.LEGITGRAILS_API_KEY;
+      else process.env.LEGITGRAILS_API_KEY = prevLgKey;
+    }
+  });
+
+  it('keeps edited date when equal to submission timestamp and advances it on subsequent edits during open recheck', async () => {
+    const authServiceMod = await import('../../server/authenticity/authenticityService.js');
+    const aiCredMod = await import('../../server/aiCredentialService.js');
+    const user = await seedUser('edit-ts');
+    await grantExtraCredits(user.id, aiCredMod.getCurrentPeriodYm(), 6);
+
+    // Same millisecond as submission created_at -> keep date.
+    const gSameMs = await seedGarment(user, { name: 'Same Ms Coat', brand: 'One', price: 800000 });
+    await authenticateInitial(user, gSameMs, 'same-ms-init', Date.now() - 40_000);
+    await fetch(`${baseUrl}/api/garments/${gSameMs}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ price: 850000 }),
+    });
+    const sameSubmitMs = Date.now() - 10_000;
+    const sameSubmitIso = new Date(sameSubmitMs).toISOString();
+    const rcSame = await authServiceMod.createAuthenticitySubmission(db, {
+      user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
+      authorizedClosets: [user.defaultCloset],
+      garmentId: gSameMs,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      useProCredit: true,
+      capturedAngles: await mintOuterAngles(user, gSameMs, 'same-ms-rc'),
+      nowMs: sameSubmitMs,
+    });
+    await db
+      .prepare('UPDATE garments SET price = 890000, authenticity_edited_at = ? WHERE id = ?')
+      .run(sameSubmitIso, gSameMs);
+    const sameApproved = await authServiceMod.applyAuthenticityVerdict(db, {
+      submissionId: rcSame.submission.id,
+      memberUserId: user.id,
+      verdict: 'authentic',
+      nowMs: Date.now(),
+    });
+    assert.equal(sameApproved.authenticityEdited, true);
+    assert.equal(sameApproved.authenticityEditedAt, sameSubmitIso);
+
+    // Second edit while recheck is open advances authenticity_edited_at to the newer PATCH time.
+    const gDoubleEdit = await seedGarment(user, { name: 'Double Edit Coat', brand: 'Start', price: 700000 });
+    await authenticateInitial(user, gDoubleEdit, 'dbl-edit-init', Date.now() - 40_000);
+    const firstPatch = await (
+      await fetch(`${baseUrl}/api/garments/${gDoubleEdit}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ price: 750000 }),
+      })
+    ).json();
+    const firstEditedAt = String(firstPatch.garment.authenticity_edited_at);
+    const rcDoubleSubmitMs = Date.parse(firstEditedAt) + 50;
+    const rcDouble = await authServiceMod.createAuthenticitySubmission(db, {
+      user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
+      authorizedClosets: [user.defaultCloset],
+      garmentId: gDoubleEdit,
+      partnerId: 'legitgrails',
+      turnaroundTier: 'standard',
+      useProCredit: true,
+      capturedAngles: await mintOuterAngles(user, gDoubleEdit, 'dbl-edit-rc'),
+      nowMs: rcDoubleSubmitMs,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 65));
+    const secondPatch = await (
+      await fetch(`${baseUrl}/api/garments/${gDoubleEdit}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ price: 820000 }),
+      })
+    ).json();
+    const secondEditedAt = String(secondPatch.garment.authenticity_edited_at);
+    assert.ok(Date.parse(secondEditedAt) > Date.parse(firstEditedAt));
+    assert.ok(Date.parse(secondEditedAt) >= rcDoubleSubmitMs);
+    const doubleApproved = await authServiceMod.applyAuthenticityVerdict(db, {
+      submissionId: rcDouble.submission.id,
+      memberUserId: user.id,
+      verdict: 'authentic',
+      nowMs: Date.now() + 1000,
+    });
+    assert.equal(doubleApproved.authenticityEdited, true);
+    assert.equal(doubleApproved.authenticityEditedAt, secondEditedAt);
+  });
 });

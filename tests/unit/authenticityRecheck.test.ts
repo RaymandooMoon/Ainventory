@@ -308,5 +308,11 @@ describe('DTO hygiene and UI wiring guards', () => {
     assert.match(sheet, /canReapplyRecheck && \(\s*<button[\s\S]*?data-auth-recheck-reapply-btn="true"/);
     assert.match(sheet, /const canReapplyRecheck = isSubmissionStale\s*\?\s*Boolean\(garment\?\.authenticity_edited\)\s*:\s*typeof submission\.garmentEdited === 'boolean'/);
     assert.match(sheet, /data-auth-recheck-reason="true"[\s\S]*?overflowWrap:\s*'anywhere'/);
+    assert.match(sheet, /const garmentIsAuthentic =\s*String\(garment\?\.authenticity_status \?\? ''\)\.trim\(\)\.toLowerCase\(\) === 'authentic';/);
+    assert.match(sheet, /const certSubmission = garmentIsAuthentic\s*\?/);
+    assert.match(sheet, /if \(!certSubmission\?\.certificateCode \|\| isSubmissionStale \|\| !garmentIsAuthentic\) return;/);
+    assert.match(sheet, /disabled=\{isSubmissionStale\}\s*onClick=\{\(\) => void handleCopyCode\(\)\}/);
+    assert.match(sheet, /data-auth-cert-order="true"[\s\S]*?paymentMessage\(order\.status, lang, false, order\.unusable\)[\s\S]*?data-auth-cert-order-refund-btn="true"/);
+    assert.match(sheet, /submissionIdDiffers \|\|\s*verifiedAtDiffers/);
   });
 });

@@ -3,6 +3,7 @@ import { AlertTriangle, Award, Camera, Check, Copy, Info, RefreshCw, ShieldCheck
 import {
   fetchAuthenticityPartners,
   fetchAuthenticitySubmissions,
+  requestCheckRefund,
   saveGarmentRunewordInscription,
   simulateSandboxAuthenticityVerdict,
   submitAdditionalAuthenticityPhotos,
@@ -10,6 +11,7 @@ import {
   syncAuthenticitySubmissionStatus,
   type AuthenticitySubmissionRecord,
   type CapturedLiveAnglePayload,
+  type MemberCheckOrder,
 } from '../../services/authenticityGuardService.ts';
 import {
   normalizeCertifiedBrand,
@@ -36,6 +38,8 @@ interface GarmentSummary {
   image_url?: string | null;
   custom_rune_note?: string | null;
   authenticity_status?: string | null;
+  authenticity_submission_id?: number | string | null;
+  authenticity_verified_at?: string | null;
   authenticity_edited?: boolean | null;
   authenticity_edited_at?: string | null;
   authenticity_recheck_status?: string | null;
@@ -69,6 +73,7 @@ export default function AuthenticityCertificateSheet({
   onInscriptionSaved,
 }: AuthenticityCertificateSheetProps) {
   const [submissions, setSubmissions] = useState<AuthenticitySubmissionRecord[]>([]);
+  const [order, setOrder] = useState<MemberCheckOrder | null>(null);
   const submission = submissions[0] || null;
   const authenticSubmission = submissions.find((s) => s.status === 'authentic') || null;
   const [runewordUnlocked, setRunewordUnlocked] = useState(false);
@@ -120,12 +125,14 @@ export default function AuthenticityCertificateSheet({
         ]);
         if (requestSeqRef.current !== seq) return;
         setSubmissions(Array.isArray(subsRes?.submissions) ? subsRes.submissions : []);
+        setOrder(subsRes?.order ?? null);
         setLoadedRefreshKey(targetKey);
         setRunewordUnlocked(Boolean(partnerRes?.perks?.runewordForging));
         setSandboxSimulationAllowed(Boolean(partnerRes?.sandboxSimulationAllowed));
       } catch {
         if (requestSeqRef.current !== seq) return;
         setSubmissions([]);
+        setOrder(null);
         setActionError(tx(lang, '감정 상태를 확인하지 못했어요.', 'Could not check the request status.'));
       } finally {
         if (requestSeqRef.current === seq) {
@@ -160,21 +167,26 @@ export default function AuthenticityCertificateSheet({
 
   if (!open) return null;
 
+  const garmentIsAuthentic =
+    String(garment?.authenticity_status ?? '').trim().toLowerCase() === 'authentic';
   const hasActiveOrRejectedRecheck = Boolean(
-    submission &&
+    garmentIsAuthentic &&
+      submission &&
       submission.isRecheck &&
       submission.status !== 'authentic' &&
       submission.status !== 'counterfeit' &&
       authenticSubmission
   );
-  const certSubmission = hasActiveOrRejectedRecheck
-    ? authenticSubmission
-    : submission?.status === 'authentic'
-      ? submission
-      : null;
+  const certSubmission = garmentIsAuthentic
+    ? hasActiveOrRejectedRecheck
+      ? authenticSubmission
+      : submission?.status === 'authentic'
+        ? submission
+        : null
+    : null;
 
   const handleCopyCode = async () => {
-    if (!certSubmission?.certificateCode) return;
+    if (!certSubmission?.certificateCode || isSubmissionStale || !garmentIsAuthentic) return;
     try {
       await navigator.clipboard.writeText(certSubmission.certificateCode);
       setCopiedCode(true);
@@ -182,6 +194,27 @@ export default function AuthenticityCertificateSheet({
       setTimeout(() => setCopiedCode(false), 1800);
     } catch {
       // ignore
+    }
+  };
+
+  const handleRequestOrderRefund = async () => {
+    if (!order || order.status !== 'paid' || busy || syncing) return;
+    setBusy(true);
+    setActionError(null);
+    try {
+      const result = await requestCheckRefund(order.orderId);
+      if (result.ok && result.paymentStatus === 'refund_pending') {
+        setOrder({ ...order, status: result.paymentStatus });
+      } else {
+        await loadData(garmentRefreshKey);
+      }
+    } catch {
+      await loadData(garmentRefreshKey);
+      setActionError(
+        tx(lang, '환불 요청 상태를 확인해 주세요.', 'Please check the status of your refund request.')
+      );
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -249,7 +282,31 @@ export default function AuthenticityCertificateSheet({
             !isOpenOrRejectedRecheck &&
             resolvedEdited !== undefined &&
             (garment.authenticity_edited_at ?? null) !== (resolvedEditedAt ?? null);
-          if (statusDiffers || notesDiffers || editedDiffers || editedAtDiffers) {
+          const expectedSubmissionId =
+            res.submission.status === 'cancelled' ? null : Number(res.submission.id);
+          const currentSubmissionId =
+            garment.authenticity_submission_id !== undefined &&
+            garment.authenticity_submission_id !== null &&
+            garment.authenticity_submission_id !== ''
+              ? Number(garment.authenticity_submission_id)
+              : null;
+          const submissionIdDiffers =
+            !isOpenOrRejectedRecheck &&
+            garment.authenticity_submission_id !== undefined &&
+            currentSubmissionId !== expectedSubmissionId;
+          const verifiedAtDiffers =
+            !isOpenOrRejectedRecheck &&
+            res.submission.status === 'authentic' &&
+            garment.authenticity_verified_at !== undefined &&
+            (garment.authenticity_verified_at ?? null) !== (res.submission.completedAt ?? null);
+          if (
+            statusDiffers ||
+            notesDiffers ||
+            editedDiffers ||
+            editedAtDiffers ||
+            submissionIdDiffers ||
+            verifiedAtDiffers
+          ) {
             onVerdictApplied?.({
               submission: res.submission,
               promotedRarity: res.promotedRarity,
@@ -769,7 +826,12 @@ export default function AuthenticityCertificateSheet({
                       </span>
                     </div>
                     {certSubmission.certificateCode && (
-                      <button type="button" className="ag-ghost-btn" onClick={() => void handleCopyCode()}>
+                      <button
+                        type="button"
+                        className="ag-ghost-btn"
+                        disabled={isSubmissionStale}
+                        onClick={() => void handleCopyCode()}
+                      >
                         {copiedCode ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
                         <span>{copiedCode ? tx(lang, '복사됨', 'Copied') : tx(lang, '복사', 'Copy')}</span>
                       </button>
@@ -835,11 +897,30 @@ export default function AuthenticityCertificateSheet({
                       ? renderRejectedRecheckCard()
                       : null}
               </>
+            ) : isSubmissionStale && !garmentIsAuthentic && submission?.status === 'authentic' ? (
+              <p className="ag-desc">{tx(lang, '인증서 정보를 확인하는 중…', 'Loading certificate…')}</p>
             ) : null}
             {!loading && submission?.paymentStatus && (
               <div className="ag-cert-card" role="status">
                 <span className="ag-cert-mono">{submission.paymentOrderId} · {formatCheckPrice(submission.chargedKrw)}</span>
                 <p className="ag-desc">{paymentMessage(submission.paymentStatus, lang, true)}</p>
+              </div>
+            )}
+            {!loading && order && order.orderId !== submission?.paymentOrderId && (
+              <div className="ag-cert-card" role="status" data-auth-cert-order="true">
+                <span className="ag-cert-mono">{order.orderId} · {formatCheckPrice(order.amountKrw)}</span>
+                <p className="ag-desc">{paymentMessage(order.status, lang, false, order.unusable)}</p>
+                {order.status === 'paid' && (
+                  <button
+                    type="button"
+                    className="ag-ghost-btn"
+                    disabled={busy || syncing}
+                    data-auth-cert-order-refund-btn="true"
+                    onClick={() => void handleRequestOrderRefund()}
+                  >
+                    {tx(lang, '환불 요청', 'Request a refund')}
+                  </button>
+                )}
               </div>
             )}
             {actionError && (
