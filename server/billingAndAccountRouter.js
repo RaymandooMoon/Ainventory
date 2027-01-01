@@ -589,9 +589,7 @@ export function registerBillingAndAccountRoutes(
         getPickupDataForAccountExport(db, userId),
         getMemberReturnWeeks(db, userId),
         // Of the member's own clothes only, not of what others keep in a shared closet.
-        listGarmentChanges(db, [...ownedGarmentRows, ...sharedGarmentRows]
-          .filter((g) => (g.owner_user_id ? Number(g.owner_user_id) === Number(userId) : !isDefaultClosetShared))
-          .map((g) => Number(g.id))),
+        listGarmentChanges(db, garments.map((g) => Number(g.id)), userId),
       ]);
     const includePickup =
       isPickupRequestsEnabled() ||

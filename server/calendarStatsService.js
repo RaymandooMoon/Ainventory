@@ -12,6 +12,7 @@
  *  - Tracks remaining worn log counts across all closets so same-day or newer
  *    manual direct wears (`POST /garments/:id/wear`) are strictly preserved.
  */
+import { isGarmentChangeRecording } from './garmentChangeHistoryService.js';
 
 export function dedupePositiveIntIds(rawIds) {
   if (!Array.isArray(rawIds)) return [];
@@ -175,16 +176,18 @@ async function insertWearCredits(db, credits) {
   }
 }
 
-async function loadEntityOwners(db, table, ids) {
+async function loadEntityOwners(db, table, ids, forUpdate = false) {
   /** @type {Map<number, string>} */
   const map = new Map();
   const cleanIds = dedupePositiveIntIds(ids);
+  const lock = forUpdate && db.dialect === 'postgres' ? ' ORDER BY id FOR UPDATE' : '';
+  if (lock) cleanIds.sort((a, b) => a - b);
   const chunkSize = 200;
   for (let i = 0; i < cleanIds.length; i += chunkSize) {
     const chunk = cleanIds.slice(i, i + chunkSize);
     const placeholders = chunk.map(() => '?').join(', ');
     const rows = await db
-      .prepare(`SELECT id, closet_owner FROM ${table} WHERE id IN (${placeholders})`)
+      .prepare(`SELECT id, closet_owner FROM ${table} WHERE id IN (${placeholders})${lock}`)
       .all(...chunk);
     for (const row of rows) {
       map.set(Number(row.id), String(row.closet_owner || ''));
@@ -671,7 +674,11 @@ export async function reconcileCalendarMutationStatsInTx(
     ...prevStoredCredits.filter((c) => c.kind === 'o').map((c) => c.id),
     nextLog?.outfit_id,
   ]);
-  const garmentOwnerMap = await loadEntityOwners(db, 'garments', allGarmentIds);
+  // Moving a worn day can leave both stats unchanged, so no later UPDATE would lock the garment.
+  // Only the change history needs that lock: an account deletion takes the same rows in the other order.
+  const lockForHistory = isGarmentChangeRecording()
+    && (prevWorn || prevStoredCredits.length > 0);
+  const garmentOwnerMap = await loadEntityOwners(db, 'garments', allGarmentIds, lockForHistory);
   const outfitOwnerMap = await loadEntityOwners(db, 'outfits', allOutfitIds);
 
   const prevCredits = await resolveCountedWearsForLogRow(
