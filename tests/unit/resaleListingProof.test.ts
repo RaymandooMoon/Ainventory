@@ -86,8 +86,8 @@ describe('Resale listing purchase proof & care history', () => {
       assert.equal(ko.body.includes(token), false, `KO leaked: ${token}`);
       assert.equal(en.body.includes(token), false, `EN leaked: ${token}`);
     }
-    assert.ok(ko.body.includes('구매 영수증 보유 (2025-03, 공식 온라인, ₩250,000)'));
-    assert.ok(en.body.includes('Purchase receipt on file (2025-03, Official online, ₩250,000)'));
+    assert.ok(ko.body.includes('구매 영수증 보유 (2025-03, 공식 온라인, 가격 ₩250,000)'));
+    assert.ok(en.body.includes('Purchase receipt on file (2025-03, Official online, price ₩250,000)'));
   });
 
   it('enforces month precision and scrubs embedded PII from store names', () => {
@@ -177,20 +177,20 @@ describe('Resale listing purchase proof & care history', () => {
       repairs: [],
     };
     const koBundle = buildResaleListingProof(garment, { lang: 'ko' });
-    assert.equal(koBundle.purchase.summary, '구매 영수증 보유 (2025-03, 공식 온라인, ₩1,850,000)');
+    assert.equal(koBundle.purchase.summary, '구매 영수증 보유 (2025-03, 공식 온라인, 가격 ₩1,850,000)');
     assert.deepEqual([...koBundle.care.lines], ['드라이클리닝 3회, 마지막 2026-11', '기록된 수선 없음']);
 
     const enBundle = buildResaleListingProof(garment, { lang: 'en' });
-    assert.equal(enBundle.purchase.summary, 'Purchase receipt on file (2025-03, Official online, ₩1,850,000)');
+    assert.equal(enBundle.purchase.summary, 'Purchase receipt on file (2025-03, Official online, price ₩1,850,000)');
     assert.deepEqual([...enBundle.care.lines], ['Dry cleaned 3 times, last 2026-11', 'No repairs recorded']);
 
     const koCopy = generateResaleListingCopy(garment, 'danggeun', 'ko');
-    assert.ok(koCopy.body.includes('• 구매 영수증 보유 (2025-03, 공식 온라인, ₩1,850,000)'));
+    assert.ok(koCopy.body.includes('• 구매 영수증 보유 (2025-03, 공식 온라인, 가격 ₩1,850,000)'));
     assert.ok(koCopy.body.includes('• 관리 이력: 드라이클리닝 3회, 마지막 2026-11'));
     assert.ok(koCopy.body.includes('• 기록된 수선 없음'));
 
     const enCopy = generateResaleListingCopy(garment, 'kream', 'en');
-    assert.ok(enCopy.body.includes('- Purchase receipt on file (2025-03, Official online, ₩1,850,000)'));
+    assert.ok(enCopy.body.includes('- Purchase receipt on file (2025-03, Official online, price ₩1,850,000)'));
     assert.ok(enCopy.body.includes('- Care history: Dry cleaned 3 times, last 2026-11'));
     assert.ok(enCopy.body.includes('- No repairs recorded'));
   });
@@ -288,7 +288,8 @@ describe('Resale listing purchase proof & care history', () => {
       { lang: 'en', receipt: { purchaseDate: '2025-04-12', storeName: 'COS', totalAmountKrw: 150000 } }
     );
     assert.equal(bundle.purchase.summary?.includes('Purchase receipt on file'), false);
-    assert.equal(bundle.purchase.bulletLine, '- Purchase info: 2025-04, ₩150,000');
+    assert.equal(bundle.purchase.bulletLine, '- Purchase info: 2025-04');
+    assert.equal(bundle.purchase.bulletLine?.includes('150,000'), false);
     assert.equal(bundle.purchase.bulletLine?.includes('COS'), false);
   });
 
@@ -410,8 +411,8 @@ describe('Resale listing purchase proof & care history', () => {
     assert.equal(ko.body.includes('개인 부티크'), false);
     assert.equal(en.body.includes('한남 플래그십'), false);
     assert.equal(en.body.includes('개인 부티크'), false);
-    assert.ok(ko.body.includes('• 구매 이력: 2025-05, 오프라인 매장, ₩290,000'));
-    assert.ok(en.body.includes('- Purchase info: 2025-05, In-store, ₩290,000'));
+    assert.ok(ko.body.includes('• 구매 이력: 2025-05, 오프라인 매장, 가격 ₩290,000'));
+    assert.ok(en.body.includes('- Purchase info: 2025-05, In-store, price ₩290,000'));
 
     const storeOnly = whitelistPurchaseProof({ id: 602, purchase_store: '29CM', acquisition_type: 'existing' });
     assert.equal(storeOnly.hasData, false);
@@ -614,5 +615,243 @@ describe('Resale listing purchase proof & care history', () => {
     });
     assert.deepEqual([...undatedEn.care.lines], ['1 dry cleaning, 1 hand wash']);
     assert.equal(undatedEn.care.lines.join(' ').toLowerCase().includes('repair'), false);
+  });
+
+  it('labels receipt total separately from garment price and collapses equal amounts to price', () => {
+    const baseReceipt = {
+      proofType: 'receipt',
+      inspectionMode: 'gemini_vision',
+      receiptVerified: true,
+      storeName: '개인 매장',
+      orderNumber: 'ORD-000123',
+      purchaseDate: '2025-12-03',
+    };
+    const verifiedAt = '2026-12-01T00:00:00.000Z';
+
+    const different: ResaleGarmentInput = {
+      id: 901,
+      name: '코튼 셔츠',
+      price: 50000,
+      purchase_date: '2025-12-03',
+      ownership_proof_method: 'receipt',
+      receipt_verified_at: verifiedAt,
+      receipt_meta: { ...baseReceipt, totalAmountKrw: 120000 },
+    };
+    const diffProof = whitelistPurchaseProof(different);
+    assert.equal(diffProof.priceKrw, 50000);
+    assert.equal(diffProof.receiptTotalKrw, 120000);
+    assert.equal(diffProof.receiptDateMismatch, false);
+    const diffKo = buildResaleListingProof(different, { lang: 'ko' });
+    const diffEn = buildResaleListingProof(different, { lang: 'en' });
+    assert.equal(diffKo.purchase.summary, '구매 영수증 보유 (2025-12, 가격 ₩50,000, 영수증 합계 ₩120,000)');
+    assert.equal(diffEn.purchase.summary, 'Purchase receipt on file (2025-12, price ₩50,000, receipt total ₩120,000)');
+    assert.equal(diffKo.purchase.summary?.includes('개인 매장'), false);
+    assert.equal(diffKo.purchase.summary?.includes('ORD-000123'), false);
+
+    const same: ResaleGarmentInput = {
+      ...different,
+      price: 50000,
+      receipt_meta: { ...baseReceipt, totalAmountKrw: 50000 },
+    };
+    const sameProof = whitelistPurchaseProof(same);
+    assert.equal(sameProof.priceKrw, 50000);
+    assert.equal(sameProof.receiptTotalKrw, 50000);
+    const sameKo = buildResaleListingProof(same, { lang: 'ko' });
+    const sameEn = buildResaleListingProof(same, { lang: 'en' });
+    assert.equal(sameKo.purchase.summary, '구매 영수증 보유 (2025-12, 가격 ₩50,000)');
+    assert.equal(sameEn.purchase.summary, 'Purchase receipt on file (2025-12, price ₩50,000)');
+    assert.equal(sameKo.purchase.summary?.includes('영수증 합계'), false);
+    assert.equal(sameEn.purchase.summary?.includes('receipt total'), false);
+
+    const totalOnly: ResaleGarmentInput = {
+      id: 902,
+      name: '코튼 셔츠',
+      price: 0,
+      purchase_date: '2025-12-03',
+      ownership_proof_method: 'receipt',
+      receipt_verified_at: verifiedAt,
+      receipt_meta: { ...baseReceipt, totalAmountKrw: 120000 },
+    };
+    const totalOnlyProof = whitelistPurchaseProof(totalOnly);
+    assert.equal(totalOnlyProof.priceKrw, null);
+    assert.equal(totalOnlyProof.receiptTotalKrw, 120000);
+    const totalOnlyKo = buildResaleListingProof(totalOnly, { lang: 'ko' });
+    const totalOnlyEn = buildResaleListingProof(totalOnly, { lang: 'en' });
+    assert.equal(totalOnlyKo.purchase.summary, '구매 영수증 보유 (2025-12, 영수증 합계 ₩120,000)');
+    assert.equal(totalOnlyEn.purchase.summary, 'Purchase receipt on file (2025-12, receipt total ₩120,000)');
+  });
+
+  it('drops receipt claim and total when member purchase month differs, keeps them otherwise, and preserves stored data', () => {
+    const receiptMeta = {
+      proofType: 'receipt',
+      inspectionMode: 'gemini_vision',
+      receiptVerified: true,
+      storeName: '개인 매장',
+      orderNumber: 'ORD-000456',
+      purchaseDate: '2025-12-03',
+      totalAmountKrw: 120000,
+    };
+    const verifiedAt = '2026-12-01T00:00:00.000Z';
+
+    const mismatched: ResaleGarmentInput = {
+      id: 903,
+      name: '코튼 셔츠',
+      price: 50000,
+      purchase_date: '2026-01-15',
+      acquisition_type: 'new_online_url',
+      ownership_proof_method: 'receipt',
+      receipt_verified_at: verifiedAt,
+      receipt_meta: receiptMeta,
+    };
+    const mismatchedProof = whitelistPurchaseProof(mismatched);
+    assert.equal(mismatchedProof.hasData, true);
+    assert.equal(mismatchedProof.hasReceipt, false);
+    assert.equal(mismatchedProof.receiptTotalKrw, null);
+    assert.equal(mismatchedProof.receiptDateMismatch, true);
+    assert.equal(mismatchedProof.purchaseMonth, '2026-01');
+    assert.equal(mismatchedProof.storeChannelKey, 'official_online');
+    assert.equal(mismatchedProof.priceKrw, 50000);
+    const mismatchKo = buildResaleListingProof(mismatched, { lang: 'ko' });
+    const mismatchEn = buildResaleListingProof(mismatched, { lang: 'en' });
+    assert.equal(mismatchKo.purchase.bulletLine, '• 구매 이력: 2026-01, 공식 온라인, 가격 ₩50,000');
+    assert.equal(mismatchEn.purchase.bulletLine, '- Purchase info: 2026-01, Official online, price ₩50,000');
+    assert.equal(mismatchKo.purchase.bulletLine?.includes('영수증'), false);
+    assert.equal(mismatchEn.purchase.bulletLine?.toLowerCase().includes('receipt'), false);
+    assert.equal(mismatchKo.purchase.bulletLine?.includes('120,000'), false);
+    assert.equal(mismatchKo.purchase.bulletLine?.includes('개인 매장'), false);
+    assert.equal(mismatchKo.purchase.bulletLine?.includes('ORD-000456'), false);
+    // Stored record remains untouched.
+    assert.equal(mismatched.receipt_verified_at, verifiedAt);
+    assert.equal(receiptMeta.purchaseDate, '2025-12-03');
+    assert.equal(receiptMeta.totalAmountKrw, 120000);
+
+    const sameMonthOtherDay: ResaleGarmentInput = {
+      ...mismatched,
+      purchase_date: '2025-12-28',
+    };
+    const sameMonthProof = whitelistPurchaseProof(sameMonthOtherDay);
+    assert.equal(sameMonthProof.hasReceipt, true);
+    assert.equal(sameMonthProof.receiptTotalKrw, 120000);
+    assert.equal(sameMonthProof.receiptDateMismatch, false);
+    assert.equal(
+      buildResaleListingProof(sameMonthOtherDay, { lang: 'ko' }).purchase.summary,
+      '구매 영수증 보유 (2025-12, 공식 온라인, 가격 ₩50,000, 영수증 합계 ₩120,000)'
+    );
+    assert.equal(
+      buildResaleListingProof(sameMonthOtherDay, { lang: 'en' }).purchase.summary,
+      'Purchase receipt on file (2025-12, Official online, price ₩50,000, receipt total ₩120,000)'
+    );
+
+    const noReceiptDate: ResaleGarmentInput = {
+      ...mismatched,
+      purchase_date: '2026-01-15',
+      receipt_meta: { ...receiptMeta, purchaseDate: null },
+    };
+    const noDateProof = whitelistPurchaseProof(noReceiptDate);
+    assert.equal(noDateProof.hasReceipt, true);
+    assert.equal(noDateProof.receiptTotalKrw, 120000);
+    assert.equal(noDateProof.receiptDateMismatch, false);
+    assert.equal(
+      buildResaleListingProof(noReceiptDate, { lang: 'ko' }).purchase.summary,
+      '구매 영수증 보유 (2026-01, 공식 온라인, 가격 ₩50,000, 영수증 합계 ₩120,000)'
+    );
+    assert.equal(
+      buildResaleListingProof(noReceiptDate, { lang: 'en' }).purchase.summary,
+      'Purchase receipt on file (2026-01, Official online, price ₩50,000, receipt total ₩120,000)'
+    );
+
+    const clearedDate: ResaleGarmentInput = {
+      ...mismatched,
+      purchase_date: '',
+    };
+    const clearedProof = whitelistPurchaseProof(clearedDate);
+    assert.equal(clearedProof.hasReceipt, true);
+    assert.equal(clearedProof.purchaseMonth, '2025-12');
+    assert.equal(clearedProof.receiptTotalKrw, 120000);
+    assert.equal(clearedProof.receiptDateMismatch, false);
+    assert.equal(
+      buildResaleListingProof(clearedDate, { lang: 'ko' }).purchase.summary,
+      '구매 영수증 보유 (2025-12, 공식 온라인, 가격 ₩50,000, 영수증 합계 ₩120,000)'
+    );
+    assert.equal(
+      buildResaleListingProof(clearedDate, { lang: 'en' }).purchase.summary,
+      'Purchase receipt on file (2025-12, Official online, price ₩50,000, receipt total ₩120,000)'
+    );
+
+    const modalSrc = fs.readFileSync(path.join(ROOT, 'src/components/ResaleListingKitModal.tsx'), 'utf8');
+    assert.ok(modalSrc.includes('proofBundle.purchase.receiptDateMismatch'));
+    assert.ok(modalSrc.includes('data-resale-receipt-date-mismatch="true"'));
+    assert.ok(modalSrc.includes('구매일이 영수증 날짜와 달라 영수증 표시를 뺐어요.'));
+    assert.ok(modalSrc.includes('Receipt left out because the purchase date differs from it.'));
+  });
+
+  it('hides receipt total and date-mismatch notice for unverified receipts and preserves acquisition channel on mismatch', () => {
+    const unverifiedCases = [
+      { proofType: 'receipt', receiptVerified: false, receiptCheck: 'not_checked', purchaseDate: '2025-12-03', totalAmountKrw: 120000 },
+      { proofType: 'receipt', inspectionMode: 'consent_missing', purchaseDate: '2025-12-03', totalAmountKrw: 120000 },
+      { proofType: 'receipt', inspectionMode: 'magic_bytes_only', purchaseDate: '2025-12-03', totalAmountKrw: 120000 },
+    ];
+    for (const meta of unverifiedCases) {
+      const noPrice: ResaleGarmentInput = {
+        id: 904,
+        name: '코튼 셔츠',
+        price: 0,
+        purchase_date: '2026-01-15',
+        ownership_proof_method: 'receipt',
+        receipt_verified_at: '2026-12-01T00:00:00.000Z',
+        receipt_meta: meta,
+      };
+      const proofNoPrice = whitelistPurchaseProof(noPrice);
+      assert.equal(proofNoPrice.hasReceipt, false);
+      assert.equal(proofNoPrice.receiptTotalKrw, null);
+      assert.equal(proofNoPrice.priceKrw, null);
+      assert.equal(proofNoPrice.receiptDateMismatch, false);
+      const koNoPrice = buildResaleListingProof(noPrice, { lang: 'ko' });
+      const enNoPrice = buildResaleListingProof(noPrice, { lang: 'en' });
+      assert.equal(koNoPrice.purchase.bulletLine, '• 구매 이력: 2026-01');
+      assert.equal(enNoPrice.purchase.bulletLine, '- Purchase info: 2026-01');
+      assert.equal(koNoPrice.purchase.bulletLine?.includes('영수증'), false);
+      assert.equal(enNoPrice.purchase.bulletLine?.toLowerCase().includes('receipt'), false);
+      assert.equal(koNoPrice.purchase.bulletLine?.includes('120,000'), false);
+
+      const withPrice: ResaleGarmentInput = { ...noPrice, price: 50000 };
+      const proofWithPrice = whitelistPurchaseProof(withPrice);
+      assert.equal(proofWithPrice.hasReceipt, false);
+      assert.equal(proofWithPrice.receiptTotalKrw, null);
+      assert.equal(proofWithPrice.priceKrw, 50000);
+      assert.equal(proofWithPrice.receiptDateMismatch, false);
+      assert.equal(buildResaleListingProof(withPrice, { lang: 'ko' }).purchase.bulletLine, '• 구매 이력: 2026-01, 가격 ₩50,000');
+      assert.equal(buildResaleListingProof(withPrice, { lang: 'en' }).purchase.bulletLine, '- Purchase info: 2026-01, price ₩50,000');
+    }
+
+    const inStoreMismatch: ResaleGarmentInput = {
+      id: 905,
+      name: '코튼 셔츠',
+      price: 50000,
+      purchase_date: '2026-01-15',
+      acquisition_type: 'new_offline_tag',
+      ownership_proof_method: 'receipt',
+      receipt_verified_at: '2026-12-01T00:00:00.000Z',
+      receipt_meta: {
+        proofType: 'receipt',
+        inspectionMode: 'gemini_vision',
+        receiptVerified: true,
+        purchaseDate: '2025-12-03',
+        totalAmountKrw: 120000,
+      },
+    };
+    const inStoreProof = whitelistPurchaseProof(inStoreMismatch);
+    assert.equal(inStoreProof.hasReceipt, false);
+    assert.equal(inStoreProof.receiptTotalKrw, null);
+    assert.equal(inStoreProof.receiptDateMismatch, true);
+    assert.equal(inStoreProof.storeChannelKey, 'in_store');
+    assert.equal(
+      buildResaleListingProof(inStoreMismatch, { lang: 'ko' }).purchase.bulletLine,
+      '• 구매 이력: 2026-01, 오프라인 매장, 가격 ₩50,000'
+    );
+    assert.equal(
+      buildResaleListingProof(inStoreMismatch, { lang: 'en' }).purchase.bulletLine,
+      '- Purchase info: 2026-01, In-store, price ₩50,000'
+    );
   });
 });

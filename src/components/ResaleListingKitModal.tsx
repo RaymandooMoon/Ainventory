@@ -649,6 +649,21 @@ export default function ResaleListingKitModal({
                     </label>
                   ) : null}
 
+                  {proofBundle.purchase.receiptDateMismatch ? (
+                    <p
+                      className="resale-proof-preview"
+                      role="status"
+                      data-resale-receipt-date-mismatch="true"
+                      style={{ margin: 0, padding: '0 4px' }}
+                    >
+                      {tx(
+                        lang,
+                        '구매일이 영수증 날짜와 달라 영수증 표시를 뺐어요.',
+                        'Receipt left out because the purchase date differs from it.'
+                      )}
+                    </p>
+                  ) : null}
+
                   {proofBundle.care.hasData ? (
                     <label
                       className="resale-proof-option"
