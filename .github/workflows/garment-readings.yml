@@ -1,0 +1,25 @@
+name: Garment Readings Of Seed Pictures
+
+# One measurement on a side branch, not meant for main. Self-made pictures only.
+on:
+  push:
+    branches: [tool/garment-readings]
+    paths: [.github/workflows/garment-readings.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.VITE_GEMINI_API_KEY }}
+        run: node --experimental-strip-types scripts/garment-eval/readings.mjs
