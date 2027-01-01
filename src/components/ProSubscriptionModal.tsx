@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useModalA11y } from '../hooks/useModalA11y.ts';
 import { createPortal } from 'react-dom';
 import {
@@ -14,6 +14,11 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../utils/api.ts';
 import { AI_QUOTA_UPDATED_EVENT } from '../utils/visionQuotaNotice.ts';
+import { formatKstClock, formatKstDateTime } from '../shared/kstDateTime.js';
+import {
+  type QuotaRefreshCoordinator,
+  createQuotaRefreshCoordinator,
+} from '../utils/quotaRefreshSchedule.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import {
   isNativeCapacitorApp,
@@ -37,22 +42,6 @@ interface QuotaSnapshotResponse {
   vton?: QuotaMetric;
   vision?: QuotaMetric;
   totalRefunded?: number;
-}
-
-function formatQuotaResetTime(resetAtIso: string | undefined, lang: string): string {
-  if (!resetAtIso) return '';
-  const parsed = Date.parse(resetAtIso);
-  if (!Number.isFinite(parsed)) return '';
-  try {
-    return new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'ko-KR', {
-      month: 'numeric',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(new Date(parsed));
-  } catch {
-    return '';
-  }
 }
 
 interface BillingStatusResponse {
@@ -113,26 +102,63 @@ export default function ProSubscriptionModal({
     billingStatus?.providerConfig?.cbtFreeUpgradeAvailable ??
     user?.cbtFreeUpgradeAvailable !== false;
 
-  const loadSnapshot = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [quotaRes, statusRes] = await Promise.all([
-        apiFetch<QuotaSnapshotResponse>('/auth/quota').catch(() => null),
-        apiFetch<BillingStatusResponse>('/billing/status').catch(() => null),
-      ]);
-      if (quotaRes) setQuota(quotaRes);
-      if (statusRes) setBillingStatus(statusRes);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const memberKey = String(user?.id ?? '');
+  const [trackedMemberKey, setTrackedMemberKey] = useState(memberKey);
+  if (trackedMemberKey !== memberKey) {
+    setTrackedMemberKey(memberKey);
+    setQuota(null);
+    setBillingStatus(null);
+    setStatusMessage('');
+  }
+  const prevOpenRef = useRef(false);
+  const coordinatorRef = useRef<QuotaRefreshCoordinator | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!open) {
+      coordinatorRef.current?.close();
+      coordinatorRef.current = null;
+      setLoading(false);
+      return undefined;
+    }
     let active = true;
-    setStatusMessage('');
-    trackProductEvent('pro_modal_viewed', { isPro });
-    void loadSnapshot();
+    if (!wasOpen) {
+      setStatusMessage('');
+      trackProductEvent('pro_modal_viewed', { isPro });
+    }
+    const coordinator = createQuotaRefreshCoordinator({
+      fetchSnapshot: async ({ isCurrent }) => {
+        const [quotaRes, statusRes] = await Promise.all([
+          apiFetch<QuotaSnapshotResponse>('/auth/quota').catch(() => null),
+          apiFetch<BillingStatusResponse>('/billing/status').catch(() => null),
+        ]);
+        if (!isCurrent()) return 'cancelled';
+        if (quotaRes) setQuota(quotaRes);
+        if (statusRes) setBillingStatus(statusRes);
+        return quotaRes && statusRes ? 'ok' : 'failed';
+      },
+      onLoadingChange: (nextLoading) => {
+        if (active) setLoading(nextLoading);
+      },
+    });
+    coordinatorRef.current = coordinator;
+    void coordinator.open();
+
+    const handleReturn = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void coordinator.requestReturnRefresh();
+    };
+    const handleQuotaUpdated = () => {
+      void coordinator.requestRefresh({ force: true });
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleReturn);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', handleReturn);
+      window.addEventListener(AI_QUOTA_UPDATED_EVENT, handleQuotaUpdated);
+    }
     void isNativeCapacitorApp()
       .then((native) => {
         if (active) setIsNativeShell(native);
@@ -142,20 +168,40 @@ export default function ProSubscriptionModal({
       });
     return () => {
       active = false;
+      coordinator.close();
+      if (coordinatorRef.current === coordinator) {
+        coordinatorRef.current = null;
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleReturn);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', handleReturn);
+        window.removeEventListener(AI_QUOTA_UPDATED_EVENT, handleQuotaUpdated);
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, memberKey]);
+
+  const expiresAtIso = billingStatus?.subscription?.expiresAt ?? null;
+  const vtonResetAtIso = quota?.vton?.resetAtIso ?? null;
+  const vtonUsedCount = quota?.vton?.used ?? 0;
+  const visionResetAtIso = quota?.vision?.resetAtIso ?? null;
+  const visionUsedCount = quota?.vision?.used ?? 0;
 
   useEffect(() => {
-    if (!open || typeof window === 'undefined') return undefined;
-    const handleQuotaUpdated = () => {
-      void loadSnapshot();
-    };
-    window.addEventListener(AI_QUOTA_UPDATED_EVENT, handleQuotaUpdated);
-    return () => {
-      window.removeEventListener(AI_QUOTA_UPDATED_EVENT, handleQuotaUpdated);
-    };
-  }, [open, loadSnapshot]);
+    coordinatorRef.current?.setSources({
+      expiresAt: expiresAtIso,
+      vtonResetAtIso,
+      vtonUsed: vtonUsedCount,
+      visionResetAtIso,
+      visionUsed: visionUsedCount,
+    });
+  }, [open, memberKey, expiresAtIso, vtonResetAtIso, vtonUsedCount, visionResetAtIso, visionUsedCount]);
+
+  useEffect(() => {
+    coordinatorRef.current?.setBusy(Boolean(busyAction));
+  }, [open, memberKey, busyAction]);
 
   const sheetRef = useRef<HTMLElement>(null);
   useModalA11y({ open, containerRef: sheetRef, onClose, closeDisabled: Boolean(busyAction) });
@@ -204,6 +250,7 @@ export default function ProSubscriptionModal({
   const handleTossProCheckout = async () => {
     if (busyAction) return;
     setBusyAction('checkout');
+    coordinatorRef.current?.setBusy(true);
     setStatusMessage('');
     const planKey = billingCycle === 'yearly' ? 'pro_yearly' : 'pro_monthly';
     trackProductEvent('pro_checkout_started', { planKey, provider: 'toss_portone' });
@@ -307,7 +354,7 @@ export default function ProSubscriptionModal({
       if (confirmRes?.user) {
         onUserUpdated?.(confirmRes.user);
       }
-      await loadSnapshot();
+      await coordinatorRef.current?.requestRefresh({ force: true, allowWhileBusy: true });
       triggerHaptic('medium');
       const msg = confirmRes?.sandbox
         ? tx(
@@ -330,12 +377,14 @@ export default function ProSubscriptionModal({
       showToast?.(msg);
     } finally {
       setBusyAction(null);
+      coordinatorRef.current?.setBusy(false);
     }
   };
 
   const handleCbtFreeUpgrade = async () => {
     if (busyAction) return;
     setBusyAction('cbt');
+    coordinatorRef.current?.setBusy(true);
     setStatusMessage('');
     try {
       // oxlint-disable-next-line typescript/no-explicit-any
@@ -349,7 +398,7 @@ export default function ProSubscriptionModal({
       if (res?.user) {
         onUserUpdated?.(res.user);
       }
-      await loadSnapshot();
+      await coordinatorRef.current?.requestRefresh({ force: true, allowWhileBusy: true });
       triggerHaptic('medium');
       const msg = tx(
         lang,
@@ -365,12 +414,14 @@ export default function ProSubscriptionModal({
       setStatusMessage(msg);
     } finally {
       setBusyAction(null);
+      coordinatorRef.current?.setBusy(false);
     }
   };
 
   const handleCancelPlan = async () => {
     if (busyAction) return;
     setBusyAction('cancel');
+    coordinatorRef.current?.setBusy(true);
     setStatusMessage('');
     try {
       // oxlint-disable-next-line typescript/no-explicit-any
@@ -383,11 +434,9 @@ export default function ProSubscriptionModal({
         body: JSON.stringify({}),
       });
       if (res?.user) onUserUpdated?.(res.user);
-      await loadSnapshot();
+      await coordinatorRef.current?.requestRefresh({ force: true, allowWhileBusy: true });
       triggerHaptic('selection');
-      const graceEnd = res?.subscription?.expiresAt
-        ? String(res.subscription.expiresAt).slice(0, 10)
-        : '';
+      const graceEnd = formatKstDateTime(res?.subscription?.expiresAt);
       const msg = res?.subscription?.cancelAtPeriodEnd
         ? tx(
             lang,
@@ -405,6 +454,7 @@ export default function ProSubscriptionModal({
       setStatusMessage(localizeApiMessage((err as Error)?.message, lang) || '');
     } finally {
       setBusyAction(null);
+      coordinatorRef.current?.setBusy(false);
     }
   };
 
@@ -427,9 +477,10 @@ export default function ProSubscriptionModal({
   const visionPct =
     visionQuota.limit > 0 ? Math.min(100, Math.round((visionQuota.remaining / visionQuota.limit) * 100)) : 0;
   const vtonResetLabel =
-    !loading && vtonQuota.used > 0 ? formatQuotaResetTime(vtonQuota.resetAtIso, lang) : '';
+    !loading && vtonQuota.used > 0 ? formatKstClock(vtonQuota.resetAtIso, lang) : '';
   const visionResetLabel =
-    !loading && visionQuota.used > 0 ? formatQuotaResetTime(visionQuota.resetAtIso, lang) : '';
+    !loading && visionQuota.used > 0 ? formatKstClock(visionQuota.resetAtIso, lang) : '';
+  const cancelGraceEnd = formatKstDateTime(billingStatus?.subscription?.expiresAt);
 
   const modalNode = (
     <div
@@ -786,11 +837,11 @@ export default function ProSubscriptionModal({
                 {cancelAtPeriodEnd
                   ? tx(
                       lang,
-                      billingStatus?.subscription?.expiresAt
-                        ? `해지 예약됨 (${String(billingStatus.subscription.expiresAt).slice(0, 10)}까지 이용 가능)`
+                      cancelGraceEnd
+                        ? `해지 예약됨 (${cancelGraceEnd}까지 이용 가능)`
                         : '구독 해지 예약됨',
-                      billingStatus?.subscription?.expiresAt
-                        ? `Cancellation Scheduled (Active through ${String(billingStatus.subscription.expiresAt).slice(0, 10)})`
+                      cancelGraceEnd
+                        ? `Cancellation Scheduled (Active through ${cancelGraceEnd})`
                         : 'Cancellation Scheduled'
                     )
                   : tx(lang, '구독 해지하기', 'Cancel Subscription')}

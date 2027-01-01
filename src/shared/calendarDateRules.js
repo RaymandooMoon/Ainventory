@@ -3,6 +3,8 @@
  * browser stores, and UI helpers.
  */
 
+import { getSeoulTodayIso } from './garmentLifePolicy.js';
+
 export const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export const INVALID_DATE_ERROR_KO = '올바른 날짜를 입력해 주세요.';
@@ -44,6 +46,25 @@ export function isValidIsoCalendarDate(dateStr) {
  */
 export function getLatestLocalToday(nowMs = Date.now()) {
   return new Date(nowMs + 14 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+/**
+ * Resolves a calendar wear date, defaulting only omitted, null, or blank strings
+ * to today in Asia/Seoul (KST). Non-string values return an empty string so
+ * `isValidIsoCalendarDate` rejects them instead of turning them into a date.
+ * @param {unknown} wornDate
+ * @param {number} [nowMs]
+ * @returns {string}
+ */
+export function resolveDefaultWornDate(wornDate, nowMs = Date.now()) {
+  if (wornDate === undefined || wornDate === null) {
+    return getSeoulTodayIso(nowMs);
+  }
+  if (typeof wornDate !== 'string') {
+    return '';
+  }
+  const trimmed = wornDate.trim();
+  return trimmed === '' ? getSeoulTodayIso(nowMs) : trimmed;
 }
 
 /**

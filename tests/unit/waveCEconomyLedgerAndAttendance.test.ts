@@ -24,7 +24,8 @@ import {
 } from '../../server/dbAdapter.js';
 
 describe('[UPM-STUDIO-04][UPM-CAL-02] Wave C: Single-source attendance derivation & multi-device Day 7 bonus', () => {
-  it('derives lastAttendanceDate and attendanceStreak purely from attendanceDates so Day 7 awards 60 i on a brand-new device', () => {
+  it('derives lastAttendanceDate and attendanceStreak purely from attendanceDates so Day 7 awards 60 i on a brand-new device', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-07T03:00:00.000Z') });
     const sixConsecutiveDays = [
       '2026-12-01',
       '2026-12-02',
@@ -70,9 +71,14 @@ describe('[UPM-STUDIO-04][UPM-CAL-02] Wave C: Single-source attendance derivatio
     assert.equal(dupDay7.ok, false);
     assert.equal(dupDay7.alreadyClaimed, true);
     assert.equal(dupDay7.totalAwardedI, 0);
+
+    // Only past dates older than yesterday KST yield an active streak of 0
+    t.mock.timers.setTime(Date.parse('2026-12-08T03:00:00.000Z'));
+    assert.equal(computeAttendanceStreakFromDates(sixConsecutiveDays), 0);
   });
 
-  it('rejects impossible calendar dates and handles UTC/DST boundary shifts accurately', () => {
+  it('rejects impossible calendar dates and handles UTC/DST boundary shifts accurately', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-01T03:00:00.000Z') });
     assert.equal(isValidEconomyDateKey('2026-02-28'), true);
     assert.equal(isValidEconomyDateKey('2026-02-31'), false);
     assert.equal(isValidEconomyDateKey('2026-13-01'), false);
@@ -83,6 +89,7 @@ describe('[UPM-STUDIO-04][UPM-CAL-02] Wave C: Single-source attendance derivatio
     assert.equal(deriveLastAttendanceDate(dates), '2026-11-01');
     assert.equal(computeAttendanceStreakFromDates(dates), 3);
     assert.equal(computeStreakEndingAt(dates, '2026-11-01'), 3);
+    assert.equal(computeAttendanceStreakFromDates(dates, '2026-11-03'), 0);
 
     const invalidClaim = computeAttendanceClaimReward(dates, '2026-02-30');
     assert.equal(invalidClaim.ok, false);

@@ -21,6 +21,7 @@
  */
 
 import crypto from 'node:crypto';
+import { formatKstClock } from '../src/shared/kstDateTime.js';
 
 export const QUOTA_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const MONTHLY_QUOTA_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
@@ -392,25 +393,13 @@ function computeQuotaResetAtIso({
   return computeResetAtIso(oldestCreatedAt, nowMs, windowMs);
 }
 
-function formatResetClock(resetAtIso, locale) {
-  const resetMs = resetAtIso ? Date.parse(resetAtIso) : Number.NaN;
-  if (!Number.isFinite(resetMs)) return '';
-  return new Intl.DateTimeFormat(locale, {
-    timeZone: 'Asia/Seoul',
-    month: locale === 'en-US' ? 'short' : 'numeric',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(resetMs));
-}
-
 export function formatVisionQuotaExceededPayload(quota, lang = 'ko') {
   const limit = Number(quota?.limit ?? 0);
   const isMonthly = quota?.period === 'monthly';
   const windowKo = isMonthly ? '최근 30일' : '최근 24시간';
   const windowEn = isMonthly ? 'last 30 days' : 'last 24 hours';
-  const resetKo = formatResetClock(quota?.resetAtIso, 'ko-KR');
-  const resetEn = formatResetClock(quota?.resetAtIso, 'en-US');
+  const resetKo = formatKstClock(quota?.resetAtIso, 'ko');
+  const resetEn = formatKstClock(quota?.resetAtIso, 'en');
   const message = resetKo
     ? `${windowKo}에 옷 사진 자동 분석 ${limit}회를 모두 썼어요. ${resetKo} 이후에 다시 할 수 있고, 지금은 직접 적어서 등록할 수 있어요.`
     : `${windowKo}에 옷 사진 자동 분석 ${limit}회를 모두 썼어요. 지금은 직접 적어서 등록할 수 있어요.`;

@@ -21,6 +21,7 @@ import {
   getLatestLocalToday,
   isFutureWornDisallowed,
   isValidIsoCalendarDate,
+  resolveDefaultWornDate,
 } from '../../src/shared/calendarDateRules.js';
 import { isActiveClosetGarment } from '../../src/shared/garmentStatus.js';
 import {
@@ -661,10 +662,9 @@ export function registerCalendarRoutes(router, deps) {
       checkReplayAccess: checkCalendarCreateReplayAccess,
     }),
     async (req, res) => {
-    const todayStr = new Date().toISOString().slice(0, 10);
     const {
       closet_owner = req.body?.owner || req.user.defaultCloset,
-      worn_date = todayStr,
+      worn_date,
       outfit_id = null,
       item_ids = [],
       weather_summary = '',
@@ -751,9 +751,7 @@ export function registerCalendarRoutes(router, deps) {
       resolvedIds = garmentCheck.validIds;
     }
 
-    const hasExplicitWornDate =
-      worn_date !== undefined && worn_date !== null && String(worn_date).trim() !== '';
-    const cleanDate = hasExplicitWornDate ? String(worn_date).trim() : todayStr;
+    const cleanDate = resolveDefaultWornDate(worn_date);
     if (!isValidIsoCalendarDate(cleanDate)) {
       return res.status(400).json({
         error: INVALID_DATE_ERROR_KO,

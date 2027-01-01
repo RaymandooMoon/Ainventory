@@ -50,6 +50,7 @@ import {
   ATTENDANCE_STREAK_7_BONUS_I,
   ECONOMY_STATE_EVENT,
   claimDailyAttendance,
+  computeAttendanceStreakFromDates,
   hasOwnedStoredEconomyState,
   loadStoredEconomyState,
   saveStoredEconomyState,
@@ -95,6 +96,13 @@ import {
   isFutureWornDisallowed,
 } from '../shared/calendarDateRules.js';
 import { filterActiveClosetGarments, isActiveClosetGarment } from '../shared/garmentStatus.js';
+import { getSeoulTodayIso } from '../shared/garmentLifePolicy.js';
+import {
+  applyCalendarTodayChange,
+  flushDeferredCalendarRollover,
+  getMsUntilNextKstMidnight,
+  resolveCalendarRolloverDate,
+} from '../shared/kstDateTime.js';
 import {
   buildGoogleCalendarUrl,
   selectPrimaryCalendarEntry,
@@ -106,7 +114,6 @@ import {
   ALL_INACTIVE_OUTFIT_KO,
   buildCalendarGarmentMap,
   fetchCalendarRangePages,
-  formatIsoDateLocal,
   getCalendarMonthRangeByKey,
   getHiddenItemCount,
   getVisibleCalendarRange,
@@ -453,12 +460,116 @@ export default function CalendarView({
   // 저장 창이 열려 있으면 알림 캡슐이 창 뒤에 가려집니다. 실패는 창 안에 적습니다.
   const [drawerError, setDrawerError] = useState('');
 
-  const [todayStr] = useState(() => formatIsoDateLocal(new Date()));
+  const [todayStr, setTodayStr] = useState(() => getSeoulTodayIso());
   const [viewMode, setViewMode] = useState('month');
   const [cursorDate, setCursorDate] = useState(todayStr);
   const [selectedDate, setSelectedDate] = useState(todayStr);
   const [drawerEntryId, setDrawerEntryId] = useState(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const todayStrRef = useRef(todayStr);
+  const cursorDateRef = useRef(cursorDate);
+  const selectedDateRef = useRef(selectedDate);
+  const drawerOpenRef = useRef(drawerOpen);
+  const prevDrawerOpenRef = useRef(drawerOpen);
+  const pendingRolloverRef = useRef(
+    /** @type {{ fromToday: string, toToday: string } | null} */ (null)
+  );
+  useEffect(() => {
+    todayStrRef.current = todayStr;
+  }, [todayStr]);
+  useEffect(() => {
+    cursorDateRef.current = cursorDate;
+  }, [cursorDate]);
+  useEffect(() => {
+    selectedDateRef.current = selectedDate;
+  }, [selectedDate]);
+  useEffect(() => {
+    const wasOpen = prevDrawerOpenRef.current;
+    prevDrawerOpenRef.current = drawerOpen;
+    drawerOpenRef.current = drawerOpen;
+    if (wasOpen && !drawerOpen && pendingRolloverRef.current) {
+      const flushed = flushDeferredCalendarRollover({
+        cursorDate: cursorDateRef.current,
+        selectedDate: selectedDateRef.current,
+        pendingRollover: pendingRolloverRef.current,
+      });
+      pendingRolloverRef.current = flushed.pendingRollover;
+      if (flushed.cursorDate !== cursorDateRef.current) {
+        cursorDateRef.current = flushed.cursorDate;
+        setCursorDate(flushed.cursorDate);
+      }
+      if (flushed.selectedDate !== selectedDateRef.current) {
+        selectedDateRef.current = flushed.selectedDate;
+        setSelectedDate(flushed.selectedDate);
+      }
+    }
+  }, [drawerOpen]);
+
+  const syncCalendarToday = useCallback(() => {
+    const nextToday = getSeoulTodayIso();
+    const currentToday = todayStrRef.current;
+    if (nextToday === currentToday) return nextToday;
+    const prevToday = pendingRolloverRef.current
+      ? pendingRolloverRef.current.fromToday
+      : currentToday;
+    const next = applyCalendarTodayChange({
+      todayStr: currentToday,
+      cursorDate: cursorDateRef.current,
+      selectedDate: selectedDateRef.current,
+      pendingRollover: pendingRolloverRef.current,
+      nextToday,
+      editorOpen: drawerOpenRef.current,
+    });
+    pendingRolloverRef.current = next.pendingRollover;
+    todayStrRef.current = next.todayStr;
+    setTodayStr(next.todayStr);
+    if (!drawerOpenRef.current) {
+      cursorDateRef.current = next.cursorDate;
+      selectedDateRef.current = next.selectedDate;
+      setCursorDate((prev) => resolveCalendarRolloverDate(prev, prevToday, nextToday));
+      setSelectedDate((prev) => resolveCalendarRolloverDate(prev, prevToday, nextToday));
+    }
+    return next.todayStr;
+  }, []);
+
+  useEffect(() => {
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let timerId = null;
+    const scheduleNextMidnight = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
+      // Small buffer avoids firing just before 00:00:00 KST due to timer jitter.
+      const delayMs = getMsUntilNextKstMidnight(Date.now()) + 50;
+      timerId = setTimeout(() => {
+        syncCalendarToday();
+        scheduleNextMidnight();
+      }, delayMs);
+    };
+    const handleReturn = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      syncCalendarToday();
+      scheduleNextMidnight();
+    };
+    scheduleNextMidnight();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleReturn);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', handleReturn);
+    }
+    return () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleReturn);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', handleReturn);
+      }
+    };
+  }, [syncCalendarToday]);
   useEffect(() => {
     setDrawerError('');
   }, [drawerOpen, selectedDate, drawerEntryId]);
@@ -518,6 +629,10 @@ export default function CalendarView({
       return;
     }
     lastHandledOpenTodayNonceRef.current = openTodayDrawerNonce;
+    pendingRolloverRef.current = null;
+    cursorDateRef.current = todayStr;
+    selectedDateRef.current = todayStr;
+    drawerOpenRef.current = true;
     setCursorDate(todayStr);
     setSelectedDate(todayStr);
     setDrawerEntryId('new');
@@ -620,6 +735,7 @@ export default function CalendarView({
   }, [isMemberAccount, user?.id]);
 
   const attendanceClaimedToday = economyState.attendanceDates.includes(todayStr);
+  const currentAttendanceStreak = computeAttendanceStreakFromDates(economyState.attendanceDates);
 
   const showAttendanceToast = useCallback(
     (reward) => {
@@ -1415,11 +1531,18 @@ export default function CalendarView({
   );
 
   const handleJumpToday = useCallback(() => {
+    pendingRolloverRef.current = null;
+    cursorDateRef.current = todayStr;
+    selectedDateRef.current = todayStr;
     setCursorDate(todayStr);
     setSelectedDate(todayStr);
   }, [todayStr]);
 
   const handleSelectDate = useCallback((dateStr, entryId = null) => {
+    pendingRolloverRef.current = null;
+    selectedDateRef.current = dateStr;
+    cursorDateRef.current = dateStr;
+    drawerOpenRef.current = true;
     setSelectedDate(dateStr);
     setCursorDate(dateStr);
     setDrawerEntryId(entryId);
@@ -1427,6 +1550,9 @@ export default function CalendarView({
   }, []);
 
   const handleDrawerChangeDate = useCallback((nextDate) => {
+    pendingRolloverRef.current = null;
+    selectedDateRef.current = nextDate;
+    cursorDateRef.current = nextDate;
     setSelectedDate(nextDate);
     setCursorDate(nextDate);
     setDrawerEntryId(null);
@@ -1696,6 +1822,9 @@ export default function CalendarView({
       await reloadCalendar();
       onClosetUpdated?.();
       if (savedWornDate && savedWornDate !== selectedDate) {
+        pendingRolloverRef.current = null;
+        selectedDateRef.current = savedWornDate;
+        cursorDateRef.current = savedWornDate;
         setSelectedDate(savedWornDate);
         setCursorDate(savedWornDate);
       }
@@ -2006,7 +2135,7 @@ export default function CalendarView({
             <span className="cal-ed-attendance-streak tabular-nums" data-calendar-streak="true">
               <Flame size={13} aria-hidden="true" />
               <span>
-                {tx(lang, `연속 ${economyState.attendanceStreak}일`, `${economyState.attendanceStreak}d Streak`)}
+                {tx(lang, `연속 ${currentAttendanceStreak}일`, `${currentAttendanceStreak}d Streak`)}
               </span>
             </span>
           </div>

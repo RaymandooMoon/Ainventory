@@ -168,7 +168,8 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
     assert.ok(digest.text.includes('[CBT 활성화 · 리텐션 요약 (최근 30일)]'));
   });
 
-  it('persists and CAS-syncs user economy state including ownedCounts and guaranteedPrisms via GET/PUT /api/user/economy', async () => {
+  it('persists and CAS-syncs user economy state including ownedCounts and guaranteedPrisms via GET/PUT /api/user/economy', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-29T03:00:00.000Z') });
     const user = await registerUser('wave2-econ@example.com', 'EconUser');
 
     const initialRes = await fetch(`${baseUrl}/api/user/economy`, {
@@ -265,6 +266,7 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
     });
     assert.equal(putConsume.status, 200);
 
+    t.mock.timers.setTime(Date.parse('2026-12-01T00:00:00.000Z'));
     const getAfter = await fetch(`${baseUrl}/api/user/economy`, {
       headers: { Authorization: `Bearer ${user.token}` },
     });
@@ -273,12 +275,14 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
       state: {
         iBalance: number;
         version: number;
+        attendanceStreak: number;
         ownedCounts: Record<string, number>;
         guaranteedPrisms: { B: number; A: number; S: number };
       };
     };
     assert.equal(afterBody.state.iBalance, 110);
     assert.equal(afterBody.state.version, 2);
+    assert.equal(afterBody.state.attendanceStreak, 0);
     assert.equal(afterBody.state.ownedCounts.c_atelier_plaster, 0);
     assert.equal(afterBody.state.ownedCounts.b_seoul_cafe_terrace, 3);
     assert.deepEqual(afterBody.state.guaranteedPrisms, { B: 1, A: 1, S: 1 });

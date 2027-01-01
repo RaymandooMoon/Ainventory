@@ -1,4 +1,5 @@
 import { tx } from './i18n.ts';
+import { formatKstClock } from '../shared/kstDateTime.js';
 
 export const VISION_QUOTA_EXCEEDED_CODE = 'VISION_QUOTA_EXCEEDED';
 export const ANALYSIS_IN_PROGRESS_CODE = 'ANALYSIS_IN_PROGRESS';
@@ -18,24 +19,6 @@ interface VisionQuotaErrorLike {
   status?: unknown;
   code?: unknown;
   data?: VisionQuotaErrorPayload | null;
-}
-
-function formatVisionResetClock(resetAtIso: unknown, lang: string | null | undefined): string {
-  if (typeof resetAtIso !== 'string' || !resetAtIso.trim()) return '';
-  const parsed = Date.parse(resetAtIso);
-  if (!Number.isFinite(parsed)) return '';
-  try {
-    const locale = lang === 'en' ? 'en-US' : 'ko-KR';
-    return new Intl.DateTimeFormat(locale, {
-      timeZone: 'Asia/Seoul',
-      month: lang === 'en' ? 'short' : 'numeric',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(new Date(parsed));
-  } catch {
-    return '';
-  }
 }
 
 export function isAnalysisInProgressError(err: unknown): boolean {
@@ -78,7 +61,7 @@ export function getVisionQuotaExceededMessage(
   const isMonthly = data?.period === 'monthly';
   const rawLimit = Number(data?.limit);
   const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : isMonthly ? 300 : 15;
-  const resetText = formatVisionResetClock(data?.resetAtIso, lang);
+  const resetText = formatKstClock(data?.resetAtIso, lang);
   if (isMonthly) {
     return resetText
       ? tx(

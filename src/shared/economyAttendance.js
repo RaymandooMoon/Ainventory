@@ -9,6 +9,8 @@
  * could desync from `attendanceDates` and reset Day 7 / Day 30 streak bonuses.
  */
 
+import { getSeoulTodayIso } from './garmentLifePolicy.js';
+
 export const ATTENDANCE_DAILY_REWARD_I = 10;
 export const ATTENDANCE_STREAK_7_BONUS_I = 50;
 export const ATTENDANCE_STREAK_30_BONUS_I = 200;
@@ -102,14 +104,25 @@ export function computeStreakEndingAt(attendanceDates, targetDateKey) {
 }
 
 /**
- * Computes the current consecutive attendance streak purely from attendanceDates.
+ * Computes the active consecutive attendance streak purely from attendanceDates
+ * as of `todayDateKey` (defaults to the current Asia/Seoul date, YYYY-MM-DD).
+ * Dates after `todayDateKey` are ignored only for the active streak count so
+ * legacy device-local dates do not zero out an active streak.
+ * Returns 0 unless the latest attendance date on or before today is today or yesterday.
  * @param {readonly string[] | null | undefined} attendanceDates
+ * @param {string} [todayDateKey]
  * @returns {number}
  */
-export function computeAttendanceStreakFromDates(attendanceDates) {
+export function computeAttendanceStreakFromDates(attendanceDates, todayDateKey) {
   const normalized = normalizeAttendanceDates(attendanceDates);
   if (normalized.length === 0) return 0;
-  return computeStreakEndingAt(normalized, normalized[normalized.length - 1]);
+  const effectiveToday = isValidEconomyDateKey(todayDateKey) ? todayDateKey : getSeoulTodayIso();
+  const upToToday = normalized.filter((dateKey) => dateKey <= effectiveToday);
+  if (upToToday.length === 0) return 0;
+  const lastDate = upToToday[upToToday.length - 1];
+  const yesterday = shiftDateKeyDays(effectiveToday, -1);
+  if (lastDate !== effectiveToday && lastDate !== yesterday) return 0;
+  return computeStreakEndingAt(upToToday, lastDate);
 }
 
 /**
@@ -119,7 +132,7 @@ export function computeAttendanceStreakFromDates(attendanceDates) {
  */
 export function computeAttendanceClaimReward(attendanceDates, todayDateKey) {
   const normalized = normalizeAttendanceDates(attendanceDates);
-  const currentStreak = computeAttendanceStreakFromDates(normalized);
+  const currentStreak = computeAttendanceStreakFromDates(normalized, todayDateKey);
   const currentLastDate = normalized.length > 0 ? normalized[normalized.length - 1] : null;
 
   if (!isValidEconomyDateKey(todayDateKey)) {

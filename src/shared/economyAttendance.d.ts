@@ -27,7 +27,8 @@ export declare function computeStreakEndingAt(
   targetDateKey: string
 ): number;
 export declare function computeAttendanceStreakFromDates(
-  attendanceDates: readonly string[] | null | undefined
+  attendanceDates: readonly string[] | null | undefined,
+  todayDateKey?: string
 ): number;
 export declare function computeAttendanceClaimReward(
   attendanceDates: readonly string[] | null | undefined,

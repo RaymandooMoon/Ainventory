@@ -269,7 +269,8 @@ describe('Gacha V2 Tier Palette, Fake-out Rules, 18-Stage Biome Mapping, Directo
     });
   });
 
-  it('serializes and merges local & remote economy states cleanly including legacy empty {} remote counts and up-to-date false-branch', () => {
+  it('serializes and merges local & remote economy states cleanly including legacy empty {} remote counts and up-to-date false-branch', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-02T03:00:00.000Z') });
     const local = normalizeEconomyState({
       ...createInitialEconomyState(),
       iBalance: 30,
@@ -352,5 +353,11 @@ describe('Gacha V2 Tier Palette, Fake-out Rules, 18-Stage Biome Mapping, Directo
       synced: true,
     });
     assert.equal(zeroMerged.ownedCounts.c_atelier_plaster, 0);
+
+    // 5) Only past attendance dates older than yesterday KST yield an active streak of 0
+    t.mock.timers.setTime(Date.parse('2026-12-04T00:00:00.000Z'));
+    const expiredStreakMerged = mergeRemoteEconomyState(local, remote);
+    assert.equal(expiredStreakMerged.attendanceStreak, 0);
+    assert.equal(expiredStreakMerged.lastAttendanceDate, '2026-12-02');
   });
 });
