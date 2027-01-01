@@ -6,6 +6,7 @@ export interface QuotaMetricShape {
   readonly used?: unknown;
   readonly limit?: unknown;
   readonly remaining?: unknown;
+  readonly period?: unknown;
 }
 
 export interface QuotaSnapshotShape {
@@ -14,20 +15,32 @@ export interface QuotaSnapshotShape {
   readonly vision?: QuotaMetricShape | null;
 }
 
-function isCompleteMetric(metric: QuotaMetricShape | null | undefined): boolean {
-  return Boolean(
-    metric &&
-      typeof metric === 'object' &&
-      typeof metric.used === 'number' &&
-      Number.isFinite(metric.used) &&
-      typeof metric.limit === 'number' &&
-      Number.isFinite(metric.limit) &&
-      typeof metric.remaining === 'number' &&
-      Number.isFinite(metric.remaining),
-  );
+export interface BillingStatusSnapshotShape {
+  readonly ok?: boolean;
+  readonly subscription?: {
+    readonly isPremium?: unknown;
+  } | null;
 }
 
-/** A quota snapshot counts as loaded only when both `vton` and `vision` metrics are present and finite. */
+function isNonNegativeFinite(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function isValidQuotaPeriod(period: unknown): period is 'daily' | 'monthly' {
+  return period === 'daily' || period === 'monthly';
+}
+
+function isCompleteMetric(metric: QuotaMetricShape | null | undefined): boolean {
+  if (!metric || typeof metric !== 'object') return false;
+  const { used, limit, remaining, period } = metric;
+  if (!isNonNegativeFinite(used) || !isNonNegativeFinite(limit) || !isNonNegativeFinite(remaining)) {
+    return false;
+  }
+  if (remaining > limit) return false;
+  return isValidQuotaPeriod(period);
+}
+
+/** A quota snapshot counts as loaded only when `vton` and `vision` match server bounds and period values. */
 export function hasCompleteQuotaSnapshot(res: QuotaSnapshotShape | null | undefined): boolean {
   return Boolean(
     res &&
@@ -37,11 +50,17 @@ export function hasCompleteQuotaSnapshot(res: QuotaSnapshotShape | null | undefi
   );
 }
 
-/** A billing status snapshot counts as loaded when the response is present and not explicitly `ok: false`. */
+/** A billing status snapshot counts as loaded only when `subscription.isPremium` is a boolean. */
 export function hasBillingStatusSnapshot(
-  res: { readonly ok?: boolean } | null | undefined,
+  res: BillingStatusSnapshotShape | null | undefined,
 ): boolean {
-  return Boolean(res && res.ok !== false);
+  return Boolean(
+    res &&
+      res.ok !== false &&
+      res.subscription &&
+      typeof res.subscription === 'object' &&
+      typeof res.subscription.isPremium === 'boolean',
+  );
 }
 
 export interface ProQuotaViewInput {
@@ -125,7 +144,7 @@ export function resolveProQuotaViewState(input: ProQuotaViewInput): ProQuotaView
     showBillingRefreshWarning: billingState === 'stale',
     showBillingRetry: billingState === 'error' || billingState === 'stale',
     retryDisabled: input.loading,
-    purchaseActionsDisabled: billingState !== 'ready',
+    purchaseActionsDisabled: input.loading || billingState !== 'ready',
     cancelActionDisabled: Boolean(input.cancelSucceededPendingRefresh) || billingState === 'loading',
   };
 }

@@ -12,36 +12,112 @@ import { createQuotaRefreshCoordinator } from '../../src/utils/quotaRefreshSched
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 
-const FULL_METRIC = { used: 1, limit: 3, remaining: 2 };
+const FULL_METRIC = { used: 1, limit: 3, remaining: 2, period: 'daily' as const };
 
 describe('hasCompleteQuotaSnapshot and hasBillingStatusSnapshot', () => {
-  it('treats missing or partial vton/vision metrics as failed quota responses', () => {
+  it('treats missing, partial, negative, out-of-bound, or invalid-period quota metrics as failed', () => {
     assert.equal(hasCompleteQuotaSnapshot(null), false);
     assert.equal(hasCompleteQuotaSnapshot({ ok: false, vton: FULL_METRIC, vision: FULL_METRIC }), false);
     assert.equal(hasCompleteQuotaSnapshot({ ok: true }), false);
     assert.equal(hasCompleteQuotaSnapshot({ ok: true, vton: FULL_METRIC }), false);
     assert.equal(hasCompleteQuotaSnapshot({ ok: true, vision: FULL_METRIC }), false);
     assert.equal(
-      hasCompleteQuotaSnapshot({ ok: true, vton: { used: 1, limit: 3 }, vision: FULL_METRIC }),
+      hasCompleteQuotaSnapshot({
+        ok: true,
+        vton: { used: 1, limit: 3, period: 'daily' },
+        vision: FULL_METRIC,
+      }),
       false,
     );
     assert.equal(
       hasCompleteQuotaSnapshot({
         ok: true,
-        vton: { used: Number.NaN, limit: 3, remaining: 2 },
+        vton: { used: Number.NaN, limit: 3, remaining: 2, period: 'daily' },
         vision: FULL_METRIC,
       }),
       false,
     );
+    assert.equal(
+      hasCompleteQuotaSnapshot({
+        ok: true,
+        vton: { used: -1, limit: 3, remaining: 3, period: 'daily' },
+        vision: FULL_METRIC,
+      }),
+      false,
+    );
+    assert.equal(
+      hasCompleteQuotaSnapshot({
+        ok: true,
+        vton: { used: 0, limit: -1, remaining: 0, period: 'daily' },
+        vision: FULL_METRIC,
+      }),
+      false,
+    );
+    assert.equal(
+      hasCompleteQuotaSnapshot({
+        ok: true,
+        vton: { used: 1, limit: 3, remaining: -1, period: 'daily' },
+        vision: FULL_METRIC,
+      }),
+      false,
+    );
+    assert.equal(
+      hasCompleteQuotaSnapshot({
+        ok: true,
+        vton: { used: 0, limit: 3, remaining: 4, period: 'daily' },
+        vision: FULL_METRIC,
+      }),
+      false,
+    );
+    assert.equal(
+      hasCompleteQuotaSnapshot({
+        ok: true,
+        vton: { used: 1, limit: 3, remaining: 2 },
+        vision: FULL_METRIC,
+      }),
+      false,
+    );
+    assert.equal(
+      hasCompleteQuotaSnapshot({
+        ok: true,
+        vton: { used: 1, limit: 3, remaining: 2, period: 'weekly' },
+        vision: FULL_METRIC,
+      }),
+      false,
+    );
+    // Real server-shaped Free (daily) and Pro (monthly) responses, plus settled overage (used > limit, remaining = 0)
     assert.equal(hasCompleteQuotaSnapshot({ ok: true, vton: FULL_METRIC, vision: FULL_METRIC }), true);
     assert.equal(hasCompleteQuotaSnapshot({ vton: FULL_METRIC, vision: FULL_METRIC }), true);
+    assert.equal(
+      hasCompleteQuotaSnapshot({
+        ok: true,
+        vton: { used: 4, limit: 3, remaining: 0, period: 'daily' },
+        vision: { used: 0, limit: 0, remaining: 0, period: 'monthly' },
+      }),
+      true,
+    );
+    assert.equal(
+      hasCompleteQuotaSnapshot({
+        ok: true,
+        vton: { used: 12, limit: 60, remaining: 48, period: 'monthly' },
+        vision: { used: 50, limit: 300, remaining: 250, period: 'monthly' },
+      }),
+      true,
+    );
   });
 
-  it('rejects null or explicitly failed billing status responses', () => {
+  it('accepts billing status responses only when subscription.isPremium is a boolean', () => {
     assert.equal(hasBillingStatusSnapshot(null), false);
-    assert.equal(hasBillingStatusSnapshot({ ok: false }), false);
-    assert.equal(hasBillingStatusSnapshot({ ok: true }), true);
-    assert.equal(hasBillingStatusSnapshot({}), true);
+    assert.equal(hasBillingStatusSnapshot({}), false);
+    assert.equal(hasBillingStatusSnapshot({ ok: true }), false);
+    assert.equal(hasBillingStatusSnapshot({ ok: false, subscription: { isPremium: true } }), false);
+    assert.equal(hasBillingStatusSnapshot({ ok: true, subscription: null }), false);
+    assert.equal(hasBillingStatusSnapshot({ ok: true, subscription: {} }), false);
+    assert.equal(hasBillingStatusSnapshot({ ok: true, subscription: { isPremium: 'true' } }), false);
+    assert.equal(hasBillingStatusSnapshot({ ok: true, subscription: { isPremium: 1 } }), false);
+    assert.equal(hasBillingStatusSnapshot({ ok: true, subscription: { isPremium: false } }), true);
+    assert.equal(hasBillingStatusSnapshot({ ok: true, subscription: { isPremium: true } }), true);
+    assert.equal(hasBillingStatusSnapshot({ subscription: { isPremium: true } }), true);
   });
 });
 
@@ -145,6 +221,33 @@ describe('resolveProQuotaViewState', () => {
     assert.equal(billingOnlyFail.showBillingError, true);
     assert.equal(billingOnlyFail.purchaseActionsDisabled, true);
     assert.equal(billingOnlyFail.cancelActionDisabled, false);
+  });
+
+  it('disables purchase while re-fetching over a ready billing snapshot and leaves cancel unchanged', () => {
+    const refreshing = resolveProQuotaViewState({
+      isMember: true,
+      hasQuota: true,
+      quotaFailed: false,
+      hasBilling: true,
+      billingFailed: false,
+      loading: true,
+    });
+    assert.equal(refreshing.billingState, 'ready');
+    assert.equal(refreshing.retryDisabled, true);
+    assert.equal(refreshing.purchaseActionsDisabled, true);
+    assert.equal(refreshing.cancelActionDisabled, false);
+
+    const refreshingAfterCancel = resolveProQuotaViewState({
+      isMember: true,
+      hasQuota: true,
+      quotaFailed: false,
+      hasBilling: true,
+      billingFailed: false,
+      loading: true,
+      cancelSucceededPendingRefresh: true,
+    });
+    assert.equal(refreshingAfterCancel.purchaseActionsDisabled, true);
+    assert.equal(refreshingAfterCancel.cancelActionDisabled, true);
   });
 
   it('disables purchase and keeps cancel enabled when billing refresh fails (stale)', () => {
