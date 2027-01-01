@@ -124,6 +124,8 @@ export default function WardrobeView({
   onClosetUpdated,
   onRequestPremiumFeature,
   onOpenCareArchive,
+  batchUploadRequested = false,
+  onBatchUploadRequestHandled,
   showToast,
 }) {
   const [activeCategory, setActiveCategory] = useState('all');
@@ -144,6 +146,11 @@ export default function WardrobeView({
   const [sortBy, setSortBy] = useState('recent');
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [batchUploadOpen, setBatchUploadOpen] = useState(false);
+  useEffect(() => {
+    if (!batchUploadRequested) return;
+    setBatchUploadOpen(true);
+    onBatchUploadRequestHandled?.();
+  }, [batchUploadRequested, onBatchUploadRequestHandled]);
   const [storeCheckOpen, setStoreCheckOpen] = useState(false);
   const [laundryModalOpen, setLaundryModalOpen] = useState(false);
   const [laundryCount, setLaundryCount] = useState(
@@ -982,6 +989,10 @@ export default function WardrobeView({
         onClose={() => setAddModalOpen(false)}
         onRegistered={(created, savedToWishlist, xpAwards) => {
           onGarmentRegistered?.(created, Boolean(savedToWishlist && wishlistClosetKey), xpAwards);
+        }}
+        onOpenBatchUpload={() => {
+          setAddModalOpen(false);
+          setBatchUploadOpen(true);
         }}
         showToast={showToast}
       />

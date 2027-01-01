@@ -655,6 +655,9 @@ export default function App() {
   const [megascansLabOpen, setMegascansLabOpen] = useState(false);
   const [sampleImportOpen, setSampleImportOpen] = useState(false);
   const [firstGuideAddModalOpen, setFirstGuideAddModalOpen] = useState(false);
+  // The bulk sheet lives in the closet tab, so the guide's chooser asks that tab to open it.
+  const [batchUploadRequested, setBatchUploadRequested] = useState(false);
+  const handleBatchUploadRequestHandled = useCallback(() => setBatchUploadRequested(false), []);
   const [permissionDeniedDetail, setPermissionDeniedDetail] = useState(null);
   const [premiumPrompt, setPremiumPrompt] = useState(null);
   const [premiumCbtUpgradeModalMounted, setPremiumCbtUpgradeModalMounted] = useState(false);
@@ -4663,6 +4666,8 @@ export default function App() {
               onOpenCareArchive={(tab = 'care') =>
                 setCareArchiveModal({ open: true, tab })
               }
+              batchUploadRequested={batchUploadRequested}
+              onBatchUploadRequestHandled={handleBatchUploadRequestHandled}
               showToast={showToast}
             />
           )}
@@ -4967,6 +4972,11 @@ export default function App() {
             onClose={() => setFirstGuideAddModalOpen(false)}
             onRegistered={(created, savedToWishlist, xpAwards) => {
               handleGarmentRegistered(created, Boolean(savedToWishlist && wishlistClosetKey), xpAwards);
+            }}
+            onOpenBatchUpload={() => {
+              setFirstGuideAddModalOpen(false);
+              setBatchUploadRequested(true);
+              navigateTab('closet');
             }}
             showToast={showToast}
           />

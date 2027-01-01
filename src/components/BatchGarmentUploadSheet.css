@@ -239,6 +239,7 @@
 }
 
 .batch-upload-remove-btn {
+  position: relative;
   width: 26px;
   height: 26px;
   border-radius: 999px;
@@ -249,6 +250,13 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
+}
+
+/* 44px touch area around the small round button. */
+.batch-upload-remove-btn::after {
+  content: '';
+  position: absolute;
+  inset: -10px;
 }
 
 .batch-upload-remove-btn:disabled {
@@ -321,6 +329,19 @@
 .batch-upload-retry-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.batch-upload-resume-all-btn {
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+.batch-upload-error-line .batch-upload-retry-btn {
+  margin-top: 8px;
+}
+
+.batch-upload-no-image {
+  color: var(--ink-secondary, #515154);
 }
 
 .batch-upload-media {
