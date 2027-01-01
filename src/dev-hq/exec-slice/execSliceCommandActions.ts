@@ -147,6 +147,7 @@ export function createSliceCommandActions(
       if (ok === false || !command?.id) throw new Error('Command not accepted');
       setCommands((prev) => [command, ...prev.filter((c) => c.id !== command.id)].slice(0, 20));
       if (parsed.kind === 'status') void handleRunLiveProbe();
+      if (s.headlineLoadingRef) s.headlineLoadingRef.current = false;
       setLatestHeadline(parsed.relayHeadline);
       if (parsed.triggersBoardroom && parsed.kind === 'meeting') {
         ctrlRef.current?.triggerAppEvent('boardroom-council');
@@ -181,6 +182,7 @@ export function createSliceCommandActions(
     applyQuickWorkspacePack({
       pack,
       next,
+      locale: s.locale,
       onApplied: (nextPack) => {
         setPack(nextPack);
         setActivePackKey('custom');

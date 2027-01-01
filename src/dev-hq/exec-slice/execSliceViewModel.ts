@@ -192,6 +192,7 @@ export function useSliceViewModel(
   const handleAinTalkMessageSent = (_roomId: AinTalkRoomId, text: string) => {
     const preview = text.trim().slice(0, 48);
     if (preview) {
+      if (s.headlineLoadingRef) s.headlineLoadingRef.current = false;
       setLatestHeadline(en ? `AIN Talk command · ${preview}` : `AIN Talk 지시 · ${preview}`);
     }
   };

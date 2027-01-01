@@ -1,14 +1,15 @@
 const LOGO_ROOT = '/assets/logo3d/v1/small-';
 
 interface SliceBrandProps {
-  readonly tenant: { readonly brandName: string; readonly taglineKo: string; readonly accentHex: string };
+  readonly tenant: { readonly brandName: string; readonly taglineKo: string; readonly taglineEn?: string; readonly accentHex: string };
+  readonly locale?: 'ko' | 'en';
   /** Another customer's pack: its own colour on the initials. */
   readonly accent: boolean;
   readonly isNoir: boolean;
 }
 
 /** Name at the top left: the iNVTRY logo, or a customer's initials and name. */
-export function SliceBrand({ tenant, accent, isNoir }: SliceBrandProps) {
+export function SliceBrand({ tenant, locale = 'ko', accent, isNoir }: SliceBrandProps) {
   // A customer pack that calls itself iNVTRY does not get the official logo.
   const isInvtry = !accent && tenant.brandName === 'iNVTRY';
   const ground = isNoir ? 'dark' : 'light';
@@ -47,7 +48,7 @@ export function SliceBrand({ tenant, accent, isNoir }: SliceBrandProps) {
         <span className={isInvtry ? 'exec-slice-visually-hidden' : undefined}>{tenant.brandName}</span>
         <span className="exec-slice-brand-tagline">
           {isInvtry ? '' : ' · '}
-          {tenant.taglineKo}
+          {locale === 'en' && tenant.taglineEn ? tenant.taglineEn : tenant.taglineKo}
         </span>
       </strong>
     </>

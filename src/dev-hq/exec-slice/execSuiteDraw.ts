@@ -473,10 +473,11 @@ export function createExecDraw(s: ExecScene) {
   function renderInteractivePortalPill(rect: StageRect, isNoirDom: boolean, vpW: number) {
     const targetRoom: RoomId = st.activeRoomId === 'exec-suite' ? 'boardroom-suite' : 'exec-suite';
     const targetCount = agents.filter((a) => a.roomId === targetRoom).length;
+    const en = st.locale === 'en';
     const label =
       st.activeRoomId === 'exec-suite'
-        ? `대회의실 이동 →${targetCount > 0 ? ` △ ${targetCount}` : ''}`
-        : `← 임원실 복귀${targetCount > 0 ? ` △ ${targetCount}` : ''}`;
+        ? `${en ? 'Go to boardroom →' : '대회의실 이동 →'}${targetCount > 0 ? ` △ ${targetCount}` : ''}`
+        : `${en ? '← Back to suite' : '← 임원실 복귀'}${targetCount > 0 ? ` △ ${targetCount}` : ''}`;
     const uiScale = vpW < 520 ? 0.8 : 1.0;
     const px = rect.ox + 0.326 * rect.drawW;
     const py = rect.oy + 0.848 * rect.drawH;

@@ -44,6 +44,38 @@ export const DESK_PROP_LABELS_KO: Record<DeskPropId, string> = {
   headphones: '헤드폰',
 };
 
+export const DESK_PROP_LABELS_EN: Record<DeskPropId, string> = {
+  coffee: 'Coffee',
+  notebook: 'Notebook',
+  tablet: 'Tablet',
+  documents: 'Documents',
+  headphones: 'Headphones',
+};
+
+const LAPTOP_MODEL_EN_BY_KO: Readonly<Record<string, string>> = Object.freeze({
+  '샴페인 실버 13" 울트라북': 'Champagne silver 13" ultrabook',
+  '스타라이트 화이트 14" 슬림북': 'Starlight white 14" slimbook',
+  '스페이스 블랙 16" 프로 + 27" 듀얼모니터': 'Space black 16" Pro + 27" dual monitor',
+  '실버 14" 스튜디오북 (Stitch MCP)': 'Silver 14" studio book (Stitch MCP)',
+});
+
+export function formatLaptopModel(modelKo: string, locale: 'ko' | 'en' = 'ko'): string {
+  return locale === 'en' ? (LAPTOP_MODEL_EN_BY_KO[modelKo] ?? modelKo) : modelKo;
+}
+
+const DEFAULT_STATUS_EN_BY_KO: Readonly<Record<string, string>> = Object.freeze({
+  '전사 전략 및 의장님 앱 연동 현황 검토 중': 'Reviewing strategy and app links',
+  '연출 · 품질 검토': 'Staged · quality review',
+  '연출 · 빌드 확인': 'Staged · build check',
+  '실시간 품질 게이트 및 독립 감사 모니터링 중': 'Monitoring quality gates and audits',
+  'GitHub PR · 빌드 파이프라인 실시간 추적 중': 'Tracking GitHub PRs and builds',
+  '대회의실 디자인 워룸 · Stitch 시안 및 무채색 토큰 검토 중': 'Boardroom design review · Stitch drafts and tokens',
+});
+
+export function formatDefaultStatus(statusKo: string, locale: 'ko' | 'en' = 'ko'): string {
+  return locale === 'en' ? (DEFAULT_STATUS_EN_BY_KO[statusKo] ?? statusKo) : statusKo;
+}
+
 /** Exact pixel-locked patch rectangles (verified against generated NB3 twins) */
 export const EXEC_DOOR_PATCH_UV: UVRect = { u1: 0.312, v1: 0.572, u2: 0.386, v2: 0.838 };
 export const EXEC_CURTAIN_PATCH_UV: UVRect = { u1: 0.218, v1: 0.100, u2: 0.506, v2: 0.575 };

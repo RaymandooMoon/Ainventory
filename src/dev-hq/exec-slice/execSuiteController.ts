@@ -26,6 +26,7 @@ import {
 } from './execAutonomousLife.ts';
 import {
   DESK_PROP_IDS,
+  DESK_PROP_LABELS_EN,
   DESK_PROP_LABELS_KO,
   EXEC_ESPRESSO_SPOT_UV,
   EXEC_SUITE_H,
@@ -114,7 +115,9 @@ export function startExecController(
       }
       pushLog(
         ag.bp.nickname,
-        `책상 소품 [${DESK_PROP_LABELS_KO[prop]}] ${next ? '배치 완료' : '정리 완료'}`
+        st.locale === 'en'
+          ? `Desk prop [${DESK_PROP_LABELS_EN[prop]}] ${next ? 'placed' : 'cleared'}`
+          : `책상 소품 [${DESK_PROP_LABELS_KO[prop]}] ${next ? '배치 완료' : '정리 완료'}`
       );
       options.onSnapshot?.(buildSnapshot());
     },
@@ -134,7 +137,12 @@ export function startExecController(
     setCurtainsClosed(closed) {
       st.curtainsClosed = closed;
       soundscape.syncAmbience({ weather: st.weather, weatherLevel: st.weatherLevel, curtainsClosed: st.curtainsClosed });
-      pushLog('의장님', closed ? '전 층 커튼 닫기 실행' : '전 층 커튼 열기 실행');
+      pushLog(
+        st.locale === 'en' ? 'Chairman' : '의장님',
+        st.locale === 'en'
+          ? (closed ? 'Closed all curtains' : 'Opened all curtains')
+          : (closed ? '전 층 커튼 닫기 실행' : '전 층 커튼 열기 실행')
+      );
     },
     setLightsMode(mode) {
       st.lightsMode = mode;
@@ -155,7 +163,12 @@ export function startExecController(
     },
     setAutonomousRoam(enabled) {
       st.autonomousRoamEnabled = Boolean(enabled);
-      pushLog('시스템', st.autonomousRoamEnabled ? '자율 생활 AI 활성 (일상 루틴 포함)' : '실업무 전용 모드 (랜덤 산책 정지)');
+      pushLog(
+        st.locale === 'en' ? 'System' : '시스템',
+        st.locale === 'en'
+          ? (st.autonomousRoamEnabled ? 'Auto movement on (with routines)' : 'Work-only mode (random walks paused)')
+          : (st.autonomousRoamEnabled ? '자율 생활 AI 활성 (일상 루틴 포함)' : '실업무 전용 모드 (랜덤 산책 정지)')
+      );
       options.onSnapshot?.(buildSnapshot());
     },
     applyOfficePack(nextPack, accessScope) {
@@ -172,15 +185,16 @@ export function startExecController(
         const t = relayTimers.pop();
         if (t !== undefined) clearTimeout(t);
       }
-      const cleanHeadline = headline.trim().slice(0, 42) || '이벤트 요약';
+      const en = st.locale === 'en';
+      const cleanHeadline = headline.trim().slice(0, 42) || (en ? 'Event summary' : '이벤트 요약');
       const cto = agents.find((a) => a.bp.id === 'exec-cto' || a.bp.deskId === 'cto') ?? agents[0];
       const aro = agents.find((a) => a.bp.id === 'exec-aro') ?? agents[Math.min(1, agents.length - 1)];
       const ceo = agents.find((a) => a.bp.id === 'exec-ceo') ?? agents[0];
 
       const steps: Array<{ ag: SimExecutiveAgent | undefined; delayMs: number; line: string; source: 'staged' | 'self_reported' | 'measured' | 'not_connected' | 'unknown' }> = [
         { ag: cto, delayMs: 0, line: `[${sourceApp}] ${cleanHeadline}`, source: sourceKind },
-        { ag: aro, delayMs: 1800, line: '연출 · 교차 검토 안내', source: 'staged' },
-        { ag: ceo, delayMs: 3600, line: '연출 · 요약 안내', source: 'staged' },
+        { ag: aro, delayMs: 1800, line: en ? 'Staged · cross-check note' : '연출 · 교차 검토 안내', source: 'staged' },
+        { ag: ceo, delayMs: 3600, line: en ? 'Staged · summary note' : '연출 · 요약 안내', source: 'staged' },
       ];
 
       for (const step of steps) {
@@ -200,7 +214,10 @@ export function startExecController(
         }, step.delayMs);
         relayTimers.push(timer);
       }
-      pushLog('3자 릴레이', `${cto?.bp.nickname ?? 'Forge'} → ${aro?.bp.nickname ?? 'Mirror'} → ${ceo?.bp.nickname ?? 'Anchor'}: ${cleanHeadline}`);
+      pushLog(
+        en ? '3-way relay' : '3자 릴레이',
+        `${cto?.bp.nickname ?? 'Forge'} → ${aro?.bp.nickname ?? 'Mirror'} → ${ceo?.bp.nickname ?? 'Anchor'}: ${cleanHeadline}`
+      );
     },
     focusPreset(preset) {
       st.followActorId = null;
@@ -282,16 +299,17 @@ export function startExecController(
       const aro = rawAro && !isControlledByBoard(st.boardOffice, rawAro.bp.id) ? rawAro : undefined;
       const cto = free.find((a) => a.bp.id === 'exec-cto' || a.bp.deskId === 'cto') ?? free[0];
 
+      const en = st.locale === 'en';
       if (kind === 'boardroom-council') {
         // Those already seated stay in the list: the call extends their time at the table.
-        triggerBoardroomCouncilAll(free, navGrids, pushLog);
+        triggerBoardroomCouncilAll(free, navGrids, pushLog, st.locale);
         soundscape.playCue('door');
       } else if (kind === 'recall-exec-suite') {
         const recallable = free.filter(
           (a) => a.bp.slotType !== 'boardroom-seat' && (a.roomId === 'boardroom-suite' || a.targetRoomId === 'boardroom-suite'),
         );
         if (recallable.length === 0) return;
-        recallAllToExecSuite(recallable, navGrids, pushLog);
+        recallAllToExecSuite(recallable, navGrids, pushLog, st.locale);
         soundscape.playCue('door');
       } else if (kind === 'meeting-laptop') {
         if (!aro) return;
@@ -300,11 +318,14 @@ export function startExecController(
           navGrids,
           resolveBoardroomSeat(aro.bp.id, Math.max(0, aro.slotIndex - 3)).standUV,
           'MEETING_LAPTOP_OUT',
-          '스타라이트 노트북 챙겨 대회의실 다녀오겠습니다!',
-          '개인 노트북 지참 · 자동문 통과 대회의실 이동',
+          en ? 'Taking my laptop to the boardroom!' : '스타라이트 노트북 챙겨 대회의실 다녀오겠습니다!',
+          en ? 'Carrying laptop · going through door to boardroom' : '개인 노트북 지참 · 자동문 통과 대회의실 이동',
           { carryingLaptop: true, targetRoomId: 'boardroom-suite', holdSec: 12, source: 'staged' }
         );
-        pushLog(aro.bp.nickname, '개인 노트북 지참 → 자동문 통과 · 대회의실 이동');
+        pushLog(
+          aro.bp.nickname,
+          en ? 'Carrying laptop → through door · to boardroom' : '개인 노트북 지참 → 자동문 통과 · 대회의실 이동'
+        );
       } else if (kind === 'busy-sprint') {
         const deskFree = free.filter((ag) => isFixedDeskId(ag.bp.deskId));
         if (deskFree.length === 0) return;
@@ -318,14 +339,17 @@ export function startExecController(
             if (ag.roomId === 'exec-suite' && ag.activity === 'SEATED') {
               ag.deskState = 'busy';
               ag.coffeeRemainingSec = 65;
-              ag.statusKo = '연출 · 집중 장면';
+              ag.statusKo = en ? 'Staged · focus sprint' : '연출 · 집중 장면';
               ag.statusSource = 'staged';
               ag.speechSource = 'staged';
             }
           }
         }
         soundscape.playCue('command');
-        pushLog(cto?.bp.nickname ?? 'Forge', '전 임원 집중 스프린트(듀얼모니터 1:1 점등 + 소품 풀세팅)');
+        pushLog(
+          cto?.bp.nickname ?? 'Forge',
+          en ? 'All executives focus sprint (dual monitors lit + desk props set)' : '전 임원 집중 스프린트(듀얼모니터 1:1 점등 + 소품 풀세팅)'
+        );
       } else if (kind === 'espresso-break') {
         const execFree = free.filter((a) => a.bp.slotType !== 'boardroom-seat');
         const pick =
@@ -339,22 +363,25 @@ export function startExecController(
           EXEC_ESPRESSO_SPOT_UV,
           'ESPRESSO',
           '',
-          '에스프레소 바 이동 중',
+          en ? 'Walking to coffee bar' : '에스프레소 바 이동 중',
           { targetRoomId: 'exec-suite', source: 'staged' }
         );
         soundscape.playCue('espresso');
-        pushLog(pick.bp.nickname, '에스프레소 바 이동 → 커피 추출 후 책상 배치');
+        pushLog(
+          pick.bp.nickname,
+          en ? 'Coffee bar → brewing espresso and placing on desk' : '에스프레소 바 이동 → 커피 추출 후 책상 배치'
+        );
       } else if (kind === 'exec-huddle') {
         const execFree = free.filter((a) => a.bp.slotType !== 'boardroom-seat');
         if (execFree.length === 0) return;
-        triggerHuddleAll(execFree, navGrids, pushLog);
+        triggerHuddleAll(execFree, navGrids, pushLog, st.locale);
       }
       options.onSnapshot?.(buildSnapshot());
     },
     applyAgentBrainDecision(agentId, decision, meta = {}) {
       const ag = agents.find((a) => a.bp.id === agentId);
       if (!ag || st.boardOffice?.[agentId] || st.boardSpeech?.[agentId]) return;
-      applyBrainDecisionToAgent(ag, agents, navGrids, decision, { pushLog, curtainsClosed: st.curtainsClosed }, { modelId: meta.modelId });
+      applyBrainDecisionToAgent(ag, agents, navGrids, decision, { pushLog, curtainsClosed: st.curtainsClosed, locale: st.locale }, { modelId: meta.modelId });
       options.onSnapshot?.(buildSnapshot());
     },
     setThinkingAgent(agentId) {
@@ -364,7 +391,7 @@ export function startExecController(
       // On lock or a switch to public mode, discard private poses and resume the normal demo.
       if (st.boardOffice && !office) {
         for (const ag of agents) {
-          if (st.boardOffice[ag.bp.id]) Object.assign(ag, createAgentFromBlueprint(ag.bp, ag.slotIndex));
+          if (st.boardOffice[ag.bp.id]) Object.assign(ag, createAgentFromBlueprint(ag.bp, ag.slotIndex, undefined, st.locale));
         }
       }
       st.boardOffice = office;
@@ -394,10 +421,15 @@ export function startExecController(
         { u, v },
         'FREE_ROAM',
         '',
-        '자유 위치 이동 중',
+        st.locale === 'en' ? 'Walking to point' : '자유 위치 이동 중',
         { targetRoomId: 'exec-suite', holdSec: 6.0 }
       );
-      pushLog(ag.bp.nickname, `임의 좌표 (${Math.round(u * 100)}, ${Math.round(v * 100)}) 이동`);
+      pushLog(
+        ag.bp.nickname,
+        st.locale === 'en'
+          ? `Moving to (${Math.round(u * 100)}, ${Math.round(v * 100)})`
+          : `임의 좌표 (${Math.round(u * 100)}, ${Math.round(v * 100)}) 이동`
+      );
       options.onSnapshot?.(buildSnapshot());
     },
     handlePlatformBridgeEvent(ev) {
@@ -472,7 +504,7 @@ export function startExecController(
             thought: ev.meaningKo || ev.title,
             holdSec: 12,
           },
-          { pushLog, curtainsClosed: st.curtainsClosed },
+          { pushLog, curtainsClosed: st.curtainsClosed, locale: st.locale },
           { source: eventSource }
         );
         if (rawMoveAction === 'BOARDROOM') soundscape.playCue('door');
@@ -495,12 +527,22 @@ export function startExecController(
       if (action === 'CURTAIN' && typeof ev.curtainsClosed === 'boolean') {
         st.curtainsClosed = ev.curtainsClosed;
         soundscape.syncAmbience({ weather: st.weather, weatherLevel: st.weatherLevel, curtainsClosed: st.curtainsClosed });
-        pushLog(ag.bp.nickname, `${tag}외부 연동 → 커튼 ${ev.curtainsClosed ? '닫기' : '열기'}`);
+        pushLog(
+          ag.bp.nickname,
+          st.locale === 'en'
+            ? `${tag}External sync → curtains ${ev.curtainsClosed ? 'closed' : 'opened'}`
+            : `${tag}외부 연동 → 커튼 ${ev.curtainsClosed ? '닫기' : '열기'}`
+        );
         return;
       }
       if (action === 'LIGHTS' && ev.lightsMode) {
         st.lightsMode = ev.lightsMode;
-        pushLog(ag.bp.nickname, `${tag}외부 연동 → 조명 모드(${ev.lightsMode})`);
+        pushLog(
+          ag.bp.nickname,
+          st.locale === 'en'
+            ? `${tag}External sync → lights mode (${ev.lightsMode})`
+            : `${tag}외부 연동 → 조명 모드(${ev.lightsMode})`
+        );
         return;
       }
       if (action === 'MEETING') {
@@ -514,7 +556,12 @@ export function startExecController(
           { carryingLaptop: true, targetRoomId: 'boardroom-suite', holdSec: 12, source: eventSource }
         );
         soundscape.playCue('door');
-        pushLog(ag.bp.nickname, `${tag}외부 회의 이벤트 → 노트북 지참 대회의실 이동`);
+        pushLog(
+          ag.bp.nickname,
+          st.locale === 'en'
+            ? `${tag}External meeting → carrying laptop to boardroom`
+            : `${tag}외부 회의 이벤트 → 노트북 지참 대회의실 이동`
+        );
         return;
       }
       if (action === 'BREAK') {
@@ -528,7 +575,12 @@ export function startExecController(
           { targetRoomId: 'exec-suite', source: eventSource }
         );
         soundscape.playCue('espresso');
-        pushLog(ag.bp.nickname, `${tag}휴식 이벤트 → 에스프레소 바 이동`);
+        pushLog(
+          ag.bp.nickname,
+          st.locale === 'en'
+            ? `${tag}Break event → walking to coffee bar`
+            : `${tag}휴식 이벤트 → 에스프레소 바 이동`
+        );
         return;
       }
 

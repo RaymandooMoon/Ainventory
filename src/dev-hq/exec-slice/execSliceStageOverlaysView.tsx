@@ -178,7 +178,7 @@ export function renderMissionStrip(
                                   : '#52525B',
                           }}
                         >
-                          {isThinking ? (locale === 'en' ? 'Deciding…' : '실무 판단 중...') : actor.actionLocationLabelKo}
+                          {isThinking ? (locale === 'en' ? 'Deciding…' : '실무 판단 중...') : (locale === 'en' ? (actor.actionLocationLabel ?? actor.actionLocationLabelKo) : actor.actionLocationLabelKo)}
                         </span>
                       </div>
                       <div

@@ -10,7 +10,7 @@ import { openOfficeLiveStream } from './officeLiveStream.ts';
 import { useCallback, useEffect, useRef } from 'react';
 import '../devHq.css';
 import './execSuiteSlice.css';
-import { startLiveWeatherSync } from './liveWeatherSync.ts';
+import { formatCityName, startLiveWeatherSync } from './liveWeatherSync.ts';
 import { type DeskPropId, type ExecId } from './execSuiteSceneData.ts';
 import { mountExecSuiteSlice, type PlatformBridgeVisualEvent } from './execSuiteRenderer.ts';
 import type { HqAgentSourceKind } from '../../shared/hqAgentEvent.ts';
@@ -78,6 +78,9 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
   const probeSeqRef = useRef<number>(0);
   const snapshotSeqRef = useRef<number>(0);
   const brainReadGenRef = useRef<number>(0);
+  const localHeadlineLoadingRef = useRef<boolean>(true);
+  const headlineLoadingRef = s.headlineLoadingRef ?? localHeadlineLoadingRef;
+  const publicNoTokenRef = useRef<boolean>(false);
   const appliedDevStateRef = useRef<boolean>(false);
   const prevChairmanAuthedRef = useRef(chairmanAuthenticated);
   const previousTenant = useRef(pack.tenant.tenantId || 'invtry-hq');
@@ -95,6 +98,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
     const ctrl = mountExecSuiteSlice(canvas, {
+      locale,
       initialRoomId: activeRoomId,
       initialHour: solarHour,
       initialWeather: weather,
@@ -479,7 +483,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     () =>
       startLiveWeatherSync({
         cityKey: pack.tenant.cityKey,
-        cityName: pack.tenant.cityNameKo,
+        cityName: formatCityName(pack.tenant.cityKey, pack.tenant.cityNameKo, locale),
         lat: pack.tenant.lat,
         lon: pack.tenant.lon,
         locale,
@@ -530,6 +534,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           const checkSummary = summarizeIntegrationChecks(data.integrations);
           const checkText = formatIntegrationCheckSummary(checkSummary, locale);
           const waitingText = formatWaitingWorkItems(data.integrations, locale).join(' · ');
+          headlineLoadingRef.current = false;
           setLatestHeadline(
             waitingText
               ? `${pack.tenant.brandName} · ${checkText} · ${locale === 'en' ? 'Waiting: ' : '대기 작업: '}${waitingText}`
@@ -543,13 +548,14 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       if (gen === tenantGenerationRef.current && seq === probeSeqRef.current) {
         if (!readOk) {
           setIntegrationsRead((prev) => (prev === 'read' || prev === 'stale' ? 'stale' : 'unread'));
-          setLatestHeadline((prev) =>
-            prev === '연동 상태를 읽는 중' || prev === 'Loading connector status'
-              ? (locale === 'en'
-                  ? 'Could not read connector status. Available after Chairman sign-in.'
-                  : '연동 상태를 읽지 못했어요. 의장 로그인 뒤에 보여요.')
-              : prev
-          );
+          if (headlineLoadingRef.current) {
+            headlineLoadingRef.current = false;
+            setLatestHeadline(
+              locale === 'en'
+                ? 'Could not read connector status. Available after Chairman sign-in.'
+                : '연동 상태를 읽지 못했어요. 의장 로그인 뒤에 보여요.'
+            );
+          }
         }
         setProbing(false);
         setInitialProbeDone(true);
@@ -617,8 +623,13 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       s.setGlobalCommandInput('');
     }
     resetThinkingState(switched || signedOut);
-    if (switched || signedOut) {
+    const leavingPublicNoToken = publicNoTokenRef.current && !(publicViewMode && !readTok);
+    if (switched || signedOut || leavingPublicNoToken) {
+      publicNoTokenRef.current = false;
+      headlineLoadingRef.current = true;
       setLatestHeadline(locale === 'en' ? 'Loading connector status' : '연동 상태를 읽는 중');
+    }
+    if (switched || signedOut) {
       s.setSyncNotice(null);
       setProjectRead(null);
     }
@@ -638,12 +649,15 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     setIntegrations(
       createTenantDefaultIntegrations(
         pack.tenant.githubRepo || (tenantId === 'invtry-hq' ? 'RaymandooMoon/Ainventory' : `${tenantId}/workspace`),
-        pack.tenant.probeUrl || (tenantId === 'invtry-hq' ? 'https://ainvtry.com/' : `https://${tenantId}.example/`)
+        pack.tenant.probeUrl || (tenantId === 'invtry-hq' ? 'https://ainvtry.com/' : `https://${tenantId}.example/`),
+        locale,
       )
     );
 
     // The public view shows what a visitor sees, so a signed-in operator's records and stream stay out of it.
     if (publicViewMode && !readTok) {
+      publicNoTokenRef.current = true;
+      headlineLoadingRef.current = false;
       setLatestHeadline(
         locale === 'en'
           ? 'Could not read connector status. Available after Chairman sign-in.'
@@ -725,6 +739,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
             setActivityLog(data.activityLog);
           }
           if (Array.isArray(data.events) && data.events.length > 0) {
+            headlineLoadingRef.current = false;
             setLatestHeadline(`[${data.events[0].sourceApp || (locale === 'en' ? 'Event' : '이벤트')}] ${data.events[0].title}`);
             if (firstApplied) ctrlRef.current?.hydrateExternalEvents(data.events);
           }
@@ -768,6 +783,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         if (closed) return;
         try {
           const ev = JSON.parse(msg.data) as PlatformBridgeVisualEvent;
+          headlineLoadingRef.current = false;
           setLatestHeadline(`[${ev.sourceApp || 'live'}] ${ev.title}`);
           ctrlRef.current?.handlePlatformBridgeEvent(ev);
           if (ev.action === 'ALERT' || ev.action === 'APPROVAL_REQUEST') {

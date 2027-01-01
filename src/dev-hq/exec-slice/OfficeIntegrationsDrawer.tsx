@@ -1,6 +1,6 @@
 import React from 'react';
 import { useCopyFeedback } from './drawerFeedback.ts';
-import type { LiveIntegrationStatus } from './officeCanvasOverlays.ts';
+import { formatIntegrationLabel, type LiveIntegrationStatus } from './officeCanvasOverlays.ts';
 import { SourceMark } from './SourcedCount.tsx';
 import {
   formatWaitingWorkItems,
@@ -73,7 +73,7 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
   onTriggerSampleSignal,
   onClose,
 }) => {
-  const { copy: copyText, copyLabel } = useCopyFeedback(tenantId);
+  const { copy: copyText, copyLabel } = useCopyFeedback(tenantId, locale);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://ainvtry.com';
   const mcpConfigJson = JSON.stringify(
@@ -276,7 +276,7 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
                   }}
                 >
                   <span style={{ width: 6.5, height: 6.5, borderRadius: 99, background: dot, flexShrink: 0 }} />
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.labelKo}</span>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{formatIntegrationLabel(id, item.labelKo, locale)}</span>
                 </span>
                 {item.externalUrl && (
                   <a

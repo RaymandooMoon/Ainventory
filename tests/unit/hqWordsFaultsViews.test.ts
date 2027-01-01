@@ -265,7 +265,8 @@ describe('English UI renders for DevLiveBoard, monitor, setup drawer, and bottom
         activity: 'WALKING',
         projectArea: 'secrets',
         targetRef: 'src/index.ts',
-        actionLocationLabelKo: 'Desk',
+        actionLocationLabelKo: '대회의실 이동 중',
+        actionLocationLabel: 'Going to boardroom',
         statusSource: 'measured',
         actionMeaningKo: 'Checking files',
         lastBrainThought: null,
@@ -347,8 +348,31 @@ describe('English UI renders for DevLiveBoard, monitor, setup drawer, and bottom
     assert.ok(movementsHtml.includes('OAuth worker'));
     assert.ok(movementsHtml.includes('Auto'));
     assert.ok(movementsHtml.includes('Decide again'));
+    assert.ok(!movementsHtml.includes('대회의실 이동 중'));
     assert.ok(movementsHtml.includes('VM only'));
     assert.doesNotMatch(movementsHtml, HANGUL_RE);
+
+    const idleEnHtml = renderToStaticMarkup(
+      createElement(LiveProjectMonitorDrawer, {
+        isNoir: true,
+        locale: 'en',
+        tenantId: 'invtry-hq',
+        brandName: 'iNVTRY',
+        devBoard: null,
+        actors: actors as unknown as Parameters<typeof LiveProjectMonitorDrawer>[0]['actors'],
+        projectSnapshot: null,
+        activityLog,
+        integrations: {},
+        refreshing: false,
+        thinkingAgentId: null,
+        onRefreshProject: () => {},
+        onFocusActor: () => {},
+        onTriggerThink: () => {},
+        onClose: () => {},
+      }),
+    );
+    assert.ok(idleEnHtml.includes('Going to boardroom'));
+    assert.doesNotMatch(idleEnHtml, HANGUL_RE);
 
     const boardHtml = renderToStaticMarkup(
       createElement(LiveProjectMonitorDrawer, {
@@ -394,6 +418,7 @@ describe('English UI renders for DevLiveBoard, monitor, setup drawer, and bottom
       }),
     );
     assert.ok(koHtml.includes('실 프로젝트 동작 모니터'));
+    assert.ok(koHtml.includes('대회의실 이동 중'));
     assert.ok(koHtml.includes('실무 재판단'));
     assert.ok(koHtml.includes('VM 구현'));
   });

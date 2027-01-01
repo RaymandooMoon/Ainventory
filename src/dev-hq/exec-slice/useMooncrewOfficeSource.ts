@@ -255,6 +255,7 @@ export function useMooncrewOfficeSource(opts: {
         setPack,
         setLatestHeadline,
         headlines: mooncrewHeadlines(localeRef.current),
+        locale: localeRef.current,
       });
       prevRef.current = state.prev;
       rosterRef.current = state.rosterKey;

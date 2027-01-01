@@ -131,7 +131,7 @@ export function buildOledWarRoomTelemetry(opts: {
   const hasIntegrations = opts.integrationsRead === 'read' || opts.integrationsRead === 'stale';
   const mooncrewSummary =
     opts.tenantId === 'mooncrew' && opts.mooncrewOffice?.kind === 'ready'
-      ? buildMooncrewOledSummary(opts.mooncrewOffice, opts.now ?? new Date())
+      ? buildMooncrewOledSummary(opts.mooncrewOffice, opts.now ?? new Date(), opts.locale ?? 'ko')
       : null;
   return {
     tenantId: opts.tenantId,

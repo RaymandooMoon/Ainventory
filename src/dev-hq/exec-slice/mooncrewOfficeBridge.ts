@@ -198,8 +198,16 @@ export function buildMooncrewOfficePack(
   };
 }
 
-function statusEvent(agent: MooncrewOfficeAgent, report: MooncrewReportedStatus): PlatformBridgeVisualEvent {
-  const base = { agentId: mooncrewActorId(agent.id), sourceApp: SOURCE_APP, title: mooncrewStatusKo(agent, new Date(report.updatedAt)) };
+function statusEvent(
+  agent: MooncrewOfficeAgent,
+  report: MooncrewReportedStatus,
+  locale: 'ko' | 'en' = 'ko'
+): PlatformBridgeVisualEvent {
+  const base = {
+    agentId: mooncrewActorId(agent.id),
+    sourceApp: SOURCE_APP,
+    title: mooncrewStatusText(agent, new Date(report.updatedAt), locale),
+  };
   if (report.status === 'break') return { ...base, action: 'BREAK' };
   if (report.status === 'blocked') return { ...base, action: 'ALERT' };
   return { ...base, action: 'WORKING', moveAction: 'RETURN_DESK' };
@@ -211,7 +219,8 @@ const reportKey = (r: MooncrewReportedStatus | null): string => (r ? `${r.status
 export function mooncrewBridgeEvents(
   prev: MooncrewOfficeSnapshot | null,
   next: MooncrewOfficeSnapshot,
-  now: Date
+  now: Date,
+  locale: 'ko' | 'en' = 'ko'
 ): PlatformBridgeVisualEvent[] {
   const seated = next.agents.slice(0, MOONCREW_MAX_SEATS);
   const seatedIds = new Set(seated.map((a) => a.id));
@@ -220,7 +229,7 @@ export function mooncrewBridgeEvents(
     const report = freshReport(agent, now);
     const before = prev?.agents.find((a) => a.id === agent.id);
     const prevReport = before ? freshReport(before, now) : null;
-    if (report && reportKey(report) !== reportKey(prevReport)) events.push(statusEvent(agent, report));
+    if (report && reportKey(report) !== reportKey(prevReport)) events.push(statusEvent(agent, report, locale));
   }
   if (!prev) return events;
   const seen = new Set(prev.approvals.map((a) => a.id));
@@ -232,23 +241,39 @@ export function mooncrewBridgeEvents(
 }
 
 /** Pill above each AI: a pending approval wins, then the fresh self-report, else "waiting". */
-export function mooncrewStatusChips(snapshot: MooncrewOfficeSnapshot, now: Date): Record<string, ActorStatusChip> {
+export function mooncrewStatusChips(
+  snapshot: MooncrewOfficeSnapshot,
+  now: Date,
+  locale: 'ko' | 'en' = 'ko'
+): Record<string, ActorStatusChip> {
+  const en = locale === 'en';
   const chips: Record<string, ActorStatusChip> = {};
   for (const agent of seatedAgents(snapshot.agents)) {
     const pending = snapshot.approvals.filter((a) => a.agentId === agent.id && a.status === 'pending').length;
     const report = freshReport(agent, now);
+    const statusText = report
+      ? (report.note || (en ? (report.status === 'working' ? 'Working' : report.status === 'break' ? 'On break' : 'Blocked') : STATUS_KO[report.status]))
+      : '';
     chips[mooncrewActorId(agent.id)] =
       pending > 0
-        ? { tone: 'approval', text: `승인 요청 ${pending}건`, source: 'measured' }
+        ? {
+            tone: 'approval',
+            text: en ? `${pending} approval${pending === 1 ? '' : 's'}` : `승인 요청 ${pending}건`,
+            source: 'measured',
+          }
         : report
-          ? { tone: report.status, text: report.note || STATUS_KO[report.status], source: 'self_reported' }
-          : { tone: 'idle', text: IDLE_KO, source: 'not_connected' };
+          ? { tone: report.status, text: statusText, source: 'self_reported' }
+          : { tone: 'idle', text: en ? IDLE_LABEL.en : IDLE_KO, source: 'not_connected' };
   }
   return chips;
 }
 
 /** Boardroom OLED summary for Mooncrew tenants (never falls back to iNVTRY's 6 integration tiles). */
-export function buildMooncrewOledSummary(snapshot: MooncrewOfficeSnapshot, now: Date): MooncrewOledSummary {
+export function buildMooncrewOledSummary(
+  snapshot: MooncrewOfficeSnapshot,
+  now: Date,
+  locale: 'ko' | 'en' = 'ko'
+): MooncrewOledSummary {
   let workingCount = 0;
   let breakCount = 0;
   let blockedCount = 0;
@@ -260,13 +285,13 @@ export function buildMooncrewOledSummary(snapshot: MooncrewOfficeSnapshot, now: 
     else if (report.status === 'break') breakCount += 1;
     else blockedCount += 1;
   }
-  const chips = mooncrewStatusChips(snapshot, now);
+  const chips = mooncrewStatusChips(snapshot, now, locale);
   const items: MooncrewOledItem[] = seatedAgents(snapshot.agents).map((agent) => {
     const chip = chips[mooncrewActorId(agent.id)];
     return {
       name: agent.displayName,
       tone: chip?.tone ?? 'idle',
-      statusText: chip?.text ?? IDLE_KO,
+      statusText: chip?.text ?? (locale === 'en' ? IDLE_LABEL.en : IDLE_KO),
     };
   });
   return {
@@ -280,9 +305,27 @@ export function buildMooncrewOledSummary(snapshot: MooncrewOfficeSnapshot, now: 
   };
 }
 
-export function mooncrewHeadlineKo(snapshot: MooncrewOfficeSnapshot, now: Date): string {
-  if (snapshot.agents.length === 0) return '연결된 AI가 아직 없어요. /hq에서 첫 동료를 연결하세요';
-  const summary = buildMooncrewOledSummary(snapshot, now);
+export function mooncrewHeadline(
+  snapshot: MooncrewOfficeSnapshot,
+  now: Date,
+  locale: 'ko' | 'en' = 'ko'
+): string {
+  const en = locale === 'en';
+  if (snapshot.agents.length === 0) {
+    return en
+      ? 'No AI connected yet. Connect your first teammate in /hq'
+      : '연결된 AI가 아직 없어요. /hq에서 첫 동료를 연결하세요';
+  }
+  const summary = buildMooncrewOledSummary(snapshot, now, locale);
+  if (en) {
+    const parts = [`${summary.connectedAgents} AI`];
+    if (summary.pendingApprovals > 0) parts.push(`${summary.pendingApprovals} approval${summary.pendingApprovals === 1 ? '' : 's'}`);
+    if (summary.blockedCount > 0) parts.push(`${summary.blockedCount} blocked`);
+    else if (summary.workingCount > 0) parts.push(`${summary.workingCount} working`);
+    else if (summary.breakCount > 0) parts.push(`${summary.breakCount} on break`);
+    if (summary.notConnectedCount > 0) parts.push(`${IDLE_LABEL.en} ${summary.notConnectedCount}`);
+    return parts.join(' · ');
+  }
   const parts = [`AI ${summary.connectedAgents}명`];
   if (summary.pendingApprovals > 0) parts.push(`승인 요청 ${summary.pendingApprovals}건`);
   if (summary.blockedCount > 0) parts.push(`막힘 ${summary.blockedCount}명`);
@@ -290,6 +333,10 @@ export function mooncrewHeadlineKo(snapshot: MooncrewOfficeSnapshot, now: Date):
   else if (summary.breakCount > 0) parts.push(`휴식 중 ${summary.breakCount}명`);
   if (summary.notConnectedCount > 0) parts.push(`${IDLE_KO} ${summary.notConnectedCount}명`);
   return parts.join(' · ');
+}
+
+export function mooncrewHeadlineKo(snapshot: MooncrewOfficeSnapshot, now: Date): string {
+  return mooncrewHeadline(snapshot, now, 'ko');
 }
 
 const REFRESH_EVENT_TYPES = new Set(['agent.created', 'agent.status', 'approval.created', 'approval.decided', 'appearance.accepted']);
@@ -352,9 +399,10 @@ export function applyMooncrewOfficeLoad(opts: {
   readonly setPack: (pack: OfficePackManifest) => void;
   readonly setLatestHeadline: (text: string) => void;
   readonly headlines: Readonly<Record<'closed' | 'signed-out' | 'error', string>>;
+  readonly locale?: 'ko' | 'en';
   readonly now?: Date;
 }): void {
-  const { load, basePack, state, ctrl, setPack, setLatestHeadline, headlines } = opts;
+  const { load, basePack, state, ctrl, setPack, setLatestHeadline, headlines, locale = 'ko' } = opts;
   const now = opts.now ?? new Date();
   if (load.kind !== 'ready') {
     state.prev = null;
@@ -374,10 +422,10 @@ export function applyMooncrewOfficeLoad(opts: {
     setPack(pack);
     ctrl?.applyOfficePack(pack);
   }
-  setLatestHeadline(mooncrewHeadlineKo(load, now));
+  setLatestHeadline(mooncrewHeadline(load, now, locale));
   if (!ctrl) return; // canvas not ready: diff again on the next read so no event is lost
-  for (const ev of mooncrewBridgeEvents(state.prev, load, now)) ctrl.handlePlatformBridgeEvent(ev);
-  ctrl.setActorStatusChips(mooncrewStatusChips(load, now));
+  for (const ev of mooncrewBridgeEvents(state.prev, load, now, locale)) ctrl.handlePlatformBridgeEvent(ev);
+  ctrl.setActorStatusChips(mooncrewStatusChips(load, now, locale));
   state.prev = load;
 }
 

@@ -86,6 +86,7 @@ export function createExecStep(s: ExecScene) {
     // Step executives continuously (in live-only mode, idle seated agents stay at desks awaiting real external work!)
     if (st.autonomousRoamEnabled || st.boardOffice) {
       stepExecutiveAutonomousLife(agents, navGrids, dt, {
+        locale: st.locale,
         boardOffice: st.boardOffice,
         reducedMotion: prefersReducedMotion,
         weather: st.weather,
@@ -99,7 +100,12 @@ export function createExecStep(s: ExecScene) {
         onRoomTransfer: (ag, _fromRoom, toRoom) => {
           if (st.followActorId === ag.bp.id) {
             switchActiveRoom(toRoom, false);
-            pushLog(ag.bp.nickname, `따라가기 카메라 → ${toRoom === 'boardroom-suite' ? '대회의실' : '임원실'} 자동 전환`);
+            pushLog(
+              ag.bp.nickname,
+              st.locale === 'en'
+                ? `Follow camera → switched to ${toRoom === 'boardroom-suite' ? 'Boardroom' : 'Executive Suite'}`
+                : `따라가기 카메라 → ${toRoom === 'boardroom-suite' ? '대회의실' : '임원실'} 자동 전환`
+            );
           }
         },
       });
@@ -113,6 +119,7 @@ export function createExecStep(s: ExecScene) {
           ag.typingClock += dt * (ag.drives.workIntensity > 68 ? 4.4 : 2.1);
         } else {
           stepExecutiveAutonomousLife([ag], navGrids, dt, {
+            locale: st.locale,
             weather: st.weather,
             solarHour: st.solarHour,
             curtainsClosed: st.curtainsClosed,

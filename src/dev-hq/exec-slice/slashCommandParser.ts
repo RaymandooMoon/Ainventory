@@ -57,49 +57,52 @@ export function parseExecSlashCommand(
   const subject = match[2].trim();
 
   if (cmd === 'goal') {
-    const goal = subject || '핵심 마일스톤 실행';
+    const en = locale === 'en';
+    const goal = subject || (en ? 'Run core milestone' : '핵심 마일스톤 실행');
     return {
       kind: 'goal',
       rawText,
       subject: goal,
       targetAgentId: 'exec-ceo',
-      relayHeadline: `목표 착수: ${goal}`,
+      relayHeadline: en ? `Goal started: ${goal}` : `목표 착수: ${goal}`,
       triggersBoardroom: true,
       steps: [
-        { agentId: 'exec-ceo', roleLabel: 'CEO', task: `우선순위·스코프 확정 — ${goal}` },
-        { agentId: 'exec-cto', roleLabel: 'CTO', task: `아키텍처·API 구현 착수 — ${goal}` },
-        { agentId: 'exec-aro', roleLabel: 'ARO', task: `QA·보안·릴리스 기준 점검 — ${goal}` },
+        { agentId: 'exec-ceo', roleLabel: 'CEO', task: en ? `Set priority and scope — ${goal}` : `우선순위·스코프 확정 — ${goal}` },
+        { agentId: 'exec-cto', roleLabel: 'CTO', task: en ? `Start architecture and API — ${goal}` : `아키텍처·API 구현 착수 — ${goal}` },
+        { agentId: 'exec-aro', roleLabel: 'ARO', task: en ? `Check QA, security, and release — ${goal}` : `QA·보안·릴리스 기준 점검 — ${goal}` },
       ],
     };
   }
 
   if (cmd === 'meeting') {
-    const topic = subject || '전 임원 동기화 회의';
+    const en = locale === 'en';
+    const topic = subject || (en ? 'All-executive sync' : '전 임원 동기화 회의');
     return {
       kind: 'meeting',
       rawText,
       subject: topic,
       targetAgentId: 'exec-ceo',
-      relayHeadline: `대회의실 소집: ${topic}`,
+      relayHeadline: en ? `Boardroom called: ${topic}` : `대회의실 소집: ${topic}`,
       triggersBoardroom: true,
       steps: [
-        { agentId: 'exec-ceo', roleLabel: 'CEO', task: `안건 주재 — ${topic}` },
+        { agentId: 'exec-ceo', roleLabel: 'CEO', task: en ? `Lead agenda — ${topic}` : `안건 주재 — ${topic}` },
       ],
     };
   }
 
   if (cmd === 'deploy') {
-    const target = subject || '프로덕션 릴리스';
+    const en = locale === 'en';
+    const target = subject || (en ? 'Production release' : '프로덕션 릴리스');
     return {
       kind: 'deploy',
       rawText,
       subject: target,
       targetAgentId: 'exec-cto',
-      relayHeadline: `배포 파이프라인 점검: ${target}`,
+      relayHeadline: en ? `Checking deploy pipeline: ${target}` : `배포 파이프라인 점검: ${target}`,
       triggersBoardroom: false,
       steps: [
-        { agentId: 'exec-cto', roleLabel: 'CTO', task: `빌드·헬스체크 검증 — ${target}` },
-        { agentId: 'exec-aro', roleLabel: 'ARO', task: `회귀·보안 최종 감사 — ${target}` },
+        { agentId: 'exec-cto', roleLabel: 'CTO', task: en ? `Verify build and health checks — ${target}` : `빌드·헬스체크 검증 — ${target}` },
+        { agentId: 'exec-aro', roleLabel: 'ARO', task: en ? `Final regression and security audit — ${target}` : `회귀·보안 최종 감사 — ${target}` },
       ],
     };
   }

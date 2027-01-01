@@ -719,6 +719,7 @@ interface BoardAssignment {
   readonly count: number;
   readonly label: string;
   readonly statusKo: string;
+  readonly statusText?: string;
   readonly source: HqAgentSourceKind;
 }
 
@@ -780,8 +781,9 @@ export function boardActivityView(
     const mode = needsYou.length ? 'meeting' : count ? 'work' : 'idle';
     const action = activity?.actors?.[engines[0]]?.action ?? 'idle';
     const statusKo = mode === 'meeting' ? BOARD_ACTIVITY_COPY.ko.actions.waiting : BOARD_ACTIVITY_COPY.ko.actions[action];
+    const statusText = mode === 'meeting' ? BOARD_ACTIVITY_COPY[locale].actions.waiting : BOARD_ACTIVITY_COPY[locale].actions[action];
     const source: HqAgentSourceKind = !activity ? 'not_connected' : !current ? 'unknown' : 'self_reported';
-    return { mode, count, label, statusKo, source };
+    return { mode, count, label, statusKo, statusText, source };
   }
   return {
     rows: [...rows, ...inactive], needsYou,
