@@ -194,12 +194,13 @@ describe('Admin CBT Feedback & Gate Panels + App Shell Integration', () => {
                 role: 'member',
                 default_closet: `closet_${id}`,
                 onboarding_status: 'completed',
-                created_at: signedUpAt,
+                // Member 106, the sixth, signed up a week earlier and never came back.
+                created_at: id > 105 ? new Date(Date.parse(signedUpAt) - 7 * 86_400_000).toISOString() : signedUpAt,
                 last_active_at: null,
               }));
             }
             if (sql.includes('FROM product_events')) {
-              return ids.map((id) => ({ user_id: id, event_name: 'outfit_saved', created_at: returnedOnDay15At }));
+              return ids.filter((id) => id <= 105).map((id) => ({ user_id: id, event_name: 'outfit_saved', created_at: returnedOnDay15At }));
             }
             return [];
           },
@@ -217,6 +218,10 @@ describe('Admin CBT Feedback & Gate Panels + App Shell Integration', () => {
     assert.equal(small.cohorts[0].cohortSize, 4);
     assert.equal(small.cohorts[0].d7Pct, null);
     assert.equal(small.kpis.d7RetentionPct, null);
+
+    const oneAlone = await computeCbtAnalyticsReport(stubDb(6));
+    assert.deepEqual(oneAlone.cohorts.map((c: any) => [c.cohortSize, c.d7Pct]), [[5, 100], [1, null]]);
+    assert.equal(oneAlone.kpis.d7RetentionPct, 100, 'the overall rate does not give the single member away');
 
     const panelSrc = readText('src/components/admin/AdminCbtAnalyticsPanel.tsx');
     assert.ok(panelSrc.includes('7일 이후'));

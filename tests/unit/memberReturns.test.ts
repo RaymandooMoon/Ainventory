@@ -82,6 +82,7 @@ describe('recording a return', () => {
   it('goes by the Korean day at midnight and reads both stored time formats', async () => {
     assert.equal(koreanDayNumber('2027-01-01 14:59:59')! + 1, koreanDayNumber('2027-01-01 15:00:00'));
     assert.equal(koreanDayNumber('2027-01-01 15:00:00'), koreanDayNumber('2027-01-01T15:00:00.000Z'));
+    assert.equal(koreanDayNumber('2027-01-01T15:00:00'), koreanDayNumber('2027-01-01T15:00:00Z'));
     assert.equal(koreanDayNumber(''), null);
     await member(1, '2027-01-01 14:59:59');
     const almost = createMemberReturnRecorder(db, { recordFrom: FROM, now: () => Date.parse('2027-01-07T14:59:59Z') });
@@ -140,13 +141,17 @@ describe('the totals', () => {
   const report = (day: number, recordFrom: string | null = FROM) =>
     countReturningMembers(db, { recordFrom, ownerEmail: OWNER, now: noon(day) });
 
-  it('counts a member only when the window is over', async () => {
+  // Day 0 is Friday 1 January 2027, so Mondays are days 3, 10, 17, 24, 31, 38.
+  it('counts a member only when the window is over, as of the last Monday', async () => {
     for (let id = 1; id <= 6; id += 1) await member(id, at(0));
     for (const id of [1, 2, 3]) await visit(id, 9);
-    assert.deepEqual((await report(13)).weeks[0].total, { hidden: true });
-    assert.deepEqual((await report(14)).weeks[0].total, { members: 6, returned: 3, percent: 50 });
-    assert.deepEqual((await report(14)).weeks[1].total, { hidden: true });
-    assert.deepEqual((await report(35)).weeks[1].total, { members: 6, returned: 0, percent: 0 });
+    assert.deepEqual((await report(16)).weeks[0].total, { members: 0, returned: 0, percent: null });
+    const week3 = await report(17);
+    assert.equal(week3.asOf, '2027-01-18');
+    assert.deepEqual(week3.weeks[0].total, { members: 6, returned: 3, percent: 50 });
+    assert.deepEqual(week3.weeks[1].total, { members: 0, returned: 0, percent: null });
+    assert.deepEqual(await report(23), week3, 'the same all week');
+    assert.deepEqual((await report(38)).weeks[1].total, { members: 6, returned: 0, percent: 0 });
   });
 
   it('groups by the clothes added before the window, without starter clothes or the wish list', async () => {
@@ -158,7 +163,7 @@ describe('the totals', () => {
     }
     await clothes(6, 12, at(0), '[starter_capsule] basic');
     await db.prepare("INSERT INTO garments (closet_owner, owner_user_id, notes, created_at) VALUES ('wishlist_u6', 6, '', ?)").run(at(1));
-    const [week1] = (await report(14)).weeks;
+    const [week1] = (await report(17)).weeks;
     assert.deepEqual(week1.groups, [
       { key: '0', members: 5, returned: 0, percent: 0 },
       { key: '1-9', members: 5, returned: 5, percent: 100 },
@@ -167,35 +172,55 @@ describe('the totals', () => {
     ]);
   });
 
-  it('hides a group under five and the next one that would give it away', async () => {
+  it('gives an old garment without an owner only to a closet with one member', async () => {
+    for (let id = 1; id <= 10; id += 1) await member(id, at(0));
+    await db.prepare("UPDATE users SET default_closet = 'ours' WHERE id IN (1, 2)").run();
+    const old = (closet: string) => db.prepare("INSERT INTO garments (closet_owner, owner_user_id, notes, created_at) VALUES (?, NULL, '', ?)").run(closet, at(0));
+    await old('ours');
+    for (let id = 3; id <= 7; id += 1) await old(`closet_${id}`);
+    assert.deepEqual((await report(17)).members.groups.map((g: any) => g.members), [5, 5, 0, 0]);
+  });
+
+  it('closes every split when one group anywhere is small', async () => {
     for (let id = 1; id <= 18; id += 1) await member(id, at(0));
-    await clothes(1, 1, at(0));
-    for (let id = 2; id <= 7; id += 1) await clothes(id, 10, at(0));
-    const { members, weeks } = await report(14);
-    for (const groups of [members.groups, weeks[0].groups]) {
-      assert.deepEqual(groups.map((g: any) => [g.key, g.hidden === true]), [['0', false], ['1-9', true], ['10-39', true], ['40+', false]]);
-    }
+    await clothes(1, 1, at(20));
+    const { members, weeks } = await report(38);
+    for (const table of [members, ...weeks]) assert.ok(table.groups.every((g: any) => g.hidden && Object.keys(g).length === 2));
     assert.deepEqual(members.total, { members: 18 });
-    assert.deepEqual(weeks[0].groups[1], { key: '1-9', hidden: true });
+    assert.deepEqual(weeks[0].total, { members: 18, returned: 0, percent: 0 });
+  });
+
+  it('closes a total that differs from the other week by a few members', async () => {
+    for (let id = 1; id <= 5; id += 1) await member(id, at(0));
+    await member(6, at(10));
+    for (let id = 1; id <= 6; id += 1) await visit(id, id === 6 ? 18 : 8);
+    const { weeks } = await report(38);
+    assert.deepEqual(weeks[0].total, { members: 6, returned: 6, percent: 100 });
+    assert.deepEqual(weeks[1].total, { hidden: true });
+    assert.ok(weeks[1].groups.every((g: any) => g.hidden));
   });
 
   it('holds nothing about one member and says when recording is off', async () => {
     for (let id = 1; id <= 6; id += 1) await member(id, at(0));
     const off = await report(40, null);
     assert.equal(off.recordingFrom, null);
-    assert.deepEqual(off.weeks.map((w: any) => w.total), [{ hidden: true }, { hidden: true }]);
+    assert.ok(off.weeks.every((w: any) => w.total.members === 0));
     assert.equal(/example\.com|closet_|"id"|m1/.test(JSON.stringify(await report(40))), false);
   });
 });
 
 describe('the owner route', () => {
-  async function call(sessionUser: any) {
+  function route() {
     let handler: any;
     registerMemberReturnRoute({ get: (_path: string, fn: any) => { handler = fn; } } as any, {
-      db, env: { CHAIRMAN_EMAIL: OWNER }, resolveOptionalSessionUser: async () => sessionUser, recordFrom: FROM,
+      db, env: { CHAIRMAN_EMAIL: OWNER }, resolveOptionalSessionUser: async (req: any) => req.sessionUser, recordFrom: FROM, now: () => clock,
     } as any);
+    return handler;
+  }
+  let clock = noon(17);
+  async function call(sessionUser: any, handler: any = route()) {
     const res: any = { headers: {}, code: 200, setHeader(k: string, v: string) { this.headers[k] = v; }, status(c: number) { this.code = c; return this; }, json(b: any) { this.body = b; return this; } };
-    await handler({ headers: {} }, res);
+    await handler({ headers: {}, sessionUser }, res);
     return res;
   }
 
@@ -209,5 +234,17 @@ describe('the owner route', () => {
     assert.equal(res.code, 200);
     assert.equal(res.headers['Cache-Control'], 'private, no-store');
     assert.equal(res.body.recordingFrom, FROM);
+  });
+
+  it('works the totals out once an hour', async () => {
+    const handler = route();
+    const members = async () => (await call({ email: OWNER, role: 'member' }, handler)).body.members.total.members;
+    for (let id = 1; id <= 5; id += 1) await member(id, at(0));
+    assert.equal(await members(), 5);
+    await member(6, at(0));
+    clock += 3_599_000;
+    assert.equal(await members(), 5);
+    clock += 1_000;
+    assert.equal(await members(), 6);
   });
 });

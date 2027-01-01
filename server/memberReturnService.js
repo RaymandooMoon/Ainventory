@@ -40,7 +40,7 @@ export function koreanDayNumber(value) {
   let ms = value instanceof Date ? value.getTime() : typeof value === 'number' ? value : NaN;
   if (typeof value === 'string') {
     const raw = value.trim();
-    ms = Date.parse(/^\d{4}-\d{2}-\d{2} [\d:.]+$/.test(raw) ? `${raw.replace(' ', 'T')}Z` : raw);
+    ms = Date.parse(/^\d{4}-\d{2}-\d{2}[ T][\d:.]+$/.test(raw) ? `${raw.replace(' ', 'T')}Z` : raw);
   }
   return Number.isFinite(ms) ? Math.floor((ms + KST_OFFSET_MS) / DAY_MS) : null;
 }
@@ -78,6 +78,7 @@ const MEMBER_SQL = `LOWER(COALESCE(u.role, 'member')) NOT IN ('admin', 'site_dem
  * Notes that the signed-in member is here now, if today lies in one of the two windows.
  * Never throws and never delays the answer it is called from.
  *
+ * @param {any} db
  * @param {{ recordFrom?: string | null; ownerEmail?: string; now?: () => number }} [options]
  */
 export function createMemberReturnRecorder(db, {
@@ -120,43 +121,52 @@ export async function getMemberReturnWeeks(db, userId) {
   return rows.map((row) => Number(row.week));
 }
 
-const hidden = (group) => ({ key: group.key, hidden: true });
-
-/**
- * Hides groups under MIN_GROUP_MEMBERS. When the hidden ones together are still fewer than that,
- * the next smallest group goes too, so nobody can work them out from the total.
- */
-function hideSmall(groups, total) {
-  if (total.members < MIN_GROUP_MEMBERS) return { total: { hidden: true }, groups: groups.map(hidden) };
-  const filled = groups.filter((g) => g.members > 0).sort((a, b) => a.members - b.members);
-  const away = new Set(filled.filter((g) => g.members < MIN_GROUP_MEMBERS));
-  const sum = () => [...away].reduce((n, g) => n + g.members, 0);
-  for (const group of filled) {
-    if (away.size === 0 || (away.size > 1 && sum() >= MIN_GROUP_MEMBERS)) break;
-    away.add(group);
-  }
-  return { total, groups: groups.map((g) => (away.has(g) ? hidden(g) : g)) };
-}
-
 const percent = (part, all) => (all > 0 ? Math.round((part / all) * 100) : null);
 
 function groupMembers(rows) {
-  const groups = GARMENT_GROUPS.map(({ key, min, max }) => {
-    const inGroup = rows.filter((r) => r.garments >= min && r.garments <= max);
-    const returned = inGroup.filter((r) => r.returned).length;
-    return { key, members: inGroup.length, returned, percent: percent(returned, inGroup.length) };
+  const count = (list) => {
+    const returned = list.filter((r) => r.returned).length;
+    return { members: list.length, returned, percent: percent(returned, list.length) };
+  };
+  return {
+    total: count(rows),
+    groups: GARMENT_GROUPS.map(({ key, min, max }) => ({
+      key, ...count(rows.filter((r) => r.garments >= min && r.garments <= max)),
+    })),
+  };
+}
+
+const isSmall = ({ members }) => members > 0 && members < MIN_GROUP_MEMBERS;
+
+/**
+ * Hides what could point at a few members. The tables cover the same people, so they are judged
+ * together: one small group anywhere closes the split by clothes everywhere, and a week that
+ * differs from the other week by a few members is closed too.
+ */
+function hideSmall(tables) {
+  const showGroups = !tables.some(({ groups }) => groups.some(isSmall));
+  const shown = [];
+  return tables.map(({ week, total, groups }) => {
+    const nearOther = week && shown.some((members) => isSmall({ members: Math.abs(members - total.members) }));
+    const showTotal = !isSmall(total) && (total.members === 0 || !nearOther);
+    if (showTotal && week) shown.push(total.members);
+    return {
+      total: showTotal ? total : { hidden: true },
+      groups: showTotal && showGroups ? groups : groups.map(({ key }) => ({ key, hidden: true })),
+    };
   });
-  const returned = rows.filter((r) => r.returned).length;
-  return hideSmall(groups, { members: rows.length, returned, percent: percent(returned, rows.length) });
 }
 
 const membersOnly = ({ returned: _returned, percent: _percent, ...rest }) => rest;
-const withoutReturns = ({ total, groups }) => ({ total: membersOnly(total), groups: groups.map(membersOnly) });
 
 /**
  * Totals for the owner's page. Holds no id, name, address or date of any member.
  * Accounts that were deleted are gone from both sides of the count, so the share reads high.
+ * The numbers stand as of the last Monday in Korea: a page that moved every day would show one
+ * member's return as the count goes up by one.
+ * The split uses the clothes a member still has; deleting clothes can move someone to another group.
  *
+ * @param {any} db
  * @param {{ recordFrom?: string | null; ownerEmail?: string; now?: number }} [options]
  */
 export async function countReturningMembers(db, {
@@ -164,14 +174,18 @@ export async function countReturningMembers(db, {
 } = {}) {
   await ensureMemberReturnTable(db);
   const today = koreanDayNumber(now);
+  const asOf = today - ((today + 3) % 7); // Day 0, 1 January 1970, was a Thursday.
   const from = dayNumberOfDate(recordFrom);
   const members = (await db.prepare(`SELECT u.id, u.default_closet, u.created_at FROM users u WHERE ${MEMBER_SQL}`)
     .all(ownerEmail.trim().toLowerCase()))
     .map((u) => ({ id: Number(u.id), closet: String(u.default_closet || ''), signedUp: koreanDayNumber(u.created_at), days: [] }))
-    .filter((u) => u.signedUp !== null);
+    .filter((u) => u.signedUp !== null && u.signedUp < asOf);
 
   const byId = new Map(members.map((m) => [m.id, m]));
-  const byCloset = new Map(members.map((m) => [m.closet, m]));
+  // An old garment without an owner counts only when its closet belongs to one member alone.
+  const shared = new Set((await db.prepare('SELECT default_closet FROM users GROUP BY default_closet HAVING COUNT(*) > 1').all())
+    .map((row) => String(row.default_closet || '')));
+  const byCloset = new Map(members.filter((m) => m.closet && !shared.has(m.closet)).map((m) => [m.closet, m]));
   // The clothes a member added: no wish list and none of the starter clothes put there at sign-up.
   const garments = await db.prepare(`SELECT owner_user_id, closet_owner, created_at FROM garments
     WHERE closet_owner NOT LIKE 'wishlist%' AND COALESCE(notes, '') NOT LIKE ?`).all(`${STARTER_CAPSULE_NOTE_TAG}%`);
@@ -184,35 +198,44 @@ export async function countReturningMembers(db, {
   const back = new Set((await db.prepare('SELECT user_id, week FROM member_return_weeks').all())
     .map((row) => `${row.user_id}:${row.week}`));
 
+  const [week1, week4, all] = hideSmall([
+    ...RETURN_WINDOWS.map(({ week, firstDay, lastDay }) => ({ week, ...groupMembers(members
+      // Counted once the window is over. Clothes added on the return don't decide the group.
+      .filter((m) => from !== null && m.signedUp + firstDay >= from && m.signedUp + lastDay < asOf)
+      .map((m) => ({
+        garments: m.days.filter((day) => day < m.signedUp + firstDay).length,
+        returned: back.has(`${m.id}:${week}`),
+      }))) })),
+    groupMembers(members.map((m) => ({ garments: m.days.length, returned: false }))),
+  ]);
   return {
     minGroup: MIN_GROUP_MEMBERS,
+    asOf: new Date(asOf * DAY_MS).toISOString().slice(0, 10),
     recordingFrom: from === null ? null : recordFrom,
-    members: withoutReturns(groupMembers(members.map((m) => ({ garments: m.days.length, returned: false })))),
-    weeks: RETURN_WINDOWS.map(({ week, firstDay, lastDay }) => ({
-      week, firstDay, lastDay,
-      // Counted once the window is over. The group is the closet as it stood before the window,
-      // so clothes added on the return don't decide it.
-      ...groupMembers(members
-        .filter((m) => from !== null && m.signedUp + firstDay >= from && m.signedUp + lastDay < today)
-        .map((m) => ({
-          garments: m.days.filter((day) => day < m.signedUp + firstDay).length,
-          returned: back.has(`${m.id}:${week}`),
-        }))),
-    })),
+    members: { total: membersOnly(all.total), groups: all.groups.map(membersOnly) },
+    weeks: [week1, week4].map((table, i) => ({ ...RETURN_WINDOWS[i], ...table })),
   };
 }
 
-/** Owner-only GET `/dev-hq/returning-members`: the totals above, never cached. */
+const REPORT_KEPT_MS = 3_600_000;
+
+/** Owner-only GET `/dev-hq/returning-members`: the totals above, worked out at most once an hour. */
 export function registerMemberReturnRoute(router, {
-  db, env = process.env, resolveOptionalSessionUser = null, recordFrom = MEMBER_RETURN_RECORD_FROM,
+  db, env = process.env, resolveOptionalSessionUser = null, recordFrom = MEMBER_RETURN_RECORD_FROM, now = Date.now,
 }) {
+  let kept = null;
   router.get('/dev-hq/returning-members', async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     try {
       const access = await resolveDevHqAccessTier(req, { db, env, resolveOptionalSessionUser });
       if (!access.authenticated) return res.status(403).json({ ok: false, error: 'DEV_HQ_CHAIRMAN_REQUIRED' });
-      const report = await countReturningMembers(db, { recordFrom, ownerEmail: resolveChairmanRecipient(env) });
-      return res.json({ ok: true, ...report });
+      const at = now();
+      if (!kept || at - kept.at >= REPORT_KEPT_MS) {
+        const made = { at, report: countReturningMembers(db, { recordFrom, ownerEmail: resolveChairmanRecipient(env), now: at }) };
+        kept = made;
+        made.report.catch(() => { if (kept === made) kept = null; });
+      }
+      return res.json({ ok: true, ...(await kept.report) });
     } catch (err) {
       console.warn('[memberReturn] report failed:', String(err?.message || err).slice(0, 120));
       return res.status(500).json({ ok: false, error: 'RETURNING_MEMBERS_FAILED' });

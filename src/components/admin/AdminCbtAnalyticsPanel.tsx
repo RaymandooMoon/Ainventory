@@ -369,7 +369,7 @@ export default function AdminCbtAnalyticsPanel({
           <p style={{ margin: 0, fontSize: '0.72rem', opacity: 0.68 }}>
             {tx(
               lang,
-              '옷 등록이나 코디 저장 같은 활동만 셉니다. 앱을 열기만 한 날은 빠집니다. 셀 회원이 5명보다 적으면 -로 둡니다.',
+              '옷 등록이나 코디 저장 같은 활동만 셉니다. 앱을 열기만 한 날은 기록이 없어 빠집니다. 셀 회원이 5명보다 적으면 -로 둡니다.',
               'Counts actions such as adding clothes or saving a look, not days the app was only opened. Shows - when fewer than 5 members can be counted.'
             )}
           </p>

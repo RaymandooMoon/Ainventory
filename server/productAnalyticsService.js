@@ -493,9 +493,16 @@ export async function computeCbtAnalyticsReport(db, { lookbackDays = 56 } = {}) 
       d28Pct: returnRate(c.d28Retained, c.d28Eligible),
     }));
 
-  const eligibleD7Cohorts = Array.from(cohortMap.values()).filter((c) => c.d7Eligible > 0);
-  const totalD7Eligible = eligibleD7Cohorts.reduce((acc, c) => acc + c.d7Eligible, 0);
-  const totalD7Retained = eligibleD7Cohorts.reduce((acc, c) => acc + c.d7Retained, 0);
+  // When the weeks without a rate hold only a few members together, the overall rate would give
+  // them away, so it is taken from the weeks that are shown.
+  const d7Cohorts = Array.from(cohortMap.values());
+  const sum = (list, key) => list.reduce((acc, c) => acc + c[key], 0);
+  const shownWeeks = new Set(cohorts.filter((c) => c.d7Pct !== null).map((c) => c.cohortWeek));
+  const withRate = d7Cohorts.filter((c) => shownWeeks.has(c.cohortWeek));
+  const unseen = sum(d7Cohorts, 'd7Eligible') - sum(withRate, 'd7Eligible');
+  const overall = returnRate(0, unseen) === null ? withRate : d7Cohorts;
+  const totalD7Eligible = sum(overall, 'd7Eligible');
+  const totalD7Retained = sum(overall, 'd7Retained');
   const d7RetentionPct = returnRate(totalD7Retained, totalD7Eligible);
 
   const pct = (n) => (totalRegisteredUsers > 0 ? Math.round((n / totalRegisteredUsers) * 100) : 0);
