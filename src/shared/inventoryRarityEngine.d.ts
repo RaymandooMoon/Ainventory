@@ -27,6 +27,8 @@ export interface ComputedGarmentInventoryGrade {
   readonly isUnidentified: boolean;
   readonly isSampleItem: boolean;
   readonly isAuthenticated: boolean;
+  readonly isAuthenticityEdited: boolean;
+  readonly authenticityEditedAt: string | null;
   readonly isPossessionVerified: boolean;
   readonly brandTier: BrandHeritageTier;
   readonly benchmarkCategory: string;

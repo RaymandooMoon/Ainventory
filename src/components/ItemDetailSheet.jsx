@@ -37,6 +37,10 @@ import {
 import { fetchPickupConfig } from '../services/pickupClient.ts';
 import { getPickupAccountKey } from '../services/pickupRequestModel.ts';
 import { verifyGarmentPossession } from '../services/possessionCaptureService.ts';
+import {
+  buildResaleKitGarmentWithUnsavedEdits,
+  formatGarmentAuthenticityEditedLabel,
+} from '../shared/authenticityEditStatus.js';
 import { buildGarmentEditPatch, mergeGarmentDetails, overlayEditedFields } from '../shared/garmentEditPatch.js';
 import { costPerWear } from '../shared/costPerWear.js';
 import { computeGarmentInventoryGrade, isSampleOrStarterGarment } from '../shared/inventoryRarityEngine.js';
@@ -265,7 +269,12 @@ function ItemDetailContent({
   const [verifyingPossession, setVerifyingPossession] = useState(false);
   const [authGuardOpen, setAuthGuardOpen] = useState(false);
   const [authCertOpen, setAuthCertOpen] = useState(false);
-  const authenticityAction = getAuthenticityAction(String(garment.authenticity_status || 'unverified').toLowerCase(), lang);
+  const authenticityAction = getAuthenticityAction(
+    String(garment.authenticity_status || 'unverified').toLowerCase(),
+    lang,
+    garment
+  );
+  const editedAuthLabel = formatGarmentAuthenticityEditedLabel(garment, lang);
   const canUseAuthenticityGuard =
     Boolean(user) &&
     Number(user?.id) > 0 &&
@@ -1269,13 +1278,20 @@ function ItemDetailContent({
           style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-            <span className={`inv-rarity-pill ${rarity.isUnidentified && rarity.tier === 'normal' ? 'inv-grade-unidentified' : rarity.tokens.cssClass}`}>
-              <ShieldCheck size={12} aria-hidden="true" />
-              <span>
-                {lang === 'en' ? rarity.tokens.labelEn : rarity.tokens.labelKo}
-                {rarity.isUnidentified ? (lang === 'en' ? ' · Unidentified' : ' · 미감정') : ''}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <span className={`inv-rarity-pill ${rarity.isUnidentified && rarity.tier === 'normal' ? 'inv-grade-unidentified' : rarity.tokens.cssClass}`}>
+                <ShieldCheck size={12} aria-hidden="true" />
+                <span>
+                  {lang === 'en' ? rarity.tokens.labelEn : rarity.tokens.labelKo}
+                  {rarity.isUnidentified ? (lang === 'en' ? ' · Unidentified' : ' · 미감정') : ''}
+                </span>
               </span>
-            </span>
+              {editedAuthLabel ? (
+                <span className="inv-rarity-edited-note" data-auth-edited-note="true">
+                  {editedAuthLabel}
+                </span>
+              ) : null}
+            </div>
             {isPossessionVerified ? (
               <span style={{ fontSize: '0.75rem', opacity: 0.72 }}>
                 {tx(lang, '실물 소유 확인 완료', 'Physical ownership verified')}
@@ -1419,6 +1435,8 @@ function ItemDetailContent({
               authenticity_status: submission.status === 'cancelled' ? 'unverified' : submission.status,
               authenticity_partner: submission.status === 'cancelled' ? null : submission.partnerId,
               authenticity_submission_id: submission.status === 'cancelled' ? null : submission.id,
+              authenticity_edited: false,
+              authenticity_edited_at: null,
               possession_verified: true,
             });
             setAuthCertOpen(true);
@@ -1436,13 +1454,38 @@ function ItemDetailContent({
             setAuthCertOpen(false);
             setAuthGuardOpen(true);
           }}
-          onVerdictApplied={({ submission, promotedRarity, xpAward }) => {
+          onVerdictApplied={({
+            submission,
+            promotedRarity,
+            xpAward,
+            authenticityEdited,
+            authenticityEditedAt,
+          }) => {
+            const nextStatus =
+              submission.status === 'cancelled' ? 'unverified' : submission.status;
+            const nextEdited =
+              nextStatus === 'authentic'
+                ? typeof authenticityEdited === 'boolean'
+                  ? authenticityEdited
+                  : Boolean(garment.authenticity_edited)
+                : false;
+            const nextEditedAt =
+              nextStatus === 'authentic' && nextEdited
+                ? authenticityEditedAt !== undefined
+                  ? authenticityEditedAt
+                  : (garment.authenticity_edited_at ?? null)
+                : null;
             onUpdated?.({
               ...garment,
-              authenticity_status: submission.status === 'cancelled' ? 'unverified' : submission.status,
+              authenticity_status: nextStatus,
               authenticity_partner: submission.status === 'cancelled' ? null : submission.partnerId,
               authenticity_submission_id: submission.status === 'cancelled' ? null : submission.id,
-              authenticity_verified_at: submission.status === 'authentic' ? submission.completedAt : garment.authenticity_verified_at,
+              authenticity_verified_at:
+                submission.status === 'authentic'
+                  ? submission.completedAt
+                  : garment.authenticity_verified_at,
+              authenticity_edited: nextEdited,
+              authenticity_edited_at: nextEditedAt,
               inventory_grade: promotedRarity?.tier || garment.inventory_grade,
               rarity: promotedRarity || garment.rarity,
             });
@@ -2871,30 +2914,51 @@ function ItemDetailContent({
         open={resaleKitOpen}
         onClose={() => setResaleKitOpen(false)}
         initialTab="resale"
-        garment={{
-          ...overlayEditedFields(
-            { ...garment, price: garment.price > 0 ? garment.price : garment.purchase_price },
+        garment={(() => {
+          const savedResaleBase = {
+            ...garment,
+            price: garment.price > 0 ? garment.price : garment.purchase_price,
+          };
+          const basePriceValue =
+            editPrice === editBase.price ? (parseSafePriceKrw(price) ?? 0) : editBase.price;
+          const overlaid = {
+            ...overlayEditedFields(
+              savedResaleBase,
+              {
+                fabric: effectiveFabric,
+                size: size.trim(),
+                material_composition: materialComposition.trim(),
+                price: parseSafePriceKrw(price) ?? 0,
+                purchase_date: purchaseDate.trim(),
+                purchase_store: purchaseStore.trim(),
+                care_tip: careTip.trim(),
+              },
+              {
+                ...editBase,
+                price: basePriceValue,
+              }
+            ),
+            garment_details: {
+              ...(garmentDetails && typeof garmentDetails === 'object' ? garmentDetails : {}),
+              care_profile: careProfile,
+            },
+          };
+          return buildResaleKitGarmentWithUnsavedEdits(
+            { ...overlaid, price: savedResaleBase.price },
             {
-              fabric: effectiveFabric,
-              size: size.trim(),
-              material_composition: materialComposition.trim(),
-              price: parseSafePriceKrw(price) ?? 0,
-              purchase_date: purchaseDate.trim(),
-              purchase_store: purchaseStore.trim(),
-              care_tip: careTip.trim(),
+              name,
+              brand,
+              price: overlaid.price,
+              localizedName: localizeGarmentName(garment.name || '', lang),
+              localizedBrand: localizeBrandName(garment.brand || '', lang),
             },
             {
-              ...editBase,
-              price: editPrice === editBase.price ? (parseSafePriceKrw(price) ?? 0) : editBase.price,
+              name: editBase.name,
+              brand: editBase.brand,
+              price: basePriceValue,
             }
-          ),
-          name,
-          brand,
-          garment_details: {
-            ...(garmentDetails && typeof garmentDetails === 'object' ? garmentDetails : {}),
-            care_profile: careProfile,
-          },
-        }}
+          );
+        })()}
         closetGarments={closetGarments}
         onGarmentsUpdated={(updatedList) => {
           updatedList.forEach((item) => onUpdated?.(item));

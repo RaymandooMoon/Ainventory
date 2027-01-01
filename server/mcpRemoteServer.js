@@ -11,6 +11,10 @@
  */
 
 import crypto from 'node:crypto';
+import {
+  evaluateAuthenticityEditState,
+  formatAuthenticityEditedLabel,
+} from '../src/shared/authenticityEditStatus.js';
 import { INACTIVE_CLOSET_STATUSES } from '../src/shared/garmentStatus.js';
 import { computeGarmentInventoryGrade } from '../src/shared/inventoryRarityEngine.js';
 import {
@@ -1386,6 +1390,8 @@ const MCP_GARMENT_SELECT_COLUMNS = [
   'official_locked',
   'possession_verified',
   'authenticity_status',
+  'authenticity_certified_json',
+  'authenticity_edited_at',
   'inventory_grade',
   'created_at',
 ].join(', ');
@@ -1592,6 +1598,8 @@ function neutralizeGarmentForStyleScope(garment) {
     official_locked: 0,
     possession_verified: 0,
     authenticity_status: null,
+    authenticity_certified_json: null,
+    authenticity_edited_at: null,
     inventory_grade: null,
     created_at: null,
   };
@@ -1876,12 +1884,20 @@ export async function handleMcpJsonRpcRequest(
     : rawGarments.map(neutralizeGarmentForStyleScope);
   const benchmarks =
     canReadCloset && workingGarments.length > 0 ? await getCategoryPriceBenchmarks(db) : new Map();
-  const enriched = workingGarments.map((g) => ({
-    ...g,
-    rarity: canReadCloset
-      ? computeGarmentInventoryGrade(g, workingGarments, { benchmarks })
-      : { tier: 'normal' },
-  }));
+  const enriched = workingGarments.map((g) => {
+    const editState = canReadCloset
+      ? evaluateAuthenticityEditState(g)
+      : { edited: false, editedAt: null };
+    const { authenticity_certified_json: _omitBaseline, ...safeGarment } = g;
+    return {
+      ...safeGarment,
+      authenticity_edited: Boolean(editState.edited),
+      authenticity_edited_at: editState.editedAt,
+      rarity: canReadCloset
+        ? computeGarmentInventoryGrade(safeGarment, workingGarments, { benchmarks })
+        : { tier: 'normal' },
+    };
+  });
 
   if (method === 'resources/read') {
     const progression = await getProgressionSnapshot(db, authCtx.user.id);
@@ -1911,6 +1927,16 @@ export async function handleMcpJsonRpcRequest(
                 grade: g.grade,
                 possessionVerified: g.possessionVerified,
                 wearCount: g.wearCount,
+                ...(g.authenticityStatus === 'authentic'
+                  ? {
+                      authenticityStatus: 'authentic',
+                      authenticityEdited: Boolean(g.authenticityEdited),
+                      authenticityEditedAt: g.authenticityEditedAt || null,
+                      ...(g.authenticityEdited && g.authenticityEditedLabel
+                        ? { authenticityEditedLabel: g.authenticityEditedLabel }
+                        : {}),
+                    }
+                  : {}),
                 ...(g.imageUrl ? { imageUrl: g.imageUrl } : {}),
               })),
             }),
@@ -1967,6 +1993,16 @@ export async function handleMcpJsonRpcRequest(
                   grade: g.grade,
                   wearCount: g.wearCount,
                   price: g.price,
+                  ...(g.authenticityStatus === 'authentic'
+                    ? {
+                        authenticityStatus: 'authentic',
+                        authenticityEdited: Boolean(g.authenticityEdited),
+                        authenticityEditedAt: g.authenticityEditedAt || null,
+                        ...(g.authenticityEdited && g.authenticityEditedLabel
+                          ? { authenticityEditedLabel: g.authenticityEditedLabel }
+                          : {}),
+                      }
+                    : {}),
                   ...(g.imageUrl ? { imageUrl: g.imageUrl } : {}),
                 })),
               }),
@@ -2069,12 +2105,33 @@ export async function handleMcpJsonRpcRequest(
       const sleepingSummary = enriched
         .filter((g) => Number(g.wear_count || 0) === 0)
         .slice(0, 8)
-        .map((g) => ({
-          id: Number(g.id) || 0,
-          name: stripMcpControlChars(String(g.name || ''), 60) || 'Unworn Piece',
-          category: stripMcpControlChars(String(g.category || ''), 24) || 'item',
-          grade: stripMcpControlChars(String(g.rarity?.tier || ''), 16) || 'normal',
-        }));
+        .map((g) => {
+          const isAuth = canReadCloset && g.authenticity_status === 'authentic';
+          const isEdited = isAuth && g.authenticity_edited === true;
+          const editedAt = isEdited ? g.authenticity_edited_at || null : null;
+          return {
+            id: Number(g.id) || 0,
+            name: stripMcpControlChars(String(g.name || ''), 60) || 'Unworn Piece',
+            category: stripMcpControlChars(String(g.category || ''), 24) || 'item',
+            grade: stripMcpControlChars(String(g.rarity?.tier || ''), 16) || 'normal',
+            ...(isAuth
+              ? {
+                  authenticityStatus: 'authentic',
+                  authenticityEdited: isEdited,
+                  authenticityEditedAt: editedAt,
+                  ...(isEdited
+                    ? {
+                        authenticityEditedLabel: formatAuthenticityEditedLabel(
+                          true,
+                          editedAt,
+                          'en'
+                        ),
+                      }
+                    : {}),
+                }
+              : {}),
+          };
+        });
       const verifiedPhysicalCount = enriched.filter((g) => Number(g.possession_verified || 0) === 1).length;
       const a2uiResource = buildMcpStatsA2uiResource({
         totalGarments,

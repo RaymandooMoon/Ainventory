@@ -1447,6 +1447,8 @@ export async function initDb() {
     'ALTER TABLE garments ADD COLUMN authenticity_partner TEXT DEFAULT NULL',
     'ALTER TABLE garments ADD COLUMN authenticity_submission_id INTEGER DEFAULT NULL',
     'ALTER TABLE garments ADD COLUMN authenticity_verified_at TEXT DEFAULT NULL',
+    'ALTER TABLE garments ADD COLUMN authenticity_certified_json TEXT DEFAULT NULL',
+    'ALTER TABLE garments ADD COLUMN authenticity_edited_at TEXT DEFAULT NULL',
     "ALTER TABLE garments ADD COLUMN inventory_grade TEXT NOT NULL DEFAULT 'normal'",
     "ALTER TABLE garments ADD COLUMN custom_rune_note TEXT DEFAULT ''",
     "ALTER TABLE wear_logs ADD COLUMN status TEXT NOT NULL DEFAULT 'worn'",
@@ -1461,13 +1463,22 @@ export async function initDb() {
     'ALTER TABLE newsletter_subscribers ADD COLUMN reconfirm_requested_at TEXT DEFAULT NULL',
   ];
 
+  const REQUIRED_AUTH_EDIT_ALTERS = new Set([
+    'ALTER TABLE garments ADD COLUMN authenticity_certified_json TEXT DEFAULT NULL',
+    'ALTER TABLE garments ADD COLUMN authenticity_edited_at TEXT DEFAULT NULL',
+  ]);
   for (const stmt of alterStatements) {
+    if (REQUIRED_AUTH_EDIT_ALTERS.has(stmt)) {
+      await applyRequiredAlterAllowingDuplicate(db, stmt);
+      continue;
+    }
     try {
       await db.exec(stmt);
     } catch {
       // Column already exists
     }
   }
+  await verifyGarmentAuthenticityEditColumns(db);
 
   // Core query-path indexes (SQLite + PostgreSQL compatible, idempotent on startup)
   const coreIndexStatements = [
@@ -2466,6 +2477,43 @@ export async function saveServerProfileConfig({
   if (!saved) return null;
 
   return getServerProfileConfig({ userId: numericUserId, profileKey });
+}
+
+/**
+ * Runs a required ALTER TABLE statement, ignoring only duplicate-column errors.
+ *
+ * @param {any} targetDb
+ * @param {string} stmt
+ */
+export async function applyRequiredAlterAllowingDuplicate(targetDb, stmt) {
+  try {
+    await targetDb.exec(stmt);
+  } catch (err) {
+    if (!/duplicate column|already exists/i.test(String(err?.message))) {
+      throw new Error(
+        `Failed to apply required garments column migration (${stmt}): ${err?.message || err}`,
+        { cause: err }
+      );
+    }
+  }
+}
+
+/**
+ * Confirms both authenticity edit tracking columns exist on garments before serving traffic.
+ *
+ * @param {any} [targetDb]
+ */
+export async function verifyGarmentAuthenticityEditColumns(targetDb = db) {
+  try {
+    await targetDb
+      .prepare('SELECT authenticity_certified_json, authenticity_edited_at FROM garments LIMIT 0')
+      .all();
+  } catch (err) {
+    throw new Error(
+      `garments table is missing required authenticity edit columns (authenticity_certified_json, authenticity_edited_at): ${err?.message || err}`,
+      { cause: err }
+    );
+  }
 }
 
 export default db;

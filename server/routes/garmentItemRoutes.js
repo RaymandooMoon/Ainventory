@@ -15,7 +15,20 @@ import {
   detectOfficialLockedPatchViolations,
   isGarmentFieldLocked,
 } from '../../src/shared/garmentAcquisition.js';
-import { prepareGarmentDetails, safeParseJsonObject } from '../garmentMediaHelpers.js';
+import {
+  areCertifiedValuesEqual,
+  buildCertifiedSnapshot,
+  isAuthenticityBaselineTrackedStatus,
+  normalizeCertifiedBrand,
+  normalizeCertifiedImageUrl,
+  normalizeCertifiedPrice,
+  parseCertifiedSnapshot,
+} from '../../src/shared/authenticityEditStatus.js';
+import {
+  prepareGarmentDetails,
+  readUploadSha256,
+  safeParseJsonObject,
+} from '../garmentMediaHelpers.js';
 import { mergeGarmentDetails } from '../../src/shared/garmentEditPatch.js';
 import { normalizeGarmentStatus } from '../../src/shared/garmentStatus.js';
 import {
@@ -211,6 +224,8 @@ export function registerGarmentItemRoutes(router, deps) {
 
     let uploadedImageUrl = null;
     let newlyUploadedUrl = null;
+    /** @type {string | null} */
+    let incomingImageSha256 = null;
     const trimmedCutoutSource =
       typeof body.cutout_source === 'string' && body.cutout_source.trim()
         ? String(body.cutout_source).trim().slice(0, 32)
@@ -220,7 +235,9 @@ export function registerGarmentItemRoutes(router, deps) {
       if (typeof saveDataUrlImage !== 'function') {
         return res.status(500).json({ error: '이미지 저장 모듈을 사용할 수 없습니다.' });
       }
-      const uploadRes = await saveDataUrlImage(body.image_data, existing.closet_owner, '');
+      const uploadRes = await saveDataUrlImage(body.image_data, existing.closet_owner, '', {
+        includeSha256: true,
+      });
       if (!uploadRes.ok || !uploadRes.url) {
         return res.status(uploadRes.status || 400).json({
           error: uploadRes.error || '보정된 이미지를 저장하지 못했습니다.',
@@ -230,7 +247,19 @@ export function registerGarmentItemRoutes(router, deps) {
         newlyUploadedUrl = uploadRes.url;
       }
       uploadedImageUrl = uploadRes.url;
+      incomingImageSha256 =
+        typeof uploadRes.sha256 === 'string' && uploadRes.sha256
+          ? uploadRes.sha256
+          : await readUploadSha256(uploadedImageUrl);
     }
+
+    const existingAuthStatus = String(existing.authenticity_status || '').trim().toLowerCase();
+    const existingImageSha256 =
+      uploadedImageUrl &&
+      incomingImageSha256 &&
+      isAuthenticityBaselineTrackedStatus(existingAuthStatus)
+        ? await readUploadSha256(existing.image_url)
+        : null;
 
     let patchOutcome;
     try {
@@ -387,32 +416,116 @@ export function registerGarmentItemRoutes(router, deps) {
           // Preserve server-gated heirloom inscription (writable only via PATCH /api/authenticity/garments/:garmentId/inscription)
           const nextCustomRuneNote = fresh.custom_rune_note || '';
 
+          const freshAuthStatus = String(fresh.authenticity_status || '').trim().toLowerCase();
+          const freshBaseline = parseCertifiedSnapshot(fresh.authenticity_certified_json);
+          const freshImgUrlNorm = normalizeCertifiedImageUrl(fresh.image_url);
+          const origImgUrlNorm = normalizeCertifiedImageUrl(fresh.original_front_url);
+          const baselineImgUrlNorm = freshBaseline
+            ? normalizeCertifiedImageUrl(freshBaseline.image_url)
+            : '';
+          const freshMatchesExistingImg =
+            normalizeCertifiedImageUrl(fresh.image_url) ===
+            normalizeCertifiedImageUrl(existing.image_url);
+
           let nextImageUrl = fresh.image_url;
           let nextOriginalFrontUrl = fresh.original_front_url || null;
           let nextCutoutSource = fresh.cutout_source || 'local';
           let nextCustomTexture = fresh.custom_texture;
           let replacedOldImageUrl = null;
+          /** @type {string | null} */
+          let discardUploadedUrl = null;
+          // 감정 때와 같은 파일을 새 주소로 다시 올렸으면 기준의 사진 주소만 새 주소로 바꾼다.
+          let certifiedPhotoMoved = false;
 
           if (uploadedImageUrl) {
-            if (
-              !nextOriginalFrontUrl &&
-              !isGarmentFieldLocked(fresh, 'original_front_url') &&
-              fresh.image_url &&
-              String(fresh.image_url).startsWith('/uploads/')
-            ) {
-              nextOriginalFrontUrl = fresh.image_url;
-            } else if (fresh.image_url && fresh.image_url !== uploadedImageUrl && fresh.image_url !== nextOriginalFrontUrl) {
-              replacedOldImageUrl = fresh.image_url;
-            }
-            nextImageUrl = uploadedImageUrl;
-            if (!isGarmentFieldLocked(fresh, 'custom_texture')) {
-              nextCustomTexture = nextImageUrl.startsWith('/uploads/') ? 1 : nextCustomTexture;
+            const matchesBaselineBytes = Boolean(
+              newlyUploadedUrl &&
+                incomingImageSha256 &&
+                freshBaseline &&
+                ((freshBaseline.image_sha256 &&
+                  incomingImageSha256 === freshBaseline.image_sha256) ||
+                  (!freshBaseline.image_sha256 &&
+                    freshImgUrlNorm === baselineImgUrlNorm &&
+                    freshMatchesExistingImg &&
+                    existingImageSha256 &&
+                    incomingImageSha256 === existingImageSha256))
+            );
+            const matchesLegacyCurrentBytes = Boolean(
+              newlyUploadedUrl &&
+                incomingImageSha256 &&
+                !freshBaseline &&
+                isAuthenticityBaselineTrackedStatus(freshAuthStatus) &&
+                freshMatchesExistingImg &&
+                existingImageSha256 &&
+                incomingImageSha256 === existingImageSha256
+            );
+
+            if (matchesLegacyCurrentBytes || (matchesBaselineBytes && freshImgUrlNorm === baselineImgUrlNorm)) {
+              discardUploadedUrl = newlyUploadedUrl;
+            } else if (matchesBaselineBytes && origImgUrlNorm && origImgUrlNorm === baselineImgUrlNorm) {
+              discardUploadedUrl = newlyUploadedUrl;
+              if (fresh.image_url && fresh.image_url !== fresh.original_front_url) {
+                replacedOldImageUrl = fresh.image_url;
+              }
+              nextImageUrl = fresh.original_front_url;
+            } else {
+              if (
+                !nextOriginalFrontUrl &&
+                !isGarmentFieldLocked(fresh, 'original_front_url') &&
+                fresh.image_url &&
+                String(fresh.image_url).startsWith('/uploads/')
+              ) {
+                nextOriginalFrontUrl = fresh.image_url;
+              } else if (
+                fresh.image_url &&
+                fresh.image_url !== uploadedImageUrl &&
+                fresh.image_url !== nextOriginalFrontUrl
+              ) {
+                replacedOldImageUrl = fresh.image_url;
+              }
+              nextImageUrl = uploadedImageUrl;
+              certifiedPhotoMoved = matchesBaselineBytes;
+              if (!isGarmentFieldLocked(fresh, 'custom_texture')) {
+                nextCustomTexture = nextImageUrl.startsWith('/uploads/') ? 1 : nextCustomTexture;
+              }
             }
             if (trimmedCutoutSource && !isGarmentFieldLocked(fresh, 'cutout_source')) {
               nextCutoutSource = trimmedCutoutSource;
             }
           } else if (trimmedCutoutSource && !isGarmentFieldLocked(fresh, 'cutout_source')) {
             nextCutoutSource = trimmedCutoutSource;
+          }
+
+          const didChangeImage =
+            normalizeCertifiedImageUrl(nextImageUrl) !== freshImgUrlNorm;
+          const didChangeBrand =
+            normalizeCertifiedBrand(nextBrand) !== normalizeCertifiedBrand(fresh.brand);
+          const didChangePrice =
+            normalizeCertifiedPrice(nextPrice) !== normalizeCertifiedPrice(fresh.price);
+          const didChangeCertifiedField = didChangeImage || didChangeBrand || didChangePrice;
+
+          let nextCertifiedJson = fresh.authenticity_certified_json ?? null;
+          let nextEditedAt = fresh.authenticity_edited_at ?? null;
+          if (didChangeCertifiedField) {
+            const nowIso = new Date().toISOString();
+            if (freshBaseline) {
+              const baseline = certifiedPhotoMoved
+                ? { ...freshBaseline, image_url: normalizeCertifiedImageUrl(nextImageUrl) }
+                : freshBaseline;
+              if (certifiedPhotoMoved) nextCertifiedJson = JSON.stringify(baseline);
+              const nextComparable = {
+                image_url: nextImageUrl,
+                brand: nextBrand,
+                price: nextPrice,
+              };
+              nextEditedAt = areCertifiedValuesEqual(baseline, nextComparable, null)
+                ? null
+                : nowIso;
+            } else if (isAuthenticityBaselineTrackedStatus(freshAuthStatus)) {
+              const priorSha = freshMatchesExistingImg ? existingImageSha256 : null;
+              nextCertifiedJson = JSON.stringify(buildCertifiedSnapshot(fresh, priorSha));
+              nextEditedAt = nowIso;
+            }
           }
 
           const inferredBagSpec = inferBagCarrySpec({
@@ -466,7 +579,8 @@ export function registerGarmentItemRoutes(router, deps) {
                   style_mood = ?, purchase_date = ?, purchase_store = ?, product_code = ?,
                   care_tip = ?, fit_note = ?, garment_details_json = ?, official_source_url = ?,
                   ownership_scope = ?, wishlist_url = ?, wishlist_priority = ?, custom_rune_note = ?,
-                  image_url = ?, original_front_url = ?, cutout_source = ?, custom_texture = ?
+                  image_url = ?, original_front_url = ?, cutout_source = ?, custom_texture = ?,
+                  authenticity_certified_json = ?, authenticity_edited_at = ?
               WHERE id = ? AND closet_owner = ?
             `)
             .run(
@@ -510,6 +624,8 @@ export function registerGarmentItemRoutes(router, deps) {
               nextOriginalFrontUrl,
               nextCutoutSource,
               nextCustomTexture,
+              nextCertifiedJson,
+              nextEditedAt,
               id,
               closetOwner
             );
@@ -525,7 +641,7 @@ export function registerGarmentItemRoutes(router, deps) {
                WHERE g.id = ? AND g.closet_owner = ?`
             )
             .get(id, closetOwner);
-          return { updated, replacedOldImageUrl };
+          return { updated, replacedOldImageUrl, discardUploadedUrl };
         },
         { need: 'editor' }
       );
@@ -549,6 +665,9 @@ export function registerGarmentItemRoutes(router, deps) {
       return res.status(403).json(patchOutcome.value.lockedError);
     }
 
+    if (patchOutcome.value.discardUploadedUrl) {
+      await enqueuePendingUploadUrls(db, [patchOutcome.value.discardUploadedUrl]);
+    }
     if (
       patchOutcome.value.replacedOldImageUrl &&
       typeof unlinkUploadIfUnreferenced === 'function'
