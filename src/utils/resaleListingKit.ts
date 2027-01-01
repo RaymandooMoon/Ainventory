@@ -226,6 +226,135 @@ export function stripGeneratedLinesFromDraft(
   return { text: kept.join(newline), leftover };
 }
 
+function lineDiffKind(line: string): string {
+  const t = line.trim();
+  if (/^(?:•\s*구매\s*(?:영수증|이력)|-\s*Purchase\s+(?:receipt|info))/i.test(t)) return 'purchase';
+  if (/^(?:•\s*참고\s*가격|-\s*Reference\s+price)/i.test(t)) return 'price';
+  if (/^(?:•\s*관리\s*이력|-\s*Care\s+history)/i.test(t)) return 'care';
+  if (/^(?:•\s*착용\s*기록|-\s*Wear\s+record)/i.test(t)) return 'wear';
+  if (/^(?:•\s*사이즈:|-\s*Size:)/i.test(t)) return 'size';
+  if (/^(?:•\s*색상:|-\s*Color:)/i.test(t)) return 'color';
+  if (/^(?:•\s*소재:|-\s*Material:)/i.test(t)) return 'material';
+  if (/^(?:•\s*공식\s*실측:|-\s*Official\s+size\s+chart:)/i.test(t)) return 'metrics';
+  return '';
+}
+
+function collectLineOps(
+  prevLines: string[],
+  nextLines: string[]
+): Array<{ oldLine: string; newLine: string | null }> {
+  const m = prevLines.length;
+  const n = nextLines.length;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => Array<number>(n + 1).fill(0));
+  for (let i = m - 1; i >= 0; i -= 1) {
+    for (let j = n - 1; j >= 0; j -= 1) {
+      dp[i][j] =
+        prevLines[i] === nextLines[j]
+          ? dp[i + 1][j + 1] + 1
+          : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const ops: Array<{ oldLine: string; newLine: string | null }> = [];
+  let i = 0;
+  let j = 0;
+  while (i < m || j < n) {
+    if (i < m && j < n && prevLines[i] === nextLines[j]) {
+      i += 1;
+      j += 1;
+      continue;
+    }
+    const removed: string[] = [];
+    const added: string[] = [];
+    while (i < m && (j >= n || dp[i + 1][j] >= dp[i][j + 1]) && !(j < n && prevLines[i] === nextLines[j])) {
+      removed.push(prevLines[i++]);
+    }
+    while (j < n && (i >= m || dp[i][j + 1] > dp[i + 1][j]) && !(i < m && prevLines[i] === nextLines[j])) {
+      added.push(nextLines[j++]);
+    }
+    const usedAdded = new Set<number>();
+    const unmatchedRemoved: string[] = [];
+    for (const oldLine of removed) {
+      if (!oldLine) continue;
+      const kind = lineDiffKind(oldLine);
+      const matchIdx = kind
+        ? added.findIndex((a, idx) => !usedAdded.has(idx) && lineDiffKind(a) === kind)
+        : -1;
+      if (matchIdx >= 0) {
+        usedAdded.add(matchIdx);
+        ops.push({ oldLine, newLine: added[matchIdx] });
+      } else {
+        unmatchedRemoved.push(oldLine);
+      }
+    }
+    const unmatchedAdded = added.filter((a, idx) => a && !usedAdded.has(idx));
+    const pairCount = Math.min(unmatchedRemoved.length, unmatchedAdded.length);
+    for (let k = 0; k < pairCount; k += 1) {
+      ops.push({ oldLine: unmatchedRemoved[k], newLine: unmatchedAdded[k] });
+    }
+    for (let k = pairCount; k < unmatchedRemoved.length; k += 1) {
+      ops.push({ oldLine: unmatchedRemoved[k], newLine: null });
+    }
+    for (let k = pairCount; k < unmatchedAdded.length; k += 1) {
+      ops.push({ oldLine: '', newLine: unmatchedAdded[k] });
+    }
+  }
+  return ops;
+}
+
+// 직접 고친 초안에서 바뀐 자동 줄이 글자 그대로 있을 때만 바꾸거나 지우고, 못 맞춘 변경을 알립니다.
+export function syncEditedDraftWithGenerated(
+  draft: string,
+  previousGenerated: string,
+  nextGenerated: string
+): { text: string; unmatchedChange: boolean } {
+  if (previousGenerated === nextGenerated) {
+    return { text: draft, unmatchedChange: false };
+  }
+  const prevLines = previousGenerated.split(/\r?\n/).map((line) => line.trim());
+  const nextLines = nextGenerated.split(/\r?\n/).map((line) => line.trim());
+  const ops = collectLineOps(prevLines, nextLines);
+  const newline = draft.includes('\r\n') ? '\r\n' : '\n';
+  let lines = draft.split(/\r?\n/);
+  let unmatchedChange = false;
+
+  for (const op of ops) {
+    if (!op.oldLine) {
+      if (op.newLine) unmatchedChange = true;
+      continue;
+    }
+    const updated: string[] = [];
+    let matched = false;
+    let replaced = false;
+    for (const line of lines) {
+      if (line.trim() === op.oldLine) {
+        matched = true;
+        if (op.newLine && !replaced) {
+          updated.push(op.newLine);
+          replaced = true;
+        }
+        continue;
+      }
+      updated.push(line);
+    }
+    if (matched) {
+      lines = updated;
+    } else {
+      unmatchedChange = true;
+    }
+  }
+
+  return { text: lines.join(newline), unmatchedChange };
+}
+
+// 현재 증빙에 영수증이 없는데 직접 고친 글에 영수증 표현이 남아 있는지 확인합니다.
+export function hasStaleReceiptMentionInDraft(
+  draft: string,
+  hasReceipt: boolean
+): boolean {
+  if (hasReceipt) return false;
+  return /영수증|receipt/i.test(draft);
+}
+
 export function generateResaleListingCopy(
   garment: ResaleGarmentInput,
   platform: ResalePlatformKey = 'danggeun',

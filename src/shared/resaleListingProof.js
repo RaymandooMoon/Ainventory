@@ -163,7 +163,7 @@ export function sanitizeStoreOrChannel(raw) {
 /** @param {unknown} rawReceipt */
 function pickReceiptFields(rawReceipt) {
   const r = asObj(rawReceipt);
-  if (!r) return { month: null, priceKrw: null, verified: false, unverified: false };
+  if (!r) return null;
   return {
     month: normalizeYearMonth(r.purchaseDate ?? r.purchase_date ?? r.date),
     priceKrw: parseSafePriceKrw(
@@ -184,33 +184,92 @@ function pickReceiptFields(rawReceipt) {
   };
 }
 
+/** @param {Array<{ month: string | null; priceKrw: number | null }>} copies */
+function pickConsistentReceiptCopy(copies) {
+  if (copies.length === 0) return { conflict: false, month: null, priceKrw: null };
+  const first = copies[0];
+  for (let i = 1; i < copies.length; i += 1) {
+    if (copies[i].month !== first.month || copies[i].priceKrw !== first.priceKrw) {
+      return { conflict: true, month: null, priceKrw: null };
+    }
+  }
+  return { conflict: false, month: first.month, priceKrw: first.priceKrw };
+}
+
 /** @param {unknown} garment @param {unknown} [receiptOverride=null] */
 export function whitelistPurchaseProof(garment, receiptOverride = null) {
   /** @type {Record<string, any>} */
   const g = asObj(garment) || {};
-  let rMonth = null;
-  let rPrice = null;
-  let rVerified = false;
-  let rUnverified = false;
+  const verifiedCopies = [];
+  const neutralCopies = [];
+  let hasExplicitUnverified = false;
 
   for (const src of [receiptOverride, g.receipt, g.receipt_meta, g.receipt_meta_json]) {
     const p = pickReceiptFields(src);
-    if (!rMonth && p.month) rMonth = p.month;
-    if (rPrice === null && p.priceKrw !== null) rPrice = p.priceKrw;
-    if (p.verified) rVerified = true;
-    if (p.unverified) rUnverified = true;
+    if (!p) continue;
+    if (p.verified && !p.unverified) {
+      verifiedCopies.push(p);
+    } else if (p.unverified) {
+      hasExplicitUnverified = true;
+    } else {
+      neutralCopies.push(p);
+    }
   }
 
-  // The listing speaks to a buyer, so a stored picture alone is no receipt. Older rows can carry
-  // a verified time although their record says that the receipt was never checked.
-  const hasReceipt =
-    !rUnverified && Boolean(rVerified || String(g.receipt_verified_at || '').trim());
+  let rMonth = null;
+  let rPrice = null;
+  let rawHasReceipt = false;
+  let receiptConflict = false;
+
+  if (verifiedCopies.length > 0) {
+    // Keep date and total paired from a verified copy; hide receipt if verified copies disagree.
+    const picked = pickConsistentReceiptCopy(verifiedCopies);
+    receiptConflict = picked.conflict;
+    if (!picked.conflict) {
+      rawHasReceipt = true;
+      rMonth = picked.month;
+      rPrice = picked.priceKrw;
+    }
+  } else if (!hasExplicitUnverified && String(g.receipt_verified_at || '').trim()) {
+    // Older rows can carry a verified time although their record says the receipt was never checked.
+    const detailCopies = neutralCopies.filter((c) => c.month !== null || c.priceKrw !== null);
+    const picked = pickConsistentReceiptCopy(detailCopies);
+    receiptConflict = picked.conflict;
+    if (!picked.conflict) {
+      rawHasReceipt = true;
+      rMonth = picked.month;
+      rPrice = picked.priceKrw;
+    }
+  }
+
+  const memberMonth = normalizeYearMonth(g.purchase_date);
+  const receiptDateMismatch = Boolean(
+    rawHasReceipt && memberMonth && rMonth && memberMonth !== rMonth
+  );
+  const hasReceipt = rawHasReceipt && !receiptDateMismatch;
   const acq = String(g.acquisition_type || '').trim().toLowerCase();
   const storeChannelKey = Object.prototype.hasOwnProperty.call(ACQ_CHANNEL, acq) ? ACQ_CHANNEL[acq] : null;
-  const purchaseMonth = normalizeYearMonth(g.purchase_date) || rMonth || null;
+  const fallbackMonth =
+    !rawHasReceipt && !receiptConflict && !hasExplicitUnverified
+      ? neutralCopies.find((c) => c.month)?.month || null
+      : null;
+  const purchaseMonth = memberMonth || rMonth || fallbackMonth || null;
+  const receiptMonth = hasReceipt ? rMonth : null;
+  const receiptTotalKrw = hasReceipt ? (rPrice ?? null) : null;
   const hasData = Boolean(hasReceipt || purchaseMonth || storeChannelKey);
-  const priceKrw = hasData ? (rPrice ?? parseSafePriceKrw(g.price ?? g.purchase_price) ?? null) : null;
-  return Object.freeze({ hasData, hasReceipt, purchaseMonth, storeName: null, storeChannelKey, priceKrw });
+  const priceKrw = hasData ? (parseSafePriceKrw(g.price ?? g.purchase_price) ?? null) : null;
+  return Object.freeze({
+    hasData,
+    hasReceipt,
+    purchaseMonth,
+    receiptMonth,
+    storeName: null,
+    storeChannelKey,
+    priceKrw,
+    receiptTotalKrw,
+    receiptDateMismatch,
+    receiptConflict,
+  });
 }
 
 /** @param {string | null} channelKey @param {string} [lang='ko'] */
@@ -226,8 +285,30 @@ export function formatPurchaseProofLine(proof, lang = 'ko') {
   if (!proof || !proof.hasData) return null;
   const isEn = lang === 'en';
   const store = localizeChannel(proof.storeChannelKey, lang);
-  const price = proof.priceKrw !== null ? formatResalePriceKrw(proof.priceKrw, lang) : '';
-  const details = [proof.purchaseMonth, store, price].filter(Boolean);
+  const garmentPrice = parseSafePriceKrw(proof.priceKrw);
+  const receiptTotal =
+    proof.hasReceipt && !proof.receiptDateMismatch ? parseSafePriceKrw(proof.receiptTotalKrw) : null;
+  const priceText =
+    garmentPrice !== null
+      ? `${isEn ? 'price' : '가격'} ${formatResalePriceKrw(garmentPrice, lang)}`
+      : '';
+  const totalText =
+    receiptTotal !== null && receiptTotal !== garmentPrice
+      ? `${isEn ? 'receipt total' : '영수증 합계'} ${formatResalePriceKrw(receiptTotal, lang)}`
+      : '';
+  const dateParts = proof.hasReceipt
+    ? proof.receiptMonth
+      ? [proof.receiptMonth]
+      : [
+          isEn ? 'no receipt date' : '영수증 날짜 없음',
+          proof.purchaseMonth
+            ? isEn
+              ? `member-entered month ${proof.purchaseMonth}`
+              : `회원이 적은 구매월 ${proof.purchaseMonth}`
+            : '',
+        ].filter(Boolean)
+    : [proof.purchaseMonth].filter(Boolean);
+  const details = [...dateParts, store, priceText, totalText].filter(Boolean);
   if (proof.hasReceipt) {
     const head = isEn ? 'Purchase receipt on file' : '구매 영수증 보유';
     return details.length > 0 ? `${head} (${details.join(', ')})` : head;
@@ -524,8 +605,12 @@ export function buildResaleListingProof(garment, options = {}) {
       hasData: purchase.hasData,
       hasReceipt: purchase.hasReceipt,
       purchaseMonth: purchase.purchaseMonth,
+      receiptMonth: purchase.receiptMonth,
       storeOrChannel: localizeChannel(purchase.storeChannelKey, lang),
       priceKrw: purchase.priceKrw,
+      receiptTotalKrw: purchase.receiptTotalKrw,
+      receiptDateMismatch: purchase.receiptDateMismatch,
+      receiptConflict: purchase.receiptConflict,
       summary,
       bulletLine,
     }),

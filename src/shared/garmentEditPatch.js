@@ -40,3 +40,36 @@ export function mergeGarmentDetails(current, patch) {
   }
   return merged;
 }
+
+/**
+ * @param {unknown} value
+ * @returns {number}
+ */
+function toPriceNumber(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  const num = Number(String(value ?? '').replace(/[,\s₩원]/g, ''));
+  return Number.isFinite(num) ? num : 0;
+}
+
+/**
+ * Overlay only fields whose edit value differs from `base`; untouched fields keep `garment`.
+ * @param {Record<string, any>} garment
+ * @param {Record<string, any>} edits
+ * @param {Record<string, any>} base
+ * @returns {Record<string, any>}
+ */
+export function overlayEditedFields(garment, edits, base) {
+  /** @type {Record<string, any>} */
+  const next = { ...garment };
+  for (const [key, value] of Object.entries(edits)) {
+    const baseline = base?.[key];
+    const unchanged =
+      key === 'price'
+        ? toPriceNumber(value) === toPriceNumber(baseline)
+        : value === baseline;
+    if (!unchanged) {
+      next[key] = value;
+    }
+  }
+  return next;
+}

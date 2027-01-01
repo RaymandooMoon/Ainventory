@@ -47,9 +47,13 @@ export interface WhitelistedPurchaseProof {
   readonly hasData: boolean;
   readonly hasReceipt: boolean;
   readonly purchaseMonth: string | null;
+  readonly receiptMonth: string | null;
   readonly storeName: string | null;
   readonly storeChannelKey: string | null;
   readonly priceKrw: number | null;
+  readonly receiptTotalKrw: number | null;
+  readonly receiptDateMismatch: boolean;
+  readonly receiptConflict: boolean;
 }
 
 export interface WhitelistedCareHistory {
@@ -70,8 +74,12 @@ export interface ResaleListingProofBundle {
     readonly hasData: boolean;
     readonly hasReceipt: boolean;
     readonly purchaseMonth: string | null;
+    readonly receiptMonth: string | null;
     readonly storeOrChannel: string | null;
     readonly priceKrw: number | null;
+    readonly receiptTotalKrw: number | null;
+    readonly receiptDateMismatch: boolean;
+    readonly receiptConflict: boolean;
     readonly summary: string | null;
     readonly bulletLine: string | null;
   };
