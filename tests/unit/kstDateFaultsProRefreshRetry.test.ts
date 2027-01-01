@@ -1,288 +1,356 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  SNAPSHOT_REFRESH_MAX_RETRIES,
+  SNAPSHOT_REFRESH_BUFFER_MS,
+  SNAPSHOT_REFRESH_MIN_INTERVAL_MS,
   SNAPSHOT_REFRESH_RETRY_INTERVAL_MS,
-  type QuotaRefreshSources,
+  type QuotaRefreshCoordinator,
   type SnapshotLoadStatus,
-  planSnapshotRefreshTimer,
-  resolveBoundaryRefreshFollowUp,
-  resolveNextRefreshTargetMs,
-  resolveSnapshotRefreshRetryDelayMs,
+  createQuotaRefreshCoordinator,
 } from '../../src/utils/quotaRefreshSchedule.ts';
 
 function flushMicrotasks() {
   return new Promise<void>((resolve) => setImmediate(resolve));
 }
 
-function createModalRefreshHarness(params: {
-  fetchSnapshot: (memberKey: string, reqSeq: number) => Promise<'ok' | 'failed'>;
-  sources: QuotaRefreshSources;
-}) {
-  let open = true;
-  let memberKey = 'member-1';
-  let busyAction: string | null = null;
-  let seq = 0;
-  let inFlight = false;
-  let lastFetchAtMs = 0;
-  let timerId: ReturnType<typeof setTimeout> | null = null;
-  let appliedState: Array<{ memberKey: string; reqSeq: number }> = [];
-  const attempted = new Set<number>();
-  const retries = new Map<number, number>();
-  let fetchCount = 0;
-
-  const clearTimer = () => {
-    if (timerId !== null) {
-      clearTimeout(timerId);
-      timerId = null;
-    }
-  };
-
-  const invalidate = () => {
-    seq += 1;
-    inFlight = false;
-  };
-
-  const loadSnapshot = async ({ force = true }: { force?: boolean } = {}): Promise<SnapshotLoadStatus> => {
-    if (!open) return 'cancelled';
-    if (!force && busyAction) return 'skipped_busy';
-    if (!force && inFlight) return 'skipped_in_flight';
-    const reqSeq = ++seq;
-    const reqMemberKey = memberKey;
-    inFlight = true;
-    lastFetchAtMs = Date.now();
-    fetchCount += 1;
-    try {
-      const outcome = await params.fetchSnapshot(reqMemberKey, reqSeq);
-      if (!open || reqSeq !== seq || reqMemberKey !== memberKey) {
-        return 'cancelled';
-      }
-      if (outcome === 'ok') {
-        appliedState.push({ memberKey: reqMemberKey, reqSeq });
-      }
-      return outcome;
-    } finally {
-      if (reqSeq === seq) {
-        inFlight = false;
-      }
-    }
-  };
-
-  const scheduleForTarget = () => {
-    clearTimer();
-    if (!open || busyAction) return;
-    const targetMs = resolveNextRefreshTargetMs(params.sources, Date.now(), attempted);
-    if (targetMs === null) return;
-    const tick = () => {
-      timerId = null;
-      if (!open || busyAction) return;
-      const plan = planSnapshotRefreshTimer({ targetMs, nowMs: Date.now(), lastFetchAtMs });
-      if (plan.action === 'wait') {
-        timerId = setTimeout(tick, plan.delayMs);
-        return;
-      }
-      void loadSnapshot({ force: false }).then((status) => {
-        if (!open || busyAction) return;
-        const retriesUsed = retries.get(targetMs) ?? 0;
-        const followUp = resolveBoundaryRefreshFollowUp({ status, retriesUsed });
-        if (followUp.markAttempted) {
-          attempted.add(targetMs);
-          retries.delete(targetMs);
-          scheduleForTarget();
-          return;
-        }
-        if (followUp.retryDelayMs !== null) {
-          retries.set(targetMs, followUp.nextRetriesUsed);
-          timerId = setTimeout(tick, followUp.retryDelayMs);
-        }
-      });
-    };
-    const initial = planSnapshotRefreshTimer({ targetMs, nowMs: Date.now(), lastFetchAtMs });
-    timerId = setTimeout(tick, initial.action === 'wait' ? initial.delayMs : 1);
-  };
-
-  return {
-    scheduleForTarget,
-    loadSnapshot,
-    setBusy(next: string | null) {
-      busyAction = next;
-      if (next) clearTimer();
-      else scheduleForTarget();
-    },
-    setInFlight(value: boolean) {
-      inFlight = value;
-    },
-    close() {
-      open = false;
-      clearTimer();
-      invalidate();
-    },
-    reopen() {
-      open = true;
-      attempted.clear();
-      retries.clear();
-      return loadSnapshot({ force: true });
-    },
-    switchMember(nextMember: string) {
-      memberKey = nextMember;
-      invalidate();
-      attempted.clear();
-      retries.clear();
-      appliedState = [];
-      return loadSnapshot({ force: true });
-    },
-    getFetchCount: () => fetchCount,
-    getAppliedState: () => appliedState,
-    hasAttempted: (iso: string) => attempted.has(Date.parse(iso)),
-    hasPendingTimer: () => timerId !== null,
-  };
-}
-
-describe('Pro modal boundary chaining, bounded retry, and stale response guards', () => {
-  it('chains the 00:01 Pro expiry timer after an unchanged 00:00 quota reset', async (t) => {
+describe('Pro modal quota refresh coordinator', () => {
+  it('fetches once each at 00:00 and 00:01 even when server values stay unchanged', async (t) => {
     t.mock.timers.enable({
       apis: ['Date', 'setTimeout'],
       now: Date.parse('2026-12-31T14:59:00.000Z'), // 2026-12-31 23:59 KST
     });
 
-    const harness = createModalRefreshHarness({
-      sources: {
-        vtonResetAtIso: '2026-12-31T15:00:00.000Z', // 2027-01-01 00:00 KST
-        vtonUsed: 1,
-        expiresAt: '2026-12-31T15:01:00.000Z', // 2027-01-01 00:01 KST
+    const fetchTimes: number[] = [];
+    const coordinator = createQuotaRefreshCoordinator({
+      fetchSnapshot: async () => {
+        fetchTimes.push(Date.now());
+        return 'ok';
       },
-      fetchSnapshot: async () => 'ok',
+    });
+    coordinator.setSources({
+      vtonResetAtIso: '2026-12-31T15:00:00.000Z', // 2027-01-01 00:00 KST
+      vtonUsed: 1,
+      expiresAt: '2026-12-31T15:01:00.000Z', // 2027-01-01 00:01 KST
     });
 
-    harness.scheduleForTarget();
-    t.mock.timers.tick(60_050); // 00:00:00.050 KST
+    await coordinator.open({ fetchNow: true });
     await flushMicrotasks();
-    assert.equal(harness.getFetchCount(), 1);
-    assert.equal(harness.hasAttempted('2026-12-31T15:00:00.000Z'), true);
-    assert.equal(harness.hasAttempted('2026-12-31T15:01:00.000Z'), false);
-    assert.equal(harness.hasPendingTimer(), true);
+    assert.equal(fetchTimes.length, 1);
 
-    t.mock.timers.tick(60_000); // 00:01:00.050 KST
+    t.mock.timers.tick(60_000 + SNAPSHOT_REFRESH_BUFFER_MS);
     await flushMicrotasks();
-    assert.equal(harness.getFetchCount(), 2);
-    assert.equal(harness.hasAttempted('2026-12-31T15:01:00.000Z'), true);
-    assert.equal(harness.hasPendingTimer(), false);
-    harness.close();
+    assert.equal(fetchTimes.length, 2);
+    assert.equal(fetchTimes[1], Date.parse('2026-12-31T15:00:00.050Z'));
+    assert.equal(coordinator.hasPendingTimer(), true);
+
+    t.mock.timers.tick(60_000);
+    await flushMicrotasks();
+    assert.equal(fetchTimes.length, 3);
+    assert.equal(fetchTimes[2], Date.parse('2026-12-31T15:01:00.050Z'));
+    assert.equal(coordinator.hasPendingTimer(), false);
+
+    // Unchanged past boundaries never re-trigger once fully succeeded.
+    t.mock.timers.tick(300_000);
+    await flushMicrotasks();
+    assert.equal(fetchTimes.length, 3);
+    coordinator.close();
   });
 
-  it('retries failed or in-flight-skipped boundary checks at most 2 times with >=30s spacing', async (t) => {
+  it('keeps the 00:01 timer when an event refresh cancels the 00:00 fetch (scenario A)', async (t) => {
     t.mock.timers.enable({
       apis: ['Date', 'setTimeout'],
       now: Date.parse('2026-12-31T14:59:00.000Z'),
     });
 
-    assert.equal(resolveSnapshotRefreshRetryDelayMs(0), SNAPSHOT_REFRESH_RETRY_INTERVAL_MS);
-    assert.equal(resolveSnapshotRefreshRetryDelayMs(1), SNAPSHOT_REFRESH_RETRY_INTERVAL_MS);
-    assert.equal(resolveSnapshotRefreshRetryDelayMs(SNAPSHOT_REFRESH_MAX_RETRIES), null);
-    assert.equal(resolveSnapshotRefreshRetryDelayMs(0, 2, 1_000), SNAPSHOT_REFRESH_RETRY_INTERVAL_MS);
-
-    const harness = createModalRefreshHarness({
-      sources: {
-        vtonResetAtIso: '2026-12-31T15:00:00.000Z',
-        vtonUsed: 1,
+    const resolvers: Array<(s: SnapshotLoadStatus) => void> = [];
+    let calls = 0;
+    const coordinator = createQuotaRefreshCoordinator({
+      fetchSnapshot: () => {
+        calls += 1;
+        return new Promise<SnapshotLoadStatus>((resolve) => {
+          resolvers.push(resolve);
+        });
       },
-      fetchSnapshot: async () => 'failed',
+    });
+    coordinator.setSources({
+      vtonResetAtIso: '2026-12-31T15:00:00.000Z',
+      vtonUsed: 1,
+      expiresAt: '2026-12-31T15:01:00.000Z',
     });
 
-    harness.scheduleForTarget();
-    t.mock.timers.tick(60_050); // initial attempt fails
-    await flushMicrotasks();
-    assert.equal(harness.getFetchCount(), 1);
-    assert.equal(harness.hasAttempted('2026-12-31T15:00:00.000Z'), false);
+    const initialPromise = coordinator.open({ fetchNow: true });
+    resolvers[0]('ok');
+    assert.equal(await initialPromise, 'ok');
 
-    t.mock.timers.tick(29_999);
-    await flushMicrotasks();
-    assert.equal(harness.getFetchCount(), 1);
-    t.mock.timers.tick(1); // retry #1 at +30s
-    await flushMicrotasks();
-    assert.equal(harness.getFetchCount(), 2);
-    assert.equal(harness.hasAttempted('2026-12-31T15:00:00.000Z'), false);
+    // 00:00 boundary fetch starts and is still in flight.
+    t.mock.timers.tick(60_000 + SNAPSHOT_REFRESH_BUFFER_MS);
+    assert.equal(calls, 2);
 
-    t.mock.timers.tick(30_000); // retry #2 at +60s
-    await flushMicrotasks();
-    assert.equal(harness.getFetchCount(), 3);
-    assert.equal(harness.hasAttempted('2026-12-31T15:00:00.000Z'), true);
-    assert.equal(harness.hasPendingTimer(), false);
+    // Quota-updated event starts a new fetch, cancelling the in-flight boundary fetch.
+    t.mock.timers.tick(50);
+    const eventPromise = coordinator.requestRefresh({ force: true });
+    assert.equal(calls, 3);
 
-    t.mock.timers.tick(120_000); // no infinite retries
-    await flushMicrotasks();
-    assert.equal(harness.getFetchCount(), 3);
-    harness.close();
+    resolvers[1]('ok'); // late cancelled reply from fetch #2
+    assert.equal(await flushMicrotasks().then(() => coordinator.isInFlight()), true);
 
-    // Skipped while another fetch is in flight: does not mark attempted immediately.
-    t.mock.timers.setTime(Date.parse('2026-12-31T23:58:00.000Z')); // 08:58 KST
-    const skipHarness = createModalRefreshHarness({
-      sources: {
-        visionResetAtIso: undefined,
-        expiresAt: '2026-12-31T23:59:00.000Z', // 08:59 KST
-      },
-      fetchSnapshot: async () => 'ok',
-    });
-    skipHarness.setInFlight(true);
-    skipHarness.scheduleForTarget();
-    t.mock.timers.tick(60_050); // skipped at 08:59:00.050 KST
-    await flushMicrotasks();
-    assert.equal(skipHarness.getFetchCount(), 0);
-    assert.equal(skipHarness.hasAttempted('2026-12-31T23:59:00.000Z'), false);
+    resolvers[2]('ok'); // event fetch completes with unchanged server values
+    assert.equal(await eventPromise, 'ok');
+    assert.equal(coordinator.getLastFullSuccessStartedAtMs(), Date.parse('2026-12-31T15:00:00.100Z'));
+    assert.equal(coordinator.hasPendingTimer(), true);
 
-    skipHarness.setInFlight(false);
-    t.mock.timers.tick(30_000); // retry #1 succeeds at 08:59:30.050 KST
+    // 00:01 boundary timer still fires cleanly once.
+    t.mock.timers.tick(59_950);
+    assert.equal(calls, 4);
+    resolvers[3]('ok');
     await flushMicrotasks();
-    assert.equal(skipHarness.getFetchCount(), 1);
-    assert.equal(skipHarness.hasAttempted('2026-12-31T23:59:00.000Z'), true);
-    skipHarness.close();
+    assert.equal(coordinator.hasPendingTimer(), false);
+    coordinator.close();
   });
 
-  it('discards late responses after close or member switch, defers while busy, and reloads cleanly on reopen', async (t) => {
+  it('keeps the 30s retry on partial failure even when the succeeded side updates sources (scenario B)', async (t) => {
+    t.mock.timers.enable({
+      apis: ['Date', 'setTimeout'],
+      now: Date.parse('2026-12-31T14:59:00.000Z'),
+    });
+
+    let calls = 0;
+    let coordinator!: QuotaRefreshCoordinator;
+    coordinator = createQuotaRefreshCoordinator({
+      fetchSnapshot: async () => {
+        calls += 1;
+        if (calls === 1) return 'ok';
+        // Partial failure: quota side succeeds and clears vtonUsed/vtonResetAtIso, billing fails.
+        if (calls === 2) {
+          coordinator.setSources({ vtonUsed: 0, vtonResetAtIso: null });
+          return 'failed';
+        }
+        return 'failed';
+      },
+    });
+    coordinator.setSources({
+      vtonResetAtIso: '2026-12-31T15:00:00.000Z',
+      vtonUsed: 1,
+    });
+
+    await coordinator.open({ fetchNow: true });
+    await flushMicrotasks();
+    assert.equal(calls, 1);
+
+    t.mock.timers.tick(60_000 + SNAPSHOT_REFRESH_BUFFER_MS);
+    await flushMicrotasks();
+    assert.equal(calls, 2);
+    assert.equal(coordinator.getPendingDueBoundaryMs(), Date.parse('2026-12-31T15:00:00.000Z'));
+    assert.equal(coordinator.getRetriesUsed(), 1);
+
+    // External source re-sync must not drop the scheduled retry.
+    coordinator.setSources({ vtonUsed: 0, vtonResetAtIso: null });
+    t.mock.timers.tick(SNAPSHOT_REFRESH_RETRY_INTERVAL_MS - 1);
+    await flushMicrotasks();
+    assert.equal(calls, 2);
+
+    t.mock.timers.tick(1); // retry #1 at +30s
+    await flushMicrotasks();
+    assert.equal(calls, 3);
+    assert.equal(coordinator.getRetriesUsed(), 2);
+
+    t.mock.timers.tick(SNAPSHOT_REFRESH_RETRY_INTERVAL_MS); // retry #2 at +60s
+    await flushMicrotasks();
+    assert.equal(calls, 4);
+    assert.equal(coordinator.hasPendingTimer(), false);
+
+    // Hard cap: 1 initial boundary attempt + 2 retries = 3 calls (4 including open fetch).
+    t.mock.timers.tick(3_600_000);
+    await flushMicrotasks();
+    assert.equal(calls, 4);
+    coordinator.close();
+  });
+
+  it('catches up when two boundaries pass while busy and checkout/cancel fails (scenario C)', async (t) => {
+    t.mock.timers.enable({
+      apis: ['Date', 'setTimeout'],
+      now: Date.parse('2026-12-31T14:59:00.000Z'),
+    });
+
+    let calls = 0;
+    const coordinator = createQuotaRefreshCoordinator({
+      fetchSnapshot: async () => {
+        calls += 1;
+        return 'ok';
+      },
+    });
+    coordinator.setSources({
+      vtonResetAtIso: '2026-12-31T15:00:00.000Z',
+      vtonUsed: 1,
+      expiresAt: '2026-12-31T15:01:00.000Z',
+    });
+
+    await coordinator.open({ fetchNow: true });
+    await flushMicrotasks();
+    assert.equal(calls, 1);
+
+    // Checkout/cancel starts at 23:59:30 and fails at 00:01:30 after both boundaries pass.
+    t.mock.timers.tick(30_000);
+    coordinator.setBusy(true);
+    assert.equal(coordinator.hasPendingTimer(), false);
+    assert.equal(await coordinator.requestRefresh({ force: false }), 'skipped_busy');
+
+    t.mock.timers.tick(120_000); // 00:01:30 KST
+    await flushMicrotasks();
+    assert.equal(calls, 1);
+
+    coordinator.setBusy(false);
+    await flushMicrotasks();
+    assert.equal(calls, 2);
+    assert.equal(coordinator.getLastFullSuccessStartedAtMs(), Date.parse('2026-12-31T15:01:30.000Z'));
+    assert.equal(coordinator.hasPendingTimer(), false);
+    coordinator.close();
+  });
+
+  it('resets retry counter when another boundary passes during retry backoff', async (t) => {
+    t.mock.timers.enable({
+      apis: ['Date', 'setTimeout'],
+      now: Date.parse('2026-12-31T14:59:00.000Z'),
+    });
+
+    let calls = 0;
+    const coordinator = createQuotaRefreshCoordinator({
+      fetchSnapshot: async () => {
+        calls += 1;
+        if (calls === 1) return 'ok';
+        return 'failed';
+      },
+    });
+    coordinator.setSources({
+      vtonResetAtIso: '2026-12-31T15:00:00.000Z', // b1: 00:00:00
+      vtonUsed: 1,
+      visionResetAtIso: '2026-12-31T15:00:45.000Z', // b2: 00:00:45
+      visionUsed: 1,
+    });
+
+    await coordinator.open({ fetchNow: true });
+    await flushMicrotasks();
+    assert.equal(calls, 1);
+
+    t.mock.timers.tick(60_000 + SNAPSHOT_REFRESH_BUFFER_MS); // b1 attempt fails
+    await flushMicrotasks();
+    assert.equal(calls, 2);
+    assert.equal(coordinator.getRetriesUsed(), 1);
+
+    t.mock.timers.tick(SNAPSHOT_REFRESH_RETRY_INTERVAL_MS); // b1 retry #1 fails at 00:00:30.050
+    await flushMicrotasks();
+    assert.equal(calls, 3);
+    assert.equal(coordinator.getRetriesUsed(), 2);
+
+    // b2 passes at 00:00:45.050 (before b1 retry #2 at 00:01:00.050) -> resets retry budget.
+    t.mock.timers.tick(15_000);
+    await flushMicrotasks();
+    assert.equal(calls, 4);
+    assert.equal(coordinator.getPendingDueBoundaryMs(), Date.parse('2026-12-31T15:00:45.000Z'));
+    assert.equal(coordinator.getRetriesUsed(), 1);
+
+    t.mock.timers.tick(SNAPSHOT_REFRESH_RETRY_INTERVAL_MS); // b2 retry #1
+    await flushMicrotasks();
+    assert.equal(calls, 5);
+    t.mock.timers.tick(SNAPSHOT_REFRESH_RETRY_INTERVAL_MS); // b2 retry #2
+    await flushMicrotasks();
+    assert.equal(calls, 6);
+    assert.equal(coordinator.hasPendingTimer(), false);
+
+    t.mock.timers.tick(3_600_000);
+    await flushMicrotasks();
+    assert.equal(calls, 6);
+    coordinator.close();
+  });
+
+  it('honors min interval when a new boundary passes right after a fetch, and discards late replies after close or member switch', async (t) => {
     t.mock.timers.enable({
       apis: ['Date', 'setTimeout'],
       now: Date.parse('2027-01-01T00:00:00.000Z'), // 09:00 KST
     });
 
-    const resolvers: Array<(v: 'ok' | 'failed') => void> = [];
-    const harness = createModalRefreshHarness({
-      sources: {
-        expiresAt: '2027-01-01T00:01:00.000Z', // 09:01 KST
-      },
-      fetchSnapshot: () =>
-        new Promise<'ok' | 'failed'>((resolve) => {
-          resolvers.push(resolve);
-        }),
-    });
+    const applied: Array<{ member: string; seq: number }> = [];
+    const resolvers: Array<(s: SnapshotLoadStatus) => void> = [];
+    let reqCounter = 0;
 
-    // Late response after close is discarded; reopen loads cleanly.
-    const staleClosePromise = harness.loadSnapshot({ force: true });
-    harness.close();
+    const makeMemberCoordinator = (member: string) =>
+      createQuotaRefreshCoordinator({
+        fetchSnapshot: async ({ isCurrent }) => {
+          const seq = ++reqCounter;
+          const status = await new Promise<SnapshotLoadStatus>((resolve) => {
+            resolvers.push(resolve);
+          });
+          if (!isCurrent()) return 'cancelled';
+          if (status === 'ok') applied.push({ member, seq });
+          return status;
+        },
+      });
+
+    // Late response after close is discarded; zero requests fire after close.
+    const c1 = makeMemberCoordinator('member-1');
+    c1.setSources({ expiresAt: '2027-01-01T00:01:00.000Z' });
+    const staleClosePromise = c1.open({ fetchNow: true });
+    c1.close();
     resolvers[0]('ok');
     assert.equal(await staleClosePromise, 'cancelled');
-    assert.deepEqual(harness.getAppliedState(), []);
+    assert.deepEqual(applied, []);
+    t.mock.timers.tick(300_000);
+    await flushMicrotasks();
+    assert.equal(reqCounter, 1);
 
-    const reopenPromise = harness.reopen();
-    resolvers[1]('ok');
-    assert.equal(await reopenPromise, 'ok');
-    assert.equal(harness.getAppliedState().length, 1);
-
-    // Late response after member switch is discarded.
-    const member1Promise = harness.loadSnapshot({ force: true });
-    const member2Promise = harness.switchMember('member-2');
-    resolvers[3]('ok');
-    assert.equal(await member2Promise, 'ok');
+    // Reopen loads cleanly and rejects late response from previous member.
+    t.mock.timers.setTime(Date.parse('2027-01-01T00:00:00.000Z'));
+    const member1 = makeMemberCoordinator('member-1');
+    const p1 = member1.open({ fetchNow: true });
+    member1.close();
+    const member2 = makeMemberCoordinator('member-2');
+    const p2 = member2.open({ fetchNow: true });
     resolvers[2]('ok');
-    assert.equal(await member1Promise, 'cancelled');
-    assert.deepEqual(
-      harness.getAppliedState().map((s) => s.memberKey),
-      ['member-2']
-    );
+    assert.equal(await p2, 'ok');
+    resolvers[1]('ok');
+    assert.equal(await p1, 'cancelled');
+    assert.deepEqual(applied, [{ member: 'member-2', seq: 3 }]);
 
-    // Automatic refresh is deferred while checkout/cancel is busy.
-    harness.setBusy('checkout');
-    assert.equal(harness.hasPendingTimer(), false);
-    assert.equal(await harness.loadSnapshot({ force: false }), 'skipped_busy');
-    harness.close();
+    // Min interval is honored when a return refresh is requested too soon.
+    assert.equal(await member2.requestReturnRefresh(), 'skipped_throttled');
+    t.mock.timers.tick(SNAPSHOT_REFRESH_MIN_INTERVAL_MS);
+    const p3 = member2.requestReturnRefresh();
+    resolvers[3]('ok');
+    assert.equal(await p3, 'ok');
+    assert.equal(reqCounter, 4);
+    member2.close();
+  });
+
+  it('retries a cancelled fetch if no newer fetch replaces it, capped at 2 retries', async (t) => {
+    t.mock.timers.enable({
+      apis: ['Date', 'setTimeout'],
+      now: Date.parse('2026-12-31T14:59:00.000Z'),
+    });
+
+    let calls = 0;
+    const coordinator = createQuotaRefreshCoordinator({
+      fetchSnapshot: async () => {
+        calls += 1;
+        return calls === 1 ? 'ok' : 'cancelled';
+      },
+    });
+    coordinator.setSources({ expiresAt: '2026-12-31T15:00:00.000Z' });
+    await coordinator.open({ fetchNow: true });
+    await flushMicrotasks();
+    assert.equal(calls, 1);
+
+    t.mock.timers.tick(60_000 + SNAPSHOT_REFRESH_BUFFER_MS);
+    await flushMicrotasks();
+    assert.equal(calls, 2);
+    t.mock.timers.tick(SNAPSHOT_REFRESH_RETRY_INTERVAL_MS);
+    await flushMicrotasks();
+    assert.equal(calls, 3);
+    t.mock.timers.tick(SNAPSHOT_REFRESH_RETRY_INTERVAL_MS);
+    await flushMicrotasks();
+    assert.equal(calls, 4);
+    t.mock.timers.tick(3_600_000);
+    await flushMicrotasks();
+    assert.equal(calls, 4);
+    coordinator.close();
   });
 });

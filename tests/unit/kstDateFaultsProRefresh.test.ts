@@ -9,8 +9,7 @@ import {
   SNAPSHOT_REFRESH_BUFFER_MS,
   SNAPSHOT_REFRESH_MIN_INTERVAL_MS,
   computeSafeTimeoutDelayMs,
-  planSnapshotRefreshTimer,
-  resolveNextRefreshTargetMs,
+  createQuotaRefreshCoordinator,
   shouldThrottleSnapshotRefresh,
 } from '../../src/utils/quotaRefreshSchedule.ts';
 
@@ -20,120 +19,81 @@ const BOUNDARY_CASES = [
   {
     label: '2026-12-31 23:59 KST',
     iso: '2026-12-31T14:59:00.000Z',
-    expectedTarget: '2026-12-31T15:00:00.000Z',
     expectedDelayMs: 60_000 + SNAPSHOT_REFRESH_BUFFER_MS,
   },
   {
     label: '2027-01-01 00:00 KST',
     iso: '2026-12-31T15:00:00.000Z',
-    expectedTarget: '2026-12-31T23:59:00.000Z',
     expectedDelayMs: 32_340_000 + SNAPSHOT_REFRESH_BUFFER_MS,
   },
   {
     label: '2027-01-01 08:59 KST',
     iso: '2026-12-31T23:59:00.000Z',
-    expectedTarget: '2027-01-01T00:00:00.000Z',
     expectedDelayMs: 60_000 + SNAPSHOT_REFRESH_BUFFER_MS,
   },
   {
     label: '2027-01-01 09:00 KST',
     iso: '2027-01-01T00:00:00.000Z',
-    expectedTarget: '2027-01-31T00:00:00.000Z',
     expectedDelayMs: MAX_TIMEOUT_MS,
   },
 ] as const;
 
 describe('Pro modal snapshot refresh scheduling across year boundary', () => {
-  it('picks the earliest upcoming unused target and ignores past or already-attempted targets', () => {
-    const sources = {
+  it('picks the earliest upcoming target and ignores unused reset timestamps', async (t) => {
+    t.mock.timers.enable({
+      apis: ['Date', 'setTimeout'],
+      now: Date.parse('2026-12-31T14:59:00.000Z'),
+    });
+
+    const delays: number[] = [];
+    const coordinator = createQuotaRefreshCoordinator<number>({
+      setTimeoutFn: (_fn, delayMs) => {
+        delays.push(delayMs);
+        return delays.length;
+      },
+      clearTimeoutFn: () => {},
+      fetchSnapshot: async () => 'ok',
+    });
+
+    coordinator.setSources({
       expiresAt: '2027-01-31T00:00:00.000Z',
       vtonResetAtIso: '2026-12-31T15:00:00.000Z',
       vtonUsed: 1,
       visionResetAtIso: '2026-12-31T23:59:00.000Z',
       visionUsed: 2,
-    };
+    });
+    await coordinator.open({ fetchNow: false });
+    assert.deepEqual(delays, [60_000 + SNAPSHOT_REFRESH_BUFFER_MS]);
+    coordinator.close();
 
-    assert.equal(
-      resolveNextRefreshTargetMs(sources, Date.parse('2026-12-31T14:59:00.000Z'), new Set()),
-      Date.parse('2026-12-31T15:00:00.000Z')
-    );
-    assert.equal(
-      resolveNextRefreshTargetMs(
-        sources,
-        Date.parse('2026-12-31T15:00:00.000Z'),
-        new Set([Date.parse('2026-12-31T15:00:00.000Z')])
-      ),
-      Date.parse('2026-12-31T23:59:00.000Z')
-    );
-    assert.equal(
-      resolveNextRefreshTargetMs(
-        {
-          expiresAt: '2026-12-31T15:00:00.000Z',
-          vtonResetAtIso: '2026-12-31T14:59:00.000Z',
-          vtonUsed: 1,
-        },
-        Date.parse('2026-12-31T15:00:00.000Z'),
-        new Set()
-      ),
-      null
-    );
-    assert.equal(
-      resolveNextRefreshTargetMs(
-        {
-          vtonResetAtIso: '2026-12-31T15:00:00.000Z',
-          vtonUsed: 0,
-          visionResetAtIso: '2026-12-31T23:59:00.000Z',
-          visionUsed: 0,
-        },
-        Date.parse('2026-12-31T14:59:00.000Z'),
-        new Set()
-      ),
-      null
-    );
+    // When used counts are 0, reset timestamps are ignored.
+    const unusedDelays: number[] = [];
+    const unusedCoordinator = createQuotaRefreshCoordinator<number>({
+      setTimeoutFn: (_fn, delayMs) => {
+        unusedDelays.push(delayMs);
+        return unusedDelays.length;
+      },
+      clearTimeoutFn: () => {},
+      fetchSnapshot: async () => 'ok',
+    });
+    unusedCoordinator.setSources({
+      vtonResetAtIso: '2026-12-31T15:00:00.000Z',
+      vtonUsed: 0,
+      visionResetAtIso: '2026-12-31T23:59:00.000Z',
+      visionUsed: 0,
+    });
+    await unusedCoordinator.open({ fetchNow: false });
+    assert.deepEqual(unusedDelays, []);
+    unusedCoordinator.close();
   });
 
-  it('chunks delays past the 24.8-day setTimeout limit and honors the minimum fetch interval', () => {
-    const thirtyDaysMs = 30 * 86_400_000;
-    const targetMs = Date.parse('2027-01-31T00:00:00.000Z');
+  it('chunks delays past the 24.8-day setTimeout limit and honors the minimum fetch interval', async (t) => {
     const startMs = Date.parse('2027-01-01T00:00:00.000Z');
+    const targetMs = Date.parse('2027-01-31T00:00:00.000Z');
+    const thirtyDaysMs = 30 * 86_400_000;
 
     assert.equal(computeSafeTimeoutDelayMs(thirtyDaysMs), MAX_TIMEOUT_MS);
     assert.equal(computeSafeTimeoutDelayMs(0), 1);
-
-    const firstChunk = planSnapshotRefreshTimer({
-      targetMs,
-      nowMs: startMs,
-      lastFetchAtMs: startMs,
-    });
-    assert.deepEqual(firstChunk, { action: 'wait', delayMs: MAX_TIMEOUT_MS });
-
-    const secondChunk = planSnapshotRefreshTimer({
-      targetMs,
-      nowMs: startMs + MAX_TIMEOUT_MS,
-      lastFetchAtMs: startMs,
-    });
-    assert.equal(secondChunk.action, 'wait');
-    assert.equal(secondChunk.delayMs, targetMs + SNAPSHOT_REFRESH_BUFFER_MS - (startMs + MAX_TIMEOUT_MS));
-    assert.ok(secondChunk.delayMs > 0 && secondChunk.delayMs < MAX_TIMEOUT_MS);
-
-    const ready = planSnapshotRefreshTimer({
-      targetMs,
-      nowMs: targetMs + SNAPSHOT_REFRESH_BUFFER_MS,
-      lastFetchAtMs: startMs,
-    });
-    assert.deepEqual(ready, { action: 'refresh', delayMs: 0 });
-
-    const cooldownTarget = Date.parse('2026-12-31T15:00:00.000Z');
-    const cooled = planSnapshotRefreshTimer({
-      targetMs: cooldownTarget,
-      nowMs: cooldownTarget + SNAPSHOT_REFRESH_BUFFER_MS,
-      lastFetchAtMs: cooldownTarget - 2_000,
-    });
-    assert.deepEqual(cooled, {
-      action: 'wait',
-      delayMs: SNAPSHOT_REFRESH_MIN_INTERVAL_MS - 2_000 - SNAPSHOT_REFRESH_BUFFER_MS,
-    });
-
     assert.equal(
       shouldThrottleSnapshotRefresh(startMs + SNAPSHOT_REFRESH_MIN_INTERVAL_MS - 1, startMs),
       true
@@ -143,50 +103,70 @@ describe('Pro modal snapshot refresh scheduling across year boundary', () => {
       false
     );
     assert.equal(shouldThrottleSnapshotRefresh(startMs, 0), false);
+
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: startMs });
+    const scheduledDelays: number[] = [];
+    let fetchCount = 0;
+    const origSetTimeout = globalThis.setTimeout;
+    const coordinator = createQuotaRefreshCoordinator({
+      setTimeoutFn: (fn, delayMs) => {
+        scheduledDelays.push(delayMs);
+        return origSetTimeout(fn, delayMs);
+      },
+      fetchSnapshot: async () => {
+        fetchCount += 1;
+        return 'ok';
+      },
+    });
+    coordinator.setSources({ expiresAt: new Date(targetMs).toISOString() });
+    await coordinator.open({ fetchNow: true });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(fetchCount, 1);
+    assert.equal(scheduledDelays[0], MAX_TIMEOUT_MS);
+
+    t.mock.timers.tick(MAX_TIMEOUT_MS);
+    assert.equal(fetchCount, 1);
+    assert.equal(
+      scheduledDelays[1],
+      targetMs + SNAPSHOT_REFRESH_BUFFER_MS - (startMs + MAX_TIMEOUT_MS)
+    );
+    assert.ok(scheduledDelays[1] > 0 && scheduledDelays[1] < MAX_TIMEOUT_MS);
+
+    t.mock.timers.tick(scheduledDelays[1]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(fetchCount, 2);
+    assert.equal(coordinator.hasPendingTimer(), false);
+    coordinator.close();
   });
 
-  it('produces identical boundary targets and delays regardless of process TZ', () => {
+  it('produces identical boundary delays across time zones', () => {
     const moduleUrl = pathToFileURL(
       path.join(REPO_ROOT, 'src/utils/quotaRefreshSchedule.ts')
     ).href;
-    const sources = {
-      expiresAt: '2027-01-31T00:00:00.000Z',
-      vtonResetAtIso: '2026-12-31T15:00:00.000Z',
-      vtonUsed: 1,
-      visionResetAtIso: '2026-12-31T23:59:00.000Z',
-      visionUsed: 1,
-    };
     const script = `
       const mod = await import(process.env.TARGET_MODULE_URL);
       const isos = JSON.parse(process.env.TEST_ISOS);
-      const sources = JSON.parse(process.env.TEST_SOURCES);
-      const rows = isos.map((iso) => {
-        const nowMs = Date.parse(iso);
-        const attempted = new Set();
-        if (nowMs >= Date.parse('2026-12-31T23:59:00.000Z')) {
-          attempted.add(Date.parse('2026-12-31T23:59:00.000Z'));
-        }
-        // Treat Jan 1 09:00 KST target as refreshed once so the 30-day expiry is selected.
-        const targetMs = nowMs === Date.parse('2027-01-01T00:00:00.000Z')
-          ? mod.resolveNextRefreshTargetMs(
-              { ...sources, vtonResetAtIso: null, visionResetAtIso: null },
-              nowMs,
-              attempted
-            )
-          : mod.resolveNextRefreshTargetMs(
-              {
-                ...sources,
-                visionResetAtIso:
-                  nowMs >= Date.parse('2026-12-31T23:59:00.000Z')
-                    ? '2027-01-01T00:00:00.000Z'
-                    : sources.visionResetAtIso,
-              },
-              nowMs,
-              attempted
-            );
-        const plan = mod.planSnapshotRefreshTimer({ targetMs, nowMs, lastFetchAtMs: 0 });
-        return { targetIso: new Date(targetMs).toISOString(), delayMs: plan.delayMs };
-      });
+      const sourcesList = [
+        { expiresAt: '2027-01-31T00:00:00.000Z', vtonResetAtIso: '2026-12-31T15:00:00.000Z', vtonUsed: 1, visionResetAtIso: '2026-12-31T23:59:00.000Z', visionUsed: 1 },
+        { expiresAt: '2027-01-31T00:00:00.000Z', vtonResetAtIso: '2026-12-31T15:00:00.000Z', vtonUsed: 1, visionResetAtIso: '2026-12-31T23:59:00.000Z', visionUsed: 1 },
+        { expiresAt: '2027-01-31T00:00:00.000Z', visionResetAtIso: '2027-01-01T00:00:00.000Z', visionUsed: 1 },
+        { expiresAt: '2027-01-31T00:00:00.000Z' },
+      ];
+      const rows = [];
+      for (let idx = 0; idx < isos.length; idx += 1) {
+        const nowMs = Date.parse(isos[idx]);
+        let capturedDelay = null;
+        const c = mod.createQuotaRefreshCoordinator({
+          now: () => nowMs,
+          setTimeoutFn: (_fn, d) => { capturedDelay = d; return 1; },
+          clearTimeoutFn: () => {},
+          fetchSnapshot: async () => 'ok',
+        });
+        c.setSources(sourcesList[idx]);
+        await c.open({ fetchNow: true });
+        c.close();
+        rows.push(capturedDelay);
+      }
       console.log(JSON.stringify(rows));
     `;
 
@@ -200,35 +180,37 @@ describe('Pro modal snapshot refresh scheduling across year boundary', () => {
             TZ: tz,
             TARGET_MODULE_URL: moduleUrl,
             TEST_ISOS: JSON.stringify(BOUNDARY_CASES.map((tc) => tc.iso)),
-            TEST_SOURCES: JSON.stringify(sources),
           },
           encoding: 'utf8',
         }
       );
-      const rows = JSON.parse(raw) as Array<{ targetIso: string; delayMs: number }>;
-      assert.equal(rows.length, BOUNDARY_CASES.length);
+      const rows = JSON.parse(raw) as Array<number | null>;
       for (let i = 0; i < BOUNDARY_CASES.length; i += 1) {
-        const tc = BOUNDARY_CASES[i];
-        assert.equal(rows[i].targetIso, tc.expectedTarget, `${tz} target at ${tc.label}`);
-        assert.equal(rows[i].delayMs, tc.expectedDelayMs, `${tz} delay at ${tc.label}`);
+        assert.equal(rows[i], BOUNDARY_CASES[i].expectedDelayMs, `${tz} delay at ${BOUNDARY_CASES[i].label}`);
       }
     }
   });
 
-  it('wires ProSubscriptionModal to boundary refresh, return listeners, throttling, and cleanup', () => {
+  it('wires ProSubscriptionModal thinly to createQuotaRefreshCoordinator with cleanup', () => {
     const src = fs.readFileSync(
       path.join(REPO_ROOT, 'src/components/ProSubscriptionModal.tsx'),
       'utf8'
     );
-    assert.match(src, /from '\.\.\/utils\/quotaRefreshSchedule\.ts';/);
-    assert.match(src, /resolveNextRefreshTargetMs\(/);
-    assert.match(src, /planSnapshotRefreshTimer\(/);
-    assert.match(src, /attemptedRefreshTargetsRef\.current\.add\(targetMs\);/);
-    assert.match(src, /shouldThrottleSnapshotRefresh\(Date\.now\(\), lastSnapshotFetchAtRef\.current\)/);
+    assert.match(src, /createQuotaRefreshCoordinator\(/);
+    assert.match(src, /coordinator\.open\(\)/);
+    assert.match(src, /coordinator\.close\(\)/);
+    assert.match(src, /coordinatorRef\.current\?\.setSources\(/);
+    assert.match(src, /coordinatorRef\.current\?\.setBusy\(/);
+    assert.match(src, /coordinator\.requestReturnRefresh\(\)/);
+    assert.match(src, /coordinator\.requestRefresh\(\{ force: true \}\)/);
     assert.match(src, /document\.addEventListener\('visibilitychange', handleReturn\);/);
     assert.match(src, /window\.addEventListener\('focus', handleReturn\);/);
-    assert.match(src, /clearTimeout\(timerId\);/);
     assert.match(src, /document\.removeEventListener\('visibilitychange', handleReturn\);/);
     assert.match(src, /window\.removeEventListener\('focus', handleReturn\);/);
+    assert.match(src, /return quotaRes && statusRes \? 'ok' : 'failed';/);
+    assert.doesNotMatch(src, /attemptedRefreshTargetsRef/);
+    assert.doesNotMatch(src, /retryCountsRef/);
+    assert.doesNotMatch(src, /snapshotSeqRef/);
+    assert.doesNotMatch(src, /snapshotInFlightRef/);
   });
 });
