@@ -45,6 +45,9 @@ export function koreanDayNumber(value) {
   return Number.isFinite(ms) ? Math.floor((ms + KST_OFFSET_MS) / DAY_MS) : null;
 }
 
+/** Day 0, 1 January 1970, was a Thursday. */
+const lastMonday = (day) => day - ((day + 3) % 7);
+
 /** Day number of a plain Korean date such as 2027-02-03, or null. */
 function dayNumberOfDate(date) {
   return /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) ? Date.parse(`${date}T00:00:00Z`) / DAY_MS : null;
@@ -60,6 +63,11 @@ export function ensureMemberReturnTable(db) {
         week INTEGER NOT NULL CHECK (week IN (1, 4)),
         PRIMARY KEY (user_id, week),
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS member_return_report (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        made_for TEXT NOT NULL,
+        report TEXT NOT NULL
       )
     `));
     made.catch(() => ready.delete(db));
@@ -160,7 +168,7 @@ function hideSmall(tables) {
 const membersOnly = ({ returned: _returned, percent: _percent, ...rest }) => rest;
 
 /**
- * Totals for the owner's page. Holds no id, name, address or date of any member.
+ * Counts the totals for the owner's page. Holds no id, name, address or date of any member.
  * Accounts that were deleted are gone from both sides of the count, so the share reads high.
  * The numbers stand as of the last Monday in Korea: a page that moved every day would show one
  * member's return as the count goes up by one.
@@ -174,7 +182,7 @@ export async function countReturningMembers(db, {
 } = {}) {
   await ensureMemberReturnTable(db);
   const today = koreanDayNumber(now);
-  const asOf = today - ((today + 3) % 7); // Day 0, 1 January 1970, was a Thursday.
+  const asOf = lastMonday(today);
   const from = dayNumberOfDate(recordFrom);
   const members = (await db.prepare(`SELECT u.id, u.default_closet, u.created_at FROM users u WHERE ${MEMBER_SQL}`)
     .all(ownerEmail.trim().toLowerCase()))
@@ -217,25 +225,59 @@ export async function countReturningMembers(db, {
   };
 }
 
-const REPORT_KEPT_MS = 3_600_000;
+/** Numbers of the two weeks may replace the shown ones only when no change in them is small. */
+function mayReplace(shown, fresh) {
+  return !shown || fresh.every(({ total }, i) => {
+    const before = shown[i].total;
+    if (before.hidden || total.hidden) return true;
+    const same = before.members === total.members && before.returned === total.returned;
+    return same || Math.abs(before.members - total.members) >= MIN_GROUP_MEMBERS;
+  });
+}
 
-/** Owner-only GET `/dev-hq/returning-members`: the totals above, worked out at most once an hour. */
+/**
+ * The report shown this week. It is worked out once, kept as totals, and not counted again
+ * before the next Monday, so an account deleted in between doesn't show in the numbers. The two
+ * weeks stay as they were until at least five members make the difference.
+ *
+ * @param {any} db
+ * @param {{ recordFrom?: string | null; ownerEmail?: string; now?: number }} [options]
+ */
+export async function weeklyReturningMembers(db, options = {}) {
+  await ensureMemberReturnTable(db);
+  const read = async () => {
+    const row = await db.prepare('SELECT made_for, report FROM member_return_report WHERE id = 1').get();
+    return row ? { madeFor: String(row.made_for), report: JSON.parse(row.report) } : null;
+  };
+  const from = options.recordFrom === undefined ? MEMBER_RETURN_RECORD_FROM : options.recordFrom;
+  const madeFor = `${lastMonday(koreanDayNumber(options.now ?? Date.now()))} ${from}`;
+  const shown = await read();
+  if (shown?.madeFor === madeFor) return shown.report;
+
+  const fresh = await countReturningMembers(db, options);
+  const sameStart = shown?.report.recordingFrom === fresh.recordingFrom;
+  const keepWeeks = sameStart && !mayReplace(shown.report.weeks, fresh.weeks);
+  const report = keepWeeks
+    ? { ...fresh, weeks: shown.report.weeks, weeksAsOf: shown.report.weeksAsOf }
+    : { ...fresh, weeksAsOf: fresh.asOf };
+  // When two servers count at once, the first one stands.
+  await db.prepare(`INSERT INTO member_return_report (id, made_for, report) VALUES (1, ?, ?)
+    ON CONFLICT (id) DO UPDATE SET made_for = excluded.made_for, report = excluded.report
+    WHERE member_return_report.made_for <> excluded.made_for`).run(madeFor, JSON.stringify(report));
+  return (await read()).report;
+}
+
+/** Owner-only GET `/dev-hq/returning-members`: the totals above. */
 export function registerMemberReturnRoute(router, {
   db, env = process.env, resolveOptionalSessionUser = null, recordFrom = MEMBER_RETURN_RECORD_FROM, now = Date.now,
 }) {
-  let kept = null;
   router.get('/dev-hq/returning-members', async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     try {
       const access = await resolveDevHqAccessTier(req, { db, env, resolveOptionalSessionUser });
       if (!access.authenticated) return res.status(403).json({ ok: false, error: 'DEV_HQ_CHAIRMAN_REQUIRED' });
-      const at = now();
-      if (!kept || at - kept.at >= REPORT_KEPT_MS) {
-        const made = { at, report: countReturningMembers(db, { recordFrom, ownerEmail: resolveChairmanRecipient(env), now: at }) };
-        kept = made;
-        made.report.catch(() => { if (kept === made) kept = null; });
-      }
-      return res.json({ ok: true, ...(await kept.report) });
+      const report = await weeklyReturningMembers(db, { recordFrom, ownerEmail: resolveChairmanRecipient(env), now: now() });
+      return res.json({ ok: true, ...report });
     } catch (err) {
       console.warn('[memberReturn] report failed:', String(err?.message || err).slice(0, 120));
       return res.status(500).json({ ok: false, error: 'RETURNING_MEMBERS_FAILED' });

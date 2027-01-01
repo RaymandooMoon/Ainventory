@@ -41,7 +41,7 @@ after(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 beforeEach(async () => {
-  for (const table of ['member_return_weeks', 'garments', 'users']) await db.prepare(`DELETE FROM ${table}`).run();
+  for (const table of ['member_return_report', 'member_return_weeks', 'garments', 'users']) await db.prepare(`DELETE FROM ${table}`).run();
 });
 
 async function member(id: number, signedUp: string, extra: Record<string, string> = {}) {
@@ -218,7 +218,8 @@ describe('the owner route', () => {
     return handler;
   }
   let clock = noon(17);
-  async function call(sessionUser: any, handler: any = route()) {
+  async function call(sessionUser: any) {
+    const handler = route();
     const res: any = { headers: {}, code: 200, setHeader(k: string, v: string) { this.headers[k] = v; }, status(c: number) { this.code = c; return this; }, json(b: any) { this.body = b; return this; } };
     await handler({ headers: {}, sessionUser }, res);
     return res;
@@ -236,15 +237,26 @@ describe('the owner route', () => {
     assert.equal(res.body.recordingFrom, FROM);
   });
 
-  it('works the totals out once an hour', async () => {
-    const handler = route();
-    const members = async () => (await call({ email: OWNER, role: 'member' }, handler)).body.members.total.members;
-    for (let id = 1; id <= 5; id += 1) await member(id, at(0));
-    assert.equal(await members(), 5);
-    await member(6, at(0));
-    clock += 3_599_000;
-    assert.equal(await members(), 5);
-    clock += 1_000;
-    assert.equal(await members(), 6);
+  it('keeps the numbers until the next Monday, also when an account goes', async () => {
+    const ask = async (day: number) => {
+      clock = noon(day);
+      return (await call({ email: OWNER, role: 'member' })).body;
+    };
+    for (let id = 1; id <= 10; id += 1) await member(id, at(0));
+    for (let id = 1; id <= 6; id += 1) await visit(id, 8);
+    const first = await ask(17);
+    assert.deepEqual(first.weeks[0].total, { members: 10, returned: 6, percent: 60 });
+    await db.prepare('DELETE FROM users WHERE id = 1').run();
+    assert.deepEqual(await ask(23), first);
+
+    const next = await ask(24);
+    assert.deepEqual(next.members.total, { members: 9 });
+    assert.deepEqual(next.weeks[0].total, first.weeks[0].total, 'one member less is not shown');
+    assert.equal(next.weeksAsOf, first.asOf);
+
+    for (let id = 11; id <= 16; id += 1) await member(id, at(1));
+    const later = await ask(31);
+    assert.deepEqual(later.weeks[0].total, { members: 15, returned: 5, percent: 33 });
+    assert.equal(later.weeksAsOf, '2027-02-01');
   });
 });
