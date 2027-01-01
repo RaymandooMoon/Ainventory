@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ACCOUNT_COPY, isDeleteWord } from '../../src/hq/account/accountCopy.ts';
-import { accountExportUrl, deleteHqAccount, fetchHqAccountExport, loadHqAccount, signInAgainUrl, unconfirmedDeletion } from '../../src/hq/account/hqAccountApi.ts';
+import { accountExportUrl, confirmExportOwner, deleteHqAccount, fetchHqAccountExport, loadHqAccount, signInAgainUrl, unconfirmedDeletion } from '../../src/hq/account/hqAccountApi.ts';
 
 const answer = (status: number, body: unknown = {}) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
 
@@ -110,6 +110,18 @@ test('an aborted export call stops and gives failed', { timeout: 5000 }, async (
   }) as unknown as typeof fetch;
   assert.deepEqual(await fetchHqAccountExport('usr_1', resolved, 60_000, done.signal), { kind: 'failed' });
   assert.equal(called, false);
+});
+
+test('a file is saved only while the account that asked for it is still signed in', async () => {
+  const file = { kind: 'ready', file: new Blob(['{}']) } as const;
+  const signedIn = (status: number, id = 'usr_1') =>
+    (async () => new Response(JSON.stringify({ user: { id, email: null, displayName: null, provider: 'google' }, counts: {}, freshSignIn: false }), { status })) as unknown as typeof fetch;
+  assert.equal(await confirmExportOwner(file, 'usr_1', signedIn(200)), file);
+  assert.deepEqual(await confirmExportOwner(file, 'usr_1', signedIn(200, 'usr_2')), { kind: 'account-changed' });
+  assert.deepEqual(await confirmExportOwner(file, 'usr_1', signedIn(401)), { kind: 'signed-out' });
+  assert.deepEqual(await confirmExportOwner(file, 'usr_1', signedIn(500)), { kind: 'failed' });
+  const unread = (async () => assert.fail('nothing to confirm')) as unknown as typeof fetch;
+  assert.deepEqual(await confirmExportOwner({ kind: 'failed' }, 'usr_1', unread), { kind: 'failed' });
 });
 
 test('a request that is never answered ends by itself as not confirmed', { timeout: 5000 }, async () => {

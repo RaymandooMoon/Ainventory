@@ -115,7 +115,7 @@ test.describe('[UPM-HQ-01] Mooncrew accounts and signup gates', () => {
       () => [500, '{}'],
       () => [409, '{}'],
       () => [200, '<html></html>'],
-      () => [200, JSON.stringify({ format: 'hq-account-export/v1', user: { id: 'member-a' } })],
+      () => [200, JSON.stringify({ format: 'hq-account-export/v1', exportedAt: '2027-01-02T00:00:00.000Z', user: { id: 'member-a' }, workspaces: [], sharedOffices: [], sharedOfficesNote: '' })],
     ];
     await page.route('**/api/hq/v1/**', async (route) => {
       const url = route.request().url();

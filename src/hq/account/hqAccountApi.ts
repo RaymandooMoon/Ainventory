@@ -119,6 +119,14 @@ export async function fetchHqAccountExport(
   }
 }
 
+/** The file was asked for a while ago. It is saved only while the same account is still signed in, also when another tab changed it. */
+export async function confirmExportOwner(outcome: HqExportOutcome, accountId: string, fetchImpl: typeof fetch = fetch): Promise<HqExportOutcome> {
+  if (outcome.kind !== 'ready') return outcome;
+  const now = await loadHqAccount(fetchImpl);
+  if (now.kind === 'ready') return now.id === accountId ? outcome : { kind: 'account-changed' };
+  return { kind: now.kind === 'signed-out' ? 'signed-out' : 'failed' };
+}
+
 export async function deleteHqAccount(accountId: string, fetchImpl: typeof fetch = fetch, timeoutMs = DELETE_TIMEOUT_MS): Promise<HqDeleteOutcome> {
   try {
     const res = await fetchImpl(api('/account'), {

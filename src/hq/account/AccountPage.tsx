@@ -7,7 +7,7 @@ import { HQ_ADMIN_KEY_AGE_FROM } from '../../shared/hqPolicyDate.js';
 import { usePolicyInForce } from '../usePolicyInForce.ts';
 import { AdminKeys } from './AdminKeys.tsx';
 import type { AccountCopy } from './accountCopy.ts';
-import { deleteHqAccount, fetchHqAccountExport, loadHqAccount, signInAgainUrl, unconfirmedDeletion } from './hqAccountApi.ts';
+import { deleteHqAccount, confirmExportOwner, fetchHqAccountExport, loadHqAccount, signInAgainUrl, unconfirmedDeletion } from './hqAccountApi.ts';
 import type { HqAccountState, HqDeleteOutcome, HqExportOutcome } from './hqAccountApi.ts';
 import '../connect/connect.css';
 import './account.css';
@@ -61,7 +61,7 @@ function DownloadButton({ accountId, lang, t, label, note, testId }: { accountId
     const controller = new AbortController();
     controllerRef.current = controller;
     setPhase('pending');
-    const outcome = await fetchHqAccountExport(accountId, undefined, undefined, controller.signal);
+    const outcome = await confirmExportOwner(await fetchHqAccountExport(accountId, undefined, undefined, controller.signal), accountId);
     if (controller.signal.aborted || controllerRef.current !== controller) return;
     controllerRef.current = null;
     if (outcome.kind === 'ready') saveFile(outcome.file);
