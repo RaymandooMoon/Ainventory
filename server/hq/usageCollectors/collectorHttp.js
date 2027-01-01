@@ -27,6 +27,26 @@ export function dailyBuckets(body) {
   return Array.isArray(body?.data) ? body.data.filter((bucket) => Array.isArray(bucket?.results)) : [];
 }
 
+/** Money may arrive as a JSON number or a decimal string. Anything else is not a known amount. */
+export const decimalAmount = (value) =>
+  typeof value === 'string' && /^-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?$/.test(value) ? Number(value) : value;
+
+export function sumResults(results, read) {
+  let sum = 0;
+  for (const result of results) {
+    const value = read(result);
+    if (!Number.isFinite(value)) return null;
+    sum += value;
+  }
+  return Number.isFinite(sum) ? sum : null;
+}
+
+export function tokenTotals(results, readInput) {
+  const tokensIn = sumResults(results, readInput);
+  const tokensOut = sumResults(results, (r) => r?.output_tokens);
+  return tokensIn == null || tokensOut == null ? { tokensIn: null, tokensOut: null } : { tokensIn, tokensOut };
+}
+
 /** Follows `{ data, has_more, next_page }` pages and returns all parsed rows. */
 export async function fetchCollectorPages(fetchImpl, baseUrl, headers, label, parsePage) {
   const rows = [];
@@ -54,17 +74,26 @@ export async function fetchCollectorPages(fetchImpl, baseUrl, headers, label, pa
 export const toDay = (unixOrIso) =>
   (typeof unixOrIso === 'number' ? new Date(unixOrIso * 1000) : new Date(String(unixOrIso))).toISOString().slice(0, 10);
 
-/** Merges `{day, ...numbers}` partial rows into one row per day. */
+// An absent field belongs to the other report. A null invalidates all pages of this part.
+function addPart(previous, value) {
+  if (previous === null || value === null) return null;
+  if (value === undefined) return previous;
+  return (previous ?? 0) + value;
+}
+
 export function mergeDailyRows(...lists) {
   const byDay = new Map();
   for (const row of lists.flat()) {
-    const prev = byDay.get(row.day) ?? { day: row.day, tokensIn: null, tokensOut: null, costUsd: null, errors: 0 };
+    const prev = byDay.get(row.day) ?? {};
     byDay.set(row.day, {
-      ...prev,
-      tokensIn: row.tokensIn == null ? prev.tokensIn : (prev.tokensIn ?? 0) + row.tokensIn,
-      tokensOut: row.tokensOut == null ? prev.tokensOut : (prev.tokensOut ?? 0) + row.tokensOut,
-      costUsd: row.costUsd == null ? prev.costUsd : Math.round(((prev.costUsd ?? 0) + row.costUsd) * 1e6) / 1e6,
+      day: row.day,
+      tokensIn: addPart(prev.tokensIn, row.tokensIn),
+      tokensOut: addPart(prev.tokensOut, row.tokensOut),
+      costUsd: addPart(prev.costUsd, row.costUsd),
     });
   }
-  return [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
+  return [...byDay.values()].map(({ day, tokensIn, tokensOut, costUsd }) => ({
+    day, tokensIn: tokensIn ?? null, tokensOut: tokensOut ?? null,
+    costUsd: costUsd == null ? null : Math.round(costUsd * 1e6) / 1e6, errors: 0,
+  })).sort((a, b) => a.day.localeCompare(b.day));
 }

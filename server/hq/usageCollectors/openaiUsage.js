@@ -2,26 +2,21 @@
  * OpenAI organization Usage + Costs API collector (admin key, `sk-admin-…`).
  * Returns one row per UTC day: tokens from /usage/completions, USD from /costs.
  */
-import { collectorWindow, dailyBuckets, fetchCollectorPages, mergeDailyRows, toDay } from './collectorHttp.js';
+import { collectorWindow, dailyBuckets, decimalAmount, fetchCollectorPages, mergeDailyRows, sumResults, toDay, tokenTotals } from './collectorHttp.js';
 
 const BASE = 'https://api.openai.com/v1/organization';
 
 export function parseOpenAiCompletionsUsage(body) {
-  return dailyBuckets(body).map((bucket) => {
-    const { results } = bucket;
-    return {
-      day: toDay(Number(bucket.start_time)),
-      tokensIn: results.reduce((s, r) => s + Number(r?.input_tokens || 0), 0),
-      tokensOut: results.reduce((s, r) => s + Number(r?.output_tokens || 0), 0),
-    };
-  });
+  return dailyBuckets(body).map((bucket) => ({
+    day: toDay(Number(bucket.start_time)),
+    ...tokenTotals(bucket.results, (r) => r?.input_tokens),
+  }));
 }
 
 export function parseOpenAiCosts(body) {
-  return dailyBuckets(body).map((bucket) => {
-    const { results } = bucket;
-    return { day: toDay(Number(bucket.start_time)), costUsd: results.reduce((s, r) => s + Number(r?.amount?.value || 0), 0) };
-  });
+  return dailyBuckets(body).map((bucket) => ({
+    day: toDay(Number(bucket.start_time)), costUsd: sumResults(bucket.results, (r) => decimalAmount(r?.amount?.value)),
+  }));
 }
 
 export async function collectOpenAiUsage({ adminKey, days = 7, now = new Date(), fetchImpl = fetch }) {

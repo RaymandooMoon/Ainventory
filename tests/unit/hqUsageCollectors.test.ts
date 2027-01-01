@@ -7,6 +7,7 @@ import path from 'node:path';
 import { collectOpenAiUsage, parseOpenAiCompletionsUsage, parseOpenAiCosts } from '../../server/hq/usageCollectors/openaiUsage.js';
 import { collectAnthropicUsage, parseAnthropicCost, parseAnthropicUsage } from '../../server/hq/usageCollectors/anthropicUsage.js';
 import { runHqUsageCollection } from '../../server/hq/usageCollectors/runUsageCollection.js';
+import { mergeDailyRows } from '../../server/hq/usageCollectors/collectorHttp.js';
 import { createDatabaseAdapter } from '../../server/dbAdapter.js';
 import { deleteHqConnector, listHqConnectors, loadDecryptedHqConnectors, saveHqConnector } from '../../server/hq/hqConnectors.js';
 import { exportHqAccount } from '../../server/hq/hqAccountService.js';
@@ -354,6 +355,117 @@ async function fixture(t: test.TestContext, seed = true) {
 const save = (db: Db, workspace: string, letter: string) =>
   saveHqConnector(db, workspace, { provider, adminKey: key(letter), age16Confirmed: true }, env, now);
 
+const completeDays = (at: Date, days: number) => Array.from({ length: days }, (_, index) => ({
+  day: new Date(at.getTime() - index * 86_400_000).toISOString().slice(0, 10), tokensIn: 0, tokensOut: 0, costUsd: 0,
+}));
+
+for (const [parseTokens, parseCost, cents] of [
+  [parseOpenAiCompletionsUsage, parseOpenAiCosts, false], [parseAnthropicUsage, parseAnthropicCost, true],
+] as const) {
+  test(`[UPM-HQ-02] malformed entries invalidate the daily part across pages (${cents ? 'cents' : 'dollars'})`, () => {
+    const page = (...results: unknown[]) => ({ data: [{ start_time: Date.parse(day) / 1000, starting_at: day, results }] });
+    const input = cents ? { uncached_input_tokens: 4 } : { input_tokens: 4 };
+    const tokens = { ...input, output_tokens: 2 };
+    const cost = { amount: cents ? '125.00' : { value: 1.25 } };
+    assert.deepEqual(parseTokens(page(tokens)), [{ day, tokensIn: 4, tokensOut: 2 }]);
+    for (const bad of [input, { output_tokens: 2 }, { ...input, output_tokens: Infinity }, null,
+      ...(cents ? [{ ...tokens, cache_read_input_tokens: 'bad' }] : [])]) {
+      assert.deepEqual(parseTokens(page(tokens, bad)), [{ day, tokensIn: null, tokensOut: null }]);
+    }
+    for (const bad of [{}, { amount: cents ? ' ' : {} }, { amount: cents ? 'NaN' : { value: NaN } }]) {
+      assert.deepEqual(parseCost(page(cost, bad)), [{ day, costUsd: null }]);
+    }
+    assert.deepEqual(mergeDailyRows(parseTokens(page(input)), parseTokens(page(tokens)), parseCost(page(cost)), parseCost(page({}))),
+      [{ day, tokensIn: null, tokensOut: null, costUsd: null, errors: 0 }]);
+  });
+}
+
+test('[UPM-HQ-02] a single token direction cannot establish or change a token pair', async (t) => {
+  const db = await fixture(t);
+  const target = { workspaceId: 'ws_a', agentId: 'connector:' + provider, source: provider };
+  await recordHqUsage(db, target, { day, tokensIn: 9, costUsd: 1 }, now);
+  async function pair() {
+    const [row] = await listHqUsage(db, 'ws_a', 1, now);
+    return [row.tokensIn, row.tokensOut];
+  }
+  assert.deepEqual(await pair(), [null, null]);
+  await recordHqUsage(db, target, { day, tokensIn: 4, tokensOut: 2 }, now);
+  await recordHqUsage(db, target, { day, tokensOut: 7 }, now);
+  assert.deepEqual(await pair(), [4, 2]);
+});
+
+test('[UPM-HQ-02] an omitted day stays pending until both reports arrive, without replacing stored totals', async (t) => {
+  const db = await fixture(t);
+  await save(db, 'ws_a', 'A');
+  const seen: number[] = [];
+  const collect = async ({ days }: { days: number }) => {
+    seen.push(days);
+    const rows = completeDays(now, days);
+    if (seen.length === 1) return rows.slice(0, -1);
+    if (seen.length === 2) return [];
+    return rows;
+  };
+  const pass = (days?: number) => runHqUsageCollection(db, { env, now, days, collectors: { [provider]: collect } as never });
+  assert.equal((await pass(5)).rows, 4);
+  assert.equal((await pass()).rows, 0);
+  assert.deepEqual(seen, [5, 5]);
+  const rows = await db.prepare('SELECT tokens_known, cost_known FROM hq_usage_daily ORDER BY day').all();
+  assert.deepEqual(rows.map((r: Record<string, number>) => [r.tokens_known, r.cost_known]), [[0, 0], [1, 1], [1, 1], [1, 1], [1, 1]]);
+  assert.equal((await listHqUsage(db, 'ws_a', 7, now)).length, 4);
+  await pass();
+  await pass();
+  assert.deepEqual(seen, [5, 5, 5, 2]);
+});
+
+test('[UPM-HQ-02] replacement connectors cannot inherit the previous writer’s missing parts', async (t) => {
+  const db = await fixture(t);
+  const pass = async (row?: object) => {
+    const collect = async () => row ? [row] : [];
+    const result = await runHqUsageCollection(db, { env, now, days: 2, collectors: { [provider]: collect } as never });
+    assert.deepEqual(result.failures, []);
+    const [r] = await listHqUsage(db, 'ws_a', 1, now);
+    return [r.tokensIn, r.tokensOut, r.costUsd, r.errors];
+  };
+  const tokens = { day, tokensIn: 4, tokensOut: 2, errors: 1 };
+  await save(db, 'ws_a', 'A');
+  await pass({ ...tokens, costUsd: 1 });
+  const replacement = await save(db, 'ws_a', 'B');
+  assert.deepEqual(await pass(), [4, 2, 1, 1]);
+  assert.deepEqual(await pass({ day, costUsd: 2 }), [null, null, 2, 0]);
+  assert.equal((await db.prepare('SELECT connector_id FROM hq_usage_daily WHERE day = ?').get(day)).connector_id, replacement.id);
+  assert.deepEqual(await pass(tokens), [4, 2, 2, 1]);
+  await save(db, 'ws_a', 'C');
+  assert.deepEqual(await pass(tokens), [4, 2, null, 1]);
+});
+
+test('[UPM-HQ-02] a partial refresh cannot split or erase an unattributed legacy total', async (t) => {
+  const db = await fixture(t);
+  const target = { workspaceId: 'ws_a', agentId: 'connector:' + provider, source: provider };
+  await recordHqUsage(db, target, { day, tokensIn: 4, tokensOut: 2, costUsd: 3 }, now);
+  await save(db, 'ws_a', 'A');
+  for (const full of [false, true]) {
+    const collect = async () => [{ day, costUsd: 7, ...(full ? { tokensIn: 5, tokensOut: 1 } : {}) }];
+    await runHqUsageCollection(db, { env, now, days: 2, collectors: { [provider]: collect } as never });
+    const [r] = await listHqUsage(db, 'ws_a', 1, now);
+    assert.deepEqual([r.tokensIn, r.tokensOut, r.costUsd], full ? [5, 1, 7] : [4, 2, 3]);
+  }
+});
+
+test('[UPM-HQ-02] fetch and pending days stop at the inclusive retention cutoff, even with an override', async (t) => {
+  const db = await fixture(t);
+  await save(db, 'ws_a', 'A');
+  const seen: number[] = [];
+  const collect = async ({ days }: { days: number }) => { seen.push(days); return []; };
+  for (const retention of [7, 1]) {
+    await db.prepare('UPDATE hq_entitlements SET retention_days = ?').run(retention);
+    for (const days of [undefined, 31]) {
+      await runHqUsageCollection(db, { env, now, days, collectors: { [provider]: collect } as never });
+    }
+  }
+  assert.deepEqual(seen, [8, 8, 2, 2]);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM hq_usage_daily').get()).n, 8);
+});
+
 for (const name of [provider, 'anthropic']) {
   test(`[UPM-HQ-02] ${name} preserves missing buckets in both directions and applies explicit empty buckets`, async (t) => {
     const db = await fixture(t);
@@ -397,6 +509,7 @@ test('[UPM-HQ-02] usage endpoint and export distinguish delayed cost, true zero 
   const target = { workspaceId: 'ws_a', agentId: 'connector:' + provider, source: provider };
   await recordHqUsage(db, target, { day: yesterday, tokensIn: 4, tokensOut: 2 }, current);
   await recordHqUsage(db, target, { day: today, costUsd: 0 }, current);
+  await recordHqUsage(db, target, { day: new Date(current.getTime() - 2 * 86_400_000).toISOString().slice(0, 10) }, current);
   const self = { ...target, agentId: 'a', source: 'self_report' };
   for (const tokensIn of [1, 2]) await recordHqUsage(db, self, { tokensIn }, current);
   assert.equal((await listHqUsage(db, 'ws_a', 7, current)).find((r: { agentId: string }) => r.agentId === 'a').costUsd, 0);
@@ -411,6 +524,7 @@ test('[UPM-HQ-02] usage endpoint and export distinguish delayed cost, true zero 
   const api = JSON.parse(payload);
   assert.deepEqual(api.usage.map((r: Record<string, unknown>) => [r.tokensIn, r.costUsd]), [[4, null], [3, 1.5], [null, 0]]);
   const exported = (await exportHqAccount(db, 'u'))!.workspaces[0].usage;
+  assert.equal(exported.length, api.usage.length);
   for (const row of api.usage) {
     const match = exported.find((r: Record<string, unknown>) => r.agent_id === row.agentId && r.day === row.day);
     assert.deepEqual([match.tokens_in, match.cost_usd], [row.tokensIn, row.costUsd]);
@@ -430,7 +544,7 @@ test('[UPM-HQ-02] additive migration keeps old figures during a partial refresh 
   assert.deepEqual([row.tokensIn, row.tokensOut, row.costUsd], [9, 3, 3]);
   const sql: string[] = [];
   await ensureHqSchema({ dialect: 'postgres', exec: (s: string) => sql.push(s) });
-  for (const column of ['tokens_known', 'cost_known']) {
+  for (const column of ['tokens_known', 'cost_known', 'connector_id']) {
     assert.ok(sql.some((s) => s.startsWith('ALTER TABLE hq_usage_daily ADD COLUMN IF NOT EXISTS ' + column)));
   }
 });
@@ -444,7 +558,7 @@ test('[UPM-HQ-02] windows follow each last success with a UTC day of overlap, a 
     const seen = new Map<string, number>();
     const collect = async (input: { days: number; adminKey: string }) => {
       seen.set(input.adminKey.endsWith('A') ? 'a' : 'b', input.days);
-      return [];
+      return completeDays(now, input.days);
     };
     const result = await runHqUsageCollection(db, { env, now, days, collectors: { [provider]: collect } as never });
     assert.deepEqual(result.failures, []);
@@ -465,14 +579,15 @@ test('[UPM-HQ-02] retries only the outstanding days in range and returns to two 
   await save(db, 'ws_a', 'A');
   const delayed = '2026-12-17';
   const seen: number[] = [];
-  const collect = async ({ days }: { days: number }) => {
+  const collect = async ({ days, now }: { days: number; now: Date }) => {
     seen.push(days);
+    const complete = completeDays(now, days).filter((row) => row.day !== delayed && row.day !== '2026-11-30');
     if (seen.length === 1) return [
+      ...complete,
       { day: delayed, tokensIn: 4, tokensOut: 1 },
       { day: '2026-11-30', tokensIn: 1, tokensOut: 1 }, // Ages out of the window on the next pass.
-      { day: '2026-12-02', tokensIn: 1, tokensOut: 1, costUsd: 0 },
     ];
-    return days >= 15 && seen.length === 3 ? [{ day: delayed, costUsd: 0 }] : [];
+    return days >= 15 && seen.length === 3 ? [...complete, { day: delayed, costUsd: 0 }] : complete;
   };
   const pass = (at: Date) => runHqUsageCollection(db, { env, now: at, collectors: { [provider]: collect } as never });
   await pass(new Date('2026-12-30T12:00Z'));
@@ -497,7 +612,7 @@ for (const name of [provider, 'anthropic']) {
       const index = Number(params.get('page'));
       const start = new Date(Date.UTC(2026, 11, 1 + index));
       const time = first ? { start_time: start.getTime() / 1000 } : { starting_at: start.toISOString() };
-      const result = url.includes('/cost') ? { amount: first ? { value: 1 } : '100' } : { output_tokens: index + 1 };
+      const result = url.includes('/cost') ? { amount: first ? { value: 1 } : '100' } : { input_tokens: 0, uncached_input_tokens: 0, output_tokens: index + 1 };
       return json({ data: [{ ...time, results: [result] }], has_more: index < 30, next_page: String(index + 1) });
     };
     const result = await runHqUsageCollection(db, { env, now, fetchImpl: fetchImpl as never });
@@ -596,4 +711,12 @@ test('[UPM-HQ-02] a full backfill cannot restore days past the workspace retenti
   const result = await runHqUsageCollection(db, { env, now, collectors: { [provider]: collect } as never });
   assert.deepEqual([result.rows, result.failures], [2, []]);
   assert.deepEqual((await listHqUsage(db, 'ws_a', 31, now)).map((r: { day: string }) => r.day), ['2026-12-24', day]);
+});
+
+test('a cost sent as a decimal string is a known amount for both providers', () => {
+  const openai = parseOpenAiCosts({ data: [{ start_time: 1798675200, results: [{ amount: { value: '0.25' } }, { amount: { value: 0.5 } }] }] });
+  assert.equal(openai[0].costUsd, 0.75);
+  const anthropic = parseAnthropicCost({ data: [{ starting_at: '2026-12-31T00:00:00Z', results: [{ amount: '25.5' }] }] });
+  assert.equal(anthropic[0].costUsd, 0.255);
+  assert.equal(parseOpenAiCosts({ data: [{ start_time: 1798675200, results: [{ amount: { value: '' } }] }] })[0].costUsd, null);
 });

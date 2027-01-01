@@ -36,6 +36,8 @@ export interface CharmWorkLogEntry {
 export interface CharmUsageRow {
   agentId: string;
   day: string;
+  tokensIn?: number | null;
+  tokensOut?: number | null;
   costUsd: number | null;
   errors: number;
 }
@@ -197,7 +199,10 @@ export function computeCharmProgress(input: {
   // The server already counts usage reports at the time they arrive. UTC billing
   // dates can split a single Seoul morning, so only fall back to them on older APIs.
   if (!input.lifetime) {
-    for (const row of input.usage) if (row.agentId === input.agentId) activeDays.add(row.day);
+    for (const row of input.usage) {
+      if (row.agentId !== input.agentId) continue;
+      if (row.costUsd != null || row.tokensIn != null || row.tokensOut != null || row.errors > 0) activeDays.add(row.day);
+    }
   }
   const streakDays = Math.max(streakEndingNow(activeDays, input.now), liveLifetimeStreak(input.lifetime, input.now));
   const tasks = Math.max(own.length, input.lifetime?.tasksTotal ?? 0);

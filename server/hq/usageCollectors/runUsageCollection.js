@@ -19,6 +19,7 @@ const DAY_MS = 86_400_000;
 const ERROR_CODE_RE = /^(?:CONNECTOR_DECRYPT_FAILED|COLLECTOR_(?:AUTH_REJECTED|HTTP_\d{3}|PAGINATION_(?:INCOMPLETE|LOOP|LIMIT))|HQ_USAGE_(?:DAY_INVALID|OUT_OF_RANGE))$/;
 
 const utcDay = (ms) => Math.floor(ms / DAY_MS);
+const daysAgo = (now, offset) => new Date(now.getTime() - offset * DAY_MS).toISOString().slice(0, 10);
 
 /** Include today, the UTC day of the last success, and the day before it. */
 function collectionDays(now, lastPoll, pending) {
@@ -29,13 +30,26 @@ function collectionDays(now, lastPoll, pending) {
   return Math.min(MAX_USAGE_DAYS, Math.max(2, sinceSuccess, sincePending));
 }
 
-async function oldestPartialDay(db, { workspaceId, provider }, now) {
-  const earliest = new Date(now.getTime() - (MAX_USAGE_DAYS - 1) * DAY_MS).toISOString().slice(0, 10);
+async function oldestPartialDay(db, { workspaceId, provider }, earliest) {
   const row = await db.prepare(
     `SELECT MIN(day) AS day FROM hq_usage_daily
      WHERE workspace_id = ? AND agent_id = ? AND source = ? AND day >= ? AND (cost_known = 0 OR tokens_known = 0)`
   ).get(workspaceId, `connector:${provider}`, provider, earliest);
   return row?.day;
+}
+
+// A completely missing day is retry state only. Even after key rotation, an
+// omission must leave the previous writer's figures and timestamp untouched.
+async function insertMissingDays(tx, target, now, count, rows) {
+  const reported = new Set(rows.map((row) => row.day));
+  const missing = Array.from({ length: count }, (_, i) => daysAgo(now, i)).filter((day) => !reported.has(day));
+  if (!missing.length) return;
+  const { workspaceId, agentId, source, connectorId } = target;
+  await tx.prepare(
+    `INSERT INTO hq_usage_daily (workspace_id, agent_id, source, day, updated_at, connector_id, tokens_known, cost_known)
+     VALUES ${missing.map(() => '(?, ?, ?, ?, ?, ?, 0, 0)').join(', ')}
+     ON CONFLICT (workspace_id, agent_id, day, source) DO NOTHING`
+  ).run(...missing.flatMap((day) => [workspaceId, agentId, source, day, now.toISOString(), connectorId]));
 }
 
 /** Both writes take the same locks and reject stale credentials and newer passes. */
@@ -68,23 +82,35 @@ async function recordConnectorError(db, connector, code, now, logger) {
 }
 
 async function collectOne(db, connector, { env, days, now, fetchImpl, collectors }) {
-  const pending = days == null ? await oldestPartialDay(db, connector, now) : null;
-  const rows = await withHqConnectorKey(db, connector, env, (adminKey, lastPoll) => collectors[connector.provider]({
-    adminKey, now, days: days ?? collectionDays(now, lastPoll, pending),
-    // Both endpoints may request additional pages after the initial check.
-    fetchImpl: async (url, init) => {
-      if (!(await hqCollectionState(db, connector))) throw new Error('Connector changed');
-      return fetchImpl(url, init);
-    },
-  }));
-  if (!rows) return 0;
+  const { workspaceId, provider } = connector;
+  const plan = await db.prepare('SELECT retention_days FROM hq_entitlements WHERE workspace_id = ?').get(workspaceId);
+  if (!plan) return 0;
+  // The purge keeps the cutoff day itself, plus every day through today.
+  const cap = Math.min(MAX_USAGE_DAYS, retentionDays(plan.retention_days) + 1);
+  const pending = days == null ? await oldestPartialDay(db, connector, daysAgo(now, cap - 1)) : null;
+  const result = await withHqConnectorKey(db, connector, env, async (adminKey, lastPoll) => {
+    const requested = days == null ? collectionDays(now, lastPoll, pending) : Math.max(1, Math.floor(days) || 7);
+    const count = Math.min(cap, requested);
+    const rows = await collectors[provider]({
+      adminKey, now, days: count,
+      // Both endpoints may request additional pages after the initial check.
+      fetchImpl: async (url, init) => {
+        if (!(await hqCollectionState(db, connector))) throw new Error('Connector changed');
+        return fetchImpl(url, init);
+      },
+    });
+    return { rows, count };
+  });
+  if (!result) return 0;
   return db.transaction(async (tx) => {
     const workspace = await lockConnector(tx, connector, now);
     if (!workspace) return 0;
-    const cutoff = new Date(now.getTime() - retentionDays(workspace.retention_days) * DAY_MS).toISOString().slice(0, 10);
-    const target = { workspaceId: connector.workspaceId, agentId: `connector:${connector.provider}`, source: connector.provider };
-    const retained = rows.filter((row) => !row.day || row.day >= cutoff);
+    const retention = retentionDays(workspace.retention_days);
+    const cutoff = daysAgo(now, retention);
+    const target = { workspaceId, agentId: `connector:${provider}`, source: provider, connectorId: connector.id };
+    const retained = result.rows.filter((row) => !row.day || row.day >= cutoff);
     for (const row of retained) await upsertHqUsage(tx, target, row, now);
+    await insertMissingDays(tx, target, now, Math.min(result.count, retention + 1), retained);
     await tx
       .prepare('UPDATE hq_connector_credentials SET last_polled_at = ?, last_error = NULL, last_error_at = NULL WHERE id = ? AND workspace_id = ?')
       .run(now.toISOString(), connector.id, connector.workspaceId);

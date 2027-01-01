@@ -208,6 +208,7 @@ const ADDED_COLUMNS = Object.freeze([
   // Pre-migration totals have no record of missing buckets. Keep their numeric values.
   ['hq_usage_daily', 'tokens_known INTEGER NOT NULL DEFAULT 1'],
   ['hq_usage_daily', 'cost_known INTEGER NOT NULL DEFAULT 1'],
+  ['hq_usage_daily', 'connector_id TEXT'],
   ['hq_maintenance_state', 'claim_token TEXT'],
   ['hq_maintenance_state', 'claim_expires_at_ms BIGINT'],
   ['hq_maintenance_state', 'pending_ok INTEGER'],

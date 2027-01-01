@@ -130,6 +130,14 @@ describe('deriveCharmMood', () => {
 });
 
 describe('computeCharmProgress', () => {
+  it('ignores fully unknown days while counting reported tokens with delayed cost', () => {
+    const row = { ...usage('a1', '2026-12-11'), costUsd: null, tokensIn: null, tokensOut: null };
+    const base = { agentId: 'a1', audit: [], now: NOW };
+    assert.equal(computeCharmProgress({ ...base, usage: [row] }).streakDays, 0);
+    const reported = { ...row, tokensIn: 2, tokensOut: 1 };
+    assert.equal(computeCharmProgress({ ...base, usage: [reported] }).streakDays, 1);
+  });
+
   it('uses the same Seoul dates for Past work and streaks across midnight and 09:00', () => {
     const midnight = '2026-12-26T15:00:00.000Z';
     const nine = '2026-12-27T00:00:00.000Z';
