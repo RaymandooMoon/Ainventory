@@ -1,6 +1,6 @@
 name: Garment Readings Of Seed Pictures
 
-# One measurement on a side branch, not meant for main. Self-made pictures only.
+# Second run: harder pictures. One measurement on a side branch, not meant for main. Self-made pictures only.
 on:
   push:
     branches: [tool/garment-readings]

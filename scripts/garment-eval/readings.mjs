@@ -1,4 +1,4 @@
-/** Prints what the app's garment reading answers for the self-made seed pictures. Never a member's picture. */
+/** Prints what the app's garment reading answers for the self-made seed pictures, made harder. Never a member's picture. */
 import fs from 'node:fs';
 import sharp from 'sharp';
 import { getServerGeminiClient } from '../../server/geminiClient.js';
@@ -22,12 +22,12 @@ ai.models.generateContent = async (request) => {
   return response;
 };
 
-const files = fs.readdirSync('public/seed').filter((f) => f.endsWith('.jpg')).slice(0, 40);
+const files = fs.readdirSync('eval-pictures').filter((f) => f.endsWith('.jpg')).slice(0, 40);
 let next = 0;
 await Promise.all(Array.from({ length: 4 }, async () => {
   while (next < files.length) {
     const file = files[next++];
-    const image = (await sharp(fs.readFileSync(`public/seed/${file}`)).rotate().resize(1280, 1280, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 82 }).toBuffer()).toString('base64');
+    const image = (await sharp(fs.readFileSync(`eval-pictures/${file}`)).rotate().resize(1280, 1280, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 82 }).toBuffer()).toString('base64');
     let error = null;
     await analyzeGarmentPhotos({ frontImage: `data:image/webp;base64,${image}` }).catch((e) => { error = `${e?.name} ${e?.status || ''}`; });
     console.log(`READING ${JSON.stringify({ file, error, answers: answers.get(image) || [] })}`);
