@@ -226,7 +226,9 @@ const StageWeatherLayer = memo(function StageWeatherLayer(props: StageWeatherLay
           fx.set({ quality: next });
         },
       });
-    } catch {
+    } catch (error) {
+      // A shader this driver refuses: the 2D overlay takes over.
+      if (import.meta.env?.DEV) console.warn('[stageWeather]', error);
       propsRef.current.onAvailabilityChange?.(false);
       return undefined;
     }

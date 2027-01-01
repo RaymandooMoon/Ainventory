@@ -69,7 +69,8 @@ uniform vec2 uW;${/* 소실점 왼쪽, 오른쪽 바닥 너비 */''}
 float wallAt(float x){return max((x<uV.x?uV.x-x:0.)/uW.x+(x>uV.x?x-uV.x:0.)/uW.y,(uE.y-uV.y)/(uV.z-uV.y));}
 vec3 li(vec2 p,float l){return textureLod(uL,clamp(p,.01,.99),l).rgb;}
 ${/* 내장 smoothstep은 a>b일 때, pow는 밑이 음수일 때 값이 정해져 있지 않다(Metal) */''}
-float S(float a,float b,float c){c=clamp((c-a)/(b-a),0.,1.);return c*c*(3.-2.*c);}
+#define S(a,b,c) J(a,b,c)
+float J(float a,float b,float c){c=clamp((c-a)/(b-a),0.,1.);return c*c*(3.-2.*c);}
 float Q(float v){return v*v;}
 #define X(p) texture(uN,p)
 float lum(vec3 c){return dot(c,vec3(.3,.59,.11));}
