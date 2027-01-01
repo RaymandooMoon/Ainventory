@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createLogoWaveLink } from '../../src/components/auth/logoWaveLink.ts';
+import { START_LOGO_BASE_PATH } from '../../src/components/auth/useStartLogo3d.ts';
 import {
   createHeroLogoSession,
   type HeroLogoSessionDeps,
@@ -325,4 +326,27 @@ test('the first screen wires the budget: the glass waits, the logo asks first an
   const marble = read('src/site/SiteMarbleHero.tsx');
   assert.match(marble, /ignorePointerDownSelector: '[^']*\.l3d\.is-live'/);
   assert.match(marble, /onWave: \(u, v, strength\) => waveLink\?\.onWave\?\.\(u, v, strength\)/);
+});
+
+test('the page asks early for the very picture the first screen shows', () => {
+  const logo = read('src/site/heroLogo/SiteHeroLogo.tsx');
+  const sizes = logo.match(/HERO_LOGO_SIZES = '([^']+)'/)?.[1];
+  const early = read('site/index.html').match(/<link\s+rel="preload"\s+as="image"[^>]*>/g) ?? [];
+  assert.equal(early.length, 1, 'one early picture: the page opens in the dark ground');
+  const attr = (name: string) => early[0].match(new RegExp(`\\s${name}="([^"]*)"`))?.[1];
+
+  // The picture on the page is built from these three lines; a change in one of them must reach the early request.
+  assert.match(logo, /withPublicBaseUrl\(`\$\{START_LOGO_BASE_PATH\}first-\$\{ground\}-\$\{width\}\.webp`\)/);
+  assert.match(logo, /srcSet=\{`\$\{stillUrl\(of, 680\)\} 680w, \$\{stillUrl\(of, 1220\)\} 1220w`\}/);
+  assert.match(logo, /sizes=\{HERO_LOGO_SIZES\}/);
+  const picture = (width: number) => `${START_LOGO_BASE_PATH}first-dark-${width}.webp`;
+  assert.equal(attr('imagesrcset'), `${picture(680)} 680w, ${picture(1220)} 1220w`);
+  assert.equal(attr('imagesizes'), sizes);
+  for (const width of [680, 1220]) {
+    assert.ok(['public', 'site/public'].some((dir) => fs.existsSync(path.join(ROOT, dir, picture(width)))));
+  }
+
+  // Without imagesrcset a browser would take the href, and then another picture for the page. And the text goes first.
+  assert.equal(attr('href'), undefined);
+  assert.equal(attr('fetchpriority'), undefined);
 });

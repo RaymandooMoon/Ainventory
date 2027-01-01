@@ -1435,4 +1435,12 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       );
     });
   });
+
+  it('keeps the left edge at 0 and the right edge at 1, on any screen', () => {
+    for (const [viewportWidth, viewportHeight] of [[390, 844], [1440, 900]]) {
+      const bounds = { viewportWidth, viewportHeight, buttonWidth: 88, buttonHeight: 44 };
+      assert.deepEqual(toCloudPositionRatio({ x: -999, y: -999 }, bounds), { xRatio: 0, yRatio: 0 });
+      assert.equal(toCloudPositionRatio({ x: 9999, y: 9999 }, bounds).xRatio, 1);
+    }
+  });
 });
