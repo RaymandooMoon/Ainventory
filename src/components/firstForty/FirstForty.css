@@ -1,0 +1,368 @@
+/* The "first 40 garments" card on the outfits tab: under the stage on phones, on top of the
+ * wardrobe panel from 600px. Colours come from the app's tokens, so light and dark follow. */
+.ff-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--squircle-border-hover);
+  border-radius: 24px;
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 0.84rem;
+  line-height: 1.45;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.ff-title,
+.ff-subtitle {
+  margin: 0;
+  color: var(--ink-primary);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+}
+
+.ff-title {
+  font-size: 1.08rem;
+}
+
+.ff-subtitle {
+  font-size: 0.9rem;
+}
+
+.ff-note {
+  display: block;
+  margin: 2px 0 0;
+  color: var(--ink-secondary);
+  font-size: 0.79rem;
+  line-height: 1.5;
+}
+
+.ff-add {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ff-add[hidden] {
+  display: none;
+}
+
+.ff-add > .ff-note {
+  margin: 0;
+}
+
+.ff-track,
+.ff-done,
+.ff-cells {
+  display: flex;
+  gap: 4px;
+}
+
+.ff-track {
+  gap: 10px;
+}
+
+.ff-cells {
+  flex: 1 1 auto;
+}
+
+.ff-cell {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--bg-tertiary);
+  transition: background-color 180ms ease;
+}
+
+.ff-cell.is-filled {
+  background: var(--accent-mono);
+}
+
+.ff-cell.is-done {
+  display: grid;
+  flex: 0 0 24px;
+  place-items: center;
+  border: 1.5px solid var(--ink-primary);
+  background: transparent;
+}
+
+.ff-tens,
+.ff-ten {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ff-ten + .ff-ten {
+  flex: 1 1 0;
+}
+
+.ff-ten-bar {
+  flex: 1 1 0;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--bg-tertiary);
+}
+
+.ff-ten-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-mono);
+  transition: width 220ms ease;
+}
+
+.ff-ten-dot {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid var(--ink-muted);
+  border-radius: 50%;
+  color: var(--ink-secondary);
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+
+.ff-ten-dot.is-reached {
+  border-color: var(--accent-mono);
+  background: var(--accent-mono);
+  color: var(--accent-mono-ink);
+}
+
+.ff-kinds {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ff-kind {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 72px;
+  padding: 9px 2px;
+  border: 1px solid var(--squircle-border-hover);
+  border-radius: 16px;
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ff-kind-name {
+  font-size: 0.79rem;
+  font-weight: 680;
+}
+
+.ff-kind-count {
+  color: var(--ink-secondary);
+  font-size: 0.77rem;
+  font-weight: 600;
+}
+
+.ff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ff-btn {
+  display: inline-flex;
+  flex: 1 1 120px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--squircle-border-hover);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
+  font: inherit;
+  font-weight: 660;
+  cursor: pointer;
+}
+
+.ff-btn.is-primary {
+  border-color: var(--accent-mono);
+  background: var(--accent-mono);
+  color: var(--accent-mono-ink);
+}
+
+.ff-btn:disabled {
+  border-color: var(--squircle-border-hover);
+  background: var(--bg-tertiary);
+  color: var(--ink-primary);
+  cursor: default;
+}
+
+.ff-look,
+.ff-next {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ff-look.is-row,
+.ff-next {
+  padding-top: 14px;
+  border-top: 1px solid var(--squircle-border-hover);
+}
+
+.ff-next {
+  flex-flow: row wrap;
+  align-items: center;
+}
+
+.ff-next > div {
+  flex: 1 1 150px;
+}
+
+.ff-next > .ff-btn {
+  flex: 0 0 auto;
+}
+
+.ff-later {
+  align-self: center;
+  min-height: 44px;
+  margin: -6px 0 -8px;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-secondary);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.ff-card button:focus-visible,
+.ff-place:focus-visible {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 2px;
+}
+
+/* The empty stage: same box as the real one, without a figure. */
+.ff-places {
+  display: flex;
+  flex-direction: column;
+  height: clamp(280px, 40dvh, 360px);
+  padding: 14px;
+  box-sizing: border-box;
+  border: 1px solid var(--squircle-border-hover);
+  border-radius: 24px;
+  background: linear-gradient(var(--bg-surface), var(--bg-tertiary));
+  color: var(--ink-primary);
+}
+
+.ff-places-title {
+  align-self: flex-start;
+  margin: 0;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  font-size: 0.8rem;
+  font-weight: 680;
+}
+
+.ff-places-grid {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template: 1fr 0.5fr 0.72fr / 1fr 1fr;
+  gap: 8px;
+  width: min(100%, 220px);
+  min-height: 0;
+  margin: 10px auto 0;
+}
+
+.ff-place {
+  min-width: 0;
+  min-height: 44px;
+  border: 1.5px dashed var(--ink-muted);
+  border-radius: 18px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 620;
+  cursor: pointer;
+}
+
+.ff-place.is-outer {
+  grid-area: 1 / 1 / 3 / 2;
+}
+
+.ff-place.is-top {
+  grid-area: 1 / 2 / 2 / 3;
+}
+
+.ff-place.is-bottom {
+  grid-area: 2 / 2 / 4 / 3;
+}
+
+.ff-place.is-shoes {
+  grid-area: 3 / 1 / 4 / 2;
+}
+
+@media (hover: hover) {
+  .ff-kind:hover,
+  .ff-btn:not(.is-primary, :disabled):hover {
+    background: var(--bg-tertiary);
+  }
+
+  .ff-place:hover {
+    border-style: solid;
+    color: var(--ink-primary);
+  }
+}
+
+@media (min-width: 600px) {
+  .ff-places {
+    /* The stage's own height rule (OutfitWardrobeDrawer.css). */
+    height: clamp(
+      460px,
+      calc(100dvh - max(194px, calc(var(--stage-top, 0px) + 81px)) - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px))),
+      var(--atelier-stage-max-h, 1640px)
+    );
+    border: 0;
+    border-radius: 0;
+  }
+
+  .ff-places-grid {
+    width: min(70%, 360px);
+    max-height: 560px;
+    margin-block: auto;
+  }
+
+  /* The panel keeps its height and scrolls as one, so card and clothes stay reachable. */
+  #studio-slot-picker.studio-desktop-picker-col:has(> .ff-card) {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  #studio-slot-picker:has(> .ff-card) > * {
+    flex-shrink: 0;
+  }
+
+  #studio-slot-picker:has(> .ff-card) .atelier-drawer-grid-scroll {
+    overflow: visible;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ff-cell,
+  .ff-ten-bar > span {
+    transition: none;
+  }
+}

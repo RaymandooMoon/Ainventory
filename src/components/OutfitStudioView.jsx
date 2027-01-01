@@ -119,6 +119,8 @@ import {
   resolveKnownStudioGender,
 } from './studio/outfitStudioRecommendations.ts';
 import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.js';
+import { FIRST_OUTFIT_GOAL, askForBulkUpload, isGivenByApp } from '../services/firstFortyQuest.ts';
+import { useFirstForty } from './firstForty/useFirstForty.ts';
 import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import {
   LAUNDRY_BASKET_EVENT,
@@ -176,6 +178,9 @@ import '../styles/atelierTokens.css';
 import '../styles/sharedClosetWishlist.css';
 import './OutfitWardrobeDrawer.css';
 
+const FirstFortyCard = lazyWithChunkRetry(() => import('./firstForty/FirstFortyCard.tsx'));
+const FirstFortyPlaces = lazyWithChunkRetry(() => import('./firstForty/FirstFortyPlaces.tsx'));
+
 export default function OutfitStudioView({
   user,
   activeCloset,
@@ -204,6 +209,8 @@ export default function OutfitStudioView({
   onCurrentLookChange,
   onUserChangedLook,
   morningAutoOpenAllowed = false,
+  closetLoaded = false,
+  onFirstFortyShownChange,
 }) {
   const [addGarmentModalOpen, setAddGarmentModalOpen] = useState(false);
   const handleOpenAddGarment = useCallback(() => {
@@ -2075,6 +2082,7 @@ export default function OutfitStudioView({
     triggerHaptic('selection');
   };
 
+  const [plannedLookKey, setPlannedLookKey] = useState('');
   const handleSelectDayTarget = (nextDayTarget) => {
     const normalized = nextDayTarget === 'tomorrow' ? 'tomorrow' : 'today';
     if (normalized === dayTarget) return;
@@ -2100,6 +2108,38 @@ export default function OutfitStudioView({
     setDayTarget(normalized);
     triggerHaptic('selection');
   };
+
+  // The tenth garment shows tomorrow's outfit by itself, once. A closet that already had ten when
+  // the card first came keeps today and offers a button.
+  const firstForty = useFirstForty({
+    user,
+    activeCloset,
+    garments,
+    closetLoaded,
+    onShownChange: onFirstFortyShownChange,
+  });
+  const showTomorrowRef = useRef(handleSelectDayTarget);
+  useEffect(() => {
+    showTomorrowRef.current = handleSelectDayTarget;
+  });
+  const { shown: firstFortyShown, state: firstFortyState, update: updateFirstForty } = firstForty;
+  const firstOutfitReached = firstForty.summary.count >= FIRST_OUTFIT_GOAL;
+  const firstOutfitPossible = firstOutfitReached && firstForty.summary.missing.length === 0;
+  useEffect(() => {
+    if (!firstFortyShown) return;
+    if (!firstOutfitReached && !firstFortyState.waitingForTen) {
+      updateFirstForty({ waitingForTen: true });
+    } else if (firstOutfitPossible && firstFortyState.waitingForTen) {
+      updateFirstForty({ waitingForTen: false });
+      showTomorrowRef.current('tomorrow');
+    }
+  }, [
+    firstFortyShown,
+    firstFortyState.waitingForTen,
+    firstOutfitPossible,
+    firstOutfitReached,
+    updateFirstForty,
+  ]);
 
   const syncAutoOutfitTitleForRec = useCallback(
     (rec, variantObj, nextSlots, styleKey) => {
@@ -2533,6 +2573,7 @@ export default function OutfitStudioView({
         }),
       });
       triggerHaptic('medium');
+      if (dayTarget === 'tomorrow') setPlannedLookKey(`${todayKey}:${ownedEquipped.map((g) => g.id).join(',')}`);
       onClosetUpdated?.();
       showToast?.(
         tx(
@@ -3300,6 +3341,54 @@ export default function OutfitStudioView({
     onNavigateToCloset: handleNavigateToCloset,
   };
 
+  const ownedLookItems = equippedItems.filter((g) => !g.is_wishlist && Number(g.id) > 0);
+  const lookIdsOf = (rec) => (rec?.items || []).map((item) => item?.id).sort().join(',');
+  const otherLook = recommendations.find(
+    (rec, index) => index !== activeLookIdx && lookIdsOf(rec) !== lookIdsOf(recommendations[activeLookIdx])
+  );
+  const firstFortyCard = firstForty.shown ? (
+    <Suspense fallback={null}>
+      <FirstFortyCard
+        lang={lang}
+        summary={firstForty.summary}
+        hasOwnPhoto={Boolean(
+          skinProfile?.portraitDataUrl || storedAvatarSpec?.appearance?.facePhotoUrl
+        )}
+        look={{
+          isTomorrow: dayTarget === 'tomorrow',
+          pending: weather.reading === 'pending',
+          itemCount: ownedLookItems.length,
+          givenByAppCount: ownedLookItems.filter((g) => isGivenByApp(g)).length,
+          canSwap: Boolean(otherLook),
+          planning: loggingTomorrow,
+          planned:
+            plannedLookKey === `${localDateKey}:${ownedLookItems.map((g) => g.id).join(',')}`,
+          onShowTomorrow: () => handleSelectDayTarget('tomorrow'),
+          onSwap: () => handleApplyRecommendation(otherLook),
+          onPlan: handleLogTomorrowCalendar,
+        }}
+        onAddOne={handleOpenAddGarment}
+        onAddMany={() => {
+          if (!guardUserPermission(user, 'btn:closet:add')) return;
+          triggerHaptic('selection');
+          askForBulkUpload();
+          onNavigateTab?.('closet');
+        }}
+        onClose={() => {
+          firstForty.update({ closed: true });
+          showToast?.(
+            tx(
+              lang,
+              '옷장 탭의 옷 수 옆에서 다시 열 수 있어요.',
+              'You can open it again next to the item count in the closet tab.'
+            )
+          );
+        }}
+      />
+    </Suspense>
+  ) : null;
+  const showFirstFortyPlaces = firstForty.shown && garments.length === 0;
+
   return (
     <section className="hig-screen-container hig-outfits-screen" aria-label={tx(lang, '코디', 'Outfits')}>
       <StudioTopHeaderBar
@@ -3332,6 +3421,11 @@ export default function OutfitStudioView({
 
         {/* Center: Isometric Parametric Character Stage */}
         <div className="studio-25d-stage-col">
+          {showFirstFortyPlaces ? (
+            <Suspense fallback={<div className="ff-places" aria-hidden="true" />}>
+              <FirstFortyPlaces lang={lang} onAdd={handleOpenAddGarment} />
+            </Suspense>
+          ) : (
           <Studio25DCanvas
             isDemoShowcaseOutfitEquipped={isDemoShowcaseOutfitEquipped}
             isSharedCloset={isSharedCloset}
@@ -3470,6 +3564,8 @@ export default function OutfitStudioView({
               goldTitleAnimNonce,
             }}
           />
+          )}
+          {!firstForty.isWide && firstFortyCard}
 
           <div
             data-look-album-offer-slot="true"
@@ -3482,6 +3578,8 @@ export default function OutfitStudioView({
         <StudioWardrobeDrawer
           {...sharedWardrobeDrawerProps}
           variant="desktop"
+          topCard={firstForty.isWide ? firstFortyCard : null}
+          topCardOnly={showFirstFortyPlaces}
           uniqueSavedOutfits={uniqueSavedOutfits}
           onApplySavedOutfit={handleApplySavedOutfit}
           onDeleteSavedOutfit={handleDeleteSavedOutfit}

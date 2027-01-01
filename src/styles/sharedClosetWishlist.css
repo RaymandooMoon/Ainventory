@@ -734,3 +734,26 @@ html[data-theme='light'] #outfit-mobile-wardrobe-sheet .sc-studio-wish-toggle.is
   background: #1c1c1e;
   border-color: rgba(255, 255, 255, 0.12);
 }
+
+/* Brings the closed "first 40 garments" card back; sits quietly beside the item count. */
+.hig-first-forty-link {
+  order: -1;
+  min-height: 44px;
+  margin-block: -8px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.hig-first-forty-link:focus-visible {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: -4px;
+}

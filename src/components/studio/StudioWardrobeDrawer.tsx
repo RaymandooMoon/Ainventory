@@ -67,6 +67,10 @@ export interface UnderwearInteractionLike {
 export interface StudioWardrobeDrawerProps {
   readonly variant: 'desktop' | 'mobile';
   readonly mobileOpen?: boolean;
+  /** Shown above the clothes on wide screens (first 40 garments card). */
+  readonly topCard?: ReactNode;
+  /** A closet without clothes has nothing to list: the card stands alone. */
+  readonly topCardOnly?: boolean;
   readonly onCloseMobile?: () => void;
   readonly lang?: 'ko' | 'en' | string;
   readonly slots: StudioSlotsMap;
@@ -667,7 +671,8 @@ export default function StudioWardrobeDrawer(props: StudioWardrobeDrawerProps) {
   }
   return (
     <aside id={CARBON_DOM_CONTRACT.studioSlotPickerId} className="studio-desktop-picker-col">
-      <DrawerInnerBody {...sharedProps} />
+      {props.topCard}
+      {!props.topCardOnly && <DrawerInnerBody {...sharedProps} />}
       <SavedOutfitsRail
         lang={lang}
         uniqueSavedOutfits={props.uniqueSavedOutfits ?? []}

@@ -655,6 +655,9 @@ export default function App() {
   const [megascansLabOpen, setMegascansLabOpen] = useState(false);
   const [sampleImportOpen, setSampleImportOpen] = useState(false);
   const [firstGuideAddModalOpen, setFirstGuideAddModalOpen] = useState(false);
+  const [firstFortyShown, setFirstFortyShown] = useState(false);
+  // A failed load also leaves an empty list; only an answered one may be read as an empty closet.
+  const [garmentsLoadedCloset, setGarmentsLoadedCloset] = useState('');
   const [permissionDeniedDetail, setPermissionDeniedDetail] = useState(null);
   const [premiumPrompt, setPremiumPrompt] = useState(null);
   const [premiumCbtUpgradeModalMounted, setPremiumCbtUpgradeModalMounted] = useState(false);
@@ -1941,6 +1944,7 @@ export default function App() {
         if (cancelled || garmentsMutationSeqRef.current !== seqAtStart) return;
         settled = true;
         const nextList = Array.isArray(res?.garments) ? res.garments : [];
+        setGarmentsLoadedCloset(activeCloset);
         if (nextList.length > 0 || activeCloset !== 'sample') {
           setGarments(nextList);
         } else {
@@ -4315,7 +4319,7 @@ export default function App() {
       premiumPrompt ||
       pendingInviteToken
   );
-  const showFirstGuideBar = Boolean(
+  const firstGuidePending = Boolean(
     activeFirstGuideState &&
       activeFirstGuideState.step !== 'done' &&
       activeFirstGuideState.step !== 'dismissed' &&
@@ -4323,6 +4327,8 @@ export default function App() {
       !firstGuideOverlayOpen &&
       !loginPortal
   );
+  // On the outfits tab the first 40 garments card says what to do next; two guides would double up.
+  const showFirstGuideBar = firstGuidePending && !(activeTab === 'outfits' && firstFortyShown);
 
   return (
     <AppErrorBoundary>
@@ -4642,6 +4648,8 @@ export default function App() {
               onTryInOutfits={handleTryInOutfits}
               onTryStoreCandidateInStudio={handleTryStoreCandidateInStudio}
               loading={garmentsLoading}
+              closetLoaded={!garmentsLoading && garmentsLoadedCloset === activeCloset}
+              onOpenFirstForty={() => navigateTab('outfits')}
               theme={resolvedTheme}
               lang={lang}
               skinProfile={skinProfile}
@@ -4675,6 +4683,8 @@ export default function App() {
               isSharedCloset={activeRealClosetMeta?.closetType === 'shared'}
               realClosets={closetsOverview.realClosets}
               garments={activeGarments}
+              closetLoaded={!garmentsLoading && garmentsLoadedCloset === activeCloset}
+              onFirstFortyShownChange={setFirstFortyShown}
               wishlistGarments={wishlistGarments}
               theme={resolvedTheme}
               lang={lang}
@@ -4705,7 +4715,7 @@ export default function App() {
                   !showAuthScreen &&
                   !loginPortal &&
                   !isOnboardingLoginGate &&
-                  !showFirstGuideBar &&
+                  !firstGuidePending &&
                   !firstGuideOverlayOpen
               )}
             />

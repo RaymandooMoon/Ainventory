@@ -30,6 +30,7 @@ import {
 import { formatGarmentAuthenticityEditedLabel } from '../shared/authenticityEditStatus.js';
 import { computeGarmentInventoryGrade } from '../shared/inventoryRarityEngine.js';
 import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.js';
+import { takeBulkUploadAsk } from '../services/firstFortyQuest.ts';
 import { filterActiveClosetGarments } from '../shared/garmentStatus.js';
 import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
@@ -49,6 +50,7 @@ import GarmentObject25D from './GarmentObject25D.jsx';
 import NearbyCareMapModal from './NearbyCareMapModal.jsx';
 import SmartLaundryBasketModal from './SmartLaundryBasketModal.jsx';
 import StoreQuickCheckModal from './StoreQuickCheckModal.tsx';
+import { useFirstForty } from './firstForty/useFirstForty.ts';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
 import { TopRightUtilityActions } from './common/AppUI.jsx';
 import '../styles/sharedClosetWishlist.css';
@@ -124,6 +126,8 @@ export default function WardrobeView({
   onClosetUpdated,
   onRequestPremiumFeature,
   onOpenCareArchive,
+  closetLoaded = false,
+  onOpenFirstForty,
   showToast,
 }) {
   const [activeCategory, setActiveCategory] = useState('all');
@@ -145,6 +149,11 @@ export default function WardrobeView({
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [batchUploadOpen, setBatchUploadOpen] = useState(false);
   const [storeCheckOpen, setStoreCheckOpen] = useState(false);
+  // The first 40 garments card on the outfits tab asks for the bulk sheet, then switches to this tab.
+  useEffect(() => {
+    if (takeBulkUploadAsk()) setBatchUploadOpen(true);
+  }, []);
+  const firstForty = useFirstForty({ user, activeCloset, garments, closetLoaded });
   const [laundryModalOpen, setLaundryModalOpen] = useState(false);
   const [laundryCount, setLaundryCount] = useState(
     () => loadLaundryBasket(activeCloset).garmentIds.length
@@ -709,6 +718,24 @@ export default function WardrobeView({
         <span className="sr-only" role="status" aria-live="polite">
           {itemCountLabel.spoken}
         </span>
+        {firstForty.open && firstForty.state.closed && wardrobeMode !== 'wishlist' && (
+          <button
+            type="button"
+            className="hig-first-forty-link"
+            data-testid="first-forty-reopen"
+            onClick={() => {
+              triggerHaptic('selection');
+              firstForty.update({ closed: false });
+              onOpenFirstForty?.();
+            }}
+          >
+            {tx(
+              lang,
+              `첫 40벌 채우기 ${firstForty.summary.count} / 40`,
+              `First 40 items ${firstForty.summary.count} / 40`
+            )}
+          </button>
+        )}
       </div>
 
       {/* Variant A Diablo II Inventory Rarity Filter Chips */}

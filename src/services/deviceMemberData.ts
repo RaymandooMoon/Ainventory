@@ -15,6 +15,7 @@ import {
   adoptUnownedMemorizedFaceIdentity,
   clearMemorizedFaceIdentity,
 } from './faceMemoryStore.ts';
+import { clearAllFirstFortyStates } from './firstFortyStore.ts';
 import { clearAllFirstGuideStates } from './firstGuide.ts';
 import { clearAllGarmentDrafts } from './garmentDraftStore.ts';
 import {
@@ -116,6 +117,7 @@ export async function purgeDeviceMemberMedia(): Promise<void> {
   clearStoredAvatarFacePhoto();
   clearActiveFittingJobKey();
   clearAllFirstGuideStates();
+  clearAllFirstFortyStates();
   // 피팅 사진첩은 자동 세션 만료·계정 전환 시 지우지 않고 소유자별로 격리 유지한다.
   await Promise.allSettled([
     clearMemorizedFaceIdentity(),
