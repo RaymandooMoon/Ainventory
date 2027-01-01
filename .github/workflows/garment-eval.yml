@@ -19,10 +19,6 @@ on:
         options: [low, medium]
         default: low
 
-  push:
-    branches: [tool/garment-eval]
-    paths: ['scripts/garment-eval/**', '.github/workflows/garment-eval.yml']
-
 permissions:
   contents: read
 
@@ -30,10 +26,6 @@ jobs:
   measure:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: ${{ fromJSON(inputs.mode && format('["{0}"]', inputs.mode) || '["outfit"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -42,12 +34,12 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Browser and Korean font for the order screens
-        if: matrix.mode == 'order'
+        if: inputs.mode == 'order'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
           npx playwright install --with-deps chromium
       - name: Keep the public pictures between runs
-        if: matrix.mode == 'outfit'
+        if: inputs.mode == 'outfit'
         uses: actions/cache@v4
         with:
           path: .garment-eval-cache
@@ -56,7 +48,7 @@ jobs:
       - name: Measure
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.VITE_GEMINI_API_KEY }}
-          MODE: ${{ matrix.mode }}
-          LIMIT: ${{ inputs.limit || '40' }}
-          THINKING: ${{ inputs.thinking || 'low' }}
+          MODE: ${{ inputs.mode }}
+          LIMIT: ${{ inputs.limit }}
+          THINKING: ${{ inputs.thinking }}
         run: node --experimental-strip-types scripts/garment-eval/run.mjs "--mode=$MODE" "--limit=$LIMIT" "--thinking=$THINKING"
