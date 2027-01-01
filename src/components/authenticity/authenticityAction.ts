@@ -1,14 +1,33 @@
 import type { MemberCheckOrder, AuthenticitySubmissionRecord } from '../../services/authenticityGuardService.ts';
+import { formatAuthenticityEditedLabel } from '../../shared/authenticityEditStatus.js';
 import { ADMIN_CONTACT_EMAIL_FALLBACK } from '../../utils/accessControl.ts';
 import { tx } from '../../utils/i18n.ts';
 
-export function getAuthenticityAction(status: string, lang: string) {
+export interface AuthenticityEditDisclosure {
+  authenticity_edited?: boolean | null;
+  authenticity_edited_at?: string | null;
+}
+
+export function getAuthenticityAction(
+  status: string,
+  lang: string,
+  editInfo?: AuthenticityEditDisclosure | null
+) {
   switch (status) {
-    case 'authentic':
+    case 'authentic': {
+      const baseDescription = tx(
+        lang,
+        '정품 인증 완료 · 디지털 인증서 발급됨',
+        'Authenticated · Certificate issued'
+      );
+      const editedLabel = editInfo?.authenticity_edited
+        ? formatAuthenticityEditedLabel(true, editInfo.authenticity_edited_at ?? null, lang)
+        : '';
       return {
-        description: tx(lang, '정품 인증 완료 · 디지털 인증서 발급됨', 'Authenticated · Certificate issued'),
+        description: editedLabel ? `${baseDescription} · ${editedLabel}` : baseDescription,
         label: tx(lang, '정품 인증서', 'Certificate'),
       };
+    }
     case 'pending':
     case 'in_review':
       return {

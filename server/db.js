@@ -1447,6 +1447,8 @@ export async function initDb() {
     'ALTER TABLE garments ADD COLUMN authenticity_partner TEXT DEFAULT NULL',
     'ALTER TABLE garments ADD COLUMN authenticity_submission_id INTEGER DEFAULT NULL',
     'ALTER TABLE garments ADD COLUMN authenticity_verified_at TEXT DEFAULT NULL',
+    'ALTER TABLE garments ADD COLUMN authenticity_certified_json TEXT DEFAULT NULL',
+    'ALTER TABLE garments ADD COLUMN authenticity_edited_at TEXT DEFAULT NULL',
     "ALTER TABLE garments ADD COLUMN inventory_grade TEXT NOT NULL DEFAULT 'normal'",
     "ALTER TABLE garments ADD COLUMN custom_rune_note TEXT DEFAULT ''",
     "ALTER TABLE wear_logs ADD COLUMN status TEXT NOT NULL DEFAULT 'worn'",

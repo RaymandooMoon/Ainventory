@@ -416,6 +416,13 @@ export function computeGarmentInventoryGrade(
 
   const authStatus = String(garment?.authenticity_status || 'unverified').trim().toLowerCase();
   const isAuthenticated = authStatus === 'authentic';
+  const isAuthenticityEdited = isAuthenticated && garment?.authenticity_edited === true;
+  const authenticityEditedAt =
+    isAuthenticityEdited &&
+    typeof garment?.authenticity_edited_at === 'string' &&
+    garment.authenticity_edited_at.trim()
+      ? garment.authenticity_edited_at.trim()
+      : null;
   const isPossessionVerified = Boolean(Number(garment?.possession_verified || 0)) || isAuthenticated;
   const isOfficialLocked = Boolean(Number(garment?.official_locked || 0));
   const wearCount = Math.max(0, Number(garment?.wear_count || 0));
@@ -461,6 +468,8 @@ export function computeGarmentInventoryGrade(
     isUnidentified,
     isSampleItem,
     isAuthenticated,
+    isAuthenticityEdited,
+    authenticityEditedAt,
     isPossessionVerified,
     brandTier,
     benchmarkCategory,

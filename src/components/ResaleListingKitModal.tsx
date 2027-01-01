@@ -34,6 +34,7 @@ import {
   formatResaleColorLabel,
   formatResaleFabricLabel,
   generateResaleListingCopy,
+  getResaleSpecCardEditedLabel,
   getResaleSpecCardHeaderLabel,
   hasStaleReceiptMentionInDraft,
   renderResaleSpecCardPng,
@@ -201,6 +202,9 @@ export default function ResaleListingKitModal({
     targetGarment?.price ?? null,
     targetGarment?.purchase_date ?? null,
     targetGarment?.wear_count ?? null,
+    targetGarment?.authenticity_status ?? null,
+    targetGarment?.authenticity_edited ?? null,
+    targetGarment?.authenticity_edited_at ?? null,
     proofBundle?.purchase.receiptTotalKrw ?? null,
     proofBundle?.purchase.hasReceipt ?? null,
   ]);
@@ -596,7 +600,14 @@ export default function ResaleListingKitModal({
             <>
               <div className="resale-spec-card" data-resale-spec-card="true">
                 <div className="resale-spec-head">
-                  <span>{getResaleSpecCardHeaderLabel(targetGarment)}</span>
+                  <div className="resale-spec-head-left">
+                    <span>{getResaleSpecCardHeaderLabel(targetGarment)}</span>
+                    {getResaleSpecCardEditedLabel(targetGarment, lang) ? (
+                      <span className="resale-spec-edited" data-auth-edited-note="true">
+                        {getResaleSpecCardEditedLabel(targetGarment, lang)}
+                      </span>
+                    ) : null}
+                  </div>
                   <span>{formatWearCountHeader(targetGarment.wear_count)}</span>
                 </div>
                 <div className="resale-spec-stage">

@@ -220,6 +220,8 @@ export async function syncAuthenticitySubmissionStatus(
   submission: AuthenticitySubmissionRecord;
   promotedRarity?: { tier: string; tokens?: Record<string, string> } | null;
   xpAward?: { awarded: boolean; xpDelta: number; leveledUp?: boolean; newLevel?: number } | null;
+  authenticityEdited?: boolean;
+  authenticityEditedAt?: string | null;
 }> {
   return apiFetch(`/authenticity/submissions/${encodeURIComponent(String(submissionId))}/sync`, {
     method: 'POST',
@@ -230,6 +232,8 @@ export async function syncAuthenticitySubmissionStatus(
     submission: AuthenticitySubmissionRecord;
     promotedRarity?: { tier: string; tokens?: Record<string, string> } | null;
     xpAward?: { awarded: boolean; xpDelta: number; leveledUp?: boolean; newLevel?: number } | null;
+    authenticityEdited?: boolean;
+    authenticityEditedAt?: string | null;
   }>;
 }
 
@@ -264,6 +268,8 @@ export async function simulateSandboxAuthenticityVerdict(
   submission: AuthenticitySubmissionRecord;
   promotedRarity?: { tier: string; tokens?: Record<string, string> } | null;
   xpAward?: { awarded: boolean; xpDelta: number; leveledUp?: boolean; newLevel?: number } | null;
+  authenticityEdited?: boolean;
+  authenticityEditedAt?: string | null;
 }> {
   return apiFetch(`/authenticity/submissions/${encodeURIComponent(String(submissionId))}/simulate-verdict`, {
     method: 'POST',
@@ -277,6 +283,8 @@ export async function simulateSandboxAuthenticityVerdict(
     submission: AuthenticitySubmissionRecord;
     promotedRarity?: { tier: string; tokens?: Record<string, string> } | null;
     xpAward?: { awarded: boolean; xpDelta: number; leveledUp?: boolean; newLevel?: number } | null;
+    authenticityEdited?: boolean;
+    authenticityEditedAt?: string | null;
   }>;
 }
 

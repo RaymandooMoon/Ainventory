@@ -1,0 +1,313 @@
+/**
+ * Shared helpers for detecting and formatting post-certification edits
+ * to a garment's image, brand, or price.
+ *
+ * Used by both the Express server and the client app so comparison rules,
+ * KST date formatting, and KO/EN labels stay strictly identical.
+ */
+
+/**
+ * @typedef {{
+ *   image_url: string;
+ *   brand: string;
+ *   price: number;
+ *   image_sha256: string | null;
+ * }} CertifiedSnapshot
+ */
+
+/**
+ * @typedef {{
+ *   image_url: string;
+ *   brand: string;
+ *   price: number;
+ *   image_sha256?: string;
+ * }} CertifiedSnapshotPayload
+ */
+
+/**
+ * @typedef {{
+ *   image: boolean;
+ *   brand: boolean;
+ *   price: boolean;
+ * }} CertifiedFieldDiff
+ */
+
+/**
+ * @typedef {{
+ *   isAuthentic: boolean;
+ *   hasBaseline: boolean;
+ *   edited: boolean;
+ *   editedAt: string | null;
+ *   changedFields: CertifiedFieldDiff;
+ * }} AuthenticityEditState
+ */
+
+/**
+ * @typedef {{
+ *   image_url?: string | null;
+ *   brand?: string | null;
+ *   price?: number | string | null;
+ *   authenticity_status?: string | null;
+ *   authenticity_certified_json?: string | Record<string, unknown> | null;
+ *   authenticity_edited?: boolean | null;
+ *   authenticity_edited_at?: string | null;
+ * }} AuthenticityComparableGarment
+ */
+
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
+const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const DOTTED_DATE_ONLY_RE = /^\d{4}\.\d{2}\.\d{2}$/;
+const SQLITE_UTC_DATETIME_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/;
+
+const KST_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Seoul',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+/**
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function normalizeCertifiedBrand(raw) {
+  if (raw === null || raw === undefined) return '';
+  return String(raw).trim().toLowerCase();
+}
+
+/**
+ * Normalizes price to a non-negative finite number so empty values
+ * (null, undefined, "", whitespace, 0) compare equal.
+ *
+ * @param {unknown} raw
+ * @returns {number}
+ */
+export function normalizeCertifiedPrice(raw) {
+  if (raw === null || raw === undefined) return 0;
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  }
+  const cleaned = String(raw).replace(/[\s,]/g, '');
+  if (!cleaned) return 0;
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+/**
+ * Normalizes an image URL for comparison by trimming whitespace and stripping
+ * query strings and URL fragments (e.g. signed URL tokens).
+ * Data URLs are returned trimmed without stripping delimiters.
+ *
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function normalizeCertifiedImageUrl(raw) {
+  if (raw === null || raw === undefined) return '';
+  const trimmed = String(raw).trim();
+  if (!trimmed) return '';
+  if (trimmed.toLowerCase().startsWith('data:')) return trimmed;
+  const hashIdx = trimmed.indexOf('#');
+  const withoutHash = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
+  const queryIdx = withoutHash.indexOf('?');
+  return queryIdx >= 0 ? withoutHash.slice(0, queryIdx) : withoutHash;
+}
+
+/**
+ * @param {unknown} raw
+ * @returns {string | null}
+ */
+export function normalizeImageSha256(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toLowerCase();
+  return SHA256_HEX_RE.test(trimmed) ? trimmed : null;
+}
+
+/**
+ * Builds the canonical JSON snapshot object stored in authenticity_certified_json.
+ *
+ * @param {AuthenticityComparableGarment | null | undefined} row
+ * @param {string | null} [imageSha256]
+ * @returns {CertifiedSnapshotPayload}
+ */
+export function buildCertifiedSnapshot(row, imageSha256 = null) {
+  /** @type {CertifiedSnapshotPayload} */
+  const snapshot = {
+    image_url: normalizeCertifiedImageUrl(row?.image_url),
+    brand: normalizeCertifiedBrand(row?.brand),
+    price: normalizeCertifiedPrice(row?.price),
+  };
+  const validSha = normalizeImageSha256(imageSha256);
+  if (validSha) {
+    snapshot.image_sha256 = validSha;
+  }
+  return snapshot;
+}
+
+/**
+ * Parses a stored certified baseline snapshot from JSON string or plain object.
+ * Returns null if missing, malformed, or missing all baseline keys.
+ *
+ * @param {unknown} raw
+ * @returns {CertifiedSnapshot | null}
+ */
+export function parseCertifiedSnapshot(raw) {
+  if (raw === null || raw === undefined) return null;
+  /** @type {unknown} */
+  let parsed = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return null;
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return null;
+  }
+  const obj = /** @type {Record<string, unknown>} */ (parsed);
+  const hasAnyKey =
+    Object.prototype.hasOwnProperty.call(obj, 'image_url') ||
+    Object.prototype.hasOwnProperty.call(obj, 'brand') ||
+    Object.prototype.hasOwnProperty.call(obj, 'price');
+  if (!hasAnyKey) return null;
+  return {
+    image_url: normalizeCertifiedImageUrl(obj.image_url),
+    brand: normalizeCertifiedBrand(obj.brand),
+    price: normalizeCertifiedPrice(obj.price),
+    image_sha256: normalizeImageSha256(obj.image_sha256),
+  };
+}
+
+/**
+ * Compares the baseline snapshot with current garment values.
+ *
+ * @param {CertifiedSnapshot} baseline
+ * @param {AuthenticityComparableGarment | null | undefined} current
+ * @param {string | null} [currentImageSha256]
+ * @returns {CertifiedFieldDiff}
+ */
+export function diffCertifiedFields(baseline, current, currentImageSha256 = null) {
+  const baseUrl = normalizeCertifiedImageUrl(baseline.image_url);
+  const currUrl = normalizeCertifiedImageUrl(current?.image_url);
+  let imageChanged = baseUrl !== currUrl;
+  if (imageChanged) {
+    const baseSha = normalizeImageSha256(baseline.image_sha256);
+    const currSha = normalizeImageSha256(currentImageSha256);
+    if (baseSha && currSha && baseSha === currSha) {
+      imageChanged = false;
+    }
+  }
+  return {
+    image: imageChanged,
+    brand: normalizeCertifiedBrand(baseline.brand) !== normalizeCertifiedBrand(current?.brand),
+    price: normalizeCertifiedPrice(baseline.price) !== normalizeCertifiedPrice(current?.price),
+  };
+}
+
+/**
+ * @param {CertifiedSnapshot} baseline
+ * @param {AuthenticityComparableGarment | null | undefined} current
+ * @param {string | null} [currentImageSha256]
+ * @returns {boolean}
+ */
+export function areCertifiedValuesEqual(baseline, current, currentImageSha256 = null) {
+  const diff = diffCertifiedFields(baseline, current, currentImageSha256);
+  return !diff.image && !diff.brand && !diff.price;
+}
+
+/**
+ * Evaluates whether an authentic garment has been edited after certification.
+ * Legacy rows without a baseline snapshot never trigger a guessed warning.
+ *
+ * @param {AuthenticityComparableGarment | null | undefined} row
+ * @param {string | null} [currentImageSha256]
+ * @returns {AuthenticityEditState}
+ */
+export function evaluateAuthenticityEditState(row, currentImageSha256 = null) {
+  const noDiff = { image: false, brand: false, price: false };
+  const isAuthentic = String(row?.authenticity_status || '').trim().toLowerCase() === 'authentic';
+  const baseline = parseCertifiedSnapshot(row?.authenticity_certified_json);
+  const hasBaseline = baseline !== null;
+  if (!isAuthentic || !baseline) {
+    return {
+      isAuthentic,
+      hasBaseline,
+      edited: false,
+      editedAt: null,
+      changedFields: noDiff,
+    };
+  }
+  const changedFields = diffCertifiedFields(baseline, row, currentImageSha256);
+  const edited = changedFields.image || changedFields.brand || changedFields.price;
+  const rawEditedAt =
+    typeof row?.authenticity_edited_at === 'string' && row.authenticity_edited_at.trim()
+      ? row.authenticity_edited_at.trim()
+      : null;
+  return {
+    isAuthentic: true,
+    hasBaseline: true,
+    edited,
+    editedAt: edited ? rawEditedAt : null,
+    changedFields,
+  };
+}
+
+/**
+ * Formats an edited timestamp in Korea Standard Time (Asia/Seoul) as YYYY.MM.DD.
+ * Returns empty string when date is missing or invalid.
+ *
+ * @param {unknown} rawDate
+ * @returns {string}
+ */
+export function formatAuthenticityEditedDateKst(rawDate) {
+  if (typeof rawDate !== 'string') return '';
+  const trimmed = rawDate.trim();
+  if (!trimmed) return '';
+  if (ISO_DATE_ONLY_RE.test(trimmed)) return trimmed.replace(/-/g, '.');
+  if (DOTTED_DATE_ONLY_RE.test(trimmed)) return trimmed;
+  const normalizedInput = SQLITE_UTC_DATETIME_RE.test(trimmed)
+    ? `${trimmed.replace(' ', 'T')}Z`
+    : trimmed;
+  const parsed = new Date(normalizedInput);
+  if (Number.isNaN(parsed.getTime())) return '';
+  const parts = KST_DATE_FORMATTER.formatToParts(parsed);
+  const year = parts.find((p) => p.type === 'year')?.value || '';
+  const month = parts.find((p) => p.type === 'month')?.value || '';
+  const day = parts.find((p) => p.type === 'day')?.value || '';
+  if (!year || !month || !day) return '';
+  return `${year}.${month}.${day}`;
+}
+
+/**
+ * Formats the localized post-certification edit disclosure string.
+ * Omits the date when unknown.
+ *
+ * @param {boolean} edited
+ * @param {string | null | undefined} [editedAt]
+ * @param {string} [lang]
+ * @returns {string}
+ */
+export function formatAuthenticityEditedLabel(edited, editedAt = null, lang = 'ko') {
+  if (!edited) return '';
+  const isEn = String(lang || '').toLowerCase().startsWith('en');
+  const base = isEn ? 'Edited after certification' : '확인 뒤 수정됨';
+  const dateText = formatAuthenticityEditedDateKst(editedAt);
+  return dateText ? `${base} ${dateText}` : base;
+}
+
+/**
+ * Returns the localized edit disclosure string for a saved garment record.
+ * Never infers edited state from unsaved local edits.
+ *
+ * @param {AuthenticityComparableGarment | null | undefined} garment
+ * @param {string} [lang]
+ * @returns {string}
+ */
+export function formatGarmentAuthenticityEditedLabel(garment, lang = 'ko') {
+  if (!garment || typeof garment !== 'object') return '';
+  const status = String(garment.authenticity_status || '').trim().toLowerCase();
+  if (status !== 'authentic' || garment.authenticity_edited !== true) return '';
+  return formatAuthenticityEditedLabel(true, garment.authenticity_edited_at ?? null, lang);
+}

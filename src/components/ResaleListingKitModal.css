@@ -130,13 +130,30 @@
 
 .resale-spec-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
+  gap: 8px;
   font-size: 0.7rem;
   font-weight: 720;
   letter-spacing: 0.06em;
   color: var(--ink-secondary, #515154);
   font-variant-numeric: tabular-nums;
+}
+
+.resale-spec-head-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.resale-spec-edited {
+  font-size: 0.6875rem;
+  font-weight: 560;
+  letter-spacing: -0.005em;
+  color: var(--ink-secondary, #515154);
+  font-variant-numeric: tabular-nums;
+  word-break: keep-all;
 }
 
 .resale-spec-stage {

@@ -11,6 +11,7 @@ import {
   type AuthenticitySubmissionRecord,
   type CapturedLiveAnglePayload,
 } from '../../services/authenticityGuardService.ts';
+import { formatGarmentAuthenticityEditedLabel } from '../../shared/authenticityEditStatus.js';
 import { checkWaitMessage, formatCheckPrice, paymentMessage } from './authenticityAction.ts';
 import { localizeApiMessage, tx } from '../../utils/i18n.ts';
 import { emitStatusCapsule, triggerHaptic } from '../../utils/nativeBridge.ts';
@@ -22,6 +23,9 @@ interface GarmentSummary {
   name?: string;
   brand?: string;
   custom_rune_note?: string | null;
+  authenticity_status?: string | null;
+  authenticity_edited?: boolean | null;
+  authenticity_edited_at?: string | null;
   rarity?: { tier?: string; tokens?: { labelKo?: string; labelEn?: string } };
 }
 
@@ -35,6 +39,8 @@ export interface AuthenticityCertificateSheetProps {
     submission: AuthenticitySubmissionRecord;
     promotedRarity?: { tier: string } | null;
     xpAward?: { awarded: boolean; xpDelta: number } | null;
+    authenticityEdited?: boolean;
+    authenticityEditedAt?: string | null;
   }) => void;
   onInscriptionSaved?: (note: string | null) => void;
 }
@@ -147,6 +153,8 @@ export default function AuthenticityCertificateSheet({
             submission: res.submission,
             promotedRarity: res.promotedRarity,
             xpAward: res.xpAward,
+            authenticityEdited: res.authenticityEdited,
+            authenticityEditedAt: res.authenticityEditedAt,
           });
         }
       } else {
@@ -245,6 +253,8 @@ export default function AuthenticityCertificateSheet({
           submission: res.submission,
           promotedRarity: res.promotedRarity,
           xpAward: res.xpAward,
+          authenticityEdited: res.authenticityEdited,
+          authenticityEditedAt: res.authenticityEditedAt,
         });
       } else {
         const msg = tx(
@@ -522,12 +532,19 @@ export default function AuthenticityCertificateSheet({
                     <div className="ag-cert-key">{garment.brand || 'ATELIER ARCHIVE'}</div>
                     <div className="ag-partner-name">{garment.name}</div>
                   </div>
-                  <span className="ag-pill is-gold">
-                    <ShieldCheck size={12} aria-hidden="true" />
-                    {lang === 'en'
-                      ? garment.rarity?.tokens?.labelEn || 'Authentic'
-                      : garment.rarity?.tokens?.labelKo || '정품 인증'}
-                  </span>
+                  <div className="ag-cert-badge-group">
+                    <span className="ag-pill is-gold">
+                      <ShieldCheck size={12} aria-hidden="true" />
+                      {lang === 'en'
+                        ? garment.rarity?.tokens?.labelEn || 'Authentic'
+                        : garment.rarity?.tokens?.labelKo || '정품 인증'}
+                    </span>
+                    {formatGarmentAuthenticityEditedLabel(garment, lang) ? (
+                      <span className="ag-edited-note" data-auth-edited-note="true">
+                        {formatGarmentAuthenticityEditedLabel(garment, lang)}
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
 
                 <div className="ag-cert-divider" />

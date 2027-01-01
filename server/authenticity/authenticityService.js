@@ -15,7 +15,12 @@
  */
 
 import crypto from 'node:crypto';
+import {
+  buildCertifiedSnapshot,
+  evaluateAuthenticityEditState,
+} from '../../src/shared/authenticityEditStatus.js';
 import { computeGarmentInventoryGrade } from '../../src/shared/inventoryRarityEngine.js';
+import { readUploadSha256 } from '../garmentMediaHelpers.js';
 import { getCurrentPeriodYm } from '../aiCredentialService.js';
 import {
   buildPaymentEventSummary,
@@ -1653,6 +1658,9 @@ export async function createAuthenticitySubmission(
     }
   }
 
+  const preloadedImageUrl = garment.image_url;
+  const preloadedImageSha256 = await readUploadSha256(preloadedImageUrl);
+
   let txResult;
   try {
     const gOutcome = await withGarmentWrite(
@@ -1898,6 +1906,12 @@ export async function createAuthenticitySubmission(
           .run(uid, periodYm, submissionId, nowIso);
       }
 
+      const baselineSha =
+        freshGarment?.image_url === preloadedImageUrl ? preloadedImageSha256 : null;
+      const certifiedSnapshotJson = JSON.stringify(
+        buildCertifiedSnapshot(freshGarment || garment, baselineSha)
+      );
+
       const gUpd = await conn
         .prepare(
           `UPDATE garments
@@ -1905,10 +1919,19 @@ export async function createAuthenticitySubmission(
                authenticity_partner = ?,
                authenticity_submission_id = ?,
                possession_verified = 1,
-               possession_verified_at = COALESCE(possession_verified_at, ?)
+               possession_verified_at = COALESCE(possession_verified_at, ?),
+               authenticity_certified_json = ?,
+               authenticity_edited_at = NULL
            WHERE id = ? AND closet_owner = ?`
         )
-        .run(adapter.meta.id, submissionId, nowIso, gid, freshCloset);
+        .run(
+          adapter.meta.id,
+          submissionId,
+          nowIso,
+          certifiedSnapshotJson,
+          gid,
+          freshCloset
+        );
       if (Number(gUpd?.changes ?? 0) === 0) {
         throw createGarmentMovedRetryError();
       }
@@ -2593,16 +2616,47 @@ export async function applyAuthenticityVerdict(
         authenticity_partner = NULL, authenticity_submission_id = NULL
         WHERE id = ? AND authenticity_submission_id = ?`).run(Number(row.garment_id), Number(row.id));
     } else {
+      let fallbackCertifiedJson = null;
+      if (cleanVerdict === 'authentic') {
+        const curGarment = await conn
+          .prepare(
+            'SELECT image_url, brand, price, authenticity_certified_json FROM garments WHERE id = ?'
+          )
+          .get(Number(row.garment_id));
+        if (
+          curGarment &&
+          (!curGarment.authenticity_certified_json ||
+            !String(curGarment.authenticity_certified_json).trim())
+        ) {
+          const fallbackSha = await readUploadSha256(curGarment.image_url);
+          fallbackCertifiedJson = JSON.stringify(buildCertifiedSnapshot(curGarment, fallbackSha));
+        }
+      }
       await conn
         .prepare(
           `UPDATE garments
            SET authenticity_status = ?,
                authenticity_partner = ?,
                authenticity_submission_id = ?,
-               authenticity_verified_at = CASE WHEN ? = 'authentic' THEN ? ELSE authenticity_verified_at END
+               authenticity_verified_at = CASE WHEN ? = 'authentic' THEN ? ELSE authenticity_verified_at END,
+               authenticity_certified_json = CASE
+                 WHEN ? = 'authentic'
+                   AND (authenticity_certified_json IS NULL OR TRIM(authenticity_certified_json) = '')
+                 THEN ?
+                 ELSE authenticity_certified_json
+               END
            WHERE id = ?`
         )
-        .run(cleanVerdict, row.partner_id, Number(row.id), cleanVerdict, nowIso, Number(row.garment_id));
+        .run(
+          cleanVerdict,
+          row.partner_id,
+          Number(row.id),
+          cleanVerdict,
+          nowIso,
+          cleanVerdict,
+          fallbackCertifiedJson,
+          Number(row.garment_id)
+        );
     }
 
     if (webhookEvent?.eventKey) {
@@ -2631,16 +2685,32 @@ export async function applyAuthenticityVerdict(
     txOutcome.row.payment_status = order?.status || null;
   }
   if (txOutcome.alreadyFinalized) {
+    let alreadyEdited = false;
+    let alreadyEditedAt = null;
+    if (String(txOutcome.row?.status || '') === 'authentic') {
+      const gRow = await db
+        .prepare(
+          'SELECT image_url, brand, price, authenticity_status, authenticity_certified_json, authenticity_edited_at FROM garments WHERE id = ?'
+        )
+        .get(Number(txOutcome.row.garment_id));
+      const editState = evaluateAuthenticityEditState(gRow);
+      alreadyEdited = Boolean(editState.edited);
+      alreadyEditedAt = editState.editedAt;
+    }
     return {
       ok: true,
       alreadyFinalized: true,
       submission: formatSubmissionRow(txOutcome.row),
+      authenticityEdited: alreadyEdited,
+      authenticityEditedAt: alreadyEditedAt,
     };
   }
 
   const row = txOutcome.row;
   let promotedRarity = null;
   let xpAward = null;
+  let authenticityEdited = false;
+  let authenticityEditedAt = null;
 
   if (cleanVerdict === 'authentic') {
     const closetGarments = await db
@@ -2648,6 +2718,9 @@ export async function applyAuthenticityVerdict(
       .all(row.closet_owner);
     const updatedGarment = (closetGarments || []).find((g) => Number(g.id) === Number(row.garment_id));
     if (updatedGarment) {
+      const editState = evaluateAuthenticityEditState(updatedGarment);
+      authenticityEdited = Boolean(editState.edited);
+      authenticityEditedAt = editState.editedAt;
       const benchmarks = await getCategoryPriceBenchmarks(db);
       let activePerks = {};
       try {
@@ -2690,6 +2763,8 @@ export async function applyAuthenticityVerdict(
     submission: formatSubmissionRow(row),
     promotedRarity,
     xpAward,
+    authenticityEdited,
+    authenticityEditedAt,
   };
 }
 
@@ -3053,7 +3128,7 @@ export async function submitAdditionalAuthenticityPhotos(
       db,
       { user, userClosetAuth },
       gid,
-      async (conn, _freshGarment, freshCloset) => {
+      async (conn, freshGarment, freshCloset) => {
       if (isWishlistClosetKey(freshCloset)) {
         throw new RollbackOutcomeError({
           ok: false,
@@ -3115,11 +3190,26 @@ export async function submitAdditionalAuthenticityPhotos(
         });
       }
 
+      const hasExistingBaseline = Boolean(
+        freshGarment?.authenticity_certified_json &&
+          String(freshGarment.authenticity_certified_json).trim()
+      );
+      const fallbackBaselineJson = hasExistingBaseline
+        ? null
+        : JSON.stringify(
+            buildCertifiedSnapshot(
+              freshGarment,
+              await readUploadSha256(freshGarment?.image_url)
+            )
+          );
       const gUpd = await conn
         .prepare(
-          "UPDATE garments SET authenticity_status = 'pending' WHERE id = ? AND authenticity_submission_id = ? AND closet_owner = ?"
+          `UPDATE garments
+           SET authenticity_status = 'pending',
+               authenticity_certified_json = COALESCE(NULLIF(TRIM(authenticity_certified_json), ''), ?)
+           WHERE id = ? AND authenticity_submission_id = ? AND closet_owner = ?`
         )
-        .run(gid, sid, freshCloset);
+        .run(fallbackBaselineJson, gid, sid, freshCloset);
       if (Number(gUpd?.changes ?? 0) === 0) {
         throw createGarmentMovedRetryError();
       }

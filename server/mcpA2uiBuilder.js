@@ -17,6 +17,8 @@
  *      A2UI 1.0 renderers validate cleanly with `validateA2uiMessage()`.
  */
 
+import { formatAuthenticityEditedLabel } from '../src/shared/authenticityEditStatus.js';
+
 export const A2UI_PROTOCOL_VERSION = '1.0';
 export const ATELIER_CATALOG_ID = 'https://ainvtry.com/a2ui/v1_0/catalogs/atelier/catalog.json';
 export const MCP_A2UI_MIME_TYPE = 'application/a2ui+json';
@@ -242,6 +244,15 @@ export async function resolveMcpGarmentListWithThumbnails(garments, opts = {}) {
       const thumb = includeThumbnails
         ? await resolveMcpGarmentThumbnailUrl(g.image_url, opts)
         : { imageUrl: null, signedExpiresInSec: null };
+      const authStatus = safeStr(g.authenticity_status, '', 24);
+      const authEdited = authStatus === 'authentic' && g.authenticity_edited === true;
+      const authEditedAt =
+        authEdited && typeof g.authenticity_edited_at === 'string' && g.authenticity_edited_at.trim()
+          ? g.authenticity_edited_at.trim()
+          : null;
+      const authEditedLabel = authEdited
+        ? formatAuthenticityEditedLabel(true, authEditedAt, 'en')
+        : '';
       return {
         id: safeInt(g.id, 0),
         name: safeStr(g.name, 'Garment', 80),
@@ -252,6 +263,10 @@ export async function resolveMcpGarmentListWithThumbnails(garments, opts = {}) {
         wearCount: Math.max(0, safeInt(g.wear_count, 0)),
         price: Math.max(0, safeInt(g.price, 0)),
         possessionVerified: Boolean(Number(g.possession_verified || 0) === 1),
+        authenticityStatus: authStatus,
+        authenticityEdited: authEdited,
+        authenticityEditedAt: authEditedAt,
+        authenticityEditedLabel: authEditedLabel,
         imageUrl: thumb.imageUrl,
         signedExpiresInSec: thumb.signedExpiresInSec,
       };
@@ -290,6 +305,29 @@ export function filterMcpGarmentForScopes(
     return styleOnly;
   }
 
+  const authStatus = safeStr(item?.authenticityStatus, '', 24);
+  const authEdited = authStatus === 'authentic' && Boolean(item?.authenticityEdited);
+  const authEditedAt =
+    authEdited && typeof item?.authenticityEditedAt === 'string' && item.authenticityEditedAt.trim()
+      ? item.authenticityEditedAt.trim()
+      : null;
+  const authEditedLabel = authEdited
+    ? safeStr(
+        item?.authenticityEditedLabel || formatAuthenticityEditedLabel(true, authEditedAt, 'en'),
+        'Edited after certification',
+        64
+      )
+    : '';
+  const authFields =
+    authStatus === 'authentic'
+      ? {
+          authenticityStatus: 'authentic',
+          authenticityEdited: authEdited,
+          authenticityEditedAt: authEditedAt,
+          ...(authEditedLabel ? { authenticityEditedLabel: authEditedLabel } : {}),
+        }
+      : {};
+
   if (mode === 'a2ui') {
     return {
       ...base,
@@ -298,6 +336,7 @@ export function filterMcpGarmentForScopes(
       wear_count: Math.max(0, safeInt(item?.wearCount, 0)),
       price: Math.max(0, safeInt(item?.price, 0)),
       rarityTier: safeStr(item?.grade, 'normal', 20),
+      ...authFields,
     };
   }
 
@@ -314,6 +353,7 @@ export function filterMcpGarmentForScopes(
         }
       : {}),
     ...(item?.imageUrl ? { imageUrl: item.imageUrl } : {}),
+    ...authFields,
   };
   if (mode === 'duplicate' && rawItem && Number.isFinite(Number(rawItem.similarity))) {
     out.similarity = Math.round(Number(rawItem.similarity));
@@ -723,12 +763,29 @@ export function buildMcpStatsA2uiResource({
   const safeSleeping = (Array.isArray(sleepingItems) ? sleepingItems : []).slice(0, 8);
   const checklistItems =
     safeSleeping.length > 0
-      ? safeSleeping.map((g, idx) => ({
-          key: `sleeper_${safeInt(g.id, idx + 1)}`,
-          label: safeStr(g.name, 'Unworn Piece', 60),
-          caption: `${safeStr(g.category, 'item', 24)} · 0 wears · ${safeStr(g.grade, 'normal', 16)}`,
-          checked: false,
-        }))
+      ? safeSleeping.map((g, idx) => {
+          const authEditedNote =
+            g.authenticityStatus === 'authentic' && g.authenticityEdited === true
+              ? safeStr(
+                  g.authenticityEditedLabel ||
+                    formatAuthenticityEditedLabel(true, g.authenticityEditedAt ?? null, 'en'),
+                  'Edited after certification',
+                  64
+                )
+              : '';
+          const captionParts = [
+            safeStr(g.category, 'item', 24),
+            '0 wears',
+            safeStr(g.grade, 'normal', 16),
+          ];
+          if (authEditedNote) captionParts.push(authEditedNote);
+          return {
+            key: `sleeper_${safeInt(g.id, idx + 1)}`,
+            label: safeStr(g.name, 'Unworn Piece', 60),
+            caption: captionParts.join(' · '),
+            checked: false,
+          };
+        })
       : [
           {
             key: 'all_active',
