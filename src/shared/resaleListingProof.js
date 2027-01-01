@@ -165,6 +165,7 @@ function pickReceiptFields(rawReceipt) {
   const r = asObj(rawReceipt);
   if (!r) return null;
   return {
+    orderScreenshot: r.kind === 'order_screenshot',
     month: normalizeYearMonth(r.purchaseDate ?? r.purchase_date ?? r.date),
     priceKrw: parseSafePriceKrw(
       r.totalAmountKrw ?? r.total_amount_krw ?? r.pricePaid ?? r.price_paid ?? r.amountKrw ?? r.amount_krw ?? r.amount ?? r.price
@@ -202,10 +203,12 @@ export function whitelistPurchaseProof(garment, receiptOverride = null) {
   const g = asObj(garment) || {};
   const verifiedCopies = [];
   const neutralCopies = [];
-  let hasExplicitUnverified = false;
+  const copies = [receiptOverride, g.receipt, g.receipt_meta, g.receipt_meta_json].map(pickReceiptFields);
+  // A captured order cannot verify a purchase, even with a stale timestamp or override.
+  const orderScreenshot = g.ownership_proof_method === 'order_screenshot' || copies.some((p) => p?.orderScreenshot);
+  let hasExplicitUnverified = orderScreenshot;
 
-  for (const src of [receiptOverride, g.receipt, g.receipt_meta, g.receipt_meta_json]) {
-    const p = pickReceiptFields(src);
+  for (const p of orderScreenshot ? [] : copies) {
     if (!p) continue;
     if (p.verified && !p.unverified) {
       verifiedCopies.push(p);

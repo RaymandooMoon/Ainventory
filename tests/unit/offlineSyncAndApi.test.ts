@@ -102,6 +102,8 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
     const body = JSON.stringify({ photo: 'data:image/jpeg;base64,test' });
     const paths = [
       '/garments/vision-analyze',
+      '/garments/outfit-ingest',
+      '/garments/order-ingest',
       '/garments/web-lookup',
       '/garments/studio-cutout',
       '/garments/tag-inspect',

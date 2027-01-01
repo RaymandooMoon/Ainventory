@@ -5,7 +5,8 @@
 
 import path from 'node:path';
 import { loadAuthenticityRecheckMap } from '../authenticity/authenticityService.js';
-import { canIncludeOwnerRecheckFields, prepareGarmentDetails } from '../garmentMediaHelpers.js';
+import { canIncludeOwnerRecheckFields, prepareGarmentDetails, safeParseJsonObject } from '../garmentMediaHelpers.js';
+import { cleanOrderText, normalizeLinePrice, normalizePurchaseDate } from '../orderPrivacy.js';
 import {
   getStudioSeedImageForGarment,
   inferBagCarrySpec,
@@ -49,6 +50,27 @@ import {
 } from '../possessionProofService.js';
 import { awardProgressionXp, getProgressionSnapshot } from '../progressionService.js';
 import { SITE_DEMO_ROLE_CODE, hasPermission } from '../rbac.js';
+
+// Rebuild the selected line from permitted fields. No receipt inspection or totals.
+function orderScreenshotMeta(body) {
+  const meta = safeParseJsonObject(body.receipt_meta ?? body.receipt_meta_json);
+  const price = body.price !== undefined ? body.price : meta.price;
+  const structured = price && typeof price === 'object';
+  const shop = cleanOrderText(body.purchase_store ?? body.shop ?? meta.shop);
+  const source = body.price !== undefined ? body : meta;
+  return {
+    kind: 'order_screenshot',
+    shop: shop && shop.length <= 80 && !/data:|base64/i.test(shop) ? shop : null,
+    price: normalizeLinePrice({
+      price_amount: structured ? price.amount : price,
+      currency: structured ? price.currency : source.currency ?? 'KRW',
+      price_basis: structured ? price.basis : source.price_basis,
+      is_order_total: source.is_order_total || source.price_is_total || price?.is_order_total || price?.price_is_total,
+      price_scope: price?.price_scope ?? source.price_scope,
+    }),
+    purchase_date: normalizePurchaseDate(body.purchase_date ?? meta.purchase_date),
+  };
+}
 
 /**
  * @param {import('express').Router} router
@@ -408,6 +430,9 @@ export function registerGarmentCrudRoutes(router, deps) {
         retryAfterSec: writeRate.retryAfterSec,
       });
     }
+    const order = req.body?.ownership_proof_method === 'order_screenshot'
+      ? orderScreenshotMeta(req.body)
+      : null;
     const {
       closet_owner = req.user.defaultCloset,
       name,
@@ -459,7 +484,17 @@ export function registerGarmentCrudRoutes(router, deps) {
       uploadSource = '',
       notes = '',
       memo,
-    } = req.body || {};
+    } = order ? {
+      ...req.body,
+      name: cleanOrderText(req.body.name),
+      brand: cleanOrderText(req.body.brand),
+      size: cleanOrderText(req.body.size),
+      color_name: cleanOrderText(req.body.color_name),
+      subcategory: cleanOrderText(req.body.subcategory),
+      price: order.price?.currency === 'KRW' ? order.price.amount : 0,
+      purchase_store: order.shop || '',
+      purchase_date: order.purchase_date || '',
+    } : req.body || {};
 
     const normalizedUploadSource = String(uploadSource || '').trim().toLowerCase();
     if (normalizedUploadSource === 'gallery') {
@@ -511,16 +546,19 @@ export function registerGarmentCrudRoutes(router, deps) {
 
     const trimmedProofToken = String(captureProofToken || '').trim();
     const rawReceiptData = String(receipt_image_data || receiptImageData || '').trim();
+    if (order && (rawReceiptData || trimmedProofToken || normalizedUploadSource === 'live_camera')) {
+      return res.status(400).json({ ok: false, code: 'CONFLICTING_OWNERSHIP_PROOF' });
+    }
     let possessionVerified = 0;
     let possessionProofId = null;
     let possessionVerifiedAt = null;
-    let ownershipProofMethod =
-      !targetIsWishlist && normalizedUploadSource === 'batch_existing_photo' ? 'batch_existing_photo' : 'none';
+    let ownershipProofMethod = order?.kind ??
+      (!targetIsWishlist && normalizedUploadSource === 'batch_existing_photo' ? 'batch_existing_photo' : 'none');
     let savedReceiptUrl = null;
     let receiptVerifiedAt = null;
     let receiptCheck = null;
     let receiptConsentMissing = false;
-    let receiptMeta = {};
+    let receiptMeta = order || {};
     let receiptExtractedStore = '';
     let receiptExtractedDate = '';
     let pendingProof = null;
@@ -728,7 +766,7 @@ export function registerGarmentCrudRoutes(router, deps) {
         receiptCheck = receiptVerified ? 'checked' : 'not_checked';
         receiptVerifiedAt = receiptVerified ? new Date().toISOString() : null;
         receiptMeta = receiptOutcome.meta || {};
-        receiptConsentMissing = receiptMeta.inspectionMode === 'consent_missing';
+        receiptConsentMissing = receiptOutcome.meta?.inspectionMode === 'consent_missing';
         receiptExtractedStore = receiptOutcome.purchaseStore || '';
         receiptExtractedDate = receiptOutcome.purchaseDate || '';
         if (receiptVerified) {
