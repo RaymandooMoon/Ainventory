@@ -22,9 +22,13 @@ export function collectorWindow(now, days) {
   return { start, limit: Math.min(count, 30) };
 }
 
-/** Only an actual results list (including []) establishes a bucket total. */
+/**
+ * Only an actual results list (including []) establishes a bucket total. A bucket without
+ * one yields a null entry, so its day stays unknown instead of looking like a smaller total.
+ */
 export function dailyBuckets(body) {
-  return Array.isArray(body?.data) ? body.data.filter((bucket) => Array.isArray(bucket?.results)) : [];
+  if (!Array.isArray(body?.data)) return [];
+  return body.data.filter(Boolean).map((bucket) => (Array.isArray(bucket.results) ? bucket : { ...bucket, results: [null] }));
 }
 
 /** Money may arrive as a JSON number or a decimal string. Anything else is not a known amount. */

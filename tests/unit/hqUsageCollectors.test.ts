@@ -720,3 +720,32 @@ test('a cost sent as a decimal string is a known amount for both providers', () 
   assert.equal(anthropic[0].costUsd, 0.255);
   assert.equal(parseOpenAiCosts({ data: [{ start_time: 1798675200, results: [{ amount: { value: '' } }] }] })[0].costUsd, null);
 });
+
+test('[UPM-HQ-02] a bucket without a results list makes its day unknown, not a smaller total', () => {
+  const start = Date.parse(day) / 1000;
+  const costs = [{ data: [{ start_time: start, results: [{ amount: { value: 2 } }] }] }, { data: [{ start_time: start }] }];
+  const [row] = mergeDailyRows(...costs.map((body) => parseOpenAiCosts(body)));
+  assert.equal(row.costUsd, null);
+});
+
+test('[UPM-HQ-02] a new connector keeps asking for days that only the previous one answered', async (t) => {
+  const db = await fixture(t);
+  const late = new Date(now.getTime() - 4 * 86_400_000).toISOString().slice(0, 10);
+  const seen: number[] = [];
+  let omit = false;
+  const collect = async ({ days, now: at }: { days: number; now: Date }) => {
+    seen.push(days);
+    return completeDays(at, days).filter((row) => !(omit && row.day === late));
+  };
+  const pass = () => runHqUsageCollection(db, { env, now, collectors: { [provider]: collect } as never });
+  await save(db, 'ws_a', 'A');
+  await pass();
+  await save(db, 'ws_a', 'B');
+  omit = true;
+  await pass();
+  await pass();
+  omit = false;
+  await pass();
+  await pass();
+  assert.deepEqual(seen, [31, 31, 5, 5, 2]);
+});

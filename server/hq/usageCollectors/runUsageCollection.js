@@ -30,11 +30,13 @@ function collectionDays(now, lastPoll, pending) {
   return Math.min(MAX_USAGE_DAYS, Math.max(2, sinceSuccess, sincePending));
 }
 
-async function oldestPartialDay(db, { workspaceId, provider }, earliest) {
+/** Days with an unknown part, and days this connector has not answered for itself yet. */
+async function oldestPendingDay(db, { id, workspaceId, provider }, earliest) {
   const row = await db.prepare(
     `SELECT MIN(day) AS day FROM hq_usage_daily
-     WHERE workspace_id = ? AND agent_id = ? AND source = ? AND day >= ? AND (cost_known = 0 OR tokens_known = 0)`
-  ).get(workspaceId, `connector:${provider}`, provider, earliest);
+     WHERE workspace_id = ? AND agent_id = ? AND source = ? AND day >= ?
+       AND (cost_known = 0 OR tokens_known = 0 OR connector_id IS NULL OR connector_id <> ?)`
+  ).get(workspaceId, `connector:${provider}`, provider, earliest, id);
   return row?.day;
 }
 
@@ -87,7 +89,7 @@ async function collectOne(db, connector, { env, days, now, fetchImpl, collectors
   if (!plan) return 0;
   // The purge keeps the cutoff day itself, plus every day through today.
   const cap = Math.min(MAX_USAGE_DAYS, retentionDays(plan.retention_days) + 1);
-  const pending = days == null ? await oldestPartialDay(db, connector, daysAgo(now, cap - 1)) : null;
+  const pending = days == null ? await oldestPendingDay(db, connector, daysAgo(now, cap - 1)) : null;
   const result = await withHqConnectorKey(db, connector, env, async (adminKey, lastPoll) => {
     const requested = days == null ? collectionDays(now, lastPoll, pending) : Math.max(1, Math.floor(days) || 7);
     const count = Math.min(cap, requested);
