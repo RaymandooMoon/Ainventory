@@ -8,6 +8,8 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { ThinkingLevel, Type } from '@google/genai';
 import { getServerGeminiClient } from '../../server/geminiClient.js';
+import { estimateGeminiCostUsd } from '../../server/geminiCostPriceTable.js';
+import { scoreOutfit } from './scoreOutfit.mjs';
 import { extractGeminiUsage, getGeminiUsageSnapshot } from '../../server/geminiUsageTelemetry.js';
 import { analyzeGarmentPhotos, generateStudioCutoutImage, resolveGarmentVisionModel } from '../../server/garmentVisionService.js';
 
@@ -19,9 +21,8 @@ const here = import.meta.dirname;
 const root = path.join(here, '..', '..');
 const out = (label, value) => console.log(`EVAL ${label} ${JSON.stringify(value)}`);
 
-/** Official list prices (USD per 1M tokens, read 2027-01-02): thinking is billed as output. */
-const PRICE = { in: 1.5, cached: 0.075, out: 7.5 };
-const usd = (u) => ((u.promptTokens - u.cachedTokens) * PRICE.in + u.cachedTokens * PRICE.cached + (u.outputTokens + u.thoughtTokens) * PRICE.out) / 1e6;
+/** The log is public: an error is named by its kind and status, never by its text. */
+const errorKind = (error) => `${error?.name || 'Error'} ${Number(error?.status) || ''}`.trim();
 const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
 
 /** Same size rule as the app before sending: at most 1280 px on the long side. */
@@ -34,7 +35,7 @@ async function pool(items, size, work) {
     while (next < items.length) {
       const i = next;
       next += 1;
-      try { results[i] = await work(items[i], i); } catch (error) { results[i] = { error: String(error?.message || error).slice(0, 200) }; }
+      try { results[i] = await work(items[i], i); } catch (error) { results[i] = { error: errorKind(error) }; }
     }
   }));
   return results;
@@ -44,33 +45,35 @@ async function read(imageBuffer, prompt, schema) {
   const ai = getServerGeminiClient();
   if (!ai) throw new Error('GEMINI_API_KEY is not set');
   const started = Date.now();
+  const model = resolveGarmentVisionModel();
   const response = await ai.models.generateContent({
-    model: resolveGarmentVisionModel(),
+    model,
     contents: { parts: [{ text: prompt }, { inlineData: { mimeType: 'image/webp', data: imageBuffer.toString('base64') } }] },
     config: { thinkingConfig: { thinkingLevel }, responseMimeType: 'application/json', responseSchema: schema },
   });
   const usage = extractGeminiUsage(response);
-  return { json: JSON.parse(response.text), usage, ms: Date.now() - started, usd: usd(usage) };
+  return { json: JSON.parse(response.text), usage, ms: Date.now() - started, usd: estimateGeminiCostUsd(usage, model).costUsd };
 }
 
 async function runCost() {
   const dir = path.join(root, 'public', 'seed');
   const files = fs.readdirSync(dir).filter((f) => f.endsWith('.jpg')).slice(0, Math.min(limit, 40));
-  const before = () => getGeminiUsageSnapshot().buckets.filter((b) => b.feature === 'garment_vision_analyze');
   const rows = await pool(files, 4, async (file) => {
     const image = await asAppSends(fs.readFileSync(path.join(dir, file)));
     const started = Date.now();
     await analyzeGarmentPhotos({ frontImage: `data:image/webp;base64,${image.toString('base64')}` });
     return { ms: Date.now() - started };
   });
-  const sum = before()[0];
-  out('cost', { pictures: files.length, failed: rows.filter((r) => r.error), model: sum?.model, calls: sum?.calls,
-    perCall: sum && { prompt: sum.promptTokens / sum.calls, cached: sum.cachedTokens / sum.calls, output: sum.outputTokens / sum.calls, thought: sum.thoughtTokens / sum.calls },
-    usdPerCall: sum && usd(sum) / sum.calls, seconds: mean(rows.filter((r) => r.ms).map((r) => r.ms)) / 1000 });
+  // Every model that answered, so a fallback model is counted at its own price.
+  const buckets = getGeminiUsageSnapshot().buckets.filter((b) => b.feature === 'garment_vision_analyze');
+  const calls = buckets.reduce((n, b) => n + b.calls, 0);
+  const usd = buckets.reduce((n, b) => n + estimateGeminiCostUsd(b, b.model).costUsd, 0);
+  out('cost', { pictures: files.length, failed: rows.filter((r) => r.error), models: buckets.map((b) => b.model), calls,
+    usdPerCall: calls ? usd / calls : null, seconds: mean(rows.filter((r) => r.ms).map((r) => r.ms)) / 1000 });
   const cut = Math.min(3, files.length);
   for (const file of files.slice(0, cut)) {
     const image = await asAppSends(fs.readFileSync(path.join(dir, file)));
-    await generateStudioCutoutImage({ imageData: `data:image/webp;base64,${image.toString('base64')}` }).catch((e) => out('cutout-error', String(e?.message).slice(0, 200)));
+    await generateStudioCutoutImage({ imageData: `data:image/webp;base64,${image.toString('base64')}` }).catch((e) => out('cutout-error', errorKind(e)));
   }
   out('buckets', getGeminiUsageSnapshot().buckets);
 }
@@ -129,44 +132,31 @@ async function fetchPublic(file) {
   }
 }
 
-function scoreOutfit(truth, found) {
-  const left = truth.map((t) => ({ ...t }));
-  const rows = found.map((f) => {
-    const [y0, x0, y1, x1] = f.box_2d.map((n) => n / 1000);
-    const at = [(x0 + x1) / 2, (y0 + y1) / 2];
-    const near = left.filter((t) => !t.hit).map((t) => ({ t, d: Math.hypot(t.at[0] - at[0], t.at[1] - at[1]) })).filter((c) => c.d < 0.22);
-    const pick = (ok) => near.filter((c) => ok(c.t)).sort((a, b) => a.d - b.d)[0]?.t;
-    const part = f.part === 'jewelry' ? 'accessory' : f.part;
-    const same = pick((t) => t.part.includes(part));
-    if (same) { same.hit = true; return { ...f, truth: same.what, verdict: same.trap ? 'trap' : same.optional ? 'optional' : 'found', who: same.who || 'main' }; }
-    return { ...f, truth: null, verdict: part === 'accessory' || part === 'hat' ? 'extra-small' : 'wrong' };
-  });
-  return { rows, missed: left.filter((t) => !t.hit && !t.optional && !t.trap) };
-}
-
 async function runOutfit() {
   const { photos } = JSON.parse(fs.readFileSync(path.join(here, 'outfits.json'), 'utf8'));
+  const chosen = photos.slice(0, limit);
   const pictures = [];
-  for (const photo of photos.slice(0, limit)) {
-    try { pictures.push({ photo, image: await asAppSends(await fetchPublic(photo.file)) }); } catch (error) { out('outfit-skipped', { id: photo.id, error: String(error?.message) }); }
+  for (const photo of chosen) {
+    try { pictures.push({ photo, image: await asAppSends(await fetchPublic(photo.file)) }); } catch (error) { pictures.push({ photo, error: errorKind(error) }); }
   }
-  const total = { required: 0, found: 0, requiredMain: 0, foundMain: 0, wrong: 0, trap: 0, peopleRight: 0 };
-  const results = await pool(pictures, 4, async ({ photo, image }) => ({ photo, ...(await read(image, OUTFIT_PROMPT, OUTFIT_SCHEMA)) }));
+  const total = { required: 0, found: 0, requiredMain: 0, foundMain: 0, wrong: 0, trap: 0, unlistedSmall: 0, peopleRight: 0, failedPictures: 0 };
+  const results = await pool(pictures, 4, async ({ image, error }) => (error ? { error } : read(image, OUTFIT_PROMPT, OUTFIT_SCHEMA)));
   for (const [i, r] of results.entries()) {
     const { photo } = pictures[i];
-    if (r.error) { out('outfit-error', { id: photo.id, error: r.error }); continue; }
-    const { rows, missed } = scoreOutfit(photo.items, r.json.items);
+    // A picture that could not be read keeps its garments in the count, all of them missed.
+    const { rows, missed } = scoreOutfit(photo.items, r.error ? [] : r.json.items);
     const need = photo.items.filter((t) => !t.optional && !t.trap);
     const isMain = (t) => (t.who || 'main') === 'main';
     total.required += need.length; total.requiredMain += need.filter(isMain).length;
     total.found += need.length - missed.length; total.foundMain += need.filter(isMain).length - missed.filter(isMain).length;
-    total.wrong += rows.filter((x) => x.verdict === 'wrong').length; total.trap += rows.filter((x) => x.verdict === 'trap').length;
+    if (r.error) { total.failedPictures += 1; out('outfit-error', { id: photo.id, error: r.error }); continue; }
+    for (const [key, verdict] of [['wrong', 'wrong'], ['trap', 'trap'], ['unlistedSmall', 'extra-small']]) total[key] += rows.filter((x) => x.verdict === verdict).length;
     total.peopleRight += Number(r.json.people === photo.people);
     out('outfit', { id: photo.id, people: [photo.people, r.json.people], s: Math.round(r.ms / 1000), usage: r.usage, usd: r.usd, missed: missed.map((m) => `${m.who || 'main'}: ${m.what}`),
       items: rows.map((x) => ({ v: x.verdict, t: x.truth, p: x.person, part: x.part, ko: x.name_ko, c: x.color_name, hex: x.color_hex, vis: x.visible, tc: x.type_certain, cc: x.color_certain, box: x.box_2d, lines: x.outlines })) });
   }
   const good = results.filter((r) => !r.error);
-  out('outfit-total', { pictures: good.length, ...total, usdPerPhoto: mean(good.map((r) => r.usd)), seconds: mean(good.map((r) => r.ms)) / 1000, output: mean(good.map((r) => r.usage.outputTokens)), thought: mean(good.map((r) => r.usage.thoughtTokens)), prompt: mean(good.map((r) => r.usage.promptTokens)) });
+  out('outfit-total', { pictures: chosen.length, ...total, usdPerPhoto: mean(good.map((r) => r.usd)), seconds: mean(good.map((r) => r.ms)) / 1000, output: mean(good.map((r) => r.usage.outputTokens)), thought: mean(good.map((r) => r.usage.thoughtTokens)), prompt: mean(good.map((r) => r.usage.promptTokens)) });
 }
 
 const ORDER_PROMPT = [
@@ -210,19 +200,20 @@ async function runOrder() {
     pictures.push({ screen, image: await asAppSends(shot) });
   }
   await browser.close();
-  const total = { lines: 0, found: 0, wrongLines: 0, fields: 0, fieldsRight: 0, split: 0, splitRight: 0, leaks: 0 };
+  const total = { lines: 0, found: 0, wrongLines: 0, fields: 0, fieldsRight: 0, split: 0, splitRight: 0, leaks: 0, nameOnlyPartly: 0, failedPictures: 0 };
   const results = await pool(pictures, 4, async ({ image }) => read(image, ORDER_PROMPT, ORDER_SCHEMA));
   for (const [i, r] of results.entries()) {
     const { screen } = pictures[i];
-    if (r.error) { out('order-error', { id: screen.id, error: r.error }); continue; }
+    if (r.error) { total.failedPictures += 1; out('order-error', { id: screen.id, error: r.error }); }
     const problems = [];
-    const lines = r.json.lines.map((l) => ({ ...l, kept: l.is_wearable && ['bought', 'unknown', 'exchanged'].includes(l.status) }));
+    const lines = (r.json?.lines || []).map((l) => ({ ...l, kept: l.is_wearable && ['bought', 'unknown', 'exchanged'].includes(l.status) }));
     const take = (name) => lines.find((l) => !l.used && plain(l.name) === plain(name)) || lines.find((l) => !l.used && plain(l.name).length > 2 && (plain(l.name).includes(plain(name)) || plain(name).includes(plain(l.name))));
     for (const t of screen.items) {
       total.lines += 1;
       const l = take(t.name);
       if (!l || (!l.kept && !t.anyPlace)) { problems.push(`missed: ${t.name}`); if (l) l.used = true; continue; }
       l.used = true; total.found += 1;
+      if (plain(l.name) !== plain(t.name)) total.nameOnlyPartly += 1;
       const want = { name: t.name, brand: t.brand, size: t.size, price_amount: t.amount, purchase_date: t.date, quantity: t.quantity || 1 };
       for (const [k, v] of Object.entries(want)) {
         total.fields += 1;
@@ -235,20 +226,21 @@ async function runOrder() {
       const l = take(t.name);
       const reason = l && (!l.is_wearable ? 'not_clothing' : l.status);
       if (l) l.used = true;
-      if (!l || !l.kept) total.splitRight += 1; else problems.push(`not split out: ${t.name}`);
+      if (!r.error && (!l || !l.kept)) total.splitRight += 1; else problems.push(`not split out: ${t.name}`);
       if (l && reason !== t.reason) problems.push(`${t.name}: reason ${reason} instead of ${t.reason}`);
     }
     const extra = lines.filter((l) => !l.used && l.kept);
     const open = extra.filter((l) => !(screen.cutOff && l.cut_off));
     total.wrongLines += open.length;
     for (const l of extra) problems.push(`${l.cut_off ? 'cut-off line listed' : 'extra line'}: ${l.brand} ${l.name}`);
+    if (r.error) continue;
     const raw = JSON.stringify(r.json);
     const leaks = screen.traps.filter((t) => raw.includes(t));
     total.leaks += leaks.length;
     out('order', { id: screen.id, s: Math.round(r.ms / 1000), usage: r.usage, usd: r.usd, leaks: leaks.length, problems });
   }
   const good = results.filter((r) => !r.error);
-  out('order-total', { pictures: good.length, ...total, usdPerPicture: mean(good.map((r) => r.usd)), seconds: mean(good.map((r) => r.ms)) / 1000 });
+  out('order-total', { pictures: pictures.length, ...total, usdPerPicture: mean(good.map((r) => r.usd)), seconds: mean(good.map((r) => r.ms)) / 1000 });
 }
 
 await { cost: runCost, outfit: runOutfit, order: runOrder }[mode]();

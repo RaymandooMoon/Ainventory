@@ -1,5 +1,5 @@
 {
-  "note": "Public photos on Wikimedia Commons, read by file name at run time and never stored here. Parts, colours and centres (x, y in 0..1 of the picture) were written down by eye before the first run. who: main = the larger person, other = second person. optional = may be listed or not. trap = must not be listed.",
+  "note": "Public photos on Wikimedia Commons, read by file name at run time and never stored here; author and licence (CC BY or CC BY-SA) stand on https://commons.wikimedia.org/wiki/File:<file>. Parts, colours and centres (x, y in 0..1 of the picture) were written down by eye before the first run. who: main = the larger person, other = second person. optional = may be listed or not. trap = must not be listed.",
   "photos": [
     { "id": "P01", "file": "Dalicam_photo_archive_4.jpg", "people": 1, "items": [
       { "part": ["outer"], "what": "light blue printed padded coat", "at": [0.53, 0.49] },
@@ -86,7 +86,7 @@
       { "part": ["accessory", "hat"], "what": "black and white headband", "at": [0.38, 0.43], "optional": true } ] },
     { "id": "P11", "file": "Dalicam_photo_archive_6.jpg", "people": 2, "items": [
       { "who": "main", "part": ["top"], "what": "black blouse", "at": [0.59, 0.41] },
-      { "who": "main", "part": ["bottom", "dress"], "what": "black wide trousers", "at": [0.62, 0.63] },
+      { "who": "main", "part": ["bottom"], "what": "black wide trousers", "at": [0.62, 0.63] },
       { "who": "main", "part": ["shoes"], "what": "black lace-up boots", "at": [0.63, 0.82] },
       { "who": "main", "part": ["bag"], "what": "black slouchy shoulder bag", "at": [0.73, 0.61] },
       { "who": "main", "part": ["outer"], "what": "black jacket carried on the arm", "at": [0.54, 0.53], "optional": true },
