@@ -360,13 +360,28 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
   test(
     journeyTitle('UPM-ACCT-02', 'toggles 07:30 daily weather push preference and verifies server persistence'),
     async ({ page }) => {
-      await page.goto('/stats', { waitUntil: 'domcontentloaded' });
-      await assertJourneyEntry(page, 'UPM-STATS-01');
-      await page.locator('button[aria-label*="계정"], button[aria-label*="Account"]').first().click();
-
-      await assertJourneyEntry(page, 'UPM-ACCT-02', { timeout: 10000 });
+      const openAccount = async () => {
+        await page.goto('/stats', { waitUntil: 'domcontentloaded' });
+        await assertJourneyEntry(page, 'UPM-STATS-01');
+        await page.locator('button[aria-label*="계정"], button[aria-label*="Account"]').first().click();
+        await assertJourneyEntry(page, 'UPM-ACCT-02', { timeout: 10000 });
+      };
       const toggle = page.locator('[data-notif-toggle="daily_weather"]');
+
+      // This server does not send the alert, so it can't be switched on.
+      await openAccount();
       await expect(toggle).toBeVisible({ timeout: 10000 });
+      await expect(toggle).toHaveAttribute('aria-label', /준비 중|coming later/);
+      await expect(toggle).toBeDisabled();
+
+      // With sending on, the switch works and the server keeps it.
+      await page.route('**/api/notifications/prefs', async (route) => {
+        if (route.request().method() !== 'GET') return route.continue();
+        const response = await route.fetch();
+        return route.fulfill({ response, json: { ...(await response.json()), dailyWeatherLive: true } });
+      });
+      await openAccount();
+      await expect(toggle).toBeEnabled({ timeout: 10000 });
 
       const before = (await toggle.getAttribute('aria-checked')) === 'true';
       const expectedAfter = !before;

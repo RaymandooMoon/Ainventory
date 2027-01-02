@@ -100,6 +100,11 @@ export function getVapidConfig() {
   };
 }
 
+/** 매일 07:30 알림이 정말 나가는지. 예약이 켜져 있고 발송 키가 있어야 해요. */
+export function isDailyWeatherPushLive(env = process.env) {
+  return env.PUSH_SCHEDULE_ENABLED === 'true' && getVapidConfig().configured;
+}
+
 export async function getNotificationPrefs(db, userId) {
   await ensureLazy(db);
   const uid = Number(userId);

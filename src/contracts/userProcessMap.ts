@@ -1492,8 +1492,8 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     id: 'UPM-ACCT-02',
     domain: 'account',
     priority: 'P1',
-    titleKo: '매일 07:30 날씨 코디 웹푸시 알림 설정 (잠자는 옷 주간 알림은 준비 중)',
-    titleEn: 'Daily Morning Weather Push Preference (weekly unworn reminder not sent yet)',
+    titleKo: '날씨 코디 · 잠자는 옷 웹푸시 알림 설정 (발송 전에는 준비 중으로 표시)',
+    titleEn: 'Weather & Unworn Push Preferences (shown as coming later until they are sent)',
     actor: 'member',
     entry: {
       route: '/stats',
