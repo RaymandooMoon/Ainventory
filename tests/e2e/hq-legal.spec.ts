@@ -20,19 +20,23 @@ for (const lang of ['ko', 'en'] as const) {
     const ko = lang === 'ko';
     const policy = ko ? '2027년 1월 4일' : '4 January 2027';
     const keyDate = ko ? '2027년 1월 27일' : '27 January 2027';
+    const termsDate = ko ? '2027년 2월 2일' : '2 February 2027';
     const notice = page.getByTestId('hq-policy-notice');
+    const retention = page.getByTestId('hq-retention-notice');
     await page.route('**/api/hq/v1/me', route => route.fulfill({ status: 401, json: {} }));
     await page.clock.setFixedTime(new Date('2027-01-03T14:59:59.999Z'));
     await page.goto(`/hq/?lang=${lang}`);
     await expect(notice).toContainText(policy);
     await expect(notice).toContainText(keyDate);
+    await expect(retention).toContainText(termsDate);
+    await expect(retention).toContainText(ko ? 'AI별 지난 일 기록은 90일 보관합니다.' : 'past work logs for 90 days.');
     await notice.locator('a[href*="view=terms"]').click();
     await expect(page.getByTestId('hq-legal-version')).toContainText(policy);
     await expect(page.getByTestId('hq-legal-terms')).toContainText('GitHub');
     await expect(page.getByTestId('hq-legal-following')).toContainText(keyDate);
     await page.getByTestId('hq-legal-following').getByRole('link').click();
     await expect(page.getByTestId('hq-legal-version')).toContainText(keyDate);
-    await expect(page.getByTestId('hq-legal-following')).toHaveCount(0);
+    await expect(page.getByTestId('hq-legal-following')).toContainText(termsDate);
     await expect(page.getByTestId('hq-legal-terms')).toContainText(ko ? 'Google 계정으로 가입합니다.' : 'You sign up with a Google account.');
     await expect(page.getByTestId('hq-legal-terms')).not.toContainText('GitHub');
 
@@ -58,6 +62,18 @@ for (const lang of ['ko', 'en'] as const) {
     await expect(notice).toHaveCount(0);
     await page.goto(`/hq/?view=terms&lang=${lang}&version=2027-01-04`);
     await expect(page.getByTestId('hq-legal-terms')).toContainText(ko ? `시행일: ${keyDate}` : `Effective date: ${keyDate}`);
+    await expect(page.getByTestId('hq-legal-version')).toHaveCount(0);
+    await page.goto(`/hq/?lang=${lang}`);
+    await retention.getByRole('link').click();
+    await expect(page.getByTestId('hq-legal-version')).toContainText(termsDate);
+    await expect(page.getByTestId('hq-legal-terms')).toContainText(ko ? 'AI별 지난 일 기록은 90일 보관합니다.' : 'past work logs for 90 days.');
+
+    await page.clock.setFixedTime(new Date('2027-02-01T15:00:00Z'));
+    await page.goto(`/hq/?lang=${lang}`);
+    await expect(page.getByTestId('hq-connect-page')).toBeVisible();
+    await expect(retention).toHaveCount(0);
+    await page.goto(`/hq/?view=terms&lang=${lang}&version=2027-01-27`);
+    await expect(page.getByTestId('hq-legal-terms')).toContainText(ko ? `시행일: ${termsDate}` : `Effective date: ${termsDate}`);
     await expect(page.locator('.hq-legal-note a')).toHaveCount(0);
   });
 }

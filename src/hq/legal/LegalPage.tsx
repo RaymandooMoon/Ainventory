@@ -15,13 +15,15 @@ import january27PrivacyEn from '../../../docs/legal/hq/2027-01-27/PRIVACY_POLICY
 import january27PrivacyKo from '../../../docs/legal/hq/2027-01-27/PRIVACY_POLICY.ko.md?raw';
 import january27TermsEn from '../../../docs/legal/hq/2027-01-27/TERMS_OF_SERVICE.en.md?raw';
 import january27TermsKo from '../../../docs/legal/hq/2027-01-27/TERMS_OF_SERVICE.ko.md?raw';
+import february2TermsEn from '../../../docs/legal/hq/2027-02-02/TERMS_OF_SERVICE.en.md?raw';
+import february2TermsKo from '../../../docs/legal/hq/2027-02-02/TERMS_OF_SERVICE.ko.md?raw';
 import { HQ_COPY } from '../hqCopy.ts';
 import type { HqLang } from '../hqCopy.ts';
 import { parseLegalMarkdown, pickLegalLang } from './legalMarkdown.ts';
 import type { LegalBlock } from './legalMarkdown.ts';
 import { usePolicyInForce } from '../usePolicyInForce.ts';
-import { HQ_ADMIN_KEY_AGE_FROM } from '../../shared/hqPolicyDate.js';
-import { resolveLegalVersion } from './legalVersion.ts';
+import { HQ_ADMIN_KEY_AGE_FROM, HQ_RETENTION_TERMS_FROM } from '../../shared/hqPolicyDate.js';
+import { LEGAL_EDITIONS, PRIVACY_EDITIONS, resolveLegalVersion } from './legalVersion.ts';
 import type { LegalEdition } from './legalVersion.ts';
 import '../connect/connect.css';
 import './legal.css';
@@ -41,6 +43,10 @@ const SOURCES: Record<LegalEdition, Record<LegalDoc, Record<HqLang, string>>> = 
   '2027-01-27': {
     privacy: { en: january27PrivacyEn, ko: january27PrivacyKo },
     terms: { en: january27TermsEn, ko: january27TermsKo },
+  },
+  '2027-02-02': {
+    privacy: { en: january27PrivacyEn, ko: january27PrivacyKo },
+    terms: { en: february2TermsEn, ko: february2TermsKo },
   },
 };
 
@@ -73,7 +79,11 @@ export function LegalPage({ doc, search }: { doc: LegalDoc; search: string }) {
   const other: HqLang = lang === 'ko' ? 'en' : 'ko';
   const january4 = usePolicyInForce();
   const january27 = usePolicyInForce(HQ_ADMIN_KEY_AGE_FROM);
-  const { shown, coming, following } = resolveLegalVersion(search, january27 ? '2027-01-27' : january4 ? '2027-01-04' : 'first');
+  const february2 = usePolicyInForce(HQ_RETENTION_TERMS_FROM);
+  const inForce = january27 ? '2027-01-27' : january4 ? '2027-01-04' : 'first';
+  const { shown, coming, following } = doc === 'terms'
+    ? resolveLegalVersion<LegalEdition>(search, february2 ? '2027-02-02' : inForce, LEGAL_EDITIONS)
+    : resolveLegalVersion<LegalEdition>(search, inForce, PRIVACY_EDITIONS);
   const address = (to: HqLang, edition: string | null) => `/hq/?view=${doc}&lang=${to}${edition ? `&version=${edition}` : ''}`;
   const blocks = parseLegalMarkdown(SOURCES[shown][doc][lang], lang);
   const t = HQ_COPY[lang];

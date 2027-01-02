@@ -4,10 +4,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import { parseLegalMarkdown, fillLegalText, pickLegalLang } from '../../src/hq/legal/legalMarkdown.ts';
-import { resolveLegalVersion } from '../../src/hq/legal/legalVersion.ts';
-import { HQ_ADMIN_KEY_AGE_FROM, HQ_POLICY_FROM, isNewHqPolicyInForce } from '../../src/shared/hqPolicyDate.js';
+import { LEGAL_EDITIONS, PRIVACY_EDITIONS, resolveLegalVersion } from '../../src/hq/legal/legalVersion.ts';
+import type { LegalEdition } from '../../src/hq/legal/legalVersion.ts';
+import { HQ_FALLBACK_RETENTION_DAYS, HQ_WORK_LOG_RETENTION_DAYS } from '../../server/hq/hqRetention.js';
+import { HQ_ADMIN_KEY_AGE_FROM, HQ_POLICY_FROM, HQ_RETENTION_TERMS_FROM, isNewHqPolicyInForce } from '../../src/shared/hqPolicyDate.js';
 import { ACCOUNT_COPY } from '../../src/hq/account/accountCopy.ts';
-import { ADMIN_KEY_NOTICE, POLICY_NOTICE_COPY } from '../../src/hq/connect/policyNoticeCopy.ts';
+import { ADMIN_KEY_NOTICE, POLICY_NOTICE_COPY, RETENTION_NOTICE } from '../../src/hq/connect/policyNoticeCopy.ts';
 import { resolveHqView } from '../../src/hq/hqView.ts';
 
 describe('parseLegalMarkdown', () => {
@@ -148,7 +150,7 @@ it('keeps the present texts until the announced moment and switches every addres
   const at = Date.parse(HQ_POLICY_FROM);
   assert.equal(new Date(at).toISOString(), '2027-01-03T15:00:00.000Z');
   assert.deepEqual([at - 1, at].map((ms) => isNewHqPolicyInForce(ms)), [false, true]);
-  const j4 = '2027-01-04', j27 = '2027-01-27';
+  const j4 = '2027-01-04', j27 = '2027-01-27', f2 = '2027-02-02';
   for (const [address, inForce, shown, coming, following] of [
     ['', 'first', 'first', false, j4],
     ['&version=next', 'first', j4, true, j27],
@@ -163,7 +165,36 @@ it('keeps the present texts until the announced moment and switches every addres
     ['&version=first', j4, j4, false, j27],
     ['&version=2030-01-01', 'first', 'first', false, j4],
   ] as const) {
-    assert.deepEqual(resolveLegalVersion(`?view=terms${address}`, inForce), { shown, coming, following }, `${address} ${inForce}`);
+    assert.deepEqual(resolveLegalVersion(`?view=privacy${address}`, inForce, PRIVACY_EDITIONS), { shown, coming, following }, `${address} ${inForce}`);
+  }
+  for (const [address, inForce, shown, coming, following] of [
+    ['', 'first', 'first', false, j4],
+    [`&version=${f2}`, 'first', f2, true, null],
+    [`&version=${j27}`, j4, j27, true, f2],
+    ['', j27, j27, false, f2],
+    ['&version=next', j27, f2, true, null],
+    ['', f2, f2, false, null],
+    [`&version=${j27}`, f2, f2, false, null],
+  ] as const) {
+    assert.deepEqual(resolveLegalVersion<LegalEdition>(`?view=terms${address}`, inForce, LEGAL_EDITIONS), { shown, coming, following }, `terms ${address} ${inForce}`);
+  }
+});
+
+it('changes only the date and the retention sentence on 2 February, after 30 full days of notice', () => {
+  assert.equal(new Date(HQ_RETENTION_TERMS_FROM).toISOString(), '2027-02-01T15:00:00.000Z');
+  for (const lang of ['ko', 'en'] as const) {
+    const read = (date: string) => readFileSync(`docs/legal/hq/${date}/TERMS_OF_SERVICE.${lang}.md`, 'utf8').split('\n');
+    const [before, after] = [read('2027-01-27'), read('2027-02-02')];
+    const changed = after.filter((line, i) => line !== before[i]);
+    assert.equal(after.length, before.length);
+    assert.equal(changed.length, 2);
+    assert.match(changed[0], lang === 'ko' ? /^시행일: 2027년 2월 2일$/ : /^Effective date: 2 February 2027$/);
+    assert.ok(changed[1].includes(lang === 'ko'
+      ? `감사 로그 ${HQ_FALLBACK_RETENTION_DAYS}일 보관. AI별 지난 일 기록은 ${HQ_WORK_LOG_RETENTION_DAYS}일 보관합니다.`
+      : `${HQ_FALLBACK_RETENTION_DAYS} days of usage, approval requests and activity log. We keep each AI's past work logs for ${HQ_WORK_LOG_RETENTION_DAYS} days.`));
+    const quoted = (line: string) => line.replace(/^[^:]+: /, '').replaceAll('’', "'");
+    assert.ok(before.join('\n').includes(quoted(RETENTION_NOTICE[lang].now)));
+    assert.ok(after.join('\n').includes(quoted(RETENTION_NOTICE[lang].next)));
   }
 });
 

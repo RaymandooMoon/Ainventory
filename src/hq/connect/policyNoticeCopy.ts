@@ -54,3 +54,23 @@ export const POLICY_NOTICE_COPY: Readonly<Record<HqLang, Readonly<{ title: strin
     privacy: '바뀌는 개인정보처리방침 보기',
   },
 };
+
+/** The terms give one retention period for two kinds of record. Shown until the corrected sentence takes effect. */
+export const RETENTION_NOTICE = {
+  en: {
+    title: 'One sentence in our terms changes on 2 February 2027 (Korean time)',
+    now: 'Now: 7 days of usage, approval and activity history.',
+    next: 'New: 7 days of usage, approval requests and activity log. We keep each AI’s past work logs for 90 days.',
+    why: 'We already keep each AI’s past work logs for 90 days, as the privacy policy says. The terms left this out. The periods themselves do not change.',
+    until: 'Until 1 February 2027 (Korean time) the present sentence stays. If you don’t agree, you can delete your account before then: sign in and open Account at the bottom of this page. Questions: raymond@ainvtry.com.',
+    terms: 'Read the terms of 2 February',
+  },
+  ko: {
+    title: '2027년 2월 2일(한국 시간)에 이용약관의 한 문장이 바뀝니다',
+    now: '지금: 사용량·승인·활동 기록 7일 보관.',
+    next: '바뀐 뒤: 사용량·승인 요청·감사 로그 7일 보관. AI별 지난 일 기록은 90일 보관합니다.',
+    why: 'AI별 지난 일 기록은 개인정보처리방침에 적힌 대로 지금도 90일 동안 보관합니다. 이용약관에 빠져 있던 것을 적습니다. 보관 기간 자체는 바뀌지 않습니다.',
+    until: '2027년 2월 1일(한국 시간)까지는 지금 문장이 그대로입니다. 동의하지 않으면 그 전에 계정을 삭제할 수 있습니다. 로그인한 뒤 이 화면 맨 아래의 계정에서 지웁니다. 문의: raymond@ainvtry.com',
+    terms: '2월 2일 이용약관 보기',
+  },
+} as const;
