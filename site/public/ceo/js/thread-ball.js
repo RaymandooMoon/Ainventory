@@ -1,6 +1,7 @@
-/* The gold bead of /ceo is a ball of thread: fine gold thread wound round in six directions, one layer over the next.
-   One recipe, written three times: GLSL and WGSL for the metal and the last card, and plain numbers for the small ball that rolls down the page.
+/* The gold bead of /ceo and of the home page is a ball of thread: fine gold thread wound round in six directions, one layer over the next.
+   One recipe, written three times: GLSL and WGSL for the metal, the last card and the home page, and plain numbers for the small ball that rolls down the page.
    wind(p): p is a place on the unit ball; the answer is the normal of the thread there, and how much light reaches it. */
+/* Made from src/shared/threadBall.js by scripts/ceo-3d/build.mjs. */
 (()=>{
 const norm=v=>{const l=Math.hypot(...v);return v.map(x=>x/l)};
 /* the axes the thread is wound about, the last layer first, and how far each layer reaches to both sides of its middle */
@@ -19,6 +20,17 @@ fn wind(p:vec3f,fine:f32)->vec4f{var W=array<vec3f,6>(${A.map(a=>V('vec3f',a)).j
   let u=(fract(s/${f(PITCH)}+f32(i)*.37)-.5)*2.;let t=(w-p*s)/sqrt(max(1.-s*s,.02));let g=cross(p,t);lit*=mix(1.,.40,pow(abs(u),3.));
   var e=vec3f(1.,0.,0.);if(abs(w.y)<.8){e=vec3f(0.,1.,0.);}let b1=normalize(cross(w,e));let b2=cross(w,b1);let ply=sin(atan2(dot(p,b1),dot(p,b2))*58.+u*2.4);lit*=1.-.22*fine*(.5-.5*ply);
   return vec4f(normalize(p*sqrt(1.-.80*u*u)+t*u*.90+g*ply*.20*fine),lit);}return vec4f(p,lit);}
+`;
+/* the studio that is mirrored in the metal (DK: 1 in the dark, 0 in the light; YAW: how far the room is turned), and the gold of the thread in it */
+const studio=`
+float bx(float v,float w,float s){return smoothstep(0.,s,w-abs(v));}
+vec3 env(vec3 d,float s){float c=cos(YAW),n=sin(YAW);d=vec3(c*d.x+n*d.z,d.y,c*d.z-n*d.x);float h=d.y;
+ float lamp=bx(d.x+.40,.34,.07+s)*bx(h-.60,.25,.07+s),str=bx(d.x-.74,.10,.05+s)*bx(h-.02,.62,.2+s),low=smoothstep(-.30,-.95,h);
+ vec3 dk=mix(vec3(.035,.037,.05),vec3(.62,.65,.74),smoothstep(-.12,.95,h))+lamp*vec3(3.6,3.5,3.3)+str*vec3(1.7,1.8,2.1)+low*vec3(.62,.56,.50)+bx(h+.30,.05,.10)*.16;
+ vec3 lt=mix(vec3(.30,.29,.28),vec3(.80,.81,.84),smoothstep(-.3,.8,h))+lamp*2.6+low*.35;lt*=1.-.86*bx(d.x-.60,.17,.07+s)*bx(h-.1,.8,.2);lt*=1.-.72*bx(h+.10,.09,.08);
+ return mix(lt,dk,DK);}
+vec3 goldThread(vec3 n,float lit,float s){vec3 e=env(reflect(vec3(0.,0.,-1.),n),s),c=e*vec3(1.14,.61,.14)*1.45+vec3(.17,.078,.008);return mix(c,e,pow(1.-n.z,4.)*.35)*lit;}
+vec3 tone(vec3 c){return pow(max(c/(1.+c*.32)*1.12,0.),vec3(1./2.2));}
 `;
 /* ---- the small one: a picture of S by S pixels, drawn again only when the ball has turned ---- */
 const sm=(a,b,x)=>{x=Math.min(1,Math.max(0,(x-a)/(b-a)));return x*x*(3-2*x)},bx=(v,w,s)=>sm(0,s,w-Math.abs(v));
@@ -39,5 +51,5 @@ const make=S=>{const cv=document.createElement('canvas');cv.width=cv.height=S;co
 const roll=(m,az,ax)=>{const c=Math.cos(az),s=Math.sin(az),d=Math.cos(ax),e=Math.sin(ax),o=m.slice();for(let r=0;r<3;r++){const a=o[r],b=o[3+r],z=o[6+r],a1=a*c+b*s,b1=b*c-a*s;m[r]=a1;m[3+r]=b1*d+z*e;m[6+r]=z*d-b1*e}return m};
 /* without 3D: the gold disc with a few threads on it */
 const svg=(r,x=0,y=0)=>`<g class="ctr" transform="translate(${x} ${y}) scale(${r})"><circle r="1" fill="url(#bead-g)"/><path d="M-.95-.3Q0 .25.95-.3M-.99-.08Q0 .47.99-.08M-.98.16Q0 .7.98.16M-.6-.8Q.5-.3.75.66M-.34-.94Q.72-.44.93.36M-.8-.6Q.26-.1.5.86M-.7.7Q-.1.5.1.99" style="fill:none;stroke:#5a3600;stroke-width:.07;stroke-linecap:round" opacity=".62"/></g>`;
-window.THREAD_BALL={glsl,wgsl,make,roll,svg};
+window.THREAD_BALL={glsl,studio,wgsl,make,roll,svg};
 })();

@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { classicThreadBall } from '../../scripts/ceo-3d/thread-ball.mjs';
 
 const ceo = new URL('../../site/public/ceo/', import.meta.url);
 const read = (f: string) => readFileSync(new URL(f, ceo), 'utf8');
@@ -26,6 +27,15 @@ describe('the ball of thread on /ceo/', () => {
     assert.deepEqual(numbers(ball.glsl).slice(0, 23), numbers(ball.wgsl).slice(0, 23));
     assert.match(ball.glsl, /vec3 wind\(vec3 p,float fine,out float lit\)/);
     assert.match(ball.wgsl, /fn wind\(p:vec3f,fine:f32\)->vec4f/);
+  });
+
+  it('comes from the source that the home page uses', () => {
+    const source = readFileSync(new URL('../../src/shared/threadBall.js', import.meta.url), 'utf8');
+    assert.equal(read('js/thread-ball.js'), classicThreadBall(source), 'run node scripts/ceo-3d/build.mjs');
+    const site = (f: string) => readFileSync(new URL(`../../src/${f}`, import.meta.url), 'utf8');
+    for (const f of ['components/auth/loginThreeScenes.ts', 'three/stages/stageMaterials.ts']) assert.match(site(f), /shared\/threadBall\.js/);
+    assert.match(site('site/SiteMarbleHero.tsx'), /marbleLook: 'thread'/);
+    assert.ok(!/marbleLook/.test(site('components/auth/LoginBackdropCanvas.tsx')), 'the app keeps its glass marble');
   });
 
   it('is loaded before the scripts that draw it, and the old bead is gone', () => {
@@ -69,5 +79,65 @@ describe('the last card of /ceo/', () => {
 
   it('draws the threads of the still ball with a style, or the page rule for every svg path makes them thick and gold', () => {
     assert.match(ball.svg(0.235), /<path[^>]* style="fill:none;stroke:#5a3600;stroke-width:\.07/);
+  });
+});
+
+describe('the closet of /ceo/', () => {
+  const js = read('js/closet.js');
+  const metal = read('js/metal.js');
+
+  it('has no surface and no texture, only lines', () => {
+    assert.ok(!/createTexture|texImage2D|shadowMap/.test(js));
+    assert.ok(!js.includes('glass'), 'the door is drawn as lines');
+  });
+
+  it('lays every silver bead once along the frame and keeps the gold one for the door', () => {
+    const edges = metal.slice(metal.indexOf('const edges=C=>'), metal.indexOf('const edge=(C'));
+    const N = 124;
+    const run = new Function('N', 'RP', 'C', `let CB=[],CR=0,CL=0;${edges};edges(C);return{CB,CR,CL}`);
+    const { CB } = run(N, 0.083, { w: 148, top: 0, floor: 400, u: 78, gy: 150, bar: 3 });
+    assert.equal(CB.length, N - 1);
+    assert.match(metal, /gold\?\[1,2\*C\.w\]:CB/);
+    assert.match(js, /goldThread\(/, 'the door is of the same gold thread');
+    assert.ok(CB.every((b: number[]) => Number.isFinite(b[1]) && b[1] >= 0));
+  });
+
+  it('gives way to the hanger of beads when it cannot be drawn', () => {
+    assert.match(metal, /window\.__closet\?\.ready&&qStep<5/);
+    assert.ok(js.includes("webglcontextlost"));
+    assert.match(js, /if\(!o2\|\|!t2\)return fail\(\)/, 'no flat canvas either');
+    assert.match(js, /try\{draw\(\.\.\.a\)\}catch/);
+    assert.match(metal, /dead=true;own=yields=false;window\.__closet\?\.drop\(\)/, 'it goes when the show stops');
+    assert.match(metal, /G\.fb\[1\]=Math\.min\(G\.fb\[1\],C\.top-G\.fu\*\.4\)/, 'the falling ball is not cut off');
+    assert.match(js, /deleteProgram[^\n]*loseContext/);
+  });
+
+  it('opens the door before the ball goes in, and the hanger hooks on last', () => {
+    const from = metal.indexOf('acts=(p,C)=>');
+    const acts = new Function('p', 'C', `const clamp=(v,a,b)=>Math.min(b,Math.max(a,v)),sm=t=>{t=clamp(t,0,1);return t*t*(3-2*t)},${metal.slice(from, metal.indexOf('\n', from)).replace(/;$/, '')};return acts(p,C)`);
+    for (const land of [0.546, 0.66]) {
+      const C = { land, floor: 400, bar: 3, rail: 90, u: 78 };
+      let opened = 0;
+      for (let p = 0; p <= 1.0001; p += 0.005) {
+        const a = acts(p, C);
+        if (a.yarn > 0) assert.ok(a.fall >= 0.6 - 1e-6, 'the thread runs on once the ball has landed');
+        if (a.in > 0) assert.equal(a.open, 1);
+        if (a.open === 1 && !opened) opened = p;
+        if (a.z < 0.01) assert.equal(a.in, 1);
+      }
+      assert.ok(opened > 0.7 && opened < 0.87);
+      assert.equal(acts(1, C).t, 1);
+    }
+  });
+
+  it('keeps the open door inside a phone window', () => {
+    const src = js.slice(js.indexOf('const clamp='), js.indexOf('const VS='));
+    for (const W of [360, 375, 390, 412, 430]) {
+      const u = Math.min(480 * 0.31, W * 0.84 * 0.95 * 0.225);
+      const { x, turn, right } = new Function('G', 'W', `${src};const C=plan(G,W,1032);return{x:C.cx+gap(C,1),turn:C.turn,right:C.cx+C.w*C.f/(C.f-C.d)}`)({ fu: u, fx: W / 2, fy: 1000 - 2.9 * u, fb: [0, 400] }, W);
+      assert.ok(x >= 12, `${W}: ${x}`);
+      assert.ok(turn > 1.7, `${W}: opens ${turn}`);
+      assert.ok(right < W - 24, `${W}: room for the ball`);
+    }
   });
 });

@@ -40,10 +40,11 @@ bool two(){return place.w>.001||misc.x>0.;}
 float map(vec3 p){return join(tx(p.xy,form.x),two()?tx(p.xy,form.y):9.,p);}
 float mapO(vec2 p){return join(txo(p,form.x),two()?txo(p,form.y):9.,vec3(p,0.));}
 float mapS(vec3 p){return join(bc(p.xy,form.x),two()?bc(p.xy,form.y):9.,p);}
+/* the ball rolls: pad[1] is an axis and an angle */vec3 rolled(vec3 v,float k){vec4 q=pad[1];float c=cos(q.w);return v*c+cross(q.xyz,v)*sin(q.w)*k+q.xyz*dot(q.xyz,v)*(1.-c);}
 float hitG(vec3 o,vec3 d,out vec3 n){n=vec3(0.);vec3 q=o-gold.xyz;float b=dot(q,d)/dot(d,d);vec3 c=q-d*b;float h=gold.w*gold.w-dot(c,c);if(h<0.)return -1.;float t=-b-sqrt(h);n=normalize(q+d*t);return t;}
 void main(){vec2 fc=gl_FragCoord.xy,v=(fc-place.xy)/place.z;float dk=size.z;vec3 ro=vec3(0.,0.,9.),rd=normalize(vec3(v,0.)-ro);mat3 rot=sway();
  vec3 o=ro*rot,d=rd*rot;bump=pow(max(sin(clamp(place.w,0.,1.)*3.14159),0.),.8);float al=0.;
- {sunk=-.75;vec2 w=v*1.13+vec2(-.34,.42);float sh=1.-smoothstep(-.03,.5,length(w-gold.xy)-gold.w);if(sh<1.)sh=max(sh,1.-smoothstep(-.05,.62,mapO(w)));float t=0.;if(sh>0.)t=1.-smoothstep(-.02,.2,mapO(v*1.03+vec2(-.1,.13)));al=mix(.30,.62,dk)*sh*(.75+.25*t)*(1.-.45*misc.x);sunk=-.3;}
+ {sunk=-.75;vec2 w=v*1.13+vec2(-.34,.42);vec3 gs=rot*gold.xyz;/* as it is seen: its shadow stays with it wherever it is */float sh=1.-smoothstep(-.03,.5,length((v-gs.xy*(9./(9.-gs.z)))*1.13+vec2(-.34,.38))-gold.w);if(sh<1.)sh=max(sh,1.-smoothstep(-.05,.62,mapO(w)));float t=0.;if(sh>0.)t=1.-smoothstep(-.02,.2,mapO(v*1.03+vec2(-.1,.13)));al=mix(.30,.62,dk)*sh*(.75+.25*t)*(1.-.45*misc.x);sunk=-.3;}
  vec3 col=vec3(0.);float px=1./place.z,zb=mix(.3,1.2,min(1.,bump*2.)),t0=(zb-o.z)/d.z,t1=(-zb-o.z)/d.z,t=min(t0,t1),te=max(t0,t1),best=1e3,tb=t,h=1e3,cov=0.;bool hit=false;
  // z=0 ray point pm cancels sway+persp at z=0; |p.xy-pm.xy|<=zb*|d.xy/d.z| across |z|<=zb; +.45 morph N.z/reach, +.05 margin, +px*1.3 AA
  vec3 pm=o+d*(t+te)*.5;float md=zb*length(d.xy)/max(abs(d.z),.1)+(place.w>.001?.5:.05)+px*1.3;
@@ -54,7 +55,7 @@ void main(){vec2 fc=gl_FragCoord.xy,v=(fc-place.xy)/place.z;float dk=size.z;vec3
   float ao=clamp(map(p+n*.16)/.16,0.,1.),so=clamp(map(p+r*.3)/.26,0.,1.);c*=mix(.45,1.,ao)*mix(.4,1.,so);
   vec3 m;float k=hitG(p,r,m);if(k>0.){vec3 r2=reflect(r,m);c=world(fc,rot*r2)*vec3(.98,.60,.17)*.9;}
   c=tone(c);c=mix(clamp((c-.5)*1.22+.46,0.,1.),c,dk);col=c*cov;al=mix(al,1.,cov);}
- if(tg>0.&&(!hit||tg<t)){vec3 g0=gn;float lit;gn=wind(g0,smoothstep(40.,90.,gold.w*place.z),lit);vec3 p=o+d*tg,r=reflect(d,gn);float f=pow(1.-max(dot(-d,gn),0.),5.);vec3 c=world(fc,rot*r)*mix(vec3(.98,.60,.17),vec3(1.,.92,.78),f);c*=mix(.35,1.,clamp(map(p+r*.3)/.28,0.,1.))*lit*1.3;float ed=smoothstep(0.,.22,dot(-d,g0));col=mix(col,tone(c),ed);al=mix(al,1.,ed);}
+ if(tg>0.&&(!hit||tg<t)){vec3 g0=gn;float lit;gn=rolled(wind(rolled(g0,-1.),smoothstep(40.,90.,gold.w*place.z),lit),1.);vec3 p=o+d*tg,r=reflect(d,gn);float f=pow(1.-max(dot(-d,gn),0.),5.);vec3 c=world(fc,rot*r)*mix(vec3(.98,.60,.17),vec3(1.,.92,.78),f);c*=mix(.35,1.,clamp(map(p+r*.3)/.28,0.,1.))*lit*1.3;float ed=smoothstep(0.,.22,dot(-d,g0));col=mix(col,tone(c),ed);al=mix(al,1.,ed);}
  col+=grain(fc)*al;O=vec4(clamp(col,0.,al),al);}`;
 const quad=`const vec2 Q[6]=vec2[6](vec2(-1.,-1.),vec2(1.,-1.),vec2(1.,1.),vec2(-1.,-1.),vec2(1.,1.),vec2(-1.,1.));
 layout(std140) uniform Beads{vec4 B[246];};
@@ -119,10 +120,11 @@ fn two()->bool{return F.place.w>.001||F.misc.x>0.;}
 fn map(p:vec3f)->f32{var b=9.;if(two()){b=tx(p.xy,F.form.y);}return join(tx(p.xy,F.form.x),b,p);}
 fn mapO(p:vec2f)->f32{var b=9.;if(two()){b=txo(p,F.form.y);}return join(txo(p,F.form.x),b,vec3f(p,0.));}
 fn mapS(p:vec3f)->f32{var b=9.;if(two()){b=bc(p.xy,F.form.y);}return join(bc(p.xy,F.form.x),b,p);}
+fn rolled(v:vec3f,k:f32)->vec3f{let q=F.pad[1];let c=cos(q.w);return v*c+cross(q.xyz,v)*sin(q.w)*k+q.xyz*dot(q.xyz,v)*(1.-c);}
 fn hitG(o:vec3f,d:vec3f)->vec4f{let q=o-F.gold.xyz;let b=dot(q,d)/dot(d,d);let c=q-d*b;let h=F.gold.w*F.gold.w-dot(c,c);if(h<0.){return vec4f(0.,0.,0.,-1.);}let t=-b-sqrt(h);return vec4f(normalize(q+d*t),t);}
 @fragment fn fs(@builtin(position) fp:vec4f)->@location(0) vec4f{let fc=vec2f(fp.x,F.size.y-fp.y);let v=(fc-F.place.xy)/F.place.z;let dk=F.size.z;let ro=vec3f(0.,0.,9.);let rd=normalize(vec3f(v,0.)-ro);let rot=sway();
  let o=ro*rot;let d=rd*rot;bump=pow(max(sin(clamp(F.place.w,0.,1.)*3.14159),0.),.8);var al=0.;
- {sunk=-.75;let w=v*1.13+vec2f(-.34,.42);var sh=1.-smoothstep(-.03,.5,length(w-F.gold.xy)-F.gold.w);if(sh<1.){sh=max(sh,1.-smoothstep(-.05,.62,mapO(w)));}var sh2=0.;if(sh>0.){sh2=1.-smoothstep(-.02,.2,mapO(v*1.03+vec2f(-.1,.13)));}al=mix(.30,.62,dk)*sh*(.75+.25*sh2)*(1.-.45*F.misc.x);sunk=-.3;}
+ {sunk=-.75;let w=v*1.13+vec2f(-.34,.42);let gs=rot*F.gold.xyz;var sh=1.-smoothstep(-.03,.5,length((v-gs.xy*(9./(9.-gs.z)))*1.13+vec2f(-.34,.38))-F.gold.w);if(sh<1.){sh=max(sh,1.-smoothstep(-.05,.62,mapO(w)));}var sh2=0.;if(sh>0.){sh2=1.-smoothstep(-.02,.2,mapO(v*1.03+vec2f(-.1,.13)));}al=mix(.30,.62,dk)*sh*(.75+.25*sh2)*(1.-.45*F.misc.x);sunk=-.3;}
  var col=vec3f(0.);let px=1./F.place.z;let zb=mix(.3,1.2,min(1.,bump*2.));let t0=(zb-o.z)/d.z;let t1=(-zb-o.z)/d.z;var t=min(t0,t1);let te=max(t0,t1);var best=1e3;var tb=t;var hit=false;var cov=0.;
  // z=0 ray point pm cancels sway+persp at z=0; |p.xy-pm.xy|<=zb*|d.xy/d.z| across |z|<=zb; +.45 morph N.z/reach, +.05 margin, +px*1.3 AA
  let pm=o+d*(t+te)*.5;let md=zb*length(d.xy)/max(abs(d.z),.1)+select(.05,.5,F.place.w>.001)+px*1.3;
@@ -133,7 +135,7 @@ fn hitG(o:vec3f,d:vec3f)->vec4f{let q=o-F.gold.xyz;let b=dot(q,d)/dot(d,d);let c
   let ao=clamp(map(p+n*.16)/.16,0.,1.);let so=clamp(map(p+r*.3)/.26,0.,1.);c*=mix(.45,1.,ao)*mix(.4,1.,so);
   let m=hitG(p,r);if(m.w>0.){c=world(fc,rot*reflect(r,m.xyz))*vec3f(.98,.60,.17)*.9;}
   c=tone(c);c=mix(clamp((c-.5)*1.22+.46,vec3f(0.),vec3f(1.)),c,dk);col=c*cov;al=mix(al,1.,cov);}
- if(tg>0.&&(!hit||tg<t)){let g0=gn;let wd=wind(g0,smoothstep(40.,90.,F.gold.w*F.place.z));let gb=wd.xyz;let p=o+d*tg;let r=reflect(d,gb);let f=pow(1.-max(dot(-d,gb),0.),5.);var c=world(fc,rot*r)*mix(vec3f(.98,.60,.17),vec3f(1.,.92,.78),f);c*=mix(.35,1.,clamp(map(p+r*.3)/.28,0.,1.))*wd.w*1.3;let ed=smoothstep(0.,.22,dot(-d,g0));col=mix(col,tone(c),ed);al=mix(al,1.,ed);}
+ if(tg>0.&&(!hit||tg<t)){let g0=gn;let wd=wind(rolled(g0,-1.),smoothstep(40.,90.,F.gold.w*F.place.z));let gb=rolled(wd.xyz,1.);let p=o+d*tg;let r=reflect(d,gb);let f=pow(1.-max(dot(-d,gb),0.),5.);var c=world(fc,rot*r)*mix(vec3f(.98,.60,.17),vec3f(1.,.92,.78),f);c*=mix(.35,1.,clamp(map(p+r*.3)/.28,0.,1.))*wd.w*1.3;let ed=smoothstep(0.,.22,dot(-d,g0));col=mix(col,tone(c),ed);al=mix(al,1.,ed);}
  col+=grain(fc)*al;return vec4f(clamp(col,vec3f(0.),vec3f(al)),al);}`;
 G.wgslBeads=`
 const Q=array<vec2f,6>(vec2f(-1.,-1.),vec2f(1.,-1.),vec2f(1.,1.),vec2f(-1.,-1.),vec2f(1.,1.),vec2f(-1.,1.));

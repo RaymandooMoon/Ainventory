@@ -11,6 +11,7 @@
 
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { glsl as threadWind, studio as threadStudio } from '../../shared/threadBall.js';
 import { isIosSafariRuntime } from '../../utils/iosSafariCompat.ts';
 import type { MoodMode, ThemeMode } from '../ainvtryStageDirector.ts';
 
@@ -519,69 +520,93 @@ function createRadialHaloTexture(size = 128): THREE.Texture {
 
 export interface StageMarbleHandle {
   readonly group: THREE.Group;
-  readonly coreMat: THREE.MeshPhysicalMaterial;
-  readonly haloMat: THREE.SpriteMaterial;
   readonly updateVisual: (
     mood: MoodMode,
     theme: ThemeMode,
-    glassRatio: number,
     elapsed: number,
     opacityScale?: number
   ) => void;
   readonly dispose: () => void;
 }
 
+const STAGE_MARBLE_RADIUS = 0.18;
+
+const THREAD_BALL_VERT = /* glsl */ `
+  varying vec3 vLocal;
+  varying vec3 vTurnX;
+  varying vec3 vTurnY;
+  varying vec3 vTurnZ;
+  varying float vPixelRadius;
+  uniform float uHalfHeightPx;
+  void main() {
+    vLocal = normalize(position);
+    vTurnX = normalize(modelViewMatrix[0].xyz);
+    vTurnY = normalize(modelViewMatrix[1].xyz);
+    vTurnZ = normalize(modelViewMatrix[2].xyz);
+    vec4 centre = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+    vPixelRadius = length(modelViewMatrix[0].xyz) * length(position) * projectionMatrix[1][1] * uHalfHeightPx / max(0.01, -centre.z);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const THREAD_BALL_FRAG = /* glsl */ `
+  precision highp float;
+  #define DK uThemeDark
+  #define YAW 0.0
+  uniform float uThemeDark;
+  uniform float uOpacity;
+  varying vec3 vLocal;
+  varying vec3 vTurnX;
+  varying vec3 vTurnY;
+  varying vec3 vTurnZ;
+  varying float vPixelRadius;
+  ${threadWind}
+  ${threadStudio}
+  void main() {
+    mat3 turn = mat3(vTurnX, vTurnY, vTurnZ);
+    vec3 p = normalize(vLocal);
+    float rim = clamp((turn * p).z, 0.0, 1.0);
+    float lit = 1.0;
+    vec3 n = turn * wind(p, smoothstep(26.0, 60.0, vPixelRadius), lit);
+    n.z = max(n.z, 0.02);
+    vec3 c = goldThread(n, lit * (0.5 + 0.5 * rim), 0.02);
+    c *= mix(1.0, 0.45 + 0.55 * smoothstep(-1.0, 0.35, n.y * 0.8 + n.z * 0.5), 0.75);
+    // In the white room the gold keeps its depth
+    c *= mix(vec3(0.90, 0.77, 0.55), vec3(1.0), uThemeDark);
+    gl_FragColor = vec4(tone(c), uOpacity);
+  }
+`;
+
 /**
- * Creates the signature glowing champagne-gold glass marble with inner nucleus,
- * sculpted equatorial rim, and soft radial aura sprite reused across all 4
- * interactive 3D stages.
+ * The gold thread ball of the site with its soft radial aura, reused across all 4
+ * interactive 3D stages. It rolls the way it is carried and turns slowly while it stays.
  */
 export function createStageMarbleMesh(): StageMarbleHandle {
   const group = new THREE.Group();
   group.name = 'ainvtry-stage-marble';
 
-  // Outer crystal glass sphere
-  const shellGeo = new THREE.SphereGeometry(0.18, 32, 24);
-  const coreMat = new THREE.MeshPhysicalMaterial({
-    color: STAGE_PALETTE.champagneGoldBright,
-    emissive: STAGE_PALETTE.champagneEmissiveDark,
-    emissiveIntensity: 0.35,
-    roughness: 0.08,
-    metalness: 0.14,
-    transmission: softwareGlGlassFallback ? 0 : 0.45,
-    thickness: softwareGlGlassFallback ? 0 : 0.4,
-    ior: 1.5,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.05,
+  const ballGeo = new THREE.SphereGeometry(STAGE_MARBLE_RADIUS, 40, 28);
+  const ballMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uThemeDark: { value: 1 },
+      uOpacity: { value: 1 },
+      uHalfHeightPx: { value: 400 },
+    },
+    vertexShader: THREAD_BALL_VERT,
+    fragmentShader: THREAD_BALL_FRAG,
     transparent: true,
-    opacity: softwareGlGlassFallback ? 0.78 : 0.94,
-    envMapIntensity: softwareGlGlassFallback ? 1.6 : 1.8,
   });
-  const shellMesh = new THREE.Mesh(shellGeo, coreMat);
-  group.add(shellMesh);
-
-  // Inner luminous filament nucleus
-  const nucleusGeo = new THREE.SphereGeometry(0.085, 20, 16);
-  const nucleusMat = new THREE.MeshStandardMaterial({
-    color: 0xfff4df,
-    emissive: STAGE_PALETTE.champagneGoldBright,
-    emissiveIntensity: 1.15,
-    roughness: 0.2,
-    metalness: 0.4,
-    transparent: true,
-    opacity: 1,
-  });
-  const nucleusMesh = new THREE.Mesh(nucleusGeo, nucleusMat);
-  group.add(nucleusMesh);
-
-  // Delicate specular rim ring
-  const rimGeo = new THREE.TorusGeometry(0.194, 0.0045, 8, 40);
-  const rimMat = createChampagneGoldMaterial('luxury', 'dark', 0.4);
-  rimMat.transparent = true;
-  rimMat.opacity = 1;
-  const rimMesh = new THREE.Mesh(rimGeo, rimMat);
-  rimMesh.rotation.x = Math.PI * 0.42;
-  group.add(rimMesh);
+  const ballMesh = new THREE.Mesh(ballGeo, ballMat);
+  const drawSize = new THREE.Vector2();
+  ballMesh.onBeforeRender = (renderer) => {
+    ballMat.uniforms.uHalfHeightPx.value = renderer.getDrawingBufferSize(drawSize).y * 0.5;
+  };
+  group.add(ballMesh);
+  const lastPos = new THREE.Vector3(Number.NaN, 0, 0);
+  const move = new THREE.Vector3();
+  const axis = new THREE.Vector3();
+  const turn = new THREE.Quaternion();
+  let lastElapsed = 0;
 
   // Radial aura halo sprite
   const haloTexture = createRadialHaloTexture(128);
@@ -600,61 +625,36 @@ export function createStageMarbleMesh(): StageMarbleHandle {
   const updateVisual = (
     mood: MoodMode,
     theme: ThemeMode,
-    glassRatio: number,
     elapsed: number,
     opacityScale = 1
   ): void => {
-    const g = THREE.MathUtils.clamp(glassRatio, 0, 1);
     const fade = THREE.MathUtils.clamp(opacityScale, 0, 1);
     const isDark = theme === 'dark';
-    const isAurora = mood === 'aurora';
     const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.4);
 
-    if (isAurora) {
-      coreMat.color.setHex(isDark ? 0xe4ecfc : 0xc0d2ec);
-      coreMat.emissive.setHex(isDark ? 0x8bb8f2 : 0x6488be);
-      coreMat.iridescence = 0.85;
-      coreMat.iridescenceIOR = 1.35;
-      nucleusMat.color.setHex(0xf4f8ff);
-      nucleusMat.emissive.setHex(0x9ec5f8);
-      haloMat.color.setHex(isDark ? 0xa5c9f8 : 0x7b9fd4);
-    } else {
-      coreMat.color.setHex(isDark ? STAGE_PALETTE.champagneGoldBright : 0xcfa96c);
-      coreMat.emissive.setHex(
-        isDark ? STAGE_PALETTE.champagneEmissiveDark : STAGE_PALETTE.champagneEmissiveLight
-      );
-      coreMat.iridescence = 0.14;
-      nucleusMat.color.setHex(0xfff4df);
-      nucleusMat.emissive.setHex(STAGE_PALETTE.champagneGoldBright);
-      haloMat.color.setHex(isDark ? STAGE_PALETTE.champagneGoldBright : 0xc9a162);
+    ballMat.uniforms.uThemeDark.value = isDark ? 1 : 0;
+    ballMat.uniforms.uOpacity.value = fade;
+    haloMat.color.setHex(
+      mood === 'aurora'
+        ? isDark ? 0xa5c9f8 : 0x7b9fd4
+        : isDark ? STAGE_PALETTE.champagneGoldBright : 0xc9a162
+    );
+
+    // Roll with the way it is carried; a jump to another stage is no roll
+    move.subVectors(group.position, lastPos);
+    const dist = move.length();
+    if (dist > 1e-5 && dist < 0.6) {
+      axis.set(move.z - move.y, 0, -move.x);
+      if (axis.lengthSq() > 1e-10) {
+        ballMesh.quaternion.premultiply(
+          turn.setFromAxisAngle(axis.normalize(), dist / (STAGE_MARBLE_RADIUS * 1.6))
+        );
+      }
     }
-
-    coreMat.roughness = THREE.MathUtils.lerp(0.18, 0.05, g);
-    if (softwareGlGlassFallback) {
-      coreMat.transparent = true;
-      coreMat.transmission = 0;
-      coreMat.thickness = 0;
-      coreMat.opacity = THREE.MathUtils.lerp(0.86, 0.62, g) * fade;
-      coreMat.clearcoat = 1.0;
-      coreMat.envMapIntensity = 1.6;
-    } else {
-      coreMat.transmission = THREE.MathUtils.lerp(0.22, 0.58, g) * fade;
-      coreMat.thickness = 0.4;
-      coreMat.opacity = 0.94 * fade;
-      coreMat.clearcoat = 1.0;
-      coreMat.envMapIntensity = 1.8;
-    }
-    coreMat.emissiveIntensity = ((isDark ? 0.34 : 0.22) + pulse * 0.14) * fade;
-
-    nucleusMat.opacity = fade;
-    nucleusMat.emissiveIntensity = ((isDark ? 1.05 : 0.72) + pulse * 0.3) * fade;
-    const nucleusScale = 0.94 + pulse * 0.1;
-    nucleusMesh.scale.setScalar(nucleusScale);
-
-    applyGoldModeState(rimMat, mood, theme, 0.35 + pulse * 0.15);
-    rimMat.opacity = fade;
-    rimMesh.rotation.z = elapsed * 0.45;
-    rimMesh.rotation.y = Math.sin(elapsed * 0.6) * 0.35;
+    lastPos.copy(group.position);
+    const dt = THREE.MathUtils.clamp(elapsed - lastElapsed, 0, 0.05);
+    lastElapsed = elapsed;
+    ballMesh.quaternion.premultiply(turn.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, dt * 0.35));
 
     const nextBlending = isDark ? THREE.AdditiveBlending : THREE.NormalBlending;
     if (haloMat.blending !== nextBlending) {
@@ -667,17 +667,13 @@ export function createStageMarbleMesh(): StageMarbleHandle {
   };
 
   const dispose = (): void => {
-    shellGeo.dispose();
-    coreMat.dispose();
-    nucleusGeo.dispose();
-    nucleusMat.dispose();
-    rimGeo.dispose();
-    rimMat.dispose();
+    ballGeo.dispose();
+    ballMat.dispose();
     haloMat.dispose();
     haloTexture.dispose();
   };
 
-  return { group, coreMat, haloMat, updateVisual, dispose };
+  return { group, updateVisual, dispose };
 }
 
 /* ==========================================================================

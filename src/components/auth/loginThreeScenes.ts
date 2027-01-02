@@ -37,6 +37,7 @@ import {
 } from './marbleClothAnchor.ts';
 import { RING_SPEED, simulatedWaveSpeed, type WaveSpeed } from './logoWaveLink.ts';
 import { MARBLE_HOLLOW_LIGHT_GLSL } from './marbleClothLight.ts';
+import { glsl as threadWind, studio as threadStudio } from '../../shared/threadBall.js';
 
 export {
   DEFAULT_LOGIN_THREE_VARIANT,
@@ -494,6 +495,7 @@ const SILK_CLOTH_FRAG = /* glsl */ `
   uniform vec2 uMarbleUv;
   uniform float uMarbleRadius;
   uniform float uMarbleOpacity;
+  uniform float uMarbleGlass; // how much light the ball lets through: 1 glass, 0.2 thread (only its glow)
   uniform float uMarbleSink;
 
   // C-infinity analytical wake ribbon behind the rolling marble
@@ -924,7 +926,7 @@ ${MARBLE_HOLLOW_LIGHT_GLSL}
       col *= 1.0 - contactCrease * mix(0.30, 0.42, uThemeDark);
 
       // 5. Focused glass lens caustic glow in the silk pocket, straight under the marble (it used to sit down-right)
-      float causticCore = exp(-mDist2 / (mR2 * 0.78)) * uMarbleOpacity;
+      float causticCore = exp(-mDist2 / (mR2 * 0.78)) * uMarbleOpacity * uMarbleGlass;
       vec3 luxCaustic = mix(vec3(1.0, 0.95, 0.84), vec3(0.96, 0.82, 0.58), uThemeDark);
       vec3 aurCaustic = mix(vec3(0.68, 0.88, 1.0), vec3(0.66, 0.88, 1.0), uThemeDark);
       aurCaustic = mix(aurCaustic, vec3(0.96, 0.66, 0.90), smoothstep(-0.02, 0.03, mDelta.x - mDelta.y));
@@ -1128,6 +1130,37 @@ const MARBLE_FRAG = /* glsl */ `
   }
 `;
 
+/** The gold thread ball of the official site. Same uniforms and motion as the glass marble; the thread turns with the rolling sphere. */
+const THREAD_MARBLE_FRAG = /* glsl */ `
+  precision highp float;
+  #define DK uThemeDark
+  #define YAW 0.0
+  uniform float uThemeDark;
+  uniform float uMarbleOpacity;
+  uniform float uMarbleSink;
+  uniform float uPixelRadius;
+  uniform mat3 uTurn;
+  varying vec3 vWorldNormal;
+  varying vec3 vLocalPos;
+  ${threadWind}
+  ${threadStudio}
+  void main() {
+    vec3 N = normalize(vWorldNormal);
+    float rim = max(N.z, 0.0);
+    float lit = 1.0;
+    vec3 n = uTurn * wind(normalize(vLocalPos), smoothstep(26.0, 60.0, uPixelRadius), lit);
+    n.z = max(n.z, 0.02);
+    vec3 c = goldThread(n, lit * (0.5 + 0.5 * rim), 0.02);
+    c *= mix(1.0, 0.45 + 0.55 * smoothstep(-1.0, 0.35, n.y * 0.8 + n.z * 0.5), 0.75);
+    // In the white room the gold keeps its depth
+    c *= mix(vec3(0.90, 0.77, 0.55), vec3(1.0), uThemeDark);
+    // The silk hugs the lower edge of a ball that lies in it
+    c *= 1.0 - clamp(pow(1.0 - rim, 1.95) * (1.0 - smoothstep(-0.72, 0.52, N.y)) * clamp(uMarbleSink, 0.0, 1.75) * 0.4, 0.0, 0.6);
+    float edge = 1.0 - smoothstep(1.0 - 1.6 / max(uPixelRadius, 2.0), 1.0, length(N.xy));
+    gl_FragColor = vec4(tone(c), edge * uMarbleOpacity);
+  }
+`;
+
 // ============================================================================
 // MAIN THREE.JS 3D SILK CLOTH + INTERACTIVE GYRO GLASS MARBLE CONTROLLER
 // ============================================================================
@@ -1141,6 +1174,8 @@ export function createLoginThreeController(
     reducedMotion: boolean;
     safeMode?: boolean;
     initialExternalMarbleHidden?: boolean;
+    /** 'glass' (the app, default) or 'thread': the gold thread ball of the official site. */
+    marbleLook?: 'glass' | 'thread';
     initialMarbleControlMode?: MarbleControlMode;
     onMarbleStep?: (snapshot: MarbleStepSnapshot) => void;
     /** 천에 실제로 퍼지는 물결이 시작될 때 불러요 (화면 UV, 세기 0~1). 구를 때는 0.26초에 한 번이에요. */
@@ -1278,6 +1313,7 @@ export function createLoginThreeController(
   let simWrite: THREE.WebGLRenderTarget | null = useHalfFloat ? createFluidRT(simW, simH) : null;
 
   // Live silk backdrop render target for real-time glass marble refraction (skipped in Zero-FBO Safe Mode)
+  const threadLook = options.marbleLook === 'thread';
   const backdropRT: THREE.WebGLRenderTarget | null = safeMode
     ? null
     : new THREE.WebGLRenderTarget(
@@ -1383,6 +1419,7 @@ export function createLoginThreeController(
       uAuthBlend: { value: options.initialStage === 'auth' ? 1 : 0 },
       uSurge: { value: options.initialStage === 'portal' ? 1 : 0 },
       uPointer: { value: new THREE.Vector2(0, 0) },
+      uMarbleGlass: { value: threadLook ? 0.2 : 1 },
       uMarbleUv: { value: new THREE.Vector2(0.5, 0.36) },
       uMarbleRadius: { value: 0.031 },
       uMarbleOpacity: { value: 1.0 },
@@ -1433,8 +1470,11 @@ export function createLoginThreeController(
     safeMode || isSoftwareGl ? 28 : 44,
     safeMode || isSoftwareGl ? 20 : 32
   );
+  const turnMat4 = new THREE.Matrix4();
   const marbleMat = new THREE.ShaderMaterial({
     uniforms: {
+      uPixelRadius: { value: 20 },
+      uTurn: { value: new THREE.Matrix3() },
       uBackdropTex: { value: backdropRT ? backdropRT.texture : safeFallbackTex },
       uResolution: { value: new THREE.Vector2(initialW * initialDpr, initialH * initialDpr) },
       uAspect: { value: initialAspect },
@@ -1447,7 +1487,7 @@ export function createLoginThreeController(
       uSafeMode: { value: safeMode ? 1.0 : 0.0 },
     },
     vertexShader: MARBLE_VERT,
-    fragmentShader: MARBLE_FRAG,
+    fragmentShader: threadLook ? THREAD_MARBLE_FRAG : MARBLE_FRAG,
     transparent: true,
     depthTest: false,
     depthWrite: false,
@@ -2272,6 +2312,11 @@ export function createLoginThreeController(
       marbleMesh.position.set(marbleX, marbleY, 0);
       marbleMesh.scale.set(worldR, worldR, worldR);
 
+      if (threadLook) {
+        turnMat4.makeRotationFromQuaternion(marbleMesh.quaternion);
+        (marbleMat.uniforms.uTurn.value as THREE.Matrix3).setFromMatrix4(turnMat4);
+        marbleMat.uniforms.uPixelRadius.value = worldR * 0.5 * renderer.domElement.height;
+      }
       marbleMat.uniforms.uTime.value = elapsed;
       marbleMat.uniforms.uThemeDark.value = currentThemeDark;
       marbleMat.uniforms.uMarbleOpacity.value = marbleOpacity;
