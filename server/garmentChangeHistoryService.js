@@ -51,6 +51,15 @@ export function ensureGarmentChangeTable(db) {
         )
       `);
       await db.exec('CREATE INDEX IF NOT EXISTS idx_garment_changes_garment ON garment_changes (garment_id, id)');
+      // After a transfer the garment no longer identifies whose account should erase a cleared
+      // line. Keep only that link, never the editor, and never include it in a download.
+      await db.exec(`
+        CREATE TABLE IF NOT EXISTS transferred_garment_changes (
+          id INTEGER PRIMARY KEY REFERENCES garment_changes(id) ON DELETE CASCADE,
+          owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE
+        )
+      `);
+      await db.exec('CREATE INDEX IF NOT EXISTS idx_transferred_changes_owner ON transferred_garment_changes (owner_user_id)');
     })();
     ready.catch(() => readyByDb.delete(db));
     readyByDb.set(db, ready);
@@ -123,6 +132,11 @@ export async function recordGarmentChanges(conn, garmentId, changes) {
   }
 }
 
+// While recording has never run there is nothing to clear, so no garment needs a lock.
+async function historyIsUnused(conn) {
+  return !recordFrom && !(await conn.prepare('SELECT 1 AS found FROM garment_changes LIMIT 1').get());
+}
+
 /**
  * Call before the clothes of others in this closet become this member's: the new owner keeps
  * that something was changed and when, not what the earlier owner had typed.
@@ -131,7 +145,7 @@ export async function recordGarmentChanges(conn, garmentId, changes) {
  * @param {number} newOwnerId
  */
 export async function forgetEarlierOwnersValues(conn, closetKey, newOwnerId) {
-  if (!recordFrom) return;
+  if (await historyIsUnused(conn)) return;
   const transferring = 'SELECT id FROM garments WHERE closet_owner = ? AND (owner_user_id IS NULL OR owner_user_id != ?)';
   // Wait for pending edits before the UPDATE takes its snapshot of the history.
   if (conn.dialect === 'postgres') {
@@ -141,6 +155,34 @@ export async function forgetEarlierOwnersValues(conn, closetKey, newOwnerId) {
     .prepare(`UPDATE garment_changes SET old_value = NULL, new_value = NULL
       WHERE garment_id IN (${transferring})`)
     .run(closetKey, newOwnerId);
+  // A second transfer must not reassign the first owner's lines. Skip deleted and unknown owners.
+  await conn.prepare(`INSERT INTO transferred_garment_changes (id, owner_user_id)
+    SELECT h.id, u.id FROM garment_changes h JOIN garments g ON g.id = h.garment_id
+    JOIN users u ON u.id = g.owner_user_id
+    WHERE g.closet_owner = ? AND g.owner_user_id <> ?
+    ON CONFLICT (id) DO NOTHING`).run(closetKey, newOwnerId);
+}
+
+// Use the same ownership test for erasure and export, including unambiguous legacy rows.
+const OWNED_GARMENT = `(g.owner_user_id = ? OR (g.owner_user_id IS NULL
+  AND g.closet_owner = (SELECT default_closet FROM users WHERE id = ?)
+  AND NOT EXISTS (SELECT 1 FROM users WHERE default_closet = g.closet_owner AND id <> ?)
+  AND NOT EXISTS (SELECT 1 FROM closets c LEFT JOIN closet_members cm ON cm.closet_id = c.id
+    WHERE c.closet_key = g.closet_owner AND (c.closet_type = 'shared' OR cm.user_id <> ?))))`;
+
+/** Run inside account deletion, before ownership or membership changes, even if recording stopped. */
+export async function eraseOwnedGarmentChanges(conn, userId) {
+  if (await historyIsUnused(conn)) return;
+  const owned = `SELECT g.id FROM garments g WHERE ${OWNED_GARMENT}`;
+  const params = [userId, userId, userId, userId];
+  if (conn.dialect === 'postgres') {
+    // Let pending edits commit before the DELETE takes its snapshot.
+    await conn.prepare(`${owned} ORDER BY g.id FOR UPDATE`).all(...params);
+  }
+  await conn.prepare(`DELETE FROM garment_changes WHERE garment_id IN (${owned})`).run(...params);
+  await conn.prepare(`DELETE FROM garment_changes WHERE id IN (
+    SELECT id FROM transferred_garment_changes WHERE owner_user_id = ?
+  )`).run(userId);
 }
 
 /**
@@ -158,11 +200,7 @@ export async function listGarmentChanges(db, garmentIds, userId) {
       .prepare(`SELECT h.garment_id, h.field, h.old_value, h.new_value, h.changed_day FROM garment_changes h
         JOIN garments g ON g.id = h.garment_id
         WHERE h.garment_id IN (${ids.map(() => '?').join(', ')})
-          AND (g.owner_user_id = ? OR (g.owner_user_id IS NULL
-            AND g.closet_owner = (SELECT default_closet FROM users WHERE id = ?)
-            AND NOT EXISTS (SELECT 1 FROM users WHERE default_closet = g.closet_owner AND id <> ?)
-            AND NOT EXISTS (SELECT 1 FROM closets c LEFT JOIN closet_members cm ON cm.closet_id = c.id
-              WHERE c.closet_key = g.closet_owner AND (c.closet_type = 'shared' OR cm.user_id <> ?))))
+          AND ${OWNED_GARMENT}
         ORDER BY h.id`)
       .all(...ids, userId, userId, userId, userId);
     for (const row of rows) {

@@ -67,6 +67,8 @@ import { normalizeDeviceMemberId } from './services/deviceOwner.ts';
 import { reopenLookAlbumOwner } from './services/lookAlbum/lookAlbumStore.ts';
 import {
   apiFetch,
+  readBootSession,
+  signalAppResume,
   clearOnboardingDraft,
   clearOnboardingDraftsExcept,
   clearPendingLogoutMark,
@@ -136,6 +138,7 @@ import {
   getStoredThemePreference,
   initNativeBackBridge,
   initNativeDeepLinkListener,
+  listenForAppResume,
   subscribeThemeChange,
   triggerHaptic,
 } from './utils/nativeBridge.ts';
@@ -1093,7 +1096,7 @@ export default function App() {
       }
 
       const authMeAskedAt = Date.now();
-      const data = await apiFetch('/auth/me');
+      const data = await readBootSession();
       if (cancelled) return;
       if (getPendingLogoutMark()) {
         showSignedOutForPendingLogout();
@@ -1446,6 +1449,13 @@ export default function App() {
   const isAuthenticatedMember = Boolean(
     user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
   );
+
+  useEffect(() => {
+    if (authReady ? isAuthenticatedMember : shouldProbeSession) {
+      return listenForAppResume(signalAppResume);
+    }
+    return undefined;
+  }, [authReady, isAuthenticatedMember, shouldProbeSession]);
 
   const requestFreshClosetsOverviewOnce = useCallback(() => {
     const currentGen = closetAccessGeneration.get();
