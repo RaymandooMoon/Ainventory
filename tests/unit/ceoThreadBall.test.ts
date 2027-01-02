@@ -108,6 +108,7 @@ describe('the closet of /ceo/', () => {
     assert.match(js, /if\(!o2\|\|!t2\)return fail\(\)/, 'no flat canvas either');
     assert.match(js, /try\{draw\(\.\.\.a\)\}catch/);
     assert.match(metal, /dead=true;own=yields=false;window\.__closet\?\.drop\(\)/, 'it goes when the show stops');
+    assert.match(metal, /G\.fb\[1\]=Math\.min\(G\.fb\[1\],C\.top-G\.fu\*\.4\)/, 'the falling ball is not cut off');
     assert.match(js, /deleteProgram[^\n]*loseContext/);
   });
 

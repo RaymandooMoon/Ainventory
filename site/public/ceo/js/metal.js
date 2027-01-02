@@ -171,7 +171,7 @@ const measure=()=>{const y0=scrollY,h=slot.getBoundingClientRect(),c=stack.getBo
  const f=forge.getBoundingClientRect(),fy=f.top+y0;G.fu=Math.min(f.height*.31,f.width*.225);G.fx=f.left+f.width/2;G.fy=fy+f.height/2+G.fu*.31;G.fb=[Math.min(f.left,G.fx-G.fu*2.8),fy,Math.max(f.right,G.fx+G.fu*2.9),fy+f.height+(big?60:38)];
  /* where each part of the show starts; on a very tall window the page may end first */
  G.y2=Math.min(G.tb-vh*.84,G.t0-60);G.c0=Math.min(G.fy-vh*1.12,root.scrollHeight-vh*1.4);G.c1=Math.min(G.fy-vh*.6,root.scrollHeight-vh-30);/* from where to where the page winds the beads onto the hanger */
- G.cl=null;if(cl){const C=G.cl=window.__closet.plan(G,root.clientWidth,$('#invtry .wrap').getBoundingClientRect().top+y0);G.fb[3]=Math.max(G.fb[3],C.floor+30);G.c0=Math.min(C.top-vh*.98,root.scrollHeight-vh*1.5);G.c1=Math.min(G.fy-vh*.42,C.rail-vh*.2,root.scrollHeight-vh-30);/* the ball lands when the floor is in the window, also in a low one */C.land=clamp((C.floor+34-vh-G.c0)/(G.c1-G.c0),.546,.68)}thread();
+ G.cl=null;if(cl){const C=G.cl=window.__closet.plan(G,root.clientWidth,$('#invtry .wrap').getBoundingClientRect().top+y0);G.fb[3]=Math.max(G.fb[3],C.floor+30);G.fb[1]=Math.min(G.fb[1],C.top-G.fu*.4);/* room for the ball as it tips over the corner */G.c0=Math.min(C.top-vh*.98,root.scrollHeight-vh*1.5);G.c1=Math.min(G.fy-vh*.42,C.rail-vh*.2,root.scrollHeight-vh-30);/* the ball lands when the floor is in the window, also in a low one */C.land=clamp((C.floor+34-vh-G.c0)/(G.c1-G.c0),.546,.68)}thread();
  G.s2=G.pb-vh*.6;veils();if(started)replace()};
 
 /* the way to the hanger: down the career line, in a bow to the tip of the hook, then along the wire. The lowest beads of the page go first and end up furthest in. */

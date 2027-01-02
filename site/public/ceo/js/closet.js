@@ -60,9 +60,9 @@ const draw=(C,s,ey,dark,quality=1)=>{if(!gl||bad)return;const k=Math.min(C.W>899
  let n=0;const Y=y=>ey-y,add=(x,y,z,K,a,b,c,px=0,pz=0,an=0)=>{if(a>0&&b>0&&c>0)D.set([x,y,z,K,a,b,c,1,px,pz,Math.cos(an),Math.sin(an)],n++*12)},T=Y(C.top),F=Y(C.floor),mid=(T+F)/2,H=(T-F)/2,r=C.bar*sm(s.melt*1.4),{w:cw,d}=C,thin=C.bar*.5,f=(a,b)=>sm((s.lines-a)/(b-a));
  const deep=f(0,.55),back=f(.5,1),sill=f(.35,.9),y=(a,b)=>clamp((s.yarn-a)/(b-a),0,1),an=-s.open*C.turn,gy=Y(C.gy),[gx,gr]=C.grip,yr=C.yarn;
  /* the far frame: its lines run from the corners to the middle */
- for(const q of[-1,1]){for(const v of[-1,1])add(q*cw,mid+v*H*(1-back/2),-d,0,thin,H*back/2,thin);for(const v of[-1,1])add(q*cw*(1-back/2),mid+v*H,-d,1,cw*back/2,thin,thin)}
+ for(const q of[-1,1]){if(back<1)for(const v of[-1,1]){add(q*cw,mid+v*H*(1-back/2),-d,0,thin,H*back/2,thin);add(q*cw*(1-back/2),mid+v*H,-d,1,cw*back/2,thin,thin)}else{/* whole, so that no light breaks in the middle */add(q*cw,mid,-d,0,thin,H,thin);add(0,mid+q*H,-d,1,cw,thin,thin)}}
  for(const q of[-1,1])for(const v of[-1,1])add(q*cw,mid+v*H,d-d*deep,3,thin,thin,d*deep);
- /* the rail, from both sides */for(const q of[-1,1])add(q*cw*(1-sill/2),Y(C.rail),0,2,cw*sill/2+(sill>=1?.5:0),C.rr,C.rr);
+ /* the rail, from both sides */if(sill<1)for(const q of[-1,1])add(q*cw*(1-sill/2),Y(C.rail),0,2,cw*sill/2,C.rr,C.rr);else add(0,Y(C.rail),0,2,cw,C.rr,C.rr);
  add(0,T-C.bar*1.6,0,5,cw*.9*sm(s.open*1.3),C.u*.16,.01);
  for(const q of[-1,1]){add(q*cw,mid,d,0,r,H+r,r);add(0,mid+q*H,d,1,cw+r,r,r)}
  /* the door: the falling ball draws its free edge from the top down; then one end of the thread runs along the top and one along the floor, and they meet on the hinge; last the knob */
