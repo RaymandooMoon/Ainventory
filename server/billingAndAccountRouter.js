@@ -20,6 +20,7 @@ import {
 import {
   deletePushSubscription,
   getNotificationPrefs,
+  isDailyWeatherPushLive,
   getVapidConfig,
   upsertNotificationPrefs,
   upsertPushSubscription,
@@ -360,6 +361,7 @@ export function registerBillingAndAccountRoutes(
       prefs,
       vapidPublicKey: vapid.publicKey,
       webPushConfigured: vapid.configured,
+      dailyWeatherLive: isDailyWeatherPushLive(),
     });
   });
 

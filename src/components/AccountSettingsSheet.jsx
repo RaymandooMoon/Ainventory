@@ -247,7 +247,7 @@ function AccountSettingsContent({
     sleeperWeeklyEnabled: false,
     subscriptionCount: 0,
     vapidPublicKey: null,
-    webPushConfigured: false,
+    dailyWeatherLive: false,
   }));
 
   useEffect(() => {
@@ -318,7 +318,7 @@ function AccountSettingsContent({
           sleeperWeeklyEnabled: Boolean(p.sleeperWeeklyEnabled),
           subscriptionCount: Number(p.subscriptionCount || 0),
           vapidPublicKey: res.vapidPublicKey || null,
-          webPushConfigured: Boolean(res.webPushConfigured),
+          dailyWeatherLive: Boolean(res.dailyWeatherLive),
         });
       })
       .catch(() => {
@@ -394,7 +394,11 @@ function AccountSettingsContent({
     ) {
       return;
     }
-    if (field === 'sleeper_weekly' && !notifPrefs.sleeperWeeklyEnabled) {
+    // 아직 보내지 않는 알림은 새로 켤 수 없고, 켜 둔 것은 끌 수 있어요.
+    if (
+      (field === 'sleeper_weekly' && !notifPrefs.sleeperWeeklyEnabled) ||
+      (field === 'daily_weather' && !notifPrefs.dailyWeatherEnabled && !notifPrefs.dailyWeatherLive)
+    ) {
       return;
     }
     const nextDaily =
@@ -477,17 +481,11 @@ function AccountSettingsContent({
           ? tx(lang, '알림 설정을 껐어요', 'Notification paused')
           : pushRegistered || savedSubscriptionCount > 0
             ? tx(lang, '알림 설정을 켰어요', 'Notification enabled')
-            : !notifPrefs.webPushConfigured
-              ? tx(
-                  lang,
-                  '설정은 저장했지만 알림 발송이 아직 열리지 않았어요',
-                  'Saved, but alerts are not being sent yet'
-                )
-              : tx(
-                  lang,
-                  '설정은 저장했지만 이 기기로는 알림이 오지 않아요. 브라우저 알림 권한을 확인해 주세요.',
-                  'Saved, but alerts cannot reach this device. Check the browser notification permission.'
-                )
+            : tx(
+                lang,
+                '설정은 저장했지만 이 기기로는 알림이 오지 않아요. 브라우저 알림 권한을 확인해 주세요.',
+                'Saved, but alerts cannot reach this device. Check the browser notification permission.'
+              )
       );
     } catch (err) {
       revertNotifPrefs();
@@ -1667,16 +1665,29 @@ function AccountSettingsContent({
               {
                 field: 'daily_weather',
                 checked: notifPrefs.dailyWeatherEnabled,
-                title: tx(
-                  lang,
-                  '매일 아침 날씨 코디 알림 (07:30)',
-                  'Morning Weather Outfit Alert (07:30)'
-                ),
-                desc: tx(
-                  lang,
-                  '출근 전 오늘 기온에 맞는 추천 코디를 알려드려요.',
-                  'Daily outfit pick matched to morning weather.'
-                ),
+                unavailable: !notifPrefs.dailyWeatherLive && !notifPrefs.dailyWeatherEnabled,
+                title: notifPrefs.dailyWeatherLive
+                  ? tx(
+                      lang,
+                      '매일 아침 날씨 코디 알림 (07:30)',
+                      'Morning Weather Outfit Alert (07:30)'
+                    )
+                  : tx(
+                      lang,
+                      '매일 아침 날씨 코디 알림 (준비 중)',
+                      'Morning Weather Outfit Alert (coming later)'
+                    ),
+                desc: notifPrefs.dailyWeatherLive
+                  ? tx(
+                      lang,
+                      '출근 전 오늘 기온에 맞는 추천 코디를 알려드려요.',
+                      'Daily outfit pick matched to morning weather.'
+                    )
+                  : tx(
+                      lang,
+                      '아직 보내지 않아요. 오늘 날씨에 맞는 코디는 코디 화면에서 볼 수 있어요.',
+                      'Not sent yet. See outfits for today’s weather on the Outfits screen.'
+                    ),
               },
               {
                 field: 'sleeper_weekly',
@@ -1797,20 +1808,15 @@ function AccountSettingsContent({
           {notifPrefs.loaded &&
             notifPrefs.prefsKnown &&
             !notifPrefs.saving &&
-            (notifPrefs.dailyWeatherEnabled || notifPrefs.sleeperWeeklyEnabled) &&
+            notifPrefs.dailyWeatherLive &&
+            notifPrefs.dailyWeatherEnabled &&
             Number(notifPrefs.subscriptionCount) === 0 && (
               <div className="hig-caption" style={{ marginTop: 10, wordBreak: 'keep-all' }}>
-                {!notifPrefs.webPushConfigured
-                  ? tx(
-                      lang,
-                      '알림 발송이 아직 열리지 않았어요. 설정만 저장돼 있어요.',
-                      'Alerts are not being sent yet. Only the setting is saved.'
-                    )
-                  : tx(
-                      lang,
-                      '연결된 기기가 없어 알림이 오지 않아요. 브라우저 알림을 허용한 뒤 껐다가 다시 켜 주세요.',
-                      'No device is connected, so no alert will arrive. Allow browser notifications, then turn this off and on.'
-                    )}
+                {tx(
+                  lang,
+                  '연결된 기기가 없어 알림이 오지 않아요. 브라우저 알림을 허용한 뒤 껐다가 다시 켜 주세요.',
+                  'No device is connected, so no alert will arrive. Allow browser notifications, then turn this off and on.'
+                )}
               </div>
             )}
         </div>

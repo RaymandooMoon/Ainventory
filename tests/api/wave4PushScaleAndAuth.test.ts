@@ -116,6 +116,22 @@ describe('Wave 4 Push Notifications, Apple JWKS Rotation, Distributed Scale Guar
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it('reports the morning alert as live only with the schedule on and both push keys set', () => {
+    const keys = ['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY'] as const;
+    const saved = keys.map((k) => process.env[k]);
+    try {
+      for (const k of keys) delete process.env[k];
+      assert.equal(pushMod.isDailyWeatherPushLive({ PUSH_SCHEDULE_ENABLED: 'true' }), false);
+      for (const k of keys) process.env[k] = 'placeholder';
+      assert.equal(pushMod.isDailyWeatherPushLive({ PUSH_SCHEDULE_ENABLED: 'true' }), true);
+      for (const value of [undefined, '', 'false', '1']) {
+        assert.equal(pushMod.isDailyWeatherPushLive({ PUSH_SCHEDULE_ENABLED: value }), false);
+      }
+    } finally {
+      keys.forEach((k, n) => (saved[n] === undefined ? delete process.env[k] : (process.env[k] = saved[n])));
+    }
+  });
+
   it('persists user notification prefs, push subscriptions, and exposes batch dispatch candidates', async () => {
     assert.ok(member);
 

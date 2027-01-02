@@ -48,7 +48,7 @@ interface NotifPrefsState {
   sleeperWeeklyEnabled: boolean;
   subscriptionCount: number;
   vapidPublicKey: string | null;
-  webPushConfigured: boolean;
+  dailyWeatherLive: boolean;
 }
 
 function createNotificationHarness(
@@ -333,8 +333,27 @@ describe('Wave 4 Native iOS/Android Packaging, Service Worker Push & Humanized N
       sleeperWeeklyEnabled: false,
       subscriptionCount: 0,
       vapidPublicKey: 'AQAB',
-      webPushConfigured: true,
+      dailyWeatherLive: true,
     };
+
+    let calls = 0;
+    const notLive = createNotificationHarness('ko', { ...basePrefs, dailyWeatherLive: false }, async () => {
+      calls += 1;
+      return { ok: true, prefs: {} };
+    });
+    await notLive.handleToggleNotification('daily_weather');
+    assert.equal(calls, 0, 'an alert that is not sent yet cannot be switched on');
+    const wasOn = createNotificationHarness(
+      'ko',
+      { ...basePrefs, dailyWeatherLive: false, dailyWeatherEnabled: true },
+      async () => {
+        calls += 1;
+        return { ok: true, prefs: { dailyWeatherEnabled: false } };
+      }
+    );
+    await wasOn.handleToggleNotification('daily_weather');
+    assert.equal(calls, 1);
+    assert.equal(wasOn.getState().dailyWeatherEnabled, false);
 
     const queuedKo = createNotificationHarness('ko', basePrefs, async () => ({
       ok: true,
