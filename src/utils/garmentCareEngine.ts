@@ -175,10 +175,10 @@ function inferColorGroupAndBleed(garment: Record<string, any>): {
     .toLowerCase();
 
   const colorName = String(garment?.color_name || '').toLowerCase();
-  const isWhiteDenim =
+  const isWhiteColor =
     /white|ivory|cream|ecru|beige|화이트|흰|아이보리|크림|베이지/.test(colorName) ||
     (!colorName && (parseHexLuminance(garment?.color_hex) ?? 0) >= 215);
-  if (/denim|jean|indigo|데님|청바지|생지|인디고/.test(blob) && !isWhiteDenim) {
+  if (/denim|jean|indigo|데님|청바지|생지|인디고/.test(blob) && !isWhiteColor) {
     return { colorGroup: 'denim_indigo', colorBleedRisk: 'high', colorUnknown: false };
   }
 
@@ -186,7 +186,7 @@ function inferColorGroupAndBleed(garment: Record<string, any>): {
     /white|ivory|cream|ecru|beige|oatmeal|pastel|sky|mint|화이트|아이보리|크림|베이지|오트밀|연회색|라이트/.test(
       blob
     ) ||
-    (isWhiteDenim && Boolean(colorName))
+    (isWhiteColor && Boolean(colorName))
   ) {
     return { colorGroup: 'white_light', colorBleedRisk: 'low', colorUnknown: false };
   }
