@@ -236,6 +236,9 @@ describe('Smart Laundry Care Engine & Mixed-Load Conflict Detection', () => {
       [{ name: '셔츠', color_name: '화이트', care_tip: '세탁 라벨 확인' }, { name: '티', fabric: 'Cotton', color_name: '화이트' }],
       [{ name: '셔츠', color_name: '화이트', care_tip: '물세탁 금지' }, { name: '티', fabric: 'Cotton', color_name: '화이트' }],
       [{ name: '레이스 스카프', fabric: 'Polyester', color_name: '블랙', care_tip: '단독 손세탁' }, { name: '니트', fabric: 'Wool', color_name: '블랙' }],
+      [{ name: '셔츠', fabric: 'Cotton', care_profile: { ...resolveGarmentCareProfile({ name: '셔츠', fabric: 'Cotton' }), source: 'user_edited' } }, { name: '셔츠', fabric: 'Cotton', color_name: '네이비' }],
+      [{ name: '화이트 데님', fabric: 'Denim', color_name: '화이트' }, { name: '청바지', fabric: 'Denim', color_name: '인디고' }],
+      [{ name: '데님', fabric: 'Denim', color_hex: '#FFFFFF' }, { name: '청바지', fabric: 'Denim', color_name: '인디고' }],
       [{ name: '상의', care_profile: edited }, { name: '티', fabric: 'Cotton', color_name: '네이비' }],
     ];
     for (const [i, pair] of pairs.entries()) {

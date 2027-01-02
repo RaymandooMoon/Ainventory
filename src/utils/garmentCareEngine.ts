@@ -174,14 +174,19 @@ function inferColorGroupAndBleed(garment: Record<string, any>): {
     .join(' ')
     .toLowerCase();
 
-  if (/denim|jean|indigo|데님|청바지|생지|인디고/.test(blob)) {
+  const colorName = String(garment?.color_name || '').toLowerCase();
+  const isWhiteDenim =
+    /white|ivory|cream|ecru|beige|화이트|흰|아이보리|크림|베이지/.test(colorName) ||
+    (!colorName && (parseHexLuminance(garment?.color_hex) ?? 0) >= 215);
+  if (/denim|jean|indigo|데님|청바지|생지|인디고/.test(blob) && !isWhiteDenim) {
     return { colorGroup: 'denim_indigo', colorBleedRisk: 'high', colorUnknown: false };
   }
 
   if (
     /white|ivory|cream|ecru|beige|oatmeal|pastel|sky|mint|화이트|아이보리|크림|베이지|오트밀|연회색|라이트/.test(
       blob
-    )
+    ) ||
+    (isWhiteDenim && Boolean(colorName))
   ) {
     return { colorGroup: 'white_light', colorBleedRisk: 'low', colorUnknown: false };
   }
@@ -238,6 +243,12 @@ function isCareUnknown(garment: Record<string, any>, care: GarmentCareProfile): 
 function washColor({ garment, care }: LaundryBucketItem) {
   const found = inferColorGroupAndBleed(garment);
   if (care.source === 'inferred' || !care.colorGroup) return found;
+  // 세탁 방법만 고쳐도 짐작한 기본 색이 함께 저장돼요. 그 값 그대로면 여전히 모르는 색이에요.
+  const keptGuess =
+    care.source !== 'care_label_scan' &&
+    care.colorGroup === found.colorGroup &&
+    care.colorBleedRisk === found.colorBleedRisk;
+  if (found.colorUnknown && keptGuess) return found;
   return {
     colorGroup: care.colorGroup,
     colorBleedRisk: care.colorBleedRisk ?? found.colorBleedRisk,
