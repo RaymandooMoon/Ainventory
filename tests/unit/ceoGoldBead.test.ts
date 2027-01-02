@@ -77,3 +77,13 @@ describe('the page around the gold bead', () => {
     assert.ok(metal.includes('!(gone&&i===N-1)'));
   });
 });
+
+describe('the hand-over between the hanger and the bead', () => {
+  it('hides the travelling bead only after the hanger was drawn with its own again', () => {
+    assert.ok(source.includes('if(api.seen&&left-->0)requestAnimationFrame(hide)'));
+    assert.ok(readFileSync('site/public/ceo/js/metal.js', 'utf8').includes('if(window.__gold)window.__gold.seen=a'));
+  });
+  it('measures the window without making the page longer', () => {
+    assert.ok(source.includes('position:absolute;left:0;top:0;visibility:hidden'));
+  });
+});

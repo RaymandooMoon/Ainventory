@@ -290,7 +290,7 @@ addEventListener('beads:pick',e=>{const k=e.detail;picked=k;const set=k&&D.pick[
 addEventListener('beads:side',e=>{const s=e.detail;if(s===side)return;side=s;flipped=true;if(zone!==2)return;const c={};for(let i=0;i<N;i++){const b=D.side[s].bin[i];c[b]=(c[b]||0)+1;later(i,2,(b?.35:0)+c[b]/D.side[s].count[b]*(b?1.1:.5))}need=true});
 
 /* gold.js takes the gold bead on its way down the page: the hanger is drawn without it until it comes home */
-const away=()=>zone===4&&!!window.__gold?.away,bare=o=>{if(away())o.g[0]=99;return o};
+const away=()=>zone===4&&!!window.__gold?.away,told=()=>{const a=away();if(window.__gold)window.__gold.seen=a;return a},bare=o=>{if(told())o.g[0]=99;return o};
 const frame=(dt,dry)=>{if(!root.clientWidth||!VH())return{busy:true,big:true};const vh=VH(),cw=root.clientWidth,y=scrollY;let scr=WORLD&&!V2?Math.ceil(pin.offsetHeight)+6:0,ch=WORLD?Math.max(1,Math.ceil(Math.min(G.mh,G.fb[3]-G.m0+8))):vh,ct=ch+scr,
  k=q*Math.min(KQ,2,devicePixelRatio||1,maxPx/cw,maxPx/ct,Math.sqrt(maxA/(cw*vh)),WORLD?Math.sqrt(WA/(cw*ct)):9),busy=false;
 /* v=2: 2.5 at rest; a slow device goes down to 2 only while beads are in the picture. Quarters, so a cut never falls inside a pixel */
@@ -324,7 +324,7 @@ vs+=((y-lastY)/Math.max(dt,.008)-vs)*Math.min(1,dt*10);lastY=y;yv=y;OY=WORLD?G.m
  /* ?card=b: the plates thin out while beads are on their way in the window; one class, written only when it changes */
  if(CARD==='b'){let mv=false;for(let i=0;i<N&&!mv;i++){const s=B.S[i];mv=s!==HID&&s!==KEEP&&inView(i,y,vh)}const t=performance.now();if(mv)flowAt=t;const on=t-flowAt<400;if(on!==flowOn){flowOn=on;root.classList.toggle('flow',on)}}
  if(zone===4&&hp>=4&&G.fb[3]-y>G.bh&&G.fb[1]-y<H){forgeOn=true;if(V2)mets.push([G.fx,G.fy,G.fu,5,5,0,hm,G.fb[0],G.fb[1],G.fb[2],G.fb[3]]);else put(bare(metal(G.fx,G.fy-OY,G.fu,5,5,0,hm)),rect(G.fb[0],WORLD?G.fb[1]-OY:Math.max(G.bh,G.fb[1]-y),G.fb[2],G.fb[3]-OY))}
- else if(zone>0||homing){const z=[],gone=away();for(let i=0;i<N;i++)if(B.S[i]&&!(gone&&i===N-1)){const Y=B.Y[i]-OY;if(WORLD?Y>-60&&Y<CH+60:Y>G.bh-60&&Y<H+60)z.push(i)}
+ else if(zone>0||homing){const z=[],gone=told();for(let i=0;i<N;i++)if(B.S[i]&&!(gone&&i===N-1)){const Y=B.Y[i]-OY;if(WORLD?Y>-60&&Y<CH+60:Y>G.bh-60&&Y<H+60)z.push(i)}
   if(V2){if(z.length){nb=N;zs=z.sort((a,b)=>B.Z[a]-B.Z[b]);for(const i of z)tame(i,dt)}}
   else if(z.length){nb=N;const seen=new Set(z);z.sort((a,b)=>B.Z[a]-B.Z[b]);let n=0;for(let i=0;i<N;i++)if(!seen.has(i)){pos.set([-9e3,-9e3-n*99,0,1,0,0,0,1],n*8);n++}for(const i of z){tame(i,dt);pos.set([B.X[i]*K,(CT-B.Y[i]+OY)*K,B.Z[i]*K,B.R[i]*(1+Math.max(0,GL_[i])*.05)*K,i<D.glass?gm[i]:mat(i),GL_[i],lo[i],hi[i]],n*8);n++}}}
  /* the small one in the bar: drawn under the bar, then copied into its place */

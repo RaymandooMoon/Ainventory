@@ -32,7 +32,7 @@ const R=37,el=document.createElement('div');el.className='goldb';el.setAttribute
 const api=window.__gold={away:false,get place(){return at&&{...at,s,on}},get path(){return P}};
 let P=null,G=null,on=false,s=0,raf=0,last=0,turn=0,at=null,off=null,home=false,dot=null,due=0;
 /* the lowest place the page can be scrolled to, with the address bar away */
-const tall=document.createElement('div');tall.style.cssText='position:absolute;visibility:hidden;width:0;height:100vh;height:100lvh';
+const tall=document.createElement('div');tall.style.cssText='position:absolute;left:0;top:0;visibility:hidden;width:0;height:100vh;height:100lvh';
 const measure=()=>{
  const M=window.__metal?.info?.().G,logo=$('#cloth'),app=$('.app'),fact=$('.fact'),end=$('.end>.wrap');dot=[...document.querySelectorAll('.end h2 .dot')].find(d=>d.offsetParent);
  if(!M?.fu||!logo||!app||!end||!dot)return P=null;
@@ -43,7 +43,9 @@ const measure=()=>{
   left:c.l+lane,right:c.r-lane,mid:two?col.r+32:c.r-lane,gap:(a.b+(fact?box(fact).t:c.b))/2,edge:e.t,stop:[d.l+d.w*.5+f*.05,d.b-d.h*.5+f*.255,Math.max(3.4,f*.125)],my,logo:[l.l,l.w],cv:rail?box($('.st3 canvas')).l:0};
  P=path(G)};
 const put=(x,y,r)=>{const k=r/R;el.style.transform=`translate3d(${(x-R).toFixed(2)}px,${(y-R).toFixed(2)}px,0) scale(${k.toFixed(4)})`;mark.style.transform=`rotate(${turn.toFixed(3)}rad)`};
-const show=v=>{if(on===v)return;on=v;el.style.visibility=v?'visible':'hidden';api.away=v;window.__metal?.set?.({})};
+/* both lie in the same place at the hand-over, so this one goes only after the hanger has been drawn with its bead again (or after a moment without a drawing) */
+let left=0;const hide=()=>{if(on)return;if(api.seen&&left-->0)requestAnimationFrame(hide);else el.style.visibility='hidden'};
+const show=(v,now)=>{if(on===v)return;on=v;api.away=v;window.__metal?.set?.({});if(v)el.style.visibility='visible';else if(now)el.style.visibility='hidden';else{left=20;requestAnimationFrame(hide)}};
 /* the printed full stop makes room while the bead drops into its place */
 let room=false;const clear=v=>{if(room===v)return;room=v;document.querySelectorAll('.end h2 .dot').forEach(d=>d.classList.toggle('in',v))};
 /* it has come home: the small metal in the bar nods, a ring runs out from the full stop, the last card lights up once */
@@ -57,7 +59,7 @@ const frame=now=>{raf=0;if(!P||!live())return;
  const y=scrollY-G.my,dt=Math.min(.05,(now-last)/1e3||.016);last=now;
  const d=y-s,far=Math.abs(d)>G.vh*1.5;if(far||!on)s=clamp(y,P.s0-1,P.s1+1);else s+=d*(1-Math.exp(-dt*10));
  if(Math.abs(y-s)<.3)s=y;const v=clamp(s,P.s0,P.s1);
- if(s<=P.s0&&y<=P.s0){if(on){show(false);clear(false);arrive(false);at=off=null;window.__cloth?.logo?.roll?.()}return}
+ if(s<=P.s0&&y<=P.s0){if(on){const h=P.at(P.s0),g=window.__metal?.gold?.();if(g)put(g[0]-main.getBoundingClientRect().left,g[1]-G.my,g[2]);else put(h.x,h.y,h.r);mark.style.opacity=0;show(false);clear(false);arrive(false);at=off=null;window.__cloth?.logo?.roll?.()}return}
  const was=at,p=P.at(v);
  if(!on){const g=window.__metal?.gold?.();const h=P.at(P.s0);off=g&&v<P.legs[0][1]?[g[0]-main.getBoundingClientRect().left-h.x,g[1]-G.my-h.y,g[2]-h.r]:null;show(true)}
  /* it may leave before the hanger is whole: from where it flies, onto the path */
@@ -71,7 +73,7 @@ const frame=now=>{raf=0;if(!P||!live())return;
 const kick=()=>{if(!raf&&P){last=performance.now();raf=requestAnimationFrame(frame)}};
 const live=()=>root.classList.contains('live')&&!calm.matches&&!!window.__metal&&!window.__metal.stopped;
 /* the page changed: measure again, and stay where the reader is */
-const again=()=>{clearTimeout(due);due=setTimeout(()=>{const ok=live();root.classList.toggle('goldt',ok);if(!ok){P=null;show(false);clear(false);arrive(false);at=null;return}measure();if(at)at=null;if(!P)show(false);kick()},80)};
+const again=()=>{clearTimeout(due);due=setTimeout(()=>{const ok=live();root.classList.toggle('goldt',ok);if(at)window.__cloth?.logo?.roll?.();if(!ok){P=null;show(false,true);clear(false);arrive(false);at=null;return}measure();if(at)at=null;if(!P)show(false,true);kick()},80)};
 addEventListener('scroll',kick,{passive:true});addEventListener('resize',again);addEventListener('beforeprint',()=>{el.style.display='none';clear(false)});addEventListener('afterprint',()=>{el.style.display='';again()});calm.addEventListener('change',again);api.again=again;/* the rail of clothes is made later than this */
 document.body.append(tall);main.append(el);new ResizeObserver(again).observe(main);
 let key='';const state=()=>[live(),root.dataset.lang,root.classList.contains('invb')].join();                            /* classes come and go while the beads fly: only these matter here */
