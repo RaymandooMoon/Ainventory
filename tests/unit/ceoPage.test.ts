@@ -57,7 +57,7 @@ describe('Resume page at /ceo/', () => {
     }
     assert.doesNotMatch(source, /cdn\.|claude:search/);
     assert.ok(source.includes('<link rel="canonical" href="https://ainvtry.com/ceo/">'));
-    assert.ok(source.includes('<meta property="og:image" content="https://ainvtry.com/ceo/img/og.jpg">'));
+    assert.ok(source.includes('<meta property="og:image" content="https://ainvtry.com/ceo/img/og.jpg?v=20270102">'));
     assert.equal(source.match(/\{\{[A-Z_]+\}\}/g)?.length, 2);
     const wrangler = fs.readFileSync(path.join(ROOT, 'wrangler.jsonc'), 'utf8');
     for (const route of ['"/ceo"', '"/ceo/"', '"/ceo/index.html"']) assert.ok(wrangler.includes(route));
