@@ -28,7 +28,7 @@ const LUT=64,cap=dark=>{const o=new Float32Array(LUT*LUT*3);for(let j=0;j<LUT;j+
 const make=S=>{const cv=document.createElement('canvas');cv.width=cv.height=S;const g=cv.getContext('2d'),im=g?.createImageData(S,S),px=im?.data,at=[],caps={};
  for(let j=0;j<S;j++)for(let i=0;i<S;i++){const x=(i+.5)/S*2-1,y=1-(j+.5)/S*2,l=Math.hypot(x,y),c=Math.min(1,Math.max(0,(1-l)*S/2+.5));if(c<=0)continue;const q=Math.min(1,.999/l);at.push((j*S+i)*4,x*q,y*q,Math.sqrt(1-Math.min(.9999,(x*q)**2+(y*q)**2)),c*255)}
  const P=Float32Array.from(at),n=P.length/5,ax=A.flat();
- return{cv,draw:(m,dark)=>{if(!px)return;const C=caps[dark?1:0]||(caps[dark?1:0]=cap(dark));
+ return{cv,ok:!!px,draw:(m,dark)=>{if(!px)return;const C=caps[dark?1:0]||(caps[dark?1:0]=cap(dark));
   for(let k=0;k<n;k++){const o=k*5,a=P[o+1],b=P[o+2],c=P[o+3],x=m[0]*a+m[3]*b+m[6]*c,y=m[1]*a+m[4]*b+m[7]*c,z=m[2]*a+m[5]*b+m[8]*c;let lit=1,nx=x,ny=y,nz=z;
    for(let i=0;i<6;i++){const wx=ax[i*3],wy=ax[i*3+1],wz=ax[i*3+2],s=x*wx+y*wy+z*wz,e=Math.abs(s)-WIDE[i];if(e>0){if(e<.085){const h=e/.085;lit*=.55+.45*h*h*(3-2*h)}continue}
     const t=s/PITCH+i*.37,u=(t-Math.floor(t)-.5)*2,d=.90*u/Math.sqrt(Math.max(1-s*s,.02)),h=Math.sqrt(1-.80*u*u)-d*s;lit*=1-.60*Math.abs(u*u*u);nx=x*h+wx*d;ny=y*h+wy*d;nz=z*h+wz*d;break}

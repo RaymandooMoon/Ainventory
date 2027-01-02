@@ -28,7 +28,7 @@ const path=g=>{
 window.GOLD_PATH=path;
 const root=document.documentElement,main=document.querySelector('main'),calm=matchMedia('(prefers-reduced-motion:reduce)'),$=q=>document.querySelector(q);
 if(!main)return;
-const R=37,el=document.createElement('div');el.className='goldb';el.setAttribute('aria-hidden','true');const BALL=window.THREAD_BALL,ball=BALL?.make(Math.min(112,Math.round(40*Math.min(3,devicePixelRatio||1)))),M3=[1,0,0,0,1,0,0,0,1];el.append(ball?ball.cv:document.createElement('i'));const shade=document.createElement('b');shade.className='golds';   /* where it touches the rod: its shadow, and its gold in the metal */
+const R=37,el=document.createElement('div');el.className='goldb';el.setAttribute('aria-hidden','true');const BALL=window.THREAD_BALL,ball=BALL?.make(Math.min(112,Math.round(40*Math.min(3,devicePixelRatio||1)))),M3=[1,0,0,0,1,0,0,0,1];if(ball?.ok)el.append(ball.cv);else el.classList.add('flat');const shade=document.createElement('b');shade.className='golds';   /* where it touches the rod: its shadow, and its gold in the metal */
 /* the thread it leaves: short stitches that stay where they were sewn, and a loose end from the last one to the ball. Going back winds them up again; they fade once the reader stands still */
 const PITCH=11,SEW=22,seam=document.createElement('div');seam.className='seam';seam.setAttribute('aria-hidden','true');for(let i=0;i<=SEW;i++)seam.append(document.createElement('b'));const sewn=[...seam.children],tail=sewn.pop();tail.className='tail';let way=null,idle=0,drawn='';
 const api=window.__gold={away:false,get place(){return at&&{...at,s,on}},get path(){return P}};
@@ -48,14 +48,15 @@ const measure=()=>{
  way=[];let o=0,len=0,X=0,Y=0;const va=P.legs[1][0],vb=P.legs[P.legs.length-1][0];for(let v=va;v<=vb;v+=3){const q=P.at(v),to=q.kind==='rod'||q.kind==='rail'||q.kind==='edge'?q.r-1:0;o=v===va?to:o+(to-o)*.3;const y=q.y+o;if(v>va)len+=Math.hypot(q.x-X,y-Y);X=q.x;Y=y;way.push([v,X,Y,len])}};
 const find=(k,v)=>{let a=0,b=way.length-1;while(b-a>1){const m=(a+b)>>1;if(way[m][k]<=v)a=m;else b=m}const p=way[a],q=way[b],t=clamp((v-p[k])/((q[k]-p[k])||1),0,1);return[mix(p[0],q[0],t),mix(p[1],q[1],t),mix(p[2],q[2],t),mix(p[3],q[3],t)]};
 const dash=(e,x,y,X,Y,o,tip=0)=>{const w=Math.hypot(X-x,Y-y);e.style.transform=`translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) rotate(${(Math.atan2(Y-y,X-x)+tip).toFixed(3)}rad) scaleX(${(w/10).toFixed(3)})`;e.style.opacity=o.toFixed(2)};
-const sew=(v,p)=>{if(!way?.length)return;const L=find(0,v)[3]-p.r*.6,top=Math.floor((L-PITCH)/PITCH);
+const fade=s=>{clearTimeout(idle);seam.style.transitionDuration=s;seam.style.opacity=0};
+const sew=(v,p)=>{if(!way?.length||api.taken)return;const L=find(0,v)[3]-p.r*.6,top=Math.floor((L-PITCH)/PITCH);
  for(let i=0;i<SEW;i++){const j=top-((top-i)%SEW+SEW)%SEW;/* each stitch keeps its element while it is on the page */if(j<1){sewn[i].style.opacity=0;continue}const a=find(3,j*PITCH),b=find(3,j*PITCH+6.6);dash(sewn[i],a[1],a[2],b[1],b[2],clamp(1.15-(top-j)/SEW*1.15,0,1),j%2?.10:-.10)}
- if(top<1)tail.style.opacity=0;else{const a=find(3,top*PITCH+6.6);dash(tail,a[1],a[2],p.x,p.y+(p.kind==='rod'||p.kind==='rail'||p.kind==='edge'?p.r-1:0),api.taken?0:.9)}
- seam.style.transitionDuration='.12s';seam.style.opacity=1;clearTimeout(idle);idle=setTimeout(()=>{seam.style.transitionDuration='1.8s';seam.style.opacity=0},900)};
+ if(top<1)tail.style.opacity=0;else{const a=find(3,top*PITCH+6.6);dash(tail,a[1],a[2],p.x,p.y+(p.kind==='rod'||p.kind==='rail'||p.kind==='edge'?p.r-1:0),.9)}
+ seam.style.transitionDuration='.12s';seam.style.opacity=1;clearTimeout(idle);idle=setTimeout(fade,900,'1.8s')};
 const put=(x,y,r)=>{const k=r/R;el.style.transform=`translate3d(${(x-R).toFixed(2)}px,${(y-R).toFixed(2)}px,0) scale(${k.toFixed(4)})`;const look=root.dataset.theme==='light'?0:1,key=turn.toFixed(2)+look;if(ball&&key!==drawn){drawn=key;ball.draw(M3,look)}const q=!api.taken&&on&&at&&(at.kind==='rod'||at.kind==='rail')?1:0;shade.style.opacity=q;if(q)shade.style.transform=`translate3d(${(x-40).toFixed(1)}px,${(y+r-8.5).toFixed(1)}px,0) scale(${(r/13).toFixed(3)},${(r/24).toFixed(3)})`};
 /* both lie in the same place at the hand-over, so this one goes only after the hanger has been drawn with its bead again (or after a moment without a drawing) */
 let left=0;const hide=()=>{if(on)return;if(api.seen&&left-->0)requestAnimationFrame(hide);else el.style.visibility='hidden'};
-const show=(v,now)=>{if(on===v)return;on=v;api.away=v;window.__metal?.set?.({});if(!v)shade.style.opacity=seam.style.opacity=0;if(v)el.style.visibility='visible';else if(now)el.style.visibility='hidden';else{left=20;requestAnimationFrame(hide)}};
+const show=(v,now)=>{if(on===v)return;on=v;api.away=v;window.__metal?.set?.({});if(!v){shade.style.opacity=0;fade('.12s')}if(v)el.style.visibility='visible';else if(now)el.style.visibility='hidden';else{left=20;requestAnimationFrame(hide)}};
 /* it has come home: the small metal in the bar nods, a ring runs out from it, the last card lights up once */
 const finale=()=>{const w=(e,k,o)=>e?.animate?.(k,o),p=at;
  const ring=document.createElement('b');ring.className='goldr';ring.style.left=p.x+'px';ring.style.top=p.y+'px';main.append(ring);
@@ -67,7 +68,7 @@ const frame=now=>{raf=0;if(!P||!live())return;
  const y=scrollY-G.my,dt=Math.min(.05,(now-last)/1e3||.016);last=now;
  const d=y-s,far=Math.abs(d)>G.vh*1.5;if(far||!on)s=clamp(y,P.s0-1,P.s1+1);else s+=d*(1-Math.exp(-dt*10));
  if(Math.abs(y-s)<.3)s=y;const v=clamp(s,P.s0,P.s1);
- if(s<=P.s0&&y<=P.s0){if(on){const h=P.at(P.s0),g=window.__metal?.gold?.();if(g)put(g[0]-main.getBoundingClientRect().left,g[1]-G.my,g[2]);else put(h.x,h.y,h.r);seam.style.opacity=0;shade.style.opacity=0;window.__metal?.tilt?.(-.9);show(false);arrive(false);at=off=null;window.__cloth?.logo?.roll?.()}return}
+ if(s<=P.s0&&y<=P.s0){if(on){const h=P.at(P.s0),g=window.__metal?.gold?.();if(g)put(g[0]-main.getBoundingClientRect().left,g[1]-G.my,g[2]);else put(h.x,h.y,h.r);shade.style.opacity=0;window.__metal?.tilt?.(-.9);show(false);arrive(false);at=off=null;window.__cloth?.logo?.roll?.()}return}
  const was=at,p=P.at(v);
  if(!on){const g=window.__metal?.gold?.();const h=P.at(P.s0);off=g&&v<P.legs[0][1]?[g[0]-main.getBoundingClientRect().left-h.x,g[1]-G.my-h.y,g[2]-h.r]:null;if(v<P.legs[1][1])window.__metal?.tilt?.(1.5);show(true)}
  /* it may leave before the hanger is whole: from where it flies, onto the path */
@@ -84,7 +85,7 @@ const live=()=>root.classList.contains('live')&&!calm.matches&&!!window.__metal&
 const again=()=>{clearTimeout(due);due=setTimeout(()=>{const ok=live();root.classList.toggle('goldt',ok);if(at)window.__cloth?.logo?.roll?.();if(!ok){P=null;show(false,true);arrive(false);at=null;return}measure();if(at)at=null;if(!P)show(false,true);kick()},80)};
 addEventListener('scroll',kick,{passive:true});addEventListener('resize',again);addEventListener('beforeprint',()=>{el.style.display=seam.style.display='none'});addEventListener('afterprint',()=>{el.style.display=seam.style.display='';again()});calm.addEventListener('change',again);api.again=again;
 /* the finale (finale.js) takes the bead out of the page and gives it back when its card has left the window */
-api.take=()=>{const r=on&&at?{x:at.x+main.getBoundingClientRect().left,y:at.y+main.getBoundingClientRect().top,r:at.r}:null;api.taken=true;el.style.opacity=shade.style.opacity=0;arrive(false);return r};api.give=()=>{api.taken=false;el.style.opacity='';kick()};/* the rail of clothes is made later than this */
+api.take=()=>{const r=on&&at?{x:at.x+main.getBoundingClientRect().left,y:at.y+main.getBoundingClientRect().top,r:at.r}:null;api.taken=true;el.style.opacity=shade.style.opacity=tail.style.opacity=0;fade('1.2s');arrive(false);return r};api.give=()=>{api.taken=false;el.style.opacity='';kick()};/* the rail of clothes is made later than this */
 document.body.append(tall);main.append(seam,shade,el);new ResizeObserver(again).observe(main);
 let key='';const state=()=>[live(),root.dataset.lang,root.classList.contains('invb')].join();                            /* classes come and go while the beads fly: only these matter here */
 new MutationObserver(()=>{const k=state();if(k!==key){key=k;again()}}).observe(root,{attributes:true,attributeFilter:['class','data-lang']});document.fonts?.ready.then(again);again()})();

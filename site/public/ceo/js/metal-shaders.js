@@ -68,7 +68,7 @@ int hitAll(vec3 o,vec3 d,int self,out float best){best=1e9;int id2=-1;for(int i=
 vec3 light(vec3 P,vec3 d,int self,int lv){vec3 thr=vec3(1.);for(int k=0;k<lv;k++){float t;int j=hitAll(P,d,self,t);if(j<0)break;vec3 c=B[j*2].xyz;P+=d*t;vec3 n=normalize(P-c);d=reflect(d,n);thr*=tint(B[j*2+1].x)*.94;self=j;}return thr*world(P.xy,d);}
 void main(){vec4 b=B[id*2];float m=B[id*2+1].x,l=length(q),cov=clamp((1.-l)*b.w+.5,0.,1.);if(cov<=0.)discard;
  vec2 xy=q*min(1.,.999/max(l,1e-4));vec3 n=vec3(xy,sqrt(max(0.,1.-dot(xy,xy)))),P=b.xyz+n*b.w,d=vec3(0.,0.,-1.),r=reflect(d,n);int lv=int(size.w);float lit=1.;
- if(m>1.5){float a=b.x/b.w,e=b.z/b.w,ca=cos(a),sa=sin(a),ce=cos(e),se=sin(e);mat3 w=mat3(ca,-sa,0.,sa,ca,0.,0.,0.,1.)*mat3(1.,0.,0.,0.,ce,se,0.,-se,ce);n=w*wind(n*w,0.,lit);n.z=max(n.z,.02);r=reflect(d,n);}
+ if(m>1.5){float a=b.x/max(b.w,.01),e=b.z/max(b.w,.01),ca=cos(a),sa=sin(a),ce=cos(e),se=sin(e);mat3 w=mat3(ca,-sa,0.,sa,ca,0.,0.,0.,1.)*mat3(1.,0.,0.,0.,ce,se,0.,-se,ce);n=w*wind(n*w,0.,lit);n.z=max(n.z,.02);r=reflect(d,n);}
  float ao=0.;if(lv>0)for(int i=0;i<123;i++){if(i==id)continue;vec4 s=B[i*2];vec3 a=s.xyz-P;float L=dot(a,a);if(L>s.w*s.w*16.)continue;ao+=max(0.,dot(n,a)/sqrt(L)+.15)*s.w*s.w/L;}ao=1./(1.+ao*.8);
  float f=pow(1.-n.z,5.);vec3 c=vec3(0.);
  if(m<.999||m>1.5){c=light(P,r,id,lv)*mix(tint(m),vec3(1.),f)*mix(.3,1.,ao)*lit*(m>1.5?1.35:1.);c=tone(c);if(m<.001)c=mix(clamp((c-.5)*1.22+.46,0.,1.),c,size.z);}
@@ -133,7 +133,7 @@ fn hitG(o:vec3f,d:vec3f)->vec4f{let q=o-F.gold.xyz;let b=dot(q,d)/dot(d,d);let c
   let ao=clamp(map(p+n*.16)/.16,0.,1.);let so=clamp(map(p+r*.3)/.26,0.,1.);c*=mix(.45,1.,ao)*mix(.4,1.,so);
   let m=hitG(p,r);if(m.w>0.){c=world(fc,rot*reflect(r,m.xyz))*vec3f(.98,.60,.17)*.9;}
   c=tone(c);c=mix(clamp((c-.5)*1.22+.46,vec3f(0.),vec3f(1.)),c,dk);col=c*cov;al=mix(al,1.,cov);}
- if(tg>0.&&(!hit||tg<t)){let g0=gn;let wd=wind(g0,smoothstep(40.,90.,F.gold.w*F.place.z));let gb=wd.xyz;let p=o+d*tg;let r=reflect(d,gb);let f=pow(1.-max(dot(-d,gn),0.),5.);var c=world(fc,rot*r)*mix(vec3f(.98,.60,.17),vec3f(1.,.92,.78),f);c*=mix(.35,1.,clamp(map(p+r*.3)/.28,0.,1.))*wd.w*1.3;let ed=smoothstep(0.,.22,dot(-d,g0));col=mix(col,tone(c),ed);al=mix(al,1.,ed);}
+ if(tg>0.&&(!hit||tg<t)){let g0=gn;let wd=wind(g0,smoothstep(40.,90.,F.gold.w*F.place.z));let gb=wd.xyz;let p=o+d*tg;let r=reflect(d,gb);let f=pow(1.-max(dot(-d,gb),0.),5.);var c=world(fc,rot*r)*mix(vec3f(.98,.60,.17),vec3f(1.,.92,.78),f);c*=mix(.35,1.,clamp(map(p+r*.3)/.28,0.,1.))*wd.w*1.3;let ed=smoothstep(0.,.22,dot(-d,g0));col=mix(col,tone(c),ed);al=mix(al,1.,ed);}
  col+=grain(fc)*al;return vec4f(clamp(col,vec3f(0.),vec3f(al)),al);}`;
 G.wgslBeads=`
 const Q=array<vec2f,6>(vec2f(-1.,-1.),vec2f(1.,-1.),vec2f(1.,1.),vec2f(-1.,-1.),vec2f(1.,1.),vec2f(-1.,1.));
@@ -148,7 +148,7 @@ fn light(P0:vec3f,d0:vec3f,s0:i32,lv:i32)->vec3f{var P=P0;var d=d0;var me=s0;var
 struct O{@location(0) c:vec4f,@builtin(frag_depth) z:f32};
 @fragment fn fbead(v:V)->O{let q=v.q;let id=v.id;let b=B[id].b;let m=B[id].m.x;let l=length(q);var cov=clamp((1.-l)*b.w+.5,0.,1.);if(cov<=0.){discard;}
  let xy=q*min(1.,.999/max(l,1e-4));var n=vec3f(xy,sqrt(max(0.,1.-dot(xy,xy))));let P=b.xyz+n*b.w;let d=vec3f(0.,0.,-1.);var r=reflect(d,n);let lv=i32(F.size.w);var lit=1.;
- if(m>1.5){let a=b.x/b.w;let e=b.z/b.w;let ca=cos(a);let sa=sin(a);let ce=cos(e);let se=sin(e);let w=mat3x3f(ca,-sa,0.,sa,ca,0.,0.,0.,1.)*mat3x3f(1.,0.,0.,0.,ce,se,0.,-se,ce);let wd=wind(n*w,0.);lit=wd.w;n=w*wd.xyz;n.z=max(n.z,.02);r=reflect(d,n);}
+ if(m>1.5){let a=b.x/max(b.w,.01);let e=b.z/max(b.w,.01);let ca=cos(a);let sa=sin(a);let ce=cos(e);let se=sin(e);let w=mat3x3f(ca,-sa,0.,sa,ca,0.,0.,0.,1.)*mat3x3f(1.,0.,0.,0.,ce,se,0.,-se,ce);let wd=wind(n*w,0.);lit=wd.w;n=w*wd.xyz;n.z=max(n.z,.02);r=reflect(d,n);}
  var ao=0.;if(lv>0){for(var i=0;i<123;i++){let s=B[i].b;let a=s.xyz-P;let L=dot(a,a);if(i==id||L>s.w*s.w*16.){continue;}ao+=max(0.,dot(n,a)/sqrt(L)+.15)*s.w*s.w/L;}}ao=1./(1.+ao*.8);
  let f=pow(1.-n.z,5.);var c=vec3f(0.);
  if(m<.999||m>1.5){c=tone(light(P,r,id,lv)*mix(tint(m),vec3f(1.),f)*mix(.3,1.,ao)*lit*select(1.,1.35,m>1.5));if(m<.001){c=mix(clamp((c-.5)*1.22+.46,vec3f(0.),vec3f(1.)),c,F.size.z);}}
