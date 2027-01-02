@@ -7,7 +7,7 @@ const clamp=(v,a,b)=>Math.min(b,Math.max(a,v)),mix=(a,b,t)=>a+(b-a)*t,sm=t=>t*t*
    rod [x0,x1,y] of the logo, rail [x0,x1,y] of the clothes or null, left and right: the lanes where no text is, gap: where it may cross without a rail,
    edge: the top of the last card, stop [x,y,r] = the middle of the @. Legs are [from, to, kind, place(t)] in scroll px. */
 const path=g=>{
- const L=[],[hx,hy,r0,u]=g.hang,[xa,xb,yl]=g.rod,vh=g.vh,r1=g.r,r2=g.R,low=g.max;let s=hy-vh*(g.closet?.5:.6);const s0=s;
+ const L=[],[hx,hy,r0,u]=g.hang,[xa,xb,yl]=g.rod,vh=g.vh,r1=g.r,r2=g.R,low=g.max;let s=hy-vh*(g.closet?.38:.6);const s0=s;
  const leg=(to,kind,f,min=24)=>{const a=s,b=Math.max(to,s+min);L.push([a,b,kind,f]);s=b};
  const yb=hy+.408*u-r0;                                                              /* on the bar of the hanger */
  leg(s+vh*.06,'fall',t=>[hx,mix(hy,yb,t*t),r0]);

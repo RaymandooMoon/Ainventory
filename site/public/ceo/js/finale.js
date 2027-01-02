@@ -13,9 +13,10 @@ const slots=()=>{const P=[],arc=(x,y,r,a,b,n)=>{for(let i=0;i<=n;i++){const t=(a
  const n=32;lay(bowl,n,0,.25,true);lay(P,M-n,.25,1,false);return out};
 window.AT_SLOTS=slots;const BALL=window.THREAD_BALL,RB=[1,0,0,0,1,0,0,0,1];
 const root=document.documentElement,$=q=>document.querySelector(q),card=$('.end>.wrap'),stage=$('.at'),mail=$('.mail'),calm=matchMedia('(prefers-reduced-motion:reduce)');
-if(!card||!stage||!BALL)return;
+if(!card||!stage)return;
 /* without WebGL2 the @ is drawn with plain circles, one for each month as well */
 {const b=document.createElement('div');b.className='stl';b.innerHTML='<svg viewBox="-1.48 -1.48 2.96 2.96">'+slots().map(([x,y],i)=>`<circle cx="${x.toFixed(3)}" cy="${(-y).toFixed(3)}" r=".105" fill="url(#bead-${i<(window.BEADS?.glass||0)?'c':'s'})"/>`).join('')+(BALL?.svg(.235)||'<circle class="ctr" r=".235" fill="url(#bead-g)"/>')+'</svg>';stage.append(b)}
+if(!BALL)return;
 const VS=`#version 300 es
 layout(location=0)in vec4 a;layout(location=1)in vec4 b;uniform vec2 V;uniform float S;out vec2 q;flat out vec4 A,B;
 const vec2 Q[4]=vec2[4](vec2(-1,-1),vec2(1,-1),vec2(-1,1),vec2(1,1));
