@@ -81,3 +81,29 @@ describe('the last card of /ceo/', () => {
     assert.match(ball.svg(0.235), /<path[^>]* style="fill:none;stroke:#5a3600;stroke-width:\.07/);
   });
 });
+
+describe('the closet of /ceo/', () => {
+  const js = read('js/closet.js');
+  const metal = read('js/metal.js');
+
+  it('has no surface and no texture, only lines', () => {
+    assert.ok(!/createTexture|texImage2D|shadowMap/.test(js));
+    assert.ok(!js.includes('glass'), 'the doors are drawn as lines');
+  });
+
+  it('lays every silver bead once along the frame and keeps the gold one for the doors', () => {
+    const edges = metal.slice(metal.indexOf('const edges=C=>'), metal.indexOf('const edge=(C'));
+    const N = 124;
+    const run = new Function('N', 'RP', 'C', `let CB=[],CR=0,CL=0;${edges};edges(C);return{CB,CR,CL}`);
+    const { CB } = run(N, 0.083, { w: 148, top: 0, floor: 400, u: 78, gy: 150, bar: 3 });
+    assert.equal(CB.length, N - 1);
+    assert.match(metal, /gold\?\[1,C\.w\]:CB/);
+    assert.match(js, /goldThread\(/, 'the doors are of the same gold thread');
+    assert.ok(CB.every((b: number[]) => Number.isFinite(b[1]) && b[1] >= 0));
+  });
+
+  it('gives way to the hanger of beads when it cannot be drawn', () => {
+    assert.match(metal, /window\.__closet\?\.ready&&qStep<5/);
+    assert.ok(js.includes("webglcontextlost"));
+  });
+});
