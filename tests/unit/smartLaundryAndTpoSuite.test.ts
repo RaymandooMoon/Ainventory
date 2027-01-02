@@ -224,7 +224,34 @@ describe('Smart Laundry Care Engine & Mixed-Load Conflict Detection', () => {
       { id: 2, name: '티셔츠', fabric: 'Cotton' },
     ]);
     assert.equal(plan.canWashTogether, false);
-    assert.match(plan.headlineKo, /색을 모르는 옷/);
+    assert.match(plan.headlineKo, /알 수 없는 옷/);
+  });
+
+  it('does not put strong dyes, wash-alone items or items without color evidence into one wash', () => {
+    const edited = { washMethod: 'machine_normal', waterTempC: 30, source: 'user_edited' };
+    const pairs: Record<string, any>[][] = [
+      [{ name: '셔츠', fabric: 'Cotton', color_name: '버건디' }, { name: '티', fabric: 'Cotton', color_name: '네이비' }],
+      [{ name: '니트', fabric: 'Wool', color_name: '레드' }, { name: '니트', fabric: 'Wool', color_name: '블랙' }],
+      [{ name: '티', fabric: 'Cotton', color_name: '블랙', care_tip: 'Wash separately from white clothes' }, { name: '셔츠', fabric: 'Cotton', color_name: '화이트' }],
+      [{ name: '셔츠', color_name: '화이트', care_tip: '세탁 라벨 확인' }, { name: '티', fabric: 'Cotton', color_name: '화이트' }],
+      [{ name: '셔츠', color_name: '화이트', care_tip: '물세탁 금지' }, { name: '티', fabric: 'Cotton', color_name: '화이트' }],
+      [{ name: '레이스 스카프', fabric: 'Polyester', color_name: '블랙', care_tip: '단독 손세탁' }, { name: '니트', fabric: 'Wool', color_name: '블랙' }],
+      [{ name: '상의', care_profile: edited }, { name: '티', fabric: 'Cotton', color_name: '네이비' }],
+    ];
+    for (const [i, pair] of pairs.entries()) {
+      const plan = sortLaundryBasket(pair.map((g, id) => ({ ...g, id: id + 1 })));
+      assert.equal(plan.canWashTogether, false, `pair ${i}`);
+      assert.doesNotMatch(plan.headlineKo, /함께 세탁할 수|1개 코스/, `pair ${i}`);
+    }
+    const together: Record<string, any>[][] = [
+      [{ name: '청바지', fabric: 'Denim' }, { name: '데님 셔츠', fabric: 'Denim' }],
+      [{ name: '티', fabric: 'Cotton', color_name: '블랙' }, { name: '티', fabric: 'Cotton', color_name: '네이비' }],
+      [{ name: '상의', care_profile: { ...edited, colorGroup: 'dark_vivid', colorBleedRisk: 'low' } }, { name: '티', fabric: 'Cotton', color_name: '네이비' }],
+      [{ name: '셔츠', color_name: '화이트', care_tip: '세탁기 30도' }, { name: '티', fabric: 'Cotton', color_name: '화이트' }],
+    ];
+    for (const [i, pair] of together.entries()) {
+      assert.equal(sortLaundryBasket(pair.map((g, id) => ({ ...g, id: id + 1 }))).canWashTogether, true, `together ${i}`);
+    }
   });
 
   it('sorts mixed laundry basket into wash buckets and flags critical conflicts', () => {
@@ -379,11 +406,11 @@ describe('Smart Laundry Care Engine & Mixed-Load Conflict Detection', () => {
     assert.equal(plan.conflicts.some((c) => c.severity === 'critical'), false);
     assert.equal(
       plan.headlineKo,
-      '색을 모르는 옷이 있어요. 이염될 수 있으니 세탁 라벨을 확인하고 따로 빨아 주세요.'
+      '이염될 색인지 알 수 없는 옷이 있어요. 세탁 라벨을 확인하고 따로 빨아 주세요.'
     );
     assert.equal(
       plan.headlineEn,
-      'The color of some items is unknown. Check the care labels and wash them separately, as colors may bleed.'
+      'Some items may or may not bleed color. Check the care labels and wash them separately.'
     );
   });
 
