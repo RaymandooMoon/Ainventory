@@ -15,7 +15,7 @@ window.AT_SLOTS=slots;
 const root=document.documentElement,$=q=>document.querySelector(q),card=$('.end>.wrap'),stage=$('.at'),mail=$('.mail'),calm=matchMedia('(prefers-reduced-motion:reduce)');
 if(!card||!stage)return;
 /* without WebGL2 the @ is drawn with plain circles, one for each month as well */
-{const b=document.createElement('div');b.className='stl';b.innerHTML='<svg viewBox="-1.48 -1.48 2.96 2.96">'+slots().map(([x,y],i)=>`<circle cx="${x.toFixed(3)}" cy="${(-y).toFixed(3)}" r=".105" fill="url(#bead-${i<(window.BEADS?.glass||0)?'c':'s'})"/>`).join('')+'<circle r=".235" fill="url(#bead-g)"/></svg>';stage.append(b)}
+{const b=document.createElement('div');b.className='stl';b.innerHTML='<svg viewBox="-1.48 -1.48 2.96 2.96">'+slots().map(([x,y],i)=>`<circle cx="${x.toFixed(3)}" cy="${(-y).toFixed(3)}" r=".105" fill="url(#bead-${i<(window.BEADS?.glass||0)?'c':'s'})"/>`).join('')+'<circle class="ctr" r=".235" fill="url(#bead-g)"/></svg>';stage.append(b)}
 const VS=`#version 300 es
 layout(location=0)in vec4 a;layout(location=1)in vec4 b;uniform vec2 V;uniform float S;out vec2 q;flat out vec4 A,B;
 const vec2 Q[4]=vec2[4](vec2(-1,-1),vec2(1,-1),vec2(-1,1),vec2(1,1));
@@ -83,7 +83,7 @@ const draw=()=>{const cy=Math.cos(rot.y),sy=Math.sin(rot.y),cp=Math.cos(rot.p),s
  gl.bufferData(gl.ARRAY_BUFFER,E.subarray(0,n*8),gl.DYNAMIC_DRAW);gl.uniform1f(U.S,0);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,n)};
 const aim=(dt,now)=>{
  const q=clamp((t-T.land)/.16,0,1),w=gold.from,a=w?sm((t-gold.t0)/.7):1,bob=Math.sin(t*5)*.05*(1-q),tx=0,ty=mix(.06+bob,0,q*q),tz=mix(2.1,.06,q*q);
- gold.x=w?mix(w[0],tx,a):tx;gold.y=w?mix(w[1],ty,a)+Math.sin(a*Math.PI)*.5:ty;gold.z=w?mix(w[2],tz,a):tz;gold.r=took||t>T.land?mix(w?w[3]:.235,.235,a):0;
+ gold.x=w?mix(w[0],tx,a):tx;gold.y=w?mix(w[1],ty,a)+Math.sin(a*Math.PI)*.5:ty;gold.z=w?mix(w[2],tz,a):tz;gold.r=took?mix(w?w[3]:.235,.235,a):0;
  const idle=now-rot.at>1400,e=Math.max(0,t-T.end);rot.ty=idle?.42*Math.sin(e*.62)*sm(e/1.5):rot.ty;rot.tp=idle?.10*Math.sin(e*.41+.6)*sm(e/1.5):rot.tp;
  rot.vy+=((rot.ty-rot.y)*26-rot.vy*8)*dt;rot.vp+=((rot.tp-rot.p)*26-rot.vp*8)*dt;rot.y+=rot.vy*dt;rot.p+=rot.vp*dt};
 const tick=(dt,now)=>{let left=dt;while(left>1e-5){const h=Math.min(left,1/120);t+=h;if(t<T.end+1.2)step(h);left-=h}aim(dt,now);if(!lit&&t>T.end-.12){lit=true;mail?.classList.add('lit')}};
@@ -98,9 +98,9 @@ const take=()=>{const p=window.__gold?.take?.();gold.t0=Math.max(0,t);if(!p){gol
  const c=card.getBoundingClientRect(),z=.4,s=CAM/(CAM-z);gold.from=[(p.x-c.left-C.x)/C.u/s,(H-(p.y-c.top)-C.y)/C.u/s,z,p.r/C.u/s]};
 const look=()=>{if(calm.matches)return;const r=stage.getBoundingClientRect(),h=innerHeight,in_=Math.min(r.bottom,h)-Math.max(r.top,0),part=in_/Math.min(r.height,h);
  if(part>.42&&!held){held=true;took=false;if(t<0)t=0;go();if(still)reach()}
- else if(part<.04&&held){held=false;took=false;window.__gold?.give?.()}};
+ else if(part<.04&&held){held=false;if(window.__gold){took=false;tick(0,performance.now());draw();window.__gold.give?.()}}};
 /* the gold one comes in once it has rolled onto the card's edge; it does not keep the others waiting */
-const reach=()=>{if(took||!held)return;const p=window.__gold?.place;if(!p||!p.on||p.kind==='edge'||p.kind==='stop'||t>1.5){took=true;take()}};
+const reach=()=>{if(took||!held)return;const p=window.__gold?.place;if(!p||!p.on||p.kind==='edge'||p.kind==='stop'||t>1.5&&t<T.end){took=true;take()}};
 const fail=()=>{if(dead)return;dead=true;if(raf)cancelAnimationFrame(raf);raf=0;root.classList.remove('at3d');cv?.remove();window.__gold?.give?.();window.__gold?.again?.();mail?.classList.add('lit')};
 const rest=()=>{still=true;t=Math.max(t,T.end+2);settle();gold.from=null;took=true;rot.ty=rot.tp=rot.vy=rot.vp=0;aim(0,-1e9);rot.y=.16;rot.p=.05;draw()};
 const start=()=>{if(ready||dead)return;cv=document.createElement('canvas');cv.className='atc';cv.setAttribute('aria-hidden','true');
@@ -114,7 +114,7 @@ const start=()=>{if(ready||dead)return;cv=document.createElement('canvas');cv.cl
 /* turn it: a mouse anywhere over the card, a finger on the @, or the phone itself where that needs no permission. A tap opens the mail, a drag does not. */
 let x0=0,y0=0,moved=false,down=false;const turn=(x,y)=>{rot.ty=clamp(x,-.75,.75);rot.tp=clamp(y,-.45,.45);rot.at=performance.now()};
 const at=e=>{const r=stage.getBoundingClientRect();return[(e.clientX-r.left)/r.width-.5,(e.clientY-r.top)/r.height-.5]};
-card.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'){const[a,b]=at(e);turn(a*1.1,b*.7)}else if(down){const a=(e.clientX-x0)/stage.clientWidth,b=(e.clientY-y0)/stage.clientHeight;if(Math.hypot(a,b)>.03)moved=true;turn(a*1.9,b*1.1)}},{passive:true});
+card.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'){const[a,b]=at(e);if(down&&Math.hypot(e.clientX-x0,e.clientY-y0)>8)moved=true;turn(a*1.1,b*.7)}else if(down){const a=(e.clientX-x0)/stage.clientWidth,b=(e.clientY-y0)/stage.clientHeight;if(Math.hypot(a,b)>.03)moved=true;turn(a*1.9,b*1.1)}},{passive:true});
 stage.addEventListener('pointerdown',e=>{down=true;moved=false;x0=e.clientX;y0=e.clientY});for(const n of['pointerup','pointercancel'])addEventListener(n,()=>{down=false});
 stage.addEventListener('click',e=>{if(moved)e.preventDefault();moved=false});stage.addEventListener('dragstart',e=>e.preventDefault());
 if(matchMedia('(pointer:coarse)').matches&&typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission!=='function'){let g0=null,b0=null;
