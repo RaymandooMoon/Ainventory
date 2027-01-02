@@ -394,12 +394,14 @@ function AccountSettingsContent({
     ) {
       return;
     }
+    if (field === 'sleeper_weekly' && !notifPrefs.sleeperWeeklyEnabled) {
+      return;
+    }
     const nextDaily =
       field === 'daily_weather' ? !notifPrefs.dailyWeatherEnabled : notifPrefs.dailyWeatherEnabled;
     const nextSleeper =
       field === 'sleeper_weekly' ? !notifPrefs.sleeperWeeklyEnabled : notifPrefs.sleeperWeeklyEnabled;
-    const enabling =
-      (field === 'daily_weather' && nextDaily) || (field === 'sleeper_weekly' && nextSleeper);
+    const enabling = field === 'daily_weather' && nextDaily;
 
     setNotifPrefs((prev) => ({
       ...prev,
@@ -1679,11 +1681,16 @@ function AccountSettingsContent({
               {
                 field: 'sleeper_weekly',
                 checked: notifPrefs.sleeperWeeklyEnabled,
-                title: tx(lang, '잠자는 옷 주간 알림', 'Weekly Idle Wardrobe Reminder'),
+                unavailable: !notifPrefs.sleeperWeeklyEnabled,
+                title: tx(
+                  lang,
+                  '잠자는 옷 주간 알림 (준비 중)',
+                  'Weekly Idle Wardrobe Reminder (coming later)'
+                ),
                 desc: tx(
                   lang,
-                  '30일 이상 안 입은 옷을 주 1회 정리할 수 있게 알려드려요.',
-                  'Weekly nudge for garments unworn for 30+ days.'
+                  '아직 보내지 않아요. 안 입은 옷은 옷장 통계의 잠자는 옷 깨우기에서 볼 수 있어요.',
+                  'Not sent yet. See unworn pieces under Wake Up Unworn Pieces in your wardrobe stats.'
                 ),
               },
             ].map((item) => (
@@ -1709,7 +1716,7 @@ function AccountSettingsContent({
                   aria-checked={item.checked}
                   aria-label={item.title}
                   data-notif-toggle={item.field}
-                  disabled={notifPrefs.saving || !notifPrefs.prefsKnown}
+                  disabled={notifPrefs.saving || !notifPrefs.prefsKnown || item.unavailable}
                   onClick={() => void handleToggleNotification(item.field)}
                   style={{
                     position: 'relative',
@@ -1726,10 +1733,10 @@ function AccountSettingsContent({
                         : 'rgba(0,0,0,0.08)',
                     padding: 0,
                     flexShrink: 0,
-                    opacity: !notifPrefs.prefsKnown ? 0.55 : 1,
+                    opacity: !notifPrefs.prefsKnown || item.unavailable ? 0.55 : 1,
                     cursor: notifPrefs.saving
                       ? 'wait'
-                      : !notifPrefs.prefsKnown
+                      : !notifPrefs.prefsKnown || item.unavailable
                         ? 'not-allowed'
                         : 'pointer',
                     transition: 'background-color 180ms ease',

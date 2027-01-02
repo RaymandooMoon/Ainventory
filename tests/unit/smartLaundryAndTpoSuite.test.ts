@@ -211,6 +211,52 @@ describe('Smart Laundry Care Engine & Mixed-Load Conflict Detection', () => {
     assert.equal(care.washMethod, undefined);
   });
 
+  it('keeps colors apart inside one delicate load and never says one course for unknown colors', () => {
+    const knit = (id: number, color_name?: string) => ({ id, name: '니트', fabric: 'Wool', color_name });
+    for (const pair of [['버건디', '아이보리'], ['네이비', '화이트'], ['화이트', undefined]]) {
+      const plan = sortLaundryBasket([knit(1, pair[0]), knit(2, pair[1])]);
+      assert.equal(plan.canWashTogether, false, String(pair));
+      assert.doesNotMatch(plan.headlineKo, /함께 세탁할 수|1개 코스/);
+    }
+    assert.equal(sortLaundryBasket([knit(1, '네이비'), knit(2, '블랙')]).canWashTogether, true);
+    const plan = sortLaundryBasket([
+      { id: 1, name: '청바지', fabric: 'Denim' },
+      { id: 2, name: '티셔츠', fabric: 'Cotton' },
+    ]);
+    assert.equal(plan.canWashTogether, false);
+    assert.match(plan.headlineKo, /알 수 없는 옷/);
+  });
+
+  it('does not put strong dyes, wash-alone items or items without color evidence into one wash', () => {
+    const edited = { washMethod: 'machine_normal', waterTempC: 30, source: 'user_edited' };
+    const pairs: Record<string, any>[][] = [
+      [{ name: '셔츠', fabric: 'Cotton', color_name: '버건디' }, { name: '티', fabric: 'Cotton', color_name: '네이비' }],
+      [{ name: '니트', fabric: 'Wool', color_name: '레드' }, { name: '니트', fabric: 'Wool', color_name: '블랙' }],
+      [{ name: '티', fabric: 'Cotton', color_name: '블랙', care_tip: 'Wash separately from white clothes' }, { name: '셔츠', fabric: 'Cotton', color_name: '화이트' }],
+      [{ name: '셔츠', color_name: '화이트', care_tip: '세탁 라벨 확인' }, { name: '티', fabric: 'Cotton', color_name: '화이트' }],
+      [{ name: '셔츠', color_name: '화이트', care_tip: '물세탁 금지' }, { name: '티', fabric: 'Cotton', color_name: '화이트' }],
+      [{ name: '레이스 스카프', fabric: 'Polyester', color_name: '블랙', care_tip: '단독 손세탁' }, { name: '니트', fabric: 'Wool', color_name: '블랙' }],
+      [{ name: '셔츠', fabric: 'Cotton', care_profile: { ...resolveGarmentCareProfile({ name: '셔츠', fabric: 'Cotton' }), source: 'user_edited' } }, { name: '셔츠', fabric: 'Cotton', color_name: '네이비' }],
+      [{ name: '화이트 데님', fabric: 'Denim', color_name: '화이트' }, { name: '청바지', fabric: 'Denim', color_name: '인디고' }],
+      [{ name: '데님', fabric: 'Denim', color_hex: '#FFFFFF' }, { name: '청바지', fabric: 'Denim', color_name: '인디고' }],
+      [{ name: '상의', care_profile: edited }, { name: '티', fabric: 'Cotton', color_name: '네이비' }],
+    ];
+    for (const [i, pair] of pairs.entries()) {
+      const plan = sortLaundryBasket(pair.map((g, id) => ({ ...g, id: id + 1 })));
+      assert.equal(plan.canWashTogether, false, `pair ${i}`);
+      assert.doesNotMatch(plan.headlineKo, /함께 세탁할 수|1개 코스/, `pair ${i}`);
+    }
+    const together: Record<string, any>[][] = [
+      [{ name: '청바지', fabric: 'Denim' }, { name: '데님 셔츠', fabric: 'Denim' }],
+      [{ name: '티', fabric: 'Cotton', color_name: '블랙' }, { name: '티', fabric: 'Cotton', color_name: '네이비' }],
+      [{ name: '상의', care_profile: { ...edited, colorGroup: 'dark_vivid', colorBleedRisk: 'low' } }, { name: '티', fabric: 'Cotton', color_name: '네이비' }],
+      [{ name: '셔츠', color_name: '화이트', care_tip: '세탁기 30도' }, { name: '티', fabric: 'Cotton', color_name: '화이트' }],
+    ];
+    for (const [i, pair] of together.entries()) {
+      assert.equal(sortLaundryBasket(pair.map((g, id) => ({ ...g, id: id + 1 }))).canWashTogether, true, `together ${i}`);
+    }
+  });
+
   it('sorts mixed laundry basket into wash buckets and flags critical conflicts', () => {
     const garments = [
       { id: 1, name: '캐시미어 코트', category: 'outer', fabric: 'Cashmere', color_name: '블랙' },
@@ -234,6 +280,186 @@ describe('Smart Laundry Care Engine & Mixed-Load Conflict Detection', () => {
     assert.ok(conflictCodes.includes('wool_shrink_risk'));
     assert.ok(conflictCodes.includes('color_bleed_risk'));
     assert.ok(conflictCodes.includes('no_tumble_dry'));
+    assert.equal(plan.conflicts.some((c) => c.id === 'color-bleed-risk-same-load'), false);
+  });
+
+  it('sends inferred garments without fabric data to check_label and explains the missing fabric', () => {
+    const plan = sortLaundryBasket([{ id: 1, name: '기본 티셔츠', category: 'top' }]);
+    assert.equal(plan.canWashTogether, false);
+    assert.equal(plan.buckets.length, 1);
+    assert.equal(plan.buckets[0].key, 'check_label');
+    assert.equal(
+      plan.headlineKo,
+      '1벌은 소재를 몰라서 세탁 방법을 정하지 못했어요. 세탁 라벨을 확인하세요.'
+    );
+    assert.equal(
+      plan.headlineEn,
+      '1 item has no fabric information. Check the care labels before washing.'
+    );
+
+    const multiPlan = sortLaundryBasket([
+      { id: 1, name: '기본 티셔츠', category: 'top' },
+      { id: 2, name: '스트라이프 셔츠', category: 'top' },
+    ]);
+    assert.equal(
+      multiPlan.headlineKo,
+      '2벌은 소재를 몰라서 세탁 방법을 정하지 못했어요. 세탁 라벨을 확인하세요.'
+    );
+    assert.equal(
+      multiPlan.headlineEn,
+      '2 items have no fabric information. Check the care labels before washing.'
+    );
+  });
+
+  it('flags dark-on-dark color bleed between a burgundy cotton shirt and denim', () => {
+    const plan = sortLaundryBasket([
+      { id: 1, name: '버건디 셔츠', category: 'top', fabric: 'Cotton', color_name: '버건디' },
+      { id: 2, name: '청바지', category: 'bottom', fabric: 'Cotton', color_name: '인디고' },
+    ]);
+    assert.equal(plan.canWashTogether, false);
+    assert.equal(plan.buckets.length, 1);
+    assert.equal(plan.buckets[0].key, 'dark_normal');
+    const darkConflict = plan.conflicts.find((c) => c.id === 'color-bleed-risk-same-load');
+    assert.ok(darkConflict);
+    assert.equal(darkConflict.severity, 'critical');
+    assert.equal(darkConflict.code, 'color_bleed_risk');
+    assert.equal(darkConflict.titleKo, '함께 빨면 이염될 수 있어요');
+    assert.equal(darkConflict.titleEn, 'These colors may bleed onto each other');
+    assert.equal(darkConflict.detailKo, '진한 색은 밝은 색이나 다른 색과 따로 빨아 주세요.');
+    assert.equal(
+      darkConflict.detailEn,
+      'Wash deep colors apart from light or different colors.'
+    );
+    assert.deepEqual(darkConflict.affectedGarmentIds, [1, 2]);
+    assert.equal(plan.headlineKo, '이염될 수 있는 옷이 있어요. 따로 빨아 주세요.');
+    assert.equal(plan.headlineEn, 'Some items may bleed color. Wash them separately.');
+  });
+
+  it('marks a single silk item as not washable together with dry-clean guidance', () => {
+    const plan = sortLaundryBasket([
+      { id: 1, name: '실크 블라우스', category: 'top', fabric: 'Silk', color_name: '아이보리' },
+    ]);
+    assert.equal(plan.canWashTogether, false);
+    assert.equal(plan.buckets.length, 1);
+    assert.equal(plan.buckets[0].key, 'dry_clean');
+    assert.equal(plan.headlineKo, '물세탁하지 말고 세탁소에 맡기세요. 세탁 라벨도 확인하세요.');
+    assert.equal(
+      plan.headlineEn,
+      'Do not wash in water. Take to a dry cleaner and check the care label.'
+    );
+  });
+
+  it('marks two silk items as not washable together with dry-clean guidance', () => {
+    const plan = sortLaundryBasket([
+      { id: 1, name: '실크 블라우스', category: 'top', fabric: 'Silk', color_name: '아이보리' },
+      { id: 2, name: '실크 셔츠', category: 'top', fabric: 'Silk', color_name: '블랙' },
+    ]);
+    assert.equal(plan.canWashTogether, false);
+    assert.equal(plan.buckets.length, 1);
+    assert.equal(plan.buckets[0].key, 'dry_clean');
+    assert.equal(plan.headlineKo, '물세탁하지 말고 세탁소에 맡기세요. 세탁 라벨도 확인하세요.');
+    assert.equal(
+      plan.headlineEn,
+      'Do not wash in water. Take to a dry cleaner and check the care label.'
+    );
+  });
+
+  it('marks sneakers as not washable together with spot-clean guidance', () => {
+    const plan = sortLaundryBasket([
+      { id: 1, name: '화이트 스니커즈', category: 'shoes', subcategory: 'sneakers', color_name: '화이트' },
+    ]);
+    assert.equal(plan.canWashTogether, false);
+    assert.equal(plan.buckets.length, 1);
+    assert.equal(plan.buckets[0].key, 'spot_clean');
+    assert.equal(plan.headlineKo, '세탁기에 넣지 말고 부분 세탁하세요. 세탁 라벨도 확인하세요.');
+    assert.equal(
+      plan.headlineEn,
+      'Do not machine wash. Spot clean and check the care label.'
+    );
+  });
+
+  it('allows two white cotton items in one wash without saying safe', () => {
+    const plan = sortLaundryBasket([
+      { id: 1, name: '화이트 티셔츠', category: 'top', fabric: 'Cotton', color_name: '화이트' },
+      { id: 2, name: '화이트 셔츠', category: 'top', fabric: 'Cotton', color_name: '화이트' },
+    ]);
+    assert.equal(plan.canWashTogether, true);
+    assert.equal(plan.buckets.length, 1);
+    assert.equal(plan.buckets[0].key, 'light_normal');
+    assert.equal(
+      plan.headlineKo,
+      '2벌은 한 코스로 함께 세탁할 수 있어요. 세탁 전에 라벨을 확인하세요.'
+    );
+    assert.equal(
+      plan.headlineEn,
+      '2 items can go in one wash. Check the care labels first.'
+    );
+    assert.doesNotMatch(plan.headlineKo, /안전/);
+    assert.doesNotMatch(plan.headlineEn, /safe/i);
+  });
+
+  it('blocks washing together when a cotton garment has unknown color in a multi-item machine load', () => {
+    const plan = sortLaundryBasket([
+      { id: 1, name: '기본 티셔츠', category: 'top', fabric: 'Cotton' },
+      { id: 2, name: '네이비 티셔츠', category: 'top', fabric: 'Cotton', color_name: '네이비' },
+    ]);
+    assert.equal(plan.canWashTogether, false);
+    assert.equal(plan.buckets.length, 1);
+    assert.equal(plan.buckets[0].key, 'dark_normal');
+    assert.equal(plan.conflicts.some((c) => c.severity === 'critical'), false);
+    assert.equal(
+      plan.headlineKo,
+      '이염될 색인지 알 수 없는 옷이 있어요. 세탁 라벨을 확인하고 따로 빨아 주세요.'
+    );
+    assert.equal(
+      plan.headlineEn,
+      'Some items may or may not bleed color. Check the care labels and wash them separately.'
+    );
+  });
+
+  it('keeps a user_edited machine_normal profile without fabric usable', () => {
+    const plan = sortLaundryBasket([
+      {
+        id: 1,
+        name: '기본 티셔츠',
+        category: 'top',
+        garment_details: {
+          care_profile: {
+            source: 'user_edited',
+            washMethod: 'machine_normal',
+            waterTempC: 30,
+            colorGroup: 'white_light',
+            colorBleedRisk: 'low',
+          },
+        },
+      },
+    ]);
+    assert.equal(plan.canWashTogether, true);
+    assert.equal(plan.buckets.length, 1);
+    assert.equal(plan.buckets[0].key, 'light_normal');
+    assert.equal(
+      plan.headlineKo,
+      '이 옷은 아래 코스로 세탁하면 돼요. 세탁 전에 라벨을 확인하세요.'
+    );
+    assert.equal(
+      plan.headlineEn,
+      'Wash this item on the course below. Check the care label first.'
+    );
+  });
+
+  it('does not treat jeans named 청바지 without fabric as care unknown', () => {
+    const plan = sortLaundryBasket([{ id: 1, name: '청바지', category: 'bottom' }]);
+    assert.equal(plan.canWashTogether, true);
+    assert.equal(plan.buckets.length, 1);
+    assert.equal(plan.buckets[0].key, 'dark_normal');
+    assert.equal(
+      plan.headlineKo,
+      '이 옷은 아래 코스로 세탁하면 돼요. 세탁 전에 라벨을 확인하세요.'
+    );
+    assert.equal(
+      plan.headlineEn,
+      'Wash this item on the course below. Check the care label first.'
+    );
   });
 
   it('extracts worn garment IDs from calendar logs within the last 7 days', () => {

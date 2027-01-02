@@ -1471,7 +1471,7 @@ describe('Sleeper push candidates across member closets and notification prefs g
       'utf8'
     );
     assert.match(src, /const \[notifRetryNonce, setNotifRetryNonce\] = useState\(0\);/);
-    assert.match(src, /disabled=\{notifPrefs\.saving \|\| !notifPrefs\.prefsKnown\}/);
+    assert.match(src, /disabled=\{notifPrefs\.saving \|\| !notifPrefs\.prefsKnown \|\| item\.unavailable\}/);
     assert.match(src, /data-notif-load-error="true"/);
     assert.match(src, /data-notif-retry-btn="true"/);
     assert.ok(src.includes("tx(lang, '다시 불러오기', 'Reload')"));

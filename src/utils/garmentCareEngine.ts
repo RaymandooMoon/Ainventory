@@ -155,9 +155,12 @@ function parseHexLuminance(hex?: string | null): number | null {
   return (r * 299 + g * 587 + b * 114) / 1000;
 }
 
+const DENIM_OR_TROUSER_RE = /denim|jean|corduroy|slacks|trouser|데님|청바지|코듀로이|슬랙스/;
+
 function inferColorGroupAndBleed(garment: Record<string, any>): {
   colorGroup: ColorGroup;
   colorBleedRisk: ColorBleedRisk;
+  colorUnknown: boolean;
 } {
   const blob = [
     garment?.fabric,
@@ -166,38 +169,91 @@ function inferColorGroupAndBleed(garment: Record<string, any>): {
     garment?.name,
     garment?.name_en,
     garment?.color_name,
-    garment?.care_tip,
   ]
     .filter(Boolean)
     .join(' ')
     .toLowerCase();
 
-  if (/denim|jean|indigo|데님|청바지|생지|인디고/.test(blob)) {
-    return { colorGroup: 'denim_indigo', colorBleedRisk: 'high' };
+  const colorName = String(garment?.color_name || '').toLowerCase();
+  const isWhiteColor =
+    /white|ivory|cream|ecru|beige|화이트|흰|아이보리|크림|베이지/.test(colorName) ||
+    (!colorName && (parseHexLuminance(garment?.color_hex) ?? 0) >= 215);
+  if (/denim|jean|indigo|데님|청바지|생지|인디고/.test(blob) && !isWhiteColor) {
+    return { colorGroup: 'denim_indigo', colorBleedRisk: 'high', colorUnknown: false };
   }
 
   if (
     /white|ivory|cream|ecru|beige|oatmeal|pastel|sky|mint|화이트|아이보리|크림|베이지|오트밀|연회색|라이트/.test(
       blob
-    )
+    ) ||
+    (isWhiteColor && Boolean(colorName))
   ) {
-    return { colorGroup: 'white_light', colorBleedRisk: 'low' };
+    return { colorGroup: 'white_light', colorBleedRisk: 'low', colorUnknown: false };
   }
 
   if (/red|burgundy|wine|crimson|navy|black|charcoal|forest|레드|버건디|와인|네이비|블랙|차콜|다크/.test(blob)) {
-    const isVividDye = /red|burgundy|wine|crimson|indigo|레드|버건디|와인|이염/.test(blob);
+    const isVividDye =
+      /red|burgundy|wine|crimson|indigo|레드|버건디|와인|이염/.test(blob) ||
+      /이염/.test(String(garment?.care_tip || ''));
     return {
       colorGroup: 'dark_vivid',
       colorBleedRisk: isVividDye ? 'high' : 'medium',
+      colorUnknown: false,
     };
   }
 
   const lum = parseHexLuminance(garment?.color_hex);
   if (lum !== null) {
-    if (lum >= 185) return { colorGroup: 'white_light', colorBleedRisk: 'low' };
-    if (lum <= 95) return { colorGroup: 'dark_vivid', colorBleedRisk: 'medium' };
+    if (lum >= 185) return { colorGroup: 'white_light', colorBleedRisk: 'low', colorUnknown: false };
+    if (lum <= 95) return { colorGroup: 'dark_vivid', colorBleedRisk: 'medium', colorUnknown: false };
+    return { colorGroup: 'dark_vivid', colorBleedRisk: 'medium', colorUnknown: false };
   }
-  return { colorGroup: 'dark_vivid', colorBleedRisk: 'medium' };
+  return { colorGroup: 'dark_vivid', colorBleedRisk: 'medium', colorUnknown: true };
+}
+
+const WASH_METHOD_TIP_RE =
+  /세탁기|물세탁|손세탁|울\s*코스|표준\s*코스|드라이|machine\s*wash|hand\s*wash|dry\s*clean|\d+\s*(?:°|도)/;
+const NEGATED_TIP_RE = /금지|불가|마세요|do\s*not|don['’]t|\bno\b/;
+const WASH_ALONE_RE = /단독|따로|분리\s*세탁|separate|wash\s*alone/;
+
+const careTipText = (garment: Record<string, any> | null | undefined): string =>
+  typeof garment?.care_tip === 'string' ? garment.care_tip.toLowerCase() : '';
+
+/** "라벨 확인" 같은 안내 글은 소재나 세탁 방법의 근거로 보지 않아요. */
+function hasMaterialOrWashTip(garment: Record<string, any> | null | undefined): boolean {
+  if (!garment) return false;
+  if ([garment.fabric, garment.material_composition].some((v) => String(v ?? '').trim())) return true;
+  const tip = careTipText(garment);
+  return WASH_METHOD_TIP_RE.test(tip) && !NEGATED_TIP_RE.test(tip);
+}
+
+function isCareUnknown(garment: Record<string, any>, care: GarmentCareProfile): boolean {
+  if (care.source !== 'inferred' || care.rawLabelText || care.washMethod !== 'machine_normal') {
+    return false;
+  }
+  if (hasMaterialOrWashTip(garment)) return false;
+  const text = [garment?.name, garment?.name_en, garment?.subcategory]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  return !DENIM_OR_TROUSER_RE.test(text);
+}
+
+/** 직접 고르거나 라벨에서 읽은 색이 먼저예요. 없으면 옷 정보에서 찾고, 그래도 없으면 모르는 색이에요. */
+function washColor({ garment, care }: LaundryBucketItem) {
+  const found = inferColorGroupAndBleed(garment);
+  if (care.source === 'inferred' || !care.colorGroup) return found;
+  // 세탁 방법만 고쳐도 짐작한 기본 색이 함께 저장돼요. 그 값 그대로면 여전히 모르는 색이에요.
+  const keptGuess =
+    care.source !== 'care_label_scan' &&
+    care.colorGroup === found.colorGroup &&
+    care.colorBleedRisk === found.colorBleedRisk;
+  if (found.colorUnknown && keptGuess) return found;
+  return {
+    colorGroup: care.colorGroup,
+    colorBleedRisk: care.colorBleedRisk ?? found.colorBleedRisk,
+    colorUnknown: false,
+  };
 }
 
 function normalizeTemp(raw: unknown): GarmentCareProfile['waterTempC'] {
@@ -407,7 +463,7 @@ export function inferGarmentCareProfile(garment: Record<string, any> | null | un
   }
 
   // 5. Denim / Corduroy / Structured Trousers -> Cold machine wash, no tumble dry
-  if (/denim|jean|corduroy|slacks|trouser|데님|청바지|코듀로이|슬랙스/.test(text)) {
+  if (DENIM_OR_TROUSER_RE.test(text)) {
     return {
       washMethod: 'machine_normal',
       waterTempC: 30,
@@ -760,11 +816,14 @@ export function sortLaundryBasket(
     care: resolveGarmentCareProfile(garment),
   }));
 
+  let unknownCareCount = 0;
   for (const entry of resolvedItems) {
-    const { care } = entry;
+    const { garment, care } = entry;
+    const careUnknown = isCareUnknown(garment, care);
     const waterWash = care.washMethod !== 'dry_clean_only' && care.washMethod !== 'spot_clean';
-    if (!care.washMethod || care.rawLabelText || (waterWash && !care.waterTempC)) {
+    if (!care.washMethod || care.rawLabelText || (waterWash && !care.waterTempC) || careUnknown) {
       bucketMap.check_label.push(entry);
+      if (careUnknown) unknownCareCount += 1;
     } else if (care.washMethod === 'dry_clean_only') {
       bucketMap.dry_clean.push(entry);
     } else if (care.washMethod === 'spot_clean') {
@@ -887,7 +946,8 @@ export function sortLaundryBasket(
       e.care.washMethod !== 'spot_clean' &&
       (e.care.colorBleedRisk === 'high' || e.care.colorGroup === 'denim_indigo')
   );
-  if (bleedRiskItems.length > 0 && bucketMap.light_normal.length > 0) {
+  const lightDarkBleedFired = bleedRiskItems.length > 0 && bucketMap.light_normal.length > 0;
+  if (lightDarkBleedFired) {
     conflicts.push({
       id: 'color-bleed-risk',
       severity: 'critical',
@@ -900,6 +960,37 @@ export function sortLaundryBasket(
         ...bleedRiskItems.map((e) => Number(e.garment.id)),
         ...bucketMap.light_normal.map((e) => Number(e.garment.id)),
       ],
+    });
+  }
+
+  // 한 코스 안에서도 진한 색이 다른 색에, 어두운 색이 밝은 색에 물들 수 있어요. 데님끼리는 함께 빨아요.
+  const bleeds = (e: LaundryBucketItem, other: LaundryBucketItem) => {
+    const from = washColor(e);
+    const to = washColor(other);
+    if (from.colorGroup === 'denim_indigo' && to.colorGroup === 'denim_indigo') return false;
+    return (
+      from.colorBleedRisk === 'high' ||
+      from.colorGroup === 'denim_indigo' ||
+      (to.colorGroup === 'white_light' && from.colorGroup !== 'white_light')
+    );
+  };
+  const bleedLoad = lightDarkBleedFired
+    ? undefined
+    : [bucketMap.dark_normal, bucketMap.wool_hand].find((load) =>
+        load.some((e) =>
+          load.some((other) => other !== e && bleeds(e, other))
+        )
+      );
+  if (bleedLoad) {
+    conflicts.push({
+      id: 'color-bleed-risk-same-load',
+      severity: 'critical',
+      code: 'color_bleed_risk',
+      titleKo: '함께 빨면 이염될 수 있어요',
+      titleEn: 'These colors may bleed onto each other',
+      detailKo: '진한 색은 밝은 색이나 다른 색과 따로 빨아 주세요.',
+      detailEn: 'Wash deep colors apart from light or different colors.',
+      affectedGarmentIds: bleedLoad.map((e) => Number(e.garment.id)),
     });
   }
 
@@ -941,21 +1032,70 @@ export function sortLaundryBasket(
     });
   }
 
-  const canWashTogether = !needsCheck && buckets.length <= 1 && !conflicts.some((c) => c.severity === 'critical');
-  const headlineKo = canWashTogether
-    ? `${list.length}벌 모두 한 코스로 안전하게 함께 세탁할 수 있습니다.`
-    : `${list.length}벌 중 분리 세탁이 필요한 항목이 있어 ${buckets.length}개 코스로 자동 분류했습니다.`;
-  const headlineEn = canWashTogether
-    ? `All ${list.length} item(s) are safe to wash together in 1 course.`
-    : `${list.length} item(s) auto-sorted into ${buckets.length} separate care courses.`;
+  const singleBucket = buckets.length === 1 ? buckets[0] : null;
+  const hasUnknownColor = [bucketMap.light_normal, bucketMap.dark_normal, bucketMap.wool_hand].some(
+    (load) => load.length >= 2 && load.some((e) => washColor(e).colorUnknown)
+  );
+  // 따로 빨라고 적힌 옷과, 손세탁과 울 코스가 섞인 묶음은 한 번에 빨지 않아요.
+  const needsSeparateLoads =
+    [bucketMap.light_normal, bucketMap.dark_normal, bucketMap.wool_hand].some(
+      (load) => load.length >= 2 && load.some((e) => WASH_ALONE_RE.test(careTipText(e.garment)))
+    ) || new Set(bucketMap.wool_hand.map((e) => e.care.washMethod)).size > 1;
+  const hasCriticalConflict = conflicts.some((c) => c.severity === 'critical');
+  const isSingleWashableBucket =
+    singleBucket !== null &&
+    (singleBucket.key === 'light_normal' ||
+      singleBucket.key === 'dark_normal' ||
+      singleBucket.key === 'wool_hand');
+  const canWashTogether = Boolean(
+    !needsCheck && isSingleWashableBucket && !hasCriticalConflict && !hasUnknownColor && !needsSeparateLoads
+  );
+
+  let headlineKo: string;
+  let headlineEn: string;
+  if (canWashTogether) {
+    if (list.length === 1) {
+      headlineKo = '이 옷은 아래 코스로 세탁하면 돼요. 세탁 전에 라벨을 확인하세요.';
+      headlineEn = 'Wash this item on the course below. Check the care label first.';
+    } else {
+      headlineKo = `${list.length}벌은 한 코스로 함께 세탁할 수 있어요. 세탁 전에 라벨을 확인하세요.`;
+      headlineEn = `${list.length} items can go in one wash. Check the care labels first.`;
+    }
+  } else if (needsCheck) {
+    if (unknownCareCount > 0) {
+      headlineKo = `${unknownCareCount}벌은 소재를 몰라서 세탁 방법을 정하지 못했어요. 세탁 라벨을 확인하세요.`;
+      headlineEn = `${unknownCareCount} ${unknownCareCount === 1 ? 'item has' : 'items have'} no fabric information. Check the care labels before washing.`;
+    } else {
+      headlineKo = '세탁 방법을 확인해야 하는 옷이 있어요.';
+      headlineEn = 'Check the care labels before washing.';
+    }
+  } else if (singleBucket?.key === 'dry_clean') {
+    headlineKo = '물세탁하지 말고 세탁소에 맡기세요. 세탁 라벨도 확인하세요.';
+    headlineEn = 'Do not wash in water. Take to a dry cleaner and check the care label.';
+  } else if (singleBucket?.key === 'spot_clean') {
+    headlineKo = '세탁기에 넣지 말고 부분 세탁하세요. 세탁 라벨도 확인하세요.';
+    headlineEn = 'Do not machine wash. Spot clean and check the care label.';
+  } else if (singleBucket && needsSeparateLoads) {
+    headlineKo = '따로 빨아야 하는 옷이 있어요. 세탁 라벨을 확인하세요.';
+    headlineEn = 'Some items need their own wash. Check the care labels.';
+  } else if (singleBucket && hasUnknownColor) {
+    headlineKo = '이염될 색인지 알 수 없는 옷이 있어요. 세탁 라벨을 확인하고 따로 빨아 주세요.';
+    headlineEn = 'Some items may or may not bleed color. Check the care labels and wash them separately.';
+  } else if (singleBucket) {
+    headlineKo = '이염될 수 있는 옷이 있어요. 따로 빨아 주세요.';
+    headlineEn = 'Some items may bleed color. Wash them separately.';
+  } else {
+    headlineKo = `${list.length}벌 중 분리 세탁이 필요한 항목이 있어 ${buckets.length}개 코스로 자동 분류했습니다.`;
+    headlineEn = `${list.length} item(s) auto-sorted into ${buckets.length} separate care courses.`;
+  }
 
   return {
     totalCount: list.length,
     buckets,
     conflicts,
     canWashTogether,
-    headlineKo: needsCheck ? '세탁 방법을 확인해야 하는 옷이 있어요.' : headlineKo,
-    headlineEn: needsCheck ? 'Check the care labels before washing.' : headlineEn,
+    headlineKo,
+    headlineEn,
   };
 }
 

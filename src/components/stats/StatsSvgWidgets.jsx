@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import { hasUnresolvedWearCounts } from '../../services/demoCalendarStore.ts';
+import { averageCostPerWear } from '../../shared/costPerWear.js';
 import { formatKRW } from '../../utils/api.ts';
 import { tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
@@ -45,18 +46,7 @@ export function WardrobeHeroSummaryCard({
     } = computeWardrobeUtilization(garments);
     const totalWears = garments.reduce((acc, g) => acc + (Number(g?.wear_count) || 0), 0);
 
-    const pricedWithWears = garments.filter(
-      (g) => (Number(g.price) || 0) > 0 && (Number(g.wear_count) || 0) > 0
-    );
-    const avgCpw =
-      pricedWithWears.length > 0
-        ? Math.round(
-            pricedWithWears.reduce(
-              (sum, g) => sum + Number(g.price) / Math.max(1, Number(g.wear_count)),
-              0
-            ) / pricedWithWears.length
-          )
-        : 0;
+    const { average: avgCpw, count: pricedWornCount } = averageCostPerWear(garments);
 
     const avgWearPerItem = totalItems > 0 ? (totalWears / totalItems).toFixed(1) : '0.0';
 
@@ -66,7 +56,7 @@ export function WardrobeHeroSummaryCard({
       totalWears,
       utilizationPct,
       avgCpw,
-      pricedWornCount: pricedWithWears.length,
+      pricedWornCount,
       avgWearPerItem,
     };
   }, [garments]);

@@ -182,6 +182,13 @@ describe('Wave 4 Native iOS/Android Packaging, Service Worker Push & Humanized N
     assert.match(src, /data-notif-toggle=\{item\.field\}/);
     assert.match(src, /매일 아침 날씨 코디 알림 \(07:30\)/);
     assert.match(src, /잠자는 옷 주간 알림/);
+    assert.ok(src.includes('(준비 중)'));
+    assert.ok(src.includes('아직 보내지 않아요'));
+
+    const overview = readRepoFile('site/public/overview/index.html');
+    for (const stale of ['미착용 알림', 'idle-item (unworn) alerts', 'Alerts point out idle']) {
+      assert.equal(overview.includes(stale), false, `Stale alert copy found in overview: ${stale}`);
+    }
 
     // Humanizer UI gate: ensure newly added notification section contains zero forbidden copy
     const startIdx = src.indexOf('data-account-notifications-card="true"');
@@ -381,5 +388,30 @@ describe('Wave 4 Native iOS/Android Packaging, Service Worker Push & Humanized N
     assert.equal(okKo.getState().saving, false);
     assert.equal(okKo.getState().subscriptionCount, 1);
     assert.deepEqual(okKo.capsules, ['알림 설정을 켰어요']);
+
+    let sleeperEnableCalls = 0;
+    const sleeperOffKo = createNotificationHarness('ko', basePrefs, async () => {
+      sleeperEnableCalls += 1;
+      return { ok: true };
+    });
+    await sleeperOffKo.handleToggleNotification('sleeper_weekly');
+    assert.equal(sleeperEnableCalls, 0);
+    assert.equal(sleeperOffKo.getState().sleeperWeeklyEnabled, false);
+
+    const sleeperOnKo = createNotificationHarness(
+      'ko',
+      { ...basePrefs, sleeperWeeklyEnabled: true },
+      async () => ({
+        ok: true,
+        prefs: {
+          dailyWeatherEnabled: false,
+          sleeperWeeklyEnabled: false,
+          subscriptionCount: 0,
+        },
+      })
+    );
+    await sleeperOnKo.handleToggleNotification('sleeper_weekly');
+    assert.equal(sleeperOnKo.getState().sleeperWeeklyEnabled, false);
+    assert.equal(sleeperOnKo.getState().saving, false);
   });
 });

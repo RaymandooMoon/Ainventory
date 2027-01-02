@@ -8,7 +8,7 @@ import type { GarmentRecord, UserProfile } from '../contracts/carbonDesignContra
 import { ACCOUNT_CHANGED, matchesMember } from '../shared/memberConfirmation.js';
 import { decideShoppingVerdict, scoreOwnedItem } from '../shared/shoppingSimilarity.js';
 import { mergeGarmentDetails } from '../shared/garmentEditPatch.js';
-import { costPerWear } from '../shared/costPerWear.js';
+import { averageCostPerWear, costPerWear } from '../shared/costPerWear.js';
 import { filterActiveClosetGarments, normalizeGarmentStatus } from '../shared/garmentStatus.js';
 import {
   ACCESSORY_JEWELRY_BY_SUBCATEGORY,
@@ -2582,7 +2582,7 @@ export async function handleStandaloneApiFallback(
     const totalItems = activeSeededGarments.length;
     const totalValue = activeSeededGarments.reduce((acc, g) => acc + (Number(g.price) || 0), 0);
     const totalWears = activeSeededGarments.reduce((acc, g) => acc + (Number(g.wear_count) || 0), 0);
-    const avgCpw = totalWears > 0 ? Math.round(totalValue / totalWears) : 0;
+    const { average: avgCpw } = averageCostPerWear(activeSeededGarments);
 
     const nowMs = Date.now();
     const withDaysSinceWorn = activeSeededGarments.map((g) => {

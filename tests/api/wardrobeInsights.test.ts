@@ -234,6 +234,7 @@ describe('API: Wardrobe Insights Routes (Weather H-05, RBAC M-03, Analytics Prot
     assert.equal(body.totalItems, 3);
     assert.equal(body.totalValue, 250000);
     assert.equal(body.totalWears, 6);
+    assert.equal(body.avgCpw, 45000);
     assert.ok(Array.isArray(body.sleepingItems));
     assert.deepEqual(body.sleepingGarments, body.sleepingItems);
     assert.ok(Array.isArray(body.categoryDistribution));
