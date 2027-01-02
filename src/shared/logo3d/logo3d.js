@@ -229,7 +229,8 @@ const api = {
   nudge(a = 1) { if (live()) { for (let q = 0; q < 5; q++) logo.world.nudge(q, 0, 0.9 * a * (0.7 + 0.3 * Math.sin(q * 2.1))); wake(); request(); } },
   /* something rolled along the rod from a to b (0..1 across the host): the i watches it, and the garments whose hooks it went over swing, one after the other. Without a and b it has gone. */
   roll(a, b) {
-    if (b === undefined) { if (logo) logo.world.look = null; return; }
+    if (!logo?.world) return;                             /* not built yet: a fast reader is already past it */
+    if (b === undefined) { logo.world.look = null; return; }
     const d = Math.sign(b - a); if (!d || !live()) return;
     logo.world.look = [b * 1120 - 562, RODY]; request();
     let hit = false; for (let q = 0; q < 5; q++) { const u = (logo.world.hangers[q].x + 562) / 1120; if ((u - a) * d > 0 && (u - b) * d <= 0) { logo.world.nudge(q, 90 * d, -3.6); logo.world.hangers[q].vth += 2.8 * d; hit = true; } }

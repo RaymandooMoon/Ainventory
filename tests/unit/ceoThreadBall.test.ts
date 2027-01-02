@@ -35,3 +35,15 @@ describe('the ball of thread on /ceo/', () => {
     assert.ok(!html.includes('img/gold.webp'));
   });
 });
+
+describe('the last card of /ceo/', () => {
+  it('starts the show when the reader jumped there before it was ready', () => {
+    const js = read('js/finale.js');
+    assert.match(js, /const look=\(\)=>\{if\([^)]*!ready/, 'a card seen before the show is ready must not count as shown');
+    assert.match(js, /look\(\);go\(\)/, 'start() must ask for the first frame itself');
+  });
+
+  it('draws the threads of the still ball with a style, or the page rule for every svg path makes them thick and gold', () => {
+    assert.match(ball.svg(0.235), /<path[^>]* style="fill:none;stroke:#5a3600;stroke-width:\.07/);
+  });
+});
