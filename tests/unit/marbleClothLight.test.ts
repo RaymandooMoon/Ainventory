@@ -124,6 +124,6 @@ describe('오목한 자리의 빛은 구슬 둘레에 놓여요', () => {
       assert.ok(!sceneSource.includes(gone), gone);
     }
     assert.ok(sceneSource.includes('float shadowMask = exp(-mDist2 / (mR2 * 1.48)) * min(1.5, mPress);'));
-    assert.ok(sceneSource.includes('float causticCore = exp(-mDist2 / (mR2 * 0.78)) * uMarbleOpacity;'));
+    assert.ok(sceneSource.includes('float causticCore = exp(-mDist2 / (mR2 * 0.78)) * uMarbleOpacity * uMarbleGlass;'));
   });
 });

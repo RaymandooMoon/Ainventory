@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { classicThreadBall } from '../../scripts/ceo-3d/thread-ball.mjs';
 
 const ceo = new URL('../../site/public/ceo/', import.meta.url);
 const read = (f: string) => readFileSync(new URL(f, ceo), 'utf8');
@@ -26,6 +27,15 @@ describe('the ball of thread on /ceo/', () => {
     assert.deepEqual(numbers(ball.glsl).slice(0, 23), numbers(ball.wgsl).slice(0, 23));
     assert.match(ball.glsl, /vec3 wind\(vec3 p,float fine,out float lit\)/);
     assert.match(ball.wgsl, /fn wind\(p:vec3f,fine:f32\)->vec4f/);
+  });
+
+  it('comes from the source that the home page uses', () => {
+    const source = readFileSync(new URL('../../src/shared/threadBall.js', import.meta.url), 'utf8');
+    assert.equal(read('js/thread-ball.js'), classicThreadBall(source), 'run node scripts/ceo-3d/build.mjs');
+    const site = (f: string) => readFileSync(new URL(`../../src/${f}`, import.meta.url), 'utf8');
+    for (const f of ['components/auth/loginThreeScenes.ts', 'three/stages/stageMaterials.ts']) assert.match(site(f), /shared\/threadBall\.js/);
+    assert.match(site('site/SiteMarbleHero.tsx'), /marbleLook: 'thread'/);
+    assert.ok(!/marbleLook/.test(site('components/auth/LoginBackdropCanvas.tsx')), 'the app keeps its glass marble');
   });
 
   it('is loaded before the scripts that draw it, and the old bead is gone', () => {
