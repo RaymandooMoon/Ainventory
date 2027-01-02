@@ -59,10 +59,10 @@
     "unitSuites": 383,
     "apiSuites": 147,
     "e2eSuites": 37,
-    "caseCount": 4495,
+    "caseCount": 4499,
     "roundedPlus": "4490+",
-    "summaryShort": "567개 파일 · 작성한 자동 시험 항목 4495개",
-    "summaryLine": "작성한 자동 시험 항목 4495개(567개 파일) · 웹 · Android"
+    "summaryShort": "567개 파일 · 작성한 자동 시험 항목 4499개",
+    "summaryLine": "작성한 자동 시험 항목 4499개(567개 파일) · 웹 · Android"
   },
   "garment": {
     "beforeBytes": 582332,
