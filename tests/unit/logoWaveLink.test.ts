@@ -133,3 +133,16 @@ describe('the logo rides on the wave of the scene behind it', () => {
     assert.match(canvas, /ignorePointerDownSelector: '[^']*\.l3d\.is-live'/);
   });
 });
+
+describe('the start of the cloth in slices', () => {
+  it('ends in the very state of the start in one go, and no slice is long', () => {
+    const cloth = pieces(new Uint8Array(SIZE[0] * SIZE[1] * 4).fill(255));
+    const once = new World(cloth);
+    const sliced = new World(cloth, { later: true });
+    let slices = 0;
+    for (const run = sliced.settling(); !run.next().done; ) slices += 1;
+    assert.deepEqual(sliced.X, once.X);
+    assert.deepEqual(sliced.Nn, once.Nn);
+    assert.ok(slices > 80, `${slices} slices`);
+  });
+});

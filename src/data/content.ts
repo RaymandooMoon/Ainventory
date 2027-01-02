@@ -509,6 +509,7 @@ export interface SiteCopy {
     readonly kicker: string;
     readonly titleLead: string;
     readonly titleAccent: string;
+    readonly logoHint: string;
     readonly titleTail: string;
     readonly subtitle: string;
     readonly marbleHint: string;
@@ -858,6 +859,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       kicker: 'The CyberTrunk',
       titleLead: 'Welcome to your',
       titleAccent: 'iNVTRY',
+      logoHint: 'Give the clothes a push',
       titleTail: '',
       subtitle: 'Buy, wear, care, pass on. Manage the full lifecycle of your clothes.',
       heroTech: 'Built with Gemini on Google Cloud',
@@ -2343,6 +2345,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       kicker: 'The CyberTrunk',
       titleLead: '어서 오세요, 당신의 인벤토리에',
       titleAccent: 'iNVTRY',
+      logoHint: '옷을 만져 보세요',
       titleTail: '',
       subtitle: '사고, 입고, 관리하고, 떠나보내기까지. 내 옷의 라이프사이클을 관리해요.',
       heroTech: 'Gemini · Google Cloud 기반',

@@ -40,6 +40,8 @@ type Ground = 'dark' | 'light';
 export interface SiteHeroLogoProps {
   /** What the logo stands for in the sentence, for screen readers. */
   readonly label: string;
+  /** The small line under the logo until somebody has touched it. */
+  readonly hint: string;
   readonly ground: 'dark' | 'light';
   /** The page's snow, 0 to 3: it lies on the clothes while the page itself lets it fall. */
   readonly snowLevel: 0 | 1 | 2 | 3;
@@ -60,6 +62,7 @@ export interface SiteHeroLogoProps {
  */
 export default function SiteHeroLogo({
   label,
+  hint,
   ground,
   snowLevel,
   canStart,
@@ -177,6 +180,7 @@ export default function SiteHeroLogo({
           />
         ))}
       </span>
+      <span className="l3d-hint" data-text={hint} />
     </span>
   );
 }

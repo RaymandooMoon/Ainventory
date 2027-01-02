@@ -139,7 +139,8 @@ export class Logo {
   async build() {
     const pause = slicer(), px = await loadAtlas(this.atlas), P = pieces(px), r = this.renderer; this.rodTop = P.rodTop;
     const field = { value: new THREE.DataTexture(px, SIZE[0], SIZE[1], THREE.RGBAFormat, THREE.UnsignedByteType) }; field.value.magFilter = field.value.minFilter = THREE.LinearFilter; field.value.needsUpdate = true; this.field = field.value;
-    const world = this.world = new World(P); world.viewW = this.half * 2; await pause();
+    const world = this.world = new World(P, { later: true }); world.viewW = this.half * 2; await pause();
+    for (const run = world.settling(); !run.next().done;) { await pause(); if (this.gone) return; }          /* a page that is scrolling meanwhile keeps its frames */
     const tex = a => { const t = new THREE.DataTexture(a, TW, world.rows, THREE.RGBAFormat, THREE.FloatType); t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true; return t; };
     this.posTex = tex(world.X); this.norTex = tex(world.Nn);
     const wash = { value: this.washTex = await this._picture(this.wash) }; this.uPaint = { value: null }; this.uFree = { value: null }; this.uDark = { value: 1 }; this.uBack = { value: new THREE.Vector3() }; await this._load(this.dark);

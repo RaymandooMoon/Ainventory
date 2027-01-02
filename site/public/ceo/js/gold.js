@@ -66,7 +66,7 @@ const finale=()=>{const w=(e,k,o)=>e?.animate?.(k,o),p=at;
 const arrive=(v,loud)=>{if(home===v)return;home=v;if(v&&loud)finale()};
 const frame=now=>{raf=0;if(!P||!live())return;
  const y=scrollY-G.my,dt=Math.min(.05,(now-last)/1e3||.016);last=now;
- const d=y-s,far=Math.abs(d)>G.vh*1.5;if(far||!on)s=clamp(y,P.s0-1,P.s1+1);else s+=d*(1-Math.exp(-dt*10));
+ const d=y-s,far=Math.abs(d)>G.vh*1.5;if(far||!on)s=clamp(y,P.s0-1,P.s1+1);else s=clamp(s+d*(1-Math.exp(-dt*10)),y-110,y+110);
  if(Math.abs(y-s)<.3)s=y;const v=clamp(s,P.s0,P.s1);
  if(s<=P.s0&&y<=P.s0){if(on){const h=P.at(P.s0),g=window.__metal?.gold?.();if(g)put(g[0]-main.getBoundingClientRect().left,g[1]-G.my,g[2]);else put(h.x,h.y,h.r);shade.style.opacity=0;window.__metal?.tilt?.(-.9);show(false);arrive(false);at=off=null;window.__cloth?.logo?.roll?.()}return}
  const was=at,p=P.at(v);

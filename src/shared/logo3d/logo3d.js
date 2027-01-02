@@ -11,16 +11,22 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const clock = { now: () => performance.now(), raf: f => requestAnimationFrame(f), caf: id => cancelAnimationFrame(id) };
 const SLOW = 'invtry-logo3d-slow', remembered = () => { try { return sessionStorage.getItem(SLOW) === '1'; } catch (e) { return false; } };
 
+/* the host's own small line (.l3d-hint) that the clothes can be touched: from the first moving picture until somebody has touched them, once for this browser; one soft swing goes with it */
+const TOUCHED = 'invtry-logo3d-touched'; let greeted = false, known = null;
+
 export function mount(el, opt = {}) {
 const mqStill = matchMedia('(prefers-reduced-motion: reduce)'), mqDark = matchMedia('(prefers-color-scheme: dark)'), root = document.documentElement;
 const view = el.querySelector('.l3d-view') || el, ac = new AbortController(), sig = { signal: ac.signal }, on = (t, f, o) => el.addEventListener(t, f, Object.assign({}, sig, o));
 const base = opt.base === undefined ? 'assets/' : opt.base, play = opt.interactive !== false, B = Object.assign({ x: 40, y: 66 }, opt.bleed);
+const hint = play ? el.querySelector('.l3d-hint') : null;
+if (hint && known === null) { try { known = localStorage.getItem(TOUCHED) === '1'; } catch (e) { known = false; } }
+const learnt = () => { if (!hint || known) return; known = true; hint.classList.remove('on'); try { localStorage.setItem(TOUCHED, '1'); } catch (e) { } };
 const say = (code, name) => { if (opt.onSay) opt.onSay(code, name); };
 const want = Object.assign({ rain: 0, snow: 0, wind: 0 }, opt.weather);
 /* the ground: opt.dark, or the page's own <html data-theme>, or the system's */
 const themed = () => root.dataset.theme ? root.dataset.theme === 'dark' : mqDark.matches;
 let dark = opt.dark === undefined ? themed() : !!opt.dark;
-let logo = null, canvas = null, dead = false, building = false, shown = false, held = false, frozen = false, raf = 0, last = 0, onScreen = false, gone = false;
+let logo = null, canvas = null, dead = false, building = false, shown = false, held = false, frozen = false, raf = 0, last = 0, onScreen = false, whole = false, gone = false;
 let lastMove = 0, lastTouch = -1e9, sel = -1;
 const S = { yaw: 0, pitch: 0, vy: 0, vp: 0, ty: 0, tp: 0, drag: false, keyT: 0 };
 const F = { n: 0, t: 0, fps: 0, slow: 0, crawl: 0, top: Math.min(window.devicePixelRatio || 1, opt.maxPixelRatio || 2), pr: 1, trial: 0, capped: false, from: 0, sim: 0, leave: 0, calm: 0 }; F.pr = F.top;
@@ -43,7 +49,7 @@ async function ground() {
 /* ---------- live or still ---------- */
 const canLive = () => !dead && !gone && !held && !mqStill.matches;
 function mode() {
-  if (!canLive()) { stop(); el.classList.remove('is-live', 'dragging', 'on-cloth'); if (canvas && canvas.parentNode) canvas.remove(); shown = false; status(gone ? 'gone' : 'still'); }
+  if (!canLive()) { stop(); el.classList.remove('is-live', 'dragging', 'on-cloth'); hint?.classList.remove('on'); if (canvas && canvas.parentNode) canvas.remove(); shown = false; status(gone ? 'gone' : 'still'); }
   else start();
 }
 function fail() { dead = true; if (logo) { const l = logo; logo = null; try { l.dispose(); } catch (e) { } } mode(); }
@@ -74,7 +80,7 @@ function fit() { if (!logo || gone) return; const b = boxOf(); if (b.w > 0 && b.
 /* a new size empties the canvas: while frozen, the same pose is drawn once more */
 function once() { if (!frozen || !shown || !logo || !logo.ready || !canLive()) return; try { logo.render(); } catch (e) { fail(); } }
 const ro = new ResizeObserver(() => { fit(); once(); request(); }); ro.observe(el);
-const io = new IntersectionObserver(es => { for (const e of es) onScreen = e.isIntersecting; if (onScreen) { wake(); start(); } else stop(); }, { threshold: [0, 0.1] }); io.observe(el);
+const io = new IntersectionObserver(es => { for (const e of es) { onScreen = e.isIntersecting; whole = e.intersectionRatio > 0.75; } if (onScreen) { wake(); start(); } else stop(); }, { threshold: [0, 0.1, 0.8] }); io.observe(el);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wake(); start(); } else stop(); }, sig);
 mqStill.addEventListener('change', mode, sig);
 let mo = null;
@@ -113,6 +119,7 @@ function frame(t) {
   logo.yaw = S.yaw; logo.pitch = S.pitch;
   try { logo.render(); } catch (e) { fail(); return; }
   if (!shown) { if (logo.painted !== (dark ? 'dark' : 'light')) return; shown = true; F.from = t; F.n = F.t = 0; el.classList.add('is-live'); status('live'); }
+  if (hint && !known && whole) { hint.classList.add('on'); if (!greeted) { greeted = true; api.nudge(0.8); } }
   const pr = F.pr; pace(gap, t); if (F.pr !== pr) { try { logo.render(); } catch (e) { fail(); return; } }          /* a new picture size empties the canvas: drawn again before it is shown */
   if (F.leave && !w.fingers.length && (w.atHome() && !turning || t - F.leave > 4000)) { held = true; try { sessionStorage.setItem(SLOW, '1'); } catch (e) { } mode(); return; }
   if (w.active || turning || S.drag || logo.busy) lastMove = t;
@@ -171,6 +178,7 @@ function release(e) {
   if (logo && logo.ready) { logo.world.up(e.pointerId); if (![...ptr.values()].some(p => p.kind === 'cloth')) logo.world.look = null; }
   if (P.kind === 'turn') { S.drag = false; S.ty = S.tp = 0; } else if (P.kind !== 'none') lastTouch = clock.now();
   if (!ptr.size) el.classList.remove('dragging');
+  if (e.type === 'pointerup' && P.kind !== 'none') learnt();          /* a swipe that scrolls the page ends in pointercancel */
   wake(); request();
 }
 on('pointerup', release); on('pointercancel', release); on('lostpointercapture', release);
@@ -202,7 +210,7 @@ on('keydown', e => {
     if (!d) return;
     S.ty = clamp(S.ty + d[0], -0.62, 0.62); S.tp = clamp(S.tp + d[1], -0.28, 0.28); S.keyT = now + 1600;
   }
-  e.preventDefault(); wake(); request();
+  e.preventDefault(); learnt(); wake(); request();
 });
 }
 /* the page scrolling under the logo stirs the clothes a little */
@@ -240,7 +248,7 @@ const api = {
   /* true = keep the last picture and draw nothing, for a page where something else needs the graphics chip for a while */
   freeze(v) { if (frozen === !!v) return; frozen = !!v; if (frozen) stop(); else { wake(); request(); } },
   pause() { held = true; mode(); }, resume() { held = false; mode(); },
-  destroy() { if (gone) return; gone = true; stop(); ac.abort(); ro.disconnect(); io.disconnect(); if (mo) mo.disconnect(); el.classList.remove('is-live', 'dragging', 'on-cloth'); if (canvas) canvas.remove(); if (logo && !building) logo.dispose(); else if (logo) { logo.gone = true; logo.renderer.forceContextLoss(); /* its files may take a while yet: the graphics chip is given back now, the rest when they are here */ } logo = null; status('gone'); }
+  destroy() { if (gone) return; gone = true; stop(); ac.abort(); ro.disconnect(); io.disconnect(); if (mo) mo.disconnect(); el.classList.remove('is-live', 'dragging', 'on-cloth'); hint?.classList.remove('on'); if (canvas) canvas.remove(); if (logo && !building) logo.dispose(); else if (logo) { logo.gone = true; logo.renderer.forceContextLoss(); /* its files may take a while yet: the graphics chip is given back now, the rest when they are here */ } logo = null; status('gone'); }
 };
 /*@test*/
 if (opt.fallback !== false && (remembered() || /** @type {any} */ (navigator).connection?.saveData)) held = true;

@@ -48,7 +48,7 @@ const root=document.documentElement,box=document.querySelector('#invtry .shots')
 const figs=[...box.querySelectorAll('figure')];if(figs.length!==2)return;
 const cv=document.createElement('canvas');cv.setAttribute('aria-hidden','true');
 const gl=cv.getContext('webgl2',{alpha:true,premultipliedAlpha:true,antialias:true,depth:true,powerPreference:'default'});if(!gl)return;
-const free=()=>gl.getExtension('WEBGL_lose_context')?.loseContext();
+const free=()=>gl.getExtension('WEBGL_lose_context')?.loseContext();const par=gl.getExtension('KHR_parallel_shader_compile');
 /* ---- mesh: rounded-rectangle slab with a fully rounded side, a gold key, a shadow card ---- */
 const HB=[.5944,1.034],RC=.125,HZ=.052,RE=.034,CS=7,RN=5,V=[],I=[];
 const ring=(ins,z,nz)=>{const h=[HB[0]-ins,HB[1]-ins],r=RC-ins,nr=Math.sqrt(1-nz*nz);
@@ -65,7 +65,7 @@ cap(0,HZ,1);cap(rings.length-1,-HZ,-1);
  [[0,1,3,2],[4,6,7,5],[0,4,5,1],[2,3,7,6],[0,2,6,4],[1,5,7,3]].forEach(q=>I.push(b+q[0],b+q[1],b+q[2],b+q[0],b+q[2],b+q[3]))}
 const NB=I.length;{const b=V.length/7,x=HB[0]+.11,y=HB[1]+.11;V.push(-x,-y,0,0,0,1,2, x,-y,0,0,0,1,2, x,y,0,0,0,1,2, -x,y,0,0,0,1,2);I.push(b,b+1,b+2,b,b+2,b+3)}
 let P;try{const mk=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);return o};
- gl.getExtension('KHR_parallel_shader_compile');P=gl.createProgram();gl.attachShader(P,mk(gl.VERTEX_SHADER,VS));gl.attachShader(P,mk(gl.FRAGMENT_SHADER,INV_GLSL+FS));gl.linkProgram(P)}catch{free();return}
+ P=gl.createProgram();gl.attachShader(P,mk(gl.VERTEX_SHADER,VS));gl.attachShader(P,mk(gl.FRAGMENT_SHADER,INV_GLSL+FS));gl.linkProgram(P);gl.flush()}catch{free();return}
 const va=gl.createVertexArray();gl.bindVertexArray(va);gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(V),gl.STATIC_DRAW);
 [[0,3,0],[1,3,12],[2,1,24]].forEach(([l,n,o])=>{gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,n,gl.FLOAT,false,28,o)});
 gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(I),gl.STATIC_DRAW);
@@ -96,7 +96,7 @@ const aim=now=>{const b=box.getBoundingClientRect(),vh=innerHeight,s=Math.min(1,
   tgt[k][0]=((k?-4:4)-e*17+drag+sw)*D;tgt[k][1]=(e*6+sp)*D}};
 const rot=(y,x)=>{const cy=Math.cos(y),sy=Math.sin(y),cx=Math.cos(x),sx=Math.sin(x);return[cy,0,-sy, sy*sx,cx,cy*sx, sy*cx,-sx,cy*cx]};
 const draw=()=>{if(!ready||!geo||dead||!cv.width||!cv.height)return false;
- if(!U){if(!gl.getProgramParameter(P,gl.LINK_STATUS)){stop();return false}U={};for(const n of['M','C','RES','SC','DK','SH','S'])U[n]=gl.getUniformLocation(P,n)}
+ if(!U){if(par&&!gl.getProgramParameter(P,par.COMPLETION_STATUS_KHR)){setTimeout(kick,80);return false}if(!gl.getProgramParameter(P,gl.LINK_STATUS)){stop();return false}U={};for(const n of['M','C','RES','SC','DK','SH','S'])U[n]=gl.getUniformLocation(P,n)}
  const bw=gl.drawingBufferWidth,bh=gl.drawingBufferHeight;if(!bw||!bh){stop();return false}if(bw!==cv.width||bh!==cv.height)return shrink()&&draw();
  gl.viewport(0,0,bw,bh);gl.useProgram(P);gl.bindVertexArray(va);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  const dk=root.dataset.theme==='light'?0:1;gl.uniform2f(U.RES,cv.width,cv.height);gl.uniform1f(U.SC,geo.sc);gl.uniform1f(U.DK,dk);gl.uniform1f(U.SH,dk?.5:.2);gl.uniform1i(U.S,0);gl.activeTexture(gl.TEXTURE0);
