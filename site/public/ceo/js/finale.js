@@ -73,7 +73,7 @@ const draw=()=>{const cy=Math.cos(rot.y),sy=Math.sin(rot.y),cp=Math.cos(rot.p),s
   else{x=X[q];y=X[q+1];z=X[q+2];if(w>-.2&&w<1.3){const d=(SL[i][2]*1.05-w)/.075;glow=Math.exp(-d*d);z+=glow*.32;r*=1+glow*.16}}
   if(on>0){const a=cy*x+sy*z,b=cy*z-sy*x,c=cp*y-sp*b,d=cp*b+sp*y;x=mix(x,a,on);y=mix(y,c,on);z=mix(z,d,on)}
   const s=z<-90?0:CAM/(CAM-Math.min(z,CAM-1.2)),far=clamp((z+15)/6,0,1);
-  D[o]=(C.x+x*s*C.u)*k;D[o+1]=(C.y+y*s*C.u)*k;D[o+2]=z*C.u*k;D[o+3]=r*s*C.u*k*sm(far);D[o+4]=Math.max(0,Math.abs(z-.2)-1.1)*(z>0?4.2:.5)*k;D[o+5]=g?1:0;D[o+6]=glow;D[o+7]=clamp((z+1.1)*.5,.05,3);if(!s)D[o+3]=0}
+  D[o]=(C.x+x*s*C.u)*k;D[o+1]=(C.y+y*s*C.u)*k;D[o+2]=z*C.u*k;D[o+3]=r*s*C.u*k*sm(far)*(g?1:clamp((y*s-C.b)/.1+.6,0,1)*clamp((x*s-C.l)/.1+.6,0,1));/* out of sight before it comes to the words below, or beside on a wide page */D[o+4]=Math.max(0,Math.abs(z-.2)-1.1)*(z>0?4.2:.5)*k;D[o+5]=g?1:0;D[o+6]=glow;D[o+7]=clamp((z+1.1)*.5,.05,3);if(!s)D[o+3]=0}
  order.sort((a,b)=>D[a*8+2]-D[b*8+2]);const E=draw.b||(draw.b=new Float32Array(N*8));let n=0;for(const i of order)if(D[i*8+3]>.4)E.set(D.subarray(i*8,i*8+8),8*n++);
  gl.viewport(0,0,cv.width,cv.height);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);if(!n)return;
  gl.useProgram(prog);gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,E.subarray(0,n*8),gl.DYNAMIC_DRAW);

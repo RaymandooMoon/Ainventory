@@ -84,7 +84,7 @@ describe('the months on /ceo/ grow by themselves', () => {
   });
 
   it('has no number of months written by hand in the page', () => {
-    for (const name of ['total', 'pile', 'per', 'binsa', 'binsb', 'table', 'notecap', 'noteunit', 'cnt0', 'cnt1', 'cnt2', 'cnt3', 'cnt4', 'cnt5']) {
+    for (const name of ['total', 'pile', 'per', 'binsa', 'binsb', 'table', 'notecap', 'cnt0', 'cnt1', 'cnt2', 'cnt3', 'cnt4', 'cnt5']) {
       assert.ok(source.includes(`data-m="${name}"`) && source.includes(`>{{M:${name}}}<`), name);
     }
     assert.doesNotMatch(source, /구슬 \d+개|\d+ beads|\b12[3-9] (?:beads|months)/);

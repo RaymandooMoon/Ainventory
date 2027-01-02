@@ -90,7 +90,6 @@
         row('g', two('자산', 'Assets'), '', none), row('c', pk('erp', 'ERP'), 1, cells('erp')), row('c', pk('acc', T.acc), 2, cells('acc')), row('c', 'iNVTRY', 3, cells()), row('tt', pk('ta', T.ta), '', cells('ta')),
         row('s', two('부채', 'Liabilities'), '', cells()), row('g', two('자본', 'Equity'), '', none), row('c', pk('cap', T.cap), 4, cells('cap')), row('c', pk('re', T.re), '', cells('re')), row('tt', pk('te', T.te), '', cells('ta'))].join('\n')}</tbody></table>`,
       notecap: two(`졸업 전에 일한 ${d.glass}개월(${job('kpmg').from} ~ ${job('jb').to})을 출발 밑천으로 보고 자본금에 적었습니다.`, `I entered the ${d.glass} months I worked before graduating (${job('kpmg').from} to ${job('jb').to}) as share capital: what I started with.`),
-      noteunit: two(`단위: 그해 12월 말까지 일한 개월 수입니다. ${y}년은 이번 달까지이고, 이번 달도 한 달로 셉니다. 겹치는 달은 한 번만 셌습니다.`, `Unit: months worked by the end of each December. ${y} runs up to this month, which counts as a full one. A month shared by two jobs is counted once.`),
     };
     d.split.forEach(([, n], i) => { out[`cnt${i}`] = cnt(n); }); out.cnt5 = cnt(d.glass);
     GROUPS.forEach((g, i) => { out[`when${i}`] = when(g); }); out.whenjb = when('jb'); out.whenkpmg = when('kpmg');
