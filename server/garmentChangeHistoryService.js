@@ -109,12 +109,16 @@ const ONCE_A_DAY = new Set(['brand', 'size', 'price', 'purchase_date', 'wear_cou
  */
 export async function recordGarmentChanges(conn, garmentId, changes) {
   const today = getSeoulTodayIso();
-  if (!isGarmentChangeRecording(today)) return;
+  if (!isGarmentChangeRecording(today) || !changes.length) return;
+  // An ownerless edit could otherwise appear in someone else's download when a closet becomes personal.
+  const garment = await conn.prepare('SELECT owner_user_id FROM garments WHERE id = ?').get(garmentId);
+  if (garment?.owner_user_id == null) return;
   for (const { field, from, to } of changes) {
     const sameDay = ONCE_A_DAY.has(field) || field === 'photo'
       ? await conn
           .prepare(`SELECT id, old_value FROM garment_changes
             WHERE garment_id = ? AND field = ? AND changed_day = ?
+              AND NOT EXISTS (SELECT 1 FROM transferred_garment_changes t WHERE t.id = garment_changes.id)
               AND (field = 'photo' OR old_value IS NOT NULL OR new_value IS NOT NULL)`)
           .get(garmentId, field, today)
       : null;

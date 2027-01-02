@@ -3,6 +3,66 @@ import { test } from 'node:test';
 import { createWorkerHandler } from '../../worker/index.js';
 import * as api from '../../src/utils/api.ts';
 import * as bridge from '../../src/utils/nativeBridge.ts';
+import { enqueueOfflineMutation, flushOfflineQueue } from '../../src/utils/offlineSync.ts';
+
+test('boot sends one open before offline sync settles and reads the session independently', async (t) => {
+  const boot: typeof api = await import(new URL('../../src/utils/api.ts?boot-sync', import.meta.url).href);
+  const old = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { visibilityState: 'visible' } });
+  boot.setCookieSessionActive(true, 10);
+  t.after(() => {
+    boot.setCookieSessionActive(false);
+    if (old) Object.defineProperty(globalThis, 'document', old);
+    else Reflect.deleteProperty(globalThis, 'document');
+  });
+  await enqueueOfflineMutation({ path: '/garments/1', method: 'PATCH', body: { price: 20 } });
+  let releaseSync!: () => void;
+  const waiting = new Promise<void>((resolve) => { releaseSync = resolve; });
+  const sync = flushOfflineQueue(async () => {
+    await waiting;
+    return { ok: true };
+  });
+  const calls: string[] = [];
+  let syncing = true;
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const accept = new Headers(init.headers).get('accept');
+    calls.push(accept ?? 'session');
+    assert.equal(url, '/api/auth/me');
+    if (syncing) throw new Error('missed open');
+    return Response.json({ user: { id: 10 } });
+  });
+  const session = boot.readBootSession();
+  const immediate = [...calls];
+  syncing = false;
+  releaseSync();
+  assert.equal(await sync, 1);
+  assert.deepEqual((await session).user, { id: 10 });
+  await boot.readBootSession();
+  assert.deepEqual(immediate, ['application/json;app-open=1']);
+  assert.deepEqual(calls, ['application/json;app-open=1', 'session', 'session']);
+});
+
+test('a local-only session gets the normal boot probe without an open', async (t) => {
+  const boot: typeof api = await import(new URL('../../src/utils/api.ts?boot-local', import.meta.url).href);
+  for (const [key, value] of Object.entries({
+    document: { visibilityState: 'visible' },
+    localStorage: { getItem: (key: string) => key === 'ainventory_auth_token' ? 'standalone-local' : null },
+  })) {
+    const old = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => {
+      if (old) Object.defineProperty(globalThis, key, old);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  const signals: boolean[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    signals.push(new Headers(init.headers).has('accept'));
+    return Response.json({});
+  });
+  await boot.readBootSession();
+  assert.deepEqual(signals, [false]);
+});
 
 test('only the first visible boot probe and a hidden-to-visible transition send an open', async (t) => {
   const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });

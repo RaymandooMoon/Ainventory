@@ -10,7 +10,7 @@ import {
   setGarmentChangeRecordFromForTests,
 } from '../../server/garmentChangeHistoryService.js';
 import { getSeoulTodayIso } from '../../src/shared/garmentLifePolicy.js';
-import { type CoreApiContext, type TestUser, baseGarment, startCoreApiServer } from '../helpers/coreApi.ts';
+import { type CoreApiContext, type TestUser, LIVE_FRAME_A, baseGarment, startCoreApiServer } from '../helpers/coreApi.ts';
 
 describe('garment change history', () => {
   let ctx: CoreApiContext;
@@ -231,37 +231,70 @@ describe('garment change history', () => {
     assert.doesNotMatch(await firstRead('worn'), /FOR UPDATE/, 'nothing changes while recording is off');
   });
 
-  it('erases a former owner’s cleared lines after an ordinary transfer, keeping the new owner’s edits', async () => {
+  it('keeps the new owner’s same-day photo and price edits when the former account is deleted', async () => {
     const member = await ctx.registerUser('change-former@example.com', 'Former');
     const shared = (await call('POST', '/closets', member, { name: 'Coats' })).body.closet.closetKey;
     await joinCloset(member, shared, ben);
     const coat = await add(member, shared, { ownership_scope: 'shared' });
-    await edit(member, coat, { price: 8 });
+    await edit(member, coat, { price: 8, image_data });
     for (const user of [member, ben]) {
       assert.equal((await call('POST', `/closets/${shared}/leave`, user, { reclaimOwnedItems: false })).status, 200);
     }
-    assert.deepEqual(await lines(coat), [['price', null, null, today]]);
-    await edit(ben, coat, { price: 13 });
+    assert.deepEqual(await lines(coat), [['price', null, null, today], ['photo', null, null, today]]);
+    await edit(ben, coat, { price: 13, image_data: LIVE_FRAME_A });
     const deleted = await call('DELETE', '/auth/account', member, { confirmPermanentDelete: true, expectedMemberId: member.id });
     assert.equal(deleted.status, 200);
-    assert.deepEqual(await lines(coat), [['price', '8', '13', today]]);
+    assert.deepEqual(await lines(coat), [['price', '8', '13', today], ['photo', null, null, today]]);
   });
 
-  it('erases history before a shared closet becomes personal and leaves unrelated and ambiguous rows alone', async () => {
+  it('erases the departing owner’s history, keeps the remaining owner’s and skips ambiguous edits', async () => {
     const member = await ctx.registerUser('change-shared@example.com', 'Shared');
     await joinCloset(ann, ann.defaultCloset, member);
     const coat = await add(member, ann.defaultCloset);
     const legacy = await add(ann, ann.defaultCloset);
     await edit(ann, id, { price: 15 });
-    await edit(ann, legacy, { price: 18 });
     await db().prepare('UPDATE garments SET owner_user_id = NULL WHERE id = ?').run(legacy);
+    await edit(ann, legacy, { price: 18 });
     await edit(member, coat, { price: 9 });
     const deleted = await call('DELETE', '/auth/account', member, { confirmPermanentDelete: true, expectedMemberId: member.id });
     assert.equal(deleted.status, 200);
     assert.ok(await db().prepare('SELECT id FROM garments WHERE id = ?').get(coat));
     assert.deepEqual(await lines(coat), []);
     assert.deepEqual(await lines(), [['price', '1000', '15', today]]);
-    assert.deepEqual(await lines(legacy), [['price', '1000', '18', today]]);
+    assert.deepEqual(await lines(legacy), []);
+  });
+
+  it('never exposes a shared ownerless edit in the remaining member’s download after account deletion', async () => {
+    const member = await ctx.registerUser('change-editor@example.com', 'Editor');
+    await joinCloset(ann, ann.defaultCloset, member);
+    const imported = await call('POST', '/garments/import-samples', ann, {
+      closet_owner: ann.defaultCloset, sample_keys: ['s4_spring_01_beige_trench'],
+    });
+    assert.equal(imported.status, 201);
+    const coat = imported.body.garments[0];
+    assert.equal(coat.owner_user_id, null);
+    assert.notEqual(coat.price, 18);
+    await edit(member, coat.id, { price: 18 });
+    const recorded = await lines(coat.id);
+    const deleted = await call('DELETE', '/auth/account', member, { confirmPermanentDelete: true, expectedMemberId: member.id });
+    assert.equal(deleted.status, 200);
+    const download = await call('GET', '/account/export', ann);
+    assert.equal(download.status, 200);
+    const { garments, garmentChanges } = download.body.backup;
+    assert.equal(garments.find((g: { id: number }) => g.id === coat.id)?.price, 18);
+    assert.deepEqual(garmentChanges.filter((c: { garmentId: number }) => c.garmentId === coat.id), []);
+    assert.deepEqual(recorded, []);
+  });
+
+  it('records ordinary personal garments but skips legacy garments with no owner even when alone', async () => {
+    const owner = await ctx.db.prepare('SELECT owner_user_id FROM garments WHERE id = ?').get(id);
+    assert.equal(owner?.owner_user_id, ann.id);
+    await edit(ann, id, { price: 12 });
+    assert.deepEqual(await lines(), [['price', '1000', '12', today]]);
+    const legacy = await add(ann, ann.defaultCloset);
+    await ctx.db.prepare('UPDATE garments SET owner_user_id = NULL WHERE id = ?').run(legacy);
+    await edit(ann, legacy, { price: 18 });
+    assert.deepEqual(await lines(legacy), []);
   });
 
   it('erases only the deleted owner’s history in surviving closets, even after leaving and switching recording off', async () => {

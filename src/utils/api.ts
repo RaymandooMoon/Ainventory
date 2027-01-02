@@ -1150,14 +1150,16 @@ const APP_OPEN_HEADERS = { Accept: 'application/json;app-open=1' };
 let firstBootProbe = true;
 
 export function readBootSession() {
-  const opened = firstBootProbe && document.visibilityState === 'visible' && !isEffectivelyOffline();
+  // App only probes a possible session, including an HttpOnly cookie we can't see yet.
+  const opened = firstBootProbe && document.visibilityState === 'visible';
   firstBootProbe = false;
-  return apiFetch('/auth/me', opened ? { headers: APP_OPEN_HEADERS } : {});
+  if (opened) void signalAppResume();
+  return apiFetch('/auth/me');
 }
 
 // Independent of closet polling, offline sync, and session refresh. Never replay a missed open.
 export async function signalAppResume(): Promise<void> {
-  if (isEffectivelyOffline() || getPendingLogoutMark() || isSampleDemoMode()) return;
+  if (isEffectivelyOffline() || getPendingLogoutMark() || isSampleDemoMode() || getStoredToken().startsWith('standalone')) return;
   await rawNetworkFetchOnce('/auth/me', { headers: APP_OPEN_HEADERS }).catch(() => {});
 }
 
@@ -1176,7 +1178,7 @@ async function rawNetworkFetch(
     if (!isAiConsentRequiredError(err) || options.signal?.aborted) throw err;
     const granted = await requestAiProcessingConsent();
     if (!granted || options.signal?.aborted) throw err;
-    return rawNetworkFetchOnce(path, options.headers === APP_OPEN_HEADERS ? {} : options);
+    return rawNetworkFetchOnce(path, options);
   }
 }
 
