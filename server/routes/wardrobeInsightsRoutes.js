@@ -29,6 +29,7 @@ import {
   fetchTomorrowWeather,
   prepareWeatherRecommendationPlan,
 } from '../engine.js';
+import { averageCostPerWear } from '../../src/shared/costPerWear.js';
 import { filterActiveClosetGarments } from '../../src/shared/garmentStatus.js';
 import { shiftIsoDate } from '../../src/shared/outfitStylingEngine.js';
 import { hasPremiumFeatureAccess } from '../../src/shared/premiumFeatures.js';
@@ -400,7 +401,7 @@ function buildAnalyticsPayload(garments, passedChecks) {
   const totalItems = garments.length;
   const totalValue = garments.reduce((acc, g) => acc + (g.price || 0), 0);
   const totalWears = garments.reduce((acc, g) => acc + (g.wear_count || 0), 0);
-  const avgCpw = totalWears > 0 ? Math.round(totalValue / totalWears) : 0;
+  const { average: avgCpw } = averageCostPerWear(garments);
   const { cpwRanking, bestValueItems, sleepingItems } = computeWardrobeRankings(garments);
   const { categoryDist, sortedCategories, sortedColors } = aggregateWardrobeDistributions(garments);
   const savedMoney = passedChecks.reduce((acc, c) => acc + (c.price || 0), 0);

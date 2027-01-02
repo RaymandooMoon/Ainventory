@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { costPerWear } from '../../src/shared/costPerWear.js';
+import { averageCostPerWear, costPerWear } from '../../src/shared/costPerWear.js';
 import {
   buildDemoOutfitItemsMap,
   deleteDemoCalendarLog,
@@ -81,6 +81,48 @@ test('costPerWear returns rounded value only when price > 0 and wearCount > 0', 
   assert.equal(costPerWear(Number.NaN, 2), null);
   assert.equal(costPerWear(100000, Number.POSITIVE_INFINITY), null);
   assert.equal(costPerWear(true as unknown as number, true as unknown as number), null);
+});
+
+test('averageCostPerWear averages per-garment cost per wear and rounds once at the end', () => {
+  // Differs from totalValue / totalWears (200000 / 15 = 13333)
+  assert.deepEqual(
+    averageCostPerWear([
+      { price: 100000, wear_count: 10 },
+      { price: 100000, wear_count: 0 },
+      { price: 0, wear_count: 5 },
+    ]),
+    { average: 10000, count: 1 }
+  );
+
+  // Two-garment mean rounded once at the end (1.5 + 2.5 -> 2, not 3)
+  assert.deepEqual(
+    averageCostPerWear([
+      { price: 3, wear_count: 2 },
+      { price: 5, wear_count: 2 },
+    ]),
+    { average: 2, count: 2 }
+  );
+
+  assert.deepEqual(averageCostPerWear([]), { average: 0, count: 0 });
+  assert.deepEqual(averageCostPerWear(null), { average: 0, count: 0 });
+  assert.deepEqual(averageCostPerWear(undefined), { average: 0, count: 0 });
+  assert.deepEqual(
+    averageCostPerWear('not-an-array' as unknown as []),
+    { average: 0, count: 0 }
+  );
+  assert.deepEqual(
+    averageCostPerWear([
+      null,
+      undefined,
+      { price: -10000, wear_count: 2 },
+      { price: 10000, wear_count: -2 },
+      { price: Number.NaN, wear_count: 2 },
+      { price: 10000, wear_count: Number.POSITIVE_INFINITY },
+      { price: true, wear_count: 2 },
+      { price: 10000, wear_count: true },
+    ]),
+    { average: 0, count: 0 }
+  );
 });
 
 test('computeItemTier grants no CPW bonus for 0 wears or zero price', () => {
@@ -252,9 +294,17 @@ test('standalone POST /garments and GET /analytics cpwRanking exclude items with
     const analytics = (await handleStandaloneApiFallback(
       `/analytics?closet=${encodeURIComponent(closetOwner)}`
     )) as {
+      avgCpw: number;
       cpwRanking: Array<{ name: string; wear_count: number; cpw: number | null }>;
       bestValueItems: Array<{ name: string; wear_count: number; cpw: number | null }>;
     };
+    const garmentsRes = (await handleStandaloneApiFallback(
+      `/garments?closet=${encodeURIComponent(closetOwner)}`
+    )) as {
+      garments: Array<{ price?: unknown; wear_count?: unknown }>;
+    };
+    assert.equal(analytics.avgCpw, averageCostPerWear(garmentsRes.garments).average);
+    assert.equal(analytics.avgCpw, 65000);
 
     assert.deepEqual(
       analytics.cpwRanking.map((item) => item.name),
