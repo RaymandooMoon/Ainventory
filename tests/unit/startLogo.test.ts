@@ -25,8 +25,8 @@ test('start logo picks a single still per ground and reuses the same URL in boot
   assert.equal(resolveStartLogoGround('light'), 'light');
   assert.equal(resolveStartLogoGround(undefined), 'light');
 
-  assert.equal(resolveStartLogoStillUrl('dark'), '/assets/logo3d/v1/first-dark-680.webp');
-  assert.equal(resolveStartLogoStillUrl('light'), '/assets/logo3d/v1/first-light-680.webp');
+  assert.equal(resolveStartLogoStillUrl('dark'), '/assets/logo3d/v2/first-dark-680.webp');
+  assert.equal(resolveStartLogoStillUrl('light'), '/assets/logo3d/v2/first-light-680.webp');
 
   const startLogo = read('src/components/auth/StartLogo.tsx');
   const bootScreen = read('src/components/common/BootScreen.tsx');
@@ -96,12 +96,12 @@ test('App, LoginView, main, and start logo modules have no static import of logo
   assert.match(hookSource, /import\('\.\.\/\.\.\/shared\/logo3d\/logo3d\.js'\)/);
 });
 
-test('public/assets/logo3d/v1 holds the eight allowed files, the moving parts byte for byte as on the site', () => {
-  const srcDir = path.join(ROOT, 'site/public/assets/logo3d/v1');
-  const dstDir = path.join(ROOT, 'public/assets/logo3d/v1');
+test('public/assets/logo3d/v2 holds the eight allowed files, the moving parts byte for byte as on the site', () => {
+  const srcDir = path.join(ROOT, 'site/public/assets/logo3d/v2');
+  const dstDir = path.join(ROOT, 'public/assets/logo3d/v2');
 
   assert.equal(START_LOGO_FILES.length, 8);
-  assert.ok(fs.existsSync(dstDir), 'public/assets/logo3d/v1 directory is missing');
+  assert.ok(fs.existsSync(dstDir), 'public/assets/logo3d/v2 directory is missing');
 
   const actualFiles = fs.readdirSync(dstDir).sort();
   const expectedFiles = [...START_LOGO_FILES].sort();
@@ -159,7 +159,7 @@ test('the loading screen fetches nothing but its picture while files are on thei
   const bootScreen = read('src/components/common/BootScreen.tsx');
   assert.match(bootScreen, /!loadingFiles && !isSlowStart\(performance\.now\(\)\)/);
   for (const ground of ['dark', 'light']) {
-    const bytes = fs.statSync(path.join(ROOT, `public/assets/logo3d/v1/first-${ground}-680.webp`)).size;
+    const bytes = fs.statSync(path.join(ROOT, `public/assets/logo3d/v2/first-${ground}-680.webp`)).size;
     assert.ok(bytes < 45_000, `first-${ground}-680.webp ${bytes}`);
   }
 });

@@ -12,7 +12,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-LOGO_LIGHT = REPO_ROOT / "public/assets/brand/cloth/logo-light-1120.webp"
+LOGO_LIGHT = REPO_ROOT / "public/assets/brand/cloth-v2/logo-light-1120.webp"
 
 DARK_BG = (29, 29, 31)       # #1D1D1F Apple HIG Carbon Ink
 WHITE = (255, 255, 255)      # #FFFFFF Pure Gallery White

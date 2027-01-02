@@ -1,4 +1,4 @@
-const LOGO_ROOT = '/assets/logo3d/v1/small-';
+const LOGO_ROOT = '/assets/logo3d/v2/small-';
 
 interface SliceBrandProps {
   readonly tenant: { readonly brandName: string; readonly taglineKo: string; readonly taglineEn?: string; readonly accentHex: string };

@@ -137,7 +137,7 @@ describe('Resume page at /ceo/', () => {
   it('shows the cloth logo as a still picture first and one copy of three.js', () => {
     const host = source.slice(source.indexOf('<div class="l3d" id="cloth"'), source.indexOf('<h2>', source.indexOf('id="cloth"')));
     assert.match(host, /role="img" aria-label="iNVTRY"/);
-    const files = [...host.matchAll(/\/assets\/logo3d\/v1\/[\w-]+\.webp/g)].map((m) => m[0]);
+    const files = [...host.matchAll(/\/assets\/logo3d\/v2\/[\w-]+\.webp/g)].map((m) => m[0]);
     assert.equal(new Set(files).size, 6);
     for (const file of files) assert.ok(fs.existsSync(path.join(DIR, '..', file)), file);
     // the live one: near the window only, never over a page that keeps its stills

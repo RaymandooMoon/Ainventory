@@ -15,7 +15,7 @@ test('every picture the brand logo names is in the app, and none is heavier than
   );
   assert.equal(names.size, 10);
   for (const name of names) {
-    const stat = fs.statSync(path.join(ROOT, 'public/assets/brand/cloth', `${name}.webp`));
+    const stat = fs.statSync(path.join(ROOT, 'public/assets/brand/cloth-v2', `${name}.webp`));
     assert.ok(stat.size > 5_000 && stat.size < 160_000, `${name}: ${stat.size}`);
   }
 });

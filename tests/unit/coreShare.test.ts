@@ -91,7 +91,7 @@ async function runWithShareEnv(
     onerror: (() => void) | null = null;
     set src(val: string) {
       log.loadedSrcs.push(val);
-      if (opts.logoNeverComes && val.includes('/assets/brand/cloth/')) return;
+      if (opts.logoNeverComes && val.includes('/assets/brand/cloth-v2/')) return;
       queueMicrotask(() => {
         if (val.includes('fail') || (opts.failSrc && val.includes(opts.failSrc))) this.onerror?.();
         else { this.width = 100; this.height = 200; this.onload?.(); }
@@ -217,12 +217,12 @@ describe('core OOTD share card options, Blob type, and share hand-over (stub can
         const blob = await renderOotdShareCardPng(tc);
         assert.ok(blob instanceof Blob, tc.name);
       });
-      const logoLoads = log.loadedSrcs.filter((src) => src.includes('/assets/brand/cloth/logo-dark-'));
+      const logoLoads = log.loadedSrcs.filter((src) => src.includes('/assets/brand/cloth-v2/logo-dark-'));
       assert.equal(logoLoads.length, 1, tc.name);
       assert.equal(log.drawImageCalls, tc.draws + 1, tc.name);
       assert.equal(log.loadedSrcs.length, tc.loads + 1, tc.name);
     }
-    for (const opts of [{ failSrc: '/assets/brand/cloth/' }, { logoNeverComes: true }]) {
+    for (const opts of [{ failSrc: '/assets/brand/cloth-v2/' }, { logoNeverComes: true }]) {
       const noLogo = await runWithShareEnv(opts, async () => {
         assert.ok((await renderOotdShareCardPng({ ratio: '4:5' })) instanceof Blob);
       });

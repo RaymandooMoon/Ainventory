@@ -56,7 +56,7 @@ import {
 import type { OfficePackManifest } from './officePackSchema.ts';
 
 /** Room pictures are cached for a year; raise this when the sign on the wall changes. */
-export const WALL_SIGN_VERSION = '?v=2';
+export const WALL_SIGN_VERSION = '?v=3';
 const ASSET_ROOT = '/assets/dev-hq/exec-slice';
 const BOARDROOM_ASSET_ROOT = '/assets/dev-hq/boardroom-slice';
 

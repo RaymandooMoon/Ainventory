@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
-const STILL_RE = /\/assets\/logo3d\/v1\/first-(?:dark|light)-680\.webp(?:\?|$)/;
-const PAINT_RE = /\/assets\/logo3d\/v1\/paint-(?:dark|light)-s\.webp(?:\?|$)/;
+const STILL_RE = /\/assets\/logo3d\/v2\/first-(?:dark|light)-680\.webp(?:\?|$)/;
+const PAINT_RE = /\/assets\/logo3d\/v2\/paint-(?:dark|light)-s\.webp(?:\?|$)/;
 
 test.use({ serviceWorkers: 'block' });
 

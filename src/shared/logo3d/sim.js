@@ -38,7 +38,7 @@ export class World {
     for (const p of built) this._finish(p);
     this.fingers = [];
     this.returning = false; this.look = null; this.stageAspect = 2.5; this.viewW = 1140; this.way = 1; this.wx = null;                    /* wx: { wind, wet } from weather.js, or null */
-    /* the i: pose, head, thread */
+    /* the i: pose, head */
     const ip = this.i = built[5];
     this.fig = { lean: 0, vlean: 0, head: 0, vhead: 0, arm: 0, varm: 0, nod: 0, vnod: 0, breath: 0, tl: 0, th: 0, tn: 0, shy: 0, hx: 0, hy: 0, hz: 0 };
     this._head0();
@@ -108,7 +108,7 @@ export class World {
     for (const c of p.cells) { const i = c % nx, j = (c - i) / nx, a = map[c] + start, b = map[c + 1] + start, d = map[c + nx] + start, e = map[c + nx + 1] + start; if ((i + j) & 1) tri.push(a, d, b, b, d, e); else tri.push(a, d, e, a, e, b); }
     p.tri = Uint32Array.from(tri);
     if (!p.isI) { const h = this.hangers[p.q]; p.hanger = h; h.mass = n * p.fab.mass * 0.6 + 50; }
-    else { p.pose = new Float32Array(n * 4); for (let m = 0; m < n; m++) { const u = rest[m * 3], v = rest[m * 3 + 1]; p.pose[m * 4] = smooth(330, 125, v); p.pose[m * 4 + 1] = smooth(122, 78, u) * smooth(285, 225, v) * smooth(140, 170, v); p.pose[m * 4 + 2] = smooth(138, 106, v); p.pose[m * 4 + 3] = smooth(92, 45, u) * smooth(292, 322, v); } }
+    else { p.pose = new Float32Array(n * 3); for (let m = 0; m < n; m++) { const u = rest[m * 3], v = rest[m * 3 + 1]; p.pose[m * 3] = smooth(330, 125, v); p.pose[m * 3 + 1] = smooth(122, 78, u) * smooth(285, 225, v) * smooth(140, 170, v); p.pose[m * 3 + 2] = smooth(138, 106, v); } }
     /* the lower edge of the letter: where drops gather */
     p.hem = []; if (!p.isI) for (let i = 0; i < nx; i++) for (let j = ny - 1; j >= 0; j--) { const m = map[j * nx + i]; if (m < 0) continue; const u = gu + i * hx, v = gv + j * hy; if (p.def.glyph(u, v) > 0 || p.def.line(u, v) > 0) { if (v > 150) p.hem.push(start + m); break; } }
     this._place(p); this._stiff(p);
@@ -476,8 +476,7 @@ export class World {
     F.vnod = sp(F.nod, F.vnod, F.tn, 50, 10); F.nod += F.vnod * dt;
     const br = 1 + 0.018 * Math.sin(F.breath * 1.55), k = Math.min(1, dt * 40), hd = F.head - F.lean, ch = Math.cos(hd), sh = Math.sin(hd), blow = this.wx ? this.wx.wind / 940 * this.gust(ox) : 0;
     const [fx, fy] = I_FOOT, [kx, ky] = I_NECK;
-    const pose = (u, v, wl, wa, wh, wt, out) => {
-      if (wt > 0) { const s = Math.sin(F.breath * 1.3 + v * 0.03); u += wt * (4 * s + (F.arm - F.lean) * 160 + blow * (26 + 10 * Math.sin(this.time * 7 + u * 0.05))); v -= wt * (2.5 * Math.cos(F.breath * 1.1 + u * 0.04) + blow * 8); }      /* the loose end of the thread */
+    const pose = (u, v, wl, wa, wh, out) => {
       if (wh > 0) { const du = u - kx, dv = ky - v; u += wh * (du * ch + dv * sh - du); v -= wh * (dv * ch - du * sh - dv); }                          /* the head turns on the neck */
       if (wa > 0) { const an = clamp(F.arm - F.lean, -0.12, 0.12) * wa * 0.6, du = u - 125, dv = 150 - v, c = Math.cos(an), s = Math.sin(an); u = 125 + du * c + dv * s; v = 150 - dv * c + du * s; }   /* the arm swings from the shoulder, a little late */
       const bw = smooth(128, 160, v) * smooth(300, 250, v), ang = F.lean * wl * (0.5 + 0.5 * wl), c = Math.cos(ang), sn = Math.sin(ang), ub = (u - 118) * (1 + (br - 1) * bw) + 118 - fx, vb = fy - v + (br - 1) * 60 * wl;
@@ -485,10 +484,10 @@ export class World {
     };
     const o = this._o || (this._o = [0, 0]);
     for (let m = 0; m < p.n; m++) {
-      const a = (s + m) * 4, wl = w[m * 4]; pose(r[m * 3], r[m * 3 + 1], wl, w[m * 4 + 1], w[m * 4 + 2], w[m * 4 + 3], o);
+      const a = (s + m) * 4, wl = w[m * 3]; pose(r[m * 3], r[m * 3 + 1], wl, w[m * 3 + 1], w[m * 3 + 2], o);
       X[a] += (o[0] - X[a]) * k; X[a + 1] += (o[1] - X[a + 1]) * k; X[a + 2] += (p.z0 + r[m * 3 + 2] + F.nod * 5 * wl * wl - X[a + 2]) * k;
     }
-    pose(I_HEAD.u, I_HEAD.v, 1, 0, 1, 0, o); const hx = o[0], hy = o[1], hz = p.z0 + 2 + F.nod * 9;
+    pose(I_HEAD.u, I_HEAD.v, 1, 0, 1, o); const hx = o[0], hy = o[1], hz = p.z0 + 2 + F.nod * 9;
     const kh = Math.min(1, dt * 40); F.hx += (hx - F.hx) * kh; F.hy += (hy - F.hy) * kh; F.hz += (hz - F.hz) * kh;
   }
   /* ---------- per frame ---------- */

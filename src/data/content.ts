@@ -121,10 +121,10 @@ export function copyrightYears(now: Date = new Date()): string {
 export const SITE_IR_DECK_HREF = '/ir/';
 
 export const BRAND_LOGO_ASSETS = {
-  light: '/assets/logo3d/v1/logo-light-1120.webp',
-  dark: '/assets/logo3d/v1/logo-dark-1120.webp',
-  smallLight: '/assets/logo3d/v1/small-light-96.webp',
-  smallDark: '/assets/logo3d/v1/small-dark-96.webp',
+  light: '/assets/logo3d/v2/logo-light-1120.webp',
+  dark: '/assets/logo3d/v2/logo-dark-1120.webp',
+  smallLight: '/assets/logo3d/v2/small-light-96.webp',
+  smallDark: '/assets/logo3d/v2/small-dark-96.webp',
   nvidiaInceptionBadge: '/assets/brand/nvidia-inception-program-badge.svg',
 } as const;
 
