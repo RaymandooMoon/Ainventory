@@ -9,7 +9,7 @@ export function resolveBrandLogoSources(
   className = ''
 ): { src: string; srcSet: string; sizes: string } {
   const small = SMALL_LOGO_CLASSES.test(className);
-  const file = (name: string) => withPublicBaseUrl(`/assets/brand/cloth/${name}.webp`);
+  const file = (name: string) => withPublicBaseUrl(`/assets/brand/cloth-v2/${name}.webp`);
   return small
     ? {
         src: file(`small-${ground}-96`),

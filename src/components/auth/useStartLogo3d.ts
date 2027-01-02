@@ -5,7 +5,7 @@ import { scheduleAfterFirstPaint, scheduleIdleTask } from '../../utils/resourceP
 import type { LogoWaveLink } from './logoWaveLink.ts';
 import { isLowEndDevice, peekCachedSoftwareWebGl } from '../../utils/webglCapabilities.ts';
 
-export const START_LOGO_BASE_PATH = '/assets/logo3d/v1/';
+export const START_LOGO_BASE_PATH = '/assets/logo3d/v2/';
 
 export const START_LOGO_FILES = [
   'free-dark-s.webp',

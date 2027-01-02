@@ -41,7 +41,7 @@ describe('Public /overview/ one-page overview', () => {
     assert.match(html, /<main\b[^>]*\bdata-lang="ko"[^>]*>/i);
     assert.match(
       html,
-      /<meta\b(?=[^>]*\bproperty="og:image")(?=[^>]*\bcontent="https:\/\/ainvtry\.com\/assets\/og\/og-en-v2\.png")[^>]*>/i
+      /<meta\b(?=[^>]*\bproperty="og:image")(?=[^>]*\bcontent="https:\/\/ainvtry\.com\/assets\/og\/og-en-v3\.png")[^>]*>/i
     );
 
     assert.doesNotMatch(html, /Live Web App|Live Today|라이브 제공|라이브 웹 앱/);

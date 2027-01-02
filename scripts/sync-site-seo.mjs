@@ -190,7 +190,7 @@ export async function collectSiteSeoSnapshot(repoRoot = REPO_ROOT) {
       appUrl,
       logoUrl,
       // New filename forces chat apps to drop the cached og-en.png preview.
-      shareImageUrl: `https://${SITE_META.domain}/assets/og/og-en-v2.png`,
+      shareImageUrl: `https://${SITE_META.domain}/assets/og/og-en-v3.png`,
       contactEmail: SITE_META.contactEmail,
       founderName: SITE_META.founderName,
       location: SITE_META.location,
@@ -263,7 +263,7 @@ export function renderSiteSeoMetaBlock(snapshot) {
     '    <link',
     '      rel="preload"',
     '      as="image"',
-    '      imagesrcset="/assets/logo3d/v1/first-dark-680.webp 680w, /assets/logo3d/v1/first-dark-1220.webp 1220w"',
+    '      imagesrcset="/assets/logo3d/v2/first-dark-680.webp 680w, /assets/logo3d/v2/first-dark-1220.webp 1220w"',
     '      imagesizes="min(77vw, 523px)"',
     '    />',
     '    <meta property="og:type" content="website" />',
