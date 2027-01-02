@@ -221,7 +221,7 @@ const replace=()=>{B.g=wide()?1500:1150;B.lx=G.lx;B.tw=wide()?13:9;B.vt=wide()?6
 /* the career line: a ball that reaches its number drops into its company's place, or out of the end into the open */
 B.gate=i=>{if(dest[i]===1){B.S[i]=PULL;B.T[i]=0;B.VX[i]=(rnd(i+500)-.5)*(wide()?1300:760);B.VY[i]*=.55+rnd(i+510)*.5;B.VZ[i]=(rnd(i+520)-.4)*700}
  else{const{g,k}=R[i],p=G.at[g].s[k];B.TX[i]=p[0];B.TY[i]=p[1];B.S[i]=DROP;B.T[i]=9;B.TF[i]=0;B.C[i]=.02;B.VY[i]*=.6}};
-const boxOf=i=>{if(zone!==3)return null;const g=R[i].g;if(g===5)return null;const a=G.at[g],r=B.R[i];return wide()?[a.s[0][0]-14,G.lx+12,a.by+r]:[G.lx-25+r,G.lx+27-r,a.ny+18+r]};
+const boxOf=i=>{if(zone!==3)return null;const g=R[i].g;if(g===5||!grp[g]||todo[i]===3)return null;/* still on the tray */const a=G.at[g],r=B.R[i];return wide()?[a.s[0][0]-14,G.lx+12,a.by+r]:[G.lx-25+r,G.lx+27-r,a.ny+18+r]};
 const roll=(i,y,to,up)=>{dest[i]=to;B.UP[i]=up?1:0;const g=R[i].g,s=G.at[g].s[R[i].k];B.TY[i]=to?G.end+B.R[i]:up?s[1]+B.R[i]*2:G.at[g].by;B.S[i]=TUBE;B.T[i]=0;B.VY[i]=up?-500:Math.max(B.VY[i],240)};
 const spawn=(i,x,y,r)=>{B.X[i]=x;B.Y[i]=y;B.Z[i]=0;B.VX[i]=B.VZ[i]=0;B.VY[i]=0;B.R[i]=B.RT[i]=r};
 /* beads in the open while somebody reads: one in ten; the others wait where they are, or out of sight */
