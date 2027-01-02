@@ -41,6 +41,7 @@ describe('the hanger of /ceo/', () => {
 
   it('is wound on by the page itself and not by the clock', () => {
     assert.match(js, /wp=p;/);
+    assert.ok(js.includes('const p=vf>0&&past('), 'a flick back up must unwind it');
     assert.match(js, /clamp\(\(ph-G\.c0\)\/\(G\.c1-G\.c0\),0,1\)/);
     assert.ok(js.includes('G.c1=Math.min(G.fy-vh*.6,'), 'whole while it is still in the lower half of the window');
   });

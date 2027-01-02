@@ -296,7 +296,7 @@ const direct=(dt,y,vh)=>{let ts=1,go=false;
    else if(grp[g]===1&&(low<G.bh||sl>vh*1.1)){const back=sl>vh;grp[g]=back?0:2;for(let i=0;i<N;i++)if(R[i].g===g){todo[i]=0;if(back)B.S[i]=HID;else put1(i,a.s[R[i].k],g===5?G.cr:G.tr)}if(cntOn)setCnt(g,back?0:SPL[g])}
    if(cntOn){if(grp[g]===1){const c=doneOf(g);if(c>cntV[g])setCnt(g,c)}else if(!grp[g])setCnt(g,0)}})}
  if(zone===4){/* the page itself winds the beads on: as far as it has come, and back again */
-  const p=past(G.fb[1],G.fb[3],y,vh)||G.fb[3]-y<G.bh?1:clamp((ph-G.c0)/(G.c1-G.c0),0,1),q=clamp(p/.8,0,1);wp=p;ht+=dt;
+  const p=vf>0&&past(G.fb[1],G.fb[3],y,vh)/* a flick back up unwinds it */||G.fb[3]-y<G.bh?1:clamp((ph-G.c0)/(G.c1-G.c0),0,1),q=clamp(p/.8,0,1);wp=p;ht+=dt;
   hp=p>=1?5:p>.8?4:0;hm=1-sm((p-.8)/.2);
   if(hp>=5)B.S.fill(HID);else{const e=ht>.45?1:1-Math.exp(-dt*11);if(ht<=.45)go=true;
    for(let i=0;i<N;i++){const A=wound(i,q);if(B.S[i]===HID||e===1){B.X[i]=A[0];B.Y[i]=A[1];B.Z[i]=A[2];B.R[i]=A[3]}else{B.X[i]+=(A[0]-B.X[i])*e;B.Y[i]+=(A[1]-B.Y[i])*e;B.Z[i]+=(A[2]-B.Z[i])*e;B.R[i]+=(A[3]-B.R[i])*e}B.S[i]=PULL;B.T[i]=0;B.VX[i]=B.VY[i]=B.VZ[i]=0;B.RT[i]=B.R[i]}}}

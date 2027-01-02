@@ -11,7 +11,7 @@
 /* a line under the logo, outside its frame so that nothing moves for it */
 .l3d-hint { position: absolute; left: 0; right: 0; top: 100%; margin-top: 2px; text-align: center; font-size: 13px; line-height: 18px; font-weight: 500; letter-spacing: 0; white-space: nowrap; opacity: 0; transition: opacity .5s; pointer-events: none; }
 .l3d-hint[data-text]::after { content: attr(data-text); }
-.l3d-hint.on { opacity: .72; }
+.l3d.is-live .l3d-hint.on { opacity: .72; }
 .l3d.is-live { cursor: grab; }
 .l3d.is-live.on-cloth { cursor: pointer; }
 .l3d.is-live.dragging { cursor: grabbing; }
