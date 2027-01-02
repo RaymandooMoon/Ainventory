@@ -659,7 +659,6 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
       rig.stageMarble.updateVisual(
         moodRef.current,
         themeRef.current,
-        glassPercentRef.current / 100,
         ctx.elapsed,
         marbleFade
       );
@@ -727,6 +726,7 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
   const { stageRef, canvasRef, canvasKey, webglFallback, webglBootReason } = useMarbleBackdropStage({
     isDark,
     stage: 'intro',
+    marbleLook: 'thread',
     paused: activeStage === 'studio',
     reducedMotionOverride,
     motionVariant,

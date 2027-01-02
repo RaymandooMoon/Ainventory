@@ -13,7 +13,7 @@ const slots=()=>{const P=[],arc=(x,y,r,a,b,n)=>{for(let i=0;i<=n;i++){const t=(a
  const n=32;lay(bowl,n,0,.25,true);lay(P,M-n,.25,1,false);return out};
 window.AT_SLOTS=slots;const BALL=window.THREAD_BALL,RB=[1,0,0,0,1,0,0,0,1];
 const root=document.documentElement,$=q=>document.querySelector(q),card=$('.end>.wrap'),stage=$('.at'),mail=$('.mail'),calm=matchMedia('(prefers-reduced-motion:reduce)');
-if(!card||!stage)return;
+if(!card||!stage||!BALL)return;
 /* without WebGL2 the @ is drawn with plain circles, one for each month as well */
 {const b=document.createElement('div');b.className='stl';b.innerHTML='<svg viewBox="-1.48 -1.48 2.96 2.96">'+slots().map(([x,y],i)=>`<circle cx="${x.toFixed(3)}" cy="${(-y).toFixed(3)}" r=".105" fill="url(#bead-${i<(window.BEADS?.glass||0)?'c':'s'})"/>`).join('')+(BALL?.svg(.235)||'<circle class="ctr" r=".235" fill="url(#bead-g)"/>')+'</svg>';stage.append(b)}
 const VS=`#version 300 es
@@ -22,25 +22,18 @@ const vec2 Q[4]=vec2[4](vec2(-1,-1),vec2(1,-1),vec2(-1,1),vec2(1,1));
 void main(){A=a;B=b;float R=S>0.?a.w*(1.25+b.w)+b.w*16.:a.w+b.x+1.5;q=Q[gl_VertexID]*R;vec2 p=a.xy+(S>0.?vec2(.30,-.42)*(a.z+S)*(1.-.0*b.y):vec2(0.))+q;gl_Position=vec4(p/V*2.-1.,0.,1.);}`;
 /* a studio: a large soft lamp at the upper left, a strip at the right, a dark floor. In the light it is a white room with dark flags, or silver would vanish on paper */
 const FS=`#version 300 es
-precision highp float;in vec2 q;flat in vec4 A,B;uniform float S,DK,YAW;uniform vec4 G;uniform mat3 RB;out vec4 O;${BALL?.glsl||'vec3 wind(vec3 p,float fine,out float lit){lit=1.;return p;}'}
-float bx(float v,float w,float s){return smoothstep(0.,s,w-abs(v));}
-vec3 env(vec3 d,float s){float c=cos(YAW),n=sin(YAW);d=vec3(c*d.x+n*d.z,d.y,c*d.z-n*d.x);float h=d.y;
- float lamp=bx(d.x+.40,.34,.07+s)*bx(h-.60,.25,.07+s),str=bx(d.x-.74,.10,.05+s)*bx(h-.02,.62,.2+s),low=smoothstep(-.30,-.95,h);
- vec3 dk=mix(vec3(.035,.037,.05),vec3(.62,.65,.74),smoothstep(-.12,.95,h))+lamp*vec3(3.6,3.5,3.3)+str*vec3(1.7,1.8,2.1)+low*vec3(.62,.56,.50)+bx(h+.30,.05,.10)*.16;
- vec3 lt=mix(vec3(.30,.29,.28),vec3(.80,.81,.84),smoothstep(-.3,.8,h))+lamp*2.6+low*.35;lt*=1.-.86*bx(d.x-.60,.17,.07+s)*bx(h-.1,.8,.2);lt*=1.-.72*bx(h+.10,.09,.08);
- return mix(lt,dk,DK);}
-void main(){float r=A.w,l=length(q);
+precision highp float;in vec2 q;flat in vec4 A,B;uniform float S,DK,YAW;uniform vec4 G;uniform mat3 RB;out vec4 O;${BALL.glsl}${BALL.studio}void main(){float r=A.w,l=length(q);
  if(S>0.){float w=r*(1.25+B.w)+B.w*16.,k=1.-smoothstep(r*(.35-.3*min(1.,B.w)),w,l);O=vec4(0.,0.,0.,k*mix(.30,.62,DK)*B.z/(1.+B.w*1.6));return;}
  float e=.75+B.x,cov=1.-smoothstep(r-e,r+e,l);if(cov<=.003)discard;
  vec2 p=q/max(r,l);vec3 n=vec3(p,sqrt(max(0.,1.-dot(p,p)))),v=vec3(0.,0.,-1.);float lit=1.,rim=n.z;if(B.y>.5){n=wind(RB*n,smoothstep(26.,60.,r),lit)*RB;n.z=max(n.z,.02);lit*=.5+.5*rim;}vec3 d=reflect(v,n);float f=pow(1.-n.z,4.),so=.02+B.x/r*.5;
  vec3 c=env(d,so);float g=B.y;
- if(g<.5)c=c*mix(vec3(.86,.88,.92),vec3(1.),f)*.95;else{c=env(d,so)*vec3(1.14,.61,.14)*1.45+vec3(.17,.078,.008);c=mix(c,env(d,so),f*.35)*lit;}
+ if(g<.5)c=c*mix(vec3(.86,.88,.92),vec3(1.),f)*.95;else c=goldThread(n,lit,so);
  /* the gold one shines back from its neighbours */
  if(g<.5&&G.w>0.){vec3 o=vec3(A.xy+n.xy*r,A.z+n.z*r)-G.xyz;float b=dot(o,d),h=b*b-dot(o,o)+G.w*G.w;if(h>0.&&b<0.){vec3 m=normalize(o+d*(-b-sqrt(h)));c=mix(c,(env(reflect(d,m),.1)+.25)*vec3(1.15,.72,.2),.85);}
   float D=length(o);c+=vec3(.9,.55,.12)*.55*pow(G.w/max(D,G.w),2.)*max(0.,dot(n,-o/D));}
  c*=mix(1.,.45+.55*smoothstep(-1.,.35,n.y*.8+n.z*.5),.75);
  c+=B.z*(vec3(1.25,.98,.52)*(.12+.88*n.z*n.z)+c*.6);
- c=c/(1.+c*.32)*1.12;c=pow(max(c,0.),vec3(1./2.2));float al=cov*mix(1.,.80,min(1.,B.x/14.));O=vec4(c*al,al);}`;
+ c=tone(c);float al=cov*mix(1.,.80,min(1.,B.x/14.));O=vec4(c*al,al);}`;
 let gl=null,cv=null,U={},prog=null,buf=null,raf=0,last=0,t=-1,K=2,W=0,H=0,dead=false,vis=false,ready=false,held=null,lit=false,slow=0,good=0,still=false,took=false;
 const SL=slots(),X=new Float64Array(N*3),V=new Float64Array(N*3),D=new Float32Array(N*8),order=[...Array(N).keys()];
 const spin={x:0,y:0};const C={x:0,y:0,u:100,l:0,r:0,b:0,top:0},rot={y:0,p:0,vy:0,vp:0,ty:0,tp:0,at:-1e9},T={swirl:1.7,lock:2.6,land:3.32,wave:3.5,end:4.4};

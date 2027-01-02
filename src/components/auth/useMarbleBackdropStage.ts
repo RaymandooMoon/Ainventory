@@ -125,6 +125,8 @@ export interface UseMarbleBackdropStageOptions {
   readonly onOverlayDispose?: () => void;
   readonly onOverlayContextRestored?: (renderer: THREE.WebGLRenderer) => void;
   readonly externalMarbleHidden?: boolean;
+  /** 'glass' (default, the app) or 'thread': the gold thread ball of the official site. */
+  readonly marbleLook?: 'glass' | 'thread';
   readonly disableHeroMarbleInput?: boolean;
   /** 'free' (default, Login): gyro + drag + hover + flick. 'click' (Homepage default): gyro off, rolls strictly to clicked/tapped points. */
   readonly marbleControlMode?: MarbleControlMode;
@@ -922,6 +924,7 @@ export function useMarbleBackdropStage(
           reducedMotion,
           safeMode,
           initialExternalMarbleHidden: Boolean(initialOpts.externalMarbleHidden),
+          marbleLook: initialOpts.marbleLook,
           initialMarbleControlMode: marbleControlModeRef.current,
           onMarbleStep: handleMarbleStep,
           onWave: (u, v, strength) => optionsRef.current.onWave?.(u, v, strength),
