@@ -460,7 +460,7 @@ describe('Resume page at /ceo/', () => {
     const runB = new Function(
       'maxW',
       'lazy',
-      `let w=400,h=200,ready=true,ok=false,dead=false,K=0,uc=0,sw=0,xf=1,stage=-1,idle=false,err=0,draws=0;
+      `const gs=[0,0,0],gx=[-1,-1,-1];let w=400,h=200,ready=true,ok=false,dead=false,K=0,uc=0,sw=0,xf=1,stage=-1,idle=false,err=0,draws=0;
        const devicePixelRatio=2,T0=0,CW=220,CH=400,N=28,COLS=16,ROWS=2,AW=CW*COLS,AH=CH*ROWS,RY=.90,VC=.22,RR=.028;
        const PS={},PR={},US={Q:0,RES:1,PV:2,RO:3,S:4,A:5,B:6,MX:7,SIM:8,EF:9},UR={RES:0,SC:1,DK:2,AX:3,CY:4,FG:5};
        const tex={},window={},root={dataset:{theme:'dark'}},cls=new Set(),items=[0,1,2].map(()=>({classList:{toggle(){}}}));
