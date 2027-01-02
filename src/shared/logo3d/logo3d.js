@@ -112,7 +112,7 @@ function frame(t) {
   logo.yaw = S.yaw; logo.pitch = S.pitch;
   try { logo.render(); } catch (e) { fail(); return; }
   if (!shown) { if (logo.painted !== (dark ? 'dark' : 'light')) return; shown = true; F.from = t; F.n = F.t = 0; el.classList.add('is-live'); status('live'); }
-  pace(gap, t);
+  const pr = F.pr; pace(gap, t); if (F.pr !== pr) { try { logo.render(); } catch (e) { fail(); return; } }          /* a new picture size empties the canvas: drawn again before it is shown */
   if (F.leave && !w.fingers.length && (w.atHome() && !turning || t - F.leave > 4000)) { held = true; try { sessionStorage.setItem(SLOW, '1'); } catch (e) { } mode(); return; }
   if (w.active || turning || S.drag || logo.busy) lastMove = t;
   if (F.leave || t - lastMove < BREATHE) raf = clock.raf(frame);                   /* the i keeps breathing for a while; then nothing is drawn */
