@@ -1,3 +1,5 @@
+import '../site/public/ceo/js/months.js';
+
 /**
  * The resume page at /ceo/.
  *
@@ -20,16 +22,17 @@ function escapeHtml(value) {
 
 /**
  * Returns the finished page, or null when a word is missing or a placeholder would be left.
- * @param {string} html @param {any} words
+ * The numbers of months are written for the month it is now in Seoul.
+ * @param {string} html @param {any} words @param {number} [now]
  */
-export function fillCeoPage(html, words) {
-  let page = html;
+export function fillCeoPage(html, words, now = Date.now()) {
+  let page = /** @type {any} */ (globalThis).CEO_MONTHS.fill(html, now);
   for (const field of FIELDS) {
     const value = typeof words?.[field] === 'string' ? words[field].trim() : '';
     if (!value || !page.includes(`{{${field}}}`)) return null;
     page = page.replaceAll(`{{${field}}}`, () => escapeHtml(value));
   }
-  return /\{\{[A-Z_]+\}\}/.test(page) ? null : page;
+  return /\{\{[A-Z_]+\}\}|\{\{M:/.test(page) ? null : page;
 }
 
 /** @param {Request} request @param {URL} url @param {any} env */

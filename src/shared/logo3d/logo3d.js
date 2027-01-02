@@ -232,7 +232,7 @@ const api = {
     if (b === undefined) { if (logo) logo.world.look = null; return; }
     const d = Math.sign(b - a); if (!d || !live()) return;
     logo.world.look = [b * 1120 - 562, RODY]; request();
-    let hit = false; for (let q = 0; q < 5; q++) { const u = (logo.world.hangers[q].x + 562) / 1120; if ((u - a) * d > 0 && (u - b) * d <= 0) { logo.world.nudge(q, 110 * d, -1.5); logo.world.hangers[q].vth += 3.4 * d; hit = true; } }
+    let hit = false; for (let q = 0; q < 5; q++) { const u = (logo.world.hangers[q].x + 562) / 1120; if ((u - a) * d > 0 && (u - b) * d <= 0) { logo.world.nudge(q, 90 * d, -3.6); logo.world.hangers[q].vth += 2.8 * d; hit = true; } }
     if (hit) { lastTouch = clock.now(); wake(); request(); }
   },
   get stats() { return { fps: F.fps, pixelRatio: F.pr, simMs: Math.round(F.sim * 100) / 100 }; },

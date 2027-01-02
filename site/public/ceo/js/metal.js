@@ -1,11 +1,11 @@
-/* One scene of liquid metal, driven by the scroll. RM breaks into 123 beads, one for each month worked,
+/* One scene of liquid metal, driven by the scroll. RM breaks into its beads, one for each month worked,
    the beads stack by year, run down the career line to the company of each month, and melt into the
    iNVTRY hanger. WebGPU where the browser has it, the same scene in WebGL2 elsewhere.
    ?gl=1 forces WebGL2. The canvas lies behind the text, never over it. */
 (async()=>{
 const $=s=>document.querySelector(s),root=document.documentElement,D=window.BEADS;
 if(!D||STILL||matchMedia('(prefers-reduced-motion:reduce)').matches)return;
-const N=123,Z=192,EXT=2.2,LAY=8;
+const N=D.rows.reduce((a,b)=>a+b),Z=192,EXT=2.2,LAY=8;
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v)),mix=(a,b,t)=>a+(b-a)*t,sm=t=>{t=clamp(t,0,1);return t*t*(3-2*t)};
 const dark=()=>root.dataset.theme!=='light',wide=()=>innerWidth>899;
 
@@ -51,7 +51,8 @@ const hang=Array.from({length:N-1},(_,i)=>i).sort((a,b)=>rnd(a+200)-rnd(b+200));
 
 /* ---- drawing: two back ends, one picture ---- */
 let cv=$('#cv'),be=null,maxPx=4096;
-const src=window.METAL_SHADERS;
+/* the shaders are written for 123 beads; the page has one for each month up to now */
+const src=Object.fromEntries(Object.entries(window.METAL_SHADERS).map(([k,v])=>[k,typeof v==='string'?v.replace(/\b123\b/g,N).replace(/\b246\b/g,N*2):v]));
 const half=v=>{const f=new Float32Array(1),u=new Uint32Array(f.buffer);f[0]=v;const x=u[0],s=x>>>16&0x8000,e=(x>>>23&255)-112,m=x&0x7fffff;if(e<=0)return s|(e<-10?0:(m|0x800000)>>(14-e));if(e>=31)return s|0x7bff;return s|e<<10|m>>13};
 const GPU=async late=>{
  if(/[?&]gl=1/.test(location.search)||!navigator.gpu)return null;
@@ -291,6 +292,7 @@ addEventListener('beads:side',e=>{const s=e.detail;if(s===side)return;side=s;fli
 
 /* gold.js takes the gold bead on its way down the page: the hanger is drawn without it until it comes home */
 const away=()=>zone===4&&!!window.__gold?.away,told=()=>{const a=away();if(window.__gold)window.__gold.seen=a;return a},bare=o=>{if(told())o.g[0]=99;return o};
+let tl=0,tlv=0;
 const frame=(dt,dry)=>{if(!root.clientWidth||!VH())return{busy:true,big:true};const vh=VH(),cw=root.clientWidth,y=scrollY;let scr=WORLD&&!V2?Math.ceil(pin.offsetHeight)+6:0,ch=WORLD?Math.max(1,Math.ceil(Math.min(G.mh,G.fb[3]-G.m0+8))):vh,ct=ch+scr,
  k=q*Math.min(KQ,2,devicePixelRatio||1,maxPx/cw,maxPx/ct,Math.sqrt(maxA/(cw*vh)),WORLD?Math.sqrt(WA/(cw*ct)):9),busy=false;
 /* v=2: 2.5 at rest; a slow device goes down to 2 only while beads are in the picture. Quarters, so a cut never falls inside a pixel */
@@ -304,6 +306,8 @@ if(cw!==W||vh!==H||k!==K||ch!==CH||scr!==SCR){if(cw!==W)capped=0;W=cw;H=vh;K=k;C
 vs+=((y-lastY)/Math.max(dt,.008)-vs)*Math.min(1,dt*10);lastY=y;yv=y;OY=WORLD?G.m0:y;
  if(Math.abs(y-ph)>vh*2)ph=y;ph+=(y-ph)*(1-Math.exp(-dt*9));if(Math.abs(y-ph)<.3)ph=y;else busy=true;
  mxs+=(mxp-mxs)*Math.min(1,dt*3);rx=.07+Math.sin(run*.43)*.06;ry=Math.sin(run*.5)*.3+mxs*.5;
+ /* the hanger tips when the gold bead leaves or comes back, and swings itself out */
+ if(tl||tlv){const h=Math.min(dt,.033);tlv+=(-tl*46-tlv*3.4)*h;tl+=tlv*h;if(Math.abs(tl)+Math.abs(tlv)<.004)tl=tlv=0;busy=true;if(zone===4){rx+=tl;ry+=tl*.7}}
  const cuts=[],us=[UN[0]],mets=[];let zs=null;const put=(o,c)=>{if(!c||us.length>3)return;us.push(fill(us.length,o));cuts.push(c)};
  /* 1. the opening: runs through its six forms at rest, goes back to RM once the reader moves */
  const idle=y<G.s0,all=okF.filter(Boolean).length>=LAY;if(!idle&&G.hy-y+G.hh/2<G.bh){st.from=st.to=0;st.m=0;gate=1}
@@ -413,5 +417,5 @@ matchMedia('(prefers-reduced-motion:reduce)').addEventListener?.('change',e=>{if
 addEventListener('resize',()=>{measure();need=true});new ResizeObserver(()=>{if(G){measure();need=true}}).observe($('main'));document.fonts?.ready.then(()=>{measure();need=true});
 const reveil=()=>{if(G)requestAnimationFrame(veils)};for(const e of['beads:pick','beads:side'])addEventListener(e,reveil);$('#bs')?.addEventListener('scroll',reveil,{capture:true,passive:true});
 new MutationObserver(()=>{reveil();if(performance.now()-silkAt>1000)silkLive=false;/* the live silk has stopped */if(!silkLive)still();need=true}).observe(root,{attributes:true,attributeFilter:['data-theme','data-lang']});
-window.__metal={get be(){return be},get stopped(){return dead},get running(){return !dead&&!document.hidden&&!(V2&&yields)},get own(){return !dead&&V2&&own},get yields(){return yields},frame:dt=>dead||!be?null:frame(dt),sim:()=>({zone,B,hp,hm,rowsDown:tr,homing}),/* where the gold bead is on the page, and its size: in the hanger or still on its way there */gold:()=>zone!==4?null:hp>=4?[G.fx,G.fy+.3*G.fu,.2*G.fu]:B.S[N-1]?[B.X[N-1],B.Y[N-1],B.R[N-1]]:null,info:()=>({name:be?.name,lvl,q,K,G,CH,CT,OY,world:WORLD,tiles:V2?[TL.length,TL[0]?.c.width,TL[0]?.c.height,drawn,TS]:null,quality:{step:qStep,median:qMed,long:qLong}}),set(o){if('lvl'in o)lvl=o.lvl;if('ph'in o)ph=lastY=o.ph;if('run'in o)run=o.run;need=true}};
+window.__metal={get be(){return be},get stopped(){return dead},get running(){return !dead&&!document.hidden&&!(V2&&yields)},get own(){return !dead&&V2&&own},get yields(){return yields},frame:dt=>dead||!be?null:frame(dt),sim:()=>({zone,B,hp,hm,rowsDown:tr,homing}),/* where the gold bead is on the page, and its size: in the hanger or still on its way there */gold:()=>zone!==4?null:hp>=4?[G.fx,G.fy+.3*G.fu,.2*G.fu]:B.S[N-1]?[B.X[N-1],B.Y[N-1],B.R[N-1]]:null,info:()=>({name:be?.name,lvl,q,K,G,CH,CT,OY,world:WORLD,tiles:V2?[TL.length,TL[0]?.c.width,TL[0]?.c.height,drawn,TS]:null,quality:{step:qStep,median:qMed,long:qLong}}),tilt(v){tlv+=v*2.2;need=true},set(o){if('lvl'in o)lvl=o.lvl;if('ph'in o)ph=lastY=o.ph;if('run'in o)run=o.run;need=true}};
 })();

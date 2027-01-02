@@ -65,7 +65,7 @@ describe('Resume page at /ceo/', () => {
 
   it('defaults to dark mode with a theme switch and no system-setting rules', () => {
     const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');
-    assert.match(source, /<html lang="en" data-lang="en" data-theme="dark">/);
+    assert.match(source, /<html lang="en" data-lang="en" data-theme="dark" data-month="\{\{M:month\}\}">/);
     const metaThemeAt = source.indexOf('<meta name="theme-color" content="#08080b">');
     const themeScriptAt = source.indexOf('invtry-site-theme');
     const firstStylesheetAt = source.search(/<link\b[^>]*rel="stylesheet"|<style\b/);
@@ -85,7 +85,7 @@ describe('Resume page at /ceo/', () => {
     const background = source.match(/if\(!STILL&&![\s\S]*?addEventListener\('load',go,\{once:true\}\)\}/)?.[0] ?? '';
     // eslint-disable-next-line @typescript-eslint/no-implied-eval
     const starts = new Function('coarse', 'navigator', `
-      let asked=0;const window={BEADS:null},matchMedia=q=>({matches:q.includes('coarse')&&coarse});
+      let asked=0;const CEO_MONTHS={apply:()=>null},window={BEADS:null},matchMedia=q=>({matches:q.includes('coarse')&&coarse});
       const document={readyState:'loading',createElement:()=>({getContext:()=>{asked++;return {getExtension:()=>null}}})},addEventListener=()=>{};
       ${probe}${flag}const STILL=window.STILL,{GL2}=window;${background}
       return [STILL,asked]`) as (coarse: boolean, nav: object) => [boolean, number];
@@ -167,10 +167,10 @@ describe('Resume page at /ceo/', () => {
   it('shows the bead count of every company on computers too, not only on phones', () => {
     assert.equal(/\.cnt\{[^}]*display:none/.test(source), false);
     assert.equal(/\.cb \.(pre \.)?cnt/.test(source), false, 'no count rule waits for the phone look');
-    const counts = [...source.matchAll(/data-cnt="(\d)"><b aria-hidden="true">(\d+)<\/b>/g)].map((m) => Number(m[2]));
-    assert.deepEqual(counts, [16, 19, 16, 13, 40, 19]);
-    // 2023.09 to 2026.12: the page closes at the end of a year, so no month is still running.
-    assert.equal((2026 - 2023) * 12 + (12 - 9) + 1, counts[4]);
+    // 2023.09 to the running month, which counts from its first day
+    const page = fillCeoPage(source, WORDS, Date.parse('2027-01-01T00:00:00+09:00')) ?? '';
+    const counts = [...page.matchAll(/data-cnt="(\d)"[^>]*><b aria-hidden="true">(\d+)<\/b>/g)].map((m) => Number(m[2]));
+    assert.deepEqual(counts, [16, 19, 16, 13, 41, 19]);
     assert.doesNotMatch(source, /진행 중입니다|still in progress/);
   });
   it('draws short canvases on phones and at ?3d=1&card=b&v=2, and nowhere else', () => {
@@ -237,7 +237,7 @@ describe('Resume page at /ceo/', () => {
       'device',
       'wasSlow',
       `const classes=new Set(),preloads=[],scripts=[];
-       const window={BEADS:null},sessionStorage={getItem:()=>wasSlow?'1':null};
+       const CEO_MONTHS={apply:()=>null},window={BEADS:null},sessionStorage={getItem:()=>wasSlow?'1':null};
        const matchMedia=q=>({matches:(q.includes('coarse')&&coarse)||(q.includes('reduced-motion')&&reduced)});
        const navigator={platform:coarse?'iPhone':'MacIntel',maxTouchPoints:coarse?5:0,...device};
        const location={search};
@@ -358,7 +358,7 @@ describe('Resume page at /ceo/', () => {
     const loaderCase = new Function(
       'mode',
       `const classes=new Set(),scripts=[];let red=false,onLoad=()=>{};
-       const window={BEADS:null};
+       const CEO_MONTHS={apply:()=>null},window={BEADS:null};
        const sessionStorage={getItem:()=>null},matchMedia=q=>({matches:(q.includes('coarse'))||(q.includes('reduced-motion')&&red)});
        const navigator={platform:'iPhone',maxTouchPoints:5},location={search:'?inv=b'};
        const document={
