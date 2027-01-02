@@ -55,6 +55,8 @@ let US=null,UR=null;const prevPos=list.style.position,prevTA=list.style.touchAct
 Object.assign(cv.style,{position:'absolute',pointerEvents:'none',left:-SIDE+'px',bottom:'100%',height:HCSS+'px',width:`calc(100% + ${SIDE*2}px)`,marginBottom:'6px',visibility:'hidden'});
 list.style.position='relative';list.style.touchAction='pan-y pinch-zoom';list.append(cv);
 const tex=gl.createTexture();let ready=false,ok=false,dead=false,K=0,vis=false,raf=0,last=0,prev=0,lastDraw=0,u=0,uc=-1,vel=0,dbdt=0,xf=1,sw=0,swv=0,forced=null,stage=-1,idle=true,gen=0,T0=performance.now();
+/* each garment's own swing after the gold bead has rolled over its hook: coat, T-shirt, new one; gx = where they hang, css px from the canvas's left */
+const gs=[0,0,0],gv=[0,0,0],gx=[-1,-1,-1];
 const base=(document.currentScript?.dataset.atlas)||'img/';
 const load=async()=>{if(dead)return;const g=++gen,im=new Image();im.src=base+'b-atlas-'+(root.dataset.theme==='light'?'l':'d')+'.webp';try{await im.decode()}catch{if(dead||g!==gen)return;return stop()}if(dead||g!==gen)return;
  const mx=gl.getParameter(gl.MAX_TEXTURE_SIZE);if(!mx||!im.naturalWidth||!im.naturalHeight||im.naturalWidth>mx||im.naturalHeight>mx)return stop();
@@ -76,15 +78,15 @@ const draw=now=>{if(dead||!ready||!cv.width||!cv.height)return false;const W=gl.
  const x0Tee=-(hwT+gap*.75),x0Coat=hwC+gap*.75,endHalf=hwT+Math.min(.24*GS,gap*.95);
  const a=ss(.02,.30,uc),b=ss(.36,.64,uc),c=ss(.70,.98,uc),eA=1-Math.pow(1-a,3);
  const xNew=-out+(x1New+out)*eA+(-endHalf-x1New)*c*c,xTee=x0Tee+(x1Tee-x0Tee)*eA+(endHalf-x1Tee)*c*c,xCoat=x0Coat+(x1Coat-x0Coat)*eA+(out-x1Coat)*c*c;
- const ph=(now-T0)/1e3,sy=idle&&!window.__metal?.running,lag=(x,i)=>sw*(1+.18*Math.sin(x*2.5))+(sy?.014*Math.sin(ph*1.3+i*1.7):0),dk=root.dataset.theme==='light'?0:1,cy=H/2+(RY-VC)*SC;
+ const ph=(now-T0)/1e3,sy=idle&&!window.__metal?.running,lag=(x,i)=>sw*(1+.18*Math.sin(x*2.5))+gs[i]+(sy?.014*Math.sin(ph*1.3+i*1.7):0),dk=root.dataset.theme==='light'?0:1,cy=H/2+(RY-VC)*SC;
  gl.viewport(0,0,W,H);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
  gl.useProgram(PR);gl.uniform2f(UR.RES,W,H);gl.uniform1f(UR.SC,SC);gl.uniform1f(UR.DK,dk);gl.uniform1f(UR.AX,AX);gl.uniform1f(UR.CY,cy);gl.uniform1f(UR.FG,0);
  gl.enable(gl.SCISSOR_TEST);gl.scissor(0,Math.floor(cy-.22*SC),W,Math.ceil(.32*SC));gl.drawArrays(gl.TRIANGLES,0,3);gl.disable(gl.SCISSOR_TEST);   /* the rail strip only */
  gl.useProgram(PS);gl.uniform2f(US.RES,W,H);gl.uniform1i(US.S,0);gl.uniform1f(US.EF,28*K);gl.bindTexture(gl.TEXTURE_2D,tex);
  const f=b*N,fl=Math.floor(f),i0=((fl%N)+N)%N,t=f-fl,tag=ss(.64,.74,uc);
  const cA=tag>0?cell(0):cell(i0),cB=tag>0?cell(N+2):cell((i0+1)%N),cMx=tag>0?tag:(xf<.01?(t<.5?0:1):ss(.5-.5*xf,.5+.5*xf,t));   /* fast turn snaps; slow turn crossfades without a jump */
- for(const[x,ro,A,B,mx,sim]of[[xCoat,lag(xCoat,2)-c*(1-c)*.22,cA,cB,cMx,0],[xTee,lag(xTee,1),cell(N),cell(N),0,ss(.22,.32,uc)*(1-ss(.36,.5,uc))],[xNew,lag(xNew,0)-(1-a)*.08*Math.sin(a*9),cell(N+1),cell(N+1),0,0]]){
-  const px=W/2+x*SC,hw=CW/CH*SC*GS;if(px+hw<0||px-hw>W)continue;                       /* quad = one baked cell, scaled by GS about the rail point */
+ let gi=0;for(const[x,ro,A,B,mx,sim]of[[xCoat,lag(xCoat,2)-c*(1-c)*.22,cA,cB,cMx,0],[xTee,lag(xTee,1),cell(N),cell(N),0,ss(.22,.32,uc)*(1-ss(.36,.5,uc))],[xNew,lag(xNew,0)-(1-a)*.08*Math.sin(a*9),cell(N+1),cell(N+1),0,0]]){
+  const px=W/2+x*SC,hw=CW/CH*SC*GS;gx[gi++]=px/K;if(px+hw<0||px-hw>W)continue;                       /* quad = one baked cell, scaled by GS about the rail point */
   gl.uniform2f(US.PV,px,cy);gl.uniform4f(US.Q,px-hw,cy-(RY-VC+1)*SC*GS,px+hw,cy+(1-RY+VC)*SC*GS);gl.uniform1f(US.RO,-ro);gl.uniform4fv(US.A,A);gl.uniform4fv(US.B,B);gl.uniform1f(US.MX,mx);gl.uniform1f(US.SIM,sim);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)}
  const ry0=Math.floor(cy);gl.useProgram(PR);gl.uniform1f(UR.FG,1);gl.enable(gl.SCISSOR_TEST);gl.scissor(0,ry0,W,Math.ceil(cy+RR*SC)-ry0);gl.drawArrays(gl.TRIANGLES,0,3);gl.disable(gl.SCISSOR_TEST);   /* upper half of rail over the back hooks */
  if(!ok){if(gl.getError()!==gl.NO_ERROR){stop();return false}const rw=gl.drawingBufferWidth,rh=gl.drawingBufferHeight;if(rw!==cv.width||rh!==cv.height){if(!rw||!rh){stop();return false}return shrink()&&draw(now)}ok=true}
@@ -99,20 +101,23 @@ const frame=now=>{raf=0;if(!vis||off||dead||document.hidden||!ready||!cv.width||
  if(uc<0){uc=u;vel=0;dbdt=0;xf=1}const d=u-uc,step=d*(1-Math.exp(-dt/.14));uc+=step;vel=step/dt;
  const dbdu=uc>.36&&uc<.64?6*(uc-.36)/.28*(1-(uc-.36)/.28)/.28:0;dbdt=Math.abs(dbdu*vel);
  const fTgt=1-ss(.35,.90,dbdt);xf+=(fTgt-xf)*(1-Math.exp(-dt/(fTgt<xf?.03:.12)));if(Math.abs(fTgt-xf)<.005)xf=fTgt;
+ let gm=0;for(let i=0;i<3;i++){gv[i]+=(-gs[i]*62.-gv[i]*5.)*dt;gs[i]=Math.max(-.2,Math.min(.2,gs[i]+gv[i]*dt));gm=Math.max(gm,Math.abs(gs[i])*10,Math.abs(gv[i]))}
  swv+=(-vel*.8-sw*62.-swv*10.)*dt;sw+=swv*dt;sw=Math.max(-.14,Math.min(.14,sw));
  if(!draw(now)){prev=0;return}const p=prev;prev=now;lastDraw=performance.now();
  if(p&&ok){const dms=now-p;if(dms>0&&dms<1000){if(dms<250){iv.push(dms);if(iv.length>120)iv.shift()}slow=dms>22?slow+1:Math.max(0,slow-1);bad=dms>42?bad+1:Math.max(0,bad-1);if(slow>=30){slow=0;if(K>1.5){K=1.5;size();if(!draw(now)){prev=0;return}}else idle=false}if(bad>=30&&!idle){frozen=true;list.classList.add('frz');window.__invA?.kick?.()}}}   /* even then 30 more frames under 24 f/s than over it: keep the last picture */
- if(idle&&!window.__metal?.running||Math.abs(d)>4e-4||Math.abs(fTgt-xf)>.005||Math.abs(sw)>2e-3||Math.abs(swv)>2e-2)raf=requestAnimationFrame(frame);else prev=0};
+ if(idle&&!window.__metal?.running||Math.abs(d)>4e-4||Math.abs(fTgt-xf)>.005||Math.abs(sw)>2e-3||Math.abs(swv)>2e-2||gm>2e-2)raf=requestAnimationFrame(frame);else prev=0};
 const kick=()=>{if(vis&&!raf&&!dead&&!document.hidden){last=performance.now();raf=requestAnimationFrame(frame)}};
 const io=new IntersectionObserver(e=>{vis=e[0].isIntersecting;if(vis){uc=-1;sw=swv=0;prev=0;size();kick()}else{prev=0;if(raf){cancelAnimationFrame(raf);raf=0}}},{rootMargin:'200px 0px'}),ac=new AbortController(),on={signal:ac.signal,passive:true};io.observe(cv);
 addEventListener('scroll',kick,on);/* a turn or a resize into a width without room for the rail (the same limits as the early script in index.html) hides it, and back */
-let off=false;const fit=()=>{const w=innerWidth,no=w<356||w>=900&&w<1080;if(no===off)return;off=no;cv.style.display=no?'none':'';root.classList.toggle('invb',!no);if(no){list.classList.remove('rail3d');ok=false}};
+let off=false;const fit=()=>{const w=innerWidth,no=w<356||w>=900&&w<1080;if(no===off)return;off=no;window.__gold?.again();cv.style.display=no?'none':'';root.classList.toggle('invb',!no);if(no){list.classList.remove('rail3d');ok=false}};
 addEventListener('resize',()=>{fit();size();kick()},on);document.addEventListener('visibilitychange',()=>{if(document.hidden){prev=0;if(raf){cancelAnimationFrame(raf);raf=0}}else kick()},on);
 list.addEventListener('pointerdown',e=>{swv+=(e.clientX<innerWidth/2?1:-1)*1.6;kick()},on);                  /* a tap pushes the hangers; scrolling is never blocked */
 const mo=new MutationObserver(()=>{ready=false;ok=false;prev=0;lastDraw=0;cv.style.visibility='hidden';load()});mo.observe(root,{attributes:true,attributeFilter:['data-theme']});
 const ro=new ResizeObserver(()=>{size();if(!ok&&!off&&ready&&vis&&uc>=0&&list.classList.contains('rail3d'))draw(performance.now());kick()});   /* a new size empties the canvas: draw in the same frame */ro.observe(list);
 const stop=()=>{if(dead)return;dead=true;if(raf){cancelAnimationFrame(raf);raf=0}reset();ac.abort();io.disconnect();mo.disconnect();ro.disconnect();cv.remove();list.classList.remove('rail3d');list.style.position=prevPos;list.style.touchAction=prevTA;root.classList.remove('invb','invm');items.forEach(li=>li.classList.remove('on'));free();window.__invA?.kick?.()};
 cv.addEventListener('webglcontextlost',stop,on);matchMedia('(prefers-reduced-motion:reduce)').addEventListener('change',e=>e.matches&&stop(),on);
-window.__invB={own,live:()=>!dead&&!off&&vis&&ready&&!frozen,kick,frozen:()=>frozen,stop,stats,reset,set(x){if(dead)return;forced=x;uc=x;sw=swv=0;dbdt=0;xf=1;vis=false;prev=0;idle=false;size();draw(T0);if(!dead)gl.finish()},info:()=>({K,w:cv.width,h:cv.height,u,uc,ready})};
-(window.requestIdleCallback||setTimeout)(load);
+/* the gold bead went from a to b along the rail */
+const push=(a,b)=>{if(dead||frozen||!vis)return;const d=Math.sign(b-a);for(let i=0;i<3;i++)if(d&&(gx[i]-a)*d>0&&(gx[i]-b)*d<=0)gv[2-i]-=d*1.1;kick()};
+window.__invB={own,push,rail:()=>{const r=cv.getBoundingClientRect();return dead||off||!r.height?null:[r.left+14+.032*r.height,r.right-14-.032*r.height,r.top+r.height*.146]},live:()=>!dead&&!off&&vis&&ready&&!frozen,kick,frozen:()=>frozen,stop,stats,reset,set(x){if(dead)return;forced=x;uc=x;sw=swv=0;dbdt=0;xf=1;vis=false;prev=0;idle=false;size();draw(T0);if(!dead)gl.finish()},info:()=>({K,w:cv.width,h:cv.height,u,uc,ready})};
+(window.requestIdleCallback||setTimeout)(load);window.__gold?.again();
 })();
