@@ -191,12 +191,12 @@ const letter=(i,f,x,y,u)=>{const[a,b]=PT[f][i],z0=0,cy=Math.cos(ry),sy=Math.sin(
 const B=window.BEAD_PHYSICS(N),{HID,AIR,DROP,KEEP,TUBE,PULL,FLOW}=B,GL_=new Float32Array(N),GT=new Float32Array(N),gm=new Float32Array(N).fill(1);
 /* [selector, kind]; LIM[kind]=[lowest bead brightness in light, highest in dark]; kinds 1 and 2 have a solid plate without ?card */
 const CARD=root.classList.contains('cb')?'b':root.classList.contains('ca')?'a':'',VSEL=[['.ht',1],['#bs',2],['.nts',2],['.when',3],['.sl .cnt',3],['.sb',3],['.pre',3],['.trail h2',3],['.bins',3],['.say',3],...(CARD==='b'?[['.one',3],['.stack ol b',3],['.both h2',3],['.both .ld',3],['.fs h3',3],['.per',3],['.unit',3],['.eq',3],['.sign',3]]:[])],CNT=CARD!=='a'/* the numbers count along with the beads, on every page but the one with plates of kind a */,
- LIM=CARD==='a'?{1:[.05,1],2:[.05,1],3:[.76,.29]}:CARD==='b'?{1:[.62,.46],2:[.62,.46],3:[.74,.30]}:{3:[.87,.22]},lo=new Float32Array(N),hi=new Float32Array(N).fill(1);
+ LIM=CARD==='a'?{1:[.05,1],2:[.05,1],3:[.76,.29]}:CARD==='b'?{1:[.62,.46],2:[.62,.46],3:[.74,.30]}:{3:[.87,.22]},lo=new Float32Array(N),hi=new Float32Array(N).fill(1),sh=new Float32Array(N).fill(1);/* sh: a bead on its way sinks out of sight before it comes to a line of text */
 /* only where letters are: a bead beside or between the lines keeps its full light */
-const tame=(i,dt)=>{let tl=0,th=1,hard=false;const x=B.X[i],y=B.Y[i],r=B.R[i]+2,dk=dark(),near=B.S[i]===KEEP||B.S[i]===DROP?0:12;
+const tame=(i,dt)=>{let tl=0,th=1,hard=false,ts=1;const x=B.X[i],y=B.Y[i],r=B.R[i]+2,dk=dark(),near=B.S[i]===KEEP||B.S[i]===DROP?0:12,fly=B.S[i]===KEEP||B.S[i]===DROP&&B.C[i]>.3||B.S[i]===TUBE&&Math.abs(x-G.lx)<16?-1:9+Math.hypot(B.VX[i],B.VY[i])*.06;
  for(const v of G.veil[Math.floor(y/64)]||[]){const m=LIM[v[4]],dx=Math.max(v[0]-x,x-v[2],0),dy=Math.max(v[1]-y,y-v[3],0);
-  if(dx<r+near&&dy<r+near){if(dk)th=Math.min(th,m[1]);else tl=Math.max(tl,m[0]);if(dx<r&&dy<r)hard=true}}
- const k=hard?1:Math.min(1,dt*10);lo[i]+=(tl-lo[i])*k;hi[i]+=(th-hi[i])*k};
+  if(fly>0&&dx<r+fly&&dy<r+fly)ts=0;if(dx<r+near&&dy<r+near){if(dk)th=Math.min(th,m[1]);else tl=Math.max(tl,m[0]);if(dx<r&&dy<r)hard=true}}
+ const k=hard?1:Math.min(1,dt*10);sh[i]+=(ts-sh[i])*Math.min(1,dt*(ts?7:hard?40:24));lo[i]+=(tl-lo[i])*k;hi[i]+=(th-hi[i])*k};
 const todo=new Uint8Array(N),wait=new Float32Array(N),dest=new Uint8Array(N);
 let zone=-1,hb=0,homing=false,ht=0,tr=0,tt=0,side='a',hold=0,flipped=false,hp=0,hm=1,picked=null,cntOn=false;started=true;
 const grp=SPL.map(()=>0),cntB=CNT?SPL.map((_,g)=>document.querySelector(`.cnt[data-cnt="${g}"] b`)):[],cntV=SPL.map(()=>-1);
@@ -216,17 +216,19 @@ const allKeep=()=>{for(let i=0;i<N;i++)if(B.S[i]!==KEEP)return false;return true
 const put1=(i,p,r)=>B.keep(i,p[0],p[1],r),later=(i,t,s)=>{todo[i]=t;wait[i]=s};
 const settle=k=>{todo.fill(0);for(let i=0;i<N;i++)k===1?put1(i,G.slots[i],G.r):k===2?put1(i,G.side[side][i],G.td/2):put1(i,G.at[R[i].g].s[R[i].k],R[i].g===5?G.cr:G.tr)};
 /* the page moved or changed size: resting balls go with their places */
-const replace=()=>{B.g=wide()?2100:1700;B.lx=G.lx;B.tw=wide()?13:9;B.vt=wide()?820:640;
- for(let i=0;i<N;i++){if(B.S[i]!==KEEP&&B.S[i]!==DROP)continue;const p=zone===1?G.slots[i]:zone===2?G.side[side][i]:zone===3?G.at[R[i].g].s[R[i].k]:null;if(!p)continue;const dx=p[0]-B.TX[i],dy=p[1]-B.TY[i];if(Math.abs(dx)+Math.abs(dy)>.01){B.X[i]+=dx;B.Y[i]+=dy;B.TX[i]=p[0];B.TY[i]=p[1];B.RT[i]=zone===1?G.r:zone===2?G.td/2:R[i].g===5?G.cr:G.tr}}};
+const replace=()=>{B.g=wide()?1500:1150;B.lx=G.lx;B.tw=wide()?13:9;B.vt=wide()?620:460;B.fv=wide()?250:180;
+ for(let i=0;i<N;i++){if(B.S[i]!==KEEP&&B.S[i]!==DROP)continue;const tray=zone===2||zone===3&&(!grp[R[i].g]||todo[i]===3),p=zone===1?G.slots[i]:tray?G.side[side][i]:zone===3?G.at[R[i].g].s[R[i].k]:null;if(!p)continue;const dx=p[0]-B.TX[i],dy=p[1]-B.TY[i];if(Math.abs(dx)+Math.abs(dy)>.01){B.X[i]+=dx;B.Y[i]+=dy;B.TX[i]=p[0];B.TY[i]=p[1];B.RT[i]=zone===1?G.r:tray?G.td/2:R[i].g===5?G.cr:G.tr}}};
 /* the career line: a ball that reaches its number drops into its company's place, or out of the end into the open */
 B.gate=i=>{if(dest[i]===1){B.S[i]=PULL;B.T[i]=0;B.VX[i]=(rnd(i+500)-.5)*(wide()?1300:760);B.VY[i]*=.55+rnd(i+510)*.5;B.VZ[i]=(rnd(i+520)-.4)*700}
  else{const{g,k}=R[i],p=G.at[g].s[k];B.TX[i]=p[0];B.TY[i]=p[1];B.S[i]=DROP;B.T[i]=9;B.TF[i]=0;B.C[i]=.02;B.VY[i]*=.6}};
-const boxOf=i=>{if(zone!==3)return null;const g=R[i].g;if(g===5)return null;const a=G.at[g],r=B.R[i];return wide()?[a.s[0][0]-14,G.lx+12,a.by+r]:[G.lx-25+r,G.lx+27-r,a.ny+18+r]};
+const boxOf=i=>{if(zone!==3)return null;const g=R[i].g;if(g===5||!grp[g]||todo[i]===3)return null;/* still on the tray */const a=G.at[g],r=B.R[i];return wide()?[a.s[0][0]-14,G.lx+12,a.by+r]:[G.lx-25+r,G.lx+27-r,a.ny+18+r]};
 const roll=(i,y,to,up)=>{dest[i]=to;B.UP[i]=up?1:0;const g=R[i].g,s=G.at[g].s[R[i].k];B.TY[i]=to?G.end+B.R[i]:up?s[1]+B.R[i]*2:G.at[g].by;B.S[i]=TUBE;B.T[i]=0;B.VY[i]=up?-500:Math.max(B.VY[i],240)};
 const spawn=(i,x,y,r)=>{B.X[i]=x;B.Y[i]=y;B.Z[i]=0;B.VX[i]=B.VZ[i]=0;B.VY[i]=0;B.R[i]=B.RT[i]=r};
-/* the letters burst: every ball leaves from its own place, away from the middle, some towards the reader */
+/* beads in the open while somebody reads: one in ten; the others wait where they are, or out of sight */
+const few=i=>i!==N-1&&(i*37)%N<N*(zone===1?.35:.1);
+/* the letters burst: every ball leaves from its own place, away from the middle, some towards the reader; most of them shrink away at once */
 const burst=()=>{for(let i=0;i<N;i++){const A=letter(order[i],0,G.hx,G.hy,G.u),dx=A[0]-G.hx,dy=A[1]-G.hy,l=Math.hypot(dx,dy)+1,v=(wide()?620:430)*(.5+rnd(i+600)*1.1);
-  spawn(i,A[0],A[1],A[3]);B.Z[i]=A[2];B.VX[i]=dx/l*v+(rnd(i+610)-.5)*260;B.VY[i]=dy/l*v*.8-(wide()?520:430)*(.5+rnd(i+620));B.VZ[i]=(rnd(i+630)-.35)*(wide()?900:600);B.RT[i]=G.r*(.8+rnd(i+640)*.5);B.S[i]=AIR;B.T[i]=0}};
+  spawn(i,A[0],A[1],A[3]);B.Z[i]=A[2];B.VX[i]=dx/l*v+(rnd(i+610)-.5)*260;B.VY[i]=dy/l*v*.8-(wide()?520:430)*(.5+rnd(i+620));B.VZ[i]=(rnd(i+630)-.35)*(wide()?900:600);B.RT[i]=few(i)?G.r*(.8+rnd(i+640)*.5):0;B.S[i]=AIR;B.T[i]=0}};
 const begin=(i,y,vh)=>{const c=todo[i],top=y+G.bh;todo[i]=0;
  if(c===1){const p=G.slots[i];if(!inView(i,y,vh))spawn(i,p[0]+(rnd(i+700)-.5)*G.r*9,Math.max(wide()?0:G.hb-50,top-G.r*2)-rnd(i+710)*G.r*5,G.r*.9);B.RT[i]=G.r;B.Z[i]*=.3;const d=p[1]-B.Y[i];B.toss(i,p[0],p[1],d<G.r*3?G.r*(3+rnd(i+720)*5):0,wide()?380:300)}
  else if(c===2){const p=G.side[side][i],r=G.td/2,far=!inView(i,y,vh);if(far)spawn(i,p[0]+(rnd(i+730)-.5)*G.td*7,Math.max(top-r*2,G.tb-vh*.8)-rnd(i+740)*r*8,r);B.RT[i]=r;B.Z[i]=r*2.4;B.toss(i,p[0],p[1],far?0:G.td*(1+rnd(i+750)*2.4),300)}
@@ -234,15 +236,15 @@ const begin=(i,y,vh)=>{const c=todo[i],top=y+G.bh;todo[i]=0;
  else if(c===4){if(!inView(i,y,vh)){if(G.end-y<G.bh){spawn(i,G.lx+rnd(i+770)*G.fu*2,top-30,G.tr);B.S[i]=TUBE;B.gate((dest[i]=1,i));B.VY[i]=500;return}spawn(i,G.lx+(rnd(i+780)-.5)*8,Math.max(G.top-46,top-30),G.tr)}roll(i,y,1,false)}
  else if(c===6){const r=G.td/2;if(!inView(i,y,vh))spawn(i,lane(i),Math.max(top-r-rnd(i+940)*40,G.tb+r),r);B.TX[i]=lane(i);B.RT[i]=r;B.S[i]=FLOW;B.T[i]=0;B.C[i]=0;B.VY[i]=Math.max(B.VY[i],120)}
  else if(c===5)roll(i,y,0,true)};
-const enter=(z,y,vh)=>{const from=zone;zone=z;todo.fill(0);
+const enter=(z,y,vh)=>{const from=zone;zone=z;if(from===2&&z===3){for(let i=0;i<N;i++)if(todo[i]!==2)todo[i]=0}else todo.fill(0);
  if(z!==2&&picked)window.__pick?.(null);
  if(cntOn){if(z===4)for(let g=0;g<SPL.length;g++)setCnt(g,SPL[g]);else if(z<3||from!==4)for(let g=0;g<SPL.length;g++)setCnt(g,0)}
  if(z===0){if(from>0){homing=true;ht=0;for(let i=0;i<N;i++){if(!inView(i,y,vh))spawn(i,G.hx+(rnd(i+800)-.5)*W*.8,y+vh+30+rnd(i+810)*200,G.r);B.S[i]=PULL;B.T[i]=0}}else B.S.fill(HID)}
  else if(z===1){tr=0;tt=9;if(from===0&&!homing){if(G.hy-y+G.hh/2>G.bh)burst();else B.S.fill(HID)}
   else if(from===0);else if(from===2&&G.pb-y>G.bh){tr=D.rows.length;for(let i=0;i<N;i++)later(i,1,(1-i/N)*.9+rnd(i+820)*.2)}else{tr=D.rows.length;settle(1)}homing=false}
- else if(z===2){hold=0;if(from>3||from<0&&G.tb-y<vh*.6||G.tb-y<G.bh){flipped=true;settle(2)}else{side='a';flipped=false;window.__side?.('a');const n=D.side.a.count,at=[0,1],len=[.85,1.3],c=[0,0];for(let i=0;i<N;i++){const b=D.side.a.bin[i];later(i,2,at[b]+c[b]++/n[b]*len[b])}}}
+ else if(z===2){hold=0;if(from>3||from<0&&G.tb-y<vh*.6||G.tb-y<G.bh){flipped=true;settle(2)}else{side='a';flipped=false;window.__side?.('a');const n=D.side.a.count,at=[0,1.2],len=[1.3,2],c=[0,0];for(let i=0;i<N;i++){const b=D.side.a.bin[i];later(i,2,at[b]+c[b]++/n[b]*len[b])}}}
  else if(z===3){if(from===4){hp=0;for(let i=0;i<N;i++){const s=G.at[R[i].g].s[R[i].k];if(s[1]-y<G.bh||G.fb[1]-y>vh||!inView(i,y,vh))put1(i,s,R[i].g===5?G.cr:G.tr);else{B.RT[i]=R[i].g===5?G.cr:G.tr;later(i,5,rnd(i+830)*.7)}}grp.fill(2)}
-  else{grp.fill(0);if(from===2&&G.tb-y>G.bh)for(let i=0;i<N;i++)later(i,6,rnd(i+930)*1.2);else B.S.fill(HID)}}
+  else{grp.fill(0);/* the tray keeps its beads until it has left the window; a few roll on ahead of the reader */if(from===2&&G.tb-y>G.bh){for(let i=0;i<N;i++)if(few(i)&&!todo[i])later(i,6,rnd(i+930)*2.4)}else{todo.fill(0);B.S.fill(HID)}}}
  else{hp=0;ht=0;hm=1;if(G.fb[3]-y<G.bh){hp=5;hm=0;B.S.fill(HID)}else for(let i=0;i<N;i++){const g=R[i].g,s=G.at[g].s[R[i].k];if(B.S[i]===HID&&s[1]-y>G.bh)put1(i,s,g===5?G.cr:G.tr);later(i,4,rnd(i+840)*1.5+(g===5?0:(4-g)*.12))}}};
 /* one step of the show; true while anything still moves */
 const direct=(dt,y,vh)=>{let ts=1,go=false;
@@ -254,17 +256,18 @@ const direct=(dt,y,vh)=>{let ts=1,go=false;
  if(z!==zone&&!(homing&&z===1&&ht<.5))enter(z,y,vh);
  if(zone===1){B.floor=G.pb;B.wl=G.px-G.r*14.2;B.wr=G.px+G.r*14.2;
   if(G.pb-y<G.bh&&tr<D.rows.length){tr=D.rows.length;settle(1)}
-  if(tr<D.rows.length){go=G.pb-y<vh*1.03;if(go){if(G.pb-y<vh*.42)ts=1.7;tt+=dt*ts;const iv=tr<2?.34:.44;if(tt>=iv||tr===0){tt=0;let i=0;for(let r=0;r<tr;r++)i+=D.rows[r];const n=D.rows[tr];for(let k=0;k<n;k++)later(i+k,1,rnd(i+k+850)*iv*.95);tr++}}}
-  for(let i=0;i<N;i++)if(B.S[i]===AIR&&(B.Y[i]-y>vh+50||B.Y[i]>G.top))B.S[i]=HID;
+  if(tr<D.rows.length){go=G.pb-y<vh*1.03;if(go){if(G.pb-y<vh*.42)ts=1.7;tt+=dt*ts;const iv=tr<2?.42:.56;if(tt>=iv||tr===0){tt=0;let i=0;for(let r=0;r<tr;r++)i+=D.rows[r];const n=D.rows[tr];for(let k=0;k<n;k++)later(i+k,1,rnd(i+k+850)*iv*.95);tr++}}}
+  for(let i=0;i<N;i++)if(B.S[i]===AIR&&(B.Y[i]-y>vh+50||B.Y[i]>G.top||B.R[i]<.5))B.S[i]=HID;
   marks.forEach((m,j)=>{let c=0;const a=j?D.ends[j-1]:0;for(let i=a;i<D.ends[j];i++)if(B.S[i]===KEEP||B.S[i]===DROP&&B.C[i]>.1)c++;const on=c>=(D.ends[j]-a)*.7;if(m.classList.contains('on')!==on)m.classList.toggle('on',on)})}
  else marks.forEach(m=>m.classList.toggle('on',zone>1));
  if(zone===2){B.floor=G.tb;B.wl=-1e9;B.wr=1e9;if(!flipped&&allKeep()){go=true;if((hold+=dt)>1.9){flipped=true;window.__side?.('b')}}}
- if(zone===3){B.floor=1e9;B.wl=-1e9;B.wr=1e9;
+ if(zone===3){B.floor=G.tb;B.wl=-1e9;B.wr=1e9;
   /* on the way: beads not yet called rain past the reader while the page moves down, then wait below the window */
   const pour=performance.now()-downAt<400;B.fs=Math.max(0,vs);
   for(let i=0;i<N;i++){if(grp[R[i].g])continue;const s=B.S[i],Y=B.Y[i]-y;
+   if(G.tb-y<G.bh){if(todo[i]===2)todo[i]=0;if(s===KEEP||s===DROP){B.S[i]=HID;continue}}
    if(s===FLOW&&(Y>vh+40||Y<G.bh-140||B.Y[i]>G.end-30))B.S[i]=HID;
-   else if(s===HID&&!todo[i]&&pour&&y+G.bh>G.tb-40&&y+vh*.5<G.end)later(i,6,rnd(i+960+(run*7|0))*.9)}
+   else if(s===HID&&few(i)&&!todo[i]&&pour&&y+G.bh>G.tb-40&&y+vh*.5<G.end)later(i,6,rnd(i+960+(run*7|0))*3)}
   G.at.forEach((a,g)=>{const low=a.s[a.n-1][1]+20-y,sl=a.ny-y;
    if(!grp[g]&&sl<vh*(g===5?.86:.8)){grp[g]=1;const h=low<G.bh;for(let i=0;i<N;i++)if(R[i].g===g){if(h)put1(i,a.s[R[i].k],g===5?G.cr:G.tr);else later(i,3,(a.n-1-R[i].k)*(wide()?.034:.042)+rnd(i+860)*.03)}}
    else if(grp[g]===1&&(low<G.bh||sl>vh*1.1)){const back=sl>vh;grp[g]=back?0:2;for(let i=0;i<N;i++)if(R[i].g===g){todo[i]=0;if(back)B.S[i]=HID;else put1(i,a.s[R[i].k],g===5?G.cr:G.tr)}if(cntOn)setCnt(g,back?0:SPL[g])}
@@ -330,7 +333,7 @@ vs+=((y-lastY)/Math.max(dt,.008)-vs)*Math.min(1,dt*10);lastY=y;yv=y;OY=WORLD?G.m
  if(zone===4&&hp>=4&&G.fb[3]-y>G.bh&&G.fb[1]-y<H){forgeOn=true;if(V2)mets.push([G.fx,G.fy,G.fu,5,5,0,hm,G.fb[0],G.fb[1],G.fb[2],G.fb[3]]);else put(bare(metal(G.fx,G.fy-OY,G.fu,5,5,0,hm)),rect(G.fb[0],WORLD?G.fb[1]-OY:Math.max(G.bh,G.fb[1]-y),G.fb[2],G.fb[3]-OY))}
  else if(zone>0||homing){const z=[],gone=told();for(let i=0;i<N;i++)if(B.S[i]&&!(gone&&i===N-1)){const Y=B.Y[i]-OY;if(WORLD?Y>-60&&Y<CH+60:Y>G.bh-60&&Y<H+60)z.push(i)}
   if(V2){if(z.length){nb=N;zs=z.sort((a,b)=>B.Z[a]-B.Z[b]);for(const i of z)tame(i,dt)}}
-  else if(z.length){nb=N;const seen=new Set(z);z.sort((a,b)=>B.Z[a]-B.Z[b]);let n=0;for(let i=0;i<N;i++)if(!seen.has(i)){pos.set([-9e3,-9e3-n*99,0,1,0,0,0,1],n*8);n++}for(const i of z){tame(i,dt);pos.set([B.X[i]*K,(CT-B.Y[i]+OY)*K,B.Z[i]*K,B.R[i]*(1+Math.max(0,GL_[i])*.05)*K,i<D.glass?gm[i]:mat(i),GL_[i],lo[i],hi[i]],n*8);n++}}}
+  else if(z.length){nb=N;const seen=new Set(z);z.sort((a,b)=>B.Z[a]-B.Z[b]);let n=0;for(let i=0;i<N;i++)if(!seen.has(i)){pos.set([-9e3,-9e3-n*99,0,1,0,0,0,1],n*8);n++}for(const i of z){tame(i,dt);pos.set([B.X[i]*K,(CT-B.Y[i]+OY)*K,B.Z[i]*K,B.R[i]*sh[i]*(1+Math.max(0,GL_[i])*.05)*K,i<D.glass?gm[i]:mat(i),GL_[i],lo[i],hi[i]],n*8);n++}}}
  /* the small one in the bar: drawn under the bar, then copied into its place */
  const go=clamp((ph-G.s1)/(vh*.3),0,1),q0=pin.getBoundingClientRect(),pw=Math.round(q0.width*K),ph0=Math.round(q0.height*K);
  if(pc.width!==pw||pc.height!==ph0){pc.width=pw;pc.height=ph0;barHad=false;barSig=''}
@@ -350,7 +353,7 @@ vs+=((y-lastY)/Math.max(dt,.008)-vs)*Math.min(1,dt*10);lastY=y;yv=y;OY=WORLD?G.m
    OY=G.m0+t.j*TS;CT=TS;for(const m of mets)put(bare(metal(m[0],m[1]-OY,m[2],m[3],m[4],m[5],m[6])),rect(m[7],m[8]-OY,m[9],m[10]-OY));
    let n=0,c=0,mv=false;if(zs){for(const i of zs){const Y=B.Y[i]-OY;if(Y>-120&&Y<TS+120){c++;if(B.S[i]!==KEEP)mv=true}}
     if(yields&&!mv&&t.k===look)continue;
-    if(c){for(let i=0;i<N-c;i++)bp(n++,-9e3,-9e3-i*99,0,1,0,0,0,1);for(const i of zs){const Y=B.Y[i]-OY;if(Y>-120&&Y<TS+120)bp(n++,B.X[i]*K,(CT-Y)*K,B.Z[i]*K,B.R[i]*(1+Math.max(0,GL_[i])*.05)*K,i<D.glass?gm[i]:mat(i),GL_[i],lo[i],hi[i])}}}
+    if(c){for(let i=0;i<N-c;i++)bp(n++,-9e3,-9e3-i*99,0,1,0,0,0,1);for(const i of zs){const Y=B.Y[i]-OY;if(Y>-120&&Y<TS+120)bp(n++,B.X[i]*K,(CT-Y)*K,B.Z[i]*K,B.R[i]*sh[i]*(1+Math.max(0,GL_[i])*.05)*K,i<D.glass?gm[i]:mat(i),GL_[i],lo[i],hi[i])}}}
    if(!cuts.length&&!c&&t.e)continue;fill(0,{x:0,y:0,u:1,m:0,a:0,b:0,ra:0,rb:0,g:[0,0,0,0],br:0,gold:0});be.draw(us,cuts,pos,c?N:0,0,tc.height,t);t.e=cuts.length||c?0:1;t.k=mv?'':look;drawn++}
   /* the small one in the bar has a canvas of its own: no copy out of the big picture */
   us.length=1;cuts.length=0;tc=pc;CT=q0.height;const bk=`${look},${pinFrom},${bm},${u.toFixed(1)},${pw},${ph0}`;if(doBar&&!(yields&&barHad&&bk===barKey)){barKey=bk;const o=metal(q0.width/2,CT/2,u,pinFrom,pinTo,bm,0);o.vb=-(H-q0.bottom)*K;put(o,rect(0,0,q0.width,CT))}

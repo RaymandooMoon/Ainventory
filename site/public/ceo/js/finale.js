@@ -43,21 +43,21 @@ void main(){float r=A.w,l=length(q);
  c=c/(1.+c*.32)*1.12;c=pow(max(c,0.),vec3(1./2.2));float al=cov*mix(1.,.80,min(1.,B.x/14.));O=vec4(c*al,al);}`;
 let gl=null,cv=null,U={},prog=null,buf=null,raf=0,last=0,t=-1,K=2,W=0,H=0,dead=false,vis=false,ready=false,held=null,lit=false,slow=0,good=0,still=false,took=false;
 const SL=slots(),X=new Float64Array(N*3),V=new Float64Array(N*3),D=new Float32Array(N*8),order=[...Array(N).keys()];
-const C={x:0,y:0,u:100,l:0,r:0,b:0,top:0},rot={y:0,p:0,vy:0,vp:0,ty:0,tp:0,at:-1e9},T={swirl:1.2,lock:2.0,land:2.72,wave:2.9,end:3.75};
+const C={x:0,y:0,u:100,l:0,r:0,b:0,top:0},rot={y:0,p:0,vy:0,vp:0,ty:0,tp:0,at:-1e9},T={swirl:1.7,lock:2.6,land:3.32,wave:3.5,end:4.4};
 const gold={from:null,t0:0,x:0,y:0,z:0,r:.235};
 const size=()=>{const c=card.getBoundingClientRect(),s=stage.getBoundingClientRect();if(!c.width||!s.width)return;W=c.width;H=c.height;
  const k=Math.min(K,devicePixelRatio||1,Math.sqrt(3.2e6/(W*H))),w=Math.round(W*k),h=Math.round(H*k);if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
  C.k=w/W;C.x=s.left-c.left+s.width/2;C.y=H-(s.top-c.top+s.height/2);C.u=Math.min(s.width/2.96,s.height/2.96);/* the beads keep to the @'s own part of the card, away from the words */const wide=s.width<c.width*.7;C.l=wide?-s.width*.5/C.u-.35:-C.x/C.u;C.r=(W-C.x)/C.u;C.b=wide?-C.y/C.u:-s.height*.5/C.u+.02;C.t=(H-C.y)/C.u};
 const CAM=7.5;
 /* one step of the show, dt in s. Free beads fall, bounce off the card's edges and each other; then a place is called for each of them */
-const pour=i=>{const a=rnd(i)*TAU,q=i*3;X[q]=Math.cos(a)*2.2*rnd(i+300)+(rnd(i+7)-.5)*2;X[q+1]=3.2+rnd(i+400)*2;X[q+2]=-16-rnd(i+500)*5;V[q]=(rnd(i+600)-.5)*3.4;V[q+1]=1.5+rnd(i+700)*2.5;V[q+2]=20+rnd(i+800)*9};
+const pour=i=>{const a=rnd(i)*TAU,q=i*3;/* one in four comes past the reader; the others rise from behind, where the @ will be */if(i%4){X[q]=Math.cos(a)*(1.1+rnd(i+300));X[q+1]=Math.sin(a)*(1+.6*rnd(i+400))+.3;X[q+2]=-14-rnd(i+500)*4;V[q]=V[q+1]=0;V[q+2]=6+rnd(i+800)*3;return}X[q]=Math.cos(a)*2.2*rnd(i+300)+(rnd(i+7)-.5)*2;X[q+1]=3.2+rnd(i+400)*2;X[q+2]=-16-rnd(i+500)*5;V[q]=(rnd(i+600)-.5)*3.4;V[q+1]=1.5+rnd(i+700)*2.5;V[q+2]=20+rnd(i+800)*9};
 const step=dt=>{
  const a0=T.swirl,swirl=sm((t-a0)/.35);
- for(let i=0;i<M;i++){const q=i*3,e=rnd(i+40)*.62;if(t<e){X[q+2]=-99;continue}if(X[q+2]<-90||V[q+2]===0&&t-dt<=e)pour(i);
-  const s=SL[i],on=sm((t-T.lock-s[2]*.34)/.30);let ax=0,ay=-15,az=0;
+ for(let i=0;i<M;i++){const q=i*3,e=rnd(i+40)*(i%4?1.1:.8);if(t<e){X[q+2]=-99;continue}if(X[q+2]<-90||V[q+2]===0&&t-dt<=e)pour(i);
+  const s=SL[i],on=sm((t-T.lock-s[2]*.34)/.30);let ax=0,ay=i%4?0:-10,az=0;
   if(swirl>0){const ro=.62+.95*rnd(i+50),th=rnd(i+60)*TAU+9.2*(t-a0)-1.9*(t-a0)**2,tilt=mix(1.05,.25,sm((t-a0)/.8)),tx=Math.cos(th)*ro*1.05,ty0=Math.sin(th)*ro,ty=ty0*Math.cos(tilt),tz=ty0*Math.sin(tilt)*1.5+.35*(rnd(i+70)-.5);
    const k=mix(70,150,on)*swirl,c=mix(9,17,on)*swirl;const gx=mix(tx,s[0],on),gy=mix(ty,s[1],on),gz=mix(tz,s[3],on);
-   ax=(gx-X[q])*k-V[q]*c;ay=(gy-X[q+1])*k-V[q+1]*c-15*(1-swirl);az=(gz-X[q+2])*k-V[q+2]*c;
+   ax=(gx-X[q])*k-V[q]*c;ay=(gy-X[q+1])*k-V[q+1]*c-(i%4?0:10)*(1-swirl);az=(gz-X[q+2])*k-V[q+2]*c;
    if(on>.98&&t>T.land){ax=(s[0]-X[q])*260-V[q]*19;ay=(s[1]-X[q+1])*260-V[q+1]*19;az=(s[3]-X[q+2])*260-V[q+2]*19}}
   V[q]+=ax*dt;V[q+1]+=ay*dt;V[q+2]+=az*dt;X[q]+=V[q]*dt;X[q+1]+=V[q+1]*dt;X[q+2]+=V[q+2]*dt;
   if(swirl<.5){const p=CAM/(CAM-Math.min(X[q+2],5.4)),l=C.l/p+R,r=C.r/p-R,b=C.b/p+R;const zf=2.4+3*rnd(i+90)**2;if(X[q+2]>zf){X[q+2]=zf;V[q+2]*=-.35}

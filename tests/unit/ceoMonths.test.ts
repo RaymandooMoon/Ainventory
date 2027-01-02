@@ -75,9 +75,11 @@ describe('the months on /ceo/ grow by themselves', () => {
 
   it('says that the running year is not over', () => {
     const r = months.render(at('2027-01-02T12:00:00+09:00'));
-    assert.equal(text(r.per, 'ko'), '2018년부터 2026년까지는 매년 12월 말, 2027년은 1월 현재');
-    assert.equal(text(r.per, 'en'), 'At the end of each December, 2018 to 2026, and 2027 as of January');
-    assert.ok(text(r.table, 'ko').includes('2027.01 현재'));
+    assert.equal(r.per.replace(/<[^>]+>/g, '|').replace(/\|+/g, '|'), '|2027년 1월 2일 현재|2026년 12월 31일 현재|As of January 2, 2027|As of December 31, 2026|');
+    const next = months.render(at('2026-12-31T23:59:59+09:00')).per + months.render(at('2028-02-29T00:00:00+09:00')).per;
+    assert.ok(next.includes('2026년 12월 31일 현재') && next.includes('2025년 12월 31일 현재') && next.includes('2028년 2월 29일 현재') && next.includes('2027년 12월 31일 현재'));
+    assert.ok(text(r.notecap, 'ko').startsWith('졸업 전에 일한 19개월(2011.09 ~ 2013.03)'));
+    assert.ok(text(r.table, 'ko').includes('2027.01'));
     assert.ok(text(r.cnt4, 'ko').endsWith('구슬 41개') && text(r.cnt4, 'en').endsWith('41 beads'));
   });
 
