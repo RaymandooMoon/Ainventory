@@ -1152,6 +1152,8 @@ const THREAD_MARBLE_FRAG = /* glsl */ `
     n.z = max(n.z, 0.02);
     vec3 c = goldThread(n, lit * (0.5 + 0.5 * rim), 0.02);
     c *= mix(1.0, 0.45 + 0.55 * smoothstep(-1.0, 0.35, n.y * 0.8 + n.z * 0.5), 0.75);
+    // In the white room the gold keeps its depth
+    c *= mix(vec3(0.90, 0.77, 0.55), vec3(1.0), uThemeDark);
     // The silk hugs the lower edge of a ball that lies in it
     c *= 1.0 - clamp(pow(1.0 - rim, 1.95) * (1.0 - smoothstep(-0.72, 0.52, N.y)) * clamp(uMarbleSink, 0.0, 1.75) * 0.4, 0.0, 0.6);
     float edge = 1.0 - smoothstep(1.0 - 1.6 / max(uPixelRadius, 2.0), 1.0, length(N.xy));

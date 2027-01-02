@@ -571,6 +571,8 @@ const THREAD_BALL_FRAG = /* glsl */ `
     n.z = max(n.z, 0.02);
     vec3 c = goldThread(n, lit * (0.5 + 0.5 * rim), 0.02);
     c *= mix(1.0, 0.45 + 0.55 * smoothstep(-1.0, 0.35, n.y * 0.8 + n.z * 0.5), 0.75);
+    // In the white room the gold keeps its depth
+    c *= mix(vec3(0.90, 0.77, 0.55), vec3(1.0), uThemeDark);
     gl_FragColor = vec4(tone(c), uOpacity);
   }
 `;
