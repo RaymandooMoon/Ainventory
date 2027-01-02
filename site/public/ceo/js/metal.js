@@ -29,7 +29,7 @@ const RP=.083,ZIG=.066;
 const beadsOn=f=>{const L=f.p.map(p=>p.reduce((s,q,i)=>i?s+Math.hypot(q[0]-p[i-1][0],q[1]-p[i-1][1]):0,0)),T=L.reduce((a,b)=>a+b),w=L.map(l=>l/T*(N-1)),c=w.map(Math.floor);
  let left=N-1-c.reduce((a,b)=>a+b);w.map((v,i)=>[v-c[i],i]).sort((a,b)=>b[0]-a[0]).slice(0,left).forEach(([,i])=>c[i]++);const o=[];
  f.p.forEach((p,i)=>{for(let k=0;k<c[i];k++){let d=(k+.5)/c[i]*L[i];for(let j=1;j<p.length;j++){const l=Math.hypot(p[j][0]-p[j-1][0],p[j][1]-p[j-1][1]);if(d<=l||j===p.length-1){const t=l?Math.min(1,d/l):0,w=(k%2?1:-1)*ZIG/(l||1);o.push([mix(p[j-1][0],p[j][0],t)-(p[j][1]-p[j-1][1])*w,mix(p[j-1][1],p[j][1],t)+(p[j][0]-p[j-1][0])*w]);break}d-=l}}});
- o.push([f.g[0],f.g[1]]);return o};
+ o.push([f.g[0],f.g[1]]);o.count=c;return o};
 /* squared distance to the centre lines (or to the beads), one grid each */
 const field=(ps,K=.009)=>{const o=new Float32Array(Z*Z);for(let j=0;j<Z;j++)for(let i=0;i<Z;i++){const x=((i+.5)/Z*2-1)*EXT,y=((j+.5)/Z*2-1)*EXT,ds=[];let lo=1e9;
  for(const p of ps){let m=1e9;for(let k=1;k<p.length;k++){const ax=p[k-1][0],ay=p[k-1][1],bx=p[k][0]-ax,by=p[k][1]-ay,px=x-ax,py=y-ay,l=bx*bx+by*by,t=l?clamp((px*bx+py*by)/l,0,1):0,u=px-bx*t,v=py-by*t,d=u*u+v*v;if(d<m)m=d}ds.push(m);if(m<lo)lo=m}
@@ -46,8 +46,13 @@ const mat=i=>i<D.glass?1:i===N-1?2:0;
 /* which letter bead becomes which month: the lowest letters fall first */
 const order=Array.from({length:N-1},(_,i)=>i).sort((a,b)=>PT[0][a][1]-PT[0][b][1]+(rnd(a)-rnd(b))*.9);order.push(N-1);
 
-/* where each bead goes on the hanger */
-const hang=Array.from({length:N-1},(_,i)=>i).sort((a,b)=>rnd(a+200)-rnd(b+200));hang.push(N-1);
+/* the hanger's wire as one line, tip of the hook first: where a thread of beads comes to lie when it is fed in from the tip. HL is its length, HD the place of every bead on it. */
+const HW=F[5].p.flat().filter((q,i,a)=>!i||Math.hypot(q[0]-a[i-1][0],q[1]-a[i-1][1])>1e-4),HA=HW.reduce((a,q,i)=>(a.push(i?a[i-1]+Math.hypot(q[0]-HW[i-1][0],q[1]-HW[i-1][1]):0),a),[]),HL=HA[HA.length-1];
+const onWire=(d,w)=>{d=clamp(d,0,HL);let j=1;while(j<HA.length-1&&HA[j]<d)j++;const a=HW[j-1],b=HW[j],l=HA[j]-HA[j-1],t=(d-HA[j-1])/l;return[mix(a[0],b[0],t)-(b[1]-a[1])*w*ZIG/l,mix(a[1],b[1],t)+(b[0]-a[0])*w*ZIG/l]};
+/* k-th bead of PT[5]: its place on the wire, and on which of the two rows it lies */
+const HD=[];{let base=0;for(const q of F[5].p){const L=q.reduce((a,v,i)=>i?a+Math.hypot(v[0]-q[i-1][0],v[1]-q[i-1][1]):0,0),n=PT[5].count[HD.parts=(HD.parts||0)];HD.parts++;for(let k=0;k<n;k++)HD.push([base+(k+.5)/n*L,k%2?1:-1]);base+=L}}
+/* which bead takes which place: see thread() */
+let hang=Array.from({length:N},(_,i)=>i);
 
 /* ---- drawing: two back ends, one picture ---- */
 let cv=$('#cv'),be=null,maxPx=4096;
@@ -165,12 +170,27 @@ const measure=()=>{const y0=scrollY,h=slot.getBoundingClientRect(),c=stack.getBo
   return{ny,by,n,s:Array.from({length:n},(_,k)=>{const r=Math.floor(k/c);return[x0+(k%c)*q+(r%2)*q/2,ty+r*q*.8661]})}});
  const f=forge.getBoundingClientRect(),fy=f.top+y0;G.fu=Math.min(f.height*.31,f.width*.225);G.fx=f.left+f.width/2;G.fy=fy+f.height/2+G.fu*.31;G.fb=[Math.min(f.left,G.fx-G.fu*2.8),fy,Math.max(f.right,G.fx+G.fu*2.9),fy+f.height+(big?60:38)];
  /* where each part of the show starts; on a very tall window the page may end first */
- G.y2=Math.min(G.tb-vh*.84,G.t0-60);G.c0=Math.min(fy-vh*.62,root.scrollHeight-vh-8);
+ G.y2=Math.min(G.tb-vh*.84,G.t0-60);G.c0=Math.min(G.fy-vh*1.12,root.scrollHeight-vh*1.4);G.c1=Math.min(G.fy-vh*.6,root.scrollHeight-vh-30);/* from where to where the page winds the beads onto the hanger */thread();
  G.s2=G.pb-vh*.6;veils();if(started)replace()};
+
+/* the way to the hanger: down the career line, in a bow to the tip of the hook, then along the wire. The lowest beads of the page go first and end up furthest in. */
+let BOW=[],bowL=0;
+const thread=()=>{const u=G.fu,tip=[G.fx+HW[0][0]*u,G.fy-HW[0][1]*u],A=[G.lx,G.end-40],d=Math.max(60,(tip[1]-A[1])*.62),b=[A,[A[0],A[1]+d],[tip[0],tip[1]+Math.min(150,u*1.5)],tip];BOW=[];bowL=0;
+ for(let i=0;i<=40;i++){const t=i/40,q=1-t,x=b[0][0]*q*q*q+3*b[1][0]*q*q*t+3*b[2][0]*q*t*t+b[3][0]*t*t*t,y=b[0][1]*q*q*q+3*b[1][1]*q*q*t+3*b[2][1]*q*t*t+b[3][1]*t*t*t;if(i)bowL+=Math.hypot(x-BOW[i-1][0],y-BOW[i-1][1]);BOW.push([x,y,bowL])}
+ const sy=i=>G.at[R[i].g].s[R[i].k][1],o=Array.from({length:N-1},(_,i)=>i).sort((a,b)=>sy(a)-sy(b)||a-b);hang=[];o.forEach((i,k)=>{hang[i]=k});hang[N-1]=N-1};
+/* bead i when the thread has been pulled in as far as q (0 to 1), in page pixels: x, y, z, r */
+const wound=(i,q)=>{const g=R[i].g,a=G.at[g].s[R[i].k],r0=g===5?G.cr:G.tr,u=G.fu,gold=i===N-1,k=hang[i],[d,w]=gold?[HL,0]:HD[k],go=(q-1)*(HL*u+bowL*.9),s=(gold?0:d*u)+go+(gold?HL*.16*u*q:0);let p;
+ if(s>=0&&!gold)p=sway(onWire(s/u,w),RP,G.fx,G.fy,u);
+ else{const R0=(gold?F[5].g[3]:RP)*u,e=ZIG*u*w;let x,y;if(s>=0){x=BOW[40][0];y=BOW[40][1]}else if(s<-bowL){x=G.lx-e;y=BOW[0][1]+s+bowL}else{const l=s+bowL;let j=1;while(j<40&&BOW[j][2]<l)j++;const A=BOW[j-1],B=BOW[j],h=B[2]-A[2]||1,t=(l-A[2])/h;x=mix(A[0],B[0],t)-(B[1]-A[1])/h*e;y=mix(A[1],B[1],t)+(B[0]-A[0])/h*e}
+  /* near the hook it takes on the sway of the metal */
+  const n=clamp(1+s/60,0,1);if(n){const T=sway(onWire(0,w),RP,G.fx,G.fy,u),f=onWire(0,w);x+=(T[0]-G.fx-f[0]*u)*n;y+=(T[1]-G.fy+f[1]*u)*n}p=[x,y,0,R0]}
+ if(gold){const v=sm((q-.62)/.38);if(v>0){const T=letter(i,5,G.fx,G.fy,u);p=[mix(p[0],T[0],v),mix(p[1],T[1],v)-Math.sin(v*Math.PI)*u*.5,mix(p[2],T[2],v)+Math.sin(v*Math.PI)*u*.3,mix(p[3],T[3],v)]}}
+ /* out of the company's pile when the thread comes past it */
+ const on=s-Math.max((gold?0:d*u)-(HL*u+bowL*.9),a[1]-BOW[0][1]-bowL),c=sm(on/90);if(c<1)p=[mix(a[0],p[0],c),mix(a[1],p[1],c),p[2]*c+Math.sin(c*Math.PI)*12,mix(r0,p[3],c)];return p};
 
 /* ---- state ---- */
 const st={from:0,to:0,m:0,rest:0},ez=t=>t*t*(3-2*t);
-let W=0,H=0,K=0,CH=0,CT=0,SCR=0,OY=0,yv=0,movedAt=0,downAt=-1e9,flowAt=-1e9,flowOn=false,q=1,lvl=lvl0,ph=scrollY,need=true,run=0,rx=0,ry=0,mxp=0,mxs=0,ptr=null,okF=[],pinFrom=0,pinTo=0,pinM=0,vs=0,lastY=scrollY,gate=1,barAt=0,barSig='',barHad=false;
+let W=0,H=0,K=0,CH=0,CT=0,SCR=0,OY=0,yv=0,movedAt=0,downAt=-1e9,flowAt=-1e9,flowOn=false,q=1,lvl=lvl0,ph=scrollY,need=true,run=0,rx=0,ry=0,mxp=0,mxs=0,ptr=null,okF=[],pinFrom=0,pinTo=0,pinM=0,vs=0,vf=0,lastY=scrollY,gate=1,barAt=0,barSig='',barHad=false;
 const pos=new Float32Array(N*8),NB=new Float32Array(36);
 const poke=(x,y)=>{ptr=[x,y,performance.now()]};
 addEventListener('pointermove',e=>{mxp=e.pointerType==='mouse'?e.clientX/innerWidth-.5:0;poke(e.clientX,e.clientY)},{passive:true});
@@ -185,7 +205,7 @@ const metal=(x,y,u,A,B,m,br)=>{const a=F[A],b=F[B],t=ez(m),hop=Math.sin(m*Math.P
  return{x,y,u,m,a:A,b:br>0?PL[A]:B,ra:a.r,rb:b.r,g:[0,1,2,3].map(k=>a.g[k]+(b.g[k]-a.g[k])*t+(k===2?hop*1.25:k===1?hop*.25:0)),br,gold:1,n}};
 const rect=(l,t,r,b)=>{const cv=tc||CV0(),x0=clamp(Math.floor(l*K),0,cv.width),x1=clamp(Math.ceil(r*K),0,cv.width),y0=clamp(Math.floor(t*K),0,cv.height),y1=clamp(Math.ceil(b*K),0,cv.height);return x1>x0&&y1>y0?[x0,y0,x1-x0,y1-y0]:null};
 /* a bead of the letters, on the page, with the sway of the metal */
-const letter=(i,f,x,y,u)=>{const[a,b]=PT[f][i],z0=0,cy=Math.cos(ry),sy=Math.sin(ry),cx=Math.cos(rx),sx=Math.sin(rx),Y=cx*b-sx*z0,z1=sx*b+cx*z0,X=cy*a+sy*z1,z=-sy*a+cy*z1,s=9/(9-z);return[x+X*s*u,y-Y*s*u,z*u,(i===N-1?F[f].g[3]:RP)*s*u]};
+const letter=(i,f,x,y,u)=>sway(PT[f][i],i===N-1?F[f].g[3]:RP,x,y,u),sway=([a,b],rr,x,y,u)=>{const z0=0,cy=Math.cos(ry),sy=Math.sin(ry),cx=Math.cos(rx),sx=Math.sin(rx),Y=cx*b-sx*z0,z1=sx*b+cx*z0,X=cy*a+sy*z1,z=-sy*a+cy*z1,s=9/(9-z);return[x+X*s*u,y-Y*s*u,z*u,rr*s*u]};
 
 /* ---- the show: who sends the balls where. The scroll only starts each part; after that they fall in their own time ---- */
 const B=window.BEAD_PHYSICS(N),{HID,AIR,DROP,KEEP,TUBE,PULL,FLOW}=B,GL_=new Float32Array(N),GT=new Float32Array(N),gm=new Float32Array(N).fill(1);
@@ -198,7 +218,7 @@ const tame=(i,dt)=>{let tl=0,th=1,hard=false,ts=1;const x=B.X[i],y=B.Y[i],r=B.R[
   if(fly>0&&dx<r+fly&&dy<r+fly)ts=0;if(dx<r+near&&dy<r+near){if(dk)th=Math.min(th,m[1]);else tl=Math.max(tl,m[0]);if(dx<r&&dy<r)hard=true}}
  const k=hard?1:Math.min(1,dt*10);sh[i]+=(ts-sh[i])*Math.min(1,dt*(ts?7:hard?40:24));lo[i]+=(tl-lo[i])*k;hi[i]+=(th-hi[i])*k};
 const todo=new Uint8Array(N),wait=new Float32Array(N),dest=new Uint8Array(N);
-let zone=-1,hb=0,homing=false,ht=0,tr=0,tt=0,side='a',hold=0,flipped=false,hp=0,hm=1,picked=null,cntOn=false;started=true;
+let zone=-1,hb=0,homing=false,ht=0,tr=0,tt=0,side='a',hold=0,flipped=false,hp=0,hm=1,wp=0,picked=null,cntOn=false;started=true;
 const grp=SPL.map(()=>0),cntB=CNT?SPL.map((_,g)=>document.querySelector(`.cnt[data-cnt="${g}"] b`)):[],cntV=SPL.map(()=>-1);
 /* the numbers are written after the frame's reads, all at once */
 let cntDue=false;const setCnt=(g,v)=>{if(!cntB[g])return;const n=clamp(v|0,0,SPL[g]);if(cntV[g]===n)return;cntV[g]=n;if(!cntDue){cntDue=true;queueMicrotask(()=>{cntDue=false;cntB.forEach((b,j)=>{if(b&&b.textContent!==String(cntV[j]))b.textContent=cntV[j]})})}};
@@ -243,9 +263,11 @@ const enter=(z,y,vh)=>{const from=zone;zone=z;if(from===2&&z===3){for(let i=0;i<
  else if(z===1){tr=0;tt=9;if(from===0&&!homing){if(G.hy-y+G.hh/2>G.bh)burst();else B.S.fill(HID)}
   else if(from===0);else if(from===2&&G.pb-y>G.bh){tr=D.rows.length;for(let i=0;i<N;i++)later(i,1,(1-i/N)*.9+rnd(i+820)*.2)}else{tr=D.rows.length;settle(1)}homing=false}
  else if(z===2){hold=0;if(from>3||from<0&&G.tb-y<vh*.6||G.tb-y<G.bh){flipped=true;settle(2)}else{side='a';flipped=false;window.__side?.('a');const n=D.side.a.count,at=[0,1.2],len=[1.3,2],c=[0,0];for(let i=0;i<N;i++){const b=D.side.a.bin[i];later(i,2,at[b]+c[b]++/n[b]*len[b])}}}
- else if(z===3){if(from===4){hp=0;for(let i=0;i<N;i++){const s=G.at[R[i].g].s[R[i].k];if(s[1]-y<G.bh||G.fb[1]-y>vh||!inView(i,y,vh))put1(i,s,R[i].g===5?G.cr:G.tr);else{B.RT[i]=R[i].g===5?G.cr:G.tr;later(i,5,rnd(i+830)*.7)}}grp.fill(2)}
+ else if(z===3){if(from===4){hp=0;settle(3);grp.fill(2)}
   else{grp.fill(0);/* the tray keeps its beads until it has left the window; a few roll on ahead of the reader */if(from===2&&G.tb-y>G.bh){for(let i=0;i<N;i++)if(few(i)&&!todo[i])later(i,6,rnd(i+930)*2.4)}else{todo.fill(0);B.S.fill(HID)}}}
- else{hp=0;ht=0;hm=1;if(G.fb[3]-y<G.bh){hp=5;hm=0;B.S.fill(HID)}else for(let i=0;i<N;i++){const g=R[i].g,s=G.at[g].s[R[i].k];if(B.S[i]===HID&&s[1]-y>G.bh)put1(i,s,g===5?G.cr:G.tr);later(i,4,rnd(i+840)*1.5+(g===5?0:(4-g)*.12))}}};
+ else{hp=0;ht=0;hm=1;todo.fill(0);/* those still on their way to a company go on from where they are */for(let i=0;i<N;i++)if(B.S[i]===HID)put1(i,G.at[R[i].g].s[R[i].k],R[i].g===5?G.cr:G.tr)}};
+/* a flick dies away in about half a second more: will it have carried the reader past this part? Then the part is shown finished */
+const past=(top,bot,y,vh)=>{if(Math.abs(vf)<700)return false;const l=clamp(y+vf*.45,0,root.scrollHeight-vh);return vf>0?bot-l<G.bh+20:top-l>vh-20};
 /* one step of the show; true while anything still moves */
 const direct=(dt,y,vh)=>{let ts=1,go=false;
  const plain=st.from===0&&st.to===0&&okF[6],up=zone>0?1:0,gone=G.hy-y+G.hh/2<G.bh;
@@ -255,12 +277,12 @@ const direct=(dt,y,vh)=>{let ts=1,go=false;
  if(zone===1&&z===2&&G.pb-y>vh*.2&&!(tr>=D.rows.length&&allKeep())){z=1;ts=1.5}
  if(z!==zone&&!(homing&&z===1&&ht<.5))enter(z,y,vh);
  if(zone===1){B.floor=G.pb;B.wl=G.px-G.r*14.2;B.wr=G.px+G.r*14.2;
-  if(G.pb-y<G.bh&&tr<D.rows.length){tr=D.rows.length;settle(1)}
+  if(tr<D.rows.length?G.pb-y<G.bh||past(G.slots[N-1][1],G.pb,y,vh):past(G.slots[N-1][1],G.pb,y,vh)&&!allKeep()){tr=D.rows.length;settle(1)}
   if(tr<D.rows.length){go=G.pb-y<vh*1.03;if(go){if(G.pb-y<vh*.42)ts=1.7;tt+=dt*ts;const iv=tr<2?.42:.56;if(tt>=iv||tr===0){tt=0;let i=0;for(let r=0;r<tr;r++)i+=D.rows[r];const n=D.rows[tr];for(let k=0;k<n;k++)later(i+k,1,rnd(i+k+850)*iv*.95);tr++}}}
   for(let i=0;i<N;i++)if(B.S[i]===AIR&&(B.Y[i]-y>vh+50||B.Y[i]>G.top||B.R[i]<.5))B.S[i]=HID;
   marks.forEach((m,j)=>{let c=0;const a=j?D.ends[j-1]:0;for(let i=a;i<D.ends[j];i++)if(B.S[i]===KEEP||B.S[i]===DROP&&B.C[i]>.1)c++;const on=c>=(D.ends[j]-a)*.7;if(m.classList.contains('on')!==on)m.classList.toggle('on',on)})}
  else marks.forEach(m=>m.classList.toggle('on',zone>1));
- if(zone===2){B.floor=G.tb;B.wl=-1e9;B.wr=1e9;if(!flipped&&allKeep()){go=true;if((hold+=dt)>1.9){flipped=true;window.__side?.('b')}}}
+ if(zone===2){B.floor=G.tb;B.wl=-1e9;B.wr=1e9;if(past(G.tb-G.td*8,G.tb,y,vh)&&!allKeep())settle(2);if(!flipped&&allKeep()){go=true;if((hold+=dt)>1.9){flipped=true;window.__side?.('b')}}}
  if(zone===3){B.floor=G.tb;B.wl=-1e9;B.wr=1e9;
   /* on the way: beads not yet called rain past the reader while the page moves down, then wait below the window */
   const pour=performance.now()-downAt<400;B.fs=Math.max(0,vs);
@@ -269,26 +291,22 @@ const direct=(dt,y,vh)=>{let ts=1,go=false;
    if(s===FLOW&&(Y>vh+40||Y<G.bh-140||B.Y[i]>G.end-30))B.S[i]=HID;
    else if(s===HID&&few(i)&&!todo[i]&&pour&&y+G.bh>G.tb-40&&y+vh*.5<G.end)later(i,6,rnd(i+960+(run*7|0))*3)}
   G.at.forEach((a,g)=>{const low=a.s[a.n-1][1]+20-y,sl=a.ny-y;
+   if(grp[g]<2&&vf>0&&sl<vh*1.3&&past(a.ny,low+y,y,vh)){grp[g]=2;for(let i=0;i<N;i++)if(R[i].g===g){todo[i]=0;put1(i,a.s[R[i].k],g===5?G.cr:G.tr)}if(cntOn)setCnt(g,SPL[g])}
    if(!grp[g]&&sl<vh*(g===5?.86:.8)){grp[g]=1;const h=low<G.bh;for(let i=0;i<N;i++)if(R[i].g===g){if(h)put1(i,a.s[R[i].k],g===5?G.cr:G.tr);else later(i,3,(a.n-1-R[i].k)*(wide()?.034:.042)+rnd(i+860)*.03)}}
    else if(grp[g]===1&&(low<G.bh||sl>vh*1.1)){const back=sl>vh;grp[g]=back?0:2;for(let i=0;i<N;i++)if(R[i].g===g){todo[i]=0;if(back)B.S[i]=HID;else put1(i,a.s[R[i].k],g===5?G.cr:G.tr)}if(cntOn)setCnt(g,back?0:SPL[g])}
    if(cntOn){if(grp[g]===1){const c=doneOf(g);if(c>cntV[g])setCnt(g,c)}else if(!grp[g])setCnt(g,0)}})}
- if(zone===4){const f=G.fb;if(hp<5&&f[3]-y<G.bh){hp=5;hm=0;B.S.fill(HID);todo.fill(0)}
-  if(G.fy-y<vh*.34)ts=1.8;
-  if(hp<5){go=true;B.floor=1e9;B.wl=-1e9;B.wr=1e9;B.hit=hp<3?1:Math.max(0,B.hit-dt*4);let out=true,late=9;
-   for(let i=0;i<N;i++){const A=letter(hang[i],5,G.fx,G.fy,G.fu);if(B.S[i]===PULL||hp>=3){B.TX[i]=A[0];B.TY[i]=A[1];B.TZ[i]=A[2];B.RT[i]=A[3];if(hp>=4){B.X[i]=A[0];B.Y[i]=A[1];B.Z[i]=A[2];B.R[i]=A[3]}late=Math.min(late,B.T[i])}else out=false}
-   ht+=dt*ts;
-   if(hp===0){B.pk=36;B.pc=4.6;if(out&&late>1.1){hp=1;ht=0}}
-   else if(hp===1){B.pk=190;B.pc=9;if(ht>.32){hp=2;ht=0;for(let i=0;i<N;i++){const dx=B.X[i]-G.fx,dy=B.Y[i]-G.fy,l=Math.hypot(dx,dy)+1,v=G.fu*(7+rnd(i+870)*13);kick(i,dx/l*v,dy/l*v-G.fu*5);B.VZ[i]+=(rnd(i+880)-.3)*G.fu*14}}}
-   else if(hp===2){B.pk=64;B.pc=5.5;if(ht>1.1){hp=3;ht=0}}
-   else if(hp===3){B.pk=420;B.pc=38;if(ht>.6){hp=4;ht=0}}
-   else{hm=1-sm(ht/1.1);if(ht>=1.1){hp=5;hm=0;B.S.fill(HID)}}}}
+ if(zone===4){/* the page itself winds the beads on: as far as it has come, and back again */
+  const p=vf>0&&past(G.fb[1],G.fb[3],y,vh)/* a flick back up unwinds it */||G.fb[3]-y<G.bh?1:clamp((ph-G.c0)/(G.c1-G.c0),0,1),q=clamp(p/.8,0,1);wp=p;ht+=dt;
+  hp=p>=1?5:p>.8?4:0;hm=1-sm((p-.8)/.2);
+  if(hp>=5)B.S.fill(HID);else{const e=ht>.45?1:1-Math.exp(-dt*11);if(ht<=.45)go=true;
+   for(let i=0;i<N;i++){const A=wound(i,q);if(B.S[i]===HID||e===1){B.X[i]=A[0];B.Y[i]=A[1];B.Z[i]=A[2];B.R[i]=A[3]}else{B.X[i]+=(A[0]-B.X[i])*e;B.Y[i]+=(A[1]-B.Y[i])*e;B.Z[i]+=(A[2]-B.Z[i])*e;B.R[i]+=(A[3]-B.R[i])*e}B.S[i]=PULL;B.T[i]=0;B.VX[i]=B.VY[i]=B.VZ[i]=0;B.RT[i]=B.R[i]}}}
  else if(!homing)B.hit=1;
  if(homing){go=true;ht+=dt;B.pk=ht<.9?70:420;B.pc=ht<.9?11:38;B.hit=ht<.8?1:0;for(let i=0;i<N;i++){const A=letter(order[i],0,G.hx,G.hy,G.u);B.TX[i]=A[0];B.TY[i]=A[1];B.TZ[i]=A[2];B.RT[i]=A[3];B.T[i]=9}if(ht>1.5){homing=false;B.S.fill(HID)}}
  for(let i=0;i<N;i++){if(todo[i]){go=true;if((wait[i]-=dt*ts)<=0)begin(i,y,vh)}
   const d=GT[i]-GL_[i];if(d){GL_[i]=Math.abs(d)<.01?GT[i]:GL_[i]+d*Math.min(1,dt*9);go=true}
-  if(i<D.glass){const w=zone<=0||zone===1&&B.S[i]===AIR||hp>=3&&zone===4?0:1,e=w-gm[i];if(e)gm[i]=Math.abs(e)<.01?w:gm[i]+e*Math.min(1,dt*4)}}
+  if(i<D.glass){const w=zone<=0||zone===1&&B.S[i]===AIR||wp>.45&&zone===4?0:1,e=w-gm[i];if(e)gm[i]=Math.abs(e)<.01?w:gm[i]+e*Math.min(1,dt*4)}}
  B.box=boxOf;const fresh=ptr&&performance.now()-ptr[2]<260;B.ptr=fresh&&zone>0&&!homing?[ptr[0],ptr[1]+y,wide()?92:62,wide()?15000:11000]:null;
- return B.step(dt*ts)||go||hp>0&&hp<5&&zone===4};
+ return zone===4?go:B.step(dt*ts)||go};
 /* the table asks: a year or an account lights its own months and makes them jump */
 addEventListener('beads:pick',e=>{const k=e.detail;picked=k;const set=k&&D.pick[k];for(let i=0;i<N;i++){const on=set?set[i]==='1':false;GT[i]=set?on?1:-1:0;if(on&&zone===2&&B.S[i]===KEEP)B.toss(i,B.TX[i],B.TY[i],G.td*(.8+rnd(i+910)*2.6))}need=true});
 addEventListener('beads:side',e=>{const s=e.detail;if(s===side)return;side=s;flipped=true;if(zone!==2)return;const c={};for(let i=0;i<N;i++){const b=D.side[s].bin[i];c[b]=(c[b]||0)+1;later(i,2,(b?.35:0)+c[b]/D.side[s].count[b]*(b?1.1:.5))}need=true});
@@ -306,8 +324,8 @@ if(WORLD&&K&&cw===W&&performance.now()-movedAt<400){if(V2){if(k!==K||ch!==CH)bus
 if(cw!==W||vh!==H||k!==K||ch!==CH||scr!==SCR){if(cw!==W)capped=0;W=cw;H=vh;K=k;CH=ch;SCR=scr;CT=ct;
  const w=Math.round(W*K),h=Math.round(CT*K);if(V2)lay(vh);else{if(cv.width!==w)cv.width=w;if(cv.height!==h)cv.height=h;/* setting the same size again would clear it */
  cv.style.width=W+'px';cv.style.height=CT+'px'}if(WORLD)box.style.height=CH+'px';barHad=false;barSig='';measure()}
-vs+=((y-lastY)/Math.max(dt,.008)-vs)*Math.min(1,dt*10);lastY=y;yv=y;OY=WORLD?G.m0:y;
- if(Math.abs(y-ph)>vh*2)ph=y;ph+=(y-ph)*(1-Math.exp(-dt*9));if(Math.abs(y-ph)<.3)ph=y;else busy=true;
+vs+=((y-lastY)/Math.max(dt,.008)-vs)*Math.min(1,dt*10);/* the same, quicker; a jump is no speed, a dropped frame in a flick keeps the one it had */vf=Math.abs(y-lastY)>vh*.6?vf*(y-lastY)>0&&Math.abs(vf)>700?vf:0:vf+((y-lastY)/Math.max(dt,.008)-vf)*Math.min(1,dt*30);lastY=y;yv=y;OY=WORLD?G.m0:y;
+ if(Math.abs(y-ph)>vh*2)ph=y;ph+=(y-ph)*(1-Math.exp(-dt*9));ph=clamp(ph,y-vh*.12,y+vh*.12);if(Math.abs(y-ph)<.3)ph=y;else busy=true;
  mxs+=(mxp-mxs)*Math.min(1,dt*3);rx=.07+Math.sin(run*.43)*.06;ry=Math.sin(run*.5)*.3+mxs*.5;
  /* the hanger tips when the gold bead leaves or comes back, and swings itself out */
  if(tl||tlv){const h=Math.min(dt,.033);tlv+=(-tl*46-tlv*3.4)*h;tl+=tlv*h;if(Math.abs(tl)+Math.abs(tlv)<.004)tl=tlv=0;busy=true;if(zone===4){rx+=tl;ry+=tl*.7}}
@@ -345,7 +363,7 @@ vs+=((y-lastY)/Math.max(dt,.008)-vs)*Math.min(1,dt*10);lastY=y;yv=y;OY=WORLD?G.m
  const doBar=!!u&&(!barHad||now-barAt>=33*copyMul&&bs!==barSig);
  let pr=null;if(V2){if(dry)return{busy,big:true};
   /* the canvases at the window, with half of one to spare above and below; each draws the part of the page it lies on */
-  const y0=y-G.m0,j0=Math.max(0,Math.floor((y0-TS/2)/TS)),j1=Math.min(Math.ceil(CH/TS)-1,Math.floor((y0+vh+TS/2)/TS)),far=t=>t.j<j0?j0-t.j:t.j>j1?t.j-j1:0,bp=(n,a,b,c,d,e,f,g,h)=>{n*=8;pos[n]=a;pos[n+1]=b;pos[n+2]=c;pos[n+3]=d;pos[n+4]=e;pos[n+5]=f;pos[n+6]=g;pos[n+7]=h};
+  const y0=y-G.m0+clamp(vf*.06,-TS/2,TS/2)/* a fast page: more ahead, less behind */,j0=Math.max(0,Math.floor((y0-TS/2)/TS)),j1=Math.min(Math.ceil(CH/TS)-1,Math.floor((y0+vh+TS/2)/TS)),far=t=>t.j<j0?j0-t.j:t.j>j1?t.j-j1:0,bp=(n,a,b,c,d,e,f,g,h)=>{n*=8;pos[n]=a;pos[n+1]=b;pos[n+2]=c;pos[n+3]=d;pos[n+4]=e;pos[n+5]=f;pos[n+6]=g;pos[n+7]=h};
   for(let j=j0;j<=j1;j++)if(!TL.some(t=>t.j===j)){const t=TL.reduce((a,b)=>far(b)>far(a)?b:a);if(!far(t))break;t.j=j;t.e=0;t.k='';t.c.style.top=j*TS+'px'}
   {const h=yields,o=own;own=flowOn||(heroOn||forgeOn)&&!window.__cloth?.first();yields=!own&&others();if(yields&&!h||o&&!own)wake();else if(own&&!o)window.__cloth?.kick()}
   const look=`${dark()?1:0},${silkVer},${K},${lvl},${away()?1:0}`;
@@ -388,7 +406,7 @@ load(0);load(6);measure();still();s2.fillStyle=dark()?'#08080b':'#f6f3ec';s2.fil
 if(WORLD&&!V2){const w=root.clientWidth,h=Math.min(G.mh,G.fb[3]-G.m0+8)+pin.offsetHeight+6;if(!/[?&]3d=2/.test(location.search)&&Math.min(maxPx/w,maxPx/h,Math.sqrt(WA/(w*h)))<1.1){stop();return}}/* too tall for this device: the still pictures stay */
 if(be.check&&!await be.check().catch(()=>false)){drop();unlay();fresh();try{be=GL()}catch(e){}if(!be){stop();return}W=0;silkNew=true;FD.forEach((a,i)=>a&&be.field(i,a))}
 watch(be);frame(0);if(WORLD&&be.short?.()){stop();return}/* the browser gave a smaller picture than asked: the still pictures stay */root.classList.add('live');root.dataset.metal=be.name;if(CNT){cntOn=true;syncCnt(scrollY,VH())}
-let jobs=[1,2,3,4,5,7];const rest=()=>{if(!dead&&jobs.length){load(jobs.shift());setTimeout(rest,60)}};setTimeout(rest,300);
+let jobs=[5,7,1,2,3,4];/* the hanger first: a reader in a hurry is there in two seconds */const rest=()=>{if(!dead&&jobs.length){load(jobs.shift());setTimeout(rest,60)}};setTimeout(rest,300);
 let last=0,sy=-1,info={busy:true,big:true},iv=[],probe=null,goodSince=0,upWait=20000,upAt=0,per=16.7,scene=null,again=2,low=0;
 const stats=()=>{const s=iv.slice().sort((a,b)=>a-b),m=s.length,h=m>>1,med=m%2?s[h]:(s[h-1]+s[h])*.5;let lg=0;for(let i=0;i<m;i++)if(s[i]>med*1.5)lg++;return{med,lg:m?lg/m:0}};
 const stepQ=(n,raw)=>{
@@ -420,5 +438,5 @@ matchMedia('(prefers-reduced-motion:reduce)').addEventListener?.('change',e=>{if
 addEventListener('resize',()=>{measure();need=true});new ResizeObserver(()=>{if(G){measure();need=true}}).observe($('main'));document.fonts?.ready.then(()=>{measure();need=true});
 const reveil=()=>{if(G)requestAnimationFrame(veils)};for(const e of['beads:pick','beads:side'])addEventListener(e,reveil);$('#bs')?.addEventListener('scroll',reveil,{capture:true,passive:true});
 new MutationObserver(()=>{reveil();if(performance.now()-silkAt>1000)silkLive=false;/* the live silk has stopped */if(!silkLive)still();need=true}).observe(root,{attributes:true,attributeFilter:['data-theme','data-lang']});
-window.__metal={get be(){return be},get stopped(){return dead},get running(){return !dead&&!document.hidden&&!(V2&&yields)},get own(){return !dead&&V2&&own},get yields(){return yields},frame:dt=>dead||!be?null:frame(dt),sim:()=>({zone,B,hp,hm,rowsDown:tr,homing}),/* where the gold bead is on the page, and its size: in the hanger or still on its way there */gold:()=>zone!==4?null:hp>=4?[G.fx,G.fy+.3*G.fu,.2*G.fu]:B.S[N-1]?[B.X[N-1],B.Y[N-1],B.R[N-1]]:null,info:()=>({name:be?.name,lvl,q,K,G,CH,CT,OY,world:WORLD,tiles:V2?[TL.length,TL[0]?.c.width,TL[0]?.c.height,drawn,TS]:null,quality:{step:qStep,median:qMed,long:qLong}}),tilt(v){tlv+=v*2.2;need=true},set(o){if('lvl'in o)lvl=o.lvl;if('ph'in o)ph=lastY=o.ph;if('run'in o)run=o.run;need=true}};
+window.__metal={get be(){return be},get stopped(){return dead},get running(){return !dead&&!document.hidden&&!(V2&&yields)},get own(){return !dead&&V2&&own},get yields(){return yields},frame:dt=>dead||!be?null:frame(dt),sim:()=>({zone,B,hp,hm,wp,rowsDown:tr,homing}),/* where the gold bead is on the page, and its size: in the hanger or still on its way there */gold:()=>zone!==4?null:hp>=4?[G.fx,G.fy+.3*G.fu,.2*G.fu]:B.S[N-1]?[B.X[N-1],B.Y[N-1],B.R[N-1]]:null,info:()=>({name:be?.name,lvl,q,K,G,CH,CT,OY,world:WORLD,tiles:V2?[TL.length,TL[0]?.c.width,TL[0]?.c.height,drawn,TS]:null,quality:{step:qStep,median:qMed,long:qLong}}),tilt(v){tlv+=v*2.2;need=true},set(o){if('lvl'in o)lvl=o.lvl;if('ph'in o)ph=lastY=o.ph;if('run'in o)run=o.run;need=true}};
 })();

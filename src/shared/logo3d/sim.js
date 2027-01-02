@@ -42,8 +42,10 @@ export class World {
     const ip = this.i = built[5];
     this.fig = { lean: 0, vlean: 0, head: 0, vhead: 0, arm: 0, varm: 0, nod: 0, vnod: 0, breath: 0, tl: 0, th: 0, tn: 0, shy: 0, hx: 0, hy: 0, hz: 0 };
     this._head0();
-    this._settle();
+    if (!opts.later) this.settle();
   }
+  /* the long part of the start: at once, or in slices by whoever steps through settling() */
+  settle() { const run = this.settling(); while (!run.next().done); }
 
   /* ---------- building ---------- */
   _lattice(def, q) {
@@ -124,15 +126,15 @@ export class World {
     this.V.fill(0, p.start * 3, (p.start + p.n) * 3);
   }
   _head0() { this.fig.hx = I_ORIGIN[0] + I_HEAD.u; this.fig.hy = I_ORIGIN[1] - I_HEAD.v; this.fig.hz = this.i.z0 + 2; }
-  _settle() {
+  *settling() {
     /* a first press, thrown away: the browser compiles the finger code now and not at the first touch */
-    for (const q of [0, 5]) { const p = this.pieces[q], m = p.start + (p.n >> 1), o = [this.X[m * 4], this.X[m * 4 + 1], 2400]; if (this.down(-9, o, [0, 0, -1], 'press')) { for (let k = 0; k < 90; k++) { this.move(-9, [o[0] + 40 * Math.sin(k * 0.4), o[1] + 30 * Math.cos(k * 0.3), 2400], [0, 0, -1]); this._substep(this.dt); } this.up(-9); } this.normals(true); }
-    if (this.down(-8, [this.hangers[3].x, RODY - 20, 2400], [0, 0, -1], 'press')) { for (let k = 0; k < 70; k++) { this.move(-8, [this.hangers[3].x + 30, RODY - 20, 2400], [0, 0, -1]); this._substep(this.dt); } this.up(-8); this.home(); for (let k = 0; k < 70; k++) this._substep(this.dt); }
+    for (const q of [0, 5]) { const p = this.pieces[q], m = p.start + (p.n >> 1), o = [this.X[m * 4], this.X[m * 4 + 1], 2400]; if (this.down(-9, o, [0, 0, -1], 'press')) { for (let k = 0; k < 90; k++) { this.move(-9, [o[0] + 40 * Math.sin(k * 0.4), o[1] + 30 * Math.cos(k * 0.3), 2400], [0, 0, -1]); this._substep(this.dt); if (k % 6 === 5) yield; } this.up(-9); } this.normals(true); yield; }
+    if (this.down(-8, [this.hangers[3].x, RODY - 20, 2400], [0, 0, -1], 'press')) { for (let k = 0; k < 70; k++) { this.move(-8, [this.hangers[3].x + 30, RODY - 20, 2400], [0, 0, -1]); this._substep(this.dt); if (k % 6 === 5) yield; } this.up(-8); this.home(); for (let k = 0; k < 70; k++) { this._substep(this.dt); if (k % 6 === 5) yield; } }
     for (const h of this.hangers) { h.x = h.x0; h.vx = h.th = h.vth = h.ph = h.vph = h.yaw = 0; }
     for (const p of this.pieces) this._place(p);
     this.returning = false;
-    for (let k = 0; k < 300; k++) { this._substep(this.dt); if (k % 3 === 0) for (let a = 0; a < this.V.length; a++) this.V[a] *= 0.9; }
-    for (let k = 0; k < 4; k++) { this.step(1 / 60); this.normals(true); }      /* the per-frame calls, once, so the first real frame is not the slow one */
+    for (let k = 0; k < 300; k++) { this._substep(this.dt); if (k % 3 === 0) for (let a = 0; a < this.V.length; a++) this.V[a] *= 0.9; if (k % 6 === 5) yield; }
+    for (let k = 0; k < 4; k++) { this.step(1 / 60); this.normals(true); yield; }      /* the per-frame calls, once, so the first real frame is not the slow one */
     this.V.fill(0);
     for (const h of this.hangers) { h.x = h.x0; h.vx = h.th = h.vth = h.ph = h.vph = h.yaw = 0; }
     this.time = 0; this.acc = 0; Object.assign(this.fig, { lean: 0, vlean: 0, head: 0, vhead: 0, arm: 0, varm: 0, nod: 0, vnod: 0, breath: 0, shy: 0 }); this._place(this.i); this._head0();

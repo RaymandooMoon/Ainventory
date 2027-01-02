@@ -104,14 +104,15 @@ const look=()=>{if(calm.matches||!ready||dead)return;const r=stage.getBoundingCl
 const reach=()=>{if(took||!held)return;const p=window.__gold?.place;if(!p||!p.on||p.kind==='edge'||p.kind==='stop'||t>1.5&&t<T.end){took=true;take()}};
 const fail=()=>{if(dead)return;dead=true;if(raf)cancelAnimationFrame(raf);raf=0;root.classList.remove('at3d');cv?.remove();window.__gold?.give?.();window.__gold?.again?.();mail?.classList.add('lit')};
 const rest=()=>{still=true;t=Math.max(t,T.end+2);settle();gold.from=null;took=true;rot.ty=rot.tp=rot.vy=rot.vp=0;aim(0,-1e9);rot.y=.16;rot.p=.05;draw()};
-const start=()=>{if(ready||dead)return;cv=document.createElement('canvas');cv.className='atc';cv.setAttribute('aria-hidden','true');
+const start=()=>{if(cv||dead)return;cv=document.createElement('canvas');cv.className='atc';cv.setAttribute('aria-hidden','true');
  gl=cv.getContext('webgl2',{alpha:true,premultipliedAlpha:true,antialias:false,depth:false});if(!gl)return fail();
- const sh=(y,s)=>{const o=gl.createShader(y);gl.shaderSource(o,s);gl.compileShader(o);return o};prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prog);
+ const sh=(y,s)=>{const o=gl.createShader(y);gl.shaderSource(o,s);gl.compileShader(o);return o};prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prog);gl.flush();
+ const par=gl.getExtension('KHR_parallel_shader_compile'),built=()=>{if(dead)return;if(par&&!gl.isContextLost()&&!gl.getProgramParameter(prog,par.COMPLETION_STATUS_KHR))return void setTimeout(built,40);
  if(!gl.getProgramParameter(prog,gl.LINK_STATUS)){console.warn(gl.getProgramInfoLog(prog));return fail()}
  for(const n of['V','S','DK','YAW','G','RB'])U[n]=gl.getUniformLocation(prog,n);buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);for(const i of[0,1]){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,4,gl.FLOAT,false,32,i*16);gl.vertexAttribDivisor(i,1)}
  gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);cv.addEventListener('webglcontextlost',e=>{e.preventDefault();fail()});
  for(let i=0;i<M;i++)X[i*3+2]=-99;card.prepend(cv);size();ready=true;root.classList.add('at3d');window.__gold?.again?.();if(calm.matches)rest();
- new ResizeObserver(()=>{size();if(t>=0)draw()}).observe(card);new MutationObserver(()=>{if(t>=0)draw()}).observe(root,{attributes:true,attributeFilter:['data-theme']});look();go()/* a jump to the end shows the card before this is ready: the show has been asked for, so start it */};
+ new ResizeObserver(()=>{size();if(t>=0)draw()}).observe(card);new MutationObserver(()=>{if(t>=0)draw()}).observe(root,{attributes:true,attributeFilter:['data-theme']});look();go()/* a jump to the end shows the card before this is ready: the show has been asked for, so start it */};built()};
 /* turn it: a mouse anywhere over the card, a finger on the @, or the phone itself where that needs no permission. A tap opens the mail, a drag does not. */
 let x0=0,y0=0,moved=false,down=false;const turn=(x,y)=>{rot.ty=clamp(x,-.75,.75);rot.tp=clamp(y,-.45,.45);rot.at=performance.now()};
 const at=e=>{const r=stage.getBoundingClientRect();return[(e.clientX-r.left)/r.width-.5,(e.clientY-r.top)/r.height-.5]};
@@ -122,7 +123,7 @@ if(matchMedia('(pointer:coarse)').matches&&typeof DeviceOrientationEvent!=='unde
  addEventListener('deviceorientation',e=>{if(e.gamma==null||!vis||down)return;g0=g0==null?e.gamma:g0+(e.gamma-g0)*.01;b0=b0==null?e.beta:b0+(e.beta-b0)*.01;const a=(e.gamma-g0)/28,b=(e.beta-b0)/40;if(Math.abs(a)+Math.abs(b)>.06)turn(a,b)},{passive:true})}
 calm.addEventListener('change',()=>{if(calm.matches&&ready&&!dead)rest()});
 new IntersectionObserver(e=>{vis=e[e.length-1].isIntersecting;if(vis){look();go()}},{rootMargin:'40px 0px'}).observe(card);
-new IntersectionObserver((e,o)=>{if(e.some(v=>v.isIntersecting)){o.disconnect();start()}},{rootMargin:'120% 0px'}).observe(card);
+new IntersectionObserver((e,o)=>{if(e.some(v=>v.isIntersecting)){o.disconnect();window.__rest?window.__rest(start):start()}},{rootMargin:'120% 0px'}).observe(card);
 addEventListener('scroll',()=>{if(ready&&(vis||held))look()},{passive:true});document.addEventListener('visibilitychange',go);
 window.__finale={get ready(){return ready&&!dead},get t(){return t},T,info:()=>({K,W,H,slow,still,dead,C}),/* for pictures: the show at a moment */at(s){cancelAnimationFrame(raf);raf=0;dead=true;held=true;for(let i=0;i<M;i++)X[i*3+2]=-99;V.fill(0);t=0;rot.y=rot.p=rot.vy=rot.vp=0;lit=false;gold.from=[C.l+.2,C.t-.1,.4,.1];gold.t0=0;took=true;rot.at=-1e9;while(t<s)tick(1/60,1e9);draw()}};
 })();

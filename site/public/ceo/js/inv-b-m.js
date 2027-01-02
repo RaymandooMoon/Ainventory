@@ -48,9 +48,9 @@ const colW0=list.getBoundingClientRect().width;if(colW0>0&&colW0<300){root.class
 const items=[...list.children],cv=document.createElement('canvas');cv.setAttribute('aria-hidden','true');
 const gl=cv.getContext('webgl2',{alpha:true,premultipliedAlpha:true,antialias:false,depth:false,powerPreference:'default'});if(!gl){root.classList.remove('invb','invm');return}
 const free=()=>gl.getExtension('WEBGL_lose_context')?.loseContext();
-let PS,PR;try{gl.getExtension('KHR_parallel_shader_compile');
+let PS,PR;const par=gl.getExtension('KHR_parallel_shader_compile');try{
  const mk=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);return o},prog=(v,f)=>{const p=gl.createProgram();gl.attachShader(p,mk(gl.VERTEX_SHADER,v));gl.attachShader(p,mk(gl.FRAGMENT_SHADER,f));gl.linkProgram(p);return p};
- PS=prog(VS,'#version 300 es\nprecision highp float;'+FS_S);PR=prog(INV_VS,INV_GLSL+FS_R)}catch{free();root.classList.remove('invb','invm');return}
+ PS=prog(VS,'#version 300 es\nprecision highp float;'+FS_S);PR=prog(INV_VS,INV_GLSL+FS_R);gl.flush()/* built from now on, not at the first look */}catch{free();root.classList.remove('invb','invm');return}
 let US=null,UR=null;const prevPos=list.style.position,prevTA=list.style.touchAction;
 Object.assign(cv.style,{position:'absolute',pointerEvents:'none',left:-SIDE+'px',bottom:'100%',height:HCSS+'px',width:`calc(100% + ${SIDE*2}px)`,marginBottom:'6px',visibility:'hidden'});
 list.style.position='relative';list.style.touchAction='pan-y pinch-zoom';list.append(cv);
@@ -69,9 +69,9 @@ const size=()=>{const w=cv.clientWidth,h=cv.clientHeight;if(!w||!h)return;if(!K)
 const shrink=()=>{const n=K>1.5?1.5:K>1?1:0;if(!n){stop();return false}K=n;size();return true};
 const ss=(a,b,x)=>{x=Math.min(1,Math.max(0,(x-a)/(b-a)));return x*x*(3-2*x)};
 const prg=()=>{const b=list.getBoundingClientRect(),vh=innerHeight,y0=vh*.78,y1=vh*.42-b.height;return Math.min(1,Math.max(0,(y0-b.top)/(y0-y1)))};
-const cell=i=>[((i%COLS)*CW+.5)/AW,(Math.floor(i/COLS)*CH+.5)/AH,(CW-1)/AW,(CH-1)/AH];   /* half-texel inset avoids bleeding */
+const cell=i=>[((i%COLS)*CW+.5)/AW,(Math.floor(i/COLS)*CH+.5)/AH,(CW-1)/AW,(CH-1)/AH];
 const draw=now=>{if(dead||!ready||!cv.width||!cv.height)return false;const W=gl.drawingBufferWidth,H=gl.drawingBufferHeight;if(!W||!H){stop();return false}if(W!==cv.width||H!==cv.height)return shrink()&&draw(now);
- if(!US){if(!gl.getProgramParameter(PS,gl.LINK_STATUS)||!gl.getProgramParameter(PR,gl.LINK_STATUS)){console.warn(gl.getProgramInfoLog(PS),gl.getProgramInfoLog(PR));stop();return false}
+ if(!US){if(par&&!(gl.getProgramParameter(PS,par.COMPLETION_STATUS_KHR)&&gl.getProgramParameter(PR,par.COMPLETION_STATUS_KHR))){setTimeout(kick,80);return false}if(!gl.getProgramParameter(PS,gl.LINK_STATUS)||!gl.getProgramParameter(PR,gl.LINK_STATUS)){console.warn(gl.getProgramInfoLog(PS),gl.getProgramInfoLog(PR));stop();return false}
   US={};for(const n of['Q','RES','PV','RO','S','A','B','MX','SIM','EF'])US[n]=gl.getUniformLocation(PS,n);UR={};for(const n of['RES','SC','DK','AX','CY','FG'])UR[n]=gl.getUniformLocation(PR,n)}
  const SC=H/2,AX=W/2/SC-14*K/SC-.064,freeHalf=W/2/SC-18*K/SC,GS=Math.min(1.02,Math.max(.68,freeHalf/1.40)),hwT=.41*GS,hwC=.49*GS,sum=4*hwT+2*hwC;
  const gap=Math.min(.32*GS,Math.max(.09*GS,(freeHalf*2-sum)/2)),total=sum+2*gap,x1New=-total/2+hwT,x1Tee=x1New+hwT+gap+hwT,x1Coat=x1Tee+hwT+gap+hwC,out=W/2/SC+.55*GS;
@@ -81,12 +81,12 @@ const draw=now=>{if(dead||!ready||!cv.width||!cv.height)return false;const W=gl.
  const ph=(now-T0)/1e3,sy=idle&&!window.__metal?.running,lag=(x,i)=>sw*(1+.18*Math.sin(x*2.5))+gs[i]+(sy?.014*Math.sin(ph*1.3+i*1.7):0),dk=root.dataset.theme==='light'?0:1,cy=H/2+(RY-VC)*SC;
  gl.viewport(0,0,W,H);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
  gl.useProgram(PR);gl.uniform2f(UR.RES,W,H);gl.uniform1f(UR.SC,SC);gl.uniform1f(UR.DK,dk);gl.uniform1f(UR.AX,AX);gl.uniform1f(UR.CY,cy);gl.uniform1f(UR.FG,0);
- gl.enable(gl.SCISSOR_TEST);gl.scissor(0,Math.floor(cy-.22*SC),W,Math.ceil(.32*SC));gl.drawArrays(gl.TRIANGLES,0,3);gl.disable(gl.SCISSOR_TEST);   /* the rail strip only */
+ gl.enable(gl.SCISSOR_TEST);gl.scissor(0,Math.floor(cy-.22*SC),W,Math.ceil(.32*SC));gl.drawArrays(gl.TRIANGLES,0,3);gl.disable(gl.SCISSOR_TEST);
  gl.useProgram(PS);gl.uniform2f(US.RES,W,H);gl.uniform1i(US.S,0);gl.uniform1f(US.EF,28*K);gl.bindTexture(gl.TEXTURE_2D,tex);
  const f=b*N,fl=Math.floor(f),i0=((fl%N)+N)%N,t=f-fl,tag=ss(.64,.74,uc);
- const cA=tag>0?cell(0):cell(i0),cB=tag>0?cell(N+2):cell((i0+1)%N),cMx=tag>0?tag:(xf<.01?(t<.5?0:1):ss(.5-.5*xf,.5+.5*xf,t));   /* fast turn snaps; slow turn crossfades without a jump */
+ const cA=tag>0?cell(0):cell(i0),cB=tag>0?cell(N+2):cell((i0+1)%N),cMx=tag>0?tag:(xf<.01?(t<.5?0:1):ss(.5-.5*xf,.5+.5*xf,t));
  let gi=0;for(const[x,ro,A,B,mx,sim]of[[xCoat,lag(xCoat,2)-c*(1-c)*.22,cA,cB,cMx,0],[xTee,lag(xTee,1),cell(N),cell(N),0,ss(.22,.32,uc)*(1-ss(.36,.5,uc))],[xNew,lag(xNew,0)-(1-a)*.08*Math.sin(a*9),cell(N+1),cell(N+1),0,0]]){
-  const px=W/2+x*SC,hw=CW/CH*SC*GS;gx[gi++]=px/K;if(px+hw<0||px-hw>W)continue;                       /* quad = one baked cell, scaled by GS about the rail point */
+  const px=W/2+x*SC,hw=CW/CH*SC*GS;gx[gi++]=px/K;if(px+hw<0||px-hw>W)continue;
   gl.uniform2f(US.PV,px,cy);gl.uniform4f(US.Q,px-hw,cy-(RY-VC+1)*SC*GS,px+hw,cy+(1-RY+VC)*SC*GS);gl.uniform1f(US.RO,-ro);gl.uniform4fv(US.A,A);gl.uniform4fv(US.B,B);gl.uniform1f(US.MX,mx);gl.uniform1f(US.SIM,sim);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)}
  const ry0=Math.floor(cy);gl.useProgram(PR);gl.uniform1f(UR.FG,1);gl.enable(gl.SCISSOR_TEST);gl.scissor(0,ry0,W,Math.ceil(cy+RR*SC)-ry0);gl.drawArrays(gl.TRIANGLES,0,3);gl.disable(gl.SCISSOR_TEST);   /* upper half of rail over the back hooks */
  if(!ok){if(gl.getError()!==gl.NO_ERROR){stop();return false}const rw=gl.drawingBufferWidth,rh=gl.drawingBufferHeight;if(rw!==cv.width||rh!==cv.height){if(!rw||!rh){stop();return false}return shrink()&&draw(now)}ok=true}

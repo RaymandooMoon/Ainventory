@@ -755,6 +755,7 @@ export default function AinvtrySiteApp() {
       {heroLogoAt === 'below' && ' '}
       <SiteHeroLogo
         label={copy.hero.titleAccent}
+        hint={copy.hero.logoHint}
         ground={theme === 'dark' ? 'dark' : 'light'}
         snowLevel={heroLogoSnow(snowLevel)}
         canStart={heroLogoCanStart}

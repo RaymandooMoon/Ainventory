@@ -36,6 +36,30 @@ describe('the ball of thread on /ceo/', () => {
   });
 });
 
+describe('the hanger of /ceo/', () => {
+  const js = read('js/metal.js');
+
+  it('is wound on by the page itself and not by the clock', () => {
+    assert.match(js, /wp=p;/);
+    assert.ok(js.includes('const p=vf>0&&past('), 'a flick back up must unwind it');
+    assert.match(js, /clamp\(\(ph-G\.c0\)\/\(G\.c1-G\.c0\),0,1\)/);
+    assert.ok(js.includes('G.c1=Math.min(G.fy-vh*.6,'), 'whole while it is still in the lower half of the window');
+  });
+
+  it('gets its shape before the other letters', () => {
+    assert.match(js, /let jobs=\[5,7,/);
+  });
+});
+
+describe('heavy work on /ceo/', () => {
+  it('waits for a page that stands or runs slowly', () => {
+    const html = read('index.html');
+    assert.ok(html.includes('window.__rest=f=>'));
+    assert.match(html, /rest\(\)\.then\(\(\)=>import\('\.\/js\/logo3d\.js'\)\)/);
+    assert.ok(read('js/finale.js').includes('window.__rest?window.__rest(start):start()'));
+  });
+});
+
 describe('the last card of /ceo/', () => {
   it('starts the show when the reader jumped there before it was ready', () => {
     const js = read('js/finale.js');
