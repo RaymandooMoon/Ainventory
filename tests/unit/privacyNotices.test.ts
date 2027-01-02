@@ -139,6 +139,8 @@ test('new member and garment records are announced in both languages and do not 
     assert.match(notice, /datetime="2027-02-02"/);
     assert.equal(notice.match(lang === 'ko' ? /2027년 2월 2일 전/g : /before February 2, 2027/g)?.length, 2);
   }
+  assert.equal(html.match(/이전 주인의 계정 식별값/g)?.length, 2);
+  assert.equal(html.match(/the earlier owner's account ID/g)?.length, 2);
   for (const from of [GARMENT_CHANGE_RECORD_FROM, MEMBER_RETURN_RECORD_FROM] as Array<string | null>) {
     assert.ok(from === null || from >= '2027-02-02', 'records start only after the announced date');
   }
