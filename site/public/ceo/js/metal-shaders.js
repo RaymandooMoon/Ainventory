@@ -20,7 +20,7 @@ vec3 silk(vec2 p){vec3 s=textureLod(S,vec2(p.x/size.x,1.-(p.y-pad[0].x)/pad[0].y
 vec3 world(vec2 p,vec3 d){vec3 s=silk(p+d.xy*size.xx*vec2(.42,.34));float l=dot(s,vec3(.33));vec3 t=s/(l+.03);return env(d)*mix(vec3(1.),t,.62*smoothstep(.01,.14,l))+s*mix(.12,.55,size.z);}
 vec3 tone(vec3 c){c*=.92;return clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),0.,1.);}
 float grain(vec2 p){return(fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453)-.5)/255.;}
-`;
+`+(window.THREAD_BALL?.glsl||'vec3 wind(vec3 p,float fine,out float lit){lit=1.;return p;}\n');
 G.glslTri=`void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.-1.,0.,1.);}`;
 G.glslMetal=`out vec4 O;
 const float E=${E},Z=${Z};float bump,sunk=-.3;/* how deep a form that is not there lies; deeper for the shadow, which would show it */
@@ -54,7 +54,7 @@ void main(){vec2 fc=gl_FragCoord.xy,v=(fc-place.xy)/place.z;float dk=size.z;vec3
   float ao=clamp(map(p+n*.16)/.16,0.,1.),so=clamp(map(p+r*.3)/.26,0.,1.);c*=mix(.45,1.,ao)*mix(.4,1.,so);
   vec3 m;float k=hitG(p,r,m);if(k>0.){vec3 r2=reflect(r,m);c=world(fc,rot*r2)*vec3(.98,.60,.17)*.9;}
   c=tone(c);c=mix(clamp((c-.5)*1.22+.46,0.,1.),c,dk);col=c*cov;al=mix(al,1.,cov);}
- if(tg>0.&&(!hit||tg<t)){vec3 p=o+d*tg,r=reflect(d,gn);float f=pow(1.-max(dot(-d,gn),0.),5.);vec3 c=world(fc,rot*r)*mix(vec3(.98,.60,.17),vec3(1.,.92,.78),f);c*=mix(.35,1.,clamp(map(p+r*.3)/.28,0.,1.));float ed=smoothstep(0.,.22,dot(-d,gn));col=mix(col,tone(c),ed);al=mix(al,1.,ed);}
+ if(tg>0.&&(!hit||tg<t)){vec3 g0=gn;float lit;gn=wind(g0,smoothstep(40.,90.,gold.w*place.z),lit);vec3 p=o+d*tg,r=reflect(d,gn);float f=pow(1.-max(dot(-d,gn),0.),5.);vec3 c=world(fc,rot*r)*mix(vec3(.98,.60,.17),vec3(1.,.92,.78),f);c*=mix(.35,1.,clamp(map(p+r*.3)/.28,0.,1.))*lit*1.3;float ed=smoothstep(0.,.22,dot(-d,g0));col=mix(col,tone(c),ed);al=mix(al,1.,ed);}
  col+=grain(fc)*al;O=vec4(clamp(col,0.,al),al);}`;
 const quad=`const vec2 Q[6]=vec2[6](vec2(-1.,-1.),vec2(1.,-1.),vec2(1.,1.),vec2(-1.,-1.),vec2(1.,1.),vec2(-1.,1.));
 layout(std140) uniform Beads{vec4 B[246];};
@@ -67,10 +67,11 @@ vec3 tint(float m){return m>1.5?vec3(1.,.64,.2):m>.5?vec3(.62,.7,.74):vec3(.88,.
 int hitAll(vec3 o,vec3 d,int self,out float best){best=1e9;int id2=-1;for(int i=0;i<123;i++){vec4 s=B[i*2];vec3 a=o-s.xyz;float b=dot(a,d),h=b*b-dot(a,a)+s.w*s.w;if(i==self||b>0.||h<0.)continue;float t=-b-sqrt(h);if(t>0.&&t<best){best=t;id2=i;}}return id2;}
 vec3 light(vec3 P,vec3 d,int self,int lv){vec3 thr=vec3(1.);for(int k=0;k<lv;k++){float t;int j=hitAll(P,d,self,t);if(j<0)break;vec3 c=B[j*2].xyz;P+=d*t;vec3 n=normalize(P-c);d=reflect(d,n);thr*=tint(B[j*2+1].x)*.94;self=j;}return thr*world(P.xy,d);}
 void main(){vec4 b=B[id*2];float m=B[id*2+1].x,l=length(q),cov=clamp((1.-l)*b.w+.5,0.,1.);if(cov<=0.)discard;
- vec2 xy=q*min(1.,.999/max(l,1e-4));vec3 n=vec3(xy,sqrt(max(0.,1.-dot(xy,xy)))),P=b.xyz+n*b.w,d=vec3(0.,0.,-1.),r=reflect(d,n);int lv=int(size.w);
+ vec2 xy=q*min(1.,.999/max(l,1e-4));vec3 n=vec3(xy,sqrt(max(0.,1.-dot(xy,xy)))),P=b.xyz+n*b.w,d=vec3(0.,0.,-1.),r=reflect(d,n);int lv=int(size.w);float lit=1.;
+ if(m>1.5){float a=b.x/max(b.w,.01),e=b.z/max(b.w,.01),ca=cos(a),sa=sin(a),ce=cos(e),se=sin(e);mat3 w=mat3(ca,-sa,0.,sa,ca,0.,0.,0.,1.)*mat3(1.,0.,0.,0.,ce,se,0.,-se,ce);n=w*wind(n*w,0.,lit);n.z=max(n.z,.02);r=reflect(d,n);}
  float ao=0.;if(lv>0)for(int i=0;i<123;i++){if(i==id)continue;vec4 s=B[i*2];vec3 a=s.xyz-P;float L=dot(a,a);if(L>s.w*s.w*16.)continue;ao+=max(0.,dot(n,a)/sqrt(L)+.15)*s.w*s.w/L;}ao=1./(1.+ao*.8);
  float f=pow(1.-n.z,5.);vec3 c=vec3(0.);
- if(m<.999||m>1.5){c=light(P,r,id,lv)*mix(tint(m),vec3(1.),f)*mix(.3,1.,ao);c=tone(c);if(m<.001)c=mix(clamp((c-.5)*1.22+.46,0.,1.),c,size.z);}
+ if(m<.999||m>1.5){c=light(P,r,id,lv)*mix(tint(m),vec3(1.),f)*mix(.3,1.,ao)*lit*(m>1.5?1.35:1.);c=tone(c);if(m<.001)c=mix(clamp((c-.5)*1.22+.46,0.,1.),c,size.z);}
  if(m>.001&&m<1.5){vec3 a=refract(d,n,1./1.42);float ch=-2.*dot(a,n)*b.w;vec3 P2=P+a*ch,n2=-normalize(P2-b.xyz),e=refract(a,n2,1.42);if(dot(e,e)<.1)e=reflect(a,n2);
   vec2 at=P2.xy+e.xy/max(-e.z,.25)*b.w*5.;vec3 g=sqrt(silk(at))*mix(vec3(.93,.97,.96),vec3(.98,1.,1.),n.z);float fr=.04+.96*f;
   vec3 w=tone(light(P,r,id,min(lv,1)));vec3 rm=tone(env(normalize(vec3(-e.x,e.y,abs(e.z))))*vec3(.8,.95,.98));g=mix(g,rm,mix(.10,.44,size.z)*(.35+.65*(1.-n.z)));g=g*(1.-fr*.8)*mix(.6,1.,smoothstep(.05,.6,n.z))+w*(fr*.9+.1);
@@ -98,7 +99,7 @@ fn silk(p:vec2f)->vec3f{let s=textureSampleLevel(S,sp,vec2f(p.x/F.size.x,1.-(p.y
 fn world(p:vec2f,d:vec3f)->vec3f{let s=silk(p+d.xy*F.size.xx*vec2f(.42,.34));let l=dot(s,vec3f(.33));let t=s/(l+.03);return env(d)*mix(vec3f(1.),t,.62*smoothstep(.01,.14,l))+s*mix(.12,.55,F.size.z);}
 fn tone(c0:vec3f)->vec3f{let c=c0*.92;return clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),vec3f(0.),vec3f(1.));}
 fn grain(p:vec2f)->f32{return(fract(sin(dot(p,vec2f(12.9898,78.233)))*43758.5453)-.5)/255.;}
-`;
+`+(window.THREAD_BALL?.wgsl||'fn wind(p:vec3f,fine:f32)->vec4f{return vec4f(p,1.);}\n');
 G.wgslMetal=`
 const E=${E}f;const Z=${Z}f;var<private> bump:f32;var<private> sunk:f32=-.3;
 @vertex fn vs(@builtin(vertex_index) i:u32)->@builtin(position) vec4f{let p=vec2f(f32((i<<1u)&2u),f32(i&2u));return vec4f(p*2.-1.,0.,1.);}
@@ -132,7 +133,7 @@ fn hitG(o:vec3f,d:vec3f)->vec4f{let q=o-F.gold.xyz;let b=dot(q,d)/dot(d,d);let c
   let ao=clamp(map(p+n*.16)/.16,0.,1.);let so=clamp(map(p+r*.3)/.26,0.,1.);c*=mix(.45,1.,ao)*mix(.4,1.,so);
   let m=hitG(p,r);if(m.w>0.){c=world(fc,rot*reflect(r,m.xyz))*vec3f(.98,.60,.17)*.9;}
   c=tone(c);c=mix(clamp((c-.5)*1.22+.46,vec3f(0.),vec3f(1.)),c,dk);col=c*cov;al=mix(al,1.,cov);}
- if(tg>0.&&(!hit||tg<t)){let p=o+d*tg;let r=reflect(d,gn);let f=pow(1.-max(dot(-d,gn),0.),5.);var c=world(fc,rot*r)*mix(vec3f(.98,.60,.17),vec3f(1.,.92,.78),f);c*=mix(.35,1.,clamp(map(p+r*.3)/.28,0.,1.));let ed=smoothstep(0.,.22,dot(-d,gn));col=mix(col,tone(c),ed);al=mix(al,1.,ed);}
+ if(tg>0.&&(!hit||tg<t)){let g0=gn;let wd=wind(g0,smoothstep(40.,90.,F.gold.w*F.place.z));let gb=wd.xyz;let p=o+d*tg;let r=reflect(d,gb);let f=pow(1.-max(dot(-d,gb),0.),5.);var c=world(fc,rot*r)*mix(vec3f(.98,.60,.17),vec3f(1.,.92,.78),f);c*=mix(.35,1.,clamp(map(p+r*.3)/.28,0.,1.))*wd.w*1.3;let ed=smoothstep(0.,.22,dot(-d,g0));col=mix(col,tone(c),ed);al=mix(al,1.,ed);}
  col+=grain(fc)*al;return vec4f(clamp(col,vec3f(0.),vec3f(al)),al);}`;
 G.wgslBeads=`
 const Q=array<vec2f,6>(vec2f(-1.,-1.),vec2f(1.,-1.),vec2f(1.,1.),vec2f(-1.,-1.),vec2f(1.,1.),vec2f(-1.,1.));
@@ -146,10 +147,11 @@ fn hitAll(o:vec3f,d:vec3f,me:i32)->H{var r=H(1e9,-1);for(var i=0;i<123;i++){let 
 fn light(P0:vec3f,d0:vec3f,s0:i32,lv:i32)->vec3f{var P=P0;var d=d0;var me=s0;var thr=vec3f(1.);for(var k=0;k<lv;k++){let h=hitAll(P,d,me);if(h.id<0){break;}let c=B[h.id].b.xyz;P+=d*h.t;d=reflect(d,normalize(P-c));thr*=tint(B[h.id].m.x)*.94;me=h.id;}return thr*world(P.xy,d);}
 struct O{@location(0) c:vec4f,@builtin(frag_depth) z:f32};
 @fragment fn fbead(v:V)->O{let q=v.q;let id=v.id;let b=B[id].b;let m=B[id].m.x;let l=length(q);var cov=clamp((1.-l)*b.w+.5,0.,1.);if(cov<=0.){discard;}
- let xy=q*min(1.,.999/max(l,1e-4));let n=vec3f(xy,sqrt(max(0.,1.-dot(xy,xy))));let P=b.xyz+n*b.w;let d=vec3f(0.,0.,-1.);let r=reflect(d,n);let lv=i32(F.size.w);
+ let xy=q*min(1.,.999/max(l,1e-4));var n=vec3f(xy,sqrt(max(0.,1.-dot(xy,xy))));let P=b.xyz+n*b.w;let d=vec3f(0.,0.,-1.);var r=reflect(d,n);let lv=i32(F.size.w);var lit=1.;
+ if(m>1.5){let a=b.x/max(b.w,.01);let e=b.z/max(b.w,.01);let ca=cos(a);let sa=sin(a);let ce=cos(e);let se=sin(e);let w=mat3x3f(ca,-sa,0.,sa,ca,0.,0.,0.,1.)*mat3x3f(1.,0.,0.,0.,ce,se,0.,-se,ce);let wd=wind(n*w,0.);lit=wd.w;n=w*wd.xyz;n.z=max(n.z,.02);r=reflect(d,n);}
  var ao=0.;if(lv>0){for(var i=0;i<123;i++){let s=B[i].b;let a=s.xyz-P;let L=dot(a,a);if(i==id||L>s.w*s.w*16.){continue;}ao+=max(0.,dot(n,a)/sqrt(L)+.15)*s.w*s.w/L;}}ao=1./(1.+ao*.8);
  let f=pow(1.-n.z,5.);var c=vec3f(0.);
- if(m<.999||m>1.5){c=tone(light(P,r,id,lv)*mix(tint(m),vec3f(1.),f)*mix(.3,1.,ao));if(m<.001){c=mix(clamp((c-.5)*1.22+.46,vec3f(0.),vec3f(1.)),c,F.size.z);}}
+ if(m<.999||m>1.5){c=tone(light(P,r,id,lv)*mix(tint(m),vec3f(1.),f)*mix(.3,1.,ao)*lit*select(1.,1.35,m>1.5));if(m<.001){c=mix(clamp((c-.5)*1.22+.46,vec3f(0.),vec3f(1.)),c,F.size.z);}}
  if(m>.001&&m<1.5){let a=refract(d,n,1./1.42);let P2=P+a*(-2.*dot(a,n)*b.w);let n2=-normalize(P2-b.xyz);var e=refract(a,n2,1.42);if(dot(e,e)<.1){e=reflect(a,n2);}
   let at=P2.xy+e.xy/max(-e.z,.25)*b.w*5.;var g=sqrt(silk(at))*mix(vec3f(.93,.97,.96),vec3f(.98,1.,1.),n.z);let fr=.04+.96*f;
   let w=tone(light(P,r,id,min(lv,1)));let rm=tone(env(normalize(vec3f(-e.x,e.y,abs(e.z))))*vec3f(.8,.95,.98));g=mix(g,rm,mix(.10,.44,F.size.z)*(.35+.65*(1.-n.z)));g=g*(1.-fr*.8)*mix(.6,1.,smoothstep(.05,.6,n.z))+w*(fr*.9+.1);

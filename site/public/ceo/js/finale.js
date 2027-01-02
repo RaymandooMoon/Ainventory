@@ -11,18 +11,18 @@ const slots=()=>{const P=[],arc=(x,y,r,a,b,n)=>{for(let i=0;i<=n;i++){const t=(a
    out.push([a[0]+(b[0]-a[0])*f-(b[1]-a[1])/l*o,a[1]+(b[1]-a[1])*f+(b[0]-a[0])/l*o,mix(u0,u1,d/all),k%2?-.06:.06])}return all};
  arc(0,0,.50,20,380,90);const bowl=P.splice(0);P.push([.60,.60]);arc(.945,-.24,.345,180,360,40);arc(0,0,1.295,-9+1,304,160);
  const n=32;lay(bowl,n,0,.25,true);lay(P,M-n,.25,1,false);return out};
-window.AT_SLOTS=slots;
+window.AT_SLOTS=slots;const BALL=window.THREAD_BALL,RB=[1,0,0,0,1,0,0,0,1];
 const root=document.documentElement,$=q=>document.querySelector(q),card=$('.end>.wrap'),stage=$('.at'),mail=$('.mail'),calm=matchMedia('(prefers-reduced-motion:reduce)');
 if(!card||!stage)return;
 /* without WebGL2 the @ is drawn with plain circles, one for each month as well */
-{const b=document.createElement('div');b.className='stl';b.innerHTML='<svg viewBox="-1.48 -1.48 2.96 2.96">'+slots().map(([x,y],i)=>`<circle cx="${x.toFixed(3)}" cy="${(-y).toFixed(3)}" r=".105" fill="url(#bead-${i<(window.BEADS?.glass||0)?'c':'s'})"/>`).join('')+'<circle class="ctr" r=".235" fill="url(#bead-g)"/></svg>';stage.append(b)}
+{const b=document.createElement('div');b.className='stl';b.innerHTML='<svg viewBox="-1.48 -1.48 2.96 2.96">'+slots().map(([x,y],i)=>`<circle cx="${x.toFixed(3)}" cy="${(-y).toFixed(3)}" r=".105" fill="url(#bead-${i<(window.BEADS?.glass||0)?'c':'s'})"/>`).join('')+(BALL?.svg(.235)||'<circle class="ctr" r=".235" fill="url(#bead-g)"/>')+'</svg>';stage.append(b)}
 const VS=`#version 300 es
 layout(location=0)in vec4 a;layout(location=1)in vec4 b;uniform vec2 V;uniform float S;out vec2 q;flat out vec4 A,B;
 const vec2 Q[4]=vec2[4](vec2(-1,-1),vec2(1,-1),vec2(-1,1),vec2(1,1));
 void main(){A=a;B=b;float R=S>0.?a.w*(1.25+b.w)+b.w*16.:a.w+b.x+1.5;q=Q[gl_VertexID]*R;vec2 p=a.xy+(S>0.?vec2(.30,-.42)*(a.z+S)*(1.-.0*b.y):vec2(0.))+q;gl_Position=vec4(p/V*2.-1.,0.,1.);}`;
 /* a studio: a large soft lamp at the upper left, a strip at the right, a dark floor. In the light it is a white room with dark flags, or silver would vanish on paper */
 const FS=`#version 300 es
-precision highp float;in vec2 q;flat in vec4 A,B;uniform float S,DK,YAW;uniform vec4 G;out vec4 O;
+precision highp float;in vec2 q;flat in vec4 A,B;uniform float S,DK,YAW;uniform vec4 G;uniform mat3 RB;out vec4 O;${BALL?.glsl||'vec3 wind(vec3 p,float fine,out float lit){lit=1.;return p;}'}
 float bx(float v,float w,float s){return smoothstep(0.,s,w-abs(v));}
 vec3 env(vec3 d,float s){float c=cos(YAW),n=sin(YAW);d=vec3(c*d.x+n*d.z,d.y,c*d.z-n*d.x);float h=d.y;
  float lamp=bx(d.x+.40,.34,.07+s)*bx(h-.60,.25,.07+s),str=bx(d.x-.74,.10,.05+s)*bx(h-.02,.62,.2+s),low=smoothstep(-.30,-.95,h);
@@ -32,9 +32,9 @@ vec3 env(vec3 d,float s){float c=cos(YAW),n=sin(YAW);d=vec3(c*d.x+n*d.z,d.y,c*d.
 void main(){float r=A.w,l=length(q);
  if(S>0.){float w=r*(1.25+B.w)+B.w*16.,k=1.-smoothstep(r*(.35-.3*min(1.,B.w)),w,l);O=vec4(0.,0.,0.,k*mix(.30,.62,DK)*B.z/(1.+B.w*1.6));return;}
  float e=.75+B.x,cov=1.-smoothstep(r-e,r+e,l);if(cov<=.003)discard;
- vec2 p=q/max(r,l);vec3 n=vec3(p,sqrt(max(0.,1.-dot(p,p)))),v=vec3(0.,0.,-1.),d=reflect(v,n);float f=pow(1.-n.z,4.),so=.02+B.x/r*.5;
+ vec2 p=q/max(r,l);vec3 n=vec3(p,sqrt(max(0.,1.-dot(p,p)))),v=vec3(0.,0.,-1.);float lit=1.,rim=n.z;if(B.y>.5){n=wind(RB*n,smoothstep(26.,60.,r),lit)*RB;n.z=max(n.z,.02);lit*=.5+.5*rim;}vec3 d=reflect(v,n);float f=pow(1.-n.z,4.),so=.02+B.x/r*.5;
  vec3 c=env(d,so);float g=B.y;
- if(g<.5)c=c*mix(vec3(.86,.88,.92),vec3(1.),f)*.95;else{c=env(d,so)*vec3(1.05,.66,.17)*1.25+vec3(.10,.055,.008);c=mix(c,env(d,so),f*.35);}
+ if(g<.5)c=c*mix(vec3(.86,.88,.92),vec3(1.),f)*.95;else{c=env(d,so)*vec3(1.14,.61,.14)*1.45+vec3(.17,.078,.008);c=mix(c,env(d,so),f*.35)*lit;}
  /* the gold one shines back from its neighbours */
  if(g<.5&&G.w>0.){vec3 o=vec3(A.xy+n.xy*r,A.z+n.z*r)-G.xyz;float b=dot(o,d),h=b*b-dot(o,o)+G.w*G.w;if(h>0.&&b<0.){vec3 m=normalize(o+d*(-b-sqrt(h)));c=mix(c,(env(reflect(d,m),.1)+.25)*vec3(1.15,.72,.2),.85);}
   float D=length(o);c+=vec3(.9,.55,.12)*.55*pow(G.w/max(D,G.w),2.)*max(0.,dot(n,-o/D));}
@@ -43,7 +43,7 @@ void main(){float r=A.w,l=length(q);
  c=c/(1.+c*.32)*1.12;c=pow(max(c,0.),vec3(1./2.2));float al=cov*mix(1.,.80,min(1.,B.x/14.));O=vec4(c*al,al);}`;
 let gl=null,cv=null,U={},prog=null,buf=null,raf=0,last=0,t=-1,K=2,W=0,H=0,dead=false,vis=false,ready=false,held=null,lit=false,slow=0,good=0,still=false,took=false;
 const SL=slots(),X=new Float64Array(N*3),V=new Float64Array(N*3),D=new Float32Array(N*8),order=[...Array(N).keys()];
-const C={x:0,y:0,u:100,l:0,r:0,b:0,top:0},rot={y:0,p:0,vy:0,vp:0,ty:0,tp:0,at:-1e9},T={swirl:1.7,lock:2.6,land:3.32,wave:3.5,end:4.4};
+const spin={x:0,y:0};const C={x:0,y:0,u:100,l:0,r:0,b:0,top:0},rot={y:0,p:0,vy:0,vp:0,ty:0,tp:0,at:-1e9},T={swirl:1.7,lock:2.6,land:3.32,wave:3.5,end:4.4};
 const gold={from:null,t0:0,x:0,y:0,z:0,r:.235};
 const size=()=>{const c=card.getBoundingClientRect(),s=stage.getBoundingClientRect();if(!c.width||!s.width)return;W=c.width;H=c.height;
  const k=Math.min(K,devicePixelRatio||1,Math.sqrt(3.2e6/(W*H))),w=Math.round(W*k),h=Math.round(H*k);if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
@@ -77,13 +77,14 @@ const draw=()=>{const cy=Math.cos(rot.y),sy=Math.sin(rot.y),cp=Math.cos(rot.p),s
  order.sort((a,b)=>D[a*8+2]-D[b*8+2]);const E=draw.b||(draw.b=new Float32Array(N*8));let n=0;for(const i of order)if(D[i*8+3]>.4)E.set(D.subarray(i*8,i*8+8),8*n++);
  gl.viewport(0,0,cv.width,cv.height);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);if(!n)return;
  gl.useProgram(prog);gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,E.subarray(0,n*8),gl.DYNAMIC_DRAW);
- gl.uniform2f(U.V,cv.width,cv.height);gl.uniform1f(U.DK,root.dataset.theme==='light'?0:1);gl.uniform1f(U.YAW,rot.y*.9);const o=M*8;gl.uniform4f(U.G,D[o],D[o+1],D[o+2],D[o+3]);
+ gl.uniform2f(U.V,cv.width,cv.height);gl.uniform1f(U.DK,root.dataset.theme==='light'?0:1);gl.uniform1f(U.YAW,rot.y*.9);{const a=spin.y+rot.y,b=.35+spin.x+rot.p,c=Math.cos(a),n=Math.sin(a),d=Math.cos(b),e=Math.sin(b);RB.splice(0,9,c,0,n,n*e,d,-c*e,-n*d,e,c*d);gl.uniformMatrix3fv(U.RB,false,RB)}const o=M*8;gl.uniform4f(U.G,D[o],D[o+1],D[o+2],D[o+3]);
  const S=E.slice(0,n*8);for(let i=0;i<n;i++)S[i*8+6]=1;
  gl.bufferData(gl.ARRAY_BUFFER,S,gl.DYNAMIC_DRAW);gl.uniform1f(U.S,1.1*C.u*k);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,n);
  gl.bufferData(gl.ARRAY_BUFFER,E.subarray(0,n*8),gl.DYNAMIC_DRAW);gl.uniform1f(U.S,0);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,n)};
 const aim=(dt,now)=>{
  const q=clamp((t-T.land)/.16,0,1),w=gold.from,a=w?sm((t-gold.t0)/.7):1,bob=Math.sin(t*5)*.05*(1-q),tx=0,ty=mix(.06+bob,0,q*q),tz=mix(2.1,.06,q*q);
  gold.x=w?mix(w[0],tx,a):tx;gold.y=w?mix(w[1],ty,a)+Math.sin(a*Math.PI)*.5:ty;gold.z=w?mix(w[2],tz,a):tz;gold.r=took?mix(w?w[3]:.235,.235,a):0;
+ {const e=Math.min(1,Math.max(0,(t-T.land)/1.6)),w=3.1*(1-e)*(1-e);spin.y+=w*dt;spin.x+=w*.35*dt}/* it winds itself up, and comes to rest in the middle */
  const idle=now-rot.at>1400,e=Math.max(0,t-T.end);rot.ty=idle?.42*Math.sin(e*.62)*sm(e/1.5):rot.ty;rot.tp=idle?.10*Math.sin(e*.41+.6)*sm(e/1.5):rot.tp;
  rot.vy+=((rot.ty-rot.y)*26-rot.vy*8)*dt;rot.vp+=((rot.tp-rot.p)*26-rot.vp*8)*dt;rot.y+=rot.vy*dt;rot.p+=rot.vp*dt};
 const tick=(dt,now)=>{let left=dt;while(left>1e-5){const h=Math.min(left,1/120);t+=h;if(t<T.end+1.2)step(h);left-=h}aim(dt,now);if(!lit&&t>T.end-.12){lit=true;mail?.classList.add('lit')}};
@@ -107,7 +108,7 @@ const start=()=>{if(ready||dead)return;cv=document.createElement('canvas');cv.cl
  gl=cv.getContext('webgl2',{alpha:true,premultipliedAlpha:true,antialias:false,depth:false});if(!gl)return fail();
  const sh=(y,s)=>{const o=gl.createShader(y);gl.shaderSource(o,s);gl.compileShader(o);return o};prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prog);
  if(!gl.getProgramParameter(prog,gl.LINK_STATUS)){console.warn(gl.getProgramInfoLog(prog));return fail()}
- for(const n of['V','S','DK','YAW','G'])U[n]=gl.getUniformLocation(prog,n);buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);for(const i of[0,1]){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,4,gl.FLOAT,false,32,i*16);gl.vertexAttribDivisor(i,1)}
+ for(const n of['V','S','DK','YAW','G','RB'])U[n]=gl.getUniformLocation(prog,n);buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);for(const i of[0,1]){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,4,gl.FLOAT,false,32,i*16);gl.vertexAttribDivisor(i,1)}
  gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);cv.addEventListener('webglcontextlost',e=>{e.preventDefault();fail()});
  for(let i=0;i<M;i++)X[i*3+2]=-99;card.prepend(cv);size();ready=true;root.classList.add('at3d');window.__gold?.again?.();if(calm.matches)rest();
  new ResizeObserver(()=>{size();if(t>=0)draw()}).observe(card);new MutationObserver(()=>{if(t>=0)draw()}).observe(root,{attributes:true,attributeFilter:['data-theme']});look()};
