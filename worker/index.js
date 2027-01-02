@@ -36,6 +36,7 @@ import {
 import { handleCeoPage, isCeoPagePath } from './ceoPage.js';
 import { ingestActivity } from './devBoardActivity.js';
 import { addDevBoardTasks, DEV_BOARD_PATH } from './devBoardTasks.js';
+import { handleOwnerPage, handleOwnerPageData, isOwnerPagePath, OWNER_PAGE_DATA_PATH } from './ownerPage.js';
 
 export {
   isAllowedAiSearchBot,
@@ -2179,7 +2180,9 @@ async function proxyApiRequest(request, env, fetchImpl) {
   const isPushAudienceCandidatesGet =
     request.method === 'GET' &&
     incomingUrl.pathname === '/api/admin/notifications/audience-candidates';
+  const isMultiAdd = /^\/api\/garments\/(outfit|order)-ingest\/?$/i.test(incomingUrl.pathname);
   const allowedProxyHeaders = [
+    ...(isMultiAdd ? ['x-idempotency-key'] : []),
     'accept',
     'accept-language',
     'authorization',
@@ -2241,7 +2244,7 @@ async function proxyApiRequest(request, env, fetchImpl) {
   const proxyTimeoutMs =
     incomingUrl.pathname === '/api/vton/synthesize'
       ? VTON_UPSTREAM_TIMEOUT_MS
-      : incomingUrl.pathname === '/api/garments/vision-analyze'
+      : incomingUrl.pathname === '/api/garments/vision-analyze' || isMultiAdd
         ? GARMENT_VISION_UPSTREAM_TIMEOUT_MS
         : incomingUrl.pathname === '/api/auth/onboarding/analyze-photo' ||
             incomingUrl.pathname === '/api/shopping/analyze' ||
@@ -2432,6 +2435,7 @@ export function createWorkerHandler(fetchImpl = fetch) {
           url.pathname.startsWith('/app/') ||
           url.pathname === '/dev' ||
           url.pathname.startsWith('/dev/') ||
+          isOwnerPagePath(url.pathname) ||
           url.pathname === '/dev-office' ||
           url.pathname.startsWith('/dev-office/'))
       ) {
@@ -2509,6 +2513,10 @@ export function createWorkerHandler(fetchImpl = fetch) {
 
         if (url.pathname === '/api/newsletter/unsubscribe' && request.method === 'POST') {
           return handleNewsletterUnsubscribe(request, env, ctx, fetchImpl);
+        }
+
+        if (url.pathname === OWNER_PAGE_DATA_PATH) {
+          return handleOwnerPageData(request, env, (gate) => proxyApiRequest(gate, env, fetchImpl));
         }
 
         return addDevBoardTasks(request, env, await proxyApiRequest(request, env, fetchImpl));
@@ -2627,6 +2635,8 @@ export function createWorkerHandler(fetchImpl = fetch) {
       if (isJsBundle && !isAuthorizedBrowserBundleFetch(request)) {
         return buildForbiddenScraperResponse();
       }
+
+      if (isOwnerPagePath(url.pathname)) return handleOwnerPage(request, url);
 
       if (env?.ASSETS && typeof env.ASSETS.fetch === 'function') {
         const isLiveStudioEmbed =

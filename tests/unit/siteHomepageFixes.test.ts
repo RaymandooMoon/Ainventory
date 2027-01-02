@@ -220,7 +220,7 @@ describe('Homepage fixes (Points 4, 5, 7, 12, 13, 15)', () => {
     );
   });
 
-  it('Point 15: points /overview/ homepage links to canonical https://ainvtry.com/ while keeping visible text unchanged', () => {
+  it('Point 15: points /overview/ homepage links to canonical https://ainvtry.com/ and show the same address', () => {
     const overviewHtml = readText('site/public/overview/index.html');
 
     assert.ok(
@@ -228,10 +228,10 @@ describe('Homepage fixes (Points 4, 5, 7, 12, 13, 15)', () => {
       'overview must not link to non-canonical www.ainvtry.com'
     );
     assert.equal(
-      (overviewHtml.match(/<a href="https:\/\/ainvtry\.com\/" rel="noopener noreferrer">https:\/\/www\.ainvtry\.com<\/a>/g) ?? [])
+      (overviewHtml.match(/<a href="https:\/\/ainvtry\.com\/" rel="noopener noreferrer">https:\/\/ainvtry\.com<\/a>/g) ?? [])
         .length,
       2,
-      'EN and KO meta-strip links must keep visible text and use https://ainvtry.com/'
+      'EN and KO meta-strip links must show and use https://ainvtry.com/'
     );
     assert.equal(
       (overviewHtml.match(/<span>iNVTRY · <a href="https:\/\/ainvtry\.com\/" rel="noopener noreferrer">ainvtry\.com<\/a><\/span>/g) ?? [])

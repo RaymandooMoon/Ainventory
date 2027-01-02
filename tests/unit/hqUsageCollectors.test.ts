@@ -13,7 +13,7 @@ import { deleteHqConnector, listHqConnectors, loadDecryptedHqConnectors, saveHqC
 import { exportHqAccount } from '../../server/hq/hqAccountService.js';
 import { registerHqConnectRoutes } from '../../server/hq/hqConnectRoutes.js';
 import { ensureHqSchema } from '../../server/hq/hqSchema.js';
-import { listHqUsage, normalizeUsageReport, recordHqUsage } from '../../server/hq/hqUsage.js';
+import { HQ_USAGE_EXPORT_SELECT, listHqUsage, normalizeUsageReport, recordHqUsage } from '../../server/hq/hqUsage.js';
 
 const DAY1 = Date.UTC(2026, 11, 9) / 1000;
 // A write needs its workspace to exist: the entitlement row is what an account deletion removes.
@@ -523,12 +523,26 @@ test('[UPM-HQ-02] usage endpoint and export distinguish delayed cost, true zero 
   await routes.get('/workspaces/:workspaceId/usage')(req, { json: (body: unknown) => { payload = JSON.stringify(body); } }, assert.fail);
   const api = JSON.parse(payload);
   assert.deepEqual(api.usage.map((r: Record<string, unknown>) => [r.tokensIn, r.costUsd]), [[4, null], [3, 1.5], [null, 0]]);
+  assert.deepEqual(api.usage.map((r: Record<string, unknown>) => r.errors), [0, 0, 0]);
   const exported = (await exportHqAccount(db, 'u'))!.workspaces[0].usage;
-  assert.equal(exported.length, api.usage.length);
+  // The day nothing was read for is in the export only, and says so: no figure, and never a 0.
+  const unread = new Date(current.getTime() - 2 * 86_400_000).toISOString().slice(0, 10);
+  assert.deepEqual({ ...exported[0] }, {
+    agent_id: target.agentId, day: unread, source: provider, tokens_in: null, tokens_out: null, cost_usd: null, errors: null, state: 'unknown',
+  });
+  assert.deepEqual(exported.map((r: Record<string, unknown>) => r.errors), [null, 0, 0, null]);
+  assert.equal(exported.length, api.usage.length + 1);
+  assert.deepEqual(exported.slice(1).map((r: Record<string, unknown>) => r.state).sort(), ['known', 'partial', 'partial']);
   for (const row of api.usage) {
     const match = exported.find((r: Record<string, unknown>) => r.agent_id === row.agentId && r.day === row.day);
     assert.deepEqual([match.tokens_in, match.cost_usd], [row.tokensIn, row.costUsd]);
   }
+  const rawExport = await db.prepare(HQ_USAGE_EXPORT_SELECT).all('ws_a');
+  assert.deepEqual(rawExport.map((r: Record<string, unknown>) => r.errors), [null, 0, 0, null]);
+  const errored = new Date(current.getTime() - 3 * 86_400_000).toISOString().slice(0, 10);
+  await recordHqUsage(db, target, { day: errored, errors: 2 }, current);
+  const afterError = await db.prepare(HQ_USAGE_EXPORT_SELECT).all('ws_a');
+  assert.deepEqual([afterError[0].day, afterError[0].errors, afterError[0].state], [errored, 2, 'partial']);
 });
 
 test('[UPM-HQ-02] additive migration keeps old figures during a partial refresh and tolerates repeated setup', async (t) => {

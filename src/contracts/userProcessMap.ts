@@ -306,7 +306,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
   },
 
-  // ==================== B. 내 옷장 · 의류 수집 (10) ====================
+  // ==================== B. 내 옷장 · 의류 수집 (12) ====================
   {
     id: 'UPM-CLOSET-01',
     domain: 'closet',
@@ -785,6 +785,50 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       e2e: ['tests/e2e/garment-life.spec.ts'],
       api: ['tests/api/garmentChangeHistory.test.ts'],
       unit: ['tests/unit/garmentLife.test.ts'],
+    },
+  },
+  {
+    id: 'UPM-CLOSET-10',
+    domain: 'closet',
+    priority: 'P1',
+    titleKo: '착장 사진이나 주문 화면에서 등록할 옷 찾기 (서버 전용)',
+    titleEn: 'Preview Garments from an Outfit Photo or Order Screenshot (API Only)',
+    actor: 'member',
+    entry: {
+      route: '/api/auth/quota',
+      triggerLabelKo: '로그인한 회원이 multiAdd로 여러 벌 등록 기능을 사용할 수 있는지 확인',
+    },
+    steps: [
+      '기본값은 꺼짐이며 두 분석 요청은 404를 반환함. 기능을 켜면 분석 권한과 AI 처리 동의를 확인',
+      '착장 사진은 가장 크게 나온 사람의 옷을 최대 8벌까지 찾고, 위치를 지정해 다시 요청하면 그 지점의 옷 한 벌만 분석',
+      '주문 화면은 개인정보를 걸러내고 반품·취소·의류 외 상품을 별도로 분류',
+      '사진 한 장당 등록 분석 한도를 먼저 쓰고 소진 후에는 일반 한도를 사용. 등록할 옷이 없으면 차감하지 않음',
+    ],
+    exit: {
+      outcomeKo: '사진과 분석 결과를 저장하지 않고 후보와 중복 여부를 반환함. 따로 등록한 주문 화면 정보는 영수증 인증으로 인정하지 않음',
+      apiEndpoints: [
+        'GET /api/auth/quota',
+        'POST /api/garments/outfit-ingest',
+        'POST /api/garments/order-ingest',
+        'POST /api/garments',
+      ],
+    },
+    sourceFiles: [
+      'server/api.js',
+      'server/billingAndAccountRouter.js',
+      'server/routes/garmentIngestRoutes.js',
+      'server/routes/visionAnalysisHandler.js',
+      'server/multiAdd.js',
+      'server/multiGarmentVision.js',
+      'server/garmentCutouts.js',
+      'server/orderPrivacy.js',
+      'server/routes/garmentCrudRoutes.js',
+      'src/shared/resaleListingProof.js',
+    ],
+    coverage: {
+      e2e: [],
+      api: ['tests/api/multiGarmentIngest.test.ts', 'tests/api/orderScreenshotProof.test.ts'],
+      unit: ['tests/unit/multiGarmentVision.test.ts', 'tests/unit/garmentCutouts.test.ts'],
     },
   },
 

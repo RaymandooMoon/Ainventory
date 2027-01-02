@@ -379,6 +379,7 @@ async function fetchVerifiedImageAsDataUrl(imageUrl) {
 }
 
 export {
+  ALLOWED_CATEGORIES, ALLOWED_MATERIALS, ALLOWED_FITS, ALLOWED_SEASONS, MAX_ANALYZE_IMAGE_BYTES,
   validateSafePublicHttpsUrl,
   safeExternalFetch,
   extractProductImageUrlsFromHtml,

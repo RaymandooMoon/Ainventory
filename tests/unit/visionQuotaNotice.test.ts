@@ -663,6 +663,8 @@ describe('vision quota client handling', () => {
       }) as number;
 
     assert.equal(resolveTimeout('/garments/vision-analyze'), 125_000);
+    assert.equal(resolveTimeout('/garments/outfit-ingest'), 125_000);
+    assert.equal(resolveTimeout('/garments/order-ingest'), 125_000);
     assert.equal(resolveTimeout('/vton/synthesize'), 120_000);
     assert.equal(resolveTimeout('/auth/onboarding/analyze-photo'), 45_000);
     assert.equal(resolveTimeout('/shopping/analyze'), 45_000);

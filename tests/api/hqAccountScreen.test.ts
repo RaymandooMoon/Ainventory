@@ -3,6 +3,7 @@ import { rateLimitHqWrites } from '../../server/hq/hqHttp.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HQ_TABLES } from '../../server/hq/hqSchema.js';
+import { createHqApproval, decideHqApproval } from '../../server/hq/hqApprovals.js';
 import { setHqAgentStatus } from '../../server/hq/hqAgentStatus.js';
 import { HQ_TEST_ENV, hqClient, startHqServer } from './hqTestHarness.ts';
 import type { Json } from './hqTestHarness.ts';
@@ -179,6 +180,44 @@ test('[UPM-HQ-01] the export holds the member’s own data, names no other perso
     assert.equal((await mine.call('DELETE', '/account', { ...DELETE, accountId: mine.userId })).status, 200);
     assert.equal((await other.call('GET', '/account/summary')).json.counts.workspaces, 1);
     assert.deepEqual((await hq.db.prepare('SELECT user_id FROM hq_members').all()).map((r: Json) => r.user_id), [other.userId]);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] the export holds what the member did in another office, and nothing of that office or its people', async () => {
+  const hq = await startHqServer();
+  try {
+    const mine = await member(hq, 'mine');
+    const other = await member(hq, 'other');
+    const third = await member(hq, 'third');
+    await hq.db.prepare('UPDATE hq_workspaces SET name = ? WHERE id = ?').run('Shared office', other.ws);
+    for (const [who, role] of [[mine, 'admin'], [third, 'admin']] as const) {
+      await hq.db.prepare('INSERT INTO hq_members (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)').run(other.ws, who.userId, role, '2026-12-01T00:00:00.000Z');
+    }
+    const agentId = (await other.call('GET', `/workspaces/${other.ws}/agents`)).json.agents[0].id as string;
+    const ask = (title: string) => createHqApproval(hq.db, { workspaceId: other.ws, agentId, title, detail: 'office detail' });
+    const decide = async (who: typeof mine, title: string, decision: string, note: string) =>
+      decideHqApproval(hq.db, other.ws, (await ask(title)).id, { decision, note, actor: who.userId, auditActor: who.userId });
+    await decide(mine, 'office title one', 'approved', 'my own note');
+    await decide(third, 'office title two', 'rejected', 'note of the third');
+    await ask('office title three');
+
+    const data = (await mine.call('GET', '/account/export')).json;
+    assert.equal(data.user.providerUserId, (await hq.db.prepare('SELECT provider_subject FROM hq_users WHERE id = ?').get(mine.userId)).provider_subject);
+    assert.match(data.sharedOfficesNote, /left out/);
+    assert.equal(data.sharedOffices.length, 1);
+    const [office] = data.sharedOffices;
+    assert.deepEqual([office.name, office.role, office.joined_at], ['Shared office', 'admin', '2026-12-01T00:00:00.000Z']);
+    assert.deepEqual(office.approvals.map((a: Json) => [a.status, a.decision_note]), [['approved', 'my own note']]);
+    assert.deepEqual(office.audit.map((a: Json) => a.action), ['approval.approved']);
+    for (const row of [...office.approvals.map((a: Json) => a.decided_at), ...office.audit.map((a: Json) => a.at)]) assert.ok(Date.parse(row));
+    const text = JSON.stringify(data);
+    for (const hidden of [other.ws, other.userId, third.userId, agentId, 'office title', 'office detail', 'note of the third', 'other work', 'other-one']) {
+      assert.equal(text.includes(hidden), false, hidden);
+    }
+    // The owner's own file is as before: the office is theirs, not a shared one.
+    assert.deepEqual((await other.call('GET', '/account/export')).json.sharedOffices, []);
   } finally {
     await hq.close();
   }

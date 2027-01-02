@@ -459,5 +459,25 @@ it('waits longer than the server for a photo analysis and keeps 45 s for the oth
     return (await pending).status;
   };
   assert.equal(await run('/api/garments/vision-analyze', 60_000), 200);
+  assert.equal(await run('/api/garments/order-ingest', 60_000), 200);
+  assert.equal(await run('/api/garments/outfit-ingest', 60_000), 200);
   assert.equal(await run('/api/shopping/analyze', 45_000), 504);
+});
+
+it('passes the replay key and a five MiB picture envelope through both preview routes', async () => {
+  const body = JSON.stringify({ image: 'A'.repeat(Math.ceil(5 * 1024 * 1024 * 4 / 3)) });
+  for (const path of ['outfit-ingest', 'order-ingest']) {
+    const handler = createWorkerHandler((async (_url: unknown, init?: RequestInit) => {
+      assert.equal(new Headers(init?.headers).get('x-idempotency-key'), 'preview-1');
+      assert.equal((await new Response(init?.body).text()).length, body.length);
+      return Response.json({ ok: true });
+    }) as typeof fetch);
+    const response = await handler.fetch(
+      new Request('https://example.test/api/garments/' + path, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-idempotency-key': 'preview-1' }, body,
+      }),
+      { API_UPSTREAM_ORIGIN: 'https://api.example.test' } as never
+    );
+    assert.equal(response.status, 200);
+  }
 });
