@@ -97,8 +97,8 @@ const go=()=>{if(!raf&&!dead&&vis&&ready&&!still){last=performance.now();raf=req
 /* the bead that came down the page is the one that lands in the middle */
 const take=()=>{const p=window.__gold?.take?.();gold.t0=Math.max(0,t);if(!p){gold.from=t>T.end?null:[0,C.t+.6,-2,.2];return}
  const c=card.getBoundingClientRect(),z=.4,s=CAM/(CAM-z);gold.from=[(p.x-c.left-C.x)/C.u/s,(H-(p.y-c.top)-C.y)/C.u/s,z,p.r/C.u/s]};
-const look=()=>{if(calm.matches)return;const r=stage.getBoundingClientRect(),h=innerHeight,in_=Math.min(r.bottom,h)-Math.max(r.top,0),part=in_/Math.min(r.height,h);
- if(part>.42&&!held){held=true;took=false;if(t<0)t=0;go();if(still)reach()}
+const look=()=>{if(calm.matches||!ready||dead)return;const r=stage.getBoundingClientRect(),h=innerHeight,in_=Math.min(r.bottom,h)-Math.max(r.top,0),part=in_/Math.min(r.height,h);
+ if(part>.42&&!held){held=true;took=false;if(t<0)t=0;go();if(still){/* nothing moves here any more: the gold one is in its place at once */took=true;take();gold.from=null;aim(0,performance.now());draw()}}
  else if(part<.04&&held){held=false;if(window.__gold){took=false;tick(0,performance.now());draw();window.__gold.give?.()}}};
 /* the gold one comes in once it has rolled onto the card's edge; it does not keep the others waiting */
 const reach=()=>{if(took||!held)return;const p=window.__gold?.place;if(!p||!p.on||p.kind==='edge'||p.kind==='stop'||t>1.5&&t<T.end){took=true;take()}};
@@ -111,7 +111,7 @@ const start=()=>{if(ready||dead)return;cv=document.createElement('canvas');cv.cl
  for(const n of['V','S','DK','YAW','G','RB'])U[n]=gl.getUniformLocation(prog,n);buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);for(const i of[0,1]){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,4,gl.FLOAT,false,32,i*16);gl.vertexAttribDivisor(i,1)}
  gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);cv.addEventListener('webglcontextlost',e=>{e.preventDefault();fail()});
  for(let i=0;i<M;i++)X[i*3+2]=-99;card.prepend(cv);size();ready=true;root.classList.add('at3d');window.__gold?.again?.();if(calm.matches)rest();
- new ResizeObserver(()=>{size();if(t>=0)draw()}).observe(card);new MutationObserver(()=>{if(t>=0)draw()}).observe(root,{attributes:true,attributeFilter:['data-theme']});look()};
+ new ResizeObserver(()=>{size();if(t>=0)draw()}).observe(card);new MutationObserver(()=>{if(t>=0)draw()}).observe(root,{attributes:true,attributeFilter:['data-theme']});look();go()/* a jump to the end shows the card before this is ready: the show has been asked for, so start it */};
 /* turn it: a mouse anywhere over the card, a finger on the @, or the phone itself where that needs no permission. A tap opens the mail, a drag does not. */
 let x0=0,y0=0,moved=false,down=false;const turn=(x,y)=>{rot.ty=clamp(x,-.75,.75);rot.tp=clamp(y,-.45,.45);rot.at=performance.now()};
 const at=e=>{const r=stage.getBoundingClientRect();return[(e.clientX-r.left)/r.width-.5,(e.clientY-r.top)/r.height-.5]};

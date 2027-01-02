@@ -68,7 +68,7 @@
       d.rows.forEach((n, j) => { for (let c = 0; c < n; c++, k++) at.push([w / 2 + c - (n - 1) / 2 + (n === d.rows[0] || n === d.rows[1] ? 0 : j % 2 ? -.25 : .25), h - r - j * H]); });
     } else { w = d.units; h = 6.3; d.side[kind].place.forEach(([u, row, col]) => at.push([u + r + col + (row % 2) * .5, h - r - row * H])); }
     const top = Math.min(0, ...at.map((p) => p[1] - r));
-    return `<svg viewBox="0 ${top.toFixed(2)} ${w} ${(h - top).toFixed(2)}" preserveAspectRatio="xMidYMax meet">${at.map(([x, y], i) => `<circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r=".48" fill="url(#bead-${i === d.total - 1 ? 'g' : i < d.glass ? 'c' : 's'})"/>`).join('')}</svg>`;
+    return `<svg viewBox="0 ${top.toFixed(2)} ${w} ${(h - top).toFixed(2)}" preserveAspectRatio="xMidYMax meet">${at.map(([x, y], i) => `<circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r=".48" fill="url(#bead-${i === d.total - 1 ? 'g' : i < d.glass ? 'c' : 's'})"/>${i === d.total - 1 ? globalThis.THREAD_BALL?.svg?.(.48, x.toFixed(2), y.toFixed(2)).replace('class="ctr" ', '') || '' : ''}`).join('')}</svg>`;
   };
 
   const render = (d) => {

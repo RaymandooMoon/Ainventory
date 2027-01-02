@@ -38,6 +38,6 @@ const make=S=>{const cv=document.createElement('canvas');cv.width=cv.height=S;co
 /* turn the ball: about z (along a rod, in the plane of the page) and about x (down the page) */
 const roll=(m,az,ax)=>{const c=Math.cos(az),s=Math.sin(az),d=Math.cos(ax),e=Math.sin(ax),o=m.slice();for(let r=0;r<3;r++){const a=o[r],b=o[3+r],z=o[6+r],a1=a*c+b*s,b1=b*c-a*s;m[r]=a1;m[3+r]=b1*d+z*e;m[6+r]=z*d-b1*e}return m};
 /* without 3D: the gold disc with a few threads on it */
-const svg=(r,x=0,y=0)=>`<g class="ctr" transform="translate(${x} ${y}) scale(${r})"><circle r="1" fill="url(#bead-g)"/><path d="M-.95-.3Q0 .25.95-.3M-.99-.08Q0 .47.99-.08M-.98.16Q0 .7.98.16M-.6-.8Q.5-.3.75.66M-.34-.94Q.72-.44.93.36M-.8-.6Q.26-.1.5.86M-.7.7Q-.1.5.1.99" fill="none" stroke="#5a3600" stroke-width=".07" stroke-linecap="round" opacity=".62"/></g>`;
+const svg=(r,x=0,y=0)=>`<g class="ctr" transform="translate(${x} ${y}) scale(${r})"><circle r="1" fill="url(#bead-g)"/><path d="M-.95-.3Q0 .25.95-.3M-.99-.08Q0 .47.99-.08M-.98.16Q0 .7.98.16M-.6-.8Q.5-.3.75.66M-.34-.94Q.72-.44.93.36M-.8-.6Q.26-.1.5.86M-.7.7Q-.1.5.1.99" style="fill:none;stroke:#5a3600;stroke-width:.07;stroke-linecap:round" opacity=".62"/></g>`;
 window.THREAD_BALL={glsl,wgsl,make,roll,svg};
 })();
