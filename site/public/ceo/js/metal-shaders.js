@@ -8,7 +8,7 @@ precision highp float;precision highp int;precision highp sampler2DArray;precisi
 G.glslCommon=`
 layout(std140) uniform Frame{vec4 size,look,place,form,gold,misc;vec4 N[9];vec4 pad[4];};
 uniform sampler2DArray T;uniform sampler2D S;
-mat3 sway(){float cy=cos(look.y),sy=sin(look.y),cx=cos(look.x),sx=sin(look.x);return mat3(cy,0.,-sy,0.,1.,0.,sy,0.,cy)*mat3(1.,0.,0.,0.,cx,sx,0.,-sx,cx);}
+/* pad[2]: seen from above by x, swung in its own plane by z */mat3 sway(){float cy=cos(look.y),sy=sin(look.y),cx=cos(look.x),sx=sin(look.x),ct=cos(pad[2].x),st=sin(pad[2].x),cr=cos(pad[2].z),sr=sin(pad[2].z);return mat3(1.,0.,0.,0.,ct,st,0.,-st,ct)*mat3(cy,0.,-sy,0.,1.,0.,sy,0.,cy)*mat3(1.,0.,0.,0.,cx,sx,0.,-sx,cx)*mat3(cr,sr,0.,-sr,cr,0.,0.,0.,1.);}
 float box(vec2 p,vec2 c,vec2 h,float s){vec2 d=abs(p-c)-h;return 1.-smoothstep(-s,s,max(d.x,d.y));}
 vec3 env(vec3 d){float y=d.y;float sky=mix(1.,.42,pow(max(y,0.),.6)),gr=mix(.10,.92,pow(max(-y,0.),.55));float c=mix(gr,sky,smoothstep(-.05,.05,y));
  vec2 a=vec2(atan(d.x,d.z),asin(clamp(y,-1.,1.)));
@@ -44,7 +44,7 @@ float mapS(vec3 p){return join(bc(p.xy,form.x),two()?bc(p.xy,form.y):9.,p);}
 float hitG(vec3 o,vec3 d,out vec3 n){n=vec3(0.);vec3 q=o-gold.xyz;float b=dot(q,d)/dot(d,d);vec3 c=q-d*b;float h=gold.w*gold.w-dot(c,c);if(h<0.)return -1.;float t=-b-sqrt(h);n=normalize(q+d*t);return t;}
 void main(){vec2 fc=gl_FragCoord.xy,v=(fc-place.xy)/place.z;float dk=size.z;vec3 ro=vec3(0.,0.,9.),rd=normalize(vec3(v,0.)-ro);mat3 rot=sway();
  vec3 o=ro*rot,d=rd*rot;bump=pow(max(sin(clamp(place.w,0.,1.)*3.14159),0.),.8);float al=0.;
- {sunk=-.75;vec2 w=v*1.13+vec2(-.34,.42);vec3 gs=rot*gold.xyz;/* as it is seen: its shadow stays with it wherever it is */float sh=1.-smoothstep(-.03,.5,length((v-gs.xy*(9./(9.-gs.z)))*1.13+vec2(-.34,.38))-gold.w);if(sh<1.)sh=max(sh,1.-smoothstep(-.05,.62,mapO(w)));float t=0.;if(sh>0.)t=1.-smoothstep(-.02,.2,mapO(v*1.03+vec2(-.1,.13)));al=mix(.30,.62,dk)*sh*(.75+.25*t)*(1.-.45*misc.x);sunk=-.3;}
+ {sunk=-.75;vec2 w=v*1.13+vec2(-.34,.42);vec3 gs=rot*gold.xyz;/* as it is seen: its shadow stays with it wherever it is */float sh=1.-smoothstep(-.03,.5,length((v-gs.xy*(9./(9.-gs.z)))*1.13+vec2(-.34,.38))-gold.w);if(sh<1.)sh=max(sh,1.-smoothstep(-.05,.62,mapO(w)));float t=0.;if(sh>0.)t=1.-smoothstep(-.02,.2,mapO(v*1.03+vec2(-.1,.13)));al=(1.-pad[2].y)*mix(.30,.62,dk)*sh*(.75+.25*t)*(1.-.45*misc.x);sunk=-.3;}
  vec3 col=vec3(0.);float px=1./place.z,zb=mix(.3,1.2,min(1.,bump*2.)),t0=(zb-o.z)/d.z,t1=(-zb-o.z)/d.z,t=min(t0,t1),te=max(t0,t1),best=1e3,tb=t,h=1e3,cov=0.;bool hit=false;
  // z=0 ray point pm cancels sway+persp at z=0; |p.xy-pm.xy|<=zb*|d.xy/d.z| across |z|<=zb; +.45 morph N.z/reach, +.05 margin, +px*1.3 AA
  vec3 pm=o+d*(t+te)*.5;float md=zb*length(d.xy)/max(abs(d.z),.1)+(place.w>.001?.5:.05)+px*1.3;
@@ -89,7 +89,7 @@ struct Bead{b:vec4f,m:vec4f};
 @group(0) @binding(2) var T:texture_2d_array<f32>;
 @group(0) @binding(3) var S:texture_2d<f32>;
 @group(0) @binding(4) var sp:sampler;
-fn sway()->mat3x3f{let cy=cos(F.look.y);let sy=sin(F.look.y);let cx=cos(F.look.x);let sx=sin(F.look.x);return mat3x3f(cy,0.,-sy,0.,1.,0.,sy,0.,cy)*mat3x3f(1.,0.,0.,0.,cx,sx,0.,-sx,cx);}
+fn sway()->mat3x3f{let cy=cos(F.look.y);let sy=sin(F.look.y);let cx=cos(F.look.x);let sx=sin(F.look.x);let ct=cos(F.pad[2].x);let st=sin(F.pad[2].x);let cr=cos(F.pad[2].z);let sr=sin(F.pad[2].z);return mat3x3f(1.,0.,0.,0.,ct,st,0.,-st,ct)*mat3x3f(cy,0.,-sy,0.,1.,0.,sy,0.,cy)*mat3x3f(1.,0.,0.,0.,cx,sx,0.,-sx,cx)*mat3x3f(cr,sr,0.,-sr,cr,0.,0.,0.,1.);}
 fn box(p:vec2f,c:vec2f,h:vec2f,s:f32)->f32{let d=abs(p-c)-h;return 1.-smoothstep(-s,s,max(d.x,d.y));}
 fn env(d:vec3f)->vec3f{let y=d.y;let sky=mix(1.,.42,pow(max(y,0.),.6));let gr=mix(.10,.92,pow(max(-y,0.),.55));var c=mix(gr,sky,smoothstep(-.05,.05,y));
  let a=vec2f(atan2(d.x,d.z),asin(clamp(y,-1.,1.)));
@@ -124,7 +124,7 @@ fn rolled(v:vec3f,k:f32)->vec3f{let q=F.pad[1];let c=cos(q.w);return v*c+cross(q
 fn hitG(o:vec3f,d:vec3f)->vec4f{let q=o-F.gold.xyz;let b=dot(q,d)/dot(d,d);let c=q-d*b;let h=F.gold.w*F.gold.w-dot(c,c);if(h<0.){return vec4f(0.,0.,0.,-1.);}let t=-b-sqrt(h);return vec4f(normalize(q+d*t),t);}
 @fragment fn fs(@builtin(position) fp:vec4f)->@location(0) vec4f{let fc=vec2f(fp.x,F.size.y-fp.y);let v=(fc-F.place.xy)/F.place.z;let dk=F.size.z;let ro=vec3f(0.,0.,9.);let rd=normalize(vec3f(v,0.)-ro);let rot=sway();
  let o=ro*rot;let d=rd*rot;bump=pow(max(sin(clamp(F.place.w,0.,1.)*3.14159),0.),.8);var al=0.;
- {sunk=-.75;let w=v*1.13+vec2f(-.34,.42);let gs=rot*F.gold.xyz;var sh=1.-smoothstep(-.03,.5,length((v-gs.xy*(9./(9.-gs.z)))*1.13+vec2f(-.34,.38))-F.gold.w);if(sh<1.){sh=max(sh,1.-smoothstep(-.05,.62,mapO(w)));}var sh2=0.;if(sh>0.){sh2=1.-smoothstep(-.02,.2,mapO(v*1.03+vec2f(-.1,.13)));}al=mix(.30,.62,dk)*sh*(.75+.25*sh2)*(1.-.45*F.misc.x);sunk=-.3;}
+ {sunk=-.75;let w=v*1.13+vec2f(-.34,.42);let gs=rot*F.gold.xyz;var sh=1.-smoothstep(-.03,.5,length((v-gs.xy*(9./(9.-gs.z)))*1.13+vec2f(-.34,.38))-F.gold.w);if(sh<1.){sh=max(sh,1.-smoothstep(-.05,.62,mapO(w)));}var sh2=0.;if(sh>0.){sh2=1.-smoothstep(-.02,.2,mapO(v*1.03+vec2f(-.1,.13)));}al=(1.-F.pad[2].y)*mix(.30,.62,dk)*sh*(.75+.25*sh2)*(1.-.45*F.misc.x);sunk=-.3;}
  var col=vec3f(0.);let px=1./F.place.z;let zb=mix(.3,1.2,min(1.,bump*2.));let t0=(zb-o.z)/d.z;let t1=(-zb-o.z)/d.z;var t=min(t0,t1);let te=max(t0,t1);var best=1e3;var tb=t;var hit=false;var cov=0.;
  // z=0 ray point pm cancels sway+persp at z=0; |p.xy-pm.xy|<=zb*|d.xy/d.z| across |z|<=zb; +.45 morph N.z/reach, +.05 margin, +px*1.3 AA
  let pm=o+d*(t+te)*.5;let md=zb*length(d.xy)/max(abs(d.z),.1)+select(.05,.5,F.place.w>.001)+px*1.3;

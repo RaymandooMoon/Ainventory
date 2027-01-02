@@ -105,39 +105,66 @@ describe('the closet of /ceo/', () => {
   it('gives way to the hanger of beads when it cannot be drawn', () => {
     assert.match(metal, /window\.__closet\?\.ready&&qStep<5/);
     assert.ok(js.includes("webglcontextlost"));
-    assert.match(js, /if\(!o2\|\|!t2\)return fail\(\)/, 'no flat canvas either');
+    assert.match(js, /if\(!o2\)return fail\(\)/, 'no flat canvas either');
     assert.match(js, /try\{draw\(\.\.\.a\)\}catch/);
     assert.match(metal, /dead=true;own=yields=false;window\.__closet\?\.drop\(\)/, 'it goes when the show stops');
-    assert.match(metal, /G\.fb\[1\]=Math\.min\(G\.fb\[1\],C\.top-G\.fu\*\.4\)/, 'the falling ball is not cut off');
+    assert.match(metal, /Math\.min\(G\.fb\[1\],C\.y0-C\.u\*\.5\)/, 'the falling ball is not cut off');
     assert.match(js, /deleteProgram[^\n]*loseContext/);
   });
 
-  it('opens the door before the ball goes in, and the hanger hooks on last', () => {
-    const from = metal.indexOf('acts=(p,C)=>');
-    const acts = new Function('p', 'C', `const clamp=(v,a,b)=>Math.min(b,Math.max(a,v)),sm=t=>{t=clamp(t,0,1);return t*t*(3-2*t)},${metal.slice(from, metal.indexOf('\n', from)).replace(/;$/, '')};return acts(p,C)`);
+  const src = js.slice(js.indexOf('const clamp='), js.indexOf('const VS='));
+  const room = (W: number, back: string, more: object = {}) => {
+    const u = Math.min(480 * 0.31, W * 0.84 * 0.95 * 0.225);
+    return new Function('G', 'W', 'more', `${src};const C=plan(G,W,1032);return(${back})`)({ fu: u, fx: W / 2, fb: [0, 500] }, W, more);
+  };
+  const from = metal.indexOf('acts=(p,C)=>');
+  const acts = new Function('p', 'C', `const clamp=(v,a,b)=>Math.min(b,Math.max(a,v)),sm=t=>{t=clamp(t,0,1);return t*t*(3-2*t)},${metal.slice(from, metal.indexOf('\n', from)).replace(/;$/, '')};return acts(p,C)`);
+
+  it('has one gold ball: it falls, holds the door, goes in when the door is open, and the hanger rises last', () => {
     for (const land of [0.546, 0.66]) {
-      const C = { land, floor: 400, bar: 3, rail: 90, u: 78 };
-      let opened = 0;
+      const C = { land, H: 180, bar: 3, rr: 3, rail: 130, u: 60 };
       for (let p = 0; p <= 1.0001; p += 0.005) {
         const a = acts(p, C);
-        if (a.yarn > 0) assert.ok(a.fall >= 0.6 - 1e-6, 'the thread runs on once the ball has landed');
+        if (a.yarn > 0) assert.ok(a.fall >= 0.5 - 1e-6, 'the thread runs on once the ball has landed');
+        if (a.open > 0) assert.equal(a.fall, 1, 'the ball holds the door before it opens');
         if (a.in > 0) assert.equal(a.open, 1);
-        if (a.open === 1 && !opened) opened = p;
-        if (a.z < 0.01) assert.equal(a.in, 1);
+        if (a.up > 1e-9) assert.equal(a.in, 1);
       }
-      assert.ok(opened > 0.7 && opened < 0.87);
       assert.equal(acts(1, C).t, 1);
+    }
+    assert.ok(!/K>5\.5&&K<6\.5/.test(js), 'the door has no ball of its own');
+  });
+
+  it('moves the ball without a jump and keeps it in a phone window', () => {
+    for (const W of [360, 375, 390, 412, 430]) {
+      const path: number[][] = room(W, '(()=>{const o=[];for(let k=0;k<=300;k++){const f=clamp(k/100,0,1),open=clamp(k/100-1,0,1),n=clamp(k/100-2,0,1),b=ball(C,{fall:f,yarn:f,open});o.push(n?enter(C,b,[C.cx,C.my,10],n):b)}return o})()');
+      path.forEach((b, i) => {
+        assert.ok(b[0] - b[2] > 0 && b[0] + b[2] < W, `${W}: ${b}`);
+        if (i) assert.ok(Math.hypot(b[0] - path[i - 1][0], b[1] - path[i - 1][1]) < 22, `${W}: jump at ${i}`);
+      });
     }
   });
 
-  it('keeps the open door inside a phone window', () => {
-    const src = js.slice(js.indexOf('const clamp='), js.indexOf('const VS='));
+  it('turns the closet by 30 degrees and keeps it with its open door inside a phone window', () => {
     for (const W of [360, 375, 390, 412, 430]) {
-      const u = Math.min(480 * 0.31, W * 0.84 * 0.95 * 0.225);
-      const { x, turn, right } = new Function('G', 'W', `${src};const C=plan(G,W,1032);return{x:C.cx+gap(C,1),turn:C.turn,right:C.cx+C.w*C.f/(C.f-C.d)}`)({ fu: u, fx: W / 2, fy: 1000 - 2.9 * u, fb: [0, 400] }, W);
-      assert.ok(x >= 12, `${W}: ${x}`);
-      assert.ok(turn > 1.7, `${W}: opens ${turn}`);
-      assert.ok(right < W - 24, `${W}: room for the ball`);
+      const C = room(W, '{x0:C.x0,x1:C.x1,y0:C.y0,y1:C.y1,YAW,near:at(C,C.w,0,C.d)[3],far:at(C,-C.w,0,-C.d)[3]}');
+      assert.ok(Math.abs(C.YAW + Math.PI / 6) < 1e-9);
+      assert.ok(C.x0 >= 12 && C.x1 <= W - 12, `${W}: ${C.x0} ${C.x1}`);
+      assert.ok(C.y1 <= 1032 - 8 && C.y0 > 490, `${W}: ${C.y0} ${C.y1}`);
+      assert.ok(C.near > C.far);
     }
+  });
+
+  it('shows the small ball in the bar only while no other is in the window', () => {
+    const at = metal.indexOf('const clear=(y,vh,hero)=>');
+    const clear = new Function('o', 'G', 'vf', `const one=()=>o;${metal.slice(at, metal.indexOf('\n', at))};return clear(1000,800,false)`);
+    const G = { bh: 76 };
+    assert.equal(clear(null, G, 0), 1);
+    assert.equal(clear([10, 1400, 10], G, 0), -1, 'one is in the window');
+    assert.equal(clear([10, 1830, 10], G, 0), 0, 'one is about to come in');
+    assert.equal(clear([10, 2400, 10], G, 0), 1);
+    assert.equal(clear([10, 900, 10], G, 0), 1);
+    assert.match(metal, /small\(metal\(q0\.width\/2/);
+    assert.ok(!/gold\(reflect/.test(read('js/inv-b-m.js')), 'the ends of the rail of clothes are silver');
   });
 });

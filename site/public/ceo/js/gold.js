@@ -31,7 +31,7 @@ if(!main)return;
 const R=37,el=document.createElement('div');el.className='goldb';el.setAttribute('aria-hidden','true');const BALL=window.THREAD_BALL,ball=BALL?.make(Math.min(112,Math.round(40*Math.min(3,devicePixelRatio||1)))),M3=[1,0,0,0,1,0,0,0,1];if(ball?.ok)el.append(ball.cv);else el.classList.add('flat');const shade=document.createElement('b');shade.className='golds';   /* where it touches the rod: its shadow, and its gold in the metal */
 /* the thread it leaves: short stitches that stay where they were sewn, and a loose end from the last one to the ball. Going back winds them up again; they fade once the reader stands still */
 const PITCH=11,SEW=22,seam=document.createElement('div');seam.className='seam';seam.setAttribute('aria-hidden','true');for(let i=0;i<=SEW;i++)seam.append(document.createElement('b'));const sewn=[...seam.children],tail=sewn.pop();tail.className='tail';let way=null,idle=0,drawn='';
-const api=window.__gold={away:false,get place(){return at&&{...at,s,on}},get path(){return P}};
+const api=window.__gold={away:false,taken:false,get place(){return at&&{...at,s,on}},get path(){return P}};
 let P=null,G=null,on=false,s=0,raf=0,last=0,turn=0.001,at=null,off=null,home=false,due=0;
 /* the lowest place the page can be scrolled to, with the address bar away */
 const tall=document.createElement('div');tall.style.cssText='position:absolute;left:0;top:0;visibility:hidden;width:0;height:100vh;height:100lvh';
@@ -41,7 +41,7 @@ const measure=()=>{
  const m=main.getBoundingClientRect(),y0=m.top,x0=m.left,box=e=>{const r=e.getBoundingClientRect();return{l:r.left-x0,r:r.right-x0,t:r.top-y0,b:r.bottom-y0,w:r.width,h:r.height}};
  const l=box(logo),c=box(app.closest('.wrap')),a=box(app),st=box($('.st3')),e=box(end),d=box(stage),col=box(logo.parentElement),k=l.w/1120,my=y0+scrollY,pad=a.l-c.l,rail=window.__invB?.rail?.();
  const two=st.r<a.r-80,r1=clamp(l.w*.021,5,Math.min(10,pad/2-1.5)),lane=pad/2;
- G={vh:root.clientHeight,R:clamp(l.w*.041,15,19),max:root.scrollHeight-Math.max(tall.offsetHeight,root.clientHeight)-my,closet:!!M.cl,hang:[M.fx-x0,M.fy+.3*M.fu-my,.2*M.fu,M.fu],r:r1,rod:[l.l+229*k,l.l+1040*k,l.t+60*k],rail:rail?[rail[0]-x0,rail[1]-x0,rail[2]-y0]:null,
+ G={vh:root.clientHeight,R:clamp(l.w*.041,15,19),max:root.scrollHeight-Math.max(tall.offsetHeight,root.clientHeight)-my,closet:!!M.cl,hang:M.cl?[M.cl.g[0]-x0,M.cl.g[1]-my,M.cl.g[2],M.cl.u]:[M.fx-x0,M.fy+.3*M.fu-my,.2*M.fu,M.fu],r:r1,rod:[l.l+229*k,l.l+1040*k,l.t+60*k],rail:rail?[rail[0]-x0,rail[1]-x0,rail[2]-y0]:null,
   left:c.l+lane,right:c.r-lane,mid:two?col.r+32:c.r-lane,gap:(a.b+(fact?box(fact).t:c.b))/2,edge:e.t,stop:[d.l+d.w/2,d.t+d.h/2,Math.min(d.w,d.h)/2.96*.235],my,logo:[l.l,l.w],cv:rail?box($('.st3 canvas')).l:0};
  P=path(G);
  /* the same path measured along its length: [scroll, x, y, length] every few px; on a rod the thread lies where the ball touches it */

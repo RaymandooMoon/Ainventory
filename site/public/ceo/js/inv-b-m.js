@@ -40,7 +40,7 @@ void main(){vec2 v=(gl_FragCoord.xy-vec2(RES.x*.5,CY))/SC;
  float px=1./SC,y=v.y/${RR},cov=(1.-smoothstep(1.-px/${RR},1.,abs(y)))*(1.-smoothstep(-px,px,abs(v.x)-AX));
  if(cov>0.){vec3 n=vec3(0.,y,sqrt(max(1.-y*y,0.)));vec3 c=chrome(reflect(vec3(0.,0.,-1.),n),pow(max(1.-n.z,0.0001),5.),DK);col=c*cov;al=mix(al,1.,cov);}
  if(FG<.5){vec2 b=vec2(abs(v.x)-AX,v.y);float r=length(b)/.062,cb=1.-smoothstep(1.-px/.062,1.,r);
-  if(cb>0.){vec3 n=vec3(b*sign(vec2(v.x,1.))/.062,sqrt(max(1.-r*r,0.)));vec3 c=gold(reflect(vec3(0.,0.,-1.),n),pow(max(1.-n.z,0.0001),5.));col=mix(col,c,cb);al=mix(al,1.,cb);}}
+  if(cb>0.){vec3 n=vec3(b*sign(vec2(v.x,1.))/.062,sqrt(max(1.-r*r,0.)));vec3 c=chrome(reflect(vec3(0.,0.,-1.),n),pow(max(1.-n.z,0.0001),5.),DK);col=mix(col,c,cb);al=mix(al,1.,cb);}}
  col+=grain(gl_FragCoord.xy)*al;O=vec4(clamp(col,0.,al),al);}`;
 const root=document.documentElement,list=document.querySelector('#invtry .st3'),HCSS=root.classList.contains('invm')?220:240;   /* PC: 240 css px, the 220x400 cells stay within 1.25x at 2x screens */
 if(!list||matchMedia('(prefers-reduced-motion:reduce)').matches){root.classList.remove('invb','invm');return}
