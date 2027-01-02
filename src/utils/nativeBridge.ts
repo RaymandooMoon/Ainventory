@@ -93,6 +93,28 @@ function syncDomTheme(pref: ThemePreference): EffectiveTheme {
   return effective;
 }
 
+export function listenForAppResume(onResume: () => void): () => void {
+  if (isNativeCapacitorShellSync()) {
+    let stopped = false;
+    const listener = import('@capacitor/app')
+      .then(({ App }) => App.addListener('resume', () => { if (!stopped) onResume(); }))
+      .catch(() => undefined);
+    return () => {
+      stopped = true;
+      void listener.then((handle) => handle?.remove()).catch(() => {});
+    };
+  }
+
+  let hidden = document.visibilityState === 'hidden';
+  const changed = () => {
+    const resumed = hidden && document.visibilityState === 'visible';
+    hidden = document.visibilityState === 'hidden';
+    if (resumed) onResume();
+  };
+  document.addEventListener('visibilitychange', changed);
+  return () => document.removeEventListener('visibilitychange', changed);
+}
+
 export async function initNativeBackBridge(): Promise<void> {
   if (capBackListenerBound || typeof window === 'undefined') return;
   if (capBackBindingInFlight) return capBackBindingInFlight;

@@ -11,7 +11,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
-import { forgetEarlierOwnersValues } from './garmentChangeHistoryService.js';
+import { eraseOwnedGarmentChanges, forgetEarlierOwnersValues } from './garmentChangeHistoryService.js';
 import { clearNonMemberLifeEventDetails } from './garmentLifeEventService.js';
 import { hasPermission, SITE_DEMO_ROLE_CODE, storedUserHasPermission } from './rbac.js';
 import { getSeoulTodayIso } from '../src/shared/garmentLifePolicy.js';
@@ -2050,7 +2050,8 @@ export async function settleSharedClosetsForDeletedMember(
     }
   }
 
-  // After every member lock above, because this one writes garment records.
+  // After all member locks, before restoring any closet. Includes garments in closets already left.
+  await eraseOwnedGarmentChanges(conn, uid);
   for (const solo of soloClosets) {
     await restoreSoloDefaultClosetInTx(conn, solo, uid);
   }

@@ -1145,6 +1145,24 @@ function markSampleDemoMutated(): void {
 
 const STATIC_STANDALONE_BUILD = API_RUNTIME_CONFIG.isStaticStandaloneWithoutApi;
 
+// Accept passes through the worker and is CORS-safelisted. Keep the signal out of URLs and caches.
+const APP_OPEN_HEADERS = { Accept: 'application/json;app-open=1' };
+let firstBootProbe = true;
+
+export function readBootSession() {
+  // App only probes a possible session, including an HttpOnly cookie we can't see yet.
+  const opened = firstBootProbe && document.visibilityState === 'visible';
+  firstBootProbe = false;
+  if (opened) void signalAppResume();
+  return apiFetch('/auth/me');
+}
+
+// Independent of closet polling, offline sync, and session refresh. Never replay a missed open.
+export async function signalAppResume(): Promise<void> {
+  if (isEffectivelyOffline() || getPendingLogoutMark() || isSampleDemoMode() || getStoredToken().startsWith('standalone')) return;
+  await rawNetworkFetchOnce('/auth/me', { headers: APP_OPEN_HEADERS }).catch(() => {});
+}
+
 /**
  * A Gemini route answered 428 AI_CONSENT_REQUIRED: show the one-time consent modal and,
  * if the user agrees, send the same request once more. On "not now" the error propagates

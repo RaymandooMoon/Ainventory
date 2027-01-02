@@ -1982,10 +1982,13 @@ export function createApiRouter(options = {}) {
   // Protected or Guest Sample Demo routes below
   router.use(requireAuth);
 
-  // The app asks for these two when it opens and when it comes back to the screen.
-  const noteMemberReturn = createMemberReturnRecorder(db, { ownerEmail: resolveChairmanRecipient(process.env) });
-  router.get(['/auth/me', '/closets'], (req, _res, next) => {
-    if (!req.isSampleGuest && !req.isSampleDemo) void noteMemberReturn(req.user?.id);
+  const noteMemberReturn = options.noteMemberReturn ??
+    createMemberReturnRecorder(db, { ownerEmail: resolveChairmanRecipient(process.env) });
+  router.get('/auth/me', (req, _res, next) => {
+    if (req.method === 'GET' && req.headers.accept === 'application/json;app-open=1' &&
+        !req.isSampleGuest && !req.isSampleDemo) {
+      void noteMemberReturn(req.user.id);
+    }
     next();
   });
 
