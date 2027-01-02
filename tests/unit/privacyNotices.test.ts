@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { GARMENT_CHANGE_RECORD_FROM } from '../../server/garmentChangeHistoryService.js';
+import { MEMBER_RETURN_RECORD_FROM } from '../../server/memberReturnService.js';
 import { renderPolicyPages } from '../../scripts/privacyNotices.ts';
 
 const read = (page: string) => readFileSync(`site/public/${page}/index.html`, 'utf8');
@@ -126,5 +128,18 @@ test('each notice can take effect independently at KST midnight or after a delay
       assert.match(notice(closure.privacy, 'visits'), /30일 전 변경 예고|30-day advance notice/);
       assert.match(notice(visits.privacy, 'closure'), /30일 전 변경 예고|30-day advance notice/);
     }
+  }
+});
+
+test('new member and garment records are announced in both languages and do not start early', () => {
+  const html = renderPolicyPages(pages, '2026-12-28', new Date('2027-01-02T03:00:00Z'), off).privacy;
+  for (const lang of ['ko', 'en']) {
+    const notice = html.split(`aria-labelledby="records-${lang}"`)[1].split('</aside>')[0];
+    assert.match(notice, /datetime="2027-01-02"/);
+    assert.match(notice, /datetime="2027-02-02"/);
+    assert.equal(notice.match(lang === 'ko' ? /2027년 2월 2일 전/g : /before February 2, 2027/g)?.length, 2);
+  }
+  for (const from of [GARMENT_CHANGE_RECORD_FROM, MEMBER_RETURN_RECORD_FROM] as Array<string | null>) {
+    assert.ok(from === null || from >= '2027-02-02', 'records start only after the announced date');
   }
 });
